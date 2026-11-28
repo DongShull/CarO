@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -97,16 +98,17 @@ internal class HomeActions(
     val phonePlugged: () -> Boolean,
 )
 
-/** 内容宽到这个值，扫码页左右排；超过 [DUAL_PANE_MIN] 时首页进入现代车机双栏座舱布局。 */
+/** 内容宽到这个值，扫码页左右排；超过 [DUAL_PANE_MIN] 时首页进入横屏左右双栏，否则为同款座舱竖排滚动。 */
 private val WIDE_CARD_MIN = 640.dp
 private val DUAL_PANE_MIN = 780.dp
 private val TOP_BADGE_MIN = 560.dp
+private val NARROW_TOPBAR_MAX = 520.dp
 
 /**
- * 首页：旗舰极简新能源车机座舱布局。
- * - 顶栏：左侧品牌徽标 + 应用名 + 实时状态胶囊，右侧丝滑日夜切换 + 「设置」；
- * - 宽屏主区：左侧为「车机 × 手机互联视觉主舞台」与主行动按钮，右侧为可操作座舱快捷控制坞（连接模式卡 + 2×2 快捷磁贴 + 设置/版本条）；
- * - 等扫码时切换为全宽左右分栏扫码卡片；窄屏或矮屏自动平滑回落为单列滚动。
+ * 首页：横竖屏统一的旗舰极简新能源车机座舱布局。
+ * - 顶栏：左侧品牌徽标 + 应用名 + 实时状态胶囊，右侧宿主机网络徽章 + 日夜切换 + 「设置」；
+ * - 横屏宽屏：左侧「车机 × 手机互联视觉主舞台」与主按钮，右侧「座舱快捷控制坞」（连接模式卡 + 2×2 快捷磁贴 + 更多设置/版本条）；
+ * - 竖屏 / 窄屏：完全保留同一套新座舱视觉与快捷控制坞，由左右双栏自动转为上下单列平滑滚动；等扫码时全宽展示配对二维码。
  */
 @Composable
 internal fun HomeScreen(
@@ -142,8 +144,10 @@ internal fun HomeScreen(
         val side = if (maxWidth >= Dimens.WIDE_PAGE_MIN) Dimens.PageSide else Dimens.PageSideNarrow
         val contentWidth = maxWidth - side * 2
         val wide = contentWidth >= WIDE_CARD_MIN
-        val fill = maxHeight >= 420.dp && (wide || maxHeight >= maxWidth)
-        val dualPane = fill && contentWidth >= DUAL_PANE_MIN && !scanningQr && wiredState.phase != Phase.PAIRING
+        val narrowBar = contentWidth < NARROW_TOPBAR_MAX
+        val fill = maxHeight >= 420.dp && wide
+        val showDock = !scanningQr && wiredState.phase != Phase.PAIRING
+        val dualPane = fill && contentWidth >= DUAL_PANE_MIN && showDock
         val gap = if (compact) 12.dp else 18.dp
         val showTopBadge = contentWidth >= TOP_BADGE_MIN
 
@@ -151,7 +155,6 @@ internal fun HomeScreen(
             Column(
                 Modifier
                     .fillMaxSize()
-                    .then(if (fill) Modifier else Modifier.verticalScroll(rememberScrollState()))
                     .padding(horizontal = side),
             ) {
                 HomeTopBar(
@@ -159,20 +162,20 @@ internal fun HomeScreen(
                     wireless = wireless,
                     wiredOnly = wiredOnly,
                     showBadge = showTopBadge,
+                    compactActions = narrowBar,
                     onOpenSettings = onOpenSettings,
                     modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
                 )
-                IdentityHomeNotice(identity, Modifier.padding(top = gap))
-                WifiRestoreCard(Modifier.padding(top = gap))
-                HomeBanners(wiredState, wireless, wiredOnly, bootOn, wirelessActions, Modifier.padding(top = gap))
-
-                val bodyModifier = (if (fill) Modifier.weight(1f) else Modifier)
-                    .fillMaxWidth()
-                    .padding(top = gap, bottom = if (dualPane) (if (compact) 12.dp else 20.dp) else if (compact) 8.dp else 12.dp)
 
                 if (dualPane) {
+                    IdentityHomeNotice(identity, Modifier.padding(top = gap))
+                    WifiRestoreCard(Modifier.padding(top = gap))
+                    HomeBanners(wiredState, wireless, wiredOnly, bootOn, wirelessActions, Modifier.padding(top = gap))
                     Row(
-                        bodyModifier,
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(top = gap, bottom = if (compact) 12.dp else 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 20.dp),
                     ) {
                         PrimaryCockpitCard(
@@ -186,7 +189,6 @@ internal fun HomeScreen(
                             onShowProjection = onShowProjection,
                             fillHeight = true,
                             wide = wide,
-                            dualPane = true,
                             modifier = Modifier
                                 .weight(1.12f)
                                 .fillMaxHeight(),
@@ -210,42 +212,78 @@ internal fun HomeScreen(
                             actions = actions,
                             wirelessActions = wirelessActions,
                             onOpenSettings = onOpenSettings,
+                            fillHeight = true,
+                            narrowStrip = false,
                             modifier = Modifier
                                 .weight(0.94f)
                                 .fillMaxHeight(),
                         )
                     }
                 } else {
-                    PrimaryCockpitCard(
-                        wired = wiredState,
-                        wireless = wireless,
-                        identityLoaded = identityLoaded,
-                        wiredOnly = wiredOnly,
-                        plugged = plugged,
-                        actions = actions,
-                        wirelessActions = wirelessActions,
-                        onShowProjection = onShowProjection,
-                        fillHeight = fill,
-                        wide = wide,
-                        dualPane = false,
-                        modifier = bodyModifier,
-                    )
-                }
-                if (!dualPane) {
-                    HomeFooter(prefs)
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(top = gap, bottom = if (compact) 14.dp else 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        IdentityHomeNotice(identity)
+                        WifiRestoreCard()
+                        HomeBanners(wiredState, wireless, wiredOnly, bootOn, wirelessActions, Modifier)
+                        PrimaryCockpitCard(
+                            wired = wiredState,
+                            wireless = wireless,
+                            identityLoaded = identityLoaded,
+                            wiredOnly = wiredOnly,
+                            plugged = plugged,
+                            actions = actions,
+                            wirelessActions = wirelessActions,
+                            onShowProjection = onShowProjection,
+                            fillHeight = false,
+                            wide = wide,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (showDock) {
+                            CockpitControlDock(
+                                wired = wiredState,
+                                wireless = wireless,
+                                prefs = prefs,
+                                appSettings = appSettings,
+                                clarityPrefs = clarityPrefs,
+                                audioPrefs = audioPrefs,
+                                carHotspotAutoPrefs = carHotspotAutoPrefs,
+                                bootOn = bootOn,
+                                onToggleBoot = {
+                                    BootStart.setEnabled(context, !bootOn)
+                                    bootOn = BootStart.isEnabled(context)
+                                },
+                                wiredOnly = wiredOnly,
+                                plugged = plugged,
+                                identityLoaded = identityLoaded,
+                                actions = actions,
+                                wirelessActions = wirelessActions,
+                                onOpenSettings = onOpenSettings,
+                                fillHeight = false,
+                                narrowStrip = narrowBar,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-/** 顶栏：左侧品牌徽标 + 名称 + 实时状态胶囊，右侧丝滑深浅色切换 + 「设置」。 */
+/** 顶栏：左侧品牌徽标 + 名称 + 实时状态胶囊，右侧网络徽章 + 深浅色切换 + 「设置」。 */
 @Composable
 private fun HomeTopBar(
     wired: ConnectionUiState,
     wireless: WirelessUiState,
     wiredOnly: Boolean,
     showBadge: Boolean,
+    compactActions: Boolean,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -261,7 +299,12 @@ private fun HomeTopBar(
         end = {
             HostNetworkBadge()
             ThemeToggle()
-            TopBarButton(stringResource(R.string.action_settings), onOpenSettings, glyph = Glyphs.Gear)
+            TopBarButton(
+                text = stringResource(R.string.action_settings),
+                onClick = onOpenSettings,
+                glyph = Glyphs.Gear,
+                iconOnly = compactActions,
+            )
         },
         modifier = modifier,
     )
@@ -292,8 +335,7 @@ private fun topStatusBadge(
 }
 
 /**
- * 主控卡片：左侧「车机 × 手机互联视觉主舞台」与核心操作按钮；扫码时全宽左右排；
- * 窄屏单栏模式下附带两种连接方式简介。
+ * 主控卡片：「车机 × 手机互联视觉主舞台」与核心操作按钮，横竖屏统一使用同一套座舱主视觉；扫码时全宽展示。
  */
 @Composable
 private fun PrimaryCockpitCard(
@@ -307,7 +349,6 @@ private fun PrimaryCockpitCard(
     onShowProjection: () -> Unit,
     fillHeight: Boolean,
     wide: Boolean,
-    dualPane: Boolean,
     modifier: Modifier,
 ) {
     CardBox(modifier) {
@@ -377,19 +418,11 @@ private fun PrimaryCockpitCard(
                 Hero(
                     fillHeight,
                     top = {
-                        if (dualPane) {
-                            CockpitIdleHero(wiredOnly, plugged)
-                        } else {
-                            Ways(wiredOnly, wide)
-                        }
+                        CockpitIdleHero(wiredOnly, plugged)
                     },
                     body = {
-                        if (dualPane) {
-                            if (!wiredOnly && wireless.autoHold != AutoHold.READY) {
-                                WirelessIdleLines(wireless)
-                            }
-                        } else {
-                            IdleLines(wireless, wiredOnly)
+                        if (!wiredOnly && wireless.autoHold != AutoHold.READY) {
+                            WirelessIdleLines(wireless)
                         }
                     },
                     buttons = {
@@ -428,7 +461,7 @@ private fun CockpitIdleHero(wiredOnly: Boolean, plugged: Boolean) {
     )
 }
 
-/** 宽屏双栏右侧可操作座舱快捷控制坞：连接模式卡 + 可选插线胶囊 + 2×2 快捷控制磁贴 + 底部更多设置条。 */
+/** 座舱快捷控制坞：连接模式卡 + 可选插线胶囊 + 2×2 快捷控制磁贴 + 底部更多设置条（横竖屏统一）。 */
 @Composable
 private fun CockpitControlDock(
     wired: ConnectionUiState,
@@ -446,6 +479,8 @@ private fun CockpitControlDock(
     actions: HomeActions,
     wirelessActions: WirelessActions,
     onOpenSettings: () -> Unit,
+    fillHeight: Boolean,
+    narrowStrip: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val compact = LocalCompact.current
@@ -535,12 +570,24 @@ private fun CockpitControlDock(
         }
         val clarityLevel = VideoClarity.entries.indexOf(clarity) + 1
 
+        val gridModifier = if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth()
+        val rowModifier: ColumnScope.() -> Modifier = {
+            if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+        }
+        val tileModifier: RowScope.() -> Modifier = {
+            if (fillHeight) {
+                Modifier.weight(1f).fillMaxHeight()
+            } else {
+                Modifier.weight(1f).fillMaxHeight().heightIn(min = if (compact) 116.dp else 132.dp)
+            }
+        }
+
         Column(
-            Modifier.weight(1f).fillMaxWidth(),
+            gridModifier,
             verticalArrangement = Arrangement.spacedBy(spacing),
         ) {
             Row(
-                Modifier.weight(1f).fillMaxWidth(),
+                rowModifier(),
                 horizontalArrangement = Arrangement.spacedBy(spacing),
             ) {
                 QuickControlTile(
@@ -571,7 +618,7 @@ private fun CockpitControlDock(
                         prefs.connectOnBluetooth = next
                         (context.applicationContext as? OpenHcApp)?.wireless?.onConnectOnBluetoothChanged()
                     },
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    modifier = tileModifier(),
                 )
                 QuickControlTile(
                     glyph = if (audioOn) Glyphs.Speaker else Glyphs.SpeakerOff,
@@ -596,11 +643,11 @@ private fun CockpitControlDock(
                         audioPrefs.enabled = next
                         if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    modifier = tileModifier(),
                 )
             }
             Row(
-                Modifier.weight(1f).fillMaxWidth(),
+                rowModifier(),
                 horizontalArrangement = Arrangement.spacedBy(spacing),
             ) {
                 QuickControlTile(
@@ -618,7 +665,7 @@ private fun CockpitControlDock(
                         clarityPrefs.clarity = next
                         if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    modifier = tileModifier(),
                 )
                 QuickControlTile(
                     glyph = Glyphs.Power,
@@ -636,7 +683,7 @@ private fun CockpitControlDock(
                         )
                     },
                     onClick = onToggleBoot,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    modifier = tileModifier(),
                 )
             }
         }
@@ -644,6 +691,7 @@ private fun CockpitControlDock(
         // C. 底部精简「更多设置」与版本号入口条
         MoreSettingsStrip(
             scalePercent = appSettings.uiScalePercent,
+            showHint = !narrowStrip,
             onClick = onOpenSettings,
         )
     }
@@ -900,7 +948,7 @@ private fun TierBars(level: Int, total: Int) {
 }
 
 @Composable
-private fun MoreSettingsStrip(scalePercent: Int, onClick: () -> Unit) {
+private fun MoreSettingsStrip(scalePercent: Int, showHint: Boolean, onClick: () -> Unit) {
     val compact = LocalCompact.current
     val updateState by AppUpdater.state.collectAsState()
     val hasUpdate = updateState is UpdateState.Available ||
@@ -938,15 +986,18 @@ private fun MoreSettingsStrip(scalePercent: Int, onClick: () -> Unit) {
             style = UiType.action(compact).copy(fontWeight = FontWeight.Medium),
             color = Palette.Text,
             maxLines = 1,
+            modifier = if (showHint) Modifier else Modifier.weight(1f),
         )
-        Text(
-            hint,
-            style = UiType.footer(compact),
-            color = Palette.Muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        if (showHint) {
+            Text(
+                hint,
+                style = UiType.footer(compact),
+                color = Palette.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1121,80 +1172,6 @@ private fun StatusHead(
     }
 }
 
-/** 单栏窄屏/矮屏空闲态：两种连法卡片。 */
-@Composable
-private fun Ways(wiredOnly: Boolean, wide: Boolean) {
-    val scan: @Composable (Modifier) -> Unit = { m ->
-        WayTile(Glyphs.Wifi, stringResource(R.string.home_way_scan_title), stringResource(R.string.home_way_scan_text), m)
-    }
-    val cable: @Composable (Modifier) -> Unit = { m ->
-        WayTile(
-            Glyphs.Plug,
-            stringResource(R.string.home_way_cable_title),
-            stringResource(if (wiredOnly) R.string.home_way_cable_text_only else R.string.home_way_cable_text),
-            m,
-        )
-    }
-    when {
-        wiredOnly -> cable(Modifier.widthIn(max = WAY_TILE_MAX).fillMaxWidth())
-        wide -> Row(
-            Modifier.widthIn(max = WAY_TILE_MAX * 2 + 20.dp).fillMaxWidth().height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            scan(Modifier.weight(1f).fillMaxHeight())
-            cable(Modifier.weight(1f).fillMaxHeight())
-        }
-        else -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            scan(Modifier.fillMaxWidth())
-            cable(Modifier.fillMaxWidth())
-        }
-    }
-}
-
-private val WAY_TILE_MAX = 380.dp
-
-/** 一种连法：微描边次级卡片、大图标、名称和一句话。 */
-@Composable
-private fun WayTile(glyph: ImageVector, title: String, text: String, modifier: Modifier) {
-    val compact = LocalCompact.current
-    val shape = RoundedCornerShape(Dimens.SubCardRadius)
-    Column(
-        modifier
-            .clip(shape)
-            .background(Palette.CardElevated)
-            .topEdgeSheen(Dimens.SubCardRadius)
-            .border(1.dp, Palette.CardBorder, shape)
-            .padding(horizontal = 20.dp, vertical = if (compact) 16.dp else 22.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        IconTile(glyph, large = true)
-        Text(
-            title,
-            style = UiType.cardTitle(compact).copy(fontSize = UiType.rowTitle(compact).fontSize * 1.12f),
-            color = Palette.Text,
-            modifier = Modifier.padding(top = if (compact) 10.dp else 14.dp),
-        )
-        Text(
-            text,
-            style = UiType.rowSummary(compact),
-            color = Palette.Muted,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-    }
-}
-
-/** 空闲时的小字：单栏模式下显示车机蓝牙和无线方式（或只用数据线），以及自动连接提示。 */
-@Composable
-private fun IdleLines(wireless: WirelessUiState, wiredOnly: Boolean) {
-    if (wiredOnly) {
-        Line(stringResource(R.string.home_connect_wired_only_note), Palette.Muted)
-    } else {
-        Line(stringResource(R.string.wireless_tagline) + " " + wirelessNetworkText(wireless), Palette.Muted)
-        WirelessIdleLines(wireless)
-    }
-}
-
 /**
  * 空闲时要车主注意的事，放在卡片上方的琥珀色提示条里：上次连接为什么结束、为什么开始不了、自动连接缺什么、
  * 比亚迪更新后后台启动放行提醒（缺的能直接去处理时带一个按钮）。连接进行中这些写在卡片里。
@@ -1332,28 +1309,4 @@ private fun WiredButtons(state: ConnectionUiState, actions: HomeActions, onShowP
         primary = false,
         enabled = state.phase != Phase.STOPPING,
     )
-}
-
-/** 页脚：单栏模式下显示当前模式与版本。 */
-@Composable
-private fun HomeFooter(prefs: WirelessPreferences, modifier: Modifier = Modifier) {
-    val style = UiType.footer(LocalCompact.current)
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(bottom = if (LocalCompact.current) 8.dp else 12.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        Text(stringResource(R.string.home_mode, modeSummary(prefs)), style = style, color = Palette.Muted, modifier = Modifier.weight(1f))
-        Text(stringResource(R.string.home_version, BuildConfig.VERSION_NAME), style = style, color = Palette.Muted)
-    }
-}
-
-/** 当前模式一句话：「无线 + 有线」或「只用数据线」，后面接开着的自动连接选项。 */
-@Composable
-internal fun modeSummary(prefs: WirelessPreferences): String {
-    if (prefs.wiredOnly) return stringResource(R.string.home_mode_wired_only)
-    val parts = mutableListOf(stringResource(R.string.home_mode_both))
-    if (prefs.connectOnBluetooth) parts += stringResource(R.string.home_mode_connect_on_bt)
-    return parts.joinToString(" · ")
 }

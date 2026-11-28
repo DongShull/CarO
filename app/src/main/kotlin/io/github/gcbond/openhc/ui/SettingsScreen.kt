@@ -12,12 +12,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -30,8 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -95,16 +93,17 @@ internal fun SettingsScreen(
     ) {
         val compact = maxHeight < Dimens.CompactHeight
         val rail = maxWidth >= RAIL_MIN
+        val narrowBack = maxWidth < 460.dp
+        var selected by rememberSaveable { mutableStateOf(SettingsCategory.PICTURE) }
+        val detailScroll = rememberScrollState()
+        LaunchedEffect(selected) {
+            detailScroll.scrollTo(0)
+        }
         val content: @Composable (SettingsCategory) -> Unit = { category ->
             CategoryContent(category, settings, screen, systemBluetoothAddress, wireless)
         }
         CompositionLocalProvider(LocalCompact provides compact) {
             if (rail) {
-                var selected by rememberSaveable { mutableStateOf(SettingsCategory.PICTURE) }
-                val detailScroll = rememberScrollState()
-                LaunchedEffect(selected) {
-                    detailScroll.scrollTo(0)
-                }
                 Row(Modifier.fillMaxSize()) {
                     SettingsSidebar(
                         selected = selected,
@@ -161,7 +160,12 @@ internal fun SettingsScreen(
                 ) {
                     TopBar(
                         start = {
-                            TopBarButton(stringResource(R.string.action_back), onBack, glyph = Glyphs.Back)
+                            TopBarButton(
+                                text = stringResource(R.string.action_back),
+                                onClick = onBack,
+                                glyph = Glyphs.Back,
+                                iconOnly = narrowBack,
+                            )
                             PageTitle(stringResource(R.string.settings_title))
                         },
                         end = {
@@ -170,26 +174,51 @@ internal fun SettingsScreen(
                         },
                         modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
                     )
-                    Text(
-                        stringResource(R.string.settings_apply_hint),
-                        style = UiType.footer(compact),
-                        color = Palette.Muted,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                    LazyColumn(
-                        modifier = Modifier
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = if (compact) 10.dp else 14.dp)
+                            .horizontalScroll(rememberScrollState())
+                            .selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (category in SettingsCategory.visibleEntries()) {
+                            CompactCategoryPill(
+                                category = category,
+                                selected = category == selected,
+                                compact = compact,
+                                onClick = { selected = category },
+                            )
+                        }
+                    }
+                    Column(
+                        Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .padding(top = 12.dp),
-                        contentPadding = PaddingValues(bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
+                            .verticalScroll(detailScroll)
+                            .padding(top = if (compact) 12.dp else 16.dp, bottom = if (compact) 14.dp else 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
                     ) {
-                        items(SettingsCategory.visibleEntries(), key = { it.ordinal }) { category ->
-                            content(category)
+                        val subtitleText = if (selected == SettingsCategory.CREDITS) {
+                            stringResource(selected.subtitle)
+                        } else {
+                            stringResource(selected.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
                         }
-                        item(key = "footer") {
-                            NarrowVersionFooter()
+                        Text(
+                            text = subtitleText,
+                            style = UiType.footer(compact),
+                            color = Palette.Muted,
+                            modifier = Modifier.padding(horizontal = 2.dp),
+                        )
+                        AnimatedContent(
+                            targetState = selected,
+                            modifier = Modifier.fillMaxWidth(),
+                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
+                            label = "settings_category_narrow",
+                        ) { category ->
+                            CompositionLocalProvider(LocalGroupTitles provides false) { content(category) }
                         }
+                        NarrowVersionFooter()
                     }
                 }
             }
@@ -443,6 +472,64 @@ private fun NavItem(category: SettingsCategory, selected: Boolean, onClick: () -
             color = textColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 竖屏 / 窄屏顶部分类胶囊标签：与左侧栏同套配色与图标，横滑切换各设置分类。 */
+@Composable
+private fun CompactCategoryPill(
+    category: SettingsCategory,
+    selected: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = CircleShape
+    val interactionSource = remember { MutableInteractionSource() }
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) Palette.NavSelected else Palette.Card,
+        animationSpec = tween(160),
+        label = "pill_bg",
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) Palette.Accent else Palette.Muted,
+        animationSpec = tween(160),
+        label = "pill_icon",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) Palette.NavSelectedText else Palette.Text2,
+        animationSpec = tween(160),
+        label = "pill_text",
+    )
+    Row(
+        Modifier
+            .heightIn(min = if (compact) 36.dp else 40.dp)
+            .pressScale(interactionSource, pressedScale = 0.96f)
+            .clip(shape)
+            .background(bgColor)
+            .dpadFocusRing(shape)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Icon(
+            category.glyph(),
+            contentDescription = null,
+            tint = iconColor,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            stringResource(category.label),
+            style = UiType.action(compact).copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+            color = textColor,
+            maxLines = 1,
         )
     }
 }

@@ -186,12 +186,38 @@ internal fun AppMark(modifier: Modifier = Modifier) {
     }
 }
 
-/** 顶栏的「设置」「返回」：简洁圆角胶囊按钮，带按压微缩反馈。 */
+/** 顶栏的「设置」「返回」：简洁圆角胶囊按钮，窄屏可收为圆形图标按钮，带按压微缩反馈。 */
 @Composable
-internal fun TopBarButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, glyph: ImageVector? = null) {
+internal fun TopBarButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    glyph: ImageVector? = null,
+    iconOnly: Boolean = false,
+) {
     val compact = LocalCompact.current
     val shape = RoundedCornerShape(percent = 50)
     val interactionSource = remember { MutableInteractionSource() }
+    if (iconOnly && glyph != null) {
+        Box(
+            modifier
+                .size(if (compact) 38.dp else 42.dp)
+                .pressScale(interactionSource, pressedScale = 0.94f)
+                .clip(CircleShape)
+                .background(Palette.Button)
+                .dpadFocusRing(CircleShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClick = onClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(glyph, contentDescription = text, tint = Palette.ButtonText, modifier = Modifier.size(19.dp))
+        }
+        return
+    }
     Row(
         modifier
             .heightIn(min = if (compact) 40.dp else 44.dp)
