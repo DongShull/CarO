@@ -164,7 +164,10 @@ internal fun SettingsScreen(
                             TopBarButton(stringResource(R.string.action_back), onBack, glyph = Glyphs.Back)
                             PageTitle(stringResource(R.string.settings_title))
                         },
-                        end = { ThemeToggle() },
+                        end = {
+                            HostNetworkBadge()
+                            ThemeToggle()
+                        },
                         modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
                     )
                     Text(
@@ -310,7 +313,13 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
             }
         }
         Spacer(Modifier.width(16.dp))
-        ThemeToggle()
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            HostNetworkBadge()
+            ThemeToggle()
+        }
     }
 }
 

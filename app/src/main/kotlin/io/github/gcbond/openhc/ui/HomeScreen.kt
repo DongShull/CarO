@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -38,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +76,8 @@ import io.github.gcbond.openhc.settings.ClarityPreferences
 import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
+import io.github.gcbond.openhc.update.AppUpdater
+import io.github.gcbond.openhc.update.UpdateState
 import io.github.gcbond.openhc.wifi.CarHotspotAutoPreferences
 import io.github.gcbond.openhc.wireless.AutoHold
 import io.github.gcbond.openhc.wireless.WirelessNotice
@@ -255,6 +259,7 @@ private fun HomeTopBar(
             }
         },
         end = {
+            HostNetworkBadge()
             ThemeToggle()
             TopBarButton(stringResource(R.string.action_settings), onOpenSettings, glyph = Glyphs.Gear)
         },
@@ -897,6 +902,10 @@ private fun TierBars(level: Int, total: Int) {
 @Composable
 private fun MoreSettingsStrip(scalePercent: Int, onClick: () -> Unit) {
     val compact = LocalCompact.current
+    val updateState by AppUpdater.state.collectAsState()
+    val hasUpdate = updateState is UpdateState.Available ||
+        updateState is UpdateState.Downloading ||
+        updateState is UpdateState.ReadyToInstall
     val shape = RoundedCornerShape(Dimens.SubCardRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val hint = if (scalePercent != 100) {
@@ -938,12 +947,52 @@ private fun MoreSettingsStrip(scalePercent: Int, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Text(
-            stringResource(R.string.home_version, BuildConfig.VERSION_NAME),
-            style = UiType.footer(compact),
-            color = Palette.Muted,
-            maxLines = 1,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (hasUpdate) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Palette.UpdateDot),
+                )
+            }
+            Box(contentAlignment = Alignment.CenterEnd) {
+                Text(
+                    stringResource(R.string.home_version, BuildConfig.VERSION_NAME),
+                    style = UiType.footer(compact).copy(
+                        fontWeight = if (hasUpdate) FontWeight.Medium else FontWeight.Normal,
+                    ),
+                    color = if (hasUpdate) Palette.Text else Palette.Muted,
+                    maxLines = 1,
+                    modifier = Modifier.padding(
+                        top = if (hasUpdate) 6.dp else 0.dp,
+                        end = if (hasUpdate) 38.dp else 0.dp,
+                    ),
+                )
+                if (hasUpdate) {
+                    val badgeText = when (updateState) {
+                        is UpdateState.ReadyToInstall -> stringResource(R.string.update_badge_ready)
+                        is UpdateState.Downloading -> stringResource(R.string.update_badge_downloading_indet)
+                        else -> stringResource(R.string.update_badge_available)
+                    }
+                    Text(
+                        text = badgeText,
+                        style = UiType.footer(true).copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(y = (-2).dp)
+                            .clip(CircleShape)
+                            .background(Palette.UpdateDot)
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+            }
+        }
         Icon(Glyphs.Chevron, contentDescription = null, tint = Palette.Muted, modifier = Modifier.size(16.dp))
     }
 }

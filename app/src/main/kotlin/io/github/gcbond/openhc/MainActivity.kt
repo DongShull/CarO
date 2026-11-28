@@ -36,6 +36,7 @@ import io.github.gcbond.openhc.connection.ConnectionController
 import io.github.gcbond.openhc.connection.DeviceInfo
 import io.github.gcbond.openhc.connection.Notice
 import io.github.gcbond.openhc.connection.Phase
+import io.github.gcbond.openhc.net.HostNetworkMonitor
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.net.VpnConsent
 import io.github.gcbond.openhc.platform.usb.PhoneUsbMode
@@ -124,6 +125,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         syncTheme()
+        HostNetworkMonitor.refresh(this, triggerUpdateIfOnline = true)
         CarHome.attach(this)
         measureNavigationBar()
     }
@@ -167,6 +169,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         settings = AppSettings(this)
         syncTheme()
+        HostNetworkMonitor.start(this)
         val identity = IdentityLoader.load(this)
         val actions = HomeActions(
             onStart = { requestStart(StartKind.START) },

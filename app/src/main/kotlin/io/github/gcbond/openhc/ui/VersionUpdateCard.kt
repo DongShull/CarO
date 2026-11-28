@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.net.HostNetworkMonitor
 import io.github.gcbond.openhc.update.AppUpdateLogic
 import io.github.gcbond.openhc.update.AppUpdateLogic.DownloadRoute
 import io.github.gcbond.openhc.update.AppUpdater
@@ -67,7 +68,9 @@ internal fun VersionUpdateCard(
     var showDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        AppUpdater.checkIfNeeded()
+        if (HostNetworkMonitor.state.value.isConnected) {
+            AppUpdater.checkIfNeeded()
+        }
     }
 
     val shape = RoundedCornerShape(Dimens.SubCardRadius)

@@ -117,6 +117,9 @@ internal object Palette {
     val Sun get() = Color(0xFFF59E0B)
     val Moon get() = Color(0xFFFBBF24)
 
+    /** 发现新版本小红点与右上角角标醒目红。 */
+    val UpdateDot get() = Color(0xFFFF3B30)
+
     /** 遥控器 / 方向键焦点高光框（触屏模式下不触发，仅非触屏焦点导航时显示）。 */
     val FocusRing get() = if (dark) Color(0xFFF8FAFC) else Color(0xFF007AFF)
 }

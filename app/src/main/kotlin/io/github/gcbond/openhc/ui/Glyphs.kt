@@ -63,6 +63,12 @@ internal object Glyphs {
             "M12 20.5l-1.4-1.3C5.6 14.7 3 12.2 3 8.9A4.9 4.9 0 0 1 7.9 4c1.6 0 3.2.8 4.1 2.1A5.0 5.0 0 0 1 16.1 4 4.9 4.9 0 0 1 21 8.9c0 3.3-2.6 5.8-7.6 10.3L12 20.5z",
         )
     }
+    /** 移动网络信号格图标（4G / 5G / 3G / 2G）。 */
+    val Signal by lazy { stroke("signal", "M4 19v-3 M9 19v-6 M14 19v-10 M19 19V5") }
+    /** 有线以太网拓扑图标。 */
+    val Ethernet by lazy { stroke("ethernet", "M9 3h6v5H9z M12 8v4 M5 12h14 M5 12v4 M19 12v4 M3 16h4v5H3z M17 16h4v5h-4z") }
+    /** 通用已联网地球图标。 */
+    val Globe by lazy { stroke("globe", "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M3 12h18 M12 3a13 13 0 0 1 0 18 M12 3a13 13 0 0 0 0 18") }
 
     private fun stroke(name: String, path: String): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)

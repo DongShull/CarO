@@ -4,6 +4,8 @@
 
     <!-- 和手机之间的 TCP/UDP（经 USB 网卡）。 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 仅用于感知宿主机自身联网状态（Wi-Fi / 4G / 5G / 以太网，跳过本应用 VPN 通道），以便有网时静默检查更新并展示网络徽章。 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 连接期间留在前台，切到后台不断（安卓 9 起要声明）。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- 投屏期间保持 CPU 与无线网卡低延迟唤醒，防止车机切后台或关屏听歌时 Wi-Fi 进省电休眠抖动断流。 -->
