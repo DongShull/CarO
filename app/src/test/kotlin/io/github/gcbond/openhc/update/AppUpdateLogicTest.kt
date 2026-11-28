@@ -101,6 +101,7 @@ class AppUpdateLogicTest {
               <entry>
                 <title>OpenHC 0.3.15（测试预发布版）</title>
                 <link rel="alternate" type="text/html" href="https://github.com/DongShull/OpenHC/releases/tag/v0.3.15"/>
+                <content type="html">&lt;h4&gt;✨ 新增功能&lt;/h4&gt;&lt;ul&gt;&lt;li&gt;按定位/时区太阳起落自动切换昼夜&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;📦 安装包校验清单&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;SHA256 boilerplate&lt;/li&gt;&lt;/ul&gt;</content>
               </entry>
               <entry>
                 <title>OpenHC 0.3.12</title>
@@ -118,6 +119,34 @@ class AppUpdateLogicTest {
             latest.apkUrl,
         )
         assertTrue(AppUpdateLogic.isUpdateAvailable("0.3.12", latest))
+        assertTrue(latest.notes.contains("✨ 新增功能"))
+        assertTrue(latest.notes.contains("• 按定位/时区太阳起落自动切换昼夜"))
+        assertFalse(latest.notes.contains("SHA256 boilerplate"))
+        assertEquals("按定位/时区太阳起落自动切换昼夜", AppUpdateLogic.firstChangeLine(latest.notes))
+    }
+
+    @Test
+    fun summarizesMarkdownNotesWithoutChecksumBoilerplate() {
+        val md = """
+            **测试预发布版（`0.3.14`）**
+            > 提示信息
+            ### 📌 本版新增改动
+            #### ✨ 新增功能
+            - **[theme]** switch auto theme by solar sunrise/sunset（[`b46ca63`](https://example.com)）
+            #### 🐛 问题修复
+            - **[theme]** fix visibility（[`95dfd5f`](https://example.com)）
+            <details><summary>历史</summary>
+            - old change
+            </details>
+            ### 📦 安装包校验清单
+            - **签名证书 SHA-256**：`1234`
+        """.trimIndent()
+        val summary = AppUpdateLogic.summarizeReleaseNotes(md)
+        assertTrue(summary.contains("✨ 新增功能"))
+        assertTrue(summary.contains("• [theme] switch auto theme by solar sunrise/sunset"))
+        assertTrue(summary.contains("🐛 问题修复"))
+        assertFalse(summary.contains("old change"))
+        assertFalse(summary.contains("签名证书"))
     }
 
     @Test

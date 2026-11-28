@@ -34,6 +34,11 @@ on:
         description: "可选：指定要构建发布的提交 SHA（供 release-kick 点火通道传入，留空取当前分支 HEAD）"
         required: false
         default: ""
+      include_credits:
+        description: "是否将设置页「诊断」下方的「开源致谢」页面打进安装包（false 时完全裁剪不编译进 APK）"
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -112,10 +117,23 @@ jobs:
         env:
           VER_NAME: ${{ steps.ver.outputs.version_name }}
           VER_CODE: ${{ steps.ver.outputs.version_code }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CREDITS: ${{ inputs.include_credits }}
+          VAR_CREDITS: ${{ vars.OPENHC_INCLUDE_CREDITS }}
         run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_CREDITS" ]; then
+            INCLUDE_CREDITS="$INPUT_CREDITS"
+          elif [ -n "$VAR_CREDITS" ]; then
+            INCLUDE_CREDITS="$VAR_CREDITS"
+          else
+            INCLUDE_CREDITS="true"
+          fi
+          echo "打包参数 openhc.includeCredits=$INCLUDE_CREDITS"
+          printf 'ℹ️ **打包配置**：设置页「开源致谢」页面 = `%s`\n\n' "$INCLUDE_CREDITS" >> "$GITHUB_STEP_SUMMARY"
           ./gradlew --console=plain \
             "-Popenhc.versionName=$VER_NAME" \
             "-Popenhc.versionCode=$VER_CODE" \
+            "-Popenhc.includeCredits=$INCLUDE_CREDITS" \
             check assembleRelease assembleDebug
 
       - name: 清理临时签名与连接凭据

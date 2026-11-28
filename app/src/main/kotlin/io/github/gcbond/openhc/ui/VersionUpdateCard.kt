@@ -19,11 +19,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -175,6 +178,20 @@ internal fun VersionUpdateCard(
                         .background(Palette.Accent),
                 )
             }
+        }
+        val teaser = when (state) {
+            is UpdateState.Available -> AppUpdateLogic.firstChangeLine((state as UpdateState.Available).release.notes)
+            is UpdateState.Downloading -> AppUpdateLogic.firstChangeLine((state as UpdateState.Downloading).release.notes)
+            else -> ""
+        }
+        if (teaser.isNotEmpty()) {
+            Text(
+                text = teaser,
+                style = UiType.footer(true),
+                color = Palette.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 
@@ -467,25 +484,62 @@ private fun VersionUpdateDialog(
             Text(state.message, style = UiType.rowSummary(compact), color = Palette.Warn)
         }
 
-        // 更新日志预览
-        val notes = when (state) {
-            is UpdateState.Available -> state.release.notes
-            is UpdateState.Downloading -> state.release.notes
-            is UpdateState.ReadyToInstall -> state.release.notes
-            else -> ""
+        // 本次更新内容：有新版本、下载中、下载完成就绪及下载重试态全程展示，支持滚动阅读。
+        val activeRelease = when (state) {
+            is UpdateState.Available -> state.release
+            is UpdateState.Downloading -> state.release
+            is UpdateState.ReadyToInstall -> state.release
+            is UpdateState.Failed -> state.release
+            else -> null
         }
-        if (notes.isNotBlank()) {
+        if (activeRelease != null) {
             Spacer(Modifier.height(12.dp))
-            Text(
-                notes,
-                style = UiType.footer(compact),
-                color = Palette.Text2,
-                modifier = Modifier
+            val notesShape = RoundedCornerShape(12.dp)
+            Column(
+                Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Palette.SegmentBackground)
+                    .clip(notesShape)
+                    .background(Palette.CardElevated)
+                    .border(1.dp, Palette.CardBorder, notesShape)
                     .padding(12.dp),
-            )
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.update_dialog_changelog_title),
+                        style = UiType.footer(compact).copy(fontWeight = FontWeight.SemiBold),
+                        color = Palette.Text,
+                    )
+                    Text(
+                        text = "v${activeRelease.versionName}",
+                        style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
+                        color = Palette.Accent,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Palette.Tint)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+                val notesBody = activeRelease.notes.ifBlank {
+                    stringResource(R.string.update_dialog_changelog_empty)
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = if (compact) 128.dp else 176.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = notesBody,
+                        style = UiType.footer(compact),
+                        color = Palette.Text2,
+                    )
+                }
+            }
         }
     }
 }

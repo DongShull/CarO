@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_group_credits">开源致谢</string>
+    <string name="settings_subtitle_credits">致敬原作者、项目来历与开源协议说明</string>
+
+    <string name="credits_section_origin">致敬原作者与项目来历</string>
+    <string name="credits_origin_headline">基于上游开源项目 OpenHC 衍生构建</string>
+    <string name="credits_origin_author_line">原作者：GGBondLab · github.com/GGBondLab/OpenHC</string>
+    <string name="credits_license_badge">GPL-3.0</string>
+    <string name="credits_origin_body_1">本应用的核心互联协议、有线与无线投屏底座、加密认证及车机适配架构，全部源于原作者 GGBondLab 潜心研究并无私开源的 OpenHC 项目。没有原作者的开创性工作与代码共享，就不会有本分支的存在，在此向原作者致以诚挚感谢与敬意。</string>
+    <string name="credits_origin_body_2">当前安装包来自社区个人维护分支（DongShull/OpenHC），在完整保留原作者底层架构与开源协议的前提下，围绕车机座舱界面、太阳起落自动昼夜、通信延迟优化与大屏遥控器体验进行了持续打磨。</string>
+
+    <string name="credits_section_principles">开源承诺与边界说明</string>
+    <string name="credits_point_attribution_title">1. 饮水思源 · 完整保留原作者署名与 GPL-3.0 协议</string>
+    <string name="credits_point_attribution_body">本分支严格遵循 GNU GPL-3.0 开源协议，全部修改代码均公开透明，绝不隐藏或抹去上游来源；如需体验最纯粹的原版实现，欢迎随时前往原作者仓库支持与 Star。</string>
+    <string name="credits_point_upstream_title">2. 反哺上游 · 通用改进积极提交 PR，不做孤岛</string>
+    <string name="credits_point_upstream_body">本分支在通信性能、解码稳定性和界面交互上验证通过的通用改进，均会持续整理并向 GGBondLab/OpenHC 提交 Pull Request 回馈社区；若本分支存在独立改动导致的问题，请在本分支仓库反馈，切勿给原作者带来额外维护困扰。</string>
+    <string name="credits_point_noncommercial_title">3. 仅限个人学习研究 · 严禁商业售卖</string>
+    <string name="credits_point_noncommercial_body">本项目为非商业开源技术研究，永久免费开放源码，与华为、比亚迪等任何车企或手机厂商均无官方关联。</string>
+
+    <string name="credits_action_upstream">访问原作者仓库</string>
+    <string name="credits_action_fork">查看本分支仓库</string>
+    <string name="credits_action_license">查看 GPL-3.0 协议</string>
+    <string name="credits_no_browser">当前车机未安装可用浏览器，请用手机或电脑访问 GitHub</string>
+</resources>

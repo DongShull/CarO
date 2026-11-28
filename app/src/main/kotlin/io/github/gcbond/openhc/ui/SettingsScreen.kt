@@ -181,7 +181,7 @@ internal fun SettingsScreen(
                         contentPadding = PaddingValues(bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
                     ) {
-                        items(SettingsCategory.values(), key = { it.ordinal }) { category ->
+                        items(SettingsCategory.visibleEntries(), key = { it.ordinal }) { category ->
                             content(category)
                         }
                         item(key = "footer") {
@@ -260,7 +260,7 @@ private fun SettingsSidebar(
                 .selectableGroup(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (category in SettingsCategory.values()) {
+            for (category in SettingsCategory.visibleEntries()) {
                 NavItem(category, category == selected) { onSelect(category) }
             }
         }
@@ -294,8 +294,13 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val subtitleText = if (current == SettingsCategory.CREDITS) {
+                    stringResource(current.subtitle)
+                } else {
+                    stringResource(current.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
+                }
                 Text(
-                    stringResource(current.subtitle) + " · " + stringResource(R.string.settings_apply_hint),
+                    subtitleText,
                     style = UiType.rowSummary(compact),
                     color = Palette.Muted,
                     maxLines = 1,
@@ -317,6 +322,13 @@ private enum class SettingsCategory(val label: Int, val subtitle: Int) {
     AUDIO(R.string.settings_audio, R.string.settings_subtitle_audio),
     KEYS(R.string.settings_media_keys, R.string.settings_subtitle_keys),
     DIAGNOSTICS(R.string.settings_group_diagnostics, R.string.settings_subtitle_diagnostics),
+    CREDITS(CreditsPageFeature.labelRes, CreditsPageFeature.subtitleRes),
+    ;
+
+    companion object {
+        fun visibleEntries(): List<SettingsCategory> =
+            if (CreditsPageFeature.ENABLED) values().toList() else values().filter { it != CREDITS }
+    }
 }
 
 private fun SettingsCategory.glyph(): ImageVector = when (this) {
@@ -326,6 +338,7 @@ private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.AUDIO -> Glyphs.Speaker
     SettingsCategory.KEYS -> Glyphs.Wheel
     SettingsCategory.DIAGNOSTICS -> Glyphs.Document
+    SettingsCategory.CREDITS -> Glyphs.Heart
 }
 
 /** 一类设置的内容。 */
@@ -353,6 +366,7 @@ private fun CategoryContent(
         SettingsCategory.AUDIO -> AudioSettingsSection()
         SettingsCategory.KEYS -> MediaKeySettingsSection()
         SettingsCategory.DIAGNOSTICS -> DiagnosticsSettingsSection()
+        SettingsCategory.CREDITS -> CreditsPageFeature.Content()
     }
 }
 
@@ -426,14 +440,64 @@ private fun NavItem(category: SettingsCategory, selected: Boolean, onClick: () -
 
 @Composable
 private fun DetailFooter(compact: Boolean) {
-    Text(
-        stringResource(R.string.home_tagline),
-        style = UiType.footer(compact),
-        color = Palette.Muted,
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 16.dp, start = 4.dp),
-    )
+            .padding(top = if (compact) 16.dp else 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(Palette.Divider),
+        )
+        Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(18.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Palette.Accent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Glyphs.CarLink,
+                    contentDescription = null,
+                    tint = Palette.OnAccent,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+            Text(
+                text = stringResource(R.string.settings_footer_brand),
+                style = UiType.footer(compact).copy(fontWeight = FontWeight.Medium),
+                color = Palette.Text2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = stringResource(R.string.settings_footer_license),
+                style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
+                color = Palette.Positive,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Palette.PositiveBackground)
+                    .padding(horizontal = 8.dp, vertical = 1.dp),
+            )
+        }
+        Text(
+            text = stringResource(R.string.settings_footer_disclaimer),
+            style = UiType.footer(true),
+            color = Palette.Muted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 @Composable
@@ -447,12 +511,6 @@ private fun NarrowVersionFooter() {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         VersionUpdateCard(compact = compact)
-        Text(
-            stringResource(R.string.home_tagline),
-            style = UiType.footer(compact),
-            color = Palette.Muted,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        DetailFooter(compact = true)
     }
 }

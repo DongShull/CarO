@@ -56,6 +56,13 @@ internal object Glyphs {
         )
     }
     val Check by lazy { stroke("check", "M5 13l4 4L19 7") }
+    /** 开源致谢爱心图标。 */
+    val Heart by lazy {
+        stroke(
+            "heart",
+            "M12 20.5l-1.4-1.3C5.6 14.7 3 12.2 3 8.9A4.9 4.9 0 0 1 7.9 4c1.6 0 3.2.8 4.1 2.1A5.0 5.0 0 0 1 16.1 4 4.9 4.9 0 0 1 21 8.9c0 3.3-2.6 5.8-7.6 10.3L12 20.5z",
+        )
+    }
 
     private fun stroke(name: String, path: String): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)

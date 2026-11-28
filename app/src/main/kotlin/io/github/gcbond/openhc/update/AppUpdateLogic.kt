@@ -169,12 +169,13 @@ internal object AppUpdateLogic {
 
     /**
      * 解析 GitHub `releases.atom` XML（当 api.github.com 直连不可达且经 ghfast.top 回退时使用）。
-     * 按仓库固定发布规范拼接正式签名包 `OpenHC-<version>.apk` 与 `checksums.txt` 下载地址。
+     * 按仓库固定发布规范拼接正式签名包 `OpenHC-<version>.apk` 与 `checksums.txt` 下载地址，并提取更新日志。
      */
     fun parseLatestReleaseAtom(atomXml: String): ReleaseInfo? {
         val entryRegex = Regex("""<entry>([\s\S]*?)</entry>""")
         val linkTagRegex = Regex("""/releases/tag/([^"'<\s]+)""")
         val titleRegex = Regex("""<title[^>]*>(.*?)</title>""")
+        val contentRegex = Regex("""<content[^>]*>([\s\S]*?)</content>""")
         var best: ReleaseInfo? = null
 
         for (match in entryRegex.findAll(atomXml)) {
@@ -183,6 +184,8 @@ internal object AppUpdateLogic {
             val version = SemanticVersion.parse(tag) ?: continue
             val rawTitle = titleRegex.find(block)?.groupValues?.get(1)?.trim().orEmpty()
             val title = decodeXmlEntities(rawTitle).ifEmpty { "OpenHC $version" }
+            val rawContent = contentRegex.find(block)?.groupValues?.get(1).orEmpty()
+            val notes = summarizeHtmlReleaseNotes(rawContent)
             val apkName = "OpenHC-$version.apk"
             val baseDownload = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/download/$tag"
             val candidate = ReleaseInfo(
@@ -190,7 +193,7 @@ internal object AppUpdateLogic {
                 versionName = version.toString(),
                 tagName = tag,
                 title = title,
-                notes = "",
+                notes = notes,
                 htmlUrl = "$RELEASES_PAGE_URL/tag/$tag",
                 apkName = apkName,
                 apkUrl = "$baseDownload/$apkName",
@@ -219,7 +222,11 @@ internal object AppUpdateLogic {
         return null
     }
 
-    /** 精简 Release Markdown 说明为车机弹窗可读的几行纯文本摘要。 */
+    /**
+     * 精简 Release Markdown 说明为车机弹窗清晰可读的更新列表：
+     * - 去掉折叠的历史累计 `<details>` 块与文末「安装包校验清单」样板；
+     * - 保留本版新增/优化/修复分类小标题与条目，去掉 commit 链接噪声。
+     */
     fun summarizeReleaseNotes(rawMarkdown: String): String {
         if (rawMarkdown.isBlank()) return ""
         val withoutDetails = rawMarkdown.replace(Regex("""<details>[\s\S]*?</details>"""), "")
@@ -227,21 +234,67 @@ internal object AppUpdateLogic {
         for (raw in withoutDetails.lineSequence()) {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) continue
-            if (trimmed.startsWith(">") || trimmed.startsWith("|") || trimmed.startsWith("#")) continue
-            if (trimmed.startsWith("**完整代码对比**") || trimmed.startsWith("**测试预发布版")) continue
-            val cleaned = trimmed
+            if (trimmed.startsWith("### 📦") || trimmed.contains("安装包校验清单") || trimmed.startsWith("**完整代码对比**")) {
+                break
+            }
+            if (trimmed.startsWith(">") || trimmed.startsWith("|")) continue
+            if (trimmed.startsWith("**测试预发布版") || trimmed.startsWith("**正式版")) continue
+            if (trimmed.startsWith("### ")) continue
+            if (trimmed.startsWith("#### ")) {
+                val heading = trimmed.removePrefix("#### ").trim()
+                if (heading.isNotEmpty()) {
+                    lines += heading
+                    if (lines.size >= 14) break
+                }
+                continue
+            }
+            if (trimmed.startsWith("#")) continue
+
+            val isBullet = trimmed.startsWith("- ") || trimmed.startsWith("* ")
+            val body = if (isBullet) trimmed.substring(2).trim() else trimmed
+            val cleaned = body
                 .replace(Regex("""\[([^\]]+)]\([^)]+\)"""), "$1")
                 .replace("`", "")
                 .replace("**", "")
-                .replace(Regex("""（[0-9a-f]{7,}）$"""), "")
+                .replace(Regex("""[（(][0-9a-f]{7,}[）)]$"""), "")
                 .trim()
             if (cleaned.isNotEmpty()) {
-                lines += cleaned
-                if (lines.size >= 5) break
+                lines += if (isBullet) "• $cleaned" else cleaned
+                if (lines.size >= 14) break
             }
         }
-        return lines.joinToString("\n").take(320)
+        return lines.joinToString("\n").take(900)
     }
+
+    /** 提取更新日志里的首条实际变更说明（用于侧边栏卡片单行预览）。 */
+    fun firstChangeLine(notes: String): String {
+        if (notes.isBlank()) return ""
+        val bullet = notes.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("• ") }
+            ?.removePrefix("• ")
+            ?.trim()
+        if (!bullet.isNullOrEmpty()) return bullet
+        return notes.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+    }
+
+    private fun summarizeHtmlReleaseNotes(rawHtml: String): String {
+        if (rawHtml.isBlank()) return ""
+        val decoded = decodeXmlEntities(rawHtml)
+        val withoutDetails = decoded.replace(Regex("""<details[\s\S]*?</details>""", RegexOption.IGNORE_CASE), "")
+        val withoutTables = withoutTablesBlock(withoutDetails)
+        val asMarkdown = withoutTables
+            .replace(Regex("""<h3[^>]*>""", RegexOption.IGNORE_CASE), "\n### ")
+            .replace(Regex("""<h4[^>]*>""", RegexOption.IGNORE_CASE), "\n#### ")
+            .replace(Regex("""<li[^>]*>""", RegexOption.IGNORE_CASE), "\n- ")
+            .replace(Regex("""<blockquote[^>]*>[\s\S]*?</blockquote>""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""<br\s*/?>|</p>|</div>|</li>|</h3>|</h4>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("""<[^>]+>"""), "")
+        return summarizeReleaseNotes(asMarkdown)
+    }
+
+    private fun withoutTablesBlock(html: String): String =
+        html.replace(Regex("""<table[\s\S]*?</table>""", RegexOption.IGNORE_CASE), "")
 
     private fun decodeXmlEntities(text: String): String = text
         .replace("&amp;", "&")
@@ -249,4 +302,5 @@ internal object AppUpdateLogic {
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
 }

@@ -39,6 +39,18 @@ val identityDir: File? = (
 val overrideVersionName: String? = providers.gradleProperty("openhc.versionName").orNull?.takeIf { it.isNotBlank() }
 val overrideVersionCode: Int? = providers.gradleProperty("openhc.versionCode").orNull?.toIntOrNull()
 
+// 是否将设置页「诊断」下方的「开源致谢」页面打进安装包：
+// 可由 GitHub Actions 参数（-Popenhc.includeCredits=true/false）或环境变量 OPENHC_INCLUDE_CREDITS 控制，默认 true。
+// 设为 false 时通过 Gradle sourceSet 彻底剔除源码与字符串资源，包内不包含该页面。
+val includeCreditsPage: Boolean = (
+    providers.gradleProperty("openhc.includeCredits").orNull
+        ?: providers.environmentVariable("OPENHC_INCLUDE_CREDITS").orNull
+    )
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?.equals("true", ignoreCase = true)
+    ?: true
+
 android {
     namespace = "io.github.gcbond.openhc"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -56,6 +68,12 @@ android {
     sourceSets {
         getByName("main") {
             identityDir?.let { assets.srcDir(it) }
+            if (includeCreditsPage) {
+                kotlin.srcDir("src/creditsEnabled/kotlin")
+                res.srcDir("src/creditsEnabled/res")
+            } else {
+                kotlin.srcDir("src/creditsDisabled/kotlin")
+            }
         }
     }
 
