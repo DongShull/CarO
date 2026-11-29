@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.SystemIntents
 import io.github.gcbond.openhc.diagnostics.DiagnosticsExport
 import io.github.gcbond.openhc.diagnostics.DiagnosticsLanShareLogic
 import io.github.gcbond.openhc.diagnostics.DiagnosticsLanShareServer
@@ -62,7 +63,6 @@ import io.github.gcbond.openhc.diagnostics.DiagnosticsReport
 import io.github.gcbond.openhc.diagnostics.LanShareState
 import io.github.gcbond.openhc.diagnostics.LiveLogBuffer
 import io.github.gcbond.openhc.diagnostics.LogRecorder
-import io.github.gcbond.openhc.update.AppUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -333,7 +333,7 @@ private fun LiveLogRow() {
                     ActionButton(
                         text = stringResource(R.string.settings_diag_open_files),
                         onClick = {
-                            if (!AppUpdater.openFileManager(context)) {
+                            if (!SystemIntents.openFileManager(context)) {
                                 Toast.makeText(
                                     context,
                                     context.getString(R.string.update_no_file_manager, notice.savedLocation),

@@ -52,6 +52,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.SystemIntents
 import io.github.gcbond.openhc.net.HostNetworkMonitor
 import io.github.gcbond.openhc.update.AppUpdateLogic
 import io.github.gcbond.openhc.update.AppUpdateLogic.DownloadRoute
@@ -609,7 +610,7 @@ private fun VersionUpdateDialog(
                         text = stringResource(R.string.update_action_open_file_manager),
                         kind = ActionKind.PRIMARY,
                         onClick = {
-                            if (!AppUpdater.openFileManager(context)) {
+                            if (!SystemIntents.openFileManager(context)) {
                                 Toast.makeText(
                                     context,
                                     context.getString(R.string.update_no_file_manager, exportedPath),

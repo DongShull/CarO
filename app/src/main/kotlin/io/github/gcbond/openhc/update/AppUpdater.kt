@@ -1,9 +1,7 @@
 package io.github.gcbond.openhc.update
 
 import android.annotation.TargetApi
-import android.app.DownloadManager
 import android.app.PendingIntent
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
@@ -18,6 +16,7 @@ import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import io.github.gcbond.openhc.BuildConfig
+import io.github.gcbond.openhc.SystemIntents
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.update.AppUpdateLogic.CheckFormat
 import io.github.gcbond.openhc.update.AppUpdateLogic.DownloadRoute
@@ -98,16 +97,6 @@ internal object AppUpdater {
     private const val MAX_REDIRECTS = 6
     private const val PROGRESS_INTERVAL_MS = 120L
     private const val MAX_META_BYTES = 512 * 1024
-
-    /** 常见比亚迪 DiLink 与安卓车机自带文件管理器包名（按车机优先顺序尝试）。 */
-    private val FILE_MANAGER_PACKAGES = listOf(
-        "com.byd.filemanager",
-        "com.byd.filebrowser",
-        "com.byd.file",
-        "com.android.fileexplorer",
-        "com.android.documentsui",
-        "com.google.android.documentsui",
-    )
 
     private val channelConfig: AppUpdateLogic.ChannelConfig = AppUpdateLogic.parseChannelConfig(
         repo = BuildConfig.UPDATE_REPO,
@@ -316,45 +305,6 @@ internal object AppUpdater {
         }
     }
 
-    /** 一键打开车机自带「文件管理」或系统「下载」界面，方便用户直接点击已导出的 APK。 */
-    fun openFileManager(context: Context): Boolean {
-        val pm = context.packageManager
-        for (pkg in FILE_MANAGER_PACKAGES) {
-            val launch = try {
-                pm.getLaunchIntentForPackage(pkg)
-            } catch (_: Exception) {
-                null
-            } ?: continue
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try {
-                context.startActivity(launch)
-                Log.i(TAG, "已打开文件管理器：$pkg")
-                return true
-            } catch (_: Exception) {
-                // 尝试下一个候选
-            }
-        }
-        val fallbackIntents = listOf(
-            Intent(DownloadManager.ACTION_VIEW_DOWNLOADS),
-            Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload"), "vnd.android.document/directory")
-            },
-        )
-        for (intent in fallbackIntents) {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try {
-                if (intent.resolveActivity(pm) != null) {
-                    context.startActivity(intent)
-                    Log.i(TAG, "已打开系统下载视图：${intent.action}")
-                    return true
-                }
-            } catch (_: Exception) {
-                // 尝试下一个候选
-            }
-        }
-        return false
-    }
-
     internal fun onSessionConfirmationLaunched() {
         sessionInstalling.set(false)
         updateReadyState { it.copy(installingViaSession = false) }
@@ -366,15 +316,8 @@ internal object AppUpdater {
     }
 
     /** 用系统浏览器打开 GitHub Releases 页面；无浏览器车机返回 false。 */
-    fun openReleasesPage(context: Context, url: String = channelConfig.releasesPageUrl): Boolean = try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-        true
-    } catch (_: ActivityNotFoundException) {
-        false
-    } catch (_: SecurityException) {
-        false
-    }
+    fun openReleasesPage(context: Context, url: String = channelConfig.releasesPageUrl): Boolean =
+        SystemIntents.openUrl(context, url)
 
     private fun tryStartInstallerIntent(context: Context, intent: Intent, uri: Uri, label: String): Boolean {
         val pm = context.packageManager

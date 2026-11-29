@@ -1,0 +1,435 @@
+package io.github.gcbond.openhc.ui
+
+import android.content.ActivityNotFoundException
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.connection.ConnectionUiState
+import io.github.gcbond.openhc.connection.Notice
+import io.github.gcbond.openhc.connection.Phase
+import io.github.gcbond.openhc.connection.Step
+import io.github.gcbond.openhc.startup.BootStart
+import io.github.gcbond.openhc.startup.BootStartPolicy
+import io.github.gcbond.openhc.wireless.AutoHold
+import io.github.gcbond.openhc.wireless.WirelessNotice
+import io.github.gcbond.openhc.wireless.WirelessPhase
+import io.github.gcbond.openhc.wireless.WirelessStep
+import io.github.gcbond.openhc.wireless.WirelessUiState
+
+/**
+ * 主控卡片：「车机 × 手机互联视觉主舞台」与核心操作按钮，横竖屏统一使用同一套座舱主视觉；扫码时全宽展示。
+ */
+@Composable
+internal fun PrimaryCockpitCard(
+    wired: ConnectionUiState,
+    wireless: WirelessUiState,
+    identityLoaded: Boolean,
+    wiredOnly: Boolean,
+    plugged: Boolean,
+    actions: HomeActions,
+    wirelessActions: WirelessActions,
+    onShowProjection: () -> Unit,
+    fillHeight: Boolean,
+    wide: Boolean,
+    modifier: Modifier,
+) {
+    CardBox(modifier) {
+        when {
+            wired.phase != Phase.IDLE -> {
+                val warning = wired.phase == Phase.USB_DEBUGGING_ON || wired.phase == Phase.REPLUG_REQUIRED ||
+                    wired.step == Step.PHONE_SWITCH_SLOW
+                val projecting = wired.phase == Phase.PROJECTING
+                val mode = when {
+                    warning -> TotemMode.WARNING
+                    projecting -> TotemMode.PROJECTING
+                    wired.phase == Phase.STOPPING -> TotemMode.IDLE
+                    else -> TotemMode.CONNECTING
+                }
+                val stepIndex = wiredStepIndex(wired)
+                Hero(
+                    fillHeight,
+                    top = {
+                        StatusHead(
+                            mode = mode,
+                            wired = true,
+                            title = phaseTitle(wired.phase),
+                            titleColor = if (warning) Palette.Warn else Palette.Text,
+                            stepIndex = stepIndex,
+                        )
+                    },
+                    body = { WiredBody(wired, warning) },
+                    buttons = { WiredButtons(wired, actions, onShowProjection) },
+                )
+            }
+            wireless.phase != WirelessPhase.IDLE -> {
+                val qr = wireless.qrCode.takeIf { wireless.phase == WirelessPhase.WAITING_FOR_SCAN }
+                if (qr != null) {
+                    WirelessScanContent(wireless, qr, wirelessActions, fillHeight, wide)
+                } else {
+                    val projecting = wireless.phase == WirelessPhase.PROJECTING
+                    val mode = when {
+                        projecting -> TotemMode.PROJECTING
+                        wireless.phase == WirelessPhase.STOPPING -> TotemMode.IDLE
+                        else -> TotemMode.CONNECTING
+                    }
+                    val stepIndex = wirelessStepIndex(wireless)
+                    Hero(
+                        fillHeight,
+                        top = {
+                            StatusHead(
+                                mode = mode,
+                                wired = false,
+                                title = wirelessPhaseTitle(wireless),
+                                titleColor = Palette.Text,
+                                stepIndex = stepIndex,
+                            )
+                        },
+                        body = { WirelessStatusBody(wireless) },
+                        buttons = { WirelessActiveButtons(wireless, wirelessActions) },
+                    )
+                }
+            }
+            else -> {
+                val primaryFocus = remember { FocusRequester() }
+                val view = LocalView.current
+                LaunchedEffect(wiredOnly, plugged, identityLoaded) {
+                    if (!view.isInTouchMode) {
+                        runCatching { primaryFocus.requestFocus() }
+                    }
+                }
+                Hero(
+                    fillHeight,
+                    top = {
+                        CockpitIdleHero(wiredOnly, plugged)
+                    },
+                    body = {
+                        if (!wiredOnly && wireless.autoHold != AutoHold.READY) {
+                            WirelessIdleLines(wireless)
+                        }
+                    },
+                    buttons = {
+                        IdleButtons(wired, wireless, identityLoaded, wiredOnly, plugged, actions, wirelessActions, primaryFocus)
+                    },
+                    buttonsFirst = true,
+                )
+            }
+        }
+    }
+}
+
+/** 宽屏双栏左卡空闲主视觉：极简车机 × 手机矢量互联图腾 + 大号干脆标题 + 单行引导。 */
+@Composable
+private fun CockpitIdleHero(wiredOnly: Boolean, plugged: Boolean) {
+    val compact = LocalCompact.current
+    CockpitLinkTotem(
+        mode = if (plugged) TotemMode.PLUGGED_READY else TotemMode.IDLE,
+        wired = wiredOnly || plugged,
+    )
+    Text(
+        stringResource(R.string.home_connect_title),
+        style = UiType.cardTitle(compact),
+        color = Palette.Text,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
+    )
+    Text(
+        stringResource(if (wiredOnly) R.string.home_hero_subtitle_wired else R.string.home_hero_subtitle_both),
+        style = UiType.cardText(compact),
+        color = Palette.Text2,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .widthIn(max = 380.dp)
+            .padding(top = 6.dp),
+    )
+}
+
+/** 无线连接当前所处的三段进度（-1 表示不显示进度条）。 */
+private fun wirelessStepIndex(state: WirelessUiState): Int = when (state.phase) {
+    WirelessPhase.PREPARING -> 0
+    WirelessPhase.CONNECTING -> when (state.step) {
+        WirelessStep.BLUETOOTH_HANDSHAKE,
+        WirelessStep.WAITING_AUTH,
+        WirelessStep.CONFIRM_ON_PHONE,
+        WirelessStep.AUTH_PAIRING,
+        WirelessStep.AUTH_TRUSTED,
+        null,
+        -> 0
+        WirelessStep.NEGOTIATING_WIFI,
+        WirelessStep.SENDING_NETWORK,
+        WirelessStep.WAITING_PHONE_JOIN,
+        WirelessStep.WIFI_HANDSHAKE,
+        WirelessStep.DEVICE_SESSION,
+        -> 1
+        WirelessStep.WAITING_PROJECTION,
+        WirelessStep.NEGOTIATING_PROJECTION,
+        -> 2
+    }
+    else -> -1
+}
+
+/** 有线连接当前所处的三段进度（-1 表示不显示进度条）。 */
+private fun wiredStepIndex(state: ConnectionUiState): Int = when (state.phase) {
+    Phase.PREPARING, Phase.WAITING_USB_PERMISSION, Phase.CONFIRM_ON_PHONE, Phase.PAIRING -> 0
+    Phase.CONNECTING -> when (state.step) {
+        Step.OPENING_NETWORK, Step.WAITING_PHONE_LINK, Step.HANDSHAKE, Step.WAITING_AUTH, Step.AUTHENTICATING, null -> 1
+        Step.DEVICE_SESSION, Step.WAITING_PROJECTION, Step.NEGOTIATING -> 2
+        else -> 0
+    }
+    else -> -1
+}
+
+/**
+ * 居中的一屏：[top]（互联图腾和状态，或两种连法），[body]（说明），[buttons]。[buttonsFirst] 时按钮紧跟在 [top] 下面、
+ * 说明放最后（空闲时「开始连接」要显眼）。[fillHeight] 时在卡片里上下居中，内容多了能滚动。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ColumnScope.Hero(
+    fillHeight: Boolean,
+    top: @Composable ColumnScope.() -> Unit,
+    body: @Composable ColumnScope.() -> Unit,
+    buttons: @Composable () -> Unit,
+    buttonsFirst: Boolean = false,
+) {
+    val compact = LocalCompact.current
+    val gap = if (compact) 14.dp else 22.dp
+    val buttonRow: @Composable () -> Unit = {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) { buttons() }
+    }
+    val content: @Composable ColumnScope.() -> Unit = {
+        top()
+        Spacer(Modifier.height(gap))
+        CompositionLocalProvider(LocalCenteredText provides true) {
+            if (buttonsFirst) {
+                buttonRow()
+                Spacer(Modifier.height(gap / 2))
+                body()
+            } else {
+                body()
+                Spacer(Modifier.height(gap))
+                buttonRow()
+            }
+        }
+    }
+    if (fillHeight) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = maxHeight),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                content = content,
+            )
+        }
+    } else {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            content = content,
+        )
+    }
+}
+
+/** 进行中的状态：动态车机×手机互联图腾、标题、可选三步连接进度条。 */
+@Composable
+private fun StatusHead(
+    mode: TotemMode,
+    wired: Boolean,
+    title: String,
+    titleColor: Color,
+    stepIndex: Int,
+) {
+    val compact = LocalCompact.current
+    CockpitLinkTotem(mode = mode, wired = wired)
+    Text(
+        title,
+        style = UiType.cardTitle(compact),
+        color = titleColor,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(top = if (compact) 10.dp else 14.dp),
+    )
+    if (stepIndex in 0..2) {
+        ConnectionStepBar(
+            steps = listOf(
+                stringResource(R.string.home_step_handshake),
+                stringResource(R.string.home_step_channel),
+                stringResource(R.string.home_step_projection),
+            ),
+            activeStep = stepIndex,
+            modifier = Modifier.padding(top = if (compact) 12.dp else 18.dp),
+        )
+    }
+}
+
+/**
+ * 空闲时要车主注意的事，放在卡片上方的琥珀色提示条里：上次连接为什么结束、为什么开始不了、自动连接缺什么、
+ * 比亚迪更新后后台启动放行提醒（缺的能直接去处理时带一个按钮）。连接进行中这些写在卡片里。
+ */
+@Composable
+internal fun HomeBanners(
+    wired: ConnectionUiState,
+    wireless: WirelessUiState,
+    wiredOnly: Boolean,
+    bootEnabled: Boolean,
+    actions: WirelessActions,
+    modifier: Modifier,
+) {
+    if (wired.phase != Phase.IDLE || wireless.phase != WirelessPhase.IDLE) return
+    val wiredNotice = wired.notice?.let { noticeText(it) }
+    val wirelessNotice = wireless.notice?.takeUnless { wiredOnly || it == WirelessNotice.WiredOnly }?.let { wirelessNoticeText(it) }
+    // 缺身份参数由上面的身份提示卡片说，不重复。
+    val hold = wireless.autoHold?.takeIf { !wiredOnly && it.needsAction() && it != AutoHold.IDENTITY_MISSING }
+    val holdText = hold?.let { wirelessAutoHoldText(it) }
+    val context = LocalContext.current
+    val bydAutostart = remember(context) { BootStart.bydAutostartIntent(context) }
+    val bootMissingNotice = if (
+        bootEnabled &&
+        bydAutostart != null &&
+        !BootStartPolicy.bootSeenSinceInstall(BootStart.lastRecord(context), BootStart.installedAtMillis(context))
+    ) {
+        stringResource(R.string.home_banner_byd_autostart)
+    } else {
+        null
+    }
+    if (wiredNotice == null && wirelessNotice == null && holdText == null && bootMissingNotice == null) return
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        wiredNotice?.let { WarnBanner(it) }
+        wirelessNotice?.let { WarnBanner(it) }
+        if (bootMissingNotice != null && bydAutostart != null) {
+            val noSettingsPage = stringResource(R.string.settings_boot_no_settings_page)
+            WarnBanner(
+                bootMissingNotice,
+                action = stringResource(R.string.home_banner_byd_autostart_action),
+                onAction = {
+                    val opened = listOf(bydAutostart, BootStart.appDetailsIntent(context)).any { intent ->
+                        try {
+                            context.startActivity(intent)
+                            true
+                        } catch (_: ActivityNotFoundException) {
+                            false
+                        }
+                    }
+                    if (!opened) Toast.makeText(context, noSettingsPage, Toast.LENGTH_LONG).show()
+                },
+            )
+        }
+        if (hold != null && holdText != null) {
+            val (label, onAction) = when (hold) {
+                AutoHold.OVERLAY_MISSING, AutoHold.UI_NOT_SHOWN, AutoHold.BLUETOOTH_ADDRESS_MISSING ->
+                    stringResource(R.string.home_banner_open_settings) to actions.onOpenSettings
+                AutoHold.BLUETOOTH_OFF -> stringResource(R.string.wireless_action_enable_bt) to actions.onEnableBluetooth
+                AutoHold.PERMISSIONS_MISSING -> stringResource(R.string.wireless_action_grant) to actions.onStart
+                else -> null to null
+            }
+            WarnBanner(holdText, action = label, onAction = onAction)
+        }
+    }
+}
+
+@Composable
+private fun IdleButtons(
+    wired: ConnectionUiState,
+    wireless: WirelessUiState,
+    identityLoaded: Boolean,
+    wiredOnly: Boolean,
+    plugged: Boolean,
+    actions: HomeActions,
+    wirelessActions: WirelessActions,
+    primaryFocus: FocusRequester,
+) {
+    val primaryModifier = Modifier.focusRequester(primaryFocus)
+    when {
+        wired.notice == Notice.VpnConsentRequired ->
+            PillButton(stringResource(R.string.action_grant_vpn), actions.onGrantVpn, modifier = primaryModifier, wide = true)
+        wired.notice is Notice.TrustStoreCorrupt ->
+            PillButton(stringResource(R.string.action_reset_trust), actions.onResetTrustStore, modifier = primaryModifier, wide = true)
+        else -> {
+            // 手机插着却没在连（点过停止、还没同意 VPN 授权、插线时界面没开）：给一个连它的按钮，不用拔了重插。
+            if (plugged) {
+                PillButton(
+                    stringResource(R.string.home_connect_plugged),
+                    actions.onStart,
+                    modifier = if (wiredOnly) primaryModifier else Modifier,
+                    primary = wiredOnly,
+                    wide = wiredOnly,
+                    glyph = Glyphs.Plug,
+                )
+            }
+            if (!wiredOnly) WirelessIdleButtons(wireless, identityLoaded, wirelessActions, primaryModifier)
+        }
+    }
+}
+
+/** 有线连接中的正文：现在在做什么，配对时一排连接码，要注意的事。 */
+@Composable
+private fun WiredBody(state: ConnectionUiState, warning: Boolean) {
+    val compact = LocalCompact.current
+    BodyText(phaseHint(state), if (warning) Palette.Warn else Palette.Text2)
+    val pin = state.pinCode
+    if (state.phase == Phase.PAIRING && pin != null) {
+        BoxWithConstraints(
+            Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxWidth()
+                .padding(top = 14.dp),
+        ) {
+            val (box, gap) = QrPinLayout.pinRow(
+                maxWidth.value,
+                pin.length,
+                if (compact) QrPinLayout.PIN_BOX_COMPACT else QrPinLayout.PIN_BOX,
+            )
+            PinBoxes(pin, box.dp, gap.dp, Modifier.fillMaxWidth(), description = stringResource(R.string.home_pin_description, pin))
+        }
+    }
+    state.notice?.let { Line(noticeText(it), Palette.Warn) }
+}
+
+@Composable
+private fun WiredButtons(state: ConnectionUiState, actions: HomeActions, onShowProjection: () -> Unit) {
+    if (state.phase == Phase.PROJECTING) {
+        PillButton(stringResource(R.string.action_show_projection), onShowProjection, glyph = Glyphs.Monitor)
+    }
+    if (state.phase == Phase.REPLUG_REQUIRED) {
+        PillButton(stringResource(R.string.action_retry_now), actions.onRetryNow, primary = false)
+    }
+    PillButton(
+        stringResource(R.string.action_stop),
+        actions.onStop,
+        primary = false,
+        enabled = state.phase != Phase.STOPPING,
+    )
+}
