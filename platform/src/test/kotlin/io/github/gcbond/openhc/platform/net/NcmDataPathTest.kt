@@ -295,7 +295,7 @@ class NcmDataPathTest {
         assertContentEquals(p2, received[1])
         assertContentEquals(p3, received[2])
         assertTrue(ntbs <= 3)
-        assertEquals(3L, path.stats().packetsToPhone)
+        waitUntil { path.stats().packetsToPhone == 3L }
     }
 
     private fun waitUntil(condition: () -> Boolean) {
