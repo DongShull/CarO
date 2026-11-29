@@ -109,6 +109,13 @@ internal object AppUpdater {
         "com.google.android.documentsui",
     )
 
+    private val channelConfig: AppUpdateLogic.ChannelConfig = AppUpdateLogic.parseChannelConfig(
+        repo = BuildConfig.UPDATE_REPO,
+        proxyOrigin = BuildConfig.UPDATE_PROXY_ORIGIN,
+        giteeOwner = BuildConfig.GITEE_MIRROR_OWNER,
+        giteeRepo = BuildConfig.GITEE_MIRROR_REPO,
+    )
+
     private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = mutableState.asStateFlow()
 
@@ -121,12 +128,14 @@ internal object AppUpdater {
 
     /** 进入设置页时若尚未检查过，后台自动静默查一次。 */
     fun checkIfNeeded() {
+        if (!BuildConfig.INCLUDE_UPDATER) return
         if (mutableState.value !is UpdateState.Idle) return
         checkNow()
     }
 
-    /** 主动向 GitHub 检查最新版本（直连优先，不通自动切 ghfast.top / Gitee 兜底）。 */
+    /** 主动向 GitHub 检查最新版本（直连优先，不通自动切代理与 Gitee 兜底）。 */
     fun checkNow() {
+        if (!BuildConfig.INCLUDE_UPDATER) return
         if (downloading.get()) return
         if (!checking.compareAndSet(false, true)) return
         mutableState.value = UpdateState.Checking
@@ -144,6 +153,7 @@ internal object AppUpdater {
 
     /** 下载指定版本 APK：先测原始 GitHub 下载链接，连不上自动切换代理与 Gitee 兜底。 */
     fun download(context: Context, release: ReleaseInfo) {
+        if (!BuildConfig.INCLUDE_UPDATER) return
         if (!downloading.compareAndSet(false, true)) return
         val app = context.applicationContext ?: context
         val cancel = AtomicBoolean(false)
@@ -336,7 +346,7 @@ internal object AppUpdater {
     }
 
     /** 用系统浏览器打开 GitHub Releases 页面；无浏览器车机返回 false。 */
-    fun openReleasesPage(context: Context, url: String = AppUpdateLogic.RELEASES_PAGE_URL): Boolean = try {
+    fun openReleasesPage(context: Context, url: String = channelConfig.releasesPageUrl): Boolean = try {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
         true
@@ -510,14 +520,14 @@ internal object AppUpdater {
 
     private fun performCheck() {
         var lastError = "无法连接 GitHub"
-        for (candidate in AppUpdateLogic.checkCandidates()) {
+        for (candidate in AppUpdateLogic.checkCandidates(channelConfig)) {
             try {
                 val (connectMs, readMs) = timeoutsFor(candidate.route)
                 val body = fetchText(candidate.url, connectMs, readMs)
                 val release = when (candidate.format) {
-                    CheckFormat.JSON_API -> AppUpdateLogic.parseLatestReleaseJson(body)
-                    CheckFormat.ATOM_FEED -> AppUpdateLogic.parseLatestReleaseAtom(body)
-                    CheckFormat.GITEE_MANIFEST -> AppUpdateLogic.parseGiteeManifestJson(body)
+                    CheckFormat.JSON_API -> AppUpdateLogic.parseLatestReleaseJson(body, channelConfig)
+                    CheckFormat.ATOM_FEED -> AppUpdateLogic.parseLatestReleaseAtom(body, channelConfig)
+                    CheckFormat.GITEE_MANIFEST -> AppUpdateLogic.parseGiteeManifestJson(body, channelConfig)
                 }
                 if (release != null) {
                     val current = BuildConfig.VERSION_NAME
@@ -545,7 +555,7 @@ internal object AppUpdater {
         var lastError = "下载失败"
         var switchedToProxy = false
 
-        for ((route, url) in AppUpdateLogic.releaseDownloadCandidates(release)) {
+        for ((route, url) in AppUpdateLogic.releaseDownloadCandidates(release, channelConfig.proxyBase)) {
             if (cancel.get()) {
                 partFile.delete()
                 mutableState.value = UpdateState.Available(release, DownloadRoute.DIRECT)
@@ -625,9 +635,9 @@ internal object AppUpdater {
     ): String? {
         val candidates = ArrayList<Pair<DownloadRoute, String>>(3)
         if (!checksumUrl.isNullOrBlank()) {
-            candidates += AppUpdateLogic.downloadCandidates(checksumUrl)
+            candidates += AppUpdateLogic.downloadCandidates(checksumUrl, channelConfig.proxyBase)
         }
-        candidates += DownloadRoute.GITEE to AppUpdateLogic.GITEE_CHECKSUM_URL
+        candidates += DownloadRoute.GITEE to channelConfig.giteeChecksumUrl
         val ordered = candidates.sortedBy { if (it.first == preferredRoute) 0 else 1 }
         for ((route, url) in ordered) {
             try {

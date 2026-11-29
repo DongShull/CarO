@@ -118,6 +118,8 @@
     <string name="update_badge_downloading_indet">下载中</string>
     <string name="update_badge_ready">可安装</string>
     <string name="update_badge_failed">重试</string>
+    <string name="update_badge_offline_build">纯离线版</string>
+    <string name="update_sub_offline_build">当前安装包未内置联网检查更新</string>
     <string name="update_sub_idle">点击检查 GitHub 新版本</string>
     <string name="update_sub_checking">正在连接 GitHub 检查…</string>
     <string name="update_sub_latest">已是最新版本 · GitHub</string>

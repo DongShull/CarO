@@ -10,6 +10,7 @@ import android.net.NetworkRequest
 import android.os.Build
 import android.telephony.TelephonyManager
 import io.github.gcbond.openhc.net.HostNetworkLogic.NetworkSnapshot
+import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.update.AppUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,7 +81,7 @@ internal object HostNetworkMonitor {
             Log.i(TAG, "宿主机网络变化：$prev -> $kind")
             mutableState.value = kind
         }
-        if (triggerUpdateIfOnline && kind.isConnected) {
+        if (triggerUpdateIfOnline && kind.isConnected && BuildConfig.INCLUDE_UPDATER) {
             AppUpdater.checkIfNeeded()
         }
         return kind

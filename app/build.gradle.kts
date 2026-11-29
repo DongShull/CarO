@@ -1,3 +1,9 @@
+import com.android.build.api.artifact.SingleArtifact
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.TaskAction
 import java.util.Properties
 
 plugins {
@@ -51,6 +57,47 @@ val includeCreditsPage: Boolean = (
     ?.equals("true", ignoreCase = true)
     ?: true
 
+// 是否包含应用内检查更新与在线升级能力：设为 false 时变身纯离线版（不发联网检查、自动移除 REQUEST_INSTALL_PACKAGES 权限）。
+val includeUpdater: Boolean = (
+    providers.gradleProperty("openhc.includeUpdater").orNull
+        ?: providers.environmentVariable("OPENHC_INCLUDE_UPDATER").orNull
+    )
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?.equals("true", ignoreCase = true)
+    ?: true
+
+// Beta 共存测试包开关：设为 true 时包名追加 `.beta`、桌面名显示「OpenHC Beta」，可与车机稳定版同时安装互不覆盖。
+val betaCoexist: Boolean = (
+    providers.gradleProperty("openhc.betaCoexist").orNull
+        ?: providers.environmentVariable("OPENHC_BETA_COEXIST").orNull
+    )
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?.equals("true", ignoreCase = true)
+    ?: false
+
+// 更新通道动态参数（代理站失效或换镜像仓库时，无需改代码，在 GitHub Actions 网页/Variables 改配置重打即可）。
+val updateRepo: String = (
+    providers.gradleProperty("openhc.updateRepo").orNull
+        ?: providers.environmentVariable("OPENHC_UPDATE_REPO").orNull
+    )?.trim()?.takeIf { it.isNotEmpty() } ?: "DongShull/OpenHC"
+
+val updateProxyOrigin: String = (
+    providers.gradleProperty("openhc.updateProxyOrigin").orNull
+        ?: providers.environmentVariable("OPENHC_UPDATE_PROXY_ORIGIN").orNull
+    )?.trim()?.takeIf { it.isNotEmpty() } ?: "https://ghfast.top"
+
+val giteeMirrorOwner: String = (
+    providers.gradleProperty("openhc.giteeOwner").orNull
+        ?: providers.environmentVariable("GITEE_OWNER").orNull
+    )?.trim()?.takeIf { it.isNotEmpty() } ?: "DongShul"
+
+val giteeMirrorRepo: String = (
+    providers.gradleProperty("openhc.giteeRepo").orNull
+        ?: providers.environmentVariable("GITEE_REPO").orNull
+    )?.trim()?.takeIf { it.isNotEmpty() } ?: "openhc-releases"
+
 // 可选：扫码取日志手机页内置的在线反馈收集表（飞书多维表格表单 / WPS 表单 / 腾讯文档收集表，仅支持 https://）。
 // 可由 GitHub Actions 参数（-Popenhc.feedbackFormUrl=...）或仓库 Variable OPENHC_FEEDBACK_FORM_URL 动态注入；留空时不显示该入口。
 val feedbackFormUrl: String = (
@@ -63,8 +110,33 @@ val feedbackFormLabel: String = (
         ?: providers.environmentVariable("OPENHC_FEEDBACK_FORM_LABEL").orNull
     )?.trim().orEmpty()
 
+val buildFeaturesSummary: String = listOf(
+    "应用内更新=${if (includeUpdater) "开" else "关(纯离线)"}",
+    "开源致谢=${if (includeCreditsPage) "开" else "关"}",
+    "Beta共存=${if (betaCoexist) "开" else "关"}",
+    "反馈收集表=${if (feedbackFormUrl.isNotEmpty()) "已配" else "未配"}",
+).joinToString(" · ")
+
 fun escapeBuildConfigString(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "").replace("\n", "")
+
+abstract class StripUpdaterManifestTask : DefaultTask() {
+    @get:InputFile
+    abstract val mergedManifest: RegularFileProperty
+
+    @get:OutputFile
+    abstract val updatedManifest: RegularFileProperty
+
+    @TaskAction
+    fun strip() {
+        val text = mergedManifest.get().asFile.readText(Charsets.UTF_8)
+        val updated = text
+            .replace(Regex("""<uses-permission[^>]*android\.permission\.REQUEST_INSTALL_PACKAGES[^>]*/>\s*"""), "")
+            .replace(Regex("""<receiver[^>]*ApkInstallReceiver[^>]*/>\s*"""), "")
+            .replace(Regex("""<receiver[^>]*ApkInstallReceiver[\s\S]*?</receiver>\s*"""), "")
+        updatedManifest.get().asFile.writeText(updated, Charsets.UTF_8)
+    }
+}
 
 android {
     namespace = "io.github.gcbond.openhc"
@@ -72,14 +144,25 @@ android {
 
     defaultConfig {
         applicationId = "io.github.gcbond.openhc"
+        if (betaCoexist) {
+            applicationIdSuffix = ".beta"
+        }
+        manifestPlaceholders["appLabel"] = if (betaCoexist) "OpenHC Beta" else "@string/app_name"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // 版本号规则：X.Y.Z = 大版本.正式版.测试预发布版（Z=0 为正式版，Z>=1 为测试预发布版）。
         // versionCode = 大版本 × 10000 + 正式版 × 100 + 测试预发布版。
         versionCode = overrideVersionCode ?: 300
         versionName = overrideVersionName ?: "0.3.0"
+        buildConfigField("boolean", "INCLUDE_UPDATER", includeUpdater.toString())
+        buildConfigField("boolean", "BETA_COEXIST", betaCoexist.toString())
+        buildConfigField("String", "UPDATE_REPO", "\"${escapeBuildConfigString(updateRepo)}\"")
+        buildConfigField("String", "UPDATE_PROXY_ORIGIN", "\"${escapeBuildConfigString(updateProxyOrigin)}\"")
+        buildConfigField("String", "GITEE_MIRROR_OWNER", "\"${escapeBuildConfigString(giteeMirrorOwner)}\"")
+        buildConfigField("String", "GITEE_MIRROR_REPO", "\"${escapeBuildConfigString(giteeMirrorRepo)}\"")
         buildConfigField("String", "FEEDBACK_FORM_URL", "\"${escapeBuildConfigString(feedbackFormUrl)}\"")
         buildConfigField("String", "FEEDBACK_FORM_LABEL", "\"${escapeBuildConfigString(feedbackFormLabel)}\"")
+        buildConfigField("String", "BUILD_FEATURES", "\"${escapeBuildConfigString(buildFeaturesSummary)}\"")
     }
 
     sourceSets {
@@ -149,6 +232,20 @@ android {
                 "META-INF/version-control-info.textproto",
             )
         }
+    }
+}
+
+if (!includeUpdater) {
+    androidComponents.onVariants { variant ->
+        val taskProvider = tasks.register<StripUpdaterManifestTask>(
+            "stripUpdaterManifest${variant.name.replaceFirstChar { it.uppercase() }}",
+        )
+        variant.artifacts.use(taskProvider)
+            .wiredWithFiles(
+                StripUpdaterManifestTask::mergedManifest,
+                StripUpdaterManifestTask::updatedManifest,
+            )
+            .toTransform(SingleArtifact.MERGED_MANIFEST)
     }
 }
 

@@ -30,6 +30,49 @@ internal object AppUpdateLogic {
     const val GITEE_MANIFEST_URL = "$GITEE_RAW_BASE/latest.json"
     const val GITEE_CHECKSUM_URL = "$GITEE_RAW_BASE/checksums.txt"
 
+    /** 可通过 Gradle / GitHub Actions 动态注入的更新通道配置（代理站失效或换镜像仓库时无需改代码）。 */
+    data class ChannelConfig(
+        val repoOwner: String = REPO_OWNER,
+        val repoName: String = REPO_NAME,
+        val proxyBase: String = PROXY_BASE,
+        val giteeOwner: String = GITEE_OWNER,
+        val giteeRepo: String = GITEE_REPO,
+    ) {
+        val releasesPageUrl: String get() = "https://github.com/$repoOwner/$repoName/releases"
+        val releasesApiUrl: String get() = "https://api.github.com/repos/$repoOwner/$repoName/releases?per_page=10"
+        val releasesAtomUrl: String get() = "https://github.com/$repoOwner/$repoName/releases.atom"
+        val giteeRawBase: String get() = "https://gitee.com/$giteeOwner/$giteeRepo/raw/main"
+        val giteeManifestUrl: String get() = "$giteeRawBase/latest.json"
+        val giteeChecksumUrl: String get() = "$giteeRawBase/checksums.txt"
+    }
+
+    /** 解析编译期传入的更新通道参数，非法或留空时安全回退到默认地址。 */
+    fun parseChannelConfig(
+        repo: String?,
+        proxyOrigin: String?,
+        giteeOwner: String?,
+        giteeRepo: String?,
+    ): ChannelConfig {
+        val repoParts = repo?.trim().orEmpty().split('/').map { it.trim() }.filter { it.isNotEmpty() }
+        val owner = repoParts.getOrNull(0)?.takeIf { repoParts.size == 2 } ?: REPO_OWNER
+        val name = repoParts.getOrNull(1)?.takeIf { repoParts.size == 2 } ?: REPO_NAME
+        val rawProxy = proxyOrigin?.trim()?.trimEnd('/').orEmpty()
+        val proxy = if (rawProxy.startsWith("https://", ignoreCase = true) || rawProxy.startsWith("http://", ignoreCase = true)) {
+            rawProxy
+        } else {
+            PROXY_BASE
+        }
+        val gOwner = giteeOwner?.trim()?.takeIf { it.isNotEmpty() && !it.contains('/') } ?: GITEE_OWNER
+        val gRepo = giteeRepo?.trim()?.takeIf { it.isNotEmpty() && !it.contains('/') } ?: GITEE_REPO
+        return ChannelConfig(
+            repoOwner = owner,
+            repoName = name,
+            proxyBase = proxy,
+            giteeOwner = gOwner,
+            giteeRepo = gRepo,
+        )
+    }
+
     enum class DownloadRoute { DIRECT, PROXY, GITEE }
 
     enum class CheckFormat { JSON_API, ATOM_FEED, GITEE_MANIFEST }
@@ -139,16 +182,25 @@ internal object AppUpdateLogic {
     fun checkCandidates(
         proxyBase: String = PROXY_BASE,
         giteeManifestUrl: String = GITEE_MANIFEST_URL,
+        releasesApiUrl: String = RELEASES_API_URL,
+        releasesAtomUrl: String = RELEASES_ATOM_URL,
     ): List<CheckCandidate> = listOf(
-        CheckCandidate(DownloadRoute.DIRECT, RELEASES_API_URL, CheckFormat.JSON_API),
-        CheckCandidate(DownloadRoute.DIRECT, RELEASES_ATOM_URL, CheckFormat.ATOM_FEED),
-        CheckCandidate(DownloadRoute.PROXY, proxiedUrl(RELEASES_ATOM_URL, proxyBase), CheckFormat.ATOM_FEED),
-        CheckCandidate(DownloadRoute.PROXY, proxiedUrl(RELEASES_API_URL, proxyBase), CheckFormat.JSON_API),
+        CheckCandidate(DownloadRoute.DIRECT, releasesApiUrl, CheckFormat.JSON_API),
+        CheckCandidate(DownloadRoute.DIRECT, releasesAtomUrl, CheckFormat.ATOM_FEED),
+        CheckCandidate(DownloadRoute.PROXY, proxiedUrl(releasesAtomUrl, proxyBase), CheckFormat.ATOM_FEED),
+        CheckCandidate(DownloadRoute.PROXY, proxiedUrl(releasesApiUrl, proxyBase), CheckFormat.JSON_API),
         CheckCandidate(DownloadRoute.GITEE, giteeManifestUrl, CheckFormat.GITEE_MANIFEST),
     )
 
+    fun checkCandidates(config: ChannelConfig): List<CheckCandidate> = checkCandidates(
+        proxyBase = config.proxyBase,
+        giteeManifestUrl = config.giteeManifestUrl,
+        releasesApiUrl = config.releasesApiUrl,
+        releasesAtomUrl = config.releasesAtomUrl,
+    )
+
     /** 解析 Gitee 镜像仓库 `latest.json` 清单，补齐 GitHub 直链、Gitee 兜底直链与内嵌 SHA-256。 */
-    fun parseGiteeManifestJson(jsonText: String): ReleaseInfo? {
+    fun parseGiteeManifestJson(jsonText: String, config: ChannelConfig = ChannelConfig()): ReleaseInfo? {
         val obj = try {
             Json.parseToJsonElement(jsonText).jsonObject
         } catch (_: Exception) {
@@ -165,11 +217,11 @@ internal object AppUpdateLogic {
         val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: "OpenHC $version"
         val notes = summarizeReleaseNotes(obj["notes"]?.jsonPrimitive?.contentOrNull.orEmpty())
         val htmlUrl = obj["githubHtmlUrl"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "$RELEASES_PAGE_URL/tag/$tag"
+            ?: "${config.releasesPageUrl}/tag/$tag"
         val sha = obj["sha256"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()
             ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
         val prerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull ?: (version.patch > 0)
-        val baseGithub = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/download/$tag"
+        val baseGithub = "https://github.com/${config.repoOwner}/${config.repoName}/releases/download/$tag"
         return ReleaseInfo(
             version = version,
             versionName = version.toString(),
@@ -182,13 +234,13 @@ internal object AppUpdateLogic {
             apkSizeBytes = apkSize,
             checksumUrl = "$baseGithub/checksums.txt",
             prerelease = prerelease,
-            giteeApkUrl = giteeRawUrl(apkName),
+            giteeApkUrl = giteeRawUrl(apkName, config.giteeRawBase),
             expectedSha256 = sha,
         )
     }
 
     /** 解析 GitHub Releases API JSON 数组，跳过 draft，选出带正式签名 APK 且版本号最高的一条。 */
-    fun parseLatestReleaseJson(jsonText: String): ReleaseInfo? {
+    fun parseLatestReleaseJson(jsonText: String, config: ChannelConfig = ChannelConfig()): ReleaseInfo? {
         val array: JsonArray = try {
             Json.parseToJsonElement(jsonText).jsonArray
         } catch (_: Exception) {
@@ -228,7 +280,7 @@ internal object AppUpdateLogic {
 
             val title = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: "OpenHC $version"
             val htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                ?: "$RELEASES_PAGE_URL/tag/$tag"
+                ?: "${config.releasesPageUrl}/tag/$tag"
             val body = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val prerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull == true
 
@@ -244,6 +296,7 @@ internal object AppUpdateLogic {
                 apkSizeBytes = apkSize,
                 checksumUrl = checksumUrl,
                 prerelease = prerelease,
+                giteeApkUrl = giteeRawUrl(apkName, config.giteeRawBase),
             )
             if (best == null || candidate.version > best.version) best = candidate
         }
@@ -251,10 +304,10 @@ internal object AppUpdateLogic {
     }
 
     /**
-     * 解析 GitHub `releases.atom` XML（当 api.github.com 直连不可达且经 ghfast.top 回退时使用）。
+     * 解析 GitHub `releases.atom` XML（当 api.github.com 直连不可达且经代理回退时使用）。
      * 按仓库固定发布规范拼接正式签名包 `OpenHC-<version>.apk` 与 `checksums.txt` 下载地址，并提取更新日志。
      */
-    fun parseLatestReleaseAtom(atomXml: String): ReleaseInfo? {
+    fun parseLatestReleaseAtom(atomXml: String, config: ChannelConfig = ChannelConfig()): ReleaseInfo? {
         val entryRegex = Regex("""<entry>([\s\S]*?)</entry>""")
         val linkTagRegex = Regex("""/releases/tag/([^"'<\s]+)""")
         val titleRegex = Regex("""<title[^>]*>(.*?)</title>""")
@@ -270,19 +323,20 @@ internal object AppUpdateLogic {
             val rawContent = contentRegex.find(block)?.groupValues?.get(1).orEmpty()
             val notes = summarizeHtmlReleaseNotes(rawContent)
             val apkName = "OpenHC-$version.apk"
-            val baseDownload = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/download/$tag"
+            val baseDownload = "https://github.com/${config.repoOwner}/${config.repoName}/releases/download/$tag"
             val candidate = ReleaseInfo(
                 version = version,
                 versionName = version.toString(),
                 tagName = tag,
                 title = title,
                 notes = notes,
-                htmlUrl = "$RELEASES_PAGE_URL/tag/$tag",
+                htmlUrl = "${config.releasesPageUrl}/tag/$tag",
                 apkName = apkName,
                 apkUrl = "$baseDownload/$apkName",
                 apkSizeBytes = 0L,
                 checksumUrl = "$baseDownload/checksums.txt",
                 prerelease = version.patch > 0,
+                giteeApkUrl = giteeRawUrl(apkName, config.giteeRawBase),
             )
             if (best == null || candidate.version > best.version) best = candidate
         }

@@ -247,6 +247,7 @@ internal object DiagnosticsExport {
         return listOf(
             "导出时间" to SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(now),
             "OpenHC" to "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}）",
+            "构建配置" to BuildConfig.BUILD_FEATURES,
             "系统" to "Android ${Build.VERSION.RELEASE}（API $sdk）",
             "车机" to "${Build.MANUFACTURER} / ${Build.BRAND} / ${Build.MODEL}（${Build.DEVICE}，${Build.HARDWARE}）",
             "固件" to Build.DISPLAY,

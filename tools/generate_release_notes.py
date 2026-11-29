@@ -150,11 +150,42 @@ def extract_changelog_section(tag: str, version: str) -> str | None:
     return text or None
 
 
+SCOPE_ZH: dict[str, str] = {
+    "ui": "界面",
+    "update": "更新",
+    "diagnostics": "诊断",
+    "diagnostics & ci": "诊断与流水线",
+    "ci": "流水线",
+    "net": "网络",
+    "audio": "音频",
+    "audio & bt": "音频与蓝牙",
+    "bt": "蓝牙",
+    "theme": "主题",
+    "wireless": "无线",
+    "startup": "启动",
+    "startup & wireless": "启动与无线",
+    "settings": "设置",
+    "session": "会话",
+    "comm": "通信",
+    "platform": "平台",
+    "release": "发布",
+    "test": "测试",
+    "gitee": "镜像",
+}
+
+
+def localize_scope(scope: str | None) -> str:
+    if not scope:
+        return ""
+    key = scope.strip().lower()
+    return SCOPE_ZH.get(key, scope.strip())
+
+
 def classify_commit(subject: str) -> tuple[str, str]:
     m = CONVENTIONAL_RE.match(subject.strip())
     if m:
         ctype = m.group("type").lower()
-        scope = m.group("scope")
+        scope = localize_scope(m.group("scope"))
         rest = m.group("rest").strip()
         prefix = f"**[{scope}]** " if scope else ""
         display = f"{prefix}{rest}"

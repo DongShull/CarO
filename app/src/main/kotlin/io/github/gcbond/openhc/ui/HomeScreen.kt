@@ -951,9 +951,11 @@ private fun TierBars(level: Int, total: Int) {
 private fun MoreSettingsStrip(scalePercent: Int, showHint: Boolean, onClick: () -> Unit) {
     val compact = LocalCompact.current
     val updateState by AppUpdater.state.collectAsState()
-    val hasUpdate = updateState is UpdateState.Available ||
-        updateState is UpdateState.Downloading ||
-        updateState is UpdateState.ReadyToInstall
+    val hasUpdate = BuildConfig.INCLUDE_UPDATER && (
+        updateState is UpdateState.Available ||
+            updateState is UpdateState.Downloading ||
+            updateState is UpdateState.ReadyToInstall
+        )
     val shape = RoundedCornerShape(Dimens.SubCardRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val hint = if (scalePercent != 100) {

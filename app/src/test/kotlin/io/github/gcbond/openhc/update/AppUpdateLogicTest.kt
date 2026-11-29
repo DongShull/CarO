@@ -218,4 +218,32 @@ class AppUpdateLogicTest {
         val unknown = ApkInstallReceiver.describeStatus(PackageInstaller.STATUS_FAILURE, "")
         assertTrue(unknown.contains("错误码"))
     }
+
+    @Test
+    fun parseChannelConfigSupportsOverridesAndSafeDefaults() {
+        val custom = AppUpdateLogic.parseChannelConfig(
+            repo = "MyOrg/MyOpenHC",
+            proxyOrigin = "https://mirror.example.com/",
+            giteeOwner = "MyGitee",
+            giteeRepo = "my-releases",
+        )
+        assertEquals("MyOrg", custom.repoOwner)
+        assertEquals("MyOpenHC", custom.repoName)
+        assertEquals("https://mirror.example.com", custom.proxyBase)
+        assertEquals("https://gitee.com/MyGitee/my-releases/raw/main/latest.json", custom.giteeManifestUrl)
+        val candidates = AppUpdateLogic.checkCandidates(custom)
+        assertTrue(candidates.any { it.url == "https://mirror.example.com/https://github.com/MyOrg/MyOpenHC/releases.atom" })
+
+        val fallback = AppUpdateLogic.parseChannelConfig(
+            repo = "invalid-repo",
+            proxyOrigin = "javascript:alert(1)",
+            giteeOwner = "",
+            giteeRepo = "bad/name",
+        )
+        assertEquals(AppUpdateLogic.REPO_OWNER, fallback.repoOwner)
+        assertEquals(AppUpdateLogic.REPO_NAME, fallback.repoName)
+        assertEquals(AppUpdateLogic.PROXY_BASE, fallback.proxyBase)
+        assertEquals(AppUpdateLogic.GITEE_OWNER, fallback.giteeOwner)
+        assertEquals(AppUpdateLogic.GITEE_REPO, fallback.giteeRepo)
+    }
 }

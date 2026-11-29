@@ -64,6 +64,10 @@ internal fun VersionUpdateCard(
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    if (!BuildConfig.INCLUDE_UPDATER) {
+        OfflineVersionCard(compact = compact, modifier = modifier)
+        return
+    }
     val state by AppUpdater.state.collectAsState()
     var showDialog by remember { mutableStateOf(false) }
 
@@ -636,6 +640,54 @@ private fun VersionKeyValue(
             value,
             style = UiType.rowSummary(compact).copy(fontWeight = FontWeight.SemiBold),
             color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun OfflineVersionCard(
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(Dimens.SubCardRadius)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Palette.CardElevated)
+            .topEdgeSheen(Dimens.SubCardRadius)
+            .border(1.dp, Palette.CardBorder, shape)
+            .padding(horizontal = 13.dp, vertical = if (compact) 10.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.update_card_version, BuildConfig.VERSION_NAME),
+                style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
+                color = Palette.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = stringResource(R.string.update_badge_offline_build),
+                style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
+                color = Palette.Muted,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Palette.SegmentBackground)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+        Text(
+            text = stringResource(R.string.update_sub_offline_build),
+            style = UiType.footer(compact),
+            color = Palette.Muted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

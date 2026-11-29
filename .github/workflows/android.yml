@@ -1,17 +1,17 @@
 # =============================================================================
-# 构建、全量测试与三段式版本号（X.Y.Z = 大版本.正式版.测试预发布版）全自动发版流水线
+# 四阶段 DAG 自动化构建、质检与双端发布流水线（GitHub Releases + Gitee 镜像）
 #
-# 版本号规则：
-#   - X.Y.0（第 3 位为 0，如 0.3.0、0.4.0、1.0.0）→ 正式版（GitHub Latest 绿标）
-#   - X.Y.Z（第 3 位 >= 1，如 0.3.1、0.3.2、0.3.3）→ 测试预发布版（Pre-release 橙标）
+# 版本号规则（X.Y.Z = 大版本.正式版.测试预发布版）：
+#   - X.Y.0（第 3 位为 0，如 0.3.0、0.4.0）→ 正式版（GitHub Latest 绿标）
+#   - X.Y.Z（第 3 位 >= 1，如 0.3.24）    → 测试预发布版（Pre-release 橙标）
 #
-# 全自动工作方式：
-#   1. 日常推分支（main / feat/*）：自动扫描已有标签推算下一个测试预发布号（如 0.3.1 → 0.3.2），
-#      自动将该版本号与 versionCode 编译进 APK，截取提交说明，两段式原子发布 Pre-release！
-#   2. 发正式版（如 0.4.0）：只需把 app/build.gradle.kts 的 versionName 改为 "0.4.0" 后推送
-#      （或推送 release-kick/v0.4.0 点火分支 / 手动填 v0.4.0），自动汇总整个周期全部提交并发正式版！
+# 流水线 4 阶段（可单步重跑，互不拖垮）：
+#   1. verify         ：凭据守门 + 动态打包参数解析 + 全量单测/Lint/API 23 检查
+#   2. build          ：正式签名打包 + APK 体积/权限中文质检报告 + R8 mapping.txt 90 天私有归档
+#   3. release_github ：两段式原子发布直链 APK 与中文更新说明到 GitHub Releases
+#   4. sync_gitee     ：独立同步 APK 与 latest.json 到 Gitee 国内镜像（失败可 15 秒单独重跑）
 # =============================================================================
-name: 构建与测试
+name: 构建与发布
 
 concurrency:
   group: build-${{ inputs.release_tag || github.ref }}
@@ -27,24 +27,43 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "可选：指定发版号（如 v0.4.0 发正式版、v0.3.5 发指定测试版；留空则自动递增第 3 位测试预发布版）"
+        description: "可选：指定发版号（如 v0.4.0 发正式版；留空自动递增测试预发布版）"
         required: false
         default: ""
-      target_sha:
-        description: "可选：指定要构建发布的提交 SHA（供 release-kick 点火通道传入，留空取当前分支 HEAD）"
+      dry_run:
+        description: "仅演练出包（不发 GitHub Release、不推 Gitee，只上传 Actions 产物自用测试）"
+        type: boolean
         required: false
-        default: ""
+        default: false
+      beta_coexist:
+        description: "打成「OpenHC Beta」共存测试包（独立包名 .beta，可与车机稳定版同装不覆盖）"
+        type: boolean
+        required: false
+        default: false
+      include_updater:
+        description: "包含「应用内检查更新与升级」（取消勾选即纯离线版，自动移除联网更新与安装权限）"
+        type: boolean
+        required: false
+        default: true
       include_credits:
-        description: "是否将设置页「诊断」下方的「开源致谢」页面打进安装包（false 时完全裁剪不编译进 APK）"
+        description: "包含设置页「诊断」下方的「开源致谢」页面（取消勾选即物理裁剪不打进包）"
         type: boolean
         required: false
         default: true
       feedback_form_url:
-        description: "可选：扫码取日志手机页内置的飞书/WPS/腾讯文档收集表链接（https://...，留空时不显示外链）"
+        description: "可选：扫码取日志手机页的飞书/WPS/腾讯文档收集表链接（https://...，留空不显示外链）"
         required: false
         default: ""
       feedback_form_label:
         description: "可选：收集表按钮文案（如「去飞书反馈表提交」，留空使用默认文案）"
+        required: false
+        default: ""
+      update_proxy_origin:
+        description: "可选：GitHub 加速代理域名（留空默认 https://ghfast.top，代理失效时网页直接更换）"
+        required: false
+        default: ""
+      target_sha:
+        description: "可选：指定要构建的提交 SHA（留空取当前分支最新提交）"
         required: false
         default: ""
 
@@ -52,9 +71,30 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  verify:
+    name: 1. 安全扫描与全量检查
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
+    outputs:
+      version_name: ${{ steps.ver.outputs.version_name }}
+      version_code: ${{ steps.ver.outputs.version_code }}
+      release_tag: ${{ steps.ver.outputs.release_tag }}
+      release_title: ${{ steps.ver.outputs.release_title }}
+      prerelease: ${{ steps.ver.outputs.prerelease }}
+      release_apk_name: ${{ steps.cfg.outputs.release_apk_name }}
+      debug_apk_name: ${{ steps.cfg.outputs.debug_apk_name }}
+      expected_package: ${{ steps.cfg.outputs.expected_package }}
+      include_credits: ${{ steps.cfg.outputs.include_credits }}
+      include_updater: ${{ steps.cfg.outputs.include_updater }}
+      beta_coexist: ${{ steps.cfg.outputs.beta_coexist }}
+      feedback_form_url: ${{ steps.cfg.outputs.feedback_form_url }}
+      feedback_form_label: ${{ steps.cfg.outputs.feedback_form_label }}
+      update_proxy_origin: ${{ steps.cfg.outputs.update_proxy_origin }}
+      build_summary: ${{ steps.cfg.outputs.build_summary }}
+      should_publish: ${{ steps.cfg.outputs.should_publish }}
+      should_sync_gitee: ${{ steps.cfg.outputs.should_sync_gitee }}
+      artifact_name: ${{ steps.cfg.outputs.artifact_name }}
+      mapping_artifact_name: ${{ steps.cfg.outputs.mapping_artifact_name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,7 +114,6 @@ jobs:
           TAG_OVERRIDE: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          # 若由推送已有 Release 的 tag 触发且该 Release 已转正公开，直接跳过避免重复发版
           if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ -z "$TAG_OVERRIDE" ]; then
             if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               IS_DRAFT=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
@@ -87,6 +126,172 @@ jobs:
           python3 tools/generate_release_notes.py \
             --mode resolve \
             --tag-override "$TAG_OVERRIDE"
+
+      - name: 解析网页动态打包参数
+        id: cfg
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SKIP_PUBLISH: ${{ steps.ver.outputs.skip_publish }}
+          VER_NAME: ${{ steps.ver.outputs.version_name }}
+          BASE_REL_NAME: ${{ steps.ver.outputs.release_apk_name }}
+          BASE_DBG_NAME: ${{ steps.ver.outputs.debug_apk_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_BETA: ${{ inputs.beta_coexist }}
+          INPUT_UPDATER: ${{ inputs.include_updater }}
+          VAR_UPDATER: ${{ vars.OPENHC_INCLUDE_UPDATER }}
+          INPUT_CREDITS: ${{ inputs.include_credits }}
+          VAR_CREDITS: ${{ vars.OPENHC_INCLUDE_CREDITS }}
+          INPUT_FEEDBACK_URL: ${{ inputs.feedback_form_url }}
+          VAR_FEEDBACK_URL: ${{ vars.OPENHC_FEEDBACK_FORM_URL }}
+          INPUT_FEEDBACK_LABEL: ${{ inputs.feedback_form_label }}
+          VAR_FEEDBACK_LABEL: ${{ vars.OPENHC_FEEDBACK_FORM_LABEL }}
+          INPUT_PROXY: ${{ inputs.update_proxy_origin }}
+          VAR_PROXY: ${{ vars.OPENHC_UPDATE_PROXY_ORIGIN }}
+        run: |
+          set -euo pipefail
+          DRY_RUN="false"
+          BETA_COEXIST="false"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            [ "$INPUT_DRY_RUN" = "true" ] && DRY_RUN="true"
+            [ "$INPUT_BETA" = "true" ] && BETA_COEXIST="true"
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_UPDATER" ]; then
+            INCLUDE_UPDATER="$INPUT_UPDATER"
+          elif [ -n "$VAR_UPDATER" ]; then
+            INCLUDE_UPDATER="$VAR_UPDATER"
+          else
+            INCLUDE_UPDATER="true"
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_CREDITS" ]; then
+            INCLUDE_CREDITS="$INPUT_CREDITS"
+          elif [ -n "$VAR_CREDITS" ]; then
+            INCLUDE_CREDITS="$VAR_CREDITS"
+          else
+            INCLUDE_CREDITS="true"
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_FEEDBACK_URL" ]; then
+            FEEDBACK_FORM_URL="$INPUT_FEEDBACK_URL"
+          elif [ -n "$VAR_FEEDBACK_URL" ]; then
+            FEEDBACK_FORM_URL="$VAR_FEEDBACK_URL"
+          else
+            FEEDBACK_FORM_URL=""
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_FEEDBACK_LABEL" ]; then
+            FEEDBACK_FORM_LABEL="$INPUT_FEEDBACK_LABEL"
+          elif [ -n "$VAR_FEEDBACK_LABEL" ]; then
+            FEEDBACK_FORM_LABEL="$VAR_FEEDBACK_LABEL"
+          else
+            FEEDBACK_FORM_LABEL=""
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_PROXY" ]; then
+            UPDATE_PROXY_ORIGIN="$INPUT_PROXY"
+          elif [ -n "$VAR_PROXY" ]; then
+            UPDATE_PROXY_ORIGIN="$VAR_PROXY"
+          else
+            UPDATE_PROXY_ORIGIN="https://ghfast.top"
+          fi
+
+          if [ "$BETA_COEXIST" = "true" ]; then
+            EXPECTED_PKG="io.github.gcbond.openhc.beta"
+            REL_APK_NAME="OpenHC-${VER_NAME}-beta.apk"
+            DBG_APK_NAME="OpenHC-${VER_NAME}-beta-debug.apk"
+          else
+            EXPECTED_PKG="io.github.gcbond.openhc"
+            REL_APK_NAME="$BASE_REL_NAME"
+            DBG_APK_NAME="$BASE_DBG_NAME"
+          fi
+
+          SHOULD_PUBLISH="true"
+          if [ "$EVENT_NAME" = "pull_request" ] || [ "$SKIP_PUBLISH" = "true" ] || [ "$DRY_RUN" = "true" ]; then
+            SHOULD_PUBLISH="false"
+          fi
+          # Beta 共存测试包不覆盖正式通道的 Gitee latest.json，避免普通车主误收到 .beta 包推送。
+          SHOULD_SYNC_GITEE="$SHOULD_PUBLISH"
+          if [ "$BETA_COEXIST" = "true" ]; then
+            SHOULD_SYNC_GITEE="false"
+          fi
+
+          UPD_ZH=$([ "$INCLUDE_UPDATER" = "true" ] && echo "开" || echo "关(纯离线)")
+          CRD_ZH=$([ "$INCLUDE_CREDITS" = "true" ] && echo "开" || echo "关")
+          BETA_ZH=$([ "$BETA_COEXIST" = "true" ] && echo "开(.beta)" || echo "关")
+          FB_ZH=$([ -n "$FEEDBACK_FORM_URL" ] && echo "已配置" || echo "未配置")
+          MODE_ZH=$([ "$DRY_RUN" = "true" ] && echo "仅演练出包" || echo "正常发布")
+          SUMMARY="模式=${MODE_ZH} · 应用内更新=${UPD_ZH} · 开源致谢=${CRD_ZH} · Beta共存=${BETA_ZH} · 反馈表=${FB_ZH} · 代理=${UPDATE_PROXY_ORIGIN}"
+
+          {
+            echo "release_apk_name=$REL_APK_NAME"
+            echo "debug_apk_name=$DBG_APK_NAME"
+            echo "expected_package=$EXPECTED_PKG"
+            echo "include_credits=$INCLUDE_CREDITS"
+            echo "include_updater=$INCLUDE_UPDATER"
+            echo "beta_coexist=$BETA_COEXIST"
+            echo "feedback_form_url=$FEEDBACK_FORM_URL"
+            echo "feedback_form_label=$FEEDBACK_FORM_LABEL"
+            echo "update_proxy_origin=$UPDATE_PROXY_ORIGIN"
+            echo "build_summary=$SUMMARY"
+            echo "should_publish=$SHOULD_PUBLISH"
+            echo "should_sync_gitee=$SHOULD_SYNC_GITEE"
+            echo "artifact_name=OpenHC-${VER_NAME}-apk"
+            echo "mapping_artifact_name=OpenHC-${VER_NAME}-r8-mapping"
+          } >> "$GITHUB_OUTPUT"
+
+          printf '🎛️ **本次动态打包配置**：%s\n\n' "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: 运行全部单元测试、Lint 与 API 23 兼容检查
+        env:
+          VER_NAME: ${{ steps.ver.outputs.version_name }}
+          VER_CODE: ${{ steps.ver.outputs.version_code }}
+          INCLUDE_CREDITS: ${{ steps.cfg.outputs.include_credits }}
+          INCLUDE_UPDATER: ${{ steps.cfg.outputs.include_updater }}
+          BETA_COEXIST: ${{ steps.cfg.outputs.beta_coexist }}
+          FEEDBACK_FORM_URL: ${{ steps.cfg.outputs.feedback_form_url }}
+          FEEDBACK_FORM_LABEL: ${{ steps.cfg.outputs.feedback_form_label }}
+          UPDATE_PROXY_ORIGIN: ${{ steps.cfg.outputs.update_proxy_origin }}
+          UPDATE_REPO: ${{ vars.OPENHC_UPDATE_REPO || github.repository }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
+          GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
+        run: |
+          ./gradlew --console=plain \
+            "-Popenhc.versionName=$VER_NAME" \
+            "-Popenhc.versionCode=$VER_CODE" \
+            "-Popenhc.includeCredits=$INCLUDE_CREDITS" \
+            "-Popenhc.includeUpdater=$INCLUDE_UPDATER" \
+            "-Popenhc.betaCoexist=$BETA_COEXIST" \
+            "-Popenhc.feedbackFormUrl=$FEEDBACK_FORM_URL" \
+            "-Popenhc.feedbackFormLabel=$FEEDBACK_FORM_LABEL" \
+            "-Popenhc.updateProxyOrigin=$UPDATE_PROXY_ORIGIN" \
+            "-Popenhc.updateRepo=$UPDATE_REPO" \
+            "-Popenhc.giteeOwner=$GITEE_OWNER" \
+            "-Popenhc.giteeRepo=$GITEE_REPO" \
+            check
+
+  build:
+    name: 2. 签名打包、APK 质检与混淆表归档
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_sha }}
+          fetch-depth: 0
+
+      - name: 同步远端全部版本标签
+        run: git fetch --tags --force
 
       - uses: actions/setup-java@v4
         with:
@@ -121,64 +326,49 @@ jobs:
             echo "OPENHC_SIGNING=$SIGN_DIR/signing.properties" >> "$GITHUB_ENV"
           fi
 
-      - name: 运行全部检查并构建安装包（编译目标版本号进 APK）
+      - name: 编译签名 Release 与 Debug 安装包
         env:
-          VER_NAME: ${{ steps.ver.outputs.version_name }}
-          VER_CODE: ${{ steps.ver.outputs.version_code }}
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_CREDITS: ${{ inputs.include_credits }}
-          VAR_CREDITS: ${{ vars.OPENHC_INCLUDE_CREDITS }}
-          INPUT_FEEDBACK_URL: ${{ inputs.feedback_form_url }}
-          VAR_FEEDBACK_URL: ${{ vars.OPENHC_FEEDBACK_FORM_URL }}
-          INPUT_FEEDBACK_LABEL: ${{ inputs.feedback_form_label }}
-          VAR_FEEDBACK_LABEL: ${{ vars.OPENHC_FEEDBACK_FORM_LABEL }}
+          VER_NAME: ${{ needs.verify.outputs.version_name }}
+          VER_CODE: ${{ needs.verify.outputs.version_code }}
+          INCLUDE_CREDITS: ${{ needs.verify.outputs.include_credits }}
+          INCLUDE_UPDATER: ${{ needs.verify.outputs.include_updater }}
+          BETA_COEXIST: ${{ needs.verify.outputs.beta_coexist }}
+          FEEDBACK_FORM_URL: ${{ needs.verify.outputs.feedback_form_url }}
+          FEEDBACK_FORM_LABEL: ${{ needs.verify.outputs.feedback_form_label }}
+          UPDATE_PROXY_ORIGIN: ${{ needs.verify.outputs.update_proxy_origin }}
+          UPDATE_REPO: ${{ vars.OPENHC_UPDATE_REPO || github.repository }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
+          GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
         run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_CREDITS" ]; then
-            INCLUDE_CREDITS="$INPUT_CREDITS"
-          elif [ -n "$VAR_CREDITS" ]; then
-            INCLUDE_CREDITS="$VAR_CREDITS"
-          else
-            INCLUDE_CREDITS="true"
-          fi
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_FEEDBACK_URL" ]; then
-            FEEDBACK_FORM_URL="$INPUT_FEEDBACK_URL"
-          elif [ -n "$VAR_FEEDBACK_URL" ]; then
-            FEEDBACK_FORM_URL="$VAR_FEEDBACK_URL"
-          else
-            FEEDBACK_FORM_URL=""
-          fi
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_FEEDBACK_LABEL" ]; then
-            FEEDBACK_FORM_LABEL="$INPUT_FEEDBACK_LABEL"
-          elif [ -n "$VAR_FEEDBACK_LABEL" ]; then
-            FEEDBACK_FORM_LABEL="$VAR_FEEDBACK_LABEL"
-          else
-            FEEDBACK_FORM_LABEL=""
-          fi
-          echo "打包参数 openhc.includeCredits=$INCLUDE_CREDITS"
-          if [ -n "$FEEDBACK_FORM_URL" ]; then
-            FEEDBACK_SUMMARY="已配置"
-          else
-            FEEDBACK_SUMMARY="未配置（不显示外链）"
-          fi
-          printf 'ℹ️ **打包配置**：设置页「开源致谢」页面 = `%s` · 扫码页在线反馈收集表 = `%s`\n\n' "$INCLUDE_CREDITS" "$FEEDBACK_SUMMARY" >> "$GITHUB_STEP_SUMMARY"
           ./gradlew --console=plain \
             "-Popenhc.versionName=$VER_NAME" \
             "-Popenhc.versionCode=$VER_CODE" \
             "-Popenhc.includeCredits=$INCLUDE_CREDITS" \
+            "-Popenhc.includeUpdater=$INCLUDE_UPDATER" \
+            "-Popenhc.betaCoexist=$BETA_COEXIST" \
             "-Popenhc.feedbackFormUrl=$FEEDBACK_FORM_URL" \
             "-Popenhc.feedbackFormLabel=$FEEDBACK_FORM_LABEL" \
-            check assembleRelease assembleDebug
+            "-Popenhc.updateProxyOrigin=$UPDATE_PROXY_ORIGIN" \
+            "-Popenhc.updateRepo=$UPDATE_REPO" \
+            "-Popenhc.giteeOwner=$GITEE_OWNER" \
+            "-Popenhc.giteeRepo=$GITEE_REPO" \
+            assembleRelease assembleDebug
 
       - name: 清理临时签名与连接凭据
         if: always()
         run: rm -rf "$RUNNER_TEMP/openhc-identity" "$RUNNER_TEMP/openhc-signing"
 
-      - name: 守门校验 APK 完整性并自动截取提交记录生成更新说明
+      - name: APK 守门质检（签名/权限/体积变化）并生成中文更新说明
         env:
-          VER_NAME: ${{ steps.ver.outputs.version_name }}
-          VER_CODE: ${{ steps.ver.outputs.version_code }}
-          REL_NAME: ${{ steps.ver.outputs.release_apk_name }}
-          DBG_NAME: ${{ steps.ver.outputs.debug_apk_name }}
+          VER_NAME: ${{ needs.verify.outputs.version_name }}
+          VER_CODE: ${{ needs.verify.outputs.version_code }}
+          REL_NAME: ${{ needs.verify.outputs.release_apk_name }}
+          DBG_NAME: ${{ needs.verify.outputs.debug_apk_name }}
+          EXPECTED_PKG: ${{ needs.verify.outputs.expected_package }}
+          INCLUDE_UPDATER: ${{ needs.verify.outputs.include_updater }}
+          BUILD_SUMMARY: ${{ needs.verify.outputs.build_summary }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
+          GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -187,11 +377,19 @@ jobs:
           cp "$REL_APK" "dist/$REL_NAME"
           cp "$DBG_APK" "dist/$DBG_NAME"
 
+          PREV_SIZE=0
+          PREV_SIZE=$(curl -fsSL --max-time 10 "https://gitee.com/$GITEE_OWNER/$GITEE_REPO/raw/main/latest.json" \
+            | python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("apkSizeBytes", 0)))' 2>/dev/null || echo 0)
+
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          CERT_FLAG=""
+          EXTRA_ARGS=()
           if [ "${HAS_SECRETS:-}" = "true" ]; then
-            CERT_FLAG="--require-release-cert"
+            EXTRA_ARGS+=(--require-release-cert)
           fi
+          if [ "$INCLUDE_UPDATER" != "true" ]; then
+            EXTRA_ARGS+=(--forbid-permission "android.permission.REQUEST_INSTALL_PACKAGES")
+          fi
+
           python3 tools/verify_release_apk.py \
             --dist-dir dist \
             --release-apk "dist/$REL_NAME" \
@@ -199,33 +397,62 @@ jobs:
             --apksigner "$BUILD_TOOLS/apksigner" \
             --expected-version "$VER_NAME" \
             --expected-code "$VER_CODE" \
-            $CERT_FLAG
+            --expected-package "$EXPECTED_PKG" \
+            --prev-size-bytes "$PREV_SIZE" \
+            --build-summary "$BUILD_SUMMARY" \
+            --out-qa-report dist/apk-qa-report.md \
+            "${EXTRA_ARGS[@]}"
 
           python3 tools/generate_release_notes.py \
             --mode notes \
             --version "$VER_NAME" \
             --out-notes dist/release-notes.md
+
+          cat dist/apk-qa-report.md >> "$GITHUB_STEP_SUMMARY"
           cat dist/release-notes.md >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 上传 Actions 构建产物备份
+      - name: 上传安装包与质检报告产物（保留 30 天）
         uses: actions/upload-artifact@v4
         with:
-          name: OpenHC-${{ steps.ver.outputs.version_name }}-apk
+          name: ${{ needs.verify.outputs.artifact_name }}
           path: |
             dist/*.apk
             dist/checksums.txt
+            dist/release-notes.md
+            dist/apk-qa-report.md
+            dist/apk-metadata.json
           if-no-files-found: error
           retention-days: 30
 
-      - name: 两段式原子发布直链 APK 与更新说明到 Releases
-        if: github.event_name != 'pull_request' && steps.ver.outputs.skip_publish != 'true'
+      - name: 归档 R8 混淆映射表 mapping.txt（私有保留 90 天，供实车崩溃还原）
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.verify.outputs.mapping_artifact_name }}
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: ignore
+          retention-days: 90
+
+  release_github:
+    name: 3. 发布 GitHub Releases
+    needs: [verify, build]
+    if: needs.verify.outputs.should_publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.verify.outputs.artifact_name }}
+          path: dist
+
+      - name: 两段式原子发布直链 APK 与中文更新说明到 Releases
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.ver.outputs.release_tag }}
-          TITLE: ${{ steps.ver.outputs.release_title }}
-          PRERELEASE: ${{ steps.ver.outputs.prerelease }}
-          REL_NAME: ${{ steps.ver.outputs.release_apk_name }}
-          DBG_NAME: ${{ steps.ver.outputs.debug_apk_name }}
+          TAG: ${{ needs.verify.outputs.release_tag }}
+          TITLE: ${{ needs.verify.outputs.release_title }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+          REL_NAME: ${{ needs.verify.outputs.release_apk_name }}
+          DBG_NAME: ${{ needs.verify.outputs.debug_apk_name }}
+          TARGET_COMMIT: ${{ inputs.target_sha || github.sha }}
         run: |
           set -euo pipefail
           CREATE_PRE_FLAG=""
@@ -235,7 +462,6 @@ jobs:
             PUBLISH_FLAG="--prerelease"
           fi
 
-          TARGET_COMMIT=$(git rev-parse HEAD)
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
               --target "$TARGET_COMMIT" --draft \
@@ -259,20 +485,31 @@ jobs:
             --title "$TITLE" --notes-file dist/release-notes.md --draft=false $PUBLISH_FLAG
 
           URL="https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
-          printf '\n---\n🚀 **已发布 %s**：%s\n' "$TITLE" "$URL" >> "$GITHUB_STEP_SUMMARY"
+          printf '🚀 **已发布 %s**：%s\n' "$TITLE" "$URL" >> "$GITHUB_STEP_SUMMARY"
+
+  sync_gitee:
+    name: 4. 同步 Gitee 国内兜底镜像
+    needs: [verify, release_github]
+    if: needs.verify.outputs.should_sync_gitee == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.verify.outputs.artifact_name }}
+          path: dist
 
       - name: 同步正式安装包与版本清单到 Gitee 兜底仓库（仅 APK 与 latest.json，不含源码）
-        if: github.event_name != 'pull_request' && steps.ver.outputs.skip_publish != 'true'
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
           GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
-          VER_NAME: ${{ steps.ver.outputs.version_name }}
-          VER_CODE: ${{ steps.ver.outputs.version_code }}
-          TAG: ${{ steps.ver.outputs.release_tag }}
-          TITLE: ${{ steps.ver.outputs.release_title }}
-          PRERELEASE: ${{ steps.ver.outputs.prerelease }}
-          REL_NAME: ${{ steps.ver.outputs.release_apk_name }}
+          VER_NAME: ${{ needs.verify.outputs.version_name }}
+          VER_CODE: ${{ needs.verify.outputs.version_code }}
+          TAG: ${{ needs.verify.outputs.release_tag }}
+          TITLE: ${{ needs.verify.outputs.release_title }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+          REL_NAME: ${{ needs.verify.outputs.release_apk_name }}
         run: |
           set -euo pipefail
           if [ -z "${GITEE_TOKEN:-}" ]; then
