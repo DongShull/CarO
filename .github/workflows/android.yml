@@ -39,6 +39,14 @@ on:
         type: boolean
         required: false
         default: true
+      feedback_form_url:
+        description: "可选：扫码取日志手机页内置的飞书/WPS/腾讯文档收集表链接（https://...，留空时不显示外链）"
+        required: false
+        default: ""
+      feedback_form_label:
+        description: "可选：收集表按钮文案（如「去飞书反馈表提交」，留空使用默认文案）"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -120,6 +128,10 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_CREDITS: ${{ inputs.include_credits }}
           VAR_CREDITS: ${{ vars.OPENHC_INCLUDE_CREDITS }}
+          INPUT_FEEDBACK_URL: ${{ inputs.feedback_form_url }}
+          VAR_FEEDBACK_URL: ${{ vars.OPENHC_FEEDBACK_FORM_URL }}
+          INPUT_FEEDBACK_LABEL: ${{ inputs.feedback_form_label }}
+          VAR_FEEDBACK_LABEL: ${{ vars.OPENHC_FEEDBACK_FORM_LABEL }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_CREDITS" ]; then
             INCLUDE_CREDITS="$INPUT_CREDITS"
@@ -128,12 +140,33 @@ jobs:
           else
             INCLUDE_CREDITS="true"
           fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_FEEDBACK_URL" ]; then
+            FEEDBACK_FORM_URL="$INPUT_FEEDBACK_URL"
+          elif [ -n "$VAR_FEEDBACK_URL" ]; then
+            FEEDBACK_FORM_URL="$VAR_FEEDBACK_URL"
+          else
+            FEEDBACK_FORM_URL=""
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_FEEDBACK_LABEL" ]; then
+            FEEDBACK_FORM_LABEL="$INPUT_FEEDBACK_LABEL"
+          elif [ -n "$VAR_FEEDBACK_LABEL" ]; then
+            FEEDBACK_FORM_LABEL="$VAR_FEEDBACK_LABEL"
+          else
+            FEEDBACK_FORM_LABEL=""
+          fi
           echo "打包参数 openhc.includeCredits=$INCLUDE_CREDITS"
-          printf 'ℹ️ **打包配置**：设置页「开源致谢」页面 = `%s`\n\n' "$INCLUDE_CREDITS" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$FEEDBACK_FORM_URL" ]; then
+            FEEDBACK_SUMMARY="已配置"
+          else
+            FEEDBACK_SUMMARY="未配置（不显示外链）"
+          fi
+          printf 'ℹ️ **打包配置**：设置页「开源致谢」页面 = `%s` · 扫码页在线反馈收集表 = `%s`\n\n' "$INCLUDE_CREDITS" "$FEEDBACK_SUMMARY" >> "$GITHUB_STEP_SUMMARY"
           ./gradlew --console=plain \
             "-Popenhc.versionName=$VER_NAME" \
             "-Popenhc.versionCode=$VER_CODE" \
             "-Popenhc.includeCredits=$INCLUDE_CREDITS" \
+            "-Popenhc.feedbackFormUrl=$FEEDBACK_FORM_URL" \
+            "-Popenhc.feedbackFormLabel=$FEEDBACK_FORM_LABEL" \
             check assembleRelease assembleDebug
 
       - name: 清理临时签名与连接凭据

@@ -51,6 +51,21 @@ val includeCreditsPage: Boolean = (
     ?.equals("true", ignoreCase = true)
     ?: true
 
+// 可选：扫码取日志手机页内置的在线反馈收集表（飞书多维表格表单 / WPS 表单 / 腾讯文档收集表，仅支持 https://）。
+// 可由 GitHub Actions 参数（-Popenhc.feedbackFormUrl=...）或仓库 Variable OPENHC_FEEDBACK_FORM_URL 动态注入；留空时不显示该入口。
+val feedbackFormUrl: String = (
+    providers.gradleProperty("openhc.feedbackFormUrl").orNull
+        ?: providers.environmentVariable("OPENHC_FEEDBACK_FORM_URL").orNull
+    )?.trim().orEmpty()
+
+val feedbackFormLabel: String = (
+    providers.gradleProperty("openhc.feedbackFormLabel").orNull
+        ?: providers.environmentVariable("OPENHC_FEEDBACK_FORM_LABEL").orNull
+    )?.trim().orEmpty()
+
+fun escapeBuildConfigString(value: String): String =
+    value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "").replace("\n", "")
+
 android {
     namespace = "io.github.gcbond.openhc"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -63,6 +78,8 @@ android {
         // versionCode = 大版本 × 10000 + 正式版 × 100 + 测试预发布版。
         versionCode = overrideVersionCode ?: 300
         versionName = overrideVersionName ?: "0.3.0"
+        buildConfigField("String", "FEEDBACK_FORM_URL", "\"${escapeBuildConfigString(feedbackFormUrl)}\"")
+        buildConfigField("String", "FEEDBACK_FORM_LABEL", "\"${escapeBuildConfigString(feedbackFormLabel)}\"")
     }
 
     sourceSets {

@@ -124,6 +124,39 @@ class DiagnosticsLanShareLogicTest {
         assertFalse(html.contains("<script>alert(1)</script>"))
         assertTrue(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
         assertTrue(html.contains("共 3 条警告/错误"))
+        assertTrue(html.contains("复制设备摘要"))
+        assertFalse(html.contains("在线提交反馈"))
+    }
+
+    @Test
+    fun sanitizeFeedbackFormUrlOnlyAllowsCleanHttpsUrlsAndRendersFormCard() {
+        assertEquals(
+            "https://example.feishu.cn/share/base/form/shrcn123?a=1",
+            DiagnosticsLanShareLogic.sanitizeFeedbackFormUrl("  HTTPS://example.feishu.cn/share/base/form/shrcn123?a=1  "),
+        )
+        assertEquals(null, DiagnosticsLanShareLogic.sanitizeFeedbackFormUrl(""))
+        assertEquals(null, DiagnosticsLanShareLogic.sanitizeFeedbackFormUrl("http://example.feishu.cn/form"))
+        assertEquals(null, DiagnosticsLanShareLogic.sanitizeFeedbackFormUrl("javascript:alert(1)"))
+        assertEquals(null, DiagnosticsLanShareLogic.sanitizeFeedbackFormUrl("https://bad host/form"))
+        assertEquals(null, DiagnosticsLanShareLogic.sanitizeFeedbackFormUrl("https://localhost/form"))
+
+        val html = DiagnosticsLanShareLogic.renderLandingHtml(
+            token = "abcdef0123456789",
+            txtFileName = "diag.txt",
+            zipFileName = "diag.zip",
+            txtBytes = 1024L,
+            zipBytes = 256L,
+            facts = listOf("OpenHC" to "0.3.23", "车机" to "BYD DiLink3.0"),
+            recentWarnings = emptyList(),
+            warningCount = 0,
+            feedbackFormUrl = "https://f.wps.cn/g/abc123/",
+            feedbackFormLabel = "去 WPS 收集表提交",
+        )
+        assertTrue(html.contains("在线提交反馈"))
+        assertTrue(html.contains("https://f.wps.cn/g/abc123/"))
+        assertTrue(html.contains("去 WPS 收集表提交"))
+        assertTrue(html.contains("rel=\"noopener noreferrer\""))
+        assertTrue(html.contains("OpenHC：0.3.23"))
     }
 
     @Test

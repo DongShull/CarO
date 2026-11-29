@@ -2,6 +2,7 @@ package io.github.gcbond.openhc.diagnostics
 
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.diagnostics.DiagnosticsLanShareLogic.LanEndpoint
 import io.github.gcbond.openhc.diagnostics.DiagnosticsLanShareLogic.Route
 import io.github.gcbond.openhc.platform.log.Log
@@ -120,6 +121,8 @@ internal class DiagnosticsLanShareServer {
                     facts = snapshot.facts,
                     recentWarnings = snapshot.recentWarnings,
                     warningCount = snapshot.warningCount,
+                    feedbackFormUrl = BuildConfig.FEEDBACK_FORM_URL,
+                    feedbackFormLabel = BuildConfig.FEEDBACK_FORM_LABEL,
                 ).toByteArray(Charsets.UTF_8)
 
                 val socket = ServerSocket(0).apply {

@@ -172,7 +172,52 @@ internal object DiagnosticsLanShareLogic {
         return sb.toString()
     }
 
-    /** 手机扫码打开的纯本地单页 HTML（零外链、自适应手机深浅色、双格式一键下载 + 最近异常折叠预览）。 */
+    const val DEFAULT_FEEDBACK_FORM_LABEL = "打开反馈收集表提交"
+
+    private val SUMMARY_FACT_KEYS = listOf("OpenHC", "系统", "车机", "固件", "无线方式", "导出时间")
+
+    /**
+     * 校验编译期配置的在线反馈收集表链接（飞书多维表格表单 / WPS 表单 / 腾讯文档收集表等）：
+     * 仅接受合法 `https://` 地址，拒绝空白、控制字符、`javascript:` 及非加密 `http://`。
+     */
+    fun sanitizeFeedbackFormUrl(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        if (!trimmed.startsWith("https://", ignoreCase = true)) return null
+        val normalized = "https://" + trimmed.substring(8)
+        for (ch in normalized) {
+            if (ch.code <= 0x20 || ch == '<' || ch == '>' || ch == '"' || ch == '\'' || ch == '\\') {
+                return null
+            }
+        }
+        val authority = normalized.substring(8).substringBefore('/').substringBefore('?').substringBefore('#')
+        val host = authority.substringBefore(':')
+        if (host.isBlank() || !host.contains('.') || host.startsWith('.') || host.endsWith('.')) return null
+        return normalized
+    }
+
+    /** 拼装适合直接粘贴进飞书/WPS 收集表或工单的精简设备摘要文本。 */
+    fun buildSummaryClipboardText(facts: List<Pair<String, String>>, warningCount: Int): String = buildString {
+        val byKey = facts.toMap()
+        var wrote = 0
+        for (key in SUMMARY_FACT_KEYS) {
+            val value = byKey[key]?.takeIf { it.isNotBlank() } ?: continue
+            if (wrote > 0) append('\n')
+            append(key).append("：").append(value)
+            wrote++
+        }
+        if (wrote == 0) {
+            for ((k, v) in facts.take(6)) {
+                if (wrote > 0) append('\n')
+                append(k).append("：").append(v.ifBlank { "（空）" })
+                wrote++
+            }
+        }
+        if (wrote > 0) append('\n')
+        append("异常日志：").append(warningCount).append(" 条")
+    }
+
+    /** 手机扫码打开的纯本地单页 HTML（零外链、自适应手机深浅色、双格式下载、一键复制摘要、可选反馈收集表直达 + 最近异常折叠预览）。 */
     fun renderLandingHtml(
         token: String,
         txtFileName: String,
@@ -182,8 +227,13 @@ internal object DiagnosticsLanShareLogic {
         facts: List<Pair<String, String>>,
         recentWarnings: List<String>,
         warningCount: Int,
+        feedbackFormUrl: String? = null,
+        feedbackFormLabel: String? = null,
     ): String {
         val safeToken = escapeHtml(token)
+        val safeFormUrl = sanitizeFeedbackFormUrl(feedbackFormUrl)
+        val formButtonLabel = feedbackFormLabel?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_FEEDBACK_FORM_LABEL
+        val summaryCopyText = buildSummaryClipboardText(facts, warningCount)
         val factRows = buildString {
             for ((k, v) in facts.take(8)) {
                 append("<div class=\"kv\"><span class=\"k\">")
@@ -192,6 +242,23 @@ internal object DiagnosticsLanShareLogic {
                 append(escapeHtml(v.ifBlank { "（空）" }))
                 append("</span></div>\n")
             }
+        }
+        val feedbackSection = if (safeFormUrl != null) {
+            """
+              <div class="card">
+                <h2>在线提交反馈</h2>
+                <p class="sub">1. 先点上方下载 ZIP 日志　2. 复制下方设备摘要　3. 打开收集表粘贴摘要并附上 ZIP 提交。</p>
+                <div class="btns">
+                  <a class="btn submit" href="${escapeHtml(safeFormUrl)}" target="_blank" rel="noopener noreferrer">
+                    <span>${escapeHtml(formButtonLabel)}</span>
+                    <small>↗</small>
+                  </a>
+                </div>
+                <p class="tip">提示：若手机正连着无外网的车机热点，先完成上方下载，再切回 4G/5G 打开收集表即可提交。</p>
+              </div>
+            """.trimIndent()
+        } else {
+            ""
         }
         val warnSection = if (recentWarnings.isEmpty()) {
             "<p class=\"ok\">本次日志未检测到警告或错误（WARN / ERROR）。</p>"
@@ -219,11 +286,17 @@ internal object DiagnosticsLanShareLogic {
             .wrap{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
             .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px}
             h1{margin:0 0 6px;font-size:20px}
+            h2{margin:0 0 6px;font-size:16px}
             .sub{margin:0;color:var(--muted);font-size:13px}
+            .tip{margin:10px 0 0;color:var(--muted);font-size:12px}
             .btns{display:flex;flex-direction:column;gap:10px;margin-top:14px}
-            .btn{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-radius:12px;text-decoration:none;font-weight:600;border:1px solid var(--border);color:var(--text);background:var(--code)}
+            .btn{display:flex;justify-content:space-between;align-items:center;width:100%;padding:14px 16px;border-radius:12px;text-decoration:none;font:600 15px/1.3 inherit;border:1px solid var(--border);color:var(--text);background:var(--code);cursor:pointer;text-align:left}
             .btn.primary{background:var(--accent);color:var(--accent-fg);border-color:transparent}
+            .btn.submit{background:var(--ok);color:#fff;border-color:transparent}
             .btn small{font-weight:400;opacity:.85}
+            .card-hd{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+            .copy-btn{padding:6px 12px;border-radius:999px;border:1px solid var(--border);background:var(--code);color:var(--text);font:600 12px/1.2 inherit;cursor:pointer}
+            .copy-btn.done{color:var(--ok);border-color:var(--ok)}
             .kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px}
             .kv:last-child{border-bottom:none}
             .k{color:var(--muted);flex-shrink:0}
@@ -231,6 +304,7 @@ internal object DiagnosticsLanShareLogic {
             details summary{cursor:pointer;font-weight:600;font-size:14px}
             pre{margin:10px 0 0;padding:12px;border-radius:10px;background:var(--code);border:1px solid var(--border);overflow-x:auto;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-all}
             .ok{margin:0;color:var(--ok);font-size:13px}
+            .sr{position:fixed;left:-9999px;top:0;opacity:0}
             </style>
             </head>
             <body>
@@ -249,13 +323,34 @@ internal object DiagnosticsLanShareLogic {
                   </a>
                 </div>
               </div>
+              $feedbackSection
               <div class="card">
+                <div class="card-hd">
+                  <h2>设备与版本摘要</h2>
+                  <button type="button" class="copy-btn" id="copyBtn" onclick="copySummary()">复制设备摘要</button>
+                </div>
                 $factRows
+                <textarea id="sum" class="sr" readonly>${escapeHtml(summaryCopyText)}</textarea>
               </div>
               <div class="card">
                 $warnSection
               </div>
             </div>
+            <script>
+            function copySummary(){
+              var el=document.getElementById('sum');
+              var btn=document.getElementById('copyBtn');
+              if(!el||!btn)return;
+              var done=function(){btn.textContent='已复制 ✓';btn.classList.add('done');setTimeout(function(){btn.textContent='复制设备摘要';btn.classList.remove('done');},2200);};
+              if(navigator.clipboard&&navigator.clipboard.writeText){
+                navigator.clipboard.writeText(el.value).then(done).catch(function(){fallbackCopy(el,done);});
+              }else{fallbackCopy(el,done);}
+            }
+            function fallbackCopy(el,done){
+              el.focus();el.select();el.setSelectionRange(0,el.value.length);
+              try{if(document.execCommand('copy'))done();}catch(e){}
+            }
+            </script>
             </body>
             </html>
         """.trimIndent()
