@@ -213,6 +213,14 @@ class WirelessController(
 
     private var pendingSurfaceDial: PendingSurfaceDial? = null
     private val waitingForUi: Boolean get() = pendingSurfaceDial != null
+
+    /** 收到手机蓝牙连上广播后的防抖待拨：等蓝牙链路稳定 [BLUETOOTH_SETTLE_MS] 再发起 RFCOMM，避免和车机解锁时的 HFP/A2DP 建链互抢。 */
+    private class PendingBluetoothDial(
+        val address: String,
+        val runnable: Runnable,
+    )
+
+    private var pendingBluetoothDial: PendingBluetoothDial? = null
     private var autoRetry: Runnable? = null
     private var lastWiredActive = false
 
@@ -261,6 +269,7 @@ class WirelessController(
         if (attempt != null) return@post
         cancelAutoRetry()
         cancelPendingSurfaceDial()
+        cancelPendingBluetoothDial()
         begin(Kind.MANUAL, dial = manualDialTarget())
     }
 
@@ -278,6 +287,8 @@ class WirelessController(
 
     /** 「停止」：按顺序收尾。之后这次蓝牙连接里不再自动拨（手机蓝牙重新连上车机时再拨）。 */
     fun stop() = post {
+        cancelPendingSurfaceDial()
+        cancelPendingBluetoothDial()
         val current = attempt
         apply(WirelessSignal.StopRequested)
         if (current == null) {
@@ -363,6 +374,7 @@ class WirelessController(
         syncBluetoothReceiver()
         cancelAutoRetry()
         cancelPendingSurfaceDial()
+        cancelPendingBluetoothDial()
         if (!wirelessPrefs.wiredOnly) {
             refreshIdleStatus("关掉了只用数据线连接")
             return@post
@@ -384,6 +396,7 @@ class WirelessController(
     /** 设置里切了「自动连接手机」。 */
     fun onConnectOnBluetoothChanged() = post {
         syncBluetoothReceiver()
+        if (!wirelessPrefs.connectOnBluetooth) cancelPendingBluetoothDial()
         refreshIdleStatus("切了自动连接手机")
     }
 
@@ -602,6 +615,7 @@ class WirelessController(
             return blocked(kind, WirelessNotice.StartFailed(CAR_HOTSPOT_MISSING), AutoHold.START_FAILED)
         }
         cancelAutoRetry()
+        cancelPendingBluetoothDial()
         val directGroup = carHotspot == null && wirelessPrefs.usesWifiDirect
         // 和其他「下次连接生效」的设置一样，开始时读定。
         val carHotspotAutoOpen = carHotspot != null && CarHotspotAutoPreferences(app).enabled
@@ -698,7 +712,7 @@ class WirelessController(
      */
     private fun dialFromUi(why: String) {
         refreshIdleStatus(why)
-        if (attempt != null || waitingForUi || !wirelessPrefs.connectOnBluetooth || wirelessPrefs.wiredOnly) return
+        if (attempt != null || waitingForUi || pendingBluetoothDial != null || !wirelessPrefs.connectOnBluetooth || wirelessPrefs.wiredOnly) return
         if (userStopped) {
             Log.i(TAG, "点过停止，回到界面不自动拨；手机蓝牙重新连上车机时再拨（$why）")
             return
@@ -721,17 +735,52 @@ class WirelessController(
     }
 
     private fun onPhoneBluetoothConnected(address: String) {
-        Log.i(TAG, "手机蓝牙连上了车机（${MacText.mask(address)}）")
-        when (val decision = triggers.onBluetoothConnected(address, wirelessPrefs.knownPhones, SystemClock.elapsedRealtime())) {
-            is ReconnectTriggers.Decision.Dial -> beginReconnect(decision.address, "手机蓝牙连上了", preemptWired = true)
-            is ReconnectTriggers.Decision.Skip -> Log.i(TAG, "手机蓝牙连上了，不拨：${decision.reason}")
+        val key = address.trim().uppercase()
+        if (wirelessPrefs.knownPhones.none { it.trim().equals(key, ignoreCase = true) }) {
+            Log.i(TAG, "手机蓝牙连上了车机（${MacText.mask(address)}），不是用无线连成功过的手机，不拨")
+            return
         }
+        cancelPendingBluetoothDial()
+        Log.i(TAG, "手机蓝牙连上了车机（${MacText.mask(address)}），等待 ${BLUETOOTH_SETTLE_MS} 毫秒确认蓝牙链路稳定后再拨")
+        val task = object : Runnable {
+            override fun run() {
+                val pending = pendingBluetoothDial ?: return
+                if (pending.runnable !== this) return
+                pendingBluetoothDial = null
+                if (!BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly)) return
+                val connected = BluetoothStatus.adapter(app)?.let { phoneConnected(it, key) }
+                if (connected == false) {
+                    Log.i(TAG, "稳定等待结束后检测到手机蓝牙已断开（${MacText.mask(key)}），取消待拨，不占冷却")
+                    syncHotspotStandby()
+                    return
+                }
+                when (val decision = triggers.onBluetoothConnected(key, wirelessPrefs.knownPhones, SystemClock.elapsedRealtime())) {
+                    is ReconnectTriggers.Decision.Dial -> beginReconnect(decision.address, "手机蓝牙已稳定连上", preemptWired = true)
+                    is ReconnectTriggers.Decision.Skip -> Log.i(TAG, "手机蓝牙已稳定连上，不拨：${decision.reason}")
+                }
+                syncHotspotStandby()
+            }
+        }
+        pendingBluetoothDial = PendingBluetoothDial(key, task)
+        handler.postDelayed(task, BLUETOOTH_SETTLE_MS)
     }
 
     private fun onPhoneBluetoothDisconnected(address: String) {
-        triggers.onBluetoothDisconnected(address)
+        val key = address.trim().uppercase()
+        if (pendingBluetoothDial?.address.equals(key, ignoreCase = true)) {
+            cancelPendingBluetoothDial("手机蓝牙在稳定等待期内断开（${MacText.mask(key)}），取消待拨，不占冷却")
+        }
+        val surface = pendingSurfaceDial
+        if (surface != null && surface.target.address.equals(key, ignoreCase = true)) {
+            Log.i(TAG, "等界面前台期间手机蓝牙已断开（${MacText.mask(key)}），取消待拨")
+            cancelPendingSurfaceDial()
+            if (surface.resumeWiredAfter && attempt == null && !wirelessPrefs.wiredOnly && !wiredActive()) {
+                resumeWiredWaiting()
+            }
+        }
+        triggers.onBluetoothDisconnected(key)
         // 认识的手机蓝牙断开：点过的停止只管到这次蓝牙连接为止。
-        if (userStopped && wirelessPrefs.knownPhones.any { it.equals(address, ignoreCase = true) }) {
+        if (userStopped && wirelessPrefs.knownPhones.any { it.trim().equals(key, ignoreCase = true) }) {
             userStopped = false
             refreshIdleStatus("手机蓝牙断开了")
         }
@@ -826,6 +875,13 @@ class WirelessController(
         val pending = pendingSurfaceDial ?: return
         pendingSurfaceDial = null
         handler.removeCallbacks(pending.timeout)
+    }
+
+    private fun cancelPendingBluetoothDial(logReason: String? = null) {
+        val pending = pendingBluetoothDial ?: return
+        pendingBluetoothDial = null
+        handler.removeCallbacks(pending.runnable)
+        if (logReason != null) Log.i(TAG, logReason)
     }
 
     private fun uiVisible(): Boolean = (app as? OpenHcApp)?.uiVisibility?.visible != false
@@ -929,6 +985,9 @@ class WirelessController(
 
     /** 让出还在等手机的无线连接：默认只让自动进入的等回连，[anyKind] 时扫码等待、车机在拨也让；让了返回 true。 */
     private fun yieldWaiting(why: String, anyKind: Boolean = false): Boolean {
+        if (pendingBluetoothDial != null) {
+            cancelPendingBluetoothDial("$why，取消蓝牙稳定等待期内的待拨，让给有线")
+        }
         if (pendingSurfaceDial != null) {
             Log.i(TAG, "$why，取消待界面回来的主动回连，让给有线")
             cancelPendingSurfaceDial()
@@ -1394,6 +1453,9 @@ class WirelessController(
     private companion object {
         /** 选了车机自带热点却没填名称密码。 */
         const val CAR_HOTSPOT_MISSING = "无线方式选了「车机自带热点」，但还没在设置里填热点名和密码"
+
+        /** 收到手机经典蓝牙连上广播后先等待链路稳定这么久再发起 RFCOMM，避开解锁瞬间车机 HFP/A2DP 建链冲突。 */
+        const val BLUETOOTH_SETTLE_MS = 2_500L
 
         /** 同一台手机两次车机主动回连之间至少隔这么久。 */
         const val RECONNECT_COOLDOWN_MS = 60_000L

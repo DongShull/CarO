@@ -125,9 +125,10 @@ class RfcommClient(
             return failConnect("蓝牙地址不对：${describe(e)}")
         }
         try {
-            adapter.cancelDiscovery()
+            // 只在车机蓝牙确实在扫描时才停扫描，避免无谓调用 cancelDiscovery 干扰解锁瞬间 HFP/A2DP 建链。
+            if (adapter.isDiscovering) adapter.cancelDiscovery()
         } catch (e: SecurityException) {
-            // 安卓 12 起停扫描要扫描权限；没有就不停，只是连得慢些。
+            // 安卓 12 起查扫描状态与停扫描要扫描权限；没有就不停，只是连得慢些。
         }
         val client = try {
             openByChannel(device) ?: device.createInsecureRfcommSocketToServiceRecord(uuid)

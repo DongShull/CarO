@@ -156,6 +156,57 @@ class ReconnectPolicyTest {
     }
 
     @Test
+    fun flashDisconnectDuringUnprojectedDialAllowsOneFastRecovery() {
+        val t = ReconnectTriggers(cooldownMillis = 60_000, fastRetryMinMillis = 5_000)
+        t.dialNow(t.onBluetoothConnected(phone, known, 0), 0)
+        // 解锁瞬间车机蓝牙抖动断开并很快重连：上次未投屏成功且已过最小间隔，允许补拨 1 次。
+        t.onBluetoothDisconnected(phone)
+        assertEquals(Decision.Dial(phone), t.dialNow(t.onBluetoothConnected(phone, known, 6_000), 6_000))
+        // 若补拨 1 次后仍然断开重连，不能继续绕过长冷却（防死循环）。
+        t.onBluetoothDisconnected(phone)
+        assertIs<Decision.Skip>(t.onBluetoothConnected(phone, known, 12_000))
+        // 满 60 秒后恢复正常周期。
+        assertEquals(Decision.Dial(phone), t.onBluetoothConnected(phone, known, 66_000))
+    }
+
+    @Test
+    fun fastRecoveryBlockedBeforeMinimumGap() {
+        val t = ReconnectTriggers(cooldownMillis = 60_000, fastRetryMinMillis = 5_000)
+        t.dialNow(t.onBluetoothConnected(phone, known, 0), 0)
+        t.onBluetoothDisconnected(phone)
+        assertIs<Decision.Skip>(t.onBluetoothConnected(phone, known, 4_999))
+        assertEquals(Decision.Dial(phone), t.onBluetoothConnected(phone, known, 5_000))
+    }
+
+    @Test
+    fun fastRecoveryNotConsumedIfDialNeverCommitted() {
+        val t = ReconnectTriggers(cooldownMillis = 60_000, fastRetryMinMillis = 5_000)
+        t.dialNow(t.onBluetoothConnected(phone, known, 0), 0)
+        t.onBluetoothDisconnected(phone)
+        // 问了一次允许快速恢复但未真正开拨（例如当时界面没起来）：不消耗快速恢复名额。
+        assertEquals(Decision.Dial(phone), t.onBluetoothConnected(phone, known, 6_000))
+        assertEquals(Decision.Dial(phone), t.onBluetoothConnected(phone, known, 7_000))
+    }
+
+    @Test
+    fun userStoppedSessionDoesNotFastRecoverWithinCooldown() {
+        val t = ReconnectTriggers(cooldownMillis = 60_000, fastRetryMinMillis = 5_000)
+        t.dialNow(t.onBluetoothConnected(phone, known, 0), 0)
+        t.onSessionEnded(phone, projected = false, stoppedByUser = true)
+        t.onBluetoothDisconnected(phone)
+        assertIs<Decision.Skip>(t.onBluetoothConnected(phone, known, 10_000))
+    }
+
+    @Test
+    fun projectedSessionEndingThenDisconnectStillRespectsCooldown() {
+        val t = ReconnectTriggers(cooldownMillis = 60_000, fastRetryMinMillis = 5_000)
+        t.dialNow(t.onBluetoothConnected(phone, known, 0), 0)
+        t.onSessionEnded(phone, projected = true, stoppedByUser = false)
+        t.onBluetoothDisconnected(phone)
+        assertIs<Decision.Skip>(t.onBluetoothConnected(phone, known, 10_000))
+    }
+
+    @Test
     fun wirelessBlocksWiredUnlessStillWaitingForThePhone() {
         val qr = "x"
         fun run(vararg signals: WirelessSignal) = signals.fold(WirelessUiState()) { s, sig -> WirelessReducer.reduce(s, sig) }

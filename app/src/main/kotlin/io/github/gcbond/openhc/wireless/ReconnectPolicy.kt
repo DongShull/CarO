@@ -121,7 +121,10 @@ internal object ReconnectPolicy {
  * - 同一台手机两次拨号至少隔 [cooldownMillis]：车机拨号本身会让手机蓝牙「连上」，系统会再报一次连上，
  *   比亚迪的广播还要排队几秒，可能在这次拨号失败之后才到，不挡就会接着再拨。冷却里收到的「连上」不算新的一次蓝牙连接。
  */
-internal class ReconnectTriggers(private val cooldownMillis: Long = DEFAULT_COOLDOWN_MILLIS) {
+internal class ReconnectTriggers(
+    private val cooldownMillis: Long = DEFAULT_COOLDOWN_MILLIS,
+    private val fastRetryMinMillis: Long = DEFAULT_FAST_RETRY_MIN_MILLIS,
+) {
 
     sealed class Decision {
         /** 拨 [address]（大写的蓝牙地址）。真的开始拨了要调 [commitDial]。 */
@@ -133,17 +136,26 @@ internal class ReconnectTriggers(private val cooldownMillis: Long = DEFAULT_COOL
 
     private val lastDialAt = HashMap<String, Long>()
     private val dialedThisConnection = HashSet<String>()
+    private val disconnectedSinceLastDial = HashSet<String>()
+    private val lastDialProjected = HashSet<String>()
+    private val fastRecoveryUsed = HashSet<String>()
 
     fun onBluetoothConnected(address: String, knownPhones: Set<String>, nowMillis: Long): Decision {
         val key = key(address)
         if (knownPhones.none { key(it) == key }) return Decision.Skip("不是用无线连成功过的手机")
-        coolingDown(key, nowMillis)?.let { return Decision.Skip("$it（多半是车机拨号让它连上的）") }
+        coolingDown(key, nowMillis)?.let { reason ->
+            if (!canFastRecover(key, nowMillis)) {
+                return Decision.Skip("$reason（多半是车机拨号让它连上的）")
+            }
+        }
         dialedThisConnection.remove(key)
         return Decision.Dial(key)
     }
 
     fun onBluetoothDisconnected(address: String) {
-        dialedThisConnection.remove(key(address))
+        val key = key(address)
+        dialedThisConnection.remove(key)
+        if (key in lastDialAt) disconnectedSinceLastDial += key
     }
 
     fun onUiShown(lastPhone: String?, knownPhones: Set<String>, nowMillis: Long): Decision {
@@ -157,8 +169,16 @@ internal class ReconnectTriggers(private val cooldownMillis: Long = DEFAULT_COOL
     /** 真的开始拨了（含调试入口直接拨）：记进冷却和这次蓝牙连接。 */
     fun commitDial(address: String, nowMillis: Long) {
         val key = key(address)
+        val prev = lastDialAt[key]
+        if (prev != null && nowMillis - prev < cooldownMillis) {
+            fastRecoveryUsed += key
+        } else {
+            fastRecoveryUsed.remove(key)
+        }
         lastDialAt[key] = nowMillis
         dialedThisConnection += key
+        disconnectedSinceLastDial.remove(key)
+        lastDialProjected.remove(key)
     }
 
     /**
@@ -168,9 +188,28 @@ internal class ReconnectTriggers(private val cooldownMillis: Long = DEFAULT_COOL
     fun onSessionEnded(address: String, projected: Boolean, stoppedByUser: Boolean) {
         val key = key(address)
         when {
-            stoppedByUser -> dialedThisConnection += key
-            projected -> dialedThisConnection.remove(key)
+            stoppedByUser -> {
+                dialedThisConnection += key
+                fastRecoveryUsed += key
+            }
+            projected -> {
+                dialedThisConnection.remove(key)
+                lastDialProjected += key
+                fastRecoveryUsed.remove(key)
+            }
         }
+    }
+
+    /**
+     * 解锁闪断单次快速恢复：上次拨号未投屏成功，且期间确实收到了真实蓝牙断开广播，距离上次拨号已过 [fastRetryMinMillis]，
+     * 则允许绕过 60 秒长冷却补拨 1 次（防车机刚唤醒时蓝牙抖动把自动回连锁死整整一分钟）；若仍失败则落回完整冷却，绝不死循环。
+     */
+    private fun canFastRecover(key: String, nowMillis: Long): Boolean {
+        val last = lastDialAt[key] ?: return false
+        return key in disconnectedSinceLastDial &&
+            key !in lastDialProjected &&
+            key !in fastRecoveryUsed &&
+            nowMillis - last >= fastRetryMinMillis
     }
 
     private fun coolingDown(key: String, nowMillis: Long): String? {
@@ -182,5 +221,6 @@ internal class ReconnectTriggers(private val cooldownMillis: Long = DEFAULT_COOL
 
     companion object {
         const val DEFAULT_COOLDOWN_MILLIS = 60_000L
+        const val DEFAULT_FAST_RETRY_MIN_MILLIS = 5_000L
     }
 }
