@@ -305,6 +305,16 @@ jobs:
             "-Popenhc.giteeRepo=$GITEE_REPO" \
             check
 
+      - name: 输出 Lint 报错摘要（仅检查失败时）
+        if: failure()
+        run: |
+          for f in app/build/intermediates/lint_intermediate_text_report/*/lintReport*/lint-results-*.txt; do
+            if [ -f "$f" ]; then
+              echo "===== $f ====="
+              grep -n -C 2 "Error:" "$f" | head -n 120 || true
+            fi
+          done
+
   build:
     name: 2. 签名打包、APK 质检与混淆表归档
     needs: verify

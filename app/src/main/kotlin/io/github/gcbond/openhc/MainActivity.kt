@@ -193,6 +193,7 @@ class MainActivity : ComponentActivity() {
      * 优先交给华为 HiCar（[io.github.gcbond.openhc.input.MediaKeys]）；
      * 若当前正在投屏的是可选扩展协议（例如 CarPlay），则按通用方向盘按键开关与 BYD 键码归一化转给该扩展后端。
      */
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val action = event.action
         if (action == android.view.KeyEvent.ACTION_DOWN || action == android.view.KeyEvent.ACTION_UP) {
