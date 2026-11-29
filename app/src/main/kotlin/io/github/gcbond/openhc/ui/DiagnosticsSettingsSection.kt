@@ -587,25 +587,24 @@ private fun LanLogShareDialog(
                     }
                 }
 
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    if (maxWidth >= 460.dp) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            qrBox()
-                            infoColumn(Modifier.weight(1f))
-                        }
-                    } else {
-                        Column(
-                            Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            qrBox()
-                            infoColumn(Modifier.fillMaxWidth())
-                        }
+                val wideDialog = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 640 && !compact
+                if (wideDialog) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        qrBox()
+                        infoColumn(Modifier.weight(1f))
+                    }
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        qrBox()
+                        infoColumn(Modifier.fillMaxWidth())
                     }
                 }
 

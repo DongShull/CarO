@@ -75,7 +75,42 @@ data class ProjectionModeOption(
     val id: String,
     val label: String,
     val description: String = "",
-)
+    val transport: ProjectionTransport = ProjectionTransport.WIRELESS,
+) {
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + label.hashCode()
+        result = 31 * result + description.hashCode()
+        result = 31 * result + transport.hashCode()
+        return result
+    }
+}
+
+/**
+ * 宿主从通用设置读取后下发给任意协议后端的统一画面、音频与按键参数（HiCar 与所有扩展协议共用一套设置）。
+ */
+data class ProjectionSessionOptions(
+    val widthPx: Int = 1280,
+    val heightPx: Int = 720,
+    val dpi: Int = 160,
+    val fps: Int = 60,
+    val fullScreen: Boolean = true,
+    val audioOutputEnabled: Boolean = true,
+    val micEnabled: Boolean = true,
+    val mediaKeysEnabled: Boolean = true,
+) {
+    override fun hashCode(): Int {
+        var result = widthPx
+        result = 31 * result + heightPx
+        result = 31 * result + dpi
+        result = 31 * result + fps
+        result = 31 * result + if (fullScreen) 1231 else 1237
+        result = 31 * result + if (audioOutputEnabled) 1231 else 1237
+        result = 31 * result + if (micEnabled) 1231 else 1237
+        result = 31 * result + if (mediaKeysEnabled) 1231 else 1237
+        return result
+    }
+}
 
 /**
  * 单个协议后端向宿主暴露的统一状态快照。

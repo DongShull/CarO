@@ -154,4 +154,33 @@ class MediaKeyForwarderTest {
         assertFalse(f.onCommand(Command.NEXT).handled)
         assertEquals(listOf("下5"), f.onKey(5, down = true, repeatCount = 0, eventTime = ++t).sent())
     }
+
+    @Test
+    fun bydPrivateSteeringKeysNormalizeAndDedupPairedVoiceEvents() {
+        val f = ready().apply {
+            voiceKeysEnabled = true
+            callKeysEnabled = true
+        }
+        // 比亚迪长按语音键先发 328，0.5 秒后再发 312：应归一化为 231 且 1.5 秒内去重不双发。
+        val down1 = f.onKey(MediaKeyForwarder.KEYCODE_BYD_CARPLAY_VOICE_LONG, down = true, repeatCount = 0, eventTime = 1_000L)
+        assertTrue(down1.handled)
+        assertEquals(listOf("下231"), down1.sent())
+        val up1 = f.onKey(MediaKeyForwarder.KEYCODE_BYD_CARPLAY_VOICE_LONG, down = false, repeatCount = 0, eventTime = 1_100L)
+        assertEquals(listOf("上231"), up1.sent())
+
+        val pairedDup = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE_LONG, down = true, repeatCount = 0, eventTime = 1_500L)
+        assertTrue(pairedDup.handled)
+        assertEquals(emptyList(), pairedDup.sent(), "1.5 秒内的配对语音键不应重复发送")
+
+        // 超过 1.5 秒后的新按键恢复正常转发。
+        val nextPress = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 3_000L)
+        assertEquals(listOf("下231"), nextPress.sent())
+        f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 3_100L)
+
+        // 比亚迪接听键(313) -> CALL(5)，挂断广播(314 / 309) -> ENDCALL(6)。
+        assertEquals(listOf("下5"), f.onKey(MediaKeyForwarder.KEYCODE_BYD_DIAL_ANSWER, true, 0, 4_000L).sent())
+        assertEquals(listOf("上5"), f.onKey(MediaKeyForwarder.KEYCODE_BYD_DIAL_ANSWER, false, 0, 4_100L).sent())
+        assertEquals(listOf("下6", "上6"), f.onSyntheticPress(MediaKeyForwarder.KEYCODE_BYD_HANG_UP).sent())
+        assertEquals(listOf("下6", "上6"), f.onSyntheticPress(MediaKeyForwarder.KEYCODE_BYD_MULTIPLEXING).sent())
+    }
 }

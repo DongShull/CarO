@@ -65,6 +65,11 @@ interface ProjectionBackend {
     /** 通知后端车机可用画面区域像素尺寸（供连接前协商最佳分辨率）。 */
     fun updateDisplaySize(widthPx: Int, heightPx: Int) {}
 
+    /** 下发宿主通用画面、音频与按键设置（所有协议共用一套设置）。默认回退到 [updateDisplaySize]。 */
+    fun updateSessionOptions(options: ProjectionSessionOptions) {
+        updateDisplaySize(options.widthPx, options.heightPx)
+    }
+
     /** 注册状态监听，注册后由后端按协议状态变更推送新快照。 */
     fun addStateListener(listener: (ProjectionBackendState) -> Unit)
 

@@ -3,6 +3,7 @@ package io.github.gcbond.openhc.ext.carplay
 import android.content.Context
 import androidx.core.content.edit
 import io.github.gcbond.openhc.projection.api.ProjectionModeOption
+import io.github.gcbond.openhc.projection.api.ProjectionTransport
 
 /**
  * CarPlay 扩展专属配置（独立 SharedPreferences 文件 `openhc-ext-carplay`，绝不触碰华为 HiCar 配置）。
@@ -44,6 +45,7 @@ internal class CarPlayPreferences(context: Context) {
                 id = MODE_WIRED_USB,
                 label = "有线 USB",
                 description = "数据线直连 iPhone（首次需在 iPhone 上点「信任此电脑」并同意 VPN 授权）",
+                transport = ProjectionTransport.WIRED,
             ),
         )
 

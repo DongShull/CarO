@@ -51,16 +51,17 @@ class MediaKeyForwarder {
             if (!value) {
                 pressed.clear()
                 recent.clear()
+                lastBydVoiceDownAt = Long.MIN_VALUE
             }
         }
 
     /** 是否转发音乐媒体键（播放/暂停/上下首/快进退），默认开。 */
     var mediaKeysEnabled: Boolean = true
 
-    /** 是否转发方向盘语音助手键（VOICE_ASSIST / ASSIST），默认关以免抢占车机自带语音。 */
+    /** 是否转发方向盘语音助手键（含标准 VOICE_ASSIST / ASSIST 及比亚迪私有语音键码），默认关以免抢占车机自带语音。 */
     var voiceKeysEnabled: Boolean = false
 
-    /** 是否转发方向盘接听/挂断/耳机通话键（CALL / ENDCALL / HEADSETHOOK），默认关以免抢占车机原厂蓝牙通话。 */
+    /** 是否转发方向盘接听/挂断/耳机通话键（含标准 CALL / ENDCALL / HEADSETHOOK 及比亚迪私有通话键码），默认关以免抢占车机原厂蓝牙通话。 */
     var callKeysEnabled: Boolean = false
 
     private val pressed = LinkedHashSet<Int>()
@@ -68,8 +69,11 @@ class MediaKeyForwarder {
     /** 最近处理过的按键事件，用来认出从两个入口各来一次的同一个事件。 */
     private val recent = ArrayDeque<Triple<Int, Boolean, Long>>()
 
-    /** 当前配置下是否应该转发 [keyCode]。 */
-    fun accepts(keyCode: Int): Boolean = when (keyCode) {
+    /** 比亚迪方向盘按一次语音键可能先后下发配对私有键码（如 327+304 / 328+312），1.5 秒内去重避免双击。 */
+    private var lastBydVoiceDownAt: Long = Long.MIN_VALUE
+
+    /** 当前配置下是否应该转发 [rawKeyCode]（自动归一化比亚迪等车机私有键码）。 */
+    fun accepts(rawKeyCode: Int): Boolean = when (normalizeKeyCode(rawKeyCode)) {
         in KEY_CODES -> mediaKeysEnabled
         in VOICE_KEY_CODES -> voiceKeysEnabled
         in CALL_KEY_CODES -> callKeysEnabled
@@ -77,7 +81,8 @@ class MediaKeyForwarder {
     }
 
     /** 一个按键事件：[down] 按下或抬起，[repeatCount] 自动重复次数，[eventTime] 事件时间（同一事件两个入口相同）。 */
-    fun onKey(keyCode: Int, down: Boolean, repeatCount: Int, eventTime: Long): Result {
+    fun onKey(rawKeyCode: Int, down: Boolean, repeatCount: Int, eventTime: Long): Result {
+        val keyCode = normalizeKeyCode(rawKeyCode)
         if (keyCode !in ALL_SUPPORTED_KEY_CODES) return Result(false, emptyList(), "不是支持转发的方向盘按键")
         if (!accepts(keyCode) && keyCode !in pressed) return Result(false, emptyList(), "该类方向盘按键开关未开启，交还车机")
         if (!ready) return Result(false, emptyList(), "没有能发键的连接，交还系统")
@@ -87,6 +92,13 @@ class MediaKeyForwarder {
         while (recent.size > RECENT_EVENTS) recent.removeFirst()
         if (down) {
             if (repeatCount > 0) return Result(true, emptyList(), "自动重复，不转")
+            if (rawKeyCode in BYD_VOICE_KEY_CODES) {
+                val delta = eventTime - lastBydVoiceDownAt
+                if (lastBydVoiceDownAt != Long.MIN_VALUE && delta in 0L until BYD_VOICE_DEDUP_MS) {
+                    return Result(true, emptyList(), "比亚迪配对语音键去重，不重复转发")
+                }
+                lastBydVoiceDownAt = eventTime
+            }
             val keys = ArrayList<HiSightInput.Key>(2)
             if (keyCode in pressed) keys += key(HiSightInput.Key.Action.UP, keyCode)
             keys += key(HiSightInput.Key.Action.DOWN, keyCode)
@@ -95,6 +107,16 @@ class MediaKeyForwarder {
         }
         if (!pressed.remove(keyCode)) return Result(false, emptyList(), "没转过它的按下，交还系统")
         return Result(true, listOf(key(HiSightInput.Key.Action.UP, keyCode)), "转发")
+    }
+
+    /** 系统广播等无按下/抬起配对的方向盘事件（如比亚迪挂断广播）：按开关合成一次「按下 + 抬起」。 */
+    fun onSyntheticPress(rawKeyCode: Int): Result {
+        val keyCode = normalizeKeyCode(rawKeyCode)
+        if (keyCode !in ALL_SUPPORTED_KEY_CODES) return Result(false, emptyList(), "不是支持转发的方向盘按键")
+        if (!accepts(keyCode)) return Result(false, emptyList(), "该类方向盘按键开关未开启，交还车机")
+        if (!ready) return Result(false, emptyList(), "没有能发键的连接")
+        if (keyCode in pressed) return Result(true, emptyList(), "这个键正按着，不再合成")
+        return Result(true, listOf(key(HiSightInput.Key.Action.DOWN, keyCode), key(HiSightInput.Key.Action.UP, keyCode)), "广播合成按下 + 抬起")
     }
 
     /** 一个播放控制命令：合成「按下 + 抬起」。 */
@@ -123,26 +145,55 @@ class MediaKeyForwarder {
         const val KEYCODE_ASSIST = 219
         const val KEYCODE_VOICE_ASSIST = 231
 
+        // 比亚迪 DiLink 3.0 方向盘私有键码（归一化后以标准安卓键码发给手机 UIBC / CarPlay HID）。
+        const val KEYCODE_BYD_VOICE = 304
+        const val KEYCODE_BYD_MULTIPLEXING = 309
+        const val KEYCODE_BYD_VOICE_LONG = 312
+        const val KEYCODE_BYD_DIAL_ANSWER = 313
+        const val KEYCODE_BYD_HANG_UP = 314
+        const val KEYCODE_BYD_CARPLAY_VOICE = 327
+        const val KEYCODE_BYD_CARPLAY_VOICE_LONG = 328
+
+        val BYD_VOICE_KEY_CODES: Set<Int> = setOf(
+            KEYCODE_BYD_VOICE, KEYCODE_BYD_VOICE_LONG, KEYCODE_BYD_CARPLAY_VOICE, KEYCODE_BYD_CARPLAY_VOICE_LONG,
+        )
+
+        /** 将比亚迪等车机私有方向盘键码归一化为标准安卓键码；其余键码原样返回。 */
+        fun normalizeKeyCode(rawKeyCode: Int): Int = when (rawKeyCode) {
+            KEYCODE_BYD_VOICE,
+            KEYCODE_BYD_VOICE_LONG,
+            KEYCODE_BYD_CARPLAY_VOICE,
+            KEYCODE_BYD_CARPLAY_VOICE_LONG,
+            -> KEYCODE_VOICE_ASSIST
+            KEYCODE_BYD_DIAL_ANSWER -> KEYCODE_CALL
+            KEYCODE_BYD_HANG_UP,
+            KEYCODE_BYD_MULTIPLEXING,
+            -> KEYCODE_ENDCALL
+            else -> rawKeyCode
+        }
+
         /** 转给手机的音乐媒体键（安卓键码）。 */
         val KEY_CODES: Set<Int> = setOf(
-            KEYCODE_MEDIA_PLAY_PAUSE, KEYCODE_MEDIA_STOP, KEYCODE_MEDIA_NEXT, KEYCODE_MEDIA_PREVIOUS,
+            KEYCODE_MEDIA_PLAY_PAUSE, KEYCODE_STOP_ALIAS, KEYCODE_MEDIA_NEXT, KEYCODE_MEDIA_PREVIOUS,
             KEYCODE_MEDIA_REWIND, KEYCODE_MEDIA_FAST_FORWARD, KEYCODE_MEDIA_PLAY, KEYCODE_MEDIA_PAUSE,
         )
 
-        /** 方向盘语音助手键（安卓键码）。 */
+        /** 方向盘语音助手键（标准安卓键码）。 */
         val VOICE_KEY_CODES: Set<Int> = setOf(
             KEYCODE_VOICE_ASSIST, KEYCODE_ASSIST,
         )
 
-        /** 方向盘通话接听/挂断/耳机复用键（安卓键码）。 */
+        /** 方向盘通话接听/挂断/耳机复用键（标准安卓键码）。 */
         val CALL_KEY_CODES: Set<Int> = setOf(
             KEYCODE_CALL, KEYCODE_ENDCALL, KEYCODE_HEADSETHOOK,
         )
 
-        /** 本转发器可识别的全部方向盘/媒体键集合。 */
+        /** 本转发器可识别的全部标准方向盘/媒体键集合。 */
         val ALL_SUPPORTED_KEY_CODES: Set<Int> = KEY_CODES + VOICE_KEY_CODES + CALL_KEY_CODES
 
+        private const val KEYCODE_STOP_ALIAS = KEYCODE_MEDIA_STOP
         private const val RECENT_EVENTS = 8
+        private const val BYD_VOICE_DEDUP_MS = 1_500L
 
         /** 日志里的键名，例如「下一首(87)」「语音助手(231)」。 */
         fun label(keyCode: Int): String {
@@ -160,6 +211,9 @@ class MediaKeyForwarder {
                 KEYCODE_MEDIA_PAUSE -> "暂停"
                 KEYCODE_ASSIST -> "快捷助手"
                 KEYCODE_VOICE_ASSIST -> "语音助手"
+                KEYCODE_BYD_VOICE, KEYCODE_BYD_VOICE_LONG, KEYCODE_BYD_CARPLAY_VOICE, KEYCODE_BYD_CARPLAY_VOICE_LONG -> "比亚迪语音键"
+                KEYCODE_BYD_DIAL_ANSWER -> "比亚迪接听键"
+                KEYCODE_BYD_HANG_UP, KEYCODE_BYD_MULTIPLEXING -> "比亚迪挂断键"
                 else -> "键"
             }
             return "$name($keyCode)"

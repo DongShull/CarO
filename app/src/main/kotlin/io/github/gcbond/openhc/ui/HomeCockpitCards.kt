@@ -36,6 +36,8 @@ import io.github.gcbond.openhc.connection.ConnectionUiState
 import io.github.gcbond.openhc.connection.Notice
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.connection.Step
+import io.github.gcbond.openhc.projection.ExtensionUiSnapshot
+import io.github.gcbond.openhc.projection.api.ProjectionPhase
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
 import io.github.gcbond.openhc.wireless.AutoHold
@@ -60,9 +62,12 @@ internal fun PrimaryCockpitCard(
     fillHeight: Boolean,
     wide: Boolean,
     modifier: Modifier,
+    activeExt: ExtensionUiSnapshot? = null,
+    extensionActions: ExtensionHomeActions = ExtensionHomeActions(),
 ) {
     CardBox(modifier) {
         when {
+            activeExt != null -> ExtensionPrimaryContent(activeExt, extensionActions, fillHeight)
             wired.phase != Phase.IDLE -> {
                 val warning = wired.phase == Phase.USB_DEBUGGING_ON || wired.phase == Phase.REPLUG_REQUIRED ||
                     wired.step == Step.PHONE_SWITCH_SLOW
@@ -142,6 +147,117 @@ internal fun PrimaryCockpitCard(
                 )
             }
         }
+    }
+}
+
+/** 共用主控卡片的扩展协议态：复用同款动态图腾、三段进度条、主按钮与排版，不再单独堆叠第二张卡片。 */
+@Composable
+private fun ColumnScope.ExtensionPrimaryContent(
+    snapshot: ExtensionUiSnapshot,
+    actions: ExtensionHomeActions,
+    fillHeight: Boolean,
+) {
+    val compact = LocalCompact.current
+    val state = snapshot.state
+    val protocolId = snapshot.protocol.id
+    val isWired = snapshot.isWiredMode
+
+    if (state.isActive) {
+        val warning = state.errorMessage != null
+        val mode = when {
+            warning -> TotemMode.WARNING
+            state.isProjecting -> TotemMode.PROJECTING
+            state.phase == ProjectionPhase.STOPPING -> TotemMode.IDLE
+            else -> TotemMode.CONNECTING
+        }
+        Hero(
+            fillHeight,
+            top = {
+                StatusHead(
+                    mode = mode,
+                    wired = isWired,
+                    title = extensionPhaseTitle(state.phase),
+                    titleColor = if (warning) Palette.Warn else Palette.Text,
+                    stepIndex = extensionStepIndex(state.phase),
+                )
+            },
+            body = {
+                BodyText(state.statusDetail ?: snapshot.protocol.summary)
+                state.deviceName?.let { name ->
+                    Line(stringResource(R.string.extensions_connected_device, name))
+                }
+                if (state.isProjecting && state.view.videoWidth > 0 && state.view.videoHeight > 0) {
+                    Line("${state.view.videoWidth}×${state.view.videoHeight}")
+                }
+                state.errorMessage?.let { Line(it, Palette.Warn) }
+            },
+            buttons = {
+                if (state.isProjecting) {
+                    PillButton(
+                        stringResource(R.string.action_show_projection),
+                        { actions.onShowProjection(protocolId) },
+                        glyph = Glyphs.Monitor,
+                    )
+                }
+                PillButton(
+                    stringResource(R.string.action_stop),
+                    { actions.onStop(protocolId) },
+                    primary = false,
+                    enabled = state.phase != ProjectionPhase.STOPPING,
+                )
+            },
+        )
+    } else {
+        val primaryFocus = remember { FocusRequester() }
+        val view = LocalView.current
+        LaunchedEffect(protocolId, snapshot.credentialsReady) {
+            if (!view.isInTouchMode) {
+                runCatching { primaryFocus.requestFocus() }
+            }
+        }
+        Hero(
+            fillHeight,
+            top = {
+                CockpitLinkTotem(
+                    mode = if (snapshot.credentialsReady) TotemMode.IDLE else TotemMode.WARNING,
+                    wired = isWired,
+                )
+                Text(
+                    snapshot.protocol.displayName,
+                    style = UiType.cardTitle(compact),
+                    color = Palette.Text,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
+                )
+                Text(
+                    snapshot.selectedMode?.description?.takeIf { it.isNotBlank() } ?: snapshot.protocol.summary,
+                    style = UiType.cardText(compact),
+                    color = Palette.Text2,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .widthIn(max = 380.dp)
+                        .padding(top = 6.dp),
+                )
+            },
+            body = {
+                val hint = state.statusDetail?.takeIf { it.isNotBlank() }
+                    ?: snapshot.credentialsSummary?.takeIf { snapshot.credentialsReady }
+                if (hint != null) {
+                    Line(hint, Palette.Muted)
+                }
+            },
+            buttons = {
+                PillButton(
+                    stringResource(R.string.home_connect_start),
+                    { actions.onStart(protocolId) },
+                    modifier = Modifier.focusRequester(primaryFocus),
+                    enabled = snapshot.credentialsReady,
+                    wide = true,
+                    glyph = if (isWired) Glyphs.Plug else Glyphs.Wifi,
+                )
+            },
+            buttonsFirst = true,
+        )
     }
 }
 

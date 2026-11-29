@@ -148,8 +148,20 @@ object MediaKeys {
      * 调用方不要再往下派；返回 false 照常处理。
      */
     fun onWindowKey(event: KeyEvent): Boolean {
-        if (event.keyCode !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES) return false
+        val normalized = MediaKeyForwarder.normalizeKeyCode(event.keyCode)
+        if (normalized !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES) return false
         return handle(event, MediaKeyForwarder.Source.WINDOW)
+    }
+
+    /** 系统广播收到的方向盘键（例如比亚迪挂断广播 CLOSE_BLUETOOTHSETTING），主线程调用。 */
+    fun onBroadcastKey(rawKeyCode: Int, sourceLabel: String): Boolean {
+        val result = forwarder.onSyntheticPress(rawKeyCode)
+        Log.i(
+            TAG,
+            "收到系统广播 ${MediaKeyForwarder.label(rawKeyCode)}（$sourceLabel）：${result.note}",
+        )
+        deliver(result)
+        return result.handled
     }
 
     // ---------------- 主线程 ----------------

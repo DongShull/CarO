@@ -10,15 +10,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -28,16 +27,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.projection.ExtensionUiSnapshot
 import io.github.gcbond.openhc.projection.HiCarProjectionBackend
-import io.github.gcbond.openhc.projection.api.ProjectionModeOption
 import io.github.gcbond.openhc.projection.api.ProjectionPhase
 
+/** 首页上和可选扩展协议有关的操作（完全协议无关，由共用座舱卡片与控制坞调用）。 */
+@Immutable
+internal class ExtensionHomeActions(
+    val onSelectMode: (protocolId: String, modeId: String) -> Unit = { _, _ -> },
+    val onStart: (protocolId: String) -> Unit = {},
+    val onStop: (protocolId: String) -> Unit = {},
+    val onShowProjection: (protocolId: String) -> Unit = {},
+)
+
 /**
- * 首页协议切换胶囊栏：仅当存在已启用的扩展协议时渲染；
- * 华为 HiCar 始终位于首位并默认选中，扩展协议随时可通过构建开关切割或在设置中熔断隐藏。
+ * 首页协议切换滑块：放置在顶栏「待连接」徽章与「Wi-Fi」徽章中间（窄屏自动回落到底下一行），
+ * 仅当存在已启用的扩展协议时渲染；华为 HiCar 始终位于首位并默认选中。
  */
 @Composable
 internal fun ProtocolSwitcherBar(
@@ -58,9 +66,10 @@ internal fun ProtocolSwitcherBar(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(Palette.SegmentBackground)
-            .padding(4.dp)
+            .border(1.dp, Palette.CardBorder, RoundedCornerShape(12.dp))
+            .padding(3.dp)
             .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         for ((id, label) in items) {
             val selected = id == selectedProtocolId
@@ -89,155 +98,83 @@ internal fun ProtocolSwitcherBar(
                         indication = LocalIndication.current,
                         role = Role.Tab,
                     ) { onSelectProtocol(id) }
-                    .padding(horizontal = 14.dp, vertical = if (compact) 7.dp else 9.dp),
+                    .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 7.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
-                    style = UiType.option(compact).copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                    style = UiType.footer(compact).copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
                     color = fg,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
     }
 }
 
-/**
- * 扩展协议专属座舱控制卡（与具体扩展协议解耦，自动适配 CarPlay 等任何已接入扩展）。
- */
+/** 共用顶栏与控制坞的状态胶囊文案与色调。 */
 @Composable
-internal fun ExtensionCockpitCard(
+internal fun extensionStatusBadge(snapshot: ExtensionUiSnapshot): Pair<String, BadgeTone> = when (snapshot.state.phase) {
+    ProjectionPhase.PROJECTING -> stringResource(R.string.home_badge_projecting) to BadgeTone.POSITIVE
+    ProjectionPhase.PREPARING,
+    ProjectionPhase.CONNECTING,
+    ProjectionPhase.PAIRING,
+    -> stringResource(R.string.home_badge_connecting) to BadgeTone.ACCENT
+    ProjectionPhase.WAITING -> stringResource(R.string.extensions_badge_waiting) to BadgeTone.ACCENT
+    ProjectionPhase.STOPPING,
+    ProjectionPhase.IDLE,
+    -> when {
+        !snapshot.credentialsReady || snapshot.state.errorMessage != null ->
+            stringResource(R.string.home_badge_attention) to BadgeTone.WARN
+        else -> stringResource(R.string.home_badge_idle) to BadgeTone.NEUTRAL
+    }
+}
+
+/** 共用主控卡进行中的标题。 */
+@Composable
+internal fun extensionPhaseTitle(phase: ProjectionPhase): String = when (phase) {
+    ProjectionPhase.PREPARING -> stringResource(R.string.phase_preparing)
+    ProjectionPhase.WAITING -> stringResource(R.string.extensions_badge_waiting)
+    ProjectionPhase.PAIRING -> stringResource(R.string.phase_pairing)
+    ProjectionPhase.CONNECTING -> stringResource(R.string.phase_connecting)
+    ProjectionPhase.PROJECTING -> stringResource(R.string.phase_projecting)
+    ProjectionPhase.STOPPING -> stringResource(R.string.phase_stopping)
+    ProjectionPhase.IDLE -> stringResource(R.string.extensions_badge_idle)
+}
+
+/** 映射到共用三段连接进度条（0=握手，1=建通道，2=投屏，-1=不显示）。 */
+internal fun extensionStepIndex(phase: ProjectionPhase): Int = when (phase) {
+    ProjectionPhase.PREPARING,
+    ProjectionPhase.WAITING,
+    ProjectionPhase.PAIRING,
+    -> 0
+    ProjectionPhase.CONNECTING -> 1
+    else -> -1
+}
+
+/** 共用首页顶部提醒横幅（认证缺失或上次连接异常，复用同款 WarnBanner）。 */
+@Composable
+internal fun ExtensionHomeBanners(
     snapshot: ExtensionUiSnapshot,
-    modes: List<ProjectionModeOption>,
-    onSelectMode: (String) -> Unit,
-    onStart: () -> Unit,
-    onStop: () -> Unit,
-    onShowProjection: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val compact = LocalCompact.current
-    val cardShape = RoundedCornerShape(20.dp)
-    val phase = snapshot.state.phase
-    val (badgeText, badgeTone) = when (phase) {
-        ProjectionPhase.PROJECTING -> stringResource(R.string.extensions_badge_projecting) to BadgeTone.POSITIVE
-        ProjectionPhase.PREPARING,
-        ProjectionPhase.CONNECTING,
-        ProjectionPhase.PAIRING,
-        -> stringResource(R.string.extensions_badge_connecting) to BadgeTone.ACCENT
-        ProjectionPhase.WAITING -> stringResource(R.string.extensions_badge_waiting) to BadgeTone.ACCENT
-        ProjectionPhase.STOPPING,
-        ProjectionPhase.IDLE,
-        -> stringResource(R.string.extensions_badge_idle) to BadgeTone.NEUTRAL
+    val credWarn = if (!snapshot.credentialsReady) {
+        snapshot.credentialsSummary?.let { stringResource(R.string.extensions_credentials_missing, it) }
+    } else {
+        null
     }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(cardShape)
-            .background(Palette.Card)
-            .border(1.dp, Palette.Divider, cardShape)
-            .padding(if (compact) 18.dp else 24.dp),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = snapshot.protocol.displayName,
-                    style = UiType.cardTitle(compact),
-                    color = Palette.Text,
-                )
-                Text(
-                    text = snapshot.protocol.summary,
-                    style = UiType.rowDesc(compact),
-                    color = Palette.Muted,
-                )
-            }
-            StatusBadge(badgeText, badgeTone)
-        }
-
-        snapshot.credentialsSummary?.let { summary ->
-            RowNote(
-                text = if (snapshot.credentialsReady) {
-                    stringResource(R.string.extensions_credentials_ready, summary)
-                } else {
-                    stringResource(R.string.extensions_credentials_missing, summary)
-                },
-                warn = !snapshot.credentialsReady,
+    val errWarn = if (!snapshot.state.isActive) snapshot.state.errorMessage else null
+    if (credWarn == null && errWarn == null) return
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        credWarn?.let {
+            WarnBanner(
+                text = it,
+                action = stringResource(R.string.home_banner_open_settings),
+                onAction = onOpenSettings,
             )
         }
-
-        val statusLine = buildString {
-            snapshot.state.deviceName?.let { append("已连设备：$it · ") }
-            append(snapshot.state.statusDetail ?: stringResource(R.string.extensions_badge_idle))
-        }
-        Text(
-            text = statusLine,
-            style = UiType.option(compact).copy(fontWeight = FontWeight.Medium),
-            color = Palette.Text,
-        )
-
-        snapshot.state.errorMessage?.let { error ->
-            RowNote(text = error, warn = true)
-        }
-
-        if (modes.isNotEmpty() && !snapshot.state.isActive) {
-            val selectedIndex = modes.indexOfFirst { it.id == snapshot.selectedModeId }.coerceAtLeast(0)
-            ChoiceRow(
-                title = stringResource(R.string.extensions_mode_title),
-                summary = modes.getOrNull(selectedIndex)?.description?.takeIf { it.isNotEmpty() },
-                options = modes.map { it.label },
-                selected = selectedIndex,
-            ) { idx ->
-                modes.getOrNull(idx)?.let { onSelectMode(it.id) }
-            }
-        }
-
-        Spacer(Modifier.height(2.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            when {
-                snapshot.state.isProjecting -> {
-                    ActionButton(
-                        text = stringResource(R.string.extensions_action_show_projection),
-                        onClick = onShowProjection,
-                        kind = ActionKind.PRIMARY,
-                    )
-                    ActionButton(
-                        text = stringResource(R.string.extensions_action_stop),
-                        onClick = onStop,
-                        kind = ActionKind.DANGER,
-                    )
-                }
-                snapshot.state.isActive -> {
-                    ActionButton(
-                        text = stringResource(R.string.extensions_action_stop),
-                        onClick = onStop,
-                        kind = ActionKind.DANGER,
-                    )
-                }
-                else -> {
-                    ActionButton(
-                        text = stringResource(R.string.extensions_action_start, snapshot.protocol.displayName),
-                        onClick = onStart,
-                        kind = ActionKind.PRIMARY,
-                        enabled = snapshot.credentialsReady,
-                    )
-                    ActionButton(
-                        text = stringResource(R.string.action_settings),
-                        onClick = onOpenSettings,
-                        kind = ActionKind.NORMAL,
-                    )
-                }
-            }
-        }
+        errWarn?.let { WarnBanner(it) }
     }
 }

@@ -9,9 +9,11 @@ import io.github.gcbond.openhc.platform.log.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.Inet4Address
@@ -159,9 +161,9 @@ internal class DiagnosticsLanShareServer {
                 )
                 Log.i(TAG, "局域网扫码取日志已就绪：${endpoints.first().ipAddress}:$port（候选网卡 ${endpoints.size} 个，ZIP ${snapshot.zipBytes} 字节）")
                 acceptLoop(app, socket, myGen)
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 if (generation.get() != myGen) return@Thread
-                val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                val reason = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
                 Log.w(TAG, "启动扫码取日志服务失败：$reason")
                 DiagnosticsExport.cleanupShareCache(app)
                 mutableState.value = LanShareState.Error("启动局域网共享失败：$reason")
@@ -179,18 +181,26 @@ internal class DiagnosticsLanShareServer {
         mutableState.value = cur.copy(selectedIndex = index)
     }
 
-    /** 立即停止服务并清理临时日志缓存。 */
+    /** 立即停止服务并清理临时日志缓存（耗时 I/O 放后台线程，不阻塞界面主线程）。 */
     fun stop(context: Context) {
+        val app = context.applicationContext ?: context
         generation.incrementAndGet()
-        closeSocketOnly()
         synchronized(lock) {
             activeSnapshot = null
             activeLandingHtml = ByteArray(0)
             activeToken = ""
             expiresAtMillis = 0L
         }
-        DiagnosticsExport.cleanupShareCache(context)
         mutableState.value = LanShareState.Idle
+        Thread({
+            closeSocketOnly()
+            if (activeClients.get() <= 0) {
+                runCatching { DiagnosticsExport.cleanupShareCache(app) }
+            }
+        }, "OpenHC-LanShareStop").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun closeSocketOnly() {
@@ -226,6 +236,11 @@ internal class DiagnosticsLanShareServer {
                 Thread({
                     try {
                         handleClient(client, myGen)
+                    } catch (e: IOException) {
+                        // 手机浏览器探测下载链接、取消预览或切后台断开 TCP（Broken pipe / Connection reset / 超时）属正常现象，不能拉崩进程。
+                        Log.d(TAG, "扫码取日志客户端连接已断开：${e.message ?: e.javaClass.simpleName}")
+                    } catch (e: Exception) {
+                        Log.w(TAG, "处理扫码取日志请求失败：${e.javaClass.simpleName}：${e.message}")
                     } finally {
                         activeClients.decrementAndGet()
                         runCatching { client.close() }
@@ -344,8 +359,9 @@ internal class DiagnosticsLanShareServer {
 
     private fun recordDownload(myGen: Int) {
         if (generation.get() != myGen) return
-        val cur = mutableState.value as? LanShareState.Active ?: return
-        mutableState.value = cur.copy(downloadCount = cur.downloadCount + 1)
+        mutableState.update { cur ->
+            (cur as? LanShareState.Active)?.copy(downloadCount = cur.downloadCount + 1) ?: cur
+        }
     }
 
     private fun discoverLanEndpoints(): List<LanEndpoint> {
@@ -363,7 +379,12 @@ internal class DiagnosticsLanShareServer {
             }
             if (!up) continue
             val name = iface.name ?: continue
-            for (addr in Collections.list(iface.inetAddresses)) {
+            val addrs = try {
+                iface.inetAddresses?.let { Collections.list(it) } ?: emptyList()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            for (addr in addrs) {
                 if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
                     val host = addr.hostAddress ?: continue
                     pairs.add(name to host)

@@ -32,10 +32,12 @@ import io.github.gcbond.openhc.projection.api.ProjectionInput
 import io.github.gcbond.openhc.projection.api.ProjectionModeOption
 import io.github.gcbond.openhc.projection.api.ProjectionPhase
 import io.github.gcbond.openhc.projection.api.ProjectionProtocol
+import io.github.gcbond.openhc.projection.api.ProjectionSessionOptions
 import io.github.gcbond.openhc.projection.api.ProjectionTransport
 import io.github.gcbond.openhc.projection.api.ProjectionViewState
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 
 /**
  * OpenHC 可拔插 CarPlay 后端：
@@ -57,10 +59,13 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
     private var currentState = ProjectionBackendState(protocolId = PROTOCOL.id)
 
     @Volatile
-    private var displayWidthPx = DEFAULT_WIDTH
+    private var sessionOptions = ProjectionSessionOptions(
+        widthPx = DEFAULT_WIDTH,
+        heightPx = DEFAULT_HEIGHT,
+    )
 
     @Volatile
-    private var displayHeightPx = DEFAULT_HEIGHT
+    private var sessionActive = false
 
     @Volatile
     private var attachedSurface: Surface? = null
@@ -137,9 +142,12 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
 
     override fun updateDisplaySize(widthPx: Int, heightPx: Int) {
         if (widthPx > 0 && heightPx > 0) {
-            displayWidthPx = widthPx
-            displayHeightPx = heightPx
+            sessionOptions = sessionOptions.copy(widthPx = widthPx, heightPx = heightPx)
         }
+    }
+
+    override fun updateSessionOptions(options: ProjectionSessionOptions) {
+        sessionOptions = options
     }
 
     override fun attachSurface(surface: Any?) {
@@ -151,8 +159,11 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         runCatching {
             if (next != null) {
                 sink.setSurface(MAIN_SCREEN_TYPE, next)
+                sink.refreshPicture(MAIN_SCREEN_TYPE)
             } else if (prev != null) {
-                sink.beginSurfaceDetach(prev, parkMain = true)
+                // 必须等待解码器线程完成 detach 并切回离屏占位 Surface 后再返回 SurfaceDestroyed，
+                // 否则 MediaCodec 仍挂在已销毁的 nativeWindow 上会报 err -19 或 The surface has been released。
+                sink.beginSurfaceDetach(prev, parkMain = true).await()
             }
         }.onFailure {
             Log.w(TAG, "切换 CarPlay 渲染 Surface 失败：${it.message}")
@@ -208,7 +219,12 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
             val deviceId = CarPlayStorage.deviceId(identity)
             val compactId = deviceId.replace(":", "")
             val hostMac = deviceId.split(":").map { it.toInt(16).toByte() }.toByteArray()
-            val (videoW, videoH) = negotiatedSize()
+            val opts = sessionOptions
+            val (videoW, videoH) = negotiatedSize(opts)
+            val safeDpi = opts.dpi.coerceIn(100, 480)
+            val widthMm = (videoW * 25.4 / safeDpi).roundToInt().coerceIn(80, 600)
+            val heightMm = (videoH * 25.4 / safeDpi).roundToInt().coerceIn(50, 400)
+            val targetFps = opts.fps.takeIf { it in 24..60 } ?: 60
 
             val runtimeConfig = CarPlayRuntimeConfig(
                 mfiTarget = MfiTarget.LOCAL,
@@ -228,7 +244,7 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 wirelessHotspotMode = hotspotMode,
             )
 
-            val micGranted = ContextCompat.checkSelfPermission(
+            val micGranted = opts.micEnabled && ContextCompat.checkSelfPermission(
                 appContext,
                 Manifest.permission.RECORD_AUDIO,
             ) == PackageManager.PERMISSION_GRANTED
@@ -241,20 +257,24 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 main = AirPlayDisplayConfig(
                     widthPixels = videoW,
                     heightPixels = videoH,
-                    fps = 60,
+                    widthPhysicalMm = widthMm,
+                    heightPhysicalMm = heightMm,
+                    fps = targetFps,
                 ),
+                disableAudioOutput = !opts.audioOutputEnabled,
                 microphone = micGranted,
                 manufacturer = "OpenHC",
                 model = "OpenHC",
                 oemLabel = "OpenHC",
                 mainBufferedAudio = wireless,
+                mediaSeekKeys = opts.mediaKeysEnabled,
             ).forTransport(wireless)
 
             val sink = AndroidMediaSink(
                 surface = attachedSurface,
                 videoWidth = videoW,
                 videoHeight = videoH,
-                audioFocusEnabled = true,
+                audioFocusEnabled = opts.audioOutputEnabled,
                 audioFocusAutoYield = true,
                 context = appContext,
                 onAudioDiagnostic = { line -> Log.i(TAG, "[音频] $line") },
@@ -270,59 +290,64 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
 
                 override fun onDeviceInfo(session: AirPlaySession, info: AirPlayDeviceInfo) {
                     if (generation.get() != gen) return
-                    emitState(currentState.copy(deviceName = info.name.takeIf { it.isNotBlank() }))
+                    updateState { it.copy(deviceName = info.name.takeIf { n -> n.isNotBlank() }) }
                 }
 
                 override fun onSessionActive(session: AirPlaySession) {
                     if (generation.get() != gen) return
+                    sessionActive = true
                     Log.i(TAG, "CarPlay 会话已激活（${session.host}）")
-                    emitState(
-                        currentState.copy(
+                    updateState { cur ->
+                        cur.copy(
                             phase = ProjectionPhase.PROJECTING,
                             statusDetail = "CarPlay 投屏中",
                             errorMessage = null,
                             view = ProjectionViewState(
                                 videoWidth = videoW,
                                 videoHeight = videoH,
-                                firstFrame = currentState.view.firstFrame,
-                                fullScreen = true,
-                            ),
-                        ),
-                    )
-                }
-
-                override fun onVideoFrameRendered(session: AirPlaySession) {
-                    if (generation.get() != gen) return
-                    if (!currentState.view.firstFrame) {
-                        emitState(
-                            currentState.copy(
-                                phase = ProjectionPhase.PROJECTING,
-                                view = currentState.view.copy(
-                                    videoWidth = videoW,
-                                    videoHeight = videoH,
-                                    firstFrame = true,
-                                ),
+                                firstFrame = cur.view.firstFrame,
+                                fullScreen = opts.fullScreen,
                             ),
                         )
                     }
                 }
 
+                override fun onVideoFrameRendered(session: AirPlaySession) {
+                    if (generation.get() != gen) return
+                    sessionActive = true
+                    if (!currentState.view.firstFrame || currentState.phase != ProjectionPhase.PROJECTING) {
+                        updateState { cur ->
+                            cur.copy(
+                                phase = ProjectionPhase.PROJECTING,
+                                statusDetail = "CarPlay 投屏中",
+                                view = cur.view.copy(
+                                    videoWidth = videoW,
+                                    videoHeight = videoH,
+                                    firstFrame = true,
+                                    fullScreen = opts.fullScreen,
+                                ),
+                            )
+                        }
+                    }
+                }
+
                 override fun onSessionEnded(session: AirPlaySession) {
                     if (generation.get() != gen) return
+                    sessionActive = false
                     Log.i(TAG, "CarPlay 会话已结束")
-                    emitState(
-                        currentState.copy(
+                    updateState { cur ->
+                        cur.copy(
                             phase = ProjectionPhase.WAITING,
                             statusDetail = "iPhone 已断开，等待重新连接",
-                            view = currentState.view.copy(firstFrame = false),
-                        ),
-                    )
+                            view = cur.view.copy(firstFrame = false),
+                        )
+                    }
                 }
 
                 override fun onTransportError(message: String) {
                     if (generation.get() != gen) return
                     Log.w(TAG, "CarPlay 传输异常：$message")
-                    emitState(currentState.copy(errorMessage = message))
+                    updateState { it.copy(errorMessage = message) }
                 }
 
                 override fun onDebugLog(message: String) {
@@ -415,19 +440,28 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
 
     private fun onControllerStatus(gen: Int, status: CarPlayStatus, videoW: Int, videoH: Int) {
         if (generation.get() != gen) return
+        val isTerminal = status is CarPlayStatus.ControlEnded || status is CarPlayStatus.Failed
+        if (isTerminal) {
+            sessionActive = false
+        } else if (sessionActive) {
+            // AirPlay 会话已进入投屏后，无线 iAP2 隧道交接完成会延后上报 WirelessActive 等中间状态；
+            // 绝不能把已投屏的 PROJECTING 降级回 CONNECTING（否则宿主会把投屏页退回首页造成画面闪退）。
+            Log.d(TAG, "投屏进行中，忽略延后控制阶段状态：${status.javaClass.simpleName}")
+            return
+        }
         val (phase, detail, error) = translateStatus(status)
-        emitState(
-            currentState.copy(
+        updateState { cur ->
+            cur.copy(
                 phase = phase,
                 statusDetail = detail,
                 errorMessage = error,
                 view = if (phase == ProjectionPhase.PROJECTING) {
-                    currentState.view.copy(videoWidth = videoW, videoHeight = videoH)
+                    cur.view.copy(videoWidth = videoW, videoHeight = videoH)
                 } else {
-                    currentState.view.copy(firstFrame = false)
+                    cur.view.copy(firstFrame = false)
                 },
-            ),
-        )
+            )
+        }
     }
 
     private fun translateStatus(status: CarPlayStatus): Triple<ProjectionPhase, String, String?> = when (status) {
@@ -475,6 +509,7 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         detail: String,
         error: String? = null,
     ) {
+        sessionActive = false
         val oldController: CarPlayController?
         val oldSink: AndroidMediaSink?
         synchronized(lock) {
@@ -502,19 +537,28 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         }
     }
 
-    private fun negotiatedSize(): Pair<Int, Int> {
-        val rawW = displayWidthPx.coerceIn(800, 2560)
-        val rawH = displayHeightPx.coerceIn(480, 1600)
+    private fun negotiatedSize(opts: ProjectionSessionOptions): Pair<Int, Int> {
+        val rawW = opts.widthPx.coerceIn(800, 2560)
+        val rawH = opts.heightPx.coerceIn(480, 1600)
         // H.264/CarPlay 要求偶数宽高，按 16 像素对齐兼容绝大多数车机硬解。
         return (rawW and 0x7FFFFFF0) to (rawH and 0x7FFFFFF0)
     }
 
-    private fun emitState(next: ProjectionBackendState) {
-        currentState = next
-        val snapshot = synchronized(lock) { listeners.toList() }
+    private fun updateState(transform: (ProjectionBackendState) -> ProjectionBackendState) {
+        val next: ProjectionBackendState
+        val snapshot: List<(ProjectionBackendState) -> Unit>
+        synchronized(lock) {
+            next = transform(currentState)
+            currentState = next
+            snapshot = listeners.toList()
+        }
         for (listener in snapshot) {
             runCatching { listener(next) }
         }
+    }
+
+    private fun emitState(next: ProjectionBackendState) {
+        updateState { next }
     }
 
     companion object {

@@ -248,6 +248,7 @@ internal fun TopBar(
     start: @Composable RowScope.() -> Unit,
     end: @Composable RowScope.() -> Unit,
     modifier: Modifier = Modifier,
+    center: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = null,
 ) {
     Row(
         modifier.fillMaxWidth(),
@@ -255,12 +256,22 @@ internal fun TopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
-            Modifier.weight(1f),
+            if (center == null) Modifier.weight(1f) else Modifier,
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             content = start,
         )
-        Spacer(Modifier.width(12.dp))
+        if (center != null) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+                content = center,
+            )
+        } else {
+            Spacer(Modifier.width(12.dp))
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),

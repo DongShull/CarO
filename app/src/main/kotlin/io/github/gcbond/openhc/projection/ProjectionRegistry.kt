@@ -6,7 +6,9 @@ import io.github.gcbond.openhc.projection.api.ProjectionBackend
 import io.github.gcbond.openhc.projection.api.ProjectionBackendState
 import io.github.gcbond.openhc.projection.api.ProjectionCoordinator
 import io.github.gcbond.openhc.projection.api.ProjectionExtensionProvider
+import io.github.gcbond.openhc.projection.api.ProjectionModeOption
 import io.github.gcbond.openhc.projection.api.ProjectionProtocol
+import io.github.gcbond.openhc.projection.api.ProjectionTransport
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,7 +22,15 @@ internal data class ExtensionUiSnapshot(
     val credentialsSummary: String?,
     val selectedModeId: String?,
     val state: ProjectionBackendState,
-)
+    val modes: List<ProjectionModeOption> = emptyList(),
+) {
+    val selectedMode: ProjectionModeOption?
+        get() = modes.firstOrNull { it.id == selectedModeId } ?: modes.firstOrNull()
+
+    val isWiredMode: Boolean
+        get() = selectedMode?.transport == ProjectionTransport.WIRED ||
+            (selectedMode == null && protocol.transports == setOf(ProjectionTransport.WIRED))
+}
 
 /**
  * 进程级投屏协议注册中心：
@@ -107,6 +117,7 @@ internal class ProjectionRegistry(app: OpenHcApp) {
                 credentialsSummary = ext.credentialsSummary,
                 selectedModeId = ext.selectedModeId,
                 state = ext.state,
+                modes = ext.availableModes(),
             )
         }
         _extensions.value = list

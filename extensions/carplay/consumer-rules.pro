@@ -2,3 +2,9 @@
 # JmDNS 依赖 slf4j-api，安卓车机无需绑定第三方日志后端，忽略未绑定的静态日志器告警。
 -dontwarn org.slf4j.**
 -dontwarn javax.jmdns.**
+
+-keep class javax.jmdns.** { *; }
+-keep class org.slf4j.** { *; }
+-keep class org.concentus.** { *; }
+-keep class com.shilapi.xcertplay.network.CarPlayVpnService { *; }
+-keep class com.shilapi.xcertplay.telecom.PhoneAudioConnectionService { *; }

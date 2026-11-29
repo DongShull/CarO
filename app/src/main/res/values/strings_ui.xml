@@ -145,6 +145,7 @@
     <string name="update_perm_action">去开启</string>
     <string name="update_perm_granted_hint">已允许本应用在车机上直接覆盖安装更新包。</string>
     <string name="update_perm_missing_hint">开启后可在应用内直接升级新版；若跳转到了「应用详情」，请拉到底部打开「安装未知应用」。</string>
+    <string name="update_perm_byd_hint">比亚迪车机系统不支持单独打开「安装未知应用」页面，下载完成后直接点「立即覆盖安装」即可拉起车机软件安装器。</string>
     <string name="update_perm_open_failed">这台车机屏蔽了系统授权页，可直接点击下方「存到下载目录」并用比亚迪自带「文件管理」安装。</string>
     <string name="update_action_check">检查更新</string>
     <string name="update_action_download">下载并覆盖安装</string>

@@ -42,15 +42,16 @@ internal object QrCodes {
  */
 @Composable
 internal fun QrCodeImage(content: String, modifier: Modifier = Modifier) {
-    val matrix = remember(content) { QrCodes.encode(content) }
+    val matrix = remember(content) { runCatching { QrCodes.encode(content) }.getOrNull() }
     val desc = stringResource(R.string.wireless_qr_description)
     Canvas(
         modifier = modifier
             .background(Color.White)
             .semantics { contentDescription = desc },
     ) {
-        val cols = matrix.width
-        val rows = matrix.height
+        val m = matrix ?: return@Canvas
+        val cols = m.width
+        val rows = m.height
         if (cols <= 0 || rows <= 0) return@Canvas
         val rawCell = minOf(size.width / cols, size.height / rows)
         val cell = if (rawCell >= 2f) floor(rawCell) else rawCell
@@ -59,9 +60,9 @@ internal fun QrCodeImage(content: String, modifier: Modifier = Modifier) {
         for (y in 0 until rows) {
             var x = 0
             while (x < cols) {
-                if (matrix.get(x, y)) {
+                if (m.get(x, y)) {
                     var run = 1
-                    while (x + run < cols && matrix.get(x + run, y)) run++
+                    while (x + run < cols && m.get(x + run, y)) run++
                     drawRect(
                         color = Color.Black,
                         topLeft = Offset(left + x * cell, top + y * cell),

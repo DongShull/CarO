@@ -179,18 +179,27 @@ internal object AppUpdater {
             false
         }
 
+    /** 是否为比亚迪 DiLink 车机（该系统对 ACTION_MANAGE_UNKNOWN_APP_SOURCES 会弹出「多媒体不支持这个操作」并直接退回）。 */
+    fun isBydHeadUnit(context: Context): Boolean {
+        val brand = "${Build.MANUFACTURER} ${Build.BRAND} ${Build.MODEL} ${Build.PRODUCT}".lowercase()
+        if ("byd" in brand || "dilink" in brand) return true
+        return io.github.gcbond.openhc.startup.BootStart.bydAutostartIntent(context) != null
+    }
+
     /**
      * 打开本应用「允许安装未知应用」系统授权页的候选 Intent 链（与悬浮窗权限一致，不加 `FLAG_ACTIVITY_NEW_TASK`，
      * 防止 `StartActivityForResult` 立即返回导致无法跳页或回来不刷新）：
-     * 1) 本应用专属「安装未知应用」开关页（带 `package:` URI）；
-     * 2) 全部应用的「安装未知应用」列表页（部分安卓 8~10 车机如比亚迪未给 `package:` URI 注册过滤）；
-     * 3) 本应用系统详情页（安卓 10 底部「高级 → 安装未知应用」开关入口，与悬浮窗回退策略一致）；
-     * 4) 系统安全设置页兜底。
+     * - 比亚迪 DiLink 车机会拦截 `ACTION_MANAGE_UNKNOWN_APP_SOURCES` 并弹出「多媒体不支持这个操作」，
+     *   因此比亚迪车机跳过该动作，直接打开「应用详情」或安全设置；且更新弹窗始终允许直接点「立即覆盖安装」拉起系统安装器。
+     * - 其他安卓 8.0+ 车机按「专属未知来源页 → 全部未知来源列表 → 本应用系统详情页 → 安全设置」依次回退。
      */
     fun unknownSourcesIntents(context: Context): List<Intent> {
         val pkgUri = Uri.fromParts("package", context.packageName, null)
         val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
         val security = Intent(Settings.ACTION_SECURITY_SETTINGS)
+        if (isBydHeadUnit(context)) {
+            return listOf(appDetails, security)
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             listOf(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkgUri),

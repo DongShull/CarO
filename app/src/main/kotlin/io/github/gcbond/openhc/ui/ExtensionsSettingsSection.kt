@@ -50,6 +50,9 @@ internal fun ExtensionsSettingsSection() {
                     modes.getOrNull(idx)?.let { registry.selectExtensionMode(item.protocol.id, it.id) }
                 }
             }
+            GroupRow {
+                RowNote(stringResource(R.string.extensions_shared_settings_note))
+            }
         }
     }
 }

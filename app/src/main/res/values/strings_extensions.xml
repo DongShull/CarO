@@ -19,4 +19,13 @@
     <string name="extensions_badge_projecting">投屏中</string>
     <string name="extensions_badge_connecting">连接中</string>
     <string name="extensions_badge_waiting">等待连接</string>
+    <string name="extensions_connected_device">已连设备：%1$s</string>
+    <string name="extensions_tile_mode_switch">点击切换连接方式</string>
+    <string name="extensions_tile_mode_locked">断开连接后可切换</string>
+    <string name="extensions_shared_settings_note">显示分辨率、界面大小、帧率、全屏、车机声音、麦克风与方向盘按键均与华为 HiCar 通用共享。</string>
+    <string name="home_tile_fullscreen_title">全屏显示</string>
+    <string name="home_tile_fullscreen_on">铺满整屏</string>
+    <string name="home_tile_fullscreen_off">保留导航栏</string>
+    <string name="home_tile_fullscreen_on_sub">隐藏状态栏与导航栏</string>
+    <string name="home_tile_fullscreen_off_sub">底部留出系统导航栏</string>
 </resources>

@@ -214,8 +214,9 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
                 }
             }
         }
-        // 安装未知应用权限（安卓 8.0+，与应用内更新配套）：与悬浮窗权限采用同款布局和系统页多级回退跳转
+        // 安装未知应用权限（安卓 8.0+，与应用内更新配套）：与悬浮窗权限采用同款布局；比亚迪车机跳过会弹「多媒体不支持」的旧动作
         if (BuildConfig.INCLUDE_UPDATER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
             GroupRow {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -226,13 +227,18 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
                             RowTitle(stringResource(R.string.update_perm_title))
                             if (canInstallUnknownApps) {
                                 StatusBadge(stringResource(R.string.update_perm_badge_ok), BadgeTone.POSITIVE)
-                            } else {
+                            } else if (!isByd) {
                                 StatusBadge(stringResource(R.string.update_perm_badge_missing), BadgeTone.WARN)
                             }
                         }
                         if (canInstallUnknownApps) {
                             RowDescription(
                                 stringResource(R.string.update_perm_granted_hint),
+                                Modifier.padding(top = 4.dp),
+                            )
+                        } else if (isByd) {
+                            RowDescription(
+                                stringResource(R.string.update_perm_byd_hint),
                                 Modifier.padding(top = 4.dp),
                             )
                         } else {
@@ -242,8 +248,8 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
                     if (!canInstallUnknownApps) {
                         Spacer(Modifier.width(12.dp))
                         ActionButton(
-                            stringResource(R.string.update_perm_action),
-                            kind = ActionKind.PRIMARY,
+                            stringResource(if (isByd) R.string.settings_boot_open_app_settings else R.string.update_perm_action),
+                            kind = if (isByd) ActionKind.NORMAL else ActionKind.PRIMARY,
                             onClick = { openFirstAvailable(AppUpdater.unknownSourcesIntents(context)) },
                         )
                     }

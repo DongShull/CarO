@@ -86,68 +86,82 @@ internal fun ColumnScope.WirelessScanContent(
         }
     }
 
-    if (wide && fillHeight) {
-        Row(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            BoxWithConstraints(
-                Modifier
-                    .weight(0.95f)
-                    .fillMaxHeight(),
-                contentAlignment = Alignment.Center,
-            ) {
-                val pin = state.pinCode
-                QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, maxHeight.value, pin?.length ?: 0, compact))
+    BoxWithConstraints(
+        if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
+    ) {
+        // 按卡片实际可用宽度决定左右排或上下排（在双栏左侧「连接手机」卡片内自适应，绝不挤出或跳变）。
+        val cardWide = wide && fillHeight && maxWidth >= 540.dp
+        if (cardWide) {
+            Row(Modifier.fillMaxHeight().fillMaxWidth()) {
+                BoxWithConstraints(
+                    Modifier
+                        .weight(0.95f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val pin = state.pinCode
+                    QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, maxHeight.value, pin?.length ?: 0, compact))
+                }
+                Spacer(Modifier.width(if (compact) 14.dp else 22.dp))
+                Column(
+                    Modifier
+                        .weight(1.05f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(wirelessPhaseTitle(state), style = UiType.cardTitle(compact), color = Palette.Text)
+                        StatusBadge(stringResource(R.string.home_badge_scanning), BadgeTone.ACCENT)
+                    }
+                    Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+                    ScanStepGuide()
+                    Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+                    ScanMetaLines(state)
+                    Spacer(Modifier.height(if (compact) 12.dp else 18.dp))
+                    StopButton(state, actions, Modifier.focusRequester(stopFocus))
+                }
             }
-            Spacer(Modifier.width(if (compact) 18.dp else 32.dp))
+        } else {
             Column(
                 Modifier
-                    .weight(1.05f)
-                    .fillMaxHeight()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.Center,
+                    .fillMaxWidth()
+                    .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(wirelessPhaseTitle(state), style = UiType.cardTitle(compact), color = Palette.Text)
+                    Text(
+                        wirelessPhaseTitle(state),
+                        style = UiType.cardTitle(compact),
+                        color = Palette.Text,
+                        textAlign = TextAlign.Center,
+                    )
                     StatusBadge(stringResource(R.string.home_badge_scanning), BadgeTone.ACCENT)
                 }
-                Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
-                ScanStepGuide()
-                Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
-                ScanMetaLines(state)
-                Spacer(Modifier.height(if (compact) 14.dp else 22.dp))
-                StopButton(state, actions, Modifier.focusRequester(stopFocus))
-            }
-        }
-    } else {
-        Text(
-            wirelessPhaseTitle(state),
-            style = UiType.cardTitle(compact),
-            color = Palette.Text,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        BoxWithConstraints(
-            (if (fillHeight) Modifier.weight(1f) else Modifier)
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            val pin = state.pinCode
-            val height = if (constraints.hasBoundedHeight) maxHeight.value else Float.POSITIVE_INFINITY
-            QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, height, pin?.length ?: 0, compact))
-        }
-        CompositionLocalProvider(LocalCenteredText provides true) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                BodyText(wirelessHint(state))
-                ScanMetaLines(state)
-                Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
-                StopButton(state, actions, Modifier.focusRequester(stopFocus))
+                BoxWithConstraints(
+                    (if (fillHeight) Modifier.weight(1f) else Modifier)
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val pin = state.pinCode
+                    val height = if (constraints.hasBoundedHeight) maxHeight.value else Float.POSITIVE_INFINITY
+                    QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, height, pin?.length ?: 0, compact))
+                }
+                CompositionLocalProvider(LocalCenteredText provides true) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        BodyText(wirelessHint(state))
+                        ScanMetaLines(state)
+                        Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
+                        StopButton(state, actions, Modifier.focusRequester(stopFocus))
+                    }
+                }
             }
         }
     }

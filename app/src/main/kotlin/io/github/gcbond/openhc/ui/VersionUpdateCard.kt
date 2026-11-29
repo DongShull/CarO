@@ -285,7 +285,7 @@ private fun VersionUpdateDialog(
     val context = LocalContext.current
     val compact = LocalCompact.current
     var canInstall by remember(context) { mutableStateOf(AppUpdater.canInstallPackages(context)) }
-    val hasUnknownSourcesPage = remember(context) { AppUpdater.canOpenUnknownSourcesSettings(context) }
+    val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
     val installPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         canInstall = AppUpdater.canInstallPackages(context)
         val ready = AppUpdater.state.value as? UpdateState.ReadyToInstall
@@ -370,32 +370,20 @@ private fun VersionUpdateDialog(
                         text = stringResource(R.string.update_action_close),
                         onClick = onDismiss,
                     )
-                    if (canInstall || !hasUnknownSourcesPage) {
-                        ActionButton(
-                            text = stringResource(
-                                if (state.installingViaSession) R.string.update_action_installing else R.string.update_action_install,
-                            ),
-                            kind = ActionKind.PRIMARY,
-                            enabled = !state.installingViaSession,
-                            onClick = {
-                                if (!AppUpdater.launchInstaller(context, state.apkPath)) {
-                                    Toast.makeText(context, installFailedMsg, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                        )
-                    } else {
-                        ActionButton(
-                            text = stringResource(R.string.update_action_grant_install),
-                            kind = ActionKind.PRIMARY,
-                            onClick = {
-                                if (!openUnknownSources()) {
-                                    if (!AppUpdater.launchInstaller(context, state.apkPath)) {
-                                        Toast.makeText(context, installFailedMsg, Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            },
-                        )
-                    }
+                    // 始终直接允许点击「立即覆盖安装」拉起系统安装器（比亚迪 DiLink 虽会拦截 ACTION_MANAGE_UNKNOWN_APP_SOURCES
+                    // 提示「多媒体不支持这个操作」，但直接调起 ACTION_VIEW / PackageInstaller 可正常唤起软件安装器）。
+                    ActionButton(
+                        text = stringResource(
+                            if (state.installingViaSession) R.string.update_action_installing else R.string.update_action_install,
+                        ),
+                        kind = ActionKind.PRIMARY,
+                        enabled = !state.installingViaSession,
+                        onClick = {
+                            if (!AppUpdater.launchInstaller(context, state.apkPath)) {
+                                Toast.makeText(context, installFailedMsg, Toast.LENGTH_LONG).show()
+                            }
+                        },
+                    )
                 }
                 is UpdateState.Failed -> {
                     ActionButton(
@@ -494,15 +482,21 @@ private fun VersionUpdateDialog(
                         )
                     }
                     Text(
-                        text = stringResource(if (canInstall) R.string.update_perm_granted_hint else R.string.update_perm_missing_hint),
+                        text = stringResource(
+                            when {
+                                canInstall -> R.string.update_perm_granted_hint
+                                isByd -> R.string.update_perm_byd_hint
+                                else -> R.string.update_perm_missing_hint
+                            },
+                        ),
                         style = UiType.footer(compact),
-                        color = if (canInstall) Palette.Muted else Palette.Warn,
+                        color = if (canInstall || isByd) Palette.Muted else Palette.Warn,
                     )
                 }
                 if (!canInstall) {
                     ActionButton(
-                        text = stringResource(R.string.update_perm_action),
-                        kind = ActionKind.PRIMARY,
+                        text = stringResource(if (isByd) R.string.settings_boot_open_app_settings else R.string.update_perm_action),
+                        kind = if (isByd) ActionKind.NORMAL else ActionKind.PRIMARY,
                         onClick = { openUnknownSources() },
                     )
                 }
