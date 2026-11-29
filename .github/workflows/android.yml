@@ -566,7 +566,18 @@ jobs:
           git -C "$SYNC_DIR/repo" add "$REL_NAME" checksums.txt latest.json
           git -C "$SYNC_DIR/repo" commit -m "release: $TAG"
           git -C "$SYNC_DIR/repo" remote add gitee "https://gitee.com/$GITEE_OWNER/$GITEE_REPO.git"
-          GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git -C "$SYNC_DIR/repo" push --force gitee main
+          PUSHED=0
+          for attempt in 1 2 3; do
+            if GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git -C "$SYNC_DIR/repo" \
+              -c http.version=HTTP/1.1 -c http.postBuffer=52428800 \
+              push --force gitee main; then
+              PUSHED=1
+              break
+            fi
+            echo "第 $attempt 次推送 Gitee 遇网络波动，5 秒后自动重试..."
+            sleep 5
+          done
+          test "$PUSHED" -eq 1
 
           rm -rf "$SYNC_DIR"
           GITEE_URL="https://gitee.com/$GITEE_OWNER/$GITEE_REPO"
