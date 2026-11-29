@@ -125,7 +125,7 @@ internal object DiagnosticsExport {
             "屏幕" to "${metrics.widthPixels}x${metrics.heightPixels}，${metrics.densityDpi} dpi",
             "界面大小" to "${AppSettings(app).uiScalePercent}%",
             "连接参数" to if (IdentityLoader.load(app) is IdentityLoader.Result.Loaded) "已带" else "缺",
-            "系统读得到车机蓝牙地址" to yesNo(DeviceInfo.systemBluetoothAddress() != null),
+            "系统读得到车机蓝牙地址" to yesNo(DeviceInfo.systemBluetoothAddress(app) != null),
             "只用数据线连接" to yesNo(wireless.wiredOnly),
             "无线方式" to when {
                 wireless.carHotspot -> "车机自带热点（试验，${if (wireless.carHotspotFiveGhz) "5 GHz" else "2.4 GHz"}，" +

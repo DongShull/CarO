@@ -1,9 +1,11 @@
 package io.github.gcbond.openhc.connection
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.graphics.Point
 import android.hardware.display.DisplayManager
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Display
 import io.github.gcbond.openhc.platform.media.DisplayRefreshRate
@@ -26,21 +28,39 @@ internal object DeviceInfo {
     private var cachedBluetoothAddress: String? = null
 
     /**
-     * 按顺序读系统属性 [BluetoothAddressPolicy.SYSTEM_PROPERTY_KEYS]，取第一个有效的地址，都读不到返回 null。
-     * 系统属性的读取接口没有公开，只能反射。安卓 9 起非公开接口受限，这个接口属于允许调用、系统只记一行警告的那一类；
-     * 将来的系统要是拦了，这里返回 null，退回手填地址。
+     * 按以下合规来源依次读取车机真实蓝牙 MAC（自动过滤 `02:00:00:00:00:00` / 全 0 / 全 F 占位值）：
+     * 1. 常见车机与芯片平台系统属性 [BluetoothAddressPolicy.SYSTEM_PROPERTY_KEYS]；
+     * 2. `Settings.Secure.getString(resolver, "bluetooth_address")`（兼容安卓 6～7 及部分开放该项的安卓 8～10 车机）；
+     * 3. `BluetoothAdapter.getAddress()`（原生安卓 6+ 返回占位值会被过滤，但部分放开白名单的定制车机 ROM 可直接返回真地址）。
+     *
+     * 在严格执行 `LOCAL_MAC_ADDRESS` 限制的安卓 11+ 标准系统上三项均可能不可用，此时返回 null 并由设置页引导查看系统信息后手填。
      */
-    fun systemBluetoothAddress(): String? {
+    fun systemBluetoothAddress(context: Context? = null): String? {
         cachedBluetoothAddress?.let { return it }
+        readFromSystemProperties()?.let {
+            cachedBluetoothAddress = it
+            return it
+        }
+        if (context != null) {
+            readFromSecureSettings(context)?.let {
+                cachedBluetoothAddress = it
+                return it
+            }
+            readFromBluetoothAdapter(context)?.let {
+                cachedBluetoothAddress = it
+                return it
+            }
+        }
+        return null
+    }
+
+    private fun readFromSystemProperties(): String? {
         val get = systemPropertiesGet ?: return null
         return try {
             for (key in BluetoothAddressPolicy.SYSTEM_PROPERTY_KEYS) {
                 val raw = get.invoke(null, key) as? String ?: continue
                 val valid = BluetoothAddressPolicy.normalize(raw)
-                if (valid != null) {
-                    cachedBluetoothAddress = valid
-                    return valid
-                }
+                if (valid != null) return valid
             }
             null
         } catch (_: ReflectiveOperationException) {
@@ -48,6 +68,25 @@ internal object DeviceInfo {
         } catch (_: RuntimeException) {
             null
         }
+    }
+
+    private fun readFromSecureSettings(context: Context): String? = try {
+        val raw = Settings.Secure.getString(context.applicationContext.contentResolver, "bluetooth_address")
+        BluetoothAddressPolicy.normalize(raw)
+    } catch (_: SecurityException) {
+        null
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    @SuppressLint("HardwareIds", "MissingPermission")
+    private fun readFromBluetoothAdapter(context: Context): String? = try {
+        val manager = context.applicationContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        BluetoothAddressPolicy.normalize(manager?.adapter?.address)
+    } catch (_: SecurityException) {
+        null
+    } catch (_: RuntimeException) {
+        null
     }
 
     /** 默认屏幕（车机主屏）的实际像素、DPI 和按刷新率算出的帧率。 */

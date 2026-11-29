@@ -199,6 +199,51 @@ class AudioLatencyTuningTest {
         assertEquals(trimmedAfterFirst, queue.startTrimmedFrames, "400ms 冷却期内不应再次触发起播压回")
     }
 
+    /** 停车开门 2～3 秒卡顿后 TCP 集中倾倒旧包时，突发收敛门控应暂缓吐出碎片、等洪峰结束一次性原速续播，消除 10 倍速快进。 */
+    @Test
+    fun burstOverflowGateAbsorbsTcpStormWithoutFastForwardJumpCuts() {
+        val clock = FakeClock()
+        val queue = AudioJitterQueue(
+            startFrames = 18_240,
+            targetFrames = 19_200,
+            maxFrames = 28_800,
+            trimHoldMillis = 2_000,
+            trimSpacingMillis = 200,
+            trimStepFrames = 960,
+            startWindowMillis = 1_000,
+            burstSettleMillis = 140,
+            burstMaxHoldMillis = 600,
+            clockNanos = clock::nanos,
+        )
+        var seq = 0
+        fun offerChunk() = queue.offer(byteArrayOf((seq++).toByte()), 256)
+
+        // 先正常起播
+        repeat(76) { offerChunk() }
+        assertNotNull(queue.take(0))
+
+        // 模拟停车开门恢复后的 300ms TCP 洪峰：每 20ms 灌入 45 包（~240ms），持续触发硬上限溢出
+        repeat(15) {
+            clock.millis += 20
+            repeat(45) { offerChunk() }
+            assertTrue(queue.isBurstSettling, "洪峰持续溢出期间应保持静默收敛")
+            assertNull(queue.take(0), "洪峰未平息前不应吐出 15ms 碎片造成倍速快进")
+        }
+        assertTrue(queue.droppedFrames > 0, "旧积压包应被静默丢弃")
+
+        // 洪峰结束 140ms 后，门控放开，连续取出的块必须严格单调递增、无任何二次跳包
+        clock.millis += 140
+        assertTrue(!queue.isBurstSettling)
+        val firstResumed = assertNotNull(queue.take(0))
+        var expected = (firstResumed.data[0].toInt() and 0xFF) + 1
+        repeat(20) {
+            clock.millis += 5
+            val next = assertNotNull(queue.take(0))
+            assertEquals(expected and 0xFF, next.data[0].toInt() and 0xFF, "收敛后必须连续 1.0x 原速播放")
+            expected++
+        }
+    }
+
     @Test
     fun levelAtOrBelowTargetIsNeverTrimmed() {
         val clock = FakeClock()

@@ -36,7 +36,11 @@ class BluetoothAddressPolicyTest {
         assertEquals("00:66:77:88:99:AA", BluetoothAddressPolicy.firstValid(listOf("02:00:00:00:00:00", "00:66:77:88:99:AA")))
         assertEquals("00:66:77:88:99:AA", BluetoothAddressPolicy.firstValid(listOf(null, "00:66:77:88:99:AA")))
         assertEquals(null, BluetoothAddressPolicy.firstValid(listOf(null, "00:00:00:00:00:00")))
-        assertEquals(listOf("persist.sys.bt_addr", "persist.vehicle.bt.mac_addr"), BluetoothAddressPolicy.SYSTEM_PROPERTY_KEYS)
+        assertEquals(
+            listOf("persist.sys.bt_addr", "persist.vehicle.bt.mac_addr"),
+            BluetoothAddressPolicy.SYSTEM_PROPERTY_KEYS.take(2),
+        )
+        assertEquals(true, BluetoothAddressPolicy.SYSTEM_PROPERTY_KEYS.contains("persist.vendor.service.bdroid.bdaddr"))
     }
 
     @Test

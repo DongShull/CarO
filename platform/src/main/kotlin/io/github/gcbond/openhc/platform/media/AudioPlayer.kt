@@ -125,8 +125,12 @@ class AudioPlayer(
         trimSpacingMillis = tuning.trimSpacingMillis.toLong(),
         trimStepFrames = tuning.trimStepFrames(format.sampleRate),
         startWindowMillis = tuning.startWindowMillis.toLong(),
-        tailFlushMillis = TAIL_FLUSH_MILLIS,
+        // 尾包快速排空仅用于短语音/导航/提示/通话；连续媒体必须攒足起播缓冲，防止车机扫网/开门抖动时 40～80ms 反复碎播。
+        tailFlushMillis = if (usage == AudioUsage.MEDIA) 0L else TAIL_FLUSH_MILLIS,
         staleDiscardMillis = STALE_DISCARD_MILLIS,
+        // 连续媒体启用突发溢出静默收敛：遇到数秒断流后 TCP 集中补包时，一次性对齐到最新实时位置，杜绝 10 倍速快进听感。
+        burstSettleMillis = if (usage == AudioUsage.MEDIA) BURST_SETTLE_MILLIS else 0L,
+        burstMaxHoldMillis = if (usage == AudioUsage.MEDIA) BURST_MAX_HOLD_MILLIS else 0L,
     )
 
     @Volatile
@@ -509,11 +513,20 @@ class AudioPlayer(
         }
     }
 
-    /** 队列空了：AudioTrack 里也快放完时暂停，等重新攒够再放。 */
+    /** 队列空了：AudioTrack 里也快放完时暂停，等重新攒够再放；突发收敛期同步静默暂停音轨防欠载爆音。 */
     private fun checkStarved() {
         val t = track ?: return
-        if (!playing || queue.bufferedFrames > 0) return
+        if (!playing) return
         if (remainingTrackFrames(t) > trackRate.toLong() * LOW_WATER_MILLIS / 1000) return
+        if (queue.bufferedFrames > 0) {
+            if (!queue.isBurstSettling) return
+            try {
+                t.pause()
+            } catch (_: IllegalStateException) {
+            }
+            playing = false
+            return
+        }
         try {
             t.pause()
         } catch (e: IllegalStateException) {
@@ -722,6 +735,8 @@ class AudioPlayer(
         const val IDLE_POLL_MILLIS = 250L
         const val TAIL_FLUSH_MILLIS = 80L
         const val STALE_DISCARD_MILLIS = 2_500L
+        const val BURST_SETTLE_MILLIS = 140L
+        const val BURST_MAX_HOLD_MILLIS = 600L
         const val LATENCY_REFRESH_NANOS = 250_000_000L
 
         /** AudioTrack 里剩下不到这么多毫秒、队列又空着，就算放空。 */

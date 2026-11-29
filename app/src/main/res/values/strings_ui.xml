@@ -25,6 +25,8 @@
     <string name="settings_clarity_high_short">高</string>
     <string name="settings_clarity_highest_short">最高</string>
     <string name="settings_bt_value_missing">未取到</string>
+    <string name="settings_bt_open_system">去系统设置查看地址</string>
+    <string name="settings_bt_no_system_settings">无法打开系统关于本机/蓝牙页，请在车机「设置 → 关于本机 → 状态信息」中查看蓝牙地址</string>
 
     <!-- 现代座舱 UI：首页状态胶囊、双栏概览、连接步骤、扫码指引与设置分区说明 -->
     <string name="home_badge_projecting">投屏中</string>

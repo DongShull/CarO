@@ -29,8 +29,30 @@ data class BluetoothChoice(val address: String?, val source: BluetoothSource)
  * 之前的配对记录对不上，要重新输入连接码。
  */
 object BluetoothAddressPolicy {
-    /** 存车机蓝牙地址的系统属性，按顺序读，取第一个有效的。 */
-    val SYSTEM_PROPERTY_KEYS = listOf("persist.sys.bt_addr", "persist.vehicle.bt.mac_addr")
+    /**
+     * 存车机蓝牙地址的常见系统属性（按主流车机与芯片平台优先级顺序读，取第一个有效值）：
+     * - 比亚迪 / 通用车机：`persist.sys.bt_addr`
+     * - 德赛西威：`persist.vehicle.bt.mac_addr`
+     * - 高通 / 博通 / 车规平台：`persist.vendor.service.bdroid.bdaddr`、`persist.service.bdroid.bdaddr`
+     * - 联发科 / 瑞芯微 / 全志 / 展锐 / 鼎微 / 掌讯等后装车机：`ro.boot.btmacaddr` 等
+     */
+    val SYSTEM_PROPERTY_KEYS = listOf(
+        "persist.sys.bt_addr",
+        "persist.vehicle.bt.mac_addr",
+        "persist.vendor.service.bdroid.bdaddr",
+        "persist.service.bdroid.bdaddr",
+        "ro.boot.btmacaddr",
+        "ro.boot.btmac",
+        "ro.vendor.bt.bdaddr",
+        "persist.sys.bt.mac",
+        "persist.sys.bt.address",
+        "persist.vendor.bt.mac",
+        "persist.bt.bdaddr",
+        "persist.bluetooth.address",
+        "persist.radio.bt.mac",
+        "vendor.bluetooth.address",
+        "sys.bt.address",
+    )
 
     /** 几个系统属性读到的值（按 [SYSTEM_PROPERTY_KEYS] 的顺序）里第一个有效的地址；都无效返回 null。 */
     fun firstValid(values: List<String?>): String? = values.firstNotNullOfOrNull { normalize(it) }

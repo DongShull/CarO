@@ -1,7 +1,12 @@
 package io.github.gcbond.openhc.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,6 +28,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -40,8 +46,10 @@ import io.github.gcbond.openhc.settings.AppSettings
  *
  * 兼容无触屏电视 / 遥控器方向键：拦截输入框吞掉的上下键与输入法「完成」，把焦点直接交给「保存 / 清除」按钮。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddress: String?) {
+    val context = LocalContext.current
     var savedManual by remember { mutableStateOf(settings.manualBluetoothAddress) }
     var manualText by remember { mutableStateOf(savedManual ?: "") }
     val current = BluetoothAddressPolicy.choose(systemBluetoothAddress, savedManual)
@@ -132,7 +140,11 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
                     }
                 },
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val noSettingsMsg = stringResource(R.string.settings_bt_no_system_settings)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             ActionButton(
                 stringResource(R.string.action_save),
                 onClick = {
@@ -168,6 +180,28 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
                     },
                 enabled = canClear,
             )
+            if (systemBluetoothAddress == null) {
+                ActionButton(
+                    stringResource(R.string.settings_bt_open_system),
+                    onClick = {
+                        val intents = listOf(
+                            Intent(Settings.ACTION_DEVICE_INFO_SETTINGS),
+                            Intent(Settings.ACTION_BLUETOOTH_SETTINGS),
+                        )
+                        val opened = intents.any { intent ->
+                            try {
+                                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                true
+                            } catch (_: ActivityNotFoundException) {
+                                false
+                            } catch (_: SecurityException) {
+                                false
+                            }
+                        }
+                        if (!opened) Toast.makeText(context, noSettingsMsg, Toast.LENGTH_LONG).show()
+                    },
+                )
+            }
         }
         feedback?.let { (text, positive) ->
             RowDescription(text, color = if (positive) Palette.Positive else Palette.Muted)

@@ -32,6 +32,13 @@ class AudioJitterQueue(
     val tailFlushMillis: Long = 0,
     /** 未起播状态下残留数据静置超过这么久，再来新包时先丢弃陈旧残留防串播；0 表示关闭。 */
     val staleDiscardMillis: Long = 0,
+    /**
+     * 发生硬上限突发丢包（例如车机停车/开门射频卡顿后 TCP 一次性倾倒数秒旧音频）时，
+     * 暂缓吐出碎片、等待连续溢出平息这么久再一次性平滑续播，消除连续跳切导致的「音频突快」；0 表示关闭。
+     */
+    val burstSettleMillis: Long = 0,
+    /** 突发静默收敛的最长等待上限，避免极端持续洪峰下长时间无声；0 表示不限制。 */
+    val burstMaxHoldMillis: Long = 0,
     private val clockNanos: () -> Long = System::nanoTime,
 ) {
     class Chunk(val data: ByteArray, val frames: Int) {
@@ -68,13 +75,22 @@ class AudioJitterQueue(
     private var lastTrim: Long? = null
     private var lastOfferAt: Long = 0L
 
+    /** 突发溢出收敛门控：记录本轮突发首次/最近一次硬上限溢出的时刻。 */
+    private var burstFirstOverflowAt: Long? = null
+    private var burstLastOverflowAt: Long? = null
+
     init {
         require(startFrames > 0) { "起播门槛必须为正" }
         require(startFrames <= targetFrames && targetFrames <= maxFrames) { "要求 起播门槛 ≤ 目标 ≤ 上限" }
         require(trimHoldMillis >= 0 && trimSpacingMillis >= 0 && startWindowMillis >= 0) { "削峰的时间不能为负" }
         require(tailFlushMillis >= 0 && staleDiscardMillis >= 0) { "尾包排空与陈旧丢弃时间不能为负" }
+        require(burstSettleMillis >= 0 && burstMaxHoldMillis >= 0) { "突发收敛时间不能为负" }
         require(trimStepFrames > 0) { "每次削峰的帧数必须为正" }
     }
+
+    /** 是否正处于突发溢出静默收敛期（队列有最新音频但暂缓吐出，待补包洪峰结束一次性续播）。 */
+    val isBurstSettling: Boolean
+        get() = lock.withLock { isBurstSettlingLocked(clockNanos()) }
 
     /** 还没被取走的帧数。 */
     val bufferedFrames: Long get() = buffered
@@ -192,6 +208,10 @@ class AudioJitterQueue(
                 returnBufferLocked(old)
             }
             dropped += droppedNow
+            if (burstSettleMillis > 0 && droppedNow > 0) {
+                if (burstFirstOverflowAt == null) burstFirstOverflowAt = now
+                burstLastOverflowAt = now
+            }
         }
         if (!releasing && buffered >= startFrames) {
             releasing = true
@@ -221,11 +241,32 @@ class AudioJitterQueue(
                     }
                 }
                 if (releasing && chunks.isNotEmpty()) {
-                    trimStartBurst()
-                    val chunk = chunks.removeFirst()
-                    buffered -= chunk.frames
-                    trimIfStuckHigh()
-                    return chunk
+                    val settleRemain = burstSettleRemainLocked(clockNanos())
+                    if (settleRemain <= 0L) {
+                        if (burstLastOverflowAt != null) {
+                            burstFirstOverflowAt = null
+                            burstLastOverflowAt = null
+                            // 刚刚完成突发对齐，给起播压回加上冷却，避免立刻二次微切。
+                            lastStartTrim = clockNanos()
+                        }
+                        trimStartBurst()
+                        val chunk = chunks.removeFirst()
+                        buffered -= chunk.frames
+                        trimIfStuckHigh()
+                        return chunk
+                    }
+                    if (waitNanos <= 0) return null
+                    val stepWait = minOf(waitNanos, settleRemain)
+                    val before = clockNanos()
+                    waiters++
+                    val left = try {
+                        ready.awaitNanos(stepWait)
+                    } finally {
+                        waiters--
+                    }
+                    val spent = if (stepWait == waitNanos) waitNanos - left.coerceAtLeast(0L) else (clockNanos() - before).coerceAtLeast(1L)
+                    waitNanos -= spent
+                    continue
                 }
                 if (waitNanos <= 0) return null
                 val stepWait = if (!releasing && chunks.isNotEmpty() && tailFlushNanos > 0) {
@@ -321,8 +362,28 @@ class AudioJitterQueue(
             chunks.clear()
             bytePool.clear()
             buffered = 0
+            burstFirstOverflowAt = null
+            burstLastOverflowAt = null
             ready.signalAll()
         }
+    }
+
+    private fun isBurstSettlingLocked(now: Long): Boolean = burstSettleRemainLocked(now) > 0L
+
+    private fun burstSettleRemainLocked(now: Long): Long {
+        if (burstSettleMillis <= 0L) return 0L
+        val last = burstLastOverflowAt ?: return 0L
+        val settleNanos = TimeUnit.MILLISECONDS.toNanos(burstSettleMillis)
+        val remainSettle = settleNanos - (now - last)
+        if (remainSettle <= 0L) return 0L
+        if (burstMaxHoldMillis > 0L) {
+            val first = burstFirstOverflowAt ?: last
+            val maxNanos = TimeUnit.MILLISECONDS.toNanos(burstMaxHoldMillis)
+            val remainMax = maxNanos - (now - first)
+            if (remainMax <= 0L) return 0L
+            return minOf(remainSettle, remainMax)
+        }
+        return remainSettle
     }
 
     private companion object {
