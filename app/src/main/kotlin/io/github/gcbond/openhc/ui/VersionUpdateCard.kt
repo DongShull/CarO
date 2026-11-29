@@ -246,7 +246,11 @@ private fun cardPresentation(state: UpdateState): CardPresentation = when (state
             badgeFg = Palette.Accent,
             badgeBg = Palette.Tint,
             subtitle = stringResource(
-                if (state.route == DownloadRoute.PROXY) R.string.update_sub_downloading_proxy else R.string.update_sub_downloading_direct,
+                when (state.route) {
+                    DownloadRoute.DIRECT -> R.string.update_sub_downloading_direct
+                    DownloadRoute.PROXY -> R.string.update_sub_downloading_proxy
+                    DownloadRoute.GITEE -> R.string.update_sub_downloading_gitee
+                },
             ),
         )
     }
@@ -424,17 +428,22 @@ private fun VersionUpdateDialog(
         Spacer(Modifier.height(10.dp))
 
         // 通道策略说明或当前实际通道
+        val routeResFor: (DownloadRoute) -> Int = { route ->
+            when (route) {
+                DownloadRoute.DIRECT -> R.string.update_dialog_route_direct
+                DownloadRoute.PROXY -> R.string.update_dialog_route_proxy
+                DownloadRoute.GITEE -> R.string.update_dialog_route_gitee
+            }
+        }
         val routeLine = when (state) {
-            is UpdateState.Downloading -> stringResource(
-                if (state.route == DownloadRoute.PROXY) R.string.update_dialog_route_proxy else R.string.update_dialog_route_direct,
-            )
-            is UpdateState.ReadyToInstall -> stringResource(
-                if (state.route == DownloadRoute.PROXY) R.string.update_dialog_route_proxy else R.string.update_dialog_route_direct,
-            )
-            is UpdateState.Available -> stringResource(R.string.update_dialog_route_hint)
-            is UpdateState.UpToDate -> stringResource(
-                if (state.route == DownloadRoute.PROXY) R.string.update_dialog_route_proxy else R.string.update_dialog_route_direct,
-            )
+            is UpdateState.Downloading -> stringResource(routeResFor(state.route))
+            is UpdateState.ReadyToInstall -> stringResource(routeResFor(state.route))
+            is UpdateState.UpToDate -> stringResource(routeResFor(state.route))
+            is UpdateState.Available -> if (state.route == DownloadRoute.GITEE) {
+                stringResource(R.string.update_dialog_route_gitee)
+            } else {
+                stringResource(R.string.update_dialog_route_hint)
+            }
             else -> stringResource(R.string.update_dialog_route_hint)
         }
         Text(routeLine, style = UiType.footer(compact), color = Palette.Muted)

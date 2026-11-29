@@ -227,3 +227,78 @@ jobs:
 
           URL="https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
           printf '\n---\n🚀 **已发布 %s**：%s\n' "$TITLE" "$URL" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 同步正式安装包与版本清单到 Gitee 兜底仓库（仅 APK 与 latest.json，不含源码）
+        if: github.event_name != 'pull_request' && steps.ver.outputs.skip_publish != 'true'
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
+          GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
+          VER_NAME: ${{ steps.ver.outputs.version_name }}
+          VER_CODE: ${{ steps.ver.outputs.version_code }}
+          TAG: ${{ steps.ver.outputs.release_tag }}
+          TITLE: ${{ steps.ver.outputs.release_title }}
+          PRERELEASE: ${{ steps.ver.outputs.prerelease }}
+          REL_NAME: ${{ steps.ver.outputs.release_apk_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GITEE_TOKEN:-}" ]; then
+            echo "未配置 GITEE_TOKEN，跳过 Gitee 兜底仓库同步"
+            exit 0
+          fi
+
+          SYNC_DIR="$RUNNER_TEMP/gitee-release-mirror"
+          rm -rf "$SYNC_DIR"
+          mkdir -p "$SYNC_DIR/repo"
+
+          cp "dist/$REL_NAME" "$SYNC_DIR/repo/$REL_NAME"
+          cp "dist/checksums.txt" "$SYNC_DIR/repo/checksums.txt"
+
+          python3 - "$SYNC_DIR/repo" << 'PY'
+          import datetime, hashlib, json, os, sys
+
+          repo_dir = sys.argv[1]
+          apk_name = os.environ["REL_NAME"]
+          apk_path = os.path.join(repo_dir, apk_name)
+          sha256 = hashlib.sha256(open(apk_path, "rb").read()).hexdigest()
+          notes = open("dist/release-notes.md", "r", encoding="utf-8").read()
+          manifest = {
+              "versionName": os.environ["VER_NAME"],
+              "versionCode": int(os.environ["VER_CODE"]),
+              "tagName": os.environ["TAG"],
+              "title": os.environ["TITLE"],
+              "notes": notes,
+              "apkName": apk_name,
+              "apkSizeBytes": os.path.getsize(apk_path),
+              "sha256": sha256,
+              "prerelease": os.environ.get("PRERELEASE", "false").lower() == "true",
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "githubHtmlUrl": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/tag/{os.environ['TAG']}",
+          }
+          with open(os.path.join(repo_dir, "latest.json"), "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          PY
+
+          ASKPASS="$SYNC_DIR/askpass.sh"
+          umask 077
+          cat > "$ASKPASS" << 'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "$GITEE_OWNER" ;;
+            *) printf '%s\n' "$GITEE_TOKEN" ;;
+          esac
+          EOF
+          chmod 700 "$ASKPASS"
+
+          git -C "$SYNC_DIR/repo" init -b main
+          git -C "$SYNC_DIR/repo" config user.name "OpenHC Release Bot"
+          git -C "$SYNC_DIR/repo" config user.email "noreply@openhc.local"
+          git -C "$SYNC_DIR/repo" add "$REL_NAME" checksums.txt latest.json
+          git -C "$SYNC_DIR/repo" commit -m "release: $TAG"
+          git -C "$SYNC_DIR/repo" remote add gitee "https://gitee.com/$GITEE_OWNER/$GITEE_REPO.git"
+          GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git -C "$SYNC_DIR/repo" push --force gitee main
+
+          rm -rf "$SYNC_DIR"
+          GITEE_URL="https://gitee.com/$GITEE_OWNER/$GITEE_REPO"
+          curl -fsSL --max-time 20 "$GITEE_URL/raw/main/latest.json" | grep -q "\"versionName\": \"$VER_NAME\""
+          printf '🇨🇳 **Gitee 国内兜底镜像已同步**：%s（`%s`）\n' "$GITEE_URL" "$REL_NAME" >> "$GITHUB_STEP_SUMMARY"

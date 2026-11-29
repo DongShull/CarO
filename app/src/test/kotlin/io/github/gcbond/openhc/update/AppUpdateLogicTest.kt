@@ -38,6 +38,47 @@ class AppUpdateLogicTest {
         )
         // 不重复拼接代理前缀
         assertEquals(candidates[1].second, AppUpdateLogic.proxiedUrl(candidates[1].second))
+
+        val check = AppUpdateLogic.checkCandidates()
+        assertEquals(5, check.size)
+        assertEquals(DownloadRoute.DIRECT, check[0].route)
+        assertEquals(DownloadRoute.DIRECT, check[1].route)
+        assertEquals(DownloadRoute.PROXY, check[2].route)
+        assertEquals(DownloadRoute.PROXY, check[3].route)
+        assertEquals(DownloadRoute.GITEE, check[4].route)
+        assertTrue(check[4].url.endsWith("/raw/main/latest.json"))
+    }
+
+    @Test
+    fun parsesGiteeManifestAndBuildsThreeTierDownloadCandidates() {
+        val sha = "fda8995f6479812d1da6688d55f551c1020c45871ccecaf1d51706fa30ce0b6d"
+        val manifest = """
+            {
+              "versionName": "0.3.19",
+              "versionCode": 319,
+              "tagName": "v0.3.19",
+              "title": "OpenHC 0.3.19（测试预发布版）",
+              "notes": "### 📌 本版新增改动\n#### ✨ 新增功能\n- **[update]** 新增 Gitee 国内镜像兜底\n### 📦 安装包校验清单\n- SHA-256",
+              "apkName": "OpenHC-0.3.19.apk",
+              "apkSizeBytes": 1885000,
+              "sha256": "$sha",
+              "prerelease": true,
+              "githubHtmlUrl": "https://github.com/DongShull/OpenHC/releases/tag/v0.3.19"
+            }
+        """.trimIndent()
+        val release = AppUpdateLogic.parseGiteeManifestJson(manifest)
+        assertNotNull(release)
+        assertEquals("0.3.19", release!!.versionName)
+        assertEquals(sha, release.expectedSha256)
+        assertTrue(release.notes.contains("新增 Gitee 国内镜像兜底"))
+        assertFalse(release.notes.contains("SHA-256"))
+
+        val routes = AppUpdateLogic.releaseDownloadCandidates(release)
+        assertEquals(3, routes.size)
+        assertEquals(DownloadRoute.DIRECT, routes[0].first)
+        assertEquals(DownloadRoute.PROXY, routes[1].first)
+        assertEquals(DownloadRoute.GITEE, routes[2].first)
+        assertEquals("https://gitee.com/DongShul/openhc-releases/raw/main/OpenHC-0.3.19.apk", routes[2].second)
     }
 
     @Test

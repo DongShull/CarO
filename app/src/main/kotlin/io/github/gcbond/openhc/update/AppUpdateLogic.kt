@@ -11,7 +11,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
 /**
- * GitHub 版本检查、直连优先 + ghfast.top 代理回退、Release JSON / Atom 解析与 SHA-256 校验纯逻辑（JVM 可单测）。
+ * 版本检查与下载纯逻辑（JVM 可单测）：
+ * - 三级兜底链路：GitHub 原始直连 → https://ghfast.top 代理加速 → Gitee 国内纯安装包镜像兜底；
+ * - 支持 GitHub Releases JSON / Atom 与 Gitee `latest.json` 清单解析，以及 SHA-256 完整性校验。
  */
 internal object AppUpdateLogic {
     const val REPO_OWNER = "DongShull"
@@ -21,9 +23,16 @@ internal object AppUpdateLogic {
     const val RELEASES_ATOM_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases.atom"
     const val PROXY_BASE = "https://ghfast.top"
 
-    enum class DownloadRoute { DIRECT, PROXY }
+    const val GITEE_OWNER = "DongShul"
+    const val GITEE_REPO = "openhc-releases"
+    const val GITEE_PAGE_URL = "https://gitee.com/$GITEE_OWNER/$GITEE_REPO"
+    const val GITEE_RAW_BASE = "https://gitee.com/$GITEE_OWNER/$GITEE_REPO/raw/main"
+    const val GITEE_MANIFEST_URL = "$GITEE_RAW_BASE/latest.json"
+    const val GITEE_CHECKSUM_URL = "$GITEE_RAW_BASE/checksums.txt"
 
-    enum class CheckFormat { JSON_API, ATOM_FEED }
+    enum class DownloadRoute { DIRECT, PROXY, GITEE }
+
+    enum class CheckFormat { JSON_API, ATOM_FEED, GITEE_MANIFEST }
 
     data class CheckCandidate(
         val route: DownloadRoute,
@@ -69,7 +78,13 @@ internal object AppUpdateLogic {
         val apkSizeBytes: Long,
         val checksumUrl: String?,
         val prerelease: Boolean,
+        val giteeApkUrl: String? = giteeRawUrl(apkName),
+        val expectedSha256: String? = null,
     )
+
+    /** 拼接 Gitee 纯安装包仓库的 raw/main 直链。 */
+    fun giteeRawUrl(fileName: String, rawBase: String = GITEE_RAW_BASE): String =
+        "${rawBase.trimEnd('/')}/${fileName.trimStart('/')}"
 
     /** 判断 [remote] 是否严格高于本地 [currentVersionName]。 */
     fun isUpdateAvailable(currentVersionName: String, remote: ReleaseInfo): Boolean {
@@ -85,7 +100,7 @@ internal object AppUpdateLogic {
     }
 
     /**
-     * 下载候选地址：始终先测原始 GitHub 地址，连接不上再回退到 https://ghfast.top 代理加速地址。
+     * 通用下载候选地址：先测原始 GitHub 地址，连接不上再回退到 https://ghfast.top 代理加速地址。
      */
     fun downloadCandidates(originalUrl: String, proxyBase: String = PROXY_BASE): List<Pair<DownloadRoute, String>> =
         listOf(
@@ -94,15 +109,83 @@ internal object AppUpdateLogic {
         )
 
     /**
-     * 检查更新候选链路：先测 GitHub 原始 API / Atom，不通再切 https://ghfast.top 代理。
-     * 注意多数代理仅加速 github.com（releases.atom），因此代理段优先 Atom、其次 API。
+     * 安装包三级下载候选地址：
+     * 1. GitHub 原始直链；
+     * 2. https://ghfast.top 代理加速；
+     * 3. Gitee 国内纯安装包镜像兜底（免登录 raw/main 直链）。
      */
-    fun checkCandidates(proxyBase: String = PROXY_BASE): List<CheckCandidate> = listOf(
+    fun releaseDownloadCandidates(
+        release: ReleaseInfo,
+        proxyBase: String = PROXY_BASE,
+    ): List<Pair<DownloadRoute, String>> {
+        val list = ArrayList<Pair<DownloadRoute, String>>(3)
+        if (release.apkUrl.isNotBlank()) {
+            list += DownloadRoute.DIRECT to release.apkUrl
+            list += DownloadRoute.PROXY to proxiedUrl(release.apkUrl, proxyBase)
+        }
+        val gitee = release.giteeApkUrl?.takeIf { it.isNotBlank() }
+        if (gitee != null && list.none { it.second == gitee }) {
+            list += DownloadRoute.GITEE to gitee
+        }
+        return list
+    }
+
+    /**
+     * 检查更新三级候选链路：
+     * 1. GitHub 原始 API / Atom；
+     * 2. https://ghfast.top 代理（优先 Atom，其次 API）；
+     * 3. Gitee 国内纯安装包镜像 `latest.json` 兜底。
+     */
+    fun checkCandidates(
+        proxyBase: String = PROXY_BASE,
+        giteeManifestUrl: String = GITEE_MANIFEST_URL,
+    ): List<CheckCandidate> = listOf(
         CheckCandidate(DownloadRoute.DIRECT, RELEASES_API_URL, CheckFormat.JSON_API),
         CheckCandidate(DownloadRoute.DIRECT, RELEASES_ATOM_URL, CheckFormat.ATOM_FEED),
         CheckCandidate(DownloadRoute.PROXY, proxiedUrl(RELEASES_ATOM_URL, proxyBase), CheckFormat.ATOM_FEED),
         CheckCandidate(DownloadRoute.PROXY, proxiedUrl(RELEASES_API_URL, proxyBase), CheckFormat.JSON_API),
+        CheckCandidate(DownloadRoute.GITEE, giteeManifestUrl, CheckFormat.GITEE_MANIFEST),
     )
+
+    /** 解析 Gitee 镜像仓库 `latest.json` 清单，补齐 GitHub 直链、Gitee 兜底直链与内嵌 SHA-256。 */
+    fun parseGiteeManifestJson(jsonText: String): ReleaseInfo? {
+        val obj = try {
+            Json.parseToJsonElement(jsonText).jsonObject
+        } catch (_: Exception) {
+            return null
+        }
+        val rawVersion = obj["versionName"]?.jsonPrimitive?.contentOrNull?.trim()
+            ?: obj["tagName"]?.jsonPrimitive?.contentOrNull?.trim()
+            ?: return null
+        val version = SemanticVersion.parse(rawVersion) ?: return null
+        val tag = obj["tagName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: "v$version"
+        val apkName = obj["apkName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "OpenHC-$version.apk"
+        val apkSize = obj["apkSizeBytes"]?.jsonPrimitive?.longOrNull ?: 0L
+        val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: "OpenHC $version"
+        val notes = summarizeReleaseNotes(obj["notes"]?.jsonPrimitive?.contentOrNull.orEmpty())
+        val htmlUrl = obj["githubHtmlUrl"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "$RELEASES_PAGE_URL/tag/$tag"
+        val sha = obj["sha256"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()
+            ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+        val prerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull ?: (version.patch > 0)
+        val baseGithub = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/download/$tag"
+        return ReleaseInfo(
+            version = version,
+            versionName = version.toString(),
+            tagName = tag,
+            title = title,
+            notes = notes,
+            htmlUrl = htmlUrl,
+            apkName = apkName,
+            apkUrl = "$baseGithub/$apkName",
+            apkSizeBytes = apkSize,
+            checksumUrl = "$baseGithub/checksums.txt",
+            prerelease = prerelease,
+            giteeApkUrl = giteeRawUrl(apkName),
+            expectedSha256 = sha,
+        )
+    }
 
     /** 解析 GitHub Releases API JSON 数组，跳过 draft，选出带正式签名 APK 且版本号最高的一条。 */
     fun parseLatestReleaseJson(jsonText: String): ReleaseInfo? {

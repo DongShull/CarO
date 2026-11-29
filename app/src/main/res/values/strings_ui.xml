@@ -122,6 +122,7 @@
     <string name="update_sub_available">发现 v%1$s · 点击下载安装</string>
     <string name="update_sub_downloading_direct">GitHub 直连下载中…</string>
     <string name="update_sub_downloading_proxy">ghfast.top 加速下载中…</string>
+    <string name="update_sub_downloading_gitee">Gitee 国内镜像下载中…</string>
     <string name="update_sub_ready">v%1$s 已就绪 · 点击覆盖安装</string>
     <string name="update_sub_failed">检查或下载失败 · 点击重试</string>
     <string name="update_dialog_title">版本与更新</string>
@@ -129,9 +130,10 @@
     <string name="update_dialog_latest">最新版本</string>
     <string name="update_dialog_changelog_title">本次更新内容</string>
     <string name="update_dialog_changelog_empty">暂无更新说明，可点击「打开 GitHub」查看完整发布日志。</string>
-    <string name="update_dialog_route_hint">下载策略：优先直连 GitHub，不通时自动切换 ghfast.top 加速</string>
+    <string name="update_dialog_route_hint">下载策略：GitHub 直连 → ghfast.top 代理 → Gitee 国内镜像兜底</string>
     <string name="update_dialog_route_direct">当前通道：GitHub 原始地址直连</string>
     <string name="update_dialog_route_proxy">当前通道：直连不通，已自动切换 ghfast.top 加速</string>
+    <string name="update_dialog_route_gitee">当前通道：Gitee 国内镜像兜底（GitHub 与代理均不通自动切换）</string>
     <string name="update_dialog_verified">SHA-256 完整性校验已通过，可直接覆盖安装</string>
     <string name="update_dialog_need_permission">系统尚未允许本应用安装未知来源安装包，点击下方按钮前往开启后再覆盖安装。</string>
     <string name="update_action_check">检查更新</string>

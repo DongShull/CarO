@@ -72,8 +72,10 @@ internal object AppUpdater {
     private const val UPDATES_DIR = "updates"
     private const val DIRECT_CONNECT_TIMEOUT_MS = 4_500
     private const val DIRECT_READ_TIMEOUT_MS = 10_000
-    private const val PROXY_CONNECT_TIMEOUT_MS = 8_000
+    private const val PROXY_CONNECT_TIMEOUT_MS = 6_000
     private const val PROXY_READ_TIMEOUT_MS = 15_000
+    private const val GITEE_CONNECT_TIMEOUT_MS = 8_000
+    private const val GITEE_READ_TIMEOUT_MS = 15_000
     private const val MAX_REDIRECTS = 6
     private const val PROGRESS_INTERVAL_MS = 120L
     private const val MAX_META_BYTES = 512 * 1024
@@ -192,6 +194,7 @@ internal object AppUpdater {
                 val release = when (candidate.format) {
                     CheckFormat.JSON_API -> AppUpdateLogic.parseLatestReleaseJson(body)
                     CheckFormat.ATOM_FEED -> AppUpdateLogic.parseLatestReleaseAtom(body)
+                    CheckFormat.GITEE_MANIFEST -> AppUpdateLogic.parseGiteeManifestJson(body)
                 }
                 if (release != null) {
                     val current = BuildConfig.VERSION_NAME
@@ -219,7 +222,7 @@ internal object AppUpdater {
         var lastError = "下载失败"
         var switchedToProxy = false
 
-        for ((route, url) in AppUpdateLogic.downloadCandidates(release.apkUrl)) {
+        for ((route, url) in AppUpdateLogic.releaseDownloadCandidates(release)) {
             if (cancel.get()) {
                 partFile.delete()
                 mutableState.value = UpdateState.Available(release, DownloadRoute.DIRECT)
@@ -228,6 +231,9 @@ internal object AppUpdater {
             if (route == DownloadRoute.PROXY) {
                 switchedToProxy = true
                 Log.i(TAG, "原始地址不可达，已切换 ghfast.top 代理加速下载：${release.apkName}")
+            } else if (route == DownloadRoute.GITEE) {
+                switchedToProxy = true
+                Log.i(TAG, "GitHub 直连与 ghfast.top 均不可达，已切换 Gitee 国内镜像兜底下载：${release.apkName}")
             }
             mutableState.value = UpdateState.Downloading(
                 release = release,
@@ -253,8 +259,9 @@ internal object AppUpdater {
                     mutableState.value = UpdateState.Available(release, route)
                     return
                 }
-                // 若发布附带 checksums.txt，顺带做 SHA-256 完整性校验。
-                val expectedSha = release.checksumUrl?.let { fetchExpectedChecksum(it, release.apkName, preferProxy = route == DownloadRoute.PROXY) }
+                // 优先使用清单内嵌 SHA-256，否则拉取 checksums.txt（同样支持直连/代理/Gitee 兜底）校验。
+                val expectedSha = release.expectedSha256
+                    ?: fetchExpectedChecksum(release.checksumUrl, release.apkName, preferredRoute = route)
                 if (expectedSha != null && !expectedSha.equals(sha256, ignoreCase = true)) {
                     partFile.delete()
                     lastError = "安装包 SHA-256 校验不一致"
@@ -285,12 +292,20 @@ internal object AppUpdater {
                 Log.w(TAG, "下载尝试失败（$route）：$lastError")
             }
         }
-        mutableState.value = UpdateState.Failed("下载失败（直连与 ghfast.top 均不可用）：$lastError", release)
+        mutableState.value = UpdateState.Failed("下载失败（GitHub、ghfast.top 与 Gitee 兜底均不可用）：$lastError", release)
     }
 
-    private fun fetchExpectedChecksum(checksumUrl: String, apkName: String, preferProxy: Boolean): String? {
-        val candidates = AppUpdateLogic.downloadCandidates(checksumUrl)
-        val ordered = if (preferProxy) candidates.asReversed() else candidates
+    private fun fetchExpectedChecksum(
+        checksumUrl: String?,
+        apkName: String,
+        preferredRoute: DownloadRoute,
+    ): String? {
+        val candidates = ArrayList<Pair<DownloadRoute, String>>(3)
+        if (!checksumUrl.isNullOrBlank()) {
+            candidates += AppUpdateLogic.downloadCandidates(checksumUrl)
+        }
+        candidates += DownloadRoute.GITEE to AppUpdateLogic.GITEE_CHECKSUM_URL
+        val ordered = candidates.sortedBy { if (it.first == preferredRoute) 0 else 1 }
         for ((route, url) in ordered) {
             try {
                 val (connectMs, readMs) = timeoutsFor(route)
@@ -298,7 +313,7 @@ internal object AppUpdater {
                 val parsed = AppUpdateLogic.parseChecksumFor(text, apkName)
                 if (parsed != null) return parsed
             } catch (_: Exception) {
-                // 校验文件拉取失败时尝试另一条路线；两条都失败时不阻断安装。
+                // 校验文件拉取失败时尝试下一条路线；全失败时不阻断安装。
             }
         }
         return null
@@ -314,6 +329,7 @@ internal object AppUpdater {
     private fun timeoutsFor(route: DownloadRoute): Pair<Int, Int> = when (route) {
         DownloadRoute.DIRECT -> DIRECT_CONNECT_TIMEOUT_MS to DIRECT_READ_TIMEOUT_MS
         DownloadRoute.PROXY -> PROXY_CONNECT_TIMEOUT_MS to PROXY_READ_TIMEOUT_MS
+        DownloadRoute.GITEE -> GITEE_CONNECT_TIMEOUT_MS to GITEE_READ_TIMEOUT_MS
     }
 
     @Throws(IOException::class)
@@ -358,11 +374,19 @@ internal object AppUpdater {
             BufferedInputStream(conn.inputStream, 32 * 1024).use { input ->
                 FileOutputStream(dest).use { output ->
                     val buf = ByteArray(32 * 1024)
+                    var verifiedApkMagic = false
                     while (true) {
                         if (cancel.get()) throw IOException("已取消")
                         val n = input.read(buf)
                         if (n < 0) break
                         if (n == 0) continue
+                        if (!verifiedApkMagic) {
+                            // 拦截代理错误页或认证网关返回的 HTML 200 响应，确保真正下载到 ZIP/APK 二进制流。
+                            if (n < 2 || buf[0] != 0x50.toByte() || buf[1] != 0x4B.toByte()) {
+                                throw IOException("返回内容不是有效 APK 安装包")
+                            }
+                            verifiedApkMagic = true
+                        }
                         output.write(buf, 0, n)
                         digest.update(buf, 0, n)
                         downloaded += n
