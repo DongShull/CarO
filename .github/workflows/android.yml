@@ -300,5 +300,13 @@ jobs:
 
           rm -rf "$SYNC_DIR"
           GITEE_URL="https://gitee.com/$GITEE_OWNER/$GITEE_REPO"
-          curl -fsSL --max-time 20 "$GITEE_URL/raw/main/latest.json" | grep -q "\"versionName\": \"$VER_NAME\""
+          SYNCED=0
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsSL --max-time 20 "$GITEE_URL/raw/main/latest.json?t=$(date +%s)-$attempt" | grep -q "\"versionName\": \"$VER_NAME\""; then
+              SYNCED=1
+              break
+            fi
+            sleep 5
+          done
+          test "$SYNCED" -eq 1
           printf '🇨🇳 **Gitee 国内兜底镜像已同步**：%s（`%s`）\n' "$GITEE_URL" "$REL_NAME" >> "$GITHUB_STEP_SUMMARY"
