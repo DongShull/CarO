@@ -106,10 +106,16 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_NOTIFICATION_ASKED, false)
         set(value) = prefs.edit { putBoolean(KEY_NOTIFICATION_ASKED, value) }
 
+    /** 启动 OpenHC 首页时默认选中的投屏协议 id（默认 `hicar`，扩展协议禁用或被切割时自动回落到华为 HiCar）。 */
+    var defaultProtocolId: String
+        get() = prefs.getString(KEY_DEFAULT_PROTOCOL, DEFAULT_PROTOCOL_HICAR)?.takeIf { it.isNotBlank() } ?: DEFAULT_PROTOCOL_HICAR
+        set(value) = prefs.edit { putString(KEY_DEFAULT_PROTOCOL, value.ifBlank { DEFAULT_PROTOCOL_HICAR }) }
+
     companion object {
         const val THEME_AUTO = 0
         const val THEME_LIGHT = 1
         const val THEME_DARK = 2
+        const val DEFAULT_PROTOCOL_HICAR = "hicar"
 
         private const val FILE = "openhc-settings"
         private const val KEY_FPS = "fps"
@@ -122,5 +128,6 @@ class AppSettings(context: Context) {
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_LAST_LAT_BITS = "solar_last_lat_bits"
         private const val KEY_LAST_LON_BITS = "solar_last_lon_bits"
+        private const val KEY_DEFAULT_PROTOCOL = "default_protocol_id"
     }
 }

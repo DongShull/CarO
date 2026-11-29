@@ -3,20 +3,54 @@ package io.github.gcbond.openhc.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.projection.HiCarProjectionBackend
+import io.github.gcbond.openhc.settings.AppSettings
 
 /**
- * 设置页「扩展协议」分类：提供每个已编入扩展的运行时熔断总开关、连接模式选择与凭据状态检查。
- * 仅当安装包启用了至少一个扩展模块时显示；构建期切割扩展后该分类彻底消失。
+ * 设置页「扩展协议」分类：提供启动默认协议选择（华为 HiCar / 已启用的扩展协议），以及每个扩展的
+ * 运行时熔断开关、连接模式与凭据状态检查。仅当安装包启用了至少一个扩展模块时显示；构建期切割扩展后彻底消失。
  */
 @Composable
 internal fun ExtensionsSettingsSection() {
     val context = LocalContext.current
+    val appSettings = remember(context) { AppSettings(context) }
     val registry = (context.applicationContext as OpenHcApp).projectionRegistry
     val snapshots by registry.extensions.collectAsState()
+    val enabledList = remember(snapshots) { snapshots.filter { it.enabled } }
+    var defaultProtocolId by remember(appSettings, enabledList) {
+        val stored = appSettings.defaultProtocolId
+        val valid = if (enabledList.any { it.protocol.id == stored }) stored else HiCarProjectionBackend.PROTOCOL.id
+        mutableStateOf(valid)
+    }
+
+    if (enabledList.isNotEmpty()) {
+        val protocolChoices = buildList {
+            add(HiCarProjectionBackend.PROTOCOL.id to stringResource(R.string.extensions_protocol_hicar))
+            for (ext in enabledList) {
+                add(ext.protocol.id to ext.protocol.displayName)
+            }
+        }
+        val selectedIdx = protocolChoices.indexOfFirst { it.first == defaultProtocolId }.coerceAtLeast(0)
+        SettingsGroup(stringResource(R.string.extensions_default_group)) {
+            ChoiceRow(
+                title = stringResource(R.string.extensions_default_protocol_title),
+                summary = stringResource(R.string.extensions_default_protocol_summary),
+                options = protocolChoices.map { it.second },
+                selected = selectedIdx,
+            ) { idx ->
+                val chosen = protocolChoices.getOrNull(idx)?.first ?: return@ChoiceRow
+                defaultProtocolId = chosen
+                appSettings.defaultProtocolId = chosen
+            }
+        }
+    }
 
     for (item in snapshots) {
         val backend = registry.backend(item.protocol.id)
@@ -37,6 +71,10 @@ internal fun ExtensionsSettingsSection() {
                 noteWarn = !item.credentialsReady,
             ) { checked ->
                 registry.setExtensionEnabled(item.protocol.id, checked)
+                if (!checked && appSettings.defaultProtocolId == item.protocol.id) {
+                    appSettings.defaultProtocolId = HiCarProjectionBackend.PROTOCOL.id
+                    defaultProtocolId = HiCarProjectionBackend.PROTOCOL.id
+                }
             }
             if (modes.isNotEmpty()) {
                 val selectedIdx = modes.indexOfFirst { it.id == item.selectedModeId }.coerceAtLeast(0)

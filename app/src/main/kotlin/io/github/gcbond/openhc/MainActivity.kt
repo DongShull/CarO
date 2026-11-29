@@ -300,8 +300,8 @@ class MainActivity : ComponentActivity() {
             ProjectionSessionOptions(
                 widthPx = display?.width ?: screenSpec.width,
                 heightPx = display?.height ?: screenSpec.height,
-                dpi = display?.dpi ?: screenSpec.dpi,
-                fps = display?.fps ?: 60,
+                dpi = display?.dpi ?: screenSpec.densityDpi,
+                fps = display?.fps ?: screenSpec.autoFps,
                 fullScreen = fullScreen,
                 audioOutputEnabled = audioPrefs.enabled,
                 micEnabled = audioPrefs.micEnabled,
@@ -556,8 +556,16 @@ private fun AppRoot(
     val enabledExtensions = remember(allExtensions) { allExtensions.filter { it.enabled } }
     val wirelessProjecting = wState.phase == WirelessPhase.PROJECTING
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
-    // 首页当前选中的协议（默认华为 HiCar；若当前选中的扩展被熔断关闭，自动回退到 HiCar）。
-    var selectedProtocolId by rememberSaveable { mutableStateOf(HiCarProjectionBackend.PROTOCOL.id) }
+    // 首页当前选中的协议（按设置里「打开应用默认进入」初始化；若该扩展被熔断关闭或切割，自动回退到华为 HiCar）。
+    var selectedProtocolId by rememberSaveable {
+        val preferred = settings.defaultProtocolId
+        val initial = if (allExtensions.any { it.enabled && it.protocol.id == preferred }) {
+            preferred
+        } else {
+            HiCarProjectionBackend.PROTOCOL.id
+        }
+        mutableStateOf(initial)
+    }
     // 投屏页显示的是哪个协议（"hicar" 或扩展协议 id）以及 HiCar 是否为无线。
     var projectionProtocolId by rememberSaveable { mutableStateOf(HiCarProjectionBackend.PROTOCOL.id) }
     var projectionWireless by rememberSaveable { mutableStateOf(false) }

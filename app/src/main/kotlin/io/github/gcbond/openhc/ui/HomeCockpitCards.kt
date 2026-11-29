@@ -184,10 +184,10 @@ private fun ColumnScope.ExtensionPrimaryContent(
             body = {
                 BodyText(state.statusDetail ?: snapshot.protocol.summary)
                 state.deviceName?.let { name ->
-                    Line(stringResource(R.string.extensions_connected_device, name))
+                    Line(stringResource(R.string.extensions_connected_device, name), Palette.Text2)
                 }
                 if (state.isProjecting && state.view.videoWidth > 0 && state.view.videoHeight > 0) {
-                    Line("${state.view.videoWidth}×${state.view.videoHeight}")
+                    Line("${state.view.videoWidth}×${state.view.videoHeight}", Palette.Muted)
                 }
                 state.errorMessage?.let { Line(it, Palette.Warn) }
             },
