@@ -2,12 +2,14 @@ package io.github.gcbond.openhc.ui
 
 import android.os.Handler
 import android.os.Looper
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,16 +19,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,6 +41,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -42,22 +49,29 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.diagnostics.DiagnosticsExport
+import io.github.gcbond.openhc.diagnostics.DiagnosticsLanShareLogic
+import io.github.gcbond.openhc.diagnostics.DiagnosticsLanShareServer
 import io.github.gcbond.openhc.diagnostics.DiagnosticsReport
+import io.github.gcbond.openhc.diagnostics.LanShareState
 import io.github.gcbond.openhc.diagnostics.LiveLogBuffer
 import io.github.gcbond.openhc.diagnostics.LogRecorder
+import io.github.gcbond.openhc.update.AppUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /**
- * 设置页「诊断」一组：整合后的「实时日志」滚动查看与一键导出完整诊断报告（[LiveLogBuffer] + [DiagnosticsExport]）。
+ * 设置页「诊断」一组：整合后的「实时日志」滚动查看、局域网「扫码取日志」与本地导出（[LiveLogBuffer] + [DiagnosticsExport] + [DiagnosticsLanShareServer]）。
  */
 @Composable
 internal fun DiagnosticsSettingsSection() {
@@ -67,7 +81,13 @@ internal fun DiagnosticsSettingsSection() {
 }
 
 private const val LIVE_THROTTLE_MS = 350L
-private val LIVE_SPLIT_TOOLBAR_MIN = 520.dp
+private val LIVE_SPLIT_TOOLBAR_MIN = 640.dp
+
+private data class ExportNotice(
+    val text: String,
+    val warn: Boolean,
+    val savedLocation: String? = null,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -84,7 +104,10 @@ private fun LiveLogRow() {
     var following by remember { mutableStateOf(true) }
     var jumpRequest by remember { mutableIntStateOf(0) }
     var exporting by remember { mutableStateOf(false) }
-    var exportNote by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var sharing by remember { mutableStateOf(false) }
+    var showQrDialog by remember { mutableStateOf(false) }
+    var exportNote by remember { mutableStateOf<ExportNotice?>(null) }
+    val canSystemShare = remember(context) { DiagnosticsExport.canShareViaSystem(context) }
     val listState = rememberLazyListState()
 
     DisposableEffect(buffer) {
@@ -173,11 +196,37 @@ private fun LiveLogRow() {
             main.post {
                 exporting = false
                 exportNote = when (result) {
-                    is DiagnosticsExport.Result.Saved -> app.getString(R.string.settings_diag_saved, result.location) to false
-                    is DiagnosticsExport.Result.Failed -> app.getString(R.string.settings_diag_failed, result.reason) to true
+                    is DiagnosticsExport.Result.Saved -> ExportNotice(
+                        text = app.getString(R.string.settings_diag_saved, result.location),
+                        warn = false,
+                        savedLocation = result.location,
+                    )
+                    is DiagnosticsExport.Result.Failed -> ExportNotice(
+                        text = app.getString(R.string.settings_diag_failed, result.reason),
+                        warn = true,
+                    )
                 }
             }
         }, "OpenHC-DiagExport").start()
+    }
+
+    val onSystemShare: () -> Unit = {
+        sharing = true
+        exportNote = null
+        val app = context.applicationContext
+        val main = Handler(Looper.getMainLooper())
+        Thread({
+            val snap = runCatching { DiagnosticsExport.buildShareSnapshot(app) }.getOrNull()
+            main.post {
+                sharing = false
+                if (snap == null || !DiagnosticsExport.shareViaSystem(context, snap.zipFile)) {
+                    exportNote = ExportNotice(
+                        text = app.getString(R.string.settings_diag_share_failed),
+                        warn = true,
+                    )
+                }
+            }
+        }, "OpenHC-DiagShare").start()
     }
 
     val viewButtons: @Composable () -> Unit = {
@@ -221,13 +270,24 @@ private fun LiveLogRow() {
         }
     }
 
-    val exportButton: @Composable () -> Unit = {
+    val exportButtons: @Composable () -> Unit = {
+        ActionButton(
+            text = stringResource(R.string.settings_diag_qr_button),
+            kind = ActionKind.PRIMARY,
+            onClick = { showQrDialog = true },
+        )
         ActionButton(
             text = stringResource(if (exporting) R.string.settings_diag_exporting else R.string.settings_diag_export_button),
-            kind = ActionKind.PRIMARY,
             enabled = !exporting,
             onClick = onExport,
         )
+        if (canSystemShare) {
+            ActionButton(
+                text = stringResource(if (sharing) R.string.settings_diag_sharing else R.string.settings_diag_share_button),
+                enabled = !sharing,
+                onClick = onSystemShare,
+            )
+        }
     }
 
     GroupRow(spacing = if (compact) 10.dp else 12.dp) {
@@ -246,7 +306,7 @@ private fun LiveLogRow() {
                 ) {
                     viewButtons()
                     Spacer(Modifier.weight(1f))
-                    exportButton()
+                    exportButtons()
                 }
             } else {
                 FlowRow(
@@ -255,12 +315,38 @@ private fun LiveLogRow() {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     viewButtons()
-                    exportButton()
+                    exportButtons()
                 }
             }
         }
 
-        exportNote?.let { (text, warn) -> RowNote(text, warn) }
+        exportNote?.let { notice ->
+            if (!notice.warn && notice.savedLocation != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        RowNote(notice.text, warn = false)
+                    }
+                    ActionButton(
+                        text = stringResource(R.string.settings_diag_open_files),
+                        onClick = {
+                            if (!AppUpdater.openFileManager(context)) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.update_no_file_manager, notice.savedLocation),
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        },
+                    )
+                }
+            } else {
+                RowNote(notice.text, notice.warn)
+            }
+        }
 
         val scope = rememberCoroutineScope()
         val boxShape = RoundedCornerShape(12.dp)
@@ -337,6 +423,212 @@ private fun LiveLogRow() {
                             style = lineStyle,
                             color = color,
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showQrDialog) {
+        LanLogShareDialog(
+            onDismiss = { showQrDialog = false },
+            onFallbackExport = {
+                showQrDialog = false
+                if (!exporting) onExport()
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LanLogShareDialog(
+    onDismiss: () -> Unit,
+    onFallbackExport: () -> Unit,
+) {
+    val context = LocalContext.current
+    val compact = LocalCompact.current
+    val server = remember { DiagnosticsLanShareServer() }
+    val state by server.state.collectAsState()
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    DisposableEffect(server) {
+        server.startOrRefresh(context)
+        onDispose { server.stop(context) }
+    }
+
+    val activeState = state as? LanShareState.Active
+    LaunchedEffect(activeState?.expiresAtMillis) {
+        if (activeState == null) return@LaunchedEffect
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            if (nowMillis >= activeState.expiresAtMillis) break
+            delay(1_000L)
+        }
+    }
+
+    DialogCard(
+        title = stringResource(R.string.settings_diag_qr_title),
+        onDismiss = onDismiss,
+        dismissOnClickOutside = true,
+        buttons = {
+            when (val s = state) {
+                is LanShareState.Active -> {
+                    ActionButton(
+                        text = stringResource(R.string.settings_diag_qr_refresh),
+                        onClick = { server.startOrRefresh(context) },
+                    )
+                    ActionButton(
+                        text = stringResource(R.string.settings_diag_qr_close),
+                        kind = ActionKind.PRIMARY,
+                        onClick = onDismiss,
+                    )
+                }
+                is LanShareState.Error -> {
+                    if (s.noLan) {
+                        ActionButton(
+                            text = stringResource(R.string.settings_diag_qr_fallback_export),
+                            onClick = onFallbackExport,
+                        )
+                    }
+                    ActionButton(
+                        text = stringResource(R.string.settings_diag_qr_retry),
+                        kind = ActionKind.PRIMARY,
+                        onClick = { server.startOrRefresh(context) },
+                    )
+                    ActionButton(
+                        text = stringResource(R.string.settings_diag_qr_close),
+                        onClick = onDismiss,
+                    )
+                }
+                else -> {
+                    ActionButton(
+                        text = stringResource(R.string.settings_diag_qr_close),
+                        onClick = onDismiss,
+                    )
+                }
+            }
+        },
+    ) {
+        when (val s = state) {
+            LanShareState.Idle, LanShareState.Preparing -> {
+                DialogText(stringResource(R.string.settings_diag_qr_preparing), color = Palette.Text2)
+            }
+            is LanShareState.Error -> {
+                DialogText(s.message, color = Palette.Warn)
+            }
+            is LanShareState.Active -> {
+                val remainSec = ((s.expiresAtMillis - nowMillis) / 1000L).coerceAtLeast(0L)
+                val countdown = String.format(Locale.US, "%d:%02d", remainSec / 60L, remainSec % 60L)
+                val qrBox: @Composable () -> Unit = {
+                    val qrShape = RoundedCornerShape(14.dp)
+                    Box(
+                        Modifier
+                            .size(if (compact) 168.dp else 188.dp)
+                            .clip(qrShape)
+                            .background(Color.White)
+                            .border(1.dp, Palette.CardBorder, qrShape)
+                            .padding(10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        QrCodeImage(content = s.url, modifier = Modifier.fillMaxSize())
+                    }
+                }
+                val infoColumn: @Composable (Modifier) -> Unit = { colModifier ->
+                    Column(colModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_diag_qr_guide),
+                            style = UiType.rowSummary(compact),
+                            color = Palette.Text2,
+                        )
+                        val sizeLine = stringResource(
+                            R.string.settings_diag_qr_size_line,
+                            DiagnosticsLanShareLogic.formatBytes(s.zipBytes),
+                            DiagnosticsLanShareLogic.formatBytes(s.txtBytes),
+                            s.warningCount,
+                        )
+                        Text(sizeLine, style = UiType.footer(compact), color = Palette.Muted)
+                        val statusText = if (s.downloadCount > 0) {
+                            stringResource(R.string.settings_diag_qr_downloaded, s.downloadCount)
+                        } else {
+                            stringResource(R.string.settings_diag_qr_waiting)
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = statusText,
+                                style = UiType.footer(compact).copy(fontWeight = FontWeight.SemiBold),
+                                color = if (s.downloadCount > 0) Palette.Positive else Palette.Accent,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (s.downloadCount > 0) Palette.PositiveBackground else Palette.Tint)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_diag_qr_countdown, countdown),
+                                style = UiType.footer(compact),
+                                color = Palette.Muted,
+                            )
+                        }
+                        val urlShape = RoundedCornerShape(10.dp)
+                        Text(
+                            text = s.url,
+                            style = UiType.footer(compact).copy(fontFamily = FontFamily.Monospace),
+                            color = Palette.Text,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(urlShape)
+                                .background(Palette.SegmentBackground)
+                                .border(1.dp, Palette.Divider, urlShape)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (maxWidth >= 460.dp) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            qrBox()
+                            infoColumn(Modifier.weight(1f))
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            qrBox()
+                            infoColumn(Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+
+                if (s.endpoints.size > 1) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = stringResource(R.string.settings_diag_qr_switch_ip),
+                        style = UiType.footer(compact),
+                        color = Palette.Muted,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        s.endpoints.forEachIndexed { idx, ep ->
+                            ActionButton(
+                                text = "${ep.label} · ${ep.ipAddress}",
+                                kind = if (idx == s.selectedIndex) ActionKind.ACTIVE else ActionKind.NORMAL,
+                                onClick = { server.selectEndpoint(idx) },
+                            )
+                        }
                     }
                 }
             }

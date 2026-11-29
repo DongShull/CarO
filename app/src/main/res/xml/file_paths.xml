@@ -4,4 +4,8 @@
     <cache-path
         name="updates"
         path="updates/" />
+    <!-- 诊断日志临时共享目录（用于系统分享），分享后自动清理。 -->
+    <cache-path
+        name="diag_share"
+        path="diag-share/" />
 </paths>
