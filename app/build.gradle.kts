@@ -110,11 +110,23 @@ val feedbackFormLabel: String = (
         ?: providers.environmentVariable("OPENHC_FEEDBACK_FORM_LABEL").orNull
     )?.trim().orEmpty()
 
+// 可拔插协议扩展列表（与 settings.gradle.kts 保持一致）：留空时仅编译纯净华为 HiCar 核心。
+val enabledExtensions: List<String> = (
+    providers.gradleProperty("openhc.extensions").orNull
+        ?: providers.environmentVariable("OPENHC_EXTENSIONS").orNull
+    )
+    ?.split(',')
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.distinct()
+    .orEmpty()
+
 val buildFeaturesSummary: String = listOf(
     "应用内更新=${if (includeUpdater) "开" else "关(纯离线)"}",
     "开源致谢=${if (includeCreditsPage) "开" else "关"}",
     "Beta共存=${if (betaCoexist) "开" else "关"}",
     "反馈收集表=${if (feedbackFormUrl.isNotEmpty()) "已配" else "未配"}",
+    "扩展协议=${if (enabledExtensions.isEmpty()) "无(纯HiCar)" else enabledExtensions.joinToString(",")}",
 ).joinToString(" · ")
 
 fun escapeBuildConfigString(value: String): String =
@@ -162,6 +174,7 @@ android {
         buildConfigField("String", "GITEE_MIRROR_REPO", "\"${escapeBuildConfigString(giteeMirrorRepo)}\"")
         buildConfigField("String", "FEEDBACK_FORM_URL", "\"${escapeBuildConfigString(feedbackFormUrl)}\"")
         buildConfigField("String", "FEEDBACK_FORM_LABEL", "\"${escapeBuildConfigString(feedbackFormLabel)}\"")
+        buildConfigField("String", "ENABLED_EXTENSIONS", "\"${escapeBuildConfigString(enabledExtensions.joinToString(","))}\"")
         buildConfigField("String", "BUILD_FEATURES", "\"${escapeBuildConfigString(buildFeaturesSummary)}\"")
     }
 
@@ -251,9 +264,13 @@ if (!includeUpdater) {
 
 dependencies {
     implementation(project(":core:common"))
+    implementation(project(":core:projection-api"))
     // 会话编排：把四个协议层串成一次有线连接，执行器用 java.net，安卓上直接用。
     implementation(project(":core:session"))
     implementation(project(":platform"))
+    for (extName in enabledExtensions) {
+        implementation(project(":extensions:$extName"))
+    }
     // 连接状态用 StateFlow 交给界面。
     implementation(libs.kotlinx.coroutines.core)
     // 无线连接页显示配对二维码（Apache-2.0）。

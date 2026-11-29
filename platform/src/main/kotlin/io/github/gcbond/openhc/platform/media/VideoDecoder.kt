@@ -14,6 +14,7 @@ import io.github.gcbond.openhc.core.common.MalformedMessageException
 import io.github.gcbond.openhc.core.hisight.AccessUnit
 import io.github.gcbond.openhc.core.hisight.AccessUnitSink
 import io.github.gcbond.openhc.platform.log.Log
+import io.github.gcbond.openhc.projection.api.ProjectionVideoSink
 import java.io.Closeable
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -104,7 +105,7 @@ import kotlin.math.abs
 class VideoDecoder @JvmOverloads constructor(
     private val listener: Listener = object : Listener {},
     private val options: Options = Options(),
-) : AccessUnitSink, Closeable {
+) : AccessUnitSink, ProjectionVideoSink, Closeable {
 
     /** 都在解码线程上回调，不要做耗时操作；更新界面请切到主线程。 */
     interface Listener {
@@ -413,6 +414,15 @@ class VideoDecoder @JvmOverloads constructor(
     override fun onAccessUnit(unit: AccessUnit) {
         queueAccessUnit(unit.data, unit.offset, unit.length, unit.presentationTimeUs, afterGap = unit.gapBefore != null)
     }
+
+    /** 多协议通用视频入口（[ProjectionVideoSink]）：扩展协议可直接送入 Annex-B H.264 帧，无需依赖 HiSight。 */
+    override fun queueVideoUnit(
+        data: ByteArray,
+        offset: Int,
+        length: Int,
+        streamPtsUs: Long,
+        afterGap: Boolean,
+    ): Boolean = queueAccessUnit(data, offset, length, streamPtsUs, afterGap)
 
     /**
      * 送一帧 Annex-B 数据（[onAccessUnit] 的通用版本）。只在调用期间读 [data]（要留的部分复制进缓存），不保留引用；

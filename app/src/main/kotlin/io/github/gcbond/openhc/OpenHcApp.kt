@@ -4,6 +4,7 @@ import android.app.Application
 import io.github.gcbond.openhc.connection.ConnectionController
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.diagnostics.LogRecorder
+import io.github.gcbond.openhc.projection.ProjectionRegistry
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.ProjectionSurfacer
 import io.github.gcbond.openhc.wireless.LePairingNames
@@ -20,6 +21,7 @@ class OpenHcApp : Application() {
             // 有线开始时无线让出等回连，有线结束后无线再回到等待。
             controller.addHostListener {
                 wirelessIfCreated?.onWiredChanged()
+                projectionRegistryIfCreated?.onHiCarChanged()
                 if (BootStart.SILENT_AVAILABLE) surfacer.onStateChanged()
             }
         }
@@ -42,7 +44,10 @@ class OpenHcApp : Application() {
             resumeWiredWaiting = { connection.start() },
             phoneOnCable = { BootStart.phonePlugged(this) },
         ).also { controller ->
-            if (BootStart.SILENT_AVAILABLE) controller.addHostListener { surfacer.onStateChanged() }
+            controller.addHostListener {
+                projectionRegistryIfCreated?.onHiCarChanged()
+                if (BootStart.SILENT_AVAILABLE) surfacer.onStateChanged()
+            }
         }
     }
 
@@ -51,6 +56,14 @@ class OpenHcApp : Application() {
 
     /** 无线调度已经建了才返回它：只想看一眼状态时不为此去建。 */
     internal val wirelessIfCreated: WirelessController? get() = if (wirelessLazy.isInitialized()) wireless else null
+
+    private val projectionRegistryLazy = lazy { ProjectionRegistry(this) }
+
+    /** 多协议投屏注册中心（核心 HiCar + 按需编入的可选扩展协议）。 */
+    internal val projectionRegistry: ProjectionRegistry by projectionRegistryLazy
+
+    internal val projectionRegistryIfCreated: ProjectionRegistry?
+        get() = if (projectionRegistryLazy.isInitialized()) projectionRegistry else null
 
     private val scanPauseLazy = lazy { createScanPause(this) }
     private val carHotspotAutoLazy = lazy { createCarHotspotAuto(this) }
@@ -91,6 +104,7 @@ class OpenHcApp : Application() {
                 LePairingNames.restoreIfNeeded(this, "应用启动")
                 recoverAdbSwitchesIfNeeded("应用启动")
                 IdentityLoader.load(this)
+                projectionRegistry
                 io.github.gcbond.openhc.core.auth.KotlinAccessoryAuthenticator.warmUp()
             } catch (_: Throwable) {
                 // 预热或恢复异常不影响后续连接。

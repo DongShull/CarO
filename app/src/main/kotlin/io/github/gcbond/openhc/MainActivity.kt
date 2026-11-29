@@ -41,6 +41,8 @@ import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.net.VpnConsent
 import io.github.gcbond.openhc.platform.usb.PhoneUsbMode
 import io.github.gcbond.openhc.platform.usb.UsbDescriber
+import io.github.gcbond.openhc.projection.toHiSightInput
+import io.github.gcbond.openhc.projection.toProjectionViewState
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.PendingSetting
@@ -456,11 +458,21 @@ private fun AppRoot(
         Screen.PROJECTION -> if (projectionWireless) {
             val wDecoder by wireless.decoder.collectAsState()
             val wTouchResets by wireless.touchResets.collectAsState()
-            ProjectionScreen(wState.projection, wDecoder, wTouchResets, onInput = wireless::sendInput)
+            ProjectionScreen(
+                state = wState.projection.toProjectionViewState(io.github.gcbond.openhc.connection.DisplayArea.activeFullScreen),
+                decoder = wDecoder,
+                touchResets = wTouchResets,
+                onInput = { wireless.sendInput(it.toHiSightInput()) },
+            )
         } else {
             val decoder by controller.decoder.collectAsState()
             val touchResets by controller.touchResets.collectAsState()
-            ProjectionScreen(state, decoder, touchResets, onInput = controller::sendInput)
+            ProjectionScreen(
+                state = state.toProjectionViewState(io.github.gcbond.openhc.connection.DisplayArea.activeFullScreen),
+                decoder = decoder,
+                touchResets = touchResets,
+                onInput = { controller.sendInput(it.toHiSightInput()) },
+            )
         }
     }
     if (reconnectReminder.isNotEmpty() && screen == Screen.HOME) {

@@ -13,3 +13,8 @@
 
 # BouncyCastle 仅用到轻量级 RFC7748/RFC8032 纯数学类，忽略其可选 JCA/LDAP/OSGi 引用告警。
 -dontwarn org.bouncycastle.**
+
+# 保留通过 ServiceLoader 动态发现的可拔插投屏协议扩展实现类及其无参构造。
+-keep class * implements io.github.gcbond.openhc.projection.api.ProjectionExtensionProvider {
+    public <init>();
+}

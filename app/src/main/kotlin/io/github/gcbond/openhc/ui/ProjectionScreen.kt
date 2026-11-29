@@ -28,30 +28,31 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.gcbond.openhc.R
-import io.github.gcbond.openhc.connection.ConnectionUiState
-import io.github.gcbond.openhc.core.hisight.HiSightInput
 import io.github.gcbond.openhc.platform.media.VideoDecoder
 import io.github.gcbond.openhc.projection.ProjectionSurface
+import io.github.gcbond.openhc.projection.api.ProjectionInput
+import io.github.gcbond.openhc.projection.api.ProjectionViewState
+import io.github.gcbond.openhc.projection.toProjectionInput
 
 /**
- * 全屏投屏页：手机画面铺满屏幕（藏起状态栏和导航栏），触摸交给 [onInput]。
+ * 全屏投屏页（协议无关）：手机画面铺满屏幕（藏起状态栏和导航栏），触摸换算为通用 [ProjectionInput] 交给 [onInput]。
  * 返回键回首页、连接保持（由调用方处理），首页可以再点「回到投屏画面」。
  */
 @Composable
 internal fun ProjectionScreen(
-    state: ConnectionUiState,
+    state: ProjectionViewState,
     decoder: VideoDecoder?,
     touchResets: Int,
-    onInput: (HiSightInput) -> Unit,
+    onInput: (ProjectionInput) -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         ProjectionSurface(
             decoder = decoder,
             videoWidth = state.videoWidth,
             videoHeight = state.videoHeight,
-            onInput = onInput,
+            onInput = { onInput(it.toProjectionInput()) },
             modifier = Modifier.fillMaxSize(),
-            fullScreen = io.github.gcbond.openhc.connection.DisplayArea.activeFullScreen,
+            fullScreen = state.fullScreen,
             touchResetKey = touchResets,
         )
         if (!state.firstFrame) {

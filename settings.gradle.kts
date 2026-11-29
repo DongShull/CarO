@@ -26,6 +26,8 @@ rootProject.name = "openhc"
 
 // 协议核心：纯 Kotlin/JVM，不依赖安卓，可在电脑上直接跑测试。按协议分层拆模块。
 include(":core:common")
+// 多协议投屏扩展契约层：纯 JVM，零 HiCar 依赖；外部扩展模块只依赖本模块与 :platform，支持随时切割。
+include(":core:projection-api")
 include(":core:nearby")
 include(":core:auth")
 include(":core:dmsdp")
@@ -35,6 +37,29 @@ include(":core:session")
 
 // 安卓适配层（USB、网络、解码、蓝牙、WiFi）。
 include(":platform")
+
+// 可选协议扩展插槽：通过 -Popenhc.extensions=foo,bar 或环境变量 OPENHC_EXTENSIONS 按需编入。
+// 默认留空（仅华为 HiCar 核心）；清空参数或删除 extensions/<名称> 目录即可彻底切割，不残留任何构建依赖。
+val enabledExtensionNames: List<String> = (
+    providers.gradleProperty("openhc.extensions").orNull
+        ?: providers.environmentVariable("OPENHC_EXTENSIONS").orNull
+    )
+    ?.split(',')
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.distinct()
+    .orEmpty()
+
+for (extName in enabledExtensionNames) {
+    require(Regex("^[a-z][a-z0-9_-]*$").matches(extName)) {
+        "扩展模块名称非法：$extName（仅允许小写字母、数字、下划线与短横线）"
+    }
+    val extDir = rootDir.resolve("extensions/$extName")
+    require(extDir.resolve("build.gradle.kts").isFile || extDir.resolve("build.gradle").isFile) {
+        "找不到启用的扩展模块：extensions/$extName（未发现 build.gradle.kts）"
+    }
+    include(":extensions:$extName")
+}
 
 // 应用本体。
 include(":app")
