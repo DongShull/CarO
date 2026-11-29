@@ -139,7 +139,13 @@
     <string name="update_dialog_route_proxy">当前通道：直连不通，已自动切换 ghfast.top 加速</string>
     <string name="update_dialog_route_gitee">当前通道：Gitee 国内镜像兜底（GitHub 与代理均不通自动切换）</string>
     <string name="update_dialog_verified">SHA-256 完整性校验已通过，可直接覆盖安装</string>
-    <string name="update_dialog_need_permission">系统尚未允许本应用安装未知来源安装包，点击下方按钮前往开启后再覆盖安装。</string>
+    <string name="update_perm_title">安装未知应用权限</string>
+    <string name="update_perm_badge_ok">已开启</string>
+    <string name="update_perm_badge_missing">未开启</string>
+    <string name="update_perm_action">去开启</string>
+    <string name="update_perm_granted_hint">已允许本应用在车机上直接覆盖安装更新包。</string>
+    <string name="update_perm_missing_hint">开启后可在应用内直接升级新版；若跳转到了「应用详情」，请拉到底部打开「安装未知应用」。</string>
+    <string name="update_perm_open_failed">这台车机屏蔽了系统授权页，可直接点击下方「存到下载目录」并用比亚迪自带「文件管理」安装。</string>
     <string name="update_action_check">检查更新</string>
     <string name="update_action_download">下载并覆盖安装</string>
     <string name="update_action_install">立即覆盖安装</string>

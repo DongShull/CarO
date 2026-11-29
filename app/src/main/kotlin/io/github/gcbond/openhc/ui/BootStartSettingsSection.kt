@@ -2,6 +2,7 @@ package io.github.gcbond.openhc.ui
 
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +29,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.connection.UsbAutoConnect
 import io.github.gcbond.openhc.platform.net.VpnConsent
@@ -35,6 +41,7 @@ import io.github.gcbond.openhc.startup.BootOutcome
 import io.github.gcbond.openhc.startup.BootRecord
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
+import io.github.gcbond.openhc.update.AppUpdater
 import io.github.gcbond.openhc.wireless.WirelessNetworkPlan
 import java.text.DateFormat
 import java.util.Date
@@ -53,16 +60,30 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
     var notifications by remember(context) { mutableStateOf(notificationsGranted(context)) }
     val vpnGranted = remember(context) { VpnConsent.isGranted(context) }
     var overlay by remember(context) { mutableStateOf(BootStart.canDrawOverlays(context)) }
+    var canInstallUnknownApps by remember(context) { mutableStateOf(AppUpdater.canInstallPackages(context)) }
     val record = remember(context) { BootStart.lastRecord(context) }
     val installedAt = remember(context) { BootStart.installedAtMillis(context) }
     // 自动连接手机在同一页里能切换：跟着 [autoConnect] 重算。
     val wirelessWanted = remember(context, autoConnect) { BootStart.wirelessWanted(context) }
     val usbChanges by UsbAutoConnect.changes.collectAsState()
     val usbAutoConnect = remember(context, usbChanges) { UsbAutoConnect.isEnabled(context) }
-    // 从系统设置页回来时重查悬浮窗权限。
+    // 从系统设置页回来时重查悬浮窗与安装未知应用权限。
     val settingsPage = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         overlay = BootStart.canDrawOverlays(context)
         notifications = notificationsGranted(context)
+        canInstallUnknownApps = AppUpdater.canInstallPackages(context)
+    }
+    DisposableEffect(context) {
+        val owner = findLifecycleOwner(context)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                overlay = BootStart.canDrawOverlays(context)
+                notifications = notificationsGranted(context)
+                canInstallUnknownApps = AppUpdater.canInstallPackages(context)
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
     // 静默时等待的常驻通知要通知权限（安卓 13 起）：打开静默时没有就问一次，之后在这一行提示、点提示去系统设置开。
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -74,7 +95,9 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
             try {
                 settingsPage.launch(intent)
                 true
-            } catch (e: ActivityNotFoundException) {
+            } catch (_: ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
                 false
             }
         }
@@ -191,6 +214,42 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
                 }
             }
         }
+        // 安装未知应用权限（安卓 8.0+，与应用内更新配套）：与悬浮窗权限采用同款布局和系统页多级回退跳转
+        if (BuildConfig.INCLUDE_UPDATER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            GroupRow {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            RowTitle(stringResource(R.string.update_perm_title))
+                            if (canInstallUnknownApps) {
+                                StatusBadge(stringResource(R.string.update_perm_badge_ok), BadgeTone.POSITIVE)
+                            } else {
+                                StatusBadge(stringResource(R.string.update_perm_badge_missing), BadgeTone.WARN)
+                            }
+                        }
+                        if (canInstallUnknownApps) {
+                            RowDescription(
+                                stringResource(R.string.update_perm_granted_hint),
+                                Modifier.padding(top = 4.dp),
+                            )
+                        } else {
+                            RowNote(stringResource(R.string.update_perm_missing_hint))
+                        }
+                    }
+                    if (!canInstallUnknownApps) {
+                        Spacer(Modifier.width(12.dp))
+                        ActionButton(
+                            stringResource(R.string.update_perm_action),
+                            kind = ActionKind.PRIMARY,
+                            onClick = { openFirstAvailable(AppUpdater.unknownSourcesIntents(context)) },
+                        )
+                    }
+                }
+            }
+        }
         // 车机系统的自启动管理：比亚迪直接打开它的对话框；别的车机只能说明，给个本应用系统设置页的入口
         if (bydAutostart != null) {
             BydAutostartRow { openFirstAvailable(listOf(bydAutostart, BootStart.appDetailsIntent(context))) }
@@ -275,3 +334,9 @@ private fun notificationSettingsIntent(context: Context): Intent =
 
 /** 直接写权限名：常量只在新版本 SDK 里有，值本身只是字符串。 */
 private const val POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+
+internal tailrec fun findLifecycleOwner(context: Context): LifecycleOwner? = when (context) {
+    is LifecycleOwner -> context
+    is ContextWrapper -> findLifecycleOwner(context.baseContext)
+    else -> null
+}

@@ -1,6 +1,7 @@
 package io.github.gcbond.openhc.ui
 
 import android.content.ActivityNotFoundException
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -46,6 +48,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.net.HostNetworkMonitor
@@ -290,6 +294,33 @@ private fun VersionUpdateDialog(
             }
         }
     }
+    DisposableEffect(context) {
+        val owner = findLifecycleOwner(context)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canInstall = AppUpdater.canInstallPackages(context)
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
+    val permOpenFailedMsg = stringResource(R.string.update_perm_open_failed)
+    val openUnknownSources: () -> Boolean = {
+        val opened = AppUpdater.unknownSourcesIntents(context).any { intent ->
+            try {
+                installPermLauncher.launch(intent)
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+        }
+        if (!opened) {
+            Toast.makeText(context, permOpenFailedMsg, Toast.LENGTH_LONG).show()
+        }
+        opened
+    }
 
     val releaseUrl = when (state) {
         is UpdateState.Available -> state.release.htmlUrl
@@ -356,13 +387,7 @@ private fun VersionUpdateDialog(
                             text = stringResource(R.string.update_action_grant_install),
                             kind = ActionKind.PRIMARY,
                             onClick = {
-                                try {
-                                    installPermLauncher.launch(AppUpdater.unknownSourcesIntent(context))
-                                } catch (_: ActivityNotFoundException) {
-                                    if (!AppUpdater.launchInstaller(context, state.apkPath)) {
-                                        Toast.makeText(context, installFailedMsg, Toast.LENGTH_LONG).show()
-                                    }
-                                } catch (_: SecurityException) {
+                                if (!openUnknownSources()) {
                                     if (!AppUpdater.launchInstaller(context, state.apkPath)) {
                                         Toast.makeText(context, installFailedMsg, Toast.LENGTH_LONG).show()
                                     }
@@ -439,6 +464,50 @@ private fun VersionUpdateDialog(
             )
         }
 
+        // 安装未知应用权限卡片（安卓 8.0+ 常驻可见，下载前即可像悬浮窗一样一键打开系统授权页）
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(infoShape)
+                    .background(Palette.CardElevated)
+                    .border(1.dp, if (canInstall) Palette.CardBorder else Palette.Warn, infoShape)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.update_perm_title),
+                            style = UiType.rowSummary(compact).copy(fontWeight = FontWeight.SemiBold),
+                            color = Palette.Text,
+                        )
+                        StatusBadge(
+                            text = stringResource(if (canInstall) R.string.update_perm_badge_ok else R.string.update_perm_badge_missing),
+                            tone = if (canInstall) BadgeTone.POSITIVE else BadgeTone.WARN,
+                        )
+                    }
+                    Text(
+                        text = stringResource(if (canInstall) R.string.update_perm_granted_hint else R.string.update_perm_missing_hint),
+                        style = UiType.footer(compact),
+                        color = if (canInstall) Palette.Muted else Palette.Warn,
+                    )
+                }
+                if (!canInstall) {
+                    ActionButton(
+                        text = stringResource(R.string.update_perm_action),
+                        kind = ActionKind.PRIMARY,
+                        onClick = { openUnknownSources() },
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.height(10.dp))
 
         // 通道策略说明或当前实际通道
@@ -497,10 +566,6 @@ private fun VersionUpdateDialog(
             Spacer(Modifier.height(10.dp))
             if (state.verifiedSha256) {
                 Text(stringResource(R.string.update_dialog_verified), style = UiType.footer(compact), color = Palette.Positive)
-            }
-            if (!canInstall && hasUnknownSourcesPage) {
-                Spacer(Modifier.height(6.dp))
-                Text(stringResource(R.string.update_dialog_need_permission), style = UiType.footer(compact), color = Palette.Warn)
             }
             val hint = state.installHint
             if (!hint.isNullOrBlank()) {

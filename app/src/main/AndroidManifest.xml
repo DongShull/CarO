@@ -122,6 +122,13 @@
             <action android:name="android.settings.MANAGE_UNKNOWN_APP_SOURCES" />
             <data android:scheme="package" />
         </intent>
+        <intent>
+            <action android:name="android.settings.MANAGE_UNKNOWN_APP_SOURCES" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.APPLICATION_DETAILS_SETTINGS" />
+            <data android:scheme="package" />
+        </intent>
         <package android:name="com.byd.filemanager" />
         <package android:name="com.byd.filebrowser" />
         <package android:name="com.byd.file" />

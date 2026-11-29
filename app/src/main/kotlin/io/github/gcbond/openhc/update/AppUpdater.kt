@@ -184,22 +184,42 @@ internal object AppUpdater {
 
     /** 安卓 8.0 起本应用是否已获「安装未知应用」权限。 */
     fun canInstallPackages(context: Context): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
-
-    /** 跳转到本应用的「允许安装未知应用」系统授权页（安卓 8.0+）。 */
-    fun unknownSourcesIntent(context: Context): Intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    } else {
-        Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || try {
+            context.packageManager.canRequestPackageInstalls()
+        } catch (_: RuntimeException) {
+            false
+        }
 
     /**
-     * 当前车机是否存在「允许安装未知应用」系统授权页。
-     * 比亚迪 DiLink 等精简车机常阉割此页面，若缺失则不强制卡在「去允许安装」，直接尝试多通道安装与下载目录兜底。
+     * 打开本应用「允许安装未知应用」系统授权页的候选 Intent 链（与悬浮窗权限一致，不加 `FLAG_ACTIVITY_NEW_TASK`，
+     * 防止 `StartActivityForResult` 立即返回导致无法跳页或回来不刷新）：
+     * 1) 本应用专属「安装未知应用」开关页（带 `package:` URI）；
+     * 2) 全部应用的「安装未知应用」列表页（部分安卓 8~10 车机如比亚迪未给 `package:` URI 注册过滤）；
+     * 3) 本应用系统详情页（安卓 10 底部「高级 → 安装未知应用」开关入口，与悬浮窗回退策略一致）；
+     * 4) 系统安全设置页兜底。
      */
+    fun unknownSourcesIntents(context: Context): List<Intent> {
+        val pkgUri = Uri.fromParts("package", context.packageName, null)
+        val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+        val security = Intent(Settings.ACTION_SECURITY_SETTINGS)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            listOf(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkgUri),
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES),
+                appDetails,
+                security,
+            )
+        } else {
+            listOf(security, appDetails)
+        }
+    }
+
+    /** 兼容旧调用：返回首选的「允许安装未知应用」授权页 Intent（不带 `FLAG_ACTIVITY_NEW_TASK`）。 */
+    fun unknownSourcesIntent(context: Context): Intent = unknownSourcesIntents(context).first()
+
+    /** 当前车机是否存在任意可打开的「允许安装未知应用」或应用详情授权页。 */
     fun canOpenUnknownSourcesSettings(context: Context): Boolean = try {
-        unknownSourcesIntent(context).resolveActivity(context.packageManager) != null
+        unknownSourcesIntents(context).any { it.resolveActivity(context.packageManager) != null }
     } catch (_: Exception) {
         false
     }
