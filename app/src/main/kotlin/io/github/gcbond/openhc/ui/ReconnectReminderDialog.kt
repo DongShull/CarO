@@ -23,7 +23,7 @@ internal fun pendingSettingsSnapshot(context: Context, settings: AppSettings): M
             PendingSetting.UI_SCALE -> settings.uiScalePercent.toString()
             PendingSetting.CLARITY -> ClarityPreferences(context).clarity.key
             PendingSetting.FULL_SCREEN -> settings.fullScreen.toString()
-            PendingSetting.MEDIA_KEYS -> MediaKeyPreferences(context).enabled.toString()
+            PendingSetting.MEDIA_KEYS -> MediaKeyPreferences(context).anyEnabled.toString()
             PendingSetting.BLUETOOTH_ADDRESS -> settings.manualBluetoothAddress.orEmpty()
             PendingSetting.AUDIO_ENABLED -> audio.enabled.toString()
             PendingSetting.AUDIO_DELAY -> audio.delayMillis.toString()

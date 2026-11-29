@@ -107,5 +107,51 @@ class MediaKeyForwarderTest {
         assertEquals("下一首(87)", MediaKeyForwarder.label(87))
         assertEquals("上一首(88)", MediaKeyForwarder.label(88))
         assertEquals("播放暂停(85)", MediaKeyForwarder.label(85))
+        assertEquals("语音助手(231)", MediaKeyForwarder.label(MediaKeyForwarder.KEYCODE_VOICE_ASSIST))
+        assertEquals("快捷助手(219)", MediaKeyForwarder.label(MediaKeyForwarder.KEYCODE_ASSIST))
+        assertEquals("接听电话(5)", MediaKeyForwarder.label(MediaKeyForwarder.KEYCODE_CALL))
+        assertEquals("挂断电话(6)", MediaKeyForwarder.label(MediaKeyForwarder.KEYCODE_ENDCALL))
+        assertEquals("通话/耳机键(79)", MediaKeyForwarder.label(MediaKeyForwarder.KEYCODE_HEADSETHOOK))
+    }
+
+    @Test
+    fun voiceAndCallKeysAreOptInAndCompleteUpIfDisabledMidPress() {
+        val f = ready()
+        // 默认不拦截语音键和通话键，避免抢占车机自带语音与蓝牙通话。
+        for (code in listOf(
+            MediaKeyForwarder.KEYCODE_VOICE_ASSIST,
+            MediaKeyForwarder.KEYCODE_ASSIST,
+            MediaKeyForwarder.KEYCODE_CALL,
+            MediaKeyForwarder.KEYCODE_ENDCALL,
+            MediaKeyForwarder.KEYCODE_HEADSETHOOK,
+        )) {
+            assertFalse(f.onKey(code, down = true, repeatCount = 0, eventTime = 100L).handled, "默认不转发 $code")
+        }
+
+        // 开启语音键与通话键后照常转发按下与抬起。
+        f.voiceKeysEnabled = true
+        f.callKeysEnabled = true
+        var t = 200L
+        for (code in listOf(231, 219, 5, 6, 79)) {
+            val down = f.onKey(code, down = true, repeatCount = 0, eventTime = ++t)
+            val up = f.onKey(code, down = false, repeatCount = 0, eventTime = ++t)
+            assertTrue(down.handled && up.handled, "开启后应转发 $code")
+            assertEquals(listOf("下$code"), down.sent())
+            assertEquals(listOf("上$code"), up.sent())
+        }
+
+        // 按下途中关闭开关时，匹配的抬起仍会补发，不卡键；之后的新按下不再转发。
+        assertEquals(listOf("下231"), f.onKey(231, down = true, repeatCount = 0, eventTime = ++t).sent())
+        f.voiceKeysEnabled = false
+        val release = f.onKey(231, down = false, repeatCount = 0, eventTime = ++t)
+        assertTrue(release.handled)
+        assertEquals(listOf("上231"), release.sent())
+        assertFalse(f.onKey(231, down = true, repeatCount = 0, eventTime = ++t).handled)
+
+        // 单独关闭音乐键时，媒体命令和切歌键不再拦截，通话键仍可正常转发。
+        f.mediaKeysEnabled = false
+        assertFalse(f.onKey(87, down = true, repeatCount = 0, eventTime = ++t).handled)
+        assertFalse(f.onCommand(Command.NEXT).handled)
+        assertEquals(listOf("下5"), f.onKey(5, down = true, repeatCount = 0, eventTime = ++t).sent())
     }
 }

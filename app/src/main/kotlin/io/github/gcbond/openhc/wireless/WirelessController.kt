@@ -586,7 +586,7 @@ class WirelessController(
                 trustStore = trustStore,
                 supportsUsb = true,
                 touchInput = true,
-                mediaKeyInput = MediaKeyPreferences(app).enabled,
+                mediaKeyInput = MediaKeyPreferences(app).anyEnabled,
                 timeouts = WirelessNetworkPlan.timeouts(),
                 audio = audio,
             )

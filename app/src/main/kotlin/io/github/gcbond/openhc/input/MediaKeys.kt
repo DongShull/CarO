@@ -10,6 +10,7 @@ import io.github.gcbond.openhc.core.session.SessionOutput
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.media.MediaKeyForwarder
 import io.github.gcbond.openhc.platform.media.MediaKeySession
+import io.github.gcbond.openhc.settings.MediaKeyPreferences
 
 /**
  * 车机的方向盘、媒体键转给手机（全进程唯一；有线和无线同时只有一个连接）。日志标签 `OpenHC-Keys`。
@@ -44,6 +45,10 @@ object MediaKeys {
     /** 这次连接可以发键了（手机选回了按键事件、接受了 PLAY）。 */
     fun ready(context: Context, target: Target) {
         val app = context.applicationContext ?: context
+        val prefs = MediaKeyPreferences(app)
+        val musicOn = prefs.enabled
+        val voiceOn = prefs.voiceKeysEnabled
+        val callOn = prefs.callKeysEnabled
         main.post {
             if (target.retired) return@post
             appContext = app
@@ -53,9 +58,30 @@ object MediaKeys {
             }
             this.target = target
             target.keysReady = true
+            forwarder.mediaKeysEnabled = musicOn
+            forwarder.voiceKeysEnabled = voiceOn
+            forwarder.callKeysEnabled = callOn
             forwarder.ready = true
-            Log.i(TAG, "按键已就绪（${target.label}）：方向盘、媒体键转给手机；替手机拿着媒体焦点：${yesNo(target.mediaFocus)}")
+            Log.i(
+                TAG,
+                "按键已就绪（${target.label}）：切歌=${yesNo(musicOn)}，语音键=${yesNo(voiceOn)}，通话键=${yesNo(callOn)}；" +
+                    "替手机拿着媒体焦点：${yesNo(target.mediaFocus)}",
+            )
             updateSession("按键就绪")
+        }
+    }
+
+    /** 设置页实时切换切歌 / 语音键 / 通话键开关时同步给当前转发器（已协商按键通道的连接立即生效）。 */
+    fun syncPreferences(context: Context) {
+        val prefs = MediaKeyPreferences(context.applicationContext ?: context)
+        val musicOn = prefs.enabled
+        val voiceOn = prefs.voiceKeysEnabled
+        val callOn = prefs.callKeysEnabled
+        main.post {
+            forwarder.mediaKeysEnabled = musicOn
+            forwarder.voiceKeysEnabled = voiceOn
+            forwarder.callKeysEnabled = callOn
+            Log.i(TAG, "已更新方向盘按键过滤：切歌=${yesNo(musicOn)}，语音键=${yesNo(voiceOn)}，通话键=${yesNo(callOn)}")
         }
     }
 
@@ -122,7 +148,7 @@ object MediaKeys {
      * 调用方不要再往下派；返回 false 照常处理。
      */
     fun onWindowKey(event: KeyEvent): Boolean {
-        if (event.keyCode !in MediaKeyForwarder.KEY_CODES) return false
+        if (event.keyCode !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES) return false
         return handle(event, MediaKeyForwarder.Source.WINDOW)
     }
 

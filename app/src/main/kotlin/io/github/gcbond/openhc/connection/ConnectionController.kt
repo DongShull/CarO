@@ -373,7 +373,7 @@ class ConnectionController(context: Context) {
                 authEnvelopeVersion = identity.authEnvelopeVersion,
                 trustStore = trustStore,
                 touchInput = true,
-                mediaKeyInput = MediaKeyPreferences(app).enabled,
+                mediaKeyInput = MediaKeyPreferences(app).anyEnabled,
                 audio = audio,
                 mic = mic,
             )

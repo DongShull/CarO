@@ -54,14 +54,32 @@ class MediaKeyForwarder {
             }
         }
 
+    /** 是否转发音乐媒体键（播放/暂停/上下首/快进退），默认开。 */
+    var mediaKeysEnabled: Boolean = true
+
+    /** 是否转发方向盘语音助手键（VOICE_ASSIST / ASSIST），默认关以免抢占车机自带语音。 */
+    var voiceKeysEnabled: Boolean = false
+
+    /** 是否转发方向盘接听/挂断/耳机通话键（CALL / ENDCALL / HEADSETHOOK），默认关以免抢占车机原厂蓝牙通话。 */
+    var callKeysEnabled: Boolean = false
+
     private val pressed = LinkedHashSet<Int>()
 
     /** 最近处理过的按键事件，用来认出从两个入口各来一次的同一个事件。 */
     private val recent = ArrayDeque<Triple<Int, Boolean, Long>>()
 
+    /** 当前配置下是否应该转发 [keyCode]。 */
+    fun accepts(keyCode: Int): Boolean = when (keyCode) {
+        in KEY_CODES -> mediaKeysEnabled
+        in VOICE_KEY_CODES -> voiceKeysEnabled
+        in CALL_KEY_CODES -> callKeysEnabled
+        else -> false
+    }
+
     /** 一个按键事件：[down] 按下或抬起，[repeatCount] 自动重复次数，[eventTime] 事件时间（同一事件两个入口相同）。 */
     fun onKey(keyCode: Int, down: Boolean, repeatCount: Int, eventTime: Long): Result {
-        if (keyCode !in KEY_CODES) return Result(false, emptyList(), "不是媒体键")
+        if (keyCode !in ALL_SUPPORTED_KEY_CODES) return Result(false, emptyList(), "不是支持转发的方向盘按键")
+        if (!accepts(keyCode) && keyCode !in pressed) return Result(false, emptyList(), "该类方向盘按键开关未开启，交还车机")
         if (!ready) return Result(false, emptyList(), "没有能发键的连接，交还系统")
         val id = Triple(keyCode, down, eventTime)
         if (id in recent) return Result(true, emptyList(), "同一事件已从另一个入口处理过")
@@ -82,6 +100,7 @@ class MediaKeyForwarder {
     /** 一个播放控制命令：合成「按下 + 抬起」。 */
     fun onCommand(command: Command): Result {
         if (!ready) return Result(false, emptyList(), "没有能发键的连接")
+        if (!mediaKeysEnabled) return Result(false, emptyList(), "音乐媒体键开关未开启")
         val code = command.keyCode
         if (code in pressed) return Result(true, emptyList(), "这个键正按着，不再合成")
         return Result(true, listOf(key(HiSightInput.Key.Action.DOWN, code), key(HiSightInput.Key.Action.UP, code)), "合成按下 + 抬起")
@@ -90,6 +109,9 @@ class MediaKeyForwarder {
     private fun key(action: HiSightInput.Key.Action, keyCode: Int) = HiSightInput.Key(action, keyCode, 0)
 
     companion object {
+        const val KEYCODE_CALL = 5
+        const val KEYCODE_ENDCALL = 6
+        const val KEYCODE_HEADSETHOOK = 79
         const val KEYCODE_MEDIA_PLAY_PAUSE = 85
         const val KEYCODE_MEDIA_STOP = 86
         const val KEYCODE_MEDIA_NEXT = 87
@@ -98,18 +120,36 @@ class MediaKeyForwarder {
         const val KEYCODE_MEDIA_FAST_FORWARD = 90
         const val KEYCODE_MEDIA_PLAY = 126
         const val KEYCODE_MEDIA_PAUSE = 127
+        const val KEYCODE_ASSIST = 219
+        const val KEYCODE_VOICE_ASSIST = 231
 
-        /** 转给手机的媒体键（安卓键码）。 */
+        /** 转给手机的音乐媒体键（安卓键码）。 */
         val KEY_CODES: Set<Int> = setOf(
             KEYCODE_MEDIA_PLAY_PAUSE, KEYCODE_MEDIA_STOP, KEYCODE_MEDIA_NEXT, KEYCODE_MEDIA_PREVIOUS,
             KEYCODE_MEDIA_REWIND, KEYCODE_MEDIA_FAST_FORWARD, KEYCODE_MEDIA_PLAY, KEYCODE_MEDIA_PAUSE,
         )
 
+        /** 方向盘语音助手键（安卓键码）。 */
+        val VOICE_KEY_CODES: Set<Int> = setOf(
+            KEYCODE_VOICE_ASSIST, KEYCODE_ASSIST,
+        )
+
+        /** 方向盘通话接听/挂断/耳机复用键（安卓键码）。 */
+        val CALL_KEY_CODES: Set<Int> = setOf(
+            KEYCODE_CALL, KEYCODE_ENDCALL, KEYCODE_HEADSETHOOK,
+        )
+
+        /** 本转发器可识别的全部方向盘/媒体键集合。 */
+        val ALL_SUPPORTED_KEY_CODES: Set<Int> = KEY_CODES + VOICE_KEY_CODES + CALL_KEY_CODES
+
         private const val RECENT_EVENTS = 8
 
-        /** 日志里的键名，例如「下一首(87)」。 */
+        /** 日志里的键名，例如「下一首(87)」「语音助手(231)」。 */
         fun label(keyCode: Int): String {
             val name = when (keyCode) {
+                KEYCODE_CALL -> "接听电话"
+                KEYCODE_ENDCALL -> "挂断电话"
+                KEYCODE_HEADSETHOOK -> "通话/耳机键"
                 KEYCODE_MEDIA_PLAY_PAUSE -> "播放暂停"
                 KEYCODE_MEDIA_STOP -> "停止"
                 KEYCODE_MEDIA_NEXT -> "下一首"
@@ -118,6 +158,8 @@ class MediaKeyForwarder {
                 KEYCODE_MEDIA_FAST_FORWARD -> "快进"
                 KEYCODE_MEDIA_PLAY -> "播放"
                 KEYCODE_MEDIA_PAUSE -> "暂停"
+                KEYCODE_ASSIST -> "快捷助手"
+                KEYCODE_VOICE_ASSIST -> "语音助手"
                 else -> "键"
             }
             return "$name($keyCode)"
