@@ -276,6 +276,7 @@ private fun VersionUpdateDialog(
     val context = LocalContext.current
     val compact = LocalCompact.current
     var canInstall by remember(context) { mutableStateOf(AppUpdater.canInstallPackages(context)) }
+    val hasUnknownSourcesPage = remember(context) { AppUpdater.canOpenUnknownSourcesSettings(context) }
     val installPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         canInstall = AppUpdater.canInstallPackages(context)
         val ready = AppUpdater.state.value as? UpdateState.ReadyToInstall
@@ -333,10 +334,13 @@ private fun VersionUpdateDialog(
                         text = stringResource(R.string.update_action_close),
                         onClick = onDismiss,
                     )
-                    if (canInstall) {
+                    if (canInstall || !hasUnknownSourcesPage) {
                         ActionButton(
-                            text = stringResource(R.string.update_action_install),
+                            text = stringResource(
+                                if (state.installingViaSession) R.string.update_action_installing else R.string.update_action_install,
+                            ),
                             kind = ActionKind.PRIMARY,
+                            enabled = !state.installingViaSession,
                             onClick = {
                                 if (!AppUpdater.launchInstaller(context, state.apkPath)) {
                                     Toast.makeText(context, installFailedMsg, Toast.LENGTH_LONG).show()
@@ -351,7 +355,13 @@ private fun VersionUpdateDialog(
                                 try {
                                     installPermLauncher.launch(AppUpdater.unknownSourcesIntent(context))
                                 } catch (_: ActivityNotFoundException) {
-                                    Toast.makeText(context, installFailedMsg, Toast.LENGTH_LONG).show()
+                                    if (!AppUpdater.launchInstaller(context, state.apkPath)) {
+                                        Toast.makeText(context, installFailedMsg, Toast.LENGTH_LONG).show()
+                                    }
+                                } catch (_: SecurityException) {
+                                    if (!AppUpdater.launchInstaller(context, state.apkPath)) {
+                                        Toast.makeText(context, installFailedMsg, Toast.LENGTH_LONG).show()
+                                    }
                                 }
                             },
                         )
@@ -478,15 +488,68 @@ private fun VersionUpdateDialog(
             Text(progressText, style = UiType.footer(compact), color = Palette.Text2)
         }
 
-        // 就绪校验与安装权限提示
+        // 就绪校验、安装权限与车机文件管理兜底卡片
         if (state is UpdateState.ReadyToInstall) {
             Spacer(Modifier.height(10.dp))
             if (state.verifiedSha256) {
                 Text(stringResource(R.string.update_dialog_verified), style = UiType.footer(compact), color = Palette.Positive)
             }
-            if (!canInstall) {
+            if (!canInstall && hasUnknownSourcesPage) {
                 Spacer(Modifier.height(6.dp))
                 Text(stringResource(R.string.update_dialog_need_permission), style = UiType.footer(compact), color = Palette.Warn)
+            }
+            val hint = state.installHint
+            if (!hint.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = hint,
+                    style = UiType.footer(compact),
+                    color = if (state.exportedPublicPath != null) Palette.Accent else Palette.Warn,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            val exportShape = RoundedCornerShape(12.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(exportShape)
+                    .background(Palette.CardElevated)
+                    .border(1.dp, Palette.CardBorder, exportShape)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val exportedPath = state.exportedPublicPath
+                Text(
+                    text = if (exportedPath != null) {
+                        stringResource(R.string.update_dialog_exported_path, exportedPath)
+                    } else {
+                        stringResource(R.string.update_dialog_byd_tip)
+                    },
+                    style = UiType.footer(compact),
+                    color = if (exportedPath != null) Palette.Positive else Palette.Text2,
+                    modifier = Modifier.weight(1f),
+                )
+                if (exportedPath == null) {
+                    ActionButton(
+                        text = stringResource(R.string.update_action_export_downloads),
+                        onClick = { AppUpdater.exportReadyApkToDownloads(context) },
+                    )
+                } else {
+                    ActionButton(
+                        text = stringResource(R.string.update_action_open_file_manager),
+                        kind = ActionKind.PRIMARY,
+                        onClick = {
+                            if (!AppUpdater.openFileManager(context)) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.update_no_file_manager, exportedPath),
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        },
+                    )
+                }
             }
         }
 

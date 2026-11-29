@@ -99,11 +99,31 @@
         android:name="android.hardware.usb.host"
         android:required="false" />
 
-    <!-- 比亚迪车机「选择禁止后台启动项」对话框：安卓 11 起要声明，才查得到车机上有没有它（设置 → 启动）。 -->
+    <!-- 比亚迪车机「选择禁止后台启动项」、系统包安装器与自带文件管理查询声明（安卓 11 起需显式声明）。 -->
     <queries>
         <intent>
             <action android:name="android.intent.action.BYD_APPSTARTMANAGEMENT" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.INSTALL_PACKAGE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW_DOWNLOADS" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.MANAGE_UNKNOWN_APP_SOURCES" />
+            <data android:scheme="package" />
+        </intent>
+        <package android:name="com.byd.filemanager" />
+        <package android:name="com.byd.filebrowser" />
+        <package android:name="com.byd.file" />
+        <package android:name="com.android.fileexplorer" />
+        <package android:name="com.android.documentsui" />
+        <package android:name="com.google.android.documentsui" />
     </queries>
 
     <application
@@ -189,6 +209,11 @@
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
             </intent-filter>
         </receiver>
+
+        <!-- 接收 PackageInstaller.Session 覆盖安装回调，用于兼容屏蔽 ACTION_VIEW 的车机 ROM。 -->
+        <receiver
+            android:name=".update.ApkInstallReceiver"
+            android:exported="false" />
 
         <!-- 仅开放应用私有 cache/updates/ 目录给系统包安装器做版本覆盖安装。 -->
         <provider

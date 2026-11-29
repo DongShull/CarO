@@ -141,10 +141,16 @@
     <string name="update_action_check">检查更新</string>
     <string name="update_action_download">下载并覆盖安装</string>
     <string name="update_action_install">立即覆盖安装</string>
+    <string name="update_action_installing">正在调起安装…</string>
     <string name="update_action_grant_install">去允许安装</string>
+    <string name="update_action_export_downloads">存到下载目录</string>
+    <string name="update_action_open_file_manager">打开文件管理</string>
     <string name="update_action_cancel">取消下载</string>
     <string name="update_action_github">打开 GitHub</string>
     <string name="update_action_close">关闭</string>
     <string name="update_no_browser">车机未找到可用浏览器，请直接在应用内下载安装</string>
-    <string name="update_install_failed">调起系统安装器失败，请稍后重试</string>
+    <string name="update_no_file_manager">未找到可直达的文件管理器，请从桌面打开车机自带「文件管理」进入「%1$s」安装</string>
+    <string name="update_install_failed">车机限制了应用内直装，已尝试导出安装包到「下载/OpenHC」目录，请用车机自带「文件管理」点击安装</string>
+    <string name="update_dialog_byd_tip">若比亚迪等车机拦截应用内直装，可先保存到系统「下载/OpenHC」目录，再打开车机自带「文件管理」点击安装。</string>
+    <string name="update_dialog_exported_path">已导出到：%1$s</string>
 </resources>

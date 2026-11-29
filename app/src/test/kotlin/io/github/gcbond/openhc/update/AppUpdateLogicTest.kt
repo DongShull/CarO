@@ -1,5 +1,6 @@
 package io.github.gcbond.openhc.update
 
+import android.content.pm.PackageInstaller
 import io.github.gcbond.openhc.update.AppUpdateLogic.DownloadRoute
 import io.github.gcbond.openhc.update.AppUpdateLogic.SemanticVersion
 import org.junit.Assert.assertEquals
@@ -199,5 +200,22 @@ class AppUpdateLogicTest {
         """.trimIndent()
         assertEquals(hash, AppUpdateLogic.parseChecksumFor(txt, "OpenHC-0.3.12.apk"))
         assertNull(AppUpdateLogic.parseChecksumFor(txt, "missing.apk"))
+    }
+
+    @Test
+    fun describeStatusMapsPackageInstallerFailureCodes() {
+        val blocked = ApkInstallReceiver.describeStatus(PackageInstaller.STATUS_FAILURE_BLOCKED, "BYD_POLICY")
+        assertTrue(blocked.contains("拦截"))
+        assertTrue(blocked.contains("BYD_POLICY"))
+
+        val conflict = ApkInstallReceiver.describeStatus(PackageInstaller.STATUS_FAILURE_CONFLICT, "")
+        assertTrue(conflict.contains("冲突"))
+        assertTrue(conflict.contains("CONFLICT"))
+
+        val storage = ApkInstallReceiver.describeStatus(PackageInstaller.STATUS_FAILURE_STORAGE, "no space")
+        assertTrue(storage.contains("存储空间不足"))
+
+        val unknown = ApkInstallReceiver.describeStatus(PackageInstaller.STATUS_FAILURE, "")
+        assertTrue(unknown.contains("错误码"))
     }
 }

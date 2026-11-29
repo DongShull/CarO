@@ -1,10 +1,19 @@
 package io.github.gcbond.openhc.update
 
+import android.annotation.TargetApi
+import android.app.DownloadManager
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
@@ -18,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -54,6 +64,9 @@ internal sealed class UpdateState {
         val apkPath: String,
         val route: DownloadRoute,
         val verifiedSha256: Boolean,
+        val exportedPublicPath: String? = null,
+        val installHint: String? = null,
+        val installingViaSession: Boolean = false,
     ) : UpdateState()
 
     data class Failed(
@@ -64,12 +77,18 @@ internal sealed class UpdateState {
 
 /**
  * 应用内版本检查与覆盖安装器：
- * - 检查更新与下载安装包均采用「先测 GitHub 原始地址，直连不通再自动切换 https://ghfast.top 代理加速」策略；
- * - 下载到私有 `cache/updates/` 目录并校对 SHA-256（如存在 `checksums.txt`），随后通过 [FileProvider] 拉起系统包安装器覆盖安装。
+ * - 检查更新与下载安装包均采用「GitHub 直连 → ghfast.top 代理 → Gitee 国内镜像兜底」三段策略；
+ * - 下载到私有 `cache/updates/` 目录并校对 SHA-256，安装采用四级兼容通道：
+ *   1. `ACTION_VIEW` + [FileProvider]（标准安卓）；
+ *   2. `ACTION_INSTALL_PACKAGE` + [FileProvider]（部分旧车机 ROM 仅监听该动作）；
+ *   3. `PackageInstaller.Session` 官方会话接口（绕过 `ACTION_VIEW` / `FileProvider` 限制）；
+ *   4. 自动导出到公共「下载/OpenHC」目录并支持一键打开车机自带「文件管理」点击安装（适配比亚迪 DiLink 等禁止第三方应用直接调起安装器的车机）。
  */
 internal object AppUpdater {
     private const val TAG = "OpenHC-Update"
     private const val UPDATES_DIR = "updates"
+    private const val PUBLIC_DOWNLOAD_SUBDIR = "OpenHC"
+    private const val APK_MIME = "application/vnd.android.package-archive"
     private const val DIRECT_CONNECT_TIMEOUT_MS = 4_500
     private const val DIRECT_READ_TIMEOUT_MS = 10_000
     private const val PROXY_CONNECT_TIMEOUT_MS = 6_000
@@ -80,11 +99,22 @@ internal object AppUpdater {
     private const val PROGRESS_INTERVAL_MS = 120L
     private const val MAX_META_BYTES = 512 * 1024
 
+    /** 常见比亚迪 DiLink 与安卓车机自带文件管理器包名（按车机优先顺序尝试）。 */
+    private val FILE_MANAGER_PACKAGES = listOf(
+        "com.byd.filemanager",
+        "com.byd.filebrowser",
+        "com.byd.file",
+        "com.android.fileexplorer",
+        "com.android.documentsui",
+        "com.google.android.documentsui",
+    )
+
     private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = mutableState.asStateFlow()
 
     private val checking = AtomicBoolean(false)
     private val downloading = AtomicBoolean(false)
+    private val sessionInstalling = AtomicBoolean(false)
 
     @Volatile
     private var downloadCancel: AtomicBoolean? = null
@@ -95,7 +125,7 @@ internal object AppUpdater {
         checkNow()
     }
 
-    /** 主动向 GitHub 检查最新版本（直连优先，不通自动切 ghfast.top）。 */
+    /** 主动向 GitHub 检查最新版本（直连优先，不通自动切 ghfast.top / Gitee 兜底）。 */
     fun checkNow() {
         if (downloading.get()) return
         if (!checking.compareAndSet(false, true)) return
@@ -112,7 +142,7 @@ internal object AppUpdater {
         }
     }
 
-    /** 下载指定版本 APK：先测原始 GitHub 下载链接，连不上自动切换 https://ghfast.top 加速。 */
+    /** 下载指定版本 APK：先测原始 GitHub 下载链接，连不上自动切换代理与 Gitee 兜底。 */
     fun download(context: Context, release: ReleaseInfo) {
         if (!downloading.compareAndSet(false, true)) return
         val app = context.applicationContext ?: context
@@ -154,22 +184,155 @@ internal object AppUpdater {
         Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
-    /** 调起系统包安装器覆盖安装已下载的 APK。返回 false 表示系统无安装器或文件不存在。 */
+    /**
+     * 当前车机是否存在「允许安装未知应用」系统授权页。
+     * 比亚迪 DiLink 等精简车机常阉割此页面，若缺失则不强制卡在「去允许安装」，直接尝试多通道安装与下载目录兜底。
+     */
+    fun canOpenUnknownSourcesSettings(context: Context): Boolean = try {
+        unknownSourcesIntent(context).resolveActivity(context.packageManager) != null
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * 四级兼容调起安装：
+     * 1) `ACTION_VIEW` + FileProvider（附带 ClipData 与显式 URI 授权）；
+     * 2) `ACTION_INSTALL_PACKAGE` + FileProvider；
+     * 3) `PackageInstaller.Session` 官方会话接口（不依赖 `ACTION_VIEW` / `FileProvider`）；
+     * 4) 若三路均被车机拦截，自动导出 APK 到公共「下载/OpenHC」目录，供车机自带文件管理点击安装。
+     */
     fun launchInstaller(context: Context, apkPath: String): Boolean {
         val file = File(apkPath)
-        if (!file.isFile || file.length() <= 0L) return false
-        return try {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
+        if (!file.isFile || file.length() <= 0L) {
+            updateReadyState { it.copy(installHint = "安装包文件不存在，请重新下载。") }
+            return false
+        }
+        val app = context.applicationContext ?: context
+        val uri = try {
+            FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+        } catch (e: Exception) {
+            Log.w(TAG, "生成 FileProvider URI 失败：${e.message}")
+            null
+        }
+
+        // 通道 1：标准 ACTION_VIEW + FileProvider
+        if (uri != null) {
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, APK_MIME)
+                clipData = ClipData.newRawUri("apk", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
-            true
-        } catch (e: Exception) {
-            Log.w(TAG, "调起安装器失败：${e.message}")
-            false
+            if (tryStartInstallerIntent(context, viewIntent, uri, "ACTION_VIEW")) {
+                updateReadyState { it.copy(installHint = null) }
+                return true
+            }
+
+            // 通道 2：兼容旧版/车机定制包安装器的 ACTION_INSTALL_PACKAGE
+            @Suppress("DEPRECATION")
+            val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                data = uri
+                clipData = ClipData.newRawUri("apk", uri)
+                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, app.packageName)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (tryStartInstallerIntent(context, installIntent, uri, "ACTION_INSTALL_PACKAGE")) {
+                updateReadyState { it.copy(installHint = null) }
+                return true
+            }
         }
+
+        // 通道 3：官方 PackageInstaller.Session API（不依赖 ACTION_VIEW / FileProvider，后台写入后由系统发回确认界面）
+        startPackageInstallerSession(app, file)
+        return true
+    }
+
+    /** 主动将已下载的 APK 导出到系统公共「下载/OpenHC」目录，方便比亚迪自带「文件管理」直接点击安装。 */
+    fun exportReadyApkToDownloads(context: Context, reasonPrefix: String? = null) {
+        val ready = mutableState.value as? UpdateState.ReadyToInstall ?: return
+        val file = File(ready.apkPath)
+        if (!file.isFile || file.length() <= 0L) return
+        val app = context.applicationContext ?: context
+        Thread({
+            val exported = runCatching { exportApkToPublicDownloads(app, file, ready.release.apkName) }
+            val path = exported.getOrNull()
+            if (path != null) {
+                val hint = if (reasonPrefix.isNullOrBlank()) {
+                    "已保存安装包到「$path」，请点击下方「打开文件管理」或用比亚迪自带「文件管理」找到该文件点击覆盖安装。"
+                } else {
+                    "$reasonPrefix；已自动保存安装包到「$path」，请用车机自带「文件管理」找到该文件点击覆盖安装。"
+                }
+                Log.i(TAG, "已导出更新安装包到公共目录：$path")
+                updateReadyState {
+                    it.copy(
+                        exportedPublicPath = path,
+                        installHint = hint,
+                        installingViaSession = false,
+                    )
+                }
+            } else {
+                val err = exported.exceptionOrNull()?.message ?: "写入下载目录失败"
+                val hint = if (reasonPrefix.isNullOrBlank()) {
+                    "导出到下载目录失败：$err"
+                } else {
+                    "$reasonPrefix（导出下载目录也失败：$err），可点击「打开 GitHub」手动下载安装。"
+                }
+                Log.w(TAG, "导出更新安装包失败：$err")
+                updateReadyState { it.copy(installHint = hint, installingViaSession = false) }
+            }
+        }, "OpenHC-ExportApk").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    /** 一键打开车机自带「文件管理」或系统「下载」界面，方便用户直接点击已导出的 APK。 */
+    fun openFileManager(context: Context): Boolean {
+        val pm = context.packageManager
+        for (pkg in FILE_MANAGER_PACKAGES) {
+            val launch = try {
+                pm.getLaunchIntentForPackage(pkg)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                context.startActivity(launch)
+                Log.i(TAG, "已打开文件管理器：$pkg")
+                return true
+            } catch (_: Exception) {
+                // 尝试下一个候选
+            }
+        }
+        val fallbackIntents = listOf(
+            Intent(DownloadManager.ACTION_VIEW_DOWNLOADS),
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload"), "vnd.android.document/directory")
+            },
+        )
+        for (intent in fallbackIntents) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                if (intent.resolveActivity(pm) != null) {
+                    context.startActivity(intent)
+                    Log.i(TAG, "已打开系统下载视图：${intent.action}")
+                    return true
+                }
+            } catch (_: Exception) {
+                // 尝试下一个候选
+            }
+        }
+        return false
+    }
+
+    internal fun onSessionConfirmationLaunched() {
+        sessionInstalling.set(false)
+        updateReadyState { it.copy(installingViaSession = false) }
+    }
+
+    internal fun onSessionInstallFailed(context: Context, reason: String) {
+        sessionInstalling.set(false)
+        exportReadyApkToDownloads(context, reasonPrefix = reason)
     }
 
     /** 用系统浏览器打开 GitHub Releases 页面；无浏览器车机返回 false。 */
@@ -181,6 +344,166 @@ internal object AppUpdater {
         false
     } catch (_: SecurityException) {
         false
+    }
+
+    private fun tryStartInstallerIntent(context: Context, intent: Intent, uri: Uri, label: String): Boolean {
+        val pm = context.packageManager
+        val handlers = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "查询 $label 安装器失败：${e.message}")
+            emptyList()
+        }
+        if (handlers.isEmpty()) {
+            Log.i(TAG, "车机未注册 $label 安装器，切换下一通道")
+            return false
+        }
+        for (info in handlers) {
+            val targetPkg = info.activityInfo?.packageName ?: continue
+            try {
+                context.grantUriPermission(targetPkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {
+                // 个别 ROM 不需要或禁止显式 grant，Intent 本身已带 FLAG_GRANT_READ_URI_PERMISSION。
+            }
+        }
+        return try {
+            context.startActivity(intent)
+            Log.i(TAG, "已通过 $label 拉起系统安装器（候选 ${handlers.size} 个）")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "$label 启动安装器失败：${e.javaClass.simpleName}: ${e.message}")
+            false
+        }
+    }
+
+    private fun startPackageInstallerSession(app: Context, file: File) {
+        if (!sessionInstalling.compareAndSet(false, true)) return
+        updateReadyState { it.copy(installingViaSession = true, installHint = null) }
+        Thread({
+            var session: PackageInstaller.Session? = null
+            try {
+                val installer = app.packageManager.packageInstaller
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                    setAppPackageName(app.packageName)
+                    setSize(file.length())
+                }
+                val sessionId = installer.createSession(params)
+                session = installer.openSession(sessionId)
+                FileInputStream(file).use { input ->
+                    session.openWrite("openhc_update.apk", 0L, file.length()).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (n > 0) out.write(buf, 0, n)
+                        }
+                        session.fsync(out)
+                    }
+                }
+                val callbackIntent = Intent(app, ApkInstallReceiver::class.java).apply {
+                    action = ApkInstallReceiver.ACTION_INSTALL_RESULT
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                val statusReceiver = PendingIntent.getBroadcast(app, sessionId, callbackIntent, flags)
+                session.commit(statusReceiver.intentSender)
+                session.close()
+                session = null
+                Log.i(TAG, "已提交 PackageInstaller 会话（sessionId=$sessionId），等待系统安装确认")
+            } catch (e: Exception) {
+                try {
+                    session?.abandon()
+                } catch (_: Exception) {
+                }
+                try {
+                    session?.close()
+                } catch (_: Exception) {
+                }
+                val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                Log.w(TAG, "PackageInstaller 会话失败：$reason")
+                onSessionInstallFailed(app, "车机系统不支持应用内直装（$reason）")
+            }
+        }, "OpenHC-SessionInstall").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun exportApkToPublicDownloads(app: Context, source: File, apkName: String): String {
+        val safeName = apkName.ifBlank { "OpenHC-update.apk" }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            exportViaMediaStoreDownloads(app, source, safeName)
+        } else {
+            exportViaExternalDownloads(app, source, safeName)
+        }
+    }
+
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun exportViaMediaStoreDownloads(app: Context, source: File, apkName: String): String {
+        val resolver = app.contentResolver
+        val relPath = "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_DOWNLOAD_SUBDIR"
+        // 先清理本应用先前导出的同名 APK，避免车机出现 (1)、(2) 重复副本。
+        try {
+            resolver.delete(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND (${MediaStore.MediaColumns.RELATIVE_PATH}=? OR ${MediaStore.MediaColumns.RELATIVE_PATH}=?)",
+                arrayOf(apkName, relPath, "$relPath/"),
+            )
+        } catch (_: Exception) {
+            // 清理失败不影响写入新副本。
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, apkName)
+            put(MediaStore.MediaColumns.MIME_TYPE, APK_MIME)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("系统拒绝在「下载」目录创建文件")
+        try {
+            val out = resolver.openOutputStream(uri) ?: throw IOException("无法打开目标下载文件")
+            out.use { dst ->
+                FileInputStream(source).use { src ->
+                    src.copyTo(dst, bufferSize = 64 * 1024)
+                }
+                dst.flush()
+            }
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (e: Exception) {
+            try {
+                resolver.delete(uri, null, null)
+            } catch (_: Exception) {
+            }
+            throw e
+        }
+        return "下载/$PUBLIC_DOWNLOAD_SUBDIR/$apkName"
+    }
+
+    private fun exportViaExternalDownloads(app: Context, source: File, apkName: String): String {
+        val base = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: throw IOException("外部存储不可用")
+        val dir = File(base, PUBLIC_DOWNLOAD_SUBDIR)
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("无法创建目录 ${dir.absolutePath}")
+        val target = File(dir, apkName)
+        FileInputStream(source).use { src ->
+            FileOutputStream(target).use { dst ->
+                src.copyTo(dst, bufferSize = 64 * 1024)
+                dst.flush()
+            }
+        }
+        return target.absolutePath
+    }
+
+    private fun updateReadyState(transform: (UpdateState.ReadyToInstall) -> UpdateState.ReadyToInstall) {
+        val cur = mutableState.value as? UpdateState.ReadyToInstall ?: return
+        mutableState.value = transform(cur)
     }
 
     // ---------------------------------------------------------------- 网络执行
