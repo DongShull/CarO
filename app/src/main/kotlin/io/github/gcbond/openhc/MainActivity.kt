@@ -38,9 +38,15 @@ import io.github.gcbond.openhc.connection.Notice
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.net.HostNetworkMonitor
 import io.github.gcbond.openhc.platform.log.Log
+import io.github.gcbond.openhc.platform.media.MediaKeyForwarder
 import io.github.gcbond.openhc.platform.net.VpnConsent
 import io.github.gcbond.openhc.platform.usb.PhoneUsbMode
 import io.github.gcbond.openhc.platform.usb.UsbDescriber
+import io.github.gcbond.openhc.projection.HiCarProjectionBackend
+import io.github.gcbond.openhc.projection.ProjectionRegistry
+import io.github.gcbond.openhc.projection.api.ProjectionCoordinator
+import io.github.gcbond.openhc.projection.api.ProjectionInput
+import io.github.gcbond.openhc.projection.api.ProjectionPhase
 import io.github.gcbond.openhc.projection.toHiSightInput
 import io.github.gcbond.openhc.projection.toProjectionViewState
 import io.github.gcbond.openhc.settings.AppSettings
@@ -93,12 +99,32 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var settings: AppSettings
     private var pendingStart: StartKind? = null
+    private var pendingExtensionId: String? = null
 
     private val controller: ConnectionController get() = (application as OpenHcApp).connection
     private val wireless: WirelessController get() = (application as OpenHcApp).wireless
+    private val registry: ProjectionRegistry get() = (application as OpenHcApp).projectionRegistry
 
     /** 无线连接开始前申请权限；结果回调要在 onCreate 之前注册，所以在构造时创建。 */
     private val wirelessStart = WirelessStartFlow(this) { wireless }
+
+    private val extensionPermissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            val id = pendingExtensionId ?: return@registerForActivityResult
+            continueStartExtension(id)
+        }
+
+    private val extensionConsent =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val id = pendingExtensionId
+            pendingExtensionId = null
+            if (id == null) return@registerForActivityResult
+            if (result.resultCode == RESULT_OK) {
+                activateExtensionNow(id)
+            } else {
+                Toast.makeText(this, R.string.extensions_notice_vpn_denied, Toast.LENGTH_LONG).show()
+            }
+        }
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { askNextPermission() }
@@ -158,14 +184,98 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 界面没处理的方向盘、媒体键交给 [io.github.gcbond.openhc.input.MediaKeys]：有能发键的连接时转给手机并吃掉，
-     * 系统就不再把它派给别的媒体应用；没有连接时照常交给系统。
+     * 界面没处理的方向盘、媒体键优先交给华为 HiCar（[io.github.gcbond.openhc.input.MediaKeys]）；
+     * 若当前正在投屏的是可选扩展协议（例如 CarPlay），则转给该扩展协议后端处理。
      */
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean =
-        io.github.gcbond.openhc.input.MediaKeys.onWindowKey(event) || super.onKeyDown(keyCode, event)
+        io.github.gcbond.openhc.input.MediaKeys.onWindowKey(event) ||
+            dispatchKeyToExtension(event, down = true) ||
+            super.onKeyDown(keyCode, event)
 
     override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean =
-        io.github.gcbond.openhc.input.MediaKeys.onWindowKey(event) || super.onKeyUp(keyCode, event)
+        io.github.gcbond.openhc.input.MediaKeys.onWindowKey(event) ||
+            dispatchKeyToExtension(event, down = false) ||
+            super.onKeyUp(keyCode, event)
+
+    private fun dispatchKeyToExtension(event: android.view.KeyEvent, down: Boolean): Boolean {
+        if (event.keyCode !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES) return false
+        val projecting = (application as OpenHcApp).projectionRegistryIfCreated?.coordinator?.projectingBackend() ?: return false
+        if (projecting.protocol.builtIn) return false
+        if (event.repeatCount > 0) return true
+        projecting.sendInput(
+            ProjectionInput.Key(
+                action = if (down) ProjectionInput.Key.Action.DOWN else ProjectionInput.Key.Action.UP,
+                keyCode = event.keyCode,
+                metaState = event.metaState.toLong(),
+            ),
+        )
+        return true
+    }
+
+    private fun requestStartExtension(protocolId: String) {
+        val ext = registry.backend(protocolId) ?: return
+        if (!ext.enabled) {
+            Toast.makeText(this, getString(R.string.extensions_notice_disabled, ext.protocol.displayName), Toast.LENGTH_LONG).show()
+            return
+        }
+        val hiCarProjecting =
+            controller.state.value.phase == Phase.PROJECTING || wireless.state.value.phase == WirelessPhase.PROJECTING
+        if (hiCarProjecting) {
+            Toast.makeText(this, getString(R.string.extensions_notice_hicar_busy, ext.protocol.displayName), Toast.LENGTH_LONG).show()
+            return
+        }
+        pendingExtensionId = protocolId
+        val missing = ext.requiredPermissions().filter { perm ->
+            ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            extensionPermissions.launch(missing.toTypedArray())
+            return
+        }
+        continueStartExtension(protocolId)
+    }
+
+    private fun continueStartExtension(protocolId: String) {
+        val ext = registry.backend(protocolId)
+        if (ext == null) {
+            pendingExtensionId = null
+            return
+        }
+        val consent = ext.prepareConsentIntent(this) as? Intent
+        if (consent != null) {
+            try {
+                extensionConsent.launch(consent)
+            } catch (_: ActivityNotFoundException) {
+                pendingExtensionId = null
+                Toast.makeText(this, R.string.vpn_dialog_missing, Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        pendingExtensionId = null
+        activateExtensionNow(protocolId)
+    }
+
+    private fun activateExtensionNow(protocolId: String) {
+        val ext = registry.backend(protocolId) ?: return
+        val screenSpec = io.github.gcbond.openhc.connection.DisplayArea.screenFor(this, settings.fullScreen)
+        ext.updateDisplaySize(screenSpec.width, screenSpec.height)
+        when (val result = registry.activateExtension(protocolId)) {
+            ProjectionCoordinator.ActivateResult.Started -> Unit
+            is ProjectionCoordinator.ActivateResult.Busy ->
+                Toast.makeText(
+                    this,
+                    getString(R.string.extensions_notice_hicar_busy, ext.protocol.displayName),
+                    Toast.LENGTH_LONG,
+                ).show()
+            is ProjectionCoordinator.ActivateResult.Disabled ->
+                Toast.makeText(
+                    this,
+                    getString(R.string.extensions_notice_disabled, result.protocol.displayName),
+                    Toast.LENGTH_LONG,
+                ).show()
+            is ProjectionCoordinator.ActivateResult.NotFound -> Unit
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -184,7 +294,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             OpenHcTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
-                    AppRoot(controller, settings, identity, actions, wireless, wirelessStart)
+                    AppRoot(
+                        controller = controller,
+                        settings = settings,
+                        identity = identity,
+                        actions = actions,
+                        wireless = wireless,
+                        wirelessStart = wirelessStart,
+                        registry = registry,
+                        onStartExtension = ::requestStartExtension,
+                    )
                 }
             }
         }
@@ -353,16 +472,24 @@ private fun AppRoot(
     actions: HomeActions,
     wireless: WirelessController,
     wirelessStart: WirelessStartFlow,
+    registry: ProjectionRegistry,
+    onStartExtension: (String) -> Unit,
 ) {
     val state by controller.state.collectAsState()
     val wState by wireless.state.collectAsState()
+    val allExtensions by registry.extensions.collectAsState()
+    val enabledExtensions = remember(allExtensions) { allExtensions.filter { it.enabled } }
     val wirelessProjecting = wState.phase == WirelessPhase.PROJECTING
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
-    // 投屏页显示的是哪种连接的画面。
+    // 首页当前选中的协议（默认华为 HiCar；若当前选中的扩展被熔断关闭，自动回退到 HiCar）。
+    var selectedProtocolId by rememberSaveable { mutableStateOf(HiCarProjectionBackend.PROTOCOL.id) }
+    // 投屏页显示的是哪个协议（"hicar" 或扩展协议 id）以及 HiCar 是否为无线。
+    var projectionProtocolId by rememberSaveable { mutableStateOf(HiCarProjectionBackend.PROTOCOL.id) }
     var projectionWireless by rememberSaveable { mutableStateOf(false) }
     // 已经自动切到投屏页的那次连接：用户按返回回到首页后，同一次连接不再强拉回去。
     var autoShownAttempt by remember { mutableIntStateOf(0) }
     var autoShownWireless by remember { mutableIntStateOf(0) }
+    var autoShownExtKey by remember { mutableStateOf("") }
     val context = LocalContext.current
     // 进设置页时「下次连接才生效」各项的值；回首页时对比，正在进行的连接用不上的改动弹框提醒。
     var settingsOnEntry by remember { mutableStateOf<Map<PendingSetting, String>?>(null) }
@@ -375,21 +502,49 @@ private fun AppRoot(
         }
     }
 
-    LaunchedEffect(state.phase, state.attempt, wState.phase, wState.attempt) {
+    val projectingExt = enabledExtensions.firstOrNull { it.state.phase == ProjectionPhase.PROJECTING }
+    LaunchedEffect(enabledExtensions) {
+        if (selectedProtocolId != HiCarProjectionBackend.PROTOCOL.id &&
+            enabledExtensions.none { it.protocol.id == selectedProtocolId }
+        ) {
+            selectedProtocolId = HiCarProjectionBackend.PROTOCOL.id
+        }
+    }
+
+    LaunchedEffect(
+        state.phase,
+        state.attempt,
+        wState.phase,
+        wState.attempt,
+        projectingExt?.protocol?.id,
+        projectingExt?.state?.attempt,
+    ) {
+        val extKey = projectingExt?.let { "${it.protocol.id}:${it.state.attempt}" }.orEmpty()
         when {
             wirelessProjecting && autoShownWireless != wState.attempt -> {
                 autoShownWireless = wState.attempt
+                projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionWireless = true
                 screen = Screen.PROJECTION
             }
             state.phase == Phase.PROJECTING && autoShownAttempt != state.attempt -> {
                 autoShownAttempt = state.attempt
+                projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionWireless = false
                 screen = Screen.PROJECTION
             }
-            // 投屏结束回首页（首页两栏各自写着结束原因）。
-            screen == Screen.PROJECTION && projectionWireless && !wirelessProjecting -> screen = Screen.HOME
-            screen == Screen.PROJECTION && !projectionWireless && state.phase != Phase.PROJECTING -> screen = Screen.HOME
+            projectingExt != null && autoShownExtKey != extKey -> {
+                autoShownExtKey = extKey
+                projectionProtocolId = projectingExt.protocol.id
+                screen = Screen.PROJECTION
+            }
+            // 投屏结束回首页（首页各自写着结束原因）。
+            screen == Screen.PROJECTION && projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id &&
+                projectingExt?.protocol?.id != projectionProtocolId -> screen = Screen.HOME
+            screen == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
+                projectionWireless && !wirelessProjecting -> screen = Screen.HOME
+            screen == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
+                !projectionWireless && state.phase != Phase.PROJECTING -> screen = Screen.HOME
             // 要输连接码时回首页，免得用户停在设置页看不到。
             state.phase == Phase.PAIRING && screen == Screen.SETTINGS -> screen = Screen.HOME
         }
@@ -421,6 +576,7 @@ private fun AppRoot(
             onStop = wireless::stop,
             onShowProjection = {
                 if (wirelessProjecting) {
+                    projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                     projectionWireless = true
                     screen = Screen.PROJECTION
                 }
@@ -441,11 +597,25 @@ private fun AppRoot(
             wirelessActions = wirelessActions,
             onShowProjection = {
                 if (state.phase == Phase.PROJECTING) {
+                    projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                     projectionWireless = false
                     screen = Screen.PROJECTION
                 }
             },
             onOpenSettings = openSettings,
+            enabledExtensions = enabledExtensions,
+            selectedProtocolId = selectedProtocolId,
+            onSelectProtocol = { selectedProtocolId = it },
+            extensionModes = { id -> registry.backend(id)?.availableModes().orEmpty() },
+            onSelectExtensionMode = registry::selectExtensionMode,
+            onStartExtension = onStartExtension,
+            onStopExtension = registry::stopExtension,
+            onShowExtensionProjection = { id ->
+                if (enabledExtensions.any { it.protocol.id == id && it.state.isProjecting }) {
+                    projectionProtocolId = id
+                    screen = Screen.PROJECTION
+                }
+            },
         )
         Screen.SETTINGS -> {
             val configuration = androidx.compose.ui.platform.LocalConfiguration.current
@@ -455,7 +625,21 @@ private fun AppRoot(
             val systemBluetooth = remember(context) { DeviceInfo.systemBluetoothAddress(context) }
             SettingsScreen(settings, screenSpec, systemBluetooth, onBack = closeSettings)
         }
-        Screen.PROJECTION -> if (projectionWireless) {
+        Screen.PROJECTION -> if (projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id) {
+            val extSnapshot = enabledExtensions.firstOrNull { it.protocol.id == projectionProtocolId }
+            val extBackend = registry.backend(projectionProtocolId)
+            if (extSnapshot != null && extBackend != null) {
+                ProjectionScreen(
+                    state = extSnapshot.state.view.copy(
+                        fullScreen = io.github.gcbond.openhc.connection.DisplayArea.activeFullScreen,
+                    ),
+                    decoder = null,
+                    touchResets = 0,
+                    onInput = extBackend::sendInput,
+                    onSurfaceChanged = extBackend::attachSurface,
+                )
+            }
+        } else if (projectionWireless) {
             val wDecoder by wireless.decoder.collectAsState()
             val wTouchResets by wireless.touchResets.collectAsState()
             ProjectionScreen(

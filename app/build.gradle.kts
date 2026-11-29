@@ -121,6 +121,36 @@ val enabledExtensions: List<String> = (
     ?.distinct()
     .orEmpty()
 
+// CarPlay 扩展可选离线 MFi 认证目录（不进仓库）：仅当启用 carplay 扩展时读取，
+// 环境变量 OPENHC_CARPLAY_AUTH_DIR 优先，其次 local.properties 的 openhc.carplay.auth.dir。
+// 目录内必须仅包含 offline-mfi/certificate.p7b 与 offline-mfi/identity.pk8。
+val carplayAuthDir: File? = if ("carplay" in enabledExtensions) {
+    (
+        providers.environmentVariable("OPENHC_CARPLAY_AUTH_DIR").orNull
+            ?: localProperties.getProperty("openhc.carplay.auth.dir")
+        )
+        ?.takeIf { it.isNotBlank() }
+        ?.let { file(it) }
+        ?.also { dir ->
+            val topEntries = dir.listFiles()?.map { it.name }?.sorted()
+            require(topEntries == listOf("offline-mfi")) {
+                "CarPlay 认证目录 $dir 顶层必须只有 offline-mfi 目录（实际：$topEntries）"
+            }
+            val mfiDir = dir.resolve("offline-mfi")
+            val files = mfiDir.listFiles()?.map { it.name }?.sorted().orEmpty()
+            require(files == listOf("certificate.p7b", "identity.pk8")) {
+                "offline-mfi 目录必须只包含 certificate.p7b 与 identity.pk8（实际：$files）"
+            }
+            for (name in files) {
+                require(mfiDir.resolve(name).let { it.isFile && it.length() > 0L }) {
+                    "CarPlay 认证文件为空或不可读：$name"
+                }
+            }
+        }
+} else {
+    null
+}
+
 val buildFeaturesSummary: String = listOf(
     "应用内更新=${if (includeUpdater) "开" else "关(纯离线)"}",
     "开源致谢=${if (includeCreditsPage) "开" else "关"}",
@@ -175,12 +205,14 @@ android {
         buildConfigField("String", "FEEDBACK_FORM_URL", "\"${escapeBuildConfigString(feedbackFormUrl)}\"")
         buildConfigField("String", "FEEDBACK_FORM_LABEL", "\"${escapeBuildConfigString(feedbackFormLabel)}\"")
         buildConfigField("String", "ENABLED_EXTENSIONS", "\"${escapeBuildConfigString(enabledExtensions.joinToString(","))}\"")
+        buildConfigField("boolean", "CARPLAY_MFI_BUNDLED", (carplayAuthDir != null).toString())
         buildConfigField("String", "BUILD_FEATURES", "\"${escapeBuildConfigString(buildFeaturesSummary)}\"")
     }
 
     sourceSets {
         getByName("main") {
             identityDir?.let { assets.srcDir(it) }
+            carplayAuthDir?.let { assets.srcDir(it) }
             if (includeCreditsPage) {
                 kotlin.srcDir("src/creditsEnabled/kotlin")
                 res.srcDir("src/creditsEnabled/res")

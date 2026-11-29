@@ -25,6 +25,46 @@ interface ProjectionBackend {
     /** 当前最新状态快照（任意线程可读）。 */
     val state: ProjectionBackendState
 
+    /**
+     * 运行时熔断开关：关闭后阻止启动、立即断开现有扩展连接并在首页隐藏入口，
+     * 保证扩展协议出问题时可一键熔断且零影响核心 HiCar。内置核心恒为 true。
+     */
+    val enabled: Boolean get() = true
+
+    fun setEnabled(enabled: Boolean) {}
+
+    /** 凭据/运行前置条件是否就绪（例如 CarPlay 离线 MFi 证书是否已通过构建注入）。 */
+    val credentialsReady: Boolean get() = true
+
+    /** 凭据或前置条件的中文提示文案。 */
+    val credentialsSummary: String? get() = null
+
+    /** 可选连接模式列表（空列表表示不展示模式切换）。 */
+    fun availableModes(): List<ProjectionModeOption> = emptyList()
+
+    /** 当前选中的连接模式 id。 */
+    val selectedModeId: String? get() = null
+
+    fun selectMode(modeId: String) {}
+
+    /**
+     * 启动前需要宿主申请的安卓运行时权限列表（如蓝牙、定位、录音）。
+     * 保持纯字符串声明，不让 `:core:projection-api` 依赖 Android SDK。
+     */
+    fun requiredPermissions(): List<String> = emptyList()
+
+    /**
+     * 启动前需要宿主弹窗确认的系统授权意图（例如有线模式 `VpnService.prepare(context)` 返回的 `Intent`）。
+     * 返回 null 表示无需额外授权，可直接启动。
+     */
+    fun prepareConsentIntent(hostContext: Any): Any? = null
+
+    /** 宿主投屏视图将输出 Surface（以 `Any?` 传递）交给扩展后端渲染；传 null 表示 Surface 已销毁。 */
+    fun attachSurface(surface: Any?) {}
+
+    /** 通知后端车机可用画面区域像素尺寸（供连接前协商最佳分辨率）。 */
+    fun updateDisplaySize(widthPx: Int, heightPx: Int) {}
+
     /** 注册状态监听，注册后由后端按协议状态变更推送新快照。 */
     fun addStateListener(listener: (ProjectionBackendState) -> Unit)
 

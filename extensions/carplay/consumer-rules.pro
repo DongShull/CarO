@@ -1,0 +1,4 @@
+# 仅在编入 :extensions:carplay 时生效的 R8 规则；切割本模块后自动失效。
+# JmDNS 依赖 slf4j-api，安卓车机无需绑定第三方日志后端，忽略未绑定的静态日志器告警。
+-dontwarn org.slf4j.**
+-dontwarn javax.jmdns.**

@@ -17,6 +17,13 @@ class ProjectionCoordinatorTest {
         var startCount = 0
         var stopCount = 0
         val receivedInputs = mutableListOf<ProjectionInput>()
+        override var enabled: Boolean = true
+            private set
+
+        override fun setEnabled(enabled: Boolean) {
+            this.enabled = enabled
+            if (!enabled && state.isActive) stop()
+        }
 
         override var state: ProjectionBackendState = ProjectionBackendState(protocolId = protocol.id)
             private set
@@ -155,6 +162,19 @@ class ProjectionCoordinatorTest {
         val before = notifications
         ext.emitPhase(ProjectionPhase.CONNECTING)
         assertEquals(before, notifications)
+    }
+
+    @Test
+    fun disabledExtensionCannotBeActivated() {
+        val coordinator = ProjectionCoordinator()
+        val ext = FakeBackend(extProtocol("carplay", "苹果 CarPlay"))
+        coordinator.register(ext)
+
+        ext.setEnabled(false)
+        val result = coordinator.activate("carplay")
+        assertTrue(result is ProjectionCoordinator.ActivateResult.Disabled)
+        assertEquals("carplay", result.protocol.id)
+        assertEquals(0, ext.startCount)
     }
 
     @Test

@@ -24,6 +24,15 @@ data class ProjectionProtocol(
         require(displayName.isNotBlank()) { "协议名称不能为空" }
         require(transports.isNotEmpty()) { "协议至少声明一种传输方式" }
     }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + displayName.hashCode()
+        result = 31 * result + summary.hashCode()
+        result = 31 * result + transports.hashCode()
+        result = 31 * result + if (builtIn) 1231 else 1237
+        return result
+    }
 }
 
 /** 与具体协议无关的统一连接生命周期阶段。 */
@@ -50,6 +59,22 @@ data class ProjectionViewState(
     val firstFrame: Boolean = false,
     val decoderProblem: String? = null,
     val fullScreen: Boolean = true,
+) {
+    override fun hashCode(): Int {
+        var result = videoWidth
+        result = 31 * result + videoHeight
+        result = 31 * result + if (firstFrame) 1231 else 1237
+        result = 31 * result + (decoderProblem?.hashCode() ?: 0)
+        result = 31 * result + if (fullScreen) 1231 else 1237
+        return result
+    }
+}
+
+/** 协议可选连接模式项（例如无线车机热点、无线 Wi-Fi 直连、有线 USB）。 */
+data class ProjectionModeOption(
+    val id: String,
+    val label: String,
+    val description: String = "",
 )
 
 /**
@@ -61,8 +86,20 @@ data class ProjectionBackendState(
     val attempt: Int = 0,
     val deviceName: String? = null,
     val statusDetail: String? = null,
+    val errorMessage: String? = null,
     val view: ProjectionViewState = ProjectionViewState(),
 ) {
     val isActive: Boolean get() = phase.isActive
     val isProjecting: Boolean get() = phase == ProjectionPhase.PROJECTING
+
+    override fun hashCode(): Int {
+        var result = protocolId.hashCode()
+        result = 31 * result + phase.hashCode()
+        result = 31 * result + attempt
+        result = 31 * result + (deviceName?.hashCode() ?: 0)
+        result = 31 * result + (statusDetail?.hashCode() ?: 0)
+        result = 31 * result + (errorMessage?.hashCode() ?: 0)
+        result = 31 * result + view.hashCode()
+        return result
+    }
 }

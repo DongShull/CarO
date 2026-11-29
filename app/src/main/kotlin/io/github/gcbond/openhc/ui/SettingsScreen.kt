@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.connection.ScreenSpec
 import io.github.gcbond.openhc.settings.AppSettings
@@ -85,6 +86,10 @@ internal fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     val wireless = rememberWirelessSettingsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val hasExtensions = remember(context) {
+        (context.applicationContext as OpenHcApp).projectionRegistry.hasExtensions
+    }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -110,6 +115,7 @@ internal fun SettingsScreen(
                         onSelect = { selected = it },
                         onBack = onBack,
                         compact = compact,
+                        hasExtensions = hasExtensions,
                     )
                     BoxWithConstraints(
                         Modifier
@@ -182,7 +188,7 @@ internal fun SettingsScreen(
                             .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        for (category in SettingsCategory.visibleEntries()) {
+                        for (category in SettingsCategory.visibleEntries(hasExtensions)) {
                             CompactCategoryPill(
                                 category = category,
                                 selected = category == selected,
@@ -233,6 +239,7 @@ private fun SettingsSidebar(
     onSelect: (SettingsCategory) -> Unit,
     onBack: () -> Unit,
     compact: Boolean,
+    hasExtensions: Boolean,
 ) {
     val backInteraction = remember { MutableInteractionSource() }
     Column(
@@ -292,7 +299,7 @@ private fun SettingsSidebar(
                 .selectableGroup(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (category in SettingsCategory.visibleEntries()) {
+            for (category in SettingsCategory.visibleEntries(hasExtensions)) {
                 NavItem(category, category == selected) { onSelect(category) }
             }
         }
@@ -359,13 +366,19 @@ private enum class SettingsCategory(val label: Int, val subtitle: Int) {
     STARTUP(R.string.settings_boot_title, R.string.settings_subtitle_startup),
     AUDIO(R.string.settings_audio, R.string.settings_subtitle_audio),
     KEYS(R.string.settings_media_keys, R.string.settings_subtitle_keys),
+    EXTENSIONS(R.string.settings_group_extensions, R.string.settings_subtitle_extensions),
     DIAGNOSTICS(R.string.settings_group_diagnostics, R.string.settings_subtitle_diagnostics),
     CREDITS(CreditsPageFeature.labelRes, CreditsPageFeature.subtitleRes),
     ;
 
     companion object {
-        fun visibleEntries(): List<SettingsCategory> =
-            if (CreditsPageFeature.ENABLED) values().toList() else values().filter { it != CREDITS }
+        fun visibleEntries(hasExtensions: Boolean): List<SettingsCategory> = values().filter { category ->
+            when (category) {
+                EXTENSIONS -> hasExtensions
+                CREDITS -> CreditsPageFeature.ENABLED
+                else -> true
+            }
+        }
     }
 }
 
@@ -375,6 +388,7 @@ private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.STARTUP -> Glyphs.Power
     SettingsCategory.AUDIO -> Glyphs.Speaker
     SettingsCategory.KEYS -> Glyphs.Wheel
+    SettingsCategory.EXTENSIONS -> Glyphs.CarLink
     SettingsCategory.DIAGNOSTICS -> Glyphs.Document
     SettingsCategory.CREDITS -> Glyphs.Heart
 }
@@ -403,6 +417,7 @@ private fun CategoryContent(
             }
         SettingsCategory.AUDIO -> AudioSettingsSection()
         SettingsCategory.KEYS -> MediaKeySettingsSection()
+        SettingsCategory.EXTENSIONS -> ExtensionsSettingsSection()
         SettingsCategory.DIAGNOSTICS -> DiagnosticsSettingsSection()
         SettingsCategory.CREDITS -> CreditsPageFeature.Content()
     }

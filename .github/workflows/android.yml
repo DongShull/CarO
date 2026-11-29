@@ -50,6 +50,11 @@ on:
         type: boolean
         required: false
         default: true
+      include_carplay:
+        description: "包含「CarPlay 扩展模块」（苹果有线/无线投屏；取消勾选即物理切割为纯净华为 HiCar）"
+        type: boolean
+        required: false
+        default: true
       feedback_form_url:
         description: "可选：扫码取日志手机页的飞书/WPS/腾讯文档收集表链接（https://...，留空不显示外链）"
         required: false
@@ -86,6 +91,7 @@ jobs:
       expected_package: ${{ steps.cfg.outputs.expected_package }}
       include_credits: ${{ steps.cfg.outputs.include_credits }}
       include_updater: ${{ steps.cfg.outputs.include_updater }}
+      enabled_extensions: ${{ steps.cfg.outputs.enabled_extensions }}
       beta_coexist: ${{ steps.cfg.outputs.beta_coexist }}
       feedback_form_url: ${{ steps.cfg.outputs.feedback_form_url }}
       feedback_form_label: ${{ steps.cfg.outputs.feedback_form_label }}
@@ -141,6 +147,8 @@ jobs:
           VAR_UPDATER: ${{ vars.OPENHC_INCLUDE_UPDATER }}
           INPUT_CREDITS: ${{ inputs.include_credits }}
           VAR_CREDITS: ${{ vars.OPENHC_INCLUDE_CREDITS }}
+          INPUT_CARPLAY: ${{ inputs.include_carplay }}
+          VAR_CARPLAY: ${{ vars.OPENHC_INCLUDE_CARPLAY }}
           INPUT_FEEDBACK_URL: ${{ inputs.feedback_form_url }}
           VAR_FEEDBACK_URL: ${{ vars.OPENHC_FEEDBACK_FORM_URL }}
           INPUT_FEEDBACK_LABEL: ${{ inputs.feedback_form_label }}
@@ -170,6 +178,20 @@ jobs:
             INCLUDE_CREDITS="$VAR_CREDITS"
           else
             INCLUDE_CREDITS="true"
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_CARPLAY" ]; then
+            INCLUDE_CARPLAY="$INPUT_CARPLAY"
+          elif [ -n "$VAR_CARPLAY" ]; then
+            INCLUDE_CARPLAY="$VAR_CARPLAY"
+          else
+            INCLUDE_CARPLAY="true"
+          fi
+          # 如果源码树里已删除 extensions/carplay 目录，则自动退回纯净 HiCar，保障切割零报错。
+          if [ "$INCLUDE_CARPLAY" = "true" ] && [ -f "extensions/carplay/build.gradle.kts" ]; then
+            ENABLED_EXTENSIONS="carplay"
+          else
+            ENABLED_EXTENSIONS=""
           fi
 
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_FEEDBACK_URL" ]; then
@@ -218,10 +240,11 @@ jobs:
 
           UPD_ZH=$([ "$INCLUDE_UPDATER" = "true" ] && echo "开" || echo "关(纯离线)")
           CRD_ZH=$([ "$INCLUDE_CREDITS" = "true" ] && echo "开" || echo "关")
+          EXT_ZH=$([ -n "$ENABLED_EXTENSIONS" ] && echo "$ENABLED_EXTENSIONS" || echo "无(纯HiCar)")
           BETA_ZH=$([ "$BETA_COEXIST" = "true" ] && echo "开(.beta)" || echo "关")
           FB_ZH=$([ -n "$FEEDBACK_FORM_URL" ] && echo "已配置" || echo "未配置")
           MODE_ZH=$([ "$DRY_RUN" = "true" ] && echo "仅演练出包" || echo "正常发布")
-          SUMMARY="模式=${MODE_ZH} · 应用内更新=${UPD_ZH} · 开源致谢=${CRD_ZH} · Beta共存=${BETA_ZH} · 反馈表=${FB_ZH} · 代理=${UPDATE_PROXY_ORIGIN}"
+          SUMMARY="模式=${MODE_ZH} · 应用内更新=${UPD_ZH} · 开源致谢=${CRD_ZH} · 扩展协议=${EXT_ZH} · Beta共存=${BETA_ZH} · 反馈表=${FB_ZH} · 代理=${UPDATE_PROXY_ORIGIN}"
 
           {
             echo "release_apk_name=$REL_APK_NAME"
@@ -229,6 +252,7 @@ jobs:
             echo "expected_package=$EXPECTED_PKG"
             echo "include_credits=$INCLUDE_CREDITS"
             echo "include_updater=$INCLUDE_UPDATER"
+            echo "enabled_extensions=$ENABLED_EXTENSIONS"
             echo "beta_coexist=$BETA_COEXIST"
             echo "feedback_form_url=$FEEDBACK_FORM_URL"
             echo "feedback_form_label=$FEEDBACK_FORM_LABEL"
@@ -257,6 +281,7 @@ jobs:
           VER_CODE: ${{ steps.ver.outputs.version_code }}
           INCLUDE_CREDITS: ${{ steps.cfg.outputs.include_credits }}
           INCLUDE_UPDATER: ${{ steps.cfg.outputs.include_updater }}
+          ENABLED_EXTENSIONS: ${{ steps.cfg.outputs.enabled_extensions }}
           BETA_COEXIST: ${{ steps.cfg.outputs.beta_coexist }}
           FEEDBACK_FORM_URL: ${{ steps.cfg.outputs.feedback_form_url }}
           FEEDBACK_FORM_LABEL: ${{ steps.cfg.outputs.feedback_form_label }}
@@ -270,6 +295,7 @@ jobs:
             "-Popenhc.versionCode=$VER_CODE" \
             "-Popenhc.includeCredits=$INCLUDE_CREDITS" \
             "-Popenhc.includeUpdater=$INCLUDE_UPDATER" \
+            "-Popenhc.extensions=$ENABLED_EXTENSIONS" \
             "-Popenhc.betaCoexist=$BETA_COEXIST" \
             "-Popenhc.feedbackFormUrl=$FEEDBACK_FORM_URL" \
             "-Popenhc.feedbackFormLabel=$FEEDBACK_FORM_LABEL" \
@@ -307,6 +333,9 @@ jobs:
           IDENTITY_JSON: ${{ secrets.OPENHC_IDENTITY_JSON }}
           KEYSTORE_B64: ${{ secrets.OPENHC_KEYSTORE_B64 }}
           KEY_PASSWORD: ${{ secrets.OPENHC_KEY_PASSWORD }}
+          ENABLED_EXTENSIONS: ${{ needs.verify.outputs.enabled_extensions }}
+          CARPLAY_MFI_CERT_B64: ${{ secrets.CARPLAY_MFI_CERT_B64 }}
+          CARPLAY_MFI_KEY_B64: ${{ secrets.CARPLAY_MFI_KEY_B64 }}
         run: |
           set -euo pipefail
           umask 077
@@ -316,6 +345,13 @@ jobs:
             printf '%s' "$IDENTITY_JSON" > "$ID_DIR/openhc-identity.json"
             echo "OPENHC_IDENTITY_DIR=$ID_DIR" >> "$GITHUB_ENV"
             echo "HAS_SECRETS=true" >> "$GITHUB_ENV"
+          fi
+          if [[ ",$ENABLED_EXTENSIONS," == *",carplay,"* ]] && [ -n "$CARPLAY_MFI_CERT_B64" ] && [ -n "$CARPLAY_MFI_KEY_B64" ]; then
+            CP_DIR="$RUNNER_TEMP/carplay-auth"
+            mkdir -p "$CP_DIR/offline-mfi"
+            printf '%s' "$CARPLAY_MFI_CERT_B64" | tr -d '\r\n ' | base64 -d > "$CP_DIR/offline-mfi/certificate.p7b"
+            printf '%s' "$CARPLAY_MFI_KEY_B64" | tr -d '\r\n ' | base64 -d > "$CP_DIR/offline-mfi/identity.pk8"
+            echo "OPENHC_CARPLAY_AUTH_DIR=$CP_DIR" >> "$GITHUB_ENV"
           fi
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEY_PASSWORD" ]; then
             SIGN_DIR="$RUNNER_TEMP/openhc-signing"
@@ -332,6 +368,7 @@ jobs:
           VER_CODE: ${{ needs.verify.outputs.version_code }}
           INCLUDE_CREDITS: ${{ needs.verify.outputs.include_credits }}
           INCLUDE_UPDATER: ${{ needs.verify.outputs.include_updater }}
+          ENABLED_EXTENSIONS: ${{ needs.verify.outputs.enabled_extensions }}
           BETA_COEXIST: ${{ needs.verify.outputs.beta_coexist }}
           FEEDBACK_FORM_URL: ${{ needs.verify.outputs.feedback_form_url }}
           FEEDBACK_FORM_LABEL: ${{ needs.verify.outputs.feedback_form_label }}
@@ -345,6 +382,7 @@ jobs:
             "-Popenhc.versionCode=$VER_CODE" \
             "-Popenhc.includeCredits=$INCLUDE_CREDITS" \
             "-Popenhc.includeUpdater=$INCLUDE_UPDATER" \
+            "-Popenhc.extensions=$ENABLED_EXTENSIONS" \
             "-Popenhc.betaCoexist=$BETA_COEXIST" \
             "-Popenhc.feedbackFormUrl=$FEEDBACK_FORM_URL" \
             "-Popenhc.feedbackFormLabel=$FEEDBACK_FORM_LABEL" \
@@ -356,7 +394,7 @@ jobs:
 
       - name: 清理临时签名与连接凭据
         if: always()
-        run: rm -rf "$RUNNER_TEMP/openhc-identity" "$RUNNER_TEMP/openhc-signing"
+        run: rm -rf "$RUNNER_TEMP/openhc-identity" "$RUNNER_TEMP/openhc-signing" "$RUNNER_TEMP/carplay-auth"
 
       - name: APK 守门质检（签名/权限/体积变化）并生成中文更新说明
         env:

@@ -12,6 +12,8 @@ activityCompose = "1.10.1"
 composeBom = "2025.06.00"
 junit = "4.13.2"
 bouncycastle = "1.79"
+# CarPlay 扩展无线发现（仅 :extensions:carplay 使用，切割扩展时不引入主应用）。
+jmdns = "3.6.3"
 # 无线连接页的二维码（只用编码部分）。
 zxing = "3.5.3"
 animalsniffer = "2.0.1"
@@ -22,6 +24,7 @@ androidApi23Signature = "6.0_r3"
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serialization" }
 bouncycastle-prov = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
+jmdns = { group = "org.jmdns", name = "jmdns", version.ref = "jmdns" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }

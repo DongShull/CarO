@@ -15,6 +15,9 @@ class ProjectionCoordinator {
         /** 找不到对应协议（可能未被编译进包或已切割移除）。 */
         data class NotFound(val protocolId: String) : ActivateResult()
 
+        /** 该扩展协议已在运行时熔断关闭。 */
+        data class Disabled(val protocol: ProjectionProtocol) : ActivateResult()
+
         /** 另一个协议正在投屏中且未指定强制切换，拒绝打断当前画面。 */
         data class Busy(val activeProtocol: ProjectionProtocol) : ActivateResult()
     }
@@ -91,6 +94,7 @@ class ProjectionCoordinator {
         val toStop: List<ProjectionBackend>
         synchronized(lock) {
             target = backends[protocolId] ?: return ActivateResult.NotFound(protocolId)
+            if (!target.enabled) return ActivateResult.Disabled(target.protocol)
             val others = backends.values.filter { it.protocol.id != protocolId && it.state.isActive }
             if (!forceSwitch) {
                 val busy = others.firstOrNull { it.state.isProjecting }

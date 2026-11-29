@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_group_extensions">扩展协议</string>
+    <string name="settings_subtitle_extensions">可选第三方投屏扩展，支持运行时一键熔断，不影响华为 HiCar 核心</string>
+    <string name="extensions_runtime_switch_title">启用 %1$s 扩展</string>
+    <string name="extensions_runtime_switch_summary">关闭即刻熔断停止并隐藏首页入口，彻底交还车机资源给华为 HiCar</string>
+    <string name="extensions_mode_title">连接方式</string>
+    <string name="extensions_mode_summary">可在无线（Wi-Fi 直连 / 本地热点）与有线 USB 间切换，下次连接生效</string>
+    <string name="extensions_credentials_ready">认证状态：%1$s</string>
+    <string name="extensions_credentials_missing">认证未就绪：%1$s</string>
+    <string name="extensions_protocol_hicar">华为 HiCar</string>
+    <string name="extensions_action_start">开始连接 %1$s</string>
+    <string name="extensions_action_stop">停止连接</string>
+    <string name="extensions_action_show_projection">回到投屏画面</string>
+    <string name="extensions_notice_hicar_busy">华为 HiCar 正在投屏中，请先停止 HiCar 再启动 %1$s。</string>
+    <string name="extensions_notice_disabled">%1$s 扩展已在设置中熔断关闭。</string>
+    <string name="extensions_notice_vpn_denied">未同意 VPN 授权，有线 USB 模式无法建立网络通道。</string>
+    <string name="extensions_badge_idle">待连接</string>
+    <string name="extensions_badge_projecting">投屏中</string>
+    <string name="extensions_badge_connecting">连接中</string>
+    <string name="extensions_badge_waiting">等待连接</string>
+</resources>

@@ -47,5 +47,20 @@ OpenHC/
 ## 3. 如何随时彻底切割扩展
 
 无需修改 `:app`、`:platform` 或任何 HiCar 核心代码，只需二选一：
-- **构建期关闭**：构建时不传 `-Popenhc.extensions`（或留空），Gradle 根本不会把 `:extensions:*` 加入工程依赖图，APK 回到 100% 纯净原版 HiCar；
-- **源码级移除**：直接删除 `extensions/<扩展名>/` 文件夹即可，仓库其余代码零报错、零残留。
+- **构建期关闭**：
+  - GitHub Actions 网页手动打包：取消勾选 **「包含 CarPlay 扩展模块」**（或将仓库 Variable `OPENHC_INCLUDE_CARPLAY` 设为 `false`）；
+  - 本地命令行：构建时不传 `-Popenhc.extensions`（或留空），Gradle 根本不会把 `:extensions:*` 加入工程依赖图，APK 回到 100% 纯净原版 HiCar；
+- **源码级移除**：直接删除 `extensions/<扩展名>/` 文件夹即可，仓库其余代码与 CI 流水线零报错、零残留；
+- **运行时一键熔断**：在车机 App 进入 **设置 → 扩展协议**，关闭对应扩展开关即可立刻停止会话、释放全部无线/蓝牙/音频资源，并在首页隐藏入口。
+
+---
+
+## 4. CarPlay 扩展凭据安全注入（零凭据入库）
+
+`:extensions:carplay` 基于 GPL-3.0 协议的 DiPlay / xcertplay 纯 Kotlin 核心（已剔除 C/JNI、HUD 与 UI 外壳），**仓库与公开代码树禁止存放任何 `.p7b` / `.pk8` 认证文件**（`tools/check_public_tree.py` 会强制拦截）。
+
+如需在自己的 GitHub Actions 构建中为 CarPlay 扩展注入离线 MFi 认证文件，请在自己仓库的 **Settings → Secrets and variables → Actions** 中新增两个 Repository Secrets（Base64 编码）：
+- `CARPLAY_MFI_CERT_B64`：`certificate.p7b` 的 Base64 内容
+- `CARPLAY_MFI_KEY_B64`：`identity.pk8` 的 Base64 内容
+
+构建阶段流水线会在临时隔离目录解码并仅打包进 `assets/offline-mfi/`，打包结束后立即通过 `if: always()` 清理临时文件；若未配置这两个 Secrets，安装包依然正常编译且华为 HiCar 完全不受影响，CarPlay 卡片会提示缺少认证文件。

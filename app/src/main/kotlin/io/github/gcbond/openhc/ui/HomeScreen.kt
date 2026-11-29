@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -17,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -25,6 +27,9 @@ import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.connection.ConnectionUiState
 import io.github.gcbond.openhc.connection.Phase
+import io.github.gcbond.openhc.projection.ExtensionUiSnapshot
+import io.github.gcbond.openhc.projection.HiCarProjectionBackend
+import io.github.gcbond.openhc.projection.api.ProjectionModeOption
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.ClarityPreferences
@@ -68,6 +73,14 @@ internal fun HomeScreen(
     wirelessActions: WirelessActions,
     onShowProjection: () -> Unit,
     onOpenSettings: () -> Unit,
+    enabledExtensions: List<ExtensionUiSnapshot> = emptyList(),
+    selectedProtocolId: String = HiCarProjectionBackend.PROTOCOL.id,
+    onSelectProtocol: (String) -> Unit = {},
+    extensionModes: (String) -> List<ProjectionModeOption> = { emptyList() },
+    onSelectExtensionMode: (String, String) -> Unit = { _, _ -> },
+    onStartExtension: (String) -> Unit = {},
+    onStopExtension: (String) -> Unit = {},
+    onShowExtensionProjection: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val prefs = remember(context) { WirelessPreferences(context) }
@@ -116,7 +129,43 @@ internal fun HomeScreen(
                     modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
                 )
 
-                if (dualPane) {
+                val activeExt = enabledExtensions.firstOrNull { it.protocol.id == selectedProtocolId }
+                if (enabledExtensions.isNotEmpty()) {
+                    ProtocolSwitcherBar(
+                        enabledExtensions = enabledExtensions,
+                        selectedProtocolId = activeExt?.protocol?.id ?: HiCarProjectionBackend.PROTOCOL.id,
+                        onSelectProtocol = onSelectProtocol,
+                        modifier = Modifier
+                            .widthIn(max = 360.dp)
+                            .fillMaxWidth()
+                            .padding(top = if (compact) 8.dp else 12.dp),
+                    )
+                }
+
+                if (activeExt != null) {
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(top = gap, bottom = if (compact) 14.dp else 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        ExtensionCockpitCard(
+                            snapshot = activeExt,
+                            modes = extensionModes(activeExt.protocol.id),
+                            onSelectMode = { modeId -> onSelectExtensionMode(activeExt.protocol.id, modeId) },
+                            onStart = { onStartExtension(activeExt.protocol.id) },
+                            onStop = { onStopExtension(activeExt.protocol.id) },
+                            onShowProjection = { onShowExtensionProjection(activeExt.protocol.id) },
+                            onOpenSettings = onOpenSettings,
+                            modifier = Modifier
+                                .widthIn(max = 820.dp)
+                                .fillMaxWidth(),
+                        )
+                    }
+                } else if (dualPane) {
                     IdentityHomeNotice(identity, Modifier.padding(top = gap))
                     WifiRestoreCard(Modifier.padding(top = gap))
                     HomeBanners(wiredState, wireless, wiredOnly, bootOn, wirelessActions, Modifier.padding(top = gap))

@@ -18,10 +18,25 @@ sealed class ProjectionInput {
         val height: Int,
     ) : ProjectionInput() {
         enum class Action { DOWN, UP, MOVE }
+
+        override fun hashCode(): Int {
+            var result = action.hashCode()
+            result = 31 * result + points.hashCode()
+            result = 31 * result + width
+            result = 31 * result + height
+            return result
+        }
     }
 
     /** 单个触点坐标与触点编号（0..31）。 */
-    data class Point(val id: Int, val x: Int, val y: Int)
+    data class Point(val id: Int, val x: Int, val y: Int) {
+        override fun hashCode(): Int {
+            var result = id
+            result = 31 * result + x
+            result = 31 * result + y
+            return result
+        }
+    }
 
     /** 物理按键与方向盘按键事件（[keyCode] 采用标准安卓键码，[metaState] 为修饰键位图）。 */
     data class Key(
@@ -30,6 +45,13 @@ sealed class ProjectionInput {
         val metaState: Long = 0L,
     ) : ProjectionInput() {
         enum class Action { DOWN, UP }
+
+        override fun hashCode(): Int {
+            var result = action.hashCode()
+            result = 31 * result + keyCode
+            result = 31 * result + (metaState xor (metaState ushr 32)).toInt()
+            return result
+        }
     }
 
     /** 文本输入事件。 */

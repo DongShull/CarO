@@ -1,5 +1,6 @@
 package io.github.gcbond.openhc.ui
 
+import android.view.Surface
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -44,6 +45,7 @@ internal fun ProjectionScreen(
     decoder: VideoDecoder?,
     touchResets: Int,
     onInput: (ProjectionInput) -> Unit,
+    onSurfaceChanged: ((Surface?) -> Unit)? = null,
 ) {
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         ProjectionSurface(
@@ -54,6 +56,7 @@ internal fun ProjectionScreen(
             modifier = Modifier.fillMaxSize(),
             fullScreen = state.fullScreen,
             touchResetKey = touchResets,
+            onSurfaceChanged = onSurfaceChanged,
         )
         if (!state.firstFrame) {
             val transition = rememberInfiniteTransition(label = "projection_wait")

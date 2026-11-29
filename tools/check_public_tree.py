@@ -12,11 +12,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# 证书、密钥库、私钥、安装包：一律不进仓库。
-BLOCKED_SUFFIXES = {".jks", ".keystore", ".p12", ".pfx", ".pk8", ".pem", ".key", ".apk", ".aab"}
+# 证书、密钥库、私钥、安装包：一律不进仓库（含 CarPlay 离线 MFi 证书 .p7b/.pk8）。
+BLOCKED_SUFFIXES = {".jks", ".keystore", ".p12", ".pfx", ".pk8", ".p7b", ".pem", ".key", ".apk", ".aab"}
 # 连接参数文件、本机配置；名字里带 signing.properties 的签名配置。
-BLOCKED_NAMES = {"openhc-identity.json", "local.properties"}
-BLOCKED_NAME_PARTS = ("signing.properties",)
+BLOCKED_NAMES = {"openhc-identity.json", "local.properties", "identity.pk8", "certificate.p7b"}
+BLOCKED_NAME_PARTS = ("signing.properties", "offline-mfi")
 PRIVATE_KEY_BLOCK = re.compile(rb"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
 # 只有这份示例可以带连接参数的结构，而且密钥必须是全零占位值。
 EXAMPLE = "docs/identity.example.json"
@@ -30,7 +30,7 @@ def tracked_files():
 
 def problems(path):
     name = Path(path).name
-    if name in BLOCKED_NAMES or any(part in name for part in BLOCKED_NAME_PARTS):
+    if name in BLOCKED_NAMES or any(part in path for part in BLOCKED_NAME_PARTS):
         yield "这个文件不许进仓库"
     if Path(path).suffix.lower() in BLOCKED_SUFFIXES:
         yield "证书、密钥库、私钥或安装包不许进仓库"
