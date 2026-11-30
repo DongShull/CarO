@@ -229,11 +229,17 @@ internal object DiagnosticsLanShareLogic {
         warningCount: Int,
         feedbackFormUrl: String? = null,
         feedbackFormLabel: String? = null,
+        redacted: Boolean = true,
     ): String {
         val safeToken = escapeHtml(token)
         val safeFormUrl = sanitizeFeedbackFormUrl(feedbackFormUrl)
         val formButtonLabel = feedbackFormLabel?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_FEEDBACK_FORM_LABEL
         val summaryCopyText = buildSummaryClipboardText(facts, warningCount)
+        val privacySubtitle = if (redacted) {
+            "已开启关键信息脱敏：App 运行日志与各协议连接日志已分节并中文解析，MAC / IP / Wi-Fi / 密钥等已自动打码。"
+        } else {
+            "当前为原始日志模式（已关闭脱敏）：保留完整地址与网络参数，便于深度排障，请勿直接公开分享。"
+        }
         val factRows = buildString {
             for ((k, v) in facts.take(8)) {
                 append("<div class=\"kv\"><span class=\"k\">")
@@ -311,7 +317,7 @@ internal object DiagnosticsLanShareLogic {
             <div class="wrap">
               <div class="card">
                 <h1>OpenHC 诊断日志</h1>
-                <p class="sub">仅含 OpenHC 运行记录，不含连接密钥与 WiFi 密码，蓝牙/网卡地址已自动脱敏。</p>
+                <p class="sub">$privacySubtitle</p>
                 <div class="btns">
                   <a class="btn primary" href="/r/$safeToken/download.zip" download="${escapeHtml(zipFileName)}">
                     <span>下载 ZIP 压缩日志（推荐）</span>

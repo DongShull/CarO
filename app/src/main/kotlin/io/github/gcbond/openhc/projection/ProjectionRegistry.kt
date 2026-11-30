@@ -6,6 +6,7 @@ import io.github.gcbond.openhc.projection.api.ProjectionBackend
 import io.github.gcbond.openhc.projection.api.ProjectionBackendState
 import io.github.gcbond.openhc.projection.api.ProjectionCoordinator
 import io.github.gcbond.openhc.projection.api.ProjectionExtensionProvider
+import io.github.gcbond.openhc.projection.api.ProjectionLogProfile
 import io.github.gcbond.openhc.projection.api.ProjectionModeOption
 import io.github.gcbond.openhc.projection.api.ProjectionProtocol
 import io.github.gcbond.openhc.projection.api.ProjectionTransport
@@ -56,6 +57,16 @@ internal class ProjectionRegistry(app: OpenHcApp) {
     fun protocols(): List<ProjectionProtocol> = coordinator.protocols()
 
     fun extensionProtocols(): List<ProjectionProtocol> = coordinator.extensionProtocols()
+
+    /** 返回全部已注册协议（内置 HiCar + 已编入扩展如 CarPlay / 未来的 CarLink）的日志通道配置。 */
+    fun logProfiles(): List<ProjectionLogProfile> =
+        coordinator.protocols().map { it.effectiveLogProfile() }
+
+    /** 尝试让归属该日志的协议后端做专属中文语义解析；未命中返回 null。 */
+    fun translateProtocolLog(channelId: String, tag: String, message: String): String? {
+        val backend = coordinator.backend(channelId) ?: return null
+        return runCatching { backend.formatDiagnosticLine(tag, message) }.getOrNull()
+    }
 
     val hasExtensions: Boolean get() = coordinator.hasExtensions
 

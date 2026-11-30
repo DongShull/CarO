@@ -42,6 +42,7 @@ internal sealed class LanShareState {
         val warningCount: Int,
         val downloadCount: Int,
         val expiresAtMillis: Long,
+        val redacted: Boolean = true,
     ) : LanShareState() {
         val selectedEndpoint: LanEndpoint
             get() = endpoints[selectedIndex.coerceIn(0, endpoints.lastIndex)]
@@ -87,7 +88,7 @@ internal class DiagnosticsLanShareServer {
     private var expiresAtMillis: Long = 0L
 
     /** 打包最新日志并启动（或刷新）一次性局域网服务。 */
-    fun startOrRefresh(context: Context) {
+    fun startOrRefresh(context: Context, redact: Boolean = true) {
         val app = context.applicationContext ?: context
         val myGen = generation.incrementAndGet()
         closeSocketOnly()
@@ -105,7 +106,7 @@ internal class DiagnosticsLanShareServer {
                     return@Thread
                 }
 
-                val snapshot = DiagnosticsExport.buildShareSnapshot(app)
+                val snapshot = DiagnosticsExport.buildShareSnapshot(app, redact = redact)
                 if (generation.get() != myGen) {
                     DiagnosticsExport.cleanupShareCache(app)
                     return@Thread
@@ -125,6 +126,7 @@ internal class DiagnosticsLanShareServer {
                     warningCount = snapshot.warningCount,
                     feedbackFormUrl = BuildConfig.FEEDBACK_FORM_URL,
                     feedbackFormLabel = BuildConfig.FEEDBACK_FORM_LABEL,
+                    redacted = redact,
                 ).toByteArray(Charsets.UTF_8)
 
                 val socket = ServerSocket(0).apply {
@@ -158,8 +160,12 @@ internal class DiagnosticsLanShareServer {
                     warningCount = snapshot.warningCount,
                     downloadCount = 0,
                     expiresAtMillis = expires,
+                    redacted = redact,
                 )
-                Log.i(TAG, "局域网扫码取日志已就绪：${endpoints.first().ipAddress}:$port（候选网卡 ${endpoints.size} 个，ZIP ${snapshot.zipBytes} 字节）")
+                Log.i(
+                    TAG,
+                    "局域网扫码取日志已就绪：${endpoints.first().ipAddress}:$port（候选网卡 ${endpoints.size} 个，ZIP ${snapshot.zipBytes} 字节，${if (redact) "已脱敏" else "原始日志"}）",
+                )
                 acceptLoop(app, socket, myGen)
             } catch (t: Throwable) {
                 if (generation.get() != myGen) return@Thread

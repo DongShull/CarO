@@ -3,9 +3,12 @@ package io.github.gcbond.openhc.ui
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -49,20 +54,28 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.SystemIntents
 import io.github.gcbond.openhc.diagnostics.DiagnosticsExport
 import io.github.gcbond.openhc.diagnostics.DiagnosticsLanShareLogic
 import io.github.gcbond.openhc.diagnostics.DiagnosticsLanShareServer
+import io.github.gcbond.openhc.diagnostics.DiagnosticsLogPipeline
 import io.github.gcbond.openhc.diagnostics.DiagnosticsReport
 import io.github.gcbond.openhc.diagnostics.LanShareState
 import io.github.gcbond.openhc.diagnostics.LiveLogBuffer
 import io.github.gcbond.openhc.diagnostics.LogRecorder
+import io.github.gcbond.openhc.platform.log.Log
+import io.github.gcbond.openhc.projection.HiCarProjectionBackend
+import io.github.gcbond.openhc.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -94,13 +107,26 @@ private data class ExportNotice(
 private fun LiveLogRow() {
     val context = LocalContext.current
     val compact = LocalCompact.current
-    val buffer = remember { LiveLogBuffer() }
+    val appSettings = remember(context) { AppSettings(context) }
+    val registry = remember(context) { (context.applicationContext as? OpenHcApp)?.projectionRegistry }
+    val logProfiles = remember(registry) {
+        registry?.logProfiles() ?: listOf(HiCarProjectionBackend.LOG_PROFILE)
+    }
+    val channelTabs = remember(logProfiles) { DiagnosticsLogPipeline.channelTabs(logProfiles) }
+    val buffer = remember(registry, logProfiles) {
+        LiveLogBuffer(
+            profiles = logProfiles,
+            customTranslator = registry?.let { reg -> reg::translateProtocolLog },
+        )
+    }
     val wake = remember { Channel<Unit>(Channel.CONFLATED) }
     var entries by remember { mutableStateOf<List<LiveLogBuffer.Entry>>(emptyList()) }
     var pendingWhilePaused by remember { mutableIntStateOf(0) }
     var loaded by remember { mutableStateOf(false) }
     var paused by remember { mutableStateOf(false) }
     var warnOnly by remember { mutableStateOf(false) }
+    var selectedChannelId by remember { mutableStateOf(DiagnosticsLogPipeline.CHANNEL_ALL) }
+    var redactLogs by remember(appSettings) { mutableStateOf(appSettings.redactLogs) }
     var following by remember { mutableStateOf(true) }
     var jumpRequest by remember { mutableIntStateOf(0) }
     var exporting by remember { mutableStateOf(false) }
@@ -157,8 +183,26 @@ private fun LiveLogRow() {
             }
     }
 
-    val visibleEntries = remember(entries, warnOnly) {
-        if (warnOnly) entries.filter { it.isWarn } else entries
+    val channelCounts = remember(entries) {
+        val counts = HashMap<String, Int>()
+        counts[DiagnosticsLogPipeline.CHANNEL_ALL] = entries.size
+        for (entry in entries) {
+            counts[entry.channelId] = (counts[entry.channelId] ?: 0) + 1
+        }
+        counts
+    }
+    val channelFiltered = remember(entries, selectedChannelId) {
+        if (selectedChannelId == DiagnosticsLogPipeline.CHANNEL_ALL) {
+            entries
+        } else {
+            entries.filter { it.channelId == selectedChannelId }
+        }
+    }
+    val visibleEntries = remember(channelFiltered, warnOnly) {
+        if (warnOnly) channelFiltered.filter { it.isWarn } else channelFiltered
+    }
+    val selectedChannelBadge = remember(channelTabs, selectedChannelId) {
+        channelTabs.firstOrNull { it.id == selectedChannelId }?.badge ?: DiagnosticsLogPipeline.BADGE_APP
     }
     val lastVisibleId = visibleEntries.lastOrNull()?.id ?: -1L
 
@@ -169,7 +213,7 @@ private fun LiveLogRow() {
         }
     }
 
-    LaunchedEffect(lastVisibleId, warnOnly) {
+    LaunchedEffect(lastVisibleId, warnOnly, selectedChannelId) {
         if (visibleEntries.isNotEmpty() && following && !paused) {
             listState.scrollToItem(visibleEntries.lastIndex)
         }
@@ -182,7 +226,9 @@ private fun LiveLogRow() {
             stringResource(R.string.settings_diag_live_paused_pending, pendingWhilePaused, visibleEntries.size)
         paused -> stringResource(R.string.settings_diag_live_paused, visibleEntries.size)
         !following -> stringResource(R.string.settings_diag_live_scrolled_up, visibleEntries.size)
-        warnOnly -> stringResource(R.string.settings_diag_live_following_warn, visibleEntries.size, entries.size)
+        warnOnly -> stringResource(R.string.settings_diag_live_following_warn, visibleEntries.size, channelFiltered.size)
+        selectedChannelId != DiagnosticsLogPipeline.CHANNEL_ALL ->
+            stringResource(R.string.settings_diag_live_following_filtered, selectedChannelBadge, visibleEntries.size, entries.size)
         else -> stringResource(R.string.settings_diag_live_following, entries.size)
     }
 
@@ -190,9 +236,10 @@ private fun LiveLogRow() {
         exporting = true
         exportNote = null
         val app = context.applicationContext
+        val redactNow = redactLogs
         val main = Handler(Looper.getMainLooper())
         Thread({
-            val result = DiagnosticsExport.export(app)
+            val result = DiagnosticsExport.export(app, redact = redactNow)
             main.post {
                 exporting = false
                 exportNote = when (result) {
@@ -214,9 +261,10 @@ private fun LiveLogRow() {
         sharing = true
         exportNote = null
         val app = context.applicationContext
+        val redactNow = redactLogs
         val main = Handler(Looper.getMainLooper())
         Thread({
-            val snap = runCatching { DiagnosticsExport.buildShareSnapshot(app) }.getOrNull()
+            val snap = runCatching { DiagnosticsExport.buildShareSnapshot(app, redact = redactNow) }.getOrNull()
             main.post {
                 sharing = false
                 if (snap == null || !DiagnosticsExport.shareViaSystem(context, snap.zipFile)) {
@@ -230,6 +278,18 @@ private fun LiveLogRow() {
     }
 
     val viewButtons: @Composable () -> Unit = {
+        RedactEyeToggleButton(
+            redacted = redactLogs,
+            onToggle = {
+                val next = !redactLogs
+                redactLogs = next
+                appSettings.redactLogs = next
+                Log.i(
+                    "OpenHC-App",
+                    "诊断日志脱敏开关：${if (next) "已开启（隐藏关键信息）" else "已关闭（显示原始日志）"}",
+                )
+            },
+        )
         ActionButton(
             text = stringResource(R.string.settings_diag_live_warn_only),
             kind = if (warnOnly) ActionKind.ACTIVE else ActionKind.NORMAL,
@@ -296,6 +356,32 @@ private fun LiveLogRow() {
             stringResource(R.string.settings_diag_live_hint, LiveLogBuffer.DEFAULT_MAX_LINES),
             summary = summary,
         )
+
+        // 分通道筛选栏：全部 / App / HiCar / CarPlay / （未来 ICCOA CarLink 等动态扩展协议）
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (tab in channelTabs) {
+                val count = channelCounts[tab.id] ?: 0
+                val label = if (count > 0 || tab.id == DiagnosticsLogPipeline.CHANNEL_ALL) {
+                    stringResource(R.string.settings_diag_channel_count, tab.badge, count)
+                } else {
+                    tab.badge
+                }
+                ActionButton(
+                    text = label,
+                    kind = if (selectedChannelId == tab.id) ActionKind.ACTIVE else ActionKind.NORMAL,
+                    onClick = {
+                        if (selectedChannelId != tab.id) {
+                            selectedChannelId = tab.id
+                            following = true
+                        }
+                    },
+                )
+            }
+        }
 
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (maxWidth >= LIVE_SPLIT_TOOLBAR_MIN) {
@@ -392,10 +478,10 @@ private fun LiveLogRow() {
                 },
         ) {
             if (visibleEntries.isEmpty()) {
-                val emptyText = if (entries.isEmpty()) {
-                    stringResource(R.string.settings_diag_live_empty)
-                } else {
-                    stringResource(R.string.settings_diag_live_no_warn, entries.size)
+                val emptyText = when {
+                    entries.isEmpty() -> stringResource(R.string.settings_diag_live_empty)
+                    channelFiltered.isEmpty() -> stringResource(R.string.settings_diag_live_channel_empty, selectedChannelBadge)
+                    else -> stringResource(R.string.settings_diag_live_no_warn, channelFiltered.size)
                 }
                 Text(
                     emptyText,
@@ -419,7 +505,7 @@ private fun LiveLogRow() {
                             DiagnosticsReport.LineKind.NORMAL -> Palette.Text2
                         }
                         Text(
-                            text = entry.text,
+                            text = entry.displayText(redactLogs),
                             style = lineStyle,
                             color = color,
                         )
@@ -431,6 +517,7 @@ private fun LiveLogRow() {
 
     if (showQrDialog) {
         LanLogShareDialog(
+            redact = redactLogs,
             onDismiss = { showQrDialog = false },
             onFallbackExport = {
                 showQrDialog = false
@@ -440,9 +527,57 @@ private fun LiveLogRow() {
     }
 }
 
+/** 密码框同款「眼睛」脱敏开关按钮：闭眼=脱敏开启（隐藏敏感信息），睁眼=原始日志（完整排障）。 */
+@Composable
+private fun RedactEyeToggleButton(
+    redacted: Boolean,
+    onToggle: () -> Unit,
+) {
+    val compact = LocalCompact.current
+    val shape = RoundedCornerShape(10.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val bg = if (redacted) Palette.Tint else Palette.Warn.copy(alpha = 0.14f)
+    val fg = if (redacted) Palette.Accent else Palette.Warn
+    val borderColor = if (redacted) Palette.TintBorder else Palette.Warn.copy(alpha = 0.45f)
+    val label = stringResource(if (redacted) R.string.settings_diag_redact_on else R.string.settings_diag_redact_off)
+    val cd = stringResource(if (redacted) R.string.settings_diag_redact_cd_on else R.string.settings_diag_redact_cd_off)
+    Row(
+        modifier = Modifier
+            .heightIn(min = 40.dp)
+            .pressScale(interactionSource, pressedScale = 0.96f)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, borderColor, shape)
+            .dpadFocusRing(shape)
+            .semantics { contentDescription = cd }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Switch,
+                onClick = onToggle,
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = if (redacted) Glyphs.EyeOff else Glyphs.Eye,
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = label,
+            style = UiType.action(compact).copy(fontWeight = FontWeight.SemiBold),
+            color = fg,
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LanLogShareDialog(
+    redact: Boolean,
     onDismiss: () -> Unit,
     onFallbackExport: () -> Unit,
 ) {
@@ -452,8 +587,8 @@ private fun LanLogShareDialog(
     val state by server.state.collectAsState()
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    DisposableEffect(server) {
-        server.startOrRefresh(context)
+    DisposableEffect(server, redact) {
+        server.startOrRefresh(context, redact = redact)
         onDispose { server.stop(context) }
     }
 
@@ -476,7 +611,7 @@ private fun LanLogShareDialog(
                 is LanShareState.Active -> {
                     ActionButton(
                         text = stringResource(R.string.settings_diag_qr_refresh),
-                        onClick = { server.startOrRefresh(context) },
+                        onClick = { server.startOrRefresh(context, redact = redact) },
                     )
                     ActionButton(
                         text = stringResource(R.string.settings_diag_qr_close),
@@ -494,7 +629,7 @@ private fun LanLogShareDialog(
                     ActionButton(
                         text = stringResource(R.string.settings_diag_qr_retry),
                         kind = ActionKind.PRIMARY,
-                        onClick = { server.startOrRefresh(context) },
+                        onClick = { server.startOrRefresh(context, redact = redact) },
                     )
                     ActionButton(
                         text = stringResource(R.string.settings_diag_qr_close),
@@ -553,9 +688,9 @@ private fun LanLogShareDialog(
                         } else {
                             stringResource(R.string.settings_diag_qr_waiting)
                         }
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
                                 text = statusText,
@@ -567,9 +702,19 @@ private fun LanLogShareDialog(
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                             Text(
+                                text = stringResource(if (s.redacted) R.string.settings_diag_redact_on else R.string.settings_diag_redact_off),
+                                style = UiType.footer(compact).copy(fontWeight = FontWeight.SemiBold),
+                                color = if (s.redacted) Palette.Accent else Palette.Warn,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (s.redacted) Palette.Tint else Palette.Warn.copy(alpha = 0.14f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                            Text(
                                 text = stringResource(R.string.settings_diag_qr_countdown, countdown),
                                 style = UiType.footer(compact),
                                 color = Palette.Muted,
+                                modifier = Modifier.padding(vertical = 4.dp),
                             )
                         }
                         val urlShape = RoundedCornerShape(10.dp)

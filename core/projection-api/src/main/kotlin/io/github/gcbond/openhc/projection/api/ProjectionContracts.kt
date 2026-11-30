@@ -83,6 +83,12 @@ interface ProjectionBackend {
 
     /** 转发触摸、方向盘按键或文本输入到当前已连接的手机。 */
     fun sendInput(input: ProjectionInput)
+
+    /**
+     * 可选：将本协议底层英文日志解析为易读的中文说明（解析不了返回 null，宿主回退通用中文解析或保留英文原文）。
+     * 为 CarPlay、后续 ICCOA CarLink 等扩展协议预留专属日志语义解析钩子，无需修改宿主诊断模块。
+     */
+    fun formatDiagnosticLine(tag: String, message: String): String? = null
 }
 
 /**

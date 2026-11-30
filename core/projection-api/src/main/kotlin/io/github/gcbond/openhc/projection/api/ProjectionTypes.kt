@@ -7,9 +7,33 @@ enum class ProjectionTransport {
 }
 
 /**
+ * 协议专属诊断日志接口描述（为华为 HiCar、苹果 CarPlay、后续 ICCOA CarLink 等所有协议预留统一日志通道）：
+ * - [channelId]：日志通道唯一标识（通常与协议 id 一致，如 `"hicar"`、`"carplay"`、`"carlink"`）；
+ * - [badge]：日志行与诊断筛选按钮上的简称标识（如 `"HiCar"`、`"CarPlay"`、`"CarLink"`）；
+ * - [tagPrefixes]：归属该协议的日志标签前缀（大小写不敏感匹配，宿主自动将匹配日志归入对应协议通道并打上 `[badge]` 标识）。
+ */
+data class ProjectionLogProfile(
+    val channelId: String,
+    val badge: String,
+    val tagPrefixes: Set<String> = emptySet(),
+) {
+    init {
+        require(channelId.isNotBlank()) { "日志通道 id 不能为空" }
+        require(badge.isNotBlank()) { "日志标识不能为空" }
+    }
+
+    override fun hashCode(): Int {
+        var result = channelId.hashCode()
+        result = 31 * result + badge.hashCode()
+        result = 31 * result + tagPrefixes.hashCode()
+        return result
+    }
+}
+
+/**
  * 投屏协议的身份描述。
  *
- * [id] 为全应用唯一的小写标识（例如 `"hicar"`、`"android-auto"`、`"carplay"`）；
+ * [id] 为全应用唯一的小写标识（例如 `"hicar"`、`"carplay"`、`"carlink"`）；
  * [builtIn] 为 true 表示内置核心协议（华为 HiCar），false 表示可随时按模块切割的外部扩展协议。
  */
 data class ProjectionProtocol(
@@ -18,6 +42,7 @@ data class ProjectionProtocol(
     val summary: String,
     val transports: Set<ProjectionTransport>,
     val builtIn: Boolean = false,
+    val logProfile: ProjectionLogProfile? = null,
 ) {
     init {
         require(id.isNotBlank()) { "协议 id 不能为空" }
@@ -25,12 +50,21 @@ data class ProjectionProtocol(
         require(transports.isNotEmpty()) { "协议至少声明一种传输方式" }
     }
 
+    /** 若协议未单独指定 [logProfile]，按协议 id 自动生成默认日志配置，新协议接入零漏配。 */
+    fun effectiveLogProfile(): ProjectionLogProfile =
+        logProfile ?: ProjectionLogProfile(
+            channelId = id,
+            badge = displayName,
+            tagPrefixes = setOf("OpenHC-$id"),
+        )
+
     override fun hashCode(): Int {
         var result = id.hashCode()
         result = 31 * result + displayName.hashCode()
         result = 31 * result + summary.hashCode()
         result = 31 * result + transports.hashCode()
         result = 31 * result + if (builtIn) 1231 else 1237
+        result = 31 * result + (logProfile?.hashCode() ?: 0)
         return result
     }
 }

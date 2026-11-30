@@ -114,8 +114,14 @@ class MainActivity : ComponentActivity() {
     private val wirelessStart = WirelessStartFlow(this) { wireless }
 
     private val extensionPermissions =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
             val id = pendingExtensionId ?: return@registerForActivityResult
+            val denied = results.filterValues { !it }.keys
+            if (denied.isNotEmpty()) {
+                Log.w(TAG, "扩展协议 $id 权限申请有拒绝项：${denied.joinToString("、") { it.substringAfterLast('.') }}")
+            } else {
+                Log.i(TAG, "扩展协议 $id 运行时权限已全部授予")
+            }
             continueStartExtension(id)
         }
 
@@ -125,8 +131,10 @@ class MainActivity : ComponentActivity() {
             pendingExtensionId = null
             if (id == null) return@registerForActivityResult
             if (result.resultCode == RESULT_OK) {
+                Log.i(TAG, "扩展协议 $id 系统授权已通过，准备激活连接")
                 activateExtensionNow(id)
             } else {
+                Log.w(TAG, "用户拒绝了扩展协议 $id 的系统授权（resultCode=${result.resultCode}）")
                 Toast.makeText(this, R.string.extensions_notice_vpn_denied, Toast.LENGTH_LONG).show()
             }
         }
@@ -309,20 +317,30 @@ class MainActivity : ComponentActivity() {
                 mediaKeysEnabled = keyPrefs.anyEnabled,
             ),
         )
+        Log.i(
+            TAG,
+            "发起扩展协议启动：${ext.protocol.displayName}（id=$protocolId），" +
+                "尺寸=${display?.width ?: screenSpec.width}x${display?.height ?: screenSpec.height}@${display?.fps ?: screenSpec.autoFps}fps，" +
+                "全屏=$fullScreen，声音=${audioPrefs.enabled}，麦克风=${audioPrefs.micEnabled}",
+        )
         when (val result = registry.activateExtension(protocolId)) {
             ProjectionCoordinator.ActivateResult.Started -> Unit
-            is ProjectionCoordinator.ActivateResult.Busy ->
+            is ProjectionCoordinator.ActivateResult.Busy -> {
+                Log.w(TAG, "无法启动 ${ext.protocol.displayName}：另一投屏会话正在进行")
                 Toast.makeText(
                     this,
                     getString(R.string.extensions_notice_hicar_busy, ext.protocol.displayName),
                     Toast.LENGTH_LONG,
                 ).show()
-            is ProjectionCoordinator.ActivateResult.Disabled ->
+            }
+            is ProjectionCoordinator.ActivateResult.Disabled -> {
+                Log.w(TAG, "无法启动 ${result.protocol.displayName}：协议开关未开启")
                 Toast.makeText(
                     this,
                     getString(R.string.extensions_notice_disabled, result.protocol.displayName),
                     Toast.LENGTH_LONG,
                 ).show()
+            }
             is ProjectionCoordinator.ActivateResult.NotFound -> Unit
         }
     }
@@ -333,6 +351,11 @@ class MainActivity : ComponentActivity() {
         syncTheme()
         HostNetworkMonitor.start(this)
         val identity = IdentityLoader.load(this)
+        Log.i(
+            TAG,
+            "主界面创建：启动来源=${intent?.action ?: "桌面图标"}，主题=${settings.themeMode}（深色=${Palette.dark}），" +
+                "默认协议=${settings.defaultProtocolId}，身份参数=${if (identity is IdentityLoader.Result.Loaded) "已加载" else "缺失"}",
+        )
         val actions = HomeActions(
             onStart = { requestStart(StartKind.START) },
             onStop = { controller.stop() },
@@ -587,6 +610,14 @@ private fun AppRoot(
     }
 
     val projectingExt = enabledExtensions.firstOrNull { it.state.phase == ProjectionPhase.PROJECTING }
+    LaunchedEffect(screen) {
+        val screenName = when (screen) {
+            Screen.HOME -> "首页"
+            Screen.SETTINGS -> "设置页"
+            Screen.PROJECTION -> "投屏画面（协议=$projectionProtocolId）"
+        }
+        Log.i("OpenHC-App", "界面切换：$screenName")
+    }
     LaunchedEffect(enabledExtensions) {
         if (selectedProtocolId != HiCarProjectionBackend.PROTOCOL.id &&
             enabledExtensions.none { it.protocol.id == selectedProtocolId }
@@ -677,9 +708,15 @@ private fun AppRoot(
 
     val extensionActions = remember(registry, onStartExtension, enabledExtensions) {
         ExtensionHomeActions(
-            onSelectMode = registry::selectExtensionMode,
+            onSelectMode = { id, modeId ->
+                Log.i("OpenHC-App", "切换扩展连接方式：$id -> $modeId")
+                registry.selectExtensionMode(id, modeId)
+            },
             onStart = onStartExtension,
-            onStop = registry::stopExtension,
+            onStop = { id ->
+                Log.i("OpenHC-App", "手动停止扩展协议：$id")
+                registry.stopExtension(id)
+            },
             onShowProjection = { id ->
                 if (enabledExtensions.any { it.protocol.id == id && it.state.isProjecting }) {
                     projectionProtocolId = id
@@ -706,7 +743,12 @@ private fun AppRoot(
             onOpenSettings = openSettings,
             enabledExtensions = enabledExtensions,
             selectedProtocolId = selectedProtocolId,
-            onSelectProtocol = { selectedProtocolId = it },
+            onSelectProtocol = { next ->
+                if (next != selectedProtocolId) {
+                    Log.i("OpenHC-App", "首页切换投屏协议：$selectedProtocolId -> $next")
+                    selectedProtocolId = next
+                }
+            },
             extensionActions = extensionActions,
         )
         Screen.SETTINGS -> {

@@ -3,6 +3,7 @@ package io.github.gcbond.openhc
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import io.github.gcbond.openhc.platform.log.Log
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -44,6 +45,7 @@ internal class UiVisibility : Application.ActivityLifecycleCallbacks {
     }
 
     private fun notify(visible: Boolean) {
+        Log.i("OpenHC-App", if (visible) "应用切到前台" else "应用退到后台")
         for (listener in listeners) listener.onUiVisibilityChanged(visible)
     }
 

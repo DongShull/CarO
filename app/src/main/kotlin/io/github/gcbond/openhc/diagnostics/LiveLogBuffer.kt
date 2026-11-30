@@ -1,5 +1,7 @@
 package io.github.gcbond.openhc.diagnostics
 
+import io.github.gcbond.openhc.projection.HiCarProjectionBackend
+import io.github.gcbond.openhc.projection.api.ProjectionLogProfile
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -8,17 +10,28 @@ import java.util.ArrayList
 /**
  * 设置页「实时日志」的内存环形缓冲与尾部回填读取器（纯 JVM 逻辑，单元测试直接覆盖）：
  * - [LogRecorder] 写日志时只把原始字符串经 [enqueueRaw] 塞进待处理队列，不做正则脱敏，不阻塞写盘锁；
- * - 界面后台协程按节流周期调 [drainAndSnapshot]，在锁外完成 [DiagnosticsReport.redact] 脱敏和级别分类，
- *   再生成带自增唯一 [Entry.id] 的不可变快照交给 Compose `LazyColumn`。
+ * - 界面后台协程按节流周期调 [drainAndSnapshot]，在锁外完成通道归类、中文语义解析、脱敏/原始双版本渲染与级别分类，
+ *   再生成带自增唯一 [Entry.id] 的不可变快照交给 Compose `LazyColumn`；切换「脱敏眼睛」开关时直接秒切，不丢行。
  */
-internal class LiveLogBuffer(val maxLines: Int = DEFAULT_MAX_LINES) {
+internal class LiveLogBuffer(
+    val maxLines: Int = DEFAULT_MAX_LINES,
+    private val profiles: List<ProjectionLogProfile> = listOf(HiCarProjectionBackend.LOG_PROFILE),
+    private val customTranslator: ((channelId: String, tag: String, message: String) -> String?)? = null,
+) {
 
     class Entry(
         val id: Long,
+        /** 兼容旧调用的日志原文脱敏文本。 */
         val text: String,
         val kind: DiagnosticsReport.LineKind,
+        val channelId: String = DiagnosticsLogPipeline.CHANNEL_APP,
+        val channelBadge: String = DiagnosticsLogPipeline.BADGE_APP,
+        val redactedFormatted: String = text,
+        val rawFormatted: String = text,
     ) {
         val isWarn: Boolean get() = kind == DiagnosticsReport.LineKind.WARN
+
+        fun displayText(redact: Boolean): String = if (redact) redactedFormatted else rawFormatted
     }
 
     private val lock = Any()
@@ -72,17 +85,28 @@ internal class LiveLogBuffer(val maxLines: Int = DEFAULT_MAX_LINES) {
             pendingRaw.clear()
             epochBefore = clearEpoch
         }
-        val processed = ArrayList<Pair<String, DiagnosticsReport.LineKind>>(batch.size)
+        val processed = ArrayList<Pair<String, DiagnosticsLogPipeline.ParsedLine>>(batch.size)
         for (raw in batch) {
-            val redacted = DiagnosticsReport.redact(raw)
-            processed.add(redacted to DiagnosticsReport.classifyLine(redacted))
+            val redactedCompat = DiagnosticsReport.redact(raw)
+            val parsed = DiagnosticsLogPipeline.parseLine(raw, profiles, customTranslator)
+            processed.add(redactedCompat to parsed)
         }
         synchronized(lock) {
             if (clearEpoch != epochBefore) {
                 return cachedSnapshot
             }
-            for ((text, kind) in processed) {
-                entries.add(Entry(nextId++, text, kind))
+            for ((compatText, parsed) in processed) {
+                entries.add(
+                    Entry(
+                        id = nextId++,
+                        text = compatText,
+                        kind = parsed.kind,
+                        channelId = parsed.channelId,
+                        channelBadge = parsed.channelBadge,
+                        redactedFormatted = parsed.redactedFormatted,
+                        rawFormatted = parsed.rawFormatted,
+                    ),
+                )
             }
             val overflow = entries.size - maxLines
             if (overflow > 0) {
@@ -113,8 +137,8 @@ internal class LiveLogBuffer(val maxLines: Int = DEFAULT_MAX_LINES) {
     }
 
     companion object {
-        const val DEFAULT_MAX_LINES = 400
-        const val DEFAULT_TAIL_BYTES = 96 * 1024
+        const val DEFAULT_MAX_LINES = 600
+        const val DEFAULT_TAIL_BYTES = 128 * 1024
 
         /**
          * 从日志文件尾部截取最近 [maxLines] 行（[files] 按旧到新排列，和 [LogRecorder.logFiles] 一致）。

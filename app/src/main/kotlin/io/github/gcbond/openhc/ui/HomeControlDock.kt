@@ -53,6 +53,7 @@ import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.connection.ConnectionUiState
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.connection.VideoClarity
+import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.projection.ExtensionUiSnapshot
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.AudioPreferences
@@ -280,6 +281,7 @@ internal fun CockpitControlDock(
                             val next = !connectOnBt
                             connectOnBt = next
                             prefs.connectOnBluetooth = next
+                            Log.i("OpenHC-App", "首页快捷开关：自动连接手机改为 ${if (next) "开启" else "关闭"}")
                             (context.applicationContext as? OpenHcApp)?.wireless?.onConnectOnBluetoothChanged()
                         },
                         modifier = tileModifier(),
@@ -314,6 +316,7 @@ internal fun CockpitControlDock(
                         val next = !audioOn
                         audioOn = next
                         audioPrefs.enabled = next
+                        Log.i("OpenHC-App", "首页快捷开关：车机声音改为 ${if (next) "开启" else "关闭"}")
                         if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
                     },
                     modifier = tileModifier(),
@@ -341,6 +344,7 @@ internal fun CockpitControlDock(
                             val next = !fullScreenOn
                             fullScreenOn = next
                             appSettings.fullScreen = next
+                            Log.i("OpenHC-App", "首页快捷开关：全屏显示改为 ${if (next) "开启" else "关闭"}")
                             if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
                         },
                         modifier = tileModifier(),
@@ -359,6 +363,7 @@ internal fun CockpitControlDock(
                             val next = entries[(entries.indexOf(clarity) + 1) % entries.size]
                             clarity = next
                             clarityPrefs.clarity = next
+                            Log.i("OpenHC-App", "首页快捷开关：投屏清晰度改为 ${next.name}")
                             if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
                         },
                         modifier = tileModifier(),

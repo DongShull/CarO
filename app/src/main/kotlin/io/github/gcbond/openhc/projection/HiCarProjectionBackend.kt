@@ -6,6 +6,7 @@ import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.projection.api.ProjectionBackend
 import io.github.gcbond.openhc.projection.api.ProjectionBackendState
 import io.github.gcbond.openhc.projection.api.ProjectionInput
+import io.github.gcbond.openhc.projection.api.ProjectionLogProfile
 import io.github.gcbond.openhc.projection.api.ProjectionPhase
 import io.github.gcbond.openhc.projection.api.ProjectionProtocol
 import io.github.gcbond.openhc.projection.api.ProjectionTransport
@@ -103,12 +104,31 @@ internal class HiCarProjectionBackend(private val app: OpenHcApp) : ProjectionBa
     }
 
     companion object {
+        val LOG_PROFILE = ProjectionLogProfile(
+            channelId = "hicar",
+            badge = "HiCar",
+            tagPrefixes = setOf(
+                "OpenHC-Wired",
+                "OpenHC-Wireless",
+                "OpenHC-Connection",
+                "OpenHC-Audio",
+                "OpenHC-Video",
+                "OpenHC-Mic",
+                "OpenHC-Keys",
+                "OpenHC-LePair",
+                "OpenHC-CarHome",
+                "CarHotspotAuto",
+                "ScanPause",
+            ),
+        )
+
         val PROTOCOL = ProjectionProtocol(
             id = "hicar",
             displayName = "华为 HiCar",
             summary = "内置核心协议：支持华为与荣耀手机有线 USB 及无线投屏",
             transports = setOf(ProjectionTransport.WIRED, ProjectionTransport.WIRELESS),
             builtIn = true,
+            logProfile = LOG_PROFILE,
         )
     }
 }

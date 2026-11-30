@@ -13,7 +13,7 @@
 
     <string name="settings_diag_qr_button">扫码取日志</string>
     <string name="settings_diag_qr_title">手机扫码取日志</string>
-    <string name="settings_diag_qr_preparing">正在脱敏并打包最新诊断日志…</string>
+    <string name="settings_diag_qr_preparing">正在整理并打包最新诊断日志…</string>
     <string name="settings_diag_qr_guide">手机与车机连同一 Wi-Fi / 热点（或保持无线投屏）后，用相机或微信扫此二维码即可 1 秒下载完整日志。</string>
     <string name="settings_diag_qr_size_line">ZIP %1$s · TXT %2$s · 异常 %3$d 条</string>
     <string name="settings_diag_qr_waiting">等待手机扫码下载…</string>
@@ -26,10 +26,11 @@
     <string name="settings_diag_qr_fallback_export">导出到本地</string>
 
     <string name="settings_diag_live">实时日志</string>
-    <string name="settings_diag_live_hint">直接显示本应用最近的运行日志与系统报错（最多保留最近 %1$d 行），黄色行代表警告或错误。点击「扫码取日志」可让手机局域网直连秒下，点击「导出」可保存到「下载/OpenHC」；不含密码和密钥，蓝牙和网卡地址均已自动打码。「清屏」只清当前画面，不影响完整日志。</string>
+    <string name="settings_diag_live_hint">自动分离 App 运行日志与各协议连接日志（[App] / [HiCar] / [CarPlay] 等，最多保留最近 %1$d 行），并将常见英文底层日志解析为中文；点「眼睛」按钮可随时切换关键信息脱敏或查看原始日志（同步生效于导出与扫码取日志）。「清屏」只清当前画面，不影响完整日志。</string>
     <string name="settings_diag_live_loading">正在读取最近日志…</string>
     <string name="settings_diag_live_empty_summary">当前还没有日志，操作连接后会实时滚动显示</string>
     <string name="settings_diag_live_following">共 %1$d 行 · 自动跟随最新</string>
+    <string name="settings_diag_live_following_filtered">%1$s（%2$d / %3$d 行）· 自动跟随最新</string>
     <string name="settings_diag_live_following_warn">只看异常（%1$d / %2$d 行）· 自动跟随最新</string>
     <string name="settings_diag_live_scrolled_up">共 %1$d 行 · 已停在上方翻看</string>
     <string name="settings_diag_live_paused">已暂停刷新（共 %1$d 行）</string>
@@ -40,5 +41,11 @@
     <string name="settings_diag_live_resume">继续</string>
     <string name="settings_diag_live_clear">清屏</string>
     <string name="settings_diag_live_empty">暂无日志记录</string>
-    <string name="settings_diag_live_no_warn">最近 %1$d 行运行正常，没有警告或错误</string>
+    <string name="settings_diag_live_no_warn">当前筛选下共 %1$d 行运行正常，没有警告或错误</string>
+    <string name="settings_diag_live_channel_empty">「%1$s」暂无日志记录</string>
+    <string name="settings_diag_redact_on">已脱敏</string>
+    <string name="settings_diag_redact_off">原始日志</string>
+    <string name="settings_diag_redact_cd_on">日志脱敏已开启，点击切换为原始日志</string>
+    <string name="settings_diag_redact_cd_off">当前显示原始日志，点击开启关键信息脱敏</string>
+    <string name="settings_diag_channel_count">%1$s (%2$d)</string>
 </resources>

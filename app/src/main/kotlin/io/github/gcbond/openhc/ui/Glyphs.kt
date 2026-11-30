@@ -69,6 +69,21 @@ internal object Glyphs {
     val Ethernet by lazy { stroke("ethernet", "M9 3h6v5H9z M12 8v4 M5 12h14 M5 12v4 M19 12v4 M3 16h4v5H3z M17 16h4v5h-4z") }
     /** 通用已联网地球图标。 */
     val Globe by lazy { stroke("globe", "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M3 12h18 M12 3a13 13 0 0 1 0 18 M12 3a13 13 0 0 0 0 18") }
+    /** 眼睛图标（脱敏关闭：查看原始日志）。 */
+    val Eye by lazy {
+        stroke(
+            "eye",
+            "M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z",
+        )
+    }
+    /** 带斜线眼睛图标（脱敏开启：隐藏关键敏感信息）。 */
+    val EyeOff by lazy {
+        stroke(
+            "eye_off",
+            "M3 3l18 18 M10.6 10.6a2.5 2.5 0 0 0 2.8 2.8 M9.9 5.3A10.7 10.7 0 0 1 12 5.5c6.2 0 10 6.5 10 6.5a18 18 0 0 1-3.4 4.2 " +
+                "M6.4 6.6C4 8.3 2 12 2 12s3.8 6.5 10 6.5c1.5 0 2.9-.3 4.2-.9",
+        )
+    }
 
     private fun stroke(name: String, path: String): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)

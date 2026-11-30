@@ -12,8 +12,11 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.IdentityLoader
+import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.connection.DeviceInfo
 import io.github.gcbond.openhc.connection.UsbAutoConnect
+import io.github.gcbond.openhc.projection.HiCarProjectionBackend
+import io.github.gcbond.openhc.projection.api.ProjectionLogProfile
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootStart
@@ -26,6 +29,7 @@ import java.io.Writer
 import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
+import java.util.LinkedHashMap
 import java.util.Locale
 
 /**
@@ -48,7 +52,7 @@ internal object DiagnosticsExport {
         class Failed(val reason: String) : Result()
     }
 
-    /** 供局域网扫码下载与系统分享复用的脱敏诊断快照（txt + zip，均存在私有缓存目录，用完自动清理）。 */
+    /** 供局域网扫码下载与系统分享复用的诊断快照（txt + zip，均存在私有缓存目录，用完自动清理）。 */
     data class ReportSnapshot(
         val txtFileName: String,
         val zipFileName: String,
@@ -59,15 +63,20 @@ internal object DiagnosticsExport {
         val warningCount: Int,
         val txtBytes: Long,
         val zipBytes: Long,
+        val redacted: Boolean = true,
     )
 
-    fun export(context: Context): Result {
+    fun export(context: Context, redact: Boolean = true): Result {
         val app = context.applicationContext ?: context
         LogRecorder.flush()
         val now = Date()
         val name = DiagnosticsReport.fileName(SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(now))
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) saveToDownloads(app, name, now) else saveToAppFolder(app, name, now)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                saveToDownloads(app, name, now, redact)
+            } else {
+                saveToAppFolder(app, name, now, redact)
+            }
         } catch (e: IOException) {
             Result.Failed(describe(e))
         } catch (e: RuntimeException) {
@@ -76,11 +85,11 @@ internal object DiagnosticsExport {
     }
 
     /**
-     * 在私有 `cache/diag-share/` 生成一份最新脱敏诊断报告（`.txt` + `.zip`），并顺带统计最近异常行供扫码页预览。
+     * 在私有 `cache/diag-share/` 生成一份最新诊断报告（`.txt` + `.zip`），并顺带统计最近异常行供扫码页预览。
      * 阻塞 IO，请在后台线程调用。
      */
     @Throws(IOException::class)
-    fun buildShareSnapshot(context: Context): ReportSnapshot {
+    fun buildShareSnapshot(context: Context, redact: Boolean = true): ReportSnapshot {
         val app = context.applicationContext ?: context
         LogRecorder.flush()
         val now = Date()
@@ -93,15 +102,15 @@ internal object DiagnosticsExport {
         cleanupDirectory(dir)
         val txtFile = File(dir, txtName)
         val zipFile = File(dir, zipName)
-        val factsList = facts(app, now)
+        val factsList = facts(app, now, redact)
         val recentWarnings = ArrayDeque<String>(MAX_PREVIEW_WARNINGS)
         var warningCount = 0
         FileOutputStream(txtFile).use { out ->
-            writeReport(app, out, factsList) { redacted ->
-                if (DiagnosticsReport.classifyLine(redacted) == DiagnosticsReport.LineKind.WARN) {
+            writeReport(app, out, factsList, redact) { parsed, formatted ->
+                if (parsed.kind == DiagnosticsReport.LineKind.WARN) {
                     warningCount++
                     if (recentWarnings.size >= MAX_PREVIEW_WARNINGS) recentWarnings.removeFirst()
-                    recentWarnings.addLast(redacted)
+                    recentWarnings.addLast(formatted)
                 }
             }
         }
@@ -116,6 +125,7 @@ internal object DiagnosticsExport {
             warningCount = warningCount,
             txtBytes = txtFile.length(),
             zipBytes = zipFile.length(),
+            redacted = redact,
         )
     }
 
@@ -166,7 +176,7 @@ internal object DiagnosticsExport {
     }
 
     @TargetApi(Build.VERSION_CODES.Q)
-    private fun saveToDownloads(app: Context, name: String, now: Date): Result {
+    private fun saveToDownloads(app: Context, name: String, now: Date, redact: Boolean): Result {
         val resolver = app.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -178,7 +188,7 @@ internal object DiagnosticsExport {
             ?: return Result.Failed("系统不让在「下载」里建文件")
         try {
             val out = resolver.openOutputStream(uri) ?: throw IOException("打不开要写的文件")
-            out.use { writeReport(app, it, facts(app, now)) }
+            out.use { writeReport(app, it, facts(app, now, redact), redact) }
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
@@ -189,40 +199,99 @@ internal object DiagnosticsExport {
         return Result.Saved("下载/${DiagnosticsReport.FOLDER}/$name")
     }
 
-    private fun saveToAppFolder(app: Context, name: String, now: Date): Result {
+    private fun saveToAppFolder(app: Context, name: String, now: Date, redact: Boolean): Result {
         val base = app.getExternalFilesDir(null) ?: return Result.Failed("读不到存储（可能没挂载）")
         val dir = File(base, DiagnosticsReport.FOLDER)
         if (!dir.isDirectory && !dir.mkdirs()) return Result.Failed("建不了文件夹 ${dir.absolutePath}")
         val file = File(dir, name)
-        FileOutputStream(file).use { writeReport(app, it, facts(app, now)) }
+        FileOutputStream(file).use { writeReport(app, it, facts(app, now, redact), redact) }
         return Result.Saved(file.absolutePath)
+    }
+
+    private fun resolveLogProfiles(app: Context): Pair<List<ProjectionLogProfile>, ((String, String, String) -> String?)?> {
+        val registry = (app as? OpenHcApp)?.projectionRegistryIfCreated
+        return if (registry != null) {
+            registry.logProfiles() to registry::translateProtocolLog
+        } else {
+            listOf(HiCarProjectionBackend.LOG_PROFILE) to null
+        }
     }
 
     private fun writeReport(
         app: Context,
         out: OutputStream,
         factsList: List<Pair<String, String>>,
-        onLogLine: ((String) -> Unit)? = null,
+        redact: Boolean,
+        onLogLine: ((DiagnosticsLogPipeline.ParsedLine, String) -> Unit)? = null,
     ) {
+        val (profiles, translator) = resolveLogProfiles(app)
         val writer = out.bufferedWriter(Charsets.UTF_8)
         writer.write(DiagnosticsReport.header(factsList))
-        LogRecorder.crashFile()?.let {
+        LogRecorder.crashFile()?.let { crash ->
             writer.write(DiagnosticsReport.section("上次崩溃的记录"))
-            copy(it, writer, onLogLine)
+            streamFiltered(crash, writer, profiles, translator, redact, predicate = { true }, onLogLine = onLogLine)
         }
         val logs = LogRecorder.logFiles()
-        writer.write(DiagnosticsReport.section(if (logs.isEmpty()) "运行日志（没有记录：可能这台车机不让本应用读日志）" else "运行日志（旧的在前）"))
-        for (file in logs) copy(file, writer, onLogLine)
+        if (logs.isEmpty()) {
+            writer.write(DiagnosticsReport.section("运行日志（没有记录：可能这台车机不让本应用读日志）"))
+            writer.flush()
+            return
+        }
+
+        val connCounts = LinkedHashMap<String, Int>()
+        writer.write(DiagnosticsReport.section("App 运行日志（软件启动、界面、设置、权限与系统事件，旧的在前）"))
+        for (file in logs) {
+            file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                for (line in lines) {
+                    val parsed = DiagnosticsLogPipeline.parseLine(line, profiles, translator)
+                    if (parsed.isConnectionLog) {
+                        connCounts[parsed.channelBadge] = (connCounts[parsed.channelBadge] ?: 0) + 1
+                    } else {
+                        val formatted = parsed.formatted(redact)
+                        onLogLine?.invoke(parsed, formatted)
+                        writer.write(formatted)
+                        writer.write("\n")
+                    }
+                }
+            }
+        }
+
+        if (connCounts.isEmpty()) {
+            writer.write(DiagnosticsReport.section("连接日志（暂无投屏协议连接记录）"))
+        } else {
+            val summary = connCounts.entries.joinToString(" / ") { "${it.key} ${it.value} 行" }
+            writer.write(DiagnosticsReport.section("连接日志（$summary，旧的在前）"))
+            for (file in logs) {
+                streamFiltered(
+                    file = file,
+                    writer = writer,
+                    profiles = profiles,
+                    translator = translator,
+                    redact = redact,
+                    predicate = { it.isConnectionLog },
+                    onLogLine = onLogLine,
+                )
+            }
+        }
         writer.flush()
     }
 
-    /** 逐行抄进导出文件，抄的时候遮掉完整地址（[DiagnosticsReport.redact]）。 */
-    private fun copy(file: File, writer: Writer, onLogLine: ((String) -> Unit)? = null) {
+    private fun streamFiltered(
+        file: File,
+        writer: Writer,
+        profiles: List<ProjectionLogProfile>,
+        translator: ((String, String, String) -> String?)?,
+        redact: Boolean,
+        predicate: (DiagnosticsLogPipeline.ParsedLine) -> Boolean,
+        onLogLine: ((DiagnosticsLogPipeline.ParsedLine, String) -> Unit)? = null,
+    ) {
         file.bufferedReader(Charsets.UTF_8).useLines { lines ->
             for (line in lines) {
-                val redacted = DiagnosticsReport.redact(line)
-                onLogLine?.invoke(redacted)
-                writer.write(redacted)
+                val parsed = DiagnosticsLogPipeline.parseLine(line, profiles, translator)
+                if (!predicate(parsed)) continue
+                val formatted = parsed.formatted(redact)
+                onLogLine?.invoke(parsed, formatted)
+                writer.write(formatted)
                 writer.write("\n")
             }
         }
@@ -239,20 +308,33 @@ internal object DiagnosticsExport {
         }
     }
 
-    private fun facts(app: Context, now: Date): List<Pair<String, String>> {
+    private fun facts(app: Context, now: Date, redact: Boolean): List<Pair<String, String>> {
         val sdk = Build.VERSION.SDK_INT
+        val appSettings = AppSettings(app)
         val wireless = WirelessPreferences(app)
         val metrics = app.resources.displayMetrics
         val missing = WirelessPermissions.missing(sdk) { app.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        val canInstallUnknown = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { app.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        } else {
+            true
+        }
+        val extSummary = (app as? OpenHcApp)?.projectionRegistryIfCreated?.extensions?.value
+            ?.joinToString("、") {
+                "${it.protocol.displayName}（${if (it.enabled) "开" else "关"}，凭据${if (it.credentialsReady) "就绪" else "缺失"}）"
+            }?.ifEmpty { "无" } ?: "未加载"
         return listOf(
             "导出时间" to SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(now),
+            "隐私脱敏" to if (redact) "已开启（MAC / IP / Wi-Fi / 密钥 / 手机号已打码）" else "已关闭（原始日志，请注意保护隐私）",
             "OpenHC" to "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}）",
             "构建配置" to BuildConfig.BUILD_FEATURES,
             "系统" to "Android ${Build.VERSION.RELEASE}（API $sdk）",
             "车机" to "${Build.MANUFACTURER} / ${Build.BRAND} / ${Build.MODEL}（${Build.DEVICE}，${Build.HARDWARE}）",
             "固件" to Build.DISPLAY,
             "屏幕" to "${metrics.widthPixels}x${metrics.heightPixels}，${metrics.densityDpi} dpi",
-            "界面大小" to "${AppSettings(app).uiScalePercent}%",
+            "界面大小" to "${appSettings.uiScalePercent}%",
+            "默认启动协议" to appSettings.defaultProtocolId,
+            "已注册扩展协议" to extSummary,
             "连接参数" to if (IdentityLoader.load(app) is IdentityLoader.Result.Loaded) "已带" else "缺",
             "系统读得到车机蓝牙地址" to yesNo(DeviceInfo.systemBluetoothAddress(app) != null),
             "只用数据线连接" to yesNo(wireless.wiredOnly),
@@ -268,6 +350,7 @@ internal object DiagnosticsExport {
             "插线时不再弹窗" to yesNo(UsbAutoConnect.isEnabled(app)),
             "开机自动打开" to yesNo(BootStart.isEnabled(app)),
             "悬浮窗权限" to yesNo(BootStart.canDrawOverlays(app)),
+            "安装未知应用权限" to yesNo(canInstallUnknown),
             "无线缺的权限" to if (missing.isEmpty()) "无" else missing.joinToString("、") { it.substringAfterLast('.') },
         )
     }

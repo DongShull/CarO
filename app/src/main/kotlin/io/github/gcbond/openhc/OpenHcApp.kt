@@ -1,13 +1,20 @@
 package io.github.gcbond.openhc
 
 import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
 import io.github.gcbond.openhc.connection.ConnectionController
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.diagnostics.LogRecorder
+import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.projection.ProjectionRegistry
+import io.github.gcbond.openhc.settings.AppSettings
+import io.github.gcbond.openhc.settings.AudioPreferences
+import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.ProjectionSurfacer
 import io.github.gcbond.openhc.wireless.LePairingNames
+import io.github.gcbond.openhc.wireless.WirelessPermissions
 import io.github.gcbond.openhc.wifi.CarHotspotAuto
 import io.github.gcbond.openhc.wifi.ScanPause
 import io.github.gcbond.openhc.wifi.createCarHotspotAuto
@@ -96,6 +103,12 @@ class OpenHcApp : Application() {
         super.onCreate()
         // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)
+        Log.i(
+            TAG,
+            "应用冷启动：OpenHC ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}），" +
+                "系统 Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}），" +
+                "机型 ${Build.MANUFACTURER} ${Build.MODEL}，构建：${BuildConfig.BUILD_FEATURES}",
+        )
         registerActivityLifecycleCallbacks(uiVisibility)
         // 启动恢复检查、身份参数缓存预读与曲线预计算全部挪到后台守护线程，不阻塞主线程冷启动首帧。
         Thread({
@@ -103,16 +116,50 @@ class OpenHcApp : Application() {
                 // 「补全手机蓝牙配对」上次没改回去的车机蓝牙名称（进程中途没了）：现在改回去，蓝牙关着就等它打开。
                 LePairingNames.restoreIfNeeded(this, "应用启动")
                 recoverAdbSwitchesIfNeeded("应用启动")
-                IdentityLoader.load(this)
-                projectionRegistry
+                val identity = IdentityLoader.load(this)
+                val reg = projectionRegistry
                 io.github.gcbond.openhc.core.auth.KotlinAccessoryAuthenticator.warmUp()
-            } catch (_: Throwable) {
-                // 预热或恢复异常不影响后续连接。
+                logStartupSnapshot(identity is IdentityLoader.Result.Loaded, reg)
+            } catch (t: Throwable) {
+                Log.w(TAG, "启动预热或状态恢复异常：${t.javaClass.simpleName}：${t.message}")
             }
         }, "OpenHC-StartupWarmUp").apply { isDaemon = true }.start()
     }
 
+    private fun logStartupSnapshot(identityLoaded: Boolean, registry: ProjectionRegistry) {
+        val sdk = Build.VERSION.SDK_INT
+        val metrics = resources.displayMetrics
+        val appSettings = AppSettings(this)
+        val wirelessPrefs = WirelessPreferences(this)
+        val audioPrefs = AudioPreferences(this)
+        val missingPerms = WirelessPermissions.missing(sdk) {
+            checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+        }
+        val canInstallUnknown = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        } else {
+            true
+        }
+        val extSummary = registry.extensions.value.joinToString("、") {
+            "${it.protocol.displayName}(${if (it.enabled) "开" else "关"},凭据=${if (it.credentialsReady) "就绪" else "缺失"})"
+        }.ifEmpty { "无" }
+        Log.i(
+            TAG,
+            "启动配置快照：屏幕=${metrics.widthPixels}x${metrics.heightPixels}@${metrics.densityDpi}dpi，" +
+                "默认协议=${appSettings.defaultProtocolId}，缩放=${appSettings.uiScalePercent}%，全屏=${appSettings.fullScreen}，" +
+                "声音=${audioPrefs.enabled}，麦克风=${audioPrefs.micEnabled}，自动回连=${wirelessPrefs.connectOnBluetooth}，" +
+                "日志脱敏=${appSettings.redactLogs}，身份参数=${if (identityLoaded) "已加载" else "缺失"}",
+        )
+        Log.i(
+            TAG,
+            "启动权限与扩展：开机自启=${BootStart.isEnabled(this)}，悬浮窗=${BootStart.canDrawOverlays(this)}，" +
+                "未知来源安装=$canInstallUnknown，扩展协议=$extSummary，" +
+                "无线缺权限=${if (missingPerms.isEmpty()) "无" else missingPerms.joinToString("、") { it.substringAfterLast('.') }}",
+        )
+    }
+
     private companion object {
+        const val TAG = "OpenHC-App"
         /** 有线还没接上手机的阶段：准备中、等插线。 */
         val WIRED_WAITING_PHASES = setOf(Phase.PREPARING, Phase.WAITING_FOR_PHONE)
     }

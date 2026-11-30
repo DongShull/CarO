@@ -29,6 +29,7 @@ import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.projection.api.ProjectionBackend
 import io.github.gcbond.openhc.projection.api.ProjectionBackendState
 import io.github.gcbond.openhc.projection.api.ProjectionInput
+import io.github.gcbond.openhc.projection.api.ProjectionLogProfile
 import io.github.gcbond.openhc.projection.api.ProjectionModeOption
 import io.github.gcbond.openhc.projection.api.ProjectionPhase
 import io.github.gcbond.openhc.projection.api.ProjectionProtocol
@@ -567,12 +568,24 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         private const val DEFAULT_WIDTH = 1280
         private const val DEFAULT_HEIGHT = 720
 
+        val LOG_PROFILE = ProjectionLogProfile(
+            channelId = "carplay",
+            badge = "CarPlay",
+            tagPrefixes = setOf(
+                "OpenHC-CarPlay",
+                "xcertplay",
+                "DiPlay",
+                "Ch341UsbHost",
+            ),
+        )
+
         val PROTOCOL = ProjectionProtocol(
             id = "carplay",
             displayName = "苹果 CarPlay",
             summary = "可插拔扩展模块：支持 iPhone 无线（Wi-Fi 直连 / 热点）与有线 USB 原生 CarPlay，随时可熔断或切割",
             transports = setOf(ProjectionTransport.WIRELESS, ProjectionTransport.WIRED),
             builtIn = false,
+            logProfile = LOG_PROFILE,
         )
     }
 }

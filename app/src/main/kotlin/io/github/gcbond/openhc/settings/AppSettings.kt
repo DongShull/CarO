@@ -111,6 +111,11 @@ class AppSettings(context: Context) {
         get() = prefs.getString(KEY_DEFAULT_PROTOCOL, DEFAULT_PROTOCOL_HICAR)?.takeIf { it.isNotBlank() } ?: DEFAULT_PROTOCOL_HICAR
         set(value) = prefs.edit { putString(KEY_DEFAULT_PROTOCOL, value.ifBlank { DEFAULT_PROTOCOL_HICAR }) }
 
+    /** 诊断日志关键信息脱敏开关（默认开：遮蔽 MAC、IP、SSID、密钥、序列号等；关闭时查看/导出原始日志）。 */
+    var redactLogs: Boolean
+        get() = prefs.getBoolean(KEY_REDACT_LOGS, true)
+        set(value) = prefs.edit { putBoolean(KEY_REDACT_LOGS, value) }
+
     companion object {
         const val THEME_AUTO = 0
         const val THEME_LIGHT = 1
@@ -129,5 +134,6 @@ class AppSettings(context: Context) {
         private const val KEY_LAST_LAT_BITS = "solar_last_lat_bits"
         private const val KEY_LAST_LON_BITS = "solar_last_lon_bits"
         private const val KEY_DEFAULT_PROTOCOL = "default_protocol_id"
+        private const val KEY_REDACT_LOGS = "diagnostics_redact_logs"
     }
 }

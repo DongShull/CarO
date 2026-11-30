@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.projection.HiCarProjectionBackend
 import io.github.gcbond.openhc.settings.AppSettings
 
@@ -48,6 +49,7 @@ internal fun ExtensionsSettingsSection() {
                 val chosen = protocolChoices.getOrNull(idx)?.first ?: return@ChoiceRow
                 defaultProtocolId = chosen
                 appSettings.defaultProtocolId = chosen
+                Log.i("OpenHC-App", "设置变更：默认启动协议改为 $chosen")
             }
         }
     }
@@ -70,6 +72,7 @@ internal fun ExtensionsSettingsSection() {
                 },
                 noteWarn = !item.credentialsReady,
             ) { checked ->
+                Log.i("OpenHC-App", "设置变更：扩展协议 ${item.protocol.displayName} 开关设为 ${if (checked) "开启" else "关闭"}")
                 registry.setExtensionEnabled(item.protocol.id, checked)
                 if (!checked && appSettings.defaultProtocolId == item.protocol.id) {
                     appSettings.defaultProtocolId = HiCarProjectionBackend.PROTOCOL.id
@@ -85,7 +88,10 @@ internal fun ExtensionsSettingsSection() {
                     options = modes.map { it.label },
                     selected = selectedIdx,
                 ) { idx ->
-                    modes.getOrNull(idx)?.let { registry.selectExtensionMode(item.protocol.id, it.id) }
+                    modes.getOrNull(idx)?.let { mode ->
+                        Log.i("OpenHC-App", "设置变更：${item.protocol.displayName} 连接方式改为 ${mode.label}（${mode.id}）")
+                        registry.selectExtensionMode(item.protocol.id, mode.id)
+                    }
                 }
             }
             GroupRow {
