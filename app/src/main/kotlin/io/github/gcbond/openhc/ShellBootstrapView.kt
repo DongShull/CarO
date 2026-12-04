@@ -17,6 +17,7 @@ import android.widget.TextView
 import io.github.gcbond.openhc.host.HotPatchModuleUi
 import io.github.gcbond.openhc.host.HotPatchUiState
 import io.github.gcbond.openhc.host.R
+import io.github.gcbond.openhc.host.formatPatchVersion
 import io.github.gcbond.openhc.hotpatch.HotPatchManager
 import io.github.gcbond.openhc.net.HostNetworkKind
 import io.github.gcbond.openhc.net.HostNetworkMonitor
@@ -385,7 +386,7 @@ internal class ShellBootstrapView(
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
             val name = TextView(context).apply {
-                val verTag = mod.remoteVersion?.let { " · v$it" }.orEmpty()
+                val verTag = mod.remoteVersion?.let { " · ${formatPatchVersion(it)}" }.orEmpty()
                 text = moduleTitle(mod.module) + (if (isUi) "（必选）" else "（按需）") + verTag
                 textSize = 14f
                 setTypeface(Typeface.DEFAULT_BOLD)

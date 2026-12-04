@@ -96,7 +96,7 @@ private class CarOHiCarRuntime(private val host: CarOShellHost) : HiCarRuntime {
             }
 
             override fun stop() {
-                session.close()
+                session.close("宿主关闭")
             }
         }
     }

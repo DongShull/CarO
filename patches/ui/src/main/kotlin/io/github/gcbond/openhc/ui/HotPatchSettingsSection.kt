@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gcbond.openhc.host.CarOHostLocator
 import io.github.gcbond.openhc.host.R
 import io.github.gcbond.openhc.host.HotPatchModuleUi
+import io.github.gcbond.openhc.host.formatPatchVersion
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.settings.AppSettings
 
@@ -249,8 +250,8 @@ private fun HotPatchModuleRow(
         mod.canUpdate -> stringResource(R.string.hotpatch_badge_updatable) to BadgeTone.ACCENT
         else -> stringResource(R.string.hotpatch_badge_active) to BadgeTone.POSITIVE
     }
-    val localVer = if (mod.activeVersion > 0) "v${mod.activeVersion}" else stringResource(R.string.hotpatch_version_builtin)
-    val remoteVer = mod.remoteVersion?.let { "v$it" } ?: stringResource(R.string.hotpatch_version_none)
+    val localVer = if (mod.activeVersion > 0) formatPatchVersion(mod.activeVersion) else stringResource(R.string.hotpatch_version_builtin)
+    val remoteVer = mod.remoteVersion?.let { formatPatchVersion(it) } ?: stringResource(R.string.hotpatch_version_none)
 
     GroupRow(spacing = 8.dp) {
         Row(

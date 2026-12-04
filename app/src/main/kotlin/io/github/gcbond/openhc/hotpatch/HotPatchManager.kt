@@ -18,6 +18,7 @@ import io.github.gcbond.openhc.host.HiCarRuntimeProvider
 import io.github.gcbond.openhc.host.HotPatchHostBridge
 import io.github.gcbond.openhc.host.HotPatchModuleUi
 import io.github.gcbond.openhc.host.HotPatchUiState
+import io.github.gcbond.openhc.host.formatPatchVersion
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.projection.api.ProjectionExtensionProvider
 import io.github.gcbond.openhc.settings.AppSettings
@@ -85,7 +86,7 @@ internal class HotPatchManager(private val app: OpenHcApp) : HotPatchHostBridge 
                 loadedModules[mod.module] = loaded
                 slotStore.markModuleHealthy(mod.module)
             } catch (t: Throwable) {
-                Log.w(TAG, "加载热更模块 ${mod.module} v${rec.patchVersion} 失败（已隔离，看门狗已记账）：${t.javaClass.simpleName}：${t.message}")
+                Log.w(TAG, "加载热更模块 ${mod.module} ${formatPatchVersion(rec.patchVersion)} 失败（已隔离，看门狗已记账）：${t.javaClass.simpleName}：${t.message}")
             }
         }
 
@@ -277,7 +278,7 @@ internal class HotPatchManager(private val app: OpenHcApp) : HotPatchHostBridge 
                     installedVersions[manifest.module] = manifest.patchVersion
                     Log.i(
                         TAG,
-                        "模块 ${manifest.module} v${manifest.patchVersion} 已写入非活动槽（立即切槽=$activateNow，投屏活跃=${safety.projectionActive}）",
+                        "模块 ${manifest.module} ${formatPatchVersion(manifest.patchVersion)} 已写入非活动槽（立即切槽=$activateNow，投屏活跃=${safety.projectionActive}）",
                     )
                 }
 
@@ -387,10 +388,11 @@ internal class HotPatchManager(private val app: OpenHcApp) : HotPatchHostBridge 
         rebuildModuleList()
         if (rolled != null) {
             val ver = rolled.activeRecord?.patchVersion ?: 0
-            Log.i(TAG, "用户手动回滚模块 $moduleId 至 ${rolled.activeSlot?.dirName}（v$ver）")
+            val verLabel = formatPatchVersion(ver)
+            Log.i(TAG, "用户手动回滚模块 $moduleId 至 ${rolled.activeSlot?.dirName}（$verLabel）")
             _state.update {
                 it.copy(
-                    notice = "已将模块 $moduleId 切回上一稳定槽（v$ver），下次重启生效",
+                    notice = "已将模块 $moduleId 切回上一稳定槽（$verLabel），下次重启生效",
                     noticeWarn = false,
                     pendingColdRestart = true,
                 )
@@ -475,10 +477,14 @@ internal class HotPatchManager(private val app: OpenHcApp) : HotPatchHostBridge 
             val isLoaded = isModuleLoaded(id)
             val statusText = when {
                 local?.disabledByRemote == true -> "已被云端紧急停用"
-                pendingVer != null -> "新版本 v$pendingVer 已就绪，重启后立即生效"
-                canUpdate && remote != null -> if (activeVer == 0) "尚未安装，可按需下载 v${remote.patchVersion}" else "可热更至 v${remote.patchVersion}（免重装）"
+                pendingVer != null -> "新版本 ${formatPatchVersion(pendingVer)} 已就绪，重启后立即生效"
+                canUpdate && remote != null -> if (activeVer == 0) {
+                    "尚未安装，可按需下载 ${formatPatchVersion(remote.patchVersion)}"
+                } else {
+                    "可热更至 ${formatPatchVersion(remote.patchVersion)}（免重装）"
+                }
                 elig is HotPatchPolicy.Eligibility.Blocked -> elig.reason
-                activeVer > 0 -> "当前运行热更补丁 v$activeVer（$activeSlotLabel）"
+                activeVer > 0 -> "当前运行热更补丁 ${formatPatchVersion(activeVer)}（$activeSlotLabel）"
                 else -> "尚未安装，可按需从云端下载"
             }
             HotPatchModuleUi(

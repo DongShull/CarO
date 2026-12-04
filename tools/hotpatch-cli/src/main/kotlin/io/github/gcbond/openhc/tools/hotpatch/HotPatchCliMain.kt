@@ -167,9 +167,28 @@ private fun cmdDiff(opts: Map<String, String>) {
 private fun cmdCatalog(opts: Map<String, String>) {
     val metaFiles = req(opts, "metas").split(',').map { File(it.trim()) }.filter { it.isFile }
     val out = File(req(opts, "out"))
-    val patches = metaFiles.map { HotPatchJson.parseManifest(it.readText(Charsets.UTF_8)) }
-    val disabled = opts["disabled-modules"]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
-    val revoked = opts["revoked-keys"]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+    val baseCatalog = opts["base-catalog"]?.let(::File)?.takeIf { it.isFile }?.let { file ->
+        runCatching { HotPatchJson.parseCatalog(file.readText(Charsets.UTF_8)) }.getOrNull()
+    }
+    val byModule = LinkedHashMap<String, HotPatchManifest>()
+    if (baseCatalog != null) {
+        for (existing in baseCatalog.patches) {
+            val prev = byModule[existing.module]
+            if (prev == null || existing.patchVersion > prev.patchVersion) {
+                byModule[existing.module] = existing
+            }
+        }
+    }
+    for (file in metaFiles) {
+        val manifest = HotPatchJson.parseManifest(file.readText(Charsets.UTF_8))
+        byModule[manifest.module] = manifest
+    }
+    val moduleOrder = mapOf("ui" to 0, "hicar" to 1, "carplay" to 2, "carlink" to 3)
+    val patches = byModule.values.sortedWith(compareBy<HotPatchManifest>({ moduleOrder[it.module.lowercase()] ?: 10 }, { it.module }))
+    val disabled = opts["disabled-modules"]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+        ?: baseCatalog?.disabledModules.orEmpty()
+    val revoked = opts["revoked-keys"]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+        ?: baseCatalog?.revokedKeys.orEmpty()
     val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
     val catalog = HotPatchCatalog(
         schemaVersion = 1,
@@ -180,7 +199,8 @@ private fun cmdCatalog(opts: Map<String, String>) {
     )
     out.parentFile?.mkdirs()
     out.writeText(HotPatchJson.encodeCatalog(catalog), Charsets.UTF_8)
-    println("已生成清单：${out.absolutePath}（共 ${patches.size} 个模块补丁）")
+    val preserved = if (baseCatalog != null) "（合并线上既有模块清单）" else ""
+    println("已生成清单：${out.absolutePath}（共 ${patches.size} 个模块补丁$preserved）")
 }
 
 private fun cmdVerify(opts: Map<String, String>) {

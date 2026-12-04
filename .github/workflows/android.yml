@@ -36,10 +36,14 @@ on:
         required: false
         default: false
       hotpatch_only:
-        description: "纯热更发版模式（只构建签发 .hcp/.hcd 补丁与 patches-catalog.json，不覆盖 APK 与 latest.json）"
+        description: "纯热更发版模式（不勾时推送 main 也会按改动目录自动识别纯热更；勾选则强制只签发补丁包）"
         type: boolean
         required: false
         default: false
+      patch_modules:
+        description: "可选（配合纯热更）：指定重编模块（如 ui / hicar / carplay / ui,carplay / auto / all，留空默认 all）"
+        required: false
+        default: ""
       beta_coexist:
         description: "打成「OpenHC Beta」共存测试包（独立包名 .beta，可与车机稳定版同装不覆盖）"
         type: boolean
@@ -105,6 +109,8 @@ jobs:
       should_publish: ${{ steps.cfg.outputs.should_publish }}
       should_sync_gitee: ${{ steps.cfg.outputs.should_sync_gitee }}
       hotpatch_only: ${{ steps.cfg.outputs.hotpatch_only }}
+      target_patch_modules: ${{ steps.cfg.outputs.target_patch_modules }}
+      scope_reason: ${{ steps.cfg.outputs.scope_reason }}
       artifact_name: ${{ steps.cfg.outputs.artifact_name }}
       mapping_artifact_name: ${{ steps.cfg.outputs.mapping_artifact_name }}
     steps:
@@ -139,6 +145,25 @@ jobs:
             --mode resolve \
             --tag-override "$TAG_OVERRIDE"
 
+      - name: 按改动目录自动识别发布范围（全量壳 vs 单/多模块纯热更）
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_HOTPATCH_ONLY: ${{ inputs.hotpatch_only }}
+          INPUT_PATCH_MODULES: ${{ inputs.patch_modules }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
+          GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
+        run: |
+          set -euo pipefail
+          PREV_CATALOG_URL="https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/raw/main/patches/patches-catalog.json?t=$(date +%s)"
+          python3 tools/detect_release_scope.py \
+            --event-name "$EVENT_NAME" \
+            --ref-type "$REF_TYPE" \
+            --manual-hotpatch-only "$INPUT_HOTPATCH_ONLY" \
+            --manual-patch-modules "$INPUT_PATCH_MODULES" \
+            --prev-catalog-url "$PREV_CATALOG_URL"
+
       - name: 解析网页动态打包参数
         id: cfg
         env:
@@ -148,7 +173,9 @@ jobs:
           BASE_REL_NAME: ${{ steps.ver.outputs.release_apk_name }}
           BASE_DBG_NAME: ${{ steps.ver.outputs.debug_apk_name }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
-          INPUT_HOTPATCH_ONLY: ${{ inputs.hotpatch_only }}
+          AUTO_HOTPATCH_ONLY: ${{ steps.scope.outputs.auto_hotpatch_only }}
+          TARGET_PATCH_MODULES: ${{ steps.scope.outputs.target_patch_modules }}
+          SCOPE_REASON: ${{ steps.scope.outputs.scope_reason }}
           INPUT_BETA: ${{ inputs.beta_coexist }}
           INPUT_UPDATER: ${{ inputs.include_updater }}
           VAR_UPDATER: ${{ vars.OPENHC_INCLUDE_UPDATER }}
@@ -165,11 +192,10 @@ jobs:
         run: |
           set -euo pipefail
           DRY_RUN="false"
-          HOTPATCH_ONLY="false"
+          HOTPATCH_ONLY="${AUTO_HOTPATCH_ONLY:-false}"
           BETA_COEXIST="false"
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             [ "$INPUT_DRY_RUN" = "true" ] && DRY_RUN="true"
-            [ "$INPUT_HOTPATCH_ONLY" = "true" ] && HOTPATCH_ONLY="true"
             [ "$INPUT_BETA" = "true" ] && BETA_COEXIST="true"
           fi
 
@@ -253,8 +279,8 @@ jobs:
           EXT_ZH=$([ -n "$ENABLED_EXTENSIONS" ] && echo "$ENABLED_EXTENSIONS" || echo "全模块按需热更(零内嵌)")
           BETA_ZH=$([ "$BETA_COEXIST" = "true" ] && echo "开(.beta)" || echo "关")
           FB_ZH=$([ -n "$FEEDBACK_FORM_URL" ] && echo "已配置" || echo "未配置")
-          MODE_ZH=$(if [ "$DRY_RUN" = "true" ]; then echo "仅演练出包"; elif [ "$HOTPATCH_ONLY" = "true" ]; then echo "纯热更补丁发版"; else echo "正常全量发布"; fi)
-          SUMMARY="模式=${MODE_ZH} · 应用内更新=${UPD_ZH} · 开源致谢=${CRD_ZH} · 扩展协议=${EXT_ZH} · Beta共存=${BETA_ZH} · 反馈表=${FB_ZH} · 代理=${UPDATE_PROXY_ORIGIN}"
+          MODE_ZH=$(if [ "$DRY_RUN" = "true" ]; then echo "仅演练出包"; elif [ "$HOTPATCH_ONLY" = "true" ]; then echo "纯热更补丁发版(${TARGET_PATCH_MODULES})"; else echo "正常全量发布"; fi)
+          SUMMARY="模式=${MODE_ZH} · 补丁范围=${TARGET_PATCH_MODULES} · 应用内更新=${UPD_ZH} · 开源致谢=${CRD_ZH} · 扩展协议=${EXT_ZH} · Beta共存=${BETA_ZH} · 反馈表=${FB_ZH} · 代理=${UPDATE_PROXY_ORIGIN}"
 
           {
             echo "release_apk_name=$REL_APK_NAME"
@@ -271,11 +297,13 @@ jobs:
             echo "should_publish=$SHOULD_PUBLISH"
             echo "should_sync_gitee=$SHOULD_SYNC_GITEE"
             echo "hotpatch_only=$HOTPATCH_ONLY"
+            echo "target_patch_modules=$TARGET_PATCH_MODULES"
+            echo "scope_reason=$SCOPE_REASON"
             echo "artifact_name=CarO-${VER_NAME}-apk"
             echo "mapping_artifact_name=CarO-${VER_NAME}-r8-mapping"
           } >> "$GITHUB_OUTPUT"
 
-          printf '🎛️ **本次动态打包配置**：%s\n\n' "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+          printf '🎛️ **本次动态打包配置**：%s\n\n🧭 **目录自动识别判定**：%s\n\n' "$SUMMARY" "$SCOPE_REASON" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-java@v4
         with:
@@ -437,12 +465,13 @@ jobs:
             "-Popenhc.giteeRepo=$GITEE_REPO" \
             assembleRelease assembleDebug
 
-      - name: 构建并验签 UI / HiCar / CarPlay 全量热更补丁包（.hcp/.hcd + DEX 兼容校验）
+      - name: 构建并验签按需热更补丁包（.hcp/.hcd + DEX 兼容校验）
         env:
           VER_NAME: ${{ needs.verify.outputs.version_name }}
           VER_CODE: ${{ needs.verify.outputs.version_code }}
           TAG: ${{ needs.verify.outputs.release_tag }}
           HOTPATCH_ONLY: ${{ needs.verify.outputs.hotpatch_only }}
+          TARGET_PATCH_MODULES: ${{ needs.verify.outputs.target_patch_modules }}
           ENABLED_EXTENSIONS: ${{ needs.verify.outputs.enabled_extensions }}
           HOTPATCH_ED25519_PRIV_B64: ${{ secrets.HOTPATCH_ED25519_PRIV_B64 }}
           HOTPATCH_KEY_ID: ${{ vars.HOTPATCH_KEY_ID || 'k2026a' }}
@@ -465,18 +494,36 @@ jobs:
           PREV_CATALOG="$PATCH_WORK/prev-catalog.json"
           curl -fsSL --max-time 15 "https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/raw/main/patches/patches-catalog.json?t=$(date +%s)" -o "$PREV_CATALOG" 2>/dev/null || rm -f "$PREV_CATALOG"
 
+          should_build_module() {
+            local mod="$1"
+            case ",${TARGET_PATCH_MODULES}," in
+              *",${mod},"*) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+
+          format_ver_code() {
+            local c="$1"
+            if [ "$c" -ge 100 ] 2>/dev/null; then
+              printf '%d.%d.%d' $((c / 10000)) $(((c / 100) % 100)) $((c % 100))
+            else
+              printf '%s' "$c"
+            fi
+          }
+
           build_and_sign_module() {
             local MOD="$1"
             local DEX_DIR="$2"
             local PROVIDER="$3"
             local SUMMARY="$4"
-            local PATCH_NAME="${MOD}-v${VER_CODE}.hcp"
+            local PATCH_ID="${MOD}-v${VER_NAME}"
+            local PATCH_NAME="${MOD}-v${VER_NAME}.hcp"
             local META_PATH="$PATCH_WORK/meta-${MOD}.json"
             local GH_URL="https://github.com/${UPDATE_REPO}/releases/download/${TAG}/${PATCH_NAME}"
             local GITEE_URL="https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/raw/main/patches/${PATCH_NAME}"
 
             if [ -n "$HOTPATCH_ED25519_PRIV_B64" ]; then
-              ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module $MOD --version $VER_CODE --proto-version 1 --shell-min 337 --dex-dir $DEX_DIR --out $PATCH_OUT/$PATCH_NAME --providers $PROVIDER --summary $SUMMARY"
+              ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module $MOD --patch-id $PATCH_ID --version $VER_CODE --proto-version 1 --shell-min 337 --dex-dir $DEX_DIR --out $PATCH_OUT/$PATCH_NAME --providers $PROVIDER --summary $SUMMARY"
               local DELTA_ARGS=""
               if [ -f "$PREV_CATALOG" ]; then
                 local PREV_INFO
@@ -485,7 +532,9 @@ jobs:
                 local PREV_URL="${PREV_INFO#*|}"
                 if [ -n "$PREV_VER" ] && [ -n "$PREV_URL" ] && [ "$PREV_VER" -gt 0 ] 2>/dev/null && [ "$PREV_VER" -lt "$VER_CODE" ] 2>/dev/null; then
                   if curl -fsSL --max-time 30 "$PREV_URL" -o "$PATCH_WORK/prev-${MOD}.hcp" 2>/dev/null; then
-                    local DELTA_NAME="${MOD}-v${PREV_VER}-to-v${VER_CODE}.hcd"
+                    local PREV_VER_NAME
+                    PREV_VER_NAME=$(format_ver_code "$PREV_VER")
+                    local DELTA_NAME="${MOD}-v${PREV_VER_NAME}-to-v${VER_NAME}.hcd"
                     if ./gradlew --console=plain :tools:hotpatch-cli:run --args="diff --base $PATCH_WORK/prev-${MOD}.hcp --target $PATCH_OUT/$PATCH_NAME --out $PATCH_OUT/$DELTA_NAME"; then
                       local DELTA_SHA
                       DELTA_SHA=$(sha256sum "$PATCH_OUT/$DELTA_NAME" | awk '{print $1}')
@@ -496,16 +545,17 @@ jobs:
                   fi
                 fi
               fi
-              ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module $MOD --version $VER_CODE --proto-version 1 --shell-min 337 --dex-dir $DEX_DIR --out $PATCH_OUT/$PATCH_NAME --meta-out $META_PATH --providers $PROVIDER --key-id $HOTPATCH_KEY_ID --download-url $GH_URL --gitee-url $GITEE_URL --summary $SUMMARY $DELTA_ARGS"
+              ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module $MOD --patch-id $PATCH_ID --version $VER_CODE --proto-version 1 --shell-min 337 --dex-dir $DEX_DIR --out $PATCH_OUT/$PATCH_NAME --meta-out $META_PATH --providers $PROVIDER --key-id $HOTPATCH_KEY_ID --download-url $GH_URL --gitee-url $GITEE_URL --summary $SUMMARY $DELTA_ARGS"
               local VERIFY_EXTRA=""
               if [ -n "$HOTPATCH_AES_SECRET" ]; then
                 VERIFY_EXTRA="--aes-secret $HOTPATCH_AES_SECRET"
               fi
               ./gradlew --console=plain :tools:hotpatch-cli:run --args="verify --patch $PATCH_OUT/$PATCH_NAME --meta $META_PATH --pub-key-b64 $HOTPATCH_DERIVED_PUB $VERIFY_EXTRA"
               META_LIST+=("$META_PATH")
-              printf '🧩 **热更补丁已签发通过**：`%s`%s\n' "$PATCH_NAME" "${DELTA_ARGS:+（含差分包 .hcd）}" >> "$GITHUB_STEP_SUMMARY"
+              local PATCH_SIZE_KB=$(( ($(stat -c%s "$PATCH_OUT/$PATCH_NAME") + 1023) / 1024 ))
+              printf '🧩 **热更补丁已签发通过**：`%s`（%s KB，版本号 `v%s` / `%s`）%s\n' "$PATCH_NAME" "$PATCH_SIZE_KB" "$VER_NAME" "$VER_CODE" "${DELTA_ARGS:+（含差分包 .hcd）}" >> "$GITHUB_STEP_SUMMARY"
             else
-              ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module $MOD --version $VER_CODE --proto-version 1 --shell-min 337 --dex-dir $DEX_DIR --out $PATCH_WORK/$PATCH_NAME --meta-out $META_PATH --providers $PROVIDER --summary $SUMMARY"
+              ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module $MOD --patch-id $PATCH_ID --version $VER_CODE --proto-version 1 --shell-min 337 --dex-dir $DEX_DIR --out $PATCH_WORK/$PATCH_NAME --meta-out $META_PATH --providers $PROVIDER --summary $SUMMARY"
             fi
           }
 
@@ -513,56 +563,64 @@ jobs:
           COMPAT_PATCH_ARGS=()
 
           # 1) CarO 核心界面热更补丁（ui-v<ver>.hcp：自包含 R8 裁剪后的 Compose 运行时与 ZXing 二维码）
-          if [ "$HOTPATCH_ONLY" = "true" ]; then
-            ./gradlew --console=plain :app:processReleaseResources
+          if should_build_module "ui"; then
+            if [ "$HOTPATCH_ONLY" = "true" ]; then
+              ./gradlew --console=plain :app:processReleaseResources
+            fi
+            ./gradlew --console=plain :patches:ui:bundleReleaseAar :patches:ui:exportPatchJars
+            mkdir -p "$PATCH_WORK/dex-ui"
+            unzip -p patches/ui/build/outputs/aar/ui-release.aar classes.jar > "$PATCH_WORK/ui-classes.jar"
+            R8_JAR=$(cat patches/ui/build/r8-jar-path.txt)
+            APP_R_JAR=$(find app/build/intermediates -name "R.jar" -path "*release*" | head -n 1)
+            R8_LIB_ARGS=(--lib "$ANDROID_JAR")
+            [ -n "$APP_R_JAR" ] && [ -f "$APP_R_JAR" ] && R8_LIB_ARGS+=(--lib "$APP_R_JAR")
+            for libjar in patches/ui/build/patch-libs/*.jar; do
+              [ -f "$libjar" ] && R8_LIB_ARGS+=(--lib "$libjar")
+            done
+            UI_PROG_JARS=("$PATCH_WORK/ui-classes.jar")
+            for progjar in patches/ui/build/patch-program/*.jar; do
+              [ -f "$progjar" ] && UI_PROG_JARS+=("$progjar")
+            done
+            java -Xmx2g -cp "$R8_JAR" com.android.tools.r8.R8 \
+              --release --min-api 23 --dex \
+              --output "$PATCH_WORK/dex-ui" \
+              --pg-conf patches/ui/patch-rules.pro \
+              "${R8_LIB_ARGS[@]}" \
+              "${UI_PROG_JARS[@]}"
+            build_and_sign_module \
+              "ui" \
+              "$PATCH_WORK/dex-ui" \
+              "io.github.gcbond.openhc.patch.ui.CarOUiPatchEntry" \
+              "CarO核心界面与交互热更包v${VER_NAME}"
+            COMPAT_PATCH_ARGS+=(--patch "ui=$PATCH_WORK/dex-ui")
+          else
+            echo "跳过 ui 模块（本次未改动，沿用线上既有补丁版本）"
           fi
-          ./gradlew --console=plain :patches:ui:bundleReleaseAar :patches:ui:exportPatchJars
-          mkdir -p "$PATCH_WORK/dex-ui"
-          unzip -p patches/ui/build/outputs/aar/ui-release.aar classes.jar > "$PATCH_WORK/ui-classes.jar"
-          R8_JAR=$(cat patches/ui/build/r8-jar-path.txt)
-          APP_R_JAR=$(find app/build/intermediates -name "R.jar" -path "*release*" | head -n 1)
-          R8_LIB_ARGS=(--lib "$ANDROID_JAR")
-          [ -n "$APP_R_JAR" ] && [ -f "$APP_R_JAR" ] && R8_LIB_ARGS+=(--lib "$APP_R_JAR")
-          for libjar in patches/ui/build/patch-libs/*.jar; do
-            [ -f "$libjar" ] && R8_LIB_ARGS+=(--lib "$libjar")
-          done
-          UI_PROG_JARS=("$PATCH_WORK/ui-classes.jar")
-          for progjar in patches/ui/build/patch-program/*.jar; do
-            [ -f "$progjar" ] && UI_PROG_JARS+=("$progjar")
-          done
-          java -Xmx2g -cp "$R8_JAR" com.android.tools.r8.R8 \
-            --release --min-api 23 --dex \
-            --output "$PATCH_WORK/dex-ui" \
-            --pg-conf patches/ui/patch-rules.pro \
-            "${R8_LIB_ARGS[@]}" \
-            "${UI_PROG_JARS[@]}"
-          build_and_sign_module \
-            "ui" \
-            "$PATCH_WORK/dex-ui" \
-            "io.github.gcbond.openhc.patch.ui.CarOUiPatchEntry" \
-            "CarO核心界面与交互热更包（随CarO-v${VER_NAME}同步构建）"
-          COMPAT_PATCH_ARGS+=(--patch "ui=$PATCH_WORK/dex-ui")
 
           # 2) 华为 HiCar 独立全量热更补丁（:patches:hicar + 五大协议核心 → d8 → hicar-v<ver>.hcp）
-          ./gradlew --console=plain :patches:hicar:bundleReleaseAar :core:nearby:jar :core:auth:jar :core:dmsdp:jar :core:hisight:jar :core:session:jar
-          mkdir -p "$PATCH_WORK/dex-hicar"
-          unzip -p patches/hicar/build/outputs/aar/hicar-release.aar classes.jar > "$PATCH_WORK/hicar-classes.jar"
-          "$BUILD_TOOLS/d8" --release --min-api 23 --lib "$ANDROID_JAR" --output "$PATCH_WORK/dex-hicar" \
-            "$PATCH_WORK/hicar-classes.jar" \
-            core/nearby/build/libs/nearby.jar \
-            core/auth/build/libs/auth.jar \
-            core/dmsdp/build/libs/dmsdp.jar \
-            core/hisight/build/libs/hisight.jar \
-            core/session/build/libs/session.jar
-          build_and_sign_module \
-            "hicar" \
-            "$PATCH_WORK/dex-hicar" \
-            "io.github.gcbond.openhc.patch.hicar.CarOHiCarRuntimeProvider" \
-            "华为HiCar独立协议与调度热更包（随CarO-v${VER_NAME}同步构建）"
-          COMPAT_PATCH_ARGS+=(--patch "hicar=$PATCH_WORK/dex-hicar")
+          if should_build_module "hicar"; then
+            ./gradlew --console=plain :patches:hicar:bundleReleaseAar :core:nearby:jar :core:auth:jar :core:dmsdp:jar :core:hisight:jar :core:session:jar
+            mkdir -p "$PATCH_WORK/dex-hicar"
+            unzip -p patches/hicar/build/outputs/aar/hicar-release.aar classes.jar > "$PATCH_WORK/hicar-classes.jar"
+            "$BUILD_TOOLS/d8" --release --min-api 23 --lib "$ANDROID_JAR" --output "$PATCH_WORK/dex-hicar" \
+              "$PATCH_WORK/hicar-classes.jar" \
+              core/nearby/build/libs/nearby.jar \
+              core/auth/build/libs/auth.jar \
+              core/dmsdp/build/libs/dmsdp.jar \
+              core/hisight/build/libs/hisight.jar \
+              core/session/build/libs/session.jar
+            build_and_sign_module \
+              "hicar" \
+              "$PATCH_WORK/dex-hicar" \
+              "io.github.gcbond.openhc.patch.hicar.CarOHiCarRuntimeProvider" \
+              "华为HiCar独立协议与调度热更包v${VER_NAME}"
+            COMPAT_PATCH_ARGS+=(--patch "hicar=$PATCH_WORK/dex-hicar")
+          else
+            echo "跳过 hicar 模块（本次未改动，沿用线上既有补丁版本）"
+          fi
 
-          # 3) Apple CarPlay 独立自包含热更补丁（含 jmdns + slf4j-api，始终构建供瘦身纯壳按需下载）
-          if [ -f "extensions/carplay/build.gradle.kts" ]; then
+          # 3) Apple CarPlay 独立自包含热更补丁（含 jmdns + slf4j-api，始终按需构建）
+          if should_build_module "carplay" && [ -f "extensions/carplay/build.gradle.kts" ]; then
             ./gradlew --console=plain "-Popenhc.extensions=carplay" :extensions:carplay:bundleReleaseAar :extensions:carplay:exportPatchDeps
             mkdir -p "$PATCH_WORK/dex-carplay"
             unzip -p extensions/carplay/build/outputs/aar/carplay-release.aar classes.jar > "$PATCH_WORK/carplay-classes.jar"
@@ -575,8 +633,10 @@ jobs:
               "carplay" \
               "$PATCH_WORK/dex-carplay" \
               "io.github.gcbond.openhc.ext.carplay.OpenHcCarPlayExtensionProvider" \
-              "CarPlay扩展协议热更补丁（随CarO-v${VER_NAME}同步构建）"
+              "AppleCarPlay扩展协议热更包v${VER_NAME}"
             COMPAT_PATCH_ARGS+=(--patch "carplay=$PATCH_WORK/dex-carplay")
+          else
+            echo "跳过 carplay 模块（本次未改动，沿用线上既有补丁版本）"
           fi
 
           # 4) DEX 兼容性与瘦身主壳守门校验：数学验证主壳零 HiCar/CarPlay/Compose/ZXing 残留 + 全部补丁零缺失类引用！
@@ -608,7 +668,11 @@ jobs:
 
           if [ -n "$HOTPATCH_ED25519_PRIV_B64" ] && [ "${#META_LIST[@]}" -gt 0 ]; then
             METAS_CSV=$(IFS=,; echo "${META_LIST[*]}")
-            ./gradlew --console=plain :tools:hotpatch-cli:run --args="catalog --metas $METAS_CSV --out $PATCH_OUT/patches-catalog.json"
+            BASE_CATALOG_ARG=""
+            if [ "$HOTPATCH_ONLY" = "true" ] && [ -f "$PREV_CATALOG" ]; then
+              BASE_CATALOG_ARG="--base-catalog $PREV_CATALOG"
+            fi
+            ./gradlew --console=plain :tools:hotpatch-cli:run --args="catalog --metas $METAS_CSV $BASE_CATALOG_ARG --out $PATCH_OUT/patches-catalog.json"
             printf '\n' >> "$GITHUB_STEP_SUMMARY"
           else
             rm -rf "$PATCH_OUT"
@@ -790,6 +854,7 @@ jobs:
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
           REL_NAME: ${{ needs.verify.outputs.release_apk_name }}
           HOTPATCH_ONLY: ${{ needs.verify.outputs.hotpatch_only }}
+          TARGET_PATCH_MODULES: ${{ needs.verify.outputs.target_patch_modules }}
         run: |
           set -euo pipefail
           if [ -z "${GITEE_TOKEN:-}" ]; then
@@ -813,16 +878,19 @@ jobs:
           chmod 700 "$ASKPASS"
 
           if [ "$HOTPATCH_ONLY" = "true" ]; then
-            # 纯热更发版：保留线上主壳 APK 与 latest.json 不动，只更新 patches/ 目录。
+            # 纯热更发版：保留线上主壳 APK、latest.json 及未改动模块的既有 .hcp，仅替换本次重编的模块与合并后的清单。
             GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git clone --depth 1 \
               "https://gitee.com/$GITEE_OWNER/$GITEE_REPO.git" "$SYNC_DIR/repo"
-            rm -rf "$SYNC_DIR/repo/patches"
             mkdir -p "$SYNC_DIR/repo/patches"
+            IFS=',' read -ra REBUILT_MODS <<< "${TARGET_PATCH_MODULES:-}"
+            for mod in "${REBUILT_MODS[@]}"; do
+              [ -n "$mod" ] && rm -f "$SYNC_DIR/repo/patches/${mod}-v"*.hcp "$SYNC_DIR/repo/patches/${mod}-v"*.hcd
+            done
             cp dist/patches/* "$SYNC_DIR/repo/patches/"
             git -C "$SYNC_DIR/repo" config user.name "OpenHC Release Bot"
             git -C "$SYNC_DIR/repo" config user.email "noreply@openhc.local"
             git -C "$SYNC_DIR/repo" add -A patches
-            git -C "$SYNC_DIR/repo" commit -m "hotpatch: $TAG"
+            git -C "$SYNC_DIR/repo" commit -m "hotpatch: $TAG (${TARGET_PATCH_MODULES:-all})"
           else
             mkdir -p "$SYNC_DIR/repo"
             cp "dist/$REL_NAME" "$SYNC_DIR/repo/$REL_NAME"

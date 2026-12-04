@@ -21,6 +21,8 @@ import io.github.gcbond.openhc.platform.media.AudioPlayer
 import io.github.gcbond.openhc.platform.media.AudioTuning
 import io.github.gcbond.openhc.platform.media.AudioUsage
 import io.github.gcbond.openhc.settings.AudioPreferences
+import io.github.gcbond.openhc.settings.addUdpPhone
+import io.github.gcbond.openhc.settings.recordPcmVerdict
 import java.io.Closeable
 import java.util.EnumMap
 

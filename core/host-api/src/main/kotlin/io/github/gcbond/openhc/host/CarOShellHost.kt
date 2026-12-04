@@ -188,6 +188,16 @@ object CarOHostLocator {
         checkNotNull(hostOrNull(context)) { "当前 Application 未实现 CarOShellHost" }
 }
 
+/** 将单调整型补丁版本号（如 337）格式化为可读语义版本号（如 v0.3.37）。 */
+fun formatPatchVersion(versionCode: Int): String {
+    if (versionCode <= 0) return "未安装"
+    if (versionCode < 100) return "v$versionCode"
+    val major = versionCode / 10000
+    val minor = (versionCode / 100) % 100
+    val patch = versionCode % 100
+    return "v$major.$minor.$patch"
+}
+
 /** `hicar-v*.hcp` 内部有线调度的宿主桥接接口。 */
 interface HiCarWiredBridge {
     fun interface HostListener {

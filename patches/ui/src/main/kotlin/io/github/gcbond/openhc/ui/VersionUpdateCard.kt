@@ -47,6 +47,7 @@ import io.github.gcbond.openhc.host.R
 import io.github.gcbond.openhc.SystemIntents
 import io.github.gcbond.openhc.host.HotPatchHostBridge
 import io.github.gcbond.openhc.host.HotPatchUiState
+import io.github.gcbond.openhc.host.formatPatchVersion
 import io.github.gcbond.openhc.net.HostNetworkMonitor
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -387,8 +388,8 @@ private fun PatchUpdateDialog(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (mod in state.modules) {
-                    val localVer = if (mod.activeVersion > 0) "v${mod.activeVersion}" else stringResource(R.string.hotpatch_version_builtin)
-                    val remoteVer = mod.remoteVersion?.let { "v$it" } ?: stringResource(R.string.hotpatch_version_none)
+                    val localVer = if (mod.activeVersion > 0) formatPatchVersion(mod.activeVersion) else stringResource(R.string.hotpatch_version_builtin)
+                    val remoteVer = mod.remoteVersion?.let { formatPatchVersion(it) } ?: stringResource(R.string.hotpatch_version_none)
                     val tone = when {
                         mod.disabledByRemote || mod.requiresShellUpgrade -> BadgeTone.WARN
                         mod.canUpdate || mod.pendingVersion != null -> BadgeTone.ACCENT
@@ -463,8 +464,10 @@ private fun PatchUpdateDialog(
 }
 
 private fun displayModuleName(moduleId: String): String = when (moduleId.lowercase()) {
+    "ui" -> "CarO 核心界面包（ui）"
     "hicar" -> "华为 HiCar 协议补丁（hicar）"
     "carplay" -> "Apple CarPlay 协议补丁（carplay）"
+    "carlink" -> "ICCOA CarLink 协议补丁（carlink）"
     else -> moduleId
 }
 
