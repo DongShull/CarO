@@ -758,10 +758,15 @@ class WifiP2pGroupManager(
             }
             val waitDeadline = deadlineAfter(WIFI_RECOVERY_WAIT_MILLIS)
             while (wifiEnabled == false && remainingNanos(waitDeadline) > 0L) {
-                synchronized(stateLock) {
-                    if (closed || startAttempt?.stopped == true) break
-                    waitNanos(minOf(TimeUnit.MILLISECONDS.toNanos(WIFI_RECOVERY_POLL_MILLIS), remainingNanos(waitDeadline)))
+                val cancelled = synchronized(stateLock) {
+                    if (closed || startAttempt?.stopped == true) {
+                        true
+                    } else {
+                        waitNanos(minOf(TimeUnit.MILLISECONDS.toNanos(WIFI_RECOVERY_POLL_MILLIS), remainingNanos(waitDeadline)))
+                        false
+                    }
                 }
+                if (cancelled) break
                 wifiEnabled = runCatching { wifi.isWifiEnabled }.getOrNull()
             }
             val waitedMs = (System.nanoTime() - waitStart) / NANOS_PER_MILLISECOND
