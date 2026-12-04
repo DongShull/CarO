@@ -21,10 +21,16 @@ internal class CarPlayPreferences(context: Context) {
         get() = prefs.getString(KEY_MODE, MODE_WIRELESS_P2P)?.takeIf { it in VALID_MODES } ?: MODE_WIRELESS_P2P
         set(value) = prefs.edit { putString(KEY_MODE, if (value in VALID_MODES) value else MODE_WIRELESS_P2P) }
 
+    /** 平滑渲染节拍（对齐 DiPlay Smooth Video）：在 SurfaceView 上按 iPhone 帧时间戳自适应节拍送显，默认开。 */
+    var smoothVideo: Boolean
+        get() = prefs.getBoolean(KEY_SMOOTH_VIDEO, true)
+        set(value) = prefs.edit { putBoolean(KEY_SMOOTH_VIDEO, value) }
+
     companion object {
         private const val FILE = "openhc-ext-carplay"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_MODE = "mode"
+        private const val KEY_SMOOTH_VIDEO = "smooth_video"
 
         const val MODE_WIRELESS_P2P = "wireless_p2p"
         const val MODE_WIRELESS_LOH = "wireless_loh"

@@ -9,7 +9,7 @@ import io.github.gcbond.openhc.core.hisight.HiSightInput
  * MOVE 事件里批量带来的历史采样点逐个送进去，手机端拿到的轨迹和采样率与本机一致（快速滑动时惯性更准）；
  * 位置没变的采样点不会重复发送。其他动作（悬停、滚轮等）不处理。
  */
-fun TouchMapper.onMotionEvent(event: MotionEvent): List<HiSightInput.Touch> {
+fun TouchMapper.onMotionEvent(event: MotionEvent, includeHistory: Boolean = true): List<HiSightInput.Touch> {
     val action = when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> TouchMapper.Action.DOWN
         MotionEvent.ACTION_POINTER_DOWN -> TouchMapper.Action.POINTER_DOWN
@@ -29,7 +29,7 @@ fun TouchMapper.onMotionEvent(event: MotionEvent): List<HiSightInput.Touch> {
     val xs = scratchXs
     val ys = scratchYs
     for (i in 0 until count) ids[i] = event.getPointerId(i)
-    val historySize = event.historySize
+    val historySize = if (includeHistory) event.historySize else 0
     if (action == TouchMapper.Action.MOVE && historySize > 0) {
         var out: ArrayList<HiSightInput.Touch>? = null
         for (h in 0 until historySize) {

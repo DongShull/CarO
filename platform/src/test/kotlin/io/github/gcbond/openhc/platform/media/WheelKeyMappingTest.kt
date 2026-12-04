@@ -1,0 +1,93 @@
+package io.github.gcbond.openhc.platform.media
+
+import io.github.gcbond.openhc.core.hisight.HiSightInput
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class WheelKeyMappingTest {
+
+    @Test
+    fun wheelKeyRoundTripsAndMatches() {
+        val key = WheelKey(keyCode = 305, scanCode = 300, device = "simulate-keys")
+        val parsed = WheelKey.parse(key.serialize())
+        assertEquals(key, parsed)
+        assertTrue(key.matches(305, 300, "simulate-keys"))
+        assertFalse(key.matches(305, 301, "simulate-keys"))
+        assertFalse(key.matches(305, 300, "other-device"))
+        assertTrue(WheelKey(353).matches(353, 505, "simulate-keys"), "未记录扫描码与设备时按 keyCode 兜底匹配")
+        assertNull(WheelKey.parse(""))
+        assertNull(WheelKey.parse("not-a-number"))
+    }
+
+    @Test
+    fun protectedKeysAreBlockedAndConflictsDetected() {
+        assertTrue(WheelKeyPolicy.isProtectedKey(3, WheelAction.PLAY_PAUSE), "HOME 受保护")
+        assertTrue(WheelKeyPolicy.isProtectedKey(24, WheelAction.NEXT), "音量+ 受保护")
+        assertTrue(WheelKeyPolicy.isProtectedKey(25, WheelAction.PREVIOUS), "音量- 受保护")
+        assertTrue(WheelKeyPolicy.isProtectedKey(26, WheelAction.VOICE_ASSIST), "电源键受保护")
+        assertTrue(WheelKeyPolicy.isProtectedKey(4, WheelAction.PLAY_PAUSE), "非返回动作不能占 BACK")
+        assertFalse(WheelKeyPolicy.isProtectedKey(4, WheelAction.NAV_BACK), "返回动作允许绑 BACK")
+        assertFalse(WheelKeyPolicy.isProtectedKey(305, WheelAction.VOICE_ASSIST))
+
+        val bound = WheelKey(305, 300, "simulate-keys")
+        val map = mapOf(WheelAction.PLAY_PAUSE to bound)
+        assertEquals(WheelAction.PLAY_PAUSE, WheelKeyPolicy.conflictFor(map, WheelAction.VOICE_ASSIST, bound))
+        assertNull(WheelKeyPolicy.conflictFor(map, WheelAction.PLAY_PAUSE, bound))
+    }
+
+    @Test
+    fun doubleVoiceDetectorTriggersOnlyOnQuickDoubleTap() {
+        val detector = DoubleVoiceDetector(windowMillis = 600L, cooldownMillis = 1_500L)
+        assertFalse(detector.onVoiceDown(1_000L), "第一下不触发")
+        assertTrue(detector.onVoiceDown(1_350L), "350ms 内第二下命中双击")
+        assertFalse(detector.onVoiceDown(1_600L), "冷却期内不重复触发")
+        assertFalse(detector.onVoiceDown(3_200L), "冷却后重新计第一下")
+        assertFalse(detector.onVoiceDown(4_000L), "超过 600ms 窗口不算双击")
+        assertTrue(detector.onVoiceDown(4_300L), "以 4000ms 为首击，300ms 后再按命中双击")
+    }
+
+    @Test
+    fun forwarderSupportsBydPlayPauseCustomBindingsAndDoubleVoice() {
+        val f = MediaKeyForwarder().apply {
+            ready = true
+            mediaKeysEnabled = true
+            voiceKeysEnabled = true
+            callKeysEnabled = true
+        }
+        // 内置比亚迪 353 / 331 播放暂停键自动归一化为 KEYCODE_MEDIA_PLAY_PAUSE (85)
+        val bydPlay = f.onKey(MediaKeyForwarder.KEYCODE_BYD_PLAY_PAUSE, down = true, repeatCount = 0, eventTime = 100L)
+        assertTrue(bydPlay.handled)
+        assertEquals(listOf(HiSightInput.Key(HiSightInput.Key.Action.DOWN, MediaKeyForwarder.KEYCODE_MEDIA_PLAY_PAUSE, 0)), bydPlay.keys)
+        val bydPlayUp = f.onKey(MediaKeyForwarder.KEYCODE_BYD_PLAY_PAUSE, down = false, repeatCount = 0, eventTime = 150L)
+        assertTrue(bydPlayUp.handled)
+        assertEquals(listOf(HiSightInput.Key(HiSightInput.Key.Action.UP, MediaKeyForwarder.KEYCODE_MEDIA_PLAY_PAUSE, 0)), bydPlayUp.keys)
+
+        // 自定义映射：将比亚迪 MODE 键 (305/300) 映射为下一首 (87)
+        f.customBindings = mapOf(WheelAction.NEXT to WheelKey(305, 300, "simulate-keys"))
+        val customDown = f.onKey(305, 300, "simulate-keys", down = true, repeatCount = 0, eventTime = 300L)
+        assertTrue(customDown.handled)
+        assertEquals(MediaKeyForwarder.KEYCODE_MEDIA_NEXT, customDown.keys.single().keyCode)
+        assertTrue(f.onKey(305, 300, "simulate-keys", down = false, repeatCount = 0, eventTime = 340L).handled)
+
+        // 仅长按语音模式：忽略比亚迪短按语音 304，转发长按语音 312
+        f.voiceLongPressOnly = true
+        assertFalse(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 500L).handled)
+        val longVoice = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE_LONG, down = true, repeatCount = 0, eventTime = 600L)
+        assertTrue(longVoice.handled)
+        assertEquals(MediaKeyForwarder.KEYCODE_VOICE_ASSIST, longVoice.keys.single().keyCode)
+        f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE_LONG, down = false, repeatCount = 0, eventTime = 650L)
+
+        // 双击语音模式：不吞键，第二次快速按下返回 deferredVoiceTrigger = true
+        f.voiceLongPressOnly = false
+        f.doublePressVoice = true
+        val tap1 = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 3_000L)
+        assertFalse(tap1.handled)
+        assertFalse(tap1.deferredVoiceTrigger)
+        val tap2 = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 3_320L)
+        assertFalse(tap2.handled)
+        assertTrue(tap2.deferredVoiceTrigger)
+    }
+}

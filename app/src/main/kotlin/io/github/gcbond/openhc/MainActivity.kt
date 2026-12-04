@@ -213,8 +213,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * 在 Compose/DecorView 之前拦截方向盘和硬件媒体键：
-     * 优先交给华为 HiCar（[io.github.gcbond.openhc.input.MediaKeys]）；
-     * 若当前正在投屏的是可选扩展协议（例如 CarPlay），则按通用方向盘按键开关与 BYD 键码归一化转给该扩展后端。
+     * HiCar 与 CarPlay 等全部扩展协议均统一接入 [io.github.gcbond.openhc.input.MediaKeys]（含自定义学习映射与比亚迪私有键码）。
      */
     @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -222,7 +221,6 @@ class MainActivity : ComponentActivity() {
         if (action == android.view.KeyEvent.ACTION_DOWN || action == android.view.KeyEvent.ACTION_UP) {
             val down = action == android.view.KeyEvent.ACTION_DOWN
             if (io.github.gcbond.openhc.input.MediaKeys.onWindowKey(event)) return true
-            if (dispatchKeyToExtension(event, down = down)) return true
             if (down && event.repeatCount == 0 && !event.isPrintingKey && event.keyCode >= 80 &&
                 MediaKeyForwarder.normalizeKeyCode(event.keyCode) !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES &&
                 isAnyProjectionActive()
@@ -240,30 +238,6 @@ class MainActivity : ComponentActivity() {
         controller.state.value.phase == Phase.PROJECTING ||
             wireless.state.value.phase == WirelessPhase.PROJECTING ||
             (application as OpenHcApp).projectionRegistryIfCreated?.coordinator?.projectingBackend()?.protocol?.builtIn == false
-
-    private fun dispatchKeyToExtension(event: android.view.KeyEvent, down: Boolean): Boolean {
-        val normalized = MediaKeyForwarder.normalizeKeyCode(event.keyCode)
-        if (normalized !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES) return false
-        val keyPrefs = MediaKeyPreferences(this)
-        val allowed = when (normalized) {
-            in MediaKeyForwarder.KEY_CODES -> keyPrefs.enabled
-            in MediaKeyForwarder.VOICE_KEY_CODES -> keyPrefs.voiceKeysEnabled
-            in MediaKeyForwarder.CALL_KEY_CODES -> keyPrefs.callKeysEnabled
-            else -> false
-        }
-        if (!allowed) return false
-        val projecting = (application as OpenHcApp).projectionRegistryIfCreated?.coordinator?.projectingBackend() ?: return false
-        if (projecting.protocol.builtIn) return false
-        if (event.repeatCount > 0) return true
-        projecting.sendInput(
-            ProjectionInput.Key(
-                action = if (down) ProjectionInput.Key.Action.DOWN else ProjectionInput.Key.Action.UP,
-                keyCode = normalized,
-                metaState = event.metaState.toLong(),
-            ),
-        )
-        return true
-    }
 
     private fun requestStartExtension(protocolId: String) {
         val ext = registry.backend(protocolId) ?: return
@@ -417,14 +391,6 @@ class MainActivity : ComponentActivity() {
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
         ContextCompat.registerReceiver(this, themeClockReceiver, timeFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        runCatching {
-            ContextCompat.registerReceiver(
-                this,
-                bydHangupReceiver,
-                IntentFilter(BYD_HANGUP_ACTION),
-                ContextCompat.RECEIVER_EXPORTED,
-            )
-        }
         // 回到前台时手机插着：自动档无 VPN 授权会自动降级用户态协议栈，用户态档不碰 VPN，仅「总是 TUN」缺授权时不自动弹框。
         controller.startIfPlugged {
             if (WiredNetworkPreferences(this).mode != WiredNetworkMode.TUN || VpnConsent.isGranted(this)) {
@@ -438,7 +404,6 @@ class MainActivity : ComponentActivity() {
         activityForeground = false
         (application as OpenHcApp).bydCallPopupIfCreated?.update(this, foregroundProjecting = false) { false }
         io.github.gcbond.openhc.diagnostics.LogRecorder.syncArchiveNowAsync()
-        runCatching { unregisterReceiver(bydHangupReceiver) }
         unregisterReceiver(themeClockReceiver)
         unregisterReceiver(usbAttached)
         // 退回桌面且非投屏态时按当前日夜主题同步桌面图标（避免前台切换别名触发部分车机 ROM 强制回收页面）。
@@ -446,22 +411,6 @@ class MainActivity : ComponentActivity() {
             LauncherIconController.syncForTheme(this, Palette.dark)
         }
         super.onStop()
-    }
-
-    /** 比亚迪 DiLink 方向盘挂断/复用键（314/309）在系统层吞掉 KeyEvent，松手后通过本系统广播通知。 */
-    private val bydHangupReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action != BYD_HANGUP_ACTION) return
-            val rawKey = intent.getIntExtra("keycode", MediaKeyForwarder.KEYCODE_BYD_HANG_UP)
-            val keyCode = if (rawKey > 0) rawKey else MediaKeyForwarder.KEYCODE_BYD_HANG_UP
-            if (io.github.gcbond.openhc.input.MediaKeys.onBroadcastKey(keyCode, "BYD 挂断广播")) return
-            if (!MediaKeyPreferences(this@MainActivity).callKeysEnabled) return
-            val projecting = (application as OpenHcApp).projectionRegistryIfCreated?.coordinator?.projectingBackend() ?: return
-            if (projecting.protocol.builtIn) return
-            val normalized = MediaKeyForwarder.normalizeKeyCode(keyCode)
-            projecting.sendInput(ProjectionInput.Key(ProjectionInput.Key.Action.DOWN, normalized, 0L))
-            projecting.sendInput(ProjectionInput.Key(ProjectionInput.Key.Action.UP, normalized, 0L))
-        }
     }
 
     /** 自动主题下随分钟时钟、系统校时和跨时区变化实时切换日夜配色。 */

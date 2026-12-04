@@ -175,6 +175,9 @@ class AudioPlayer(
     /** 当前快放追赶倍率（1.0 = 原速）；高于追赶目标时 >1.0，追平后回 1.0。 */
     @Volatile
     private var catchUp = 1.0
+    private var appliedPlaybackRate = 0
+    private var lastCatchUpUpdateNanos = 0L
+    private var lastCatchUpLogNanos = 0L
     /** 上次观测到的播放头位置及卡住起始时间（解决部分车机快放空时读头停在离尾部几毫秒不动导致导航焦点不放）。 */
     private var lastHead = -1L
     private var headStuckSinceNanos = 0L
@@ -344,6 +347,9 @@ class AudioPlayer(
         framesWritten = 0
         playing = false
         catchUp = 1.0
+        appliedPlaybackRate = sampleRate
+        lastCatchUpUpdateNanos = 0L
+        lastCatchUpLogNanos = 0L
         lastHead = -1L
         headStuckSinceNanos = 0L
         latency = null
@@ -596,6 +602,9 @@ class AudioPlayer(
             runCatching { t.playbackRate = trackRate }
         }
         catchUp = 1.0
+        appliedPlaybackRate = trackRate
+        lastCatchUpUpdateNanos = 0L
+        lastCatchUpLogNanos = 0L
         lastHead = -1L
         headStuckSinceNanos = 0L
         queue.onStarved()
@@ -604,22 +613,30 @@ class AudioPlayer(
 
     /**
      * 队列高出追赶目标时不丢块，改由 AudioTrack 微速快放（上限 1.20x）平滑追赶，追平后回原速。
+     * 倍率按 0.02 步进量化并带更新节流，避免每包 5ms 反复触发 AudioTrack.setPlaybackRate IPC 与日志刷屏。
      */
     private fun applyCatchUp() {
         val t = track ?: return
         if (!playing || trackRate <= 0) return
         val frames = queuedFramesAtTrackRate()
         val target = queue.target.toLong()
-        val wanted = if (frames > target) tuning.catchUpRate(trackRate, frames - target) else 1.0
+        val raw = if (frames > target) tuning.catchUpRate(trackRate, frames - target) else 1.0
+        val wanted = quantizeCatchUpRate(raw)
         val rate = (trackRate * wanted).toInt().coerceIn(trackRate / 2, trackRate * 2)
-        val changed = wanted != catchUp
+        if (rate == appliedPlaybackRate) return
+        val now = System.nanoTime()
+        // 非回原速调整做 250ms 节流，防止水位在台阶边界来回抖动。
+        if (wanted > 1.0 && catchUp > 1.0 && now - lastCatchUpUpdateNanos < CATCH_UP_MIN_UPDATE_NANOS) return
+        val wasCatchingUp = catchUp > 1.0
         catchUp = wanted
-        if (!changed) return
+        appliedPlaybackRate = rate
+        lastCatchUpUpdateNanos = now
         try {
             t.playbackRate = rate
         } catch (_: IllegalStateException) {
         }
-        if (wanted > 1.0) {
+        if (wanted > 1.0 && (!wasCatchingUp || now - lastCatchUpLogNanos >= CATCH_UP_LOG_INTERVAL_NANOS)) {
+            lastCatchUpLogNanos = now
             emit(Event.CatchUp(AudioTuning.millisFor(trackRate, frames - target), wanted))
         }
     }
@@ -816,36 +833,45 @@ class AudioPlayer(
         }
     }
 
-    private companion object {
-        const val POLL_MILLIS = 10L
-        const val LOW_WATER_POLL_MILLIS = 3L
-        const val IDLE_POLL_MILLIS = 250L
-        const val TAIL_FLUSH_MILLIS = 80L
-        const val STALE_DISCARD_MILLIS = 2_500L
+    internal companion object {
+        private const val POLL_MILLIS = 10L
+        private const val LOW_WATER_POLL_MILLIS = 3L
+        private const val IDLE_POLL_MILLIS = 250L
+        private const val TAIL_FLUSH_MILLIS = 80L
+        private const val STALE_DISCARD_MILLIS = 2_500L
         /** 突发收敛等待须短于车机 AudioTrack 硬件缓冲（比亚迪约 80ms），避免单次轻度溢出强行把音轨抽干停顿。 */
-        const val BURST_SETTLE_MILLIS = 60L
-        const val BURST_MAX_HOLD_MILLIS = 400L
-        const val LATENCY_REFRESH_NANOS = 250_000_000L
+        private const val BURST_SETTLE_MILLIS = 60L
+        private const val BURST_MAX_HOLD_MILLIS = 400L
+        private const val LATENCY_REFRESH_NANOS = 250_000_000L
+        private const val CATCH_UP_MIN_UPDATE_NANOS = 250_000_000L
+        private const val CATCH_UP_LOG_INTERVAL_NANOS = 3_000_000_000L
+
+        /** 把连续快放倍率按 0.02 步进量化，避免微弱水位变化高频改写 AudioTrack 采样率。 */
+        internal fun quantizeCatchUpRate(raw: Double): Double {
+            if (raw <= 1.005) return 1.0
+            val steps = kotlin.math.round((raw - 1.0) / 0.02).toInt().coerceAtLeast(1)
+            return minOf(AudioTuning.MAX_CATCH_UP, 1.0 + steps * 0.02)
+        }
 
         /** AudioTrack 里剩下不到这么多毫秒、队列又空着，就算放空。 */
-        const val LOW_WATER_MILLIS = 2L
+        private const val LOW_WATER_MILLIS = 2L
         /** 队列空着、播放头这么久没动，当作放完（防止导航/语音焦点卡死）。 */
-        const val HEAD_STUCK_NANOS = 250_000_000L
-        const val LOW_WATER_WINDOW_MILLIS = 12L
-        const val INPUT_TIMEOUT_US = 10_000L
-        const val MAX_INPUT_RETRIES = 5
+        private const val HEAD_STUCK_NANOS = 250_000_000L
+        private const val LOW_WATER_WINDOW_MILLIS = 12L
+        private const val INPUT_TIMEOUT_US = 10_000L
+        private const val MAX_INPUT_RETRIES = 5
 
         /** 送进一帧后等它解出来的上限；队列里还有待解包时缩短等待避免拖慢补流。 */
-        const val OUTPUT_WAIT_US = 5_000L
-        const val OUTPUT_WAIT_BURST_US = 1_000L
-        const val MAX_DECODER_ERRORS = 5
-        const val MAX_TRACK_REBUILDS = 5
-        const val MAX_ZERO_WRITES = 20
-        const val ZERO_WRITE_SLEEP_MS = 5L
-        const val MAX_PREFILL_CHUNKS = 12
+        private const val OUTPUT_WAIT_US = 5_000L
+        private const val OUTPUT_WAIT_BURST_US = 1_000L
+        private const val MAX_DECODER_ERRORS = 5
+        private const val MAX_TRACK_REBUILDS = 5
+        private const val MAX_ZERO_WRITES = 20
+        private const val ZERO_WRITE_SLEEP_MS = 5L
+        private const val MAX_PREFILL_CHUNKS = 12
         /** 等同于 AudioTrack.ERROR_DEAD_OBJECT（API 24 公开，值固定为 -6，兼容 minSdk 23）。 */
-        const val ERROR_DEAD_OBJECT = -6
-        const val PCM_SCRATCH = 16 * 1024
-        const val UINT32 = 0xFFFF_FFFFL
+        private const val ERROR_DEAD_OBJECT = -6
+        private const val PCM_SCRATCH = 16 * 1024
+        private const val UINT32 = 0xFFFF_FFFFL
     }
 }

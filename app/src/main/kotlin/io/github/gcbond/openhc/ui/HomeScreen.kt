@@ -15,7 +15,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbManager
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,10 +39,8 @@ import io.github.gcbond.openhc.projection.ExtensionUiSnapshot
 import io.github.gcbond.openhc.projection.HiCarProjectionBackend
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.AudioPreferences
-import io.github.gcbond.openhc.settings.ClarityPreferences
 import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootStart
-import io.github.gcbond.openhc.wifi.CarHotspotAutoPreferences
 import io.github.gcbond.openhc.wireless.AutoHold
 import io.github.gcbond.openhc.wireless.WirelessPhase
 import io.github.gcbond.openhc.wireless.WirelessUiState
@@ -81,17 +87,38 @@ internal fun HomeScreen(
     val context = LocalContext.current
     val prefs = remember(context) { WirelessPreferences(context) }
     val appSettings = remember(context) { AppSettings(context) }
-    val clarityPrefs = remember(context) { ClarityPreferences(context) }
     val audioPrefs = remember(context) { AudioPreferences(context) }
-    val carHotspotAutoPrefs = remember(context) { CarHotspotAutoPreferences(context) }
     val identityLoaded = identity is IdentityLoader.Result.Loaded
     // 设置是在设置页里改的，回到首页时首页重新组合，这里每次读到的都是新值。
     val wiredOnly = prefs.wiredOnly
     val wiredState = remember(wired) { wired.withoutIdentityNotice() }
-    val plugged = remember(wiredState.phase, wiredState.notice, wireless.phase) { actions.phonePlugged() }
+    var usbTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                usbTick++
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
+        runCatching { ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED) }
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+    val plugged = remember(wiredState.phase, wiredState.notice, wireless.phase, usbTick) { actions.phonePlugged() }
+    val applePlugged = remember(context, usbTick) {
+        runCatching {
+            val mgr = context.getSystemService(Context.USB_SERVICE) as? UsbManager
+            mgr?.deviceList?.values?.any { it.vendorId == APPLE_USB_VID } == true
+        }.getOrDefault(false)
+    }
     var bootOn by remember(context, wiredState.phase, wireless.phase) { mutableStateOf(BootStart.isEnabled(context)) }
     val activeExt = enabledExtensions.firstOrNull { it.protocol.id == selectedProtocolId }
     val effectiveProtocolId = activeExt?.protocol?.id ?: HiCarProjectionBackend.PROTOCOL.id
+    val isSessionActive = wiredState.phase != Phase.IDLE ||
+        wireless.phase != WirelessPhase.IDLE ||
+        enabledExtensions.any { it.state.isActive }
 
     BoxWithConstraints(
         Modifier
@@ -177,30 +204,20 @@ internal fun HomeScreen(
                             wide = wide,
                             activeExt = activeExt,
                             extensionActions = extensionActions,
+                            applePlugged = applePlugged,
                             modifier = Modifier
                                 .weight(1.12f)
                                 .fillMaxHeight(),
                         )
                         CockpitControlDock(
-                            wired = wiredState,
-                            wireless = wireless,
-                            prefs = prefs,
                             appSettings = appSettings,
-                            clarityPrefs = clarityPrefs,
                             audioPrefs = audioPrefs,
-                            carHotspotAutoPrefs = carHotspotAutoPrefs,
                             bootOn = bootOn,
                             onToggleBoot = onToggleBoot,
-                            wiredOnly = wiredOnly,
-                            plugged = plugged,
-                            identityLoaded = identityLoaded,
-                            actions = actions,
-                            wirelessActions = wirelessActions,
+                            isSessionActive = isSessionActive,
                             onOpenSettings = onOpenSettings,
                             fillHeight = true,
                             narrowStrip = false,
-                            activeExt = activeExt,
-                            extensionActions = extensionActions,
                             modifier = Modifier
                                 .weight(0.94f)
                                 .fillMaxHeight(),
@@ -235,28 +252,18 @@ internal fun HomeScreen(
                             wide = wide,
                             activeExt = activeExt,
                             extensionActions = extensionActions,
+                            applePlugged = applePlugged,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         CockpitControlDock(
-                            wired = wiredState,
-                            wireless = wireless,
-                            prefs = prefs,
                             appSettings = appSettings,
-                            clarityPrefs = clarityPrefs,
                             audioPrefs = audioPrefs,
-                            carHotspotAutoPrefs = carHotspotAutoPrefs,
                             bootOn = bootOn,
                             onToggleBoot = onToggleBoot,
-                            wiredOnly = wiredOnly,
-                            plugged = plugged,
-                            identityLoaded = identityLoaded,
-                            actions = actions,
-                            wirelessActions = wirelessActions,
+                            isSessionActive = isSessionActive,
                             onOpenSettings = onOpenSettings,
                             fillHeight = false,
                             narrowStrip = narrowBar,
-                            activeExt = activeExt,
-                            extensionActions = extensionActions,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -351,3 +358,5 @@ private fun topStatusBadge(
     else ->
         stringResource(R.string.home_badge_idle) to BadgeTone.NEUTRAL
 }
+
+private const val APPLE_USB_VID = 0x05AC

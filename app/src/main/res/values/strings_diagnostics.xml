@@ -48,6 +48,8 @@
     <string name="settings_diag_redact_cd_on">日志脱敏已开启，点击切换为原始日志</string>
     <string name="settings_diag_redact_cd_off">当前显示原始日志，点击开启关键信息脱敏</string>
     <string name="settings_diag_channel_count">%1$s (%2$d)</string>
+    <string name="settings_diag_filter_label">筛选：%1$s (%2$d)</string>
+    <string name="settings_diag_filter_warn_label">筛选：%1$s · 仅异常 (%2$d)</string>
     <string name="settings_diag_archive_title">自动按时间段落盘</string>
     <string name="settings_diag_archive_badge_ok">运行正常</string>
     <string name="settings_diag_archive_badge_anomaly">识别异常 %1$d 条</string>

@@ -2,6 +2,8 @@ package com.shilapi.xcertplay.airplay
 
 import android.util.Log
 import java.io.Closeable
+import android.os.Process
+import java.io.BufferedInputStream
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -72,13 +74,19 @@ class ScreenStream(
     }
 
     private fun run(sock: Socket) {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
+        runCatching {
+            sock.receiveBufferSize = 1024 * 1024
+            sock.tcpNoDelay = true
+        }
         var failure: Throwable? = null
         val stats = StreamReceiveStats("video", onDiagnostic)
+        val header = ByteArray(HEADER_LEN)
         try {
-            val input = sock.getInputStream()
+            val input = BufferedInputStream(sock.getInputStream(), 64 * 1024)
             while (!closed.get()) {
                 stats.reading()
-                val header = readFully(input, HEADER_LEN) ?: break
+                if (!readFullyInto(input, header, HEADER_LEN)) break
                 val bodySize = readU32Le(header, 0)
                 if (bodySize > MAX_BODY) break
                 val body = readFully(input, bodySize) ?: break
@@ -123,16 +131,20 @@ class ScreenStream(
         }
     }
 
-    private fun readFully(input: InputStream, length: Int): ByteArray? {
-        if (length < 0) return null
-        val output = ByteArray(length)
+    private fun readFullyInto(input: InputStream, output: ByteArray, length: Int): Boolean {
         var offset = 0
         while (offset < length) {
             val read = input.read(output, offset, length - offset)
-            if (read < 0) return null
+            if (read < 0) return false
             offset += read
         }
-        return output
+        return true
+    }
+
+    private fun readFully(input: InputStream, length: Int): ByteArray? {
+        if (length < 0) return null
+        val output = ByteArray(length)
+        return if (readFullyInto(input, output, length)) output else null
     }
 
     private companion object {

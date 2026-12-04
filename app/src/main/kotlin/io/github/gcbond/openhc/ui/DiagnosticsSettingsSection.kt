@@ -29,6 +29,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,96 +88,17 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
- * 设置页「诊断」一组：整合后的「实时日志」滚动查看、局域网「扫码取日志」与本地导出（[LiveLogBuffer] + [DiagnosticsExport] + [DiagnosticsLanShareServer]）。
+ * 设置页「诊断」一组：合并后的单一「运行日志」卡片（实时滚动查看 + 自动按时间段落盘状态 + 下拉筛选菜单 + 扫码取日志 + 文件管理）。
  */
 @Composable
 internal fun DiagnosticsSettingsSection() {
     SettingsGroup(stringResource(R.string.settings_group_diagnostics)) {
-        AutoArchiveLogRow()
-        LiveLogRow()
-    }
-}
-
-/** 自动按使用时间段落盘状态栏：无需手动导出，展示落盘路径、当前时间段文件名与自动识别异常计数。 */
-@Composable
-private fun AutoArchiveLogRow() {
-    val context = LocalContext.current
-    val archive by SessionLogArchiver.status.collectAsState()
-    var syncing by remember { mutableStateOf(false) }
-    val syncDoneText = stringResource(R.string.settings_diag_archive_synced)
-    val noFileManagerText = stringResource(R.string.update_no_file_manager, archive.directoryLabel)
-    GroupRow(spacing = 6.dp) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    RowTitle(stringResource(R.string.settings_diag_archive_title))
-                    if (archive.anomalyCount > 0) {
-                        StatusBadge(
-                            stringResource(R.string.settings_diag_archive_badge_anomaly, archive.anomalyCount),
-                            BadgeTone.WARN,
-                        )
-                    } else {
-                        StatusBadge(
-                            stringResource(R.string.settings_diag_archive_badge_ok),
-                            BadgeTone.POSITIVE,
-                        )
-                    }
-                }
-                RowDescription(
-                    text = stringResource(
-                        R.string.settings_diag_archive_path,
-                        archive.directoryLabel,
-                        archive.currentFileName.ifEmpty { "CarO_运行日志.txt" },
-                    ),
-                    modifier = Modifier.padding(top = 4.dp),
-                    color = Palette.Text2,
-                )
-                RowDescription(
-                    text = stringResource(R.string.settings_diag_archive_hint),
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton(
-                    text = stringResource(if (syncing) R.string.settings_diag_archive_syncing else R.string.settings_diag_archive_sync_now),
-                    enabled = !syncing,
-                    onClick = {
-                        syncing = true
-                        val main = Handler(Looper.getMainLooper())
-                        Thread({
-                            LogRecorder.flush()
-                            SessionLogArchiver.syncNow()
-                            main.post {
-                                syncing = false
-                                Toast.makeText(context, syncDoneText, Toast.LENGTH_SHORT).show()
-                            }
-                        }, "OpenHC-ManualArchiveSync").apply { isDaemon = true }.start()
-                    },
-                )
-                ActionButton(
-                    text = stringResource(R.string.settings_diag_open_files),
-                    kind = ActionKind.PRIMARY,
-                    onClick = {
-                        LogRecorder.syncArchiveNowAsync()
-                        if (!SystemIntents.openFileManager(context)) {
-                            Toast.makeText(context, noFileManagerText, Toast.LENGTH_LONG).show()
-                        }
-                    },
-                )
-            }
-        }
+        UnifiedLogCard()
     }
 }
 
 private const val LIVE_THROTTLE_MS = 350L
-private val LIVE_SPLIT_TOOLBAR_MIN = 640.dp
+private val LIVE_SPLIT_TOOLBAR_MIN = 560.dp
 
 private data class ExportNotice(
     val text: String,
@@ -184,10 +108,11 @@ private data class ExportNotice(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LiveLogRow() {
+private fun UnifiedLogCard() {
     val context = LocalContext.current
     val compact = LocalCompact.current
     val appSettings = remember(context) { AppSettings(context) }
+    val archive by SessionLogArchiver.status.collectAsState()
     val registry = remember(context) { (context.applicationContext as? OpenHcApp)?.projectionRegistry }
     val logProfiles = remember(registry) {
         registry?.logProfiles() ?: listOf(HiCarProjectionBackend.LOG_PROFILE)
@@ -201,20 +126,17 @@ private fun LiveLogRow() {
     }
     val wake = remember { Channel<Unit>(Channel.CONFLATED) }
     var entries by remember { mutableStateOf<List<LiveLogBuffer.Entry>>(emptyList()) }
-    var pendingWhilePaused by remember { mutableIntStateOf(0) }
     var loaded by remember { mutableStateOf(false) }
-    var paused by remember { mutableStateOf(false) }
     var warnOnly by remember { mutableStateOf(false) }
     var selectedChannelId by remember { mutableStateOf(DiagnosticsLogPipeline.CHANNEL_ALL) }
     var redactLogs by remember(appSettings) { mutableStateOf(appSettings.redactLogs) }
     var following by remember { mutableStateOf(true) }
     var jumpRequest by remember { mutableIntStateOf(0) }
     var exporting by remember { mutableStateOf(false) }
-    var sharing by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
     var exportNote by remember { mutableStateOf<ExportNotice?>(null) }
-    val canSystemShare = remember(context) { DiagnosticsExport.canShareViaSystem(context) }
     val listState = rememberLazyListState()
+    val noFileManagerText = stringResource(R.string.update_no_file_manager, archive.directoryLabel)
 
     DisposableEffect(buffer) {
         var detach: (() -> Unit)? = null
@@ -237,17 +159,12 @@ private fun LiveLogRow() {
         }
     }
 
-    LaunchedEffect(buffer, paused) {
+    LaunchedEffect(buffer) {
         wake.trySend(Unit)
         while (wake.receiveCatching().isSuccess) {
-            if (paused) {
-                pendingWhilePaused = buffer.pendingCount()
-            } else {
-                val snap = withContext(Dispatchers.Default) { buffer.drainAndSnapshot() }
-                entries = snap
-                pendingWhilePaused = 0
-                loaded = true
-            }
+            val snap = withContext(Dispatchers.Default) { buffer.drainAndSnapshot() }
+            entries = snap
+            loaded = true
             delay(LIVE_THROTTLE_MS)
         }
     }
@@ -294,17 +211,14 @@ private fun LiveLogRow() {
     }
 
     LaunchedEffect(lastVisibleId, warnOnly, selectedChannelId) {
-        if (visibleEntries.isNotEmpty() && following && !paused) {
+        if (visibleEntries.isNotEmpty() && following) {
             listState.scrollToItem(visibleEntries.lastIndex)
         }
     }
 
     val summary = when {
         !loaded -> stringResource(R.string.settings_diag_live_loading)
-        entries.isEmpty() && pendingWhilePaused == 0 -> stringResource(R.string.settings_diag_live_empty_summary)
-        paused && pendingWhilePaused > 0 ->
-            stringResource(R.string.settings_diag_live_paused_pending, pendingWhilePaused, visibleEntries.size)
-        paused -> stringResource(R.string.settings_diag_live_paused, visibleEntries.size)
+        entries.isEmpty() -> stringResource(R.string.settings_diag_live_empty_summary)
         !following -> stringResource(R.string.settings_diag_live_scrolled_up, visibleEntries.size)
         warnOnly -> stringResource(R.string.settings_diag_live_following_warn, visibleEntries.size, channelFiltered.size)
         selectedChannelId != DiagnosticsLogPipeline.CHANNEL_ALL ->
@@ -312,7 +226,7 @@ private fun LiveLogRow() {
         else -> stringResource(R.string.settings_diag_live_following, entries.size)
     }
 
-    val onExport: () -> Unit = {
+    val onExportFallback: () -> Unit = {
         exporting = true
         exportNote = null
         val app = context.applicationContext
@@ -337,27 +251,25 @@ private fun LiveLogRow() {
         }, "OpenHC-DiagExport").start()
     }
 
-    val onSystemShare: () -> Unit = {
-        sharing = true
-        exportNote = null
-        val app = context.applicationContext
-        val redactNow = redactLogs
-        val main = Handler(Looper.getMainLooper())
-        Thread({
-            val snap = runCatching { DiagnosticsExport.buildShareSnapshot(app, redact = redactNow) }.getOrNull()
-            main.post {
-                sharing = false
-                if (snap == null || !DiagnosticsExport.shareViaSystem(context, snap.zipFile)) {
-                    exportNote = ExportNotice(
-                        text = app.getString(R.string.settings_diag_share_failed),
-                        warn = true,
-                    )
+    val filterControls: @Composable () -> Unit = {
+        LogFilterDropdown(
+            channelTabs = channelTabs,
+            channelCounts = channelCounts,
+            selectedChannelId = selectedChannelId,
+            selectedChannelBadge = selectedChannelBadge,
+            warnOnly = warnOnly,
+            visibleCount = visibleEntries.size,
+            onSelectChannel = { id ->
+                if (selectedChannelId != id) {
+                    selectedChannelId = id
+                    following = true
                 }
-            }
-        }, "OpenHC-DiagShare").start()
-    }
-
-    val viewButtons: @Composable () -> Unit = {
+            },
+            onToggleWarnOnly = {
+                warnOnly = !warnOnly
+                following = true
+            },
+        )
         RedactEyeToggleButton(
             redacted = redactLogs,
             onToggle = {
@@ -370,97 +282,57 @@ private fun LiveLogRow() {
                 )
             },
         )
-        ActionButton(
-            text = stringResource(R.string.settings_diag_live_warn_only),
-            kind = if (warnOnly) ActionKind.ACTIVE else ActionKind.NORMAL,
-            onClick = {
-                warnOnly = !warnOnly
-                following = true
-            },
-        )
-        ActionButton(
-            text = stringResource(if (paused) R.string.settings_diag_live_resume else R.string.settings_diag_live_pause),
-            kind = if (paused) ActionKind.ACTIVE else ActionKind.NORMAL,
-            onClick = {
-                val resuming = paused
-                paused = !paused
-                if (resuming) {
-                    following = true
-                    jumpRequest++
-                }
-            },
-        )
-        ActionButton(
-            text = stringResource(R.string.settings_diag_live_clear),
-            enabled = entries.isNotEmpty() || pendingWhilePaused > 0,
-            onClick = {
-                buffer.clear()
-                entries = emptyList()
-                pendingWhilePaused = 0
-                paused = false
-                following = true
-            },
-        )
-        if (!following && visibleEntries.isNotEmpty()) {
-            ActionButton(
-                text = stringResource(R.string.settings_diag_live_to_bottom),
-                kind = ActionKind.PRIMARY,
-                onClick = { jumpRequest++ },
-            )
-        }
     }
 
-    val exportButtons: @Composable () -> Unit = {
+    val actionControls: @Composable () -> Unit = {
         ActionButton(
             text = stringResource(R.string.settings_diag_qr_button),
             kind = ActionKind.PRIMARY,
             onClick = { showQrDialog = true },
         )
         ActionButton(
-            text = stringResource(if (exporting) R.string.settings_diag_exporting else R.string.settings_diag_export_button),
-            enabled = !exporting,
-            onClick = onExport,
+            text = stringResource(R.string.settings_diag_open_files),
+            onClick = {
+                LogRecorder.syncArchiveNowAsync()
+                if (!SystemIntents.openFileManager(context)) {
+                    Toast.makeText(context, noFileManagerText, Toast.LENGTH_LONG).show()
+                }
+            },
         )
-        if (canSystemShare) {
-            ActionButton(
-                text = stringResource(if (sharing) R.string.settings_diag_sharing else R.string.settings_diag_share_button),
-                enabled = !sharing,
-                onClick = onSystemShare,
-            )
-        }
     }
 
     GroupRow(spacing = if (compact) 10.dp else 12.dp) {
-        RowHeader(
-            stringResource(R.string.settings_diag_live),
-            stringResource(R.string.settings_diag_live_hint, LiveLogBuffer.DEFAULT_MAX_LINES),
-            summary = summary,
-        )
-
-        // 分通道筛选栏：全部 / App / HiCar / CarPlay / （未来 ICCOA CarLink 等动态扩展协议）
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (tab in channelTabs) {
-                val count = channelCounts[tab.id] ?: 0
-                val label = if (count > 0 || tab.id == DiagnosticsLogPipeline.CHANNEL_ALL) {
-                    stringResource(R.string.settings_diag_channel_count, tab.badge, count)
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RowTitle(stringResource(R.string.settings_diag_live))
+                if (archive.anomalyCount > 0) {
+                    StatusBadge(
+                        stringResource(R.string.settings_diag_archive_badge_anomaly, archive.anomalyCount),
+                        BadgeTone.WARN,
+                    )
                 } else {
-                    tab.badge
+                    StatusBadge(
+                        stringResource(R.string.settings_diag_archive_badge_ok),
+                        BadgeTone.POSITIVE,
+                    )
                 }
-                ActionButton(
-                    text = label,
-                    kind = if (selectedChannelId == tab.id) ActionKind.ACTIVE else ActionKind.NORMAL,
-                    onClick = {
-                        if (selectedChannelId != tab.id) {
-                            selectedChannelId = tab.id
-                            following = true
-                        }
-                    },
-                )
             }
+            RowDescription(
+                text = summary,
+                modifier = Modifier.padding(top = 4.dp),
+                color = Palette.Text2,
+            )
+            RowDescription(
+                text = stringResource(
+                    R.string.settings_diag_archive_path,
+                    archive.directoryLabel,
+                    archive.currentFileName.ifEmpty { "CarO_运行日志.txt" },
+                ),
+                modifier = Modifier.padding(top = 2.dp),
+            )
         }
 
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -470,9 +342,9 @@ private fun LiveLogRow() {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    viewButtons()
+                    filterControls()
                     Spacer(Modifier.weight(1f))
-                    exportButtons()
+                    actionControls()
                 }
             } else {
                 FlowRow(
@@ -480,38 +352,14 @@ private fun LiveLogRow() {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    viewButtons()
-                    exportButtons()
+                    filterControls()
+                    actionControls()
                 }
             }
         }
 
         exportNote?.let { notice ->
-            if (!notice.warn && notice.savedLocation != null) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        RowNote(notice.text, warn = false)
-                    }
-                    ActionButton(
-                        text = stringResource(R.string.settings_diag_open_files),
-                        onClick = {
-                            if (!SystemIntents.openFileManager(context)) {
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.update_no_file_manager, notice.savedLocation),
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                            }
-                        },
-                    )
-                }
-            } else {
-                RowNote(notice.text, notice.warn)
-            }
+            RowNote(notice.text, notice.warn)
         }
 
         val scope = rememberCoroutineScope()
@@ -525,7 +373,7 @@ private fun LiveLogRow() {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(if (compact) 250.dp else 380.dp)
+                .height(if (compact) 260.dp else 400.dp)
                 .clip(boxShape)
                 .background(Palette.SegmentBackground)
                 .border(1.dp, Palette.Divider, boxShape)
@@ -591,6 +439,19 @@ private fun LiveLogRow() {
                         )
                     }
                 }
+                if (!following) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(12.dp),
+                    ) {
+                        ActionButton(
+                            text = stringResource(R.string.settings_diag_live_to_bottom),
+                            kind = ActionKind.PRIMARY,
+                            onClick = { jumpRequest++ },
+                        )
+                    }
+                }
             }
         }
     }
@@ -601,9 +462,97 @@ private fun LiveLogRow() {
             onDismiss = { showQrDialog = false },
             onFallbackExport = {
                 showQrDialog = false
-                if (!exporting) onExport()
+                if (!exporting) onExportFallback()
             },
         )
+    }
+}
+
+/** 通道与异常统一筛选下拉菜单：将分通道标签与「仅看异常」收进一个紧凑下拉按钮。 */
+@Composable
+private fun LogFilterDropdown(
+    channelTabs: List<DiagnosticsLogPipeline.ChannelTab>,
+    channelCounts: Map<String, Int>,
+    selectedChannelId: String,
+    selectedChannelBadge: String,
+    warnOnly: Boolean,
+    visibleCount: Int,
+    onSelectChannel: (String) -> Unit,
+    onToggleWarnOnly: () -> Unit,
+) {
+    val compact = LocalCompact.current
+    var expanded by remember { mutableStateOf(false) }
+    val filtered = selectedChannelId != DiagnosticsLogPipeline.CHANNEL_ALL || warnOnly
+    val label = if (warnOnly) {
+        stringResource(R.string.settings_diag_filter_warn_label, selectedChannelBadge, visibleCount)
+    } else {
+        stringResource(R.string.settings_diag_filter_label, selectedChannelBadge, visibleCount)
+    }
+    Box {
+        ActionButton(
+            text = "$label ▾",
+            kind = if (filtered) ActionKind.ACTIVE else ActionKind.NORMAL,
+            onClick = { expanded = true },
+        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier
+                .background(Palette.Raised)
+                .border(1.dp, Palette.CardBorder, RoundedCornerShape(12.dp)),
+        ) {
+            for (tab in channelTabs) {
+                val count = channelCounts[tab.id] ?: 0
+                val selected = selectedChannelId == tab.id
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_diag_channel_count, tab.badge, count),
+                                style = UiType.option(compact).copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = if (selected) Palette.Accent else Palette.Text,
+                            )
+                            if (selected) {
+                                Text("✓", style = UiType.option(compact), color = Palette.Accent)
+                            }
+                        }
+                    },
+                    onClick = {
+                        onSelectChannel(tab.id)
+                        expanded = false
+                    },
+                )
+            }
+            HorizontalDivider(color = Palette.Divider)
+            DropdownMenuItem(
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_diag_live_warn_only),
+                            style = UiType.option(compact).copy(
+                                fontWeight = if (warnOnly) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = if (warnOnly) Palette.Warn else Palette.Text,
+                        )
+                        if (warnOnly) {
+                            Text("✓", style = UiType.option(compact), color = Palette.Warn)
+                        }
+                    }
+                },
+                onClick = {
+                    onToggleWarnOnly()
+                    expanded = false
+                },
+            )
+        }
     }
 }
 

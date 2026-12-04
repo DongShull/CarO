@@ -57,10 +57,17 @@ internal class BydCallPopupController(context: Context) {
     private var leased = false
     private var activeSocket: Socket? = null
 
-    /** 当前车机是否具备使用本功能的系统条件（Android 10+ 且安装了 com.byd.bluetoothcall）。 */
+    @Volatile
+    private var candidateCache: Boolean? = null
+
+    /** 当前车机是否具备使用本功能的系统条件（Android 10+ 且安装了 com.byd.bluetoothcall，结果内存缓存避免主线程重复 Binder IPC）。 */
     fun isDeviceCandidate(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-        return try {
+        candidateCache?.let { return it }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            candidateCache = false
+            return false
+        }
+        val detected = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 app.packageManager.getPackageInfo(BydCallPopupTool.PACKAGE, PackageManager.PackageInfoFlags.of(0))
             } else {
@@ -73,6 +80,8 @@ internal class BydCallPopupController(context: Context) {
         } catch (_: RuntimeException) {
             false
         }
+        candidateCache = detected
+        return detected
     }
 
     /** 设置页打开开关时检查网络 ADB 授权与系统环境（会按需触发一次车机 ADB 授权弹窗，不改动任何系统设置）。 */

@@ -1,11 +1,15 @@
 package io.github.gcbond.openhc.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +38,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.byd.BydBootRepairController
 import io.github.gcbond.openhc.connection.UsbAutoConnect
 import io.github.gcbond.openhc.platform.net.VpnConsent
 import io.github.gcbond.openhc.settings.WirelessPreferences
@@ -42,6 +47,7 @@ import io.github.gcbond.openhc.startup.BootRecord
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
 import io.github.gcbond.openhc.update.AppUpdater
+import io.github.gcbond.openhc.wifi.AdbSwitchResult
 import io.github.gcbond.openhc.wireless.WirelessNetworkPlan
 import java.text.DateFormat
 import java.util.Date
@@ -165,16 +171,27 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
                 }
             }
         }
-        // 比亚迪车机：开机自动打开、自动连接手机都要在它的「选择禁止后台启动项」里放行，开关没开也给入口。
+        // 比亚迪车机：开机自动打开、自动连接手机都要在「选择禁止后台启动项」里放行，同时提供一键 ADB 后台保活与权限修复，始终可见不折叠。
         val bydAutostart = remember(context) { BootStart.bydAutostartIntent(context) }
+        val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
+        if (bydAutostart != null) {
+            BydAutostartRow { openFirstAvailable(listOf(bydAutostart, BootStart.appDetailsIntent(context))) }
+        }
+        if (bydAutostart != null || isByd || enabled || autoConnect) {
+            BydAdbRepairRow(
+                onRepaired = {
+                    overlay = BootStart.canDrawOverlays(context)
+                    notifications = notificationsGranted(context)
+                    canInstallUnknownApps = AppUpdater.canInstallPackages(context)
+                },
+            )
+        }
         if (!enabled && !autoConnect) {
-            if (bydAutostart != null) BydAutostartRow { openFirstAvailable(listOf(bydAutostart, BootStart.appDetailsIntent(context))) }
             return@SettingsGroup
         }
 
         // 系统权限与自启动：所有必需权限已就绪时折叠为一行绿色就绪摘要；若有缺失则直接展开方便一键开启。
         val overlayRequired = BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT)
-        val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
         val unknownSourcesNeeded = BuildConfig.INCLUDE_UPDATER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
         val allPermissionsReady = (!overlayRequired || overlay) && (!unknownSourcesNeeded || canInstallUnknownApps || isByd)
         val permissionRows: @Composable () -> Unit = {
@@ -258,9 +275,7 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
                     }
                 }
             }
-            if (bydAutostart != null) {
-                BydAutostartRow { openFirstAvailable(listOf(bydAutostart, BootStart.appDetailsIntent(context))) }
-            } else {
+            if (bydAutostart == null) {
                 GroupRow {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         RowHeader(
@@ -334,7 +349,75 @@ private fun BydAutostartRow(onOpen: () -> Unit) {
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(12.dp))
-            ActionButton(stringResource(R.string.settings_boot_open_byd), onClick = onOpen)
+            ActionButton(stringResource(R.string.settings_boot_open_byd), kind = ActionKind.PRIMARY, onClick = onOpen)
+        }
+    }
+}
+
+/** 比亚迪 / 车机一键本地 ADB 后台保活与系统权限授权修复（对齐 DiPlay 授权修复能力）。 */
+@Composable
+private fun BydAdbRepairRow(onRepaired: () -> Unit) {
+    val context = LocalContext.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var running by remember { mutableStateOf(false) }
+    var report by remember { mutableStateOf<BydBootRepairController.RepairReport?>(null) }
+    val copiedTip = stringResource(R.string.settings_boot_adb_repair_copied)
+
+    val noteText = report?.let { r ->
+        when (r.access) {
+            AdbSwitchResult.OK -> r.detail
+            AdbSwitchResult.ADB_OFF -> stringResource(R.string.settings_boot_adb_repair_off)
+            AdbSwitchResult.NOT_APPROVED -> stringResource(R.string.settings_boot_adb_repair_not_approved)
+            AdbSwitchResult.TLS_ONLY -> stringResource(R.string.settings_boot_adb_repair_tls_only)
+            else -> stringResource(R.string.settings_boot_adb_repair_failed)
+        }
+    }
+    val showCopy = report != null && report?.access != AdbSwitchResult.OK
+
+    GroupRow(spacing = 6.dp) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                RowTitle(stringResource(R.string.settings_boot_adb_repair_title))
+                RowDescription(
+                    stringResource(R.string.settings_boot_adb_repair_summary),
+                    Modifier.padding(top = 2.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (showCopy) {
+                    ActionButton(
+                        stringResource(R.string.settings_boot_adb_repair_copy),
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(
+                                ClipData.newPlainText("CarO ADB", BydBootRepairController.manualShellCommand(context.packageName)),
+                            )
+                            Toast.makeText(context, copiedTip, Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                }
+                ActionButton(
+                    text = stringResource(
+                        if (running) R.string.settings_boot_adb_repair_running else R.string.settings_boot_adb_repair_action,
+                    ),
+                    kind = ActionKind.NORMAL,
+                    enabled = !running,
+                    onClick = {
+                        running = true
+                        BydBootRepairController.runRepair(context) { res ->
+                            mainHandler.post {
+                                running = false
+                                report = res
+                                if (res.access == AdbSwitchResult.OK) onRepaired()
+                            }
+                        }
+                    },
+                )
+            }
+        }
+        if (!noteText.isNullOrBlank()) {
+            RowNote(noteText, warn = report?.allOk != true)
         }
     }
 }

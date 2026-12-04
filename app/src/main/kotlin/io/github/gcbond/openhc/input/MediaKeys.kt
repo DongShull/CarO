@@ -3,35 +3,50 @@ package io.github.gcbond.openhc.input
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.InputDevice
 import android.view.KeyEvent
 import io.github.gcbond.openhc.core.hisight.HiSightInput
 import io.github.gcbond.openhc.core.session.SessionAction
 import io.github.gcbond.openhc.core.session.SessionOutput
 import io.github.gcbond.openhc.platform.log.Log
+import io.github.gcbond.openhc.platform.media.DoubleVoiceDetector
 import io.github.gcbond.openhc.platform.media.MediaKeyForwarder
 import io.github.gcbond.openhc.platform.media.MediaKeySession
+import io.github.gcbond.openhc.platform.media.WheelAction
+import io.github.gcbond.openhc.platform.media.WheelKey
+import io.github.gcbond.openhc.projection.api.ProjectionInput
 import io.github.gcbond.openhc.settings.MediaKeyPreferences
 
 /**
- * 车机的方向盘、媒体键转给手机（全进程唯一；有线和无线同时只有一个连接）。日志标签 `OpenHC-Keys`。
+ * 车机方向盘与硬件媒体键总控（全进程唯一，HiCar 有线/无线 + CarPlay 等全部扩展协议共用）。日志标签 `OpenHC-Keys`。
  *
- * 两个入口共用一个 [MediaKeyForwarder]（配对按下抬起、去掉重复）：
- * - **前台窗口**：主界面先把按键交给 [onWindowKey]，是媒体键、又有能发键的连接就吃掉并转给手机；
- * - **媒体按钮会话**（[MediaKeySession]）：补本应用不在前台（例如回到车机桌面）的情况。只在「按键已就绪」且
- *   「我们替手机拿着媒体焦点」时存在；长期失去媒体焦点（车机收音机等）、手机放弃焦点、连接结束时关掉，
- *   方向盘键交还车机。
- *
- * 连接这边：手机选回了按键、接受了 PLAY 后调 [ready]，收尾时调 [gone]；音频焦点的变化经 [mediaFocus] 报进来
- * （可以早于 [ready]）。公开方法任意线程可调，状态都在主线程上改；[onWindowKey] 只在主线程上调。
+ * 四个入口共用同一个 [MediaKeyForwarder]（自定义物理键映射 + 内置比亚迪键码归一化 + 配对按下抬起 + 多入口去重）：
+ * 1. **全局无障碍按键服务**（[onAccessibilityKey]，可选）：捕获比亚迪等原车在系统层拦截的特殊键及后台物理键；
+ * 2. **前台窗口**（[onWindowKey]）：零权限兜底，主界面收到物理键时即刻转发；
+ * 3. **媒体按钮会话**（[MediaKeySession]）：切回桌面时只要当前协议拿着媒体焦点就照常切歌；
+ * 4. **系统广播**（[onBroadcastKey]）：进程级监听比亚迪挂断广播 `CLOSE_BLUETOOTHSETTING`，后台通话也能一键挂断。
  */
 object MediaKeys {
     private const val TAG = "OpenHC-Keys"
 
-    /** 一次连接：[label] 用于日志，[send] 把一个按键投到协议线程上发出（不阻塞，主线程上调用）。 */
+    /** 一次投屏连接：[label] 用于日志，[send] 把按键投给当前活跃协议（主线程上调用，不阻塞）。 */
     class Target(val label: String, val send: (HiSightInput.Key) -> Unit) {
         internal var keysReady = false
         internal var mediaFocus = false
         internal var retired = false
+
+        companion object {
+            /** 为 CarPlay 等通用 [ProjectionInput.Key] 扩展后端创建统一目标。 */
+            fun forProjection(label: String, send: (ProjectionInput.Key) -> Unit): Target =
+                Target(label) { key ->
+                    val action = if (key.action == HiSightInput.Key.Action.DOWN) {
+                        ProjectionInput.Key.Action.DOWN
+                    } else {
+                        ProjectionInput.Key.Action.UP
+                    }
+                    send(ProjectionInput.Key(action = action, keyCode = key.keyCode, metaState = key.metaState))
+                }
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -41,14 +56,50 @@ object MediaKeys {
     private var appContext: Context? = null
     private var target: Target? = null
     private var session: MediaKeySession? = null
+    private var pendingVoiceRunnable: Runnable? = null
 
-    /** 这次连接可以发键了（手机选回了按键事件、接受了 PLAY）。 */
+    /** 当前按键学习监听（非空时，窗口与无障碍服务同时捕获下一个物理键按下并回传给设置页）。 */
+    private var learningCallback: ((WheelKey) -> Unit)? = null
+    private var learningTimeout: Runnable? = null
+
+    /** 启动一次方向盘物理按键学习（默认 10 秒超时；同时监听前台窗口与全局无障碍服务，先到者胜出）。 */
+    fun startLearning(timeoutMs: Long = 10_000L, onCaptured: (WheelKey) -> Unit, onTimeout: () -> Unit = {}) {
+        main.post {
+            cancelLearningLocked()
+            learningCallback = onCaptured
+            val timeout = Runnable {
+                if (learningCallback === onCaptured) {
+                    learningCallback = null
+                    learningTimeout = null
+                    onTimeout()
+                }
+            }
+            learningTimeout = timeout
+            main.postDelayed(timeout, timeoutMs)
+        }
+    }
+
+    /** 取消当前按键学习。 */
+    fun cancelLearning() {
+        main.post { cancelLearningLocked() }
+    }
+
+    private fun cancelLearningLocked() {
+        learningCallback = null
+        learningTimeout?.let(main::removeCallbacks)
+        learningTimeout = null
+    }
+
+    /** 这次连接可以发键了（HiCar 接受 PLAY，或 CarPlay 进入投屏态）。 */
     fun ready(context: Context, target: Target) {
         val app = context.applicationContext ?: context
         val prefs = MediaKeyPreferences(app)
         val musicOn = prefs.enabled
         val voiceOn = prefs.voiceKeysEnabled
+        val doubleVoice = prefs.doublePressVoice
+        val voiceLongOnly = prefs.voiceLongPressOnly
         val callOn = prefs.callKeysEnabled
+        val bindings = prefs.customBindings()
         main.post {
             if (target.retired) return@post
             appContext = app
@@ -58,31 +109,52 @@ object MediaKeys {
             }
             this.target = target
             target.keysReady = true
-            forwarder.mediaKeysEnabled = musicOn
-            forwarder.voiceKeysEnabled = voiceOn
-            forwarder.callKeysEnabled = callOn
+            applyForwarderSettings(musicOn, voiceOn, doubleVoice, voiceLongOnly, callOn, bindings)
             forwarder.ready = true
             Log.i(
                 TAG,
-                "按键已就绪（${target.label}）：切歌=${yesNo(musicOn)}，语音键=${yesNo(voiceOn)}，通话键=${yesNo(callOn)}；" +
-                    "替手机拿着媒体焦点：${yesNo(target.mediaFocus)}",
+                "按键已就绪（${target.label}）：切歌=${yesNo(musicOn)}，语音键=${yesNo(voiceOn)}" +
+                    "${if (doubleVoice) "(双击)" else ""}${if (voiceLongOnly) "(仅长按)" else ""}，" +
+                    "通话键=${yesNo(callOn)}，自定义映射=${bindings.size}项；替手机拿着媒体焦点：${yesNo(target.mediaFocus)}",
             )
             updateSession("按键就绪")
         }
     }
 
-    /** 设置页实时切换切歌 / 语音键 / 通话键开关时同步给当前转发器（已协商按键通道的连接立即生效）。 */
+    /** 设置页实时切换开关或学习新按键后同步给当前转发器（立即生效，无需重连）。 */
     fun syncPreferences(context: Context) {
         val prefs = MediaKeyPreferences(context.applicationContext ?: context)
         val musicOn = prefs.enabled
         val voiceOn = prefs.voiceKeysEnabled
+        val doubleVoice = prefs.doublePressVoice
+        val voiceLongOnly = prefs.voiceLongPressOnly
         val callOn = prefs.callKeysEnabled
+        val bindings = prefs.customBindings()
         main.post {
-            forwarder.mediaKeysEnabled = musicOn
-            forwarder.voiceKeysEnabled = voiceOn
-            forwarder.callKeysEnabled = callOn
-            Log.i(TAG, "已更新方向盘按键过滤：切歌=${yesNo(musicOn)}，语音键=${yesNo(voiceOn)}，通话键=${yesNo(callOn)}")
+            applyForwarderSettings(musicOn, voiceOn, doubleVoice, voiceLongOnly, callOn, bindings)
+            Log.i(
+                TAG,
+                "已更新方向盘按键配置：切歌=${yesNo(musicOn)}，语音键=${yesNo(voiceOn)}" +
+                    "${if (doubleVoice) "(双击)" else ""}${if (voiceLongOnly) "(仅长按)" else ""}，" +
+                    "通话键=${yesNo(callOn)}，自定义映射=${bindings.size}项",
+            )
         }
+    }
+
+    private fun applyForwarderSettings(
+        musicOn: Boolean,
+        voiceOn: Boolean,
+        doubleVoice: Boolean,
+        voiceLongOnly: Boolean,
+        callOn: Boolean,
+        bindings: Map<WheelAction, WheelKey>,
+    ) {
+        forwarder.mediaKeysEnabled = musicOn
+        forwarder.voiceKeysEnabled = voiceOn
+        forwarder.doublePressVoice = doubleVoice
+        forwarder.voiceLongPressOnly = voiceLongOnly
+        forwarder.callKeysEnabled = callOn
+        forwarder.customBindings = bindings
     }
 
     /** 连接收尾：不再转键，关掉媒体按钮会话。可重复调用。 */
@@ -93,13 +165,15 @@ object MediaKeys {
             target.mediaFocus = false
             if (this.target !== target) return@post
             this.target = null
+            pendingVoiceRunnable?.let(main::removeCallbacks)
+            pendingVoiceRunnable = null
             forwarder.ready = false
             Log.i(TAG, "按键停用（${target.label}）：连接结束，媒体键交还车机")
             updateSession("连接结束")
         }
     }
 
-    /** 我们是不是在替手机拿着媒体焦点（音频焦点控制报来的变化）。 */
+    /** 我们是不是在替手机拿着媒体焦点（HiCar 音频焦点或 CarPlay 媒体流状态变化）。 */
     fun mediaFocus(target: Target, held: Boolean) {
         main.post {
             if (target.retired || target.mediaFocus == held) return@post
@@ -113,16 +187,13 @@ object MediaKeys {
     /** 投屏参数协商完了（任意线程）：记一行这次能不能转键。 */
     fun negotiated(target: Target, declared: Boolean, keyInput: Boolean) {
         when {
-            !declared -> Log.i(TAG, "（${target.label}）设置里关了方向盘切歌，这次没声明按键")
+            !declared -> Log.i(TAG, "（${target.label}）设置里关了方向盘按键，这次没声明按键")
             keyInput -> Log.i(TAG, "（${target.label}）手机选回了按键事件，手机接受 PLAY 后开始转键")
-            else -> Log.w(TAG, "（${target.label}）手机没选回按键事件或没给回控端口：这次方向盘切歌不可用，投屏照常")
+            else -> Log.w(TAG, "（${target.label}）手机没选回按键事件或没给回控端口：这次方向盘按键不可用，投屏照常")
         }
     }
 
-    /**
-     * 协议线程上把一个按键交给会话（[send] 是会话的 sendInput），写一行发出了多少字节。不合法或顺序不对只记日志、
-     * 不影响连接。不走触摸那条路：那边按触摸是否就绪放行，出错还会清掉触摸状态。
-     */
+    /** 协议线程上把一个按键交给 HiCar 会话，写一行发出了多少字节。 */
     fun sendNow(label: String, key: HiSightInput.Key, send: (HiSightInput) -> List<SessionOutput>): List<SessionOutput> {
         val what = "${if (key.action == HiSightInput.Key.Action.DOWN) "按下" else "抬起"} ${MediaKeyForwarder.label(key.keyCode)}"
         return try {
@@ -143,14 +214,16 @@ object MediaKeys {
         }
     }
 
-    /**
-     * 主界面收到的按键（主线程，在交给界面之前）。返回 true 表示吃掉了（转给了手机，或是已转过的按键的后续），
-     * 调用方不要再往下派；返回 false 照常处理。
-     */
+    /** 主界面收到的按键（主线程，在交给界面之前）。学习模式或命中转发时吃掉事件。 */
     fun onWindowKey(event: KeyEvent): Boolean {
-        val normalized = MediaKeyForwarder.normalizeKeyCode(event.keyCode)
-        if (normalized !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES) return false
+        if (tryCaptureForLearning(event)) return true
         return handle(event, MediaKeyForwarder.Source.WINDOW)
+    }
+
+    /** 全局无障碍按键服务收到的物理键（主线程）。学习模式或命中转发时吃掉事件。 */
+    fun onAccessibilityKey(event: KeyEvent): Boolean {
+        if (tryCaptureForLearning(event)) return true
+        return handle(event, MediaKeyForwarder.Source.ACCESSIBILITY)
     }
 
     /** 系统广播收到的方向盘键（例如比亚迪挂断广播 CLOSE_BLUETOOTHSETTING），主线程调用。 */
@@ -166,14 +239,37 @@ object MediaKeys {
 
     // ---------------- 主线程 ----------------
 
+    private fun tryCaptureForLearning(event: KeyEvent): Boolean {
+        val cb = learningCallback ?: return false
+        if (event.action == KeyEvent.ACTION_UP) return true
+        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return false
+        val key = WheelKey(
+            keyCode = event.keyCode,
+            scanCode = event.scanCode,
+            device = deviceName(event),
+        )
+        cancelLearningLocked()
+        Log.i(TAG, "按键学习捕获：${key.displayLabel()}（device=${key.device}）")
+        cb(key)
+        return true
+    }
+
     private fun handle(event: KeyEvent, source: MediaKeyForwarder.Source): Boolean {
         val down = when (event.action) {
             KeyEvent.ACTION_DOWN -> true
             KeyEvent.ACTION_UP -> false
             else -> return false
         }
-        val result = forwarder.onKey(event.keyCode, down, event.repeatCount, event.eventTime)
-        if (event.repeatCount == 0) {
+        val device = deviceName(event)
+        val result = forwarder.onKey(
+            rawKeyCode = event.keyCode,
+            scanCode = event.scanCode,
+            deviceName = device,
+            down = down,
+            repeatCount = event.repeatCount,
+            eventTime = event.eventTime,
+        )
+        if (event.repeatCount == 0 && (result.handled || result.deferredVoiceTrigger || isMappedOrKnown(event.keyCode, event.scanCode, device))) {
             Log.i(
                 TAG,
                 "收到 ${MediaKeyForwarder.label(event.keyCode)} ${if (down) "按下" else "抬起"}，来自${source.label}：" +
@@ -181,7 +277,28 @@ object MediaKeys {
             )
         }
         deliver(result)
+        if (result.deferredVoiceTrigger) scheduleDeferredVoice()
         return result.handled
+    }
+
+    private fun isMappedOrKnown(code: Int, scan: Int, device: String): Boolean {
+        val resolved = forwarder.resolveTargetKeyCode(code, scan, device)
+        return resolved in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES ||
+            forwarder.customBindings.values.any { it.matches(code, scan, device) }
+    }
+
+    private fun scheduleDeferredVoice() {
+        pendingVoiceRunnable?.let(main::removeCallbacks)
+        val task = Runnable {
+            pendingVoiceRunnable = null
+            val current = target ?: return@Runnable
+            if (!forwarder.ready || !forwarder.voiceKeysEnabled) return@Runnable
+            Log.i(TAG, "双击语音键延迟到点，唤醒手机语音助手（${current.label}）")
+            current.send(HiSightInput.Key(HiSightInput.Key.Action.DOWN, MediaKeyForwarder.KEYCODE_VOICE_ASSIST, 0))
+            current.send(HiSightInput.Key(HiSightInput.Key.Action.UP, MediaKeyForwarder.KEYCODE_VOICE_ASSIST, 0))
+        }
+        pendingVoiceRunnable = task
+        main.postDelayed(task, DoubleVoiceDetector.TRIGGER_DELAY_MS)
     }
 
     private fun deliver(result: MediaKeyForwarder.Result) {
@@ -196,6 +313,11 @@ object MediaKeys {
             current.send(key)
         }
     }
+
+    private fun deviceName(event: KeyEvent): String =
+        runCatching { InputDevice.getDevice(event.deviceId)?.name }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: WheelKey.UNKNOWN_DEVICE
 
     /** 媒体按钮会话只在「按键就绪」且「替手机拿着媒体焦点」时存在。 */
     private fun updateSession(why: String) {

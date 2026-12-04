@@ -46,6 +46,7 @@ fun ProjectionSurface(
         update = { view ->
             view.fullScreen = fullScreen
             view.immersive = immersive
+            view.unbufferedTouch = decoder != null
             view.setVideoSize(videoWidth, videoHeight)
             if (decoder != null) {
                 view.attachDecoder(decoder)

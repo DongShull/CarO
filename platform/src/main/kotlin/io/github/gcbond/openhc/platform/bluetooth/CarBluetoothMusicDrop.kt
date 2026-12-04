@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import java.util.concurrent.Executors
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.wifi.MacText
 
@@ -180,6 +181,7 @@ internal class CarBluetoothMusicGuard(
 object CarBluetoothMusicDrop {
     private const val TAG = "OpenHC-BtMusicDrop"
     private const val PREFS = "openhc_bt_music_drop"
+    private const val INITIAL_DROP_DELAY_MILLIS = 1_500L
     private const val DEBOUNCE_MILLIS = 500L
 
     /** 会话结束 20 秒后再恢复，避免无线瞬断重连时旧蓝牙链路先一步抢走焦点。 */
@@ -189,6 +191,11 @@ object CarBluetoothMusicDrop {
     private const val DROP_WINDOW_MILLIS = 60_000L
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
+    private val ioWorker by lazy {
+        Executors.newSingleThreadExecutor { r ->
+            Thread(r, "OpenHC-BtMusicDrop").apply { isDaemon = true }
+        }
+    }
     private val lock = Any()
 
     private class ProfileRuntime {
@@ -267,8 +274,9 @@ object CarBluetoothMusicDrop {
         }
         val modeDesc = if (dropCallLink) "蓝牙音乐 + 蓝牙通话（防来电抢频道）" else "仅蓝牙音乐（保留原车蓝牙通话）"
         emit(log, "已启用投屏蓝牙防冲突隔离：$modeDesc")
+        // 首帧刚切换进投屏页时略延 1.5s 再做蓝牙 Profile 断开，避免与画面切换、音频初始化抢主线程及蓝牙 HAL。
         for (profile in profiles) {
-            scheduleDrop(app, owner, normalized, profile, delayMillis = 0L)
+            scheduleDrop(app, owner, normalized, profile, delayMillis = INITIAL_DROP_DELAY_MILLIS)
         }
     }
 
@@ -425,14 +433,17 @@ object CarBluetoothMusicDrop {
         val listener = object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profileId: Int, proxy: BluetoothProfile) {
                 if (done) {
-                    runCatching { adapter.closeProfileProxy(profileId, proxy) }
+                    ioWorker.execute { runCatching { adapter.closeProfileProxy(profileId, proxy) } }
                     return
                 }
                 done = true
-                try {
-                    action(AndroidProfileLink(adapter, proxy))
-                } finally {
-                    runCatching { adapter.closeProfileProxy(profileId, proxy) }
+                // 蓝牙 Binder IPC、反射 disconnect 及 SharedPreferences.commit() 全部移到后台线程，绝不阻塞 UI 线程。
+                ioWorker.execute {
+                    try {
+                        action(AndroidProfileLink(adapter, proxy))
+                    } finally {
+                        runCatching { adapter.closeProfileProxy(profileId, proxy) }
+                    }
                 }
             }
 

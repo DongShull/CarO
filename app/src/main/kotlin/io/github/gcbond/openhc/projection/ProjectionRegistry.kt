@@ -1,6 +1,7 @@
 package io.github.gcbond.openhc.projection
 
 import io.github.gcbond.openhc.OpenHcApp
+import io.github.gcbond.openhc.input.MediaKeys
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.projection.api.ProjectionBackend
 import io.github.gcbond.openhc.projection.api.ProjectionBackendState
@@ -41,10 +42,11 @@ internal data class ExtensionUiSnapshot(
  * - 通过 [ServiceLoader] 自动发现编入安装包的可选扩展协议（`extensions/<名称>`）；
  * - 任何单个扩展加载或运行异常都会隔离记日志，绝不影响核心 HiCar 正常启动与投屏。
  */
-internal class ProjectionRegistry(app: OpenHcApp) {
+internal class ProjectionRegistry(private val app: OpenHcApp) {
     private val hiCarBackend = HiCarProjectionBackend(app)
     val coordinator = ProjectionCoordinator()
     private val _extensions = MutableStateFlow<List<ExtensionUiSnapshot>>(emptyList())
+    private val extensionKeyTargets = LinkedHashMap<String, MediaKeys.Target>()
 
     /** 全部已编入的扩展协议实时快照（供首页切换栏、扩展控制卡与设置页熔断开关订阅）。 */
     val extensions: StateFlow<List<ExtensionUiSnapshot>> = _extensions.asStateFlow()
@@ -139,6 +141,7 @@ internal class ProjectionRegistry(app: OpenHcApp) {
     private fun refreshSnapshots() {
         val list = coordinator.extensionProtocols().mapNotNull { proto ->
             val ext = coordinator.backend(proto.id) ?: return@mapNotNull null
+            syncExtensionMediaKeys(proto, ext)
             ExtensionUiSnapshot(
                 protocol = proto,
                 enabled = ext.enabled,
@@ -151,6 +154,26 @@ internal class ProjectionRegistry(app: OpenHcApp) {
             )
         }
         _extensions.value = list
+    }
+
+    /** 扩展协议（如 CarPlay）进入/离开投屏态时自动接入/退出进程级统一 [MediaKeys]，共享方向盘映射与后台切歌。 */
+    private fun syncExtensionMediaKeys(proto: ProjectionProtocol, ext: ProjectionBackend) {
+        val state = ext.state
+        synchronized(extensionKeyTargets) {
+            val current = extensionKeyTargets[proto.id]
+            if (state.isProjecting) {
+                val target = current ?: MediaKeys.Target.forProjection(proto.displayName) { key ->
+                    ext.sendInput(key)
+                }.also {
+                    extensionKeyTargets[proto.id] = it
+                    MediaKeys.ready(app, it)
+                }
+                MediaKeys.mediaFocus(target, state.mediaAudioActive)
+            } else if (current != null) {
+                extensionKeyTargets.remove(proto.id)
+                MediaKeys.gone(current)
+            }
+        }
     }
 
     private fun discoverExtensions(app: OpenHcApp) {

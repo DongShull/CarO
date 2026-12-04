@@ -233,6 +233,20 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- 可选全局方向盘物理按键捕获服务（仅过滤硬件按键，不读取屏幕内容；HiCar 与 CarPlay 通用）。 -->
+        <service
+            android:name=".input.CaroWheelKeyService"
+            android:exported="false"
+            android:label="@string/wheel_key_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/caro_wheel_key_service" />
+        </service>
+
         <!--
             蓝牙连上自动连接：手机的经典蓝牙连上 / 断开车机时，由系统广播叫醒本应用。默认不启用，设置里打开
             「蓝牙连上自动连接」（且没开「只用数据线连接」）时才启用，免得连别的蓝牙设备也把本应用拉起来。

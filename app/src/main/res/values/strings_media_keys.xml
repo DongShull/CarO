@@ -1,13 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 设置页：方向盘、媒体键转发 -->
+    <!-- 设置页：方向盘按键（HiCar 与 CarPlay 通用） -->
     <string name="settings_media_keys">方向盘按键</string>
     <string name="settings_media_keys_enabled">方向盘、媒体键控制手机音乐</string>
-    <string name="settings_media_keys_hint">开：方向盘或媒体键的播放、暂停、上一首、下一首交给手机。回到车机桌面时，只有手机正在放歌才交给手机；切到车机收音机等以后还给车机。关：这些键照车机原来的方式用。</string>
+    <string name="settings_media_keys_hint">HiCar 与 CarPlay 通用。开：方向盘或媒体键的播放、暂停、上一首、下一首交给手机（内置支持比亚迪 353/331 播放键）。回到车机桌面时，只要手机正在放歌就会自动接管切歌；切回车机收音机等后交还车机。</string>
     <string name="settings_media_keys_voice_title">方向盘语音键唤醒手机语音助手</string>
-    <string name="settings_media_keys_voice_summary">投屏前台尝试接管方向盘语音键唤起手机助手</string>
-    <string name="settings_media_keys_voice_hint">开：在投屏前台收到标准语音键（VOICE_ASSIST / ASSIST）或比亚迪车机私有语音键码时转给手机（HiCar 唤小艺 / CarPlay 唤 Siri）。注：部分原厂车机（如比亚迪 DiLink）在系统底层优先拦截短按语音键给原车「你好小迪」，普通应用无法阻止原车响应。</string>
+    <string name="settings_media_keys_voice_summary">HiCar 唤小艺 · CarPlay 唤 Siri（适配标准与比亚迪语音键）</string>
+    <string name="settings_media_keys_voice_hint">开：投屏时接管标准语音键（VOICE_ASSIST / ASSIST）及比亚迪私有语音键（304/312/327/328）。若车机优先拦截短按给原车「你好小迪」，建议开启下方的「双击唤醒」或「仅响应长按」。</string>
+    <string name="settings_media_keys_voice_double_title">双击语音键唤醒（推荐比亚迪）</string>
+    <string name="settings_media_keys_voice_double_summary">保留单按给原车语音，快速连按两下关闭原车并唤醒小艺 / Siri</string>
+    <string name="settings_media_keys_voice_long_title">比亚迪语音键仅响应长按</string>
+    <string name="settings_media_keys_voice_long_summary">仅转发长按键码（312 / 328），短按完全留给原车语音</string>
     <string name="settings_media_keys_call_title">方向盘接听 / 挂断键控制手机通话</string>
-    <string name="settings_media_keys_call_summary">投屏前台尝试接管方向盘接听与挂断键</string>
-    <string name="settings_media_keys_call_hint">开：适配标准通话键（CALL / ENDCALL / HEADSETHOOK）以及比亚迪私有接听键与系统挂断广播，转给手机接听或挂断。注：比亚迪 DiLink 等原厂车机按接听键时仍可能由系统先拉起原车蓝牙电话界面。</string>
+    <string name="settings_media_keys_call_summary">HiCar 与 CarPlay 通用，支持比亚迪后台挂断广播</string>
+    <string name="settings_media_keys_call_hint">开：适配标准通话键（CALL / ENDCALL / HEADSETHOOK）、比亚迪私有接听键（313）与系统挂断广播（314/309），即使退回桌面也能一键挂断手机通话。</string>
+
+    <!-- 全局无障碍按键服务 -->
+    <string name="wheel_key_service_label">CarO 方向盘按键监听</string>
+    <string name="wheel_key_service_desc">仅用于捕获方向盘物理按键并转发给 HiCar / CarPlay（绝不读取任何屏幕内容）。</string>
+    <string name="settings_wheel_service_title">全局方向盘按键监听（无障碍，可选）</string>
+    <string name="settings_wheel_service_summary">捕获被车机系统底层拦截的方向盘特殊键与后台物理按键（不读屏）</string>
+    <string name="settings_wheel_service_badge_on">已运行</string>
+    <string name="settings_wheel_service_badge_off">未开启</string>
+    <string name="settings_wheel_service_adb_enable">一键 ADB 启用</string>
+    <string name="settings_wheel_service_adb_enabling">启用中…</string>
+    <string name="settings_wheel_service_open_sys">系统无障碍</string>
+    <string name="settings_wheel_service_adb_ok">已通过本地 ADB 启用全局方向盘按键服务</string>
+    <string name="settings_wheel_service_adb_fail">本地 ADB 不可用或未授权，请点「系统无障碍」手动开启 CarO 方向盘按键监听</string>
+
+    <!-- 自定义方向盘按键映射 -->
+    <string name="settings_wheel_map_title">自定义方向盘按键映射（通用）</string>
+    <string name="settings_wheel_map_summary">将方向盘上任意空闲物理键学习绑定为 HiCar / CarPlay 快捷动作，无需重连立即生效</string>
+    <string name="settings_wheel_map_badge_default">默认识别</string>
+    <string name="settings_wheel_map_badge_count">已自定义 %1$d 项</string>
+    <string name="settings_wheel_map_unbound">默认内置识别</string>
+    <string name="settings_wheel_map_bound">已绑定：%1$s</string>
+    <string name="settings_wheel_map_learn">学习按键</string>
+    <string name="settings_wheel_map_clear">清除</string>
+    <string name="settings_wheel_map_reset_all">全部恢复默认</string>
+    <string name="settings_wheel_map_dialog_title">请按下方向盘按键</string>
+    <string name="settings_wheel_map_dialog_body">正在为「%1$s」录制物理按键（10 秒内按下方向盘目标键即可自动绑定）。\n注：音量键、主页键与电源键受系统保护不会被误绑。</string>
+    <string name="settings_wheel_map_dialog_cancel">取消</string>
+    <string name="settings_wheel_map_toast_bound">已将 %1$s 绑定到「%2$s」</string>
+    <string name="settings_wheel_map_toast_protected">该按键为系统保护键（如音量/主页/电源），不能绑定</string>
+    <string name="settings_wheel_map_toast_timeout">10 秒内未检测到方向盘按键，已取消学习</string>
+    <string name="settings_wheel_map_toast_reset">已恢复全部方向盘按键为默认内置识别</string>
 </resources>

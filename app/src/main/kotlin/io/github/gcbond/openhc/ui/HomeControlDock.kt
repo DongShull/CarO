@@ -48,96 +48,45 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.gcbond.openhc.BuildConfig
-import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.R
-import io.github.gcbond.openhc.connection.ConnectionUiState
-import io.github.gcbond.openhc.connection.Phase
-import io.github.gcbond.openhc.connection.VideoClarity
+import io.github.gcbond.openhc.connection.DisplayPlan
 import io.github.gcbond.openhc.platform.log.Log
-import io.github.gcbond.openhc.projection.ExtensionUiSnapshot
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.AudioPreferences
-import io.github.gcbond.openhc.settings.ClarityPreferences
-import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.update.AppUpdater
 import io.github.gcbond.openhc.update.UpdateState
-import io.github.gcbond.openhc.wifi.CarHotspotAutoPreferences
-import io.github.gcbond.openhc.wireless.WirelessPhase
-import io.github.gcbond.openhc.wireless.WirelessUiState
 
-/** 座舱快捷控制坞：连接模式卡 + 可选插线胶囊 + 2×2 快捷控制磁贴 + 底部更多设置条（横竖屏统一）。 */
+/**
+ * 座舱通用快捷控制坞（HiCar 与 CarPlay 完全共用同一套固定卡片，切换协议时零跳变、不重排）：
+ * - 2×2 全协议通用快捷磁贴：全屏显示 / 车机声音 / 界面缩放 / 开机自启；
+ * - 底部「更多设置」与版本号入口条。
+ */
 @Composable
 internal fun CockpitControlDock(
-    wired: ConnectionUiState,
-    wireless: WirelessUiState,
-    prefs: WirelessPreferences,
     appSettings: AppSettings,
-    clarityPrefs: ClarityPreferences,
     audioPrefs: AudioPreferences,
-    carHotspotAutoPrefs: CarHotspotAutoPreferences,
     bootOn: Boolean,
     onToggleBoot: () -> Unit,
-    wiredOnly: Boolean,
-    plugged: Boolean,
-    identityLoaded: Boolean,
-    actions: HomeActions,
-    wirelessActions: WirelessActions,
+    isSessionActive: Boolean,
     onOpenSettings: () -> Unit,
     fillHeight: Boolean,
     narrowStrip: Boolean,
     modifier: Modifier = Modifier,
-    activeExt: ExtensionUiSnapshot? = null,
-    extensionActions: ExtensionHomeActions = ExtensionHomeActions(),
 ) {
     val compact = LocalCompact.current
     val context = LocalContext.current
-    val isSessionActive = if (activeExt != null) {
-        activeExt.state.isActive
-    } else {
-        wired.phase != Phase.IDLE || wireless.phase != WirelessPhase.IDLE
-    }
     val nextConnectToast = stringResource(R.string.home_tile_next_connect_toast)
 
-    var connectOnBt by remember(prefs, wired.phase, wireless.phase, wiredOnly) { mutableStateOf(prefs.connectOnBluetooth) }
-    var audioOn by remember(audioPrefs, wired.phase, wireless.phase, activeExt?.state?.phase) { mutableStateOf(audioPrefs.enabled) }
-    var clarity by remember(clarityPrefs, wired.phase, wireless.phase) { mutableStateOf(clarityPrefs.clarity) }
-    var fullScreenOn by remember(appSettings, activeExt?.state?.phase) { mutableStateOf(appSettings.fullScreen) }
+    var fullScreenOn by remember(appSettings, isSessionActive) { mutableStateOf(appSettings.fullScreen) }
+    var audioOn by remember(audioPrefs, isSessionActive) { mutableStateOf(audioPrefs.enabled) }
+    var scalePercent by remember(appSettings, isSessionActive) { mutableStateOf(appSettings.uiScalePercent) }
 
-    val knownCount = prefs.knownPhoneList.size
-    val modeShort = when {
-        prefs.carHotspot && carHotspotAutoPrefs.enabled -> stringResource(R.string.home_mode_short_car_auto)
-        prefs.carHotspot -> stringResource(R.string.home_mode_short_car)
-        prefs.wifiDirect -> stringResource(R.string.home_mode_short_direct)
-        else -> stringResource(R.string.home_mode_short_hotspot)
-    }
-    val modeTitle = if (wiredOnly) {
-        stringResource(R.string.home_dock_wired_only_title)
+    val scaleChoices = DisplayPlan.UI_SCALE_CHOICES
+    val scaleLevel = (scaleChoices.indexOf(scalePercent).takeIf { it >= 0 } ?: 0) + 1
+    val scaleLabel = if (scalePercent == DisplayPlan.DEFAULT_UI_SCALE) {
+        stringResource(R.string.settings_ui_scale_default)
     } else {
-        stringResource(R.string.home_dock_connection_title, modeShort)
-    }
-    val modeBadge: Pair<String, BadgeTone> = when {
-        wireless.phase == WirelessPhase.PROJECTING -> stringResource(R.string.home_badge_projecting) to BadgeTone.POSITIVE
-        wireless.phase != WirelessPhase.IDLE -> stringResource(R.string.home_badge_connecting) to BadgeTone.ACCENT
-        wiredOnly -> stringResource(R.string.home_badge_wired_only) to BadgeTone.NEUTRAL
-        connectOnBt -> stringResource(R.string.home_card_badge_auto_on) to BadgeTone.POSITIVE
-        else -> stringResource(R.string.home_card_badge_auto_off) to BadgeTone.NEUTRAL
-    }
-    val modeSub = buildString {
-        if (!wiredOnly) {
-            append(
-                if (knownCount > 0) {
-                    stringResource(R.string.home_card_known_phones, knownCount)
-                } else {
-                    stringResource(R.string.home_card_no_known_phones)
-                },
-            )
-            if (!plugged) {
-                append(" · ")
-                append(stringResource(R.string.home_dock_wired_ready_inline))
-            }
-        } else {
-            append(stringResource(R.string.home_dock_wired_ready_inline))
-        }
+        "$scalePercent%"
     }
 
     val spacing = if (compact) 10.dp else 12.dp
@@ -145,68 +94,6 @@ internal fun CockpitControlDock(
         modifier,
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
-        // A. 顶部实时连接模式卡（HiCar 与所有扩展协议共用同款卡片）
-        if (activeExt != null) {
-            val extBadge = extensionStatusBadge(activeExt)
-            val extSub = when {
-                activeExt.state.isActive -> buildString {
-                    activeExt.state.deviceName?.let { append(it).append(" · ") }
-                    append(activeExt.state.statusDetail ?: activeExt.protocol.summary)
-                }
-                else -> activeExt.selectedMode?.description?.takeIf { it.isNotBlank() } ?: activeExt.protocol.summary
-            }
-            LiveConnectionCard(
-                glyph = if (activeExt.isWiredMode) Glyphs.Plug else Glyphs.Wifi,
-                title = activeExt.selectedMode?.label ?: activeExt.protocol.displayName,
-                subtitle = extSub,
-                badge = extBadge.first,
-                badgeTone = extBadge.second,
-                highlighted = activeExt.state.isActive,
-                onClick = {
-                    if (!activeExt.state.isActive && activeExt.credentialsReady) {
-                        extensionActions.onStart(activeExt.protocol.id)
-                    } else {
-                        onOpenSettings()
-                    }
-                },
-            )
-        } else {
-            LiveConnectionCard(
-                glyph = if (wiredOnly) Glyphs.Plug else Glyphs.Wifi,
-                title = modeTitle,
-                subtitle = modeSub,
-                badge = modeBadge.first,
-                badgeTone = modeBadge.second,
-                highlighted = wireless.phase != WirelessPhase.IDLE || wired.phase != Phase.IDLE,
-                onClick = {
-                    if (!wiredOnly && !isSessionActive && identityLoaded) {
-                        wirelessActions.onStart()
-                    } else {
-                        onOpenSettings()
-                    }
-                },
-            )
-        }
-
-        // A2. 独立兄弟胶囊：检测到有线手机且空闲时一键启动有线（绝不嵌套在上方卡片内，兼容遥控器焦点）
-        if (activeExt == null && plugged && !isSessionActive) {
-            WiredPluggedPill(onClick = actions.onStart)
-        }
-
-        // B. 中央 2×2 可操作快捷控制磁贴（三段式排版：车机声音 / 开机自启等通用设置全部共用）
-        val clarityMb = (clarity.bitrate ?: 0) / 1_000_000
-        val clarityValue = when (clarity) {
-            VideoClarity.STANDARD -> stringResource(R.string.settings_clarity_standard_short)
-            VideoClarity.HIGH -> stringResource(R.string.settings_clarity_high_short)
-            VideoClarity.HIGHEST -> stringResource(R.string.settings_clarity_highest_short)
-        }
-        val claritySub = when (clarity) {
-            VideoClarity.STANDARD -> stringResource(R.string.home_tile_clarity_standard)
-            VideoClarity.HIGH -> stringResource(R.string.home_tile_clarity_high, clarityMb)
-            VideoClarity.HIGHEST -> stringResource(R.string.home_tile_clarity_highest, clarityMb)
-        }
-        val clarityLevel = VideoClarity.entries.indexOf(clarity) + 1
-
         val gridModifier = if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth()
         val rowModifier: ColumnScope.() -> Modifier = {
             if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth().height(IntrinsicSize.Min)
@@ -227,83 +114,33 @@ internal fun CockpitControlDock(
                 rowModifier(),
                 horizontalArrangement = Arrangement.spacedBy(spacing),
             ) {
-                if (activeExt != null) {
-                    val modes = activeExt.modes
-                    val selectedIdx = modes.indexOfFirst { it.id == activeExt.selectedModeId }.coerceAtLeast(0)
-                    val canSwitchMode = modes.size > 1 && !activeExt.state.isActive
-                    QuickControlTile(
-                        glyph = if (activeExt.isWiredMode) Glyphs.Plug else Glyphs.Wifi,
-                        title = stringResource(R.string.extensions_mode_title),
-                        value = activeExt.selectedMode?.label ?: activeExt.protocol.displayName,
-                        subtitle = stringResource(
-                            if (activeExt.state.isActive) R.string.extensions_tile_mode_locked else R.string.extensions_tile_mode_switch,
-                        ),
-                        active = !activeExt.state.isActive,
-                        enabled = canSwitchMode,
-                        role = Role.Button,
-                        trailing = {
-                            if (modes.size > 1) {
-                                TierBars(level = selectedIdx + 1, total = modes.size)
-                            }
-                        },
-                        onClick = {
-                            if (canSwitchMode) {
-                                val next = modes[(selectedIdx + 1) % modes.size]
-                                extensionActions.onSelectMode(activeExt.protocol.id, next.id)
-                            }
-                        },
-                        modifier = tileModifier(),
-                    )
-                } else {
-                    QuickControlTile(
-                        glyph = Glyphs.AutoLink,
-                        title = stringResource(R.string.home_tile_auto_reconnect),
-                        value = when {
-                            wiredOnly -> stringResource(R.string.home_tile_state_off)
-                            connectOnBt -> stringResource(R.string.home_tile_auto_on)
-                            else -> stringResource(R.string.home_tile_auto_off)
-                        },
-                        subtitle = when {
-                            wiredOnly -> stringResource(R.string.home_tile_auto_disabled)
-                            connectOnBt -> if (knownCount > 0) stringResource(R.string.home_card_known_phones, knownCount) else stringResource(R.string.home_card_no_known_phones)
-                            else -> stringResource(R.string.home_tile_auto_off)
-                        },
-                        active = !wiredOnly && connectOnBt,
-                        enabled = !wiredOnly,
-                        role = Role.Switch,
-                        trailing = {
-                            TileStateTag(
-                                text = stringResource(if (!wiredOnly && connectOnBt) R.string.home_tile_state_on else R.string.home_tile_state_off),
-                                active = !wiredOnly && connectOnBt,
-                            )
-                        },
-                        onClick = {
-                            val next = !connectOnBt
-                            connectOnBt = next
-                            prefs.connectOnBluetooth = next
-                            Log.i("OpenHC-App", "首页快捷开关：自动连接手机改为 ${if (next) "开启" else "关闭"}")
-                            (context.applicationContext as? OpenHcApp)?.wireless?.onConnectOnBluetoothChanged()
-                        },
-                        modifier = tileModifier(),
-                    )
-                }
+                QuickControlTile(
+                    glyph = Glyphs.Monitor,
+                    title = stringResource(R.string.home_tile_fullscreen_title),
+                    value = stringResource(if (fullScreenOn) R.string.home_tile_fullscreen_on else R.string.home_tile_fullscreen_off),
+                    subtitle = stringResource(if (fullScreenOn) R.string.home_tile_fullscreen_on_sub else R.string.home_tile_fullscreen_off_sub),
+                    active = fullScreenOn,
+                    role = Role.Switch,
+                    trailing = {
+                        TileStateTag(
+                            text = stringResource(if (fullScreenOn) R.string.home_tile_state_on else R.string.home_tile_state_off),
+                            active = fullScreenOn,
+                        )
+                    },
+                    onClick = {
+                        val next = !fullScreenOn
+                        fullScreenOn = next
+                        appSettings.fullScreen = next
+                        Log.i("OpenHC-App", "首页快捷开关：全屏显示改为 ${if (next) "开启" else "关闭"}")
+                        if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = tileModifier(),
+                )
                 QuickControlTile(
                     glyph = if (audioOn) Glyphs.Speaker else Glyphs.SpeakerOff,
                     title = stringResource(R.string.home_tile_audio),
-                    value = if (audioOn) {
-                        if (activeExt != null) stringResource(R.string.home_tile_state_on) else audioPrefs.codec.label
-                    } else {
-                        stringResource(R.string.home_tile_audio_off)
-                    },
-                    subtitle = if (audioOn) {
-                        if (activeExt != null) {
-                            stringResource(R.string.home_tile_audio)
-                        } else {
-                            stringResource(R.string.home_tile_audio_on, audioPrefs.codec.label)
-                        }
-                    } else {
-                        stringResource(R.string.home_tile_audio_off)
-                    },
+                    value = stringResource(if (audioOn) R.string.home_tile_state_on else R.string.home_tile_audio_off),
+                    subtitle = stringResource(if (audioOn) R.string.home_tile_audio_car else R.string.home_tile_audio_phone),
                     active = audioOn,
                     role = Role.Switch,
                     trailing = {
@@ -326,49 +163,24 @@ internal fun CockpitControlDock(
                 rowModifier(),
                 horizontalArrangement = Arrangement.spacedBy(spacing),
             ) {
-                if (activeExt != null) {
-                    QuickControlTile(
-                        glyph = Glyphs.Monitor,
-                        title = stringResource(R.string.home_tile_fullscreen_title),
-                        value = stringResource(if (fullScreenOn) R.string.home_tile_fullscreen_on else R.string.home_tile_fullscreen_off),
-                        subtitle = stringResource(if (fullScreenOn) R.string.home_tile_fullscreen_on_sub else R.string.home_tile_fullscreen_off_sub),
-                        active = fullScreenOn,
-                        role = Role.Switch,
-                        trailing = {
-                            TileStateTag(
-                                text = stringResource(if (fullScreenOn) R.string.home_tile_state_on else R.string.home_tile_state_off),
-                                active = fullScreenOn,
-                            )
-                        },
-                        onClick = {
-                            val next = !fullScreenOn
-                            fullScreenOn = next
-                            appSettings.fullScreen = next
-                            Log.i("OpenHC-App", "首页快捷开关：全屏显示改为 ${if (next) "开启" else "关闭"}")
-                            if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = tileModifier(),
-                    )
-                } else {
-                    QuickControlTile(
-                        glyph = Glyphs.Monitor,
-                        title = stringResource(R.string.home_tile_clarity),
-                        value = clarityValue,
-                        subtitle = claritySub,
-                        active = clarity != VideoClarity.STANDARD,
-                        role = Role.Button,
-                        trailing = { TierBars(level = clarityLevel, total = VideoClarity.entries.size) },
-                        onClick = {
-                            val entries = VideoClarity.entries
-                            val next = entries[(entries.indexOf(clarity) + 1) % entries.size]
-                            clarity = next
-                            clarityPrefs.clarity = next
-                            Log.i("OpenHC-App", "首页快捷开关：投屏清晰度改为 ${next.name}")
-                            if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = tileModifier(),
-                    )
-                }
+                QuickControlTile(
+                    glyph = Glyphs.AutoLink,
+                    title = stringResource(R.string.home_tile_scale_title),
+                    value = scaleLabel,
+                    subtitle = stringResource(R.string.home_tile_scale_sub),
+                    active = scalePercent != DisplayPlan.DEFAULT_UI_SCALE,
+                    role = Role.Button,
+                    trailing = { TierBars(level = scaleLevel, total = scaleChoices.size) },
+                    onClick = {
+                        val idx = scaleChoices.indexOf(scalePercent).coerceAtLeast(0)
+                        val next = scaleChoices[(idx + 1) % scaleChoices.size]
+                        scalePercent = next
+                        appSettings.uiScalePercent = next
+                        Log.i("OpenHC-App", "首页快捷开关：界面缩放改为 $next%")
+                        if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = tileModifier(),
+                )
                 QuickControlTile(
                     glyph = Glyphs.Power,
                     title = stringResource(R.string.home_tile_boot),
@@ -390,116 +202,12 @@ internal fun CockpitControlDock(
             }
         }
 
-        // C. 底部精简「更多设置」与版本号入口条
+        // 底部精简「更多设置」与版本号入口条
         MoreSettingsStrip(
-            scalePercent = appSettings.uiScalePercent,
+            scalePercent = scalePercent,
             showHint = !narrowStrip,
             onClick = onOpenSettings,
         )
-    }
-}
-
-@Composable
-private fun LiveConnectionCard(
-    glyph: ImageVector,
-    title: String,
-    subtitle: String,
-    badge: String,
-    badgeTone: BadgeTone,
-    highlighted: Boolean,
-    onClick: () -> Unit,
-) {
-    val compact = LocalCompact.current
-    val shape = RoundedCornerShape(Dimens.SubCardRadius)
-    val interactionSource = remember { MutableInteractionSource() }
-    val borderColor = if (highlighted) Palette.TileActiveBorder else Palette.CardBorder
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .pressScale(interactionSource, pressedScale = 0.985f)
-            .clip(shape)
-            .background(if (highlighted) Palette.TileActive else Palette.Card)
-            .topEdgeSheen(Dimens.SubCardRadius)
-            .border(1.dp, borderColor, shape)
-            .dpadFocusRing(shape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = LocalIndication.current,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = 18.dp, vertical = if (compact) 12.dp else 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        IconTile(
-            glyph = glyph,
-            large = false,
-            tint = if (highlighted) Palette.Accent else Palette.Text2,
-            background = if (highlighted) Palette.Tint else Palette.CardElevated,
-        )
-        Column(Modifier.weight(1f)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    title,
-                    style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
-                    color = Palette.Text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Spacer(Modifier.width(8.dp))
-                StatusBadge(badge, badgeTone)
-            }
-            Text(
-                subtitle,
-                style = UiType.footer(compact),
-                color = Palette.Muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun WiredPluggedPill(onClick: () -> Unit) {
-    val compact = LocalCompact.current
-    val shape = RoundedCornerShape(Dimens.SubCardRadius)
-    val interactionSource = remember { MutableInteractionSource() }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .pressScale(interactionSource, pressedScale = 0.98f)
-            .clip(shape)
-            .background(Palette.TilePositive)
-            .border(1.dp, Palette.TilePositiveBorder, shape)
-            .dpadFocusRing(shape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = LocalIndication.current,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = 16.dp, vertical = if (compact) 9.dp else 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(Glyphs.Plug, contentDescription = null, tint = Palette.Positive, modifier = Modifier.size(18.dp))
-        Text(
-            stringResource(R.string.home_dock_wired_plugged_action),
-            style = UiType.action(compact).copy(fontWeight = FontWeight.SemiBold),
-            color = Palette.Positive,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Icon(Glyphs.Chevron, contentDescription = null, tint = Palette.Positive, modifier = Modifier.size(16.dp))
     }
 }
 

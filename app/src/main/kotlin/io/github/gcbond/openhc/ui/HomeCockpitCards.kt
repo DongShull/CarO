@@ -38,6 +38,7 @@ import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.connection.Step
 import io.github.gcbond.openhc.projection.ExtensionUiSnapshot
 import io.github.gcbond.openhc.projection.api.ProjectionPhase
+import io.github.gcbond.openhc.projection.api.ProjectionTransport
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
 import io.github.gcbond.openhc.wireless.AutoHold
@@ -64,10 +65,11 @@ internal fun PrimaryCockpitCard(
     modifier: Modifier,
     activeExt: ExtensionUiSnapshot? = null,
     extensionActions: ExtensionHomeActions = ExtensionHomeActions(),
+    applePlugged: Boolean = false,
 ) {
     CardBox(modifier) {
         when {
-            activeExt != null -> ExtensionPrimaryContent(activeExt, extensionActions, fillHeight)
+            activeExt != null -> ExtensionPrimaryContent(activeExt, extensionActions, fillHeight, applePlugged)
             wired.phase != Phase.IDLE -> {
                 val warning = wired.phase == Phase.USB_DEBUGGING_ON || wired.phase == Phase.REPLUG_REQUIRED ||
                     wired.step == Step.PHONE_SWITCH_SLOW
@@ -139,6 +141,9 @@ internal fun PrimaryCockpitCard(
                         if (!wiredOnly && wireless.autoHold != AutoHold.READY) {
                             WirelessIdleLines(wireless)
                         }
+                        if (!wiredOnly && !plugged && wireless.shouldSuggestWiredFallback()) {
+                            Line(stringResource(R.string.home_connect_wired_fallback_hint), Palette.Warn)
+                        }
                     },
                     buttons = {
                         IdleButtons(wired, wireless, identityLoaded, wiredOnly, plugged, actions, wirelessActions, primaryFocus)
@@ -156,11 +161,16 @@ private fun ColumnScope.ExtensionPrimaryContent(
     snapshot: ExtensionUiSnapshot,
     actions: ExtensionHomeActions,
     fillHeight: Boolean,
+    applePlugged: Boolean = false,
 ) {
     val compact = LocalCompact.current
     val state = snapshot.state
     val protocolId = snapshot.protocol.id
     val isWired = snapshot.isWiredMode
+    val wiredMode = remember(snapshot.modes) {
+        snapshot.modes.firstOrNull { it.transport == ProjectionTransport.WIRED }
+    }
+    val showWiredFallback = !isWired && wiredMode != null && (applePlugged || state.suggestWiredFallback)
 
     if (state.isActive) {
         val warning = state.errorMessage != null
@@ -245,6 +255,9 @@ private fun ColumnScope.ExtensionPrimaryContent(
                 if (hint != null) {
                     Line(hint, Palette.Muted)
                 }
+                if (state.suggestWiredFallback && wiredMode != null) {
+                    Line(stringResource(R.string.home_connect_wired_fallback_hint), Palette.Warn)
+                }
             },
             buttons = {
                 PillButton(
@@ -252,9 +265,23 @@ private fun ColumnScope.ExtensionPrimaryContent(
                     { actions.onStart(protocolId) },
                     modifier = Modifier.focusRequester(primaryFocus),
                     enabled = snapshot.credentialsReady,
-                    wide = true,
+                    wide = !showWiredFallback,
                     glyph = if (isWired) Glyphs.Plug else Glyphs.Wifi,
                 )
+                if (showWiredFallback && wiredMode != null) {
+                    PillButton(
+                        stringResource(
+                            if (applePlugged) R.string.home_connect_plugged else R.string.home_connect_wired_fallback_btn,
+                        ),
+                        {
+                            actions.onSelectMode(protocolId, wiredMode.id)
+                            actions.onStart(protocolId)
+                        },
+                        primary = false,
+                        enabled = snapshot.credentialsReady,
+                        glyph = Glyphs.Plug,
+                    )
+                }
             },
             buttonsFirst = true,
         )
@@ -494,7 +521,8 @@ private fun IdleButtons(
         wired.notice is Notice.TrustStoreCorrupt ->
             PillButton(stringResource(R.string.action_reset_trust), actions.onResetTrustStore, modifier = primaryModifier, wide = true)
         else -> {
-            // 手机插着却没在连（点过停止、还没同意 VPN 授权、插线时界面没开）：给一个连它的按钮，不用拔了重插。
+            // 仅在检测到真实插线，或无线 Wi-Fi 建连失败引导用户尝试 USB 时才显示有线连接入口，平时保持清爽不误弹。
+            val suggestWired = !wiredOnly && !plugged && wireless.shouldSuggestWiredFallback()
             if (plugged) {
                 PillButton(
                     stringResource(R.string.home_connect_plugged),
@@ -502,6 +530,13 @@ private fun IdleButtons(
                     modifier = if (wiredOnly) primaryModifier else Modifier,
                     primary = wiredOnly,
                     wide = wiredOnly,
+                    glyph = Glyphs.Plug,
+                )
+            } else if (suggestWired) {
+                PillButton(
+                    stringResource(R.string.home_connect_wired_fallback_btn),
+                    actions.onStart,
+                    primary = false,
                     glyph = Glyphs.Plug,
                 )
             }

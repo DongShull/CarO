@@ -1,15 +1,22 @@
 package io.github.gcbond.openhc
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.byd.BydCallPopupController
 import io.github.gcbond.openhc.byd.BydClusterSongController
 import io.github.gcbond.openhc.connection.ConnectionController
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.diagnostics.LogRecorder
+import io.github.gcbond.openhc.input.MediaKeys
 import io.github.gcbond.openhc.platform.bluetooth.CarBluetoothMusicDrop
 import io.github.gcbond.openhc.platform.log.Log
+import io.github.gcbond.openhc.platform.media.MediaKeyForwarder
 import io.github.gcbond.openhc.projection.ProjectionRegistry
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.AudioPreferences
@@ -51,7 +58,8 @@ class OpenHcApp : Application() {
                 connectionIfCreated?.state?.value?.phase in WIRED_WAITING_PHASES && !BootStart.phonePlugged(this)
             },
             stopWiredWaiting = { connectionIfCreated?.stop() },
-            resumeWiredWaiting = { connection.start() },
+            // 仅在确实插着数据线时才在无线让出后恢复有线，防止未插线时无线结束误弹「等待插线」卡片。
+            resumeWiredWaiting = { if (BootStart.phonePlugged(this)) connection.start() },
             phoneOnCable = { BootStart.phonePlugged(this) },
         ).also { controller ->
             controller.addHostListener {
@@ -125,6 +133,15 @@ class OpenHcApp : Application() {
                 "机型 ${Build.MANUFACTURER} ${Build.MODEL}，构建：${BuildConfig.BUILD_FEATURES}",
         )
         registerActivityLifecycleCallbacks(uiVisibility)
+        // 进程级注册比亚迪方向盘挂断/复用键系统广播：即使 CarO 退到后台，HiCar 与 CarPlay 通话也能正常一键挂断。
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                bydHangupReceiver,
+                IntentFilter(BYD_HANGUP_ACTION),
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+        }
         // 启动恢复检查、身份参数缓存预读与曲线预计算全部挪到后台守护线程，不阻塞主线程冷启动首帧。
         Thread({
             try {
@@ -174,8 +191,19 @@ class OpenHcApp : Application() {
         )
     }
 
+    /** 比亚迪 DiLink 方向盘挂断/复用键（314/309）在系统层吞掉 KeyEvent，松手后通过本系统广播通知（全进程共享）。 */
+    private val bydHangupReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != BYD_HANGUP_ACTION) return
+            val rawKey = intent.getIntExtra("keycode", MediaKeyForwarder.KEYCODE_BYD_HANG_UP)
+            val keyCode = if (rawKey > 0) rawKey else MediaKeyForwarder.KEYCODE_BYD_HANG_UP
+            MediaKeys.onBroadcastKey(keyCode, "BYD 挂断广播")
+        }
+    }
+
     private companion object {
         const val TAG = "OpenHC-App"
+        const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
         /** 有线还没接上手机的阶段：准备中、等插线。 */
         val WIRED_WAITING_PHASES = setOf(Phase.PREPARING, Phase.WAITING_FOR_PHONE)
     }

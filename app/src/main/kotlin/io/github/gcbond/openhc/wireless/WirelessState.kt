@@ -199,6 +199,23 @@ data class WirelessUiState(
     /** 这次连接手机加入的是车机建的 WiFi 直连组（不是热点）：WiFi 那几步的说法跟着变。只在连接进行中有意义。 */
     val direct: Boolean = false,
 ) {
+    /** 无线 Wi-Fi / 热点建连未成功，此时在首页引导用户可插入数据线改用有线连接。 */
+    fun shouldSuggestWiredFallback(): Boolean {
+        if (phase != WirelessPhase.IDLE) return false
+        if (autoHold == AutoHold.HOTSPOT_UNSUPPORTED) return true
+        return when (val n = notice) {
+            WirelessNotice.HotspotUnsupported,
+            is WirelessNotice.StartFailed,
+            -> true
+            is WirelessNotice.Ended -> {
+                val reason = (n.cause as? WirelessEndCause.Session)?.reason
+                reason is WirelessEndReason.Failed &&
+                    (reason.step == WirelessStep.WIFI_NETWORK || reason.step == WirelessStep.PHONE_JOIN)
+            }
+            else -> false
+        }
+    }
+} {
     /** 回控已就绪且手机接受触摸。 */
     val inputReady: Boolean get() = projection.inputReady
 

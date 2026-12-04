@@ -149,13 +149,20 @@ class ProjectionView @JvmOverloads constructor(
         deliver(touchMapper.setViewport(viewport))
     }
 
+    /**
+     * 是否向系统申请非缓冲高频触摸（120-240Hz）并展开历史采样点。
+     * HiCar 本地 UIBC 适合高频原生手感；CarPlay 经 Wi-Fi 加密 TCP 发送 HID 报文，关闭非缓冲可按 60Hz VSync 合并，
+     * 防止上行小包风暴抢占无线信道、拖慢画面与跟手度。
+     */
+    var unbufferedTouch: Boolean = true
+
     // 触摸原样转给手机，本地没有点击动作，无障碍的 performClick 没有意义。
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+        if (unbufferedTouch && event.actionMasked == MotionEvent.ACTION_DOWN) {
             requestUnbufferedDispatch(event)
         }
-        deliver(touchMapper.onMotionEvent(event))
+        deliver(touchMapper.onMotionEvent(event, includeHistory = unbufferedTouch))
         return true
     }
 

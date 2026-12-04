@@ -12,6 +12,7 @@ import com.shilapi.xcertplay.airplay.AirPlayConfig
 import com.shilapi.xcertplay.airplay.AirPlayContact
 import com.shilapi.xcertplay.airplay.AirPlayDeviceInfo
 import com.shilapi.xcertplay.airplay.AirPlayDisplayConfig
+import com.shilapi.xcertplay.airplay.AirPlayKnobState
 import com.shilapi.xcertplay.airplay.AirPlaySession
 import com.shilapi.xcertplay.airplay.AirPlaySessionListener
 import com.shilapi.xcertplay.airplay.CarPlayMediaButton
@@ -20,6 +21,7 @@ import com.shilapi.xcertplay.airplay.forTransport
 import com.shilapi.xcertplay.hud.BydNavigationOutputs
 import com.shilapi.xcertplay.hud.BydOutputSettings
 import com.shilapi.xcertplay.media.AndroidMediaSink
+import com.shilapi.xcertplay.media.MediaAudioBuffer
 import com.shilapi.xcertplay.orchestration.CarPlayController
 import com.shilapi.xcertplay.orchestration.CarPlayRuntimeConfig
 import com.shilapi.xcertplay.orchestration.CarPlayStatus
@@ -89,6 +91,15 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
     @Volatile
     private var mfiResult: Result<Unit> = CarPlayStorage.ensureOfflineMfiReady(appContext)
 
+    @Volatile
+    private var lastTouchMoveNs = 0L
+
+    @Volatile
+    private var lastTouchCount = 0
+
+    @Volatile
+    private var activeSeekButton = 0
+
     override val protocol: ProjectionProtocol = PROTOCOL
 
     override val state: ProjectionBackendState get() = currentState
@@ -129,9 +140,17 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
     }
 
     override fun featureToggles(): List<ProjectionToggleOption> {
-        if (!BydOutputSettings.available(appContext)) return emptyList()
-        return listOf(
+        val list = mutableListOf(
             ProjectionToggleOption(
+                id = TOGGLE_SMOOTH_VIDEO,
+                title = "平滑渲染节拍（推荐）",
+                summary = "按 iPhone 帧时间戳配合硬件低延迟解码均匀上屏，消除滑动掉帧卡顿",
+                description = "开启后复用 DiPlay 实车验证的低延迟解码器与 SurfaceView 自适应帧节拍送显，显著提升滚动列表与地图拖动流畅度；重新连接生效。",
+                checked = prefs.smoothVideo,
+            ),
+        )
+        if (BydOutputSettings.available(appContext)) {
+            list += ProjectionToggleOption(
                 id = TOGGLE_BYD_NAV_OUTPUT,
                 title = "导航投射比亚迪 HUD 与仪表盘",
                 summary = "同步 CarPlay 转向箭头、距离与路名（DiLink 4/5 免 ADB）",
@@ -139,12 +158,17 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 checked = BydOutputSettings.enabled(appContext),
                 note = BydOutputSettings.receiverSummary(appContext),
                 noteWarn = false,
-            ),
-        )
+            )
+        }
+        return list
     }
 
     override fun setFeatureToggle(toggleId: String, enabled: Boolean) {
         when (toggleId) {
+            TOGGLE_SMOOTH_VIDEO -> {
+                prefs.smoothVideo = enabled
+                Log.i(TAG, "CarPlay 平滑渲染节拍设为：${if (enabled) "开" else "关"}")
+            }
             TOGGLE_BYD_NAV_OUTPUT -> {
                 BydOutputSettings.setEnabled(appContext, enabled)
                 BydNavigationOutputs.navigationOutputChanged(enabled)
@@ -320,7 +344,7 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 deviceName = "OpenHC CarPlay",
                 deviceId = deviceId,
                 btMac = deviceId,
-                sourceVersion = "366.0",
+                sourceVersion = "950.7.1",
                 main = AirPlayDisplayConfig(
                     widthPixels = videoW,
                     heightPixels = videoH,
@@ -337,6 +361,8 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 mediaSeekKeys = opts.mediaKeysEnabled,
             ).forTransport(wireless)
 
+            // 全面对齐 DiPlay 流畅渲染参数：高通/MTK 低延迟解码 + 独立高优输出线程 + KEY_OPERATING_RATE + SurfaceView 自适应帧节拍。
+            val pacingDelayMs = if (prefs.smoothVideo) 40 + 3000 / targetFps else 0
             val sink = AndroidMediaSink(
                 surface = attachedSurface,
                 videoWidth = videoW,
@@ -344,7 +370,17 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 audioFocusEnabled = opts.audioOutputEnabled,
                 audioFocusAutoYield = true,
                 context = appContext,
+                callBufferMillis = MediaAudioBuffer.callMillis(wireless),
                 onAudioDiagnostic = { line -> Log.i(TAG, "[音频] $line") },
+                onMediaAudioChanged = { active ->
+                    if (generation.get() == gen) {
+                        updateState { cur -> if (cur.mediaAudioActive == active) cur else cur.copy(mediaAudioActive = active) }
+                    }
+                },
+                videoPacingDelayMillis = pacingDelayMs,
+                mainVideoFrameRate = targetFps,
+                vendorLowLatencyDecoder = true,
+                mtkDecoderTuningEnabled = true,
             )
             val mediaEngine = CarPlayMediaEngine(
                 sink = sink,
@@ -479,6 +515,14 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         runCatching {
             when (input) {
                 is ProjectionInput.Touch -> {
+                    val isMove = input.action == ProjectionInput.Touch.Action.MOVE
+                    val count = input.points.size
+                    val nowNs = System.nanoTime()
+                    if (isMove && count == lastTouchCount && nowNs - lastTouchMoveNs < MIN_MOVE_INTERVAL_NS) {
+                        return
+                    }
+                    lastTouchCount = if (input.action == ProjectionInput.Touch.Action.UP) 0 else count
+                    lastTouchMoveNs = if (isMove) nowNs else 0L
                     val w = input.width.coerceAtLeast(1).toDouble()
                     val h = input.height.coerceAtLeast(1).toDouble()
                     val down = input.action != ProjectionInput.Touch.Action.UP
@@ -493,20 +537,50 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                     active.sendTouch(contacts)
                 }
                 is ProjectionInput.Key -> {
-                    if (input.action != ProjectionInput.Key.Action.DOWN) return
+                    val isDown = input.action == ProjectionInput.Key.Action.DOWN
                     when (input.keyCode) {
-                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> active.sendMediaButton(CarPlayMediaButton.PLAY_PAUSE)
-                        KeyEvent.KEYCODE_MEDIA_PLAY -> active.sendMediaButton(CarPlayMediaButton.PLAY)
-                        KeyEvent.KEYCODE_MEDIA_PAUSE -> active.sendMediaButton(CarPlayMediaButton.PAUSE)
-                        KeyEvent.KEYCODE_MEDIA_NEXT -> active.sendMediaButton(CarPlayMediaButton.NEXT)
-                        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> active.sendMediaButton(CarPlayMediaButton.PREVIOUS)
+                        // 比亚迪等车机常按自身状态误发 PLAY 或 PAUSE，统一走 PLAY_PAUSE 切换更可靠（与 DiPlay 一致）。
+                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                        KeyEvent.KEYCODE_MEDIA_PLAY,
+                        KeyEvent.KEYCODE_MEDIA_PAUSE,
+                        -> if (isDown) active.sendMediaButton(CarPlayMediaButton.PLAY_PAUSE)
+                        KeyEvent.KEYCODE_MEDIA_NEXT -> if (isDown) active.sendMediaButton(CarPlayMediaButton.NEXT)
+                        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (isDown) active.sendMediaButton(CarPlayMediaButton.PREVIOUS)
+                        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            if (isDown) {
+                                activeSeekButton = CarPlayMediaButton.FAST_FORWARD
+                                active.holdMediaButton(CarPlayMediaButton.FAST_FORWARD)
+                            } else if (activeSeekButton == CarPlayMediaButton.FAST_FORWARD) {
+                                activeSeekButton = 0
+                                active.releaseMediaButton()
+                            }
+                        }
+                        KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                            if (isDown) {
+                                activeSeekButton = CarPlayMediaButton.REWIND
+                                active.holdMediaButton(CarPlayMediaButton.REWIND)
+                            } else if (activeSeekButton == CarPlayMediaButton.REWIND) {
+                                activeSeekButton = 0
+                                active.releaseMediaButton()
+                            }
+                        }
                         KeyEvent.KEYCODE_VOICE_ASSIST,
                         KeyEvent.KEYCODE_ASSIST,
-                        -> active.requestSiri()
+                        -> if (isDown) active.requestSiri()
                         KeyEvent.KEYCODE_CALL,
                         KeyEvent.KEYCODE_HEADSETHOOK,
-                        -> active.answerCall()
-                        KeyEvent.KEYCODE_ENDCALL -> active.endCall()
+                        -> if (isDown) active.answerCall()
+                        KeyEvent.KEYCODE_ENDCALL -> if (isDown) active.endCall()
+                        KeyEvent.KEYCODE_DPAD_UP,
+                        KeyEvent.KEYCODE_DPAD_LEFT,
+                        -> if (isDown) active.sendKnob(AirPlayKnobState(wheel = -1), momentary = true)
+                        KeyEvent.KEYCODE_DPAD_DOWN,
+                        KeyEvent.KEYCODE_DPAD_RIGHT,
+                        -> if (isDown) active.sendKnob(AirPlayKnobState(wheel = 1), momentary = true)
+                        KeyEvent.KEYCODE_DPAD_CENTER,
+                        KeyEvent.KEYCODE_ENTER,
+                        -> active.sendKnob(AirPlayKnobState(select = isDown), momentary = false)
+                        KeyEvent.KEYCODE_BACK -> active.sendKnob(AirPlayKnobState(back = isDown), momentary = false)
                     }
                 }
                 is ProjectionInput.Text -> Unit
@@ -528,11 +602,14 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
             return
         }
         val (phase, detail, error) = translateStatus(status)
+        val suggestWired = status is CarPlayStatus.Failed && prefs.modeId != CarPlayPreferences.MODE_WIRED_USB
         updateState { cur ->
             cur.copy(
                 phase = phase,
                 statusDetail = detail,
                 errorMessage = error,
+                mediaAudioActive = if (phase == ProjectionPhase.PROJECTING) cur.mediaAudioActive else false,
+                suggestWiredFallback = suggestWired,
                 view = if (phase == ProjectionPhase.PROJECTING) {
                     cur.view.copy(videoWidth = videoW, videoHeight = videoH)
                 } else {
@@ -645,8 +722,10 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         private const val CARPLAY_AIRPLAY_PREFS = "xcertplay_airplay"
         private const val KEY_CAR_MUSIC_LINK_DROP = "car_music_link_drop"
         private const val KEY_CAR_CALL_LINK_DROP = "car_call_link_drop"
+        private const val TOGGLE_SMOOTH_VIDEO = "smooth_video"
         private const val TOGGLE_BYD_NAV_OUTPUT = "byd_nav_output"
         private const val TOGGLE_BYD_CLUSTER_SONG = "byd_cluster_song"
+        private const val MIN_MOVE_INTERVAL_NS = 14_000_000L
         private const val MAIN_SCREEN_TYPE = 110
         private const val DEFAULT_WIDTH = 1280
         private const val DEFAULT_HEIGHT = 720

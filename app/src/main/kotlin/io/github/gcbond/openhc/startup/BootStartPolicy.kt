@@ -56,17 +56,12 @@ object BootStartPolicy {
     fun isBootLaunch(action: String?, fromHistory: Boolean): Boolean = action == ACTION_BOOT_LAUNCH && !fromHistory
 
     /**
-     * 开机打开界面以后，要不要像点了「开始」一样进入等插线。
-     *
-     * 无线平时不占着什么（「自动连接手机」只在手机蓝牙连上、或界面回到前台时拨一次），有线在等插线时，
-     * 用无线连成功过的手机蓝牙一连上，无线就请有线停下、改走无线；所以等不等插线只看有线自己：
-     * - 车机上已经插着手机：进入等插线（插着的手机不会再有一次「设备接入」把有线带起来）；
-     * - 不做无线（[wirelessWanted] 为假）：进入等插线；
-     * - 开着「插线时不再弹窗」：不进入，插线时系统会拉起本应用，照样开始有线；
-     * - 没开：插线不会自己开始有线，进入等插线。
+     * 开机打开界面以后，要不要立即进入有线连接：
+     * 仅当开机时车机上已经插着手机（[phonePlugged] 为真）时直接开始有线连接；
+     * 未插线时不主动弹出「等待插线」有线卡片，保持清爽空闲/无线回连状态，后续插上数据线由 USB 接入监听自动拉起有线。
      */
     fun waitForCable(phonePlugged: Boolean, usbAutoConnect: Boolean, wirelessWanted: Boolean): Boolean =
-        phonePlugged || !wirelessWanted || !usbAutoConnect
+        phonePlugged
 
     /** 开机后无线要不要自动连手机，只看设置：没开「只用数据线连接」，并且开着「自动连接手机」。 */
     fun wirelessWanted(wiredOnly: Boolean, connectOnBluetooth: Boolean): Boolean = !wiredOnly && connectOnBluetooth

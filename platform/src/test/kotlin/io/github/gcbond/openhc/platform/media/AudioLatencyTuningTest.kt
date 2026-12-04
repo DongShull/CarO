@@ -82,6 +82,16 @@ class AudioLatencyTuningTest {
     }
 
     @Test
+    fun catchUpRateQuantizesIntoCoarseStepsToAvoidThrashing() {
+        assertEquals(1.0, AudioPlayer.quantizeCatchUpRate(1.0))
+        assertEquals(1.0, AudioPlayer.quantizeCatchUpRate(1.004))
+        assertEquals(1.02, AudioPlayer.quantizeCatchUpRate(1.012))
+        assertEquals(1.02, AudioPlayer.quantizeCatchUpRate(1.019))
+        assertEquals(1.04, AudioPlayer.quantizeCatchUpRate(1.038))
+        assertEquals(AudioTuning.MAX_CATCH_UP, AudioPlayer.quantizeCatchUpRate(1.25))
+    }
+
+    @Test
     fun steadyTrimDisabledKeepsBacklogForCatchUp() {
         val clock = FakeClock()
         val queue = AudioJitterQueue(

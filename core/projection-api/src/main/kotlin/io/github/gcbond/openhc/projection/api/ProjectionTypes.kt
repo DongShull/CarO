@@ -187,6 +187,8 @@ data class ProjectionBackendState(
     val statusDetail: String? = null,
     val errorMessage: String? = null,
     val view: ProjectionViewState = ProjectionViewState(),
+    val mediaAudioActive: Boolean = false,
+    val suggestWiredFallback: Boolean = false,
 ) {
     val isActive: Boolean get() = phase.isActive
     val isProjecting: Boolean get() = phase == ProjectionPhase.PROJECTING
@@ -199,6 +201,8 @@ data class ProjectionBackendState(
         result = 31 * result + (statusDetail?.hashCode() ?: 0)
         result = 31 * result + (errorMessage?.hashCode() ?: 0)
         result = 31 * result + view.hashCode()
+        result = 31 * result + if (mediaAudioActive) 1231 else 1237
+        result = 31 * result + if (suggestWiredFallback) 1231 else 1237
         return result
     }
 }
