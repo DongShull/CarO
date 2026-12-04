@@ -332,6 +332,9 @@ def main() -> int:
     bj_tz = datetime.timezone(datetime.timedelta(hours=8))
     now_str = datetime.datetime.now(bj_tz).strftime("%Y-%m-%d %H:%M:%S UTC+8")
 
+    dist_path = ROOT / args.dist_dir
+    has_debug_apk = any(p.name.endswith("-debug.apk") for p in dist_path.glob("*.apk")) if dist_path.is_dir() else False
+
     sections: list[str] = []
     if not is_prerelease:
         sections.append(
@@ -339,11 +342,12 @@ def main() -> int:
             f"> 直接点击下方 **Assets** 中的 **`{release_apk_name}`** 即可下载安装（无需解压 `.zip`），支持同签名版本直接覆盖升级。"
         )
     else:
+        dbg_line = f"\n> - **调试排查备用**：`{debug_apk_name}`" if has_debug_apk else ""
         sections.append(
             f"**测试预发布版（`{version_name}`，`{x}.{y}` 系列第 {z} 版）** · 版本号编码 `{version_code}` · 提交 `{short_sha}` · 构建时间 `{now_str}`\n\n"
             f"> 直接点击下方 **Assets** 里的 `.apk` 文件即可下载安装（无需解压 `.zip`）：\n"
-            f"> - **推荐车机安装**：`{release_apk_name}`（R8 瘦身 + 正式签名 + 内置连接参数，后续版本可直接覆盖安装）\n"
-            f"> - **调试排查备用**：`{debug_apk_name}`"
+            f"> - **推荐车机安装**：`{release_apk_name}`（R8 瘦身 + 正式签名 + 内置连接参数，后续版本可直接覆盖安装）"
+            f"{dbg_line}"
         )
 
     curated = extract_changelog_section(release_tag, version_name)
@@ -374,7 +378,6 @@ def main() -> int:
                 f"{cum_grouped}\n\n</details>"
             )
 
-    dist_path = ROOT / args.dist_dir
     meta_file = dist_path / "apk-metadata.json"
     if meta_file.is_file():
         meta = json.loads(meta_file.read_text(encoding="utf-8"))
