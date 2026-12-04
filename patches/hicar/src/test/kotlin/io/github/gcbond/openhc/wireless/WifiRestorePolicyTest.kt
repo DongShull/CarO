@@ -1,5 +1,6 @@
 package io.github.gcbond.openhc.wireless
 
+import io.github.gcbond.openhc.connection.timeouts
 import io.github.gcbond.openhc.core.session.WirelessTimeouts
 import kotlin.test.Test
 import kotlin.test.assertEquals
