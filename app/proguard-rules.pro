@@ -64,19 +64,19 @@
 -keep class androidx.customview.poolingcontainer.R$* { *; }
 -keep class androidx.graphics.path.** { *; }
 
-# 3) 保留与 MainActivity / ComposeView 共享对象身份的 AndroidX 基础生命周期与视图桥接层。
+# 3) 保留与 MainActivity / ComposeView 共享对象身份的 AndroidX 基础生命周期与视图桥接层（排除车机无用子包）。
 -keep class !androidx.activity.compose.**, androidx.activity.** { *; }
 -keep class androidx.lifecycle.** { *; }
 -keep class androidx.savedstate.** { *; }
 -keep class androidx.collection.** { *; }
--keep class androidx.core.** { *; }
--keep class androidx.emoji2.** { *; }
+-keep class !androidx.core.location.**, !androidx.core.telephony.**, !androidx.core.database.**, !androidx.core.print.**, !androidx.core.hardware.fingerprint.**, !androidx.core.app.NotificationCompat$CarExtender**, !androidx.core.app.NotificationCompat$WearableExtender**, !androidx.core.app.ShareCompat**, androidx.core.** { *; }
+-keep class androidx.emoji2.text.EmojiCompat { *; }
+-keep class androidx.emoji2.text.EmojiCompat$* { *; }
 -keep class androidx.arch.core.** { *; }
--keep class androidx.versionedparcelable.** { *; }
 
-# 4) 保留跨壳与三套补丁共享的 Kotlin 标准库与协程/JSON 运行时。
--keep class kotlin.** { *; }
--keep class kotlinx.coroutines.** { *; }
+# 4) 保留跨壳与三套补丁共享的 Kotlin 标准库与协程/JSON 运行时（排除调试/NIO 等无用子包）。
+-keep class !kotlin.io.path.**, !kotlin.streams.**, !kotlin.uuid.**, kotlin.** { *; }
+-keep class !kotlinx.coroutines.debug.**, !kotlinx.coroutines.selects.**, kotlinx.coroutines.** { *; }
 -keep class kotlinx.serialization.json.** { *; }
 
 # 5) 保留 CarPlay / HiCar / Ed25519 热更验签共同复用的轻量级 BouncyCastle 密码学类及其完整父类/接口继承链。

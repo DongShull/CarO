@@ -108,16 +108,19 @@ def load_android_jar_types(android_jar: str):
     return types
 
 
-# Android 运行时内置但部分旧版 android.jar 存根未暴露的系统/隐藏类白名单（含运行时反射探测类）
+# Android 运行时内置但部分旧版 android.jar 存根未暴露的系统/隐藏类与编译期注解白名单
 OPTIONAL_RUNTIME_PREFIXES = (
     "Ldalvik/annotation/",
     "Ljava/lang/invoke/",
     "Lsun/misc/",
     "Lorg/slf4j/impl/",
     "Landroidx/annotation/",
+    "Lorg/jetbrains/annotations/",
     "Lkotlin/Metadata;",
     "Lkotlin/coroutines/jvm/internal/DebugMetadata;",
     "Landroid/os/SystemProperties;",
+    "Landroid/view/DisplayListCanvas;",
+    "Landroid/view/RenderNode;",
 )
 
 
@@ -138,12 +141,20 @@ def main():
     shell_defined, _, shell_dex_comp, shell_dex_count = load_apk_dex(args.shell_apk)
     apk_size = os.path.getsize(args.shell_apk)
 
+    pkg_counts = {}
+    for cls in shell_defined:
+        parts = cls[1:-1].split("/")
+        key = "/".join(parts[:2]) if len(parts) >= 2 else parts[0]
+        pkg_counts[key] = pkg_counts.get(key, 0) + 1
+    top_pkgs = ", ".join(f"{k}:{v}" for k, v in sorted(pkg_counts.items(), key=lambda x: -x[1])[:8])
+
     errors = []
     report_lines = [
         "### 🧩 模块化热更与瘦身主壳 DEX 兼容校验",
         "",
         f"- **主壳 APK**：`{os.path.basename(args.shell_apk)}`（总大小 **{apk_size / 1024:.1f} KB**，"
         f"`classes*.dex` {shell_dex_count} 个，压缩后 {shell_dex_comp / 1024:.1f} KB，共 {len(shell_defined)} 个类）",
+        f"- **主壳类分布 Top8**：`{top_pkgs}`",
     ]
 
     # 1. 守门检查：主壳严禁残留被抽离的协议/Compose 运行时/ZXing 类
