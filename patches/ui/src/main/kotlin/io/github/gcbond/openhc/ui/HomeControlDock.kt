@@ -286,11 +286,12 @@ internal fun CockpitControlDock(
                         modifier = tileModifier(),
                     )
                 }
+                val codecLabel = audioPrefs.codecId.uppercase()
                 QuickControlTile(
                     glyph = if (audioOn) Glyphs.Speaker else Glyphs.SpeakerOff,
                     title = stringResource(R.string.home_tile_audio),
                     value = if (audioOn) {
-                        if (activeExt != null) stringResource(R.string.home_tile_state_on) else audioPrefs.codec.label
+                        if (activeExt != null) stringResource(R.string.home_tile_state_on) else codecLabel
                     } else {
                         stringResource(R.string.home_tile_audio_off)
                     },
@@ -298,7 +299,7 @@ internal fun CockpitControlDock(
                         if (activeExt != null) {
                             stringResource(R.string.home_tile_audio)
                         } else {
-                            stringResource(R.string.home_tile_audio_on, audioPrefs.codec.label)
+                            stringResource(R.string.home_tile_audio_on, codecLabel)
                         }
                     } else {
                         stringResource(R.string.home_tile_audio_off)
@@ -656,7 +657,7 @@ private fun MoreSettingsStrip(scalePercent: Int, showHint: Boolean, onClick: () 
     var showRescueDialog by remember { mutableStateOf(false) }
     val host = remember(context) { CarOHostLocator.hostOrNull(context) }
     val hotPatchManager = remember(host) { host?.hotPatch }
-    val hotPatchState by (hotPatchManager?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow(io.github.gcbond.openhc.hotpatch.HotPatchUiState()) }).collectAsState()
+    val hotPatchState by (hotPatchManager?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow(io.github.gcbond.openhc.host.HotPatchUiState()) }).collectAsState()
     val hasUpdate = (host?.includeUpdater == true) && (
         hotPatchState.updatableCount > 0 ||
             hotPatchState.downloadingModule != null ||

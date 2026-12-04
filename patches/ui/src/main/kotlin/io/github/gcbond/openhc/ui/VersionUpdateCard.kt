@@ -209,49 +209,52 @@ private data class CardPresentation(
 )
 
 @Composable
-private fun cardPresentation(hotPatch: HotPatchUiState): CardPresentation = when {
-    hotPatch.downloadingModule != null -> CardPresentation(
-        badge = stringResource(R.string.hotpatch_card_badge_downloading, hotPatch.downloadPercent),
-        badgeFg = Palette.Accent,
-        badgeBg = Palette.Tint,
-        subtitle = stringResource(R.string.hotpatch_card_sub_downloading, hotPatch.downloadingModule, hotPatch.downloadPercent),
-    )
-    hotPatch.pendingColdRestart -> CardPresentation(
-        badge = stringResource(R.string.hotpatch_card_badge_pending),
-        badgeFg = Palette.Positive,
-        badgeBg = Palette.PositiveBackground,
-        subtitle = stringResource(R.string.hotpatch_card_sub_pending),
-    )
-    hotPatch.updatableCount > 0 -> CardPresentation(
-        badge = stringResource(R.string.hotpatch_card_badge_available),
-        badgeFg = Palette.OnAccent,
-        badgeBg = Palette.Accent,
-        subtitle = stringResource(R.string.hotpatch_card_sub_available, hotPatch.updatableCount),
-    )
-    hotPatch.checking -> CardPresentation(
-        badge = stringResource(R.string.update_badge_checking),
-        badgeFg = Palette.Accent,
-        badgeBg = Palette.Tint,
-        subtitle = stringResource(R.string.update_sub_checking),
-    )
-    hotPatch.noticeWarn && hotPatch.notice != null -> CardPresentation(
-        badge = stringResource(R.string.update_badge_failed),
-        badgeFg = Palette.Warn,
-        badgeBg = Palette.WarnBackground,
-        subtitle = stringResource(R.string.update_sub_failed),
-    )
-    hotPatch.lastSource != null -> CardPresentation(
-        badge = stringResource(R.string.update_badge_latest),
-        badgeFg = Palette.Positive,
-        badgeBg = Palette.PositiveBackground,
-        subtitle = stringResource(R.string.hotpatch_card_sub_latest),
-    )
-    else -> CardPresentation(
-        badge = stringResource(R.string.update_badge_idle),
-        badgeFg = Palette.Text2,
-        badgeBg = Palette.Button,
-        subtitle = stringResource(R.string.hotpatch_card_sub_idle),
-    )
+private fun cardPresentation(hotPatch: HotPatchUiState): CardPresentation {
+    val downloadingMod = hotPatch.downloadingModule
+    return when {
+        downloadingMod != null -> CardPresentation(
+            badge = stringResource(R.string.hotpatch_card_badge_downloading, hotPatch.downloadPercent),
+            badgeFg = Palette.Accent,
+            badgeBg = Palette.Tint,
+            subtitle = stringResource(R.string.hotpatch_card_sub_downloading, downloadingMod, hotPatch.downloadPercent),
+        )
+        hotPatch.pendingColdRestart -> CardPresentation(
+            badge = stringResource(R.string.hotpatch_card_badge_pending),
+            badgeFg = Palette.Positive,
+            badgeBg = Palette.PositiveBackground,
+            subtitle = stringResource(R.string.hotpatch_card_sub_pending),
+        )
+        hotPatch.updatableCount > 0 -> CardPresentation(
+            badge = stringResource(R.string.hotpatch_card_badge_available),
+            badgeFg = Palette.OnAccent,
+            badgeBg = Palette.Accent,
+            subtitle = stringResource(R.string.hotpatch_card_sub_available, hotPatch.updatableCount),
+        )
+        hotPatch.checking -> CardPresentation(
+            badge = stringResource(R.string.update_badge_checking),
+            badgeFg = Palette.Accent,
+            badgeBg = Palette.Tint,
+            subtitle = stringResource(R.string.update_sub_checking),
+        )
+        hotPatch.noticeWarn && hotPatch.notice != null -> CardPresentation(
+            badge = stringResource(R.string.update_badge_failed),
+            badgeFg = Palette.Warn,
+            badgeBg = Palette.WarnBackground,
+            subtitle = stringResource(R.string.update_sub_failed),
+        )
+        hotPatch.lastSource != null -> CardPresentation(
+            badge = stringResource(R.string.update_badge_latest),
+            badgeFg = Palette.Positive,
+            badgeBg = Palette.PositiveBackground,
+            subtitle = stringResource(R.string.hotpatch_card_sub_latest),
+        )
+        else -> CardPresentation(
+            badge = stringResource(R.string.update_badge_idle),
+            badgeFg = Palette.Text2,
+            badgeBg = Palette.Button,
+            subtitle = stringResource(R.string.hotpatch_card_sub_idle),
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -342,7 +345,8 @@ private fun PatchUpdateDialog(
             )
         }
 
-        if (state.downloadingModule != null) {
+        val activeDownloadingMod = state.downloadingModule
+        if (activeDownloadingMod != null) {
             Spacer(Modifier.height(10.dp))
             val fraction = (state.downloadPercent / 100f).coerceIn(0.03f, 1f)
             val animated by animateFloatAsState(fraction, tween(150), label = "dialog_patch_prog")
@@ -363,7 +367,7 @@ private fun PatchUpdateDialog(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = stringResource(R.string.hotpatch_card_sub_downloading, state.downloadingModule, state.downloadPercent),
+                text = stringResource(R.string.hotpatch_card_sub_downloading, activeDownloadingMod, state.downloadPercent),
                 style = UiType.footer(compact),
                 color = Palette.Text2,
             )

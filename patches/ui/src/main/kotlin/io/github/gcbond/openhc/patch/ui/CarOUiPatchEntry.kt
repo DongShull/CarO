@@ -340,8 +340,8 @@ private fun CarOAppRoot(
 
     if (reconnectReminder.isNotEmpty() && screen == SCREEN_HOME) {
         ReconnectReminderDialog(
-            items = reconnectReminder,
-            whileProjecting = reminderWhileProjecting,
+            changed = reconnectReminder,
+            projecting = reminderWhileProjecting,
             onDismiss = { reconnectReminder = emptyList() },
         )
     }
