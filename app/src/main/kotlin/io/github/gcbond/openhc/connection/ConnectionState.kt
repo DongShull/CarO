@@ -300,8 +300,8 @@ object ConnectionReducer {
                 video = event.video?.let(VideoInfo::of) ?: state.video,
             )
             is SessionEvent.Diagnostic -> state
-            // 回车机桌面由界面层处理（CarHome），连接状态不变。
-            SessionEvent.ProjectionPaused -> state
+            // 回车机桌面由界面层处理（CarHome），媒体歌名由比亚迪仪表控制器处理，连接状态不变。
+            SessionEvent.ProjectionPaused, is SessionEvent.MediaMetadataUpdated -> state
             is SessionEvent.Ended -> stopping(state)
         }
     }
