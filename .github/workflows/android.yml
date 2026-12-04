@@ -425,10 +425,6 @@ jobs:
             "-Popenhc.giteeRepo=$GITEE_REPO" \
             assembleRelease assembleDebug
 
-      - name: 清理临时签名与连接凭据
-        if: always()
-        run: rm -rf "$RUNNER_TEMP/openhc-identity" "$RUNNER_TEMP/openhc-signing" "$RUNNER_TEMP/carplay-auth"
-
       - name: 构建并验签 CarPlay 热更补丁包（.hcp + patches-catalog.json）
         if: contains(format(',{0},', needs.verify.outputs.enabled_extensions), ',carplay,')
         env:
@@ -441,6 +437,9 @@ jobs:
           UPDATE_REPO: ${{ vars.OPENHC_UPDATE_REPO || github.repository }}
           GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
           GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
+          OPENHC_SIGNING: ""
+          OPENHC_IDENTITY_DIR: ""
+          OPENHC_CARPLAY_AUTH_DIR: ""
         run: |
           set -euo pipefail
           ./gradlew --console=plain "-Popenhc.extensions=carplay" :extensions:carplay:bundleReleaseAar
@@ -475,6 +474,10 @@ jobs:
             printf '🧩 **热更打包演练通过**（尚未配置 `HOTPATCH_ED25519_PRIV_B64` Secret，本次不对外发布 `.hcp` 补丁）\n\n' >> "$GITHUB_STEP_SUMMARY"
           fi
           rm -rf "$PATCH_WORK"
+
+      - name: 清理临时签名与连接凭据
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/openhc-identity" "$RUNNER_TEMP/openhc-signing" "$RUNNER_TEMP/carplay-auth"
 
       - name: APK 守门质检（签名/权限/体积变化）并生成中文更新说明
         env:
