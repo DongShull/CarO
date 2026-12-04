@@ -75,13 +75,13 @@ internal class CarBluetoothMusicGuard(
 
     fun drop(link: CarMusicLink, address: String?): String {
         dropped = false
-        val up = link.connected() ?: return "跳过暂停车机$label：当前读不到蓝牙配置文件"
+        val up = link.connected() ?: return "跳过暂停车机${label}：当前读不到蓝牙配置文件"
         val target = resolveTarget(up, address)
             ?: return if (address.isNullOrBlank()) {
-                if (up.isEmpty()) "当前无手机连接车机$label，无需断开"
-                else "当前连接了多台蓝牙设备（${up.size} 台），有线模式跳过自动断开$label以防误断"
+                if (up.isEmpty()) "当前无手机连接车机${label}，无需断开"
+                else "当前连接了多台蓝牙设备（${up.size} 台），有线模式跳过自动断开${label}以防误断"
             } else {
-                "该手机未连车机$label，无需断开"
+                "该手机未连车机${label}，无需断开"
             }
         val stale = runCatching { journal.dropped() }.getOrNull()
         val staleLine = if (stale != null && !stale.equals(target, ignoreCase = true)) restore(link) else null
