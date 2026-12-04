@@ -305,9 +305,9 @@ def main() -> int:
     release_tag = f"v{version_name}"
     is_prerelease = z > 0
     prerelease_str = "true" if is_prerelease else "false"
-    release_title = f"OpenHC {version_name}（测试预发布版）" if is_prerelease else f"OpenHC {version_name}"
-    release_apk_name = f"OpenHC-{version_name}.apk"
-    debug_apk_name = f"OpenHC-{version_name}-debug.apk"
+    release_title = f"CarO {version_name}（测试预发布版）" if is_prerelease else f"CarO {version_name}"
+    release_apk_name = f"CarO-{version_name}.apk"
+    debug_apk_name = f"CarO-{version_name}-debug.apk"
 
     if args.mode == "resolve":
         print(

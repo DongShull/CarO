@@ -89,27 +89,19 @@
         安卓 10 起后台应用打开界面要悬浮窗权限，由车主在系统里给；没给时开机打不开界面，其余功能不受影响。
         再开着「开机静默连接」时开机不打开界面，在后台起前台服务等手机，手机连上时才把界面带到前台（同样要悬浮窗权限）。
     -->
-    <!-- 开机自动打开权限与设置页应用内检查更新后的覆盖安装权限（安卓 8.0 起系统安装器要求声明）。 -->
+    <!-- 开机自动打开与悬浮窗权限（已全面切换为免覆盖安装热更新，不再申请 REQUEST_INSTALL_PACKAGES）。 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- 有线连接要车机支持 USB 主机模式；不支持的车机仍可安装，只是用不了有线。 -->
     <uses-feature
         android:name="android.hardware.usb.host"
         android:required="false" />
 
-    <!-- 比亚迪车机「选择禁止后台启动项」、系统包安装器与自带文件管理查询声明（安卓 11 起需显式声明）。 -->
+    <!-- 比亚迪车机「选择禁止后台启动项」、诊断日志分享与自带文件管理查询声明（安卓 11 起需显式声明）。 -->
     <queries>
         <intent>
             <action android:name="android.intent.action.BYD_APPSTARTMANAGEMENT" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:mimeType="application/vnd.android.package-archive" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.INSTALL_PACKAGE" />
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW_DOWNLOADS" />
@@ -117,13 +109,6 @@
         <intent>
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="application/zip" />
-        </intent>
-        <intent>
-            <action android:name="android.settings.MANAGE_UNKNOWN_APP_SOURCES" />
-            <data android:scheme="package" />
-        </intent>
-        <intent>
-            <action android:name="android.settings.MANAGE_UNKNOWN_APP_SOURCES" />
         </intent>
         <intent>
             <action android:name="android.settings.APPLICATION_DETAILS_SETTINGS" />
@@ -246,12 +231,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- 接收 PackageInstaller.Session 覆盖安装回调，用于兼容屏蔽 ACTION_VIEW 的车机 ROM。 -->
-        <receiver
-            android:name=".update.ApkInstallReceiver"
-            android:exported="false" />
-
-        <!-- 仅开放应用私有 cache/updates/ 目录给系统包安装器做版本覆盖安装。 -->
+        <!-- 仅开放应用私有 cache/diag-share/ 目录用于诊断日志系统分享。 -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

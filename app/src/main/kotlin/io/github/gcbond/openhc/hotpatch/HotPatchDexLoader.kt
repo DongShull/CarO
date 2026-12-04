@@ -57,7 +57,7 @@ internal object HotPatchDexLoader {
         val providers = if (unpacked.dexFiles.isEmpty()) {
             emptyList()
         } else {
-            val childFirstPrefixes = computeChildFirstPrefixes(unpacked.manifest.entryProviders)
+            val childFirstPrefixes = computeChildFirstPrefixes(unpacked.manifest.module, unpacked.manifest.entryProviders)
             val classLoader = buildDexClassLoader(
                 context = context,
                 module = unpacked.manifest.module,
@@ -135,9 +135,17 @@ internal object HotPatchDexLoader {
      * - 宿主公共契约（`projection.api` / `platform` / `core`）及系统/Kotlin 类永远走父类优先，避免接口 `ClassCastException`；
      * - 扩展业务包（如 `io.github.gcbond.openhc.ext.*`）走子类优先，确保热更补丁能真正覆盖主壳内置旧版扩展实现。
      */
-    private fun computeChildFirstPrefixes(entryProviders: List<String>): List<String> {
+    private fun computeChildFirstPrefixes(module: String, entryProviders: List<String>): List<String> {
         val out = LinkedHashSet<String>()
         out.add("io.github.gcbond.openhc.ext.")
+        out.add("io.github.gcbond.openhc.patch.")
+        if (module.equals("hicar", ignoreCase = true)) {
+            out.add("io.github.gcbond.openhc.core.nearby.")
+            out.add("io.github.gcbond.openhc.core.auth.")
+            out.add("io.github.gcbond.openhc.core.dmsdp.")
+            out.add("io.github.gcbond.openhc.core.hisight.")
+            out.add("io.github.gcbond.openhc.core.session.")
+        }
         for (cls in entryProviders) {
             val dot = cls.lastIndexOf('.')
             if (dot > 0) {

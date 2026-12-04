@@ -61,8 +61,6 @@ import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.ClarityPreferences
 import io.github.gcbond.openhc.settings.WirelessPreferences
-import io.github.gcbond.openhc.update.AppUpdater
-import io.github.gcbond.openhc.update.UpdateState
 import io.github.gcbond.openhc.wifi.CarHotspotAutoPreferences
 import io.github.gcbond.openhc.wireless.WirelessPhase
 import io.github.gcbond.openhc.wireless.WirelessUiState
@@ -659,18 +657,11 @@ private fun MoreSettingsStrip(scalePercent: Int, showHint: Boolean, onClick: () 
     var showRescueDialog by remember { mutableStateOf(false) }
     val hotPatchManager = remember(context) { (context.applicationContext as? OpenHcApp)?.hotPatchManager }
     val hotPatchState by (hotPatchManager?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow(io.github.gcbond.openhc.hotpatch.HotPatchUiState()) }).collectAsState()
-    val updateState by AppUpdater.state.collectAsState()
-    val hasHotUpdate = BuildConfig.INCLUDE_UPDATER && (
+    val hasUpdate = BuildConfig.INCLUDE_UPDATER && (
         hotPatchState.updatableCount > 0 ||
             hotPatchState.downloadingModule != null ||
             hotPatchState.pendingColdRestart
         )
-    val hasApkUpdate = BuildConfig.INCLUDE_UPDATER && (
-        updateState is UpdateState.Available ||
-            updateState is UpdateState.Downloading ||
-            updateState is UpdateState.ReadyToInstall
-        )
-    val hasUpdate = hasHotUpdate || hasApkUpdate
     val shape = RoundedCornerShape(Dimens.SubCardRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val hint = if (scalePercent != 100) {
@@ -745,10 +736,7 @@ private fun MoreSettingsStrip(scalePercent: Int, showHint: Boolean, onClick: () 
                     val badgeText = when {
                         hotPatchState.pendingColdRestart -> stringResource(R.string.hotpatch_card_badge_pending)
                         hotPatchState.downloadingModule != null -> stringResource(R.string.update_badge_downloading_indet)
-                        hotPatchState.updatableCount > 0 -> stringResource(R.string.hotpatch_card_badge_available)
-                        updateState is UpdateState.ReadyToInstall -> stringResource(R.string.update_badge_ready)
-                        updateState is UpdateState.Downloading -> stringResource(R.string.update_badge_downloading_indet)
-                        else -> stringResource(R.string.update_badge_available)
+                        else -> stringResource(R.string.hotpatch_card_badge_available)
                     }
                     Text(
                         text = badgeText,

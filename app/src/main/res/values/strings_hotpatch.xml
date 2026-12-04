@@ -16,7 +16,7 @@
     <string name="hotpatch_auto_check_desc">拉取云端补丁清单并同步紧急停用开关，不会在行车或投屏时打扰画面。</string>
     <string name="hotpatch_empty_modules">暂未发现可热更模块。点击上方「检查热更补丁」可从云端拉取最新模块清单，当前稳定运行主壳内置版本。</string>
     <string name="hotpatch_offline_disabled">当前安装包为纯离线构建（已关闭联网检查），模块热更下载功能未启用。</string>
-    <string name="hotpatch_pending_restart_note">已有热更槽位变更等待生效：请彻底关闭并重新打开 OpenHC 即可切换到新模块，全程无需系统覆盖安装。</string>
+    <string name="hotpatch_pending_restart_note">已有热更槽位变更等待生效：请彻底关闭并重新打开 CarO 即可切换到新模块，全程无需系统覆盖安装。</string>
     <string name="hotpatch_slot_meta">当前槽位：%1$s · 本地版本：%2$s · 云端最新：%3$s</string>
     <string name="hotpatch_version_builtin">主壳内置</string>
     <string name="hotpatch_version_none">暂无</string>
@@ -56,6 +56,16 @@
     <string name="hotpatch_card_sub_available">发现 %1$d 个模块热更（免覆盖安装）</string>
     <string name="hotpatch_card_sub_pending">新热更已就绪，点此立即重启生效</string>
     <string name="hotpatch_card_sub_downloading">正在热更 %1$s（%2$d%%）</string>
+    <string name="hotpatch_card_sub_latest">全部模块补丁均已是最新</string>
+    <string name="hotpatch_card_sub_idle">点击检测云端热更补丁包</string>
+    <string name="hotpatch_dialog_title">补丁包热更新检测</string>
+    <string name="hotpatch_dialog_shell_label">当前主壳</string>
+    <string name="hotpatch_dialog_source_label">补丁通道</string>
+    <string name="hotpatch_dialog_source_pending">等待检测</string>
+    <string name="hotpatch_dialog_verify_label">签名安全</string>
+    <string name="hotpatch_dialog_verify_ok">Ed25519 公钥验签已启用（%1$d 把）</string>
+    <string name="hotpatch_dialog_verify_missing">未内置验签公钥</string>
+    <string name="hotpatch_dialog_empty_hint">点击「检查热更补丁」拉取云端 HiCar / CarPlay 模块补丁清单，后续版本全程免系统覆盖安装。</string>
     <string name="hotpatch_dialog_section_title">在线热更新（免覆盖安装 · 推荐）</string>
     <string name="hotpatch_dialog_section_ready">当前主壳已内置 Ed25519 验签公钥，后续业务修复与协议优化均可通过热更秒级生效，无需反复系统覆盖安装。</string>
     <string name="hotpatch_dialog_section_available">检测到 %1$d 个可热更新模块，下载校验通过后直接写入 A/B 槽位，零系统安装器弹窗。</string>

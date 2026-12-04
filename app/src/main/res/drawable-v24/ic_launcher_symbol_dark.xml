@@ -1,27 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 应用内深色渐变品牌徽标（与 carol-app-icon-dark.svg 1:1 一致）。 -->
+<!-- 无底透明深色渐变品牌符号（无背景方块，供深色主题首页与页脚使用）。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="48dp"
     android:height="48dp"
     android:viewportWidth="512"
     android:viewportHeight="512">
-    <path
-        android:pathData="M140,32 H372 A108,108 0 0,1 480,140 V372 A108,108 0 0,1 372,480 H140 A108,108 0 0,1 32,372 V140 A108,108 0 0,1 140,32 Z"
-        android:strokeColor="#FF1E293B"
-        android:strokeWidth="4">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:endX="480"
-                android:endY="480"
-                android:startX="32"
-                android:startY="32"
-                android:type="linear">
-                <item android:color="#FF1E293B" android:offset="0.0" />
-                <item android:color="#FF090D16" android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
     <path
         android:fillColor="#00000000"
         android:pathData="M334,167 A116,116 0 1,0 334,345"
@@ -42,7 +26,7 @@
     <path
         android:fillColor="#00000000"
         android:pathData="M299,208 A64,64 0 1,0 299,304"
-        android:strokeAlpha="0.85"
+        android:strokeAlpha="0.88"
         android:strokeLineCap="round"
         android:strokeWidth="26">
         <aapt:attr name="android:strokeColor">

@@ -1,9 +1,3 @@
-import com.android.build.api.artifact.SingleArtifact
-import org.gradle.api.DefaultTask
-import org.gradle.api.file.RegularFileProperty
-import org.gradle.api.tasks.InputFile
-import org.gradle.api.tasks.OutputFile
-import org.gradle.api.tasks.TaskAction
 import java.util.Properties
 
 plugins {
@@ -57,7 +51,7 @@ val includeCreditsPage: Boolean = (
     ?.equals("true", ignoreCase = true)
     ?: true
 
-// 是否包含应用内检查更新与在线升级能力：设为 false 时变身纯离线版（不发联网检查、自动移除 REQUEST_INSTALL_PACKAGES 权限）。
+// 是否包含应用内热更新补丁检测能力：设为 false 时变身纯离线版（不发联网检查）。
 val includeUpdater: Boolean = (
     providers.gradleProperty("openhc.includeUpdater").orNull
         ?: providers.environmentVariable("OPENHC_INCLUDE_UPDATER").orNull
@@ -81,7 +75,7 @@ val betaCoexist: Boolean = (
 val updateRepo: String = (
     providers.gradleProperty("openhc.updateRepo").orNull
         ?: providers.environmentVariable("OPENHC_UPDATE_REPO").orNull
-    )?.trim()?.takeIf { it.isNotEmpty() } ?: "DongShull/OpenHC"
+    )?.trim()?.takeIf { it.isNotEmpty() } ?: "DongShull/CarO"
 
 val updateProxyOrigin: String = (
     providers.gradleProperty("openhc.updateProxyOrigin").orNull
@@ -177,24 +171,6 @@ val buildFeaturesSummary: String = listOf(
 fun escapeBuildConfigString(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "").replace("\n", "")
 
-abstract class StripUpdaterManifestTask : DefaultTask() {
-    @get:InputFile
-    abstract val mergedManifest: RegularFileProperty
-
-    @get:OutputFile
-    abstract val updatedManifest: RegularFileProperty
-
-    @TaskAction
-    fun strip() {
-        val text = mergedManifest.get().asFile.readText(Charsets.UTF_8)
-        val updated = text
-            .replace(Regex("""<uses-permission[^>]*android\.permission\.REQUEST_INSTALL_PACKAGES[^>]*/>\s*"""), "")
-            .replace(Regex("""<receiver[^>]*ApkInstallReceiver[^>]*/>\s*"""), "")
-            .replace(Regex("""<receiver[^>]*ApkInstallReceiver[\s\S]*?</receiver>\s*"""), "")
-        updatedManifest.get().asFile.writeText(updated, Charsets.UTF_8)
-    }
-}
-
 android {
     namespace = "io.github.gcbond.openhc"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -204,7 +180,7 @@ android {
         if (betaCoexist) {
             applicationIdSuffix = ".beta"
         }
-        manifestPlaceholders["appLabel"] = if (betaCoexist) "OpenHC Beta" else "@string/app_name"
+        manifestPlaceholders["appLabel"] = if (betaCoexist) "CarO Beta" else "@string/app_name"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // 版本号规则：X.Y.Z = 大版本.正式版.测试预发布版（Z=0 为正式版，Z>=1 为测试预发布版）。
@@ -294,20 +270,6 @@ android {
                 "META-INF/version-control-info.textproto",
             )
         }
-    }
-}
-
-if (!includeUpdater) {
-    androidComponents.onVariants { variant ->
-        val taskProvider = tasks.register<StripUpdaterManifestTask>(
-            "stripUpdaterManifest${variant.name.replaceFirstChar { it.uppercase() }}",
-        )
-        variant.artifacts.use(taskProvider)
-            .wiredWithFiles(
-                StripUpdaterManifestTask::mergedManifest,
-                StripUpdaterManifestTask::updatedManifest,
-            )
-            .toTransform(SingleArtifact.MERGED_MANIFEST)
     }
 }
 

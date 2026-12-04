@@ -41,7 +41,6 @@ import io.github.gcbond.openhc.startup.BootOutcome
 import io.github.gcbond.openhc.startup.BootRecord
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
-import io.github.gcbond.openhc.update.AppUpdater
 import io.github.gcbond.openhc.wireless.WirelessNetworkPlan
 import java.text.DateFormat
 import java.util.Date
@@ -60,18 +59,16 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
     var notifications by remember(context) { mutableStateOf(notificationsGranted(context)) }
     val vpnGranted = remember(context) { VpnConsent.isGranted(context) }
     var overlay by remember(context) { mutableStateOf(BootStart.canDrawOverlays(context)) }
-    var canInstallUnknownApps by remember(context) { mutableStateOf(AppUpdater.canInstallPackages(context)) }
     val record = remember(context) { BootStart.lastRecord(context) }
     val installedAt = remember(context) { BootStart.installedAtMillis(context) }
     // 自动连接手机在同一页里能切换：跟着 [autoConnect] 重算。
     val wirelessWanted = remember(context, autoConnect) { BootStart.wirelessWanted(context) }
     val usbChanges by UsbAutoConnect.changes.collectAsState()
     val usbAutoConnect = remember(context, usbChanges) { UsbAutoConnect.isEnabled(context) }
-    // 从系统设置页回来时重查悬浮窗与安装未知应用权限。
+    // 从系统设置页回来时重查悬浮窗权限。
     val settingsPage = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         overlay = BootStart.canDrawOverlays(context)
         notifications = notificationsGranted(context)
-        canInstallUnknownApps = AppUpdater.canInstallPackages(context)
     }
     DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
@@ -79,7 +76,6 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
             if (event == Lifecycle.Event.ON_RESUME) {
                 overlay = BootStart.canDrawOverlays(context)
                 notifications = notificationsGranted(context)
-                canInstallUnknownApps = AppUpdater.canInstallPackages(context)
             }
         }
         owner?.lifecycle?.addObserver(observer)
@@ -211,48 +207,6 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
                             openFirstAvailable(listOf(BootStart.overlaySettingsIntent(context), BootStart.appDetailsIntent(context)))
                         },
                     )
-                }
-            }
-        }
-        // 安装未知应用权限（安卓 8.0+，与应用内更新配套）：与悬浮窗权限采用同款布局；比亚迪车机跳过会弹「多媒体不支持」的旧动作
-        if (BuildConfig.INCLUDE_UPDATER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
-            GroupRow {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            RowTitle(stringResource(R.string.update_perm_title))
-                            if (canInstallUnknownApps) {
-                                StatusBadge(stringResource(R.string.update_perm_badge_ok), BadgeTone.POSITIVE)
-                            } else if (!isByd) {
-                                StatusBadge(stringResource(R.string.update_perm_badge_missing), BadgeTone.WARN)
-                            }
-                        }
-                        if (canInstallUnknownApps) {
-                            RowDescription(
-                                stringResource(R.string.update_perm_granted_hint),
-                                Modifier.padding(top = 4.dp),
-                            )
-                        } else if (isByd) {
-                            RowDescription(
-                                stringResource(R.string.update_perm_byd_hint),
-                                Modifier.padding(top = 4.dp),
-                            )
-                        } else {
-                            RowNote(stringResource(R.string.update_perm_missing_hint))
-                        }
-                    }
-                    if (!canInstallUnknownApps) {
-                        Spacer(Modifier.width(12.dp))
-                        ActionButton(
-                            stringResource(if (isByd) R.string.settings_boot_open_app_settings else R.string.update_perm_action),
-                            kind = if (isByd) ActionKind.NORMAL else ActionKind.PRIMARY,
-                            onClick = { openFirstAvailable(AppUpdater.unknownSourcesIntents(context)) },
-                        )
-                    }
                 }
             }
         }

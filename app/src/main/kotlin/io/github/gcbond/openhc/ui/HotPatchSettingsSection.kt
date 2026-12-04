@@ -258,7 +258,12 @@ private fun HotPatchModuleRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RowTitle(mod.module, modifier = Modifier.weight(1f))
+            val displayTitle = when (mod.module.lowercase()) {
+                "hicar" -> "华为 HiCar 协议补丁（hicar）"
+                "carplay" -> "Apple CarPlay 协议补丁（carplay）"
+                else -> mod.module
+            }
+            RowTitle(displayTitle, modifier = Modifier.weight(1f))
             StatusBadge(text = badge.first, tone = badge.second)
         }
         RowDescription(stringResource(R.string.hotpatch_slot_meta, mod.activeSlotLabel, localVer, remoteVer))

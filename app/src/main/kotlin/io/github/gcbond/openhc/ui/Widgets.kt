@@ -167,11 +167,11 @@ internal fun PageTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 首页左上角的应用标记：使用新版主题自适应品牌图标（日间炫彩蓝 / 夜间深邃霓虹蓝）。 */
+/** 首页左上角的应用标记：仅绘制无背景透明品牌图形符号（日间炫彩蓝 / 夜间亮霓虹蓝）。 */
 @Composable
 internal fun AppMark(modifier: Modifier = Modifier) {
     val compact = LocalCompact.current
-    val logoRes = if (Palette.dark) R.drawable.ic_brand_logo_dark else R.drawable.ic_brand_logo_light
+    val logoRes = if (Palette.dark) R.drawable.ic_launcher_symbol_dark else R.drawable.ic_launcher_symbol
     Image(
         painter = painterResource(logoRes),
         contentDescription = null,

@@ -146,11 +146,6 @@ class OpenHcApp : Application() {
         val missingPerms = WirelessPermissions.missing(sdk) {
             checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
         }
-        val canInstallUnknown = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching { packageManager.canRequestPackageInstalls() }.getOrDefault(false)
-        } else {
-            true
-        }
         val extSummary = registry.extensions.value.joinToString("、") {
             "${it.protocol.displayName}(${if (it.enabled) "开" else "关"},凭据=${if (it.credentialsReady) "就绪" else "缺失"})"
         }.ifEmpty { "无" }
@@ -164,7 +159,7 @@ class OpenHcApp : Application() {
         Log.i(
             TAG,
             "启动权限与扩展：开机自启=${BootStart.isEnabled(this)}，悬浮窗=${BootStart.canDrawOverlays(this)}，" +
-                "未知来源安装=$canInstallUnknown，扩展协议=$extSummary，" +
+                "扩展协议=$extSummary，" +
                 "无线缺权限=${if (missingPerms.isEmpty()) "无" else missingPerms.joinToString("、") { it.substringAfterLast('.') }}",
         )
     }

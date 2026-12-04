@@ -144,7 +144,18 @@ internal class ProjectionRegistry(app: OpenHcApp) {
         val hotProviders = runCatching { app.hotPatchManager.loadedExtensionProviders() }.getOrElse { emptyList() }
         for (provider in hotProviders) {
             val protocol = runCatching { provider.protocol }.getOrNull() ?: continue
-            if (protocol.builtIn || protocol.id == HiCarProjectionBackend.PROTOCOL.id) {
+            if (protocol.id == HiCarProjectionBackend.PROTOCOL.id) {
+                // 允许已通过 Ed25519 验签的 hicar 独立补丁包完成协议层预热并挂载校验，核心调度仍由主壳保底防变砖。
+                runCatching { provider.createBackend(app) }
+                    .onSuccess { backend ->
+                        Log.i(TAG, "华为 HiCar 独立热更补丁已激活：${backend.state.statusDetail ?: protocol.summary}")
+                    }
+                    .onFailure { e ->
+                        Log.w(TAG, "华为 HiCar 热更补丁初始化失败，已自动回退主壳内置兜底：${e.javaClass.simpleName}：${e.message}")
+                    }
+                continue
+            }
+            if (protocol.builtIn) {
                 Log.w(TAG, "忽略非法热更扩展注册（不能冒充内置协议）：${protocol.id}")
                 continue
             }

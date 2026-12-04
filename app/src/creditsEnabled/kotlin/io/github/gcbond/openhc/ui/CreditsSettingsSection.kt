@@ -106,7 +106,65 @@ internal fun CreditsSettingsSection() {
             }
         }
 
-        // 2. 二次开发说明与开源原则
+        // 2. 致谢 DiPlay（CarPlay 协议引擎）
+        SettingsGroup(stringResource(R.string.credits_section_diplay)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (compact) 16.dp else 22.dp, vertical = if (compact) 14.dp else 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        Glyphs.CarLink,
+                        contentDescription = null,
+                        tint = Palette.Accent,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Palette.Tint)
+                            .padding(8.dp),
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(R.string.credits_diplay_headline),
+                            style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
+                            color = Palette.Text,
+                        )
+                        Text(
+                            text = stringResource(R.string.credits_diplay_author_line),
+                            style = UiType.footer(compact),
+                            color = Palette.Accent,
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.credits_license_badge),
+                        style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
+                        color = Palette.Positive,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Palette.PositiveBackground)
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                    )
+                }
+
+                Text(
+                    text = stringResource(R.string.credits_diplay_body_1),
+                    style = UiType.rowDesc(compact),
+                    color = Palette.Text2,
+                )
+                Text(
+                    text = stringResource(R.string.credits_diplay_body_2),
+                    style = UiType.rowDesc(compact),
+                    color = Palette.Text2,
+                )
+            }
+        }
+
+        // 3. 二次开发说明与开源原则
         SettingsGroup(stringResource(R.string.credits_section_principles)) {
             Column(
                 Modifier

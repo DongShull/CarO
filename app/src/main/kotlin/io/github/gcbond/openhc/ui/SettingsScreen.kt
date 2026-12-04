@@ -575,7 +575,7 @@ private fun DetailFooter(compact: Boolean) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Image(
-                painter = painterResource(if (Palette.dark) R.drawable.ic_brand_logo_dark else R.drawable.ic_brand_logo_light),
+                painter = painterResource(if (Palette.dark) R.drawable.ic_launcher_symbol_dark else R.drawable.ic_launcher_symbol),
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
             )

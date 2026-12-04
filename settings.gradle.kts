@@ -22,7 +22,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "openhc"
+rootProject.name = "CarO"
 
 // 协议核心：纯 Kotlin/JVM，不依赖安卓，可在电脑上直接跑测试。按协议分层拆模块。
 include(":core:common")
@@ -62,6 +62,9 @@ for (extName in enabledExtensionNames) {
     }
     include(":extensions:$extName")
 }
+
+// 华为 HiCar 独立热更补丁模块（不打入主壳 APK，专供 CI 编译为 hicar-v<ver>.hcp 补丁包）。
+include(":patches:hicar")
 
 // 应用本体。
 include(":app")

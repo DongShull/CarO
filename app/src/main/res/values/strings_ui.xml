@@ -86,7 +86,7 @@
     <string name="settings_subtitle_audio">车机扬声器传输编码、声道分流与麦克风</string>
     <string name="settings_subtitle_keys">方向盘按键与媒体控制映射</string>
     <string name="settings_subtitle_diagnostics">导出诊断报告与查看车机实时运行日志</string>
-    <string name="settings_footer_brand">OpenHC · 开源车载投屏接收端</string>
+    <string name="settings_footer_brand">CarO · 开源车载投屏接收端</string>
     <string name="settings_footer_license">GPL-3.0 开源</string>
     <string name="settings_footer_disclaimer">基于 GGBondLab/OpenHC 社区衍生 · 仅限个人学习与车机使用，与华为、比亚迪等品牌无关</string>
 
@@ -159,7 +159,7 @@
     <string name="update_action_close">关闭</string>
     <string name="update_no_browser">车机未找到可用浏览器，请直接在应用内下载安装</string>
     <string name="update_no_file_manager">未找到可直达的文件管理器，请从桌面打开车机自带「文件管理」进入「%1$s」安装</string>
-    <string name="update_install_failed">车机限制了应用内直装，已尝试导出安装包到「下载/OpenHC」目录，请用车机自带「文件管理」点击安装</string>
-    <string name="update_dialog_byd_tip">若比亚迪等车机拦截应用内直装，可先保存到系统「下载/OpenHC」目录，再打开车机自带「文件管理」点击安装。</string>
+    <string name="update_install_failed">车机限制了应用内直装，已尝试导出安装包到「下载/CarO」目录，请用车机自带「文件管理」点击安装</string>
+    <string name="update_dialog_byd_tip">若比亚迪等车机拦截应用内直装，可先保存到系统「下载/CarO」目录，再打开车机自带「文件管理」点击安装。</string>
     <string name="update_dialog_exported_path">已导出到：%1$s</string>
 </resources>

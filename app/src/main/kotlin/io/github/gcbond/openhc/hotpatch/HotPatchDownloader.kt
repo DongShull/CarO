@@ -178,7 +178,7 @@ internal object HotPatchDownloader {
             instanceFollowRedirects = true
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
-            setRequestProperty("User-Agent", "OpenHC/${BuildConfig.VERSION_NAME}")
+            setRequestProperty("User-Agent", "CarO/${BuildConfig.VERSION_NAME}")
             setRequestProperty("Cache-Control", "no-cache")
         }
 }

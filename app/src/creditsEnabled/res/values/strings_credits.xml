@@ -22,4 +22,10 @@
     <string name="credits_action_fork">查看本分支仓库</string>
     <string name="credits_action_license">查看 GPL-3.0 协议</string>
     <string name="credits_no_browser">当前车机未安装可用浏览器，请用手机或电脑访问 GitHub</string>
+
+    <string name="credits_section_diplay">致谢 DiPlay 开源项目</string>
+    <string name="credits_diplay_headline">CarPlay 协议引擎致谢 DiPlay（xcertplay）</string>
+    <string name="credits_diplay_author_line">开源项目：DiPlay · GNU GPL-3.0 协议</string>
+    <string name="credits_diplay_body_1">本应用的 Apple CarPlay 有线与无线投屏扩展热更模块，基于 DiPlay 开源项目的纯 Kotlin 协议引擎（AirPlay 会话握手、RTSP/RTP 音视频流、Bonjour 服务发现与认证流程）深度适配与轻量化整合而成。</string>
+    <string name="credits_diplay_body_2">谨向 DiPlay 项目原作者与社区贡献者的无私开源致以诚挚感谢，本模块严格遵循 GNU GPL-3.0 协议保留署名并开放源码。</string>
 </resources>
