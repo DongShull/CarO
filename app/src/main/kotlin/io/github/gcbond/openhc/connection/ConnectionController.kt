@@ -482,7 +482,7 @@ class ConnectionController(context: Context) {
             SocketRunner.Options(
                 threadName = "OpenHC-Session-$id",
                 log = { Log.i(TAG_SESSION, "[$id] $it") },
-                onTerminated = { post { onRunnerTerminated(this) } },
+                onTerminated = { this@ConnectionController.post { onRunnerTerminated(this) } },
             ),
         )
 
