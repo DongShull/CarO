@@ -1,6 +1,7 @@
 package io.github.gcbond.openhc.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.connection.ConnectionUiState
@@ -12,6 +13,8 @@ import io.github.gcbond.openhc.core.auth.AuthFailure
 import io.github.gcbond.openhc.core.hisight.HiSightEndReason
 import io.github.gcbond.openhc.core.session.EndReason
 import io.github.gcbond.openhc.platform.usb.WiredEndReason
+import io.github.gcbond.openhc.settings.WiredNetworkMode
+import io.github.gcbond.openhc.settings.WiredNetworkPreferences
 
 // 连接状态 → 界面文字。
 
@@ -81,7 +84,13 @@ private fun stepHint(step: Step): Int = when (step) {
 internal fun noticeText(notice: Notice): String = when (notice) {
     Notice.IdentityMissing -> stringResource(R.string.notice_identity_missing)
     is Notice.IdentityInvalid -> stringResource(R.string.notice_identity_invalid, notice.reason)
-    Notice.VpnConsentRequired -> stringResource(R.string.notice_vpn_required)
+    Notice.VpnConsentRequired -> stringResource(
+        if (WiredNetworkPreferences(LocalContext.current).mode == WiredNetworkMode.TUN) {
+            R.string.notice_vpn_required_tun_mode
+        } else {
+            R.string.notice_vpn_required
+        },
+    )
     is Notice.VpnUnavailable -> stringResource(R.string.notice_vpn_unavailable, notice.reason)
     is Notice.TrustStoreCorrupt -> stringResource(R.string.notice_trust_corrupt, notice.reason)
     is Notice.TrustStoreUnavailable -> stringResource(R.string.notice_trust_unavailable, notice.reason)

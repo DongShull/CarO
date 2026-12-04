@@ -148,6 +148,51 @@ class AudioFocusPolicyTest {
     }
 
     @Test
+    fun transientFocusIsReleasedAfterSoundStopsEvenIfThePhoneNeverAbandons() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(AudioUsage.ASSISTANT, 0), 0)
+        policy.soundStarted(AudioUsage.ASSISTANT, 100)
+        policy.soundStopped(AudioUsage.ASSISTANT, 1_000)
+        assertEquals(1_000 + AudioFocusPolicy.TRANSIENT_HOLD_MILLIS, policy.nextDeadlineMillis, "停声后 HOLD 就放")
+        assertEquals(listOf(Command.Abandon(AudioUsage.ASSISTANT)), policy.onTick(1_500))
+        assertNull(policy.nextDeadlineMillis)
+    }
+
+    @Test
+    fun mediaFocusIsKeptWhileItIsStillSoundingEvenIfThePhoneAbandons() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(media, 0), 0)
+        policy.soundStarted(media, 10)
+        policy.phoneAbandoned(media, 100)
+        assertNull(policy.nextDeadlineMillis, "还在出声，先不放")
+        assertEquals(listOf(Command.Abandon(media)), policy.soundStopped(media, 2_000), "声音停了才放")
+        assertNull(policy.nextDeadlineMillis)
+    }
+
+    @Test
+    fun mediaKeepsFocusWhileTemporarilyLostSoThePhoneCanBeToldToResume() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(media, 0), 0)
+        policy.soundStarted(media, 10)
+        assertEquals(
+            listOf(Command.Volume(media, Level.MUTED), Command.NotifyPhone(PhoneChange.LOST_TRANSIENT)),
+            policy.focusChanged(media, Change.LOSS_TRANSIENT, 100),
+        )
+        policy.phoneAbandoned(media, 200)
+        assertNull(policy.nextDeadlineMillis, "被临时占用期间先不放")
+        assertEquals(emptyList(), policy.onTick(10_000))
+        assertEquals(
+            listOf(Command.Volume(media, Level.NORMAL), Command.NotifyPhone(PhoneChange.GAINED)),
+            policy.focusChanged(media, Change.GAIN, 20_000),
+        )
+        assertNull(policy.nextDeadlineMillis)
+        assertEquals(emptyList(), policy.onTick(30_000))
+        policy.soundStopped(media, 31_000)
+        policy.phoneAbandoned(media, 31_000)
+        assertEquals(31_000 + AudioFocusPolicy.MEDIA_RELEASE_MILLIS, policy.nextDeadlineMillis)
+    }
+
+    @Test
     fun navigationThatNeverSoundsOrNeverStopsIsStillReleased() {
         val silent = AudioFocusPolicy(systemDucks = true)
         silent.granted(silent.phoneRequested(nav, 0), 0)
@@ -400,15 +445,30 @@ class AudioFocusPolicyTest {
     fun theVoiceAssistantDucksMediaUntilIdleOrExpiry() {
         val policy = AudioFocusPolicy(systemDucks = true)
         policy.granted(policy.phoneRequested(media, 0), 0)
-        assertEquals(listOf<Command>(Command.Volume(media, Level.DUCKED)), policy.assistantStateChanged(true, 1_000))
-        assertEquals(listOf<Command>(Command.Volume(media, Level.NORMAL)), policy.assistantStateChanged(false, 5_000))
-        policy.assistantStateChanged(true, 6_000)
+        assertEquals(listOf<Command>(Command.Volume(media, Level.DUCKED)), policy.assistantStateChanged(true, 1_000, separate = true))
+        assertEquals(listOf<Command>(Command.Volume(media, Level.NORMAL)), policy.assistantStateChanged(false, 5_000, separate = true))
+        policy.assistantStateChanged(true, 6_000, separate = true)
         assertEquals(6_000 + AudioFocusPolicy.ASSISTANT_STATE_MAX_MILLIS, policy.nextDeadlineMillis)
         assertEquals(emptyList(), policy.onTick(35_999))
         assertEquals(listOf<Command>(Command.Volume(media, Level.NORMAL)), policy.onTick(36_000), "没报空闲也会自己恢复")
         // 通话静音比语音助手压低优先。
-        policy.assistantStateChanged(true, 40_000)
+        policy.assistantStateChanged(true, 40_000, separate = true)
         policy.callStateChanged(AudioFocusPolicy.CallPhase.RINGING, 40_100)
-        assertEquals(emptyList(), policy.assistantStateChanged(false, 40_200).filterIsInstance<Command.Volume>(), "通话中仍静音")
+        assertEquals(emptyList(), policy.assistantStateChanged(false, 40_200, separate = true).filterIsInstance<Command.Volume>(), "通话中仍静音")
+    }
+
+    @Test
+    fun theVoiceAssistantDoesNotDuckMediaWhenThePhoneDoesNotSplitItOut() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(media, 0), 0)
+        assertEquals(
+            emptyList(),
+            policy.assistantStateChanged(true, 1_000, separate = false),
+            "不分流时不能压媒体，否则回答自己也变小",
+        )
+        assertEquals(
+            emptyList(),
+            policy.assistantStateChanged(false, 5_000, separate = false),
+        )
     }
 }

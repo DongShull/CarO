@@ -754,9 +754,9 @@ class WirelessReceiverSessionTest {
         // 车机连手机的蓝牙控制服务：不开监听、不出二维码。
         assertEquals(listOf("rfcomm-connect BLUETOOTH_CONTROL $controlUuid 按 SDP"), d.startReconnect("车主的手机"))
         assertTrue(d.outputs.none { it is WirelessEvent.PairingReady })
-        // 连上后车机当握手发起方。
+        // 连上后车机当握手发起方（先记一行链路诊断）。
         assertEquals(
-            listOf("event PhoneBluetoothConnected(地址不显示)", "rfcomm-write BLUETOOTH_CONTROL bt-connect-id"),
+            listOf("diag", "event PhoneBluetoothConnected(地址不显示)", "rfcomm-write BLUETOOTH_CONTROL bt-connect-id"),
             d.btConnected(WirelessChannel.BLUETOOTH_CONTROL),
         )
         assertTrue("bt.create(发起方)" in d.layers.calls)
@@ -870,6 +870,9 @@ class WirelessReceiverSessionTest {
     fun reconnectEndsWhenPhoneUnreachable() {
         val d = Driver()
         d.startReconnect()
+        // 不加密链路连不上时，先改用加密链路重试一次。
+        val retry = d.btConnectError(WirelessChannel.BLUETOOTH_CONTROL)
+        assertTrue(retry.toString().contains("rfcomm-connect BLUETOOTH_CONTROL $controlUuid 按 SDP"), retry.toString())
         d.btConnectError(WirelessChannel.BLUETOOTH_CONTROL)
         assertEquals("连不上手机：测试错误", assertIs<WirelessEndReason.ReconnectFailed>(d.ended()).detail)
         assertTrue(d.layers.calls.none { it.startsWith("bt.create") })
@@ -1045,6 +1048,10 @@ class WirelessReceiverSessionTest {
         val d = Driver()
         d.startWithDial()
         d.btListening(WirelessChannel.BLUETOOTH_CONTROL, 0)
+        // 不加密链路拨不通：先改用加密链路再拨一次（扫码照旧等着）。
+        val retry = d.btConnectError(WirelessChannel.BLUETOOTH_CONTROL)
+        assertTrue(retry.toString().contains("rfcomm-connect BLUETOOTH_CONTROL $controlUuid 按 SDP"), retry.toString())
+        assertTrue(d.outputs.none { it is WirelessEvent.Ended })
         assertEquals(listOf("rfcomm-close BLUETOOTH_CONTROL", "diag"), d.btConnectError(WirelessChannel.BLUETOOTH_CONTROL))
         assertTrue(d.outputs.none { it is WirelessEvent.Ended })
         // 之后扫码连上来照常走。

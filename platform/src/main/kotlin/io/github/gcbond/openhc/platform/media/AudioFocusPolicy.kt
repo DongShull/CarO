@@ -165,6 +165,12 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     /** 语音助手在用：到这个时间还没报空闲就当空闲；null 表示空闲。 */
     private var assistantUntil: Long? = null
 
+    /**
+     * 语音助手的声音是不是单独走了一路（手机把提示与语音分流出来）。
+     * 只有分流时压低媒体才有意义；不分流时回答混在媒体一路里，压媒体等于把回答自己压到 30%。
+     */
+    private var assistantSeparate = false
+
     // ---------------- 输入 ----------------
 
     /**
@@ -274,7 +280,12 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
                 slot.state = State.HELD
                 slot.clearSelf()
                 setLevel(slot, Level.NORMAL, out)
-                if (media) tellPhoneGained(out)
+                if (media) {
+                    val toldPause = phoneToldLoss
+                    tellPhoneGained(out)
+                    // 刚叫手机接着放，它之前那次「放弃」就不算数了，免得马上又按放弃计时把焦点放掉。
+                    if (toldPause) slot.phoneAbandonedAt = null
+                }
             }
             Change.LOSS -> {
                 slot.state = State.LOST
@@ -321,10 +332,14 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         return out
     }
 
-    /** 手机报语音助手状态：在用时媒体在本地压低，空闲后恢复。不申请焦点（助手出声时那一路自己会申请）。 */
-    fun assistantStateChanged(active: Boolean, nowMillis: Long): List<Command> {
+    /**
+     * 手机报语音助手状态：在用时媒体在本地压低，空闲后恢复。不申请焦点（助手出声时那一路自己会申请）。
+     * [separate] 表示助手的声音是不是单独走了一路（手机分流了「提示与语音」）；不分流时不压低媒体。
+     */
+    fun assistantStateChanged(active: Boolean, nowMillis: Long, separate: Boolean = false): List<Command> {
         val out = ArrayList<Command>(1)
         assistantUntil = if (active) nowMillis + ASSISTANT_STATE_MAX_MILLIS else null
+        assistantSeparate = active && separate
         applyAll(out)
         update(nowMillis, out)
         return out
@@ -355,6 +370,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         if (!keepCall) {
             callPhase = CallPhase.IDLE
             assistantUntil = null
+            assistantSeparate = false
         }
         for (slot in slots.values) {
             slot.sounding = 0
@@ -394,6 +410,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         assistantUntil?.let { until ->
             if (nowMillis >= until) {
                 assistantUntil = null
+                assistantSeparate = false
                 applyAll(out)
             }
         }
@@ -415,15 +432,20 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     private fun releaseAt(slot: Slot): Long? {
         if (!slot.state.active || slot.pinned) return null
         if (slot.usage == AudioUsage.MEDIA) {
+            // 被别的应用临时占用（通话、车机语音）时先不放：等系统把焦点还回来（GAIN）时通知手机接着放。
+            if (slot.state == State.LOST_TRANSIENT || slot.state == State.DUCKED) return null
+            // 还在出声就先不放：手机播报前常先发「放弃媒体焦点」，声音其实没停，放了会导致播报后调不了媒体音量。
+            if (slot.sounding > 0) return null
             if (slot.phoneWants) return null
             val abandoned = slot.phoneAbandonedAt
             if (abandoned != null) return abandoned + MEDIA_RELEASE_MILLIS
-            if (phoneEverSent || slot.sounding > 0) return null
+            if (phoneEverSent) return null
             return slot.soundStoppedAt?.let { it + MEDIA_IDLE_MILLIS }
         }
         if (slot.sounding > 0) return slot.phoneAbandonedAt?.let { it + TRANSIENT_FORCE_MILLIS }
+        // 声音停了就按 HOLD 放，不管手机发没发「放弃」：有的手机放完不发放弃，以前会一直占着导航/语音焦点。
         val quietSince = slot.soundStoppedAt ?: slot.requestedAt
-        return quietSince + if (slot.phoneWants) TRANSIENT_WAIT_MILLIS else TRANSIENT_HOLD_MILLIS
+        return quietSince + if (slot.phoneWants && slot.soundStoppedAt == null) TRANSIENT_WAIT_MILLIS else TRANSIENT_HOLD_MILLIS
     }
 
     /**
@@ -469,7 +491,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         if (slot.usage == AudioUsage.MEDIA) {
             if (callPhase != CallPhase.IDLE) {
                 level = Level.MUTED
-            } else if (assistantUntil != null && level == Level.NORMAL) {
+            } else if (assistantUntil != null && assistantSeparate && level == Level.NORMAL) {
                 level = Level.DUCKED
             }
         }

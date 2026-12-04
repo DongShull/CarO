@@ -14,22 +14,22 @@ enum class PhoneUsbMode {
     /** 已切成 USB 网卡（CDC NCM）。 */
     NCM,
 
-    /** 华为 / 荣耀设备，但产品号不认识（例如别的 USB 模式），不发 carInfo。 */
+    /** 华为 / 荣耀设备，但产品号不认识（例如别的 USB 模式），不发 carInfo。识别放宽后 [HuaweiPhone.classify] 不再返回它，值保留兼容。 */
     UNSUPPORTED,
 }
 
 /**
  * 识别华为手机的 USB 状态。规则都来自实测：
  * - 厂商号：华为 0x12D1、荣耀 0x339B；
- * - 普通状态的产品号是 0x107D / 0x107E / 0x107F（接口为 MTP、大容量存储等），这时才发 carInfo；
+ * - 普通状态不再死卡产品号白名单（系统更新常带出新 PID），除 USB 调试态与已切网卡态外一律按普通态处理；
  * - 手机开着 USB 调试时产品号是 0x5000，这时发 carInfo 手机不理；
- * - 手机收到 carInfo 后重新枚举成 USB 网卡：多出 CDC NCM 控制口（类 2 / 子类 13）和 CDC 数据口（类 10），
- *   产品号不变。第一次连某台车机时，手机上会弹连接确认，用户点了「连接」才切。
+ * - 手机收到 carInfo 后重新枚举成 USB 网卡：多出 CDC NCM 控制口（类 2 / 子类 13）和 CDC 数据口（类 10）。
  */
 object HuaweiPhone {
     const val VENDOR_HUAWEI = 0x12D1
     const val VENDOR_HONOR = 0x339B
 
+    /** 实测过的普通状态产品号，仅作参考；识别已不再按它卡。 */
     val NORMAL_PRODUCT_IDS: Set<Int> = setOf(0x107D, 0x107E, 0x107F)
     const val PRODUCT_USB_DEBUGGING = 0x5000
 
@@ -42,9 +42,8 @@ object HuaweiPhone {
     fun classify(device: UsbDeviceDescription): PhoneUsbMode {
         if (!isHuaweiVendor(device.vendorId)) return PhoneUsbMode.NOT_A_PHONE
         if (hasNcmInterfaces(device)) return PhoneUsbMode.NCM
-        if (device.productId in NORMAL_PRODUCT_IDS) return PhoneUsbMode.NORMAL
         if (device.productId == PRODUCT_USB_DEBUGGING) return PhoneUsbMode.USB_DEBUGGING
-        return PhoneUsbMode.UNSUPPORTED
+        return PhoneUsbMode.NORMAL
     }
 
     /** 有 CDC NCM 控制口和 CDC 数据口。 */

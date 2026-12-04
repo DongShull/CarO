@@ -39,6 +39,8 @@ class AudioJitterQueue(
     val burstSettleMillis: Long = 0,
     /** 突发静默收敛的最长等待上限，避免极端持续洪峰下长时间无声；0 表示不限制。 */
     val burstMaxHoldMillis: Long = 0,
+    /** 是否启用队列内丢块削峰；false 时高水位交由播放器快放追赶（<=1.20x），消除跳秒听感。 */
+    val steadyTrimEnabled: Boolean = true,
     private val clockNanos: () -> Long = System::nanoTime,
 ) {
     class Chunk(val data: ByteArray, val frames: Int) {
@@ -94,6 +96,9 @@ class AudioJitterQueue(
 
     /** 还没被取走的帧数。 */
     val bufferedFrames: Long get() = buffered
+
+    /** 稳态追赶目标：播放器快放追赶的目标水位。 */
+    val target: Int get() = targetFrames
 
     /** 已经攒够、正在往外放（false 表示在攒数据）。 */
     val isReleasing: Boolean get() = lock.withLock { releasing }
@@ -259,10 +264,10 @@ class AudioJitterQueue(
                             // 刚刚完成突发对齐，给起播压回加上冷却，避免立刻二次微切。
                             lastStartTrim = now
                         }
-                        trimStartBurst()
+                        if (steadyTrimEnabled) trimStartBurst()
                         val chunk = chunks.removeFirst()
                         buffered -= chunk.frames
-                        trimIfStuckHigh()
+                        if (steadyTrimEnabled) trimIfStuckHigh()
                         return chunk
                     }
                     if (waitNanos <= 0) return null

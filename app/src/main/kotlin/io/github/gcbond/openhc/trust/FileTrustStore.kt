@@ -108,7 +108,10 @@ class FileTrustStore private constructor(
                     out.flush()
                     out.fd.sync()
                 }
-                if (!temp.renameTo(target)) throw IOException("把临时文件改名为 ${target.name} 失败")
+                if (!temp.renameTo(target)) {
+                    if (target.exists() && target.delete() && temp.renameTo(target)) return
+                    throw IOException("把临时文件改名为 ${target.name} 失败")
+                }
             } catch (e: IOException) {
                 temp.delete()
                 throw e

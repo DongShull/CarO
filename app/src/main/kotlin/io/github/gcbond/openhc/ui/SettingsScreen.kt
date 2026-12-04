@@ -417,6 +417,7 @@ private fun CategoryContent(
                 title = stringResource(R.string.settings_connection_advanced_title),
                 summary = stringResource(R.string.settings_connection_advanced_summary),
             ) {
+                WiredModeSetting()
                 if (systemBluetoothAddress != null) {
                     BluetoothAddressSection(settings, systemBluetoothAddress)
                 }

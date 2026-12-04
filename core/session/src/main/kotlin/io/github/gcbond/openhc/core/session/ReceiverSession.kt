@@ -455,6 +455,13 @@ class ReceiverSession internal constructor(
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendDayNightMode(night) }, out) }
     }
 
+    /** 发送通用设备控制数据（如 HiCar 融合桌面通道）。 */
+    fun sendDeviceData(module: Long, type: Int, data: ByteArray): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendDeviceData(module, type, data) }, out) }
+    }
+
     // ---------------- nearby ----------------
 
     private fun handleNearby(outputs: List<NearbyOutput>, out: Out) {
@@ -625,6 +632,8 @@ class ReceiverSession internal constructor(
                 }
                 is DmsdpEvent.MediaMetadataUpdated ->
                     out.add(SessionEvent.MediaMetadataUpdated(o.title, o.artist, o.playing))
+                is DmsdpEvent.UnhandledDeviceData ->
+                    out.add(SessionEvent.DeviceData(o.module, o.type, o.data))
                 is DmsdpEvent -> diag(SessionLayer.DMSDP, o.toString(), out)
             }
         }

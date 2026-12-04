@@ -88,8 +88,16 @@ class WirelessRunnerBridge(
     /** 把车机的音频焦点变化告诉手机，见 [WirelessReceiverSession.sendAudioFocus]；在协议线程上调用。 */
     fun sendAudioFocus(change: CarAudioFocus): List<SessionOutput> = route(session.sendAudioFocus(change))
 
+    /** 送一块车机麦克风声音，见 [WirelessReceiverSession.sendMicAudio]；在协议线程上调用。 */
+    fun sendMicAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<SessionOutput> =
+        route(session.sendMicAudio(data, offset, length, nowMillis))
+
     /** 把车机昼夜模式同步给 HiCar 手机，见 [WirelessReceiverSession.sendDayNightMode]；在协议线程上调用。 */
     fun sendDayNightMode(night: Boolean): List<SessionOutput> = route(session.sendDayNightMode(night))
+
+    /** 发送通用设备控制数据（如 HiCar 融合桌面通道）；在协议线程上调用。 */
+    fun sendDeviceData(module: Long, type: Int, data: ByteArray): List<SessionOutput> =
+        route(session.sendDeviceData(module, type, data))
 
     private fun route(outputs: List<WirelessOutput>): List<SessionOutput> {
         if (outputs.isEmpty() && backlog.isEmpty()) return emptyList()

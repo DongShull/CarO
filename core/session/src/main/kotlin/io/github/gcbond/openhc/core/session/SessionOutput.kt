@@ -215,6 +215,11 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "MediaMetadataUpdated(hasTitle=${!title.isNullOrBlank()}, playing=$playing)"
     }
 
+    /** 未被内置模块消费的设备数据报文（如 HiCar 融合桌面应用数据通道）。 */
+    class DeviceData(val module: Long, val type: Int, val data: ByteArray) : SessionEvent() {
+        override fun toString() = "DeviceData(module=$module, type=$type, size=${data.size})"
+    }
+
     /** 不影响会话继续的信息：各层没处理的消息、被丢弃的数据、被忽略的请求等。[message] 可以直接写日志。 */
     class Diagnostic(val layer: SessionLayer, val message: String) : SessionEvent() {
         override fun toString() = "Diagnostic($layer: $message)"

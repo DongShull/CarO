@@ -17,12 +17,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,11 +47,13 @@ import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.media.AudioPreview
 import io.github.gcbond.openhc.platform.media.AudioStreamChoice
+import io.github.gcbond.openhc.platform.media.AudioTuning
 import io.github.gcbond.openhc.platform.media.AudioUsage
 import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.PcmPhoneRecord
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.roundToInt
 
 /**
  * 设置页「声音（实验）」一组：总开关、声音延后、导航声道和音乐声道（带试听）、已自动改用 AAC 的手机（可以恢复）。
@@ -63,6 +68,7 @@ internal fun AudioSettingsSection() {
     var dropBtCall by remember { mutableStateOf(prefs.dropCarBluetoothCall) }
     var delay by remember { mutableIntStateOf(prefs.delayMillis) }
     var navigationStream by remember { mutableIntStateOf(prefs.navigationStream) }
+    var navigationGain by remember { mutableIntStateOf(prefs.navigationGainDb) }
     var mediaStream by remember { mutableIntStateOf(prefs.mediaStream) }
     var fallbacks by remember { mutableStateOf(prefs.pcmFallbacks().records.filter { it.useAac }) }
 
@@ -130,6 +136,14 @@ internal fun AudioSettingsSection() {
                     navigationStream = it
                     prefs.navigationStream = it
                 }
+                GainRow(
+                    title = stringResource(R.string.settings_audio_navigation_gain),
+                    summary = stringResource(R.string.settings_audio_navigation_gain_summary),
+                    description = stringResource(R.string.settings_audio_navigation_gain_hint),
+                    value = navigationGain,
+                    onValueChange = { navigationGain = it },
+                    onValueChangeFinished = { prefs.navigationGainDb = navigationGain },
+                )
                 StreamRow(
                     title = stringResource(R.string.settings_audio_media_stream),
                     summary = stringResource(R.string.settings_audio_media_stream_summary),
@@ -229,6 +243,54 @@ private fun StreamRow(
         StreamChips(selected) {
             note = null
             onSelect(it)
+        }
+    }
+}
+
+/** 导航播报数字增益：每 1 dB 一档滑杆（0 为关），松手才保存。 */
+@Composable
+private fun GainRow(
+    title: String,
+    summary: String,
+    description: String,
+    value: Int,
+    onValueChange: (Int) -> Unit,
+    onValueChangeFinished: () -> Unit,
+) {
+    val compact = LocalCompact.current
+    val max = AudioTuning.MAX_NAVIGATION_GAIN_DB
+    GroupRow {
+        RowHeader(title, description, summary = summary)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = if (compact) 4.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Slider(
+                value = value.toFloat(),
+                onValueChange = { onValueChange(it.roundToInt().coerceIn(0, max)) },
+                valueRange = 0f..max.toFloat(),
+                steps = max - 1,
+                onValueChangeFinished = onValueChangeFinished,
+                modifier = Modifier.weight(1f),
+                colors = SliderDefaults.colors(
+                    thumbColor = Palette.On,
+                    activeTrackColor = Palette.On,
+                    inactiveTrackColor = Palette.SegmentBackground,
+                ),
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = if (value == 0) {
+                    stringResource(R.string.settings_audio_navigation_gain_off)
+                } else {
+                    stringResource(R.string.settings_audio_navigation_gain_plus, value)
+                },
+                style = UiType.option(compact),
+                color = Palette.Text,
+                modifier = Modifier.widthIn(min = if (compact) 56.dp else 68.dp),
+            )
         }
     }
 }

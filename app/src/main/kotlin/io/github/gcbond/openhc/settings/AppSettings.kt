@@ -82,11 +82,20 @@ class AppSettings(context: Context) {
             }
         }
 
-    /** 按当前主题模式算出此刻该用深色还是浅色；自动模式按定位/时区太阳起落判断。 */
-    fun resolveDark(context: Context): Boolean = when (themeMode) {
+    /**
+     * 按当前主题模式算出此刻该用深色还是浅色：
+     * 自动模式优先跟随车机系统昼夜（[carSystemNight] 为 true 时如钻隧道/开大灯立即切深色；
+     * 若车机支持实时切换且主动报白天，也跟随切浅色）；老车机未驱动 uiMode 时自动按定位/时区太阳起落切换。
+     */
+    fun resolveDark(context: Context, carSystemNight: Boolean? = null): Boolean = when (themeMode) {
         THEME_LIGHT -> false
         THEME_DARK -> true
-        else -> resolveSolar(context).isNight
+        else -> when {
+            carSystemNight != null -> carSystemNight
+            (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES -> true
+            else -> resolveSolar(context).isNight
+        }
     }
 
     /** 计算当前设备对应的太阳起落状态（含日出/日落时间与坐标来源）。 */

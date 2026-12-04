@@ -31,6 +31,8 @@ class RfcommClient(
     private val events: Events,
     private val threadName: String = "OpenHC-RfcommClient",
     private val channel: Int? = null,
+    /** 是否要求加密链路（默认不加密；只认加密链路的手机在不加密失败后改用 true 重试一次）。 */
+    private val secure: Boolean = false,
 ) : RfcommEndpoint {
 
     /** 主动连接的事件，在连接线程上按顺序回调，回调里不要阻塞。 */
@@ -131,7 +133,7 @@ class RfcommClient(
             // 安卓 12 起查扫描状态与停扫描要扫描权限；没有就不停，只是连得慢些。
         }
         val client = try {
-            openByChannel(device) ?: device.createInsecureRfcommSocketToServiceRecord(uuid)
+            openByChannel(device) ?: openBySdp(device)
         } catch (e: IOException) {
             return failConnect("建 socket 失败：${describe(e)}")
         } catch (e: SecurityException) {
@@ -181,6 +183,16 @@ class RfcommClient(
             null
         }
     }
+
+    /** 按 [uuid] 查手机 SDP 记录再连；[secure] 为 true 时走加密链路。 */
+    @SuppressLint("MissingPermission")
+    private fun openBySdp(device: BluetoothDevice): BluetoothSocket =
+        if (secure) {
+            note("按 SDP 查 $uuid，走加密链路")
+            device.createRfcommSocketToServiceRecord(uuid)
+        } else {
+            device.createInsecureRfcommSocketToServiceRecord(uuid)
+        }
 
     private fun readLoop(client: BluetoothSocket) {
         val buffer = ByteArray(READ_BUFFER_BYTES)

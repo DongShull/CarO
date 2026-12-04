@@ -18,6 +18,11 @@
     <string name="settings_audio_delay_hint">声音比画面早（口型对不上）时往上调，声音整体往后挪。下次连接生效。</string>
     <string name="settings_audio_navigation_stream">导航声道</string>
     <string name="settings_audio_navigation_stream_hint">一般留「自动」。导航和音乐的音量连在一起时，换一个号试试，点「试听」确认。</string>
+    <string name="settings_audio_navigation_gain">导航播报数字增益</string>
+    <string name="settings_audio_navigation_gain_summary">单独放大导航播报音量（0 ～ +24 dB），不影响音乐</string>
+    <string name="settings_audio_navigation_gain_off">关</string>
+    <string name="settings_audio_navigation_gain_plus">+%1$d dB</string>
+    <string name="settings_audio_navigation_gain_hint">手机送来的导航播报声音偏小时向右拖动增加数字增益（带防削波限幅），松手保存、下次连接生效。</string>
     <string name="settings_audio_media_stream">音乐声道</string>
     <string name="settings_audio_media_stream_hint">一般留「自动」。指定了号，音乐的延迟会大一点。</string>
     <string name="settings_audio_stream_auto">自动</string>

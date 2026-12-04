@@ -19,12 +19,16 @@ import java.net.Inet4Address
 class WiredSessionConfig(
     carInfo: ByteArray,
     val carAddress: Inet4Address,
+    /** 有线网络实现方式：默认 TUN 虚拟网卡，也可走免 VPN 用户态协议栈。 */
+    val networkMode: NetworkMode = NetworkMode.VPN_TUN,
     val prefixLength: Int = DEFAULT_PREFIX_LENGTH,
     val carInfoRequest: UsbControlRequest = UsbControlRequest.CAR_INFO,
     val timeouts: WiredTimeouts = WiredTimeouts(),
     val vpnSessionName: String = DEFAULT_VPN_SESSION_NAME,
     val vpnConfigureIntent: PendingIntent? = null,
     carMac: ByteArray? = null,
+    /** 接管上一次插入已发出的控制端口；0 表示正常从头开始。 */
+    val resumePort: Int = 0,
 ) {
     /** 副本，调用方之后改原数组不影响会话。 */
     val carInfo: ByteArray = carInfo.copyOf()
@@ -51,6 +55,14 @@ class WiredSessionConfig(
                 byteArrayOf((value ushr 24).toByte(), (value ushr 16).toByte(), (value ushr 8).toByte(), value.toByte()),
             ) as Inet4Address
         }
+
+    /** 网络实现方式。 */
+    enum class NetworkMode {
+        /** 建 TUN 网卡，走内核协议栈（需要 VPN 授权）。 */
+        VPN_TUN,
+        /** 用户态协议栈，直接收发 USB 网卡帧（免 VPN 授权）。 */
+        USER_STACK,
+    }
 
     private companion object {
         const val DEFAULT_PREFIX_LENGTH = 24

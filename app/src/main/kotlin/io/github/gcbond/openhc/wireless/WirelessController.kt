@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.audio.AudioOutput
+import io.github.gcbond.openhc.audio.MicInput
 import io.github.gcbond.openhc.audio.MicPermission
 import io.github.gcbond.openhc.connection.BluetoothAddressPolicy
 import io.github.gcbond.openhc.connection.BluetoothSource
@@ -598,7 +599,10 @@ class WirelessController(
         io.github.gcbond.openhc.connection.DisplayArea.activeFullScreen = fullScreen
         Log.i(TAG, "画布 ${display.width}x${display.height}（全屏${if (fullScreen) "开" else "关"}）")
         val clarity = ClarityPreferences(app).clarity
-        val audio = AudioPreferences(app).toSettings()
+        val audioPrefs = AudioPreferences(app)
+        val audio = audioPrefs.toSettings()
+        val micGranted = MicPermission.granted(app)
+        val mic = audioPrefs.micSettings(micGranted)
         val beacon = if (kind == Kind.RECONNECT) null else beaconPlan(kind, adapter)
         if (kind == Kind.AUTO && beacon == null) {
             return blocked(kind, WirelessNotice.StartFailed("发不了 BLE 广播"), AutoHold.ADVERTISING_UNSUPPORTED)
@@ -614,6 +618,7 @@ class WirelessController(
                 mediaKeyInput = MediaKeyPreferences(app).anyEnabled,
                 timeouts = WirelessNetworkPlan.timeouts(),
                 audio = audio,
+                mic = mic,
             )
         } catch (e: IllegalArgumentException) {
             return blocked(kind, WirelessNotice.StartFailed("配置不合法：${e.message}"), AutoHold.START_FAILED)
@@ -1104,14 +1109,16 @@ class WirelessController(
             wireless = true,
             mediaFocusChanged = { held -> MediaKeys.mediaFocus(keys, held) },
         ) { change -> runner.submit { bridge.sendAudioFocus(change) } }
-        val session: WirelessReceiverSession = WirelessReceiverSession(config, sink, audio)
+        /** 车机麦克风入口：无线投屏时与有线一样采集并经协议线程回传给手机，支持免提通话与语音助手。 */
+        val mic: MicInput = MicInput(app, AUDIO_ID_BASE + id)
+        val session: WirelessReceiverSession = WirelessReceiverSession(config, sink, audio, mic)
         private val results = RunnerResults()
         val executor = WirelessPlatformExecutor(
             openRfcomm = { name, uuid, events -> RfcommServer(adapter, name, uuid, events, "OpenHC-Rfcomm-$id") },
-            dialRfcomm = { address, uuid, channel, events ->
+            dialRfcomm = { address, uuid, channel, secure, events ->
                 val byChannel = channel.takeUnless { DebugOverrides.forceRfcommSdp }
                 if (channel != null && byChannel == null) Log.i(TAG, "[$id] 调试开关：认证子通道改按 SDP 查")
-                RfcommClient(adapter, address, uuid, events, "OpenHC-Wireless-$id-dial", byChannel)
+                RfcommClient(adapter, address, uuid, events, "OpenHC-Wireless-$id-dial", byChannel, secure)
             },
             // 会话在手机认证通过后才要热点；无线开着时热点已经先开好留着，这里直接接手。之前排的「恢复车机 WiFi」作废。
             startHotspot = { events ->
@@ -1194,6 +1201,13 @@ class WirelessController(
             results.runner = runner
             results.bridge = bridge
             bridge.attach(runner)
+            // 车机麦克风采到的 PCM 经协议线程送给手机（与有线 ConnectionController 保持一致）。
+            mic.attach { bytes, done ->
+                runner.submit { now ->
+                    done()
+                    bridge.sendMicAudio(bytes, 0, bytes.size, now)
+                }
+            }
         }
     }
 
@@ -1316,6 +1330,7 @@ class WirelessController(
                 mutableDecoder.value = it
             }
         }
+        current.audio.onVideoActive(true)
         decoder.prepare(video.width, video.height, video.fps)
     }
 
@@ -1353,8 +1368,9 @@ class WirelessController(
         current.beacon?.stop("连接收尾")
         // 1. 协议层：会话按顺序收尾（TEARDOWN、关蓝牙、拆 WiFi 网络）；已经结束时立即返回，否则最多阻塞几秒。
         current.runner.close()
-        // 2. 声音、解码器：执行器停了就不会再有回调；关闭超时、强行放弃时协议线程可能还在建解码器，见 [Attempt.decoderLock]。
+        // 2. 声音、麦克风、解码器：执行器停了就不会再有回调；关闭超时、强行放弃时协议线程可能还在建解码器，见 [Attempt.decoderLock]。
         current.audio.close()
+        current.mic.close()
         val decoder = synchronized(current.decoderLock) {
             current.sink.target = null
             mutableDecoder.value = null

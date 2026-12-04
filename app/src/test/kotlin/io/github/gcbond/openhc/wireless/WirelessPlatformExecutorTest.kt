@@ -45,8 +45,14 @@ class WirelessPlatformExecutorTest {
         }
     }
 
-    /** 车机主动连手机（车机主动回连）的假连接：记下地址、UUID、通道号和调用。 */
-    private class FakeDial(val address: String, val uuid: UUID, val channel: Int?, val events: RfcommClient.Events) : RfcommEndpoint {
+    /** 车机主动连手机（车机主动回连）的假连接：记下地址、UUID、通道号、是否加密和调用。 */
+    private class FakeDial(
+        val address: String,
+        val uuid: UUID,
+        val channel: Int?,
+        val secure: Boolean,
+        val events: RfcommClient.Events,
+    ) : RfcommEndpoint {
         val calls = ArrayList<String>()
         val writes = ArrayList<ByteArray>()
 
@@ -123,7 +129,9 @@ class WirelessPlatformExecutorTest {
         val logs = ArrayList<String>()
         val executor = WirelessPlatformExecutor(
             openRfcomm = { name, uuid, events -> FakeEndpoint(name, uuid, events).also { endpoints += it } },
-            dialRfcomm = { address, uuid, channel, events -> FakeDial(address, uuid, channel, events).also { dials += it } },
+            dialRfcomm = { address, uuid, channel, secure, events ->
+                FakeDial(address, uuid, channel, secure, events).also { dials += it }
+            },
             startHotspot = { events -> FakeHotspot(events).also { hotspots += it } },
             results = results,
             onEvent = { events += it },

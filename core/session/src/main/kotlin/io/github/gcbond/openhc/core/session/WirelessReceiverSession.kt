@@ -7,6 +7,7 @@ import io.github.gcbond.openhc.core.common.MalformedMessageException
 import io.github.gcbond.openhc.core.common.identity.BluetoothAddress
 import io.github.gcbond.openhc.core.dmsdp.audio.AudioStreamListener
 import io.github.gcbond.openhc.core.dmsdp.audio.CarAudioFocus
+import io.github.gcbond.openhc.core.dmsdp.audio.MicStreamListener
 import io.github.gcbond.openhc.core.hisight.AccessUnitSink
 import io.github.gcbond.openhc.core.hisight.HiSightInput
 import io.github.gcbond.openhc.core.nearby.DataChannelRefusal
@@ -58,7 +59,8 @@ class WirelessReceiverSession internal constructor(
         config: WirelessReceiverConfig,
         videoSink: AccessUnitSink,
         audio: AudioStreamListener = AudioStreamListener.NONE,
-    ) : this(config, videoSink, ProductionWirelessLayers(config, audio))
+        mic: MicStreamListener = MicStreamListener.NONE,
+    ) : this(config, videoSink, ProductionWirelessLayers(config, audio, mic))
 
     private enum class State { OPENING, OPEN, CLOSED }
 
@@ -86,6 +88,9 @@ class WirelessReceiverSession internal constructor(
 
     /** 主动回连的目标：手机的蓝牙地址（规范格式）和业务标签。 */
     private class ReconnectTarget(val address: String, val tag: ByteArray)
+
+    /** 主动回连不加密失败后是否已改用加密链路重试过（只试一次）。 */
+    private var secureRetried = false
 
     private val ids = IdSource()
     private val endpoints = HashMap<Int, Endpoint>()
@@ -121,6 +126,9 @@ class WirelessReceiverSession internal constructor(
     /** [startWithDial] 正在拨、还没分出胜负的手机和那条连接；拨通、拨不通或手机先连上来以后都清掉。 */
     private var pendingDial: ReconnectTarget? = null
     private var dialEndpoint: Endpoint? = null
+
+    /** [startWithDial] 顺带拨号不加密失败后是否已改用加密链路重拨过（只试一次）。 */
+    private var dialSecureRetried = false
 
     /** 主动回连：等手机应答（或等手机上的确认）的截止时间。 */
     private var reconnectDeadline: Long? = null
@@ -311,6 +319,11 @@ class WirelessReceiverSession internal constructor(
         when (ep) {
             control -> {
                 dialDeadline = null
+                diag(
+                    SessionLayer.NEARBY,
+                    "车机连上手机的蓝牙控制通道（${if (secureRetried) "加密" else "不加密"}链路），开始握手",
+                    out,
+                )
                 out.add(WirelessEvent.PhoneBluetoothConnected(target.address))
                 val layer = layers.bluetoothNearby(initiator = true)
                 nearby = layer
@@ -397,13 +410,27 @@ class WirelessReceiverSession internal constructor(
         if (ep.state == State.CLOSED) return@session
         val settled = (ep === control && phoneOnWifi) || (ep === authConn && authSucceeded)
         when {
-            // 扫码等待时顺带拨的那条没拨通：不影响扫码，接着等。
+            // 扫码等待时顺带拨的那条没拨通：先试一次加密链路，再放弃拨号继续等扫码。
             ep === dialEndpoint -> {
+                val target = pendingDial
+                val retried = target != null && !dialSecureRetried
                 close(ep, out)
                 dialEndpoint = null
-                pendingDial = null
-                dialDeadline = null
-                diag(SessionLayer.SESSION, "车机拨手机没拨通，接着等扫码（$message）", out)
+                if (retried) {
+                    dialSecureRetried = true
+                    diag(SessionLayer.SESSION, "车机拨手机不加密链路失败（$message），改用加密链路再拨一次", out)
+                    val next = newEndpoint(WirelessChannel.BLUETOOTH_CONTROL, listener = false)
+                    dialEndpoint = next
+                    out.add(
+                        WirelessAction.ConnectRfcomm(
+                            next.id, WirelessChannel.BLUETOOTH_CONTROL, target.address, NearbySession.BLUETOOTH_SERVICE_UUID, null, secure = true,
+                        ),
+                    )
+                } else {
+                    pendingDial = null
+                    dialDeadline = null
+                    diag(SessionLayer.SESSION, "车机拨手机没拨通，接着等扫码（$message）", out)
+                }
             }
             // 手机关蓝牙连接时，系统常报成读出错而不是读到结尾：用完了的连接出错当作被关闭。
             settled -> {
@@ -412,7 +439,9 @@ class WirelessReceiverSession internal constructor(
             }
             ep === control && reconnect != null && !authSucceeded -> {
                 val what = if (ep.state == State.OPENING) "连不上手机" else "蓝牙控制通道出错"
-                finish(WirelessEndReason.ReconnectFailed("$what：$message"), nowMillis, out)
+                if (!retrySecureControl(what, nowMillis, out)) {
+                    finish(WirelessEndReason.ReconnectFailed("$what：$message"), nowMillis, out)
+                }
             }
             ep === network -> {
                 val what = if (ep.state == State.OPENING) "建网失败" else "网络出错"
@@ -508,11 +537,25 @@ class WirelessReceiverSession internal constructor(
         return w.sendAudioFocus(change).map { WirelessOutput.Common(it) }
     }
 
+    /** 送一块车机麦克风声音，规则同 [ReceiverSession.sendMicAudio]；麦克风会话还没建立时返回空列表。 */
+    fun sendMicAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendMicAudio(data, offset, length, nowMillis).map { WirelessOutput.Common(it) }
+    }
+
     /** 把车机昼夜模式同步给 HiCar 手机，规则同 [ReceiverSession.sendDayNightMode]；WiFi 阶段之前返回空列表。 */
     fun sendDayNightMode(night: Boolean): List<WirelessOutput> {
         if (ended) return emptyList()
         val w = wired ?: return emptyList()
         return w.sendDayNightMode(night).map { WirelessOutput.Common(it) }
+    }
+
+    /** 发送通用设备控制数据（如 HiCar 融合桌面通道）。 */
+    fun sendDeviceData(module: Long, type: Int, data: ByteArray): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendDeviceData(module, type, data).map { WirelessOutput.Common(it) }
     }
 
     // ---------------- 蓝牙控制通道 ----------------
@@ -526,10 +569,12 @@ class WirelessReceiverSession internal constructor(
                     out.add(WirelessEvent.BluetoothHandshakeCompleted(o.encrypted))
                     if (reconnect != null) requestAuthChannel(nowMillis, out)
                 }
-                BluetoothOutput.HandshakeTimedOut -> finish(
-                    WirelessEndReason.Failed(WirelessStep.BLUETOOTH, "连上后 ${NearbySession.HANDSHAKE_TIMEOUT_MILLIS / 1000} 秒内握手没完成"),
-                    nowMillis, out,
-                )
+                BluetoothOutput.HandshakeTimedOut -> if (!retrySecureControl("握手超时", nowMillis, out)) {
+                    finish(
+                        WirelessEndReason.Failed(WirelessStep.BLUETOOTH, "连上后 ${NearbySession.HANDSHAKE_TIMEOUT_MILLIS / 1000} 秒内握手没完成"),
+                        nowMillis, out,
+                    )
+                }
                 is BluetoothOutput.SocketRequest -> onSocketRequest(o, nowMillis, out)
                 is BluetoothOutput.DataChannelRequest -> onDataChannelRequest(o, nowMillis, out)
                 is BluetoothOutput.DataChannelResult -> onDataChannelResult(o, nowMillis, out)
@@ -603,6 +648,27 @@ class WirelessReceiverSession internal constructor(
     }
 
     // ---------------- 车机主动回连 ----------------
+
+    /**
+     * 车机主动回连时，控制通道在不加密链路上失败了：改用加密链路再连一次（只试一次）。
+     * 返回 true 表示已经重新发起连接，调用方不要再结束会话。
+     */
+    private fun retrySecureControl(why: String, nowMillis: Long, out: Out): Boolean {
+        val target = reconnect ?: return false
+        if (secureRetried) return false
+        val ep = control ?: return false
+        secureRetried = true
+        diag(SessionLayer.SESSION, "蓝牙控制通道不加密链路上失败（$why），改用加密链路再连一次", out)
+        close(ep, out)
+        val next = newEndpoint(WirelessChannel.BLUETOOTH_CONTROL, listener = false)
+        control = next
+        out.add(
+            WirelessAction.ConnectRfcomm(
+                next.id, WirelessChannel.BLUETOOTH_CONTROL, target.address, NearbySession.BLUETOOTH_SERVICE_UUID, null, secure = true,
+            ),
+        )
+        return true
+    }
 
     /**
      * [startWithDial] 拨通了：关掉还没接到手机的控制监听（二维码作废），之后和 [startReconnect] 拨通时完全相同。

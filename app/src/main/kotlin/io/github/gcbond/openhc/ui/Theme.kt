@@ -1,5 +1,10 @@
 package io.github.gcbond.openhc.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.Configuration
+import android.view.Window
 import androidx.compose.foundation.background
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -12,12 +17,37 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toDrawable
+import androidx.core.view.WindowCompat
+
+/** 车机系统当前是否处于黑夜模式（Configuration.uiMode，大灯/隧道切换时触发配置变更）。 */
+internal fun isSystemNight(uiMode: Int): Boolean =
+    uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+/** 套用深浅色：同步更新 Palette、窗口底色与状态栏图标深浅。 */
+internal fun applyDark(dark: Boolean, window: Window?) {
+    Palette.dark = dark
+    if (window == null) return
+    window.setBackgroundDrawable(Palette.Background.toArgb().toDrawable())
+    WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark
+}
+
+/** 顺着 Context 包装找到 Activity 的窗口；不在 Activity 里返回 null。 */
+internal fun Context.findWindow(): Window? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current.window
+        current = current.baseContext
+    }
+    return null
+}
 
 // 克制、干净的现代车机配色（参考 HarmonyOS 车机 / Apple CarPlay 极简深色石墨与浅色纯白风格）：
 // 去掉浮夸霓虹蓝底与高对比白框，只靠中性灰阶层次拉开主次，品牌蓝仅用在核心操作与选中状态上。

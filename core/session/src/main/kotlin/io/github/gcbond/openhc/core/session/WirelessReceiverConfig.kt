@@ -46,6 +46,10 @@ class WirelessReceiverConfig(
     val timeouts: WirelessTimeouts = WirelessTimeouts(),
     /** WiFi 阶段是否声明扬声器，规则与有线的 [ReceiverConfig.audio] 相同；null（默认）不声明。 */
     val audio: AudioSettings? = null,
+    /** WiFi 阶段是否声明车机麦克风，规则与有线的 [ReceiverConfig.mic] 相同；null（默认）不声明。 */
+    val mic: MicSettings? = null,
+    /** 是否向手机声明支持 HiCar 融合桌面（ENABLE_INTEGRATION=true），默认关。 */
+    val fusionDesktop: Boolean = false,
 ) {
     /** 本机 deviceId（64 位大写十六进制），与有线同一算法。 */
     val deviceId: String
@@ -85,6 +89,7 @@ class WirelessReceiverConfig(
         keyInput = keyInput,
         mediaKeyInput = mediaKeyInput,
         audio = audio,
+        mic = mic,
     )
 
     internal fun authConfig(pinCode: String): HiCarAuthConfig =
@@ -95,7 +100,9 @@ class WirelessReceiverConfig(
         "CONNECT_ABILITY_KEY" to if (supportsUsb) CONNECT_ABILITY_BOTH else CONNECT_ABILITY_WIRELESS,
         "CAR_MODE_ID" to identity.host.fullModel,
         "CAR_BRAND" to identity.host.brand,
-    )
+    ).apply {
+        if (fusionDesktop) put("ENABLE_INTEGRATION", "true")
+    }
 
     override fun toString() = "WirelessReceiverConfig(画布=${display.width}x${display.height}@${display.fps})"
 

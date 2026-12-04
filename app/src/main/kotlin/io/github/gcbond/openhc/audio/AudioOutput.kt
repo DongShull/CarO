@@ -11,6 +11,8 @@ import io.github.gcbond.openhc.core.dmsdp.audio.AudioRoute
 import io.github.gcbond.openhc.core.dmsdp.audio.AudioStreamInfo
 import io.github.gcbond.openhc.core.dmsdp.audio.AudioStreamListener
 import io.github.gcbond.openhc.core.dmsdp.audio.CarAudioFocus
+import io.github.gcbond.openhc.core.dmsdp.audio.ControlAudioSupersede
+import io.github.gcbond.openhc.core.dmsdp.audio.LaneRouteStickiness
 import io.github.gcbond.openhc.core.dmsdp.audio.PcmByteOrder
 import io.github.gcbond.openhc.core.dmsdp.audio.PhoneAudioFocus
 import io.github.gcbond.openhc.core.dmsdp.audio.PhoneCallPhase
@@ -53,10 +55,30 @@ internal class AudioOutput(
     private val prefs = AudioPreferences(app)
     private val tuning: AudioTuning = prefs.playbackTuning()
 
+    /**
+     * 播视频时的音乐参数（中等厚度）：兼顾音画同步和不断音，不申请低延迟输出避免抢占视频解码 CPU。
+     */
+    private val videoTuning: AudioTuning = prefs.playbackTuning().let {
+        AudioTuning(
+            startMillis = 250,
+            targetMillis = 350,
+            maxMillis = 800,
+            trackMillis = 150,
+            startWindowMillis = 0,
+            trimHoldMillis = 600_000,
+            extraDelayMillis = it.extraDelayMillis,
+            catchUpToleranceMillis = it.catchUpToleranceMillis,
+            lowLatency = false,
+            mediaStream = it.mediaStream,
+            navigationStream = it.navigationStream,
+            navigationGainDb = it.navigationGainDb,
+        )
+    }
+
     /** 抓包到第一次有音频回调时才建（没声明扬声器、手机没要声音的连接不用开线程和文件）。 */
     private var capture: AudioCapture? = null
 
-    /** 一路一个播放器：键是（数据会话、SSRC、通道）；双槽最近使用缓存避免每包分配 StreamKey 和查表。 */
+    /** 一路一个播放器：键是（数据会话、路号），route 只用于标注当前声道，不参与查表。 */
     private val streams = LinkedHashMap<StreamKey, Stream>()
     private var fastStream0: Stream? = null
     private var fastStream1: Stream? = null
@@ -67,20 +89,33 @@ internal class AudioOutput(
 
     /** 最近一次收到控制连接上的声音的时间（elapsedRealtime）；在 [lock] 里读写。 */
     private var lastControlAudioAt = Long.MIN_VALUE / 2
+
+    /** 最近一次收到数据连接上声音的时间（elapsedRealtime），用于丢弃控制连接重复音频。 */
+    private var lastDataAudioAt = ControlAudioSupersede.NEVER
+    private var supersededPackets = 0L
+
+    /** 手机当前通话状态；挂断后关掉通话/铃声播放器并忽略延迟残留包，防止车机持续被当成通话中静音。 */
+    private var callPhase = PhoneCallPhase.IDLE
+    private var droppedCallPackets = 0L
+
+    /** 当前是否正在投屏视频画面（无线/有线视频就绪时置 true，让音乐改走中等厚度 [videoTuning] 保证音画同步）。 */
+    @Volatile
+    private var videoActive = false
+
     private var focus: AudioFocusController? = null
     private var closed = false
     private var muted = 0L
 
-    /**
-     * 一个播放器对应的一路声音。[lane] 是这一路的编号（[AudioPacket.lane]，见 [AudioBus.lane]）：手机往一路声音里混进
-     * 提示音之类时，SSRC 高 16 位的用途会变（例如 1 → 4097、1 → 0），SSRC 的附加标志位也会来回换，这些都还是同一路，
-     * 要接着用原来的播放器，不然会同时有两个播放器交替放空。载荷带包尾路号时只按包尾分路。用途变了要换声道时 [route]
-     * 不同，照样分开。
-     */
-    private data class StreamKey(val dataSessionId: String, val lane: Long, val route: AudioRoute)
+    /** 视频流已就绪或结束时通知音频出口切换缓冲档位，修复无线投屏播视频约 1 秒音画不同步。 */
+    fun onVideoActive(active: Boolean) {
+        videoActive = active
+    }
+
+    private data class StreamKey(val dataSessionId: String, val lane: Long, val route: AudioRoute = AudioRoute.MEDIA)
 
     /** 一路声音。[sounding] 跟着播放器的「开始出声 / 放空」走，焦点按它算这个用途还在不在响。 */
     private inner class Stream(val key: StreamKey, val usage: AudioUsage) : AudioPlayer.Listener {
+        val bornAt = SystemClock.elapsedRealtime()
         lateinit var player: AudioPlayer
         var packets = 0L
         private var sounding = false
@@ -130,9 +165,12 @@ internal class AudioOutput(
                     PhoneCallPhase.ACTIVE -> AudioFocusPolicy.CallPhase.ACTIVE
                     null -> null
                 }
-                if (phase != null) focusController()?.callStateChanged(phase)
+                if (phase != null) {
+                    handleCallPhase(event.phase)
+                    focusController()?.callStateChanged(phase)
+                }
             }
-            is AudioEvent.PhoneVoiceState -> focusController()?.assistantStateChanged(event.active)
+            is AudioEvent.PhoneVoiceState -> focusController()?.assistantStateChanged(event.active, voiceIsSeparate())
             is AudioEvent.StreamRouted ->
                 if (event.unknownUsage) Log.w(TAG, "[$attemptId] SSRC ${event.ssrc} 带的用途 ${event.usage} 不认识，按媒体放")
             is AudioEvent.CodecVerdict -> onVerdict(event)
@@ -161,14 +199,16 @@ internal class AudioOutput(
     }
 
     override fun onAudioPacket(packet: AudioPacket) {
-        val (stale, statsLine) = deliver(packet)
+        val (staleList, statsLine) = deliver(packet)
         statsLine?.let { Log.i(TAG, it) }
-        stale?.finish()
+        if (staleList != null) {
+            for (stale in staleList) stale.finish()
+        }
     }
 
-    /** 在 [lock] 里找到（或建好）这一路、送进播放器；若有被替换的旧播放器或统计日志，返回给调用方在锁外处理。 */
-    private fun deliver(packet: AudioPacket): Pair<Stream?, String?> {
-        var replaced: Stream? = null
+    /** 在 [lock] 里找到（或建好）这一路、送进播放器；若有被替换/清理的旧播放器或统计日志，返回给调用方在锁外处理。 */
+    private fun deliver(packet: AudioPacket): Pair<List<Stream>?, String?> {
+        var stale: MutableList<Stream>? = null
         var statsLine: String? = null
         synchronized(lock) {
             if (closed) return null to null
@@ -177,21 +217,66 @@ internal class AudioOutput(
                 if (muted == 1L) Log.w(TAG, "[$attemptId] 载荷不像声音（多半还有一层没解开），静音不放；看分帧识别的日志和抓包")
                 return null to null
             }
+            // 挂断后手机还可能继续往通话/铃声那一路送数据：不再建播放器，免得车机一直当成在通话静音。
+            if (callPhase == PhoneCallPhase.IDLE &&
+                (packet.route == AudioRoute.CALL || packet.route == AudioRoute.RINGTONE)
+            ) {
+                droppedCallPackets++
+                if (droppedCallPackets == 1L) {
+                    Log.i(TAG, "[$attemptId] 挂断后${packet.route.label}那一路还在送数据，不再播放")
+                }
+                return null to null
+            }
             val info = packet.stream
+            val control = info.dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID)
+            val now = SystemClock.elapsedRealtime()
+            if (control) {
+                lastControlAudioAt = now
+            } else {
+                lastDataAudioAt = now
+            }
+            // 数据连接已经在送声音时，控制连接那一路送的是同一份声音，丢弃避免双播放器同播/糊闷。
+            if (ControlAudioSupersede.drop(control, now, lastDataAudioAt)) {
+                supersededPackets++
+                if (supersededPackets == 1L) {
+                    val dup = streams.values.filter { it.key.dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID) }
+                    for (s in dup) {
+                        streams.remove(StreamKey(s.key.dataSessionId, s.key.lane))
+                        clearFastStream(s)
+                    }
+                    if (dup.isNotEmpty()) stale = dup.toMutableList()
+                    Log.i(
+                        TAG,
+                        "[$attemptId] 数据连接已经在送声音，控制连接那一路是重复的，丢掉不放" +
+                            if (dup.isEmpty()) "（累计在统计里）" else "（关掉控制连接的 ${dup.size} 个播放器）",
+                    )
+                }
+                return stale to null
+            }
             val expectedEncoding = encodingOf(packet.codec)
-            var stream = matchFastStream(info.dataSessionId, packet.lane, packet.route)
-            if (stream != null && stream.player.format.encoding != expectedEncoding) {
-                streams.remove(stream.key)
-                clearFastStream(stream)
-                replaced = stream
-                stream = null
+            var stream = matchFastStream(info.dataSessionId, packet.lane)
+            if (stream != null) {
+                val sameEncoding = stream.player.format.encoding == expectedEncoding
+                val stickyRoute = LaneRouteStickiness.route(
+                    currentRoute = stream.key.route,
+                    packetRoute = packet.route,
+                    usage = packet.usage,
+                    ageMillis = now - stream.bornAt,
+                )
+                if (!sameEncoding || stickyRoute != stream.key.route) {
+                    streams.remove(StreamKey(info.dataSessionId, packet.lane))
+                    clearFastStream(stream)
+                    (stale ?: ArrayList<Stream>(1).also { stale = it }).add(stream)
+                    stream = null
+                }
             }
             if (stream == null) {
-                val created = streamFor(packet, expectedEncoding) { old -> replaced = old }
-                if (created == null) return replaced to null
+                val created = streamFor(packet, expectedEncoding, now) { old ->
+                    (stale ?: ArrayList<Stream>(1).also { stale = it }).add(old)
+                }
+                if (created == null) return stale to null
                 stream = created
             }
-            if (info.dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID)) lastControlAudioAt = SystemClock.elapsedRealtime()
             val target = stream.player
             when (packet.codec) {
                 AudioCodec.PCM -> target.queuePcm(
@@ -202,12 +287,13 @@ internal class AudioOutput(
             stream.packets++
             if (stream.packets % STATS_EVERY == 0L) {
                 val underruns = target.trackUnderruns?.let { "，音轨欠载 $it 次" } ?: ""
+                val dup = if (supersededPackets > 0) "，控制连接重复丢 $supersededPackets 包" else ""
+                val speed = if (target.catchUpRate > 1.0) "，快放 ${"%.2f".format(target.catchUpRate)}x" else ""
                 statsLine =
-                    "[$attemptId] ${stream.label()}已送进播放器 ${stream.packets} 包（静音 $muted）；${target.latency ?: "延迟还没测到"}；" +
-                    "起播压回丢 ${target.startTrimmedMillis}ms，削峰丢 ${target.trimmedMillis}ms（${target.trimmedChunks} 块），" +
-                    "突发超限丢 ${target.droppedMillis}ms，放空 ${target.starvations} 次$underruns"
+                    "[$attemptId] ${stream.label()}已送进播放器 ${stream.packets} 包（静音 $muted$dup）；${target.latency ?: "延迟还没测到"}；" +
+                    "突发超限丢 ${target.droppedMillis}ms，放空 ${target.starvations} 次$speed$underruns"
             }
-            return replaced to statsLine
+            return stale to statsLine
         }
     }
 
@@ -303,13 +389,41 @@ internal class AudioOutput(
         Log.i(TAG, "[$attemptId] $phone：${event.verdict.label}；$outcome")
     }
 
-    private fun matchFastStream(sessionId: String, lane: Long, route: AudioRoute): Stream? {
+    /** 手机是否把语音助手单独分流成独立一路（只有建出过 ASSISTANT 播放器才算分流，否则不压媒体避免把助手自己压小）。 */
+    private fun voiceIsSeparate(): Boolean = synchronized(lock) {
+        streams.values.any { it.usage == AudioUsage.ASSISTANT }
+    }
+
+    /** 挂断时关掉通话/铃声播放器，避免残留 voice communication 音轨导致车机一直处于通话静音状态。 */
+    private fun handleCallPhase(phase: PhoneCallPhase?) {
+        val stale = synchronized(lock) {
+            callPhase = phase ?: callPhase
+            if (phase != PhoneCallPhase.IDLE) {
+                droppedCallPackets = 0L
+                return
+            }
+            val matched = streams.entries.filter {
+                it.value.key.route == AudioRoute.CALL || it.value.key.route == AudioRoute.RINGTONE
+            }
+            for ((k, s) in matched) {
+                streams.remove(k)
+                clearFastStream(s)
+            }
+            matched.map { it.value }
+        }
+        for (stream in stale) {
+            Log.i(TAG, "[$attemptId] 挂断，关掉${stream.label()}")
+            stream.finish()
+        }
+    }
+
+    private fun matchFastStream(sessionId: String, lane: Long): Stream? {
         val s0 = fastStream0
-        if (s0 != null && s0.key.lane == lane && s0.key.route === route && s0.key.dataSessionId == sessionId) {
+        if (s0 != null && s0.key.lane == lane && s0.key.dataSessionId == sessionId) {
             return s0
         }
         val s1 = fastStream1
-        if (s1 != null && s1.key.lane == lane && s1.key.route === route && s1.key.dataSessionId == sessionId) {
+        if (s1 != null && s1.key.lane == lane && s1.key.dataSessionId == sessionId) {
             fastStream1 = s0
             fastStream0 = s1
             return s1
@@ -330,21 +444,29 @@ internal class AudioOutput(
 
     /**
      * 这一路的播放器：没有就建（格式取自数据会话，编码按载荷判断）。放不了的数据会话返回 null。
-     * 编码变了的旧播放器从表里拿掉并经 [onReplaced] 交给调用方在锁外关闭。
+     * 编码或真实声道变了的旧播放器从表里拿掉并经 [onReplaced] 交给调用方在锁外关闭。
      */
     private inline fun streamFor(
         packet: AudioPacket,
         encoding: AudioPlayer.Encoding,
+        nowMillis: Long,
         onReplaced: (Stream) -> Unit,
     ): Stream? {
         val info = packet.stream
-        val key = StreamKey(info.dataSessionId, packet.lane, packet.route)
-        streams[key]?.let { existing ->
-            if (existing.player.format.encoding == encoding) {
+        val laneKey = StreamKey(info.dataSessionId, packet.lane)
+        streams[laneKey]?.let { existing ->
+            val sameEncoding = existing.player.format.encoding == encoding
+            val stickyRoute = LaneRouteStickiness.route(
+                currentRoute = existing.key.route,
+                packetRoute = packet.route,
+                usage = packet.usage,
+                ageMillis = nowMillis - existing.bornAt,
+            )
+            if (sameEncoding && stickyRoute == existing.key.route) {
                 promoteFastStream(existing)
                 return existing
             }
-            streams.remove(key)
+            streams.remove(laneKey)
             clearFastStream(existing)
             onReplaced(existing)
         }
@@ -358,16 +480,17 @@ internal class AudioOutput(
             return unsupported(info, e.message ?: "格式不支持")
         }
         val usage = usageOf(packet.route)
-        val stream = Stream(key, usage)
-        val cushioned = wireless && (usage == AudioUsage.MEDIA || usage == AudioUsage.NAVIGATION)
-        val effectiveTuning = if (cushioned) {
-            tuning.withCushion(WIRELESS_CUSHION_MILLIS, WIRELESS_EXTRA_HEADROOM_MILLIS)
-        } else {
-            tuning
+        val stream = Stream(laneKey.copy(route = packet.route), usage)
+        val videoThin = videoActive && usage == AudioUsage.MEDIA
+        val cushioned = wireless && !videoThin && (usage == AudioUsage.MEDIA || usage == AudioUsage.NAVIGATION)
+        val effectiveTuning = when {
+            videoThin -> videoTuning
+            cushioned -> tuning.withCushion(WIRELESS_CUSHION_MILLIS, WIRELESS_EXTRA_HEADROOM_MILLIS)
+            else -> tuning
         }
-        stream.player = AudioPlayer(format, stream, effectiveTuning, usage)
+        stream.player = AudioPlayer(format, stream, effectiveTuning, usage, effectiveTuning.gainFor(usage))
         volumes[usage]?.let { stream.player.setVolume(it) }
-        streams[key] = stream
+        streams[laneKey] = stream
         promoteFastStream(stream)
         Log.i(
             TAG,
@@ -385,12 +508,12 @@ internal class AudioOutput(
 
     private fun stopSession(dataSessionId: String, why: String) {
         val stopped = synchronized(lock) {
-            val gone = streams.values.filter { it.key.dataSessionId == dataSessionId }
-            for (stream in gone) {
-                streams.remove(stream.key)
+            val gone = streams.entries.filter { it.value.key.dataSessionId == dataSessionId }
+            for ((k, stream) in gone) {
+                streams.remove(k)
                 clearFastStream(stream)
             }
-            gone
+            gone.map { it.value }
         }
         for (stream in stopped) {
             stream.finish()

@@ -57,6 +57,8 @@ import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.MediaKeyPreferences
 import io.github.gcbond.openhc.settings.PendingSetting
 import io.github.gcbond.openhc.settings.ReconnectReminder
+import io.github.gcbond.openhc.settings.WiredNetworkMode
+import io.github.gcbond.openhc.settings.WiredNetworkPreferences
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
 import io.github.gcbond.openhc.ui.ExtensionHomeActions
@@ -164,6 +166,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var lastCarUiModeNight: Boolean? = null
+    private var carUiModeLive: Boolean? = null
+
     override fun onResume() {
         super.onResume()
         syncTheme()
@@ -174,14 +179,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        val nightNow = io.github.gcbond.openhc.ui.isSystemNight(newConfig.uiMode)
+        if (lastCarUiModeNight != null && lastCarUiModeNight != nightNow) {
+            carUiModeLive = nightNow
+        }
+        lastCarUiModeNight = nightNow
         syncTheme()
         measureNavigationBar()
     }
 
     private fun syncTheme() {
+        val currentUiNight = io.github.gcbond.openhc.ui.isSystemNight(resources.configuration.uiMode)
+        if (lastCarUiModeNight == null) lastCarUiModeNight = currentUiNight
         Palette.themeMode = settings.themeMode
-        val dark = settings.resolveDark(this)
-        Palette.dark = dark
+        val dark = settings.resolveDark(this, carSystemNight = carUiModeLive)
+        io.github.gcbond.openhc.ui.applyDark(dark, window)
         (application as OpenHcApp).projectionRegistryIfCreated?.setNightMode(dark)
     }
 
@@ -413,8 +425,12 @@ class MainActivity : ComponentActivity() {
                 ContextCompat.RECEIVER_EXPORTED,
             )
         }
-        // 回到前台时手机插着：当作刚插上。还没同意过 VPN 授权时不自动弹授权框（拒绝后回到前台会一直弹），等用户点首页的按钮。
-        controller.startIfPlugged { if (VpnConsent.isGranted(this)) requestStart(StartKind.PLUGGED) }
+        // 回到前台时手机插着：自动档无 VPN 授权会自动降级用户态协议栈，用户态档不碰 VPN，仅「总是 TUN」缺授权时不自动弹框。
+        controller.startIfPlugged {
+            if (WiredNetworkPreferences(this).mode != WiredNetworkMode.TUN || VpnConsent.isGranted(this)) {
+                requestStart(StartKind.PLUGGED)
+            }
+        }
         wireless.onAppForeground()
     }
 
@@ -547,6 +563,12 @@ class MainActivity : ComponentActivity() {
 
     private fun continueStart() {
         val kind = pendingStart ?: return
+        // 仅「总是 TUN」必须检查并拉起 VPN 授权；自动档无授权时自动降级免 VPN 用户态协议栈，用户态档完全不碰 VPN。
+        if (WiredNetworkPreferences(this).mode != WiredNetworkMode.TUN) {
+            pendingStart = null
+            dispatch(kind)
+            return
+        }
         when (val consent = VpnConsent.check(this)) {
             VpnConsent.Status.Granted -> {
                 pendingStart = null

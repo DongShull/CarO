@@ -13,11 +13,14 @@ import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.audio.AudioOutput
 import io.github.gcbond.openhc.audio.MicInput
 import io.github.gcbond.openhc.audio.MicPermission
+import io.github.gcbond.openhc.connection.stack.UsbSocketRunner
+import io.github.gcbond.openhc.core.auth.AuthFailure
 import io.github.gcbond.openhc.core.common.identity.IdentityAssets
 import io.github.gcbond.openhc.core.hisight.AccessUnit
 import io.github.gcbond.openhc.core.hisight.AccessUnitSink
 import io.github.gcbond.openhc.core.hisight.HiSightInput
 import io.github.gcbond.openhc.core.nearby.NearbySession
+import io.github.gcbond.openhc.core.session.EndReason
 import io.github.gcbond.openhc.core.session.ReceiverConfig
 import io.github.gcbond.openhc.core.session.ReceiverSession
 import io.github.gcbond.openhc.core.session.SessionEvent
@@ -29,10 +32,12 @@ import io.github.gcbond.openhc.input.TouchInputCoalescer
 import io.github.gcbond.openhc.platform.bluetooth.CarBluetoothMusicDrop
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.media.VideoDecoder
+import io.github.gcbond.openhc.platform.net.NtbPort
 import io.github.gcbond.openhc.platform.net.VpnConsent
 import io.github.gcbond.openhc.platform.usb.PhoneUsbMode
 import io.github.gcbond.openhc.platform.usb.UsbDescriber
 import io.github.gcbond.openhc.platform.usb.UsbStage
+import io.github.gcbond.openhc.platform.usb.WiredNetwork
 import io.github.gcbond.openhc.platform.usb.WiredSession
 import io.github.gcbond.openhc.platform.usb.WiredEndReason
 import io.github.gcbond.openhc.platform.usb.WiredSessionConfig
@@ -43,6 +48,9 @@ import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.ClarityPreferences
 import io.github.gcbond.openhc.settings.MediaKeyPreferences
 import io.github.gcbond.openhc.settings.VideoPreferences
+import io.github.gcbond.openhc.settings.WiredNetworkPreferences
+import io.github.gcbond.openhc.settings.WiredRoute
+import io.github.gcbond.openhc.settings.WiredRoutePolicy
 import io.github.gcbond.openhc.trust.FileTrustStore
 import io.github.gcbond.openhc.trust.TrustStoreCorruptException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -230,7 +238,7 @@ class ConnectionController(context: Context) {
     fun setNightMode(night: Boolean) {
         val current = inputTarget ?: return
         if (current.tearingDown || current.finished) return
-        current.runner.submit {
+        current.post {
             runCatching { current.session.sendDayNightMode(night) }.getOrElse { emptyList() }
         }
         Log.i(TAG, "[${current.id}] 同步车机昼夜模式到 HiCar 有线会话：${if (night) "夜间" else "日间"}")
@@ -238,13 +246,13 @@ class ConnectionController(context: Context) {
 
     /**
      * 投屏视图换算好的触摸（主线程）。回控就绪前不发；高频同指 MOVE 经 [TouchInputCoalescer] 合并，
-     * 发送在协议线程上做，异常就地接住：任务里抛出的异常会让整个执行器退出。
+     * 通过 [Attempt.post] 投递到当前活跃执行器（TUN 或免 VPN 用户态协议栈）。
      */
     fun sendInput(input: HiSightInput) {
         val current = inputTarget ?: return
         if (!current.inputReady) return
         if (!current.touchCoalescer.offer(input)) return
-        current.runner.submit {
+        current.post {
             var batch: MutableList<SessionOutput>? = null
             var single: List<SessionOutput>? = null
             current.touchCoalescer.drain { item ->
@@ -344,11 +352,16 @@ class ConnectionController(context: Context) {
             IdentityLoader.Result.Missing -> return block(Notice.IdentityMissing)
             is IdentityLoader.Result.Invalid -> return block(Notice.IdentityInvalid(loaded.reason))
         }
-        // 每次开始前都重查：别的 VPN 应用被启用后，本应用的授权会被取代。
-        when (val consent = VpnConsent.check(app)) {
-            VpnConsent.Status.Granted -> Unit
-            is VpnConsent.Status.NeedsUserConsent -> return block(Notice.VpnConsentRequired)
-            is VpnConsent.Status.Unavailable -> return block(Notice.VpnUnavailable(consent.reason))
+        // 有线路由在此算一次并存进 Attempt.route：自动档无 VPN 授权时自动降级到免 VPN 用户态协议栈。
+        val vpnGranted = VpnConsent.isGranted(app)
+        val wiredRoute = WiredRoutePolicy.decide(WiredNetworkPreferences(app).mode, vpnGranted)
+        Log.i(TAG, "VPN 授权：${if (vpnGranted) "有" else "无"}；有线方式：${wiredRoute.reason}")
+        if (!wiredRoute.userStack) {
+            when (val consent = VpnConsent.check(app)) {
+                VpnConsent.Status.Granted -> Unit
+                is VpnConsent.Status.NeedsUserConsent -> return block(Notice.VpnConsentRequired)
+                is VpnConsent.Status.Unavailable -> return block(Notice.VpnUnavailable(consent.reason))
+            }
         }
         val trustStore = try {
             FileTrustStore.open(trustDir)
@@ -412,7 +425,14 @@ class ConnectionController(context: Context) {
                 (mic?.toString() ?: if (micGranted) "关（设置里关了，不声明麦克风）" else "不声明（没有录音权限）"),
         )
         apply(ConnectionSignal.AttemptStarted(current.id))
-        current.runner.start()
+        current.route = wiredRoute
+        current.userStackMode = wiredRoute.userStack
+        if (current.userStackMode) {
+            // 用户态协议栈模式没有内核监听，直接发 carInfo 推起有线流程，待 USB 网卡就绪后启动 UsbSocketRunner。
+            startWired(current, port)
+        } else {
+            current.runner.start()
+        }
     }
 
     /** 开始不了：回到空闲，显示原因。 */
@@ -434,22 +454,28 @@ class ConnectionController(context: Context) {
     ) {
         val sink = ForwardingSink()
 
-        /** 车机媒体键的去处（[MediaKeys]）：按键在主线程上转进来，投到协议线程上发给手机。 */
+        /** 车机媒体键的去处（[MediaKeys]）：按键在主线程上转进来，投到当前活跃执行器上发给手机。 */
         val keys = MediaKeys.Target("有线 #$id") { key ->
-            if (!tearingDown) runner.submit { MediaKeys.sendNow("有线 #$id", key, session::sendInput) }
+            if (!tearingDown) post { MediaKeys.sendNow("有线 #$id", key, session::sendInput) }
         }
 
         /**
-         * 声音出口：音频回调在协议线程上，收尾时在执行器停下之后关。车机这边的焦点变化（别的应用抢走焦点等）
-         * 投到协议线程上发给手机；媒体焦点拿着与否报给 [MediaKeys]（媒体按钮会话跟着它建和关）。
+         * 声音出口：音频回调在协议线程上，收尾时在执行器停下之后关。车机这边的焦点变化
+         * 投到当前活跃执行器上发给手机；媒体焦点拿着与否报给 [MediaKeys]。
          */
         val audio: AudioOutput = AudioOutput(app, id, mediaFocusChanged = { held -> MediaKeys.mediaFocus(keys, held) }) { change ->
-            runner.submit { session.sendAudioFocus(change) }
+            post { session.sendAudioFocus(change) }
         }
 
-        /** 车机麦克风入口：麦克风回调在协议线程上，采到的声音经执行器投回协议线程送出；收尾时同样在执行器停下之后关。 */
+        /** 车机麦克风入口：麦克风回调在协议线程上，采到的声音经当前活跃执行器投回协议线程送出。 */
         val mic: MicInput = MicInput(app, id)
         val session: ReceiverSession = ReceiverSession(config, sink, audio, mic)
+        /** 有线用户态协议栈执行器（免 VPN 模式）；TUN 模式下为 null。 */
+        @Volatile
+        var usbRunner: UsbSocketRunner? = null
+        @Volatile
+        var userStackMode: Boolean = false
+        var route: WiredRoute = WiredRoute(userStack = false, reason = "")
         val runner: SocketRunner = SocketRunner(
             session,
             { event -> onProtocolEvent(this, event) },
@@ -460,9 +486,18 @@ class ConnectionController(context: Context) {
             ),
         )
 
+        /** 统一把任务投到当前真正在跑的协议执行器（TUN → runner，免 VPN → usbRunner）。 */
+        fun post(task: (Long) -> List<SessionOutput>) {
+            if (!userStackMode) {
+                runner.submit(task)
+                return
+            }
+            (usbRunner ?: return).submit(task)
+        }
+
         init {
             mic.attach { bytes, done ->
-                runner.submit { now ->
+                post { now ->
                     done()
                     session.sendMicAudio(bytes, 0, bytes.size, now)
                 }
@@ -539,6 +574,7 @@ class ConnectionController(context: Context) {
                 mutableDecoder.value = it
             }
         }
+        current.audio.onVideoActive(true)
         decoder.prepare(video.width, video.height, video.fps)
     }
 
@@ -584,7 +620,7 @@ class ConnectionController(context: Context) {
             is SessionEvent.DeviceSessionReady -> {
                 CarHome.onDeviceSessionReady()
                 val dark = io.github.gcbond.openhc.ui.Palette.dark
-                current.runner.submit {
+                current.post {
                     runCatching { current.session.sendDayNightMode(dark) }.getOrElse { emptyList() }
                 }
                 Log.i(TAG, "[${current.id}] HiCar 有线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}")
@@ -611,9 +647,15 @@ class ConnectionController(context: Context) {
             teardown(current)
             return
         }
+        val route = current.route
         val wiredConfig = WiredSessionConfig(
             carInfo = carInfo,
             carAddress = CAR_ADDRESS,
+            networkMode = if (route.userStack) {
+                WiredSessionConfig.NetworkMode.USER_STACK
+            } else {
+                WiredSessionConfig.NetworkMode.VPN_TUN
+            },
             timeouts = WiredTimeouts(permissionGraceMs = current.permissionGraceMs),
             vpnSessionName = VPN_SESSION_NAME,
             vpnConfigureIntent = AppIntents.openApp(app),
@@ -622,7 +664,23 @@ class ConnectionController(context: Context) {
             override fun onStateChanged(state: WiredState) {
                 post { onWiredState(current, state) }
             }
-            // 控制监听事先绑在通配地址上，网卡就绪时不用再绑。
+
+            override fun onUsbLinkReady(network: WiredNetwork, link: NtbPort) {
+                val usbRunner = UsbSocketRunner(
+                    current.session,
+                    { event -> onProtocolEvent(current, event) },
+                    link,
+                    CAR_ADDRESS.address,
+                    UsbSocketRunner.Options(
+                        threadName = "OpenHC-UsbStack-${current.id}",
+                        log = { Log.i(TAG_SESSION, "[${current.id}] 用户态栈: $it") },
+                        onTerminated = { post { onRunnerTerminated(current) } },
+                    ),
+                )
+                current.usbRunner = usbRunner
+                usbRunner.start()
+                Log.i(TAG, "用户态协议栈已启动（免 VPN 授权），开始处理手机连接")
+            }
         })
         current.wired = wired
         Log.i(TAG, "控制监听已就绪（端口 $port），carInfo ${carInfo.size} 字节已生成，开始等手机")
@@ -680,9 +738,10 @@ class ConnectionController(context: Context) {
 
     private fun onRunnerTerminated(current: Attempt) {
         if (current.finished) return
-        current.runner.failure?.let { failure ->
-            Log.e(TAG, "第 ${current.id} 次连接的执行器意外结束", failure)
-            current.causes.onFailure("执行器意外结束：${failure.javaClass.simpleName}：${failure.message}")
+        val failure = if (current.userStackMode) current.usbRunner?.failure else current.runner.failure
+        failure?.let {
+            Log.e(TAG, "第 ${current.id} 次连接的执行器意外结束", it)
+            current.causes.onFailure("执行器意外结束：${it.javaClass.simpleName}：${it.message}")
         }
         if (current.tearingDown) {
             maybeFinish(current)
@@ -699,6 +758,7 @@ class ConnectionController(context: Context) {
         current.inputReady = false
         MediaKeys.gone(current.keys)
         // 1. 协议层：链路还在时 TEARDOWN 才发得出去；会话已经结束时立即返回，否则最多阻塞几秒。
+        current.usbRunner?.close()
         current.runner.close()
         // 声音：执行器已经停了，不会再有音频回调。
         current.audio.close()
@@ -732,7 +792,12 @@ class ConnectionController(context: Context) {
     }
 
     private fun maybeFinish(current: Attempt) {
-        if (current.finished || !current.tearingDown || !current.runner.isTerminated) return
+        if (current.finished || !current.tearingDown) return
+        if (current.userStackMode) {
+            if (current.usbRunner?.isTerminated == false) return
+        } else if (!current.runner.isTerminated) {
+            return
+        }
         if (current.wired != null && !current.wiredEnded) return
         current.finished = true
         CarBluetoothMusicDrop.stop(app, owner = current)
@@ -746,12 +811,17 @@ class ConnectionController(context: Context) {
             inputTarget = null
         }
         val cause = current.causes.result()
-        val keepConnecting = connectionWanted && current.replugRequired && cause !is EndCause.UserStop
+        // 手机要求免码回连但车机没有配对记录：拔线重插无法解决，直接提示在手机上删除车机重新配对。
+        val authNotTrusted = (cause as? EndCause.Session)?.reason.let {
+            it is EndReason.AuthFailed && it.failure === AuthFailure.NotTrusted
+        }
+        val keepConnecting = connectionWanted && current.replugRequired && cause !is EndCause.UserStop && !authNotTrusted
         // 等切换时已经拔下够久：不用再等拔线重插。
-        val replugPending = current.replugRequired && !current.replugSatisfied
+        val replugPending = current.replugRequired && !current.replugSatisfied && !authNotTrusted
         Log.i(
             TAG,
             "第 ${current.id} 次连接已收尾：$cause；" + when {
+                authNotTrusted -> "手机要求免码回连但车机没有它的配对记录，请在手机上删除这台车机再重新配对"
                 !current.replugRequired -> "没有发过 carInfo"
                 replugPending -> "这次插入已经用过，要拔线等 5 秒再插"
                 else -> "手机已经拔下够久，可以直接再插"

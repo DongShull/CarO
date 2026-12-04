@@ -72,8 +72,11 @@ sealed class WirelessAction : WirelessOutput {
         val address: String,
         val uuid: UUID,
         val rfcommChannel: Int?,
+        /** 是否要求加密链路（默认 false）；只认加密链路的手机在不加密失败后自动置 true 重试一次。 */
+        val secure: Boolean = false,
     ) : WirelessAction() {
-        override fun toString() = "ConnectRfcomm(${channel.label}, ${rfcommChannel?.let { "通道 $it" } ?: "按 SDP"}，地址不显示)"
+        override fun toString() =
+            "ConnectRfcomm(${channel.label}, ${rfcommChannel?.let { "通道 $it" } ?: "按 SDP"}${if (secure) "，加密链路" else ""}，地址不显示)"
     }
 
     class RfcommWrite(override val id: Int, val bytes: ByteArray) : WirelessAction() {

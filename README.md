@@ -116,7 +116,9 @@
 - **致敬灵感与架构原型 — [DiPlay](https://github.com/shihabal3amri/DiPlay)（作者 [shihabal3amri](https://github.com/shihabal3amri)）**
   安卓车机端极具代表性的开源投屏接收端原型，为 OpenHC 的整体思路、声道方案与诸多底层实践提供了宝贵启发。向先行者致敬！
 - **感谢社区探索者 — [LinkeZhang/OpenHC](https://github.com/LinkeZhang/OpenHC)（作者 [LinkeZhang](https://github.com/LinkeZhang)）**
-  感谢社区分支在多版本系统与不同机型适配上的持续探索与经验分享，让更多设备得以受益。
+  感谢在无线麦克风回传、视频音画同步、鸿蒙语音助手分流判断、微信语音防重复、RFCOMM 加密链路重试以及免 VPN 用户态 TCP 协议栈上的宝贵探索与实车验证。
+- **感谢社区贡献分支 — [USTHzhanglu/OpenHC-NetaL](https://github.com/USTHzhanglu/OpenHC-NetaL)、[lu-xiaoliang/OpenHC](https://github.com/lu-xiaoliang/OpenHC)、[qq1217492030-droid/OpenHC](https://github.com/qq1217492030-droid/OpenHC)、[taowen/OpenHC](https://github.com/taowen/OpenHC)**
+  感谢在导航/通话音频焦点收尾、导航数字增益、跟随车机昼夜主题、音频快放追赶、华为 USB PID 兼容放宽与融合桌面数据通道上的开源分享。
 - **感谢开源基础组件 — OpenHarmony `security_device_auth` 及全体上游依赖作者**
   认证相关基础实现移植自 OpenHarmony 开源组件（Apache-2.0），完整第三方开源组件与许可声明详见 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
 

@@ -66,6 +66,41 @@ class AudioLatencyTuningTest {
         assertFailsWith<IllegalArgumentException> { AudioTuning(startMillis = 120, targetMillis = 100) }
         assertFailsWith<IllegalArgumentException> { AudioTuning(extraDelayMillis = -50) }
         assertFailsWith<IllegalArgumentException> { AudioTuning(extraDelayMillis = 2_000) }
+        assertFailsWith<IllegalArgumentException> { AudioTuning(catchUpToleranceMillis = -1) }
+    }
+
+    @Test
+    fun catchUpRateStaysAtOneUntilToleranceIsExceededAndCapsSmoothly() {
+        val tuning = AudioTuning(catchUpToleranceMillis = 100)
+        assertEquals(1.0, tuning.catchUpRate(48_000, 0))
+        assertEquals(1.0, tuning.catchUpRate(48_000, 4_800), "100ms 以内不加速")
+        assertEquals(1.0, tuning.catchUpRate(48_000, -100))
+        assertEquals(1.05, tuning.catchUpRate(48_000, 9_600), "高出 200ms → +5%")
+        assertEquals(1.10, tuning.catchUpRate(48_000, 14_400), "高出 300ms → +10%")
+        assertEquals(AudioTuning.MAX_CATCH_UP, tuning.catchUpRate(48_000, 28_800), "顶到 1.20x 上限")
+        assertEquals(AudioTuning.MAX_CATCH_UP, tuning.catchUpRate(48_000, 480_000))
+    }
+
+    @Test
+    fun steadyTrimDisabledKeepsBacklogForCatchUp() {
+        val clock = FakeClock()
+        val queue = AudioJitterQueue(
+            startFrames = 100,
+            targetFrames = 300,
+            maxFrames = 10_000,
+            steadyTrimEnabled = false,
+            clockNanos = clock::nanos,
+        )
+        assertEquals(300, queue.target)
+        repeat(6) { queue.offer(ByteArray(4), 100) }
+        repeat(100) {
+            queue.offer(ByteArray(4), 100)
+            assertNotNull(queue.take(0))
+            clock.millis += 20
+        }
+        assertEquals(600, queue.bufferedFrames, "快放追赶模式下高水位不丢块")
+        assertEquals(0, queue.trimmedFrames)
+        assertEquals(0, queue.droppedFrames)
     }
 
     // ---------------- 稳态削峰 ----------------
