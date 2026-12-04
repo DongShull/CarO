@@ -365,14 +365,14 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
 
     val noteText = report?.let { r ->
         when (r.access) {
-            AdbSwitchResult.OK -> r.detail
+            AdbSwitchResult.DONE -> r.detail
             AdbSwitchResult.ADB_OFF -> stringResource(R.string.settings_boot_adb_repair_off)
             AdbSwitchResult.NOT_APPROVED -> stringResource(R.string.settings_boot_adb_repair_not_approved)
             AdbSwitchResult.TLS_ONLY -> stringResource(R.string.settings_boot_adb_repair_tls_only)
             else -> stringResource(R.string.settings_boot_adb_repair_failed)
         }
     }
-    val showCopy = report != null && report?.access != AdbSwitchResult.OK
+    val showCopy = report != null && report?.access != AdbSwitchResult.DONE
 
     GroupRow(spacing = 6.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -409,7 +409,7 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
                             mainHandler.post {
                                 running = false
                                 report = res
-                                if (res.access == AdbSwitchResult.OK) onRepaired()
+                                if (res.access == AdbSwitchResult.DONE) onRepaired()
                             }
                         }
                     },

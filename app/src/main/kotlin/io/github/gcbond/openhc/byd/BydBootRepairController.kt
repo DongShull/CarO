@@ -34,7 +34,7 @@ internal object BydBootRepairController {
         val items: List<ItemResult> = emptyList(),
         val detail: String = "",
     ) {
-        val allOk: Boolean get() = access == AdbSwitchResult.OK && items.isNotEmpty() && items.all { it.ok }
+        val allOk: Boolean get() = access == AdbSwitchResult.DONE && items.isNotEmpty() && items.all { it.ok }
     }
 
     /** 供本地网络 ADB 未开启时复制给电脑执行的一行手动命令。 */
@@ -62,7 +62,7 @@ internal object BydBootRepairController {
                 val okCount = results.count { it.ok }
                 val summary = results.joinToString(" · ") { "${if (it.ok) "✓" else "✗"}${it.label}" }
                 Log.i(TAG, "一键 ADB 授权修复完成（$okCount/${results.size}）：$summary")
-                RepairReport(AdbSwitchResult.OK, results, summary)
+                RepairReport(AdbSwitchResult.DONE, results, summary)
             }
             onComplete(report)
         }
@@ -107,7 +107,7 @@ internal object BydBootRepairController {
                 )
                 val ok = out.contains("CARO_A11Y_OK")
                 Log.i(TAG, "ADB 启用方向盘按键无障碍服务（$componentName）：${if (ok) "成功" else "失败（${out.trim()}）"}")
-                RepairReport(if (ok) AdbSwitchResult.OK else AdbSwitchResult.FAILED)
+                RepairReport(if (ok) AdbSwitchResult.DONE else AdbSwitchResult.FAILED)
             }
             onComplete(report.access)
         }

@@ -210,12 +210,15 @@ data class WirelessUiState(
             is WirelessNotice.Ended -> {
                 val reason = (n.cause as? WirelessEndCause.Session)?.reason
                 reason is WirelessEndReason.Failed &&
-                    (reason.step == WirelessStep.WIFI_NETWORK || reason.step == WirelessStep.PHONE_JOIN)
+                    (
+                        reason.step == io.github.gcbond.openhc.core.session.WirelessStep.WIFI_NETWORK ||
+                            reason.step == io.github.gcbond.openhc.core.session.WirelessStep.PHONE_JOIN
+                        )
             }
             else -> false
         }
     }
-} {
+
     /** 回控已就绪且手机接受触摸。 */
     val inputReady: Boolean get() = projection.inputReady
 

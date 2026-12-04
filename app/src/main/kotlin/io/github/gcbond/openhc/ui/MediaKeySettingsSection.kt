@@ -159,7 +159,7 @@ internal fun MediaKeySettingsSection() {
                                 ) { result ->
                                     mainHandler.post {
                                         adbEnabling = false
-                                        val ok = result == AdbSwitchResult.OK
+                                        val ok = result == AdbSwitchResult.DONE
                                         adbNote = if (ok) adbOkText else adbFailText
                                         adbNoteWarn = !ok
                                     }
