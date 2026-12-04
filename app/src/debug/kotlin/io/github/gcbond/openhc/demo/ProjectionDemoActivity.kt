@@ -8,7 +8,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import io.github.gcbond.openhc.host.R
+import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.platform.media.DisplayRefreshRate
 import io.github.gcbond.openhc.platform.media.FrameRatePolicy
 import io.github.gcbond.openhc.platform.media.VideoDecoder
