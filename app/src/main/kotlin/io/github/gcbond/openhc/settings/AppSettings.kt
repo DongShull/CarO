@@ -121,6 +121,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_HOTPATCH_AUTO_CHECK, true)
         set(value) = prefs.edit { putBoolean(KEY_HOTPATCH_AUTO_CHECK, value) }
 
+    /** 桌面图标随应用日夜主题自动切换（默认开；在退回桌面且未投屏时生效，避免影响前台画面）。 */
+    var dynamicLauncherIcon: Boolean
+        get() = prefs.getBoolean(KEY_DYNAMIC_LAUNCHER_ICON, true)
+        set(value) = prefs.edit { putBoolean(KEY_DYNAMIC_LAUNCHER_ICON, value) }
+
     companion object {
         const val THEME_AUTO = 0
         const val THEME_LIGHT = 1
@@ -141,5 +146,6 @@ class AppSettings(context: Context) {
         private const val KEY_DEFAULT_PROTOCOL = "default_protocol_id"
         private const val KEY_REDACT_LOGS = "diagnostics_redact_logs"
         private const val KEY_HOTPATCH_AUTO_CHECK = "hotpatch_auto_check"
+        private const val KEY_DYNAMIC_LAUNCHER_ICON = "dynamic_launcher_icon"
     }
 }

@@ -1,7 +1,11 @@
 package io.github.gcbond.openhc.hotpatch
 
+import android.content.Context
+import android.content.Intent
+import android.os.Process
 import androidx.compose.runtime.Immutable
 import io.github.gcbond.openhc.BuildConfig
+import io.github.gcbond.openhc.MainActivity
 import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.core.hotpatch.HotPatchArchive
 import io.github.gcbond.openhc.core.hotpatch.HotPatchCatalog
@@ -49,7 +53,13 @@ internal data class HotPatchUiState(
     val noticeWarn: Boolean = false,
     val pendingColdRestart: Boolean = false,
     val watchdogNote: String? = null,
-)
+) {
+    val updatableModules: List<HotPatchModuleUi> get() = modules.filter { it.canUpdate }
+    val updatableCount: Int get() = modules.count { it.canUpdate }
+    val anyRequiresShellUpgrade: Boolean get() = modules.any { it.requiresShellUpgrade }
+    val latestRemoteVersion: Int? get() = updatableModules.maxOfOrNull { it.remoteVersion ?: 0 }?.takeIf { it > 0 }
+    val latestRemoteSummary: String? get() = updatableModules.firstOrNull { it.remoteSummary.isNotBlank() }?.remoteSummary
+}
 
 /**
  * 进程级模块化热更总管（归属 [OpenHcApp]）：
@@ -186,8 +196,22 @@ internal class HotPatchManager(private val app: OpenHcApp) {
         }, "OpenHC-HotPatchCheck").apply { isDaemon = true }.start()
     }
 
+    /** 一键串行热更新全部可更新模块（供首页/设置主更新卡直接调用，无需系统覆盖安装）。 */
+    fun installAllUpdatable() {
+        val targets = _state.value.updatableModules.map { it.module }
+        if (targets.isEmpty()) {
+            checkForPatches(silent = false)
+            return
+        }
+        installModulesSequential(targets)
+    }
+
     /** 下载、验签、按需差分合并并写入指定模块的非活动槽（支持依赖串行安装与投屏中安全互斥）。 */
     fun installOrUpdate(moduleId: String, allowDowngrade: Boolean = false) {
+        installModulesSequential(listOf(moduleId), allowDowngrade = allowDowngrade)
+    }
+
+    private fun installModulesSequential(targetModuleIds: List<String>, allowDowngrade: Boolean = false) {
         val catalog = latestCatalog
         if (catalog == null) {
             _state.update { it.copy(notice = "请先点击「检查热更补丁」拉取最新清单", noticeWarn = true) }
@@ -204,16 +228,22 @@ internal class HotPatchManager(private val app: OpenHcApp) {
             return
         }
         if (!busy.compareAndSet(false, true)) return
-        _state.update { it.copy(downloadingModule = moduleId, downloadPercent = 0, notice = null, noticeWarn = false) }
+        val primaryLabel = if (targetModuleIds.size == 1) targetModuleIds.first() else "${targetModuleIds.size} 个模块"
+        _state.update { it.copy(downloadingModule = targetModuleIds.first(), downloadPercent = 0, notice = null, noticeWarn = false) }
         Thread({
             try {
-                val installedVersions = slotStore.listModules().associate { it.module to (it.activeRecord?.patchVersion ?: 0) }
-                val plan = HotPatchPolicy.resolveInstallOrder(moduleId, catalog, installedVersions)
-                if (plan is HotPatchPolicy.DependencyPlan.Missing) {
-                    _state.update { it.copy(notice = plan.reason, noticeWarn = true) }
-                    return@Thread
+                val installedVersions = slotStore.listModules().associate { it.module to (it.activeRecord?.patchVersion ?: 0) }.toMutableMap()
+                val orderedAll = LinkedHashMap<String, HotPatchManifest>()
+                for (moduleId in targetModuleIds) {
+                    val plan = HotPatchPolicy.resolveInstallOrder(moduleId, catalog, installedVersions)
+                    if (plan is HotPatchPolicy.DependencyPlan.Missing) {
+                        _state.update { it.copy(notice = plan.reason, noticeWarn = true) }
+                        return@Thread
+                    }
+                    for (m in (plan as HotPatchPolicy.DependencyPlan.Ready).orderedModules) {
+                        orderedAll[m.module] = m
+                    }
                 }
-                val ordered = (plan as HotPatchPolicy.DependencyPlan.Ready).orderedModules
                 val env = currentShellEnv()
                 val keys = HotPatchKeyring.trustedPublicKeys()
                 val revoked = catalog.revokedKeys.toSet()
@@ -221,7 +251,7 @@ internal class HotPatchManager(private val app: OpenHcApp) {
                 // 投屏进行中严禁切槽，仅落非活动槽等待冷启动生效。
                 val activateNow = !safety.projectionActive
 
-                for (manifest in ordered) {
+                for (manifest in orderedAll.values) {
                     _state.update { it.copy(downloadingModule = manifest.module, downloadPercent = 0) }
                     val localState = slotStore.readState(manifest.module)
                     val elig = HotPatchPolicy.evaluate(
@@ -255,6 +285,7 @@ internal class HotPatchManager(private val app: OpenHcApp) {
                     HotPatchArchive.unpackInMemory(patchBytes, expectedModule = manifest.module, aesKey32 = aesKey)
 
                     slotStore.stagePatch(manifest, patchBytes, activateImmediately = activateNow)
+                    installedVersions[manifest.module] = manifest.patchVersion
                     Log.i(
                         TAG,
                         "模块 ${manifest.module} v${manifest.patchVersion} 已写入非活动槽（立即切槽=$activateNow，投屏活跃=${safety.projectionActive}）",
@@ -263,9 +294,9 @@ internal class HotPatchManager(private val app: OpenHcApp) {
 
                 rebuildModuleList()
                 val doneMsg = if (activateNow) {
-                    "模块 $moduleId 热更已写入并切换至新槽位，下次重启应用即刻生效（无需系统覆盖安装）"
+                    "$primaryLabel 热更已写入新槽位，点击「立即重启生效」即可完成更新（无需覆盖安装）"
                 } else {
-                    "检测到正在投屏：模块 $moduleId 已静默下载到备槽，绝不打断当前画面，下次冷启动自动生效"
+                    "检测到正在投屏：$primaryLabel 已静默下载到备槽，绝不打断当前画面，下次冷启动自动生效"
                 }
                 _state.update {
                     it.copy(
@@ -275,7 +306,7 @@ internal class HotPatchManager(private val app: OpenHcApp) {
                     )
                 }
             } catch (e: Exception) {
-                val msg = "热更 $moduleId 失败：${e.message ?: e.javaClass.simpleName}"
+                val msg = "热更 $primaryLabel 失败：${e.message ?: e.javaClass.simpleName}"
                 Log.w(TAG, msg)
                 _state.update { it.copy(notice = msg, noticeWarn = true) }
             } finally {
@@ -283,6 +314,29 @@ internal class HotPatchManager(private val app: OpenHcApp) {
                 busy.set(false)
             }
         }, "OpenHC-HotPatchInstall").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * 一键冷重启应用使新热更 A/B 槽位立即生效（投屏活跃期间拒绝重启并提示用户，绝不打断投屏画面）。
+     */
+    fun restartAppNow(context: Context): Boolean {
+        val safety = DrivingSafetyGate.inspect(app)
+        if (safety.projectionActive) {
+            _state.update {
+                it.copy(
+                    notice = "当前正在投屏中，已拦截立即重启以防中断画面；请停止投屏后再重启生效",
+                    noticeWarn = true,
+                )
+            }
+            return false
+        }
+        Log.i(TAG, "用户确认一键冷重启应用，准备激活新热更槽位")
+        val launch = Intent(context.applicationContext, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
+        context.applicationContext.startActivity(launch)
+        Process.killProcess(Process.myPid())
+        return true
     }
 
     /** 优先拉取差分包并本地合并；差分不可用或合并失败时自动无缝回退拉取全量 `.hcp`。 */

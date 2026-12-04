@@ -62,6 +62,7 @@ import io.github.gcbond.openhc.startup.BootStartPolicy
 import io.github.gcbond.openhc.ui.ExtensionHomeActions
 import io.github.gcbond.openhc.ui.HomeActions
 import io.github.gcbond.openhc.ui.HomeScreen
+import io.github.gcbond.openhc.ui.LauncherIconController
 import io.github.gcbond.openhc.ui.OpenHcTheme
 import io.github.gcbond.openhc.ui.Palette
 import io.github.gcbond.openhc.ui.ProjectionScreen
@@ -410,6 +411,10 @@ class MainActivity : ComponentActivity() {
         runCatching { unregisterReceiver(bydHangupReceiver) }
         unregisterReceiver(themeClockReceiver)
         unregisterReceiver(usbAttached)
+        // 退回桌面且非投屏态时按当前日夜主题同步桌面图标（避免前台切换别名触发部分车机 ROM 强制回收页面）。
+        if (!isAnyProjectionActive()) {
+            LauncherIconController.syncForTheme(this, Palette.dark)
+        }
         super.onStop()
     }
 

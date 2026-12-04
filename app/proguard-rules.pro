@@ -22,6 +22,7 @@
 # 保留宿主暴露给外部热更 .hcp Dex 模块调用的稳定接口契约与平台适配层，防止 R8 裁剪或内联导致运行时 NoSuchMethodError。
 -keep class io.github.gcbond.openhc.projection.api.** { *; }
 -keep class io.github.gcbond.openhc.platform.** { *; }
+-keep class io.github.gcbond.openhc.core.common.** { *; }
 -keep class io.github.gcbond.openhc.core.hotpatch.** { *; }
 
 # 保留 ZXing 二维码编码核心类与枚举，防止 R8 裁剪导致扫码连接或扫码取日志生成二维码异常。

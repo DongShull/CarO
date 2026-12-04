@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -54,6 +55,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -572,20 +574,11 @@ private fun DetailFooter(compact: Boolean) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                Modifier
-                    .size(18.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Palette.Accent),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Glyphs.CarLink,
-                    contentDescription = null,
-                    tint = Palette.OnAccent,
-                    modifier = Modifier.size(12.dp),
-                )
-            }
+            Image(
+                painter = painterResource(if (Palette.dark) R.drawable.ic_brand_logo_dark else R.drawable.ic_brand_logo_light),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
             Text(
                 text = stringResource(R.string.settings_footer_brand),
                 style = UiType.footer(compact).copy(fontWeight = FontWeight.Medium),

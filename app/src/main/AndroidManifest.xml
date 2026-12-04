@@ -151,18 +151,43 @@
         <!--
             车机屏幕可能会旋转、切换昼夜，界面自己处理，不重建 Activity。
             singleTop：插线拉起时（会话中途手机重新枚举也会再拉一次）交给已有的界面（onNewIntent），不叠新界面。
+            桌面入口由下方 .LauncherLight / .LauncherDark 两个别名承接，以支持随日夜主题自动切换桌面图标。
         -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTop" />
+
+        <!-- 浅色/标准桌面图标入口（安装默认启用）。 -->
+        <activity-alias
+            android:name=".LauncherLight"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="${appLabel}"
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+
+        <!-- 深色主题桌面图标入口（夜间或深色主题切回桌面时自动启用，与浅色入口互斥）。 -->
+        <activity-alias
+            android:name=".LauncherDark"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_dark"
+            android:label="${appLabel}"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!--
             插线就连（设置「插线时不再弹窗」，默认关，开关启停这个别名）：启用时插上华为、荣耀手机，系统问用不用本应用打开，

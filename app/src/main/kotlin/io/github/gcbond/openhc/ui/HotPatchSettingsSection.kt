@@ -80,6 +80,12 @@ internal fun HotPatchSettingsSection() {
             }
             if (ui.pendingColdRestart) {
                 RowNote(stringResource(R.string.hotpatch_pending_restart_note), warn = false)
+                ActionButton(
+                    text = stringResource(R.string.hotpatch_action_restart_now),
+                    kind = ActionKind.PRIMARY,
+                    enabled = ui.downloadingModule == null,
+                    onClick = { manager.restartAppNow(context) },
+                )
             }
         }
 

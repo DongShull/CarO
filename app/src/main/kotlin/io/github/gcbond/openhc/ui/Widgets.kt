@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -76,6 +77,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -165,25 +167,16 @@ internal fun PageTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 首页左上角的应用标记：简洁纯蓝圆角方块 + 互联图形徽标。 */
+/** 首页左上角的应用标记：使用新版主题自适应品牌图标（日间炫彩蓝 / 夜间深邃霓虹蓝）。 */
 @Composable
 internal fun AppMark(modifier: Modifier = Modifier) {
     val compact = LocalCompact.current
-    val shape = RoundedCornerShape(12.dp)
-    Box(
-        modifier
-            .size(if (compact) 36.dp else 42.dp)
-            .clip(shape)
-            .background(Palette.On),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            Glyphs.CarLink,
-            contentDescription = null,
-            tint = Palette.OnAccent,
-            modifier = Modifier.size(if (compact) 20.dp else 23.dp),
-        )
-    }
+    val logoRes = if (Palette.dark) R.drawable.ic_brand_logo_dark else R.drawable.ic_brand_logo_light
+    Image(
+        painter = painterResource(logoRes),
+        contentDescription = null,
+        modifier = modifier.size(if (compact) 38.dp else 44.dp),
+    )
 }
 
 /** 顶栏的「设置」「返回」：简洁圆角胶囊按钮，窄屏可收为圆形图标按钮，带按压微缩反馈。 */

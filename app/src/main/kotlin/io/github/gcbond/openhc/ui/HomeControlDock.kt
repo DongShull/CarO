@@ -657,12 +657,20 @@ private fun MoreSettingsStrip(scalePercent: Int, showHint: Boolean, onClick: () 
     val compact = LocalCompact.current
     val context = LocalContext.current
     var showRescueDialog by remember { mutableStateOf(false) }
+    val hotPatchManager = remember(context) { (context.applicationContext as? OpenHcApp)?.hotPatchManager }
+    val hotPatchState by (hotPatchManager?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow(io.github.gcbond.openhc.hotpatch.HotPatchUiState()) }).collectAsState()
     val updateState by AppUpdater.state.collectAsState()
-    val hasUpdate = BuildConfig.INCLUDE_UPDATER && (
+    val hasHotUpdate = BuildConfig.INCLUDE_UPDATER && (
+        hotPatchState.updatableCount > 0 ||
+            hotPatchState.downloadingModule != null ||
+            hotPatchState.pendingColdRestart
+        )
+    val hasApkUpdate = BuildConfig.INCLUDE_UPDATER && (
         updateState is UpdateState.Available ||
             updateState is UpdateState.Downloading ||
             updateState is UpdateState.ReadyToInstall
         )
+    val hasUpdate = hasHotUpdate || hasApkUpdate
     val shape = RoundedCornerShape(Dimens.SubCardRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val hint = if (scalePercent != 100) {
@@ -734,9 +742,12 @@ private fun MoreSettingsStrip(scalePercent: Int, showHint: Boolean, onClick: () 
                     ),
                 )
                 if (hasUpdate) {
-                    val badgeText = when (updateState) {
-                        is UpdateState.ReadyToInstall -> stringResource(R.string.update_badge_ready)
-                        is UpdateState.Downloading -> stringResource(R.string.update_badge_downloading_indet)
+                    val badgeText = when {
+                        hotPatchState.pendingColdRestart -> stringResource(R.string.hotpatch_card_badge_pending)
+                        hotPatchState.downloadingModule != null -> stringResource(R.string.update_badge_downloading_indet)
+                        hotPatchState.updatableCount > 0 -> stringResource(R.string.hotpatch_card_badge_available)
+                        updateState is UpdateState.ReadyToInstall -> stringResource(R.string.update_badge_ready)
+                        updateState is UpdateState.Downloading -> stringResource(R.string.update_badge_downloading_indet)
                         else -> stringResource(R.string.update_badge_available)
                     }
                     Text(

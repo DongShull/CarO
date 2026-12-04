@@ -158,7 +158,8 @@ internal object HotPatchDexLoader {
             name.startsWith("kotlinx.") ||
             name.startsWith("io.github.gcbond.openhc.projection.api.") ||
             name.startsWith("io.github.gcbond.openhc.platform.") ||
-            name.startsWith("io.github.gcbond.openhc.core.")
+            name.startsWith("io.github.gcbond.openhc.core.common.") ||
+            name.startsWith("io.github.gcbond.openhc.core.hotpatch.")
 
     private fun shouldLoadChildFirst(name: String, prefixes: List<String>): Boolean =
         !isHostSharedPackage(name) && prefixes.any { name.startsWith(it) }

@@ -35,6 +35,11 @@ on:
         type: boolean
         required: false
         default: false
+      hotpatch_only:
+        description: "纯热更发版模式（只构建签发 .hcp/.hcd 补丁与 patches-catalog.json，不覆盖 APK 与 latest.json）"
+        type: boolean
+        required: false
+        default: false
       beta_coexist:
         description: "打成「OpenHC Beta」共存测试包（独立包名 .beta，可与车机稳定版同装不覆盖）"
         type: boolean
@@ -99,6 +104,7 @@ jobs:
       build_summary: ${{ steps.cfg.outputs.build_summary }}
       should_publish: ${{ steps.cfg.outputs.should_publish }}
       should_sync_gitee: ${{ steps.cfg.outputs.should_sync_gitee }}
+      hotpatch_only: ${{ steps.cfg.outputs.hotpatch_only }}
       artifact_name: ${{ steps.cfg.outputs.artifact_name }}
       mapping_artifact_name: ${{ steps.cfg.outputs.mapping_artifact_name }}
     steps:
@@ -142,6 +148,7 @@ jobs:
           BASE_REL_NAME: ${{ steps.ver.outputs.release_apk_name }}
           BASE_DBG_NAME: ${{ steps.ver.outputs.debug_apk_name }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_HOTPATCH_ONLY: ${{ inputs.hotpatch_only }}
           INPUT_BETA: ${{ inputs.beta_coexist }}
           INPUT_UPDATER: ${{ inputs.include_updater }}
           VAR_UPDATER: ${{ vars.OPENHC_INCLUDE_UPDATER }}
@@ -158,9 +165,11 @@ jobs:
         run: |
           set -euo pipefail
           DRY_RUN="false"
+          HOTPATCH_ONLY="false"
           BETA_COEXIST="false"
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             [ "$INPUT_DRY_RUN" = "true" ] && DRY_RUN="true"
+            [ "$INPUT_HOTPATCH_ONLY" = "true" ] && HOTPATCH_ONLY="true"
             [ "$INPUT_BETA" = "true" ] && BETA_COEXIST="true"
           fi
 
@@ -243,7 +252,7 @@ jobs:
           EXT_ZH=$([ -n "$ENABLED_EXTENSIONS" ] && echo "$ENABLED_EXTENSIONS" || echo "无(纯HiCar)")
           BETA_ZH=$([ "$BETA_COEXIST" = "true" ] && echo "开(.beta)" || echo "关")
           FB_ZH=$([ -n "$FEEDBACK_FORM_URL" ] && echo "已配置" || echo "未配置")
-          MODE_ZH=$([ "$DRY_RUN" = "true" ] && echo "仅演练出包" || echo "正常发布")
+          MODE_ZH=$(if [ "$DRY_RUN" = "true" ]; then echo "仅演练出包"; elif [ "$HOTPATCH_ONLY" = "true" ]; then echo "纯热更补丁发版"; else echo "正常全量发布"; fi)
           SUMMARY="模式=${MODE_ZH} · 应用内更新=${UPD_ZH} · 开源致谢=${CRD_ZH} · 扩展协议=${EXT_ZH} · Beta共存=${BETA_ZH} · 反馈表=${FB_ZH} · 代理=${UPDATE_PROXY_ORIGIN}"
 
           {
@@ -260,6 +269,7 @@ jobs:
             echo "build_summary=$SUMMARY"
             echo "should_publish=$SHOULD_PUBLISH"
             echo "should_sync_gitee=$SHOULD_SYNC_GITEE"
+            echo "hotpatch_only=$HOTPATCH_ONLY"
             echo "artifact_name=OpenHC-${VER_NAME}-apk"
             echo "mapping_artifact_name=OpenHC-${VER_NAME}-r8-mapping"
           } >> "$GITHUB_OUTPUT"
@@ -396,6 +406,7 @@ jobs:
           fi
 
       - name: 编译签名 Release 与 Debug 安装包
+        if: needs.verify.outputs.hotpatch_only != 'true'
         env:
           VER_NAME: ${{ needs.verify.outputs.version_name }}
           VER_CODE: ${{ needs.verify.outputs.version_code }}
@@ -459,17 +470,35 @@ jobs:
 
           if [ -n "$HOTPATCH_ED25519_PRIV_B64" ]; then
             mkdir -p dist/patches
-            ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module carplay --version $VER_CODE --proto-version 1 --shell-min 332 --dex-dir $PATCH_WORK/dex --out dist/patches/$PATCH_NAME --meta-out $PATCH_WORK/meta-carplay.json --providers io.github.gcbond.openhc.ext.carplay.OpenHcCarPlayExtensionProvider --key-id $HOTPATCH_KEY_ID --download-url $GH_URL --gitee-url $GITEE_URL --summary $SUMMARY"
+            # 先打包新版本 .hcp（不签名）以尝试对比线上旧版自动生成 .hcd 二进制差分包
+            ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module carplay --version $VER_CODE --proto-version 1 --shell-min 334 --dex-dir $PATCH_WORK/dex --out dist/patches/$PATCH_NAME --providers io.github.gcbond.openhc.ext.carplay.OpenHcCarPlayExtensionProvider --summary $SUMMARY"
+            DELTA_ARGS=""
+            PREV_INFO=$(curl -fsSL --max-time 15 "https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/raw/main/patches/patches-catalog.json?t=$(date +%s)" 2>/dev/null \
+              | python3 -c 'import json,sys; cat=json.load(sys.stdin); c=[p for p in cat.get("patches",[]) if p.get("module")=="carplay"]; b=max(c,key=lambda x:int(x.get("patchVersion",0))) if c else None; print(f"{b.get(\"patchVersion\",0)}|{b.get(\"giteeUrl\") or b.get(\"downloadUrl\") or \"\"}") if b else None' 2>/dev/null || true)
+            PREV_VER="${PREV_INFO%%|*}"
+            PREV_URL="${PREV_INFO#*|}"
+            if [ -n "$PREV_VER" ] && [ -n "$PREV_URL" ] && [ "$PREV_VER" -gt 0 ] 2>/dev/null && [ "$PREV_VER" -lt "$VER_CODE" ] 2>/dev/null; then
+              if curl -fsSL --max-time 30 "$PREV_URL" -o "$PATCH_WORK/prev.hcp" 2>/dev/null; then
+                DELTA_NAME="carplay-v${PREV_VER}-to-v${VER_CODE}.hcd"
+                if ./gradlew --console=plain :tools:hotpatch-cli:run --args="diff --base $PATCH_WORK/prev.hcp --target dist/patches/$PATCH_NAME --out dist/patches/$DELTA_NAME"; then
+                  DELTA_SHA=$(sha256sum "dist/patches/$DELTA_NAME" | awk '{print $1}')
+                  DELTA_GH="https://github.com/${UPDATE_REPO}/releases/download/${TAG}/${DELTA_NAME}"
+                  DELTA_GITEE="https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/raw/main/patches/${DELTA_NAME}"
+                  DELTA_ARGS="--delta-base $PREV_VER --delta-sha256 $DELTA_SHA --delta-download-url $DELTA_GH --delta-gitee-url $DELTA_GITEE"
+                fi
+              fi
+            fi
+            ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module carplay --version $VER_CODE --proto-version 1 --shell-min 334 --dex-dir $PATCH_WORK/dex --out dist/patches/$PATCH_NAME --meta-out $PATCH_WORK/meta-carplay.json --providers io.github.gcbond.openhc.ext.carplay.OpenHcCarPlayExtensionProvider --key-id $HOTPATCH_KEY_ID --download-url $GH_URL --gitee-url $GITEE_URL --summary $SUMMARY $DELTA_ARGS"
             ./gradlew --console=plain :tools:hotpatch-cli:run --args="catalog --metas $PATCH_WORK/meta-carplay.json --out dist/patches/patches-catalog.json"
             VERIFY_EXTRA=""
             if [ -n "$HOTPATCH_AES_SECRET" ]; then
               VERIFY_EXTRA="--aes-secret $HOTPATCH_AES_SECRET"
             fi
             ./gradlew --console=plain :tools:hotpatch-cli:run --args="verify --patch dist/patches/$PATCH_NAME --meta $PATCH_WORK/meta-carplay.json --pub-key-b64 $HOTPATCH_DERIVED_PUB $VERIFY_EXTRA"
-            printf '🧩 **热更模块补丁已签发并校验通过**：`%s`（已同步生成 `patches-catalog.json`）\n\n' "$PATCH_NAME" >> "$GITHUB_STEP_SUMMARY"
+            printf '🧩 **热更模块补丁已签发并校验通过**：`%s`（已同步生成 `patches-catalog.json`%s）\n\n' "$PATCH_NAME" "${DELTA_ARGS:+，含差分包 .hcd}" >> "$GITHUB_STEP_SUMMARY"
           else
             # 未配置签名私钥时仍演练 .dex → .hcp 打包链路确保不退化，但不对外发布未签名补丁。
-            ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module carplay --version $VER_CODE --proto-version 1 --shell-min 332 --dex-dir $PATCH_WORK/dex --out $PATCH_WORK/$PATCH_NAME --meta-out $PATCH_WORK/meta-carplay.json --providers io.github.gcbond.openhc.ext.carplay.OpenHcCarPlayExtensionProvider --summary $SUMMARY"
+            ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module carplay --version $VER_CODE --proto-version 1 --shell-min 334 --dex-dir $PATCH_WORK/dex --out $PATCH_WORK/$PATCH_NAME --meta-out $PATCH_WORK/meta-carplay.json --providers io.github.gcbond.openhc.ext.carplay.OpenHcCarPlayExtensionProvider --summary $SUMMARY"
             echo "未配置 HOTPATCH_ED25519_PRIV_B64，已完成 .hcp 打包演练，跳过对外发布未签名补丁。"
             printf '🧩 **热更打包演练通过**（尚未配置 `HOTPATCH_ED25519_PRIV_B64` Secret，本次不对外发布 `.hcp` 补丁）\n\n' >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -487,49 +516,52 @@ jobs:
           DBG_NAME: ${{ needs.verify.outputs.debug_apk_name }}
           EXPECTED_PKG: ${{ needs.verify.outputs.expected_package }}
           INCLUDE_UPDATER: ${{ needs.verify.outputs.include_updater }}
+          HOTPATCH_ONLY: ${{ needs.verify.outputs.hotpatch_only }}
           BUILD_SUMMARY: ${{ needs.verify.outputs.build_summary }}
           GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
           GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          REL_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          DBG_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-          cp "$REL_APK" "dist/$REL_NAME"
-          cp "$DBG_APK" "dist/$DBG_NAME"
+          if [ "$HOTPATCH_ONLY" != "true" ]; then
+            REL_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            DBG_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            cp "$REL_APK" "dist/$REL_NAME"
+            cp "$DBG_APK" "dist/$DBG_NAME"
 
-          PREV_SIZE=0
-          PREV_SIZE=$(curl -fsSL --max-time 10 "https://gitee.com/$GITEE_OWNER/$GITEE_REPO/raw/main/latest.json" \
-            | python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("apkSizeBytes", 0)))' 2>/dev/null || echo 0)
+            PREV_SIZE=0
+            PREV_SIZE=$(curl -fsSL --max-time 10 "https://gitee.com/$GITEE_OWNER/$GITEE_REPO/raw/main/latest.json" \
+              | python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("apkSizeBytes", 0)))' 2>/dev/null || echo 0)
 
-          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          EXTRA_ARGS=()
-          if [ "${HAS_SECRETS:-}" = "true" ]; then
-            EXTRA_ARGS+=(--require-release-cert)
+            BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+            EXTRA_ARGS=()
+            if [ "${HAS_SECRETS:-}" = "true" ]; then
+              EXTRA_ARGS+=(--require-release-cert)
+            fi
+            if [ "$INCLUDE_UPDATER" != "true" ]; then
+              EXTRA_ARGS+=(--forbid-permission "android.permission.REQUEST_INSTALL_PACKAGES")
+            fi
+
+            python3 tools/verify_release_apk.py \
+              --dist-dir dist \
+              --release-apk "dist/$REL_NAME" \
+              --aapt2 "$BUILD_TOOLS/aapt2" \
+              --apksigner "$BUILD_TOOLS/apksigner" \
+              --expected-version "$VER_NAME" \
+              --expected-code "$VER_CODE" \
+              --expected-package "$EXPECTED_PKG" \
+              --prev-size-bytes "$PREV_SIZE" \
+              --build-summary "$BUILD_SUMMARY" \
+              --out-qa-report dist/apk-qa-report.md \
+              "${EXTRA_ARGS[@]}"
+            cat dist/apk-qa-report.md >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [ "$INCLUDE_UPDATER" != "true" ]; then
-            EXTRA_ARGS+=(--forbid-permission "android.permission.REQUEST_INSTALL_PACKAGES")
-          fi
-
-          python3 tools/verify_release_apk.py \
-            --dist-dir dist \
-            --release-apk "dist/$REL_NAME" \
-            --aapt2 "$BUILD_TOOLS/aapt2" \
-            --apksigner "$BUILD_TOOLS/apksigner" \
-            --expected-version "$VER_NAME" \
-            --expected-code "$VER_CODE" \
-            --expected-package "$EXPECTED_PKG" \
-            --prev-size-bytes "$PREV_SIZE" \
-            --build-summary "$BUILD_SUMMARY" \
-            --out-qa-report dist/apk-qa-report.md \
-            "${EXTRA_ARGS[@]}"
 
           python3 tools/generate_release_notes.py \
             --mode notes \
             --version "$VER_NAME" \
             --out-notes dist/release-notes.md
 
-          cat dist/apk-qa-report.md >> "$GITHUB_STEP_SUMMARY"
           cat dist/release-notes.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: 上传安装包与质检报告产物（保留 30 天）
@@ -574,6 +606,7 @@ jobs:
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
           REL_NAME: ${{ needs.verify.outputs.release_apk_name }}
           DBG_NAME: ${{ needs.verify.outputs.debug_apk_name }}
+          HOTPATCH_ONLY: ${{ needs.verify.outputs.hotpatch_only }}
           TARGET_COMMIT: ${{ inputs.target_sha || github.sha }}
         run: |
           set -euo pipefail
@@ -595,18 +628,29 @@ jobs:
             fi
           fi
 
-          UPLOAD_FILES=("dist/$REL_NAME" "dist/$DBG_NAME" "dist/checksums.txt")
+          UPLOAD_FILES=()
+          if [ "$HOTPATCH_ONLY" != "true" ]; then
+            UPLOAD_FILES+=("dist/$REL_NAME" "dist/$DBG_NAME" "dist/checksums.txt")
+          fi
           if [ -d dist/patches ]; then
             for pf in dist/patches/*.hcp dist/patches/*.hcd dist/patches/patches-catalog.json; do
               [ -f "$pf" ] && UPLOAD_FILES+=("$pf")
             done
           fi
+          if [ "${#UPLOAD_FILES[@]}" -eq 0 ]; then
+            echo "::error::没有可上传的发布附件"
+            exit 1
+          fi
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${UPLOAD_FILES[@]}"
 
           ASSETS=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-          for req in "$REL_NAME" "$DBG_NAME" "checksums.txt"; do
-            echo "$ASSETS" | grep -qx "$req" || { echo "::error::缺少附件 $req，拒绝转正"; exit 1; }
-          done
+          if [ "$HOTPATCH_ONLY" != "true" ]; then
+            for req in "$REL_NAME" "$DBG_NAME" "checksums.txt"; do
+              echo "$ASSETS" | grep -qx "$req" || { echo "::error::缺少附件 $req，拒绝转正"; exit 1; }
+            done
+          else
+            echo "$ASSETS" | grep -qx "patches-catalog.json" || { echo "::error::纯热更发版缺少 patches-catalog.json，拒绝转正"; exit 1; }
+          fi
 
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
             --title "$TITLE" --notes-file dist/release-notes.md --draft=false $PUBLISH_FLAG
@@ -637,6 +681,7 @@ jobs:
           TITLE: ${{ needs.verify.outputs.release_title }}
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
           REL_NAME: ${{ needs.verify.outputs.release_apk_name }}
+          HOTPATCH_ONLY: ${{ needs.verify.outputs.hotpatch_only }}
         run: |
           set -euo pipefail
           if [ -z "${GITEE_TOKEN:-}" ]; then
@@ -646,16 +691,40 @@ jobs:
 
           SYNC_DIR="$RUNNER_TEMP/gitee-release-mirror"
           rm -rf "$SYNC_DIR"
-          mkdir -p "$SYNC_DIR/repo"
+          mkdir -p "$SYNC_DIR"
 
-          cp "dist/$REL_NAME" "$SYNC_DIR/repo/$REL_NAME"
-          cp "dist/checksums.txt" "$SYNC_DIR/repo/checksums.txt"
-          if [ -d dist/patches ] && [ -f dist/patches/patches-catalog.json ]; then
+          ASKPASS="$SYNC_DIR/askpass.sh"
+          umask 077
+          cat > "$ASKPASS" << 'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "$GITEE_OWNER" ;;
+            *) printf '%s\n' "$GITEE_TOKEN" ;;
+          esac
+          EOF
+          chmod 700 "$ASKPASS"
+
+          if [ "$HOTPATCH_ONLY" = "true" ]; then
+            # 纯热更发版：保留线上主壳 APK 与 latest.json 不动，只更新 patches/ 目录。
+            GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git clone --depth 1 \
+              "https://gitee.com/$GITEE_OWNER/$GITEE_REPO.git" "$SYNC_DIR/repo"
+            rm -rf "$SYNC_DIR/repo/patches"
             mkdir -p "$SYNC_DIR/repo/patches"
             cp dist/patches/* "$SYNC_DIR/repo/patches/"
-          fi
+            git -C "$SYNC_DIR/repo" config user.name "OpenHC Release Bot"
+            git -C "$SYNC_DIR/repo" config user.email "noreply@openhc.local"
+            git -C "$SYNC_DIR/repo" add -A patches
+            git -C "$SYNC_DIR/repo" commit -m "hotpatch: $TAG"
+          else
+            mkdir -p "$SYNC_DIR/repo"
+            cp "dist/$REL_NAME" "$SYNC_DIR/repo/$REL_NAME"
+            cp "dist/checksums.txt" "$SYNC_DIR/repo/checksums.txt"
+            if [ -d dist/patches ] && [ -f dist/patches/patches-catalog.json ]; then
+              mkdir -p "$SYNC_DIR/repo/patches"
+              cp dist/patches/* "$SYNC_DIR/repo/patches/"
+            fi
 
-          python3 - "$SYNC_DIR/repo" << 'PY'
+            python3 - "$SYNC_DIR/repo" << 'PY'
           import datetime, hashlib, json, os, sys
 
           repo_dir = sys.argv[1]
@@ -680,31 +749,23 @@ jobs:
               json.dump(manifest, f, ensure_ascii=False, indent=2)
           PY
 
-          ASKPASS="$SYNC_DIR/askpass.sh"
-          umask 077
-          cat > "$ASKPASS" << 'EOF'
-          #!/bin/sh
-          case "$1" in
-            *Username*) printf '%s\n' "$GITEE_OWNER" ;;
-            *) printf '%s\n' "$GITEE_TOKEN" ;;
-          esac
-          EOF
-          chmod 700 "$ASKPASS"
-
-          git -C "$SYNC_DIR/repo" init -b main
-          git -C "$SYNC_DIR/repo" config user.name "OpenHC Release Bot"
-          git -C "$SYNC_DIR/repo" config user.email "noreply@openhc.local"
-          git -C "$SYNC_DIR/repo" add "$REL_NAME" checksums.txt latest.json
-          if [ -d "$SYNC_DIR/repo/patches" ]; then
-            git -C "$SYNC_DIR/repo" add patches
+            git -C "$SYNC_DIR/repo" init -b main
+            git -C "$SYNC_DIR/repo" config user.name "OpenHC Release Bot"
+            git -C "$SYNC_DIR/repo" config user.email "noreply@openhc.local"
+            git -C "$SYNC_DIR/repo" add "$REL_NAME" checksums.txt latest.json
+            if [ -d "$SYNC_DIR/repo/patches" ]; then
+              git -C "$SYNC_DIR/repo" add patches
+            fi
+            git -C "$SYNC_DIR/repo" commit -m "release: $TAG"
+            git -C "$SYNC_DIR/repo" remote add gitee "https://gitee.com/$GITEE_OWNER/$GITEE_REPO.git"
           fi
-          git -C "$SYNC_DIR/repo" commit -m "release: $TAG"
-          git -C "$SYNC_DIR/repo" remote add gitee "https://gitee.com/$GITEE_OWNER/$GITEE_REPO.git"
+
           PUSHED=0
+          PUSH_REMOTE=$([ "$HOTPATCH_ONLY" = "true" ] && echo "origin" || echo "gitee")
           for attempt in 1 2 3; do
             if GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git -C "$SYNC_DIR/repo" \
               -c http.version=HTTP/1.1 -c http.postBuffer=52428800 \
-              push --force gitee main; then
+              push --force "$PUSH_REMOTE" main; then
               PUSHED=1
               break
             fi
@@ -717,11 +778,18 @@ jobs:
           GITEE_URL="https://gitee.com/$GITEE_OWNER/$GITEE_REPO"
           SYNCED=0
           for attempt in 1 2 3 4 5 6; do
-            if curl -fsSL --max-time 20 "$GITEE_URL/raw/main/latest.json?t=$(date +%s)-$attempt" | grep -q "\"versionName\": \"$VER_NAME\""; then
-              SYNCED=1
-              break
+            if [ "$HOTPATCH_ONLY" = "true" ]; then
+              if curl -fsSL --max-time 20 "$GITEE_URL/raw/main/patches/patches-catalog.json?t=$(date +%s)-$attempt" | grep -q "\"patchVersion\": $VER_CODE"; then
+                SYNCED=1
+                break
+              fi
+            else
+              if curl -fsSL --max-time 20 "$GITEE_URL/raw/main/latest.json?t=$(date +%s)-$attempt" | grep -q "\"versionName\": \"$VER_NAME\""; then
+                SYNCED=1
+                break
+              fi
             fi
             sleep 5
           done
           test "$SYNCED" -eq 1
-          printf '🇨🇳 **Gitee 国内兜底镜像已同步**：%s（`%s`）\n' "$GITEE_URL" "$REL_NAME" >> "$GITHUB_STEP_SUMMARY"
+          printf '🇨🇳 **Gitee 国内兜底镜像已同步**：%s（%s）\n' "$GITEE_URL" "$([ "$HOTPATCH_ONLY" = "true" ] && echo "patches/ 热更清单" || echo "\`$REL_NAME\`")" >> "$GITHUB_STEP_SUMMARY"

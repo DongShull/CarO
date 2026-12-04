@@ -1,29 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 电视/车机 Leanback 桌面横幅（新版双弧中心点品牌徽标）。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="320dp"
     android:height="180dp"
     android:viewportWidth="320"
     android:viewportHeight="180">
-    <!-- 极简深色石墨横幅底 -->
     <path
-        android:fillColor="#12141A"
+        android:fillColor="#0F172A"
         android:pathData="M0,0h320v180h-320z" />
-    <!-- 品牌蓝圆角徽标 -->
-    <path
-        android:fillColor="#0A84FF"
-        android:pathData="M58,52h76a18,18 0,0 1,18 18v40a18,18 0,0 1,-18 18h-76a18,18 0,0 1,-18 -18v-40a18,18 0,0 1,18 -18z" />
-    <!-- 投屏大屏 + 手机互联图标 -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M56,74h48a4,4 0,0 1,4 4v24a4,4 0,0 1,-4 4h-48a4,4 0,0 1,-4 -4v-24a4,4 0,0 1,4 -4z" />
-    <path
-        android:fillColor="#CFE6FF"
-        android:pathData="M116,66h18a4,4 0,0 1,4 4v40a4,4 0,0 1,-4 4h-18a4,4 0,0 1,-4 -4v-40a4,4 0,0 1,4 -4z" />
-    <!-- 右侧极简几何装饰条 -->
+    <group
+        android:translateX="42"
+        android:translateY="32"
+        android:scaleX="0.2265625"
+        android:scaleY="0.2265625">
+        <path
+            android:fillColor="#3656D8"
+            android:pathData="M140,32 H372 A108,108 0 0,1 480,140 V372 A108,108 0 0,1 372,480 H140 A108,108 0 0,1 32,372 V140 A108,108 0 0,1 140,32 Z" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M334,167 A116,116 0 1,0 334,345"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="36" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M299,208 A64,64 0 1,0 299,304"
+            android:strokeAlpha="0.88"
+            android:strokeColor="#E0E7FF"
+            android:strokeLineCap="round"
+            android:strokeWidth="26" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M256,234 A22,22 0 1,0 256,278 A22,22 0 1,0 256,234 Z" />
+    </group>
     <path
         android:fillColor="#F3F4F6"
-        android:pathData="M174,72h94a6,6 0,0 1,0 12h-94a6,6 0,0 1,0 -12z" />
+        android:pathData="M178,74h92a6,6 0,0 1,0 12h-92a6,6 0,0 1,0 -12z" />
     <path
-        android:fillColor="#6F7685"
-        android:pathData="M174,98h64a5,5 0,0 1,0 10h-64a5,5 0,0 1,0 -10z" />
+        android:fillColor="#60A5FA"
+        android:pathData="M178,100h62a5,5 0,0 1,0 10h-62a5,5 0,0 1,0 -10z" />
 </vector>

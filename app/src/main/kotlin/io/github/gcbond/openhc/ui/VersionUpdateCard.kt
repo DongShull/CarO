@@ -51,8 +51,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import io.github.gcbond.openhc.BuildConfig
+import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.SystemIntents
+import io.github.gcbond.openhc.hotpatch.HotPatchManager
+import io.github.gcbond.openhc.hotpatch.HotPatchUiState
 import io.github.gcbond.openhc.net.HostNetworkMonitor
 import io.github.gcbond.openhc.update.AppUpdateLogic
 import io.github.gcbond.openhc.update.AppUpdateLogic.DownloadRoute
@@ -73,19 +76,26 @@ internal fun VersionUpdateCard(
         OfflineVersionCard(compact = compact, modifier = modifier)
         return
     }
+    val context = LocalContext.current
+    val hotPatchManager = remember(context) { (context.applicationContext as? OpenHcApp)?.hotPatchManager }
+    val hotPatchState by (hotPatchManager?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow(HotPatchUiState()) }).collectAsState()
     val state by AppUpdater.state.collectAsState()
     var showDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         if (HostNetworkMonitor.state.value.isConnected) {
+            hotPatchManager?.maybeAutoCheckOnStartup()
             AppUpdater.checkIfNeeded()
         }
     }
 
     val shape = RoundedCornerShape(Dimens.SubCardRadius)
     val interactionSource = remember { MutableInteractionSource() }
-    val highlighted = state is UpdateState.Available || state is UpdateState.Downloading
-    val positive = state is UpdateState.ReadyToInstall
+    val hotAvailable = hotPatchState.updatableCount > 0
+    val hotDownloading = hotPatchState.downloadingModule != null
+    val hotPending = hotPatchState.pendingColdRestart
+    val highlighted = hotAvailable || hotDownloading || state is UpdateState.Available || state is UpdateState.Downloading
+    val positive = hotPending || state is UpdateState.ReadyToInstall
 
     val targetBg = when {
         positive -> Palette.TilePositive
@@ -100,7 +110,7 @@ internal fun VersionUpdateCard(
     val bg by animateColorAsState(targetBg, tween(160), label = "ver_card_bg")
     val border by animateColorAsState(targetBorder, tween(160), label = "ver_card_border")
 
-    val (badgeText, badgeFg, badgeBg, subtitleText) = cardPresentation(state)
+    val (badgeText, badgeFg, badgeBg, subtitleText) = cardPresentation(state, hotPatchState)
 
     Column(
         modifier
@@ -210,6 +220,8 @@ internal fun VersionUpdateCard(
     if (showDialog) {
         VersionUpdateDialog(
             state = state,
+            hotPatchState = hotPatchState,
+            hotPatchManager = hotPatchManager,
             onDismiss = { showDialog = false },
         )
     }
@@ -223,7 +235,33 @@ private data class CardPresentation(
 )
 
 @Composable
-private fun cardPresentation(state: UpdateState): CardPresentation = when (state) {
+private fun cardPresentation(state: UpdateState, hotPatch: HotPatchUiState): CardPresentation {
+    // 优先展示免覆盖安装的在线热更新状态，后续版本默认均走热更新通道。
+    if (hotPatch.downloadingModule != null) {
+        return CardPresentation(
+            badge = stringResource(R.string.hotpatch_card_badge_downloading, hotPatch.downloadPercent),
+            badgeFg = Palette.Accent,
+            badgeBg = Palette.Tint,
+            subtitle = stringResource(R.string.hotpatch_card_sub_downloading, hotPatch.downloadingModule, hotPatch.downloadPercent),
+        )
+    }
+    if (hotPatch.pendingColdRestart) {
+        return CardPresentation(
+            badge = stringResource(R.string.hotpatch_card_badge_pending),
+            badgeFg = Palette.Positive,
+            badgeBg = Palette.PositiveBackground,
+            subtitle = stringResource(R.string.hotpatch_card_sub_pending),
+        )
+    }
+    if (hotPatch.updatableCount > 0) {
+        return CardPresentation(
+            badge = stringResource(R.string.hotpatch_card_badge_available),
+            badgeFg = Palette.OnAccent,
+            badgeBg = Palette.Accent,
+            subtitle = stringResource(R.string.hotpatch_card_sub_available, hotPatch.updatableCount),
+        )
+    }
+    return when (state) {
     UpdateState.Idle -> CardPresentation(
         badge = stringResource(R.string.update_badge_idle),
         badgeFg = Palette.Text2,
@@ -275,11 +313,14 @@ private fun cardPresentation(state: UpdateState): CardPresentation = when (state
         badgeBg = Palette.WarnBackground,
         subtitle = stringResource(R.string.update_sub_failed),
     )
+    }
 }
 
 @Composable
 private fun VersionUpdateDialog(
     state: UpdateState,
+    hotPatchState: HotPatchUiState,
+    hotPatchManager: HotPatchManager?,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -346,15 +387,37 @@ private fun VersionUpdateDialog(
                     }
                 },
             )
-            when (state) {
-                is UpdateState.Downloading -> {
+            when {
+                hotPatchState.pendingColdRestart && hotPatchManager != null -> {
+                    ActionButton(
+                        text = stringResource(R.string.update_action_close),
+                        onClick = onDismiss,
+                    )
+                    ActionButton(
+                        text = stringResource(R.string.hotpatch_action_restart_now),
+                        kind = ActionKind.PRIMARY,
+                        onClick = { hotPatchManager.restartAppNow(context) },
+                    )
+                }
+                hotPatchState.updatableCount > 0 && hotPatchState.downloadingModule == null && hotPatchManager != null -> {
+                    ActionButton(
+                        text = stringResource(R.string.update_action_close),
+                        onClick = onDismiss,
+                    )
+                    ActionButton(
+                        text = stringResource(R.string.hotpatch_action_update_all),
+                        kind = ActionKind.PRIMARY,
+                        onClick = { hotPatchManager.installAllUpdatable() },
+                    )
+                }
+                state is UpdateState.Downloading -> {
                     ActionButton(
                         text = stringResource(R.string.update_action_cancel),
                         kind = ActionKind.DANGER,
                         onClick = { AppUpdater.cancelDownload() },
                     )
                 }
-                is UpdateState.Available -> {
+                state is UpdateState.Available -> {
                     ActionButton(
                         text = stringResource(R.string.update_action_close),
                         onClick = onDismiss,
@@ -365,7 +428,7 @@ private fun VersionUpdateDialog(
                         onClick = { AppUpdater.download(context, state.release) },
                     )
                 }
-                is UpdateState.ReadyToInstall -> {
+                state is UpdateState.ReadyToInstall -> {
                     ActionButton(
                         text = stringResource(R.string.update_action_close),
                         onClick = onDismiss,
@@ -385,7 +448,7 @@ private fun VersionUpdateDialog(
                         },
                     )
                 }
-                is UpdateState.Failed -> {
+                state is UpdateState.Failed -> {
                     ActionButton(
                         text = stringResource(R.string.update_action_close),
                         onClick = onDismiss,
@@ -395,7 +458,12 @@ private fun VersionUpdateDialog(
                         text = stringResource(if (retryRelease != null) R.string.update_action_download else R.string.update_action_check),
                         kind = ActionKind.PRIMARY,
                         onClick = {
-                            if (retryRelease != null) AppUpdater.download(context, retryRelease) else AppUpdater.checkNow()
+                            if (retryRelease != null) {
+                                AppUpdater.download(context, retryRelease)
+                            } else {
+                                hotPatchManager?.checkForPatches(silent = false)
+                                AppUpdater.checkNow()
+                            }
                         },
                     )
                 }
@@ -407,15 +475,76 @@ private fun VersionUpdateDialog(
                     ActionButton(
                         text = stringResource(R.string.update_action_check),
                         kind = ActionKind.PRIMARY,
-                        enabled = state !is UpdateState.Checking,
-                        onClick = { AppUpdater.checkNow() },
+                        enabled = state !is UpdateState.Checking && !hotPatchState.checking && hotPatchState.downloadingModule == null,
+                        onClick = {
+                            hotPatchManager?.checkForPatches(silent = false)
+                            AppUpdater.checkNow()
+                        },
                     )
                 }
             }
         },
     ) {
-        // 版本对比面板
+        // 在线热更新优先提示卡（后续版本默认走免覆盖安装热更，零系统安装器弹窗）
         val infoShape = RoundedCornerShape(12.dp)
+        if (hotPatchManager != null) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(infoShape)
+                    .background(if (hotPatchState.updatableCount > 0 || hotPatchState.pendingColdRestart) Palette.TileActive else Palette.CardElevated)
+                    .border(
+                        1.dp,
+                        if (hotPatchState.updatableCount > 0 || hotPatchState.pendingColdRestart) Palette.TileActiveBorder else Palette.CardBorder,
+                        infoShape,
+                    )
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.hotpatch_dialog_section_title),
+                        style = UiType.rowSummary(compact).copy(fontWeight = FontWeight.SemiBold),
+                        color = Palette.Text,
+                    )
+                    if (hotPatchState.downloadingModule != null) {
+                        StatusBadge(
+                            text = stringResource(R.string.hotpatch_card_badge_downloading, hotPatchState.downloadPercent),
+                            tone = BadgeTone.ACCENT,
+                        )
+                    } else if (hotPatchState.pendingColdRestart) {
+                        StatusBadge(
+                            text = stringResource(R.string.hotpatch_card_badge_pending),
+                            tone = BadgeTone.POSITIVE,
+                        )
+                    } else if (hotPatchState.updatableCount > 0) {
+                        StatusBadge(
+                            text = stringResource(R.string.hotpatch_card_badge_available),
+                            tone = BadgeTone.ACCENT,
+                        )
+                    }
+                }
+                val hotText = when {
+                    hotPatchState.pendingColdRestart -> stringResource(R.string.hotpatch_dialog_section_pending)
+                    hotPatchState.updatableCount > 0 -> stringResource(R.string.hotpatch_dialog_section_available, hotPatchState.updatableCount)
+                    else -> stringResource(R.string.hotpatch_dialog_section_ready)
+                }
+                Text(hotText, style = UiType.footer(compact), color = Palette.Text2)
+                hotPatchState.latestRemoteSummary?.let { summary ->
+                    Text(summary, style = UiType.footer(compact), color = Palette.Accent)
+                }
+                hotPatchState.notice?.let { note ->
+                    Text(note, style = UiType.footer(compact), color = if (hotPatchState.noticeWarn) Palette.Warn else Palette.Positive)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+
+        // 版本对比面板
         Column(
             Modifier
                 .fillMaxWidth()

@@ -48,4 +48,20 @@
     <string name="hotpatch_rescue_dialog_body">将删除本地全部已下载的 A/B 槽位补丁文件与缓存清单，回退到安装包自带的纯净主壳版本（不会清除你的投屏设置与配对记录）。重新打开应用后彻底生效。</string>
     <string name="hotpatch_rescue_dialog_confirm">确认重置</string>
     <string name="hotpatch_rescue_dialog_cancel">取消</string>
+    <string name="hotpatch_action_restart_now">立即重启生效</string>
+    <string name="hotpatch_action_update_all">一键热更新</string>
+    <string name="hotpatch_card_badge_available">可热更</string>
+    <string name="hotpatch_card_badge_pending">待重启</string>
+    <string name="hotpatch_card_badge_downloading">热更 %1$d%%</string>
+    <string name="hotpatch_card_sub_available">发现 %1$d 个模块热更（免覆盖安装）</string>
+    <string name="hotpatch_card_sub_pending">新热更已就绪，点此立即重启生效</string>
+    <string name="hotpatch_card_sub_downloading">正在热更 %1$s（%2$d%%）</string>
+    <string name="hotpatch_dialog_section_title">在线热更新（免覆盖安装 · 推荐）</string>
+    <string name="hotpatch_dialog_section_ready">当前主壳已内置 Ed25519 验签公钥，后续业务修复与协议优化均可通过热更秒级生效，无需反复系统覆盖安装。</string>
+    <string name="hotpatch_dialog_section_available">检测到 %1$d 个可热更新模块，下载校验通过后直接写入 A/B 槽位，零系统安装器弹窗。</string>
+    <string name="hotpatch_dialog_section_pending">新热更槽位已就绪，点击「立即重启生效」即可完成切换。</string>
+
+    <string name="settings_dynamic_icon_title">桌面图标随主题自动切换</string>
+    <string name="settings_dynamic_icon_summary">浅色用炫彩蓝图标，深色/夜间自动切换深邃蓝图标</string>
+    <string name="settings_dynamic_icon_hint">在返回车机桌面（且未处于投屏画面）时自动同步桌面图标，不影响当前界面与投屏。</string>
 </resources>

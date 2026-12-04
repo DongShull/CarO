@@ -1,14 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 通知栏小图标：单色，车机屏幕 + 手机两个圆角矩形（与应用图标同一个意思）。 -->
+<!-- 通知栏单色图标：新版双弧中心点品牌符号。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M3,6h11a1.5,1.5 0,0 1,1.5 1.5v8a1.5,1.5 0,0 1,-1.5 1.5h-11a1.5,1.5 0,0 1,-1.5 -1.5v-8a1.5,1.5 0,0 1,1.5 -1.5z" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M18,4h3a1.5,1.5 0,0 1,1.5 1.5v13a1.5,1.5 0,0 1,-1.5 1.5h-3a1.5,1.5 0,0 1,-1.5 -1.5v-13a1.5,1.5 0,0 1,1.5 -1.5z" />
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="1.28"
+        android:scaleY="1.28">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M334,167 A116,116 0 1,0 334,345"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="42" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M299,208 A64,64 0 1,0 299,304"
+            android:strokeAlpha="0.88"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="30" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M256,232 A24,24 0 1,0 256,280 A24,24 0 1,0 256,232 Z" />
+    </group>
 </vector>

@@ -24,6 +24,7 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
         UiScaleSetting(settings)
         ClaritySettingsSection()
         FullScreenSetting(settings)
+        DynamicLauncherIconSetting(settings)
     }
 }
 
@@ -78,5 +79,20 @@ internal fun FullScreenSetting(settings: AppSettings) {
     ) {
         on = it
         settings.fullScreen = it
+    }
+}
+
+/** 「桌面图标随主题切换」开关：深色/夜间自动显示深邃霓虹蓝图标，浅色/日间显示标准炫彩蓝图标，返回桌面生效。 */
+@Composable
+internal fun DynamicLauncherIconSetting(settings: AppSettings) {
+    var on by remember { mutableStateOf(settings.dynamicLauncherIcon) }
+    SwitchRow(
+        title = stringResource(R.string.settings_dynamic_icon_title),
+        summary = stringResource(R.string.settings_dynamic_icon_summary),
+        checked = on,
+        description = stringResource(R.string.settings_dynamic_icon_hint),
+    ) {
+        on = it
+        settings.dynamicLauncherIcon = it
     }
 }
