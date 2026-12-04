@@ -120,12 +120,12 @@ internal class ProjectionRegistry(app: OpenHcApp) {
         refreshSnapshots()
     }
 
-    /** 将车机当前昼夜状态实时同步到所有已编入的扩展协议后端（例如 CarPlay 夜间深色地图/界面）。 */
+    /** 将车机当前昼夜状态实时同步到全部已注册协议（内置 HiCar + CarPlay 等扩展协议）。 */
     fun setNightMode(night: Boolean) {
-        for (protocol in coordinator.extensionProtocols()) {
-            val ext = coordinator.backend(protocol.id) ?: continue
-            runCatching { ext.setNightMode(night) }
-                .onFailure { Log.w(TAG, "同步昼夜模式到扩展协议 ${protocol.id} 异常：${it.message}") }
+        for (protocol in coordinator.protocols()) {
+            val backend = coordinator.backend(protocol.id) ?: continue
+            runCatching { backend.setNightMode(night) }
+                .onFailure { Log.w(TAG, "同步昼夜模式到协议 ${protocol.id} 异常：${it.message}") }
         }
     }
 

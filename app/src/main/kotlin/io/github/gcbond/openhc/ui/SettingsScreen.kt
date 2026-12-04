@@ -422,6 +422,7 @@ private fun CategoryContent(
                 }
                 RestoreWifiSetting()
                 BydCallPopupSetting(settings)
+                BydClusterSongSetting(settings)
             }
         }
         SettingsCategory.STARTUP ->

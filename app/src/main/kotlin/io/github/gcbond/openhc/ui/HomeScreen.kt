@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -288,8 +289,13 @@ private fun HomeTopBar(
     }
     TopBar(
         start = {
-            AppMark()
-            PageTitle(stringResource(R.string.app_name))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                AppMark()
+                PageTitle(stringResource(R.string.app_name))
+            }
             if (showBadge) {
                 StatusBadge(badgeText, badgeTone)
             }

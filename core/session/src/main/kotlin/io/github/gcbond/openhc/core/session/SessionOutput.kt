@@ -206,6 +206,15 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "ProjectionPaused"
     }
 
+    /** 手机推送的当前媒体播放信息（歌名、歌手、播放状态），供比亚迪仪表盘等外部输出使用。 */
+    class MediaMetadataUpdated(
+        val title: String?,
+        val artist: String?,
+        val playing: Boolean,
+    ) : SessionEvent() {
+        override fun toString() = "MediaMetadataUpdated(hasTitle=${!title.isNullOrBlank()}, playing=$playing)"
+    }
+
     /** 不影响会话继续的信息：各层没处理的消息、被丢弃的数据、被忽略的请求等。[message] 可以直接写日志。 */
     class Diagnostic(val layer: SessionLayer, val message: String) : SessionEvent() {
         override fun toString() = "Diagnostic($layer: $message)"

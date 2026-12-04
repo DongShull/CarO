@@ -4,7 +4,7 @@ import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.util.Log
+import io.github.gcbond.openhc.platform.log.Log
 import com.shilapi.xcertplay.iap2.wire.Iap2Frame
 import io.github.gcbond.openhc.platform.bluetooth.CarBluetoothMusicDrop
 import java.util.concurrent.ArrayBlockingQueue
@@ -83,7 +83,7 @@ internal object BydBluetoothSuspend {
     fun isSuspendedByUs(context: Context): Boolean = false
 }
 
-/** 桥接到 CarO 跨协议蓝牙音乐防冲突组件（HiCar + CarPlay 共享一套配置与崩溃恢复日志）。 */
+/** 桥接到 CarO 跨协议蓝牙防冲突组件（HiCar + CarPlay 共享 A2DP+HFP 双断策略与崩溃恢复日志）。 */
 internal object CarMusicLinkDrop {
     fun start(
         context: Context,
@@ -94,6 +94,9 @@ internal object CarMusicLinkDrop {
         stillActive: () -> Boolean,
         log: (String) -> Unit = {},
     ) {
+        val dropCall = context.applicationContext
+            .getSharedPreferences("xcertplay_airplay", Context.MODE_PRIVATE)
+            .getBoolean("car_call_link_drop", false)
         CarBluetoothMusicDrop.start(
             context = context,
             owner = owner,
@@ -101,6 +104,8 @@ internal object CarMusicLinkDrop {
             audioMutedToCar = carBluetoothAudio,
             address = address,
             stillActive = stillActive,
+            dropCallLink = dropCall,
+            allowSingleConnectedFallback = address.isNullOrBlank(),
             log = log,
         )
     }

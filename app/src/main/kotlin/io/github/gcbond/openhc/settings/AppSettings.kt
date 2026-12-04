@@ -126,6 +126,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_HIDE_BYD_CALL_POPUP, false)
         set(value) = prefs.edit { putBoolean(KEY_HIDE_BYD_CALL_POPUP, value) }
 
+    /** 比亚迪原车仪表盘显示当前播放歌名（HiCar + CarPlay 双协议通用，需车机网络 ADB 授权，默认关）。 */
+    var bydClusterSong: Boolean
+        get() = prefs.getBoolean(KEY_BYD_CLUSTER_SONG, false)
+        set(value) = prefs.edit { putBoolean(KEY_BYD_CLUSTER_SONG, value) }
+
     companion object {
         const val THEME_AUTO = 0
         const val THEME_LIGHT = 1
@@ -147,5 +152,6 @@ class AppSettings(context: Context) {
         private const val KEY_REDACT_LOGS = "diagnostics_redact_logs"
         private const val KEY_DYNAMIC_LAUNCHER_ICON = "dynamic_launcher_icon"
         private const val KEY_HIDE_BYD_CALL_POPUP = "hide_byd_call_popup"
+        private const val KEY_BYD_CLUSTER_SONG = "byd_cluster_song"
     }
 }

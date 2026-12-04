@@ -11,7 +11,7 @@ import android.os.IBinder
 import android.os.Parcel
 import android.os.SystemClock
 import android.text.format.DateFormat
-import android.util.Log
+import io.github.gcbond.openhc.platform.log.Log
 import com.shilapi.xcertplay.iap2.wire.Iap2Frame
 import java.text.SimpleDateFormat
 import java.util.Date

@@ -185,4 +185,9 @@
     <string name="settings_byd_call_popup_ready">已通过网络 ADB 验证，投屏前台时自动生效。</string>
     <string name="settings_byd_call_popup_hidden">当前投屏前台正在屏蔽比亚迪原生来电浮窗。</string>
     <string name="settings_byd_call_popup_unsupported">这台车机系统版本低于 Android 10 或未安装比亚迪原生蓝牙电话组件，不支持此功能。</string>
+    <string name="settings_byd_song_title">比亚迪仪表盘显示当前歌名</string>
+    <string name="settings_byd_song_summary">同步当前播放歌名与歌手至仪表多媒体卡片（HiCar / CarPlay 通用，需网络 ADB）</string>
+    <string name="settings_byd_song_hint">复用本应用已授权的本机网络 ADB 钥匙，在 HiCar 或 CarPlay 播放音乐时将歌名与歌手同步至比亚迪原车仪表盘；退出投屏自动清空，未授权时自动跳过。</string>
+    <string name="settings_byd_song_confirm_text">开启后将复用本应用已授权的车机本机网络 ADB（127.0.0.1:5555），在 HiCar 或 CarPlay 播放音乐时将当前歌名与歌手写入比亚迪原车仪表多媒体卡片。\n\n• 仅同步媒体标题与播放状态，不改动其他车机设置；\n• 若此前已在车机点过「一律允许」，无需重复授权。</string>
+    <string name="settings_byd_song_ready">已通过网络 ADB 验证，播放音乐时自动同步至仪表盘。</string>
 </resources>

@@ -29,8 +29,8 @@ class AudioPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_ENABLED, value) }
 
     /**
-     * 投屏期间暂停车机蓝牙音乐（仅断开当前手机的 A2DP Sink 音频链路，保留 HFP 通话与蓝牙配对，投屏结束后自动恢复）。
-     * 比亚迪 DiLink 车机默认开启以消除双蓝牙抢焦点/自动暂停；其他车机默认关闭。
+     * 投屏期间暂停车机蓝牙（音乐与通话防冲突）：断开目标手机的车机蓝牙音频链路，保留蓝牙配对与下次自动回连，投屏结束后自动恢复。
+     * 比亚迪 DiLink 车机默认开启；其他车机默认关闭。
      */
     var dropCarBluetoothMusic: Boolean
         get() = if (prefs.contains(KEY_DROP_CAR_BT_MUSIC)) {
@@ -39,6 +39,14 @@ class AudioPreferences(context: Context) {
             io.github.gcbond.openhc.update.AppUpdater.isBydHeadUnit(appContext)
         }
         set(value) = prefs.edit { putBoolean(KEY_DROP_CAR_BT_MUSIC, value) }
+
+    /**
+     * 方案 A：在「投屏期间暂停车机蓝牙」开启且车机麦克风已授权时，同步断开目标手机的 HFP 蓝牙通话链路（profile 16），
+     * 彻底避免来电时车机原生蓝牙抢占 SCO 通话频道与弹出浮窗；投屏结束后自动重连恢复。默认开启。
+     */
+    var dropCarBluetoothCall: Boolean
+        get() = prefs.getBoolean(KEY_DROP_CAR_BT_CALL, true)
+        set(value) = prefs.edit { putBoolean(KEY_DROP_CAR_BT_CALL, value) }
 
     /** 向手机要的编码。默认 PCM；只有明确选过 AAC 才是 AAC。 */
     var codec: AudioCodec
@@ -158,6 +166,7 @@ class AudioPreferences(context: Context) {
         private const val FILE = "openhc-audio"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_DROP_CAR_BT_MUSIC = "drop_car_bt_music"
+        private const val KEY_DROP_CAR_BT_CALL = "drop_car_bt_call"
         private const val KEY_CODEC = "debug_codec"
         private const val KEY_TRANSPORT = "debug_transport"
         private const val KEY_UDP_PHONES = "udp_phones"

@@ -1,12 +1,16 @@
 package io.github.gcbond.openhc.core.dmsdp
 
 import io.github.gcbond.openhc.core.common.MalformedMessageException
+import io.github.gcbond.openhc.core.common.codec.JsonCodec
 import io.github.gcbond.openhc.core.dmsdp.audio.AudioStreamListener
 import io.github.gcbond.openhc.core.dmsdp.audio.CarAudioFocus
 import io.github.gcbond.openhc.core.dmsdp.audio.MicStreamListener
 import io.github.gcbond.openhc.core.dmsdp.audio.PhoneAudioFocus
 import io.github.gcbond.openhc.core.dmsdp.audio.PhoneStateMessages
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 import java.security.SecureRandom
 
 /**
@@ -309,6 +313,19 @@ class DmsdpSession(
         return out.list
     }
 
+    /**
+     * 向 HiCar 手机推送车机昼夜模式（控制通道 module 1，type 501，`{"dayNightMode":"day"|"night"}`）。
+     * 控制连接尚未加密或会话已结束时返回空列表，不抛异常。
+     */
+    fun sendDayNightMode(night: Boolean): List<DmsdpOutput> {
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val mode = if (night) "night" else "day"
+        val payload = """{"dayNightMode":"$mode"}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_DAY_NIGHT_MODE, payload, out)
+        return out.list
+    }
+
     // ---------------- 文件分享（需要配置 [DmsdpConfig.fileShare]）----------------
 
     /** 接受 [DmsdpEvent.FileOffered]：回手机 102，之后文件内容以事件交出。过期或已处理的请求忽略。 */
@@ -547,6 +564,10 @@ class DmsdpSession(
             // 通话 / 语音助手状态：正常走 module 1，module 4 上同样的 type 也认（放在焦点消息前面）。
             speaker != null && PhoneStateMessages.accepts(record.module, record.type) ->
                 audioQuietly(out) { speaker.onPhoneState(record.module, record.type, record.data, out) }
+            (record.module == PhoneStateMessages.MODULE_CONTROL || record.module == PhoneAudioFocus.MODULE_AUDIO) &&
+                record.type == TYPE_MEDIA_METADATA ->
+                parseMediaMetadata(record.data)?.let { out.event(it) }
+                    ?: out.event(DmsdpEvent.UnhandledDeviceData(record.module, record.type, record.data))
             speaker != null && record.module == PhoneAudioFocus.MODULE_AUDIO ->
                 audioQuietly(out) { speaker.onFocusRecord(record.type, record.data, nowMillis, out) }
             record.module == MODULE_MANAGEMENT && record.type == TYPE_MANAGEMENT && files != null -> {
@@ -596,6 +617,29 @@ class DmsdpSession(
     private fun sendRecord(module: Long, type: Int, data: ByteArray, out: Outputs) {
         val record = DeviceRecords.encode(module, type, data)
         out.send(DmsdpChannel.CONTROL, sealControlFrame(record))
+    }
+
+    private fun parseMediaMetadata(data: ByteArray): DmsdpEvent.MediaMetadataUpdated? {
+        val root = try {
+            JsonCodec.parseObject(String(data, Charsets.UTF_8), "媒体元数据")
+        } catch (_: MalformedMessageException) {
+            return null
+        }
+        val nested = (root["MediaData"] as? JsonObject) ?: (root["mediaData"] as? JsonObject) ?: root
+        fun str(vararg keys: String): String? = keys.firstNotNullOfOrNull { k ->
+            (nested[k] as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        val title = str("Name", "name", "Title", "title", "songName", "mediaTitle")
+        val artist = str("Artist", "artist", "Singer", "singer", "Author", "author")
+        val statusPrim = listOf("Status", "status", "PlayState", "playState", "isPlaying")
+            .firstNotNullOfOrNull { nested[it] as? JsonPrimitive }
+        val playing = when {
+            statusPrim == null -> !title.isNullOrEmpty()
+            statusPrim.booleanOrNull != null -> statusPrim.booleanOrNull == true
+            statusPrim.intOrNull != null -> statusPrim.intOrNull == 1 || statusPrim.intOrNull == 3
+            else -> statusPrim.content.equals("playing", ignoreCase = true) || statusPrim.content == "1"
+        }
+        return DmsdpEvent.MediaMetadataUpdated(title, artist, playing)
     }
 
     private fun sealControlFrame(plain: ByteArray): ByteArray {
@@ -677,6 +721,8 @@ class DmsdpSession(
         /** 文件分享等管理消息：设备记录 module 1 / type 17。 */
         const val MODULE_MANAGEMENT = 1L
         const val TYPE_MANAGEMENT = 17
+        const val TYPE_DAY_NIGHT_MODE = 501
+        const val TYPE_MEDIA_METADATA = 507
 
         /** 1～5 位 ASCII 数字、值在 1～65535 之间的端口。 */
         fun parsePort(text: String?): Int? {

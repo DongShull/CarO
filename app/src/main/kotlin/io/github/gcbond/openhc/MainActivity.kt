@@ -320,6 +320,8 @@ class MainActivity : ComponentActivity() {
                 mediaKeysEnabled = keyPrefs.anyEnabled,
                 nightMode = Palette.dark,
                 dropCarBluetoothMusic = audioPrefs.dropCarBluetoothMusic,
+                dropCarBluetoothCall = audioPrefs.dropCarBluetoothCall,
+                bydClusterSong = settings.bydClusterSong,
             ),
         )
         Log.i(
@@ -419,6 +421,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         activityForeground = false
         (application as OpenHcApp).bydCallPopupIfCreated?.update(this, foregroundProjecting = false) { false }
+        io.github.gcbond.openhc.diagnostics.LogRecorder.syncArchiveNowAsync()
         runCatching { unregisterReceiver(bydHangupReceiver) }
         unregisterReceiver(themeClockReceiver)
         unregisterReceiver(usbAttached)

@@ -23,17 +23,32 @@ internal object DiagnosticsLogPipeline {
         val isConnectionProtocol: Boolean,
     )
 
-    /** 单行日志经过通道归类、中文解析与双版本（脱敏/原始）渲染后的结构。 */
+    /** 自动识别的异常严重程度（不仅按日志级别 W/E/F/A，还自动识别内容中的异常/超时/失败/崩溃/断连信号）。 */
+    enum class AnomalyLevel { NONE, WARN, ERROR }
+
+    /** 单行日志经过通道归类、中文解析、异常识别与双版本（脱敏/原始）渲染后的结构。 */
     data class ParsedLine(
         val channelId: String,
         val channelBadge: String,
         val kind: DiagnosticsReport.LineKind,
         val redactedFormatted: String,
         val rawFormatted: String,
+        val anomaly: AnomalyLevel = AnomalyLevel.NONE,
     ) {
         val isConnectionLog: Boolean get() = channelId != CHANNEL_APP
+        val isAnomaly: Boolean get() = anomaly != AnomalyLevel.NONE
 
         fun formatted(redact: Boolean): String = if (redact) redactedFormatted else rawFormatted
+
+        /** 用于时间段自动落盘文件的行格式：异常行自动加注【异常】/【严重异常】标签便于快速检索。 */
+        fun archivedLine(redact: Boolean): String {
+            val base = formatted(redact)
+            return when (anomaly) {
+                AnomalyLevel.ERROR -> "【严重异常】$base"
+                AnomalyLevel.WARN -> "【异常】$base"
+                AnomalyLevel.NONE -> base
+            }
+        }
     }
 
     /** 根据已注册协议列表动态生成筛选按钮顺序：全部 → App → HiCar → CarPlay →（未来 CarLink 等）。 */
@@ -63,11 +78,17 @@ internal object DiagnosticsLogPipeline {
         profiles: List<ProjectionLogProfile>,
         customTranslator: ((channelId: String, tag: String, message: String) -> String?)? = null,
     ): ParsedLine {
-        val kind = DiagnosticsReport.classifyLine(rawLine)
+        val baseKind = DiagnosticsReport.classifyLine(rawLine)
         val parts = splitThreadtime(rawLine)
         if (parts == null) {
             val translated = translateNonThreadtime(rawLine)
             val channel = detectExplicitChannel(rawLine, profiles)
+            val anomaly = detectAnomaly(level = null, rawLine = rawLine, message = translated)
+            val kind = if (anomaly != AnomalyLevel.NONE && baseKind == DiagnosticsReport.LineKind.NORMAL) {
+                DiagnosticsReport.LineKind.WARN
+            } else {
+                baseKind
+            }
             val tagged = if (rawLine.startsWith("===== ") && rawLine.endsWith(" =====")) {
                 translated
             } else {
@@ -79,6 +100,7 @@ internal object DiagnosticsLogPipeline {
                 kind = kind,
                 redactedFormatted = redactSensitive(tagged),
                 rawFormatted = tagged,
+                anomaly = anomaly,
             )
         }
 
@@ -86,6 +108,12 @@ internal object DiagnosticsLogPipeline {
         val cleanMsg = stripDuplicateBadge(parts.message, channelBadge)
         val customZh = customTranslator?.invoke(channelId, parts.tag, cleanMsg)?.takeIf { it.isNotBlank() }
         val localizedMsg = customZh ?: translateMessage(parts.tag, cleanMsg)
+        val anomaly = detectAnomaly(level = parts.level, rawLine = rawLine, message = "$cleanMsg $localizedMsg")
+        val kind = if (anomaly != AnomalyLevel.NONE && baseKind == DiagnosticsReport.LineKind.NORMAL) {
+            DiagnosticsReport.LineKind.WARN
+        } else {
+            baseKind
+        }
         val tagNote = if (parts.tag.startsWith("OpenHC", ignoreCase = true) ||
             parts.tag.startsWith("xcertplay", ignoreCase = true) ||
             parts.tag.startsWith("DiPlay", ignoreCase = true)
@@ -102,6 +130,7 @@ internal object DiagnosticsLogPipeline {
             kind = kind,
             redactedFormatted = redactedFormatted,
             rawFormatted = rawFormatted,
+            anomaly = anomaly,
         )
     }
 
@@ -338,6 +367,56 @@ internal object DiagnosticsLogPipeline {
             return "AirPlay 回复应答：状态码 $status（序号 $cseq）"
         }
 
+        // CarPlay 会话生命周期 / 指令 / 设备信息 / 音频
+        if (m.startsWith("AirPlay session active", ignoreCase = true)) {
+            return "AirPlay 会话已激活（$m）"
+        }
+        if (m.startsWith("AirPlay session ended", ignoreCase = true)) {
+            return "AirPlay 会话已结束（$m）"
+        }
+        if (m.startsWith("AirPlay device info", ignoreCase = true)) {
+            return "收到 iPhone 设备信息（$m）"
+        }
+        if (m.startsWith("AirPlay command type=", ignoreCase = true)) {
+            val cmd = Regex("""type=([^\s]+)""").find(m)?.groupValues?.get(1) ?: ""
+            return "收到 AirPlay 控制命令：$cmd"
+        }
+        if (m.startsWith("AirPlay transport error:", ignoreCase = true)) {
+            return "AirPlay 传输异常：${m.substringAfter(':').trim()}"
+        }
+        if (m.contains("audio focus", ignoreCase = true)) {
+            val lowered = m.lowercase(Locale.ROOT)
+            return when {
+                "loss_transient_can_duck" in lowered -> "音频焦点：暂时压低音量（其他应用播报中）"
+                "loss_transient" in lowered -> "音频焦点：暂时失去焦点（已暂停或让出声音）"
+                "loss" in lowered -> "音频焦点：失去焦点（被车机其他音源接管）"
+                "gain" in lowered -> "音频焦点：已获得播放焦点"
+                "abandon" in lowered -> "音频焦点：已释放音频焦点"
+                else -> "音频焦点变化：$m"
+            }
+        }
+        if (m.contains("Bluetooth", ignoreCase = true) && m.contains("connect", ignoreCase = true)) {
+            if (m.contains("failed", ignoreCase = true) || m.contains("error", ignoreCase = true)) {
+                return "蓝牙连接失败：$m"
+            }
+            if (m.contains("disconnect", ignoreCase = true)) {
+                return "蓝牙连接已断开：$m"
+            }
+            if (m.contains("connected", ignoreCase = true)) {
+                return "蓝牙连接已建立：$m"
+            }
+        }
+        if (m.contains("LocalOnlyHotspot", ignoreCase = true) || m.contains("Wi-Fi P2P", ignoreCase = true)) {
+            when {
+                m.contains("failed", ignoreCase = true) || m.contains("error", ignoreCase = true) ->
+                    return "无线热点/直连启动失败：$m"
+                m.contains("started", ignoreCase = true) || m.contains("ready", ignoreCase = true) ->
+                    return "无线热点/直连已就绪：$m"
+                m.contains("stopped", ignoreCase = true) || m.contains("closed", ignoreCase = true) ->
+                    return "无线热点/直连已关闭：$m"
+            }
+        }
+
         // CarPlay 阶段诊断
         CARPLAY_STAGE.find(m)?.let { r ->
             val stage = r.groupValues[1]
@@ -363,6 +442,27 @@ internal object DiagnosticsLogPipeline {
     }
 
     private fun translateSystemMessage(tag: String, m: String): String? {
+        if (m.contains("OutOfMemoryError", ignoreCase = true)) {
+            return "【严重】内存不足异常（OutOfMemoryError）：$m"
+        }
+        if (m.contains("SecurityException", ignoreCase = true)) {
+            return "系统权限拒绝（SecurityException）：$m"
+        }
+        if (m.contains("IllegalStateException", ignoreCase = true)) {
+            return "组件状态异常（IllegalStateException）：$m"
+        }
+        if (m.contains("NullPointerException", ignoreCase = true)) {
+            return "空指针异常（NullPointerException）：$m"
+        }
+        if (m.contains("ConnectException", ignoreCase = true) || m.contains("Connection refused", ignoreCase = true)) {
+            return "网络连接被拒绝（Connection refused）"
+        }
+        if (m.contains("CodecException", ignoreCase = true) || (tag.contains("MediaCodec", ignoreCase = true) && m.contains("error", ignoreCase = true))) {
+            return "硬件解码器异常（MediaCodec）：$m"
+        }
+        if (tag.contains("AudioTrack", ignoreCase = true) && (m.contains("error", ignoreCase = true) || m.contains("fail", ignoreCase = true))) {
+            return "车机音轨播放异常（AudioTrack）：$m"
+        }
         if (m.startsWith("FATAL EXCEPTION:", ignoreCase = true)) {
             val thread = m.substringAfter(':').trim()
             return "【致命崩溃】线程 $thread 发生未捕获异常"
@@ -405,6 +505,26 @@ internal object DiagnosticsLogPipeline {
             return if (latency != null) "系统音频输出延迟查询：${latency}ms" else null
         }
         return null
+    }
+
+    /**
+     * 自动识别异常日志：
+     * - 级别 E / F / A 直接标为 [AnomalyLevel.ERROR]，W 标为 [AnomalyLevel.WARN]；
+     * - 即使日志级别为 I/D，只要内容命中崩溃、异常类名、断流、超时、拒绝、无声、黑屏、ADB/解码/音频失败等关键词，
+     *   也会自动识别为异常（同时排除明确无害的 0 异常 / 未发现异常 汇总句）。
+     */
+    fun detectAnomaly(level: Char?, rawLine: String, message: String): AnomalyLevel {
+        if (rawLine.startsWith("===== ") && rawLine.endsWith(" =====")) {
+            return if ("丢了" in rawLine || "退出了" in rawLine || "崩溃" in rawLine) AnomalyLevel.WARN else AnomalyLevel.NONE
+        }
+        if (level == 'E' || level == 'F' || level == 'A') return AnomalyLevel.ERROR
+        if (BENIGN_ANOMALY_PHRASES.any { message.contains(it, ignoreCase = true) }) {
+            return if (level == 'W') AnomalyLevel.WARN else AnomalyLevel.NONE
+        }
+        if (CRITICAL_ANOMALY_PATTERN.containsMatchIn(message)) return AnomalyLevel.ERROR
+        if (level == 'W') return AnomalyLevel.WARN
+        if (WARN_ANOMALY_PATTERN.containsMatchIn(message)) return AnomalyLevel.WARN
+        return AnomalyLevel.NONE
     }
 
     private fun translateNonThreadtime(line: String): String = when {
@@ -473,4 +593,27 @@ internal object DiagnosticsLogPipeline {
     private val IPV6 = Regex("""(?<![0-9A-Fa-f:])(?:fe80|fc[0-9a-fA-F]{2}|fd[0-9a-fA-F]{2}|2[0-9a-fA-F]{3})::[0-9A-Fa-f:]+(?![0-9A-Fa-f:])""", RegexOption.IGNORE_CASE)
     private val GEO_COORD = Regex("""((?:lat|lon|latitude|longitude|纬度|经度)\s*[:=：]\s*)-?\d{1,3}\.\d{3,}""", RegexOption.IGNORE_CASE)
     private val CN_MOBILE = Regex("""(?<!\d)1[3-9]\d{9}(?!\d)""")
+    private val BENIGN_ANOMALY_PHRASES = listOf(
+        "未发现异常",
+        "无异常",
+        "异常 0 条",
+        "0 条异常",
+        "error=null",
+        "error=0",
+        "errors=0",
+        "failed=0",
+        "rejected=0",
+        "unanswered=0",
+        "isfailure=false",
+        "no error",
+        "失败次数=0",
+    )
+    private val CRITICAL_ANOMALY_PATTERN = Regex(
+        """FATAL EXCEPTION|Fatal signal|OutOfMemoryError|NullPointerException|IllegalStateException|SecurityException|CodecException|【致命崩溃】|未捕获异常|崩溃""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val WARN_ANOMALY_PATTERN = Regex(
+        """SocketException|SocketTimeoutException|ConnectException|IOException|Broken pipe|Connection reset|Connection refused|timed out|timeout|refused|rejected|denied|The surface has been released|BufferQueue has been abandoned|err -\d+|失败|异常|超时|断流|黑屏|无声|被拒绝|丢了\s*\d+\s*行""",
+        RegexOption.IGNORE_CASE,
+    )
 }

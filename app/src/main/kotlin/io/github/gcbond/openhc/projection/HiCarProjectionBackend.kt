@@ -83,6 +83,11 @@ internal class HiCarProjectionBackend(private val app: OpenHcApp) : ProjectionBa
         app.connectionIfCreated?.stop()
     }
 
+    override fun setNightMode(night: Boolean) {
+        app.wirelessIfCreated?.setNightMode(night)
+        app.connectionIfCreated?.setNightMode(night)
+    }
+
     override fun sendInput(input: ProjectionInput) {
         val hisight = input.toHiSightInput()
         val wireless = app.wirelessIfCreated

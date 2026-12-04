@@ -48,4 +48,12 @@
     <string name="settings_diag_redact_cd_on">日志脱敏已开启，点击切换为原始日志</string>
     <string name="settings_diag_redact_cd_off">当前显示原始日志，点击开启关键信息脱敏</string>
     <string name="settings_diag_channel_count">%1$s (%2$d)</string>
+    <string name="settings_diag_archive_title">自动按时间段落盘</string>
+    <string name="settings_diag_archive_badge_ok">运行正常</string>
+    <string name="settings_diag_archive_badge_anomaly">识别异常 %1$d 条</string>
+    <string name="settings_diag_archive_path">自动保存到：%1$s/%2$s</string>
+    <string name="settings_diag_archive_hint">从应用启动起全量收集 App / HiCar / CarPlay 日志并自动转中文、在顶部汇总识别到的异常，无需手动导出，直接打开文件管理即可拷贝。</string>
+    <string name="settings_diag_archive_sync_now">立即落盘</string>
+    <string name="settings_diag_archive_syncing">写入中…</string>
+    <string name="settings_diag_archive_synced">最新运行日志已同步落盘，可直接打开文件管理查看</string>
 </resources>

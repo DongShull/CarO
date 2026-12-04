@@ -95,6 +95,9 @@ internal interface DmsdpLayer {
 
     /** 把车机这边的音频焦点变化告诉手机。 */
     fun sendAudioFocus(change: CarAudioFocus): List<DmsdpOutput> = emptyList()
+
+    /** 把车机昼夜模式同步给 HiCar 手机（module 1 / type 501）。 */
+    fun sendDayNightMode(night: Boolean): List<DmsdpOutput> = emptyList()
 }
 
 internal interface HiSightLayer {
@@ -151,6 +154,7 @@ internal class ProductionLayers(
             override fun sendMicAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long) =
                 session.sendMicAudio(data, offset, length, nowMillis)
             override fun sendAudioFocus(change: CarAudioFocus) = session.sendAudioFocus(change)
+            override fun sendDayNightMode(night: Boolean) = session.sendDayNightMode(night)
         }
     }
 

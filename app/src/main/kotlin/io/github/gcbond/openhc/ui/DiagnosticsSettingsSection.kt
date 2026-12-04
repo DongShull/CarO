@@ -73,6 +73,7 @@ import io.github.gcbond.openhc.diagnostics.DiagnosticsReport
 import io.github.gcbond.openhc.diagnostics.LanShareState
 import io.github.gcbond.openhc.diagnostics.LiveLogBuffer
 import io.github.gcbond.openhc.diagnostics.LogRecorder
+import io.github.gcbond.openhc.diagnostics.SessionLogArchiver
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.projection.HiCarProjectionBackend
 import io.github.gcbond.openhc.settings.AppSettings
@@ -89,7 +90,86 @@ import java.util.Locale
 @Composable
 internal fun DiagnosticsSettingsSection() {
     SettingsGroup(stringResource(R.string.settings_group_diagnostics)) {
+        AutoArchiveLogRow()
         LiveLogRow()
+    }
+}
+
+/** 自动按使用时间段落盘状态栏：无需手动导出，展示落盘路径、当前时间段文件名与自动识别异常计数。 */
+@Composable
+private fun AutoArchiveLogRow() {
+    val context = LocalContext.current
+    val archive by SessionLogArchiver.status.collectAsState()
+    var syncing by remember { mutableStateOf(false) }
+    val syncDoneText = stringResource(R.string.settings_diag_archive_synced)
+    val noFileManagerText = stringResource(R.string.update_no_file_manager, archive.directoryLabel)
+    GroupRow(spacing = 6.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RowTitle(stringResource(R.string.settings_diag_archive_title))
+                    if (archive.anomalyCount > 0) {
+                        StatusBadge(
+                            stringResource(R.string.settings_diag_archive_badge_anomaly, archive.anomalyCount),
+                            BadgeTone.WARN,
+                        )
+                    } else {
+                        StatusBadge(
+                            stringResource(R.string.settings_diag_archive_badge_ok),
+                            BadgeTone.POSITIVE,
+                        )
+                    }
+                }
+                RowDescription(
+                    text = stringResource(
+                        R.string.settings_diag_archive_path,
+                        archive.directoryLabel,
+                        archive.currentFileName.ifEmpty { "CarO_运行日志.txt" },
+                    ),
+                    modifier = Modifier.padding(top = 4.dp),
+                    color = Palette.Text2,
+                )
+                RowDescription(
+                    text = stringResource(R.string.settings_diag_archive_hint),
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton(
+                    text = stringResource(if (syncing) R.string.settings_diag_archive_syncing else R.string.settings_diag_archive_sync_now),
+                    enabled = !syncing,
+                    onClick = {
+                        syncing = true
+                        val main = Handler(Looper.getMainLooper())
+                        Thread({
+                            LogRecorder.flush()
+                            SessionLogArchiver.syncNow()
+                            main.post {
+                                syncing = false
+                                Toast.makeText(context, syncDoneText, Toast.LENGTH_SHORT).show()
+                            }
+                        }, "OpenHC-ManualArchiveSync").apply { isDaemon = true }.start()
+                    },
+                )
+                ActionButton(
+                    text = stringResource(R.string.settings_diag_open_files),
+                    kind = ActionKind.PRIMARY,
+                    onClick = {
+                        LogRecorder.syncArchiveNowAsync()
+                        if (!SystemIntents.openFileManager(context)) {
+                            Toast.makeText(context, noFileManagerText, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                )
+            }
+        }
     }
 }
 

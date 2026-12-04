@@ -60,6 +60,7 @@ internal fun AudioSettingsSection() {
     val prefs = remember(context) { AudioPreferences(context) }
     var enabled by remember { mutableStateOf(prefs.enabled) }
     var dropBtMusic by remember { mutableStateOf(prefs.dropCarBluetoothMusic) }
+    var dropBtCall by remember { mutableStateOf(prefs.dropCarBluetoothCall) }
     var delay by remember { mutableIntStateOf(prefs.delayMillis) }
     var navigationStream by remember { mutableIntStateOf(prefs.navigationStream) }
     var mediaStream by remember { mutableIntStateOf(prefs.mediaStream) }
@@ -93,6 +94,17 @@ internal fun AudioSettingsSection() {
             title = stringResource(R.string.settings_audio_advanced_title),
             summary = stringResource(R.string.settings_audio_advanced_summary, delayLabel, navLabel, mediaLabel),
         ) {
+            if (dropBtMusic) {
+                SwitchRow(
+                    title = stringResource(R.string.settings_audio_drop_bt_call),
+                    summary = stringResource(R.string.settings_audio_drop_bt_call_summary),
+                    checked = dropBtCall,
+                    description = stringResource(R.string.settings_audio_drop_bt_call_hint),
+                ) {
+                    dropBtCall = it
+                    prefs.dropCarBluetoothCall = it
+                }
+            }
             // 声音总开关关闭时柔和降权下方播放参数，提示当前不经车机发声（仍保留预览与预设修改能力）。
             Column(Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.48f)) {
                 ChoiceRow(

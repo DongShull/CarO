@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
 import io.github.gcbond.openhc.byd.BydCallPopupController
+import io.github.gcbond.openhc.byd.BydClusterSongController
 import io.github.gcbond.openhc.connection.ConnectionController
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.diagnostics.LogRecorder
@@ -77,6 +78,7 @@ class OpenHcApp : Application() {
     private val scanPauseLazy = lazy { createScanPause(this) }
     private val carHotspotAutoLazy = lazy { createCarHotspotAuto(this) }
     private val bydCallPopupLazy = lazy { BydCallPopupController(this) }
+    private val bydClusterSongLazy = lazy { BydClusterSongController(this) }
 
     /** 「连接时暂停车机 WiFi 扫描」（可选，默认关）。 */
     internal val scanPause: ScanPause by scanPauseLazy
@@ -90,6 +92,11 @@ class OpenHcApp : Application() {
     internal val bydCallPopup: BydCallPopupController by bydCallPopupLazy
     internal val bydCallPopupIfCreated: BydCallPopupController?
         get() = if (bydCallPopupLazy.isInitialized()) bydCallPopup else null
+
+    /** 「比亚迪仪表盘显示当前歌名」（HiCar + CarPlay 通用，可选网络 ADB，默认关）。 */
+    internal val bydClusterSong: BydClusterSongController by bydClusterSongLazy
+    internal val bydClusterSongIfCreated: BydClusterSongController?
+        get() = if (bydClusterSongLazy.isInitialized()) bydClusterSong else null
 
     /** 本应用有没有界面在前台。 */
     internal val uiVisibility = UiVisibility()

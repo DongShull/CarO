@@ -26,6 +26,7 @@ import io.github.gcbond.openhc.core.session.SocketRunner
 import io.github.gcbond.openhc.core.session.VideoParameters
 import io.github.gcbond.openhc.input.MediaKeys
 import io.github.gcbond.openhc.input.TouchInputCoalescer
+import io.github.gcbond.openhc.platform.bluetooth.CarBluetoothMusicDrop
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.media.VideoDecoder
 import io.github.gcbond.openhc.platform.net.VpnConsent
@@ -223,6 +224,16 @@ class ConnectionController(context: Context) {
         gate.disarm()
         connectionWanted = true
         beginAttempt()
+    }
+
+    /** 向正在进行的 HiCar 有线会话实时同步车机昼夜模式（module 1 / type 501）。 */
+    fun setNightMode(night: Boolean) {
+        val current = inputTarget ?: return
+        if (current.tearingDown || current.finished) return
+        current.runner.submit {
+            runCatching { current.session.sendDayNightMode(night) }.getOrElse { emptyList() }
+        }
+        Log.i(TAG, "[${current.id}] 同步车机昼夜模式到 HiCar 有线会话：${if (night) "夜间" else "日间"}")
     }
 
     /**
@@ -546,6 +557,20 @@ class ConnectionController(context: Context) {
         apply(ConnectionSignal.Session(event))
         when (event) {
             is SessionEvent.ControlListening -> startWired(current, event.port)
+            is SessionEvent.VideoStarted -> {
+                val audioPrefs = AudioPreferences(app)
+                val dropCall = audioPrefs.dropCarBluetoothCall && audioPrefs.micEnabled && MicPermission.granted(app)
+                CarBluetoothMusicDrop.start(
+                    context = app,
+                    owner = current,
+                    enabled = audioPrefs.dropCarBluetoothMusic,
+                    audioMutedToCar = !audioPrefs.enabled,
+                    address = null,
+                    stillActive = { attempt === current && !current.finished && !current.tearingDown },
+                    dropCallLink = dropCall,
+                    allowSingleConnectedFallback = true,
+                )
+            }
             is SessionEvent.VideoNegotiated -> {
                 current.touchNegotiated = event.video.touchInput
                 current.keyNegotiated = event.video.keyInput
@@ -556,7 +581,20 @@ class ConnectionController(context: Context) {
                 current.inputReady = current.touchNegotiated && !current.tearingDown
                 if (current.keyNegotiated && !current.tearingDown) MediaKeys.ready(app, current.keys)
             }
-            is SessionEvent.DeviceSessionReady -> CarHome.onDeviceSessionReady()
+            is SessionEvent.DeviceSessionReady -> {
+                CarHome.onDeviceSessionReady()
+                val dark = io.github.gcbond.openhc.ui.Palette.dark
+                current.runner.submit {
+                    runCatching { current.session.sendDayNightMode(dark) }.getOrElse { emptyList() }
+                }
+                Log.i(TAG, "[${current.id}] HiCar 有线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}")
+            }
+            is SessionEvent.MediaMetadataUpdated -> {
+                val appInst = app as? io.github.gcbond.openhc.OpenHcApp
+                if (appInst != null && AppSettings(app).bydClusterSong) {
+                    appInst.bydClusterSong.onMetadata(event.title, event.artist, event.playing)
+                }
+            }
             SessionEvent.ProjectionPaused -> CarHome.onProjectionPaused("有线 #${current.id}")
             is SessionEvent.Ended -> if (current.tearingDown) maybeFinish(current) else teardown(current)
             else -> Unit
@@ -697,6 +735,8 @@ class ConnectionController(context: Context) {
         if (current.finished || !current.tearingDown || !current.runner.isTerminated) return
         if (current.wired != null && !current.wiredEnded) return
         current.finished = true
+        CarBluetoothMusicDrop.stop(app, owner = current)
+        (app as? io.github.gcbond.openhc.OpenHcApp)?.bydClusterSongIfCreated?.clear()
         current.wiredDrainStop?.let(handler::removeCallbacks)
         current.wiredStopTimeout?.let(handler::removeCallbacks)
         current.wiredDrainStop = null

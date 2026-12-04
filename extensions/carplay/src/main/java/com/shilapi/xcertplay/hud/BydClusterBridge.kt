@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.text.format.DateFormat
-import android.util.Log
+import io.github.gcbond.openhc.platform.log.Log
 import com.shilapi.xcertplay.iap2.wire.Iap2Frame
 import java.text.SimpleDateFormat
 import java.util.Date

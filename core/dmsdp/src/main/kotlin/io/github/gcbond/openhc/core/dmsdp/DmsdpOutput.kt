@@ -263,6 +263,15 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "AudioNote($message)"
     }
 
+    /** 手机发来的当前媒体播放元数据（module 1 / 4，type 507）：歌名、歌手与播放态（不含敏感设备标识）。 */
+    class MediaMetadataUpdated(
+        val title: String?,
+        val artist: String?,
+        val playing: Boolean,
+    ) : DmsdpEvent() {
+        override fun toString() = "MediaMetadataUpdated(hasTitle=${!title.isNullOrBlank()}, playing=$playing)"
+    }
+
     // ---------- 文件分享 ----------
 
     /** 手机确认支持文件分享（管理消息 cmdId 9）。 */

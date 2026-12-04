@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 无底透明深色品牌符号（API 23 兜底，API 24+ 自动使用渐变版，无背景方块）。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp"
+    android:width="42dp"
     android:height="48dp"
-    android:viewportWidth="284"
-    android:viewportHeight="284">
+    android:viewportWidth="244"
+    android:viewportHeight="280">
     <group
-        android:translateX="-95"
-        android:translateY="-114">
+        android:translateX="-115"
+        android:translateY="-116">
         <path
             android:fillColor="#00000000"
             android:pathData="M334,167 A116,116 0 1,0 334,345"

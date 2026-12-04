@@ -140,13 +140,6 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 note = BydOutputSettings.receiverSummary(appContext),
                 noteWarn = false,
             ),
-            ProjectionToggleOption(
-                id = TOGGLE_BYD_CLUSTER_SONG,
-                title = "比亚迪仪表盘显示当前歌名",
-                summary = "将 CarPlay 歌名与歌手同步到仪表多媒体卡片（需网络 ADB）",
-                description = "可选增强：共用本应用已授权的本机网络 ADB 钥匙，仅在车机已开启并授权网络 ADB 时生效；未授权时自动静默跳过。",
-                checked = BydOutputSettings.clusterSong(appContext),
-            ),
         )
     }
 
@@ -196,10 +189,17 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
 
     override fun updateSessionOptions(options: ProjectionSessionOptions) {
         sessionOptions = options
+        val micGranted = options.micEnabled && ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
         appContext.getSharedPreferences(CARPLAY_AIRPLAY_PREFS, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_CAR_MUSIC_LINK_DROP, options.dropCarBluetoothMusic)
+            .putBoolean(KEY_CAR_CALL_LINK_DROP, options.dropCarBluetoothCall && micGranted)
             .apply()
+        BydOutputSettings.setClusterSong(appContext, options.bydClusterSong)
+        BydNavigationOutputs.clusterSongChanged(options.bydClusterSong)
     }
 
     override fun setNightMode(night: Boolean) {
@@ -644,6 +644,7 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         private const val TAG = "OpenHC-CarPlay"
         private const val CARPLAY_AIRPLAY_PREFS = "xcertplay_airplay"
         private const val KEY_CAR_MUSIC_LINK_DROP = "car_music_link_drop"
+        private const val KEY_CAR_CALL_LINK_DROP = "car_call_link_drop"
         private const val TOGGLE_BYD_NAV_OUTPUT = "byd_nav_output"
         private const val TOGGLE_BYD_CLUSTER_SONG = "byd_cluster_song"
         private const val MAIN_SCREEN_TYPE = 110
@@ -657,6 +658,10 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 "OpenHC-CarPlay",
                 "xcertplay",
                 "DiPlay",
+                "CarPlay",
+                "AirPlay",
+                "Iap2",
+                "AndroidMediaSink",
                 "Ch341UsbHost",
             ),
         )

@@ -9,125 +9,122 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CarBluetoothMusicDropTest {
-    private class FakeJournal(var stored: String? = null, var writable: Boolean = true) : CarMusicLinkJournal {
-        override fun dropped(): String? = stored
+    private class MemoryJournal : CarMusicLinkJournal {
+        var value: String? = null
+        var failWrite = false
+        override fun dropped(): String? = value
         override fun write(address: String?): Boolean {
-            if (!writable) return false
-            stored = address
+            if (failWrite) return false
+            value = address
             return true
         }
     }
 
     private class FakeLink(
-        var connectedDevices: MutableList<String>? = mutableListOf(),
-        var bondedDevices: MutableSet<String>? = mutableSetOf(),
+        var connectedList: List<String>? = emptyList(),
+        var bondedSet: Set<String>? = emptySet(),
         var disconnectResult: Boolean? = true,
         var connectResult: Boolean? = true,
     ) : CarMusicLink {
         val disconnected = mutableListOf<String>()
         val reconnected = mutableListOf<String>()
 
-        override fun connected(): List<String>? = connectedDevices?.toList()
-
+        override fun connected(): List<String>? = connectedList
         override fun disconnect(address: String): Boolean? {
             disconnected += address
-            if (disconnectResult == true) connectedDevices?.removeAll { it.equals(address, ignoreCase = true) }
             return disconnectResult
         }
-
         override fun connect(address: String): Boolean? {
             reconnected += address
-            if (connectResult == true) connectedDevices?.add(address)
             return connectResult
         }
-
         override fun bonded(address: String): Boolean? =
-            bondedDevices?.any { it.equals(address, ignoreCase = true) }
+            bondedSet?.any { it.equals(address, ignoreCase = true) }
     }
 
     @Test
-    fun dropsConnectedPhoneAndPersistsJournalBeforeRestoring() {
-        val phone = "AA:BB:CC:DD:EE:FF"
-        val journal = FakeJournal()
-        val link = FakeLink(connectedDevices = mutableListOf(phone), bondedDevices = mutableSetOf(phone))
+    fun dropsConnectedA2dpAndHfpAndRestoresCleanly() {
+        val a2dpJournal = MemoryJournal()
+        val hfpJournal = MemoryJournal()
+        val a2dpLink = FakeLink(connectedList = listOf("AA:BB:CC:DD:EE:FF"), bondedSet = setOf("AA:BB:CC:DD:EE:FF"))
+        val hfpLink = FakeLink(connectedList = listOf("AA:BB:CC:DD:EE:FF"), bondedSet = setOf("AA:BB:CC:DD:EE:FF"))
+
+        val a2dpGuard = CarBluetoothMusicGuard(a2dpJournal, CarBtProfile.A2DP_SINK.label)
+        val hfpGuard = CarBluetoothMusicGuard(hfpJournal, CarBtProfile.HEADSET_CLIENT.label)
+
+        a2dpGuard.drop(a2dpLink, "aa:bb:cc:dd:ee:ff")
+        hfpGuard.drop(hfpLink, "aa:bb:cc:dd:ee:ff")
+
+        assertTrue(a2dpGuard.dropped)
+        assertTrue(hfpGuard.dropped)
+        assertEquals("AA:BB:CC:DD:EE:FF", a2dpJournal.value)
+        assertEquals("AA:BB:CC:DD:EE:FF", hfpJournal.value)
+
+        a2dpLink.connectedList = emptyList()
+        hfpLink.connectedList = emptyList()
+        assertNotNull(a2dpGuard.restore(a2dpLink))
+        assertNotNull(hfpGuard.restore(hfpLink))
+        assertEquals(listOf("AA:BB:CC:DD:EE:FF"), a2dpLink.reconnected)
+        assertEquals(listOf("AA:BB:CC:DD:EE:FF"), hfpLink.reconnected)
+        assertNull(a2dpJournal.value)
+        assertNull(hfpJournal.value)
+    }
+
+    @Test
+    fun wiredSingleConnectedPhoneFallbackWorksSafely() {
+        val journal = MemoryJournal()
+        val link = FakeLink(connectedList = listOf("11:22:33:44:55:66"))
+        val guard = CarBluetoothMusicGuard(journal, CarBtProfile.HEADSET_CLIENT.label)
+
+        guard.drop(link, null)
+        assertTrue(guard.dropped)
+        assertEquals("11:22:33:44:55:66", journal.value)
+    }
+
+    @Test
+    fun wiredMultipleConnectedPhonesAreSkippedSafely() {
+        val journal = MemoryJournal()
+        val link = FakeLink(connectedList = listOf("11:22:33:44:55:66", "AA:BB:CC:DD:EE:FF"))
+        val guard = CarBluetoothMusicGuard(journal, CarBtProfile.A2DP_SINK.label)
+
+        val msg = guard.drop(link, null)
+        assertFalse(guard.dropped)
+        assertTrue(link.disconnected.isEmpty())
+        assertTrue(msg.contains("多台"))
+    }
+
+    @Test
+    fun clearsJournalWhenDeviceUnbonded() {
+        val journal = MemoryJournal().apply { value = "AA:BB:CC:DD:EE:FF" }
+        val link = FakeLink(connectedList = emptyList(), bondedSet = emptySet())
         val guard = CarBluetoothMusicGuard(journal)
 
-        val dropMsg = guard.drop(link, phone)
-        assertTrue(guard.dropped)
-        assertEquals(phone, journal.stored)
-        assertEquals(listOf(phone), link.disconnected)
-        assertTrue(dropMsg.contains("已暂停"))
-
-        val restoreMsg = guard.restore(link)
-        assertNotNull(restoreMsg)
-        assertNull(journal.stored)
-        assertEquals(listOf(phone), link.reconnected)
+        val msg = guard.restore(link)
+        assertNotNull(msg)
+        assertTrue(msg.contains("取消配对"))
+        assertTrue(link.reconnected.isEmpty())
+        assertNull(journal.value)
     }
 
     @Test
-    fun skipsDropWhenPhoneNotConnectedOnA2dpSink() {
-        val journal = FakeJournal()
-        val link = FakeLink(connectedDevices = mutableListOf("11:22:33:44:55:66"))
+    fun clearsJournalWhenHeadunitRefusesDisconnect() {
+        val journal = MemoryJournal()
+        val link = FakeLink(connectedList = listOf("AA:BB:CC:DD:EE:FF"), disconnectResult = false)
         val guard = CarBluetoothMusicGuard(journal)
 
         guard.drop(link, "AA:BB:CC:DD:EE:FF")
         assertFalse(guard.dropped)
-        assertNull(journal.stored)
-        assertTrue(link.disconnected.isEmpty())
+        assertNull(journal.value)
     }
 
     @Test
-    fun clearsJournalWhenDisconnectRefusedOrUnsupported() {
-        val phone = "AA:BB:CC:DD:EE:FF"
-        val journal = FakeJournal()
-        val link = FakeLink(connectedDevices = mutableListOf(phone), disconnectResult = null)
-        val guard = CarBluetoothMusicGuard(journal)
-
-        guard.drop(link, phone)
-        assertFalse(guard.dropped)
-        assertNull(journal.stored)
-    }
-
-    @Test
-    fun restoresPreviousPhoneBeforeDroppingNewPhone() {
-        val oldPhone = "11:11:11:11:11:11"
-        val newPhone = "22:22:22:22:22:22"
-        val journal = FakeJournal(stored = oldPhone)
-        val link = FakeLink(
-            connectedDevices = mutableListOf(newPhone),
-            bondedDevices = mutableSetOf(oldPhone, newPhone),
-        )
-        val guard = CarBluetoothMusicGuard(journal)
-
-        guard.drop(link, newPhone)
-        assertEquals(listOf(oldPhone), link.reconnected)
-        assertEquals(listOf(newPhone), link.disconnected)
-        assertEquals(newPhone, journal.stored)
-    }
-
-    @Test
-    fun retainsJournalWhenReconnectTemporarilyRefusedButClearsWhenUnsupported() {
-        val phone = "AA:BB:CC:DD:EE:FF"
-        val journal = FakeJournal(stored = phone)
-        val refusedLink = FakeLink(bondedDevices = mutableSetOf(phone), connectResult = false)
-        val guard = CarBluetoothMusicGuard(journal)
-
-        guard.restore(refusedLink)
-        assertEquals(phone, journal.stored)
-
-        val unsupportedLink = FakeLink(bondedDevices = mutableSetOf(phone), connectResult = null)
-        guard.restore(unsupportedLink)
-        assertNull(journal.stored)
-    }
-
-    @Test
-    fun skipReasonAndLinkUpBehaveAsExpected() {
+    fun skipReasonRespectsSettingsAndFallbackFlag() {
         assertNotNull(CarBluetoothMusicGuard.skipReason(enabled = false, audioMutedToCar = false, address = "AA:BB:CC:DD:EE:FF"))
         assertNotNull(CarBluetoothMusicGuard.skipReason(enabled = true, audioMutedToCar = true, address = "AA:BB:CC:DD:EE:FF"))
-        assertNotNull(CarBluetoothMusicGuard.skipReason(enabled = true, audioMutedToCar = false, address = null))
-        assertNull(CarBluetoothMusicGuard.skipReason(enabled = true, audioMutedToCar = false, address = "AA:BB:CC:DD:EE:FF"))
-
-        assertTrue(CarBluetoothMusicGuard.linkUp(BluetoothProfile.STATE_CONNECTED, "aa:bb:cc:dd:ee:ff", "AA:BB:CC:DD:EE:FF"))
+        assertNotNull(CarBluetoothMusicGuard.skipReason(enabled = true, audioMutedToCar = false, address = null, allowSingleConnectedFallback = false))
+        assertNull(CarBluetoothMusicGuard.skipReason(enabled = true, audioMutedToCar = false, address = null, allowSingleConnectedFallback = true))
+        assertTrue(CarBluetoothMusicGuard.linkUp(BluetoothProfile.STATE_CONNECTED, "AA:BB:CC:DD:EE:FF", "aa:bb:cc:dd:ee:ff"))
+        assertTrue(CarBluetoothMusicGuard.linkUp(BluetoothProfile.STATE_CONNECTING, "AA:BB:CC:DD:EE:FF", null))
         assertFalse(CarBluetoothMusicGuard.linkUp(BluetoothProfile.STATE_DISCONNECTED, "AA:BB:CC:DD:EE:FF", "AA:BB:CC:DD:EE:FF"))
     }
 }

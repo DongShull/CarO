@@ -5,7 +5,7 @@ import java.util.Locale
 /** 诊断日志文件的组成（纯逻辑，JVM 单元测试覆盖）：文件名、开头的说明和摘要、各段的标题。 */
 internal object DiagnosticsReport {
     /** 存到「下载」里的子文件夹名。 */
-    const val FOLDER = "OpenHC"
+    const val FOLDER = "CarO"
 
     /** [timestamp] 形如 `20261122-201530`。 */
     fun fileName(timestamp: String): String = "openhc-diagnostics-$timestamp.txt"

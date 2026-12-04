@@ -171,7 +171,7 @@ internal fun PageTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 首页左上角的应用标记：紧裁透明留白并放大至原视觉尺寸 3 倍（日间炫彩蓝 / 夜间亮霓虹蓝）。 */
+/** 首页左上角的应用标记：紧裁左右透明留白，与旁侧应用名保持协调比例（日间炫彩蓝 / 夜间亮霓虹蓝）。 */
 @Composable
 internal fun AppMark(modifier: Modifier = Modifier) {
     val compact = LocalCompact.current
@@ -179,7 +179,10 @@ internal fun AppMark(modifier: Modifier = Modifier) {
     Image(
         painter = painterResource(logoRes),
         contentDescription = null,
-        modifier = modifier.size(if (compact) 76.dp else 90.dp),
+        modifier = modifier.size(
+            width = if (compact) 28.dp else 33.dp,
+            height = if (compact) 32.dp else 38.dp,
+        ),
     )
 }
 

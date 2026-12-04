@@ -156,6 +156,8 @@ data class ProjectionSessionOptions(
     val mediaKeysEnabled: Boolean = true,
     val nightMode: Boolean = false,
     val dropCarBluetoothMusic: Boolean = false,
+    val dropCarBluetoothCall: Boolean = true,
+    val bydClusterSong: Boolean = false,
 ) {
     override fun hashCode(): Int {
         var result = widthPx
@@ -168,6 +170,8 @@ data class ProjectionSessionOptions(
         result = 31 * result + if (mediaKeysEnabled) 1231 else 1237
         result = 31 * result + if (nightMode) 1231 else 1237
         result = 31 * result + if (dropCarBluetoothMusic) 1231 else 1237
+        result = 31 * result + if (dropCarBluetoothCall) 1231 else 1237
+        result = 31 * result + if (bydClusterSong) 1231 else 1237
         return result
     }
 }

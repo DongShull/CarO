@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.audio.AudioOutput
+import io.github.gcbond.openhc.audio.MicPermission
 import io.github.gcbond.openhc.connection.BluetoothAddressPolicy
 import io.github.gcbond.openhc.connection.BluetoothSource
 import io.github.gcbond.openhc.connection.CarHome
@@ -429,6 +430,16 @@ class WirelessController(
         }
         cancelAutoRetry()
         begin(Kind.MANUAL)
+    }
+
+    /** 向正在进行的 HiCar 无线会话实时同步车机昼夜模式（module 1 / type 501）。 */
+    fun setNightMode(night: Boolean) {
+        val current = inputTarget ?: return
+        if (current.tearingDown || current.finished) return
+        current.runner.submit {
+            runCatching { current.bridge.sendDayNightMode(night) }.getOrElse { emptyList() }
+        }
+        Log.i(TAG, "[${current.id}] 同步车机昼夜模式到 HiCar 无线会话：${if (night) "夜间" else "日间"}")
     }
 
     /** 投屏视图换算好的触摸（主线程）。回控就绪前不发；高频同指 MOVE 经 [TouchInputCoalescer] 合并，发送在协议线程上做。 */
@@ -1251,6 +1262,7 @@ class WirelessController(
                 }
                 if (current.directGroup || searchingBesideHotspot) scanPause?.sessionStarted(current.id)
                 val audioPrefs = AudioPreferences(app)
+                val dropCall = audioPrefs.dropCarBluetoothCall && audioPrefs.micEnabled && MicPermission.granted(app)
                 CarBluetoothMusicDrop.start(
                     context = app,
                     owner = current,
@@ -1258,6 +1270,7 @@ class WirelessController(
                     audioMutedToCar = !audioPrefs.enabled,
                     address = current.phoneAddress,
                     stillActive = { attempt === current && !current.finished && !current.tearingDown },
+                    dropCallLink = dropCall,
                 )
                 current.phoneAddress?.let { address ->
                     if (wirelessPrefs.rememberPhone(address)) Log.i(TAG, "记下连成功的手机（${MacText.mask(address)}），之后会自动连它")
@@ -1273,7 +1286,19 @@ class WirelessController(
                 current.inputReady = current.touchNegotiated && !current.tearingDown
                 if (current.keyNegotiated && !current.tearingDown) MediaKeys.ready(app, current.keys)
             }
-            is SessionEvent.DeviceSessionReady -> CarHome.onDeviceSessionReady()
+            is SessionEvent.DeviceSessionReady -> {
+                CarHome.onDeviceSessionReady()
+                val dark = io.github.gcbond.openhc.ui.Palette.dark
+                current.runner.submit {
+                    runCatching { current.bridge.sendDayNightMode(dark) }.getOrElse { emptyList() }
+                }
+                Log.i(TAG, "[${current.id}] HiCar 无线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}")
+            }
+            is SessionEvent.MediaMetadataUpdated -> {
+                if (AppSettings(app).bydClusterSong) {
+                    openHcApp?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
+                }
+            }
             SessionEvent.ProjectionPaused -> CarHome.onProjectionPaused("无线 #${current.id}")
             else -> Unit
         }
@@ -1345,6 +1370,7 @@ class WirelessController(
         if (current.finished || !current.tearingDown || !current.runner.isTerminated) return
         current.finished = true
         CarBluetoothMusicDrop.stop(app, owner = current)
+        openHcApp?.bydClusterSongIfCreated?.clear()
         openHcApp?.scanPauseIfCreated?.sessionEnded(current.id)
         // 兜底：广播、GATT、定时一样不留。
         current.beacon?.stop("兜底")
