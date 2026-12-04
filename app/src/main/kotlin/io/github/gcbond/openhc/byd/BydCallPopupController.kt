@@ -154,18 +154,23 @@ internal class BydCallPopupController(context: Context) {
                     continue
                 }
                 val keys = LocalAdbRunner.loadKeys(app)
-                socket = openSocket() ?: run {
+                val opened = openSocket()
+                if (opened == null) {
                     Log.w(TAG, "未屏蔽比亚迪来电浮窗：车机本机网络 ADB（127.0.0.1:5555）未开启")
                     _status.value = Status(Phase.IDLE, AdbSwitchResult.ADB_OFF)
                     continue
                 }
-                synchronized(gate) {
+                socket = opened
+                val stillValid = synchronized(gate) {
                     if (!isCurrent(gen)) {
-                        runCatching { socket.close() }
-                        return@synchronized
+                        runCatching { opened.close() }
+                        false
+                    } else {
+                        activeSocket = opened
+                        true
                     }
-                    activeSocket = socket
                 }
+                if (!stillValid) continue
                 socket.tcpNoDelay = true
                 socket.soTimeout = HANDSHAKE_TIMEOUT_MS
                 val client = AdbClient(
