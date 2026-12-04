@@ -18,7 +18,7 @@ import kotlin.system.exitProcess
 /**
  * OpenHC 热更补丁命令行工具（供 GitHub Actions 流水线与开发机离线签名共用）：
  * - `keygen`：生成全新 Ed25519 公私钥对（Base64 输出，用于配置 Secrets 与壳内置公钥）；
- * - `pack`：将编译好的 `.dex` 与可选 `config/*.json` 打包为 `.hcp`（可选 AES-256-GCM 加密），并用 Ed25519 私钥签发单模块元数据 JSON；
+ * - `pack`：将编译好的 `.dex` 与可选 `config/` 目录 JSON 打包为 `.hcp`（可选 AES-256-GCM 加密），并用 Ed25519 私钥签发单模块元数据 JSON；
  * - `diff`：对比旧版 `.hcp` 与新版 `.hcp`，生成 `.hcd` 二进制差分包并计算 SHA-256；
  * - `catalog`：将多个单模块元数据汇总生成 `patches-catalog.json`；
  * - `verify`：离线校验 `.hcp` 哈希 + Ed25519 签名 + 内存拆包（确保不含 `.so` 与路径穿越）。

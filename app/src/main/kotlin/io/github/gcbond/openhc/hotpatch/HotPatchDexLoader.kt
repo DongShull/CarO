@@ -2,7 +2,6 @@ package io.github.gcbond.openhc.hotpatch
 
 import android.content.Context
 import android.os.Build
-import androidx.annotation.RequiresApi
 import dalvik.system.DexClassLoader
 import dalvik.system.InMemoryDexClassLoader
 import io.github.gcbond.openhc.core.hotpatch.HotPatchArchive
@@ -93,12 +92,13 @@ internal object HotPatchDexLoader {
         childFirstPrefixes: List<String>,
     ): ClassLoader {
         val ordered = dexFiles.entries.sortedBy { it.key }
+        val filteredParent = HostOnlyFilterClassLoader(parent, childFirstPrefixes)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val buffers = Array(ordered.size) { idx -> ByteBuffer.wrap(ordered[idx].value) }
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                ChildFirstInMemoryDexLoader27(buffers, parent, childFirstPrefixes)
+                InMemoryDexClassLoader(buffers, filteredParent)
             } else {
-                ChildFirstInMemoryDexLoader26(buffers[0], parent, childFirstPrefixes)
+                InMemoryDexClassLoader(buffers[0], filteredParent)
             }
         }
         // API 23~25 回退路径：私有 codeCacheDir 写入只读 .dex 后加载。
@@ -122,11 +122,11 @@ internal object HotPatchDexLoader {
             dexFile.setReadOnly()
             paths.add(dexFile.absolutePath)
         }
-        return ChildFirstDexLoader23(
+        return DexClassLoader(
             paths.joinToString(File.pathSeparator),
             optDir.absolutePath,
-            parent,
-            childFirstPrefixes,
+            null,
+            filteredParent,
         )
     }
 
@@ -163,70 +163,18 @@ internal object HotPatchDexLoader {
     private fun shouldLoadChildFirst(name: String, prefixes: List<String>): Boolean =
         !isHostSharedPackage(name) && prefixes.any { name.startsWith(it) }
 
-    @RequiresApi(Build.VERSION_CODES.O_MR1)
-    private class ChildFirstInMemoryDexLoader27(
-        buffers: Array<ByteBuffer>,
+    /**
+     * 过滤型父加载器：由于 Android SDK 的 `InMemoryDexClassLoader` 为 `final` 类，
+     * 通过在父链拦截扩展业务包名（抛出 `ClassNotFoundException`），让子 `InMemoryDexClassLoader` / `DexClassLoader`
+     * 直接加载内存中的热更 Dex 新类，同时所有宿主公共契约与系统类照常委派给主壳加载。
+     */
+    private class HostOnlyFilterClassLoader(
         parent: ClassLoader,
-        private val childFirstPrefixes: List<String>,
-    ) : InMemoryDexClassLoader(buffers, parent) {
+        private val blockedFromParentPrefixes: List<String>,
+    ) : ClassLoader(parent) {
         override fun loadClass(name: String, resolve: Boolean): Class<*> {
-            findLoadedClass(name)?.let { return it }
-            if (shouldLoadChildFirst(name, childFirstPrefixes)) {
-                val found = try {
-                    findClass(name)
-                } catch (_: ClassNotFoundException) {
-                    null
-                }
-                if (found != null) {
-                    if (resolve) resolveClass(found)
-                    return found
-                }
-            }
-            return super.loadClass(name, resolve)
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.O)
-    private class ChildFirstInMemoryDexLoader26(
-        buffer: ByteBuffer,
-        parent: ClassLoader,
-        private val childFirstPrefixes: List<String>,
-    ) : InMemoryDexClassLoader(buffer, parent) {
-        override fun loadClass(name: String, resolve: Boolean): Class<*> {
-            findLoadedClass(name)?.let { return it }
-            if (shouldLoadChildFirst(name, childFirstPrefixes)) {
-                val found = try {
-                    findClass(name)
-                } catch (_: ClassNotFoundException) {
-                    null
-                }
-                if (found != null) {
-                    if (resolve) resolveClass(found)
-                    return found
-                }
-            }
-            return super.loadClass(name, resolve)
-        }
-    }
-
-    private class ChildFirstDexLoader23(
-        dexPath: String,
-        optDir: String,
-        parent: ClassLoader,
-        private val childFirstPrefixes: List<String>,
-    ) : DexClassLoader(dexPath, optDir, null, parent) {
-        override fun loadClass(name: String, resolve: Boolean): Class<*> {
-            findLoadedClass(name)?.let { return it }
-            if (shouldLoadChildFirst(name, childFirstPrefixes)) {
-                val found = try {
-                    findClass(name)
-                } catch (_: ClassNotFoundException) {
-                    null
-                }
-                if (found != null) {
-                    if (resolve) resolveClass(found)
-                    return found
-                }
+            if (shouldLoadChildFirst(name, blockedFromParentPrefixes)) {
+                throw ClassNotFoundException("交由热更补丁 ClassLoader 优先加载：$name")
             }
             return super.loadClass(name, resolve)
         }
