@@ -1,6 +1,7 @@
 package io.github.gcbond.openhc.byd;
 
 import android.annotation.SuppressLint;
+import android.annotation.TargetApi;
 import android.app.AppOpsManager;
 import android.content.Context;
 import android.os.Build;
@@ -74,6 +75,7 @@ public final class BydCallPopupTool {
         System.exit(0);
     }
 
+    @TargetApi(Build.VERSION_CODES.Q)
     private void report(String status) {
         lastStatus = status;
         String line = (lease == null ? 0 : lease.sequence()) + " " + status + "\n";
@@ -91,6 +93,7 @@ public final class BydCallPopupTool {
         }
     }
 
+    @TargetApi(Build.VERSION_CODES.Q)
     @SuppressLint("PrivateApi")
     private void run() throws Exception {
         Looper.prepareMainLooper();
