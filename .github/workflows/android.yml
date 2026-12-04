@@ -780,12 +780,14 @@ jobs:
           SYNCED=0
           for attempt in 1 2 3 4 5 6; do
             if [ "$HOTPATCH_ONLY" = "true" ]; then
-              if curl -fsSL --max-time 20 "$GITEE_URL/raw/main/patches/patches-catalog.json?t=$(date +%s)-$attempt" | grep -q "\"patchVersion\": $VER_CODE"; then
+              BODY=$(curl -fsSL --max-time 20 "$GITEE_URL/raw/main/patches/patches-catalog.json?t=$(date +%s)-$attempt" 2>/dev/null || true)
+              if printf '%s' "$BODY" | grep -q "\"patchVersion\": $VER_CODE"; then
                 SYNCED=1
                 break
               fi
             else
-              if curl -fsSL --max-time 20 "$GITEE_URL/raw/main/latest.json?t=$(date +%s)-$attempt" | grep -q "\"versionName\": \"$VER_NAME\""; then
+              BODY=$(curl -fsSL --max-time 20 "$GITEE_URL/raw/main/latest.json?t=$(date +%s)-$attempt" 2>/dev/null || true)
+              if printf '%s' "$BODY" | grep -q "\"versionName\": \"$VER_NAME\""; then
                 SYNCED=1
                 break
               fi
