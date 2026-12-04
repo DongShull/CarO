@@ -205,7 +205,7 @@ internal fun SettingsScreen(
                             .padding(top = if (compact) 12.dp else 16.dp, bottom = if (compact) 14.dp else 20.dp),
                         verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
                     ) {
-                        val subtitleText = if (selected == SettingsCategory.CREDITS) {
+                        val subtitleText = if (selected == SettingsCategory.CREDITS || selected == SettingsCategory.HOTPATCH) {
                             stringResource(selected.subtitle)
                         } else {
                             stringResource(selected.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
@@ -333,7 +333,7 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitleText = if (current == SettingsCategory.CREDITS) {
+                val subtitleText = if (current == SettingsCategory.CREDITS || current == SettingsCategory.HOTPATCH) {
                     stringResource(current.subtitle)
                 } else {
                     stringResource(current.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
@@ -367,6 +367,7 @@ private enum class SettingsCategory(val label: Int, val subtitle: Int) {
     AUDIO(R.string.settings_audio, R.string.settings_subtitle_audio),
     KEYS(R.string.settings_media_keys, R.string.settings_subtitle_keys),
     EXTENSIONS(R.string.settings_group_extensions, R.string.settings_subtitle_extensions),
+    HOTPATCH(R.string.settings_group_hotpatch, R.string.settings_subtitle_hotpatch),
     DIAGNOSTICS(R.string.settings_group_diagnostics, R.string.settings_subtitle_diagnostics),
     CREDITS(CreditsPageFeature.labelRes, CreditsPageFeature.subtitleRes),
     ;
@@ -389,6 +390,7 @@ private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.AUDIO -> Glyphs.Speaker
     SettingsCategory.KEYS -> Glyphs.Wheel
     SettingsCategory.EXTENSIONS -> Glyphs.CarLink
+    SettingsCategory.HOTPATCH -> Glyphs.Layers
     SettingsCategory.DIAGNOSTICS -> Glyphs.Document
     SettingsCategory.CREDITS -> Glyphs.Heart
 }
@@ -418,6 +420,7 @@ private fun CategoryContent(
         SettingsCategory.AUDIO -> AudioSettingsSection()
         SettingsCategory.KEYS -> MediaKeySettingsSection()
         SettingsCategory.EXTENSIONS -> ExtensionsSettingsSection()
+        SettingsCategory.HOTPATCH -> HotPatchSettingsSection()
         SettingsCategory.DIAGNOSTICS -> DiagnosticsSettingsSection()
         SettingsCategory.CREDITS -> CreditsPageFeature.Content()
     }

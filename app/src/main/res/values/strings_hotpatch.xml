@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_group_hotpatch">热更与自检</string>
+    <string name="settings_subtitle_hotpatch">模块化纯内存热更新、A/B 槽位回滚与车机环境自检</string>
+
+    <string name="hotpatch_group_modules">模块化热更新</string>
+    <string name="hotpatch_modules_title">独立业务模块补丁</string>
+    <string name="hotpatch_modules_desc">支持国内 Gitee 与 GitHub 双源拉取、Ed25519 公钥验签、A/B 双槽位无缝切换；投屏进行中只静默写备槽不中断画面，2 次异常自动看门狗回滚。</string>
+    <string name="hotpatch_action_check">检查热更补丁</string>
+    <string name="hotpatch_action_checking">正在检查…</string>
+    <string name="hotpatch_action_update">一键热更</string>
+    <string name="hotpatch_action_updating">下载中 %1$d%%</string>
+    <string name="hotpatch_action_rollback">回滚上一槽</string>
+    <string name="hotpatch_auto_check_title">启动时静默检查热更</string>
+    <string name="hotpatch_auto_check_summary">仅驻车联网时后台检查，行车中自动跳过</string>
+    <string name="hotpatch_auto_check_desc">拉取云端补丁清单并同步紧急停用开关，不会在行车或投屏时打扰画面。</string>
+    <string name="hotpatch_empty_modules">暂未发现可热更模块。点击上方「检查热更补丁」可从云端拉取最新模块清单，当前稳定运行主壳内置版本。</string>
+    <string name="hotpatch_offline_disabled">当前安装包为纯离线构建（已关闭联网检查），模块热更下载功能未启用。</string>
+    <string name="hotpatch_pending_restart_note">已有热更槽位变更等待生效：请彻底关闭并重新打开 OpenHC 即可切换到新模块，全程无需系统覆盖安装。</string>
+    <string name="hotpatch_slot_meta">当前槽位：%1$s · 本地版本：%2$s · 云端最新：%3$s</string>
+    <string name="hotpatch_version_builtin">主壳内置</string>
+    <string name="hotpatch_version_none">暂无</string>
+    <string name="hotpatch_badge_updatable">可热更</string>
+    <string name="hotpatch_badge_pending">待重启生效</string>
+    <string name="hotpatch_badge_disabled">云端已停用</string>
+    <string name="hotpatch_badge_shell_upgrade">需升级主壳</string>
+    <string name="hotpatch_badge_active">已就绪</string>
+
+    <string name="hotpatch_group_selfcheck">车机环境自检</string>
+    <string name="hotpatch_selfcheck_title">启动自检报告</string>
+    <string name="hotpatch_selfcheck_badge_ok">支持热更</string>
+    <string name="hotpatch_selfcheck_badge_degraded">已降级只读</string>
+    <string name="hotpatch_selfcheck_action_refresh">立即重检</string>
+    <string name="hotpatch_selfcheck_loading">正在检测车机私有存储与运行环境…</string>
+    <string name="hotpatch_selfcheck_detail_env">系统与架构：%1$s · %2$s\n车型标识：%3$s</string>
+    <string name="hotpatch_selfcheck_detail_storage">私有目录实测：%1$s（剩余可用 %2$d MB）\nDex 加载引擎：%3$s · 信任公钥：%4$d 把</string>
+    <string name="hotpatch_selfcheck_dex_inmemory">Android 8+ 纯内存 InMemoryDex（明文不落盘）</string>
+    <string name="hotpatch_selfcheck_dex_readonly">Android 6–7 私有只读 Dex 回退</string>
+    <string name="hotpatch_selfcheck_perms_ok">无线权限状态：已齐全</string>
+    <string name="hotpatch_selfcheck_perms_missing">无线缺少权限：%1$s</string>
+    <string name="hotpatch_selfcheck_nokey_note">当前主壳尚未注入 Ed25519 信任公钥，仅运行主壳内置模块（在 GitHub Secrets 配置 HOTPATCH_ED25519_PRIV_B64 后重新发版即自动启用验签热更）。</string>
+
+    <string name="hotpatch_group_rescue">应急救砖</string>
+    <string name="hotpatch_rescue_title">一键清空热更并回滚纯净壳</string>
+    <string name="hotpatch_rescue_desc">若车机在某次热更后出现异常，可清空全部 A/B 热更补丁槽位，立即恢复到安装包自带的纯净稳定壳。首页底部设置栏长按同样可唤起本功能。</string>
+    <string name="hotpatch_rescue_action">重置所有热更模块</string>
+    <string name="hotpatch_rescue_dialog_title">确认重置所有热更模块？</string>
+    <string name="hotpatch_rescue_dialog_body">将删除本地全部已下载的 A/B 槽位补丁文件与缓存清单，回退到安装包自带的纯净主壳版本（不会清除你的投屏设置与配对记录）。重新打开应用后彻底生效。</string>
+    <string name="hotpatch_rescue_dialog_confirm">确认重置</string>
+    <string name="hotpatch_rescue_dialog_cancel">取消</string>
+</resources>

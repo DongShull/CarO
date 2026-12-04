@@ -84,6 +84,13 @@ internal object Glyphs {
                 "M6.4 6.6C4 8.3 2 12 2 12s3.8 6.5 10 6.5c1.5 0 2.9-.3 4.2-.9",
         )
     }
+    /** 模块化热更叠层图标。 */
+    val Layers by lazy {
+        stroke(
+            "layers",
+            "M12 3L3 8l9 5 9-5-9-5z M3 13l9 5 9-5 M3 17.5l9 5 9-5",
+        )
+    }
 
     private fun stroke(name: String, path: String): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)

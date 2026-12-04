@@ -151,11 +151,26 @@ val carplayAuthDir: File? = if ("carplay" in enabledExtensions) {
     null
 }
 
+// 可选：热更补丁信任的 Ed25519 公钥环（格式：`keyId:base64;keyId2:base64`）与加密密钥片段。
+// 私钥绝不进仓库（仅存放于 GitHub Actions Secrets）；公钥由构建阶段动态注入 BuildConfig。
+val hotpatchPubkeys: String = (
+    providers.gradleProperty("openhc.hotpatchPubkeys").orNull
+        ?: providers.environmentVariable("HOTPATCH_PUBKEYS").orNull
+        ?: localProperties.getProperty("openhc.hotpatch.pubkeys")
+    )?.trim().orEmpty()
+
+val hotpatchAesSecret: String = (
+    providers.gradleProperty("openhc.hotpatchAesSecret").orNull
+        ?: providers.environmentVariable("HOTPATCH_AES_SECRET").orNull
+        ?: localProperties.getProperty("openhc.hotpatch.aesSecret")
+    )?.trim().orEmpty()
+
 val buildFeaturesSummary: String = listOf(
     "应用内更新=${if (includeUpdater) "开" else "关(纯离线)"}",
     "开源致谢=${if (includeCreditsPage) "开" else "关"}",
     "Beta共存=${if (betaCoexist) "开" else "关"}",
     "反馈收集表=${if (feedbackFormUrl.isNotEmpty()) "已配" else "未配"}",
+    "热更公钥=${if (hotpatchPubkeys.isNotEmpty()) "已配" else "未配"}",
     "扩展协议=${if (enabledExtensions.isEmpty()) "无(纯HiCar)" else enabledExtensions.joinToString(",")}",
 ).joinToString(" · ")
 
@@ -206,6 +221,8 @@ android {
         buildConfigField("String", "FEEDBACK_FORM_LABEL", "\"${escapeBuildConfigString(feedbackFormLabel)}\"")
         buildConfigField("String", "ENABLED_EXTENSIONS", "\"${escapeBuildConfigString(enabledExtensions.joinToString(","))}\"")
         buildConfigField("boolean", "CARPLAY_MFI_BUNDLED", (carplayAuthDir != null).toString())
+        buildConfigField("String", "HOTPATCH_PUBKEYS", "\"${escapeBuildConfigString(hotpatchPubkeys)}\"")
+        buildConfigField("String", "HOTPATCH_AES_SECRET", "\"${escapeBuildConfigString(hotpatchAesSecret)}\"")
         buildConfigField("String", "BUILD_FEATURES", "\"${escapeBuildConfigString(buildFeaturesSummary)}\"")
     }
 
@@ -296,6 +313,7 @@ if (!includeUpdater) {
 
 dependencies {
     implementation(project(":core:common"))
+    implementation(project(":core:hotpatch"))
     implementation(project(":core:projection-api"))
     // 会话编排：把四个协议层串成一次有线连接，执行器用 java.net，安卓上直接用。
     implementation(project(":core:session"))

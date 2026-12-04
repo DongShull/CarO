@@ -3,10 +3,12 @@ package io.github.gcbond.openhc.ui
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -649,9 +651,12 @@ private fun TierBars(level: Int, total: Int) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MoreSettingsStrip(scalePercent: Int, showHint: Boolean, onClick: () -> Unit) {
     val compact = LocalCompact.current
+    val context = LocalContext.current
+    var showRescueDialog by remember { mutableStateOf(false) }
     val updateState by AppUpdater.state.collectAsState()
     val hasUpdate = BuildConfig.INCLUDE_UPDATER && (
         updateState is UpdateState.Available ||
@@ -674,11 +679,12 @@ private fun MoreSettingsStrip(scalePercent: Int, showHint: Boolean, onClick: () 
             .topEdgeSheen(Dimens.SubCardRadius)
             .border(1.dp, Palette.CardBorder, shape)
             .dpadFocusRing(shape)
-            .clickable(
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 role = Role.Button,
                 onClick = onClick,
+                onLongClick = { showRescueDialog = true },
             )
             .padding(horizontal = 16.dp, vertical = if (compact) 10.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -749,5 +755,14 @@ private fun MoreSettingsStrip(scalePercent: Int, showHint: Boolean, onClick: () 
             }
         }
         Icon(Glyphs.Chevron, contentDescription = null, tint = Palette.Muted, modifier = Modifier.size(16.dp))
+    }
+    if (showRescueDialog) {
+        HotPatchRescueDialog(
+            onDismiss = { showRescueDialog = false },
+            onConfirm = {
+                showRescueDialog = false
+                (context.applicationContext as? OpenHcApp)?.hotPatchManager?.emergencyResetAll()
+            },
+        )
     }
 }

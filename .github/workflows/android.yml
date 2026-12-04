@@ -346,6 +346,10 @@ jobs:
           ENABLED_EXTENSIONS: ${{ needs.verify.outputs.enabled_extensions }}
           CARPLAY_MFI_CERT_B64: ${{ secrets.CARPLAY_MFI_CERT_B64 }}
           CARPLAY_MFI_KEY_B64: ${{ secrets.CARPLAY_MFI_KEY_B64 }}
+          HOTPATCH_ED25519_PRIV_B64: ${{ secrets.HOTPATCH_ED25519_PRIV_B64 }}
+          HOTPATCH_KEY_ID: ${{ vars.HOTPATCH_KEY_ID || 'k2026a' }}
+          HOTPATCH_PUBKEYS_EXTRA: ${{ vars.HOTPATCH_PUBKEYS }}
+          HOTPATCH_AES_SECRET: ${{ secrets.HOTPATCH_AES_SECRET }}
         run: |
           set -euo pipefail
           umask 077
@@ -370,6 +374,25 @@ jobs:
             printf 'storeFile=%s/release.p12\nstorePassword=%s\nkeyAlias=openhc\nkeyPassword=%s\n' \
               "$SIGN_DIR" "$KEY_PASSWORD" "$KEY_PASSWORD" > "$SIGN_DIR/signing.properties"
             echo "OPENHC_SIGNING=$SIGN_DIR/signing.properties" >> "$GITHUB_ENV"
+          fi
+          # 从 HOTPATCH_ED25519_PRIV_B64 自动推导主壳内置 Ed25519 公钥，并与可选轮换公钥表拼接。
+          DERIVED_PUB=""
+          if [ -n "$HOTPATCH_ED25519_PRIV_B64" ]; then
+            DERIVED_PUB=$(./gradlew --quiet --console=plain :tools:hotpatch-cli:run --args="pubkey" | tail -n 1 | tr -d '\r\n ')
+            echo "HOTPATCH_DERIVED_PUB=$DERIVED_PUB" >> "$GITHUB_ENV"
+          fi
+          COMBINED_PUBS=""
+          if [ -n "$DERIVED_PUB" ]; then
+            COMBINED_PUBS="${HOTPATCH_KEY_ID}:${DERIVED_PUB}"
+          fi
+          if [ -n "$HOTPATCH_PUBKEYS_EXTRA" ]; then
+            COMBINED_PUBS="${COMBINED_PUBS:+${COMBINED_PUBS};}${HOTPATCH_PUBKEYS_EXTRA}"
+          fi
+          if [ -n "$COMBINED_PUBS" ]; then
+            echo "HOTPATCH_PUBKEYS=$COMBINED_PUBS" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$HOTPATCH_AES_SECRET" ]; then
+            echo "HOTPATCH_AES_SECRET=$HOTPATCH_AES_SECRET" >> "$GITHUB_ENV"
           fi
 
       - name: 编译签名 Release 与 Debug 安装包
@@ -405,6 +428,53 @@ jobs:
       - name: 清理临时签名与连接凭据
         if: always()
         run: rm -rf "$RUNNER_TEMP/openhc-identity" "$RUNNER_TEMP/openhc-signing" "$RUNNER_TEMP/carplay-auth"
+
+      - name: 构建并验签 CarPlay 热更补丁包（.hcp + patches-catalog.json）
+        if: contains(format(',{0},', needs.verify.outputs.enabled_extensions), ',carplay,')
+        env:
+          VER_NAME: ${{ needs.verify.outputs.version_name }}
+          VER_CODE: ${{ needs.verify.outputs.version_code }}
+          TAG: ${{ needs.verify.outputs.release_tag }}
+          HOTPATCH_ED25519_PRIV_B64: ${{ secrets.HOTPATCH_ED25519_PRIV_B64 }}
+          HOTPATCH_KEY_ID: ${{ vars.HOTPATCH_KEY_ID || 'k2026a' }}
+          HOTPATCH_AES_SECRET: ${{ secrets.HOTPATCH_AES_SECRET }}
+          UPDATE_REPO: ${{ vars.OPENHC_UPDATE_REPO || github.repository }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
+          GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
+        run: |
+          set -euo pipefail
+          ./gradlew --console=plain "-Popenhc.extensions=carplay" :extensions:carplay:bundleReleaseAar
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          ANDROID_JAR=$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -n 1)
+          PATCH_WORK="$RUNNER_TEMP/hotpatch-carplay"
+          rm -rf "$PATCH_WORK"
+          mkdir -p "$PATCH_WORK/dex"
+
+          unzip -p extensions/carplay/build/outputs/aar/carplay-release.aar classes.jar > "$PATCH_WORK/carplay-classes.jar"
+          "$BUILD_TOOLS/d8" --release --min-api 23 --lib "$ANDROID_JAR" --output "$PATCH_WORK/dex" "$PATCH_WORK/carplay-classes.jar"
+
+          PATCH_NAME="carplay-v${VER_CODE}.hcp"
+          GH_URL="https://github.com/${UPDATE_REPO}/releases/download/${TAG}/${PATCH_NAME}"
+          GITEE_URL="https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/raw/main/patches/${PATCH_NAME}"
+          SUMMARY="CarPlay扩展模块热更补丁（随OpenHC-v${VER_NAME}同步构建）"
+
+          if [ -n "$HOTPATCH_ED25519_PRIV_B64" ]; then
+            mkdir -p dist/patches
+            ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module carplay --version $VER_CODE --proto-version 1 --shell-min 332 --dex-dir $PATCH_WORK/dex --out dist/patches/$PATCH_NAME --meta-out $PATCH_WORK/meta-carplay.json --providers io.github.gcbond.openhc.ext.carplay.OpenHcCarPlayExtensionProvider --key-id $HOTPATCH_KEY_ID --download-url $GH_URL --gitee-url $GITEE_URL --summary $SUMMARY"
+            ./gradlew --console=plain :tools:hotpatch-cli:run --args="catalog --metas $PATCH_WORK/meta-carplay.json --out dist/patches/patches-catalog.json"
+            VERIFY_EXTRA=""
+            if [ -n "$HOTPATCH_AES_SECRET" ]; then
+              VERIFY_EXTRA="--aes-secret $HOTPATCH_AES_SECRET"
+            fi
+            ./gradlew --console=plain :tools:hotpatch-cli:run --args="verify --patch dist/patches/$PATCH_NAME --meta $PATCH_WORK/meta-carplay.json --pub-key-b64 $HOTPATCH_DERIVED_PUB $VERIFY_EXTRA"
+            printf '🧩 **热更模块补丁已签发并校验通过**：`%s`（已同步生成 `patches-catalog.json`）\n\n' "$PATCH_NAME" >> "$GITHUB_STEP_SUMMARY"
+          else
+            # 未配置签名私钥时仍演练 .dex → .hcp 打包链路确保不退化，但不对外发布未签名补丁。
+            ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module carplay --version $VER_CODE --proto-version 1 --shell-min 332 --dex-dir $PATCH_WORK/dex --out $PATCH_WORK/$PATCH_NAME --meta-out $PATCH_WORK/meta-carplay.json --providers io.github.gcbond.openhc.ext.carplay.OpenHcCarPlayExtensionProvider --summary $SUMMARY"
+            echo "未配置 HOTPATCH_ED25519_PRIV_B64，已完成 .hcp 打包演练，跳过对外发布未签名补丁。"
+            printf '🧩 **热更打包演练通过**（尚未配置 `HOTPATCH_ED25519_PRIV_B64` Secret，本次不对外发布 `.hcp` 补丁）\n\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          rm -rf "$PATCH_WORK"
 
       - name: APK 守门质检（签名/权限/体积变化）并生成中文更新说明
         env:
@@ -469,6 +539,7 @@ jobs:
             dist/release-notes.md
             dist/apk-qa-report.md
             dist/apk-metadata.json
+            dist/patches/*
           if-no-files-found: error
           retention-days: 30
 
@@ -521,8 +592,13 @@ jobs:
             fi
           fi
 
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
-            "dist/$REL_NAME" "dist/$DBG_NAME" dist/checksums.txt
+          UPLOAD_FILES=("dist/$REL_NAME" "dist/$DBG_NAME" "dist/checksums.txt")
+          if [ -d dist/patches ]; then
+            for pf in dist/patches/*.hcp dist/patches/*.hcd dist/patches/patches-catalog.json; do
+              [ -f "$pf" ] && UPLOAD_FILES+=("$pf")
+            done
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${UPLOAD_FILES[@]}"
 
           ASSETS=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
           for req in "$REL_NAME" "$DBG_NAME" "checksums.txt"; do
@@ -571,6 +647,10 @@ jobs:
 
           cp "dist/$REL_NAME" "$SYNC_DIR/repo/$REL_NAME"
           cp "dist/checksums.txt" "$SYNC_DIR/repo/checksums.txt"
+          if [ -d dist/patches ] && [ -f dist/patches/patches-catalog.json ]; then
+            mkdir -p "$SYNC_DIR/repo/patches"
+            cp dist/patches/* "$SYNC_DIR/repo/patches/"
+          fi
 
           python3 - "$SYNC_DIR/repo" << 'PY'
           import datetime, hashlib, json, os, sys
@@ -612,6 +692,9 @@ jobs:
           git -C "$SYNC_DIR/repo" config user.name "OpenHC Release Bot"
           git -C "$SYNC_DIR/repo" config user.email "noreply@openhc.local"
           git -C "$SYNC_DIR/repo" add "$REL_NAME" checksums.txt latest.json
+          if [ -d "$SYNC_DIR/repo/patches" ]; then
+            git -C "$SYNC_DIR/repo" add patches
+          fi
           git -C "$SYNC_DIR/repo" commit -m "release: $TAG"
           git -C "$SYNC_DIR/repo" remote add gitee "https://gitee.com/$GITEE_OWNER/$GITEE_REPO.git"
           PUSHED=0

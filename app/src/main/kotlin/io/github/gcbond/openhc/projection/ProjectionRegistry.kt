@@ -136,6 +136,30 @@ internal class ProjectionRegistry(app: OpenHcApp) {
 
     private fun discoverExtensions(app: OpenHcApp) {
         val loaded = mutableListOf<String>()
+        val registeredIds = HashSet<String>()
+
+        // 1. 优先挂载本地已通过看门狗校验的热更扩展补丁（若某热更模块异常则隔离跳过，自动回退到下方壳内置版）。
+        runCatching { app.hotPatchManager.initializeAtStartup() }
+            .onFailure { Log.w(TAG, "热更模块冷启动初始化异常（已自动回退内置兜底）：${it.message}") }
+        val hotProviders = runCatching { app.hotPatchManager.loadedExtensionProviders() }.getOrElse { emptyList() }
+        for (provider in hotProviders) {
+            val protocol = runCatching { provider.protocol }.getOrNull() ?: continue
+            if (protocol.builtIn || protocol.id == HiCarProjectionBackend.PROTOCOL.id) {
+                Log.w(TAG, "忽略非法热更扩展注册（不能冒充内置协议）：${protocol.id}")
+                continue
+            }
+            if (!registeredIds.add(protocol.id)) continue
+            try {
+                val backend = provider.createBackend(app)
+                coordinator.register(backend)
+                loaded += "${protocol.displayName}(${protocol.id},热更)"
+            } catch (e: Throwable) {
+                registeredIds.remove(protocol.id)
+                Log.w(TAG, "热更扩展协议 ${protocol.id} 创建失败，将回退壳内置版本：${e.javaClass.simpleName}：${e.message}")
+            }
+        }
+
+        // 2. 兜底通过 ServiceLoader 发现主壳内置的可选扩展协议（已被热更接管的协议自动跳过旧版）。
         val loader = ServiceLoader.load(ProjectionExtensionProvider::class.java, app.classLoader)
         val iterator = loader.iterator()
         while (true) {
@@ -151,11 +175,16 @@ internal class ProjectionRegistry(app: OpenHcApp) {
                 Log.w(TAG, "忽略非法扩展协议注册（不能冒充内置协议）：${protocol.id}")
                 continue
             }
+            if (!registeredIds.add(protocol.id)) {
+                Log.i(TAG, "扩展协议 ${protocol.id} 已由热更补丁接管，跳过主壳内置旧版")
+                continue
+            }
             try {
                 val backend = provider.createBackend(app)
                 coordinator.register(backend)
                 loaded += "${protocol.displayName}(${protocol.id})"
             } catch (e: Throwable) {
+                registeredIds.remove(protocol.id)
                 Log.w(TAG, "加载扩展协议 ${protocol.id} 失败，已隔离跳过：${e.javaClass.simpleName}：${e.message}")
             }
         }

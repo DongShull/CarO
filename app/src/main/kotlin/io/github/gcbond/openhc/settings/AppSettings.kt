@@ -116,6 +116,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_REDACT_LOGS, true)
         set(value) = prefs.edit { putBoolean(KEY_REDACT_LOGS, value) }
 
+    /** 启动后在驻车联网时静默检查模块化热更补丁（默认开；可在设置页「热更与自检」随时关闭）。 */
+    var hotPatchAutoCheck: Boolean
+        get() = prefs.getBoolean(KEY_HOTPATCH_AUTO_CHECK, true)
+        set(value) = prefs.edit { putBoolean(KEY_HOTPATCH_AUTO_CHECK, value) }
+
     companion object {
         const val THEME_AUTO = 0
         const val THEME_LIGHT = 1
@@ -135,5 +140,6 @@ class AppSettings(context: Context) {
         private const val KEY_LAST_LON_BITS = "solar_last_lon_bits"
         private const val KEY_DEFAULT_PROTOCOL = "default_protocol_id"
         private const val KEY_REDACT_LOGS = "diagnostics_redact_logs"
+        private const val KEY_HOTPATCH_AUTO_CHECK = "hotpatch_auto_check"
     }
 }

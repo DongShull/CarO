@@ -6,6 +6,7 @@ import android.os.Build
 import io.github.gcbond.openhc.connection.ConnectionController
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.diagnostics.LogRecorder
+import io.github.gcbond.openhc.hotpatch.HotPatchManager
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.projection.ProjectionRegistry
 import io.github.gcbond.openhc.settings.AppSettings
@@ -64,6 +65,14 @@ class OpenHcApp : Application() {
     /** 无线调度已经建了才返回它：只想看一眼状态时不为此去建。 */
     internal val wirelessIfCreated: WirelessController? get() = if (wirelessLazy.isInitialized()) wireless else null
 
+    private val hotPatchManagerLazy = lazy { HotPatchManager(this) }
+
+    /** 模块化热更总管（A/B 双槽位、Ed25519 验签、纯内存 Dex 加载与启动自检）。 */
+    internal val hotPatchManager: HotPatchManager by hotPatchManagerLazy
+
+    internal val hotPatchManagerIfCreated: HotPatchManager?
+        get() = if (hotPatchManagerLazy.isInitialized()) hotPatchManager else null
+
     private val projectionRegistryLazy = lazy { ProjectionRegistry(this) }
 
     /** 多协议投屏注册中心（核心 HiCar + 按需编入的可选扩展协议）。 */
@@ -117,9 +126,11 @@ class OpenHcApp : Application() {
                 LePairingNames.restoreIfNeeded(this, "应用启动")
                 recoverAdbSwitchesIfNeeded("应用启动")
                 val identity = IdentityLoader.load(this)
+                hotPatchManager.initializeAtStartup()
                 val reg = projectionRegistry
                 io.github.gcbond.openhc.core.auth.KotlinAccessoryAuthenticator.warmUp()
                 logStartupSnapshot(identity is IdentityLoader.Result.Loaded, reg)
+                hotPatchManager.maybeAutoCheckOnStartup()
             } catch (t: Throwable) {
                 Log.w(TAG, "启动预热或状态恢复异常：${t.javaClass.simpleName}：${t.message}")
             }

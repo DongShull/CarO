@@ -28,6 +28,8 @@ rootProject.name = "openhc"
 include(":core:common")
 // 多协议投屏扩展契约层：纯 JVM，零 HiCar 依赖；外部扩展模块只依赖本模块与 :platform，支持随时切割。
 include(":core:projection-api")
+// 车机模块化热更内核：纯 JVM（API 23 兼容），涵盖 Ed25519 验签、AES-256-GCM 解密、A/B 双槽、看门狗、灰度与差分合并。
+include(":core:hotpatch")
 include(":core:nearby")
 include(":core:auth")
 include(":core:dmsdp")
@@ -68,3 +70,5 @@ include(":app")
 include(":tools:desktop")
 // 真机实测用的小工具，不进应用本体。
 include(":tools:btprobe")
+// 热更补丁打包、签名、差分与离线校验 CLI 工具（不进应用本体，供开发机与 CI 调用）。
+include(":tools:hotpatch-cli")
