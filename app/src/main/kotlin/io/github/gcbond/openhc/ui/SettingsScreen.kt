@@ -409,9 +409,20 @@ private fun CategoryContent(
         SettingsCategory.CONNECTION -> SettingsGroup(stringResource(R.string.settings_group_connection)) {
             WiredOnlySetting(wireless)
             WirelessModeSetting(wireless)
-            BluetoothAddressSection(settings, systemBluetoothAddress)
             UsbAutoConnectSettingsSection()
-            RestoreWifiSetting()
+            if (systemBluetoothAddress == null) {
+                BluetoothAddressSection(settings, null)
+            }
+            ExpandableAdvancedSection(
+                title = stringResource(R.string.settings_connection_advanced_title),
+                summary = stringResource(R.string.settings_connection_advanced_summary),
+            ) {
+                if (systemBluetoothAddress != null) {
+                    BluetoothAddressSection(settings, systemBluetoothAddress)
+                }
+                RestoreWifiSetting()
+                BydCallPopupSetting(settings)
+            }
         }
         SettingsCategory.STARTUP ->
             BootStartSettingsSection(autoConnect = wireless.connectOnBluetooth && !wireless.wiredOnly) {

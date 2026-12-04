@@ -19,19 +19,34 @@ import io.github.gcbond.openhc.settings.AppSettings
  */
 @Composable
 internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
+    var fps by remember { mutableIntStateOf(settings.fps) }
+    var dynamicIcon by remember { mutableStateOf(settings.dynamicLauncherIcon) }
+    val fpsLabel = if (fps == 0) stringResource(R.string.settings_choice_auto) else stringResource(R.string.settings_fps_fixed, fps)
+    val iconLabel = stringResource(if (dynamicIcon) R.string.settings_picture_icon_auto else R.string.settings_picture_icon_fixed)
+
     SettingsGroup(stringResource(R.string.settings_group_picture)) {
-        FpsSetting(settings, screen)
         UiScaleSetting(settings)
         ClaritySettingsSection()
         FullScreenSetting(settings)
-        DynamicLauncherIconSetting(settings)
+        ExpandableAdvancedSection(
+            title = stringResource(R.string.settings_picture_advanced_title),
+            summary = stringResource(R.string.settings_picture_advanced_summary, fpsLabel, iconLabel),
+        ) {
+            FpsSetting(screen, fps) {
+                fps = it
+                settings.fps = it
+            }
+            DynamicLauncherIconSetting(dynamicIcon) {
+                dynamicIcon = it
+                settings.dynamicLauncherIcon = it
+            }
+        }
     }
 }
 
 /** 帧率：自动（按屏幕刷新率）或固定几档。 */
 @Composable
-internal fun FpsSetting(settings: AppSettings, screen: ScreenSpec) {
-    var fps by remember { mutableIntStateOf(settings.fps) }
+internal fun FpsSetting(screen: ScreenSpec, fps: Int, onChange: (Int) -> Unit) {
     val values = listOf(0) + DisplayPlan.FPS_CHOICES
     ChoiceRow(
         title = stringResource(R.string.settings_fps),
@@ -43,8 +58,7 @@ internal fun FpsSetting(settings: AppSettings, screen: ScreenSpec) {
         description = stringResource(R.string.settings_fps_auto, screen.autoFps) + "。" +
             stringResource(R.string.settings_fps_hint),
     ) { index ->
-        fps = values[index]
-        settings.fps = values[index]
+        onChange(values[index])
     }
 }
 
@@ -84,15 +98,12 @@ internal fun FullScreenSetting(settings: AppSettings) {
 
 /** 「桌面图标随主题切换」开关：深色/夜间自动显示深邃霓虹蓝图标，浅色/日间显示标准炫彩蓝图标，返回桌面生效。 */
 @Composable
-internal fun DynamicLauncherIconSetting(settings: AppSettings) {
-    var on by remember { mutableStateOf(settings.dynamicLauncherIcon) }
+internal fun DynamicLauncherIconSetting(checked: Boolean, onChange: (Boolean) -> Unit) {
     SwitchRow(
         title = stringResource(R.string.settings_dynamic_icon_title),
         summary = stringResource(R.string.settings_dynamic_icon_summary),
-        checked = on,
+        checked = checked,
         description = stringResource(R.string.settings_dynamic_icon_hint),
-    ) {
-        on = it
-        settings.dynamicLauncherIcon = it
-    }
+        onCheckedChange = onChange,
+    )
 }

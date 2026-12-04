@@ -120,8 +120,30 @@ data class ProjectionModeOption(
     }
 }
 
+/** 扩展协议暴露给宿主设置页的通用布尔开关项（宿主无需依赖具体扩展模块即可渲染与切换）。 */
+data class ProjectionToggleOption(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val description: String = "",
+    val checked: Boolean = false,
+    val note: String? = null,
+    val noteWarn: Boolean = false,
+) {
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + title.hashCode()
+        result = 31 * result + summary.hashCode()
+        result = 31 * result + description.hashCode()
+        result = 31 * result + if (checked) 1231 else 1237
+        result = 31 * result + (note?.hashCode() ?: 0)
+        result = 31 * result + if (noteWarn) 1231 else 1237
+        return result
+    }
+}
+
 /**
- * 宿主从通用设置读取后下发给任意协议后端的统一画面、音频与按键参数（HiCar 与所有扩展协议共用一套设置）。
+ * 宿主从通用设置读取后下发给任意协议后端的统一画面、音频、昼夜与按键参数（HiCar 与所有扩展协议共用一套设置）。
  */
 data class ProjectionSessionOptions(
     val widthPx: Int = 1280,
@@ -132,6 +154,8 @@ data class ProjectionSessionOptions(
     val audioOutputEnabled: Boolean = true,
     val micEnabled: Boolean = true,
     val mediaKeysEnabled: Boolean = true,
+    val nightMode: Boolean = false,
+    val dropCarBluetoothMusic: Boolean = false,
 ) {
     override fun hashCode(): Int {
         var result = widthPx
@@ -142,6 +166,8 @@ data class ProjectionSessionOptions(
         result = 31 * result + if (audioOutputEnabled) 1231 else 1237
         result = 31 * result + if (micEnabled) 1231 else 1237
         result = 31 * result + if (mediaKeysEnabled) 1231 else 1237
+        result = 31 * result + if (nightMode) 1231 else 1237
+        result = 31 * result + if (dropCarBluetoothMusic) 1231 else 1237
         return result
     }
 }

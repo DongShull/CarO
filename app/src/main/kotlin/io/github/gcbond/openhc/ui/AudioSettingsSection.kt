@@ -59,6 +59,7 @@ internal fun AudioSettingsSection() {
     val context = LocalContext.current
     val prefs = remember(context) { AudioPreferences(context) }
     var enabled by remember { mutableStateOf(prefs.enabled) }
+    var dropBtMusic by remember { mutableStateOf(prefs.dropCarBluetoothMusic) }
     var delay by remember { mutableIntStateOf(prefs.delayMillis) }
     var navigationStream by remember { mutableIntStateOf(prefs.navigationStream) }
     var mediaStream by remember { mutableIntStateOf(prefs.mediaStream) }
@@ -74,49 +75,65 @@ internal fun AudioSettingsSection() {
             enabled = it
             prefs.enabled = it
         }
+        SwitchRow(
+            title = stringResource(R.string.settings_audio_drop_bt_music),
+            summary = stringResource(R.string.settings_audio_drop_bt_music_summary),
+            checked = dropBtMusic,
+            description = stringResource(R.string.settings_audio_drop_bt_music_hint),
+        ) {
+            dropBtMusic = it
+            prefs.dropCarBluetoothMusic = it
+        }
         val delays = AudioPreferences.DELAY_CHOICES
-        // 声音总开关关闭时柔和降权下方播放参数，提示当前不经车机发声（仍保留预览与预设修改能力）。
-        Column(Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.48f)) {
-            ChoiceRow(
-                title = stringResource(R.string.settings_audio_delay),
-                summary = stringResource(R.string.settings_audio_delay_summary),
-                options = delays.map {
-                    if (it == 0) stringResource(R.string.settings_audio_delay_min) else stringResource(R.string.settings_audio_delay_plus, it)
-                },
-                selected = delays.indexOf(delay),
-                description = stringResource(R.string.settings_audio_delay_hint),
-            ) { index ->
-                delay = delays[index]
-                prefs.delayMillis = delays[index]
-            }
-            StreamRow(
-                title = stringResource(R.string.settings_audio_navigation_stream),
-                summary = stringResource(R.string.settings_audio_navigation_stream_summary),
-                description = stringResource(R.string.settings_audio_navigation_stream_hint),
-                usage = AudioUsage.NAVIGATION,
-                selected = navigationStream,
-                lowLatency = prefs.lowLatency,
-            ) {
-                navigationStream = it
-                prefs.navigationStream = it
-            }
-            StreamRow(
-                title = stringResource(R.string.settings_audio_media_stream),
-                summary = stringResource(R.string.settings_audio_media_stream_summary),
-                description = stringResource(R.string.settings_audio_media_stream_hint),
-                usage = AudioUsage.MEDIA,
-                selected = mediaStream,
-                lowLatency = prefs.lowLatency,
-            ) {
-                mediaStream = it
-                prefs.mediaStream = it
+        val autoLabel = stringResource(R.string.settings_audio_stream_auto)
+        val delayLabel = if (delay == 0) stringResource(R.string.settings_audio_delay_min) else stringResource(R.string.settings_audio_delay_plus, delay)
+        val navLabel = if (navigationStream == AudioStreamChoice.AUTO) autoLabel else "${navigationStream}号"
+        val mediaLabel = if (mediaStream == AudioStreamChoice.AUTO) autoLabel else "${mediaStream}号"
+        ExpandableAdvancedSection(
+            title = stringResource(R.string.settings_audio_advanced_title),
+            summary = stringResource(R.string.settings_audio_advanced_summary, delayLabel, navLabel, mediaLabel),
+        ) {
+            // 声音总开关关闭时柔和降权下方播放参数，提示当前不经车机发声（仍保留预览与预设修改能力）。
+            Column(Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.48f)) {
+                ChoiceRow(
+                    title = stringResource(R.string.settings_audio_delay),
+                    summary = stringResource(R.string.settings_audio_delay_summary),
+                    options = delays.map {
+                        if (it == 0) stringResource(R.string.settings_audio_delay_min) else stringResource(R.string.settings_audio_delay_plus, it)
+                    },
+                    selected = delays.indexOf(delay),
+                    description = stringResource(R.string.settings_audio_delay_hint),
+                ) { index ->
+                    delay = delays[index]
+                    prefs.delayMillis = delays[index]
+                }
+                StreamRow(
+                    title = stringResource(R.string.settings_audio_navigation_stream),
+                    summary = stringResource(R.string.settings_audio_navigation_stream_summary),
+                    description = stringResource(R.string.settings_audio_navigation_stream_hint),
+                    usage = AudioUsage.NAVIGATION,
+                    selected = navigationStream,
+                    lowLatency = prefs.lowLatency,
+                ) {
+                    navigationStream = it
+                    prefs.navigationStream = it
+                }
+                StreamRow(
+                    title = stringResource(R.string.settings_audio_media_stream),
+                    summary = stringResource(R.string.settings_audio_media_stream_summary),
+                    description = stringResource(R.string.settings_audio_media_stream_hint),
+                    usage = AudioUsage.MEDIA,
+                    selected = mediaStream,
+                    lowLatency = prefs.lowLatency,
+                ) {
+                    mediaStream = it
+                    prefs.mediaStream = it
+                }
             }
         }
-        GroupRow {
-            RowHeader(stringResource(R.string.settings_audio_fallback_title), stringResource(R.string.settings_audio_fallback_help))
-            if (fallbacks.isEmpty()) {
-                RowDescription(stringResource(R.string.settings_audio_fallback_none), Modifier.padding(top = 2.dp))
-            } else {
+        if (fallbacks.isNotEmpty()) {
+            GroupRow {
+                RowHeader(stringResource(R.string.settings_audio_fallback_title), stringResource(R.string.settings_audio_fallback_help))
                 for (record in fallbacks) {
                     FallbackRow(record) {
                         prefs.forgetPcmFallback(record.key)

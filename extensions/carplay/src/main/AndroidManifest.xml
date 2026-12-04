@@ -10,6 +10,18 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
+    <!-- Android 11+ 包可见性声明：供比亚迪 HUD SOME/IP 网关、原车仪表导航适配服务与多媒体歌名卡片检测使用。 -->
+    <queries>
+        <package android:name="com.ts.car.someip.service" />
+        <package android:name="com.byd.amapservice" />
+        <package android:name="com.example.amapservice" />
+        <package android:name="com.byd.mediacenter" />
+        <package android:name="com.byd.carsettings" />
+        <package android:name="com.byd.appmgr" />
+        <package android:name="com.byd.deviceinfo" />
+        <package android:name="com.byd.service" />
+    </queries>
+
     <application>
         <!-- CarPlay 有线 USB IPv6 NCM 虚拟网卡（仅在启动有线 CarPlay 时激活，绝不干扰华为 HiCar 的 WiredVpnService）。 -->
         <service

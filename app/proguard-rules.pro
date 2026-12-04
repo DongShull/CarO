@@ -3,11 +3,14 @@
 -dontobfuscate
 -keepattributes SourceFile,LineNumberTable
 
-# 经车机本机网络 ADB（app_process）从命令行直接按类名反射启动的两个入口类，R8 静态可达性分析不到，必须保留。
+# 经车机本机网络 ADB（app_process）从命令行直接按类名反射启动的入口类，R8 静态可达性分析不到，必须保留。
 -keep class io.github.gcbond.openhc.wifi.HotspotSwitchMain {
     public static void main(java.lang.String[]);
 }
 -keep class io.github.gcbond.openhc.wifi.ScanSwitchMain {
+    public static void main(java.lang.String[]);
+}
+-keep class io.github.gcbond.openhc.byd.BydCallPopupTool {
     public static void main(java.lang.String[]);
 }
 

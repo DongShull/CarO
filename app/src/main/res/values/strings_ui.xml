@@ -167,4 +167,22 @@
     <string name="update_install_failed">车机限制了应用内直装，已尝试导出安装包到「下载/CarO」目录，请用车机自带「文件管理」点击安装</string>
     <string name="update_dialog_byd_tip">若比亚迪等车机拦截应用内直装，可先保存到系统「下载/CarO」目录，再打开车机自带「文件管理」点击安装。</string>
     <string name="update_dialog_exported_path">已导出到：%1$s</string>
+    <string name="settings_advanced_expand">展开高级选项</string>
+    <string name="settings_advanced_collapse">收起高级选项</string>
+    <string name="settings_picture_advanced_title">更多画面选项</string>
+    <string name="settings_picture_advanced_summary">帧率 %1$s · 桌面图标%2$s</string>
+    <string name="settings_picture_icon_auto">随昼夜切换</string>
+    <string name="settings_picture_icon_fixed">保持固定</string>
+    <string name="settings_connection_advanced_title">高级连接选项</string>
+    <string name="settings_connection_advanced_summary">车机蓝牙地址、退出恢复 Wi-Fi 与车机适配</string>
+    <string name="settings_boot_permissions_title">系统权限与自启动</string>
+    <string name="settings_boot_permissions_ready">悬浮窗等必需权限均已就绪，点击可展开查看或调整</string>
+    <string name="settings_boot_permissions_badge_ready">已就绪</string>
+    <string name="settings_byd_call_popup_title">屏蔽比亚迪原生来电浮窗</string>
+    <string name="settings_byd_call_popup_summary">投屏前台期间隐藏车机原生来电弹窗（HiCar / CarPlay 通用，需网络 ADB）</string>
+    <string name="settings_byd_call_popup_hint">仅在投屏处于前台时，通过本机网络 ADB 临时禁用 com.byd.bluetoothcall 的悬浮窗权限，避免原生来电浮窗挡住导航或通话画面；退出前台、断开投屏或异常闪退后 10 秒内自动恢复原状。</string>
+    <string name="settings_byd_call_popup_confirm_text">开启后将复用本应用已授权的车机本机网络 ADB（127.0.0.1:5555），仅在投屏前台期间临时屏蔽比亚迪原生蓝牙电话（com.byd.bluetoothcall）的来电浮窗。\n\n• 仅修改该单个应用的悬浮窗权限，不影响接打电话和蓝牙回连；\n• 内置 10 秒心跳超时自动还原，即便应用异常退出也会自动恢复。\n\n请在弹出的车机调试授权框中勾选「一律允许」并点击「允许」。</string>
+    <string name="settings_byd_call_popup_ready">已通过网络 ADB 验证，投屏前台时自动生效。</string>
+    <string name="settings_byd_call_popup_hidden">当前投屏前台正在屏蔽比亚迪原生来电浮窗。</string>
+    <string name="settings_byd_call_popup_unsupported">这台车机系统版本低于 Android 10 或未安装比亚迪原生蓝牙电话组件，不支持此功能。</string>
 </resources>

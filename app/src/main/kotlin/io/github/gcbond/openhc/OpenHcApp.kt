@@ -3,9 +3,11 @@ package io.github.gcbond.openhc
 import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
+import io.github.gcbond.openhc.byd.BydCallPopupController
 import io.github.gcbond.openhc.connection.ConnectionController
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.diagnostics.LogRecorder
+import io.github.gcbond.openhc.platform.bluetooth.CarBluetoothMusicDrop
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.projection.ProjectionRegistry
 import io.github.gcbond.openhc.settings.AppSettings
@@ -74,6 +76,7 @@ class OpenHcApp : Application() {
 
     private val scanPauseLazy = lazy { createScanPause(this) }
     private val carHotspotAutoLazy = lazy { createCarHotspotAuto(this) }
+    private val bydCallPopupLazy = lazy { BydCallPopupController(this) }
 
     /** 「连接时暂停车机 WiFi 扫描」（可选，默认关）。 */
     internal val scanPause: ScanPause by scanPauseLazy
@@ -82,6 +85,11 @@ class OpenHcApp : Application() {
     /** 「自动打开车机热点」（可选，默认关）。 */
     internal val carHotspotAuto: CarHotspotAuto by carHotspotAutoLazy
     internal val carHotspotAutoIfCreated: CarHotspotAuto? get() = if (carHotspotAutoLazy.isInitialized()) carHotspotAuto else null
+
+    /** 「屏蔽比亚迪原生来电浮窗」（HiCar + CarPlay 通用，可选网络 ADB，默认关）。 */
+    internal val bydCallPopup: BydCallPopupController by bydCallPopupLazy
+    internal val bydCallPopupIfCreated: BydCallPopupController?
+        get() = if (bydCallPopupLazy.isInitialized()) bydCallPopup else null
 
     /** 本应用有没有界面在前台。 */
     internal val uiVisibility = UiVisibility()
@@ -115,6 +123,7 @@ class OpenHcApp : Application() {
             try {
                 // 「补全手机蓝牙配对」上次没改回去的车机蓝牙名称（进程中途没了）：现在改回去，蓝牙关着就等它打开。
                 LePairingNames.restoreIfNeeded(this, "应用启动")
+                CarBluetoothMusicDrop.restoreIfNeeded(this)
                 recoverAdbSwitchesIfNeeded("应用启动")
                 val identity = IdentityLoader.load(this)
                 val reg = projectionRegistry

@@ -20,12 +20,25 @@ import io.github.gcbond.openhc.platform.media.AudioTuning
  * 是给真机实验用的调试开关，平时保持默认。
  */
 class AudioPreferences(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     /** 把手机的声音放到车机上（向手机声明扬声器）。默认开。 */
     var enabled: Boolean
         get() = prefs.getBoolean(KEY_ENABLED, true)
         set(value) = prefs.edit { putBoolean(KEY_ENABLED, value) }
+
+    /**
+     * 投屏期间暂停车机蓝牙音乐（仅断开当前手机的 A2DP Sink 音频链路，保留 HFP 通话与蓝牙配对，投屏结束后自动恢复）。
+     * 比亚迪 DiLink 车机默认开启以消除双蓝牙抢焦点/自动暂停；其他车机默认关闭。
+     */
+    var dropCarBluetoothMusic: Boolean
+        get() = if (prefs.contains(KEY_DROP_CAR_BT_MUSIC)) {
+            prefs.getBoolean(KEY_DROP_CAR_BT_MUSIC, false)
+        } else {
+            io.github.gcbond.openhc.update.AppUpdater.isBydHeadUnit(appContext)
+        }
+        set(value) = prefs.edit { putBoolean(KEY_DROP_CAR_BT_MUSIC, value) }
 
     /** 向手机要的编码。默认 PCM；只有明确选过 AAC 才是 AAC。 */
     var codec: AudioCodec
@@ -144,6 +157,7 @@ class AudioPreferences(context: Context) {
 
         private const val FILE = "openhc-audio"
         private const val KEY_ENABLED = "enabled"
+        private const val KEY_DROP_CAR_BT_MUSIC = "drop_car_bt_music"
         private const val KEY_CODEC = "debug_codec"
         private const val KEY_TRANSPORT = "debug_transport"
         private const val KEY_UDP_PHONES = "udp_phones"

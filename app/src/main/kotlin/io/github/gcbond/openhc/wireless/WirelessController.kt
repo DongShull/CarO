@@ -41,6 +41,7 @@ import io.github.gcbond.openhc.input.MediaKeys
 import io.github.gcbond.openhc.input.TouchInputCoalescer
 import io.github.gcbond.openhc.platform.bluetooth.BleBeacon
 import io.github.gcbond.openhc.platform.bluetooth.BluetoothStatus
+import io.github.gcbond.openhc.platform.bluetooth.CarBluetoothMusicDrop
 import io.github.gcbond.openhc.platform.bluetooth.RfcommClient
 import io.github.gcbond.openhc.platform.bluetooth.RfcommServer
 import io.github.gcbond.openhc.platform.log.Log
@@ -1249,6 +1250,15 @@ class WirelessController(
                     Log.i(TAG, "[${current.id}] 投屏开始：车机自己的 WiFi${if (searchingBesideHotspot) "开着、没连网络（会一直搜）" else "没在搜"}")
                 }
                 if (current.directGroup || searchingBesideHotspot) scanPause?.sessionStarted(current.id)
+                val audioPrefs = AudioPreferences(app)
+                CarBluetoothMusicDrop.start(
+                    context = app,
+                    owner = current,
+                    enabled = audioPrefs.dropCarBluetoothMusic,
+                    audioMutedToCar = !audioPrefs.enabled,
+                    address = current.phoneAddress,
+                    stillActive = { attempt === current && !current.finished && !current.tearingDown },
+                )
                 current.phoneAddress?.let { address ->
                     if (wirelessPrefs.rememberPhone(address)) Log.i(TAG, "记下连成功的手机（${MacText.mask(address)}），之后会自动连它")
                 }
@@ -1334,6 +1344,7 @@ class WirelessController(
     private fun maybeFinish(current: Attempt) {
         if (current.finished || !current.tearingDown || !current.runner.isTerminated) return
         current.finished = true
+        CarBluetoothMusicDrop.stop(app, owner = current)
         openHcApp?.scanPauseIfCreated?.sessionEnded(current.id)
         // 兜底：广播、GATT、定时一样不留。
         current.beacon?.stop("兜底")

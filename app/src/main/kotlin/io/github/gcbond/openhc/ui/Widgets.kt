@@ -1,6 +1,7 @@
 package io.github.gcbond.openhc.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -8,8 +9,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
@@ -62,6 +65,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -167,7 +171,7 @@ internal fun PageTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 首页左上角的应用标记：仅绘制无背景透明品牌图形符号（日间炫彩蓝 / 夜间亮霓虹蓝）。 */
+/** 首页左上角的应用标记：紧裁透明留白并放大至原视觉尺寸 3 倍（日间炫彩蓝 / 夜间亮霓虹蓝）。 */
 @Composable
 internal fun AppMark(modifier: Modifier = Modifier) {
     val compact = LocalCompact.current
@@ -175,7 +179,7 @@ internal fun AppMark(modifier: Modifier = Modifier) {
     Image(
         painter = painterResource(logoRes),
         contentDescription = null,
-        modifier = modifier.size(if (compact) 46.dp else 54.dp),
+        modifier = modifier.size(if (compact) 76.dp else 90.dp),
     )
 }
 
@@ -1075,6 +1079,81 @@ internal fun GroupRow(modifier: Modifier = Modifier, spacing: Dp = 0.dp, content
         verticalArrangement = Arrangement.spacedBy(spacing),
         content = content,
     )
+}
+
+/**
+ * 可折叠的高级选项区：平时只露出一行标题、摘要与折叠箭头，减少普通用户面对的参数选择；
+ * 点击后平滑展开内部设置项，所有功能完整保留。支持触屏与遥控器/方向键焦点。
+ */
+@Composable
+internal fun ExpandableAdvancedSection(
+    title: String,
+    summary: String? = null,
+    badge: Pair<String, BadgeTone>? = null,
+    defaultExpanded: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var expanded by rememberSaveable(title) { mutableStateOf(defaultExpanded) }
+    val compact = LocalCompact.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = tween(180),
+        label = "advanced_chevron",
+    )
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .groupDivider()
+                .dpadFocusRing()
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                ) { expanded = !expanded }
+                .rowPadding(compact),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RowTitle(title, color = Palette.Text2)
+                    if (badge != null) {
+                        StatusBadge(badge.first, badge.second)
+                    }
+                }
+                if (!summary.isNullOrBlank()) {
+                    Text(
+                        summary,
+                        style = UiType.rowSummary(compact),
+                        color = Palette.Muted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Icon(
+                Glyphs.Chevron,
+                contentDescription = stringResource(if (expanded) R.string.settings_advanced_collapse else R.string.settings_advanced_expand),
+                tint = Palette.Muted,
+                modifier = Modifier
+                    .size(20.dp)
+                    .rotate(chevronRotation),
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+        ) {
+            Column(Modifier.fillMaxWidth(), content = content)
+        }
+    }
 }
 
 /** 行里的小标题（名称那一级）。 */

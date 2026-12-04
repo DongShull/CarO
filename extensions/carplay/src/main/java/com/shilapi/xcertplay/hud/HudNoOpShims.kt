@@ -2,22 +2,67 @@ package com.shilapi.xcertplay.hud
 
 import android.bluetooth.BluetoothAdapter
 import android.content.Context
-import com.shilapi.xcertplay.adb.LocalAdb
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
 import com.shilapi.xcertplay.iap2.wire.Iap2Frame
+import io.github.gcbond.openhc.platform.bluetooth.CarBluetoothMusicDrop
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
- * 轻量空实现垫片：OpenHC 的 CarPlay 扩展裁剪了 DiPlay 的比亚迪专属 HUD、原车仪表与蓝牙挂起模块，
- * 保留极简空接口以便零侵入复用核心协议引擎。
+ * CarPlay 比亚迪专属输出调度（零阻塞：每个外部服务独立单线程队列，不阻塞协议主线程）：
+ * - 0x5201 / 0x5202 路线引导 -> 比亚迪挡风玻璃 HUD（SOME/IP）+ 原车仪表盘（高德适配广播），DiLink 4/5 零 ADB；
+ * - 0x5001 媒体信息 -> 比亚迪原车仪表盘歌名卡片（可选网络 ADB，默认关）；
+ * - 跨协议蓝牙音乐防冲突 -> 复用 `:platform` 层的 [CarBluetoothMusicDrop]（仅断开 A2DP Sink，保留 HFP 通话与配对）。
  */
 internal object BydNavigationOutputs {
-    fun start(context: Context) {}
+    private val hud = NavigationOutputWorker("openhc-hud-output", BydHudBridge::clear)
+    private val cluster = NavigationOutputWorker("openhc-cluster-output", BydClusterBridge::clear)
+
+    fun start(context: Context) {
+        val app = context.applicationContext
+        hud.start { BydHudBridge.initialize(app) }
+        cluster.start { BydClusterBridge.initialize(app) }
+        BydClusterSong.attach(app)
+    }
+
     fun carPlaySessionStarted() {}
-    fun endNow(preserveTurnOverlay: Boolean = false) {}
-    fun onFrame(frame: Iap2Frame) {}
+
+    fun endNow(preserveTurnOverlay: Boolean = false) {
+        hud.clear()
+        cluster.clear()
+        BydClusterSong.end()
+    }
+
+    fun onFrame(frame: Iap2Frame) {
+        if (frame.messageId == ClusterSongState.NOW_PLAYING_UPDATE) {
+            BydClusterSong.onFrame(frame)
+            return
+        }
+        if (frame.messageId != BydHudRouteState.ROUTE_GUIDANCE_UPDATE &&
+            frame.messageId != BydHudRouteState.ROUTE_GUIDANCE_MANEUVER_UPDATE
+        ) return
+        hud.submit { BydHudBridge.onFrame(frame) }
+        cluster.submit { BydClusterBridge.onFrame(frame) }
+    }
+
+    fun navigationOutputChanged(enabled: Boolean) {
+        if (!enabled) {
+            hud.clear()
+            cluster.clear()
+        }
+    }
+
+    fun clusterSongChanged(enabled: Boolean) = BydClusterSong.settingChanged(enabled)
+
     fun setClusterStreamControl(control: ((Boolean) -> Unit)?) {}
+
     fun clearClusterStreamControl(control: ((Boolean) -> Unit)?) {}
 }
 
+/** 保持无侵入空实现：不使用激进的整机蓝牙开关挂起，改由 [CarMusicLinkDrop] 精准断开 A2DP Sink。 */
 internal object BydBluetoothSuspend {
     fun suspend(
         context: Context,
@@ -38,6 +83,7 @@ internal object BydBluetoothSuspend {
     fun isSuspendedByUs(context: Context): Boolean = false
 }
 
+/** 桥接到 CarO 跨协议蓝牙音乐防冲突组件（HiCar + CarPlay 共享一套配置与崩溃恢复日志）。 */
 internal object CarMusicLinkDrop {
     fun start(
         context: Context,
@@ -47,38 +93,172 @@ internal object CarMusicLinkDrop {
         address: String?,
         stillActive: () -> Boolean,
         log: (String) -> Unit = {},
-    ) {}
+    ) {
+        CarBluetoothMusicDrop.start(
+            context = context,
+            owner = owner,
+            enabled = enabled,
+            audioMutedToCar = carBluetoothAudio,
+            address = address,
+            stillActive = stillActive,
+            log = log,
+        )
+    }
 
-    fun stop(context: Context, owner: Any, log: (String) -> Unit = {}) {}
+    fun stop(context: Context, owner: Any, log: (String) -> Unit = {}) {
+        CarBluetoothMusicDrop.stop(context = context, owner = owner, log = log)
+    }
 }
 
 internal object NavigationOutputLog {
-    fun attach(owner: Any, sink: (String) -> Unit) {}
-    fun detach(owner: Any) {}
+    private const val MAX_LINES_PER_KEY = 12
+    private val lock = Any()
+    private val current = LinkedHashMap<String, String>()
+    private val written = HashMap<String, Int>()
+    private var owner: Any? = null
+    private var sink: ((String) -> Unit)? = null
+
+    fun attach(owner: Any, sink: (String) -> Unit) {
+        val state = synchronized(lock) {
+            this.owner = owner
+            this.sink = sink
+            written.clear()
+            current.values.toList()
+        }
+        state.forEach { line -> runCatching { sink("导航输出（当前）：$line") } }
+    }
+
+    fun detach(owner: Any) = synchronized(lock) {
+        if (this.owner !== owner) return@synchronized
+        this.owner = null
+        sink = null
+    }
+
+    fun note(tag: String, key: String, message: String) {
+        val delivery = synchronized(lock) {
+            if (current[key] == message) return
+            current[key] = message
+            val target = sink ?: return@synchronized null
+            val count = (written[key] ?: 0) + 1
+            written[key] = count
+            if (count <= MAX_LINES_PER_KEY) target to "导航输出：$message" else null
+        }
+        runCatching { Log.i(tag, message) }
+        delivery?.let { (target, line) -> runCatching { target(line) } }
+    }
 }
 
 internal object BydOutputSettings {
-    fun enabled(context: Context): Boolean = false
-    fun navigationReceivers(context: Context): List<String> = emptyList()
+    private const val PREFS = "openhc_byd_outputs"
+    private const val KEY_NAV_ENABLED = "navigation_enabled"
+    private const val KEY_CLUSTER_SONG = "cluster_song"
+
+    /** 导航投射比亚迪 HUD 与原车仪表（DiLink 4/5 零 ADB，默认开启）。 */
+    fun enabled(context: Context): Boolean = prefs(context).getBoolean(KEY_NAV_ENABLED, true)
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_NAV_ENABLED, enabled).apply()
+    }
+
+    /** 仪表盘多媒体卡片显示 CarPlay 当前歌名（需车机网络 ADB 授权，默认关闭）。 */
+    fun clusterSong(context: Context): Boolean = prefs(context).getBoolean(KEY_CLUSTER_SONG, false)
+
+    fun setClusterSong(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_CLUSTER_SONG, enabled).apply()
+    }
+
+    fun navigationReceivers(context: Context): List<String> = buildList {
+        BydAmapAdapter.entries.filter { installed(context, it.packageName) }.forEach { add(it.packageName) }
+        if (BydHudBridge.someIpServiceAvailable(context)) add(BydHudBridge.SOMEIP_PACKAGE)
+    }
+
+    fun receiverSummary(context: Context): String? {
+        val hasCluster = BydAmapAdapter.entries.any { installed(context, it.packageName) }
+        val hasHud = BydHudBridge.someIpServiceAvailable(context)
+        return when {
+            hasCluster && hasHud -> "已检测到比亚迪原车仪表与挡风玻璃 HUD 服务（免 ADB）"
+            hasHud -> "已检测到比亚迪挡风玻璃 HUD 服务（免 ADB）"
+            hasCluster -> "已检测到比亚迪原车仪表导航服务（免 ADB）"
+            else -> null
+        }
+    }
+
+    /** 是否为比亚迪车机或检测到比亚迪 HUD/仪表接收服务。 */
+    fun available(context: Context): Boolean =
+        navigationReceivers(context).isNotEmpty() ||
+            installed(context, "com.byd.carsettings") ||
+            installed(context, "com.byd.appmgr") ||
+            installed(context, "com.byd.deviceinfo") ||
+            installed(context, "com.byd.service") ||
+            Build.FINGERPRINT.contains("BYD", ignoreCase = true) ||
+            Build.BRAND.contains("BYD", ignoreCase = true) ||
+            Build.MANUFACTURER.contains("BYD", ignoreCase = true) ||
+            Build.PRODUCT.contains("BYD", ignoreCase = true) ||
+            Build.DEVICE.contains("BYD", ignoreCase = true)
+
     fun phoneAudioRoute(context: Context): Boolean = false
     fun phoneAudioRouteApps(context: Context): Boolean = false
+
+    private fun installed(context: Context, pkg: String): Boolean =
+        runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
 
 internal class RouteGuidanceTally {
-    fun accept(messageId: Int, payload: ByteArray) {}
-    fun finish(navigationOutput: Boolean, receivers: List<String>): String =
-        "route guidance output disabled in OpenHC CarPlay extension"
-}
+    private val lock = Any()
+    private var updates = 0
+    private var maneuvers = 0
 
-internal class BydAdbShell(private val tag: String) {
-    @Volatile
-    var lastAccess: LocalAdb.Access? = null
-        private set
-
-    fun run(context: Context, command: String, readTimeoutMillis: Int? = null): String? {
-        lastAccess = LocalAdb.Access.UNSUPPORTED
-        return null
+    fun accept(messageId: Int, payload: ByteArray) = synchronized(lock) {
+        when (messageId) {
+            BydHudRouteState.ROUTE_GUIDANCE_UPDATE -> updates++
+            BydHudRouteState.ROUTE_GUIDANCE_MANEUVER_UPDATE -> maneuvers++
+        }
     }
 
-    fun close() {}
+    fun finish(navigationOutput: Boolean, receivers: List<String>): String = synchronized(lock) {
+        val line = "本次导航引导统计：0x5201=$updates 0x5202=$maneuvers " +
+            "开关=$navigationOutput 接收服务=${receivers.ifEmpty { listOf("无") }.joinToString(",")}"
+        updates = 0
+        maneuvers = 0
+        line
+    }
+}
+
+internal class NavigationOutputWorker(name: String, private val clearOutput: () -> Unit) {
+    private val executor = ThreadPoolExecutor(
+        1,
+        1,
+        0,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(128),
+        { task -> Thread(task, name).apply { isDaemon = true } },
+    )
+    private var accepting = false
+
+    @Synchronized
+    fun start(initialize: () -> Unit) {
+        if (accepting) return
+        accepting = true
+        executor.queue.clear()
+        executor.execute { runCatching { clearOutput(); initialize() } }
+    }
+
+    @Synchronized
+    fun submit(action: () -> Unit) {
+        if (!accepting) return
+        try {
+            executor.execute { runCatching(action) }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            clear()
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        accepting = false
+        executor.queue.clear()
+        executor.execute { runCatching(clearOutput) }
+    }
 }

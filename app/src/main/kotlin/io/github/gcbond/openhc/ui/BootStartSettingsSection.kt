@@ -172,51 +172,12 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
             return@SettingsGroup
         }
 
-        // 悬浮窗权限：统一为「标题 + 状态胶囊 + 右侧去开启按钮」，触屏与电视遥控器均可清晰操作
+        // 系统权限与自启动：所有必需权限已就绪时折叠为一行绿色就绪摘要；若有缺失则直接展开方便一键开启。
         val overlayRequired = BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT)
-        GroupRow {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        RowTitle(stringResource(R.string.settings_boot_overlay_title))
-                        when {
-                            !overlayRequired -> StatusBadge(stringResource(R.string.settings_boot_overlay_badge_none), BadgeTone.NEUTRAL)
-                            overlay -> StatusBadge(stringResource(R.string.settings_boot_overlay_badge_ok), BadgeTone.POSITIVE)
-                            else -> StatusBadge(stringResource(R.string.settings_boot_overlay_badge_missing), BadgeTone.WARN)
-                        }
-                    }
-                    when {
-                        !overlayRequired -> RowDescription(
-                            stringResource(R.string.settings_boot_overlay_not_needed, Build.VERSION.RELEASE),
-                            Modifier.padding(top = 4.dp),
-                        )
-                        overlay -> RowDescription(
-                            stringResource(R.string.settings_boot_overlay_granted),
-                            Modifier.padding(top = 4.dp),
-                        )
-                        else -> RowNote(
-                            stringResource(if (silent) R.string.settings_boot_overlay_missing_silent else R.string.settings_boot_overlay_missing),
-                        )
-                    }
-                }
-                if (overlayRequired && !overlay) {
-                    Spacer(Modifier.width(12.dp))
-                    ActionButton(
-                        stringResource(R.string.settings_boot_overlay_action),
-                        kind = ActionKind.PRIMARY,
-                        onClick = {
-                            openFirstAvailable(listOf(BootStart.overlaySettingsIntent(context), BootStart.appDetailsIntent(context)))
-                        },
-                    )
-                }
-            }
-        }
-        // 安装未知应用权限（安卓 8.0+，与应用内更新配套）：与悬浮窗权限采用同款布局；比亚迪车机跳过会弹「多媒体不支持」的旧动作
-        if (BuildConfig.INCLUDE_UPDATER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
+        val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
+        val unknownSourcesNeeded = BuildConfig.INCLUDE_UPDATER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+        val allPermissionsReady = (!overlayRequired || overlay) && (!unknownSourcesNeeded || canInstallUnknownApps || isByd)
+        val permissionRows: @Composable () -> Unit = {
             GroupRow {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -224,56 +185,108 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            RowTitle(stringResource(R.string.update_perm_title))
-                            if (canInstallUnknownApps) {
-                                StatusBadge(stringResource(R.string.update_perm_badge_ok), BadgeTone.POSITIVE)
-                            } else if (!isByd) {
-                                StatusBadge(stringResource(R.string.update_perm_badge_missing), BadgeTone.WARN)
+                            RowTitle(stringResource(R.string.settings_boot_overlay_title))
+                            when {
+                                !overlayRequired -> StatusBadge(stringResource(R.string.settings_boot_overlay_badge_none), BadgeTone.NEUTRAL)
+                                overlay -> StatusBadge(stringResource(R.string.settings_boot_overlay_badge_ok), BadgeTone.POSITIVE)
+                                else -> StatusBadge(stringResource(R.string.settings_boot_overlay_badge_missing), BadgeTone.WARN)
                             }
                         }
-                        if (canInstallUnknownApps) {
-                            RowDescription(
-                                stringResource(R.string.update_perm_granted_hint),
+                        when {
+                            !overlayRequired -> RowDescription(
+                                stringResource(R.string.settings_boot_overlay_not_needed, Build.VERSION.RELEASE),
                                 Modifier.padding(top = 4.dp),
                             )
-                        } else if (isByd) {
-                            RowDescription(
-                                stringResource(R.string.update_perm_byd_hint),
+                            overlay -> RowDescription(
+                                stringResource(R.string.settings_boot_overlay_granted),
                                 Modifier.padding(top = 4.dp),
                             )
-                        } else {
-                            RowNote(stringResource(R.string.update_perm_missing_hint))
+                            else -> RowNote(
+                                stringResource(if (silent) R.string.settings_boot_overlay_missing_silent else R.string.settings_boot_overlay_missing),
+                            )
                         }
                     }
-                    if (!canInstallUnknownApps) {
+                    if (overlayRequired && !overlay) {
                         Spacer(Modifier.width(12.dp))
                         ActionButton(
-                            stringResource(if (isByd) R.string.settings_boot_open_app_settings else R.string.update_perm_action),
-                            kind = if (isByd) ActionKind.NORMAL else ActionKind.PRIMARY,
-                            onClick = { openFirstAvailable(AppUpdater.unknownSourcesIntents(context)) },
+                            stringResource(R.string.settings_boot_overlay_action),
+                            kind = ActionKind.PRIMARY,
+                            onClick = {
+                                openFirstAvailable(listOf(BootStart.overlaySettingsIntent(context), BootStart.appDetailsIntent(context)))
+                            },
+                        )
+                    }
+                }
+            }
+            if (unknownSourcesNeeded) {
+                GroupRow {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                RowTitle(stringResource(R.string.update_perm_title))
+                                if (canInstallUnknownApps) {
+                                    StatusBadge(stringResource(R.string.update_perm_badge_ok), BadgeTone.POSITIVE)
+                                } else if (!isByd) {
+                                    StatusBadge(stringResource(R.string.update_perm_badge_missing), BadgeTone.WARN)
+                                }
+                            }
+                            if (canInstallUnknownApps) {
+                                RowDescription(
+                                    stringResource(R.string.update_perm_granted_hint),
+                                    Modifier.padding(top = 4.dp),
+                                )
+                            } else if (isByd) {
+                                RowDescription(
+                                    stringResource(R.string.update_perm_byd_hint),
+                                    Modifier.padding(top = 4.dp),
+                                )
+                            } else {
+                                RowNote(stringResource(R.string.update_perm_missing_hint))
+                            }
+                        }
+                        if (!canInstallUnknownApps) {
+                            Spacer(Modifier.width(12.dp))
+                            ActionButton(
+                                stringResource(if (isByd) R.string.settings_boot_open_app_settings else R.string.update_perm_action),
+                                kind = if (isByd) ActionKind.NORMAL else ActionKind.PRIMARY,
+                                onClick = { openFirstAvailable(AppUpdater.unknownSourcesIntents(context)) },
+                            )
+                        }
+                    }
+                }
+            }
+            if (bydAutostart != null) {
+                BydAutostartRow { openFirstAvailable(listOf(bydAutostart, BootStart.appDetailsIntent(context))) }
+            } else {
+                GroupRow {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        RowHeader(
+                            stringResource(R.string.settings_boot_autostart_title),
+                            stringResource(R.string.settings_boot_autostart_note),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        ActionButton(
+                            stringResource(R.string.settings_boot_open_app_settings),
+                            onClick = { openFirstAvailable(listOf(BootStart.appDetailsIntent(context))) },
                         )
                     }
                 }
             }
         }
-        // 车机系统的自启动管理：比亚迪直接打开它的对话框；别的车机只能说明，给个本应用系统设置页的入口
-        if (bydAutostart != null) {
-            BydAutostartRow { openFirstAvailable(listOf(bydAutostart, BootStart.appDetailsIntent(context))) }
-        } else {
-            GroupRow {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    RowHeader(
-                        stringResource(R.string.settings_boot_autostart_title),
-                        stringResource(R.string.settings_boot_autostart_note),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    ActionButton(
-                        stringResource(R.string.settings_boot_open_app_settings),
-                        onClick = { openFirstAvailable(listOf(BootStart.appDetailsIntent(context))) },
-                    )
-                }
+        if (allPermissionsReady) {
+            ExpandableAdvancedSection(
+                title = stringResource(R.string.settings_boot_permissions_title),
+                summary = stringResource(R.string.settings_boot_permissions_ready),
+                badge = stringResource(R.string.settings_boot_permissions_badge_ready) to BadgeTone.POSITIVE,
+            ) {
+                permissionRows()
             }
+        } else {
+            permissionRows()
         }
         // 上次开机的结果
         val seen = BootStartPolicy.bootSeenSinceInstall(record, installStamp = installedAt)

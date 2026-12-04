@@ -121,6 +121,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_DYNAMIC_LAUNCHER_ICON, true)
         set(value) = prefs.edit { putBoolean(KEY_DYNAMIC_LAUNCHER_ICON, value) }
 
+    /** 投屏前台屏蔽比亚迪原生来电浮窗（可选，需车机网络 ADB 授权，默认关）。 */
+    var hideBydCallPopup: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_BYD_CALL_POPUP, false)
+        set(value) = prefs.edit { putBoolean(KEY_HIDE_BYD_CALL_POPUP, value) }
+
     companion object {
         const val THEME_AUTO = 0
         const val THEME_LIGHT = 1
@@ -141,5 +146,6 @@ class AppSettings(context: Context) {
         private const val KEY_DEFAULT_PROTOCOL = "default_protocol_id"
         private const val KEY_REDACT_LOGS = "diagnostics_redact_logs"
         private const val KEY_DYNAMIC_LAUNCHER_ICON = "dynamic_launcher_icon"
+        private const val KEY_HIDE_BYD_CALL_POPUP = "hide_byd_call_popup"
     }
 }

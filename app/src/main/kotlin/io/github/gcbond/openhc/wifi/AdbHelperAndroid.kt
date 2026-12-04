@@ -101,7 +101,7 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
             AdbSwitchResult.FAILED
         }
 
-    private companion object {
+    internal companion object {
         const val LOCALHOST = "127.0.0.1"
         const val PORT = 5555
         const val CONNECT_TIMEOUT_MS = 2_000
@@ -121,7 +121,7 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
         val keyLock = Any()
 
         /** 读本应用的 ADB 钥匙，没有就生成一把。几个功能的后台线程可能同时来读，加锁免得各生成一把。 */
-        fun loadKeys(app: Context): KeyPair = synchronized(keyLock) {
+        internal fun loadKeys(app: Context): KeyPair = synchronized(keyLock) {
             val dir = File(app.noBackupFilesDir, KEY_DIR)
             val private = File(dir, "key")
             val public = File(dir, "key.pub")

@@ -4,6 +4,11 @@
     <string name="settings_audio">声音（实验）</string>
     <string name="settings_audio_enabled">把手机的声音放到车机上</string>
     <string name="settings_audio_hint">手机的音乐、导航播报用车机放，导航和音乐分开走两个声道；车机别的应用出声时，手机这边会暂停或压低。试验功能：车机放不出声时手机也不响，关掉就回到手机自己出声。下次连接生效。</string>
+    <string name="settings_audio_drop_bt_music">投屏期间暂停车机蓝牙音乐</string>
+    <string name="settings_audio_drop_bt_music_summary">防双蓝牙抢焦点与自动暂停（HiCar / CarPlay 通用，保留通话与配对）</string>
+    <string name="settings_audio_drop_bt_music_hint">投屏进入画面后仅断开当前手机的车机蓝牙音乐链路（A2DP），保留蓝牙通话（HFP）与已配对关系，不影响自动回连；投屏结束 20 秒后自动恢复。比亚迪车机默认开启。</string>
+    <string name="settings_audio_advanced_title">声道与延迟微调（高级）</string>
+    <string name="settings_audio_advanced_summary">延迟 %1$s · 导航声道 %2$s · 音乐声道 %3$s</string>
     <string name="settings_audio_delay">声音延后</string>
     <string name="settings_audio_delay_min">最低</string>
     <string name="settings_audio_delay_plus">+%1$d ms</string>

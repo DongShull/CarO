@@ -9,6 +9,7 @@ import io.github.gcbond.openhc.projection.api.ProjectionExtensionProvider
 import io.github.gcbond.openhc.projection.api.ProjectionLogProfile
 import io.github.gcbond.openhc.projection.api.ProjectionModeOption
 import io.github.gcbond.openhc.projection.api.ProjectionProtocol
+import io.github.gcbond.openhc.projection.api.ProjectionToggleOption
 import io.github.gcbond.openhc.projection.api.ProjectionTransport
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +25,7 @@ internal data class ExtensionUiSnapshot(
     val selectedModeId: String?,
     val state: ProjectionBackendState,
     val modes: List<ProjectionModeOption> = emptyList(),
+    val toggles: List<ProjectionToggleOption> = emptyList(),
 ) {
     val selectedMode: ProjectionModeOption?
         get() = modes.firstOrNull { it.id == selectedModeId } ?: modes.firstOrNull()
@@ -111,6 +113,22 @@ internal class ProjectionRegistry(app: OpenHcApp) {
         refreshSnapshots()
     }
 
+    fun setExtensionFeatureToggle(protocolId: String, toggleId: String, enabled: Boolean) {
+        val ext = coordinator.backend(protocolId) ?: return
+        runCatching { ext.setFeatureToggle(toggleId, enabled) }
+            .onFailure { Log.w(TAG, "切换扩展协议 $protocolId 功能开关 $toggleId 异常：${it.message}") }
+        refreshSnapshots()
+    }
+
+    /** 将车机当前昼夜状态实时同步到所有已编入的扩展协议后端（例如 CarPlay 夜间深色地图/界面）。 */
+    fun setNightMode(night: Boolean) {
+        for (protocol in coordinator.extensionProtocols()) {
+            val ext = coordinator.backend(protocol.id) ?: continue
+            runCatching { ext.setNightMode(night) }
+                .onFailure { Log.w(TAG, "同步昼夜模式到扩展协议 ${protocol.id} 异常：${it.message}") }
+        }
+    }
+
     fun onHiCarChanged() {
         hiCarBackend.notifyChanged()
         if (hiCarBackend.state.isActive) {
@@ -129,6 +147,7 @@ internal class ProjectionRegistry(app: OpenHcApp) {
                 selectedModeId = ext.selectedModeId,
                 state = ext.state,
                 modes = ext.availableModes(),
+                toggles = runCatching { ext.featureToggles() }.getOrDefault(emptyList()),
             )
         }
         _extensions.value = list

@@ -132,6 +132,8 @@
         <package android:name="com.byd.filemanager" />
         <package android:name="com.byd.filebrowser" />
         <package android:name="com.byd.file" />
+        <package android:name="com.byd.bluetoothcall" />
+        <package android:name="com.byd.carsettings" />
         <package android:name="com.android.fileexplorer" />
         <package android:name="com.android.documentsui" />
         <package android:name="com.google.android.documentsui" />

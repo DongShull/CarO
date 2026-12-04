@@ -70,6 +70,15 @@ interface ProjectionBackend {
         updateDisplaySize(options.widthPx, options.heightPx)
     }
 
+    /** 实时同步车机昼夜模式到正在进行的投屏会话（例如通知 CarPlay 切换深浅色地图与界面）。 */
+    fun setNightMode(night: Boolean) {}
+
+    /** 可选：协议专属的附加功能开关列表（例如 CarPlay 的比亚迪 HUD/仪表联动开关），宿主设置页按通用开关渲染。 */
+    fun featureToggles(): List<ProjectionToggleOption> = emptyList()
+
+    /** 切换 [featureToggles] 中声明的某个扩展开关。 */
+    fun setFeatureToggle(toggleId: String, enabled: Boolean) {}
+
     /** 注册状态监听，注册后由后端按协议状态变更推送新快照。 */
     fun addStateListener(listener: (ProjectionBackendState) -> Unit)
 

@@ -17,6 +17,8 @@ import com.shilapi.xcertplay.airplay.AirPlaySessionListener
 import com.shilapi.xcertplay.airplay.CarPlayMediaButton
 import com.shilapi.xcertplay.airplay.CarPlayMediaEngine
 import com.shilapi.xcertplay.airplay.forTransport
+import com.shilapi.xcertplay.hud.BydNavigationOutputs
+import com.shilapi.xcertplay.hud.BydOutputSettings
 import com.shilapi.xcertplay.media.AndroidMediaSink
 import com.shilapi.xcertplay.orchestration.CarPlayController
 import com.shilapi.xcertplay.orchestration.CarPlayRuntimeConfig
@@ -34,6 +36,7 @@ import io.github.gcbond.openhc.projection.api.ProjectionModeOption
 import io.github.gcbond.openhc.projection.api.ProjectionPhase
 import io.github.gcbond.openhc.projection.api.ProjectionProtocol
 import io.github.gcbond.openhc.projection.api.ProjectionSessionOptions
+import io.github.gcbond.openhc.projection.api.ProjectionToggleOption
 import io.github.gcbond.openhc.projection.api.ProjectionTransport
 import io.github.gcbond.openhc.projection.api.ProjectionViewState
 import java.util.concurrent.Executors
@@ -54,6 +57,9 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
     private val teardownWorker = Executors.newSingleThreadExecutor { r ->
         Thread(r, "OpenHC-CarPlay-Teardown").apply { isDaemon = true }
     }
+    private val controlWorker = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "OpenHC-CarPlay-Control").apply { isDaemon = true }
+    }
     private val generation = AtomicInteger(0)
 
     @Volatile
@@ -67,6 +73,9 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
 
     @Volatile
     private var sessionActive = false
+
+    @Volatile
+    private var activeSession: AirPlaySession? = null
 
     @Volatile
     private var attachedSurface: Surface? = null
@@ -119,6 +128,44 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         emitState(currentState)
     }
 
+    override fun featureToggles(): List<ProjectionToggleOption> {
+        if (!BydOutputSettings.available(appContext)) return emptyList()
+        return listOf(
+            ProjectionToggleOption(
+                id = TOGGLE_BYD_NAV_OUTPUT,
+                title = "导航投射比亚迪 HUD 与仪表盘",
+                summary = "同步 CarPlay 转向箭头、距离与路名（DiLink 4/5 免 ADB）",
+                description = "开启后，使用苹果地图、高德等 CarPlay 导航时自动同步至比亚迪原车仪表与挡风玻璃 HUD，实时生效。",
+                checked = BydOutputSettings.enabled(appContext),
+                note = BydOutputSettings.receiverSummary(appContext),
+                noteWarn = false,
+            ),
+            ProjectionToggleOption(
+                id = TOGGLE_BYD_CLUSTER_SONG,
+                title = "比亚迪仪表盘显示当前歌名",
+                summary = "将 CarPlay 歌名与歌手同步到仪表多媒体卡片（需网络 ADB）",
+                description = "可选增强：共用本应用已授权的本机网络 ADB 钥匙，仅在车机已开启并授权网络 ADB 时生效；未授权时自动静默跳过。",
+                checked = BydOutputSettings.clusterSong(appContext),
+            ),
+        )
+    }
+
+    override fun setFeatureToggle(toggleId: String, enabled: Boolean) {
+        when (toggleId) {
+            TOGGLE_BYD_NAV_OUTPUT -> {
+                BydOutputSettings.setEnabled(appContext, enabled)
+                BydNavigationOutputs.navigationOutputChanged(enabled)
+                Log.i(TAG, "CarPlay 比亚迪 HUD/仪表导航输出设为：${if (enabled) "开" else "关"}")
+            }
+            TOGGLE_BYD_CLUSTER_SONG -> {
+                BydOutputSettings.setClusterSong(appContext, enabled)
+                BydNavigationOutputs.clusterSongChanged(enabled)
+                Log.i(TAG, "CarPlay 比亚迪仪表歌名输出设为：${if (enabled) "开" else "关"}")
+            }
+        }
+        emitState(currentState)
+    }
+
     override fun requiredPermissions(): List<String> {
         val perms = mutableListOf<String>()
         if (prefs.modeId != CarPlayPreferences.MODE_WIRED_USB) {
@@ -149,6 +196,25 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
 
     override fun updateSessionOptions(options: ProjectionSessionOptions) {
         sessionOptions = options
+        appContext.getSharedPreferences(CARPLAY_AIRPLAY_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_CAR_MUSIC_LINK_DROP, options.dropCarBluetoothMusic)
+            .apply()
+    }
+
+    override fun setNightMode(night: Boolean) {
+        val prev = sessionOptions.nightMode
+        sessionOptions = sessionOptions.copy(nightMode = night)
+        val session = activeSession ?: return
+        if (prev == night && sessionActive) return
+        controlWorker.execute {
+            runCatching {
+                val sent = session.setNightMode(night)
+                Log.i(TAG, "实时同步 CarPlay 昼夜模式：nightMode=$night，下发=$sent")
+            }.onFailure {
+                Log.w(TAG, "同步 CarPlay 昼夜模式失败：${it.message}")
+            }
+        }
     }
 
     override fun attachSurface(surface: Any?) {
@@ -296,7 +362,17 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
 
                 override fun onSessionActive(session: AirPlaySession) {
                     if (generation.get() != gen) return
+                    activeSession = session
                     sessionActive = true
+                    val initialNight = sessionOptions.nightMode
+                    controlWorker.execute {
+                        runCatching {
+                            val sent = session.setNightMode(initialNight)
+                            Log.i(TAG, "CarPlay 会话建立后同步昼夜模式：nightMode=$initialNight，下发=$sent")
+                        }.onFailure {
+                            Log.w(TAG, "初始化 CarPlay 昼夜模式失败：${it.message}")
+                        }
+                    }
                     Log.i(TAG, "CarPlay 会话已激活（${session.host}）")
                     updateState { cur ->
                         cur.copy(
@@ -334,6 +410,7 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
 
                 override fun onSessionEnded(session: AirPlaySession) {
                     if (generation.get() != gen) return
+                    if (activeSession === session) activeSession = null
                     sessionActive = false
                     Log.i(TAG, "CarPlay 会话已结束")
                     updateState { cur ->
@@ -510,6 +587,7 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         detail: String,
         error: String? = null,
     ) {
+        activeSession = null
         sessionActive = false
         val oldController: CarPlayController?
         val oldSink: AndroidMediaSink?
@@ -564,6 +642,10 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
 
     companion object {
         private const val TAG = "OpenHC-CarPlay"
+        private const val CARPLAY_AIRPLAY_PREFS = "xcertplay_airplay"
+        private const val KEY_CAR_MUSIC_LINK_DROP = "car_music_link_drop"
+        private const val TOGGLE_BYD_NAV_OUTPUT = "byd_nav_output"
+        private const val TOGGLE_BYD_CLUSTER_SONG = "byd_cluster_song"
         private const val MAIN_SCREEN_TYPE = 110
         private const val DEFAULT_WIDTH = 1280
         private const val DEFAULT_HEIGHT = 720

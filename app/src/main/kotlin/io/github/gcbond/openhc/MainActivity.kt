@@ -180,7 +180,9 @@ class MainActivity : ComponentActivity() {
 
     private fun syncTheme() {
         Palette.themeMode = settings.themeMode
-        Palette.dark = settings.resolveDark(this)
+        val dark = settings.resolveDark(this)
+        Palette.dark = dark
+        (application as OpenHcApp).projectionRegistryIfCreated?.setNightMode(dark)
     }
 
     private fun measureNavigationBar() {
@@ -316,6 +318,8 @@ class MainActivity : ComponentActivity() {
                 audioOutputEnabled = audioPrefs.enabled,
                 micEnabled = audioPrefs.micEnabled,
                 mediaKeysEnabled = keyPrefs.anyEnabled,
+                nightMode = Palette.dark,
+                dropCarBluetoothMusic = audioPrefs.dropCarBluetoothMusic,
             ),
         )
         Log.i(
@@ -377,6 +381,8 @@ class MainActivity : ComponentActivity() {
                         wirelessStart = wirelessStart,
                         registry = registry,
                         onStartExtension = ::requestStartExtension,
+                        activityForeground = activityForeground,
+                        isAnyProjectionActive = ::isAnyProjectionActive,
                     )
                 }
             }
@@ -384,8 +390,11 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handleLaunch(intent)
     }
 
+    private var activityForeground by mutableStateOf(false)
+
     override fun onStart() {
         super.onStart()
+        activityForeground = true
         syncTheme()
         ContextCompat.registerReceiver(this, usbAttached, IntentFilter(UsbManager.ACTION_USB_DEVICE_ATTACHED), ContextCompat.RECEIVER_NOT_EXPORTED)
         val timeFilter = IntentFilter().apply {
@@ -408,6 +417,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        activityForeground = false
+        (application as OpenHcApp).bydCallPopupIfCreated?.update(this, foregroundProjecting = false) { false }
         runCatching { unregisterReceiver(bydHangupReceiver) }
         unregisterReceiver(themeClockReceiver)
         unregisterReceiver(usbAttached)
@@ -578,6 +589,8 @@ private fun AppRoot(
     wirelessStart: WirelessStartFlow,
     registry: ProjectionRegistry,
     onStartExtension: (String) -> Unit,
+    activityForeground: Boolean,
+    isAnyProjectionActive: () -> Boolean,
 ) {
     val state by controller.state.collectAsState()
     val wState by wireless.state.collectAsState()
@@ -615,6 +628,21 @@ private fun AppRoot(
     }
 
     val projectingExt = enabledExtensions.firstOrNull { it.state.phase == ProjectionPhase.PROJECTING }
+    val anyProjecting = state.phase == Phase.PROJECTING || wirelessProjecting || projectingExt != null
+    // 手动/自动切换车机深浅色主题时，实时同步昼夜模式到 CarPlay 等扩展会话。
+    LaunchedEffect(Palette.dark) {
+        registry.setNightMode(Palette.dark)
+    }
+    // 前台投屏期间按设置临时屏蔽比亚迪原生来电浮窗（HiCar + CarPlay 通用），退出前台或断开时自动恢复。
+    LaunchedEffect(activityForeground, anyProjecting, screen) {
+        val app = context.applicationContext as OpenHcApp
+        val wantHide = activityForeground && anyProjecting && screen == Screen.PROJECTION
+        if (wantHide && settings.hideBydCallPopup) {
+            app.bydCallPopup.update(context, foregroundProjecting = true) { isAnyProjectionActive() }
+        } else {
+            app.bydCallPopupIfCreated?.update(context, foregroundProjecting = false) { false }
+        }
+    }
     LaunchedEffect(screen) {
         val screenName = when (screen) {
             Screen.HOME -> "首页"

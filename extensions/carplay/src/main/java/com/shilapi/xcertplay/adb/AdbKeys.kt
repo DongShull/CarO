@@ -16,13 +16,13 @@ import java.security.interfaces.RSAPublicKey
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 
-/** DiPlay's own ADB key: adbd remembers it after the driver approves it once. */
+/** 与宿主 CarO 共用同一把 2048 位 RSA ADB 钥匙（noBackupFilesDir/adb/key），全应用只需在车机点一次「允许」。 */
 object AdbKeys {
     private const val DIR = "adb"
-    private const val PRIVATE = "adbkey.private"
-    private const val PUBLIC = "adbkey.public"
+    private const val PRIVATE = "key"
+    private const val PUBLIC = "key.pub"
     private const val KEY_BITS = 2048
-    private const val NAME = " diplay@headunit"
+    private const val NAME = " OpenHC"
 
     // ADB signs the token as if it were a SHA-1 digest: the host prepends SHA-1's DigestInfo header.
     private val SHA1_DIGEST_INFO = byteArrayOf(
