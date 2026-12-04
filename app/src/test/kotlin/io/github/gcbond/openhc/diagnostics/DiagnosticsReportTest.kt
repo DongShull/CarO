@@ -136,4 +136,37 @@ class DiagnosticsReportTest {
             DiagnosticsReport.classifyLine("--------- beginning of main"),
         )
     }
+
+    @Test
+    fun logcatBackoffGrowsExponentiallyResetsAfterHealthyRunAndFiltersRestartNoise() {
+        val backoff = LogcatBackoff()
+        val delays = (1..7).map { backoff.onExited(livedMillis = 5_000L, launchFailed = false) }
+        assertEquals(listOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L, 120_000L, 120_000L), delays.map { it.delayMillis })
+        assertTrue(delays.all { !it.stopPermanently }, "普通 EOF 永不永久放弃")
+        assertTrue(delays[0].shouldMark, "首次退出记录标记")
+        assertFalse(delays[1].shouldMark, "连续短命退出静默退避不刷屏")
+
+        // 连续退出满 10 次时再记一条状态标记
+        repeat(2) { backoff.onExited(livedMillis = 3_000L, launchFailed = false) }
+        val tenth = backoff.onExited(livedMillis = 3_000L, launchFailed = false)
+        assertEquals(10, tenth.attempt)
+        assertTrue(tenth.shouldMark)
+
+        // 稳定运行满 60 秒后退出，退避计数清零重新从 5 秒起
+        val afterHealthy = backoff.onExited(livedMillis = LogcatBackoff.HEALTHY_RUN_MS, launchFailed = false)
+        assertEquals(1, afterHealthy.attempt)
+        assertEquals(5_000L, afterHealthy.delayMillis)
+
+        // 仅启动进程本身连续失败 5 次才永久停止
+        val launchBackoff = LogcatBackoff()
+        repeat(4) { assertFalse(launchBackoff.onExited(0L, launchFailed = true).stopPermanently) }
+        assertTrue(launchBackoff.onExited(0L, launchFailed = true).stopPermanently)
+
+        // 重启去重与 EOF 噪声过滤
+        assertTrue(LogcatBackoff.isNoiseOnRestart("read: unexpected EOF!", tailOnly = false, lastRecordedLine = null))
+        assertTrue(LogcatBackoff.isNoiseOnRestart("--------- beginning of system", tailOnly = true, lastRecordedLine = "x"))
+        assertFalse(LogcatBackoff.isNoiseOnRestart("--------- beginning of system", tailOnly = false, lastRecordedLine = null))
+        assertTrue(LogcatBackoff.isNoiseOnRestart("11-30 08:00:49.178 W Looper: Slow", tailOnly = true, lastRecordedLine = "11-30 08:00:49.178 W Looper: Slow"))
+        assertFalse(LogcatBackoff.isNoiseOnRestart("11-30 08:00:50.000 I Foo: new", tailOnly = true, lastRecordedLine = "11-30 08:00:49.178 W Looper: Slow"))
+    }
 }

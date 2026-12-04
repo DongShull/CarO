@@ -70,11 +70,15 @@ class AudioTuning(
     /**
      * 同样的参数再垫 [millis]。无线投屏时车机 WiFi 扫描要离开投屏所在的信道，一次停 0.1～0.3 秒（2026-11 比亚迪实车，
      * 系统应用要定位时触发）；声音走 TCP，数据不丢、只是晚到后一口气补来，多攒这么多就能扛过去不放空。
+     * [extraHeadroomMillis] 额外加在硬上限 [maxMillis] 上，为 2.4 GHz 拥堵突发补包留足吸收裕量，避免频繁撞顶触发丢音震荡。
      */
-    fun withCushion(millis: Int): AudioTuning = AudioTuning(
-        startMillis, targetMillis, maxMillis, trimHoldMillis, trimSpacingMillis, trimStepMillis, startWindowMillis,
-        trackMillis, extraDelayMillis, millis, lowLatency, mediaStream, navigationStream,
-    )
+    fun withCushion(millis: Int, extraHeadroomMillis: Int = 0): AudioTuning {
+        require(extraHeadroomMillis in 0..MAX_EXTRA_DELAY_MILLIS) { "突发裕量超出范围: $extraHeadroomMillis" }
+        return AudioTuning(
+            startMillis, targetMillis, maxMillis + extraHeadroomMillis, trimHoldMillis, trimSpacingMillis, trimStepMillis, startWindowMillis,
+            trackMillis, extraDelayMillis, millis, lowLatency, mediaStream, navigationStream,
+        )
+    }
 
     fun trimStepFrames(sampleRate: Int): Int = framesFor(sampleRate, trimStepMillis)
 

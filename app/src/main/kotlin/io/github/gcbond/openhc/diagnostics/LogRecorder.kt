@@ -44,8 +44,6 @@ internal object LogRecorder {
     const val CRASH = "crash.txt"
     const val MAX_FILE_BYTES = 2L * 1024 * 1024
     private const val MAX_CRASH_BYTES = 256 * 1024
-    private const val MAX_RESTARTS = 20
-    private const val RESTART_DELAY_MS = 5_000L
 
     /** 还没写进文件的自己的日志最多攒这么多行。 */
     private const val MAX_QUEUED_LINES = 2_000
@@ -179,25 +177,41 @@ internal object LogRecorder {
 
     private fun logcatLoop() {
         saveCrashBuffer()
-        var restarts = 0
+        val backoff = LogcatBackoff()
+        var tailOnly = false
+        var lastLogcatLine: String? = null
         while (true) {
-            val why = pump(tailOnly = restarts > 0)
-            if (restarts >= MAX_RESTARTS) {
-                mark("读系统日志的 logcat 退出了（$why），已经重启 $MAX_RESTARTS 次，不再读（OpenHC 自己的日志照记）")
+            val startedAt = System.nanoTime()
+            val result = pump(tailOnly = tailOnly, lastRecordedLine = lastLogcatLine)
+            if (result.lastLine != null) lastLogcatLine = result.lastLine
+            val livedMs = (System.nanoTime() - startedAt) / 1_000_000L
+            val decision = backoff.onExited(livedMillis = livedMs, launchFailed = result.launchFailed)
+            if (decision.stopPermanently) {
+                mark("读系统日志的 logcat 连续 ${decision.attempt} 次启动失败（${result.reason}），停止读取（OpenHC 自己的日志照记）")
                 return
             }
-            restarts++
-            mark("读系统日志的 logcat 退出了（$why），${RESTART_DELAY_MS / 1000} 秒后重启（OpenHC 自己的日志照记）")
+            tailOnly = true
+            if (decision.shouldMark) {
+                val sec = decision.delayMillis / 1000L
+                val suffix = if (decision.attempt > 1) "（第 ${decision.attempt} 次退避）" else ""
+                mark("读系统日志的 logcat 退出了（${result.reason}），$sec 秒后重连$suffix（OpenHC 自己的日志照记）")
+            }
             try {
-                Thread.sleep(RESTART_DELAY_MS)
+                Thread.sleep(decision.delayMillis)
             } catch (e: InterruptedException) {
                 return
             }
         }
     }
 
-    /** 跑一个 `logcat` 直到它退出，返回退出原因。[tailOnly]：重启时只接着记新日志，不把缓冲里的旧行再记一遍。 */
-    private fun pump(tailOnly: Boolean): String {
+    private data class PumpResult(
+        val reason: String,
+        val launchFailed: Boolean,
+        val lastLine: String?,
+    )
+
+    /** 跑一个 `logcat` 直到它退出，返回退出原因。[tailOnly]：重启时只接着记新日志，跳过重复尾行与缓冲区标头。 */
+    private fun pump(tailOnly: Boolean, lastRecordedLine: String?): PumpResult {
         val command = mutableListOf("logcat", "-v", "threadtime")
         if (tailOnly) command += listOf("-T", "1")
         val ownPid = pid.toString()
@@ -208,14 +222,29 @@ internal object LogRecorder {
             ProcessBuilder(command).redirectErrorStream(true).start()
         } catch (e: IOException) {
             Log.w(TAG, "起不来 logcat，系统日志不记：${e.message}")
-            return "起不来：${e.message}"
+            return PumpResult("起不来：${e.message}", launchFailed = true, lastLine = lastRecordedLine)
         }
+        var lastSeen = lastRecordedLine
+        var skippedFirstDuplicate = false
+        var unexpectedEof = false
         try {
             BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8)).use { reader ->
                 while (true) {
                     val line = reader.readLine() ?: break
+                    if (line == "read: unexpected EOF!") {
+                        unexpectedEof = true
+                        continue
+                    }
                     if (filterLines && !DiagnosticsReport.fromProcess(line, ownPid)) continue
                     if (DiagnosticsReport.writtenDirectly(line)) continue
+                    if (!skippedFirstDuplicate && LogcatBackoff.isNoiseOnRestart(line, tailOnly, lastRecordedLine)) {
+                        if (lastRecordedLine != null && line == lastRecordedLine) skippedFirstDuplicate = true
+                        continue
+                    }
+                    if (!line.startsWith("--------- beginning of ")) {
+                        lastSeen = line
+                        skippedFirstDuplicate = true
+                    }
                     val more = try {
                         reader.ready()
                     } catch (_: IOException) {
@@ -228,11 +257,15 @@ internal object LogRecorder {
                 }
             }
         } catch (e: IOException) {
-            return "读失败：${e.message}"
+            return PumpResult("读失败：${e.message}", launchFailed = false, lastLine = lastSeen)
         } finally {
             process.destroy()
         }
-        return "输出结束"
+        return PumpResult(
+            reason = if (unexpectedEof) "系统日志管道中断（EOF）" else "输出结束",
+            launchFailed = false,
+            lastLine = lastSeen,
+        )
     }
 
     /** 诊断记录自己的标记行，和自己的日志一起排队。 */

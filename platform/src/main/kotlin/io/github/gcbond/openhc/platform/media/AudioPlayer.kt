@@ -735,8 +735,9 @@ class AudioPlayer(
         const val IDLE_POLL_MILLIS = 250L
         const val TAIL_FLUSH_MILLIS = 80L
         const val STALE_DISCARD_MILLIS = 2_500L
-        const val BURST_SETTLE_MILLIS = 140L
-        const val BURST_MAX_HOLD_MILLIS = 600L
+        /** 突发收敛等待须短于车机 AudioTrack 硬件缓冲（比亚迪约 80ms），避免单次轻度溢出强行把音轨抽干停顿。 */
+        const val BURST_SETTLE_MILLIS = 60L
+        const val BURST_MAX_HOLD_MILLIS = 400L
         const val LATENCY_REFRESH_NANOS = 250_000_000L
 
         /** AudioTrack 里剩下不到这么多毫秒、队列又空着，就算放空。 */

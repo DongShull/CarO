@@ -241,13 +241,23 @@ class AudioJitterQueue(
                     }
                 }
                 if (releasing && chunks.isNotEmpty()) {
-                    val settleRemain = burstSettleRemainLocked(clockNanos())
+                    val now = clockNanos()
+                    val settleRemain = burstSettleRemainLocked(now)
                     if (settleRemain <= 0L) {
                         if (burstLastOverflowAt != null) {
                             burstFirstOverflowAt = null
                             burstLastOverflowAt = null
+                            // 收敛窗口期间新到达的尾包可能已把队列再次垫高到硬上限附近；
+                            // 续播前先一次性对齐回 targetFrames，避免顶着上限悬崖起播立刻二次溢出。
+                            while (chunks.size > 1 && buffered - chunks.first.frames >= targetFrames) {
+                                val old = chunks.removeFirst()
+                                buffered -= old.frames
+                                dropped += old.frames
+                                returnBufferLocked(old)
+                            }
+                            aboveSince = null
                             // 刚刚完成突发对齐，给起播压回加上冷却，避免立刻二次微切。
-                            lastStartTrim = clockNanos()
+                            lastStartTrim = now
                         }
                         trimStartBurst()
                         val chunk = chunks.removeFirst()
@@ -298,6 +308,10 @@ class AudioJitterQueue(
             releasedAt = if (releasing) clockNanos() else null
             lastStartTrim = null
             aboveSince = null
+            if (!releasing) {
+                burstFirstOverflowAt = null
+                burstLastOverflowAt = null
+            }
         }
     }
 

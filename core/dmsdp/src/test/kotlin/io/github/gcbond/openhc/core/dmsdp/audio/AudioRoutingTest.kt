@@ -57,6 +57,7 @@ class AudioRoutingTest {
         assertEquals(AudioRoute.CALL, router.route(2, usage = 2))
         assertEquals(AudioRoute.CALL, router.route(AudioBus.UNKNOWN, usage = 3))
         assertEquals(AudioRoute.RINGTONE, router.route(0, usage = 6))
+        assertEquals(AudioRoute.RINGTONE, router.route(4, usage = 32), "HiCar 15.2 铃声位掩码用途 32（第 4 路）单独放铃声通道")
         assertEquals(AudioRoute.NAVIGATION, router.route(5, usage = 12))
         assertEquals(AudioRoute.VOICE, router.route(5, usage = 16))
         assertEquals(AudioRoute.MEDIA, router.route(0, usage = 1), "没看出分流：媒体用途的第 0 路照旧当媒体")

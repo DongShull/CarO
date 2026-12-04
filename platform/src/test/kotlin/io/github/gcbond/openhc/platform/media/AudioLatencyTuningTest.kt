@@ -52,6 +52,12 @@ class AudioLatencyTuningTest {
         assertTrue("无线垫底 +300ms" in tuning.toString() && "声音延后 +100ms" in tuning.toString(), tuning.toString())
         assertTrue("无线垫底" !in user.toString())
         assertFailsWith<IllegalArgumentException> { user.withCushion(-1) }
+
+        val roomy = user.withCushion(300, extraHeadroomMillis = 250)
+        assertEquals(tuning.startFrames(48_000), roomy.startFrames(48_000), "突发裕量不推高起播延迟")
+        assertEquals(tuning.targetFrames(48_000), roomy.targetFrames(48_000), "突发裕量不推高稳态水位")
+        assertEquals(AudioTuning.framesFor(48_000, 300 + 250 + 100 + 300), roomy.maxFrames(48_000), "硬上限额外加宽 250ms")
+        assertFailsWith<IllegalArgumentException> { user.withCushion(300, extraHeadroomMillis = -1) }
     }
 
     @Test
@@ -242,6 +248,39 @@ class AudioLatencyTuningTest {
             assertEquals(expected and 0xFF, next.data[0].toInt() and 0xFF, "收敛后必须连续 1.0x 原速播放")
             expected++
         }
+    }
+
+    /** 收敛窗口期间继续有新包到达时，续播瞬间须先对齐回 targetFrames，避免顶着 maxFrames 悬崖起播立刻二次溢出。 */
+    @Test
+    fun burstSettleRealignsBackToTargetBeforeResuming() {
+        val clock = FakeClock()
+        val queue = AudioJitterQueue(
+            startFrames = 18_240,
+            targetFrames = 19_200,
+            maxFrames = 40_800,
+            trimHoldMillis = 2_000,
+            trimSpacingMillis = 200,
+            trimStepFrames = 960,
+            startWindowMillis = 1_000,
+            burstSettleMillis = 60,
+            burstMaxHoldMillis = 400,
+            clockNanos = clock::nanos,
+        )
+        repeat(76) { queue.offer(ByteArray(4), 256) }
+        assertNotNull(queue.take(0))
+        // 触发一次硬上限溢出，队列落回 targetFrames（19200）并进入 60ms 静默收敛
+        repeat(100) { queue.offer(ByteArray(4), 256) }
+        assertTrue(queue.isBurstSettling)
+
+        // 收敛窗口期间又陆续到达 70 包（~373ms），但尚未二次撞顶；若续播不对齐，就会顶着 ~37120 帧悬崖起播
+        clock.millis += 30
+        repeat(70) { queue.offer(ByteArray(4), 256) }
+        assertNull(queue.take(0), "收敛尚未满 60ms")
+
+        clock.millis += 30
+        assertTrue(!queue.isBurstSettling)
+        assertNotNull(queue.take(0))
+        assertTrue(queue.bufferedFrames <= 19_200L, "续播后水位应回落到 targetFrames 以内，实际=${queue.bufferedFrames}")
     }
 
     @Test

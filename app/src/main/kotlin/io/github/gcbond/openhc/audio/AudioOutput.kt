@@ -360,7 +360,12 @@ internal class AudioOutput(
         val usage = usageOf(packet.route)
         val stream = Stream(key, usage)
         val cushioned = wireless && (usage == AudioUsage.MEDIA || usage == AudioUsage.NAVIGATION)
-        stream.player = AudioPlayer(format, stream, if (cushioned) tuning.withCushion(WIRELESS_CUSHION_MILLIS) else tuning, usage)
+        val effectiveTuning = if (cushioned) {
+            tuning.withCushion(WIRELESS_CUSHION_MILLIS, WIRELESS_EXTRA_HEADROOM_MILLIS)
+        } else {
+            tuning
+        }
+        stream.player = AudioPlayer(format, stream, effectiveTuning, usage)
         volumes[usage]?.let { stream.player.setVolume(it) }
         streams[key] = stream
         promoteFastStream(stream)
@@ -401,6 +406,9 @@ internal class AudioOutput(
 
         /** 无线时音乐和导航多攒的毫秒数：车机扫描 WiFi 时投屏信道一次停 0.1～0.3 秒，留点余量。 */
         const val WIRELESS_CUSHION_MILLIS = 300
+
+        /** 无线时额外增加的硬上限突发裕量：将硬上限相对削峰目标的余量从 200ms 扩到 450ms，吸收 2.4 GHz 补包洪峰不反复丢音。 */
+        const val WIRELESS_EXTRA_HEADROOM_MILLIS = 250
 
         /** 控制连接上的声音这么久之内收到过，就算还在放。 */
         private const val CONTROL_AUDIO_ACTIVE_MS = 1_500L

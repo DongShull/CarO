@@ -27,14 +27,14 @@ enum class AudioRoute(val label: String) {
     companion object {
         /**
          * 用途号对应的出声通道。用途号与安卓 `AudioAttributes.USAGE_*` 的取值相同：1 媒体、14 游戏 → 媒体；12 导航 → 导航；
-         * 2、3 通话 → 通话；6 铃声 → 铃声；4、5、7～11、13、16～18（闹钟、通知、提示音、语音助手等）→ 提示与语音
-         * （本机的归类）。0（未知）和其他值返回 null。
+         * 2、3 通话 → 通话；6（以及华为 HiCar 15.2+ 在 SSRC 中使用的位掩码 `1 << (6 - 1) = 32`）铃声 → 铃声；
+         * 4、5、7～11、13、16～18（闹钟、通知、提示音、语音助手等）→ 提示与语音（本机的归类）。0（未知）和其他值返回 null。
          */
         fun ofUsage(usage: Int): AudioRoute? = when (usage) {
             USAGE_MEDIA, USAGE_GAME -> MEDIA
             USAGE_NAVIGATION -> NAVIGATION
             USAGE_CALL, USAGE_CALL_SIGNALLING -> CALL
-            USAGE_RINGTONE -> RINGTONE
+            USAGE_RINGTONE, USAGE_RINGTONE_BIT -> RINGTONE
             4, 5, in 7..11, 13, 16, 17, 18 -> VOICE
             else -> null
         }
@@ -43,6 +43,8 @@ enum class AudioRoute(val label: String) {
         const val USAGE_CALL = 2
         const val USAGE_CALL_SIGNALLING = 3
         const val USAGE_RINGTONE = 6
+        /** 华为 HiCar 15.2+ 部分铃声/挂断提示流（第 4 路）在 SSRC 高 16 位填位掩码 `1 << (6 - 1) = 32`（0x20）。 */
+        const val USAGE_RINGTONE_BIT = 32
         const val USAGE_NAVIGATION = 12
         const val USAGE_GAME = 14
     }

@@ -94,6 +94,7 @@ class AudioFocusMessagesTest {
         assertEquals(AudioRoute.CALL, AudioRoute.ofUsage(2))
         assertEquals(AudioRoute.CALL, AudioRoute.ofUsage(3))
         assertEquals(AudioRoute.RINGTONE, AudioRoute.ofUsage(6))
+        assertEquals(AudioRoute.RINGTONE, AudioRoute.ofUsage(32))
         for (usage in listOf(4, 5, 7, 10, 11, 13, 16, 17, 18)) assertEquals(AudioRoute.VOICE, AudioRoute.ofUsage(usage), "用途 $usage")
         for (usage in listOf(0, 15, 19, -1, 1000)) assertNull(AudioRoute.ofUsage(usage), "用途 $usage")
     }
