@@ -469,9 +469,10 @@ jobs:
           SUMMARY="CarPlay扩展模块热更补丁（随OpenHC-v${VER_NAME}同步构建）"
 
           if [ -n "$HOTPATCH_ED25519_PRIV_B64" ]; then
-            mkdir -p dist/patches
+            PATCH_OUT="$PWD/dist/patches"
+            mkdir -p "$PATCH_OUT"
             # 先打包新版本 .hcp（不签名）以尝试对比线上旧版自动生成 .hcd 二进制差分包
-            ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module carplay --version $VER_CODE --proto-version 1 --shell-min 334 --dex-dir $PATCH_WORK/dex --out dist/patches/$PATCH_NAME --providers io.github.gcbond.openhc.ext.carplay.OpenHcCarPlayExtensionProvider --summary $SUMMARY"
+            ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module carplay --version $VER_CODE --proto-version 1 --shell-min 334 --dex-dir $PATCH_WORK/dex --out $PATCH_OUT/$PATCH_NAME --providers io.github.gcbond.openhc.ext.carplay.OpenHcCarPlayExtensionProvider --summary $SUMMARY"
             DELTA_ARGS=""
             PREV_INFO=$(curl -fsSL --max-time 15 "https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/raw/main/patches/patches-catalog.json?t=$(date +%s)" 2>/dev/null \
               | python3 -c 'import json,sys; cat=json.load(sys.stdin); c=[p for p in cat.get("patches",[]) if p.get("module")=="carplay"]; b=max(c,key=lambda x:int(x.get("patchVersion",0))) if c else None; print(f"{b.get(\"patchVersion\",0)}|{b.get(\"giteeUrl\") or b.get(\"downloadUrl\") or \"\"}") if b else None' 2>/dev/null || true)
@@ -480,21 +481,21 @@ jobs:
             if [ -n "$PREV_VER" ] && [ -n "$PREV_URL" ] && [ "$PREV_VER" -gt 0 ] 2>/dev/null && [ "$PREV_VER" -lt "$VER_CODE" ] 2>/dev/null; then
               if curl -fsSL --max-time 30 "$PREV_URL" -o "$PATCH_WORK/prev.hcp" 2>/dev/null; then
                 DELTA_NAME="carplay-v${PREV_VER}-to-v${VER_CODE}.hcd"
-                if ./gradlew --console=plain :tools:hotpatch-cli:run --args="diff --base $PATCH_WORK/prev.hcp --target dist/patches/$PATCH_NAME --out dist/patches/$DELTA_NAME"; then
-                  DELTA_SHA=$(sha256sum "dist/patches/$DELTA_NAME" | awk '{print $1}')
+                if ./gradlew --console=plain :tools:hotpatch-cli:run --args="diff --base $PATCH_WORK/prev.hcp --target $PATCH_OUT/$PATCH_NAME --out $PATCH_OUT/$DELTA_NAME"; then
+                  DELTA_SHA=$(sha256sum "$PATCH_OUT/$DELTA_NAME" | awk '{print $1}')
                   DELTA_GH="https://github.com/${UPDATE_REPO}/releases/download/${TAG}/${DELTA_NAME}"
                   DELTA_GITEE="https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/raw/main/patches/${DELTA_NAME}"
                   DELTA_ARGS="--delta-base $PREV_VER --delta-sha256 $DELTA_SHA --delta-download-url $DELTA_GH --delta-gitee-url $DELTA_GITEE"
                 fi
               fi
             fi
-            ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module carplay --version $VER_CODE --proto-version 1 --shell-min 334 --dex-dir $PATCH_WORK/dex --out dist/patches/$PATCH_NAME --meta-out $PATCH_WORK/meta-carplay.json --providers io.github.gcbond.openhc.ext.carplay.OpenHcCarPlayExtensionProvider --key-id $HOTPATCH_KEY_ID --download-url $GH_URL --gitee-url $GITEE_URL --summary $SUMMARY $DELTA_ARGS"
-            ./gradlew --console=plain :tools:hotpatch-cli:run --args="catalog --metas $PATCH_WORK/meta-carplay.json --out dist/patches/patches-catalog.json"
+            ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module carplay --version $VER_CODE --proto-version 1 --shell-min 334 --dex-dir $PATCH_WORK/dex --out $PATCH_OUT/$PATCH_NAME --meta-out $PATCH_WORK/meta-carplay.json --providers io.github.gcbond.openhc.ext.carplay.OpenHcCarPlayExtensionProvider --key-id $HOTPATCH_KEY_ID --download-url $GH_URL --gitee-url $GITEE_URL --summary $SUMMARY $DELTA_ARGS"
+            ./gradlew --console=plain :tools:hotpatch-cli:run --args="catalog --metas $PATCH_WORK/meta-carplay.json --out $PATCH_OUT/patches-catalog.json"
             VERIFY_EXTRA=""
             if [ -n "$HOTPATCH_AES_SECRET" ]; then
               VERIFY_EXTRA="--aes-secret $HOTPATCH_AES_SECRET"
             fi
-            ./gradlew --console=plain :tools:hotpatch-cli:run --args="verify --patch dist/patches/$PATCH_NAME --meta $PATCH_WORK/meta-carplay.json --pub-key-b64 $HOTPATCH_DERIVED_PUB $VERIFY_EXTRA"
+            ./gradlew --console=plain :tools:hotpatch-cli:run --args="verify --patch $PATCH_OUT/$PATCH_NAME --meta $PATCH_WORK/meta-carplay.json --pub-key-b64 $HOTPATCH_DERIVED_PUB $VERIFY_EXTRA"
             printf '🧩 **热更模块补丁已签发并校验通过**：`%s`（已同步生成 `patches-catalog.json`%s）\n\n' "$PATCH_NAME" "${DELTA_ARGS:+，含差分包 .hcd}" >> "$GITHUB_STEP_SUMMARY"
           else
             # 未配置签名私钥时仍演练 .dex → .hcp 打包链路确保不退化，但不对外发布未签名补丁。
