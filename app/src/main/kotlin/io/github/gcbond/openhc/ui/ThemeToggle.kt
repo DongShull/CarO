@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -43,6 +44,7 @@ import io.github.gcbond.openhc.settings.SolarThemeCalculator
 @Composable
 internal fun ThemeToggle(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     val settings = remember(context) { AppSettings(context) }
     val compact = LocalCompact.current
     val mode = Palette.themeMode
@@ -52,7 +54,7 @@ internal fun ThemeToggle(modifier: Modifier = Modifier) {
         settings.themeMode = next
         Palette.themeMode = next
         val dark = if (switchedToAuto) {
-            val systemNight = isSystemNight(context.resources.configuration.uiMode)
+            val systemNight = isSystemNight(configuration.uiMode)
             val resolved = if (systemNight) true else settings.resolveSolar(context).isNight
             val msg = if (systemNight) {
                 context.getString(R.string.theme_auto_toast_car_night)
