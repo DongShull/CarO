@@ -41,3 +41,14 @@ dependencies {
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit)
 }
+
+// 供 CI 打包自包含 carplay-v<ver>.hcp 时导出 jmdns 及其传递依赖 slf4j-api JAR，确保瘦身纯壳零内嵌且运行零缺失类。
+tasks.register<Copy>("exportPatchDeps") {
+    from(configurations.named("releaseRuntimeClasspath").map { cfg ->
+        cfg.files.filter { file ->
+            file.name.endsWith(".jar") &&
+                (file.name.startsWith("jmdns-") || file.name.startsWith("slf4j-api-"))
+        }
+    })
+    into(layout.buildDirectory.dir("patch-deps"))
+}

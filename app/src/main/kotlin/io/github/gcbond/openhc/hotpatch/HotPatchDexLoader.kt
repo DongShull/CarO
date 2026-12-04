@@ -7,6 +7,8 @@ import dalvik.system.InMemoryDexClassLoader
 import io.github.gcbond.openhc.core.hotpatch.HotPatchArchive
 import io.github.gcbond.openhc.core.hotpatch.HotPatchCrypto
 import io.github.gcbond.openhc.core.hotpatch.HotPatchSlotStore
+import io.github.gcbond.openhc.host.CarOUiProvider
+import io.github.gcbond.openhc.host.HiCarRuntimeProvider
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.projection.api.ProjectionExtensionProvider
 import java.io.File
@@ -15,11 +17,12 @@ import java.nio.ByteBuffer
 import java.util.ServiceLoader
 
 /**
- * 纯 Dex 动态加载器（零 `.so` 依赖）：
- * - **Android 8.0+（API 26+）**：通过 `InMemoryDexClassLoader(ByteBuffer[], parent)` 直接在内存加载解密后的 `.dex`，
- *   明文代码绝不落地磁盘；
- * - **Android 6.0–7.1（API 23–25）**：在应用私有 `codeCacheDir` 写入并立即设为只读（`setReadOnly()`）后经 `DexClassLoader` 加载；
- * - 任何单个模块加载异常均在内部捕获隔离，绝不拉崩主壳。
+ * 纯 Dex 动态加载器（零 `.so` 依赖），统一支持三大独立热更模块形态：
+ * - `ui`（[CarOUiProvider]）：自包含裁剪版 Jetpack Compose 与 ZXing，主壳零 Compose 字节码；
+ * - `hicar`（[HiCarRuntimeProvider]）：华为 HiCar 协议与调度全量热更；
+ * - `carplay` / 未来 `carlink` 等（[ProjectionExtensionProvider]）：可拔插多协议扩展热更；
+ *
+ * Android 8.0+ 使用 `InMemoryDexClassLoader` 纯内存加载，Android 6.0–7.1 回退私有只读 `DexClassLoader`。
  */
 internal object HotPatchDexLoader {
     private const val TAG = "OpenHC-HotPatch"
@@ -28,8 +31,10 @@ internal object HotPatchDexLoader {
         val module: String,
         val patchVersion: Int,
         val slot: HotPatchSlotStore.Slot,
-        val providers: List<ProjectionExtensionProvider>,
-        val configFiles: Map<String, String>,
+        val uiProvider: CarOUiProvider? = null,
+        val hiCarProvider: HiCarRuntimeProvider? = null,
+        val extensionProviders: List<ProjectionExtensionProvider> = emptyList(),
+        val configFiles: Map<String, String> = emptyMap(),
     )
 
     fun loadModule(
@@ -54,9 +59,11 @@ internal object HotPatchDexLoader {
         require(unpacked.manifest.moduleProtoVersion <= HotPatchKeyring.SHELL_MAX_MODULE_PROTO) {
             "模块协议版本 v${unpacked.manifest.moduleProtoVersion} 超出当前主壳支持上限 v${HotPatchKeyring.SHELL_MAX_MODULE_PROTO}"
         }
-        val providers = if (unpacked.dexFiles.isEmpty()) {
-            emptyList()
-        } else {
+        var uiProvider: CarOUiProvider? = null
+        var hiCarProvider: HiCarRuntimeProvider? = null
+        val extProviders = ArrayList<ProjectionExtensionProvider>()
+
+        if (unpacked.dexFiles.isNotEmpty()) {
             val childFirstPrefixes = computeChildFirstPrefixes(unpacked.manifest.module, unpacked.manifest.entryProviders)
             val classLoader = buildDexClassLoader(
                 context = context,
@@ -66,19 +73,30 @@ internal object HotPatchDexLoader {
                 parent = parentClassLoader,
                 childFirstPrefixes = childFirstPrefixes,
             )
-            discoverProviders(classLoader, unpacked.manifest.entryProviders)
+            val discovered = discoverEntries(classLoader, unpacked.manifest.entryProviders)
+            for (inst in discovered) {
+                when (inst) {
+                    is CarOUiProvider -> uiProvider = inst
+                    is HiCarRuntimeProvider -> hiCarProvider = inst
+                    is ProjectionExtensionProvider -> extProviders.add(inst)
+                    else -> Log.w(TAG, "热更入口实例 ${inst.javaClass.name} 未实现已知宿主契约，已跳过")
+                }
+            }
         }
         Log.i(
             TAG,
             "热更模块加载完成：${unpacked.manifest.module} v${unpacked.manifest.patchVersion}（${slot.dirName}，" +
-                "dex=${unpacked.dexFiles.size}个，providers=${providers.size}个，configs=${unpacked.configFiles.size}个，" +
+                "dex=${unpacked.dexFiles.size}个，ui=${uiProvider != null}，hicar=${hiCarProvider != null}，" +
+                "ext=${extProviders.size}个，configs=${unpacked.configFiles.size}个，" +
                 "模式=${if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) "纯内存InMemoryDex" else "只读Dex"}）",
         )
         return LoadedModule(
             module = unpacked.manifest.module,
             patchVersion = unpacked.manifest.patchVersion,
             slot = slot,
-            providers = providers,
+            uiProvider = uiProvider,
+            hiCarProvider = hiCarProvider,
+            extensionProviders = extProviders,
             configFiles = unpacked.configFiles,
         )
     }
@@ -101,7 +119,6 @@ internal object HotPatchDexLoader {
                 InMemoryDexClassLoader(buffers[0], filteredParent)
             }
         }
-        // API 23~25 回退路径：私有 codeCacheDir 写入只读 .dex 后加载。
         val baseDir = File(context.codeCacheDir, "hotpatch-dex/$module-v$version").apply {
             if (!isDirectory) mkdirs()
         }
@@ -118,7 +135,6 @@ internal object HotPatchDexLoader {
                 fos.flush()
                 fos.fd.sync()
             }
-            // Android 14+ 强约束：动态加载前必须设为只读；低版本统一遵循保证安全。
             dexFile.setReadOnly()
             paths.add(dexFile.absolutePath)
         }
@@ -130,53 +146,110 @@ internal object HotPatchDexLoader {
         )
     }
 
-    /**
-     * 计算应由补丁 ClassLoader 优先加载的业务包前缀：
-     * - 宿主公共契约（`projection.api` / `platform` / `core`）及系统/Kotlin 类永远走父类优先，避免接口 `ClassCastException`；
-     * - 扩展业务包（如 `io.github.gcbond.openhc.ext.*`）走子类优先，确保热更补丁能真正覆盖主壳内置旧版扩展实现。
-     */
     private fun computeChildFirstPrefixes(module: String, entryProviders: List<String>): List<String> {
         val out = LinkedHashSet<String>()
         out.add("io.github.gcbond.openhc.ext.")
         out.add("io.github.gcbond.openhc.patch.")
-        if (module.equals("hicar", ignoreCase = true)) {
-            out.add("io.github.gcbond.openhc.core.nearby.")
-            out.add("io.github.gcbond.openhc.core.auth.")
-            out.add("io.github.gcbond.openhc.core.dmsdp.")
-            out.add("io.github.gcbond.openhc.core.hisight.")
-            out.add("io.github.gcbond.openhc.core.session.")
+        when (module.lowercase()) {
+            "ui" -> {
+                out.add("io.github.gcbond.openhc.ui.")
+                out.add("io.github.gcbond.openhc.projection.ProjectionSurface")
+                out.add("androidx.compose.")
+                out.add("androidx.activity.compose.")
+                out.add("androidx.customview.poolingcontainer.")
+                out.add("androidx.autofill.")
+                out.add("com.google.zxing.")
+            }
+            "hicar" -> {
+                out.add("io.github.gcbond.openhc.core.nearby.")
+                out.add("io.github.gcbond.openhc.core.auth.")
+                out.add("io.github.gcbond.openhc.core.dmsdp.")
+                out.add("io.github.gcbond.openhc.core.hisight.")
+                out.add("io.github.gcbond.openhc.core.session.")
+                out.add("io.github.gcbond.openhc.audio.AudioCapture")
+                out.add("io.github.gcbond.openhc.audio.AudioOutput")
+                out.add("io.github.gcbond.openhc.audio.MicInput")
+                out.add("io.github.gcbond.openhc.connection.ConnectionController")
+                out.add("io.github.gcbond.openhc.connection.ConnectionReducer")
+                out.add("io.github.gcbond.openhc.connection.ConnectionSignal")
+                out.add("io.github.gcbond.openhc.connection.WiredProgress")
+                out.add("io.github.gcbond.openhc.connection.EndCauseTracker")
+                out.add("io.github.gcbond.openhc.connection.ReplugGate")
+                out.add("io.github.gcbond.openhc.connection.HiCarSessionBridges")
+                out.add("io.github.gcbond.openhc.input.")
+                out.add("io.github.gcbond.openhc.trust.")
+                out.add("io.github.gcbond.openhc.wireless.WirelessController")
+                out.add("io.github.gcbond.openhc.wireless.WirelessReducer")
+                out.add("io.github.gcbond.openhc.wireless.WirelessSignal")
+                out.add("io.github.gcbond.openhc.wireless.WirelessEndTracker")
+                out.add("io.github.gcbond.openhc.wireless.WirelessPlatformExecutor")
+                out.add("io.github.gcbond.openhc.wireless.ReconnectBeacon")
+                out.add("io.github.gcbond.openhc.wireless.ReconnectPolicy")
+                out.add("io.github.gcbond.openhc.wireless.WifiRestore")
+                out.add("io.github.gcbond.openhc.wireless.DebugOverrides")
+                out.add("io.github.gcbond.openhc.projection.HiCarProjectionBackend")
+                out.add("io.github.gcbond.openhc.projection.ProjectionAdapters")
+                out.add("io.github.gcbond.openhc.platform.bluetooth.BeaconGattServer")
+                out.add("io.github.gcbond.openhc.settings.AudioPreferencesHiCarExt")
+            }
+            "carplay" -> {
+                out.add("com.shilapi.")
+                out.add("org.concentus.")
+                out.add("javax.jmdns.")
+                out.add("org.slf4j.")
+            }
         }
         for (cls in entryProviders) {
             val dot = cls.lastIndexOf('.')
             if (dot > 0) {
                 val pkg = cls.substring(0, dot + 1)
-                if (!isHostSharedPackage(pkg)) out.add(pkg)
+                if (!isAlwaysHostClass(pkg)) out.add(pkg)
             }
         }
         return out.toList()
     }
 
-    private fun isHostSharedPackage(name: String): Boolean =
-        name.startsWith("java.") ||
+    /**
+     * 永远由主壳父类加载器提供的稳定类集合：
+     * - 所有 `R` / `R$*` 资源表必须走主壳（确保资源 ID 与 APK 的 `resources.arsc` 精确一致）；
+     * - 宿主共享契约、Android 框架、Kotlin/协程/BouncyCastle 与原生路径桥走主壳。
+     */
+    private fun isAlwaysHostClass(name: String): Boolean {
+        if (name.endsWith(".R") || ".R$" in name) return true
+        if (name == "io.github.gcbond.openhc.ui.LauncherIconController" ||
+            name.startsWith("io.github.gcbond.openhc.ui.LauncherIconController$")
+        ) {
+            return true
+        }
+        if (name.startsWith("io.github.gcbond.openhc.platform.bluetooth.BeaconGattServer")) {
+            return false
+        }
+        if (name.startsWith("javax.jmdns.")) return false
+        if (name.startsWith("androidx.compose.") ||
+            name.startsWith("androidx.activity.compose.") ||
+            name.startsWith("androidx.customview.poolingcontainer.") ||
+            name.startsWith("androidx.autofill.")
+        ) {
+            return false
+        }
+        return name.startsWith("java.") ||
             name.startsWith("javax.") ||
             name.startsWith("android.") ||
             name.startsWith("androidx.") ||
             name.startsWith("dalvik.") ||
             name.startsWith("kotlin.") ||
             name.startsWith("kotlinx.") ||
+            name.startsWith("org.bouncycastle.") ||
+            name.startsWith("io.github.gcbond.openhc.host.") ||
             name.startsWith("io.github.gcbond.openhc.projection.api.") ||
             name.startsWith("io.github.gcbond.openhc.platform.") ||
             name.startsWith("io.github.gcbond.openhc.core.common.") ||
             name.startsWith("io.github.gcbond.openhc.core.hotpatch.")
+    }
 
     private fun shouldLoadChildFirst(name: String, prefixes: List<String>): Boolean =
-        !isHostSharedPackage(name) && prefixes.any { name.startsWith(it) }
+        !isAlwaysHostClass(name) && prefixes.any { name.startsWith(it) }
 
-    /**
-     * 过滤型父加载器：由于 Android SDK 的 `InMemoryDexClassLoader` 为 `final` 类，
-     * 通过在父链拦截扩展业务包名（抛出 `ClassNotFoundException`），让子 `InMemoryDexClassLoader` / `DexClassLoader`
-     * 直接加载内存中的热更 Dex 新类，同时所有宿主公共契约与系统类照常委派给主壳加载。
-     */
     private class HostOnlyFilterClassLoader(
         parent: ClassLoader,
         private val blockedFromParentPrefixes: List<String>,
@@ -189,21 +262,16 @@ internal object HotPatchDexLoader {
         }
     }
 
-    private fun discoverProviders(
+    private fun discoverEntries(
         loader: ClassLoader,
         entryClasses: List<String>,
-    ): List<ProjectionExtensionProvider> {
-        val out = ArrayList<ProjectionExtensionProvider>()
+    ): List<Any> {
+        val out = ArrayList<Any>()
         if (entryClasses.isNotEmpty()) {
             for (clsName in entryClasses) {
                 try {
                     val cls = Class.forName(clsName, true, loader)
-                    val instance = cls.getDeclaredConstructor().newInstance()
-                    if (instance is ProjectionExtensionProvider) {
-                        out.add(instance)
-                    } else {
-                        Log.w(TAG, "热更入口类 $clsName 未实现 ProjectionExtensionProvider，已跳过")
-                    }
+                    out.add(cls.getDeclaredConstructor().newInstance())
                 } catch (t: Throwable) {
                     Log.w(TAG, "实例化热更入口类 $clsName 失败：${t.javaClass.simpleName}：${t.message}")
                     throw t

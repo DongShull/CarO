@@ -37,7 +37,7 @@ class ReconnectNowActivity : ComponentActivity() {
         }
         val dial: () -> Unit = {
             show("请无线调度拨手机 ${mac.take(8)}…（之后看首页和日志 OpenHC-Wireless）")
-            (application as OpenHcApp).wireless.reconnectPhone(mac, "调试入口")
+            (application as OpenHcApp).hiCarRuntime?.wireless?.reconnectPhone(mac, "调试入口")
             main.postDelayed({ finish() }, 1_500)
             Unit
         }

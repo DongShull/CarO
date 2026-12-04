@@ -1,6 +1,5 @@
 package io.github.gcbond.openhc.connection
 
-import io.github.gcbond.openhc.core.session.DisplaySettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -40,7 +39,7 @@ class VideoClarityTest {
 
     @Test
     fun clarityOnlyChangesTheBitrate() {
-        val plain = DisplaySettings(width = 1920, height = 1080, fps = 55, dpi = 240, density = 1.5, gop = 110)
+        val plain = ResolvedDisplay(width = 1920, height = 1080, fps = 55, dpi = 240, density = 1.5, gop = 110)
         for (clarity in VideoClarity.entries) {
             val declared = plain.withClarity(clarity)
             assertEquals(clarity.bitrate, declared.bitrate, "$clarity")
@@ -51,7 +50,7 @@ class VideoClarityTest {
 
     @Test
     fun standardKeepsWhateverWasAlreadyDeclared() {
-        val withBitrate = DisplaySettings(width = 1280, height = 720, fps = 30, dpi = 160, density = 1.0, gop = 60, bitrate = 8_000_000)
+        val withBitrate = ResolvedDisplay(width = 1280, height = 720, fps = 30, dpi = 160, density = 1.0, gop = 60, bitrate = 8_000_000)
         assertEquals(8_000_000, withBitrate.withClarity(VideoClarity.STANDARD).bitrate)
         assertEquals(15_000_000, withBitrate.withClarity(VideoClarity.HIGHEST).bitrate)
     }

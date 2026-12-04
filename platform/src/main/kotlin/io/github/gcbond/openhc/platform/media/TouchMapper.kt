@@ -1,9 +1,9 @@
 package io.github.gcbond.openhc.platform.media
 
-import io.github.gcbond.openhc.core.hisight.HiSightInput
+import io.github.gcbond.openhc.projection.api.ProjectionInput
 
 /**
- * 把视图上的触摸换算成发给手机的 [HiSightInput.Touch]。纯逻辑，不引用安卓类；安卓上用
+ * 把视图上的触摸换算成发给手机的 [ProjectionInput.Touch]。纯逻辑，不引用安卓类；安卓上用
  * [onMotionEvent][io.github.gcbond.openhc.platform.media.onMotionEvent] 接 MotionEvent。只能在一个线程里用。
  *
  * **坐标**：按 [VideoViewport]（等比缩放、居中、黑边）换算成视频像素。按下点在画面外、离画面边缘超过
@@ -21,7 +21,7 @@ import io.github.gcbond.openhc.core.hisight.HiSightInput
  *   手机会把这组里其余的点一并抬起。协议里没有「取消」动作。
  *
  * 安卓的指针编号（0～31）直接用作协议的触点编号；一组最多 10 个触点，多出来的手指忽略。
- * 发出的序列满足 [HiSightInput.Touch] 的约束：DOWN 只在手机那边没有按着的触点时发，UP 只带 1 个当前按着的点，
+ * 发出的序列满足 [ProjectionInput.Touch] 的约束：DOWN 只在手机那边没有按着的触点时发，UP 只带 1 个当前按着的点，
  * 坐标都在画面内。发送端把某次输入丢了（例如回控连接还没就绪时静默丢弃）会和这里的状态对不上，之后再发会被拒；
  * 这时调用 [reset]（只清状态、不发事件），下一次按下重新开始。
  */
@@ -49,15 +49,15 @@ class TouchMapper(
     internal var scratchYs = FloatArray(MAX_POINTS)
 
     /** 手机那边按着的触点：上次发出的 DOWN 或 MOVE 快照（按编号升序）；null 表示没有按着的触点。 */
-    private var lastSent: List<HiSightInput.Point>? = null
+    private var lastSent: List<ProjectionInput.Point>? = null
 
     /**
      * 画面几何变了（视图尺寸或视频尺寸，null 表示还不知道）。正在进行的手势按上次的位置结束，
      * 还按着的手指都忽略到抬起为止。
      */
-    fun setViewport(viewport: VideoViewport?): List<HiSightInput.Touch> {
+    fun setViewport(viewport: VideoViewport?): List<ProjectionInput.Touch> {
         if (viewport == this.viewport) return emptyList()
-        var out: ArrayList<HiSightInput.Touch>? = null
+        var out: ArrayList<ProjectionInput.Touch>? = null
         if (lastSent != null) {
             out = ArrayList(1)
             endGesture(out)
@@ -79,10 +79,10 @@ class TouchMapper(
         ids: IntArray,
         xs: FloatArray,
         ys: FloatArray,
-    ): List<HiSightInput.Touch> {
+    ): List<ProjectionInput.Touch> {
         require(count in 0..minOf(ids.size, xs.size, ys.size)) { "指针个数非法" }
-        var out: ArrayList<HiSightInput.Touch>? = null
-        fun sink(): ArrayList<HiSightInput.Touch> = out ?: ArrayList<HiSightInput.Touch>(1).also { out = it }
+        var out: ArrayList<ProjectionInput.Touch>? = null
+        fun sink(): ArrayList<ProjectionInput.Touch> = out ?: ArrayList<ProjectionInput.Touch>(1).also { out = it }
         when (action) {
             Action.DOWN -> {
                 // 新手势的第一根手指：之前的状态如果没收尾（漏了 UP），先收尾。
@@ -118,12 +118,12 @@ class TouchMapper(
     }
 
     /** 中止当前手势（失去焦点、离开窗口）：手机上按着的一组按上次的位置抬起，还按着的手指忽略到抬起为止。 */
-    fun cancel(): List<HiSightInput.Touch> {
+    fun cancel(): List<ProjectionInput.Touch> {
         if (lastSent == null) {
             endGesture(null)
             return emptyList()
         }
-        val out = ArrayList<HiSightInput.Touch>(1)
+        val out = ArrayList<ProjectionInput.Touch>(1)
         endGesture(out)
         return out
     }
@@ -142,7 +142,7 @@ class TouchMapper(
         ids: IntArray,
         xs: FloatArray,
         ys: FloatArray,
-        out: () -> MutableList<HiSightInput.Touch>,
+        out: () -> MutableList<ProjectionInput.Touch>,
     ) {
         val index = indexOf(id, count, ids)
         if (index < 0 || id !in 0..MAX_POINTER_ID) return
@@ -163,7 +163,7 @@ class TouchMapper(
         sendSnapshot(out)
     }
 
-    private inline fun pointerUp(id: Int, out: () -> MutableList<HiSightInput.Touch>) {
+    private inline fun pointerUp(id: Int, out: () -> MutableList<ProjectionInput.Touch>) {
         if (id !in 0..MAX_POINTER_ID) return
         val finger = slots[id]
         if (!finger.down) return
@@ -180,15 +180,15 @@ class TouchMapper(
         } else {
             // 最后一根：只带它自己抬起，用这次事件里的位置。
             val vp = checkNotNull(viewport)
-            out() += touch(HiSightInput.Touch.Action.UP, listOf(HiSightInput.Point(finger.id, vp.videoX(finger.x), vp.videoY(finger.y))))
+            out() += touch(ProjectionInput.Touch.Action.UP, listOf(ProjectionInput.Point(finger.id, vp.videoX(finger.x), vp.videoY(finger.y))))
             lastSent = null
         }
     }
 
     /** 收尾：手机那边按着的一组按上次发出的位置结束（[out] 为 null 时不发）；所有手指改为忽略。 */
-    private fun endGesture(out: MutableList<HiSightInput.Touch>?) {
+    private fun endGesture(out: MutableList<ProjectionInput.Touch>?) {
         val held = lastSent
-        if (held != null && out != null) out += touch(HiSightInput.Touch.Action.UP, listOf(held[0]))
+        if (held != null && out != null) out += touch(ProjectionInput.Touch.Action.UP, listOf(held[0]))
         lastSent = null
         if (acceptedCount > 0) {
             for (finger in slots) finger.accepted = false
@@ -205,7 +205,7 @@ class TouchMapper(
     }
 
     /** 按当前有效手指发快照：手机那边没按着就发 DOWN，按着时集合或位置变了才发 MOVE。 */
-    private inline fun sendSnapshot(out: () -> MutableList<HiSightInput.Touch>) {
+    private inline fun sendSnapshot(out: () -> MutableList<ProjectionInput.Touch>) {
         if (acceptedCount <= 0) return
         val vp = viewport ?: return
         val previous = lastSent
@@ -222,23 +222,23 @@ class TouchMapper(
             }
             if (unchanged) return
         }
-        val points = ArrayList<HiSightInput.Point>(acceptedCount)
+        val points = ArrayList<ProjectionInput.Point>(acceptedCount)
         for (finger in slots) {
             if (!finger.accepted) continue
-            points.add(HiSightInput.Point(finger.id, vp.videoX(finger.x), vp.videoY(finger.y)))
+            points.add(ProjectionInput.Point(finger.id, vp.videoX(finger.x), vp.videoY(finger.y)))
         }
         if (points.isEmpty()) return
         if (previous == null) {
-            out() += touch(HiSightInput.Touch.Action.DOWN, points)
+            out() += touch(ProjectionInput.Touch.Action.DOWN, points)
         } else {
-            out() += touch(HiSightInput.Touch.Action.MOVE, points)
+            out() += touch(ProjectionInput.Touch.Action.MOVE, points)
         }
         lastSent = points
     }
 
-    private fun touch(action: HiSightInput.Touch.Action, points: List<HiSightInput.Point>): HiSightInput.Touch {
+    private fun touch(action: ProjectionInput.Touch.Action, points: List<ProjectionInput.Point>): ProjectionInput.Touch {
         val vp = checkNotNull(viewport)
-        return HiSightInput.Touch(action, points, vp.videoWidth, vp.videoHeight)
+        return ProjectionInput.Touch(action, points, vp.videoWidth, vp.videoHeight)
     }
 
     private fun updatePositions(count: Int, ids: IntArray, xs: FloatArray, ys: FloatArray) {

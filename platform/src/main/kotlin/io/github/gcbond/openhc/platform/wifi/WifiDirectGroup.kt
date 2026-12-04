@@ -14,7 +14,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
-import io.github.gcbond.openhc.core.nearby.WifiChannels
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.net.Inet4Address
@@ -246,7 +245,7 @@ class WifiDirectGroupOwner(
      * 直接按没建成报：换信道也是同一个接口。系统拒绝某个信道则换下一个。
      */
     private fun attemptPinned(m: WifiP2pManager, ch: WifiP2pManager.Channel, frequency: Int?) {
-        val number = frequency?.let(WifiChannels::channelOf)
+        val number = frequency?.let(::channelOfFrequency)
         if (number == null) {
             log("${label(frequency)} 换不成信道号，跳过")
             return next()
@@ -639,6 +638,12 @@ class WifiDirectGroupOwner(
     private fun now() = SystemClock.elapsedRealtime()
 
     private companion object {
+        fun channelOfFrequency(frequencyMhz: Int): Int? = when {
+            frequencyMhz == 2484 -> 14
+            frequencyMhz in 2412..2472 && (frequencyMhz - 2407) % 5 == 0 -> (frequencyMhz - 2407) / 5
+            frequencyMhz in 5160..5885 && frequencyMhz % 5 == 0 -> (frequencyMhz - 5000) / 5
+            else -> null
+        }
         /** 安卓 6～9：组的频率只能靠指定信道定下来，读不回。 */
         val legacy: Boolean get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
 

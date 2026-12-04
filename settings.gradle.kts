@@ -37,11 +37,13 @@ include(":core:hisight")
 // 会话编排：把上面几层串成一次完整连接，并提供基于 java.net 的阻塞 I/O 执行器（纯 JVM）。
 include(":core:session")
 
-// 安卓适配层（USB、网络、解码、蓝牙、WiFi）。
+// 安卓适配层（USB、网络、解码、蓝牙、WiFi，已与具体协议彻底解耦）。
 include(":platform")
+// 宿主共享契约、设置、诊断与公共资源层（供超轻主壳 :app 与独立热更补丁 :patches:ui / :patches:hicar 共享）。
+include(":core:host-api")
 
 // 可选协议扩展插槽：通过 -Popenhc.extensions=foo,bar 或环境变量 OPENHC_EXTENSIONS 按需编入。
-// 默认留空（仅华为 HiCar 核心）；清空参数或删除 extensions/<名称> 目录即可彻底切割，不残留任何构建依赖。
+// 默认留空（超轻主壳零内嵌协议，所有协议均走独立 .hcp 按需热更下载）；删除 extensions/<名称> 目录即可彻底切割。
 val enabledExtensionNames: List<String> = (
     providers.gradleProperty("openhc.extensions").orNull
         ?: providers.environmentVariable("OPENHC_EXTENSIONS").orNull
@@ -63,8 +65,9 @@ for (extName in enabledExtensionNames) {
     include(":extensions:$extName")
 }
 
-// 华为 HiCar 独立热更补丁模块（不打入主壳 APK，专供 CI 编译为 hicar-v<ver>.hcp 补丁包）。
+// 独立热更补丁模块（绝不打入主壳 APK，专供 CI 编译为 ui-v<ver>.hcp / hicar-v<ver>.hcp 独立热更补丁包）。
 include(":patches:hicar")
+include(":patches:ui")
 
 // 应用本体。
 include(":app")

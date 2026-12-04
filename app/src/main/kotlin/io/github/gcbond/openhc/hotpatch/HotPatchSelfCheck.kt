@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import io.github.gcbond.openhc.core.hotpatch.HotPatchSlotStore
+import io.github.gcbond.openhc.host.HotPatchSelfCheckReport
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.wireless.WirelessPermissions
 import java.io.File
@@ -20,22 +21,7 @@ internal object HotPatchSelfCheck {
     private const val PREFS_NAME = "openhc_hotpatch_selfcheck"
     private const val CACHE_TTL_MS = 24L * 60L * 60L * 1000L
 
-    data class Report(
-        val checkedAtMillis: Long,
-        val androidLabel: String,
-        val abiLabel: String,
-        val vehicleLabel: String,
-        val boardId: String,
-        val privateDirWritable: Boolean,
-        val privateDirNote: String,
-        val freeSpaceBytes: Long,
-        val inMemoryDexSupported: Boolean,
-        val wirelessMissingPerms: List<String>,
-        val trustedKeyCount: Int,
-        val canRunHotPatch: Boolean,
-    )
-
-    fun loadCachedOrRun(context: Context, hotPatchRoot: File, forceRefresh: Boolean = false): Report {
+    fun loadCachedOrRun(context: Context, hotPatchRoot: File, forceRefresh: Boolean = false): HotPatchSelfCheckReport {
         val app = context.applicationContext ?: context
         if (!forceRefresh) {
             readCache(app)?.let { cached ->
@@ -55,7 +41,7 @@ internal object HotPatchSelfCheck {
         return report
     }
 
-    fun runFullCheck(context: Context, hotPatchRoot: File): Report {
+    fun runFullCheck(context: Context, hotPatchRoot: File): HotPatchSelfCheckReport {
         val sdk = Build.VERSION.SDK_INT
         val abis = Build.SUPPORTED_ABIS?.joinToString(" / ").orEmpty().ifBlank { "未知" }
         val vehicle = "${Build.MANUFACTURER} ${Build.MODEL}（${Build.BOARD}）"
@@ -71,7 +57,7 @@ internal object HotPatchSelfCheck {
         val keyCount = HotPatchKeyring.trustedPublicKeys().size
         val inMemory = sdk >= Build.VERSION_CODES.O
         val hasSpace = freeBytes >= HotPatchSlotStore.SPACE_SAFETY_MARGIN_BYTES
-        return Report(
+        return HotPatchSelfCheckReport(
             checkedAtMillis = System.currentTimeMillis(),
             androidLabel = "Android ${Build.VERSION.RELEASE}（API $sdk）",
             abiLabel = abis,
@@ -114,12 +100,12 @@ internal object HotPatchSelfCheck {
         }
     }
 
-    private fun readCache(context: Context): Report? {
+    private fun readCache(context: Context): HotPatchSelfCheckReport? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val ts = prefs.getLong("checked_at", 0L)
         if (ts <= 0L) return null
         val missingStr = prefs.getString("missing_perms", "").orEmpty()
-        return Report(
+        return HotPatchSelfCheckReport(
             checkedAtMillis = ts,
             androidLabel = prefs.getString("android_label", "") ?: "",
             abiLabel = prefs.getString("abi_label", "") ?: "",
@@ -135,7 +121,7 @@ internal object HotPatchSelfCheck {
         )
     }
 
-    private fun saveCache(context: Context, r: Report) {
+    private fun saveCache(context: Context, r: HotPatchSelfCheckReport) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putLong("checked_at", r.checkedAtMillis)
             .putString("android_label", r.androidLabel)

@@ -3,7 +3,6 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.compose)
 }
 
 val localProperties = Properties().apply {
@@ -115,35 +114,30 @@ val enabledExtensions: List<String> = (
     ?.distinct()
     .orEmpty()
 
-// CarPlay 扩展可选离线 MFi 认证目录（不进仓库）：仅当启用 carplay 扩展时读取，
-// 环境变量 OPENHC_CARPLAY_AUTH_DIR 优先，其次 local.properties 的 openhc.carplay.auth.dir。
-// 目录内必须仅包含 offline-mfi/certificate.p7b 与 offline-mfi/identity.pk8。
-val carplayAuthDir: File? = if ("carplay" in enabledExtensions) {
-    (
-        providers.environmentVariable("OPENHC_CARPLAY_AUTH_DIR").orNull
-            ?: localProperties.getProperty("openhc.carplay.auth.dir")
-        )
-        ?.takeIf { it.isNotBlank() }
-        ?.let { file(it) }
-        ?.also { dir ->
-            val topEntries = dir.listFiles()?.map { it.name }?.sorted()
-            require(topEntries == listOf("offline-mfi")) {
-                "CarPlay 认证目录 $dir 顶层必须只有 offline-mfi 目录（实际：$topEntries）"
-            }
-            val mfiDir = dir.resolve("offline-mfi")
-            val files = mfiDir.listFiles()?.map { it.name }?.sorted().orEmpty()
-            require(files == listOf("certificate.p7b", "identity.pk8")) {
-                "offline-mfi 目录必须只包含 certificate.p7b 与 identity.pk8（实际：$files）"
-            }
-            for (name in files) {
-                require(mfiDir.resolve(name).let { it.isFile && it.length() > 0L }) {
-                    "CarPlay 认证文件为空或不可读：$name"
-                }
+// CarPlay 扩展可选离线 MFi 认证目录（不进仓库）：无论是否静态打入 carplay 模块，只要配置了目录就仅把 2 KB 认证资产放进壳，
+// 供按需下载 carplay-v*.hcp 热更补丁后即刻完成离线 MFi 鉴权。
+val carplayAuthDir: File? = (
+    providers.environmentVariable("OPENHC_CARPLAY_AUTH_DIR").orNull
+        ?: localProperties.getProperty("openhc.carplay.auth.dir")
+    )
+    ?.takeIf { it.isNotBlank() }
+    ?.let { file(it) }
+    ?.also { dir ->
+        val topEntries = dir.listFiles()?.map { it.name }?.sorted()
+        require(topEntries == listOf("offline-mfi")) {
+            "CarPlay 认证目录 $dir 顶层必须只有 offline-mfi 目录（实际：$topEntries）"
+        }
+        val mfiDir = dir.resolve("offline-mfi")
+        val files = mfiDir.listFiles()?.map { it.name }?.sorted().orEmpty()
+        require(files == listOf("certificate.p7b", "identity.pk8")) {
+            "offline-mfi 目录必须只包含 certificate.p7b 与 identity.pk8（实际：$files）"
+        }
+        for (name in files) {
+            require(mfiDir.resolve(name).let { it.isFile && it.length() > 0L }) {
+                "CarPlay 认证文件为空或不可读：$name"
             }
         }
-} else {
-    null
-}
+    }
 
 // 可选：热更补丁信任的 Ed25519 公钥环（格式：`keyId:base64;keyId2:base64`）与加密密钥片段。
 // 私钥绝不进仓库（仅存放于 GitHub Actions Secrets）；公钥由构建阶段动态注入 BuildConfig。
@@ -165,7 +159,7 @@ val buildFeaturesSummary: String = listOf(
     "Beta共存=${if (betaCoexist) "开" else "关"}",
     "反馈收集表=${if (feedbackFormUrl.isNotEmpty()) "已配" else "未配"}",
     "热更公钥=${if (hotpatchPubkeys.isNotEmpty()) "已配" else "未配"}",
-    "扩展协议=${if (enabledExtensions.isEmpty()) "无(纯HiCar)" else enabledExtensions.joinToString(",")}",
+    "扩展协议=${if (enabledExtensions.isEmpty()) "全模块按需热更(零内嵌)" else enabledExtensions.joinToString(",")}",
 ).joinToString(" · ")
 
 fun escapeBuildConfigString(value: String): String =
@@ -188,6 +182,7 @@ android {
         versionCode = overrideVersionCode ?: 300
         versionName = overrideVersionName ?: "0.3.0"
         buildConfigField("boolean", "INCLUDE_UPDATER", includeUpdater.toString())
+        buildConfigField("boolean", "INCLUDE_CREDITS", includeCreditsPage.toString())
         buildConfigField("boolean", "BETA_COEXIST", betaCoexist.toString())
         buildConfigField("String", "UPDATE_REPO", "\"${escapeBuildConfigString(updateRepo)}\"")
         buildConfigField("String", "UPDATE_PROXY_ORIGIN", "\"${escapeBuildConfigString(updateProxyOrigin)}\"")
@@ -206,12 +201,6 @@ android {
         getByName("main") {
             identityDir?.let { assets.srcDir(it) }
             carplayAuthDir?.let { assets.srcDir(it) }
-            if (includeCreditsPage) {
-                kotlin.srcDir("src/creditsEnabled/kotlin")
-                res.srcDir("src/creditsEnabled/res")
-            } else {
-                kotlin.srcDir("src/creditsDisabled/kotlin")
-            }
         }
     }
 
@@ -241,7 +230,7 @@ android {
     }
 
     buildFeatures {
-        compose = true
+        compose = false
         buildConfig = true
     }
 
@@ -264,8 +253,10 @@ android {
                 "org/bouncycastle/**",
                 "DebugProbesKt.bin",
                 "kotlin-tooling-metadata.json",
+                "kotlin/*.kotlin_builtins",
                 "kotlin/**/*.kotlin_builtins",
                 "META-INF/*.version",
+                "META-INF/androidx/**",
                 "META-INF/com/android/build/gradle/app-metadata.properties",
                 "META-INF/version-control-info.textproto",
             )
@@ -274,27 +265,17 @@ android {
 }
 
 dependencies {
-    implementation(project(":core:common"))
-    implementation(project(":core:hotpatch"))
-    implementation(project(":core:projection-api"))
-    // 会话编排：把四个协议层串成一次有线连接，执行器用 java.net，安卓上直接用。
-    implementation(project(":core:session"))
-    implementation(project(":platform"))
+    // 超轻主壳只依赖共享契约/设置/诊断/硬件适配与热更内核：
+    // 零 HiCar 协议代码、零 CarPlay 代码、零 ZXing、零 Compose UI 源码（均通过独立 .hcp 按需热更加载）。
+    implementation(project(":core:host-api"))
     for (extName in enabledExtensions) {
         implementation(project(":extensions:$extName"))
     }
-    // 连接状态用 StateFlow 交给界面。
-    implementation(libs.kotlinx.coroutines.core)
-    // 无线连接页显示配对二维码（Apache-2.0）。
-    implementation(libs.zxing.core)
-
+    // 仅在资源合并期引入 Compose 的 R$id / R$string 与 37KB graphics-path 原生库供 ui.hcp 运行时挂载；
+    // 主壳自身无任何 Compose 界面代码，R8 会将全部 Compose 字节码彻底裁剪出主壳 classes.dex！
     implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
-    debugImplementation(libs.androidx.compose.ui.tooling.preview)
-    debugImplementation(libs.androidx.compose.ui.tooling)
-    implementation(libs.androidx.core.ktx)
 
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit)

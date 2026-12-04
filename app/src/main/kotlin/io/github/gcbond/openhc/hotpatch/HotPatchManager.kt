@@ -3,7 +3,6 @@ package io.github.gcbond.openhc.hotpatch
 import android.content.Context
 import android.content.Intent
 import android.os.Process
-import androidx.compose.runtime.Immutable
 import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.MainActivity
 import io.github.gcbond.openhc.OpenHcApp
@@ -14,6 +13,11 @@ import io.github.gcbond.openhc.core.hotpatch.HotPatchDelta
 import io.github.gcbond.openhc.core.hotpatch.HotPatchManifest
 import io.github.gcbond.openhc.core.hotpatch.HotPatchPolicy
 import io.github.gcbond.openhc.core.hotpatch.HotPatchSlotStore
+import io.github.gcbond.openhc.host.CarOUiProvider
+import io.github.gcbond.openhc.host.HiCarRuntimeProvider
+import io.github.gcbond.openhc.host.HotPatchHostBridge
+import io.github.gcbond.openhc.host.HotPatchModuleUi
+import io.github.gcbond.openhc.host.HotPatchUiState
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.projection.api.ProjectionExtensionProvider
 import io.github.gcbond.openhc.settings.AppSettings
@@ -25,50 +29,14 @@ import java.io.File
 import java.util.LinkedHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
-@Immutable
-internal data class HotPatchModuleUi(
-    val module: String,
-    val activeSlotLabel: String,
-    val activeVersion: Int,
-    val backupVersion: Int?,
-    val pendingVersion: Int?,
-    val remoteVersion: Int?,
-    val remoteSummary: String,
-    val statusText: String,
-    val canUpdate: Boolean,
-    val canRollback: Boolean,
-    val disabledByRemote: Boolean,
-    val requiresShellUpgrade: Boolean,
-)
-
-@Immutable
-internal data class HotPatchUiState(
-    val selfCheck: HotPatchSelfCheck.Report? = null,
-    val modules: List<HotPatchModuleUi> = emptyList(),
-    val checking: Boolean = false,
-    val downloadingModule: String? = null,
-    val downloadPercent: Int = 0,
-    val lastSource: String? = null,
-    val notice: String? = null,
-    val noticeWarn: Boolean = false,
-    val pendingColdRestart: Boolean = false,
-    val watchdogNote: String? = null,
-) {
-    val updatableModules: List<HotPatchModuleUi> get() = modules.filter { it.canUpdate }
-    val updatableCount: Int get() = modules.count { it.canUpdate }
-    val anyRequiresShellUpgrade: Boolean get() = modules.any { it.requiresShellUpgrade }
-    val latestRemoteVersion: Int? get() = updatableModules.maxOfOrNull { it.remoteVersion ?: 0 }?.takeIf { it > 0 }
-    val latestRemoteSummary: String? get() = updatableModules.firstOrNull { it.remoteSummary.isNotBlank() }?.remoteSummary
-}
-
 /**
- * 进程级模块化热更总管（归属 [OpenHcApp]）：
- * - 冷启动阶段执行 `verifyAndRepairAll()`、加载各模块激活槽（带 2 次崩溃自动回滚看门狗），
- *   并将成功加载的 `ProjectionExtensionProvider` 交给 `ProjectionRegistry` 优先挂载；
+ * 进程级模块化热更总管（归属 [OpenHcApp]，实现 [HotPatchHostBridge]）：
+ * - 冷启动阶段执行 `verifyAndRepairAll()`、加载各模块激活槽（`ui` / `hicar` / `carplay` / 未来 `carlink`，
+ *   带 2 次崩溃自动回滚看门狗）；
  * - 支持双源清单拉取、差分合并失败自动回退全量包、Ed25519 验签 + SHA-256、投屏中只后台落非活动槽不中断画面、
  *   远端 `moduleDisable` 全局紧急停用、一键回滚旧槽与一键应急救砖重置。
  */
-internal class HotPatchManager(private val app: OpenHcApp) {
+internal class HotPatchManager(private val app: OpenHcApp) : HotPatchHostBridge {
     private val rootDir = File(app.filesDir, "hotpatch")
     private val catalogCacheFile = File(rootDir, "catalog-cache.json")
     private val slotStore = HotPatchSlotStore(rootDir)
@@ -81,7 +49,8 @@ internal class HotPatchManager(private val app: OpenHcApp) {
     private var latestCatalog: HotPatchCatalog? = null
 
     private val _state = MutableStateFlow(HotPatchUiState())
-    val state: StateFlow<HotPatchUiState> = _state.asStateFlow()
+    override val state: StateFlow<HotPatchUiState> = _state.asStateFlow()
+    override val trustedKeyCount: Int get() = HotPatchKeyring.trustedPublicKeys().size
 
     /**
      * 应用冷启动时调用一次：
@@ -130,18 +99,31 @@ internal class HotPatchManager(private val app: OpenHcApp) {
         rebuildModuleList()
     }
 
-    /** 返回已通过看门狗加载的热更扩展协议提供者列表（按模块名排序，供 `ProjectionRegistry` 优先注册）。 */
+    /** 返回已通过看门狗加载的核心界面提供者（`ui-v*.hcp`），未安装时为 null（主壳展示原生引导下载页）。 */
+    @Synchronized
+    fun loadedUiProvider(): CarOUiProvider? =
+        loadedModules["ui"]?.uiProvider ?: loadedModules.values.firstNotNullOfOrNull { it.uiProvider }
+
+    /** 返回已通过看门狗加载的华为 HiCar 运行时提供者（`hicar-v*.hcp`），未安装时为 null。 */
+    @Synchronized
+    fun loadedHiCarRuntimeProvider(): HiCarRuntimeProvider? =
+        loadedModules["hicar"]?.hiCarProvider ?: loadedModules.values.firstNotNullOfOrNull { it.hiCarProvider }
+
+    /** 返回已通过看门狗加载的热更扩展协议提供者列表（如 `carplay` / 未来 `carlink`）。 */
     @Synchronized
     fun loadedExtensionProviders(): List<ProjectionExtensionProvider> =
-        loadedModules.values.flatMap { it.providers }
+        loadedModules.values.flatMap { it.extensionProviders }
 
     /** 读取某个已加载模块热更下发的 JSON 配置（例如车型按键/音频适配配置）。 */
     @Synchronized
-    fun moduleConfigJson(module: String, fileName: String): String? =
+    override fun moduleConfigJson(module: String, fileName: String): String? =
         loadedModules[module]?.configFiles?.get(fileName)
 
+    @Synchronized
+    override fun isModuleLoaded(module: String): Boolean = loadedModules.containsKey(module)
+
     /** 主动或定时刷新车机启动自检报告（在后台线程执行，不阻塞 UI）。 */
-    fun refreshSelfCheck(force: Boolean = true) {
+    override fun refreshSelfCheck(force: Boolean) {
         Thread({
             val report = runCatching { HotPatchSelfCheck.loadCachedOrRun(app, rootDir, forceRefresh = force) }.getOrNull()
             if (report != null) {
@@ -151,7 +133,7 @@ internal class HotPatchManager(private val app: OpenHcApp) {
     }
 
     /** 拉取云端多模块补丁清单，自动同步全局停用总开关与黑名单状态，并刷新 UI 可更新列表。 */
-    fun checkForPatches(silent: Boolean = false) {
+    override fun checkForPatches(silent: Boolean) {
         if (!busy.compareAndSet(false, true)) return
         _state.update { it.copy(checking = true, notice = if (silent) it.notice else null, noticeWarn = false) }
         Thread({
@@ -197,7 +179,7 @@ internal class HotPatchManager(private val app: OpenHcApp) {
     }
 
     /** 一键串行热更新全部可更新模块（供首页/设置主更新卡直接调用，无需系统覆盖安装）。 */
-    fun installAllUpdatable() {
+    override fun installAllUpdatable() {
         val targets = _state.value.updatableModules.map { it.module }
         if (targets.isEmpty()) {
             checkForPatches(silent = false)
@@ -207,8 +189,15 @@ internal class HotPatchManager(private val app: OpenHcApp) {
     }
 
     /** 下载、验签、按需差分合并并写入指定模块的非活动槽（支持依赖串行安装与投屏中安全互斥）。 */
-    fun installOrUpdate(moduleId: String, allowDowngrade: Boolean = false) {
+    override fun installOrUpdate(moduleId: String, allowDowngrade: Boolean) {
         installModulesSequential(listOf(moduleId), allowDowngrade = allowDowngrade)
+    }
+
+    /** 按用户勾选的模块列表顺序安装（供首启引导页一次勾选 `ui` + `hicar` + `carplay` 按需下载）。 */
+    override fun installModules(moduleIds: List<String>, allowDowngrade: Boolean) {
+        val distinct = moduleIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (distinct.isEmpty()) return
+        installModulesSequential(distinct, allowDowngrade = allowDowngrade)
     }
 
     private fun installModulesSequential(targetModuleIds: List<String>, allowDowngrade: Boolean = false) {
@@ -319,7 +308,7 @@ internal class HotPatchManager(private val app: OpenHcApp) {
     /**
      * 一键冷重启应用使新热更 A/B 槽位立即生效（投屏活跃期间拒绝重启并提示用户，绝不打断投屏画面）。
      */
-    fun restartAppNow(context: Context): Boolean {
+    override fun restartAppNow(context: Context): Boolean {
         val safety = DrivingSafetyGate.inspect(app)
         if (safety.projectionActive) {
             _state.update {
@@ -393,7 +382,7 @@ internal class HotPatchManager(private val app: OpenHcApp) {
     }
 
     /** 手动回滚某个模块到上一个稳定槽位。 */
-    fun rollbackModule(moduleId: String) {
+    override fun rollbackModule(moduleId: String) {
         val rolled = slotStore.rollbackToBackupSlot(moduleId)
         rebuildModuleList()
         if (rolled != null) {
@@ -411,8 +400,8 @@ internal class HotPatchManager(private val app: OpenHcApp) {
         }
     }
 
-    /** 应急救砖（对应方案 §8）：一键清空全部热更补丁槽位，回退到纯净初始壳内置版本。 */
-    fun emergencyResetAll() {
+    /** 应急救砖（对应方案 §8）：一键清空全部热更补丁槽位，回退到纯净初始壳内置引导页。 */
+    override fun emergencyResetAll() {
         synchronized(this) {
             loadedModules.clear()
         }
@@ -459,13 +448,15 @@ internal class HotPatchManager(private val app: OpenHcApp) {
                 }
             }
         }
-        val allIds = (localMap.keys + remoteByModule.keys).distinct().sorted()
+        val allIds = (localMap.keys + remoteByModule.keys).distinct().sortedWith(
+            compareBy<String>({ moduleDisplayOrder(it) }, { it }),
+        )
         val env = currentShellEnv()
         val uiList = allIds.map { id ->
             val local = localMap[id]
             val remote = remoteByModule[id]
             val activeVer = local?.activeRecord?.patchVersion ?: 0
-            val activeSlotLabel = local?.activeSlot?.dirName ?: "壳内置兜底"
+            val activeSlotLabel = local?.activeSlot?.dirName ?: "未安装（按需下载）"
             val backupVer = local?.backupSlot?.let { local.recordOf(it)?.patchVersion }
             val pendingVer = local?.pendingSlot?.let { local.recordOf(it)?.patchVersion }
             val elig = if (remote != null && catalog != null) {
@@ -481,13 +472,14 @@ internal class HotPatchManager(private val app: OpenHcApp) {
             }
             val canUpdate = elig is HotPatchPolicy.Eligibility.Eligible
             val requiresShellUpgrade = (elig as? HotPatchPolicy.Eligibility.Blocked)?.requiresShellUpgrade == true
+            val isLoaded = isModuleLoaded(id)
             val statusText = when {
-                local?.disabledByRemote == true -> "已被云端紧急停用，回退内置兜底"
-                pendingVer != null -> "新版本 v$pendingVer 已就绪，下次冷启动生效"
-                canUpdate && remote != null -> "可热更至 v${remote.patchVersion}（免覆盖安装）"
+                local?.disabledByRemote == true -> "已被云端紧急停用"
+                pendingVer != null -> "新版本 v$pendingVer 已就绪，重启后立即生效"
+                canUpdate && remote != null -> if (activeVer == 0) "尚未安装，可按需下载 v${remote.patchVersion}" else "可热更至 v${remote.patchVersion}（免重装）"
                 elig is HotPatchPolicy.Eligibility.Blocked -> elig.reason
                 activeVer > 0 -> "当前运行热更补丁 v$activeVer（$activeSlotLabel）"
-                else -> "当前使用主壳内置基础版"
+                else -> "尚未安装，可按需从云端下载"
             }
             HotPatchModuleUi(
                 module = id,
@@ -502,9 +494,18 @@ internal class HotPatchManager(private val app: OpenHcApp) {
                 canRollback = backupVer != null,
                 disabledByRemote = local?.disabledByRemote == true,
                 requiresShellUpgrade = requiresShellUpgrade,
+                loaded = isLoaded,
             )
         }
         _state.update { it.copy(modules = uiList) }
+    }
+
+    private fun moduleDisplayOrder(id: String): Int = when (id.lowercase()) {
+        "ui" -> 0
+        "hicar" -> 1
+        "carplay" -> 2
+        "carlink" -> 3
+        else -> 10
     }
 
     private fun currentShellEnv(): HotPatchPolicy.ShellEnvironment =
@@ -515,7 +516,7 @@ internal class HotPatchManager(private val app: OpenHcApp) {
             deviceFingerprintHash = HotPatchKeyring.deviceFingerprintHash(app),
         )
 
-    fun maybeAutoCheckOnStartup() {
+    override fun maybeAutoCheckOnStartup() {
         if (!BuildConfig.INCLUDE_UPDATER) return
         if (!AppSettings(app).hotPatchAutoCheck) return
         if (HotPatchKeyring.trustedPublicKeys().isEmpty()) return

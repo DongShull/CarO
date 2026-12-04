@@ -1,6 +1,6 @@
 package io.github.gcbond.openhc.diagnostics
 
-import io.github.gcbond.openhc.projection.HiCarProjectionBackend
+import io.github.gcbond.openhc.host.HiCarProtocolSpec
 import io.github.gcbond.openhc.projection.api.ProjectionLogProfile
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -21,7 +21,7 @@ class DiagnosticsLogPipelineTest {
         tagPrefixes = setOf("OpenHC-CarLink", "ICCOA"),
     )
 
-    private val allProfiles = listOf(HiCarProjectionBackend.LOG_PROFILE, carPlayProfile, carLinkProfile)
+    private val allProfiles = listOf(HiCarProtocolSpec.LOG_PROFILE, carPlayProfile, carLinkProfile)
 
     @Test
     fun channelTabsDynamicallyIncludeFutureProtocolsLikeCarLink() {

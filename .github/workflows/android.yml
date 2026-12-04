@@ -56,10 +56,10 @@ on:
         required: false
         default: true
       include_carplay:
-        description: "包含「CarPlay 扩展模块」（苹果有线/无线投屏；取消勾选即物理切割为纯净华为 HiCar）"
+        description: "静态内嵌「CarPlay 扩展」到壳 APK（默认关闭以保持瘦身纯壳，CarPlay 统一以 .hcp 补丁按需下载）"
         type: boolean
         required: false
-        default: true
+        default: false
       feedback_form_url:
         description: "可选：扫码取日志手机页的飞书/WPS/腾讯文档收集表链接（https://...，留空不显示外链）"
         required: false
@@ -194,7 +194,8 @@ jobs:
           elif [ -n "$VAR_CARPLAY" ]; then
             INCLUDE_CARPLAY="$VAR_CARPLAY"
           else
-            INCLUDE_CARPLAY="true"
+            # 默认瘦身纯壳：不将 CarPlay 与 jmdns 静态编入壳 APK，改由独立 carplay-v<ver>.hcp 按需热更下载。
+            INCLUDE_CARPLAY="false"
           fi
           # 如果源码树里已删除 extensions/carplay 目录，则自动退回纯净 HiCar，保障切割零报错。
           if [ "$INCLUDE_CARPLAY" = "true" ] && [ -f "extensions/carplay/build.gradle.kts" ]; then
@@ -249,7 +250,7 @@ jobs:
 
           UPD_ZH=$([ "$INCLUDE_UPDATER" = "true" ] && echo "开" || echo "关(纯离线)")
           CRD_ZH=$([ "$INCLUDE_CREDITS" = "true" ] && echo "开" || echo "关")
-          EXT_ZH=$([ -n "$ENABLED_EXTENSIONS" ] && echo "$ENABLED_EXTENSIONS" || echo "无(纯HiCar)")
+          EXT_ZH=$([ -n "$ENABLED_EXTENSIONS" ] && echo "$ENABLED_EXTENSIONS" || echo "全模块按需热更(零内嵌)")
           BETA_ZH=$([ "$BETA_COEXIST" = "true" ] && echo "开(.beta)" || echo "关")
           FB_ZH=$([ -n "$FEEDBACK_FORM_URL" ] && echo "已配置" || echo "未配置")
           MODE_ZH=$(if [ "$DRY_RUN" = "true" ]; then echo "仅演练出包"; elif [ "$HOTPATCH_ONLY" = "true" ]; then echo "纯热更补丁发版"; else echo "正常全量发布"; fi)
@@ -370,7 +371,7 @@ jobs:
             echo "OPENHC_IDENTITY_DIR=$ID_DIR" >> "$GITHUB_ENV"
             echo "HAS_SECRETS=true" >> "$GITHUB_ENV"
           fi
-          if [[ ",$ENABLED_EXTENSIONS," == *",carplay,"* ]] && [ -n "$CARPLAY_MFI_CERT_B64" ] && [ -n "$CARPLAY_MFI_KEY_B64" ]; then
+          if [ -n "$CARPLAY_MFI_CERT_B64" ] && [ -n "$CARPLAY_MFI_KEY_B64" ]; then
             CP_DIR="$RUNNER_TEMP/carplay-auth"
             mkdir -p "$CP_DIR/offline-mfi"
             printf '%s' "$CARPLAY_MFI_CERT_B64" | tr -d '\r\n ' | base64 -d > "$CP_DIR/offline-mfi/certificate.p7b"
@@ -436,11 +437,12 @@ jobs:
             "-Popenhc.giteeRepo=$GITEE_REPO" \
             assembleRelease assembleDebug
 
-      - name: 构建并验签 HiCar 与 CarPlay 热更补丁包（.hcp/.hcd + patches-catalog.json）
+      - name: 构建并验签 UI / HiCar / CarPlay 全量热更补丁包（.hcp/.hcd + DEX 兼容校验）
         env:
           VER_NAME: ${{ needs.verify.outputs.version_name }}
           VER_CODE: ${{ needs.verify.outputs.version_code }}
           TAG: ${{ needs.verify.outputs.release_tag }}
+          HOTPATCH_ONLY: ${{ needs.verify.outputs.hotpatch_only }}
           ENABLED_EXTENSIONS: ${{ needs.verify.outputs.enabled_extensions }}
           HOTPATCH_ED25519_PRIV_B64: ${{ secrets.HOTPATCH_ED25519_PRIV_B64 }}
           HOTPATCH_KEY_ID: ${{ vars.HOTPATCH_KEY_ID || 'k2026a' }}
@@ -474,7 +476,7 @@ jobs:
             local GITEE_URL="https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/raw/main/patches/${PATCH_NAME}"
 
             if [ -n "$HOTPATCH_ED25519_PRIV_B64" ]; then
-              ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module $MOD --version $VER_CODE --proto-version 1 --shell-min 334 --dex-dir $DEX_DIR --out $PATCH_OUT/$PATCH_NAME --providers $PROVIDER --summary $SUMMARY"
+              ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module $MOD --version $VER_CODE --proto-version 1 --shell-min 337 --dex-dir $DEX_DIR --out $PATCH_OUT/$PATCH_NAME --providers $PROVIDER --summary $SUMMARY"
               local DELTA_ARGS=""
               if [ -f "$PREV_CATALOG" ]; then
                 local PREV_INFO
@@ -494,7 +496,7 @@ jobs:
                   fi
                 fi
               fi
-              ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module $MOD --version $VER_CODE --proto-version 1 --shell-min 334 --dex-dir $DEX_DIR --out $PATCH_OUT/$PATCH_NAME --meta-out $META_PATH --providers $PROVIDER --key-id $HOTPATCH_KEY_ID --download-url $GH_URL --gitee-url $GITEE_URL --summary $SUMMARY $DELTA_ARGS"
+              ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module $MOD --version $VER_CODE --proto-version 1 --shell-min 337 --dex-dir $DEX_DIR --out $PATCH_OUT/$PATCH_NAME --meta-out $META_PATH --providers $PROVIDER --key-id $HOTPATCH_KEY_ID --download-url $GH_URL --gitee-url $GITEE_URL --summary $SUMMARY $DELTA_ARGS"
               local VERIFY_EXTRA=""
               if [ -n "$HOTPATCH_AES_SECRET" ]; then
                 VERIFY_EXTRA="--aes-secret $HOTPATCH_AES_SECRET"
@@ -503,17 +505,50 @@ jobs:
               META_LIST+=("$META_PATH")
               printf '🧩 **热更补丁已签发通过**：`%s`%s\n' "$PATCH_NAME" "${DELTA_ARGS:+（含差分包 .hcd）}" >> "$GITHUB_STEP_SUMMARY"
             else
-              ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module $MOD --version $VER_CODE --proto-version 1 --shell-min 334 --dex-dir $DEX_DIR --out $PATCH_WORK/$PATCH_NAME --meta-out $META_PATH --providers $PROVIDER --summary $SUMMARY"
+              ./gradlew --console=plain :tools:hotpatch-cli:run --args="pack --module $MOD --version $VER_CODE --proto-version 1 --shell-min 337 --dex-dir $DEX_DIR --out $PATCH_WORK/$PATCH_NAME --meta-out $META_PATH --providers $PROVIDER --summary $SUMMARY"
             fi
           }
 
           META_LIST=()
+          COMPAT_PATCH_ARGS=()
 
-          # 1) 华为 HiCar 独立热更补丁（汇总 :patches:hicar 与五大纯 JVM 协议核心 JAR → d8 → hicar-v<ver>.hcp）
-          ./gradlew --console=plain :patches:hicar:jar :core:nearby:jar :core:auth:jar :core:dmsdp:jar :core:hisight:jar :core:session:jar
+          # 1) CarO 核心界面热更补丁（ui-v<ver>.hcp：自包含 R8 裁剪后的 Compose 运行时与 ZXing 二维码）
+          if [ "$HOTPATCH_ONLY" = "true" ]; then
+            ./gradlew --console=plain :app:processReleaseResources
+          fi
+          ./gradlew --console=plain :patches:ui:bundleReleaseAar :patches:ui:exportPatchJars
+          mkdir -p "$PATCH_WORK/dex-ui"
+          unzip -p patches/ui/build/outputs/aar/ui-release.aar classes.jar > "$PATCH_WORK/ui-classes.jar"
+          R8_JAR=$(cat patches/ui/build/r8-jar-path.txt)
+          APP_R_JAR=$(find app/build/intermediates -name "R.jar" -path "*release*" | head -n 1)
+          R8_LIB_ARGS=(--lib "$ANDROID_JAR")
+          [ -n "$APP_R_JAR" ] && [ -f "$APP_R_JAR" ] && R8_LIB_ARGS+=(--lib "$APP_R_JAR")
+          for libjar in patches/ui/build/patch-libs/*.jar; do
+            [ -f "$libjar" ] && R8_LIB_ARGS+=(--lib "$libjar")
+          done
+          UI_PROG_JARS=("$PATCH_WORK/ui-classes.jar")
+          for progjar in patches/ui/build/patch-program/*.jar; do
+            [ -f "$progjar" ] && UI_PROG_JARS+=("$progjar")
+          done
+          java -Xmx2g -cp "$R8_JAR" com.android.tools.r8.R8 \
+            --release --min-api 23 --dex \
+            --output "$PATCH_WORK/dex-ui" \
+            --pg-conf patches/ui/patch-rules.pro \
+            "${R8_LIB_ARGS[@]}" \
+            "${UI_PROG_JARS[@]}"
+          build_and_sign_module \
+            "ui" \
+            "$PATCH_WORK/dex-ui" \
+            "io.github.gcbond.openhc.patch.ui.CarOUiPatchEntry" \
+            "CarO核心界面与交互热更包（随CarO-v${VER_NAME}同步构建）"
+          COMPAT_PATCH_ARGS+=(--patch "ui=$PATCH_WORK/dex-ui")
+
+          # 2) 华为 HiCar 独立全量热更补丁（:patches:hicar + 五大协议核心 → d8 → hicar-v<ver>.hcp）
+          ./gradlew --console=plain :patches:hicar:bundleReleaseAar :core:nearby:jar :core:auth:jar :core:dmsdp:jar :core:hisight:jar :core:session:jar
           mkdir -p "$PATCH_WORK/dex-hicar"
+          unzip -p patches/hicar/build/outputs/aar/hicar-release.aar classes.jar > "$PATCH_WORK/hicar-classes.jar"
           "$BUILD_TOOLS/d8" --release --min-api 23 --lib "$ANDROID_JAR" --output "$PATCH_WORK/dex-hicar" \
-            patches/hicar/build/libs/hicar.jar \
+            "$PATCH_WORK/hicar-classes.jar" \
             core/nearby/build/libs/nearby.jar \
             core/auth/build/libs/auth.jar \
             core/dmsdp/build/libs/dmsdp.jar \
@@ -522,20 +557,53 @@ jobs:
           build_and_sign_module \
             "hicar" \
             "$PATCH_WORK/dex-hicar" \
-            "io.github.gcbond.openhc.patch.hicar.CarOHiCarPatchEntry" \
-            "华为HiCar协议核心热更补丁（随CarO-v${VER_NAME}同步构建）"
+            "io.github.gcbond.openhc.patch.hicar.CarOHiCarRuntimeProvider" \
+            "华为HiCar独立协议与调度热更包（随CarO-v${VER_NAME}同步构建）"
+          COMPAT_PATCH_ARGS+=(--patch "hicar=$PATCH_WORK/dex-hicar")
 
-          # 2) Apple CarPlay 独立热更补丁（当启用 carplay 扩展时构建）
-          if [[ ",$ENABLED_EXTENSIONS," == *",carplay,"* ]]; then
-            ./gradlew --console=plain "-Popenhc.extensions=carplay" :extensions:carplay:bundleReleaseAar
+          # 3) Apple CarPlay 独立自包含热更补丁（含 jmdns + slf4j-api，始终构建供瘦身纯壳按需下载）
+          if [ -f "extensions/carplay/build.gradle.kts" ]; then
+            ./gradlew --console=plain "-Popenhc.extensions=carplay" :extensions:carplay:bundleReleaseAar :extensions:carplay:exportPatchDeps
             mkdir -p "$PATCH_WORK/dex-carplay"
             unzip -p extensions/carplay/build/outputs/aar/carplay-release.aar classes.jar > "$PATCH_WORK/carplay-classes.jar"
-            "$BUILD_TOOLS/d8" --release --min-api 23 --lib "$ANDROID_JAR" --output "$PATCH_WORK/dex-carplay" "$PATCH_WORK/carplay-classes.jar"
+            CARPLAY_JARS=("$PATCH_WORK/carplay-classes.jar")
+            for dep in extensions/carplay/build/patch-deps/*.jar; do
+              [ -f "$dep" ] && CARPLAY_JARS+=("$dep")
+            done
+            "$BUILD_TOOLS/d8" --release --min-api 23 --lib "$ANDROID_JAR" --output "$PATCH_WORK/dex-carplay" "${CARPLAY_JARS[@]}"
             build_and_sign_module \
               "carplay" \
               "$PATCH_WORK/dex-carplay" \
               "io.github.gcbond.openhc.ext.carplay.OpenHcCarPlayExtensionProvider" \
               "CarPlay扩展协议热更补丁（随CarO-v${VER_NAME}同步构建）"
+            COMPAT_PATCH_ARGS+=(--patch "carplay=$PATCH_WORK/dex-carplay")
+          fi
+
+          # 4) DEX 兼容性与瘦身主壳守门校验：数学验证主壳零 HiCar/CarPlay/Compose/ZXing 残留 + 全部补丁零缺失类引用！
+          if [ "$HOTPATCH_ONLY" != "true" ]; then
+            REL_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            FORBID_ARGS=(
+              --forbid-shell-prefix "Lio/github/gcbond/openhc/core/session/"
+              --forbid-shell-prefix "Lio/github/gcbond/openhc/core/auth/"
+              --forbid-shell-prefix "Lio/github/gcbond/openhc/core/dmsdp/"
+              --forbid-shell-prefix "Lio/github/gcbond/openhc/core/hisight/"
+              --forbid-shell-prefix "Lio/github/gcbond/openhc/core/nearby/"
+              --forbid-shell-prefix "Lcom/google/zxing/"
+              --forbid-shell-prefix "Landroidx/compose/runtime/ComposerImpl;"
+              --forbid-shell-prefix "Landroidx/compose/material3/TextKt;"
+            )
+            if [ -z "$ENABLED_EXTENSIONS" ]; then
+              FORBID_ARGS+=(
+                --forbid-shell-prefix "Lcom/shilapi/"
+                --forbid-shell-prefix "Ljavax/jmdns/"
+              )
+            fi
+            python3 tools/verify_patch_dex_compat.py \
+              --shell-apk "$REL_APK" \
+              --android-jar "$ANDROID_JAR" \
+              "${COMPAT_PATCH_ARGS[@]}" \
+              "${FORBID_ARGS[@]}" \
+              --summary-md "$GITHUB_STEP_SUMMARY"
           fi
 
           if [ -n "$HOTPATCH_ED25519_PRIV_B64" ] && [ "${#META_LIST[@]}" -gt 0 ]; then
