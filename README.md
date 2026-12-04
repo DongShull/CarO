@@ -1,10 +1,10 @@
-# OpenHC
+# CarO
 
 **面向安卓车机与大屏设备的开源投屏接收端（个人学习与社区维护分支）。**
 
 本项目为非商业开源技术研究与个人兴趣维护分支，基于上游 **[GGBondLab/OpenHC](https://github.com/GGBondLab/OpenHC)** 持续演进。完全本地运行、无需 Root、无需账号，不连接任何第三方服务器，仓库内**不包含任何厂商代码、私有密钥或连接凭据**（详见 [安全说明](SECURITY.md)）。
 
-[版本发布](https://github.com/DongShull/OpenHC/releases) · [分支改进](#本分支的优化方向) · [快速使用](#基本使用) · [常见问题](#常见问题) · [问题反馈](https://github.com/DongShull/OpenHC/issues) · [从源码构建](#从源码构建)
+[版本发布](https://github.com/DongShull/CarO/releases) · [分支改进](#本分支的优化方向) · [快速使用](#基本使用) · [常见问题](#常见问题) · [问题反馈](https://github.com/DongShull/CarO/issues) · [从源码构建](#从源码构建)
 
 ---
 
@@ -44,7 +44,7 @@
 
 ## 基本使用
 
-1. 前往 [Releases](https://github.com/DongShull/OpenHC/releases) 获取安装包并安装到目标设备。
+1. 前往 [Releases](https://github.com/DongShull/CarO/releases) 获取安装包并安装到目标设备。
    > 若此前安装过上游原版或其他社区分支，因构建签名不同，首次切换请先卸载旧版。
 2. 首次启动时按系统提示授予蓝牙、附近设备 / 位置等必要运行时权限。
 3. **无线使用**：首页点击「开始连接」，按界面指引完成首次扫码与配对；后续在满足条件时可自动回连。
@@ -86,7 +86,7 @@
 
 ## 问题反馈
 
-如遇到异常，请先在应用内打开 **「设置 → 诊断 → 实时日志 → 导出」**（Android 10+ 位于 `下载/OpenHC/`，更早系统位于应用外部私有目录，已自动遮蔽完整设备地址且不含密钥），随后在 [Issues](https://github.com/DongShull/OpenHC/issues) 中说明设备系统版本、操作步骤并附上日志。
+如遇到异常，请先在应用内打开 **「设置 → 诊断 → 实时日志 → 导出」**（Android 10+ 位于 `下载/OpenHC/`，更早系统位于应用外部私有目录，已自动遮蔽完整设备地址且不含密钥），随后在 [Issues](https://github.com/DongShull/CarO/issues) 中说明设备系统版本、操作步骤并附上日志。
 
 安全原则与隐私边界详见 [SECURITY.md](SECURITY.md)。
 
