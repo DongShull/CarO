@@ -13,62 +13,106 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import io.github.gcbond.openhc.audio.MicPermission
 import io.github.gcbond.openhc.connection.CarHome
-import io.github.gcbond.openhc.connection.DisplayArea
+import io.github.gcbond.openhc.connection.ConnectionController
+import io.github.gcbond.openhc.connection.DeviceInfo
 import io.github.gcbond.openhc.connection.DisplayPlan
 import io.github.gcbond.openhc.connection.Notice
 import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.connection.ResolutionChoice
-import io.github.gcbond.openhc.host.CarOUiProvider
-import io.github.gcbond.openhc.host.HiCarRuntime
-import io.github.gcbond.openhc.host.MainActivityUiBridge
-import io.github.gcbond.openhc.host.R
 import io.github.gcbond.openhc.net.HostNetworkMonitor
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.media.MediaKeyForwarder
 import io.github.gcbond.openhc.platform.net.VpnConsent
 import io.github.gcbond.openhc.platform.usb.PhoneUsbMode
 import io.github.gcbond.openhc.platform.usb.UsbDescriber
+import io.github.gcbond.openhc.projection.HiCarProjectionBackend
 import io.github.gcbond.openhc.projection.ProjectionRegistry
 import io.github.gcbond.openhc.projection.api.ProjectionCoordinator
 import io.github.gcbond.openhc.projection.api.ProjectionInput
+import io.github.gcbond.openhc.projection.api.ProjectionPhase
 import io.github.gcbond.openhc.projection.api.ProjectionSessionOptions
+import io.github.gcbond.openhc.projection.toHiSightInput
+import io.github.gcbond.openhc.projection.toProjectionViewState
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.MediaKeyPreferences
+import io.github.gcbond.openhc.settings.PendingSetting
+import io.github.gcbond.openhc.settings.ReconnectReminder
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
+import io.github.gcbond.openhc.ui.ExtensionHomeActions
+import io.github.gcbond.openhc.ui.HomeActions
+import io.github.gcbond.openhc.ui.HomeScreen
 import io.github.gcbond.openhc.ui.LauncherIconController
+import io.github.gcbond.openhc.ui.OpenHcTheme
+import io.github.gcbond.openhc.ui.Palette
+import io.github.gcbond.openhc.ui.ProjectionScreen
+import io.github.gcbond.openhc.ui.ReconnectReminderDialog
+import io.github.gcbond.openhc.ui.SettingsScreen
+import io.github.gcbond.openhc.ui.WirelessActions
+import io.github.gcbond.openhc.ui.pendingSettingsSnapshot
+import io.github.gcbond.openhc.wireless.WirelessController
 import io.github.gcbond.openhc.wireless.WirelessPhase
 import io.github.gcbond.openhc.wireless.WirelessStartFlow
 
 /**
- * CarO 超轻主壳唯一入口 Activity（零 Compose 字节码、零静态 HiCar/CarPlay 逻辑）：
- * - 若本地已下载并通过看门狗加载 `ui-v*.hcp`（[CarOUiProvider]），直接将整个界面树委派给热更 UI 补丁；
- * - 若尚未下载 `ui` 补丁或被看门狗隔离救砖，则呈现零 Compose 的原生引导中心（[ShellBootstrapView]），
- *   让车主按需勾选下载 `ui` / `hicar` / `carplay` 后一键重启进入完整座舱界面。
+ * 唯一的界面：首页、设置、全屏投屏页。连接本身在 [ConnectionController] 和前台服务里，界面关掉不影响。
+ *
+ * 插线拉起：设置「插线时不再弹窗」打开后（见 UsbAutoConnect），清单里给华为、荣耀手机声明的 USB 设备过滤器才生效，
+ * 插线时系统会问用不用本应用打开，勾了「默认」以后就直接拉起来（经 [onNewIntent] 或 [onCreate]）。
+ * 会话中途手机重新枚举也会再拉一次，由调度按状态忽略。
+ *
+ * 开机自动打开：设置打开后，开机广播接收器打开本界面（见 [BootStart]），这里当作点了「开始」，进入等插线；
+ * 要做无线自动回连、插线又能自己把有线带起来时不进入，让无线先等（见 BootStartPolicy.waitForCable）。
+ * 「开机静默连接」开着时开机不打开本界面，等待在后台开始；手机连上时用 SHOW_PROJECTION 把本界面带到前台，
+ * 这时不开始任何连接，投屏页、连接码由下面按连接状态自己切过去。
+ *
+ * 开始之前要的授权按顺序拿：通知权限（安卓 13 起，只问一次，拒绝了也照常连接）→ 录音权限（开着车机麦克风时，
+ * 只自动问一次，拒绝了照常连接、不声明麦克风）→ VPN 授权（有线连接必需）。
+ *
+ * 首页只有一张「连接手机」卡片（[HomeScreen]）：点「开始连接」走无线扫码，插线走有线；无线开始前的运行时权限由
+ * [WirelessStartFlow] 申请。两种连接同时只能有一种。插线优先：真插上了华为 / 荣耀手机（界面开着时的设备接入、或回到前台时
+ * 手机插着，都要闸门开着——手机切换模式的重新枚举不算）就开始有线，无线还在等手机（扫码、等回连、车机在拨）时让出；
+ * 手机已经连上无线时不管插线（多半是在充电）。用户在手机插着时点了「停止」，这次插入不再自动开始。
+ * 界面回到前台时还看看要不要自动连接无线（[WirelessController.onAppForeground]）。
  */
-class MainActivity : ComponentActivity(), MainActivityUiBridge {
+class MainActivity : ComponentActivity() {
 
+    /**
+     * 开始有线的来由。START：点了按钮；BOOT：开机等插线；USB_ATTACHED：系统按「设备接入」拉起（闸门关着的重新枚举也会来）；
+     * PLUGGED：确认真插上了手机（界面开着时的设备接入、或回到前台时手机插着），插线优先。
+     */
     private enum class StartKind { START, USB_ATTACHED, BOOT, PLUGGED }
 
     private lateinit var settings: AppSettings
     private var pendingStart: StartKind? = null
     private var pendingExtensionId: String? = null
-    private var activeUiProvider: CarOUiProvider? = null
-    private var currentDark: Boolean = false
 
-    private val appHost: OpenHcApp get() = application as OpenHcApp
-    private val hiCar: HiCarRuntime? get() = appHost.hiCarRuntime
-    private val registry: ProjectionRegistry get() = appHost.projectionRegistry
+    private val controller: ConnectionController get() = (application as OpenHcApp).connection
+    private val wireless: WirelessController get() = (application as OpenHcApp).wireless
+    private val registry: ProjectionRegistry get() = (application as OpenHcApp).projectionRegistry
 
-    /** 无线连接开始前申请权限；结果回调必须在 onCreate 之前注册。 */
-    private val wirelessStart = WirelessStartFlow(this) { hiCar?.wireless }
+    /** 无线连接开始前申请权限；结果回调要在 onCreate 之前注册，所以在构造时创建。 */
+    private val wirelessStart = WirelessStartFlow(this) { wireless }
 
     private val extensionPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
@@ -116,48 +160,13 @@ class MainActivity : ComponentActivity(), MainActivityUiBridge {
             dispatch(kind)
         } else {
             Log.i(TAG, "用户没有同意 VPN 授权")
-            hiCar?.wired?.reportBlocked(Notice.VpnConsentRequired)
+            controller.reportBlocked(Notice.VpnConsentRequired)
         }
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        settings = AppSettings(this)
-        currentDark = settings.resolveDark(this)
-        HostNetworkMonitor.start(this)
-
-        // 确保热更槽位初始化完成（与 Application 后台预热线程互斥且幂等，确保首帧即可直出热更 UI）。
-        runCatching { appHost.hotPatchManager.initializeAtStartup() }
-            .onFailure { Log.w(TAG, "主界面热更初始化异常：${it.message}") }
-
-        val uiProvider = appHost.hotPatchManager.loadedUiProvider()
-        Log.i(
-            TAG,
-            "主界面创建：启动来源=${intent?.action ?: "桌面图标"}，主题=${settings.themeMode}（深色=$currentDark），" +
-                "UI热更=${if (uiProvider != null) "已接管" else "内置原生引导"}，" +
-                "HiCar模块=${if (hiCar != null) "已加载" else "未安装"}",
-        )
-
-        var uiMounted = false
-        if (uiProvider != null) {
-            try {
-                uiProvider.attachMainUi(this, appHost, this)
-                activeUiProvider = uiProvider
-                uiMounted = true
-            } catch (t: Throwable) {
-                Log.e(TAG, "挂载 UI 热更补丁失败，自动回退原生引导页（防变砖）", t)
-                activeUiProvider = null
-            }
-        }
-        if (!uiMounted) {
-            setContentView(ShellBootstrapView(this, appHost.hotPatchManager))
-        }
-        if (savedInstanceState == null) handleLaunch(intent)
     }
 
     override fun onResume() {
         super.onResume()
-        syncThemeFromSettings()
+        syncTheme()
         HostNetworkMonitor.refresh(this, triggerUpdateIfOnline = true)
         CarHome.attach(this)
         measureNavigationBar()
@@ -165,63 +174,91 @@ class MainActivity : ComponentActivity(), MainActivityUiBridge {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        syncThemeFromSettings()
+        syncTheme()
         measureNavigationBar()
     }
 
-    override fun syncThemeFromSettings() {
-        currentDark = settings.resolveDark(this)
-        activeUiProvider?.syncTheme(settings.themeMode, currentDark)
+    private fun syncTheme() {
+        Palette.themeMode = settings.themeMode
+        Palette.dark = settings.resolveDark(this)
     }
 
-    override fun onSettingsOpened() = Unit
-
-    override fun onSettingsClosed() {
-        hiCar?.wireless?.onSettingsClosed()
-    }
-
-    override fun startActivitySafe(intent: Intent): Boolean = try {
-        startActivity(intent)
-        true
-    } catch (_: RuntimeException) {
-        false
-    }
-
-    override fun requestStartWired() {
-        if (hiCar == null) {
-            Toast.makeText(this, "请先在「热更模块」中下载华为 HiCar 协议包", Toast.LENGTH_LONG).show()
-            return
+    private fun measureNavigationBar() {
+        // 记下底部导航栏的实际高度（不管此刻显不显示），「全屏显示」关时按它让出画面、算声明尺寸。
+        window.decorView.post {
+            val insets = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView) ?: return@post
+            val bar = insets.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.navigationBars()).bottom
+            if (bar > 0) io.github.gcbond.openhc.connection.DisplayArea.measuredNavigationBarHeight = bar
         }
-        requestStart(StartKind.START)
     }
 
-    override fun requestStartWireless() {
-        if (hiCar == null) {
-            Toast.makeText(this, "请先在「热更模块」中下载华为 HiCar 协议包", Toast.LENGTH_LONG).show()
-            return
+    override fun onPause() {
+        CarHome.detach(this)
+        super.onPause()
+    }
+
+    /**
+     * 在 Compose/DecorView 之前拦截方向盘和硬件媒体键：
+     * 优先交给华为 HiCar（[io.github.gcbond.openhc.input.MediaKeys]）；
+     * 若当前正在投屏的是可选扩展协议（例如 CarPlay），则按通用方向盘按键开关与 BYD 键码归一化转给该扩展后端。
+     */
+    @android.annotation.SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val action = event.action
+        if (action == android.view.KeyEvent.ACTION_DOWN || action == android.view.KeyEvent.ACTION_UP) {
+            val down = action == android.view.KeyEvent.ACTION_DOWN
+            if (io.github.gcbond.openhc.input.MediaKeys.onWindowKey(event)) return true
+            if (dispatchKeyToExtension(event, down = down)) return true
+            if (down && event.repeatCount == 0 && !event.isPrintingKey && event.keyCode >= 80 &&
+                MediaKeyForwarder.normalizeKeyCode(event.keyCode) !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES &&
+                isAnyProjectionActive()
+            ) {
+                Log.i(
+                    "OpenHC-Keys",
+                    "投屏前台收到未映射硬件键：keyCode=${event.keyCode} (${android.view.KeyEvent.keyCodeToString(event.keyCode)}) scanCode=${event.scanCode}",
+                )
+            }
         }
-        wirelessStart.start()
+        return super.dispatchKeyEvent(event)
     }
 
-    override fun openWirelessAppSettings() {
-        wirelessStart.openAppSettings()
+    private fun isAnyProjectionActive(): Boolean =
+        controller.state.value.phase == Phase.PROJECTING ||
+            wireless.state.value.phase == WirelessPhase.PROJECTING ||
+            (application as OpenHcApp).projectionRegistryIfCreated?.coordinator?.projectingBackend()?.protocol?.builtIn == false
+
+    private fun dispatchKeyToExtension(event: android.view.KeyEvent, down: Boolean): Boolean {
+        val normalized = MediaKeyForwarder.normalizeKeyCode(event.keyCode)
+        if (normalized !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES) return false
+        val keyPrefs = MediaKeyPreferences(this)
+        val allowed = when (normalized) {
+            in MediaKeyForwarder.KEY_CODES -> keyPrefs.enabled
+            in MediaKeyForwarder.VOICE_KEY_CODES -> keyPrefs.voiceKeysEnabled
+            in MediaKeyForwarder.CALL_KEY_CODES -> keyPrefs.callKeysEnabled
+            else -> false
+        }
+        if (!allowed) return false
+        val projecting = (application as OpenHcApp).projectionRegistryIfCreated?.coordinator?.projectingBackend() ?: return false
+        if (projecting.protocol.builtIn) return false
+        if (event.repeatCount > 0) return true
+        projecting.sendInput(
+            ProjectionInput.Key(
+                action = if (down) ProjectionInput.Key.Action.DOWN else ProjectionInput.Key.Action.UP,
+                keyCode = normalized,
+                metaState = event.metaState.toLong(),
+            ),
+        )
+        return true
     }
 
-    override fun requestEnableBluetooth() {
-        wirelessStart.requestEnableBluetooth()
-    }
-
-    override fun requestStartExtension(protocolId: String) {
+    private fun requestStartExtension(protocolId: String) {
         val ext = registry.backend(protocolId) ?: return
         if (!ext.enabled) {
             Toast.makeText(this, getString(R.string.extensions_notice_disabled, ext.protocol.displayName), Toast.LENGTH_LONG).show()
             return
         }
-        val hc = hiCar
-        val hiCarProjecting = hc != null && (
-            (hc.wiredCreated && hc.wired.state.value.phase == Phase.PROJECTING) ||
-                (hc.wirelessCreated && hc.wireless.state.value.phase == WirelessPhase.PROJECTING)
-            )
+        val hiCarProjecting =
+            controller.state.value.phase == Phase.PROJECTING || wireless.state.value.phase == WirelessPhase.PROJECTING
         if (hiCarProjecting) {
             Toast.makeText(this, getString(R.string.extensions_notice_hicar_busy, ext.protocol.displayName), Toast.LENGTH_LONG).show()
             return
@@ -260,8 +297,8 @@ class MainActivity : ComponentActivity(), MainActivityUiBridge {
     private fun activateExtensionNow(protocolId: String) {
         val ext = registry.backend(protocolId) ?: return
         val fullScreen = settings.fullScreen
-        DisplayArea.activeFullScreen = fullScreen
-        val screenSpec = DisplayArea.screenFor(this, fullScreen)
+        io.github.gcbond.openhc.connection.DisplayArea.activeFullScreen = fullScreen
+        val screenSpec = io.github.gcbond.openhc.connection.DisplayArea.screenFor(this, fullScreen)
         val display = try {
             DisplayPlan.resolve(screenSpec, ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
         } catch (_: IllegalArgumentException) {
@@ -309,76 +346,47 @@ class MainActivity : ComponentActivity(), MainActivityUiBridge {
         }
     }
 
-    private fun measureNavigationBar() {
-        window.decorView.post {
-            val insets = ViewCompat.getRootWindowInsets(window.decorView) ?: return@post
-            val bar = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars()).bottom
-            if (bar > 0) DisplayArea.measuredNavigationBarHeight = bar
-        }
-    }
-
-    override fun onPause() {
-        CarHome.detach(this)
-        super.onPause()
-    }
-
-    @android.annotation.SuppressLint("RestrictedApi")
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        val action = event.action
-        if (action == android.view.KeyEvent.ACTION_DOWN || action == android.view.KeyEvent.ACTION_UP) {
-            val down = action == android.view.KeyEvent.ACTION_DOWN
-            if (hiCar?.onWindowKeyEvent(event) == true) return true
-            if (dispatchKeyToExtension(event, down = down)) return true
-            if (down && event.repeatCount == 0 && !event.isPrintingKey && event.keyCode >= 80 &&
-                MediaKeyForwarder.normalizeKeyCode(event.keyCode) !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES &&
-                isAnyProjectionActive()
-            ) {
-                Log.i(
-                    "OpenHC-Keys",
-                    "投屏前台收到未映射硬件键：keyCode=${event.keyCode} (${android.view.KeyEvent.keyCodeToString(event.keyCode)}) scanCode=${event.scanCode}",
-                )
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        settings = AppSettings(this)
+        syncTheme()
+        HostNetworkMonitor.start(this)
+        val identity = IdentityLoader.load(this)
+        Log.i(
+            TAG,
+            "主界面创建：启动来源=${intent?.action ?: "桌面图标"}，主题=${settings.themeMode}（深色=${Palette.dark}），" +
+                "默认协议=${settings.defaultProtocolId}，身份参数=${if (identity is IdentityLoader.Result.Loaded) "已加载" else "缺失"}",
+        )
+        val actions = HomeActions(
+            onStart = { requestStart(StartKind.START) },
+            onStop = { controller.stop() },
+            onRetryNow = { controller.retryNow() },
+            onGrantVpn = { requestStart(StartKind.START) },
+            onResetTrustStore = { controller.resetTrustStoreAndStart() },
+            phonePlugged = { controller.phonePlugged() },
+        )
+        setContent {
+            OpenHcTheme {
+                Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
+                    AppRoot(
+                        controller = controller,
+                        settings = settings,
+                        identity = identity,
+                        actions = actions,
+                        wireless = wireless,
+                        wirelessStart = wirelessStart,
+                        registry = registry,
+                        onStartExtension = ::requestStartExtension,
+                    )
+                }
             }
         }
-        return super.dispatchKeyEvent(event)
-    }
-
-    private fun isAnyProjectionActive(): Boolean {
-        val hc = hiCar
-        val hiCarActive = hc != null && (
-            (hc.wiredCreated && hc.wired.state.value.phase == Phase.PROJECTING) ||
-                (hc.wirelessCreated && hc.wireless.state.value.phase == WirelessPhase.PROJECTING)
-            )
-        return hiCarActive ||
-            appHost.projectionIfCreated?.coordinator?.projectingBackend()?.protocol?.builtIn == false
-    }
-
-    private fun dispatchKeyToExtension(event: android.view.KeyEvent, down: Boolean): Boolean {
-        val normalized = MediaKeyForwarder.normalizeKeyCode(event.keyCode)
-        if (normalized !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES) return false
-        val keyPrefs = MediaKeyPreferences(this)
-        val allowed = when (normalized) {
-            in MediaKeyForwarder.KEY_CODES -> keyPrefs.enabled
-            in MediaKeyForwarder.VOICE_KEY_CODES -> keyPrefs.voiceKeysEnabled
-            in MediaKeyForwarder.CALL_KEY_CODES -> keyPrefs.callKeysEnabled
-            else -> false
-        }
-        if (!allowed) return false
-        val projecting = appHost.projectionIfCreated?.coordinator?.projectingBackend() ?: return false
-        if (projecting.protocol.builtIn) return false
-        if (event.repeatCount > 0) return true
-        projecting.sendInput(
-            ProjectionInput.Key(
-                action = if (down) ProjectionInput.Key.Action.DOWN else ProjectionInput.Key.Action.UP,
-                keyCode = normalized,
-                metaState = event.metaState.toLong(),
-            ),
-        )
-        return true
+        if (savedInstanceState == null) handleLaunch(intent)
     }
 
     override fun onStart() {
         super.onStart()
-        syncThemeFromSettings()
+        syncTheme()
         ContextCompat.registerReceiver(this, usbAttached, IntentFilter(UsbManager.ACTION_USB_DEVICE_ATTACHED), ContextCompat.RECEIVER_NOT_EXPORTED)
         val timeFilter = IntentFilter().apply {
             addAction(Intent.ACTION_TIME_TICK)
@@ -394,31 +402,31 @@ class MainActivity : ComponentActivity(), MainActivityUiBridge {
                 ContextCompat.RECEIVER_EXPORTED,
             )
         }
-        hiCar?.let { hc ->
-            hc.wired.startIfPlugged { if (VpnConsent.isGranted(this)) requestStart(StartKind.PLUGGED) }
-            hc.wireless.onAppForeground()
-        }
+        // 回到前台时手机插着：当作刚插上。还没同意过 VPN 授权时不自动弹授权框（拒绝后回到前台会一直弹），等用户点首页的按钮。
+        controller.startIfPlugged { if (VpnConsent.isGranted(this)) requestStart(StartKind.PLUGGED) }
+        wireless.onAppForeground()
     }
 
     override fun onStop() {
         runCatching { unregisterReceiver(bydHangupReceiver) }
         unregisterReceiver(themeClockReceiver)
         unregisterReceiver(usbAttached)
+        // 退回桌面且非投屏态时按当前日夜主题同步桌面图标（避免前台切换别名触发部分车机 ROM 强制回收页面）。
         if (!isAnyProjectionActive()) {
-            val isDark = activeUiProvider?.isDarkTheme() ?: currentDark
-            LauncherIconController.syncForTheme(this, isDark)
+            LauncherIconController.syncForTheme(this, Palette.dark)
         }
         super.onStop()
     }
 
+    /** 比亚迪 DiLink 方向盘挂断/复用键（314/309）在系统层吞掉 KeyEvent，松手后通过本系统广播通知。 */
     private val bydHangupReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != BYD_HANGUP_ACTION) return
             val rawKey = intent.getIntExtra("keycode", MediaKeyForwarder.KEYCODE_BYD_HANG_UP)
             val keyCode = if (rawKey > 0) rawKey else MediaKeyForwarder.KEYCODE_BYD_HANG_UP
-            if (hiCar?.onBroadcastKey(keyCode, "BYD 挂断广播") == true) return
+            if (io.github.gcbond.openhc.input.MediaKeys.onBroadcastKey(keyCode, "BYD 挂断广播")) return
             if (!MediaKeyPreferences(this@MainActivity).callKeysEnabled) return
-            val projecting = appHost.projectionIfCreated?.coordinator?.projectingBackend() ?: return
+            val projecting = (application as OpenHcApp).projectionRegistryIfCreated?.coordinator?.projectingBackend() ?: return
             if (projecting.protocol.builtIn) return
             val normalized = MediaKeyForwarder.normalizeKeyCode(keyCode)
             projecting.sendInput(ProjectionInput.Key(ProjectionInput.Key.Action.DOWN, normalized, 0L))
@@ -426,21 +434,25 @@ class MainActivity : ComponentActivity(), MainActivityUiBridge {
         }
     }
 
+    /** 自动主题下随分钟时钟、系统校时和跨时区变化实时切换日夜配色。 */
     private val themeClockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (settings.themeMode == AppSettings.THEME_AUTO) {
-                syncThemeFromSettings()
+                syncTheme()
             }
         }
     }
 
+    /**
+     * 界面开着时插上华为 / 荣耀手机：确认是真插线（不是手机切换模式的重新枚举）就开始有线（「插线时不再弹窗」关着时
+     * 系统不拉起本应用，靠这里）。
+     */
     private val usbAttached = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val hc = hiCar ?: return
             @Suppress("DEPRECATION")
             val device = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE) ?: return
             if (UsbDescriber.phoneMode(device) == PhoneUsbMode.NOT_A_PHONE) return
-            hc.wired.checkPlug { real ->
+            controller.checkPlug { real ->
                 if (real) {
                     Log.i(TAG, "界面开着时插上了手机（${UsbDescriber.summary(device)}）")
                     requestStart(StartKind.PLUGGED)
@@ -459,11 +471,11 @@ class MainActivity : ComponentActivity(), MainActivityUiBridge {
 
     private fun handleLaunch(intent: Intent?) {
         if (BootStart.isBootLaunch(intent)) {
-            if (BootStart.waitForCable(this) && hiCar != null) {
+            if (BootStart.waitForCable(this)) {
                 Log.i(TAG, "开机自动打开：开始等插线")
                 requestStart(StartKind.BOOT)
             } else {
-                Log.i(TAG, "开机自动打开：不等插线（或尚未安装 HiCar 模块）")
+                Log.i(TAG, "开机自动打开：不等插线（插线时由系统拉起本应用再开始有线），无线自动连手机")
             }
         } else if (intent?.action == BootStartPolicy.ACTION_SHOW_PROJECTION) {
             Log.i(TAG, "开机静默连接：手机连上了，界面带到前台")
@@ -473,30 +485,34 @@ class MainActivity : ComponentActivity(), MainActivityUiBridge {
     }
 
     private fun handleUsbAttach(intent: Intent?) {
-        val hc = hiCar ?: return
         if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
+        // 任务最初是插线拉起的话，从「最近任务」重开时系统会把那次的 Intent 再给一遍，那不是插线。
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        // 被「设备接入」拉起，说明用户在系统框里同意过用本应用打开手机：之后有线会话先等系统自动授权。
         settings.usbAttachAccepted = true
         Log.i(TAG, "插线拉起")
-        hc.wired.checkPlug { real -> requestStart(if (real) StartKind.PLUGGED else StartKind.USB_ATTACHED) }
+        // 真插线（闸门开着）按插线优先办；重新枚举照旧交给调度忽略。
+        controller.checkPlug { real -> requestStart(if (real) StartKind.PLUGGED else StartKind.USB_ATTACHED) }
     }
 
     private fun requestStart(kind: StartKind) {
-        val hc = hiCar ?: return
         if (kind == StartKind.PLUGGED) {
-            if (hc.wireless.phoneOnWireless) {
+            // 插线优先，但手机已经连着无线（正在连、投屏中）时不管插线：多半是在充电。
+            if (wireless.phoneOnWireless) {
                 Log.i(TAG, "手机已经连着无线，插线不开始有线")
                 return
             }
-        } else if (hc.wireless.blocksWired) {
+        } else if (wireless.blocksWired) {
+            // 两种连接同时只能有一种：用户点开始时给出原因。
             Log.i(TAG, "无线连接正在进行，不开始有线连接（$kind）")
-            if (kind == StartKind.START) hc.wired.reportBlocked(Notice.StartFailed(getString(R.string.wireless_notice_wireless_active)))
+            if (kind == StartKind.START) controller.reportBlocked(Notice.StartFailed(getString(R.string.wireless_notice_wireless_active)))
             return
         }
         pendingStart = kind
         askNextPermission()
     }
 
+    /** 开始前的运行时权限按顺序问，每样只自动问一次；问完（同意与否）接着 [continueStart]。 */
     private fun askNextPermission() {
         if (pendingStart == null) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !settings.notificationPermissionAsked &&
@@ -517,7 +533,6 @@ class MainActivity : ComponentActivity(), MainActivityUiBridge {
 
     private fun continueStart() {
         val kind = pendingStart ?: return
-        val hc = hiCar ?: return
         when (val consent = VpnConsent.check(this)) {
             VpnConsent.Status.Granted -> {
                 pendingStart = null
@@ -525,28 +540,265 @@ class MainActivity : ComponentActivity(), MainActivityUiBridge {
             }
             is VpnConsent.Status.NeedsUserConsent -> try {
                 vpnConsent.launch(consent.intent)
-            } catch (_: ActivityNotFoundException) {
+            } catch (e: ActivityNotFoundException) {
                 pendingStart = null
-                hc.wired.reportBlocked(Notice.VpnUnavailable(getString(R.string.vpn_dialog_missing)))
+                controller.reportBlocked(Notice.VpnUnavailable(getString(R.string.vpn_dialog_missing)))
             }
             is VpnConsent.Status.Unavailable -> {
                 pendingStart = null
-                hc.wired.reportBlocked(Notice.VpnUnavailable(consent.reason))
+                controller.reportBlocked(Notice.VpnUnavailable(consent.reason))
             }
         }
     }
 
     private fun dispatch(kind: StartKind) {
-        val hc = hiCar ?: return
-        hc.wireless.yieldToWired(plugged = kind == StartKind.PLUGGED)
+        // 无线还在等手机的话先让出：真插线时扫码等待、车机在拨也让；点开始、开机等插线时只让自动进入的等回连。
+        wireless.yieldToWired(plugged = kind == StartKind.PLUGGED)
         when (kind) {
-            StartKind.START, StartKind.BOOT -> hc.wired.start()
-            StartKind.USB_ATTACHED, StartKind.PLUGGED -> hc.wired.onUsbAttached()
+            StartKind.START, StartKind.BOOT -> controller.start()
+            StartKind.USB_ATTACHED, StartKind.PLUGGED -> controller.onUsbAttached()
         }
     }
 
     private companion object {
         const val TAG = "OpenHC-App"
         const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
+    }
+}
+
+private enum class Screen { HOME, SETTINGS, PROJECTION }
+
+@Composable
+private fun AppRoot(
+    controller: ConnectionController,
+    settings: AppSettings,
+    identity: IdentityLoader.Result,
+    actions: HomeActions,
+    wireless: WirelessController,
+    wirelessStart: WirelessStartFlow,
+    registry: ProjectionRegistry,
+    onStartExtension: (String) -> Unit,
+) {
+    val state by controller.state.collectAsState()
+    val wState by wireless.state.collectAsState()
+    val allExtensions by registry.extensions.collectAsState()
+    val enabledExtensions = remember(allExtensions) { allExtensions.filter { it.enabled } }
+    val wirelessProjecting = wState.phase == WirelessPhase.PROJECTING
+    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    // 首页当前选中的协议（按设置里「打开应用默认进入」初始化；若该扩展被熔断关闭或切割，自动回退到华为 HiCar）。
+    var selectedProtocolId by rememberSaveable {
+        val preferred = settings.defaultProtocolId
+        val initial = if (allExtensions.any { it.enabled && it.protocol.id == preferred }) {
+            preferred
+        } else {
+            HiCarProjectionBackend.PROTOCOL.id
+        }
+        mutableStateOf(initial)
+    }
+    // 投屏页显示的是哪个协议（"hicar" 或扩展协议 id）以及 HiCar 是否为无线。
+    var projectionProtocolId by rememberSaveable { mutableStateOf(HiCarProjectionBackend.PROTOCOL.id) }
+    var projectionWireless by rememberSaveable { mutableStateOf(false) }
+    // 已经自动切到投屏页的那次连接：用户按返回回到首页后，同一次连接不再强拉回去。
+    var autoShownAttempt by remember { mutableIntStateOf(0) }
+    var autoShownWireless by remember { mutableIntStateOf(0) }
+    var autoShownExtKey by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    // 进设置页时「下次连接才生效」各项的值；回首页时对比，正在进行的连接用不上的改动弹框提醒。
+    var settingsOnEntry by remember { mutableStateOf<Map<PendingSetting, String>?>(null) }
+    var reconnectReminder by remember { mutableStateOf<List<PendingSetting>>(emptyList()) }
+    var reminderWhileProjecting by remember { mutableStateOf(false) }
+    val openSettings = remember(context, settings) {
+        {
+            settingsOnEntry = pendingSettingsSnapshot(context, settings)
+            screen = Screen.SETTINGS
+        }
+    }
+
+    val projectingExt = enabledExtensions.firstOrNull { it.state.phase == ProjectionPhase.PROJECTING }
+    LaunchedEffect(screen) {
+        val screenName = when (screen) {
+            Screen.HOME -> "首页"
+            Screen.SETTINGS -> "设置页"
+            Screen.PROJECTION -> "投屏画面（协议=$projectionProtocolId）"
+        }
+        Log.i("OpenHC-App", "界面切换：$screenName")
+    }
+    LaunchedEffect(enabledExtensions) {
+        if (selectedProtocolId != HiCarProjectionBackend.PROTOCOL.id &&
+            enabledExtensions.none { it.protocol.id == selectedProtocolId }
+        ) {
+            selectedProtocolId = HiCarProjectionBackend.PROTOCOL.id
+        }
+    }
+
+    LaunchedEffect(
+        state.phase,
+        state.attempt,
+        wState.phase,
+        wState.attempt,
+        projectingExt?.protocol?.id,
+        projectingExt?.state?.attempt,
+    ) {
+        val extKey = projectingExt?.let { "${it.protocol.id}:${it.state.attempt}" }.orEmpty()
+        when {
+            wirelessProjecting && autoShownWireless != wState.attempt -> {
+                autoShownWireless = wState.attempt
+                selectedProtocolId = HiCarProjectionBackend.PROTOCOL.id
+                projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
+                projectionWireless = true
+                screen = Screen.PROJECTION
+            }
+            state.phase == Phase.PROJECTING && autoShownAttempt != state.attempt -> {
+                autoShownAttempt = state.attempt
+                selectedProtocolId = HiCarProjectionBackend.PROTOCOL.id
+                projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
+                projectionWireless = false
+                screen = Screen.PROJECTION
+            }
+            projectingExt != null && autoShownExtKey != extKey -> {
+                autoShownExtKey = extKey
+                selectedProtocolId = projectingExt.protocol.id
+                projectionProtocolId = projectingExt.protocol.id
+                screen = Screen.PROJECTION
+            }
+            // 投屏结束回首页（首页各自写着结束原因）。
+            screen == Screen.PROJECTION && projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id &&
+                projectingExt?.protocol?.id != projectionProtocolId -> screen = Screen.HOME
+            screen == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
+                projectionWireless && !wirelessProjecting -> screen = Screen.HOME
+            screen == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
+                !projectionWireless && state.phase != Phase.PROJECTING -> screen = Screen.HOME
+            // 要输连接码时回首页，免得用户停在设置页看不到。
+            state.phase == Phase.PAIRING && screen == Screen.SETTINGS -> screen = Screen.HOME
+        }
+    }
+    // 设置可能改了：空闲时照回到前台一样看要不要自动连接；正在进行的连接（含还在等手机的）不重开，改动要重新连接才生效，提醒一下。
+    val closeSettings = {
+        val before = settingsOnEntry
+        settingsOnEntry = null
+        if (before != null) {
+            reconnectReminder = ReconnectReminder.changed(
+                before,
+                pendingSettingsSnapshot(context, settings),
+                wiredActive = ReconnectReminder.wiredUsesOldSettings(state.phase),
+                wirelessActive = ReconnectReminder.wirelessUsesOldSettings(wState.phase),
+            )
+            reminderWhileProjecting = state.phase == Phase.PROJECTING || wirelessProjecting
+        }
+        wireless.onSettingsClosed()
+        screen = Screen.HOME
+    }
+    // 返回键：设置页、投屏页都回首页；投屏时连接保持，可以再回到投屏画面。
+    BackHandler(enabled = screen != Screen.HOME) {
+        if (screen == Screen.SETTINGS) closeSettings() else screen = Screen.HOME
+    }
+
+    val wirelessActions = remember(wirelessStart, wireless, openSettings, wirelessProjecting) {
+        WirelessActions(
+            onStart = wirelessStart::start,
+            onStop = wireless::stop,
+            onShowProjection = {
+                if (wirelessProjecting) {
+                    projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
+                    projectionWireless = true
+                    screen = Screen.PROJECTION
+                }
+            },
+            onOpenSettings = openSettings,
+            onOpenAppSettings = wirelessStart::openAppSettings,
+            onEnableBluetooth = wirelessStart::requestEnableBluetooth,
+            onResetTrustStore = wireless::resetTrustStoreAndStart,
+        )
+    }
+
+    val extensionActions = remember(registry, onStartExtension, enabledExtensions) {
+        ExtensionHomeActions(
+            onSelectMode = { id, modeId ->
+                Log.i("OpenHC-App", "切换扩展连接方式：$id -> $modeId")
+                registry.selectExtensionMode(id, modeId)
+            },
+            onStart = onStartExtension,
+            onStop = { id ->
+                Log.i("OpenHC-App", "手动停止扩展协议：$id")
+                registry.stopExtension(id)
+            },
+            onShowProjection = { id ->
+                if (enabledExtensions.any { it.protocol.id == id && it.state.isProjecting }) {
+                    projectionProtocolId = id
+                    screen = Screen.PROJECTION
+                }
+            },
+        )
+    }
+
+    when (screen) {
+        Screen.HOME -> HomeScreen(
+            wired = state,
+            wireless = wState,
+            identity = identity,
+            actions = actions,
+            wirelessActions = wirelessActions,
+            onShowProjection = {
+                if (state.phase == Phase.PROJECTING) {
+                    projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
+                    projectionWireless = false
+                    screen = Screen.PROJECTION
+                }
+            },
+            onOpenSettings = openSettings,
+            enabledExtensions = enabledExtensions,
+            selectedProtocolId = selectedProtocolId,
+            onSelectProtocol = { next ->
+                if (next != selectedProtocolId) {
+                    Log.i("OpenHC-App", "首页切换投屏协议：$selectedProtocolId -> $next")
+                    selectedProtocolId = next
+                }
+            },
+            extensionActions = extensionActions,
+        )
+        Screen.SETTINGS -> {
+            val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+            val screenSpec = remember(configuration, settings.fullScreen) {
+                io.github.gcbond.openhc.connection.DisplayArea.screenFor(context, settings.fullScreen)
+            }
+            val systemBluetooth = remember(context) { DeviceInfo.systemBluetoothAddress(context) }
+            SettingsScreen(settings, screenSpec, systemBluetooth, onBack = closeSettings)
+        }
+        Screen.PROJECTION -> if (projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id) {
+            val extSnapshot = enabledExtensions.firstOrNull { it.protocol.id == projectionProtocolId }
+            val extBackend = registry.backend(projectionProtocolId)
+            if (extSnapshot != null && extBackend != null) {
+                ProjectionScreen(
+                    state = extSnapshot.state.view.copy(
+                        fullScreen = io.github.gcbond.openhc.connection.DisplayArea.activeFullScreen,
+                    ),
+                    decoder = null,
+                    touchResets = 0,
+                    onInput = extBackend::sendInput,
+                    onSurfaceChanged = extBackend::attachSurface,
+                )
+            }
+        } else if (projectionWireless) {
+            val wDecoder by wireless.decoder.collectAsState()
+            val wTouchResets by wireless.touchResets.collectAsState()
+            ProjectionScreen(
+                state = wState.projection.toProjectionViewState(io.github.gcbond.openhc.connection.DisplayArea.activeFullScreen),
+                decoder = wDecoder,
+                touchResets = wTouchResets,
+                onInput = { wireless.sendInput(it.toHiSightInput()) },
+            )
+        } else {
+            val decoder by controller.decoder.collectAsState()
+            val touchResets by controller.touchResets.collectAsState()
+            ProjectionScreen(
+                state = state.toProjectionViewState(io.github.gcbond.openhc.connection.DisplayArea.activeFullScreen),
+                decoder = decoder,
+                touchResets = touchResets,
+                onInput = { controller.sendInput(it.toHiSightInput()) },
+            )
+        }
+    }
+    if (reconnectReminder.isNotEmpty() && screen == Screen.HOME) {
+        ReconnectReminderDialog(reconnectReminder, reminderWhileProjecting) { reconnectReminder = emptyList() }
     }
 }

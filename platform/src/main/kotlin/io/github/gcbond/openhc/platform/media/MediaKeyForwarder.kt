@@ -1,6 +1,6 @@
 package io.github.gcbond.openhc.platform.media
 
-import io.github.gcbond.openhc.projection.api.ProjectionInput
+import io.github.gcbond.openhc.core.hisight.HiSightInput
 
 /**
  * 车机媒体键（方向盘、媒体按钮）→ 发给手机的按键。纯逻辑，不引用安卓类，可在电脑上测。
@@ -42,7 +42,7 @@ class MediaKeyForwarder {
      * 处理结果：[handled] 为 true 时调用方要把这个事件吃掉（不再交给系统）；[keys] 按顺序发给手机；
      * [note] 是给日志的一句说明。
      */
-    class Result(val handled: Boolean, val keys: List<ProjectionInput.Key>, val note: String)
+    class Result(val handled: Boolean, val keys: List<HiSightInput.Key>, val note: String)
 
     /** 现在有没有能发键的连接。变成 false 时清掉按下状态（连接收尾时会自己抬起还按着的键）。 */
     var ready: Boolean = false
@@ -99,14 +99,14 @@ class MediaKeyForwarder {
                 }
                 lastBydVoiceDownAt = eventTime
             }
-            val keys = ArrayList<ProjectionInput.Key>(2)
-            if (keyCode in pressed) keys += key(ProjectionInput.Key.Action.UP, keyCode)
-            keys += key(ProjectionInput.Key.Action.DOWN, keyCode)
+            val keys = ArrayList<HiSightInput.Key>(2)
+            if (keyCode in pressed) keys += key(HiSightInput.Key.Action.UP, keyCode)
+            keys += key(HiSightInput.Key.Action.DOWN, keyCode)
             pressed += keyCode
             return Result(true, keys, if (keys.size == 2) "上一次没抬起，先补抬起" else "转发")
         }
         if (!pressed.remove(keyCode)) return Result(false, emptyList(), "没转过它的按下，交还系统")
-        return Result(true, listOf(key(ProjectionInput.Key.Action.UP, keyCode)), "转发")
+        return Result(true, listOf(key(HiSightInput.Key.Action.UP, keyCode)), "转发")
     }
 
     /** 系统广播等无按下/抬起配对的方向盘事件（如比亚迪挂断广播）：按开关合成一次「按下 + 抬起」。 */
@@ -116,7 +116,7 @@ class MediaKeyForwarder {
         if (!accepts(keyCode)) return Result(false, emptyList(), "该类方向盘按键开关未开启，交还车机")
         if (!ready) return Result(false, emptyList(), "没有能发键的连接")
         if (keyCode in pressed) return Result(true, emptyList(), "这个键正按着，不再合成")
-        return Result(true, listOf(key(ProjectionInput.Key.Action.DOWN, keyCode), key(ProjectionInput.Key.Action.UP, keyCode)), "广播合成按下 + 抬起")
+        return Result(true, listOf(key(HiSightInput.Key.Action.DOWN, keyCode), key(HiSightInput.Key.Action.UP, keyCode)), "广播合成按下 + 抬起")
     }
 
     /** 一个播放控制命令：合成「按下 + 抬起」。 */
@@ -125,10 +125,10 @@ class MediaKeyForwarder {
         if (!mediaKeysEnabled) return Result(false, emptyList(), "音乐媒体键开关未开启")
         val code = command.keyCode
         if (code in pressed) return Result(true, emptyList(), "这个键正按着，不再合成")
-        return Result(true, listOf(key(ProjectionInput.Key.Action.DOWN, code), key(ProjectionInput.Key.Action.UP, code)), "合成按下 + 抬起")
+        return Result(true, listOf(key(HiSightInput.Key.Action.DOWN, code), key(HiSightInput.Key.Action.UP, code)), "合成按下 + 抬起")
     }
 
-    private fun key(action: ProjectionInput.Key.Action, keyCode: Int) = ProjectionInput.Key(action, keyCode, 0)
+    private fun key(action: HiSightInput.Key.Action, keyCode: Int) = HiSightInput.Key(action, keyCode, 0)
 
     companion object {
         const val KEYCODE_CALL = 5

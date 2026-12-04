@@ -1,6 +1,6 @@
 package io.github.gcbond.openhc.demo
 
-import io.github.gcbond.openhc.projection.api.ProjectionInput
+import io.github.gcbond.openhc.core.hisight.HiSightInput
 import io.github.gcbond.openhc.platform.media.SyntheticH264
 import io.github.gcbond.openhc.platform.media.VideoDecoder
 import java.util.Random
@@ -42,7 +42,7 @@ internal class SyntheticFeeder(private val decoder: VideoDecoder, initialFps: In
     @Volatile
     private var running = false
 
-    private val touches = AtomicReference<List<ProjectionInput.Point>>(emptyList())
+    private val touches = AtomicReference<List<HiSightInput.Point>>(emptyList())
     private var thread: Thread? = null
 
     fun start() {
@@ -69,9 +69,9 @@ internal class SyntheticFeeder(private val decoder: VideoDecoder, initialFps: In
     }
 
     /** 投屏视图交出的触摸：按下、移动时记下当前触点，抬起时清掉，下一帧把它们画出来。 */
-    fun onInput(input: ProjectionInput) {
-        if (input !is ProjectionInput.Touch) return
-        touches.set(if (input.action == ProjectionInput.Touch.Action.UP) emptyList() else input.points)
+    fun onInput(input: HiSightInput) {
+        if (input !is HiSightInput.Touch) return
+        touches.set(if (input.action == HiSightInput.Touch.Action.UP) emptyList() else input.points)
     }
 
     private fun loop() {

@@ -17,16 +17,19 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.AppIntents
 import io.github.gcbond.openhc.OpenHcApp
-import io.github.gcbond.openhc.host.HiCarWirelessBridge
-import io.github.gcbond.openhc.host.R
+import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.platform.log.Log
 
 /**
- * 无线投屏前台服务壳：本身零 HiCar 协议逻辑，只把前台状态与锁管理委派给已加载的 `hicar` 补丁调度器。
+ * 无线投屏的前台服务：有连接期间（等扫码、连接、投屏）留在前台，切到后台也不断。连接本身由 [WirelessController] 调度，
+ * 这里只负责前台状态和通知。写法与有线的前台服务相同，分开是为了两边各自演进、互不牵连。
+ *
+ * 类型是 connectedDevice。安卓 14 起这个类型要满足运行时前置条件之一：本应用有清单里的 CHANGE_NETWORK_STATE，
+ * 无线开始前也已拿到蓝牙运行时权限（安卓 12 起）。
  */
 class WirelessService : Service() {
 
-    private var controller: HiCarWirelessBridge? = null
+    private lateinit var controller: WirelessController
     private var inForeground = false
     private var lastStartId = 0
     private var leaving = false
@@ -34,12 +37,12 @@ class WirelessService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
-    private val listener = HiCarWirelessBridge.HostListener { onControllerChanged() }
+    private val listener = WirelessController.HostListener { onControllerChanged() }
 
     override fun onCreate() {
         super.onCreate()
-        controller = (application as? OpenHcApp)?.hiCarRuntime?.wireless
-        controller?.addHostListener(listener)
+        controller = (application as OpenHcApp).wireless
+        controller.addHostListener(listener)
         createChannel()
         initLocks()
     }
@@ -47,14 +50,9 @@ class WirelessService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         leaving = false
-        val ctrl = controller
-        if (ctrl == null) {
-            leaving = true
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        if (!enterForeground(ctrl)) return START_NOT_STICKY
-        if (!ctrl.wantsForeground) leave()
+        // 用 startForegroundService 起的服务必须尽快进前台，哪怕马上就要退出。
+        if (!enterForeground()) return START_NOT_STICKY
+        if (!controller.wantsForeground) leave()
         return START_NOT_STICKY
     }
 
@@ -62,27 +60,24 @@ class WirelessService : Service() {
 
     override fun onDestroy() {
         releaseLocks()
-        val ctrl = controller
-        if (ctrl != null) {
-            ctrl.removeHostListener(listener)
-            if (inForeground) ctrl.serviceInForeground = false
-            if (!leaving) ctrl.onServiceDestroyed()
-        }
+        controller.removeHostListener(listener)
+        if (inForeground) controller.serviceInForeground = false
+        if (!leaving) controller.onServiceDestroyed()
         super.onDestroy()
     }
 
-    private fun enterForeground(ctrl: HiCarWirelessBridge): Boolean {
-        val content = Content.of(ctrl.state.value, ctrl.autoRetryPending)
+    private fun enterForeground(): Boolean {
+        val content = Content.of(controller.state.value, controller.autoRetryPending)
         return try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, build(content), foregroundType())
             inForeground = true
-            ctrl.serviceInForeground = true
+            controller.serviceInForeground = true
             lastNotification = content
             acquireLocks()
             true
         } catch (e: RuntimeException) {
             Log.e(TAG, "进不了前台", e)
-            ctrl.onServiceStartFailed("${e.javaClass.simpleName}：${e.message}")
+            controller.onServiceStartFailed("${e.javaClass.simpleName}：${e.message}")
             leaving = true
             stopSelf(lastStartId)
             false
@@ -90,13 +85,12 @@ class WirelessService : Service() {
     }
 
     private fun onControllerChanged() {
-        val ctrl = controller ?: return
-        if (!ctrl.wantsForeground) {
+        if (!controller.wantsForeground) {
             leave()
             return
         }
         if (!inForeground) return
-        val content = Content.of(ctrl.state.value, ctrl.autoRetryPending)
+        val content = Content.of(controller.state.value, controller.autoRetryPending)
         if (content == lastNotification) return
         lastNotification = content
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -117,7 +111,7 @@ class WirelessService : Service() {
         if (inForeground) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             inForeground = false
-            controller?.serviceInForeground = false
+            controller.serviceInForeground = false
         }
         stopSelf(lastStartId)
     }
@@ -159,11 +153,13 @@ class WirelessService : Service() {
     private fun releaseLocks() {
         try {
             if (wifiLock?.isHeld == true) wifiLock?.release()
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
+            // 忽略。
         }
         try {
             if (wakeLock?.isHeld == true) wakeLock?.release()
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
+            // 忽略。
         }
     }
 
@@ -191,8 +187,10 @@ class WirelessService : Service() {
     private fun foregroundType(): Int =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
 
+    /** 通知的两行文字（字符串资源 id）。 */
     private data class Content(val title: Int, val text: Int) {
         companion object {
+            /** [autoRetryPending]：两次等待之间（自动回连排着下一次）。 */
             fun of(state: WirelessUiState, autoRetryPending: Boolean): Content = when (state.phase) {
                 WirelessPhase.PROJECTING -> Content(R.string.notification_projecting, R.string.notification_projecting_text)
                 WirelessPhase.CONNECTING -> Content(R.string.wireless_notification_connecting, R.string.notification_connecting_text)
@@ -209,6 +207,8 @@ class WirelessService : Service() {
 
     private companion object {
         const val TAG = "OpenHC-Wireless"
+
+        /** 与有线共用一个通知渠道（同一类通知）。 */
         const val CHANNEL_ID = "connection"
         const val NOTIFICATION_ID = 2
     }

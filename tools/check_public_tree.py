@@ -12,10 +12,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# 证书、密钥库、私钥、安装包、热更补丁包：一律不进仓库（含 CarPlay 离线 MFi 证书 .p7b/.pk8 及 .hcp/.hcd）。
-BLOCKED_SUFFIXES = {".jks", ".keystore", ".p12", ".pfx", ".pk8", ".p7b", ".pem", ".key", ".apk", ".aab", ".hcp", ".hcd"}
+# 证书、密钥库、私钥、安装包：一律不进仓库（含 CarPlay 离线 MFi 证书 .p7b/.pk8）。
+BLOCKED_SUFFIXES = {".jks", ".keystore", ".p12", ".pfx", ".pk8", ".p7b", ".pem", ".key", ".apk", ".aab"}
 # 连接参数文件、本机配置；名字里带 signing.properties 的签名配置。
-BLOCKED_NAMES = {"openhc-identity.json", "local.properties", "identity.pk8", "certificate.p7b", "hotpatch.key"}
+BLOCKED_NAMES = {"openhc-identity.json", "local.properties", "identity.pk8", "certificate.p7b"}
 BLOCKED_NAME_PARTS = ("signing.properties", "offline-mfi")
 PRIVATE_KEY_BLOCK = re.compile(rb"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
 # 只有这份示例可以带连接参数的结构，而且密钥必须是全零占位值。

@@ -11,6 +11,8 @@ import android.os.SystemClock
 import android.view.Choreographer
 import android.view.Surface
 import io.github.gcbond.openhc.core.common.MalformedMessageException
+import io.github.gcbond.openhc.core.hisight.AccessUnit
+import io.github.gcbond.openhc.core.hisight.AccessUnitSink
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.projection.api.ProjectionVideoSink
 import java.io.Closeable
@@ -103,7 +105,7 @@ import kotlin.math.abs
 class VideoDecoder @JvmOverloads constructor(
     private val listener: Listener = object : Listener {},
     private val options: Options = Options(),
-) : ProjectionVideoSink, Closeable {
+) : AccessUnitSink, ProjectionVideoSink, Closeable {
 
     /** 都在解码线程上回调，不要做耗时操作；更新界面请切到主线程。 */
     interface Listener {
@@ -406,6 +408,11 @@ class VideoDecoder @JvmOverloads constructor(
             detached = teardownLocked(ResyncReason.SURFACE_LOST, asyncRelease = false)
         }
         detached?.let { releaseQuietly(it) }
+    }
+
+    /** HiSight 视频回调：在调用 feedVideo 的线程上同步执行，帧数据只在回调期间有效。 */
+    override fun onAccessUnit(unit: AccessUnit) {
+        queueAccessUnit(unit.data, unit.offset, unit.length, unit.presentationTimeUs, afterGap = unit.gapBefore != null)
     }
 
     /** 多协议通用视频入口（[ProjectionVideoSink]）：扩展协议可直接送入 Annex-B H.264 帧，无需依赖 HiSight。 */

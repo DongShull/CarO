@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 首页：左栏无线、右栏有线、左下页脚 -->
+    <string name="home_connect_title">连接手机</string>
+    <string name="home_connect_status_idle">未连接</string>
+    <string name="home_connect_status_wired">有线 · %1$s</string>
+    <string name="home_connect_status_wireless">无线 · %1$s</string>
+    <string name="home_connect_start">开始连接</string>
+    <string name="home_connect_plugged">连接插着的手机</string>
+    <string name="home_banner_open_settings">去设置</string>
+    <string name="home_pin_description">连接码 %1$s</string>
+
+    <!-- 设置页：分组名与分段选择里的短选项 -->
+    <string name="settings_group_picture">画面</string>
+    <string name="settings_group_connection">连接方式</string>
+    <string name="settings_group_audio_debug">声音调试</string>
+    <string name="settings_choice_auto">自动</string>
+    <string name="settings_audio_codec_pcm_short">PCM</string>
+    <string name="settings_audio_codec_aac_short">AAC</string>
+    <string name="settings_audio_transport_tcp_short">TCP</string>
+    <string name="settings_audio_transport_udp_short">UDP</string>
+    <string name="settings_mic_profile_pcm_short">声明 PCM</string>
+    <string name="settings_mic_profile_none_short">不声明</string>
+    <string name="settings_clarity_standard_short">标准</string>
+    <string name="settings_clarity_high_short">高</string>
+    <string name="settings_clarity_highest_short">最高</string>
+    <string name="settings_bt_value_missing">未取到</string>
+    <string name="settings_bt_open_system">去系统设置查看地址</string>
+    <string name="settings_bt_no_system_settings">无法打开系统关于本机/蓝牙页，请在车机「设置 → 关于本机 → 状态信息」中查看蓝牙地址</string>
+
+    <!-- 现代座舱 UI：首页状态胶囊、双栏概览、连接步骤、扫码指引与设置分区说明 -->
+    <string name="home_badge_projecting">投屏中</string>
+    <string name="home_badge_connecting">连接中</string>
+    <string name="home_badge_scanning">等待扫码</string>
+    <string name="home_badge_ready">自动回连就绪</string>
+    <string name="home_badge_attention">待处理</string>
+    <string name="home_badge_wired_only">仅数据线</string>
+    <string name="home_badge_idle">待连接</string>
+    <string name="home_hero_subtitle_both">点击开始无线连接，或直接接入数据线投屏</string>
+    <string name="home_hero_subtitle_wired">当前为仅数据线模式，接入 USB 即可投屏</string>
+    <string name="home_mode_short_hotspot">车机开热点</string>
+    <string name="home_mode_short_direct">5 GHz 直连</string>
+    <string name="home_mode_short_car">车机自带热点</string>
+    <string name="home_mode_short_car_auto">车机自带热点 · 自动开启</string>
+    <string name="home_dock_connection_title">无线 · %1$s</string>
+    <string name="home_dock_wired_only_title">仅数据线模式</string>
+    <string name="home_dock_wired_ready_inline">有线：插线即连</string>
+    <string name="home_dock_wired_plugged_action">已检测到手机 · 点击有线连接</string>
+    <string name="home_tile_auto_reconnect">自动回连</string>
+    <string name="home_tile_auto_on">上车自动连</string>
+    <string name="home_tile_auto_off">手动连接</string>
+    <string name="home_tile_auto_disabled">仅数据线模式</string>
+    <string name="home_tile_audio">车机声音</string>
+    <string name="home_tile_audio_on">车机播放 · %1$s</string>
+    <string name="home_tile_audio_off">手机播放</string>
+    <string name="home_tile_clarity">画质档位</string>
+    <string name="home_tile_clarity_standard">标准 · 省电流畅</string>
+    <string name="home_tile_clarity_high">高 · %1$d Mbps</string>
+    <string name="home_tile_clarity_highest">最高 · %1$d Mbps</string>
+    <string name="home_tile_boot">开机自启</string>
+    <string name="home_tile_boot_on">已开启</string>
+    <string name="home_tile_boot_off">已关闭</string>
+    <string name="home_tile_state_on">开</string>
+    <string name="home_tile_state_off">关</string>
+    <string name="home_tile_next_connect_toast">已保存，下次连接生效</string>
+    <string name="home_dock_more_settings">更多设置</string>
+    <string name="home_dock_more_hint">帧率 · 缩放 · 蓝牙 · 诊断</string>
+    <string name="home_scan_pin_label">配对连接码</string>
+    <string name="home_scan_step1_title">手机扫码或点弹窗</string>
+    <string name="home_scan_step1_desc">打开华为「智慧出行 / HiCar」扫描左侧二维码</string>
+    <string name="home_scan_step2_title">核对连接码并确认</string>
+    <string name="home_scan_step2_desc">首次配对请在手机端确认，核对屏幕上的连接码</string>
+    <string name="home_scan_step3_title">随时支持插线直连</string>
+    <string name="home_scan_step3_desc">插入 USB 数据线将自动优先切换为有线投屏</string>
+    <string name="home_card_badge_auto_on">自动回连</string>
+    <string name="home_card_badge_auto_off">手动连接</string>
+    <string name="home_card_known_phones">已记住 %1$d 台常用手机</string>
+    <string name="home_card_no_known_phones">首次扫码连成功后支持自动回连</string>
+    <string name="home_chip_scale">缩放 %1$d%%</string>
+    <string name="home_step_handshake">握手认证</string>
+    <string name="home_step_channel">建立通道</string>
+    <string name="home_step_projection">准备投屏</string>
+    <string name="settings_subtitle_picture">清晰度、帧率、全屏显示与投屏界面缩放</string>
+    <string name="settings_subtitle_connection">无线网络方式、蓝牙地址与数据线优先策略</string>
+    <string name="settings_subtitle_startup">车机开机自启、后台放行与自动回连设置</string>
+    <string name="settings_subtitle_audio">车机扬声器传输编码、声道分流与麦克风</string>
+    <string name="settings_subtitle_keys">方向盘按键与媒体控制映射</string>
+    <string name="settings_subtitle_diagnostics">导出诊断报告与查看车机实时运行日志</string>
+    <string name="settings_footer_brand">CarO · 开源车载投屏接收端</string>
+    <string name="settings_footer_license">GPL-3.0 开源</string>
+    <string name="settings_footer_disclaimer">基于 GGBondLab/OpenHC 社区衍生 · 仅限个人学习与车机使用，与华为、比亚迪等品牌无关</string>
+
+    <!-- 宿主机网络状态徽章 -->
+    <string name="host_net_wifi">Wi-Fi</string>
+    <string name="host_net_ethernet">以太网</string>
+    <string name="host_net_5g">5G</string>
+    <string name="host_net_4g">4G</string>
+    <string name="host_net_3g">3G</string>
+    <string name="host_net_2g">2G</string>
+    <string name="host_net_cellular">移动网</string>
+    <string name="host_net_online">已联网</string>
+    <string name="host_net_toast_online">当前宿主机网络：%1$s（已连通）</string>
+
+    <!-- 自动昼夜（太阳起落）提示 -->
+    <string name="theme_auto_source_location">按定位</string>
+    <string name="theme_auto_source_timezone">按时区</string>
+    <string name="theme_auto_toast_solar">自动昼夜：日出 %1$s · 日落 %2$s（%3$s）</string>
+    <string name="theme_auto_toast_polar_day">自动昼夜：当前极昼浅色（%1$s）</string>
+    <string name="theme_auto_toast_polar_night">自动昼夜：当前极夜深色（%1$s）</string>
+
+    <!-- 桌面图标随日夜主题自动切换 -->
+    <string name="settings_dynamic_icon_title">桌面图标随主题自动切换</string>
+    <string name="settings_dynamic_icon_summary">浅色用炫彩蓝图标，深色/夜间自动切换深邃蓝图标</string>
+    <string name="settings_dynamic_icon_hint">在返回车机桌面（且未处于投屏画面）时自动同步桌面图标，不影响当前界面与投屏。</string>
+
+    <!-- 侧边栏版本与 GitHub 更新卡片 -->
+    <string name="update_card_version">v%1$s</string>
+    <string name="update_badge_idle">检查更新</string>
+    <string name="update_badge_checking">检查中</string>
+    <string name="update_badge_latest">最新</string>
+    <string name="update_badge_available">有更新</string>
+    <string name="update_badge_downloading">%1$d%%</string>
+    <string name="update_badge_downloading_indet">下载中</string>
+    <string name="update_badge_ready">可安装</string>
+    <string name="update_badge_failed">重试</string>
+    <string name="update_badge_offline_build">纯离线版</string>
+    <string name="update_sub_offline_build">当前安装包未内置联网检查更新</string>
+    <string name="update_sub_idle">点击检查 GitHub 新版本</string>
+    <string name="update_sub_checking">正在连接 GitHub 检查…</string>
+    <string name="update_sub_latest">已是最新版本 · GitHub</string>
+    <string name="update_sub_available">发现 v%1$s · 点击下载安装</string>
+    <string name="update_sub_downloading_direct">GitHub 直连下载中…</string>
+    <string name="update_sub_downloading_proxy">ghfast.top 加速下载中…</string>
+    <string name="update_sub_downloading_gitee">Gitee 国内镜像下载中…</string>
+    <string name="update_sub_ready">v%1$s 已就绪 · 点击覆盖安装</string>
+    <string name="update_sub_failed">检查或下载失败 · 点击重试</string>
+    <string name="update_dialog_title">版本与更新</string>
+    <string name="update_dialog_current">当前版本</string>
+    <string name="update_dialog_latest">最新版本</string>
+    <string name="update_dialog_changelog_title">本次更新内容</string>
+    <string name="update_dialog_changelog_empty">暂无更新说明，可点击「打开 GitHub」查看完整发布日志。</string>
+    <string name="update_dialog_route_hint">下载策略：GitHub 直连 → ghfast.top 代理 → Gitee 国内镜像兜底</string>
+    <string name="update_dialog_route_direct">当前通道：GitHub 原始地址直连</string>
+    <string name="update_dialog_route_proxy">当前通道：直连不通，已自动切换 ghfast.top 加速</string>
+    <string name="update_dialog_route_gitee">当前通道：Gitee 国内镜像兜底（GitHub 与代理均不通自动切换）</string>
+    <string name="update_dialog_verified">SHA-256 完整性校验已通过，可直接覆盖安装</string>
+    <string name="update_perm_title">安装未知应用权限</string>
+    <string name="update_perm_badge_ok">已开启</string>
+    <string name="update_perm_badge_missing">未开启</string>
+    <string name="update_perm_action">去开启</string>
+    <string name="update_perm_granted_hint">已允许本应用在车机上直接覆盖安装更新包。</string>
+    <string name="update_perm_missing_hint">开启后可在应用内直接升级新版；若跳转到了「应用详情」，请拉到底部打开「安装未知应用」。</string>
+    <string name="update_perm_byd_hint">比亚迪车机系统不支持单独打开「安装未知应用」页面，下载完成后直接点「立即覆盖安装」即可拉起车机软件安装器。</string>
+    <string name="update_perm_open_failed">这台车机屏蔽了系统授权页，可直接点击下方「存到下载目录」并用比亚迪自带「文件管理」安装。</string>
+    <string name="update_action_check">检查更新</string>
+    <string name="update_action_download">下载并覆盖安装</string>
+    <string name="update_action_install">立即覆盖安装</string>
+    <string name="update_action_installing">正在调起安装…</string>
+    <string name="update_action_grant_install">去允许安装</string>
+    <string name="update_action_export_downloads">存到下载目录</string>
+    <string name="update_action_open_file_manager">打开文件管理</string>
+    <string name="update_action_cancel">取消下载</string>
+    <string name="update_action_github">打开 GitHub</string>
+    <string name="update_action_close">关闭</string>
+    <string name="update_no_browser">车机未找到可用浏览器，请直接在应用内下载安装</string>
+    <string name="update_no_file_manager">未找到可直达的文件管理器，请从桌面打开车机自带「文件管理」进入「%1$s」安装</string>
+    <string name="update_install_failed">车机限制了应用内直装，已尝试导出安装包到「下载/CarO」目录，请用车机自带「文件管理」点击安装</string>
+    <string name="update_dialog_byd_tip">若比亚迪等车机拦截应用内直装，可先保存到系统「下载/CarO」目录，再打开车机自带「文件管理」点击安装。</string>
+    <string name="update_dialog_exported_path">已导出到：%1$s</string>
+</resources>

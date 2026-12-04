@@ -16,28 +16,34 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.AppIntents
 import io.github.gcbond.openhc.OpenHcApp
-import io.github.gcbond.openhc.host.HiCarWiredBridge
-import io.github.gcbond.openhc.host.R
+import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.platform.log.Log
 
 /**
- * 有线投屏前台服务壳：本身零 HiCar 协议逻辑，只把前台状态与通知委派给已加载的 `hicar` 补丁调度器。
+ * 有线投屏的前台服务：用户要求连接期间（等插线、连接、投屏、等拔线重插）留在前台，切到后台也不断连。
+ * 连接本身由 [ConnectionController] 调度，这里只负责前台状态和通知。
+ *
+ * 类型是 connectedDevice（安卓 14 起必须声明类型）。安卓 14 起这个类型还要求满足运行时前置条件之一，
+ * 本应用靠清单里的 CHANGE_NETWORK_STATE 满足：开始等插线时手机还没插上，还没有 USB 设备授权可用。
+ * 起不来（前置条件不满足、安卓 12 起在后台被拒）时报给调度，连接随之结束。
  */
 class ConnectionService : Service() {
 
-    private var controller: HiCarWiredBridge? = null
+    private lateinit var controller: ConnectionController
     private var inForeground = false
     private var lastStartId = 0
+
+    /** 自己要退出（调度不再要求前台）：销毁时不用再通知调度。 */
     private var leaving = false
     private var lastNotification: NotificationContent? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
-    private val listener = HiCarWiredBridge.HostListener { onControllerChanged() }
+    private val listener = ConnectionController.HostListener { onControllerChanged() }
 
     override fun onCreate() {
         super.onCreate()
-        controller = (application as? OpenHcApp)?.hiCarRuntime?.wired
-        controller?.addHostListener(listener)
+        controller = (application as OpenHcApp).connection
+        controller.addHostListener(listener)
         createChannel()
         try {
             val pm = applicationContext.getSystemService(POWER_SERVICE) as? PowerManager
@@ -50,14 +56,9 @@ class ConnectionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         leaving = false
-        val ctrl = controller
-        if (ctrl == null) {
-            leaving = true
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        if (!enterForeground(ctrl)) return START_NOT_STICKY
-        if (!ctrl.wantsForeground) leave()
+        // 用 startForegroundService 起的服务必须尽快进前台，哪怕马上就要退出。
+        if (!enterForeground()) return START_NOT_STICKY
+        if (!controller.wantsForeground) leave()
         return START_NOT_STICKY
     }
 
@@ -65,21 +66,18 @@ class ConnectionService : Service() {
 
     override fun onDestroy() {
         releaseWakeLock()
-        val ctrl = controller
-        if (ctrl != null) {
-            ctrl.removeHostListener(listener)
-            if (inForeground) ctrl.serviceInForeground = false
-            if (!leaving) ctrl.onServiceDestroyed()
-        }
+        controller.removeHostListener(listener)
+        if (inForeground) controller.serviceInForeground = false
+        if (!leaving) controller.onServiceDestroyed()
         super.onDestroy()
     }
 
-    private fun enterForeground(ctrl: HiCarWiredBridge): Boolean {
-        val content = NotificationContent.of(ctrl.state.value)
+    private fun enterForeground(): Boolean {
+        val content = NotificationContent.of(controller.state.value)
         return try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, build(content), foregroundType())
             inForeground = true
-            ctrl.serviceInForeground = true
+            controller.serviceInForeground = true
             lastNotification = content
             try {
                 if (wakeLock?.isHeld == false) wakeLock?.acquire()
@@ -88,8 +86,9 @@ class ConnectionService : Service() {
             }
             true
         } catch (e: RuntimeException) {
+            // 安卓 12 起后台启动被拒（ForegroundServiceStartNotAllowedException）、安卓 14 起前置条件不满足（SecurityException）。
             Log.e(TAG, "进不了前台", e)
-            ctrl.onServiceStartFailed("${e.javaClass.simpleName}：${e.message}")
+            controller.onServiceStartFailed("${e.javaClass.simpleName}：${e.message}")
             leaving = true
             stopSelf(lastStartId)
             false
@@ -97,15 +96,15 @@ class ConnectionService : Service() {
     }
 
     private fun onControllerChanged() {
-        val ctrl = controller ?: return
-        if (!ctrl.wantsForeground) {
+        if (!controller.wantsForeground) {
             leave()
             return
         }
         if (!inForeground) return
-        val content = NotificationContent.of(ctrl.state.value)
+        val content = NotificationContent.of(controller.state.value)
         if (content == lastNotification) return
         lastNotification = content
+        // 安卓 13 起没有通知权限时通知不显示，前台服务照常运行。
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         ) {
@@ -124,15 +123,17 @@ class ConnectionService : Service() {
         if (inForeground) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             inForeground = false
-            controller?.serviceInForeground = false
+            controller.serviceInForeground = false
         }
+        // 只在没有更新的启动请求时才真的停：调度刚放手又马上要求前台时，新的请求还排在后面。
         stopSelf(lastStartId)
     }
 
     private fun releaseWakeLock() {
         try {
             if (wakeLock?.isHeld == true) wakeLock?.release()
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
+            // 忽略。
         }
     }
 
@@ -160,6 +161,7 @@ class ConnectionService : Service() {
     private fun foregroundType(): Int =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
 
+    /** 通知显示的两行文字（字符串资源 id）。 */
     private data class NotificationContent(val title: Int, val text: Int) {
         companion object {
             fun of(state: ConnectionUiState): NotificationContent = when (state.phase) {

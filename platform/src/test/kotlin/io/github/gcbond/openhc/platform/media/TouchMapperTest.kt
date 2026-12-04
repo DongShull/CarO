@@ -1,9 +1,9 @@
 package io.github.gcbond.openhc.platform.media
 
-import io.github.gcbond.openhc.projection.api.ProjectionInput
-import io.github.gcbond.openhc.projection.api.ProjectionInput.Touch.Action.DOWN
-import io.github.gcbond.openhc.projection.api.ProjectionInput.Touch.Action.MOVE
-import io.github.gcbond.openhc.projection.api.ProjectionInput.Touch.Action.UP
+import io.github.gcbond.openhc.core.hisight.HiSightInput
+import io.github.gcbond.openhc.core.hisight.HiSightInput.Touch.Action.DOWN
+import io.github.gcbond.openhc.core.hisight.HiSightInput.Touch.Action.MOVE
+import io.github.gcbond.openhc.core.hisight.HiSightInput.Touch.Action.UP
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -23,7 +23,7 @@ class TouchMapperTest {
         var down: List<Int>? = null
             private set
 
-        fun check(touches: List<ProjectionInput.Touch>): List<ProjectionInput.Touch> {
+        fun check(touches: List<HiSightInput.Touch>): List<HiSightInput.Touch> {
             for (t in touches) {
                 assertTrue(t.points.size in 1..10, "触点数 ${t.points.size}")
                 val ids = t.points.map { it.id }
@@ -65,11 +65,11 @@ class TouchMapperTest {
         /** 手机上还按着的触点编号。 */
         val held: Set<Int> get() = pressed
 
-        fun feed(touches: List<ProjectionInput.Touch>) {
+        fun feed(touches: List<HiSightInput.Touch>) {
             for (t in touches) feed(t)
         }
 
-        private fun feed(t: ProjectionInput.Touch) {
+        private fun feed(t: HiSightInput.Touch) {
             if (t.points.size >= 2) multi = true
             if (!multi) {
                 val id = t.points.single().id
@@ -125,13 +125,13 @@ class TouchMapperTest {
     }
 
     /** 过一遍协议检查，再交给手机模型。 */
-    private fun send(touches: List<ProjectionInput.Touch>): List<String> {
+    private fun send(touches: List<HiSightInput.Touch>): List<String> {
         checker.check(touches)
         phone.feed(touches)
         return describe(touches)
     }
 
-    private fun describe(touches: List<ProjectionInput.Touch>): List<String> =
+    private fun describe(touches: List<HiSightInput.Touch>): List<String> =
         touches.map { t -> t.action.name + " " + t.points.joinToString(" ") { "${it.id}@${it.x},${it.y}" } }
 
     @Test

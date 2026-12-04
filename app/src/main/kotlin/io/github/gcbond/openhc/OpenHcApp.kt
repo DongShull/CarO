@@ -1,159 +1,129 @@
 package io.github.gcbond.openhc
 
-import android.app.Activity
 import android.app.Application
-import android.app.Service
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import io.github.gcbond.openhc.connection.ConnectionService
+import io.github.gcbond.openhc.connection.ConnectionController
+import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.diagnostics.LogRecorder
-import io.github.gcbond.openhc.host.CarOShellHost
-import io.github.gcbond.openhc.host.HiCarRuntime
-import io.github.gcbond.openhc.host.HotPatchHostBridge
-import io.github.gcbond.openhc.host.ProjectionHostBridge
-import io.github.gcbond.openhc.hotpatch.HotPatchManager
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.projection.ProjectionRegistry
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootStart
-import io.github.gcbond.openhc.startup.BootStartReceiver
 import io.github.gcbond.openhc.startup.ProjectionSurfacer
-import io.github.gcbond.openhc.wifi.CarHotspotAuto
-import io.github.gcbond.openhc.wifi.CarHotspotAutoPreferences
-import io.github.gcbond.openhc.wifi.ScanPause
-import io.github.gcbond.openhc.wifi.ScanPausePreferences
-import io.github.gcbond.openhc.wifi.createCarHotspotAuto
-import io.github.gcbond.openhc.wifi.createScanPause
-import io.github.gcbond.openhc.wireless.BluetoothConnectionReceiver
 import io.github.gcbond.openhc.wireless.LePairingNames
 import io.github.gcbond.openhc.wireless.WirelessPermissions
-import io.github.gcbond.openhc.wireless.WirelessService
+import io.github.gcbond.openhc.wifi.CarHotspotAuto
+import io.github.gcbond.openhc.wifi.ScanPause
+import io.github.gcbond.openhc.wifi.createCarHotspotAuto
+import io.github.gcbond.openhc.wifi.createScanPause
+import io.github.gcbond.openhc.wireless.WirelessController
 
-/**
- * CarO 超轻主壳 Application（实现 [CarOShellHost]）：
- * 零静态 HiCar / CarPlay / Compose UI 依赖，所有界面与协议模块统一由 [HotPatchManager] 按需加载。
- */
-class OpenHcApp : Application(), CarOShellHost {
+class OpenHcApp : Application() {
 
-    override val appContext: Context get() = this
-    override val versionName: String get() = BuildConfig.VERSION_NAME
-    override val versionCode: Int get() = BuildConfig.VERSION_CODE
-    override val buildType: String get() = BuildConfig.BUILD_TYPE
-    override val buildFeatures: String get() = BuildConfig.BUILD_FEATURES
-    override val includeUpdater: Boolean get() = BuildConfig.INCLUDE_UPDATER
-    override val includeCredits: Boolean get() = BuildConfig.INCLUDE_CREDITS
-    override val betaCoexist: Boolean get() = BuildConfig.BETA_COEXIST
-    override val updateRepo: String get() = BuildConfig.UPDATE_REPO
-    override val updateProxyOrigin: String get() = BuildConfig.UPDATE_PROXY_ORIGIN
-    override val giteeMirrorOwner: String get() = BuildConfig.GITEE_MIRROR_OWNER
-    override val giteeMirrorRepo: String get() = BuildConfig.GITEE_MIRROR_REPO
-    override val feedbackFormUrl: String get() = BuildConfig.FEEDBACK_FORM_URL
-    override val feedbackFormLabel: String get() = BuildConfig.FEEDBACK_FORM_LABEL
-    override val enabledExtensions: String get() = BuildConfig.ENABLED_EXTENSIONS
-    override val carplayMfiBundled: Boolean get() = BuildConfig.CARPLAY_MFI_BUNDLED
-    override val hotpatchPubkeys: String get() = BuildConfig.HOTPATCH_PUBKEYS
-    override val hotpatchAesSecret: String get() = BuildConfig.HOTPATCH_AES_SECRET
-
-    override val mainActivityClass: Class<out Activity> get() = MainActivity::class.java
-    override val connectionServiceClass: Class<out Service> get() = ConnectionService::class.java
-    override val wirelessServiceClass: Class<out Service> get() = WirelessService::class.java
-    override val bootStartReceiverClass: Class<out BroadcastReceiver> get() = BootStartReceiver::class.java
-    override val bluetoothReceiverClass: Class<out BroadcastReceiver> get() = BluetoothConnectionReceiver::class.java
-
-    private val hotPatchManagerLazy = lazy { HotPatchManager(this) }
-    internal val hotPatchManager: HotPatchManager by hotPatchManagerLazy
-    override val hotPatch: HotPatchHostBridge get() = hotPatchManager
-
-    private val hiCarRuntimeLock = Any()
-
-    @Volatile
-    private var hiCarRuntimeResolved = false
-
-    @Volatile
-    private var hiCarRuntimeInstance: HiCarRuntime? = null
-
-    /** 按需延迟实例化已加载的 `hicar` 独立热更运行时；用户未安装 `hicar` 模块时为 null。 */
-    override val hiCarRuntime: HiCarRuntime?
-        get() {
-            if (hiCarRuntimeResolved) return hiCarRuntimeInstance
-            synchronized(hiCarRuntimeLock) {
-                if (hiCarRuntimeResolved) return hiCarRuntimeInstance
-                hotPatchManager.initializeAtStartup()
-                val provider = hotPatchManager.loadedHiCarRuntimeProvider()
-                hiCarRuntimeInstance = if (provider != null) {
-                    runCatching { provider.createRuntime(this) }
-                        .onFailure { e ->
-                            Log.w(TAG, "初始化华为 HiCar 独立热更运行时失败（已隔离）：${e.javaClass.simpleName}：${e.message}")
-                        }
-                        .getOrNull()
-                } else {
-                    null
-                }
-                hiCarRuntimeResolved = true
-                return hiCarRuntimeInstance
+    private val connectionLazy = lazy {
+        ConnectionController(this).also { controller ->
+            // 有线开始时无线让出等回连，有线结束后无线再回到等待。
+            controller.addHostListener {
+                wirelessIfCreated?.onWiredChanged()
+                projectionRegistryIfCreated?.onHiCarChanged()
+                if (BootStart.SILENT_AVAILABLE) surfacer.onStateChanged()
             }
         }
+    }
+
+    /** 有线投屏的总调度，进程内唯一。 */
+    val connection: ConnectionController by connectionLazy
+
+    internal val connectionIfCreated: ConnectionController? get() = if (connectionLazy.isInitialized()) connection else null
+
+    private val wirelessLazy = lazy {
+        WirelessController(
+            this,
+            wiredActive = { connectionIfCreated?.state?.value?.active == true },
+            // 有线在准备或等插线、车机上又没插着手机：只是在等插线，认识的手机蓝牙连上时让给无线。
+            wiredWaitingForPhone = {
+                connectionIfCreated?.state?.value?.phase in WIRED_WAITING_PHASES && !BootStart.phonePlugged(this)
+            },
+            stopWiredWaiting = { connectionIfCreated?.stop() },
+            resumeWiredWaiting = { connection.start() },
+            phoneOnCable = { BootStart.phonePlugged(this) },
+        ).also { controller ->
+            controller.addHostListener {
+                projectionRegistryIfCreated?.onHiCarChanged()
+                if (BootStart.SILENT_AVAILABLE) surfacer.onStateChanged()
+            }
+        }
+    }
+
+    /** 无线投屏的总调度，进程内唯一；和有线互斥（有线在进行时不开始）。 */
+    val wireless: WirelessController by wirelessLazy
+
+    /** 无线调度已经建了才返回它：只想看一眼状态时不为此去建。 */
+    internal val wirelessIfCreated: WirelessController? get() = if (wirelessLazy.isInitialized()) wireless else null
 
     private val projectionRegistryLazy = lazy { ProjectionRegistry(this) }
+
+    /** 多协议投屏注册中心（核心 HiCar + 按需编入的可选扩展协议）。 */
     internal val projectionRegistry: ProjectionRegistry by projectionRegistryLazy
-    override val projection: ProjectionHostBridge get() = projectionRegistry
-    override val projectionIfCreated: ProjectionHostBridge?
+
+    internal val projectionRegistryIfCreated: ProjectionRegistry?
         get() = if (projectionRegistryLazy.isInitialized()) projectionRegistry else null
 
     private val scanPauseLazy = lazy { createScanPause(this) }
     private val carHotspotAutoLazy = lazy { createCarHotspotAuto(this) }
 
-    override val scanPause: ScanPause by scanPauseLazy
-    override val scanPauseIfCreated: ScanPause? get() = if (scanPauseLazy.isInitialized()) scanPause else null
-    override val carHotspotAuto: CarHotspotAuto by carHotspotAutoLazy
-    override val carHotspotAutoIfCreated: CarHotspotAuto? get() = if (carHotspotAutoLazy.isInitialized()) carHotspotAuto else null
+    /** 「连接时暂停车机 WiFi 扫描」（可选，默认关）。 */
+    internal val scanPause: ScanPause by scanPauseLazy
+    internal val scanPauseIfCreated: ScanPause? get() = if (scanPauseLazy.isInitialized()) scanPause else null
 
-    override val uiVisibility = UiVisibility()
+    /** 「自动打开车机热点」（可选，默认关）。 */
+    internal val carHotspotAuto: CarHotspotAuto by carHotspotAutoLazy
+    internal val carHotspotAutoIfCreated: CarHotspotAuto? get() = if (carHotspotAutoLazy.isInitialized()) carHotspotAuto else null
 
+    /** 本应用有没有界面在前台。 */
+    internal val uiVisibility = UiVisibility()
+
+    /** 开机静默连接：手机连上时把界面带到前台（静默关着时什么都不做）。 */
     private val surfacer by lazy { ProjectionSurfacer(this) }
 
-    override fun notifyHiCarHostChanged() {
-        projectionIfCreated?.onHiCarChanged()
-        if (BootStart.SILENT_AVAILABLE) surfacer.onStateChanged()
-    }
-
-    override fun recoverAdbSwitchesIfNeeded(why: String) {
-        if (scanPauseLazy.isInitialized() || ScanPausePreferences(this).pending) {
+    /** 只有确实已创建或磁盘上留有待恢复记号时才触发恢复，避免无谓创建两条 ADB 后台线程。 */
+    internal fun recoverAdbSwitchesIfNeeded(why: String) {
+        if (scanPauseLazy.isInitialized() || io.github.gcbond.openhc.wifi.ScanPausePreferences(this).pending) {
             scanPause.recover(why)
         }
-        if (carHotspotAutoLazy.isInitialized() || CarHotspotAutoPreferences(this).pending) {
+        if (carHotspotAutoLazy.isInitialized() || io.github.gcbond.openhc.wifi.CarHotspotAutoPreferences(this).pending) {
             carHotspotAuto.recover(why)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)
         Log.i(
             TAG,
-            "应用冷启动：CarO ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}），" +
+            "应用冷启动：OpenHC ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}），" +
                 "系统 Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}），" +
                 "机型 ${Build.MANUFACTURER} ${Build.MODEL}，构建：${BuildConfig.BUILD_FEATURES}",
         )
         registerActivityLifecycleCallbacks(uiVisibility)
+        // 启动恢复检查、身份参数缓存预读与曲线预计算全部挪到后台守护线程，不阻塞主线程冷启动首帧。
         Thread({
             try {
+                // 「补全手机蓝牙配对」上次没改回去的车机蓝牙名称（进程中途没了）：现在改回去，蓝牙关着就等它打开。
                 LePairingNames.restoreIfNeeded(this, "应用启动")
                 recoverAdbSwitchesIfNeeded("应用启动")
                 val identity = IdentityLoader.load(this)
-                hotPatchManager.initializeAtStartup()
                 val reg = projectionRegistry
-                runCatching { hiCarRuntime?.warmUp() }
+                io.github.gcbond.openhc.core.auth.KotlinAccessoryAuthenticator.warmUp()
                 logStartupSnapshot(identity is IdentityLoader.Result.Loaded, reg)
-                hotPatchManager.maybeAutoCheckOnStartup()
             } catch (t: Throwable) {
                 Log.w(TAG, "启动预热或状态恢复异常：${t.javaClass.simpleName}：${t.message}")
             }
-        }, "CarO-StartupWarmUp").apply { isDaemon = true }.start()
+        }, "OpenHC-StartupWarmUp").apply { isDaemon = true }.start()
     }
 
     private fun logStartupSnapshot(identityLoaded: Boolean, registry: ProjectionRegistry) {
@@ -165,15 +135,17 @@ class OpenHcApp : Application(), CarOShellHost {
         val missingPerms = WirelessPermissions.missing(sdk) {
             checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
         }
-        val uiLoaded = hotPatchManager.loadedUiProvider() != null
-        val hiCarLoaded = hiCarRuntime != null
+        val canInstallUnknown = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        } else {
+            true
+        }
         val extSummary = registry.extensions.value.joinToString("、") {
             "${it.protocol.displayName}(${if (it.enabled) "开" else "关"},凭据=${if (it.credentialsReady) "就绪" else "缺失"})"
         }.ifEmpty { "无" }
         Log.i(
             TAG,
             "启动配置快照：屏幕=${metrics.widthPixels}x${metrics.heightPixels}@${metrics.densityDpi}dpi，" +
-                "模块状态=[UI=${if (uiLoaded) "已热更加载" else "待下载"}, HiCar=${if (hiCarLoaded) "已热更加载" else "待下载"}]，" +
                 "默认协议=${appSettings.defaultProtocolId}，缩放=${appSettings.uiScalePercent}%，全屏=${appSettings.fullScreen}，" +
                 "声音=${audioPrefs.enabled}，麦克风=${audioPrefs.micEnabled}，自动回连=${wirelessPrefs.connectOnBluetooth}，" +
                 "日志脱敏=${appSettings.redactLogs}，身份参数=${if (identityLoaded) "已加载" else "缺失"}",
@@ -181,12 +153,14 @@ class OpenHcApp : Application(), CarOShellHost {
         Log.i(
             TAG,
             "启动权限与扩展：开机自启=${BootStart.isEnabled(this)}，悬浮窗=${BootStart.canDrawOverlays(this)}，" +
-                "扩展协议=$extSummary，" +
+                "未知来源安装=$canInstallUnknown，扩展协议=$extSummary，" +
                 "无线缺权限=${if (missingPerms.isEmpty()) "无" else missingPerms.joinToString("、") { it.substringAfterLast('.') }}",
         )
     }
 
     private companion object {
         const val TAG = "OpenHC-App"
+        /** 有线还没接上手机的阶段：准备中、等插线。 */
+        val WIRED_WAITING_PHASES = setOf(Phase.PREPARING, Phase.WAITING_FOR_PHONE)
     }
 }
