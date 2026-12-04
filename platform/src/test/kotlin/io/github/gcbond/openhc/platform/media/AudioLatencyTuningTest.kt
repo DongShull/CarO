@@ -92,6 +92,19 @@ class AudioLatencyTuningTest {
     }
 
     @Test
+    fun callAndVoiceSkipWirelessCushionAndCatchUpFasterThanMedia() {
+        val wireless = AudioTuning().withCushion(100)
+        assertEquals(wireless.targetFrames(48_000), wireless.targetFramesFor(AudioUsage.MEDIA, 48_000))
+        assertEquals(AudioTuning.framesFor(48_000, 100), wireless.targetFramesFor(AudioUsage.CALL, 48_000))
+        assertEquals(AudioTuning.framesFor(48_000, 100), wireless.targetFramesFor(AudioUsage.NAVIGATION, 48_000))
+        // 超出 130ms 时，媒体按 100ms 容差才刚到 1.015x；通话按 40ms 容差与 8%/100ms 斜率达到约 1.072x，更快排空对话积压。
+        val mediaRate = wireless.catchUpRateFor(AudioUsage.MEDIA, 48_000, AudioTuning.framesFor(48_000, 130).toLong())
+        val callRate = wireless.catchUpRateFor(AudioUsage.CALL, 48_000, AudioTuning.framesFor(48_000, 130).toLong())
+        assertTrue(callRate > mediaRate + 0.04, "通话追赶应明显快于媒体：call=$callRate, media=$mediaRate")
+        assertEquals(AudioTuning.MAX_CATCH_UP, wireless.catchUpRateFor(AudioUsage.CALL, 48_000, 48_000))
+    }
+
+    @Test
     fun steadyTrimDisabledKeepsBacklogForCatchUp() {
         val clock = FakeClock()
         val queue = AudioJitterQueue(

@@ -58,9 +58,14 @@ class OpenHcApp : Application() {
                 connectionIfCreated?.state?.value?.phase in WIRED_WAITING_PHASES && !BootStart.phonePlugged(this)
             },
             stopWiredWaiting = { connectionIfCreated?.stop() },
-            // 仅在确实插着数据线时才在无线让出后恢复有线，防止未插线时无线结束误弹「等待插线」卡片。
-            resumeWiredWaiting = { if (BootStart.phonePlugged(this)) connection.start() },
+            // 仅在确实插着数据线且没有其他协议（如 CarPlay）运行时才恢复有线，防止抢占当前投屏或误弹插线卡。
+            resumeWiredWaiting = {
+                if (BootStart.phonePlugged(this) && projectionRegistryIfCreated?.hasActiveExtension() != true) {
+                    connection.start()
+                }
+            },
             phoneOnCable = { BootStart.phonePlugged(this) },
+            otherProtocolActive = { projectionRegistryIfCreated?.hasActiveExtension() == true },
         ).also { controller ->
             controller.addHostListener {
                 projectionRegistryIfCreated?.onHiCarChanged()

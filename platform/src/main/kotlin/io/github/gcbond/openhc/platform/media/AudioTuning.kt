@@ -72,6 +72,10 @@ class AudioTuning(
 
     fun targetFrames(sampleRate: Int): Int = framesFor(sampleRate, targetMillis + added)
 
+    /** 按用途取追赶目标帧数：通话、语音与导航同样不叠加无线防扫网垫底 [cushionMillis]，避免对话延迟长期偏高。 */
+    fun targetFramesFor(usage: AudioUsage, sampleRate: Int): Int =
+        if (usage == AudioUsage.MEDIA) targetFrames(sampleRate) else framesFor(sampleRate, targetMillis + extraDelayMillis)
+
     fun maxFrames(sampleRate: Int): Int = framesFor(sampleRate, maxMillis + added)
 
     private val added: Int get() = extraDelayMillis + cushionMillis
@@ -100,6 +104,20 @@ class AudioTuning(
         return minOf(MAX_CATCH_UP, 1.0 + above / 100.0 * 0.05)
     }
 
+    /**
+     * 按用途计算快放追赶倍率：
+     * - 媒体音乐沿用 [catchUpRate]（温和追赶，保音质）；
+     * - 通话、语音、导航与提示音采用更紧容差（40ms）与更积极斜率（每 100ms +8%，上限仍 1.20x），快速压低对话积压延迟。
+     */
+    fun catchUpRateFor(usage: AudioUsage, sampleRate: Int, excessFrames: Long): Double {
+        if (usage == AudioUsage.MEDIA) return catchUpRate(sampleRate, excessFrames)
+        val excessMillis = AudioTuning.millisFor(sampleRate, excessFrames.coerceAtLeast(0))
+        val tolerance = minOf(catchUpToleranceMillis, VOICE_CALL_CATCH_UP_TOLERANCE_MILLIS)
+        val above = excessMillis - tolerance
+        if (above <= 0) return 1.0
+        return minOf(MAX_CATCH_UP, 1.0 + above / 100.0 * VOICE_CALL_CATCH_UP_SLOPE)
+    }
+
     fun trimStepFrames(sampleRate: Int): Int = framesFor(sampleRate, trimStepMillis)
 
     /** 向系统申请的 AudioTrack 缓冲字节数：约 [trackMillis]，不小于系统最小值 [minimumBytes]。 */
@@ -118,6 +136,8 @@ class AudioTuning(
 
         /** 快放追赶的上限倍率：再快就能听出明显变速。 */
         const val MAX_CATCH_UP = 1.20
+        private const val VOICE_CALL_CATCH_UP_TOLERANCE_MILLIS = 40
+        private const val VOICE_CALL_CATCH_UP_SLOPE = 0.08
 
         /** 导航增益上限：+24 dB 约 16 倍，再大底噪会明显。 */
         const val MAX_NAVIGATION_GAIN_DB = 24

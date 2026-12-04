@@ -12,7 +12,8 @@
     <string name="extensions_action_start">开始连接 %1$s</string>
     <string name="extensions_action_stop">停止连接</string>
     <string name="extensions_action_show_projection">回到投屏画面</string>
-    <string name="extensions_notice_hicar_busy">华为 HiCar 正在投屏中，请先停止 HiCar 再启动 %1$s。</string>
+    <string name="extensions_notice_hicar_busy">华为 HiCar 正在运行中，请先停止 HiCar 再启动 %1$s。</string>
+    <string name="extensions_notice_other_busy">%1$s 正在运行中，请先停止后再启动华为 HiCar。</string>
     <string name="extensions_notice_disabled">%1$s 扩展已在设置中熔断关闭。</string>
     <string name="extensions_notice_vpn_denied">未同意 VPN 授权，有线 USB 模式无法建立网络通道。</string>
     <string name="extensions_badge_idle">待连接</string>

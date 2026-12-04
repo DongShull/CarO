@@ -126,7 +126,7 @@ class AudioPlayer(
 
     private val queue = AudioJitterQueue(
         startFrames = tuning.startFramesFor(usage, format.sampleRate),
-        targetFrames = tuning.targetFrames(format.sampleRate),
+        targetFrames = tuning.targetFramesFor(usage, format.sampleRate),
         maxFrames = tuning.maxFrames(format.sampleRate),
         trimHoldMillis = tuning.trimHoldMillis.toLong(),
         trimSpacingMillis = tuning.trimSpacingMillis.toLong(),
@@ -620,7 +620,7 @@ class AudioPlayer(
         if (!playing || trackRate <= 0) return
         val frames = queuedFramesAtTrackRate()
         val target = queue.target.toLong()
-        val raw = if (frames > target) tuning.catchUpRate(trackRate, frames - target) else 1.0
+        val raw = if (frames > target) tuning.catchUpRateFor(usage, trackRate, frames - target) else 1.0
         val wanted = quantizeCatchUpRate(raw)
         val rate = (trackRate * wanted).toInt().coerceIn(trackRate / 2, trackRate * 2)
         if (rate == appliedPlaybackRate) return

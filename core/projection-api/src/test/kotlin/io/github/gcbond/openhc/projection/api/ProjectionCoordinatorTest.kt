@@ -142,6 +142,29 @@ class ProjectionCoordinatorTest {
     }
 
     @Test
+    fun refusesToInterruptConnectingBackendInEitherDirection() {
+        val coordinator = ProjectionCoordinator()
+        val hiCar = FakeBackend(hiCarProtocol())
+        val carPlay = FakeBackend(extProtocol("carplay", "苹果 CarPlay"))
+        coordinator.register(hiCar)
+        coordinator.register(carPlay)
+
+        carPlay.emitPhase(ProjectionPhase.CONNECTING)
+        val blockedHiCar = coordinator.activate("hicar", forceSwitch = false)
+        assertTrue(blockedHiCar is ProjectionCoordinator.ActivateResult.Busy)
+        assertEquals("carplay", blockedHiCar.activeProtocol.id)
+        assertEquals(0, carPlay.stopCount)
+        assertEquals(0, hiCar.startCount)
+
+        carPlay.stop()
+        hiCar.emitPhase(ProjectionPhase.CONNECTING)
+        val blockedCarPlay = coordinator.activate("carplay", forceSwitch = false)
+        assertTrue(blockedCarPlay is ProjectionCoordinator.ActivateResult.Busy)
+        assertEquals("hicar", blockedCarPlay.activeProtocol.id)
+        assertEquals(0, hiCar.stopCount)
+    }
+
+    @Test
     fun unregisterCleanlyStopsAndDetachesExtension() {
         val coordinator = ProjectionCoordinator()
         val hiCar = FakeBackend(hiCarProtocol())

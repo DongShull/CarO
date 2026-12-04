@@ -47,6 +47,8 @@ internal class ProjectionRegistry(private val app: OpenHcApp) {
     val coordinator = ProjectionCoordinator()
     private val _extensions = MutableStateFlow<List<ExtensionUiSnapshot>>(emptyList())
     private val extensionKeyTargets = LinkedHashMap<String, MediaKeys.Target>()
+    @Volatile
+    private var lastExtensionActive = false
 
     /** 全部已编入的扩展协议实时快照（供首页切换栏、扩展控制卡与设置页熔断开关订阅）。 */
     val extensions: StateFlow<List<ExtensionUiSnapshot>> = _extensions.asStateFlow()
@@ -74,9 +76,32 @@ internal class ProjectionRegistry(private val app: OpenHcApp) {
 
     val hasExtensions: Boolean get() = coordinator.hasExtensions
 
+    /** 当前正在工作（准备/等待/连接/投屏/收尾）的扩展协议；没有时为 null。 */
+    fun activeExtensionProtocol(): ProjectionProtocol? =
+        coordinator.extensionProtocols()
+            .mapNotNull { coordinator.backend(it.id) }
+            .firstOrNull { it.state.isActive }
+            ?.protocol
+
+    /** 是否有任意扩展协议（如 CarPlay）正在工作。 */
+    fun hasActiveExtension(): Boolean = activeExtensionProtocol() != null
+
+    /** 内置华为 HiCar 是否正在工作（有线活跃，或无线处于非纯后台自动回连待机的连接/扫码/投屏中）。 */
+    fun hasActiveHiCar(): Boolean {
+        val wiredActive = app.connectionIfCreated?.state?.value?.active == true
+        val wirelessState = app.wirelessIfCreated?.state?.value
+        val wirelessActive = wirelessState != null && wirelessState.active && !wirelessState.waitingForReconnect
+        return wiredActive || wirelessActive
+    }
+
     fun backend(protocolId: String): ProjectionBackend? = coordinator.backend(protocolId)
 
     fun activateExtension(protocolId: String): ProjectionCoordinator.ActivateResult {
+        // 双向互斥闭环：只要 HiCar 正在连接/扫码/投屏中，严禁启动 CarPlay 等扩展协议踢掉 HiCar。
+        if (hasActiveHiCar()) {
+            Log.i(TAG, "华为 HiCar 正在运行，拒绝启动扩展协议 $protocolId")
+            return ProjectionCoordinator.ActivateResult.Busy(hiCarBackend.protocol)
+        }
         val result = coordinator.activate(protocolId, forceSwitch = false)
         refreshSnapshots()
         return result
@@ -133,9 +158,6 @@ internal class ProjectionRegistry(private val app: OpenHcApp) {
 
     fun onHiCarChanged() {
         hiCarBackend.notifyChanged()
-        if (hiCarBackend.state.isActive) {
-            stopAllExtensions()
-        }
     }
 
     private fun refreshSnapshots() {
@@ -154,6 +176,11 @@ internal class ProjectionRegistry(private val app: OpenHcApp) {
             )
         }
         _extensions.value = list
+        val extActive = list.any { it.state.isActive }
+        if (extActive != lastExtensionActive) {
+            lastExtensionActive = extActive
+            app.wirelessIfCreated?.onOtherProtocolChanged()
+        }
     }
 
     /** 扩展协议（如 CarPlay）进入/离开投屏态时自动接入/退出进程级统一 [MediaKeys]，共享方向盘映射与后台切歌。 */

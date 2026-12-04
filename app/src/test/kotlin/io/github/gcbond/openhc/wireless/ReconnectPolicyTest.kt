@@ -19,6 +19,7 @@ class ReconnectPolicyTest {
         enabled: Boolean = true,
         wiredOnly: Boolean = false,
         wiredActive: Boolean = false,
+        otherProtocolActive: Boolean = false,
         hotspotSupported: Boolean = true,
         identityLoaded: Boolean = true,
         bluetoothAddressKnown: Boolean = true,
@@ -31,6 +32,7 @@ class ReconnectPolicyTest {
             enabled = enabled,
             wiredOnly = wiredOnly,
             wiredActive = wiredActive,
+            otherProtocolActive = otherProtocolActive,
             hotspotSupported = hotspotSupported,
             identityLoaded = identityLoaded,
             bluetoothAddressKnown = bluetoothAddressKnown,
@@ -47,6 +49,7 @@ class ReconnectPolicyTest {
         assertEquals(AutoHold.WIRED_ONLY, hold(wiredOnly = true, enabled = false))
         assertEquals(AutoHold.DISABLED, hold(enabled = false, wiredActive = true))
         assertEquals(AutoHold.WIRED_ACTIVE, hold(wiredActive = true, knownPhones = 0))
+        assertEquals(AutoHold.OTHER_PROTOCOL_ACTIVE, hold(otherProtocolActive = true, knownPhones = 0))
         assertEquals(AutoHold.HOTSPOT_UNSUPPORTED, hold(hotspotSupported = false, identityLoaded = false))
         assertEquals(AutoHold.IDENTITY_MISSING, hold(identityLoaded = false, bluetoothAddressKnown = false))
         assertEquals(AutoHold.BLUETOOTH_ADDRESS_MISSING, hold(bluetoothAddressKnown = false, bluetoothOn = false))
@@ -176,6 +179,18 @@ class ReconnectPolicyTest {
         t.onBluetoothDisconnected(phone)
         assertIs<Decision.Skip>(t.onBluetoothConnected(phone, known, 4_999))
         assertEquals(Decision.Dial(phone), t.onBluetoothConnected(phone, known, 5_000))
+    }
+
+    @Test
+    fun userStopCooldownBlocksImmediateBluetoothRestoreBounce() {
+        val t = ReconnectTriggers(cooldownMillis = 60_000)
+        // 投屏 1 小时后用户手动点击停止：恢复车机蓝牙音乐引发 1 秒后的 ACL_CONNECTED 回弹不应立刻把 HiCar 重新拉起。
+        t.dialNow(t.onBluetoothConnected(phone, known, 0), 0)
+        val stopAt = 3_600_000L
+        t.onSessionEnded(phone, projected = true, stoppedByUser = true, nowMillis = stopAt)
+        assertIs<Decision.Skip>(t.onBluetoothConnected(phone, known, stopAt + 1_000L))
+        assertIs<Decision.Skip>(t.onBluetoothConnected(phone, known, stopAt + 59_999L))
+        assertEquals(Decision.Dial(phone), t.onBluetoothConnected(phone, known, stopAt + 60_000L))
     }
 
     @Test

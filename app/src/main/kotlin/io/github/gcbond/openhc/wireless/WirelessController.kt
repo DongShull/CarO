@@ -129,6 +129,8 @@ class WirelessController(
      * 自动拨手机看这一项，免得和刚开始的有线同时进行。
      */
     private val phoneOnCable: () -> Boolean = { false },
+    /** 其他投屏协议（如 CarPlay）正在连接或投屏：为真时 HiCar 自动连接、蓝牙回连与热点预热一律暂停，避免踢掉对方。 */
+    private val otherProtocolActive: () -> Boolean = { false },
 ) {
 
     /** 前台服务监听：要不要留在前台、通知内容要不要更新。在主线程上回调。 */
@@ -307,11 +309,17 @@ class WirelessController(
 
     /** 界面回到前台（含开机自动打开）：若正在等界面出来拨号就立即接续；否则「自动连接手机」开着就拨最近连成功的那台。 */
     fun onAppForeground() = post {
+        if (otherProtocolActive()) {
+            cancelPendingSurfaceDial()
+            cancelPendingBluetoothDial()
+            refreshIdleStatus("其他投屏协议正在运行")
+            return@post
+        }
         val pending = pendingSurfaceDial
         if (pending != null) {
             pendingSurfaceDial = null
             handler.removeCallbacks(pending.timeout)
-            if (attempt == null && !wiredActive() && !phoneOnCable() && BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly)) {
+            if (attempt == null && !wiredActive() && !otherProtocolActive() && !phoneOnCable() && BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly)) {
                 Log.i(TAG, "界面已到前台，继续主动拨手机（${MacText.mask(pending.target.address)}）")
                 begin(Kind.RECONNECT, reconnect = pending.target, resumeWiredAfter = pending.resumeWiredAfter)
                 if (attempt == null && pending.resumeWiredAfter) {
@@ -325,6 +333,22 @@ class WirelessController(
         dialFromUi("界面回到前台")
         // 在后台申请热点会被系统拒绝：回到前台时补一次（已经开着或在申请时什么都不做）。
         if (hotspotStandby) warmHotspot()
+    }
+
+    /** 其他投屏协议（如 CarPlay）开始或结束时调用：对方启动时立刻清空 HiCar 待拨任务并让出被动等待与热点。 */
+    fun onOtherProtocolChanged() = post {
+        if (otherProtocolActive()) {
+            cancelAutoRetry()
+            cancelPendingSurfaceDial()
+            cancelPendingBluetoothDial("其他投屏协议正在运行，取消待拨")
+            yieldWaiting("其他投屏协议开始运行", anyKind = false)
+            if (attempt == null) {
+                setAutoHold(AutoHold.OTHER_PROTOCOL_ACTIVE)
+                releaseForeground()
+            }
+        } else {
+            refreshIdleStatus("其他投屏协议已结束")
+        }
     }
 
     /**
@@ -541,6 +565,9 @@ class WirelessController(
         openHcApp?.recoverAdbSwitchesIfNeeded("开始无线连接")
         if (wirelessPrefs.wiredOnly) return blocked(kind, WirelessNotice.WiredOnly, AutoHold.WIRED_ONLY)
         if (wiredActive()) return blocked(kind, WirelessNotice.WiredActive, AutoHold.WIRED_ACTIVE)
+        if (otherProtocolActive()) {
+            return blocked(kind, WirelessNotice.StartFailed("其他投屏协议正在运行，请先停止后再启动华为 HiCar"), AutoHold.OTHER_PROTOCOL_ACTIVE)
+        }
         // 本地热点安卓 8.0 起才有，更早的车机用不了无线。不要求车机 WiFi 开着：开热点时单射频车机自己的 WiFi 本来就会断。
         if (!WirelessNetworkPlan.hotspotSupported(Build.VERSION.SDK_INT)) {
             return blocked(kind, WirelessNotice.HotspotUnsupported, AutoHold.HOTSPOT_UNSUPPORTED)
@@ -729,7 +756,7 @@ class WirelessController(
      */
     private fun dialFromUi(why: String) {
         refreshIdleStatus(why)
-        if (attempt != null || waitingForUi || pendingBluetoothDial != null || !wirelessPrefs.connectOnBluetooth || wirelessPrefs.wiredOnly) return
+        if (attempt != null || waitingForUi || pendingBluetoothDial != null || !wirelessPrefs.connectOnBluetooth || wirelessPrefs.wiredOnly || otherProtocolActive()) return
         if (userStopped) {
             Log.i(TAG, "点过停止，回到界面不自动拨；手机蓝牙重新连上车机时再拨（$why）")
             return
@@ -753,6 +780,10 @@ class WirelessController(
 
     private fun onPhoneBluetoothConnected(address: String) {
         val key = address.trim().uppercase()
+        if (otherProtocolActive()) {
+            Log.i(TAG, "其他投屏协议正在运行，忽略 HiCar 蓝牙自动回连（${MacText.mask(address)}）")
+            return
+        }
         if (wirelessPrefs.knownPhones.none { it.trim().equals(key, ignoreCase = true) }) {
             Log.i(TAG, "手机蓝牙连上了车机（${MacText.mask(address)}），不是用无线连成功过的手机，不拨")
             return
@@ -764,6 +795,11 @@ class WirelessController(
                 val pending = pendingBluetoothDial ?: return
                 if (pending.runnable !== this) return
                 pendingBluetoothDial = null
+                if (otherProtocolActive()) {
+                    Log.i(TAG, "稳定等待结束后其他投屏协议正在运行，取消 HiCar 自动回连（${MacText.mask(key)}）")
+                    syncHotspotStandby()
+                    return
+                }
                 if (!BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly)) return
                 val connected = BluetoothStatus.adapter(app)?.let { phoneConnected(it, key) }
                 if (connected == false) {
@@ -826,6 +862,11 @@ class WirelessController(
         }
         if (attempt != null || waitingForUi) {
             Log.i(TAG, "已经有连接在进行或在等界面，不拨手机（$why）")
+            return
+        }
+        if (otherProtocolActive()) {
+            Log.i(TAG, "其他投屏协议正在运行，不拨手机（$why）")
+            setAutoHold(AutoHold.OTHER_PROTOCOL_ACTIVE)
             return
         }
         val hold = ReconnectPolicy.hold(reconnectConditions(forDial = true)).takeUnless { it == AutoHold.READY }
@@ -976,6 +1017,7 @@ class WirelessController(
             enabled = forDial || wirelessPrefs.connectOnBluetooth,
             wiredOnly = wirelessPrefs.wiredOnly,
             wiredActive = !forDial && wiredActive(),
+            otherProtocolActive = otherProtocolActive(),
             hotspotSupported = WirelessNetworkPlan.hotspotSupported(sdk),
             identityLoaded = IdentityLoader.load(app) is IdentityLoader.Result.Loaded,
             bluetoothAddressKnown = address != null,
@@ -1405,8 +1447,10 @@ class WirelessController(
     private fun afterAttempt(current: Attempt) {
         // 热点跟着连接走：连接结束就关、复查车机 WiFi（见 [syncHotspotStandby]）。不再自动回到等待。
         lastEndByUser = current.stopReason == StopReason.USER
-        current.phoneAddress?.let { triggers.onSessionEnded(it, current.projected, stoppedByUser = lastEndByUser) }
-        if (current.resumeWiredAfter && !wirelessPrefs.wiredOnly && !wiredActive()) {
+        current.phoneAddress?.let {
+            triggers.onSessionEnded(it, current.projected, stoppedByUser = lastEndByUser, nowMillis = SystemClock.elapsedRealtime())
+        }
+        if (current.resumeWiredAfter && !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()) {
             Log.i(TAG, "无线连接结束，让有线回到等插线（之前为无线让出来的）")
             resumeWiredWaiting()
         }
@@ -1418,7 +1462,7 @@ class WirelessController(
         // 点「开始」时车机拨通了手机、手机却没跟着连（没确认、要输码……）：再亮一次二维码等扫码，这次不拨，不会来回重复。
         val reason = (current.causes.result() as? WirelessEndCause.Session)?.reason
         if (current.dial != null && current.stopReason == null && !current.projected && reason is WirelessEndReason.ReconnectFailed &&
-            !wirelessPrefs.wiredOnly && !wiredActive()
+            !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()
         ) {
             Log.i(TAG, "车机拨通了手机但没连成（$reason），改为只等扫码")
             begin(Kind.MANUAL)
@@ -1486,7 +1530,7 @@ class WirelessController(
         // 用车机自带热点的连接也不开：开本地热点会把车主开的热点挤掉。
         val wanted = current != null && !current.directGroup && current.carHotspot == null &&
             (current.kind != Kind.RECONNECT || current.phoneSeen) &&
-            !wirelessPrefs.wiredOnly && !wiredActive()
+            !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()
         if (wanted == hotspotStandby) return
         hotspotStandby = wanted
         if (wanted) {

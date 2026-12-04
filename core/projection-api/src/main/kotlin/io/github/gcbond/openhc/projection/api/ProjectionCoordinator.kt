@@ -97,7 +97,10 @@ class ProjectionCoordinator {
             if (!target.enabled) return ActivateResult.Disabled(target.protocol)
             val others = backends.values.filter { it.protocol.id != protocolId && it.state.isActive }
             if (!forceSwitch) {
-                val busy = others.firstOrNull { it.state.isProjecting }
+                // 另一协议正在连接或投屏时严禁自动打断，必须等待对方停止或用户显式强制切换。
+                val busy = others.firstOrNull {
+                    it.state.phase == ProjectionPhase.PROJECTING || it.state.phase == ProjectionPhase.CONNECTING
+                }
                 if (busy != null) return ActivateResult.Busy(busy.protocol)
             }
             toStop = others

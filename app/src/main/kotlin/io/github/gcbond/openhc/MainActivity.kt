@@ -245,9 +245,7 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, getString(R.string.extensions_notice_disabled, ext.protocol.displayName), Toast.LENGTH_LONG).show()
             return
         }
-        val hiCarProjecting =
-            controller.state.value.phase == Phase.PROJECTING || wireless.state.value.phase == WirelessPhase.PROJECTING
-        if (hiCarProjecting) {
+        if (registry.hasActiveHiCar()) {
             Toast.makeText(this, getString(R.string.extensions_notice_hicar_busy, ext.protocol.displayName), Toast.LENGTH_LONG).show()
             return
         }
@@ -391,10 +389,12 @@ class MainActivity : ComponentActivity() {
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
         ContextCompat.registerReceiver(this, themeClockReceiver, timeFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        // 回到前台时手机插着：自动档无 VPN 授权会自动降级用户态协议栈，用户态档不碰 VPN，仅「总是 TUN」缺授权时不自动弹框。
-        controller.startIfPlugged {
-            if (WiredNetworkPreferences(this).mode != WiredNetworkMode.TUN || VpnConsent.isGranted(this)) {
-                requestStart(StartKind.PLUGGED)
+        // 回到前台时手机插着：若当前已有扩展协议（如 CarPlay）运行，绝不自动抢占；否则按原逻辑启动有线。
+        if (!registry.hasActiveExtension()) {
+            controller.startIfPlugged {
+                if (WiredNetworkPreferences(this).mode != WiredNetworkMode.TUN || VpnConsent.isGranted(this)) {
+                    requestStart(StartKind.PLUGGED)
+                }
             }
         }
         wireless.onAppForeground()
@@ -475,6 +475,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestStart(kind: StartKind) {
+        val activeExt = registry.activeExtensionProtocol()
+        if (activeExt != null) {
+            Log.i(TAG, "${activeExt.displayName} 正在运行，拒绝启动华为 HiCar 有线（$kind）")
+            if (kind == StartKind.START) {
+                Toast.makeText(this, getString(R.string.extensions_notice_other_busy, activeExt.displayName), Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         if (kind == StartKind.PLUGGED) {
             // 插线优先，但手机已经连着无线（正在连、投屏中）时不管插线：多半是在充电。
             if (wireless.phoneOnWireless) {
@@ -695,9 +703,20 @@ private fun AppRoot(
         if (screen == Screen.SETTINGS) closeSettings() else screen = Screen.HOME
     }
 
-    val wirelessActions = remember(wirelessStart, wireless, openSettings, wirelessProjecting) {
+    val wirelessActions = remember(wirelessStart, wireless, registry, openSettings, wirelessProjecting, context) {
         WirelessActions(
-            onStart = wirelessStart::start,
+            onStart = {
+                val activeExt = registry.activeExtensionProtocol()
+                if (activeExt != null) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.extensions_notice_other_busy, activeExt.displayName),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } else {
+                    wirelessStart.start()
+                }
+            },
             onStop = wireless::stop,
             onShowProjection = {
                 if (wirelessProjecting) {

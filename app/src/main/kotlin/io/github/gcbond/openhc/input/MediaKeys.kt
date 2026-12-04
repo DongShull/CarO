@@ -138,6 +138,7 @@ object MediaKeys {
                     "${if (doubleVoice) "(双击)" else ""}${if (voiceLongOnly) "(仅长按)" else ""}，" +
                     "通话键=${yesNo(callOn)}，自定义映射=${bindings.size}项",
             )
+            updateSession("配置更新")
         }
     }
 
@@ -319,10 +320,10 @@ object MediaKeys {
             ?.takeIf { it.isNotBlank() }
             ?: WheelKey.UNKNOWN_DEVICE
 
-    /** 媒体按钮会话只在「按键就绪」且「替手机拿着媒体焦点」时存在。 */
+    /** 投屏期间只要按键就绪且开启了媒体键转发，就持续保持媒体按钮会话活跃（暂停或未开歌时按方向盘也能直接起播/切歌）。 */
     private fun updateSession(why: String) {
         val current = target
-        val want = current != null && current.keysReady && current.mediaFocus
+        val want = current != null && current.keysReady && forwarder.mediaKeysEnabled
         val open = session
         if (want && open == null) {
             val context = appContext ?: return
@@ -332,11 +333,11 @@ object MediaKeys {
                 Log.w(TAG, "建媒体按钮会话失败（${e.javaClass.simpleName}：${e.message}），只能在投屏页前台时转键")
                 null
             }
-            if (session != null) Log.i(TAG, "建媒体按钮会话（$why）：不在前台时按方向盘也转给手机")
+            if (session != null) Log.i(TAG, "建媒体按钮会话（$why）：投屏期间暂停或退到后台时按方向盘也转给手机")
         } else if (!want && open != null) {
             open.close()
             session = null
-            Log.i(TAG, "关媒体按钮会话（$why）：不在前台时方向盘键交还车机")
+            Log.i(TAG, "关媒体按钮会话（$why）：投屏结束或关闭媒体键，方向盘键交还车机")
         }
     }
 

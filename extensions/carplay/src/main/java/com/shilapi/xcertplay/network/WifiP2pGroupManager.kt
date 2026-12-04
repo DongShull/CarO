@@ -748,8 +748,26 @@ class WifiP2pGroupManager(
     /** Returns false only when Wi-Fi is on and reports no 5 GHz band; it also reads false while Wi-Fi is off. */
     private fun checkPrerequisites(station: Station): Boolean {
         val wifi = appContext.getSystemService(WifiManager::class.java)
+        var wifiEnabled = runCatching { wifi?.isWifiEnabled }.getOrNull()
+        // 切换出 HiCar 本地热点后，比亚迪等车机 Wi-Fi 往往需要 1～4 秒才能重新恢复开启；短暂等待并尝试唤醒后再判定失败。
+        if (wifi != null && wifiEnabled == false) {
+            val waitStart = System.nanoTime()
+            runCatching {
+                @Suppress("DEPRECATION")
+                wifi.isWifiEnabled = true
+            }
+            val waitDeadline = deadlineAfter(WIFI_RECOVERY_WAIT_MILLIS)
+            while (wifiEnabled == false && remainingNanos(waitDeadline) > 0L) {
+                synchronized(stateLock) {
+                    if (closed || startAttempt?.stopped == true) break
+                    waitNanos(minOf(TimeUnit.MILLISECONDS.toNanos(WIFI_RECOVERY_POLL_MILLIS), remainingNanos(waitDeadline)))
+                }
+                wifiEnabled = runCatching { wifi.isWifiEnabled }.getOrNull()
+            }
+            val waitedMs = (System.nanoTime() - waitStart) / NANOS_PER_MILLISECOND
+            diagnostic("Wi-Fi P2P preflight waited=${waitedMs}ms wifiEnabledAfterWait=$wifiEnabled")
+        }
         val fiveGhzSupported = runCatching { wifi?.is5GHzBandSupported }.getOrNull()
-        val wifiEnabled = runCatching { wifi?.isWifiEnabled }.getOrNull()
         val locationEnabled = runCatching {
             appContext.getSystemService(LocationManager::class.java)?.isLocationEnabledCompat()
         }.getOrNull()
@@ -963,6 +981,8 @@ class WifiP2pGroupManager(
         const val TAG = "xcertplay-usb"
         const val NANOS_PER_MILLISECOND = 1_000_000L
         const val REMOVE_GROUP_TIMEOUT_MILLIS = 2_000L
+        const val WIFI_RECOVERY_WAIT_MILLIS = 5_000L
+        const val WIFI_RECOVERY_POLL_MILLIS = 250L
         const val UNKNOWN_CHANNEL = 0
         val REQUEST_POLL_NANOS: Long = TimeUnit.MILLISECONDS.toNanos(500)
         const val TOKEN_ALPHABET =

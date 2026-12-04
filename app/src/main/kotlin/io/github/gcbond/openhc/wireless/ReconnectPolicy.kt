@@ -20,6 +20,9 @@ enum class AutoHold {
     /** 有线连接在进行。 */
     WIRED_ACTIVE,
 
+    /** 其他投屏协议（例如 CarPlay）正在工作：暂停 HiCar 自动连接，避免互相踢出。 */
+    OTHER_PROTOCOL_ACTIVE,
+
     /** 车机系统是安卓 8.0 以下，没有本地热点：用不了无线连接。 */
     HOTSPOT_UNSUPPORTED,
 
@@ -68,6 +71,8 @@ internal object ReconnectPolicy {
         val enabled: Boolean,
         val wiredOnly: Boolean = false,
         val wiredActive: Boolean = false,
+        /** 其他投屏协议（如 CarPlay）正在连接或投屏。 */
+        val otherProtocolActive: Boolean = false,
         /** 系统能开本地热点（安卓 8.0 起）。 */
         val hotspotSupported: Boolean = true,
         val identityLoaded: Boolean = true,
@@ -84,6 +89,7 @@ internal object ReconnectPolicy {
         c.wiredOnly -> AutoHold.WIRED_ONLY
         !c.enabled -> AutoHold.DISABLED
         c.wiredActive -> AutoHold.WIRED_ACTIVE
+        c.otherProtocolActive -> AutoHold.OTHER_PROTOCOL_ACTIVE
         !c.hotspotSupported -> AutoHold.HOTSPOT_UNSUPPORTED
         !c.identityLoaded -> AutoHold.IDENTITY_MISSING
         !c.bluetoothAddressKnown -> AutoHold.BLUETOOTH_ADDRESS_MISSING
@@ -182,15 +188,17 @@ internal class ReconnectTriggers(
     }
 
     /**
-     * 一次连接结束（不论扫码还是车机拨的）：用户停的，这次蓝牙连接里回到界面不再拨；投屏过、不是用户停的，重新计次（回到界面会再拨）；
-     * 拨号没成不改。
+     * 一次连接结束（不论扫码还是车机拨的）：用户停的，这次蓝牙连接里回到界面不再拨，且按 [nowMillis] 记入完整冷却
+     * （避免退出时恢复车机蓝牙音乐触发的 ACL_CONNECTED 回弹在 1～3 秒内立刻把 HiCar 重新拉起）；
+     * 投屏过、不是用户停的，重新计次（回到界面会再拨）；拨号没成不改。
      */
-    fun onSessionEnded(address: String, projected: Boolean, stoppedByUser: Boolean) {
+    fun onSessionEnded(address: String, projected: Boolean, stoppedByUser: Boolean, nowMillis: Long = 0L) {
         val key = key(address)
         when {
             stoppedByUser -> {
                 dialedThisConnection += key
                 fastRecoveryUsed += key
+                if (nowMillis > 0L) lastDialAt[key] = nowMillis
             }
             projected -> {
                 dialedThisConnection.remove(key)

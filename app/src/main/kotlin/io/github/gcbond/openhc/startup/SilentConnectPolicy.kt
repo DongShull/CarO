@@ -122,6 +122,7 @@ object SilentConnectPolicy {
             s.wirelessWaiting -> SilentCheck.WAITING
             s.wirelessHold == null -> if (deadlineReached) SilentCheck.OPEN_UI else SilentCheck.PENDING
             s.wirelessHold == AutoHold.READY -> SilentCheck.STANDBY
+            s.wirelessHold == AutoHold.OTHER_PROTOCOL_ACTIVE -> SilentCheck.STANDBY
             s.wirelessHold == AutoHold.BLUETOOTH_OFF -> if (deadlineReached) SilentCheck.STANDBY else SilentCheck.PENDING
             s.wirelessHold == AutoHold.HOTSPOT_UNSUPPORTED -> SilentCheck.WIRED_INSTEAD
             else -> SilentCheck.OPEN_UI
