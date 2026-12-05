@@ -104,6 +104,8 @@ class UsbSocketRunner(
          * 一帧一块，投屏满速约 60 帧/秒，128 块相当于 2 秒的余量。
          */
         val maxQueuedBlocks: Int = 128,
+        /** 关键线程（USB 接收、协议编排、USB 发送）启动时的可选回调（例如提升安卓线程优先级）。 */
+        val onThreadStart: (String) -> Unit = {},
         /** 协议线程结束时回调（由调用方切回自己的线程收尾）。 */
         val onTerminated: () -> Unit = {},
     )
@@ -195,16 +197,19 @@ class UsbSocketRunner(
         }
         val receiver = Thread({ receiveLoop() }, "${options.threadName}-usb")
         receiver.isDaemon = true
+        receiver.priority = Thread.MAX_PRIORITY
         receiveThread = receiver
         receiver.start()
 
         val protocol = Thread({ runLoop() }, options.threadName)
         protocol.isDaemon = true
+        protocol.priority = Thread.MAX_PRIORITY
         loopThread = protocol
         protocol.start()
 
         val sender = Thread({ sendLoop() }, "${options.threadName}-send")
         sender.isDaemon = true
+        sender.priority = Thread.MAX_PRIORITY
         sendThread = sender
         sender.start()
     }
@@ -259,6 +264,7 @@ class UsbSocketRunner(
 
     /** 从 USB 读 NTB，拆出以太网帧投给协议线程。 */
     private fun receiveLoop() {
+        runCatching { options.onThreadStart(Thread.currentThread().name) }
         val buffer = ByteArray(link.receiveSize)
         val sink = Ntb16.DatagramSink { frame, offset, length ->
             if (length <= 0) return@DatagramSink
@@ -343,6 +349,7 @@ class UsbSocketRunner(
     // ------------------------------------------------------------------ 协议线程
 
     private fun runLoop() {
+        runCatching { options.onThreadStart(Thread.currentThread().name) }
         try {
             execute(session.start(now()))
             while (!session.isEnded && running.get()) {

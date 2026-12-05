@@ -99,6 +99,9 @@ internal interface DmsdpLayer {
     /** 把车机昼夜模式同步给 HiCar 手机（module 1 / type 501）。 */
     fun sendDayNightMode(night: Boolean): List<DmsdpOutput> = emptyList()
 
+    /** 向 HiCar 手机发送专用语音唤醒指令（module 1 / type 2 DATA_TYPE_HOT_WORD）。 */
+    fun sendVoiceWakeup(start: Boolean = true): List<DmsdpOutput> = emptyList()
+
     /** 发送通用设备控制数据（如 HiCar 融合桌面扩展消息）。 */
     fun sendDeviceData(module: Long, type: Int, data: ByteArray): List<DmsdpOutput> = emptyList()
 }
@@ -114,6 +117,9 @@ internal interface HiSightLayer {
     fun feedRemoteControl(data: ByteArray, offset: Int, length: Int)
     fun onRemoteControlClosed(): List<HiSightOutput>
     fun sendInput(input: HiSightInput): List<HiSightOutput>
+    fun keepAlive(wallClockMillis: Long): List<HiSightOutput> = emptyList()
+    fun requestRecovery(wallClockMillis: Long): List<HiSightOutput> = emptyList()
+    fun requestBitrate(bitrateBps: Int, wallClockMillis: Long): List<HiSightOutput> = emptyList()
     fun shutdown(): List<HiSightOutput>
 }
 
@@ -158,6 +164,7 @@ internal class ProductionLayers(
                 session.sendMicAudio(data, offset, length, nowMillis)
             override fun sendAudioFocus(change: CarAudioFocus) = session.sendAudioFocus(change)
             override fun sendDayNightMode(night: Boolean) = session.sendDayNightMode(night)
+            override fun sendVoiceWakeup(start: Boolean) = session.sendVoiceWakeup(start)
             override fun sendDeviceData(module: Long, type: Int, data: ByteArray) =
                 session.sendDeviceData(module, type, data)
         }
@@ -178,6 +185,10 @@ internal class ProductionLayers(
                 receiver.feedRemoteControl(data, offset, length)
             override fun onRemoteControlClosed() = receiver.onRemoteControlClosed()
             override fun sendInput(input: HiSightInput) = receiver.sendInput(input)
+            override fun keepAlive(wallClockMillis: Long) = receiver.keepAlive(wallClockMillis)
+            override fun requestRecovery(wallClockMillis: Long) = receiver.requestRecovery(wallClockMillis)
+            override fun requestBitrate(bitrateBps: Int, wallClockMillis: Long) =
+                receiver.requestBitrate(bitrateBps, wallClockMillis)
             override fun shutdown() = receiver.shutdown()
         }
     }

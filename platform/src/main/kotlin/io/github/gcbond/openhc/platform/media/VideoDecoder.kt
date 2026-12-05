@@ -143,11 +143,11 @@ class VideoDecoder @JvmOverloads constructor(
          * 卡死判断（毫秒）：送进去的帧这么久不出帧，或者有帧要送、解码器这么久一个输入缓冲都不给。
          * 帧不会因为等输入缓冲被丢，关键帧（包括刚建好解码器后的第一帧）最多等这么久。
          */
-        val stallTimeoutMs: Long = 3000,
-        /** 缓存（见类注释）最多存多少字节。 */
-        val cacheMaxBytes: Int = 16 * 1024 * 1024,
+        val stallTimeoutMs: Long = 4500,
+        /** 缓存（见类注释）最多存多少字节（加大以扛住车机 AVM 全景等 1～2 秒短停顿补包洪峰）。 */
+        val cacheMaxBytes: Int = 24 * 1024 * 1024,
         /** 缓存最多存多少个访问单元。 */
-        val cacheMaxFrames: Int = 600,
+        val cacheMaxFrames: Int = 900,
         /**
          * 按屏幕刷新的节拍送显（类注释「上屏节拍」），false 是立即送显。运行中可以用 [VideoDecoder.framePacing] 切换。
          */

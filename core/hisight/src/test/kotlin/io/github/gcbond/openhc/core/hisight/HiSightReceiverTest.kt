@@ -405,4 +405,47 @@ class HiSightReceiverTest {
         assertFailsWith<IllegalArgumentException> { s.sendInput(HiSightInput.Key(HiSightInput.Key.Action.DOWN, 87, 0)) }
         s.shutdown()
     }
+
+    @Test
+    fun advisoryKeepAliveRecoveryAndBitratePreserveResolutionAndSurviveErrors() {
+        val phone = Phone()
+        val config = HiSightConfig(640, 480, 640, 480, 30, 160, bitrate = 9_000_000)
+        val s = session(config)
+        negotiate(s, phone, "RTP/AVP/TCP;unicast;server_port=5000")
+        s.onVideoConnected()
+        // PLAY 尚未被手机 200 接受前，主动保活/恢复/调码率均不发。
+        assertTrue(s.keepAlive(1000L).isEmpty())
+        assertTrue(s.requestRecovery(1000L).isEmpty())
+        assertTrue(s.requestBitrate(6_000_000, 1000L).isEmpty())
+
+        val accepted = s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 4\r\n\r\n"))
+        assertEquals(listOf(HiSightOutput.PlayAccepted), accepted)
+
+        // 1. 车机主动保活（CSeq 5）
+        val ka = s.keepAlive(2000L)
+        assertEquals(listOf("GET_PARAMETER * RTSP/1.0#5"), phone.read(ka))
+        assertTrue(s.keepAlive(2100L).isEmpty(), "已有待应答保活时不重复发送")
+        // 手机回 501 或非空正文也不应中断会话
+        val kaErr = s.feed(phone.frame("RTSP/1.0 501 Not Implemented\r\nCSeq: 5\r\n\r\n"))
+        assertTrue(kaErr.none { it is HiSightOutput.Ended })
+        assertTrue(kaErr.filterIsInstance<HiSightOutput.Note>().any { "KEEP_ALIVE" in it.text })
+
+        // 2. 断流恢复（发送 his_idr_request + PLAY，CSeq 6、7）
+        val rec = s.requestRecovery(3000L)
+        assertEquals(listOf("SET_PARAMETER * RTSP/1.0#6", "PLAY * RTSP/1.0#7"), phone.read(rec))
+        assertTrue(s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 6\r\n\r\n")).none { it is HiSightOutput.Ended })
+        assertTrue(s.feed(phone.frame("RTSP/1.0 400 Bad Request\r\nCSeq: 7\r\n\r\n")).none { it is HiSightOutput.Ended })
+
+        // 3. 拥塞纯码率调整（CSeq 8）：只改 bitrate，原协商分辨率 640x480@30 严格不变
+        val br = s.requestBitrate(5_400_000, 4000L)
+        val brSend = br.filterIsInstance<HiSightOutput.Send>().single()
+        val brDec = ControlFrameDecoder().apply { append(brSend.bytes, 0, brSend.bytes.size) }
+        val brPlain = String(phone.ctr.open(brDec.next()!!), Charsets.US_ASCII)
+        assertTrue("his_video_formats:" in brPlain, brPlain)
+        assertTrue("bitrate 5400000" in brPlain, brPlain)
+        assertTrue("width 640" in brPlain && "height 480" in brPlain && "fps 30" in brPlain, brPlain)
+        assertTrue(s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 8\r\n\r\n")).none { it is HiSightOutput.Ended })
+
+        s.shutdown()
+    }
 }

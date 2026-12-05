@@ -404,4 +404,26 @@ class ControlSessionTest {
             String(DmsdpMessage.encode("OPTIONS * DMSDP/1.0", listOf("A" to "1"), "xy".toByteArray())),
         )
     }
+
+    @Test
+    fun sendVoiceWakeupEncodesHotWordRecord() {
+        val plain = DmsdpSession(Synthetic.config(), Synthetic.KEY, SequenceRandom())
+        assertTrue(plain.sendVoiceWakeup(true).isEmpty(), "未加密前不发语音唤醒指令")
+
+        val (session, _) = encryptedSession()
+        val startFrame = session.sendVoiceWakeup(true).only<DmsdpAction.Send>().bytes
+        val startRecord = DeviceRecords.parseAll(phone.openControlFrame(startFrame)).single()
+        assertEquals(1L, startRecord.module)
+        assertEquals(DmsdpSession.TYPE_VOICE_HOT_WORD, startRecord.type)
+        val startJson = String(startRecord.data, Charsets.UTF_8)
+        assertTrue("\"wakeType\":\"buttonPress\"" in startJson, startJson)
+        assertTrue("\"intent\":\"startVoiceRecognize\"" in startJson, startJson)
+
+        val stopFrame = session.sendVoiceWakeup(false).only<DmsdpAction.Send>().bytes
+        val stopRecord = DeviceRecords.parseAll(phone.openControlFrame(stopFrame)).single()
+        assertEquals(1L, stopRecord.module)
+        assertEquals(DmsdpSession.TYPE_VOICE_HOT_WORD, stopRecord.type)
+        val stopJson = String(stopRecord.data, Charsets.UTF_8)
+        assertTrue("\"intent\":\"stopVoiceRecognize\"" in stopJson, stopJson)
+    }
 }

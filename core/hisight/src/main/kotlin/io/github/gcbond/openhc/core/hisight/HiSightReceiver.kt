@@ -64,6 +64,8 @@ class HiSightReceiver(
     private val decoder = ControlFrameDecoder()
     private val capabilities = Capabilities(config)
     private val pending = HashMap<Int, String>()
+    /** 车机在投屏期间发出的可选/建议性请求（保活、关键帧恢复、纯码率提示）：对端返回非 200 或带正文时不判协议错误。 */
+    private val advisoryPending = LinkedHashMap<Int, String>()
     private val carryOver = ArrayList<HiSightOutput>()
     private var started = false
     private var cryptoReady = false
@@ -75,6 +77,7 @@ class HiSightReceiver(
     private var videoConnected = false
     private var remoteConnected = false
     private var playRequested = false
+    private var playAccepted = false
     private var controlEof = false
     private var failed = false
 
@@ -234,6 +237,70 @@ class HiSightReceiver(
     }
 
     /**
+     * 投屏期间车机侧保活：发送空正文 `GET_PARAMETER` 保持 HiSight 控制信道活跃。
+     * 未就绪或已有待应答的保活请求时返回空列表；对端非 200 应答只记诊断日志，绝不断开会话。
+     */
+    fun keepAlive(wallClockMillis: Long): List<HiSightOutput> {
+        synchronized(controlLock) {
+            if (!isStreamingReadyLocked()) return emptyList()
+            if (KEEP_ALIVE in advisoryPending.values) return emptyList()
+            val cseq = nextCseq()
+            recordAdvisoryLocked(cseq, KEEP_ALIVE)
+            return listOf(sendControl(RtspTemplates.getParameterKeepAlive(cseq, date(wallClockMillis))))
+        }
+    }
+
+    /**
+     * 检测到视频长时间无输入（例如 AVM 全景拉高 SoC 负载导致断流）或解码器需要同步关键帧时，
+     * 主动通过 HiSight 控制通道发送关键帧刷新与续流提示，**绝不暂停或断开投屏**。
+     */
+    fun requestRecovery(wallClockMillis: Long): List<HiSightOutput> {
+        synchronized(controlLock) {
+            if (!isStreamingReadyLocked()) return emptyList()
+            val out = ArrayList<HiSightOutput>(3)
+            val idrCseq = nextCseq()
+            recordAdvisoryLocked(idrCseq, RECOVER_IDR)
+            out += sendControl(
+                RtspTemplates.setParameter(idrCseq, date(wallClockMillis), "his_idr_request: true\r\n"),
+            )
+            if (RECOVER_PLAY !in advisoryPending.values) {
+                val playCseq = nextCseq()
+                recordAdvisoryLocked(playCseq, RECOVER_PLAY)
+                out += sendControl(RtspTemplates.play(playCseq))
+            }
+            out += HiSightOutput.Note("投屏流输入中断或需同步关键帧，已发送 HiSight 关键帧与续流保活请求")
+            return out
+        }
+    }
+
+    /**
+     * 拥塞或 AVM 全景共存时的**纯码率提示**（严禁改变已协商的分辨率与帧率）。
+     * 通过 `SET_PARAMETER his_video_formats` 携带原分辨率/帧率与新 `bitrate`（bit/s），
+     * 属于建议性请求：即便手机不支持运行期调码率或返回非 200，也只记日志、不影响当前投屏。
+     */
+    fun requestBitrate(bitrateBps: Int, wallClockMillis: Long): List<HiSightOutput> {
+        require(bitrateBps > 0) { "bitrateBps 必须是正整数" }
+        synchronized(controlLock) {
+            if (!isStreamingReadyLocked()) return emptyList()
+            val sel = setup?.selection ?: return emptyList()
+            val items = ArrayList<String>(9)
+            items += "codecs 1"
+            items += "fps ${sel.fps}"
+            config.gop?.let { items += "gop $it" }
+            items += "bitrate $bitrateBps"
+            items += "dpi ${config.dpi}"
+            items += "scr-w ${config.screenWidth}"
+            items += "scr-h ${config.screenHeight}"
+            items += "width ${sel.width}"
+            items += "height ${sel.height}"
+            val body = "his_video_formats: ${items.joinToString(";")}\r\n"
+            val cseq = nextCseq()
+            recordAdvisoryLocked(cseq, BITRATE_HINT)
+            return listOf(sendControl(RtspTemplates.setParameter(cseq, date(wallClockMillis), body)))
+        }
+    }
+
+    /**
      * 本机结束会话：先补发出错前未交出的应答，再释放按下的输入，加密已协商且控制连接未断时发一次
      * TEARDOWN（不等手机确认），最后关闭全部连接。可重复调用，之后返回空列表。
      */
@@ -261,12 +328,22 @@ class HiSightReceiver(
     }
 
     private fun handleResponse(message: RtspMessage, out: MutableList<HiSightOutput>) {
+        val advisory = advisoryPending.remove(message.cseq)
+        if (advisory != null) {
+            if (message.firstLine != "RTSP/1.0 200 OK") {
+                out += HiSightOutput.Note("手机对车机主动请求 $advisory 返回 ${visible(message.firstLine)}，忽略并继续投屏")
+            }
+            return
+        }
         if (message.firstLine != "RTSP/1.0 200 OK" || message.body.isNotEmpty()) {
             throw MalformedMessageException("手机应答不是空正文的 200")
         }
         when (pending.remove(message.cseq) ?: throw MalformedMessageException("手机应答的 CSeq 对不上待应答的请求")) {
             SETUP -> handleSetupResponse(message, out)
-            PLAY -> out += HiSightOutput.PlayAccepted
+            PLAY -> {
+                playAccepted = true
+                out += HiSightOutput.PlayAccepted
+            }
         }
     }
 
@@ -474,6 +551,17 @@ class HiSightReceiver(
         return out
     }
 
+    private fun isStreamingReadyLocked(): Boolean =
+        cryptoReady && playAccepted && !ended && !failed && !controlEof
+
+    private fun recordAdvisoryLocked(cseq: Int, kind: String) {
+        advisoryPending[cseq] = kind
+        while (advisoryPending.size > MAX_ADVISORY_PENDING) {
+            val oldest = advisoryPending.keys.firstOrNull() ?: break
+            advisoryPending.remove(oldest)
+        }
+    }
+
     private fun nextCseq(): Int = ++lastCseq
 
     private fun date(wallClockMillis: Long) = RtspTemplates.date(wallClockMillis, timeZone)
@@ -518,6 +606,11 @@ class HiSightReceiver(
         const val OPTIONS = "OPTIONS"
         const val SETUP = "SETUP"
         const val PLAY = "PLAY"
+        const val KEEP_ALIVE = "KEEP_ALIVE"
+        const val RECOVER_IDR = "RECOVER_IDR"
+        const val RECOVER_PLAY = "RECOVER_PLAY"
+        const val BITRATE_HINT = "BITRATE_HINT"
+        const val MAX_ADVISORY_PENDING = 16
         const val NO_PORT = -1
     }
 }

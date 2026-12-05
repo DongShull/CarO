@@ -57,11 +57,35 @@ class MediaKeyForwarderTest {
     fun missingUpIsPatchedAndOrphanUpGoesBackToTheSystem() {
         val f = ready()
         f.onKey(88, true, 0, 10)
-        assertEquals(listOf("上88", "下88"), f.onKey(88, true, 0, 20).sent(), "上一次没抬起：先补抬起")
-        assertEquals(listOf("上88"), f.onKey(88, false, 0, 21).sent())
-        val orphan = f.onKey(88, false, 0, 22)
+        // 超过短间隔重复按下抑制阈值（默认 180ms）仍未抬起时，判定为上次丢了抬起，先补抬起再按下。
+        assertEquals(listOf("上88", "下88"), f.onKey(88, true, 0, 300).sent(), "上一次没抬起：先补抬起")
+        assertEquals(listOf("上88"), f.onKey(88, false, 0, 320).sent())
+        val orphan = f.onKey(88, false, 0, 340)
         assertFalse(orphan.handled, "按下给了系统的抬起交还系统")
         assertEquals(emptyList(), orphan.sent())
+    }
+
+    @Test
+    fun shortIntervalDownWithoutUpIsSuppressedAsAutoRepeat() {
+        val f = ready()
+        // 比亚迪长按不发 KEY_REPEAT（repeatCount 恒为 0），短阈值内连续收到同一键 ACTION_DOWN 视为自动重复。
+        assertEquals(listOf("下87"), f.onKey(87, true, 0, 1_000).sent())
+        val dup1 = f.onKey(87, true, 0, 1_080)
+        assertTrue(dup1.handled)
+        assertEquals(emptyList(), dup1.sent(), "80ms 内重复按下应按自动重复忽略")
+        val dup2 = f.onKey(87, true, 0, 1_160)
+        assertTrue(dup2.handled)
+        assertEquals(emptyList(), dup2.sent(), "连续短间隔按住期间继续抑制")
+        // 松手后补抬起一次，之后立即再次按下应正常转发。
+        assertEquals(listOf("上87"), f.onKey(87, false, 0, 1_200).sent())
+        assertEquals(listOf("下87"), f.onKey(87, true, 0, 1_250).sent())
+        assertEquals(listOf("上87"), f.onKey(87, false, 0, 1_280).sent())
+
+        // 阈值可配置：收窄为 150ms 时，150ms 边界之外按补抬起再按下处理。
+        f.repeatSuppressMillis = 150L
+        assertEquals(listOf("下88"), f.onKey(88, true, 0, 2_000).sent())
+        assertEquals(emptyList(), f.onKey(88, true, 0, 2_149).sent())
+        assertEquals(listOf("上88", "下88"), f.onKey(88, true, 0, 2_300).sent())
     }
 
     @Test

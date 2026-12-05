@@ -56,6 +56,8 @@ class SocketRunner(
         val threadName: String = "openhc-session",
         /** 执行器自己的诊断日志（不含收发的内容）。 */
         val log: (String) -> Unit = {},
+        /** 协议线程或关键网络读写线程启动时的可选回调（例如安卓侧提升线程调度优先级，防高负载饿死）。 */
+        val onThreadStart: (String) -> Unit = {},
         /** 执行器已彻底结束（全部资源与线程收尾完毕）后的可选通知回调，省去外部单独阻塞等待守护线程。 */
         val onTerminated: () -> Unit = {},
     ) {
@@ -382,6 +384,7 @@ class SocketRunner(
     // ---------------- 协议线程 ----------------
 
     private fun runLoop() {
+        runCatching { options.onThreadStart(Thread.currentThread().name) }
         try {
             execute(session.start(now()))
             drainImmediate()
@@ -531,8 +534,17 @@ class SocketRunner(
         try {
             socket.tcpNoDelay = true
             applySocketQos(socket, action.channel)
-            if (action.channel == SessionChannel.VIDEO && isDefaultBuffering()) {
-                socket.receiveBufferSize = VIDEO_SOCKET_RCVBUF_BYTES
+            if (isDefaultBuffering()) {
+                try {
+                    when (action.channel) {
+                        SessionChannel.VIDEO -> socket.receiveBufferSize = VIDEO_SOCKET_RCVBUF_BYTES
+                        SessionChannel.HISIGHT_CONTROL, SessionChannel.DMSDP_CONTROL ->
+                            socket.receiveBufferSize = CONTROL_TCP_RCVBUF_BYTES
+                        else -> Unit
+                    }
+                } catch (_: IOException) {
+                    // 个别平台不支持设接收缓冲时照常连接。
+                }
             }
         } catch (e: IOException) {
             // 个别平台不支持设套接字选项时照常连接。
@@ -802,10 +814,10 @@ class SocketRunner(
     private fun buffersFor(channel: SessionChannel): Int {
         if (!isDefaultBuffering()) return options.buffersPerConnection
         return when (channel) {
-            SessionChannel.VIDEO -> 8
-            SessionChannel.AUDIO -> 8
+            SessionChannel.VIDEO -> 24
+            SessionChannel.AUDIO -> 24
             SessionChannel.REMOTE_CONTROL, SessionChannel.MIC -> 1
-            else -> 2
+            else -> 4
         }
     }
 
@@ -822,7 +834,7 @@ class SocketRunner(
     private fun udpBuffersFor(channel: SessionChannel): Int {
         if (!isDefaultBuffering()) return options.buffersPerConnection
         return when (channel) {
-            SessionChannel.AUDIO -> 16
+            SessionChannel.AUDIO -> 32
             else -> buffersFor(channel)
         }
     }
@@ -898,35 +910,36 @@ class SocketRunner(
     }
 
     private fun newThread(channel: SessionChannel, id: Int, body: () -> Unit): Thread {
+        val critical = channel == SessionChannel.AUDIO ||
+            channel == SessionChannel.REMOTE_CONTROL ||
+            channel == SessionChannel.KEEPALIVE ||
+            channel == SessionChannel.DMSDP_CONTROL ||
+            channel == SessionChannel.HISIGHT_CONTROL ||
+            channel == SessionChannel.VIDEO
+        val name = "${options.threadName}-${channel.name.lowercase()}-$id"
         val thread = Thread(
             {
+                if (critical) runCatching { options.onThreadStart(name) }
                 try {
                     body()
                 } finally {
                     synchronized(lock) { threads.remove(Thread.currentThread()) }
                 }
             },
-            "${options.threadName}-${channel.name.lowercase()}-$id",
+            name,
         )
         thread.isDaemon = true
-        when (channel) {
-            SessionChannel.AUDIO,
-            SessionChannel.REMOTE_CONTROL,
-            SessionChannel.KEEPALIVE,
-            SessionChannel.DMSDP_CONTROL,
-            SessionChannel.VIDEO,
-            -> thread.priority = Thread.MAX_PRIORITY
-            else -> Unit
-        }
+        if (critical) thread.priority = Thread.MAX_PRIORITY
         return thread
     }
 
     private companion object {
         const val DEFAULT_READ_BUFFER_BYTES = 64 * 1024
         const val DEFAULT_BUFFERS_PER_CONN = 2
-        const val VIDEO_SOCKET_RCVBUF_BYTES = 512 * 1024
-        const val AUDIO_TCP_RCVBUF_BYTES = 256 * 1024
-        const val AUDIO_UDP_RCVBUF_BYTES = 512 * 1024
+        const val VIDEO_SOCKET_RCVBUF_BYTES = 2 * 1024 * 1024
+        const val AUDIO_TCP_RCVBUF_BYTES = 1024 * 1024
+        const val AUDIO_UDP_RCVBUF_BYTES = 1024 * 1024
+        const val CONTROL_TCP_RCVBUF_BYTES = 256 * 1024
         const val MAX_QUEUED_WRITES = 128
         const val REMOTE_CONTROL_QUEUED_WRITES = 256
         const val WRITE_COALESCE_BYTES = 8 * 1024

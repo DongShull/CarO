@@ -56,6 +56,7 @@ class MediaKeyForwarder {
             field = value
             if (!value) {
                 pressed.clear()
+                lastDownAt.clear()
                 recent.clear()
                 lastBydVoiceDownAt = Long.MIN_VALUE
                 doubleVoice.reset()
@@ -84,7 +85,15 @@ class MediaKeyForwarder {
     /** 车主自定义学习的物理按键映射（HiCar 与 CarPlay 共用，优先级高于默认键码归一化）。 */
     var customBindings: Map<WheelAction, WheelKey> = emptyMap()
 
+    /**
+     * 同一键在未收到配对 ACTION_UP 的情况下，短时间内（默认 [DEFAULT_REPEAT_SUPPRESS_MS]）再次收到 repeatCount=0
+     * 的 ACTION_DOWN 视为长按自动重复（比亚迪等车机长按物理键不产生 KEY_REPEAT，而是连发 repeatCount=0 的按下）。
+     * 设为 0 可关闭该抑制。
+     */
+    var repeatSuppressMillis: Long = DEFAULT_REPEAT_SUPPRESS_MS
+
     private val pressed = LinkedHashSet<Int>()
+    private val lastDownAt = HashMap<Int, Long>()
     private val doubleVoice = DoubleVoiceDetector()
 
     /** 最近处理过的按键事件，用来认出从两个入口各来一次的同一个事件。 */
@@ -164,6 +173,16 @@ class MediaKeyForwarder {
         while (recent.size > RECENT_EVENTS) recent.removeFirst()
         if (down) {
             if (repeatCount > 0) return Result(true, emptyList(), "自动重复，不转")
+            if (repeatSuppressMillis > 0L && keyCode in pressed) {
+                val prevDown = lastDownAt[keyCode]
+                if (prevDown != null) {
+                    val delta = eventTime - prevDown
+                    if (delta in 0L until repeatSuppressMillis) {
+                        lastDownAt[keyCode] = eventTime
+                        return Result(true, emptyList(), "短间隔重复按下（${delta}ms），按自动重复忽略")
+                    }
+                }
+            }
             if (customAction == null && rawKeyCode in BYD_VOICE_KEY_CODES) {
                 val delta = eventTime - lastBydVoiceDownAt
                 if (lastBydVoiceDownAt != Long.MIN_VALUE && delta in 0L until BYD_VOICE_DEDUP_MS) {
@@ -175,9 +194,11 @@ class MediaKeyForwarder {
             if (keyCode in pressed) keys += key(HiSightInput.Key.Action.UP, keyCode)
             keys += key(HiSightInput.Key.Action.DOWN, keyCode)
             pressed += keyCode
+            lastDownAt[keyCode] = eventTime
             val suffix = if (customAction != null) "（自定义映射→${customAction.title}）" else ""
             return Result(true, keys, (if (keys.size == 2) "上一次没抬起，先补抬起" else "转发") + suffix)
         }
+        lastDownAt.remove(keyCode)
         if (!pressed.remove(keyCode)) return Result(false, emptyList(), "没转过它的按下，交还系统")
         return Result(true, listOf(key(HiSightInput.Key.Action.UP, keyCode)), "转发")
     }
@@ -278,6 +299,9 @@ class MediaKeyForwarder {
         private const val KEYCODE_STOP_ALIAS = KEYCODE_MEDIA_STOP
         private const val RECENT_EVENTS = 8
         private const val BYD_VOICE_DEDUP_MS = 1_500L
+
+        /** 无 KEY_REPEAT 车机长按重复按下抑制默认阈值（毫秒），与 [BYD_VOICE_DEDUP_MS] 并列。 */
+        const val DEFAULT_REPEAT_SUPPRESS_MS = 180L
 
         /** 日志里的键名，例如「下一首(87)」「语音助手(231)」。 */
         fun label(keyCode: Int): String {

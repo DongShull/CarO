@@ -56,14 +56,15 @@ internal class AudioOutput(
     private val tuning: AudioTuning = prefs.playbackTuning()
 
     /**
-     * 播视频时的音乐参数（中等厚度）：兼顾音画同步和不断音，不申请低延迟输出避免抢占视频解码 CPU。
+     * 播视频时的音乐参数（抗高负载短断流厚度）：兼顾音画同步与 AVM 全景 1～2 秒高负载抖动抗欠载，
+     * 保持中等起播水位同时把削峰上限放宽到 2000ms，不申请低延迟输出避免抢占视频解码 CPU。
      */
     private val videoTuning: AudioTuning = prefs.playbackTuning().let {
         AudioTuning(
-            startMillis = 250,
-            targetMillis = 350,
-            maxMillis = 800,
-            trackMillis = 150,
+            startMillis = 320,
+            targetMillis = 480,
+            maxMillis = 2_000,
+            trackMillis = 200,
             startWindowMillis = 0,
             trimHoldMillis = 600_000,
             extraDelayMillis = it.extraDelayMillis,
@@ -527,11 +528,11 @@ internal class AudioOutput(
         /** 每一路每这么多包记一行统计（媒体 AAC 约 10 秒）。 */
         const val STATS_EVERY = 500L
 
-        /** 无线时音乐和导航多攒的毫秒数：车机扫描 WiFi 时投屏信道一次停 0.1～0.3 秒，留点余量。 */
-        const val WIRELESS_CUSHION_MILLIS = 300
+        /** 无线时音乐和导航多攒的毫秒数：吸收车机扫描 WiFi 与全景/高负载瞬时抖动，留出更稳妥的抗欠载余量。 */
+        const val WIRELESS_CUSHION_MILLIS = 350
 
-        /** 无线时额外增加的硬上限突发裕量：将硬上限相对削峰目标的余量从 200ms 扩到 450ms，吸收 2.4 GHz 补包洪峰不反复丢音。 */
-        const val WIRELESS_EXTRA_HEADROOM_MILLIS = 250
+        /** 无线时额外增加的硬上限突发裕量：撑过 1～2 秒高负载短停顿及随后的补包洪峰，不反复欠载丢音。 */
+        const val WIRELESS_EXTRA_HEADROOM_MILLIS = 1_200
 
         /** 控制连接上的声音这么久之内收到过，就算还在放。 */
         private const val CONTROL_AUDIO_ACTIVE_MS = 1_500L

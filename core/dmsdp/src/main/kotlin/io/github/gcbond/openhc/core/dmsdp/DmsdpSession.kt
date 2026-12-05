@@ -326,6 +326,25 @@ class DmsdpSession(
         return out.list
     }
 
+    /**
+     * 向 HiCar 手机发送专用语音唤醒指令（DMSDP 控制通道 module 1 / type 2 `DATA_TYPE_HOT_WORD`，
+     * 物理按键触发 `wakeType=buttonPress`、`intent=startVoiceRecognize|stopVoiceRecognize`）。
+     * 鸿蒙手机端不响应通用 UIBC 231 按键包，须走本专用控制指令唤醒小艺；未加密或会话已结束时返回空列表。
+     */
+    fun sendVoiceWakeup(start: Boolean = true): List<DmsdpOutput> {
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val intent = if (start) "startVoiceRecognize" else "stopVoiceRecognize"
+        val payload = (
+            """{"frontEndInfo":{"wakeType":"buttonPress","intent":"$intent",""" +
+                """"car":{"micNumber":1,"speakerNumber":2},""" +
+                """"centralControl":{"vendorName":"OpenHC","version":"1.0.0"},""" +
+                """"voice":{"vendorName":"OpenHC","version":"1.0.0","infoToVendorCloud":"HicarManager"}}}"""
+            ).toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_VOICE_HOT_WORD, payload, out)
+        return out.list
+    }
+
     // ---------------- 文件分享（需要配置 [DmsdpConfig.fileShare]）----------------
 
     /** 接受 [DmsdpEvent.FileOffered]：回手机 102，之后文件内容以事件交出。过期或已处理的请求忽略。 */
@@ -721,6 +740,8 @@ class DmsdpSession(
         /** 文件分享等管理消息：设备记录 module 1 / type 17。 */
         const val MODULE_MANAGEMENT = 1L
         const val TYPE_MANAGEMENT = 17
+        /** 车机语音唤醒热词/按键指令：设备记录 module 1 / type 2（DATA_TYPE_HOT_WORD）。 */
+        const val TYPE_VOICE_HOT_WORD = 2
         const val TYPE_DAY_NIGHT_MODE = 501
         const val TYPE_MEDIA_METADATA = 507
 

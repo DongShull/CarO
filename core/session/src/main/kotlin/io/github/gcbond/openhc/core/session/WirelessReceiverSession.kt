@@ -551,11 +551,32 @@ class WirelessReceiverSession internal constructor(
         return w.sendDayNightMode(night).map { WirelessOutput.Common(it) }
     }
 
+    /** 向 HiCar 手机发送专用语音唤醒指令，规则同 [ReceiverSession.sendVoiceWakeup]；WiFi 阶段之前返回空列表。 */
+    fun sendVoiceWakeup(start: Boolean = true): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendVoiceWakeup(start).map { WirelessOutput.Common(it) }
+    }
+
     /** 发送通用设备控制数据（如 HiCar 融合桌面通道）。 */
     fun sendDeviceData(module: Long, type: Int, data: ByteArray): List<WirelessOutput> {
         if (ended) return emptyList()
         val w = wired ?: return emptyList()
         return w.sendDeviceData(module, type, data).map { WirelessOutput.Common(it) }
+    }
+
+    /** 请求 HiSight 投屏通道发送关键帧刷新与续流提示，规则同 [ReceiverSession.requestVideoRecovery]。 */
+    fun requestVideoRecovery(nowMillis: Long): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.requestVideoRecovery(nowMillis).map { WirelessOutput.Common(it) }
+    }
+
+    /** 拥塞/全景共存时的纯码率提示（bit/s，绝不改变分辨率），规则同 [ReceiverSession.requestVideoBitrate]。 */
+    fun requestVideoBitrate(bitrateBps: Int): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.requestVideoBitrate(bitrateBps).map { WirelessOutput.Common(it) }
     }
 
     // ---------------- 蓝牙控制通道 ----------------

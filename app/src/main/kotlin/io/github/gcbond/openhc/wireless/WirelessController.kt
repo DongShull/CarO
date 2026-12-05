@@ -18,6 +18,7 @@ import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.audio.AudioOutput
 import io.github.gcbond.openhc.audio.MicInput
 import io.github.gcbond.openhc.audio.MicPermission
+import io.github.gcbond.openhc.byd.BydPanoramaMonitor
 import io.github.gcbond.openhc.connection.BluetoothAddressPolicy
 import io.github.gcbond.openhc.connection.BluetoothSource
 import io.github.gcbond.openhc.connection.CarHome
@@ -47,7 +48,10 @@ import io.github.gcbond.openhc.platform.bluetooth.CarBluetoothMusicDrop
 import io.github.gcbond.openhc.platform.bluetooth.RfcommClient
 import io.github.gcbond.openhc.platform.bluetooth.RfcommServer
 import io.github.gcbond.openhc.platform.log.Log
+import io.github.gcbond.openhc.platform.media.CongestionBitrateController
+import io.github.gcbond.openhc.platform.media.ThreadBoost
 import io.github.gcbond.openhc.platform.media.VideoDecoder
+import io.github.gcbond.openhc.platform.media.VideoStats
 import io.github.gcbond.openhc.platform.wifi.CarHotspot
 import io.github.gcbond.openhc.platform.wifi.CarHotspotSettings
 import io.github.gcbond.openhc.platform.wifi.CarHotspotSwitch
@@ -263,6 +267,9 @@ class WirelessController(
     /** 发触摸用，主线程读。 */
     @Volatile
     private var inputTarget: Attempt? = null
+
+    /** 比亚迪 AVM 全景状态轻量探测（只读，绝不暂停投屏，仅作纯码率自适应辅助信号）。 */
+    private val panoramaMonitor = BydPanoramaMonitor(app)
 
     // ---------------------------------------------------------------- 对外操作（任意线程）
 
@@ -1136,10 +1143,16 @@ class WirelessController(
         val sink = ForwardingSink()
         val startedAt = SystemClock.elapsedRealtime()
 
-        /** 车机媒体键的去处（[MediaKeys]）：按键在主线程上转进来，投到协议线程上经桥接发给手机。 */
-        val keys = MediaKeys.Target("无线 #$id") { key ->
-            if (!tearingDown) runner.submit { MediaKeys.sendNow("无线 #$id", key, bridge::sendInput) }
-        }
+        /** 车机媒体键的去处（[MediaKeys]）：按键在主线程上转进来，投到协议线程上经桥接发给手机；语音唤醒走 HiCar 专用指令。 */
+        val keys = MediaKeys.Target(
+            label = "无线 #$id",
+            send = { key ->
+                if (!tearingDown) runner.submit { MediaKeys.sendNow("无线 #$id", key, bridge::sendInput) }
+            },
+            wakeVoice = {
+                if (!tearingDown) runner.submit { MediaKeys.sendVoiceWakeupNow("无线 #$id") { bridge.sendVoiceWakeup(true) } }
+            },
+        )
         val mediaKeysDeclared = config.mediaKeyInput
 
         /**
@@ -1198,10 +1211,14 @@ class WirelessController(
             SocketRunner.Options(
                 threadName = "OpenHC-Wireless-$id",
                 log = { Log.i(TAG, "[$id] 执行器：$it") },
+                onThreadStart = { ThreadBoost.boostNetworkThread(it) },
                 onTerminated = { post { onRunnerTerminated(this) } },
             ),
         )
         val videoOptions: VideoDecoder.Options = io.github.gcbond.openhc.settings.VideoPreferences(app).decoderOptions()
+        val bitrateController = CongestionBitrateController(
+            config.display.bitrate ?: CongestionBitrateController.DEFAULT_FULL_BITRATE_BPS,
+        )
         val causes = WirelessEndTracker()
         var touchNegotiated = false
         var keyNegotiated = false
@@ -1379,6 +1396,33 @@ class WirelessController(
     private inner class DecoderListener(private val attemptId: Int) : VideoDecoder.Listener {
         override fun onVideoSizeChanged(width: Int, height: Int) {
             post { if (attempt?.id == attemptId) apply(WirelessSignal.VideoSize(width, height)) }
+        }
+
+        override fun onStats(stats: VideoStats) {
+            val current = inputTarget ?: return
+            if (current.id != attemptId || current.tearingDown || current.finished) return
+            val panoActive = panoramaMonitor.isPanoramaActive()
+            val decision = current.bitrateController.onStats(
+                inputFps = stats.inputFps,
+                waitingForInput = stats.waitingForInput,
+                maxArrivalJitterMs = stats.maxArrivalJitterMs,
+                panoramaActive = panoActive,
+                nowMillis = SystemClock.elapsedRealtime(),
+            )
+            val targetBitrate = decision.targetBitrateBps ?: return
+            Log.i(TAG, "[$attemptId] ${decision.reason}")
+            current.runner.submit {
+                runCatching { current.bridge.requestVideoBitrate(targetBitrate) }.getOrElse { emptyList() }
+            }
+        }
+
+        override fun onKeyFrameNeeded(reason: VideoDecoder.ResyncReason) {
+            val current = inputTarget ?: return
+            if (current.id != attemptId || current.tearingDown || current.finished) return
+            Log.i(TAG, "[$attemptId] 解码器请求关键帧同步（$reason），向手机发送 HiSight 恢复提示")
+            current.runner.submit { now ->
+                runCatching { current.bridge.requestVideoRecovery(now) }.getOrElse { emptyList() }
+            }
         }
 
         override fun onDecoderUnavailable(detail: String) {

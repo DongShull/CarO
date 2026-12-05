@@ -29,8 +29,15 @@ import io.github.gcbond.openhc.settings.MediaKeyPreferences
 object MediaKeys {
     private const val TAG = "OpenHC-Keys"
 
-    /** 一次投屏连接：[label] 用于日志，[send] 把按键投给当前活跃协议（主线程上调用，不阻塞）。 */
-    class Target(val label: String, val send: (HiSightInput.Key) -> Unit) {
+    /**
+     * 一次投屏连接：[label] 用于日志，[send] 把通用按键投给当前活跃协议（主线程上调用，不阻塞）；
+     * [wakeVoice] 非空时（HiCar 通道）语音助手唤醒改走协议专用语音指令，为空时（CarPlay 通道）保留 231 按键包。
+     */
+    class Target(
+        val label: String,
+        val wakeVoice: (() -> Unit)? = null,
+        val send: (HiSightInput.Key) -> Unit,
+    ) {
         internal var keysReady = false
         internal var mediaFocus = false
         internal var retired = false
@@ -215,6 +222,23 @@ object MediaKeys {
         }
     }
 
+    /** 协议线程上向 HiCar 发送专用语音唤醒指令（DMSDP module=1 / type=2），并记录写出字节数。 */
+    fun sendVoiceWakeupNow(label: String, send: () -> List<SessionOutput>): List<SessionOutput> {
+        return try {
+            val outputs = send()
+            val bytes = outputs.sumOf { (it as? SessionAction.Write)?.bytes?.size ?: 0 }
+            if (bytes > 0) {
+                Log.i(TAG, "（$label）HiCar 专用语音指令写出成功（DMSDP module=1/type=2 唤醒小艺），$bytes 字节")
+            } else {
+                Log.w(TAG, "（$label）HiCar 专用语音指令未发出：DMSDP 控制通道未加密或会话已结束")
+            }
+            outputs
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "（$label）HiCar 专用语音指令发送失败：${e.message}")
+            emptyList()
+        }
+    }
+
     /** 主界面收到的按键（主线程，在交给界面之前）。学习模式或命中转发时吃掉事件。 */
     fun onWindowKey(event: KeyEvent): Boolean {
         if (tryCaptureForLearning(event)) return true
@@ -294,9 +318,15 @@ object MediaKeys {
             pendingVoiceRunnable = null
             val current = target ?: return@Runnable
             if (!forwarder.ready || !forwarder.voiceKeysEnabled) return@Runnable
-            Log.i(TAG, "双击语音键延迟到点，唤醒手机语音助手（${current.label}）")
-            current.send(HiSightInput.Key(HiSightInput.Key.Action.DOWN, MediaKeyForwarder.KEYCODE_VOICE_ASSIST, 0))
-            current.send(HiSightInput.Key(HiSightInput.Key.Action.UP, MediaKeyForwarder.KEYCODE_VOICE_ASSIST, 0))
+            val dedicatedWake = current.wakeVoice
+            if (dedicatedWake != null) {
+                Log.i(TAG, "双击语音键延迟到点，发送 HiCar 专用语音指令唤醒小艺（${current.label}）")
+                dedicatedWake.invoke()
+            } else {
+                Log.i(TAG, "双击语音键延迟到点，发送 CarPlay 按键包唤醒 Siri（${current.label}，231 DOWN/UP）")
+                current.send(HiSightInput.Key(HiSightInput.Key.Action.DOWN, MediaKeyForwarder.KEYCODE_VOICE_ASSIST, 0))
+                current.send(HiSightInput.Key(HiSightInput.Key.Action.UP, MediaKeyForwarder.KEYCODE_VOICE_ASSIST, 0))
+            }
         }
         pendingVoiceRunnable = task
         main.postDelayed(task, DoubleVoiceDetector.TRIGGER_DELAY_MS)
@@ -305,11 +335,20 @@ object MediaKeys {
     private fun deliver(result: MediaKeyForwarder.Result) {
         if (result.keys.isEmpty()) return
         val current = target ?: return
+        val dedicatedWake = current.wakeVoice
         for (key in result.keys) {
+            if (key.keyCode in MediaKeyForwarder.VOICE_KEY_CODES && dedicatedWake != null) {
+                if (key.action == HiSightInput.Key.Action.DOWN) {
+                    Log.i(TAG, "发给手机（${current.label}）：HiCar 专用语音指令（唤醒小艺，替代通用 231 按键包）")
+                    dedicatedWake.invoke()
+                }
+                continue
+            }
+            val channelTag = if (dedicatedWake == null) "CarPlay 按键包" else "通用按键包"
             Log.i(
                 TAG,
-                "发给手机（${current.label}）：${if (key.action == HiSightInput.Key.Action.DOWN) "按下" else "抬起"} " +
-                    MediaKeyForwarder.label(key.keyCode),
+                "发给手机（${current.label}）：$channelTag（${if (key.action == HiSightInput.Key.Action.DOWN) "按下" else "抬起"} " +
+                    "${MediaKeyForwarder.label(key.keyCode)}）",
             )
             current.send(key)
         }

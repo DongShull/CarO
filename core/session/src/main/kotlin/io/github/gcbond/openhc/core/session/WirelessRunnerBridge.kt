@@ -95,9 +95,20 @@ class WirelessRunnerBridge(
     /** 把车机昼夜模式同步给 HiCar 手机，见 [WirelessReceiverSession.sendDayNightMode]；在协议线程上调用。 */
     fun sendDayNightMode(night: Boolean): List<SessionOutput> = route(session.sendDayNightMode(night))
 
+    /** 向 HiCar 手机发送专用语音唤醒指令，见 [WirelessReceiverSession.sendVoiceWakeup]；在协议线程上调用。 */
+    fun sendVoiceWakeup(start: Boolean = true): List<SessionOutput> = route(session.sendVoiceWakeup(start))
+
     /** 发送通用设备控制数据（如 HiCar 融合桌面通道）；在协议线程上调用。 */
     fun sendDeviceData(module: Long, type: Int, data: ByteArray): List<SessionOutput> =
         route(session.sendDeviceData(module, type, data))
+
+    /** 请求 HiSight 投屏通道发送关键帧刷新与续流提示；在协议线程上调用。 */
+    fun requestVideoRecovery(nowMillis: Long): List<SessionOutput> =
+        route(session.requestVideoRecovery(nowMillis))
+
+    /** 拥塞/全景共存时的纯码率提示（bit/s，绝不改变分辨率）；在协议线程上调用。 */
+    fun requestVideoBitrate(bitrateBps: Int): List<SessionOutput> =
+        route(session.requestVideoBitrate(bitrateBps))
 
     private fun route(outputs: List<WirelessOutput>): List<SessionOutput> {
         if (outputs.isEmpty() && backlog.isEmpty()) return emptyList()

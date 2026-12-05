@@ -13,6 +13,7 @@ import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.audio.AudioOutput
 import io.github.gcbond.openhc.audio.MicInput
 import io.github.gcbond.openhc.audio.MicPermission
+import io.github.gcbond.openhc.byd.BydPanoramaMonitor
 import io.github.gcbond.openhc.connection.stack.UsbSocketRunner
 import io.github.gcbond.openhc.core.auth.AuthFailure
 import io.github.gcbond.openhc.core.common.identity.IdentityAssets
@@ -31,7 +32,10 @@ import io.github.gcbond.openhc.input.MediaKeys
 import io.github.gcbond.openhc.input.TouchInputCoalescer
 import io.github.gcbond.openhc.platform.bluetooth.CarBluetoothMusicDrop
 import io.github.gcbond.openhc.platform.log.Log
+import io.github.gcbond.openhc.platform.media.CongestionBitrateController
+import io.github.gcbond.openhc.platform.media.ThreadBoost
 import io.github.gcbond.openhc.platform.media.VideoDecoder
+import io.github.gcbond.openhc.platform.media.VideoStats
 import io.github.gcbond.openhc.platform.net.NtbPort
 import io.github.gcbond.openhc.platform.net.VpnConsent
 import io.github.gcbond.openhc.platform.usb.PhoneUsbMode
@@ -454,10 +458,16 @@ class ConnectionController(context: Context) {
     ) {
         val sink = ForwardingSink()
 
-        /** 车机媒体键的去处（[MediaKeys]）：按键在主线程上转进来，投到当前活跃执行器上发给手机。 */
-        val keys = MediaKeys.Target("有线 #$id") { key ->
-            if (!tearingDown) post { MediaKeys.sendNow("有线 #$id", key, session::sendInput) }
-        }
+        /** 车机媒体键的去处（[MediaKeys]）：按键在主线程上转进来，投到当前活跃执行器上发给手机；语音唤醒走 HiCar 专用指令。 */
+        val keys = MediaKeys.Target(
+            label = "有线 #$id",
+            send = { key ->
+                if (!tearingDown) post { MediaKeys.sendNow("有线 #$id", key, session::sendInput) }
+            },
+            wakeVoice = {
+                if (!tearingDown) post { MediaKeys.sendVoiceWakeupNow("有线 #$id") { session.sendVoiceWakeup(true) } }
+            },
+        )
 
         /**
          * 声音出口：音频回调在协议线程上，收尾时在执行器停下之后关。车机这边的焦点变化
@@ -482,8 +492,12 @@ class ConnectionController(context: Context) {
             SocketRunner.Options(
                 threadName = "OpenHC-Session-$id",
                 log = { Log.i(TAG_SESSION, "[$id] $it") },
+                onThreadStart = { ThreadBoost.boostNetworkThread(it) },
                 onTerminated = { this@ConnectionController.post { onRunnerTerminated(this) } },
             ),
+        )
+        val bitrateController = CongestionBitrateController(
+            config.display.bitrate ?: CongestionBitrateController.DEFAULT_FULL_BITRATE_BPS,
         )
 
         /** 统一把任务投到当前真正在跑的协议执行器（TUN → runner，免 VPN → usbRunner）。 */
@@ -578,9 +592,38 @@ class ConnectionController(context: Context) {
         decoder.prepare(video.width, video.height, video.fps)
     }
 
+    private val panoramaMonitor = BydPanoramaMonitor(app)
+
     private inner class DecoderListener(private val attemptId: Int) : VideoDecoder.Listener {
         override fun onVideoSizeChanged(width: Int, height: Int) {
             post { if (attempt?.id == attemptId) apply(ConnectionSignal.VideoSize(width, height)) }
+        }
+
+        override fun onStats(stats: VideoStats) {
+            val current = inputTarget ?: return
+            if (current.id != attemptId || current.tearingDown || current.finished) return
+            val panoActive = panoramaMonitor.isPanoramaActive()
+            val decision = current.bitrateController.onStats(
+                inputFps = stats.inputFps,
+                waitingForInput = stats.waitingForInput,
+                maxArrivalJitterMs = stats.maxArrivalJitterMs,
+                panoramaActive = panoActive,
+                nowMillis = SystemClock.elapsedRealtime(),
+            )
+            val targetBitrate = decision.targetBitrateBps ?: return
+            Log.i(TAG, "[$attemptId] ${decision.reason}")
+            current.post {
+                runCatching { current.session.requestVideoBitrate(targetBitrate) }.getOrElse { emptyList() }
+            }
+        }
+
+        override fun onKeyFrameNeeded(reason: VideoDecoder.ResyncReason) {
+            val current = inputTarget ?: return
+            if (current.id != attemptId || current.tearingDown || current.finished) return
+            Log.i(TAG, "[$attemptId] 解码器请求关键帧同步（$reason），向手机发送 HiSight 恢复提示")
+            current.post { now ->
+                runCatching { current.session.requestVideoRecovery(now) }.getOrElse { emptyList() }
+            }
         }
 
         override fun onDecoderUnavailable(detail: String) {
@@ -674,6 +717,7 @@ class ConnectionController(context: Context) {
                     UsbSocketRunner.Options(
                         threadName = "OpenHC-UsbStack-${current.id}",
                         log = { Log.i(TAG_SESSION, "[${current.id}] 用户态栈: $it") },
+                        onThreadStart = { ThreadBoost.boostNetworkThread(it) },
                         onTerminated = { post { onRunnerTerminated(current) } },
                     ),
                 )
