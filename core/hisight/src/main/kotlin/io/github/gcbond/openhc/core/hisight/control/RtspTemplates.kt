@@ -43,10 +43,6 @@ internal object RtspTemplates {
 
     fun teardown(cseq: Int): String = "TEARDOWN  RTSP/1.0\r\nCSeq: $cseq\r\n\r\n"
 
-    /** 车机主动发出的空正文 GET_PARAMETER 保活（避免高负载断流期间手机侧静默停推）。 */
-    fun getParameterKeepAlive(cseq: Int, date: String): String =
-        "GET_PARAMETER * RTSP/1.0\r\nDate: $date\r\nCSeq: $cseq\r\n\r\n"
-
     /** 车机主动发出的 SET_PARAMETER（如关键帧刷新请求或纯码率提示；不改变分辨率）。 */
     fun setParameter(cseq: Int, date: String, body: String): String =
         "SET_PARAMETER * RTSP/1.0\r\nDate: $date\r\nCSeq: $cseq\r\n" +

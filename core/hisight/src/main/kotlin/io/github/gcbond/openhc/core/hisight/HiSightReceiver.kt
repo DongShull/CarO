@@ -120,7 +120,13 @@ class HiSightReceiver(
                 while (!ended) {
                     val payload = decoder.next() ?: break
                     val plain = if (cryptoReady) controlCipher.open(payload) else payload
-                    handle(RtspParser.parse(plain), out, wallClockMillis)
+                    val parsed = try {
+                        RtspParser.parse(plain)
+                    } catch (e: MalformedMessageException) {
+                        if (absorbAdvisoryResponseParseError(plain, e, out)) continue
+                        throw e
+                    }
+                    handle(parsed, out, wallClockMillis)
                 }
             } catch (e: Exception) {
                 failed = true
@@ -237,8 +243,8 @@ class HiSightReceiver(
     }
 
     /**
-     * 投屏期间车机侧保活：发送空正文 `GET_PARAMETER` 保持 HiSight 控制信道活跃。
-     * 未就绪或已有待应答的保活请求时返回空列表；对端非 200 应答只记诊断日志，绝不断开会话。
+     * 投屏期间车机侧保活：发送 `OPTIONS * RTSP/1.0`（鸿蒙手机握手阶段已验证原生支持），
+     * 仅在视频长时间静默时由会话编排按需调用。对端非 200 或非标准应答只记诊断日志，绝不断开会话。
      */
     fun keepAlive(wallClockMillis: Long): List<HiSightOutput> {
         synchronized(controlLock) {
@@ -246,7 +252,7 @@ class HiSightReceiver(
             if (KEEP_ALIVE in advisoryPending.values) return emptyList()
             val cseq = nextCseq()
             recordAdvisoryLocked(cseq, KEEP_ALIVE)
-            return listOf(sendControl(RtspTemplates.getParameterKeepAlive(cseq, date(wallClockMillis))))
+            return listOf(sendControl(RtspTemplates.options(cseq, date(wallClockMillis))))
         }
     }
 
@@ -549,6 +555,40 @@ class HiSightReceiver(
         val out = ArrayList<HiSightOutput>(carryOver)
         carryOver.clear()
         return out
+    }
+
+    /**
+     * 投屏已进入正常推流态且存在车机主动发出的建议型请求（保活、恢复、纯码率提示）时，
+     * 某些鸿蒙版本会回带多余尾随 CRLF 或非空错误正文的 RTSP 应答（导致严格解析器报正文长度不符）。
+     * 命中此类非标准应答时仅记录诊断并继续投屏，绝不因车机主动探测而误杀主会话。
+     */
+    private fun absorbAdvisoryResponseParseError(
+        plain: ByteArray,
+        error: MalformedMessageException,
+        out: MutableList<HiSightOutput>,
+    ): Boolean {
+        if (!playAccepted || advisoryPending.isEmpty() || pending.isNotEmpty()) return false
+        val text = String(plain, Charsets.ISO_8859_1)
+        if (!text.startsWith("RTSP/1.0 ")) return false
+        val cseq = extractLooseCseq(text)
+        val kind = if (cseq != null) advisoryPending.remove(cseq) else null
+        if (cseq != null && kind == null) return false
+        val label = kind ?: "车机主动请求"
+        out += HiSightOutput.Note("手机对 $label 的 RTSP 应答格式非标准（${error.message}），已忽略并继续投屏")
+        return true
+    }
+
+    private fun extractLooseCseq(text: String): Int? {
+        for (rawLine in text.split('\n')) {
+            val line = rawLine.removeSuffix("\r")
+            if (line.isEmpty()) break
+            val colon = line.indexOf(':')
+            if (colon <= 0) continue
+            if (ParameterText.trimSpaceTab(line.substring(0, colon)).equals("cseq", ignoreCase = true)) {
+                return ParameterText.trimSpaceTab(line.substring(colon + 1)).toIntOrNull()
+            }
+        }
+        return null
     }
 
     private fun isStreamingReadyLocked(): Boolean =

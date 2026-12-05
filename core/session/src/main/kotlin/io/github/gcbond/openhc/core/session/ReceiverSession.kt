@@ -189,16 +189,12 @@ class ReceiverSession internal constructor(
             if (ended) return null
             var due = nearby?.takeIf { control?.state == State.OPEN }?.nextTickAtMillis
             due = minDeadline(due, dmsdp?.nextTickAtMillis)
-            if (playAccepted && !hisightEnded && hisight != null && hisightControl?.state == State.OPEN) {
-                val keepAliveDue = lastHiSightKeepAliveAtMillis + HISIGHT_KEEPALIVE_INTERVAL_MS
+            if (playAccepted && framesDelivered > 0L && !hisightEnded && hisight != null && hisightControl?.state == State.OPEN) {
+                val silentThresholdDue = lastVideoDataAtMillis + VIDEO_STALL_THRESHOLD_MS
                 val hisightDue = if (consecutiveRecoveryCount < MAX_SILENT_RECOVERIES) {
-                    val recoveryDue = maxOf(
-                        lastVideoDataAtMillis + VIDEO_STALL_THRESHOLD_MS,
-                        lastHiSightRecoveryAtMillis + VIDEO_RECOVERY_COOLDOWN_MS,
-                    )
-                    minOf(keepAliveDue, recoveryDue)
+                    maxOf(silentThresholdDue, lastHiSightRecoveryAtMillis + VIDEO_RECOVERY_COOLDOWN_MS)
                 } else {
-                    keepAliveDue
+                    maxOf(silentThresholdDue, lastHiSightKeepAliveAtMillis + HISIGHT_SILENT_KEEPALIVE_INTERVAL_MS)
                 }
                 due = minDeadline(due, hisightDue)
             }
@@ -413,20 +409,25 @@ class ReceiverSession internal constructor(
         val d = dmsdp
         if (!ended && d != null) handleDmsdp(call(SessionLayer.DMSDP) { d.onTick(nowMillis) }, out)
         val hs = hisight
-        if (!ended && playAccepted && !hisightEnded && hs != null && hisightControl?.state == State.OPEN) {
+        if (!ended && playAccepted && framesDelivered > 0L && !hisightEnded && hs != null && hisightControl?.state == State.OPEN) {
+            // 仅在首帧已到达且连续静默超过阈值时触发断流恢复/保活；正常有视频流时绝不主动发额外 RTSP 探测。
             val stalled = nowMillis - lastVideoDataAtMillis >= VIDEO_STALL_THRESHOLD_MS
-            val canRecover = consecutiveRecoveryCount < MAX_SILENT_RECOVERIES &&
-                nowMillis - lastHiSightRecoveryAtMillis >= VIDEO_RECOVERY_COOLDOWN_MS
-            if (stalled && canRecover) {
-                consecutiveRecoveryCount++
-                lastHiSightRecoveryAtMillis = nowMillis
-                lastHiSightKeepAliveAtMillis = nowMillis
-                val wallClock = config.wallClock()
-                handleHiSight(call(SessionLayer.HISIGHT) { hs.requestRecovery(wallClock) }, out, nowMillis)
-            } else if (nowMillis - lastHiSightKeepAliveAtMillis >= HISIGHT_KEEPALIVE_INTERVAL_MS) {
-                lastHiSightKeepAliveAtMillis = nowMillis
-                val wallClock = config.wallClock()
-                handleHiSight(call(SessionLayer.HISIGHT) { hs.keepAlive(wallClock) }, out, nowMillis)
+            if (stalled) {
+                val canRecover = consecutiveRecoveryCount < MAX_SILENT_RECOVERIES &&
+                    nowMillis - lastHiSightRecoveryAtMillis >= VIDEO_RECOVERY_COOLDOWN_MS
+                if (canRecover) {
+                    consecutiveRecoveryCount++
+                    lastHiSightRecoveryAtMillis = nowMillis
+                    lastHiSightKeepAliveAtMillis = nowMillis
+                    val wallClock = config.wallClock()
+                    handleHiSight(call(SessionLayer.HISIGHT) { hs.requestRecovery(wallClock) }, out, nowMillis)
+                } else if (consecutiveRecoveryCount >= MAX_SILENT_RECOVERIES &&
+                    nowMillis - lastHiSightKeepAliveAtMillis >= HISIGHT_SILENT_KEEPALIVE_INTERVAL_MS
+                ) {
+                    lastHiSightKeepAliveAtMillis = nowMillis
+                    val wallClock = config.wallClock()
+                    handleHiSight(call(SessionLayer.HISIGHT) { hs.keepAlive(wallClock) }, out, nowMillis)
+                }
             }
         }
     }
@@ -1060,11 +1061,11 @@ class ReceiverSession internal constructor(
         const val AUDIO_PORT_MAX = 59_998
         const val AUDIO_PORT_ATTEMPTS = 8
 
-        /** HiSight 控制通道主动保活周期（毫秒）。 */
-        const val HISIGHT_KEEPALIVE_INTERVAL_MS = 5_000L
+        /** 连续静默且重试完恢复后，低频维持 HiSight 控制信道活跃的保活周期（毫秒）。 */
+        const val HISIGHT_SILENT_KEEPALIVE_INTERVAL_MS = 15_000L
 
         /** 视频连续无数据达到该时长（毫秒）时触发一次关键帧与续流保活请求。 */
-        const val VIDEO_STALL_THRESHOLD_MS = 2_500L
+        const val VIDEO_STALL_THRESHOLD_MS = 3_000L
 
         /** 两次关键帧/续流恢复请求的最小间隔（毫秒）。 */
         const val VIDEO_RECOVERY_COOLDOWN_MS = 3_500L

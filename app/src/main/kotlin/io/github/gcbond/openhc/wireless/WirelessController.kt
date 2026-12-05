@@ -1399,6 +1399,7 @@ class WirelessController(
         }
 
         override fun onStats(stats: VideoStats) {
+            if (stats.totalInput == 0L) return
             val current = inputTarget ?: return
             if (current.id != attemptId || current.tearingDown || current.finished) return
             val panoActive = panoramaMonitor.isPanoramaActive()

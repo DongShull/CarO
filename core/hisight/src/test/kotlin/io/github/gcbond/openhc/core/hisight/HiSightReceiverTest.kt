@@ -421,19 +421,21 @@ class HiSightReceiverTest {
         val accepted = s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 4\r\n\r\n"))
         assertEquals(listOf(HiSightOutput.PlayAccepted), accepted)
 
-        // 1. 车机主动保活（CSeq 5）
+        // 1. 车机主动保活（CSeq 5，改发鸿蒙原生支持的 OPTIONS）
         val ka = s.keepAlive(2000L)
-        assertEquals(listOf("GET_PARAMETER * RTSP/1.0#5"), phone.read(ka))
+        assertEquals(listOf("OPTIONS * RTSP/1.0#5"), phone.read(ka))
         assertTrue(s.keepAlive(2100L).isEmpty(), "已有待应答保活时不重复发送")
-        // 手机回 501 或非空正文也不应中断会话
-        val kaErr = s.feed(phone.frame("RTSP/1.0 501 Not Implemented\r\nCSeq: 5\r\n\r\n"))
-        assertTrue(kaErr.none { it is HiSightOutput.Ended })
-        assertTrue(kaErr.filterIsInstance<HiSightOutput.Note>().any { "KEEP_ALIVE" in it.text })
+        // 回归：模拟鸿蒙 15.2 实机回复带多余 2 字节尾随字符（此前会触发 Content-Length 不一致误踢断会话）
+        val kaTrailing = s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 5\r\nContent-Length: 0\r\n\r\n\r\n"))
+        assertTrue(kaTrailing.none { it is HiSightOutput.Ended }, "带多余尾随字节的建议型应答绝不能中断投屏")
+        assertTrue(kaTrailing.filterIsInstance<HiSightOutput.Note>().any { "KEEP_ALIVE" in it.text })
 
         // 2. 断流恢复（发送 his_idr_request + PLAY，CSeq 6、7）
         val rec = s.requestRecovery(3000L)
         assertEquals(listOf("SET_PARAMETER * RTSP/1.0#6", "PLAY * RTSP/1.0#7"), phone.read(rec))
-        assertTrue(s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 6\r\n\r\n")).none { it is HiSightOutput.Ended })
+        val recNonStd = s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 6\r\n\r\n{}"))
+        assertTrue(recNonStd.none { it is HiSightOutput.Ended })
+        assertTrue(recNonStd.filterIsInstance<HiSightOutput.Note>().any { "RECOVER_IDR" in it.text })
         assertTrue(s.feed(phone.frame("RTSP/1.0 400 Bad Request\r\nCSeq: 7\r\n\r\n")).none { it is HiSightOutput.Ended })
 
         // 3. 拥塞纯码率调整（CSeq 8）：只改 bitrate，原协商分辨率 640x480@30 严格不变

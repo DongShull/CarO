@@ -26,6 +26,8 @@ class CongestionBitrateController(
 
     private var lastChangeAtMs: Long = Long.MIN_VALUE / 2
     private var healthySinceMs: Long = -1L
+    private var consecutiveZeroInput: Int = 0
+    private var reducedByPanorama: Boolean = false
 
     /** 一次评估的结果。 */
     data class Decision(
@@ -53,12 +55,16 @@ class CongestionBitrateController(
         panoramaActive: Boolean,
         nowMillis: Long,
     ): Decision {
-        val severeStall = inputFps < 1.0f || waitingForInput >= 4 || maxArrivalJitterMs >= 150.0f
+        if (inputFps < 1.0f) consecutiveZeroInput++ else consecutiveZeroInput = 0
+        // 非全景场景下仅单个 1 秒窗口 0 帧可能是静态画面停顿；连续 2 个窗口无输入或存在积压/高抖动才判拥塞。
+        val sustainedZeroInput = consecutiveZeroInput >= 2
+        val severeStall = sustainedZeroInput || waitingForInput >= 4 || maxArrivalJitterMs >= 150.0f
         val panoramaPressure = panoramaActive && (inputFps < 12.0f || waitingForInput >= 2 || maxArrivalJitterMs >= 80.0f)
         val congested = severeStall || panoramaPressure
 
         if (congested) {
             healthySinceMs = -1L
+            if (panoramaActive) reducedByPanorama = true
             if (currentBitrateBps <= floorBitrateBps) {
                 return Decision(null)
             }
@@ -83,13 +89,16 @@ class CongestionBitrateController(
                 healthySinceMs = nowMillis
             }
             if (nowMillis - healthySinceMs >= restoreHoldMs) {
+                val fromPanorama = reducedByPanorama
                 currentBitrateBps = fullBitrateBps
                 lastChangeAtMs = nowMillis
                 healthySinceMs = -1L
+                reducedByPanorama = false
+                val prefix = if (fromPanorama) "全景退出且投屏流稳定" else "投屏流恢复稳定"
                 return Decision(
                     targetBitrateBps = fullBitrateBps,
                     restored = true,
-                    reason = "全景退出且投屏流稳定（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps），立即恢复满码率 ${fullBitrateBps / 1000} kbps",
+                    reason = "$prefix（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps），立即恢复满码率 ${fullBitrateBps / 1000} kbps",
                 )
             }
         } else {
@@ -103,6 +112,8 @@ class CongestionBitrateController(
         currentBitrateBps = fullBitrateBps
         lastChangeAtMs = Long.MIN_VALUE / 2
         healthySinceMs = -1L
+        consecutiveZeroInput = 0
+        reducedByPanorama = false
     }
 
     companion object {

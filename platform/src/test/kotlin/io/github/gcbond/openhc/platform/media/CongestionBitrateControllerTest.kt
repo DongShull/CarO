@@ -51,6 +51,30 @@ class CongestionBitrateControllerTest {
         val restored = c.onStats(30f, 0, 10f, panoramaActive = false, nowMillis = 18_000L)
         assertEquals(10_000_000, restored.targetBitrateBps)
         assertTrue(restored.restored)
+        assertTrue("全景退出" in restored.reason, restored.reason)
         assertEquals(10_000_000, c.currentBitrateBps)
+    }
+
+    @Test
+    fun singleZeroInputWindowWithoutPanoramaDoesNotDropBitrate() {
+        val c = CongestionBitrateController(
+            fullBitrateBps = 9_000_000,
+            stepDownCooldownMs = 2_000L,
+            restoreHoldMs = 1_000L,
+        )
+        // 非全景下单个 1 秒 0 帧窗口（静态画面）不应误降码率
+        assertNull(c.onStats(0f, 0, -1f, panoramaActive = false, nowMillis = 1_000L).targetBitrateBps)
+        assertEquals(9_000_000, c.currentBitrateBps)
+
+        // 连续第 2 个 0 帧窗口才判真断流并降码率
+        val drop = c.onStats(0f, 0, -1f, panoramaActive = false, nowMillis = 2_000L)
+        assertEquals(7_200_000, drop.targetBitrateBps)
+
+        // 恢复时文案不应误报「全景退出」
+        assertNull(c.onStats(24f, 0, 5f, panoramaActive = false, nowMillis = 3_000L).targetBitrateBps)
+        val restored = c.onStats(24f, 0, 5f, panoramaActive = false, nowMillis = 4_000L)
+        assertEquals(9_000_000, restored.targetBitrateBps)
+        assertTrue(restored.restored)
+        assertTrue("全景退出" !in restored.reason, restored.reason)
     }
 }
