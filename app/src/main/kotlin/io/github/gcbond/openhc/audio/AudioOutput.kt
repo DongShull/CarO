@@ -531,8 +531,8 @@ internal class AudioOutput(
         /** 无线时音乐和导航多攒的毫秒数：吸收车机扫描 WiFi 与全景/高负载瞬时抖动，留出更稳妥的抗欠载余量。 */
         const val WIRELESS_CUSHION_MILLIS = 350
 
-        /** 无线时额外增加的硬上限突发裕量：撑过 1～2 秒高负载短停顿及随后的补包洪峰，不反复欠载丢音。 */
-        const val WIRELESS_EXTRA_HEADROOM_MILLIS = 1_200
+        /** 无线时额外增加的硬上限突发裕量：撑过 1～2 秒高负载短停顿及随后的补包洪峰（不超过 AudioTuning.MAX_EXTRA_DELAY_MILLIS = 1000ms）。 */
+        const val WIRELESS_EXTRA_HEADROOM_MILLIS = 900
 
         /** 控制连接上的声音这么久之内收到过，就算还在放。 */
         private const val CONTROL_AUDIO_ACTIVE_MS = 1_500L

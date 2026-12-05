@@ -721,32 +721,33 @@ class DmsdpSession(
         fun event(event: DmsdpEvent) = add(event)
     }
 
-    private companion object {
-        /** 认不出的载荷：前几个都交出事件，之后每第这么多个交一次，免得刷屏。 */
-        const val UNRECOGNIZED_REPORTED = 3
-        const val UNRECOGNIZED_REPORT_EVERY = 100
-        const val OPTIONS = "OPTIONS"
-        const val SET_PARAMETER = "SET_PARAMETER"
-        const val GET_PARAMETER = "GET_PARAMETER"
-        const val STATUS_OK = "DMSDP/1.0 200 OK"
-        const val CSEQ = "CSeq"
-        const val CRYPTO_VERSION = "1"
-        const val CRYPTO_ABILITY = "222"
-        const val CRYPTO_ALG = "aes128-ctr"
-        const val TIME_SERVER_PORT = "TimeServerPort"
-        const val TIME_US_HIGH = "TimeUsHigh"
-        const val TIME_US_LOW = "TimeUsLow"
-
-        /** 文件分享等管理消息：设备记录 module 1 / type 17。 */
-        const val MODULE_MANAGEMENT = 1L
-        const val TYPE_MANAGEMENT = 17
+    companion object {
         /** 车机语音唤醒热词/按键指令：设备记录 module 1 / type 2（DATA_TYPE_HOT_WORD）。 */
         const val TYPE_VOICE_HOT_WORD = 2
-        const val TYPE_DAY_NIGHT_MODE = 501
-        const val TYPE_MEDIA_METADATA = 507
+
+        /** 认不出的载荷：前几个都交出事件，之后每第这么多个交一次，免得刷屏。 */
+        private const val UNRECOGNIZED_REPORTED = 3
+        private const val UNRECOGNIZED_REPORT_EVERY = 100
+        private const val OPTIONS = "OPTIONS"
+        private const val SET_PARAMETER = "SET_PARAMETER"
+        private const val GET_PARAMETER = "GET_PARAMETER"
+        private const val STATUS_OK = "DMSDP/1.0 200 OK"
+        private const val CSEQ = "CSeq"
+        private const val CRYPTO_VERSION = "1"
+        private const val CRYPTO_ABILITY = "222"
+        private const val CRYPTO_ALG = "aes128-ctr"
+        private const val TIME_SERVER_PORT = "TimeServerPort"
+        private const val TIME_US_HIGH = "TimeUsHigh"
+        private const val TIME_US_LOW = "TimeUsLow"
+
+        /** 文件分享等管理消息：设备记录 module 1 / type 17。 */
+        private const val MODULE_MANAGEMENT = 1L
+        private const val TYPE_MANAGEMENT = 17
+        private const val TYPE_DAY_NIGHT_MODE = 501
+        private const val TYPE_MEDIA_METADATA = 507
 
         /** 1～5 位 ASCII 数字、值在 1～65535 之间的端口。 */
-        fun parsePort(text: String?): Int? {
+        private fun parsePort(text: String?): Int? {
             if (text == null || text.length !in 1..5 || !isAsciiDecimal(text)) return null
             return text.toInt().takeIf { it in 1..0xFFFF }
         }

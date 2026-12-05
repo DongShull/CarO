@@ -1,5 +1,6 @@
 package io.github.gcbond.openhc.byd
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.SystemClock
 import io.github.gcbond.openhc.platform.log.Log
@@ -56,6 +57,7 @@ internal class BydPanoramaMonitor(context: Context) {
         }
     }
 
+    @SuppressLint("PrivateApi")
     private fun initLocked() {
         initialized = true
         try {
