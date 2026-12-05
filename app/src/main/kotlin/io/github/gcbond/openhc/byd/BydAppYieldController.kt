@@ -386,7 +386,7 @@ internal class BydAppYieldController(context: Context) {
                 block(client)
             }
             AdbClient.Access.NOT_APPROVED -> AdbSwitchResult.NOT_APPROVED
-            AdbClient.Access.TLS_REQUIRED -> AdbSwitchResult.TLS_ONLY
+            AdbClient.Access.TLS_ONLY -> AdbSwitchResult.TLS_ONLY
             AdbClient.Access.FAILED -> AdbSwitchResult.FAILED
         }
     } catch (e: IOException) {
@@ -396,7 +396,10 @@ internal class BydAppYieldController(context: Context) {
 
     private fun openSocket(): Socket? = try {
         Socket().apply {
-            connect(InetSocketAddress(InetAddress.getLoopbackAddress(), LocalAdbRunner.ADB_PORT), LocalAdbRunner.CONNECT_TIMEOUT_MS)
+            connect(
+                InetSocketAddress(InetAddress.getByName(LocalAdbRunner.LOCALHOST), LocalAdbRunner.PORT),
+                LocalAdbRunner.CONNECT_TIMEOUT_MS,
+            )
         }
     } catch (_: IOException) {
         null

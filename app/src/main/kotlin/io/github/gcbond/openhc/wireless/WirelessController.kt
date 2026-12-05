@@ -74,7 +74,6 @@ import io.github.gcbond.openhc.settings.WirelessNetworkPreferences
 import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BluetoothSilentPolicy
 import io.github.gcbond.openhc.startup.BootStart
-import io.github.gcbond.openhc.startup.BluetoothSilentPolicy
 import io.github.gcbond.openhc.startup.BootStartPolicy
 import io.github.gcbond.openhc.trust.FileTrustStore
 import io.github.gcbond.openhc.trust.TrustStoreCorruptException

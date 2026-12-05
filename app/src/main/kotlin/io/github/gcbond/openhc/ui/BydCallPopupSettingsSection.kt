@@ -213,7 +213,7 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             RowHeader(
                 title = stringResource(R.string.settings_byd_amap_manual_restore_title),
-                summary = stringResource(R.string.settings_byd_amap_manual_restore_summary),
+                help = stringResource(R.string.settings_byd_amap_manual_restore_summary),
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(12.dp))
