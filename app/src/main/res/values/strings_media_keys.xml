@@ -11,6 +11,9 @@
     <string name="settings_media_keys_voice_double_summary">保留单按给原车语音，快速连按两下关闭原车并唤醒小艺 / Siri</string>
     <string name="settings_media_keys_voice_long_title">比亚迪语音键仅响应长按</string>
     <string name="settings_media_keys_voice_long_summary">仅转发长按键码（312 / 328），短按完全留给原车语音</string>
+    <string name="settings_media_keys_voice_block_car_title">投屏期间屏蔽原车语音</string>
+    <string name="settings_media_keys_voice_block_car_summary">投屏时吃掉方向盘语音键，避免双击或按压顺带唤醒「你好小迪」</string>
+    <string name="settings_media_keys_voice_block_car_hint">开：仅在活跃投屏连接期间拦截比亚迪语音键（304/327/312/328）与标准语音键，不再把第 1 下交还车机；未投屏时不拦截，原车「你好小迪」照常可用。</string>
     <string name="settings_media_keys_call_title">方向盘接听 / 挂断键控制手机通话</string>
     <string name="settings_media_keys_call_summary">HiCar 与 CarPlay 通用，支持比亚迪后台挂断广播</string>
     <string name="settings_media_keys_call_hint">开：适配标准通话键（CALL / ENDCALL / HEADSETHOOK）、比亚迪私有接听键（313）与系统挂断广播（314/309），即使退回桌面也能一键挂断手机通话。</string>
@@ -20,11 +23,12 @@
     <string name="wheel_key_service_desc">仅用于捕获方向盘物理按键并转发给 HiCar / CarPlay（绝不读取任何屏幕内容）。</string>
     <string name="settings_wheel_service_title">全局方向盘按键监听（无障碍，可选）</string>
     <string name="settings_wheel_service_summary">捕获被车机系统底层拦截的方向盘特殊键与后台物理按键（不读屏）</string>
-    <string name="settings_wheel_service_badge_on">已运行</string>
+    <string name="settings_wheel_service_badge_on">已绑定运行</string>
+    <string name="settings_wheel_service_badge_stale">假启用（需重开关）</string>
     <string name="settings_wheel_service_badge_off">未开启</string>
-    <string name="settings_wheel_service_adb_enable">一键 ADB 启用</string>
+    <string name="settings_wheel_service_adb_enable">一键 ADB 重绑</string>
     <string name="settings_wheel_service_adb_enabling">启用中…</string>
-    <string name="settings_wheel_service_open_sys">系统无障碍</string>
+    <string name="settings_wheel_service_open_sys">无障碍开关</string>
     <string name="settings_wheel_service_adb_ok">已通过本地 ADB 启用全局方向盘按键服务</string>
     <string name="settings_wheel_service_adb_fail">本地 ADB 不可用或未授权，请点「系统无障碍」手动开启 CarO 方向盘按键监听</string>
 

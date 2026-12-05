@@ -79,6 +79,13 @@ class MediaKeyForwarder {
     /** 比亚迪语音键是否仅响应长按键码（312 / 328），保留短按给原车「你好小迪」。 */
     var voiceLongPressOnly: Boolean = false
 
+    /**
+     * 投屏期间屏蔽原车语音（默认关）：开启且处于活跃投屏（[ready] = true）时，
+     * 语音键（含比亚迪 304/327 短按、312/328 长按及标准 231/219）的每一次按下/抬起一律吃掉（handled=true），
+     * 不再把第 1 下或短按交还车机，彻底避免双击/按键时顺带唤醒原车「你好小迪」。无投屏时不拦截。
+     */
+    var blockCarVoiceDuringProjection: Boolean = false
+
     /** 是否转发方向盘接听/挂断/耳机通话键（含标准 CALL / ENDCALL / HEADSETHOOK 及比亚迪私有通话键码），默认关以免抢占车机原厂蓝牙通话。 */
     var callKeysEnabled: Boolean = false
 
@@ -147,22 +154,44 @@ class MediaKeyForwarder {
         val keyCode = customAction?.targetKeyCode ?: normalizeKeyCode(rawKeyCode)
         val supported = customAction != null || keyCode in ALL_SUPPORTED_KEY_CODES
         if (!supported) return Result(false, emptyList(), "不是支持转发的方向盘按键")
+        val blockCarVoice = ready && blockCarVoiceDuringProjection && keyCode in VOICE_KEY_CODES
         val allowed = if (customAction != null) categoryEnabled(customAction) else accepts(rawKeyCode)
-        if (!allowed && keyCode !in pressed) return Result(false, emptyList(), "该类方向盘按键开关未开启，交还车机")
+        if (!allowed && keyCode !in pressed) {
+            if (blockCarVoice) return Result(true, emptyList(), "已屏蔽原车语音")
+            return Result(false, emptyList(), "该类方向盘按键开关未开启，交还车机")
+        }
         if (!ready) return Result(false, emptyList(), "没有能发键的连接，交还系统")
 
-        // 双击语音键模式：不吃掉物理事件，由系统先处理第 1/2 下（打开并关闭原车语音），双击命中后延迟唤醒手机助手。
+        // 双击语音键模式：默认不吃掉物理事件，由系统先处理第 1/2 下；开启「投屏期间屏蔽原车语音」时一律吃掉，避免误唤原车小迪。
         if (keyCode in VOICE_KEY_CODES && doublePressVoice) {
-            if (!down || repeatCount > 0) return Result(false, emptyList(), "双击语音模式：放行给系统")
+            if (!down || repeatCount > 0) {
+                return if (blockCarVoice) {
+                    Result(true, emptyList(), "双击语音模式：已屏蔽原车语音")
+                } else {
+                    Result(false, emptyList(), "双击语音模式：放行给系统")
+                }
+            }
             val id = Triple(keyCode, true, eventTime)
-            if (id in recent) return Result(false, emptyList(), "双击语音模式：同一事件已观测过")
+            if (id in recent) {
+                return Result(
+                    handled = blockCarVoice,
+                    keys = emptyList(),
+                    note = if (blockCarVoice) "双击语音模式：同一事件已观测过，已屏蔽原车语音" else "双击语音模式：同一事件已观测过",
+                )
+            }
             recent.addLast(id)
             while (recent.size > RECENT_EVENTS) recent.removeFirst()
             val hit = doubleVoice.onVoiceDown(eventTime)
+            val note = when {
+                hit && blockCarVoice -> "命中双击语音键，已屏蔽原车语音并延迟唤醒手机语音助手"
+                hit -> "命中双击语音键，将延迟唤醒手机语音助手"
+                blockCarVoice -> "双击语音模式：记录第 1 下，已屏蔽原车语音"
+                else -> "双击语音模式：记录第 1 下，交还车机"
+            }
             return Result(
-                handled = false,
+                handled = blockCarVoice,
                 keys = emptyList(),
-                note = if (hit) "命中双击语音键，将延迟唤醒手机语音助手" else "双击语音模式：记录第 1 下，交还车机",
+                note = note,
                 deferredVoiceTrigger = hit,
             )
         }
@@ -199,7 +228,10 @@ class MediaKeyForwarder {
             return Result(true, keys, (if (keys.size == 2) "上一次没抬起，先补抬起" else "转发") + suffix)
         }
         lastDownAt.remove(keyCode)
-        if (!pressed.remove(keyCode)) return Result(false, emptyList(), "没转过它的按下，交还系统")
+        if (!pressed.remove(keyCode)) {
+            if (blockCarVoice) return Result(true, emptyList(), "已屏蔽原车语音")
+            return Result(false, emptyList(), "没转过它的按下，交还系统")
+        }
         return Result(true, listOf(key(HiSightInput.Key.Action.UP, keyCode)), "转发")
     }
 

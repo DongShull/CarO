@@ -11,10 +11,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
@@ -31,9 +34,15 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.input.CaroWheelKeyService
 import io.github.gcbond.openhc.settings.WirelessPreferences
+import io.github.gcbond.openhc.startup.BootStart
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * 无线连接的两项设置在设置页里分在两组：「连接方式」里是只用数据线连接，「启动」里是自动连接手机。切换立即生效。
@@ -43,12 +52,17 @@ import io.github.gcbond.openhc.settings.WirelessPreferences
  */
 @Stable
 internal class WirelessSettingsState(context: Context) {
+    private val appContext = context.applicationContext
     private val prefs = WirelessPreferences(context)
-    private val controller = (context.applicationContext as? OpenHcApp)?.wireless
+    private val controller = (appContext as? OpenHcApp)?.wireless
 
     var wiredOnly by mutableStateOf(prefs.wiredOnly)
         private set
     var connectOnBluetooth by mutableStateOf(prefs.connectOnBluetooth)
+        private set
+    var bluetoothSilentMode by mutableStateOf(prefs.bluetoothSilentMode)
+        private set
+    var bluetoothSilentAutoFullscreen by mutableStateOf(prefs.bluetoothSilentAutoFullscreen)
         private set
     var wifiDirect by mutableStateOf(prefs.wifiDirect)
         private set
@@ -96,6 +110,26 @@ internal class WirelessSettingsState(context: Context) {
         controller?.onConnectOnBluetoothChanged()
     }
 
+    /** 切换「蓝牙触发静默运行」：开启时自动关闭「开机自动打开 OpenHC」（严格互斥）。 */
+    fun changeBluetoothSilentMode(value: Boolean) {
+        bluetoothSilentMode = value
+        prefs.bluetoothSilentMode = value
+        if (value && BootStart.isEnabled(appContext)) {
+            BootStart.setEnabled(appContext, false)
+        }
+        controller?.onBluetoothSilentModeChanged()
+    }
+
+    fun changeBluetoothSilentAutoFullscreen(value: Boolean) {
+        bluetoothSilentAutoFullscreen = value
+        prefs.bluetoothSilentAutoFullscreen = value
+    }
+
+    fun syncBluetoothSilentFromPrefs() {
+        bluetoothSilentMode = prefs.bluetoothSilentMode
+        bluetoothSilentAutoFullscreen = prefs.bluetoothSilentAutoFullscreen
+    }
+
 }
 
 @Composable
@@ -127,6 +161,76 @@ internal fun ConnectOnBluetoothSetting(state: WirelessSettingsState) {
         description = stringResource(R.string.settings_wireless_connect_on_bt_hint),
         onCheckedChange = state::changeConnectOnBluetooth,
     )
+}
+
+/**
+ * 蓝牙触发静默运行（免开机自启，默认关）：
+ * - 与「开机自动打开 OpenHC」严格互斥（开启时自动关开机自启）；
+ * - 依赖方向盘按键无障碍服务真实处于 Bound 状态，未绑定时明确提示并可一键跳转无障碍开关。
+ */
+@Composable
+internal fun BluetoothSilentSetting(state: WirelessSettingsState, onBootStateChanged: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val a11yConnected by CaroWheelKeyService.connected.collectAsState()
+    var bindState by remember(context, a11yConnected) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
+    DisposableEffect(context) {
+        val owner = findLifecycleOwner(context)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                bindState = CaroWheelKeyService.queryBindState(context)
+                scope.launch {
+                    for (waitMs in longArrayOf(500L, 1_000L, 1_500L)) {
+                        delay(waitMs)
+                        bindState = CaroWheelKeyService.queryBindState(context)
+                        if (bindState == CaroWheelKeyService.BindState.BOUND) break
+                    }
+                }
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
+
+    val note = when {
+        state.wiredOnly -> stringResource(R.string.settings_wireless_bt_silent_wired_only)
+        !state.bluetoothSilentMode -> null
+        bindState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND ->
+            stringResource(R.string.settings_wireless_bt_silent_a11y_stale)
+        bindState == CaroWheelKeyService.BindState.DISABLED ->
+            stringResource(R.string.settings_wireless_bt_silent_a11y_disabled)
+        else -> stringResource(R.string.settings_wireless_bt_silent_ready)
+    }
+    val warn = state.wiredOnly || (state.bluetoothSilentMode && bindState != CaroWheelKeyService.BindState.BOUND)
+    val openA11y: (() -> Unit)? = if (state.bluetoothSilentMode && !state.wiredOnly && bindState != CaroWheelKeyService.BindState.BOUND) {
+        { CaroWheelKeyService.openAccessibilitySettings(context) }
+    } else {
+        null
+    }
+
+    SwitchRow(
+        title = stringResource(R.string.settings_wireless_bt_silent_title),
+        summary = stringResource(R.string.settings_wireless_bt_silent_summary),
+        checked = state.bluetoothSilentMode,
+        enabled = !state.wiredOnly,
+        description = stringResource(R.string.settings_wireless_bt_silent_hint),
+        note = note,
+        noteWarn = warn,
+        onNoteClick = openA11y,
+        onCheckedChange = { checked ->
+            state.changeBluetoothSilentMode(checked)
+            if (checked) onBootStateChanged()
+        },
+    )
+
+    if (state.bluetoothSilentMode && !state.wiredOnly) {
+        SwitchRow(
+            title = stringResource(R.string.settings_wireless_bt_silent_fullscreen_title),
+            summary = stringResource(R.string.settings_wireless_bt_silent_fullscreen_summary),
+            checked = state.bluetoothSilentAutoFullscreen,
+            onCheckedChange = state::changeBluetoothSilentAutoFullscreen,
+        )
+    }
 }
 
 /** 无线方式（默认车机开热点）：「5 GHz 直连」是试验功能；系统不支持时不显示这一行。 */

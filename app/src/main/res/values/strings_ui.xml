@@ -197,4 +197,14 @@
     <string name="settings_byd_song_hint">复用本应用已授权的本机网络 ADB 钥匙，在 HiCar 或 CarPlay 播放音乐时将歌名与歌手同步至比亚迪原车仪表盘；退出投屏自动清空，未授权时自动跳过。</string>
     <string name="settings_byd_song_confirm_text">开启后将复用本应用已授权的车机本机网络 ADB（127.0.0.1:5555），在 HiCar 或 CarPlay 播放音乐时将当前歌名与歌手写入比亚迪原车仪表多媒体卡片。\n\n• 仅同步媒体标题与播放状态，不改动其他车机设置；\n• 若此前已在车机点过「一律允许」，无需重复授权。</string>
     <string name="settings_byd_song_ready">已通过网络 ADB 验证，播放音乐时自动同步至仪表盘。</string>
+    <string name="settings_byd_amap_yield_title">投屏时停用车机高德</string>
+    <string name="settings_byd_amap_yield_summary">HiCar / CarPlay 认证就绪后静默停用高德车机版，减少导航播报与资源抢占（需网络 ADB）</string>
+    <string name="settings_byd_amap_yield_hint">复用本应用本机网络 ADB（127.0.0.1:5555）执行 pm disable-user，仅作用于车机高德（com.autonavi.amapauto），严格保护原车「你好小迪」语音组件不作改动；若高德原本已停用则自动跳过，不会破坏原状态；未授权时静默跳过，绝不阻塞投屏。</string>
+    <string name="settings_byd_amap_yield_currently_disabled">当前已由 CarO 临时停用：%1$s（退出投屏或关闭 CarO 时将自动恢复）</string>
+    <string name="settings_byd_amap_restore_title">投屏结束时恢复高德</string>
+    <string name="settings_byd_amap_restore_summary">投屏断开、应用被划掉或异常退出重启时自动恢复 CarO 停用的高德</string>
+    <string name="settings_byd_amap_manual_restore_title">手动恢复车机高德</string>
+    <string name="settings_byd_amap_manual_restore_summary">立即执行 pm enable 恢复车机高德地图可用状态</string>
+    <string name="settings_byd_amap_manual_restore_btn">恢复车机高德</string>
+    <string name="settings_byd_amap_manual_restoring">恢复中…</string>
 </resources>

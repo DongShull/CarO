@@ -1,11 +1,10 @@
 package io.github.gcbond.openhc.ui
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.widget.Toast
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,6 +48,7 @@ internal fun MediaKeySettingsSection() {
     var voiceEnabled by remember { mutableStateOf(prefs.voiceKeysEnabled) }
     var doublePressVoice by remember { mutableStateOf(prefs.doublePressVoice) }
     var voiceLongOnly by remember { mutableStateOf(prefs.voiceLongPressOnly) }
+    var blockCarVoice by remember { mutableStateOf(prefs.blockCarVoiceDuringProjection) }
     var callEnabled by remember { mutableStateOf(prefs.callKeysEnabled) }
     var bindings by remember { mutableStateOf(prefs.customBindings()) }
     var learningAction by remember { mutableStateOf<WheelAction?>(null) }
@@ -56,15 +56,34 @@ internal fun MediaKeySettingsSection() {
     var adbNote by remember { mutableStateOf<String?>(null) }
     var adbNoteWarn by remember { mutableStateOf(false) }
     val serviceConnected by CaroWheelKeyService.connected.collectAsState()
+    var bindState by remember(context, serviceConnected) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
 
     val protectedToast = stringResource(R.string.settings_wheel_map_toast_protected)
     val timeoutToast = stringResource(R.string.settings_wheel_map_toast_timeout)
     val resetToast = stringResource(R.string.settings_wheel_map_toast_reset)
     val adbOkText = stringResource(R.string.settings_wheel_service_adb_ok)
     val adbFailText = stringResource(R.string.settings_wheel_service_adb_fail)
+    val noA11yPageTip = stringResource(R.string.settings_boot_a11y_manual_tip)
 
-    DisposableEffect(Unit) {
-        onDispose { MediaKeys.cancelLearning() }
+    DisposableEffect(context) {
+        val owner = findLifecycleOwner(context)
+        val pollDelays = longArrayOf(0L, 500L, 1_500L, 3_000L)
+        val scheduled = ArrayList<Runnable>()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                for (delay in pollDelays) {
+                    val task = Runnable { bindState = CaroWheelKeyService.queryBindState(context) }
+                    scheduled += task
+                    mainHandler.postDelayed(task, delay)
+                }
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose {
+            owner?.lifecycle?.removeObserver(observer)
+            for (task in scheduled) mainHandler.removeCallbacks(task)
+            MediaKeys.cancelLearning()
+        }
     }
 
     SettingsGroup(stringResource(R.string.settings_media_keys)) {
@@ -107,6 +126,16 @@ internal fun MediaKeySettingsSection() {
                 prefs.voiceLongPressOnly = it
                 MediaKeys.syncPreferences(context)
             }
+            SwitchRow(
+                title = stringResource(R.string.settings_media_keys_voice_block_car_title),
+                summary = stringResource(R.string.settings_media_keys_voice_block_car_summary),
+                checked = blockCarVoice,
+                description = stringResource(R.string.settings_media_keys_voice_block_car_hint),
+            ) {
+                blockCarVoice = it
+                prefs.blockCarVoiceDuringProjection = it
+                MediaKeys.syncPreferences(context)
+            }
         }
         SwitchRow(
             title = stringResource(R.string.settings_media_keys_call_title),
@@ -129,10 +158,16 @@ internal fun MediaKeySettingsSection() {
                     ) {
                         RowTitle(stringResource(R.string.settings_wheel_service_title))
                         StatusBadge(
-                            text = stringResource(
-                                if (serviceConnected) R.string.settings_wheel_service_badge_on else R.string.settings_wheel_service_badge_off,
-                            ),
-                            tone = if (serviceConnected) BadgeTone.POSITIVE else BadgeTone.NEUTRAL,
+                            text = when (bindState) {
+                                CaroWheelKeyService.BindState.BOUND -> stringResource(R.string.settings_wheel_service_badge_on)
+                                CaroWheelKeyService.BindState.ENABLED_NOT_BOUND -> stringResource(R.string.settings_wheel_service_badge_stale)
+                                CaroWheelKeyService.BindState.DISABLED -> stringResource(R.string.settings_wheel_service_badge_off)
+                            },
+                            tone = when (bindState) {
+                                CaroWheelKeyService.BindState.BOUND -> BadgeTone.POSITIVE
+                                CaroWheelKeyService.BindState.ENABLED_NOT_BOUND -> BadgeTone.WARN
+                                CaroWheelKeyService.BindState.DISABLED -> BadgeTone.NEUTRAL
+                            },
                         )
                     }
                     RowDescription(
@@ -169,15 +204,17 @@ internal fun MediaKeySettingsSection() {
                     }
                     ActionButton(
                         text = stringResource(R.string.settings_wheel_service_open_sys),
+                        kind = if (serviceConnected) ActionKind.NORMAL else ActionKind.PRIMARY,
                         onClick = {
-                            try {
-                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                            } catch (_: ActivityNotFoundException) {
-                                Toast.makeText(context, R.string.settings_boot_no_settings_page, Toast.LENGTH_SHORT).show()
+                            if (!CaroWheelKeyService.openAccessibilitySettings(context)) {
+                                Toast.makeText(context, noA11yPageTip, Toast.LENGTH_LONG).show()
                             }
                         },
                     )
                 }
+            }
+            if (bindState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND) {
+                RowNote(stringResource(R.string.settings_boot_a11y_stale_note), warn = true)
             }
             adbNote?.let { RowNote(it, warn = adbNoteWarn) }
         }

@@ -29,6 +29,19 @@ class WirelessPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_CONNECT_ON_BLUETOOTH, value) }
 
     /**
+     * 蓝牙触发静默运行（免开机自启，默认关）：应用未在前台且未开开机自启时，手机经典蓝牙连上车机后在后台静默认证并连接无线 HiCar，
+     * 投屏就绪后再自动弹出画面；与「开机自动打开 OpenHC」严格互斥，且要求方向盘按键无障碍服务真实已绑定。
+     */
+    var bluetoothSilentMode: Boolean
+        get() = prefs.getBoolean(KEY_BLUETOOTH_SILENT_MODE, false)
+        set(value) = prefs.edit { putBoolean(KEY_BLUETOOTH_SILENT_MODE, value) }
+
+    /** 蓝牙触发静默运行投屏就绪后是否自动全屏弹出投屏画面（默认开）。 */
+    var bluetoothSilentAutoFullscreen: Boolean
+        get() = prefs.getBoolean(KEY_BLUETOOTH_SILENT_FULLSCREEN, true)
+        set(value) = prefs.edit { putBoolean(KEY_BLUETOOTH_SILENT_FULLSCREEN, value) }
+
+    /**
      * 无线方式选「WiFi 直连」（默认关，即车机开热点；试验）：手机认证通过后车机建 WiFi 直连组让手机加入、不开本地热点，
      * 优先 5 GHz。下一次无线连接生效（见 [usesWifiDirect]）。
      */
@@ -134,6 +147,8 @@ class WirelessPreferences(context: Context) {
         private const val KEY_CAR_HOTSPOT_PASSWORD = "car_hotspot_password"
         private const val KEY_CAR_HOTSPOT_5G = "car_hotspot_5g"
         private const val KEY_CONNECT_ON_BLUETOOTH = "connect_on_bluetooth"
+        private const val KEY_BLUETOOTH_SILENT_MODE = "bluetooth_silent_mode"
+        private const val KEY_BLUETOOTH_SILENT_FULLSCREEN = "bluetooth_silent_auto_fullscreen"
         private const val KEY_AUTO_RECONNECT = "auto_reconnect"
         private const val KEY_KNOWN_PHONES = "known_phones"
 

@@ -211,6 +211,13 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onDestroy() {
+        if (isFinishing) {
+            (application as? OpenHcApp)?.restoreBydYieldOnExit("主界面关闭")
+        }
+        super.onDestroy()
+    }
+
     /**
      * 在 Compose/DecorView 之前拦截方向盘和硬件媒体键：
      * HiCar 与 CarPlay 等全部扩展协议均统一接入 [io.github.gcbond.openhc.input.MediaKeys]（含自定义学习映射与比亚迪私有键码）。
@@ -457,8 +464,23 @@ class MainActivity : ComponentActivity() {
                 Log.i(TAG, "开机自动打开：不等插线（插线时由系统拉起本应用再开始有线），无线自动连手机")
             }
         } else if (intent?.action == BootStartPolicy.ACTION_SHOW_PROJECTION) {
-            Log.i(TAG, "开机静默连接：手机连上了，界面带到前台")
+            val source = intent.getStringExtra(io.github.gcbond.openhc.startup.BluetoothSilentPolicy.EXTRA_SILENT_SOURCE)
+            if (source == io.github.gcbond.openhc.startup.BluetoothSilentPolicy.SOURCE_BLUETOOTH_SILENT) {
+                val autoFullscreen = intent.getBooleanExtra(
+                    io.github.gcbond.openhc.startup.BluetoothSilentPolicy.EXTRA_SILENT_AUTO_FULLSCREEN,
+                    true,
+                )
+                if (autoFullscreen) {
+                    io.github.gcbond.openhc.connection.DisplayArea.activeFullScreen = true
+                }
+                Log.i(TAG, "蓝牙触发静默运行：投屏已就绪，自动弹出前台画面（自动全屏=$autoFullscreen）")
+            } else {
+                Log.i(TAG, "开机静默连接：手机连上了，界面带到前台")
+            }
         } else {
+            if (intent?.action == Intent.ACTION_MAIN && io.github.gcbond.openhc.settings.WirelessPreferences(this).bluetoothSilentMode) {
+                Log.i(TAG, "用户手动打开 CarO，当前前台会话自动让出蓝牙触发静默模式")
+            }
             handleUsbAttach(intent)
         }
     }

@@ -326,6 +326,9 @@ class VideoDecoder @JvmOverloads constructor(
 
     init {
         stats.start(now())
+        // 在已有 URGENT_DISPLAY 基础上尝试进一步提权至 URGENT_AUDIO（失败时静默保持 URGENT_DISPLAY），
+        // 减轻比亚迪车机 AVM/语音并发抢占 CPU 时的解码与送显抖动。
+        handler.post { ThreadBoost.boostNetworkThread("OpenHC-VideoDecoder") }
         handler.postDelayed(tick, options.statsIntervalMs)
     }
 

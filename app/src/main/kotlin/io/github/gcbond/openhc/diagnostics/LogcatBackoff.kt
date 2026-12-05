@@ -56,8 +56,24 @@ internal class LogcatBackoff {
         const val MAX_LAUNCH_FAILURES = 5
         const val MARK_EVERY = 10
         private val DELAYS_MS = longArrayOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L, 120_000L)
+        private val THREADTIME_TIMESTAMP = Regex("^(\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3})\\s+.*")
 
-        /** 过滤 `logcat` 重启后 `-T 1` 重复吐出的缓冲区标头、上次最后一行以及无意义的 `read: unexpected EOF!` 噪声。 */
+        /** 从 `logcat -v threadtime` 输出行首提取 `MM-dd HH:mm:ss.SSS` 时间戳；不是标准日志行返回 null。 */
+        fun extractTimestamp(line: String?): String? {
+            if (line.isNullOrBlank()) return null
+            return THREADTIME_TIMESTAMP.matchEntire(line)?.groupValues?.getOrNull(1)
+        }
+
+        /**
+         * 生成 `logcat` 重启续抓的 `-T` 参数：优先用上一条已记录日志的时间戳（无记录时用当前墙上时间），
+         * 避免外部工具执行 `logcat -c` 清空环形缓冲区后 `-T 1` 陷入异常 EOF 或丢段。
+         */
+        fun continuationArgs(lastRecordedLine: String?, fallbackTimestamp: String?): List<String> {
+            val ts = extractTimestamp(lastRecordedLine) ?: fallbackTimestamp?.takeIf { it.isNotBlank() }
+            return if (ts != null) listOf("-T", ts) else listOf("-T", "1")
+        }
+
+        /** 过滤 `logcat` 重启后重复吐出的缓冲区标头、上次最后一行以及无意义的 `read: unexpected EOF!` 噪声。 */
         fun isNoiseOnRestart(line: String, tailOnly: Boolean, lastRecordedLine: String?): Boolean {
             if (line == "read: unexpected EOF!") return true
             if (tailOnly && line.startsWith("--------- beginning of ")) return true

@@ -105,6 +105,7 @@ object MediaKeys {
         val voiceOn = prefs.voiceKeysEnabled
         val doubleVoice = prefs.doublePressVoice
         val voiceLongOnly = prefs.voiceLongPressOnly
+        val blockCarVoice = prefs.blockCarVoiceDuringProjection
         val callOn = prefs.callKeysEnabled
         val bindings = prefs.customBindings()
         main.post {
@@ -116,12 +117,12 @@ object MediaKeys {
             }
             this.target = target
             target.keysReady = true
-            applyForwarderSettings(musicOn, voiceOn, doubleVoice, voiceLongOnly, callOn, bindings)
+            applyForwarderSettings(musicOn, voiceOn, doubleVoice, voiceLongOnly, blockCarVoice, callOn, bindings)
             forwarder.ready = true
             Log.i(
                 TAG,
                 "按键已就绪（${target.label}）：切歌=${yesNo(musicOn)}，语音键=${yesNo(voiceOn)}" +
-                    "${if (doubleVoice) "(双击)" else ""}${if (voiceLongOnly) "(仅长按)" else ""}，" +
+                    "${if (doubleVoice) "(双击)" else ""}${if (voiceLongOnly) "(仅长按)" else ""}${if (blockCarVoice) "(屏蔽原车语音)" else ""}，" +
                     "通话键=${yesNo(callOn)}，自定义映射=${bindings.size}项；替手机拿着媒体焦点：${yesNo(target.mediaFocus)}",
             )
             updateSession("按键就绪")
@@ -135,14 +136,15 @@ object MediaKeys {
         val voiceOn = prefs.voiceKeysEnabled
         val doubleVoice = prefs.doublePressVoice
         val voiceLongOnly = prefs.voiceLongPressOnly
+        val blockCarVoice = prefs.blockCarVoiceDuringProjection
         val callOn = prefs.callKeysEnabled
         val bindings = prefs.customBindings()
         main.post {
-            applyForwarderSettings(musicOn, voiceOn, doubleVoice, voiceLongOnly, callOn, bindings)
+            applyForwarderSettings(musicOn, voiceOn, doubleVoice, voiceLongOnly, blockCarVoice, callOn, bindings)
             Log.i(
                 TAG,
                 "已更新方向盘按键配置：切歌=${yesNo(musicOn)}，语音键=${yesNo(voiceOn)}" +
-                    "${if (doubleVoice) "(双击)" else ""}${if (voiceLongOnly) "(仅长按)" else ""}，" +
+                    "${if (doubleVoice) "(双击)" else ""}${if (voiceLongOnly) "(仅长按)" else ""}${if (blockCarVoice) "(屏蔽原车语音)" else ""}，" +
                     "通话键=${yesNo(callOn)}，自定义映射=${bindings.size}项",
             )
             updateSession("配置更新")
@@ -154,6 +156,7 @@ object MediaKeys {
         voiceOn: Boolean,
         doubleVoice: Boolean,
         voiceLongOnly: Boolean,
+        blockCarVoice: Boolean,
         callOn: Boolean,
         bindings: Map<WheelAction, WheelKey>,
     ) {
@@ -161,6 +164,7 @@ object MediaKeys {
         forwarder.voiceKeysEnabled = voiceOn
         forwarder.doublePressVoice = doubleVoice
         forwarder.voiceLongPressOnly = voiceLongOnly
+        forwarder.blockCarVoiceDuringProjection = blockCarVoice
         forwarder.callKeysEnabled = callOn
         forwarder.customBindings = bindings
     }

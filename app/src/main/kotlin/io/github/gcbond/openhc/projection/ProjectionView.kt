@@ -74,6 +74,9 @@ class ProjectionView @JvmOverloads constructor(
     init {
         setBackgroundColor(Color.BLACK)
         keepScreenOn = true
+        // 显式保持 SurfaceView 直通 HWC 硬件叠加层，不启用 View 离屏图层缓存，避免额外 GPU 拷贝。
+        surfaceView.setLayerType(LAYER_TYPE_NONE, null)
+        surfaceView.setZOrderMediaOverlay(false)
         addView(surfaceView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) = updateSurface(holder.surface)

@@ -227,10 +227,13 @@ internal object LogRecorder {
         val lastLine: String?,
     )
 
-    /** 跑一个 `logcat` 直到它退出，返回退出原因。[tailOnly]：重启时只接着记新日志，跳过重复尾行与缓冲区标头。 */
+    /** 跑一个 `logcat` 直到它退出，返回退出原因。[tailOnly]：重启时按上次时间戳续抓新日志，抵御外部 `logcat -c` 清空缓冲。 */
     private fun pump(tailOnly: Boolean, lastRecordedLine: String?): PumpResult {
         val command = mutableListOf("logcat", "-v", "threadtime")
-        if (tailOnly) command += listOf("-T", "1")
+        if (tailOnly) {
+            val nowStamp = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+            command += LogcatBackoff.continuationArgs(lastRecordedLine, nowStamp)
+        }
         val ownPid = pid.toString()
         // 安卓 7.0 起 logcat 自己按进程号过滤；更早的系统逐行看进程号（[DiagnosticsReport.fromProcess]）。
         val filterLines = Build.VERSION.SDK_INT < Build.VERSION_CODES.N

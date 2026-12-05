@@ -105,6 +105,11 @@
             <action android:name="android.intent.action.BYD_APPSTARTMANAGEMENT" />
         </intent>
         <intent>
+            <action android:name="android.intent.action.BYD_ACCESSIBILITY" />
+        </intent>
+        <package android:name="com.byd.systemsettings" />
+        <package android:name="com.autonavi.amapauto" />
+        <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="application/vnd.android.package-archive" />
         </intent>

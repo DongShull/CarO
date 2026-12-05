@@ -33,6 +33,11 @@ class MediaKeyPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_VOICE_LONG_ONLY, false)
         set(value) = prefs.edit { putBoolean(KEY_VOICE_LONG_ONLY, value) }
 
+    /** 投屏期间屏蔽原车语音（吃掉方向盘语音键事件，避免双击/短按顺带唤醒原车「你好小迪」），默认关。 */
+    var blockCarVoiceDuringProjection: Boolean
+        get() = prefs.getBoolean(KEY_BLOCK_CAR_VOICE, false)
+        set(value) = prefs.edit { putBoolean(KEY_BLOCK_CAR_VOICE, value) }
+
     var callKeysEnabled: Boolean
         get() = prefs.getBoolean(KEY_CALL_ENABLED, false)
         set(value) = prefs.edit { putBoolean(KEY_CALL_ENABLED, value) }
@@ -87,6 +92,7 @@ class MediaKeyPreferences(context: Context) {
         const val KEY_VOICE_ENABLED = "voice_keys_enabled"
         const val KEY_DOUBLE_PRESS_VOICE = "voice_double_press"
         const val KEY_VOICE_LONG_ONLY = "voice_long_press_only"
+        const val KEY_BLOCK_CAR_VOICE = "voice_block_car_during_projection"
         const val KEY_CALL_ENABLED = "call_keys_enabled"
         const val KEY_BINDING_PREFIX = "custom_bind_"
     }

@@ -663,6 +663,7 @@ class ConnectionController(context: Context) {
             }
             is SessionEvent.DeviceSessionReady -> {
                 CarHome.onDeviceSessionReady()
+                (app as? io.github.gcbond.openhc.OpenHcApp)?.bydAppYield?.onProjectionAuthenticated("有线 HiCar #${current.id}")
                 val dark = io.github.gcbond.openhc.ui.Palette.dark
                 current.post {
                     runCatching { current.session.sendDayNightMode(dark) }.getOrElse { emptyList() }
@@ -875,6 +876,11 @@ class ConnectionController(context: Context) {
         if (replugPending) gate.arm(SystemClock.elapsedRealtime(), phonePresent())
         if (!keepConnecting) connectionWanted = false
         apply(ConnectionSignal.AttemptFinished(cause, replugPending, keepConnecting))
+        (app as? io.github.gcbond.openhc.OpenHcApp)?.let { appInst ->
+            if (appInst.bydAppYieldIfCreated != null || io.github.gcbond.openhc.byd.BydAppYieldController.hasPendingRestore(app)) {
+                appInst.bydAppYield.onProjectionEnded("有线 HiCar #${current.id}") { appInst.hasAnyProjectionActive() }
+            }
+        }
         if (!keepConnecting) {
             releaseForeground()
         } else if (!replugPending) {

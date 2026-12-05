@@ -422,14 +422,22 @@ private fun CategoryContent(
                     BluetoothAddressSection(settings, systemBluetoothAddress)
                 }
                 RestoreWifiSetting()
+                BydAmapYieldSetting(settings)
                 BydCallPopupSetting(settings)
                 BydClusterSongSetting(settings)
             }
         }
-        SettingsCategory.STARTUP ->
-            BootStartSettingsSection(autoConnect = wireless.connectOnBluetooth && !wireless.wiredOnly) {
+        SettingsCategory.STARTUP -> {
+            var bootSyncKey by remember { mutableStateOf(0) }
+            BootStartSettingsSection(
+                autoConnect = (wireless.connectOnBluetooth || wireless.bluetoothSilentMode) && !wireless.wiredOnly,
+                bootSyncKey = bootSyncKey,
+                onBootEnabledChanged = { wireless.syncBluetoothSilentFromPrefs() },
+            ) {
                 ConnectOnBluetoothSetting(wireless)
+                BluetoothSilentSetting(wireless) { bootSyncKey++ }
             }
+        }
         SettingsCategory.AUDIO -> AudioSettingsSection()
         SettingsCategory.KEYS -> MediaKeySettingsSection()
         SettingsCategory.EXTENSIONS -> ExtensionsSettingsSection()

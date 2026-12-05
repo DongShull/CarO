@@ -183,9 +183,11 @@ internal class ProjectionRegistry(private val app: OpenHcApp) {
         }
     }
 
-    /** 扩展协议（如 CarPlay）进入/离开投屏态时自动接入/退出进程级统一 [MediaKeys]，共享方向盘映射与后台切歌。 */
+    /** 扩展协议（如 CarPlay）进入/离开投屏态时自动接入/退出进程级统一 [MediaKeys]，并联动车机高德避让与还原。 */
     private fun syncExtensionMediaKeys(proto: ProjectionProtocol, ext: ProjectionBackend) {
         val state = ext.state
+        var enteredProjection = false
+        var leftProjection = false
         synchronized(extensionKeyTargets) {
             val current = extensionKeyTargets[proto.id]
             if (state.isProjecting) {
@@ -194,12 +196,19 @@ internal class ProjectionRegistry(private val app: OpenHcApp) {
                 }.also {
                     extensionKeyTargets[proto.id] = it
                     MediaKeys.ready(app, it)
+                    enteredProjection = true
                 }
                 MediaKeys.mediaFocus(target, state.mediaAudioActive)
             } else if (current != null) {
                 extensionKeyTargets.remove(proto.id)
                 MediaKeys.gone(current)
+                leftProjection = true
             }
+        }
+        if (enteredProjection) {
+            app.bydAppYield.onProjectionAuthenticated(proto.displayName)
+        } else if (leftProjection && (app.bydAppYieldIfCreated != null || io.github.gcbond.openhc.byd.BydAppYieldController.hasPendingRestore(app))) {
+            app.bydAppYield.onProjectionEnded(proto.displayName) { app.hasAnyProjectionActive() }
         }
     }
 

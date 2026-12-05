@@ -80,6 +80,10 @@ object BluetoothTrigger {
     fun matches(majorDeviceClass: Int?, address: String?, knownPhones: Set<String>): Boolean =
         isPhone(majorDeviceClass) || (address != null && knownPhones.any { it.equals(address.trim(), ignoreCase = true) })
 
-    /** 要不要听手机蓝牙连上：开关开着、没开「只用数据线连接」。 */
-    fun listens(connectOnBluetooth: Boolean, wiredOnly: Boolean): Boolean = connectOnBluetooth && !wiredOnly
+    /** 要不要听手机蓝牙连上：「自动连接手机」或「蓝牙触发静默运行」任一开着、且没开「只用数据线连接」。 */
+    fun listens(
+        connectOnBluetooth: Boolean,
+        wiredOnly: Boolean,
+        bluetoothSilentMode: Boolean = false,
+    ): Boolean = (connectOnBluetooth || bluetoothSilentMode) && !wiredOnly
 }

@@ -9,6 +9,7 @@ import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.net.VpnConsent
+import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.wireless.WirelessNetworkPlan
 import io.github.gcbond.openhc.wireless.WirelessUiState
 
@@ -131,6 +132,13 @@ internal class ProjectionSurfacer(private val app: OpenHcApp) {
         val wired = app.connection.state.value
         // 无线调度还没建的话不为看一眼状态去建它（建的时候会注册广播、启停组件）。
         val wireless = app.wirelessIfCreated?.state?.value ?: WirelessUiState()
+        val wp = WirelessPreferences(app)
+        val btSilentActive = BluetoothSilentPolicy.isEffective(
+            silentEnabled = wp.bluetoothSilentMode,
+            bootStartEnabled = BootStart.isEnabled(app),
+            appInForeground = app.uiVisibility.visible,
+            wiredOnly = wp.wiredOnly,
+        )
         val surface = tracker.observe(
             uiVisible = app.uiVisibility.visible,
             wiredPhase = wired.phase,
@@ -138,15 +146,22 @@ internal class ProjectionSurfacer(private val app: OpenHcApp) {
             wirelessPhase = wireless.phase,
             wirelessStep = wireless.step,
             wirelessAttempt = wireless.attempt,
-        ) { BootStart.silentEffective(app) } ?: return
+        ) { BootStart.silentEffective(app) || btSilentActive } ?: return
         val overlay = !BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT) || BootStart.canDrawOverlays(app)
+        val sourceLabel = if (btSilentActive && !BootStart.silentEffective(app)) "蓝牙触发静默运行" else "开机静默连接"
         Log.i(
             BootStart.TAG,
-            "开机静默连接：${if (surface.wireless) "无线" else "有线"}第 ${surface.attempt} 次连接 ${surface.what}，" +
+            "$sourceLabel：${if (surface.wireless) "无线" else "有线"}第 ${surface.attempt} 次连接 ${surface.what}，" +
                 "界面不在前台，带到前台${if (overlay) "" else "（没有悬浮窗权限，多半被系统拦下）"}",
         )
         try {
-            app.startActivity(BootStart.surfaceIntent(app))
+            val intent = BootStart.surfaceIntent(app).apply {
+                if (btSilentActive) {
+                    putExtra(BluetoothSilentPolicy.EXTRA_SILENT_SOURCE, BluetoothSilentPolicy.SOURCE_BLUETOOTH_SILENT)
+                    putExtra(BluetoothSilentPolicy.EXTRA_SILENT_AUTO_FULLSCREEN, wp.bluetoothSilentAutoFullscreen)
+                }
+            }
+            app.startActivity(intent)
         } catch (e: RuntimeException) {
             Log.w(BootStart.TAG, "带不到前台：${e.javaClass.simpleName}：${e.message}")
         }

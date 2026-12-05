@@ -58,11 +58,17 @@ class WirelessService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        (application as? OpenHcApp)?.restoreBydYieldOnExit("无线服务/应用从最近任务划掉")
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         releaseLocks()
         controller.removeHostListener(listener)
         if (inForeground) controller.serviceInForeground = false
         if (!leaving) controller.onServiceDestroyed()
+        (application as? OpenHcApp)?.restoreBydYieldOnExit("无线投屏服务销毁")
         super.onDestroy()
     }
 

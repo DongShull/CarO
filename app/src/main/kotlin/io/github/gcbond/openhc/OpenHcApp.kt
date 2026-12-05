@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import io.github.gcbond.openhc.byd.BydAppYieldController
 import io.github.gcbond.openhc.byd.BydCallPopupController
 import io.github.gcbond.openhc.byd.BydClusterSongController
 import io.github.gcbond.openhc.connection.ConnectionController
@@ -39,7 +40,7 @@ class OpenHcApp : Application() {
             controller.addHostListener {
                 wirelessIfCreated?.onWiredChanged()
                 projectionRegistryIfCreated?.onHiCarChanged()
-                if (BootStart.SILENT_AVAILABLE) surfacer.onStateChanged()
+                if (BootStart.SILENT_AVAILABLE || WirelessPreferences(this).bluetoothSilentMode) surfacer.onStateChanged()
             }
         }
     }
@@ -69,7 +70,7 @@ class OpenHcApp : Application() {
         ).also { controller ->
             controller.addHostListener {
                 projectionRegistryIfCreated?.onHiCarChanged()
-                if (BootStart.SILENT_AVAILABLE) surfacer.onStateChanged()
+                if (BootStart.SILENT_AVAILABLE || WirelessPreferences(this).bluetoothSilentMode) surfacer.onStateChanged()
             }
         }
     }
@@ -92,6 +93,7 @@ class OpenHcApp : Application() {
     private val carHotspotAutoLazy = lazy { createCarHotspotAuto(this) }
     private val bydCallPopupLazy = lazy { BydCallPopupController(this) }
     private val bydClusterSongLazy = lazy { BydClusterSongController(this) }
+    private val bydAppYieldLazy = lazy { BydAppYieldController(this) }
 
     /** 「连接时暂停车机 WiFi 扫描」（可选，默认关）。 */
     internal val scanPause: ScanPause by scanPauseLazy
@@ -111,6 +113,26 @@ class OpenHcApp : Application() {
     internal val bydClusterSongIfCreated: BydClusterSongController?
         get() = if (bydClusterSongLazy.isInitialized()) bydClusterSong else null
 
+    /** 「投屏认证期间停用车机高德与全退出路径强还原」（HiCar + CarPlay 双协议通用）。 */
+    internal val bydAppYield: BydAppYieldController by bydAppYieldLazy
+    internal val bydAppYieldIfCreated: BydAppYieldController?
+        get() = if (bydAppYieldLazy.isInitialized()) bydAppYield else null
+
+    /** 当前是否仍有任意投屏协议（有线 HiCar / 无线 HiCar / CarPlay 等扩展协议）处于投屏中。 */
+    internal fun hasAnyProjectionActive(): Boolean {
+        val wiredProjecting = connectionIfCreated?.state?.value?.phase == Phase.PROJECTING
+        val wirelessProjecting = wirelessIfCreated?.state?.value?.phase == io.github.gcbond.openhc.wireless.WirelessPhase.PROJECTING
+        val extProjecting = projectionRegistryIfCreated?.coordinator?.projectingBackend()?.protocol?.builtIn == false
+        return wiredProjecting || wirelessProjecting || extProjecting
+    }
+
+    /** 应用关闭、从最近任务划掉或投屏服务销毁时的车机高德强还原兜底。 */
+    internal fun restoreBydYieldOnExit(reason: String) {
+        if (bydAppYieldLazy.isInitialized() || BydAppYieldController.hasPendingRestore(this)) {
+            bydAppYield.onAppOrServiceExit(reason) { hasAnyProjectionActive() }
+        }
+    }
+
     /** 本应用有没有界面在前台。 */
     internal val uiVisibility = UiVisibility()
 
@@ -124,6 +146,9 @@ class OpenHcApp : Application() {
         }
         if (carHotspotAutoLazy.isInitialized() || io.github.gcbond.openhc.wifi.CarHotspotAutoPreferences(this).pending) {
             carHotspotAuto.recover(why)
+        }
+        if (bydAppYieldLazy.isInitialized() || BydAppYieldController.hasPendingRestore(this)) {
+            bydAppYield.recoverOnStartup(why)
         }
     }
 

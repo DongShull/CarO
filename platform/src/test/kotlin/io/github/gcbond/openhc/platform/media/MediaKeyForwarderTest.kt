@@ -207,4 +207,49 @@ class MediaKeyForwarderTest {
         assertEquals(listOf("下6", "上6"), f.onSyntheticPress(MediaKeyForwarder.KEYCODE_BYD_HANG_UP).sent())
         assertEquals(listOf("下6", "上6"), f.onSyntheticPress(MediaKeyForwarder.KEYCODE_BYD_MULTIPLEXING).sent())
     }
+
+    @Test
+    fun blockCarVoiceDuringProjectionConsumesAllVoicePressesWhenProjecting() {
+        val f = ready().apply {
+            voiceKeysEnabled = true
+            doublePressVoice = true
+            blockCarVoiceDuringProjection = true
+        }
+        // 双击模式下首次按下语音键：不发给手机，但必须吃掉（handled=true），且日志明确标记「已屏蔽原车语音」。
+        val firstDown = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 1_000L)
+        assertTrue(firstDown.handled)
+        assertFalse(firstDown.deferredVoiceTrigger)
+        assertEquals(emptyList(), firstDown.sent())
+        assertTrue(firstDown.note?.contains("已屏蔽原车语音") == true)
+        val firstUp = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 1_080L)
+        assertTrue(firstUp.handled)
+        assertEquals(emptyList(), firstUp.sent())
+        assertTrue(firstUp.note?.contains("已屏蔽原车语音") == true)
+
+        // 第二次按下仍在双击窗口内：命中双击延迟唤醒手机语音助手，且同样吃掉物理事件不唤醒原车语音。
+        val secondDown = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 1_300L)
+        assertTrue(secondDown.handled)
+        assertTrue(secondDown.deferredVoiceTrigger)
+        assertTrue(secondDown.note?.contains("已屏蔽原车语音") == true)
+        val secondUp = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 1_380L)
+        assertTrue(secondUp.handled)
+        assertEquals(emptyList(), secondUp.sent())
+
+        // 仅长按模式下的短按：同样吃掉（handled=true），不交还车机唤醒「你好小迪」。
+        f.doublePressVoice = false
+        f.voiceLongPressOnly = true
+        val shortDown = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 5_000L)
+        assertTrue(shortDown.handled)
+        assertEquals(emptyList(), shortDown.sent())
+        assertTrue(shortDown.note?.contains("已屏蔽原车语音") == true)
+        val shortUp = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 5_100L)
+        assertTrue(shortUp.handled)
+        assertEquals(emptyList(), shortUp.sent())
+
+        // 退出投屏（ready = false）后不拦截原车语音。
+        f.ready = false
+        val idleDown = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 9_000L)
+        assertFalse(idleDown.handled)
+        assertEquals(emptyList(), idleDown.sent())
+    }
 }

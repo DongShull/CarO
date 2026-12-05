@@ -40,6 +40,7 @@ import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.byd.BydBootRepairController
 import io.github.gcbond.openhc.connection.UsbAutoConnect
+import io.github.gcbond.openhc.input.CaroWheelKeyService
 import io.github.gcbond.openhc.platform.net.VpnConsent
 import io.github.gcbond.openhc.settings.WirelessPreferences
 import io.github.gcbond.openhc.startup.BootOutcome
@@ -59,9 +60,14 @@ import java.util.Date
  * 车机系统的自启动管理（比亚迪直接打开它的对话框；别的车机只能说明，带本应用系统设置页的跳转），以及上次开机的结果。
  */
 @Composable
-internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @Composable () -> Unit = {}) {
+internal fun BootStartSettingsSection(
+    autoConnect: Boolean = false,
+    bootSyncKey: Int = 0,
+    onBootEnabledChanged: () -> Unit = {},
+    extraRows: @Composable () -> Unit = {},
+) {
     val context = LocalContext.current
-    var enabled by remember(context) { mutableStateOf(BootStart.isEnabled(context)) }
+    var enabled by remember(context, bootSyncKey) { mutableStateOf(BootStart.isEnabled(context)) }
     var silent by remember(context) { mutableStateOf(BootStart.isSilent(context)) }
     var notifications by remember(context) { mutableStateOf(notificationsGranted(context)) }
     val vpnGranted = remember(context) { VpnConsent.isGranted(context) }
@@ -143,8 +149,9 @@ internal fun BootStartSettingsSection(autoConnect: Boolean = false, extraRows: @
             noteWarn = false,
         ) {
             BootStart.setEnabled(context, it)
-            // 以系统里的实际状态为准（切换失败时开关弹回去）。
+            // 以系统里的实际状态为准（切换失败时开关弹回去）；开启开机自启时同步刷新蓝牙静默开关（模式互斥）。
             enabled = BootStart.isEnabled(context)
+            onBootEnabledChanged()
         }
         extraRows()
         // 开机静默连接还没在车上验证过，暂时不显示（见 BootStart.SILENT_AVAILABLE）。
@@ -354,7 +361,7 @@ private fun BydAutostartRow(onOpen: () -> Unit) {
     }
 }
 
-/** 比亚迪 / 车机一键本地 ADB 后台保活与系统权限授权修复（对齐 DiPlay 授权修复能力）。 */
+/** 比亚迪 / 车机一键本地 ADB 后台保活与系统权限授权修复 + 方向盘无障碍开关快捷入口。 */
 @Composable
 private fun BydAdbRepairRow(onRepaired: () -> Unit) {
     val context = LocalContext.current
@@ -362,6 +369,31 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
     var running by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<BydBootRepairController.RepairReport?>(null) }
     val copiedTip = stringResource(R.string.settings_boot_adb_repair_copied)
+    val noA11yPageTip = stringResource(R.string.settings_boot_a11y_manual_tip)
+    val serviceBound by CaroWheelKeyService.connected.collectAsState()
+    var bindState by remember(context, serviceBound) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
+    var returnedFromA11y by remember { mutableStateOf(false) }
+
+    // 从系统无障碍开关页返回时短时轮询复核真实 Bound 状态（Enabled ≠ Bound）。
+    DisposableEffect(context) {
+        val owner = findLifecycleOwner(context)
+        val pollDelays = longArrayOf(0L, 500L, 1_500L, 3_000L)
+        val scheduled = ArrayList<Runnable>()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                for (delay in pollDelays) {
+                    val task = Runnable { bindState = CaroWheelKeyService.queryBindState(context) }
+                    scheduled += task
+                    mainHandler.postDelayed(task, delay)
+                }
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose {
+            owner?.lifecycle?.removeObserver(observer)
+            for (task in scheduled) mainHandler.removeCallbacks(task)
+        }
+    }
 
     val noteText = report?.let { r ->
         when (r.access) {
@@ -373,11 +405,27 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
         }
     }
     val showCopy = report != null && report?.access != AdbSwitchResult.DONE
+    val a11yBadgeText = when (bindState) {
+        CaroWheelKeyService.BindState.BOUND -> stringResource(R.string.settings_boot_a11y_badge_bound)
+        CaroWheelKeyService.BindState.ENABLED_NOT_BOUND -> stringResource(R.string.settings_boot_a11y_badge_stale)
+        CaroWheelKeyService.BindState.DISABLED -> stringResource(R.string.settings_boot_a11y_badge_unbound)
+    }
+    val a11yBadgeTone = when (bindState) {
+        CaroWheelKeyService.BindState.BOUND -> BadgeTone.POSITIVE
+        CaroWheelKeyService.BindState.ENABLED_NOT_BOUND -> BadgeTone.WARN
+        CaroWheelKeyService.BindState.DISABLED -> BadgeTone.NEUTRAL
+    }
 
     GroupRow(spacing = 6.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                RowTitle(stringResource(R.string.settings_boot_adb_repair_title))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RowTitle(stringResource(R.string.settings_boot_adb_repair_title))
+                    StatusBadge(text = a11yBadgeText, tone = a11yBadgeTone)
+                }
                 RowDescription(
                     stringResource(R.string.settings_boot_adb_repair_summary),
                     Modifier.padding(top = 2.dp),
@@ -398,6 +446,16 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
                     )
                 }
                 ActionButton(
+                    text = stringResource(R.string.settings_boot_a11y_action),
+                    kind = if (bindState == CaroWheelKeyService.BindState.BOUND) ActionKind.NORMAL else ActionKind.PRIMARY,
+                    onClick = {
+                        returnedFromA11y = true
+                        if (!CaroWheelKeyService.openAccessibilitySettings(context)) {
+                            Toast.makeText(context, noA11yPageTip, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                )
+                ActionButton(
                     text = stringResource(
                         if (running) R.string.settings_boot_adb_repair_running else R.string.settings_boot_adb_repair_action,
                     ),
@@ -409,12 +467,18 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
                             mainHandler.post {
                                 running = false
                                 report = res
+                                bindState = CaroWheelKeyService.queryBindState(context)
                                 if (res.access == AdbSwitchResult.DONE) onRepaired()
                             }
                         }
                     },
                 )
             }
+        }
+        if (bindState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND) {
+            RowNote(stringResource(R.string.settings_boot_a11y_stale_note), warn = true)
+        } else if (returnedFromA11y && bindState == CaroWheelKeyService.BindState.DISABLED) {
+            RowNote(stringResource(R.string.settings_boot_a11y_unbound_note), warn = true)
         }
         if (!noteText.isNullOrBlank()) {
             RowNote(noteText, warn = report?.allOk != true)

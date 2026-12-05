@@ -1,13 +1,20 @@
 package io.github.gcbond.openhc.ui
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.byd.BydCallPopupController
@@ -144,5 +151,82 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
                 app.projectionRegistryIfCreated?.setExtensionFeatureToggle("carplay", "byd_cluster_song", true)
             },
         )
+    }
+}
+
+/**
+ * 投屏认证期间自动停用车机高德 + 全退出路径强还原（HiCar + CarPlay 双协议通用）：
+ * - 总开关「投屏时停用车机高德」（默认开）；
+ * - 子开关「投屏结束时恢复高德」（默认开）；
+ * - 手动按钮「恢复车机高德」（随时一键恢复，复用同一本机网络 ADB 钥匙）。
+ */
+@Composable
+internal fun BydAmapYieldSetting(settings: AppSettings) {
+    val context = LocalContext.current
+    val app = context.applicationContext as? OpenHcApp ?: return
+    val visible = remember(context) {
+        AppUpdater.isBydHeadUnit(context) ||
+            app.bydCallPopup.isDeviceCandidate() ||
+            app.bydAppYield.isAnyTargetInstalled()
+    }
+    if (!visible) return
+
+    var yieldEnabled by remember(settings) { mutableStateOf(settings.bydYieldAmapDuringProjection) }
+    var restoreEnabled by remember(settings) { mutableStateOf(settings.bydRestoreAmapOnProjectionEnd) }
+    val status by app.bydAppYield.status.collectAsState()
+
+    val statusNote = when {
+        !status.lastMessage.isNullOrBlank() -> status.lastMessage
+        status.disabledByCaro.isNotEmpty() -> stringResource(
+            R.string.settings_byd_amap_yield_currently_disabled,
+            status.disabledByCaro.joinToString("、"),
+        )
+        else -> null
+    }
+
+    SwitchRow(
+        title = stringResource(R.string.settings_byd_amap_yield_title),
+        summary = stringResource(R.string.settings_byd_amap_yield_summary),
+        checked = yieldEnabled,
+        description = stringResource(R.string.settings_byd_amap_yield_hint),
+        note = statusNote,
+        noteWarn = status.lastWarn,
+    ) { checked ->
+        yieldEnabled = checked
+        settings.bydYieldAmapDuringProjection = checked
+        if (!checked && status.disabledByCaro.isNotEmpty()) {
+            app.bydAppYield.onProjectionEnded("关闭停用高德开关") { false }
+        }
+    }
+
+    SwitchRow(
+        title = stringResource(R.string.settings_byd_amap_restore_title),
+        summary = stringResource(R.string.settings_byd_amap_restore_summary),
+        checked = restoreEnabled,
+        enabled = yieldEnabled || status.disabledByCaro.isNotEmpty(),
+    ) { checked ->
+        restoreEnabled = checked
+        settings.bydRestoreAmapOnProjectionEnd = checked
+    }
+
+    GroupRow {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            RowHeader(
+                title = stringResource(R.string.settings_byd_amap_manual_restore_title),
+                summary = stringResource(R.string.settings_byd_amap_manual_restore_summary),
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(12.dp))
+            ActionButton(
+                text = if (status.busy) {
+                    stringResource(R.string.settings_byd_amap_manual_restoring)
+                } else {
+                    stringResource(R.string.settings_byd_amap_manual_restore_btn)
+                },
+                kind = ActionKind.NORMAL,
+                enabled = !status.busy,
+                onClick = { app.bydAppYield.restoreNow() },
+            )
+        }
     }
 }

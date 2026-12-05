@@ -140,6 +140,32 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_BYD_CLUSTER_SONG, false)
         set(value) = prefs.edit { putBoolean(KEY_BYD_CLUSTER_SONG, value) }
 
+    /** 投屏认证期间经本机网络 ADB 自动停用车机高德（仅停用默认可配置清单，严禁停用原车语音，默认开）。 */
+    var bydYieldAmapDuringProjection: Boolean
+        get() = prefs.getBoolean(KEY_BYD_YIELD_AMAP, true)
+        set(value) = prefs.edit { putBoolean(KEY_BYD_YIELD_AMAP, value) }
+
+    /** 投屏结束/应用退出时自动恢复由 CarO 停用的车机高德（默认开）。 */
+    var bydRestoreAmapOnProjectionEnd: Boolean
+        get() = prefs.getBoolean(KEY_BYD_RESTORE_AMAP, true)
+        set(value) = prefs.edit { putBoolean(KEY_BYD_RESTORE_AMAP, value) }
+
+    /** 投屏期间自动停用的车机包名清单（默认仅 com.autonavi.amapauto；硬编码禁止 com.byd.autovoice）。 */
+    var bydYieldPackages: List<String>
+        get() = io.github.gcbond.openhc.byd.BydAppYieldPolicy.parsePackageList(
+            prefs.getString(KEY_BYD_YIELD_PACKAGES, null),
+        )
+        set(value) {
+            val sanitized = io.github.gcbond.openhc.byd.BydAppYieldPolicy.sanitizePackages(value)
+            prefs.edit {
+                if (sanitized.isEmpty()) {
+                    remove(KEY_BYD_YIELD_PACKAGES)
+                } else {
+                    putString(KEY_BYD_YIELD_PACKAGES, sanitized.joinToString(","))
+                }
+            }
+        }
+
     companion object {
         const val THEME_AUTO = 0
         const val THEME_LIGHT = 1
@@ -162,5 +188,8 @@ class AppSettings(context: Context) {
         private const val KEY_DYNAMIC_LAUNCHER_ICON = "dynamic_launcher_icon"
         private const val KEY_HIDE_BYD_CALL_POPUP = "hide_byd_call_popup"
         private const val KEY_BYD_CLUSTER_SONG = "byd_cluster_song"
+        private const val KEY_BYD_YIELD_AMAP = "byd_yield_amap_during_projection"
+        private const val KEY_BYD_RESTORE_AMAP = "byd_restore_amap_on_projection_end"
+        private const val KEY_BYD_YIELD_PACKAGES = "byd_yield_packages"
     }
 }

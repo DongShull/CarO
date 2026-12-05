@@ -48,6 +48,16 @@ internal object BootStart {
         try {
             context.packageManager.setComponentEnabledSetting(receiver(context), state, PackageManager.DONT_KILL_APP)
             Log.i(TAG, "开机自动打开：${if (enabled) "开" else "关"}")
+            if (enabled && isEnabled(context)) {
+                val wp = WirelessPreferences(context)
+                if (wp.bluetoothSilentMode) {
+                    wp.bluetoothSilentMode = false
+                    Log.i(TAG, "已开启开机自动打开，自动关闭蓝牙触发静默运行（模式互斥）")
+                    (context.applicationContext as? io.github.gcbond.openhc.OpenHcApp)
+                        ?.wirelessIfCreated
+                        ?.onBluetoothSilentModeChanged()
+                }
+            }
         } catch (e: RuntimeException) {
             Log.e(TAG, "切换开机广播接收器失败", e)
         }

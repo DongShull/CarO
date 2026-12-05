@@ -1,6 +1,8 @@
 package io.github.gcbond.openhc.wireless
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -12,9 +14,13 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.OpenHcApp
+import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.audio.AudioOutput
 import io.github.gcbond.openhc.audio.MicInput
 import io.github.gcbond.openhc.audio.MicPermission
@@ -40,6 +46,7 @@ import io.github.gcbond.openhc.core.session.WirelessEvent
 import io.github.gcbond.openhc.core.session.WirelessReceiverConfig
 import io.github.gcbond.openhc.core.session.WirelessReceiverSession
 import io.github.gcbond.openhc.core.session.WirelessRunnerBridge
+import io.github.gcbond.openhc.input.CaroWheelKeyService
 import io.github.gcbond.openhc.input.MediaKeys
 import io.github.gcbond.openhc.input.TouchInputCoalescer
 import io.github.gcbond.openhc.platform.bluetooth.BleBeacon
@@ -65,7 +72,9 @@ import io.github.gcbond.openhc.settings.ClarityPreferences
 import io.github.gcbond.openhc.settings.MediaKeyPreferences
 import io.github.gcbond.openhc.settings.WirelessNetworkPreferences
 import io.github.gcbond.openhc.settings.WirelessPreferences
+import io.github.gcbond.openhc.startup.BluetoothSilentPolicy
 import io.github.gcbond.openhc.startup.BootStart
+import io.github.gcbond.openhc.startup.BluetoothSilentPolicy
 import io.github.gcbond.openhc.startup.BootStartPolicy
 import io.github.gcbond.openhc.trust.FileTrustStore
 import io.github.gcbond.openhc.trust.TrustStoreCorruptException
@@ -326,7 +335,9 @@ class WirelessController(
         if (pending != null) {
             pendingSurfaceDial = null
             handler.removeCallbacks(pending.timeout)
-            if (attempt == null && !wiredActive() && !otherProtocolActive() && !phoneOnCable() && BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly)) {
+            if (attempt == null && !wiredActive() && !otherProtocolActive() && !phoneOnCable() &&
+                BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly, wirelessPrefs.bluetoothSilentMode)
+            ) {
                 Log.i(TAG, "界面已到前台，继续主动拨手机（${MacText.mask(pending.target.address)}）")
                 begin(Kind.RECONNECT, reconnect = pending.target, resumeWiredAfter = pending.resumeWiredAfter)
                 if (attempt == null && pending.resumeWiredAfter) {
@@ -430,17 +441,24 @@ class WirelessController(
     /** 设置里切了「自动连接手机」。 */
     fun onConnectOnBluetoothChanged() = post {
         syncBluetoothReceiver()
-        if (!wirelessPrefs.connectOnBluetooth) cancelPendingBluetoothDial()
+        if (!wirelessPrefs.connectOnBluetooth && !wirelessPrefs.bluetoothSilentMode) cancelPendingBluetoothDial()
         refreshIdleStatus("切了自动连接手机")
+    }
+
+    /** 设置里切了「蓝牙触发静默运行（免开机自启）」。 */
+    fun onBluetoothSilentModeChanged() = post {
+        syncBluetoothReceiver()
+        if (!wirelessPrefs.connectOnBluetooth && !wirelessPrefs.bluetoothSilentMode) cancelPendingBluetoothDial()
+        refreshIdleStatus("切了蓝牙触发静默运行")
     }
 
     /**
      * 手机的经典蓝牙连上 / 断开了车机（任意线程，[BluetoothConnectionReceiver] 转来，只报蓝牙设备类是手机的）。
-     * 只在「自动连接手机」开着、没开「只用数据线连接」时有用：连上是一次新的蓝牙连接，认识的手机就拨（[ReconnectTriggers]）；
+     * 只在「自动连接手机」或「蓝牙触发静默运行」开着、没开「只用数据线连接」时有用：连上是一次新的蓝牙连接，认识的手机就拨（[ReconnectTriggers]）；
      * 断开清掉「这次蓝牙连接里拨过」。
      */
     fun onPhoneBluetooth(connected: Boolean, address: String) = post {
-        if (!BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly)) return@post
+        if (!BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly, wirelessPrefs.bluetoothSilentMode)) return@post
         if (connected) onPhoneBluetoothConnected(address) else onPhoneBluetoothDisconnected(address)
     }
 
@@ -807,12 +825,60 @@ class WirelessController(
                     syncHotspotStandby()
                     return
                 }
-                if (!BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly)) return
+                if (!BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly, wirelessPrefs.bluetoothSilentMode)) return
                 val connected = BluetoothStatus.adapter(app)?.let { phoneConnected(it, key) }
                 if (connected == false) {
                     Log.i(TAG, "稳定等待结束后检测到手机蓝牙已断开（${MacText.mask(key)}），取消待拨，不占冷却")
                     syncHotspotStandby()
                     return
+                }
+                val silentDecision = BluetoothSilentPolicy.evaluateTrigger(
+                    silentEnabled = wirelessPrefs.bluetoothSilentMode,
+                    bootStartEnabled = BootStart.isEnabled(app),
+                    appInForeground = uiVisible(),
+                    wiredOnly = wirelessPrefs.wiredOnly,
+                    accessibilityBound = CaroWheelKeyService.isConnected,
+                )
+                when (silentDecision) {
+                    BluetoothSilentPolicy.TriggerDecision.BLOCKED_ACCESSIBILITY_UNBOUND -> {
+                        val bindState = CaroWheelKeyService.queryBindState(app)
+                        Log.w(
+                            TAG,
+                            "蓝牙触发静默运行已拦截：方向盘按键无障碍服务未真实绑定（状态=$bindState），请先打开无障碍开关并重开 CarO 无障碍服务",
+                        )
+                        notifySilentAccessibilityUnbound(bindState)
+                        syncHotspotStandby()
+                        return
+                    }
+                    BluetoothSilentPolicy.TriggerDecision.RUN_SILENT -> {
+                        when (val decision = triggers.onBluetoothConnected(key, wirelessPrefs.knownPhones, SystemClock.elapsedRealtime())) {
+                            is ReconnectTriggers.Decision.Dial ->
+                                beginReconnect(decision.address, "蓝牙触发静默运行（手机蓝牙已稳定连上）", preemptWired = true, silentBackground = true)
+                            is ReconnectTriggers.Decision.Skip -> Log.i(TAG, "蓝牙触发静默运行跳过：${decision.reason}")
+                        }
+                        syncHotspotStandby()
+                        return
+                    }
+                    BluetoothSilentPolicy.TriggerDecision.INHIBITED_BY_BOOT_START -> {
+                        Log.i(TAG, "开机自启已开启，蓝牙静默运行互斥让出")
+                        if (!wirelessPrefs.connectOnBluetooth) {
+                            syncHotspotStandby()
+                            return
+                        }
+                    }
+                    BluetoothSilentPolicy.TriggerDecision.INHIBITED_BY_FOREGROUND -> {
+                        Log.i(TAG, "应用已在前台，蓝牙静默运行自动让出给前台自动连接流程")
+                        if (!wirelessPrefs.connectOnBluetooth) {
+                            syncHotspotStandby()
+                            return
+                        }
+                    }
+                    BluetoothSilentPolicy.TriggerDecision.DISABLED -> {
+                        if (!wirelessPrefs.connectOnBluetooth) {
+                            syncHotspotStandby()
+                            return
+                        }
+                    }
                 }
                 when (val decision = triggers.onBluetoothConnected(key, wirelessPrefs.knownPhones, SystemClock.elapsedRealtime())) {
                     is ReconnectTriggers.Decision.Dial -> beginReconnect(decision.address, "手机蓝牙已稳定连上", preemptWired = true)
@@ -860,7 +926,13 @@ class WirelessController(
      * [resumeWiredAfter]：有线是为这次让出来的，这次没拨成、或连接结束后让有线回到等插线。
      * 真的开始拨了才记进拨号规则（[begin] 里 [ReconnectTriggers.commitDial]），没拨成不占名额。
      */
-    private fun beginReconnect(address: String, why: String, preemptWired: Boolean, resumeWiredAfter: Boolean = false) {
+    private fun beginReconnect(
+        address: String,
+        why: String,
+        preemptWired: Boolean,
+        resumeWiredAfter: Boolean = false,
+        silentBackground: Boolean = false,
+    ) {
         fun giveUp() {
             if (resumeWiredAfter) {
                 Log.i(TAG, "这次没拨成，让有线回到等插线")
@@ -905,6 +977,12 @@ class WirelessController(
         }
         cancelAutoRetry()
         val target = ReconnectTarget(address, name)
+        if (silentBackground) {
+            Log.i(TAG, "蓝牙触发静默运行：后台直接拨手机（${MacText.mask(address)}），投屏就绪后再自动弹出画面（$why）")
+            begin(Kind.RECONNECT, reconnect = target, resumeWiredAfter = resumeWiredAfter)
+            if (attempt == null) giveUp()
+            return
+        }
         if (!surfaceUi(why)) {
             Log.i(TAG, "车机主动拨手机（${MacText.mask(address)}）：$why")
             begin(Kind.RECONNECT, reconnect = target, resumeWiredAfter = resumeWiredAfter)
@@ -1007,9 +1085,64 @@ class WirelessController(
         }
     }
 
-    /** 清单里「手机蓝牙连上」的入口：开关开着、没开只用数据线连接时启用。 */
+    /** 清单里「手机蓝牙连上」的入口：「自动连接手机」或「蓝牙触发静默运行」开着、没开只用数据线连接时启用。 */
     private fun syncBluetoothReceiver() {
-        BluetoothConnectionReceiver.sync(app, BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly))
+        BluetoothConnectionReceiver.sync(
+            app,
+            BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly, wirelessPrefs.bluetoothSilentMode),
+        )
+    }
+
+    /** 蓝牙触发静默运行因无障碍服务未真实绑定被拦截时，发出可点击直达无障碍开关的系统提醒（绝不静默失败）。 */
+    @SuppressLint("MissingPermission")
+    private fun notifySilentAccessibilityUnbound(bindState: CaroWheelKeyService.BindState) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            val nm = NotificationManagerCompat.from(app)
+            val channel = NotificationChannelCompat.Builder(SILENT_ALERT_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_HIGH)
+                .setName(app.getString(R.string.wireless_silent_alert_channel))
+                .build()
+            nm.createNotificationChannel(channel)
+            val pm = app.packageManager
+            val targetIntent = CaroWheelKeyService.accessibilitySettingsIntents().firstOrNull { candidate ->
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.resolveActivity(candidate, PackageManager.ResolveInfoFlags.of(0)) != null
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.resolveActivity(candidate, 0) != null
+                    }
+                } catch (_: RuntimeException) {
+                    false
+                }
+            }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: BootStart.surfaceIntent(app)
+            val pi = PendingIntent.getActivity(
+                app,
+                SILENT_A11Y_NOTIFICATION_ID,
+                targetIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val textRes = if (bindState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND) {
+                R.string.wireless_silent_a11y_stale_text
+            } else {
+                R.string.wireless_silent_a11y_disabled_text
+            }
+            val notification = NotificationCompat.Builder(app, SILENT_ALERT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(app.getString(R.string.wireless_silent_a11y_title))
+                .setContentText(app.getString(textRes))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(app.getString(textRes)))
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            nm.notify(SILENT_A11Y_NOTIFICATION_ID, notification)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "发送蓝牙静默无障碍未绑定提醒失败：${e.message}")
+        }
     }
 
     /**
@@ -1021,7 +1154,7 @@ class WirelessController(
         val sdk = Build.VERSION.SDK_INT
         val address = BluetoothAddressPolicy.chooseForWireless(DeviceInfo.systemBluetoothAddress(app), settings.manualBluetoothAddress).address
         return ReconnectPolicy.Conditions(
-            enabled = forDial || wirelessPrefs.connectOnBluetooth,
+            enabled = forDial || wirelessPrefs.connectOnBluetooth || wirelessPrefs.bluetoothSilentMode,
             wiredOnly = wirelessPrefs.wiredOnly,
             wiredActive = !forDial && wiredActive(),
             otherProtocolActive = otherProtocolActive(),
@@ -1361,6 +1494,7 @@ class WirelessController(
             }
             is SessionEvent.DeviceSessionReady -> {
                 CarHome.onDeviceSessionReady()
+                openHcApp?.bydAppYield?.onProjectionAuthenticated("无线 HiCar #${current.id}")
                 val dark = io.github.gcbond.openhc.ui.Palette.dark
                 current.runner.submit {
                     runCatching { current.bridge.sendDayNightMode(dark) }.getOrElse { emptyList() }
@@ -1485,6 +1619,11 @@ class WirelessController(
         val cause = current.causes.result()
         Log.i(TAG, "第 ${current.id} 次无线连接已收尾：$cause")
         apply(WirelessSignal.AttemptFinished(cause))
+        openHcApp?.let { appInst ->
+            if (appInst.bydAppYieldIfCreated != null || io.github.gcbond.openhc.byd.BydAppYieldController.hasPendingRestore(app)) {
+                appInst.bydAppYield.onProjectionEnded("无线 HiCar #${current.id}") { appInst.hasAnyProjectionActive() }
+            }
+        }
         afterAttempt(current)
     }
 
@@ -1606,6 +1745,8 @@ class WirelessController(
         const val SURFACE_WAIT_MS = 3_500L
 
         const val TAG = "OpenHC-Wireless"
+        const val SILENT_ALERT_CHANNEL_ID = "openhc_silent_alert"
+        const val SILENT_A11Y_NOTIFICATION_ID = 4102
 
         /** 与有线共用同一份配对记录：同一台手机有线、无线配一次就行。 */
         const val TRUST_DIR = "trust"
