@@ -155,6 +155,7 @@ internal fun HomeScreen(
                     inlineSwitcher = inlineSwitcher,
                     showBadge = showTopBadge,
                     compactActions = narrowBar,
+                    isSessionActive = isSessionActive,
                     onOpenSettings = onOpenSettings,
                     modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
                 )
@@ -278,7 +279,7 @@ internal fun HomeScreen(
     }
 }
 
-/** 顶栏：左侧品牌徽标 + 名称 + 实时状态胶囊，中间（横屏时）协议切换滑块，右侧网络徽章 + 深浅色切换 + 「设置」。 */
+/** 顶栏：左侧品牌徽标 + 名称 + 实时状态胶囊，中间（横屏时）协议切换滑块，右侧多手机动态按钮 + 网络徽章 + 深浅色切换 + 「设置」。 */
 @Composable
 private fun HomeTopBar(
     wired: ConnectionUiState,
@@ -291,6 +292,7 @@ private fun HomeTopBar(
     inlineSwitcher: Boolean,
     showBadge: Boolean,
     compactActions: Boolean,
+    isSessionActive: Boolean,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -327,6 +329,10 @@ private fun HomeTopBar(
             null
         },
         end = {
+            MultiDeviceTopBarButton(
+                isAnyProjectionActive = isSessionActive,
+                compactActions = compactActions,
+            )
             HostNetworkBadge()
             ThemeToggle()
             TopBarButton(
