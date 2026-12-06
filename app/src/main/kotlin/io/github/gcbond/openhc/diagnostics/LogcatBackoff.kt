@@ -51,6 +51,43 @@ internal class LogcatBackoff {
         return DELAYS_MS[idx]
     }
 
+    /**
+     * `logcat -T <MM-dd HH:mm:ss.SSS>` 重启续抓去重器（纯 JVM）：
+     * 解决 `-T` 包含同毫秒内全部前置行导致的重放问题：
+     * - 严格跳过时间戳早于上次锚点（`lineTs < anchorTs`）及同毫秒内位于锚点行之前的兄弟行；
+     * - 命中 `lastRecordedLine` 后立即放行之后的所有行（包含同毫秒内的新行）；
+     * - 若锚点行已被环缓冲冲掉，遇到更晚时间戳（含跨年 12-31 → 01-01）立即放行，绝不丢新日志。
+     */
+    class RestartDeduplicator(
+        private val tailOnly: Boolean,
+        private val lastRecordedLine: String?,
+    ) {
+        private val anchorTs: String? = extractTimestamp(lastRecordedLine)
+        private var passedAnchor: Boolean = !tailOnly || lastRecordedLine == null
+
+        fun shouldSkip(line: String): Boolean {
+            if (line == "read: unexpected EOF!") return true
+            if (tailOnly && line.startsWith("--------- beginning of ")) return true
+            if (passedAnchor) return false
+            if (line == lastRecordedLine) {
+                passedAnchor = true
+                return true
+            }
+            val aTs = anchorTs
+            val lTs = extractTimestamp(line)
+            if (aTs != null && lTs != null) {
+                if (isStrictlyNewerTimestamp(lTs, aTs)) {
+                    passedAnchor = true
+                    return false
+                }
+                // 早于锚点或同毫秒内尚未遇到锚点行：均属于本次 -T 重放，跳过。
+                return true
+            }
+            passedAnchor = true
+            return false
+        }
+    }
+
     companion object {
         const val HEALTHY_RUN_MS = 60_000L
         const val MAX_LAUNCH_FAILURES = 5
@@ -79,43 +116,6 @@ internal class LogcatBackoff {
             if (tailOnly && line.startsWith("--------- beginning of ")) return true
             if (tailOnly && lastRecordedLine != null && line == lastRecordedLine) return true
             return false
-        }
-
-        /**
-         * `logcat -T <MM-dd HH:mm:ss.SSS>` 重启续抓去重器（纯 JVM）：
-         * 解决 `-T` 包含同毫秒内全部前置行导致的重放问题：
-         * - 严格跳过时间戳早于上次锚点（`lineTs < anchorTs`）及同毫秒内位于锚点行之前的兄弟行；
-         * - 命中 `lastRecordedLine` 后立即放行之后的所有行（包含同毫秒内的新行）；
-         * - 若锚点行已被环缓冲冲掉，遇到更晚时间戳（含跨年 12-31 → 01-01）立即放行，绝不丢新日志。
-         */
-        class RestartDeduplicator(
-            private val tailOnly: Boolean,
-            private val lastRecordedLine: String?,
-        ) {
-            private val anchorTs: String? = extractTimestamp(lastRecordedLine)
-            private var passedAnchor: Boolean = !tailOnly || lastRecordedLine == null
-
-            fun shouldSkip(line: String): Boolean {
-                if (line == "read: unexpected EOF!") return true
-                if (tailOnly && line.startsWith("--------- beginning of ")) return true
-                if (passedAnchor) return false
-                if (line == lastRecordedLine) {
-                    passedAnchor = true
-                    return true
-                }
-                val aTs = anchorTs
-                val lTs = extractTimestamp(line)
-                if (aTs != null && lTs != null) {
-                    if (isStrictlyNewerTimestamp(lTs, aTs)) {
-                        passedAnchor = true
-                        return false
-                    }
-                    // 早于锚点或同毫秒内尚未遇到锚点行：均属于本次 -T 重放，跳过。
-                    return true
-                }
-                passedAnchor = true
-                return false
-            }
         }
 
         /** 比较 `MM-dd HH:mm:ss.SSS` 格式时间戳，正确处理跨年（12 月 → 01 月）。 */
