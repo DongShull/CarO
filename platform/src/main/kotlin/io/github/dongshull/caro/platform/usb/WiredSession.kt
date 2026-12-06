@@ -473,7 +473,7 @@ class WiredSession(
         // 顺序要紧：先等搬运线程或用户态栈退出，再关 USB 连接和 TUN，最后解除 VPN 服务绑定。
         dataPath?.let { if (!it.stop()) log("搬运线程没有按时退出") }
         dataPath = null
-        if (config.mode == WiredMode.USER_STACK) {
+        if (config.networkMode == WiredSessionConfig.NetworkMode.USER_STACK) {
             runCatching { callback.onUsbLinkClosing() }
         }
         usbLink?.close()
