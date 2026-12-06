@@ -306,7 +306,7 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         }
     }
 
-    private fun startSerialized(gen: Long) {
+    private fun startSerialized(gen: Int) {
         try {
             val mode = prefs.modeId
             val wireless = mode != CarPlayPreferences.MODE_WIRED_USB
