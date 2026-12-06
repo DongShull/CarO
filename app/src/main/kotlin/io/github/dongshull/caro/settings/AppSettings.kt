@@ -115,6 +115,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_NOTIFICATION_ASKED, false)
         set(value) = prefs.edit { putBoolean(KEY_NOTIFICATION_ASKED, value) }
 
+    /** 首次启动「车机功能授权检测」弹窗是否已展示过（用户可在设置页随时重新打开检测）。 */
+    var authGuideShown: Boolean
+        get() = prefs.getBoolean(KEY_AUTH_GUIDE_SHOWN, false)
+        set(value) = prefs.edit { putBoolean(KEY_AUTH_GUIDE_SHOWN, value) }
+
     /** 启动 CarO 首页时默认选中的投屏协议 id（默认 `hicar`，扩展协议禁用或被切割时自动回落到华为 HiCar）。 */
     var defaultProtocolId: String
         get() = prefs.getString(KEY_DEFAULT_PROTOCOL, DEFAULT_PROTOCOL_HICAR)?.takeIf { it.isNotBlank() } ?: DEFAULT_PROTOCOL_HICAR
@@ -178,6 +183,7 @@ class AppSettings(context: Context) {
         private const val KEY_MANUAL_BT = "manual_bluetooth_address"
         private const val KEY_USB_ATTACH_ACCEPTED = "usb_attach_accepted"
         private const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"
+        private const val KEY_AUTH_GUIDE_SHOWN = "auth_guide_shown"
         private const val KEY_FULL_SCREEN = "full_screen"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_THEME_MODE = "theme_mode"

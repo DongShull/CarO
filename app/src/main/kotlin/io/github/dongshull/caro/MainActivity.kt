@@ -695,6 +695,7 @@ private fun AppRoot(
     var settingsOnEntry by remember { mutableStateOf<Map<PendingSetting, String>?>(null) }
     var reconnectReminder by remember { mutableStateOf<List<PendingSetting>>(emptyList()) }
     var reminderWhileProjecting by remember { mutableStateOf(false) }
+    var showFirstLaunchAuthGuide by remember { mutableStateOf(!settings.authGuideShown) }
     val openSettings = remember(context, settings) {
         {
             settingsOnEntry = pendingSettingsSnapshot(context, settings)
@@ -912,6 +913,14 @@ private fun AppRoot(
                 onInput = { controller.sendInput(it.toHiSightInput()) },
             )
         }
+    }
+    if (showFirstLaunchAuthGuide && screen == Screen.HOME && !anyProjecting) {
+        HeadUnitAuthDialog(
+            onDismiss = {
+                settings.authGuideShown = true
+                showFirstLaunchAuthGuide = false
+            },
+        )
     }
     if (reconnectReminder.isNotEmpty() && screen == Screen.HOME) {
         ReconnectReminderDialog(reconnectReminder, reminderWhileProjecting) { reconnectReminder = emptyList() }
