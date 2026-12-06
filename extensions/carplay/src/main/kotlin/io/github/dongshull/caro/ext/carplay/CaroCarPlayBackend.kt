@@ -451,8 +451,9 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         launchNewGeneration(detail = "正在初始化 CarPlay…")
     }
 
-    private fun enterWirelessPresenceWait(detail: String) {
+    private fun enterWirelessPresenceWait(detail: String, expectedGen: Int? = null) {
         val waitGen = synchronized(lock) {
+            if (expectedGen != null && generation.get() != expectedGen) return
             cancelRetryLocked()
             cancelPresenceGateLocked()
             generation.incrementAndGet()
@@ -547,37 +548,43 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         }
         val targetAddr = sessionOptions.preferredBluetoothAddress?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US)
         val bonded = runCatching { adapter.bondedDevices.orEmpty() }.getOrDefault(emptySet())
+        // 先尝试通过反射 isConnected() 判定在线设备；若车机 ROM 屏蔽反射返回全 false，则通过实际已连接的 A2DP_SINK/HFP_CLIENT 代理精确获取在线 MAC 集合。
+        val connectedMacs = HashSet<String>()
+        for (dev in bonded) {
+            val addr = runCatching { dev.address }.getOrNull()?.uppercase(Locale.US) ?: continue
+            if (isBluetoothDeviceConnectedFast(dev)) connectedMacs += addr
+        }
+        if (connectedMacs.isEmpty() && bonded.isNotEmpty()) {
+            connectedMacs.addAll(queryConnectedSinkMacsFast(adapter))
+        }
         var bondedIphoneCount = 0
         var connectedIphoneCount = 0
         var targetConnected = false
+        var anyUnknownConnectedDevice = false
         for (dev in bonded) {
             val addr = runCatching { dev.address }.getOrNull()?.uppercase(Locale.US)
             val name = runCatching { dev.name }.getOrNull().orEmpty()
-            val hasIap2Uuid = runCatching {
-                dev.uuids?.any { it.uuid.toString().equals(IAP2_IPHONE_UUID, ignoreCase = true) } == true
-            }.getOrDefault(false)
+            val uuids = runCatching { dev.uuids }.getOrNull()
+            val hasIap2Uuid = uuids?.any { it.uuid.toString().equals(IAP2_IPHONE_UUID, ignoreCase = true) } == true
             val isIphone = hasIap2Uuid || name.contains("iphone", ignoreCase = true) || name.contains("apple", ignoreCase = true)
-            val connected = isBluetoothDeviceConnectedFast(dev)
+            val isLikelyAndroidHuawei = name.contains("huawei", ignoreCase = true) ||
+                name.contains("honor", ignoreCase = true) ||
+                name.contains("华为", ignoreCase = true) ||
+                name.contains("荣耀", ignoreCase = true)
+            val connected = addr != null && addr in connectedMacs
             if (isIphone) {
                 bondedIphoneCount++
                 if (connected) connectedIphoneCount++
+            } else if (connected && uuids == null && !isLikelyAndroidHuawei) {
+                // 兼容被车主改成自定义中文名且开机初期 UUID 尚未缓存的 iPhone，避免误卡门控。
+                anyUnknownConnectedDevice = true
             }
             if (targetAddr != null && addr == targetAddr && connected) {
                 targetConnected = true
             }
         }
-        // 兜底：若车机隐藏 isConnected() 返回 false，但 A2DP_SINK / HEADSET_CLIENT profile 已连接且有已配对 iPhone，也放行。
-        if (connectedIphoneCount == 0 && bondedIphoneCount > 0) {
-            val anySinkConnected = runCatching {
-                adapter.getProfileConnectionState(PROFILE_A2DP_SINK) == BluetoothProfile.STATE_CONNECTED ||
-                    adapter.getProfileConnectionState(PROFILE_HEADSET_CLIENT) == BluetoothProfile.STATE_CONNECTED
-            }.getOrDefault(false)
-            if (anySinkConnected && bondedIphoneCount == 1) {
-                connectedIphoneCount = 1
-                if (targetAddr != null && bonded.any { runCatching { it.address }.getOrNull()?.uppercase(Locale.US) == targetAddr }) {
-                    targetConnected = true
-                }
-            }
+        if (connectedIphoneCount == 0 && targetAddr == null && anyUnknownConnectedDevice) {
+            connectedIphoneCount = 1
         }
         return WirelessPresenceGatePolicy.evaluate(
             WirelessPresenceGatePolicy.Snapshot(
@@ -588,6 +595,39 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 explicitTargetConnected = targetConnected,
             ),
         )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun queryConnectedSinkMacsFast(adapter: BluetoothAdapter): Set<String> {
+        val result = java.util.Collections.synchronizedSet(HashSet<String>())
+        for (profile in intArrayOf(PROFILE_A2DP_SINK, PROFILE_HEADSET_CLIENT)) {
+            val stateConnected = runCatching {
+                adapter.getProfileConnectionState(profile) == BluetoothProfile.STATE_CONNECTED
+            }.getOrDefault(false)
+            if (!stateConnected) continue
+            val latch = java.util.concurrent.CountDownLatch(1)
+            val listener = object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(profileId: Int, proxy: BluetoothProfile) {
+                    try {
+                        proxy.connectedDevices.orEmpty().forEach { d ->
+                            runCatching { d.address }.getOrNull()?.uppercase(Locale.US)?.let { result += it }
+                        }
+                    } catch (_: Throwable) {
+                    } finally {
+                        runCatching { adapter.closeProfileProxy(profileId, proxy) }
+                        latch.countDown()
+                    }
+                }
+
+                override fun onServiceDisconnected(profileId: Int) {
+                    latch.countDown()
+                }
+            }
+            if (runCatching { adapter.getProfileProxy(appContext, listener, profile) }.getOrDefault(false)) {
+                runCatching { latch.await(800L, TimeUnit.MILLISECONDS) }
+            }
+        }
+        return result
     }
 
     private fun isBluetoothDeviceConnectedFast(device: BluetoothDevice): Boolean = try {
@@ -959,6 +999,7 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
     override fun stop() {
         val gen = synchronized(lock) {
             cancelRetryLocked()
+            cancelPresenceGateLocked()
             consecutiveRetries = 0
             generation.incrementAndGet()
         }
@@ -1083,11 +1124,11 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
             ) {
                 WifiFiveGhzProbe.noteFiveGhzFailedOrDegraded("CarPlay 无线建链失败：${status.message}")
             }
-            // 若失败时 iPhone 已不在场，退回在场门控等待而不消耗退避次数。
+            // 若失败时 iPhone 已不在场，退回在场门控等待而不消耗退避次数（携带 expectedGen 防止与 stop() 竞态复活）。
             if (allowAutoRetry) {
                 val gate = evaluateWirelessPresenceGate()
                 if (gate is WirelessPresenceGatePolicy.Decision.WaitForIphone) {
-                    enterWirelessPresenceWait(gate.statusDetail)
+                    enterWirelessPresenceWait(gate.statusDetail, expectedGen = gen)
                     return
                 }
             }

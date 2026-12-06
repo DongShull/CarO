@@ -1814,7 +1814,11 @@ class CarPlayController(
                             )
                         }
                         if (activeSession == null && !wirelessConnectionProof.hasRenderedFrame(generation)) {
-                            armSetupKeepAlive(generation)
+                            if (wirelessAirPlayHandshake.reachedSessionSetup(generation)) {
+                                armSetupKeepAlive(generation)
+                            }
+                            // 若仅发出 0x4301 尚未完成 AirPlay TCP/SETUP，交由已启动的 30 秒 FirstTcpWatchdog 看护，
+                            // 绝不用 5 秒 SETUP 超时过早拆掉热点。
                         }
                         debugLog(
                             "wireless Bluetooth bootstrap closed during handoff; " +
@@ -1858,7 +1862,10 @@ class CarPlayController(
                         "wireless RFCOMM ended after CarPlayStartSession/SETUP (setup=$airPlaySetupReached, startSent=$startSessionSent); " +
                             "keeping the Wi-Fi AirPlay tunnel alive pending session",
                     )
-                    armSetupKeepAlive(generation)
+                    if (airPlaySetupReached) {
+                        armSetupKeepAlive(generation)
+                    }
+                    // 若仅发出 0x4301 尚未收到 AirPlay SETUP，30 秒 FirstTcpWatchdog 仍在看护，不用 5 秒超时提前拆热点。
                 }
                 return
             }

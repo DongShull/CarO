@@ -2,7 +2,6 @@ package io.github.dongshull.caro.platform.wifi
 
 import android.content.Context
 import android.net.wifi.WifiManager
-import android.os.Build
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.projection.api.ProjectionWifiBand
 
@@ -63,14 +62,14 @@ object WifiFiveGhzProbe {
     private const val TAG = "CarO-Wifi5G"
     private const val PREFS = "caro-wifi-5g-probe"
     private const val KEY_SUPPORTED = "five_ghz_supported"
-    private const val STATION_WAIT_MS = 2_500L
-    private const val STATION_POLL_MS = 150L
+    /** 5 GHz 劣化临时回退有效期（30 分钟），避免单次地库干扰导致整个进程生命周期被永久锁在 2.4 GHz。 */
+    private const val DEGRADE_TTL_MS = 30L * 60 * 1000
 
     private val lock = Any()
     @Volatile
     private var cachedSupported: Boolean? = null
     @Volatile
-    private var fiveGhzDegraded: Boolean = false
+    private var degradedUntilMs: Long = 0L
     @Volatile
     private var degradedReason: String? = null
 
@@ -86,8 +85,10 @@ object WifiFiveGhzProbe {
 
     /**
      * 探测车机 Wi-Fi 是否支持 5 GHz（供 HiCar 与 CarPlay 在建热点/直连前共用）：
-     * 若 Wi-Fi station 关闭，先短暂尝试拉起读取一次 `is5GHzBandSupported` 再继续后续建热点流程。
+     * - 绝不强行篡改用户关闭的 Wi-Fi 开关（避免单射频车机开热点冲突）；
+     * - 仅当 Wi-Fi station 当前处于开启状态或硬件明确返回 `true` 时才落盘缓存，热点模式下 station 关闭时乐观放行并待下次 station 开启再固化缓存。
      */
+    @android.annotation.SuppressLint("MissingPermission")
     fun probe(context: Context, forceRefresh: Boolean = false): Boolean {
         if (!forceRefresh) {
             cached(context)?.let { return it }
@@ -102,28 +103,15 @@ object WifiFiveGhzProbe {
                 Log.w(TAG, "无法获取 WifiManager，默认按支持 5 GHz 处理")
                 return true
             }
-            val wasEnabled = runCatching { wifi.isWifiEnabled }.getOrDefault(false)
-            if (!wasEnabled && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                @Suppress("DEPRECATION")
-                val enabled = runCatching { wifi.setWifiEnabled(true) }.getOrDefault(false)
-                if (enabled) {
-                    val deadline = System.currentTimeMillis() + STATION_WAIT_MS
-                    while (System.currentTimeMillis() < deadline) {
-                        if (runCatching { wifi.isWifiEnabled }.getOrDefault(false)) break
-                        runCatching { Thread.sleep(STATION_POLL_MS) }
-                    }
-                }
-            }
+            val stationOn = runCatching { wifi.isWifiEnabled }.getOrDefault(false)
             val supported = runCatching { wifi.is5GHzBandSupported }.getOrDefault(true)
-            val nowEnabled = runCatching { wifi.isWifiEnabled }.getOrDefault(false)
-            // 仅当 station 处于开启状态（或明确返回 true）时才落盘持久化缓存，避免热点关 station 误判为不支持 5G。
-            if (nowEnabled || supported) {
+            if (stationOn || supported) {
                 cachedSupported = supported
                 app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .edit()
                     .putBoolean(KEY_SUPPORTED, supported)
                     .apply()
-                Log.i(TAG, "完成车机 Wi-Fi 5 GHz 能力探测：supported=$supported（stationOn=$nowEnabled，已缓存供 HiCar/CarPlay 共用）")
+                Log.i(TAG, "完成车机 Wi-Fi 5 GHz 能力探测：supported=$supported（stationOn=$stationOn，已缓存供 HiCar/CarPlay 共用）")
             } else {
                 Log.i(TAG, "车机 Wi-Fi station 当前关闭（热点模式），本次暂不固化 5 GHz=false，待 station 开启后再探测")
                 return true
@@ -132,16 +120,16 @@ object WifiFiveGhzProbe {
         }
     }
 
-    /** 标记本轮 5 GHz 建链失败或链路严重劣化，下一轮自动模式下回退 2.4 GHz。 */
+    /** 标记本轮 5 GHz 建链失败或链路严重劣化，在 [DEGRADE_TTL_MS]（30 分钟）内自动模式下回退 2.4 GHz。 */
     fun noteFiveGhzFailedOrDegraded(reason: String) {
-        fiveGhzDegraded = true
+        degradedUntilMs = System.currentTimeMillis() + DEGRADE_TTL_MS
         degradedReason = reason
-        Log.w(TAG, "记录 5 GHz 不可用/劣化状态，下一轮将自动回退 2.4 GHz：$reason")
+        Log.w(TAG, "记录 5 GHz 不可用/劣化状态（30 分钟内自动回退 2.4 GHz）：$reason")
     }
 
     /** 清除会话级 5 GHz 劣化标记（用户手动切换频段设置或重新开启 5 GHz 时调用）。 */
     fun clearDegradation() {
-        fiveGhzDegraded = false
+        degradedUntilMs = 0L
         degradedReason = null
     }
 
@@ -152,11 +140,12 @@ object WifiFiveGhzProbe {
         } else {
             probe(context)
         }
+        val degradedActive = degradedUntilMs > System.currentTimeMillis()
         val resolution = WifiFiveGhzPolicy.resolve(
             preference = preference,
             fiveGhzSupported = supported,
-            fiveGhzDegraded = fiveGhzDegraded,
-            degradedReason = degradedReason,
+            fiveGhzDegraded = degradedActive,
+            degradedReason = if (degradedActive) degradedReason else null,
         )
         resolution.fallbackTo24Reason?.let { Log.i(TAG, it) }
         return resolution

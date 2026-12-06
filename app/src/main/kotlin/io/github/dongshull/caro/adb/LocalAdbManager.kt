@@ -1,12 +1,15 @@
 package io.github.dongshull.caro.adb
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Base64
-import io.github.dongshull.caro.CaroApp
+import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.core.common.adb.AdbClient
 import io.github.dongshull.caro.multidevice.MultiDevicePreferences
+import io.github.dongshull.caro.platform.bluetooth.BluetoothStatus
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.wifi.AdbSwitchResult
@@ -25,7 +28,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 进程级本机网络 ADB（127.0.0.1:5555）统一管理中心，聚合三大核心能力：
@@ -59,11 +62,20 @@ internal class LocalAdbManager(context: Context) {
     )
     val sentinelStatus: StateFlow<AdbBluetoothSentinelPolicy.SentinelStatus> = _sentinelStatus.asStateFlow()
 
-    private val authInFlight = AtomicBoolean(false)
+    private val authGeneration = AtomicInteger(0)
+    private val authLock = Any()
+    @Volatile
+    private var activePromptSocket: Socket? = null
+    @Volatile
+    private var activeAuthThread: Thread? = null
     private val pendingOnApproved = ConcurrentHashMap<String, () -> Unit>()
 
     private val worker = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "CarO-AdbManager").apply { isDaemon = true }
+    }
+    /** 独立交互授权线程：避免 60s 倒计时等待阻塞保活心跳、哨兵检测与投屏前状态查询。 */
+    private val authWorker = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "CarO-AdbAuth").apply { isDaemon = true }
     }
     private val ticker = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "CarO-AdbTicker").apply { isDaemon = true }
@@ -111,6 +123,13 @@ internal class LocalAdbManager(context: Context) {
     fun registerPendingAction(key: String, action: () -> Unit) {
         pendingOnApproved[key] = action
         Log.i(TAG, "已登记 ADB 授权通过后的待重试任务：$key")
+    }
+
+    /** 取消不再需要的待重试任务（例如投屏结束时取消尚未执行的「高德停用」任务，防止投屏结束后误停用）。 */
+    fun cancelPendingAction(key: String) {
+        if (pendingOnApproved.remove(key) != null) {
+            Log.i(TAG, "已取消过期 ADB 待重试任务：$key")
+        }
     }
 
     /** 每次投屏认证开始前轻量检测授权状态；若检测到换包名/重装导致的 KEY_STALE，自动先重配新钥匙。 */
@@ -174,20 +193,21 @@ internal class LocalAdbManager(context: Context) {
         reason: String = "用户点击一键授权",
         onComplete: (AdbSwitchResult, String) -> Unit = { _, _ -> },
     ) {
-        if (!authInFlight.compareAndSet(false, true)) {
-            val msg = "正在等待车机 ADB 授权确认中，请查看车机屏幕弹窗"
-            onComplete(AdbSwitchResult.NOT_APPROVED, msg)
-            return
-        }
-        worker.execute {
+        // 若已有旧等待轮询在进行（如用户点击首页倒计时条「重新弹窗」或「重配钥匙」），立即取消旧连接与旧等待，重新发新弹窗。
+        val myGen = authGeneration.incrementAndGet()
+        cancelActiveAuthPrompt()
+        authWorker.execute {
+            if (authGeneration.get() != myGen) return@execute
+            synchronized(authLock) { activeAuthThread = Thread.currentThread() }
             try {
                 if (rekeyFirst || _authSnapshot.value.state == AdbAuthState.KEY_STALE) {
                     rekeyKeysOnly(reason)
                 }
                 var finalResult = AdbSwitchResult.NOT_APPROVED
                 var finalMessage = "等待车机授权超时"
-                while (true) {
-                    finalResult = runInteractiveApprovalOnce(reason)
+                while (authGeneration.get() == myGen) {
+                    finalResult = runInteractiveApprovalOnce(reason, myGen)
+                    if (authGeneration.get() != myGen) return@execute
                     if (finalResult == AdbSwitchResult.DONE) {
                         finalMessage = "本机网络 ADB 授权已通过"
                         break
@@ -218,6 +238,7 @@ internal class LocalAdbManager(context: Context) {
                         }
                     }
                 }
+                if (authGeneration.get() != myGen) return@execute
                 if (finalResult != AdbSwitchResult.DONE) {
                     synchronized(stateLock) {
                         if (finalResult == AdbSwitchResult.ADB_OFF) {
@@ -230,8 +251,18 @@ internal class LocalAdbManager(context: Context) {
                 }
                 onComplete(finalResult, finalMessage)
             } finally {
-                authInFlight.set(false)
+                synchronized(authLock) {
+                    if (activeAuthThread === Thread.currentThread()) activeAuthThread = null
+                }
             }
+        }
+    }
+
+    private fun cancelActiveAuthPrompt() {
+        synchronized(authLock) {
+            runCatching { activePromptSocket?.close() }
+            activePromptSocket = null
+            activeAuthThread?.interrupt()
         }
     }
 
@@ -254,11 +285,13 @@ internal class LocalAdbManager(context: Context) {
         }
     }
 
-    /** 查询当前蓝牙唤醒哨兵存活状态（不弹窗）。 */
+    /** 查询当前蓝牙唤醒哨兵存活状态（不弹窗），同时刷新本机 ADB 授权状态快照。 */
     fun refreshSentinelStatus() {
         worker.execute {
             val macs = collectWatchedBluetoothMacs()
-            val (result, output) = runShellSilent(AdbBluetoothSentinelPolicy.buildStatusCheckCommand(), "查询蓝牙哨兵状态")
+            val pkg = app.packageName
+            val (result, output) = runShellSilent(AdbBluetoothSentinelPolicy.buildStatusCheckCommand(pkg), "查询蓝牙哨兵状态")
+            reportExternalResult(result, "哨兵状态检查")
             val pid = if (result == AdbSwitchResult.DONE) AdbBluetoothSentinelPolicy.parseRunningPid(output) else null
             _sentinelStatus.value = _sentinelStatus.value.copy(
                 running = pid != null,
@@ -355,7 +388,7 @@ internal class LocalAdbManager(context: Context) {
         }
     }
 
-    private fun runInteractiveApprovalOnce(reason: String): AdbSwitchResult {
+    private fun runInteractiveApprovalOnce(reason: String, myGen: Int): AdbSwitchResult {
         val keys = try {
             LocalAdbRunner.loadKeys(app)
         } catch (t: Throwable) {
@@ -363,6 +396,7 @@ internal class LocalAdbManager(context: Context) {
             return AdbSwitchResult.FAILED
         }
         val promptSocket = openLocalSocket() ?: return AdbSwitchResult.ADB_OFF
+        synchronized(authLock) { activePromptSocket = promptSocket }
         var tickFuture: ScheduledFuture<*>? = null
         try {
             synchronized(stateLock) {
@@ -374,6 +408,7 @@ internal class LocalAdbManager(context: Context) {
             publishAuthSnapshot()
 
             val first = executeOnSocket(promptSocket, keys, "echo approved", mayAsk = true, handshakeMs = LocalAdbRunner.OFFER_WAIT_MS)
+            if (authGeneration.get() != myGen) return AdbSwitchResult.FAILED
             if (first.first == AdbSwitchResult.DONE) {
                 reportExternalResult(AdbSwitchResult.DONE, reason)
                 return AdbSwitchResult.DONE
@@ -386,6 +421,7 @@ internal class LocalAdbManager(context: Context) {
             val deadline = System.currentTimeMillis() + LocalAdbRunner.APPROVAL_TIMEOUT_MS
             tickFuture = ticker.scheduleAtFixedRate(
                 {
+                    if (authGeneration.get() != myGen) return@scheduleAtFixedRate
                     val rem = ((deadline - System.currentTimeMillis()).coerceAtLeast(0L) / 1000L).toInt()
                     synchronized(stateLock) { machine.onWaitingTick(rem) }
                     publishAuthSnapshot()
@@ -395,13 +431,13 @@ internal class LocalAdbManager(context: Context) {
                 TimeUnit.SECONDS,
             )
 
-            while (System.currentTimeMillis() < deadline) {
+            while (System.currentTimeMillis() < deadline && authGeneration.get() == myGen) {
                 try {
                     Thread.sleep(LocalAdbRunner.APPROVAL_POLL_MS)
                 } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
                     return AdbSwitchResult.FAILED
                 }
+                if (authGeneration.get() != myGen) return AdbSwitchResult.FAILED
                 val (pollResult, _) = runShellSilentWithKeys(keys, "echo approved", "等待授权轮询")
                 if (pollResult == AdbSwitchResult.DONE) {
                     reportExternalResult(AdbSwitchResult.DONE, reason)
@@ -414,6 +450,9 @@ internal class LocalAdbManager(context: Context) {
             return AdbSwitchResult.NOT_APPROVED
         } finally {
             tickFuture?.cancel(false)
+            synchronized(authLock) {
+                if (activePromptSocket === promptSocket) activePromptSocket = null
+            }
             runCatching { promptSocket.close() }
         }
     }
@@ -423,35 +462,46 @@ internal class LocalAdbManager(context: Context) {
         ask: Boolean,
         forceRestart: Boolean = false,
     ): Pair<Boolean, String> {
+        val pkg = app.packageName
         val macs = collectWatchedBluetoothMacs()
         _sentinelStatus.value = _sentinelStatus.value.copy(busy = true, watchedMacCount = macs.size)
 
-        val checkRunner: (String) -> Pair<AdbSwitchResult, String> = { cmd ->
-            if (ask) {
-                val res = runInteractiveShell(cmd, reason)
-                res
+        // 先检测当前授权与存活态；若 ask=true 且未授权，先走完整交互授权流程（含 60s 倒计时条与失败状态复原）再继续注入。
+        val checkCmd = AdbBluetoothSentinelPolicy.buildStatusCheckCommand(pkg)
+        var (checkRes, checkOut) = runShellSilent(checkCmd, "蓝牙哨兵/$reason")
+        if (checkRes == AdbSwitchResult.NOT_APPROVED && ask) {
+            val myGen = authGeneration.incrementAndGet()
+            cancelActiveAuthPrompt()
+            val approved = runInteractiveApprovalOnce("注入蓝牙哨兵/$reason", myGen)
+            if (approved == AdbSwitchResult.DONE) {
+                val recheck = runShellSilent(checkCmd, "蓝牙哨兵授权后/$reason")
+                checkRes = recheck.first
+                checkOut = recheck.second
             } else {
-                runShellSilent(cmd, "蓝牙哨兵/$reason")
+                checkRes = approved
+                reportExternalResult(approved, "手动注入蓝牙哨兵")
             }
+        } else {
+            reportExternalResult(checkRes, "蓝牙哨兵/$reason")
+        }
+
+        if (checkRes != AdbSwitchResult.DONE) {
+            val msg = when (checkRes) {
+                AdbSwitchResult.ADB_OFF -> "本机网络 ADB 未开启，暂无法注入蓝牙唤醒哨兵"
+                AdbSwitchResult.NOT_APPROVED -> "本机网络 ADB 未授权，授权后将自动注入蓝牙唤醒哨兵"
+                else -> "检查蓝牙唤醒哨兵状态失败（$checkRes）"
+            }
+            _sentinelStatus.value = _sentinelStatus.value.copy(
+                running = false,
+                pid = null,
+                busy = false,
+                lastMessage = msg,
+                lastWarn = ask,
+            )
+            return false to msg
         }
 
         if (!forceRestart) {
-            val (checkRes, checkOut) = checkRunner(AdbBluetoothSentinelPolicy.buildStatusCheckCommand())
-            if (checkRes != AdbSwitchResult.DONE) {
-                val msg = when (checkRes) {
-                    AdbSwitchResult.ADB_OFF -> "本机网络 ADB 未开启，暂无法注入蓝牙唤醒哨兵"
-                    AdbSwitchResult.NOT_APPROVED -> "本机网络 ADB 未授权，授权后将自动注入蓝牙唤醒哨兵"
-                    else -> "检查蓝牙唤醒哨兵状态失败（$checkRes）"
-                }
-                _sentinelStatus.value = _sentinelStatus.value.copy(
-                    running = false,
-                    pid = null,
-                    busy = false,
-                    lastMessage = msg,
-                    lastWarn = ask,
-                )
-                return false to msg
-            }
             val existingPid = AdbBluetoothSentinelPolicy.parseRunningPid(checkOut)
             if (existingPid != null) {
                 val msg = "蓝牙唤醒哨兵已在运行（PID $existingPid，监听 ${macs.size} 台已配对手机）"
@@ -467,10 +517,10 @@ internal class LocalAdbManager(context: Context) {
             }
         }
 
-        val script = AdbBluetoothSentinelPolicy.buildScript(macs)
+        val script = AdbBluetoothSentinelPolicy.buildScript(macs, packageName = pkg)
         val encoded = Base64.encodeToString(script.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-        val scriptPath = AdbBluetoothSentinelPolicy.SCRIPT_PATH
-        val pidPath = AdbBluetoothSentinelPolicy.PID_PATH
+        val scriptPath = AdbBluetoothSentinelPolicy.scriptPath(pkg)
+        val pidPath = AdbBluetoothSentinelPolicy.pidPath(pkg)
         val killExisting = if (forceRestart) {
             "if [ -f '$pidPath' ]; then kill \$(cat '$pidPath' 2>/dev/null) 2>/dev/null; rm -f '$pidPath' 2>/dev/null; fi; "
         } else {
@@ -479,9 +529,9 @@ internal class LocalAdbManager(context: Context) {
         val injectCmd = killExisting +
             "echo '$encoded' | base64 -d > '$scriptPath' && " +
             "chmod 755 '$scriptPath' && " +
-            "(nohup /system/bin/sh '$scriptPath' </dev/null >/dev/null 2>&1 &) && " +
+            "((nohup /system/bin/sh '$scriptPath' </dev/null >/dev/null 2>&1 &) || (/system/bin/sh '$scriptPath' </dev/null >/dev/null 2>&1 &)) && " +
             "sleep 1 && " +
-            AdbBluetoothSentinelPolicy.buildStatusCheckCommand()
+            checkCmd
 
         val (injectRes, injectOut) = runShellSilent(injectCmd, "注入蓝牙哨兵/$reason")
         val newPid = if (injectRes == AdbSwitchResult.DONE) AdbBluetoothSentinelPolicy.parseRunningPid(injectOut) else null
@@ -514,14 +564,6 @@ internal class LocalAdbManager(context: Context) {
         }
     }
 
-    private fun runInteractiveShell(command: String, reason: String): Pair<AdbSwitchResult, String> {
-        val (first, out) = runShellSilent(command, reason)
-        if (first != AdbSwitchResult.NOT_APPROVED) return first to out
-        val authRes = runInteractiveApprovalOnce(reason)
-        if (authRes != AdbSwitchResult.DONE) return authRes to ""
-        return runShellSilent(command, "$reason/授权后")
-    }
-
     private fun onTransitionedToApproved(source: String) {
         Log.i(TAG, "ADB 授权状态转为 APPROVED（$source），自动执行待重试任务并注入蓝牙唤醒哨兵")
         val pending = pendingOnApproved.entries.toList()
@@ -538,6 +580,8 @@ internal class LocalAdbManager(context: Context) {
         }
     }
 
+    /** 线程安全读取全部白名单手机蓝牙 MAC（不跨线程访问主线程专用的 MultiDeviceCoordinator 状态集合）。 */
+    @SuppressLint("MissingPermission")
     private fun collectWatchedBluetoothMacs(): List<String> {
         val raw = LinkedHashSet<String>()
         runCatching {
@@ -551,8 +595,13 @@ internal class LocalAdbManager(context: Context) {
             raw.addAll(wirelessPrefs.knownPhoneList)
         }
         runCatching {
-            val caroApp = app as? CaroApp
-            caroApp?.multiDeviceIfCreated?.listPairedBluetoothCandidates()?.forEach { raw += it.address }
+            val canReadBt = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                ContextCompat.checkSelfPermission(app, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+            if (canReadBt) {
+                BluetoothStatus.adapter(app)?.bondedDevices.orEmpty().forEach { dev ->
+                    runCatching { dev.address }.getOrNull()?.let { raw += it }
+                }
+            }
         }
         return AdbBluetoothSentinelPolicy.sanitizeMacs(raw)
     }

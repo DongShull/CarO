@@ -444,6 +444,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         disableInternalAutoReconnect: Boolean,
     ): String? {
         if (protocolId == MultiDeviceLogic.PROTOCOL_HICAR) {
+            app.localAdbManager.checkAuthBeforeProjection("多设备/HiCar")
             if (app.wirelessPrefs.wiredOnly) return "已开启「只用数据线连接」"
             val missingWirelessPerms = WirelessPermissions.missing(Build.VERSION.SDK_INT) { perm ->
                 ContextCompat.checkSelfPermission(app, perm) == PackageManager.PERMISSION_GRANTED
@@ -469,6 +470,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         }
         if (missingFatalPerm) return "缺少 ${backend.protocol.displayName} 蓝牙/Wi-Fi 权限"
         if (backend.prepareConsentIntent(app) != null) return "需要有线 VPN 授权，请点主界面按钮确认"
+        app.localAdbManager.checkAuthBeforeProjection("多设备/${backend.protocol.displayName}")
         backend.updateSessionOptions(
             buildSessionOptionsForExtension(
                 preferredBluetoothAddress = bluetoothAddress,

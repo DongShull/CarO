@@ -67,9 +67,17 @@ class AdbAuthStateMachineTest {
 
         val script = AdbBluetoothSentinelPolicy.buildScript(macs, pollSeconds = 7)
         assertTrue(script.startsWith("#!/system/bin/sh\n"))
+        assertTrue("trap '' HUP" in script)
         assertTrue("70:AA:BB:CC:B3:BF|11:22:33:44:55:66" in script)
+        assertTrue("grep -ivE 'DISCONNECTED|ACL_DISCONNECTED" in script)
         assertTrue("am start -n \"\$COMP\" --ez caro_sentinel_wake true" in script)
         assertFalse("rm -rf" in script)
+
+        val statusCmd = AdbBluetoothSentinelPolicy.buildStatusCheckCommand()
+        assertTrue("tr '\\0' ' '" in statusCmd)
+        val betaScript = AdbBluetoothSentinelPolicy.buildScript(macs, packageName = "io.github.dongshull.caro.beta")
+        assertTrue("io.github.dongshull.caro.beta/.MainActivity" in betaScript)
+        assertTrue("caro-bt-sentinel-io.github.dongshull.caro.beta.pid" in betaScript)
 
         assertEquals(4321, AdbBluetoothSentinelPolicy.parseRunningPid("RUNNING:4321\n"))
         assertEquals(null, AdbBluetoothSentinelPolicy.parseRunningPid("STOPPED\n"))

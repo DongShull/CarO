@@ -1,7 +1,9 @@
 package io.github.dongshull.caro.input
 
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 
 /**
  * 车机整机重启后无障碍授权丢失的自动检测与防打扰策略（改进 4，纯 JVM 逻辑）：
@@ -49,8 +51,15 @@ internal object AccessibilityRecoveryStore {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun currentBootCycle(): Long =
-        AccessibilityRecoveryPolicy.bootCycleId(System.currentTimeMillis(), SystemClock.elapsedRealtime())
+    fun currentBootCycle(context: Context): Long {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val bootCount = runCatching {
+                Settings.Global.getInt(context.applicationContext.contentResolver, Settings.Global.BOOT_COUNT, -1)
+            }.getOrDefault(-1)
+            if (bootCount >= 0) return bootCount.toLong()
+        }
+        return AccessibilityRecoveryPolicy.bootCycleId(System.currentTimeMillis(), SystemClock.elapsedRealtime())
+    }
 
     fun wasEverBound(context: Context): Boolean = prefs(context).getBoolean(KEY_EVER_BOUND, false)
 
@@ -60,7 +69,7 @@ internal object AccessibilityRecoveryStore {
 
     fun shouldPromptThisBoot(context: Context, bindState: CaroWheelKeyService.BindState): Boolean {
         val p = prefs(context)
-        val bootCycle = currentBootCycle()
+        val bootCycle = currentBootCycle(context)
         return AccessibilityRecoveryPolicy.shouldPrompt(
             everBound = p.getBoolean(KEY_EVER_BOUND, false),
             bindState = bindState,
@@ -71,10 +80,10 @@ internal object AccessibilityRecoveryStore {
     }
 
     fun markPromptedThisBoot(context: Context) {
-        prefs(context).edit().putLong(KEY_LAST_PROMPTED_BOOT, currentBootCycle()).apply()
+        prefs(context).edit().putLong(KEY_LAST_PROMPTED_BOOT, currentBootCycle(context)).apply()
     }
 
     fun markDismissedThisBoot(context: Context) {
-        prefs(context).edit().putLong(KEY_LAST_DISMISSED_BOOT, currentBootCycle()).apply()
+        prefs(context).edit().putLong(KEY_LAST_DISMISSED_BOOT, currentBootCycle(context)).apply()
     }
 }

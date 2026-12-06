@@ -452,6 +452,7 @@ object CarBluetoothMusicDrop {
         }
     }
 
+    @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag")
     private fun registerReceiverLocked(
         app: Context,
         owner: Any,

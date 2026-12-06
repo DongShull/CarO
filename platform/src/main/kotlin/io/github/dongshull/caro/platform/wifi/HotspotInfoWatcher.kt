@@ -62,6 +62,7 @@ internal class HotspotInfoWatcher(
     }
 
     /** 挂上回调；已经挂上、安卓 13 以前、或者之前挂不上的，不再尝试。 */
+    @android.annotation.SuppressLint("BlockedPrivateApi", "SoonBlockedPrivateApi", "DiscouragedPrivateApi", "PrivateApi")
     fun register() {
         if (registered || unavailable || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         try {
@@ -83,6 +84,7 @@ internal class HotspotInfoWatcher(
     }
 
     /** 摘掉回调（热点收回时）。下次申请热点前再 [register]。 */
+    @android.annotation.SuppressLint("BlockedPrivateApi", "SoonBlockedPrivateApi", "DiscouragedPrivateApi", "PrivateApi")
     fun unregister() {
         val held = callback ?: return
         val type = callbackClass ?: return

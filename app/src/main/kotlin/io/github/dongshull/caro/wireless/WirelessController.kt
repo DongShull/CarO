@@ -688,6 +688,7 @@ class WirelessController(
         userStopped = false
         // 熄火不一定结束进程：之前暂停的车机 WiFi 扫描或自动打开的热点没恢复成的，有待恢复记号时才补一次。
         caroApp?.recoverAdbSwitchesIfNeeded("开始无线连接")
+        caroApp?.localAdbManager?.checkAuthBeforeProjection("无线 HiCar")
         if (wirelessPrefs.wiredOnly) return blocked(kind, WirelessNotice.WiredOnly, AutoHold.WIRED_ONLY)
         if (wiredActive()) return blocked(kind, WirelessNotice.WiredActive, AutoHold.WIRED_ACTIVE)
         if (otherProtocolActive()) {
@@ -1686,7 +1687,8 @@ class WirelessController(
             Log.i(TAG, "[$attemptId] ${decision.reason}")
             if (targetBitrate <= current.bitrateController.floorBitrateBps &&
                 stats.maxArrivalJitterMs >= 350f &&
-                AppSettings(app).projectionWifiBand == io.github.dongshull.caro.projection.api.ProjectionWifiBand.AUTO
+                AppSettings(app).projectionWifiBand == io.github.dongshull.caro.projection.api.ProjectionWifiBand.AUTO &&
+                (current.directGroup || io.github.dongshull.caro.platform.wifi.WifiFiveGhzProbe.cached(app) == true)
             ) {
                 io.github.dongshull.caro.platform.wifi.WifiFiveGhzProbe.noteFiveGhzFailedOrDegraded(
                     "HiCar 无线视频持续抖动（${stats.maxArrivalJitterMs}ms）且已触达最低码率，下轮自动回退 2.4 GHz",
@@ -1925,7 +1927,9 @@ class WirelessController(
     /** 申请把热点开好留着；之前排的「恢复车机 WiFi」复查作废（WiFi 马上又会被热点顶掉）。 */
     private fun warmHotspot() {
         wifiRestore.onHotspotRequested()
-        LocalHotspotOwner.get(app).keepWarm { Log.i(TAG, "热点：$it") }
+        LocalHotspotOwner.get(app).also { owner ->
+            owner.preferredBand = AppSettings(app).projectionWifiBand
+        }.keepWarm { Log.i(TAG, "热点：$it") }
     }
 
     private companion object {

@@ -144,8 +144,10 @@ internal class BydAppYieldController(context: Context) {
             (app as? io.github.dongshull.caro.CaroApp)?.localAdbManagerIfCreated?.reportExternalResult(access, "高德避让/$source")
             if (access == AdbSwitchResult.NOT_APPROVED) {
                 (app as? io.github.dongshull.caro.CaroApp)?.localAdbManager?.registerPendingAction("byd_yield_disable") {
-                    nextRetryAtMs = 0L
-                    onProjectionAuthenticated("ADB授权通过自动补执行/$source")
+                    if ((app as? io.github.dongshull.caro.CaroApp)?.hasAnyProjectionActive() == true) {
+                        nextRetryAtMs = 0L
+                        onProjectionAuthenticated("ADB授权通过自动补执行/$source")
+                    }
                 }
             }
             if (access != AdbSwitchResult.DONE) {
@@ -160,6 +162,7 @@ internal class BydAppYieldController(context: Context) {
      * 投屏结束时调用：若没有其他活跃投屏会话，且开启了「投屏结束时恢复高德」，立即还原由 CarO 停用的包。
      */
     fun onProjectionEnded(source: String, anyProjectionActive: () -> Boolean) {
+        (app as? io.github.dongshull.caro.CaroApp)?.localAdbManagerIfCreated?.cancelPendingAction("byd_yield_disable")
         worker.execute {
             val recorded = readDisabledByCaro()
             if (recorded.isEmpty()) return@execute

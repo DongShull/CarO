@@ -357,6 +357,7 @@ class ConnectionController(context: Context) {
             IdentityLoader.Result.Missing -> return block(Notice.IdentityMissing)
             is IdentityLoader.Result.Invalid -> return block(Notice.IdentityInvalid(loaded.reason))
         }
+        (app as? io.github.dongshull.caro.CaroApp)?.localAdbManager?.checkAuthBeforeProjection("有线 HiCar")
         // 有线路由在此算一次并存进 Attempt.route：自动档无 VPN 授权时自动降级到免 VPN 用户态协议栈。
         val vpnGranted = VpnConsent.isGranted(app)
         val wiredRoute = WiredRoutePolicy.decide(WiredNetworkPreferences(app).mode, vpnGranted)

@@ -1,5 +1,7 @@
 package io.github.dongshull.caro.ui
 
+import android.app.ActivityOptions
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -57,7 +59,19 @@ internal fun AccessibilityRebootGuideDialog(
         if (connected) {
             Toast.makeText(context, "方向盘按键已激活", Toast.LENGTH_SHORT).show()
             if (launchedSettings) {
-                runCatching { AppIntents.openApp(context).send() }
+                runCatching {
+                    val pi = AppIntents.openApp(context)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        val opts = ActivityOptions.makeBasic()
+                            .setPendingIntentBackgroundActivityStartMode(
+                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+                            )
+                            .toBundle()
+                        pi.send(context, 0, null, null, null, null, opts)
+                    } else {
+                        pi.send()
+                    }
+                }
             }
             onDismiss()
         }

@@ -713,9 +713,15 @@ private fun AppRoot(
     var switchingProtocolMessage by remember { mutableStateOf<String?>(null) }
     var pendingSwitchTargetId by remember { mutableStateOf<String?>(null) }
     val switchScope = androidx.compose.runtime.rememberCoroutineScope()
+    var activeSwitchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     LaunchedEffect(activityForeground, showFirstLaunchAuthGuide, screen) {
         if (activityForeground && !showFirstLaunchAuthGuide && screen == Screen.HOME) {
+            if (CaroWheelKeyService.isListedEnabled(context) ||
+                io.github.dongshull.caro.settings.WirelessPreferences(context).bluetoothSilentMode
+            ) {
+                AccessibilityRecoveryStore.markBound(context)
+            }
             val bindState = CaroWheelKeyService.queryBindState(context)
             if (AccessibilityRecoveryStore.shouldPromptThisBoot(context, bindState)) {
                 AccessibilityRecoveryStore.markPromptedThisBoot(context)
@@ -725,7 +731,10 @@ private fun AppRoot(
     }
 
     val executeProtocolSwitch: (String) -> Unit = { targetId ->
+        activeSwitchJob?.cancel()
         val previousId = selectedProtocolId
+        val previousMode = protocolMode
+        val previousDefault = settings.defaultProtocolId
         val targetLabel = if (targetId == HiCarProjectionBackend.PROTOCOL.id) {
             "华为 HiCar"
         } else {
@@ -740,47 +749,52 @@ private fun AppRoot(
         settings.defaultProtocolId = targetId
         if (wasWaitingOrActive) {
             switchingProtocolMessage = "正在切换到 $targetLabel…"
-            switchScope.launch {
-                // 1. 停止当前正在运行或等待中的协议会话
-                controller.stop()
-                wireless.stop()
-                for (ext in enabledExtensions) {
-                    if (ext.protocol.id != targetId && ext.state.isActive) {
-                        registry.stopExtension(ext.protocol.id)
+            activeSwitchJob = switchScope.launch {
+                try {
+                    // 1. 停止当前正在运行或等待中的全部协议会话
+                    controller.stop()
+                    wireless.stop()
+                    for (ext in enabledExtensions) {
+                        if (ext.state.isActive) {
+                            registry.stopExtension(ext.protocol.id)
+                        }
                     }
-                }
-                // 2. 最多等 5 秒待旧协议释放资源
-                var ready = false
-                val deadline = android.os.SystemClock.elapsedRealtime() + 5_000L
-                while (android.os.SystemClock.elapsedRealtime() < deadline) {
-                    val busy = if (targetId == HiCarProjectionBackend.PROTOCOL.id) {
-                        registry.activeExtensionProtocol() != null
+                    // 2. 最多等 5 秒待全部协议完全释放资源（含可能处于 STOPPING 的目标协议）
+                    var ready = false
+                    val deadline = android.os.SystemClock.elapsedRealtime() + 5_000L
+                    while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                        val busy = registry.hasActiveHiCar() || registry.activeExtensionProtocol() != null
+                        if (!busy) {
+                            ready = true
+                            break
+                        }
+                        delay(150L)
+                    }
+                    switchingProtocolMessage = null
+                    if (!ready) {
+                        Log.w("CarO-App", "一键切换到 $targetLabel 超时，回退至原协议 $previousId")
+                        selectedProtocolId = previousId
+                        protocolMode = previousMode
+                        settings.protocolMode = previousMode
+                        settings.defaultProtocolId = previousDefault
+                        Toast.makeText(context, "切换到 $targetLabel 失败，已回退原协议", Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+                    // 3. 启动目标协议等待态
+                    Log.i("CarO-App", "一键切换协议完成：$previousId -> $targetId，启动目标等待态")
+                    if (targetId == HiCarProjectionBackend.PROTOCOL.id) {
+                        if (!io.github.dongshull.caro.settings.WirelessPreferences(context).wiredOnly) {
+                            wirelessStart.start()
+                        } else {
+                            actions.onStart()
+                        }
                     } else {
-                        registry.hasActiveHiCar()
+                        onStartExtension(targetId)
                     }
-                    if (!busy) {
-                        ready = true
-                        break
+                } finally {
+                    if (switchingProtocolMessage == "正在切换到 $targetLabel…") {
+                        switchingProtocolMessage = null
                     }
-                    delay(150L)
-                }
-                switchingProtocolMessage = null
-                if (!ready) {
-                    Log.w("CarO-App", "一键切换到 $targetLabel 超时，回退至原协议 $previousId")
-                    selectedProtocolId = previousId
-                    Toast.makeText(context, "切换到 $targetLabel 失败，已回退原协议", Toast.LENGTH_LONG).show()
-                    return@launch
-                }
-                // 3. 启动目标协议等待态
-                Log.i("CarO-App", "一键切换协议完成：$previousId -> $targetId，启动目标等待态")
-                if (targetId == HiCarProjectionBackend.PROTOCOL.id) {
-                    if (!io.github.dongshull.caro.settings.WirelessPreferences(context).wiredOnly) {
-                        wirelessStart.start()
-                    } else {
-                        actions.onStart()
-                    }
-                } else {
-                    onStartExtension(targetId)
                 }
             }
         }
@@ -880,6 +894,7 @@ private fun AppRoot(
             reminderWhileProjecting = state.phase == Phase.PROJECTING || wirelessProjecting || projectingExt != null
         }
         wireless.onSettingsClosed()
+        protocolMode = settings.protocolMode
         screen = Screen.HOME
     }
     // 返回键：设置页、投屏页都回首页；投屏时连接保持，可以再回到投屏画面。
@@ -956,19 +971,23 @@ private fun AppRoot(
             protocolMode = protocolMode,
             switchingProtocolMessage = switchingProtocolMessage,
             onSelectProtocol = { next ->
+                val actualRunningProtocolId = enabledExtensions.firstOrNull { it.state.isActive }?.protocol?.id
+                    ?: if (state.phase != Phase.IDLE || wState.phase != WirelessPhase.IDLE) HiCarProjectionBackend.PROTOCOL.id else selectedProtocolId
                 val action = ProtocolSwitchPolicy.decideSwitch(
-                    currentProtocolId = selectedProtocolId,
+                    currentProtocolId = actualRunningProtocolId,
                     targetProtocolId = next,
                     outgoingProjecting = anyProjecting,
                     outgoingWaitingOrConnecting = state.phase != Phase.IDLE || wState.phase != WirelessPhase.IDLE || enabledExtensions.any { it.state.isActive },
                 )
                 when (action) {
                     ProtocolSwitchPolicy.SwitchAction.NO_OP -> {
+                        selectedProtocolId = next
                         protocolMode = next
                         settings.protocolMode = next
+                        settings.defaultProtocolId = next
                     }
                     ProtocolSwitchPolicy.SwitchAction.IMMEDIATE_SWITCH -> {
-                        Log.i("CarO-App", "首页一键切换投屏协议：$selectedProtocolId -> $next")
+                        Log.i("CarO-App", "首页一键切换投屏协议：$actualRunningProtocolId -> $next")
                         executeProtocolSwitch(next)
                     }
                     ProtocolSwitchPolicy.SwitchAction.CONFIRM_ACTIVE_SESSION -> {

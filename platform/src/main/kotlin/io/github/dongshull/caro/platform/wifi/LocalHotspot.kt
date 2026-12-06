@@ -399,8 +399,9 @@ class LocalHotspotOwner private constructor(context: Context) {
         }
     }
 
-    /** 尝试按统一频段偏好通过 SoftApConfiguration 拉起本地热点（仅 API 33 / 36+），不支持时安全返回 false 走默认接口。 */
+    /** 尝试按统一频段偏好通过 SoftApConfiguration 拉起带 WPA2-PSK 口令的本地热点（仅 API 33 / 36+），不支持时安全返回 false 走默认接口。 */
     @TargetApi(Build.VERSION_CODES.O)
+    @SuppressLint("BlockedPrivateApi", "SoonBlockedPrivateApi", "DiscouragedPrivateApi", "PrivateApi")
     private fun tryStartWithBandConfig(
         manager: WifiManager,
         band: WifiBand,
@@ -411,6 +412,12 @@ class LocalHotspotOwner private constructor(context: Context) {
             val softApCls = Class.forName("android.net.wifi.SoftApConfiguration")
             val builderCls = Class.forName("android.net.wifi.SoftApConfiguration\$Builder")
             val builder = builderCls.getDeclaredConstructor().newInstance()
+            val ssid = "CarO-${java.util.UUID.randomUUID().toString().take(6)}"
+            val pass = java.util.UUID.randomUUID().toString().replace("-", "").take(20)
+            val wpa2 = softApCls.getField("SECURITY_TYPE_WPA2_PSK").getInt(null)
+            builderCls.getMethod("setSsid", String::class.java).invoke(builder, ssid)
+            builderCls.getMethod("setPassphrase", String::class.java, Int::class.javaPrimitiveType)
+                .invoke(builder, pass, wpa2)
             val bandConst = if (band == WifiBand.GHZ_5) {
                 softApCls.getField("BAND_5GHZ").getInt(null)
             } else {

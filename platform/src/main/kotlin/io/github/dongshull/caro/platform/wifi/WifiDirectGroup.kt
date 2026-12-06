@@ -691,6 +691,7 @@ class WifiDirectGroupOwner(
  *
  * 接口同时要监听信道（直连设备互相发现时用），给 0 表示不动它，只改工作信道。
  */
+@SuppressLint("BlockedPrivateApi", "SoonBlockedPrivateApi", "DiscouragedPrivateApi", "PrivateApi")
 private object LegacyP2pChannels {
     const val LISTEN_CHANNEL = 0
 
