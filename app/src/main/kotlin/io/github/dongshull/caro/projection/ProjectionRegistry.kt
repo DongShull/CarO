@@ -239,6 +239,7 @@ internal class ProjectionRegistry(private val app: CaroApp) {
         }
         if (enteredProjection) {
             app.bydAppYield.onProjectionAuthenticated(proto.displayName)
+            app.localAdbManager.onProjectionAuthenticated(proto.displayName)
         } else if (leftProjection && (app.bydAppYieldIfCreated != null || io.github.dongshull.caro.byd.BydAppYieldController.hasPendingRestore(app))) {
             app.bydAppYield.onProjectionEnded(proto.displayName) { app.hasAnyProjectionActive() }
         }

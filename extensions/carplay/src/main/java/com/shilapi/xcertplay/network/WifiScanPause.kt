@@ -55,7 +55,7 @@ internal class WifiScanPause(
     }
 
     internal companion object {
-        internal const val TAG = "DiPlayWifiScan"
+        internal const val TAG = "CarO-CarPlay-WifiScan"
         internal const val HEADER = "DIPLAY_WIFI_SCAN_V1"
 
         /** app_process start-up on a slow head unit plus the helper's own deadline. */

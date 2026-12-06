@@ -15,6 +15,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,6 +39,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.startup.BootStart
@@ -235,6 +237,82 @@ internal fun BluetoothSilentSetting(state: WirelessSettingsState, onBootStateCha
             checked = state.bluetoothSilentAutoFullscreen,
             onCheckedChange = state::changeBluetoothSilentAutoFullscreen,
         )
+    }
+}
+
+/**
+ * HiCar / CarPlay 协议平权策略（改进 9）：默认「自动」（按手机硬件识别：iPhone 进 CarPlay，华为/荣耀进 HiCar），
+ * 支持随时手动指定华为 HiCar 或苹果 CarPlay 作为显式覆盖。若 CarPlay 模块未编入或被熔断关闭则自动隐藏。
+ */
+@Composable
+internal fun UnifiedProtocolModeSetting(settings: AppSettings) {
+    val context = LocalContext.current
+    val app = context.applicationContext as? io.github.dongshull.caro.CaroApp ?: return
+    val extensions by app.projectionRegistry.extensions.collectAsState()
+    val hasCarPlay = remember(extensions) {
+        extensions.any { it.enabled && it.protocol.id == "carplay" }
+    }
+    if (!hasCarPlay) return
+    var mode by remember(settings) { mutableStateOf(settings.protocolMode) }
+    val selectedIdx = when (mode) {
+        AppSettings.DEFAULT_PROTOCOL_HICAR -> 1
+        AppSettings.PROTOCOL_MODE_CARPLAY -> 2
+        else -> 0
+    }
+    CardChoiceRow(
+        title = "投屏协议策略",
+        summary = "控制车机默认等待与蓝牙自动路由的协议",
+        options = listOf(
+            CardOption("自动识别（推荐）", "iPhone 自动拉起 CarPlay，华为/荣耀自动拉起 HiCar"),
+            CardOption("华为 HiCar", "始终优先等待并连接华为 HiCar"),
+            CardOption("苹果 CarPlay", "始终优先等待并连接苹果 CarPlay"),
+        ),
+        selected = selectedIdx,
+        description = "提示：切换协议仅控制车机等待哪条协议；手机侧协议由手机硬件决定（iPhone 无法运行 HiCar，华为无法运行 CarPlay）。",
+    ) { idx ->
+        val next = when (idx) {
+            1 -> AppSettings.DEFAULT_PROTOCOL_HICAR
+            2 -> AppSettings.PROTOCOL_MODE_CARPLAY
+            else -> AppSettings.PROTOCOL_MODE_AUTO
+        }
+        mode = next
+        settings.protocolMode = next
+        if (next != AppSettings.PROTOCOL_MODE_AUTO) {
+            settings.defaultProtocolId = next
+        }
+    }
+}
+
+/**
+ * HiCar 与 CarPlay 共用的统一投屏 Wi-Fi 频段设置（改进 8）：
+ * 自动（优先 5 GHz，不可用或劣化自动回退 2.4 GHz） / 2.4 GHz / 5 GHz，切换协议即时继承。
+ */
+@Composable
+internal fun UnifiedWifiBandSetting(settings: AppSettings) {
+    var band by remember(settings) { mutableIntStateOf(settings.projectionWifiBand) }
+    val selectedIdx = when (band) {
+        io.github.dongshull.caro.projection.api.ProjectionWifiBand.BAND_2_4_GHZ -> 1
+        io.github.dongshull.caro.projection.api.ProjectionWifiBand.BAND_5_GHZ -> 2
+        else -> 0
+    }
+    CardChoiceRow(
+        title = stringResource(R.string.settings_projection_wifi_band),
+        summary = stringResource(R.string.settings_projection_wifi_band_summary),
+        options = listOf(
+            CardOption("自动（优先 5 GHz）", "5 GHz 可用时优先 5 GHz；硬件不支持或链路劣化时自动回退 2.4 GHz"),
+            CardOption("2.4 GHz", "兼容性最好，适合老款单频车机或 5 GHz 固件受限场景"),
+            CardOption("5 GHz", "高带宽低延迟（苹果 CarPlay 规范推荐）；若车机芯片不支持仍自动回退 2.4 GHz"),
+        ),
+        selected = selectedIdx,
+        description = stringResource(R.string.settings_projection_wifi_band_hint),
+    ) { idx ->
+        val next = when (idx) {
+            1 -> io.github.dongshull.caro.projection.api.ProjectionWifiBand.BAND_2_4_GHZ
+            2 -> io.github.dongshull.caro.projection.api.ProjectionWifiBand.BAND_5_GHZ
+            else -> io.github.dongshull.caro.projection.api.ProjectionWifiBand.AUTO
+        }
+        band = next
+        settings.projectionWifiBand = next
     }
 }
 

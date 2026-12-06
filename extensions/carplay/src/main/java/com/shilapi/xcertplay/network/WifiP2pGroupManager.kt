@@ -281,10 +281,13 @@ class WifiP2pGroupManager(
                 diagnostic("Wi-Fi P2P channel requestedMHz=${creation.frequencyMHz ?: "auto"} actualMHz=${group.frequencyMHz} matched=${creation.frequencyMHz?.let { it == group.frequencyMHz } ?: "system_selected"}")
                 val band = WifiP2pChannels.band(preferredChannel)
                 if (band != null) {
-                    // Any channel inside the chosen band is acceptable; the other band is not.
                     if (!band.contains(group.frequencyMHz)) {
-                        throw P2pChannelUnavailableException(preferredChannel,
-                            "The car selected channel ${group.channel} (${group.bandLabel}) instead.")
+                        if (band == WifiP2pBand.FIVE_GHZ) {
+                            diagnostic("Wi-Fi P2P requested 5 GHz but car firmware selected channel ${group.channel} (${group.bandLabel}); accepting 2.4 GHz fallback")
+                        } else {
+                            throw P2pChannelUnavailableException(preferredChannel,
+                                "The car selected channel ${group.channel} (${group.bandLabel}) instead.")
+                        }
                     }
                 } else if (preferredChannel != WifiP2pChannels.AUTO && group.frequencyMHz != creation.frequencyMHz) {
                     throw P2pChannelUnavailableException(preferredChannel,

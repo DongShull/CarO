@@ -12,23 +12,37 @@ internal class LogcatBackoff {
         private set
     var consecutiveLaunchFailures: Int = 0
         private set
+    var consecutiveEmptyEof: Int = 0
+        private set
 
     data class Decision(
         val stopPermanently: Boolean,
         val delayMillis: Long,
         val shouldMark: Boolean,
         val attempt: Int,
+        /** 是否属于 BYD aplog 轮转等导致的常规 EOF 环境噪声。 */
+        val isEnvNoise: Boolean = false,
+        /** 连续多次空产出 EOF 后才升级为真实异常提示。 */
+        val escalateToAnomaly: Boolean = false,
     )
 
-    fun onExited(livedMillis: Long, launchFailed: Boolean): Decision {
+    fun onExited(
+        livedMillis: Long,
+        launchFailed: Boolean,
+        unexpectedEof: Boolean = false,
+        linesProduced: Int = 0,
+    ): Decision {
         if (launchFailed) {
             consecutiveLaunchFailures++
+            consecutiveEmptyEof = 0
             val stop = consecutiveLaunchFailures >= MAX_LAUNCH_FAILURES
             return Decision(
                 stopPermanently = stop,
                 delayMillis = delayFor(consecutiveLaunchFailures),
                 shouldMark = consecutiveLaunchFailures == 1 || stop,
                 attempt = consecutiveLaunchFailures,
+                isEnvNoise = false,
+                escalateToAnomaly = true,
             )
         }
         consecutiveLaunchFailures = 0
@@ -37,12 +51,42 @@ internal class LogcatBackoff {
         } else {
             consecutiveShortExits++
         }
+        if (unexpectedEof) {
+            if (linesProduced > 0) {
+                consecutiveEmptyEof = 0
+                return Decision(
+                    stopPermanently = false,
+                    delayMillis = delayFor(consecutiveShortExits),
+                    shouldMark = false,
+                    attempt = consecutiveShortExits,
+                    isEnvNoise = true,
+                    escalateToAnomaly = false,
+                )
+            }
+            consecutiveEmptyEof++
+            val escalate = consecutiveEmptyEof >= EMPTY_EOF_ANOMALY_THRESHOLD
+            val shouldMark = escalate && (
+                consecutiveEmptyEof == EMPTY_EOF_ANOMALY_THRESHOLD ||
+                    consecutiveEmptyEof % MARK_EVERY == 0
+                )
+            return Decision(
+                stopPermanently = false,
+                delayMillis = delayFor(consecutiveShortExits),
+                shouldMark = shouldMark,
+                attempt = consecutiveShortExits,
+                isEnvNoise = !escalate,
+                escalateToAnomaly = escalate,
+            )
+        }
+        consecutiveEmptyEof = 0
         val shouldMark = consecutiveShortExits == 1 || consecutiveShortExits % MARK_EVERY == 0
         return Decision(
             stopPermanently = false,
             delayMillis = delayFor(consecutiveShortExits),
             shouldMark = shouldMark,
             attempt = consecutiveShortExits,
+            isEnvNoise = false,
+            escalateToAnomaly = shouldMark,
         )
     }
 
@@ -92,6 +136,7 @@ internal class LogcatBackoff {
         const val HEALTHY_RUN_MS = 60_000L
         const val MAX_LAUNCH_FAILURES = 5
         const val MARK_EVERY = 10
+        const val EMPTY_EOF_ANOMALY_THRESHOLD = 3
         private val DELAYS_MS = longArrayOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L, 120_000L)
         private val THREADTIME_TIMESTAMP = Regex("^(\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3})\\s+.*")
 

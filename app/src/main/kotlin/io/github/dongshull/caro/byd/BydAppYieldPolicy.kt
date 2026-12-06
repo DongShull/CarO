@@ -49,4 +49,70 @@ internal object BydAppYieldPolicy {
 
     /** 退避窗口内是否应跳过后台静默 ADB 重试。 */
     fun shouldSkipDueToBackoff(nowMs: Long, nextRetryAtMs: Long): Boolean = nowMs < nextRetryAtMs
+
+    /** 单个包在投屏认证避让阶段的纯决策结果。 */
+    enum class YieldAction {
+        /** 执行 `pm disable-user --user 0`。 */
+        DISABLE,
+        /** 车机未安装该应用，跳过。 */
+        SKIP_NOT_INSTALLED,
+        /** 已由 CarO 停用，幂等保持。 */
+        SKIP_ALREADY_DISABLED_BY_CARO,
+        /** 非 CarO 停用（车主原状态即停用），保留原状。 */
+        SKIP_DISABLED_BY_USER,
+    }
+
+    /** 单个包在恢复阶段的纯决策结果。 */
+    enum class RestoreAction {
+        /** 执行 `pm enable`。 */
+        ENABLE,
+        /** 车机未安装该应用，清理记录并跳过。 */
+        SKIP_NOT_INSTALLED,
+        /** 自动恢复模式下，非 CarO 停用，保留车主原始状态。 */
+        SKIP_NOT_DISABLED_BY_CARO,
+        /** 已经处于启用状态，清理记录即可。 */
+        ALREADY_ENABLED,
+    }
+
+    /** 投屏认证阶段单包决策（纯 JVM，供单测直接覆盖）。 */
+    fun decideYieldAction(
+        pkg: String,
+        allPackagesOut: String,
+        disabledPackagesOut: String,
+        recordedByCaro: Set<String>,
+    ): YieldAction {
+        if (!isPackageInPmList(allPackagesOut, pkg)) return YieldAction.SKIP_NOT_INSTALLED
+        if (isPackageInPmList(disabledPackagesOut, pkg)) {
+            return if (pkg in recordedByCaro) {
+                YieldAction.SKIP_ALREADY_DISABLED_BY_CARO
+            } else {
+                YieldAction.SKIP_DISABLED_BY_USER
+            }
+        }
+        return YieldAction.DISABLE
+    }
+
+    /**
+     * 恢复阶段单包决策（纯 JVM，供单测直接覆盖）：
+     * - [explicitUserIntent] 为 `true`（车主手动点击「恢复车机高德」按钮）时，覆盖来源判定：
+     *   只要该包当前处于禁用态即执行 `pm enable`，避免外源/历史停用导致反复点击无效；
+     * - [explicitUserIntent] 为 `false`（投屏结束/启动自动恢复）时，仅恢复 `recordedByCaro` 中的包。
+     */
+    fun decideRestoreAction(
+        pkg: String,
+        allPackagesOut: String,
+        disabledPackagesOut: String,
+        recordedByCaro: Set<String>,
+        explicitUserIntent: Boolean,
+    ): RestoreAction {
+        if (!isPackageInPmList(allPackagesOut, pkg)) return RestoreAction.SKIP_NOT_INSTALLED
+        val isDisabled = isPackageInPmList(disabledPackagesOut, pkg)
+        if (!explicitUserIntent && pkg !in recordedByCaro) {
+            return RestoreAction.SKIP_NOT_DISABLED_BY_CARO
+        }
+        if (!isDisabled) {
+            return RestoreAction.ALREADY_ENABLED
+        }
+        return RestoreAction.ENABLE
+    }
 }

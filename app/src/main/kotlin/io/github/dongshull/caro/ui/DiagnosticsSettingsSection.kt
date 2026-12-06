@@ -319,6 +319,12 @@ private fun UnifiedLogCard() {
                         BadgeTone.POSITIVE,
                     )
                 }
+                if (archive.envNoiseCount > 0) {
+                    StatusBadge(
+                        stringResource(R.string.settings_diag_archive_badge_env_noise, archive.envNoiseCount),
+                        BadgeTone.NEUTRAL,
+                    )
+                }
             }
             RowDescription(
                 text = summary,

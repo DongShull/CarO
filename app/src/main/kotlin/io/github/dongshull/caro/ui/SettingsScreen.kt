@@ -427,6 +427,8 @@ private fun CategoryContent(
     when (category) {
         SettingsCategory.CONNECTION -> SettingsGroup(stringResource(R.string.settings_group_connection)) {
             HeadUnitAuthCheckSettingRow()
+            UnifiedProtocolModeSetting(settings)
+            UnifiedWifiBandSetting(settings)
             WiredOnlySetting(wireless)
             WirelessModeSetting(wireless)
             UsbAutoConnectSettingsSection()
@@ -455,6 +457,9 @@ private fun CategoryContent(
             ) {
                 ConnectOnBluetoothSetting(wireless)
                 BluetoothSilentSetting(wireless) { bootSyncKey++ }
+            }
+            SettingsGroup("本机 ADB 保活与蓝牙唤醒哨兵") {
+                AdbAuthAndSentinelSettingsSection()
             }
         }
         SettingsCategory.BYD_FEATURES -> SettingsGroup(stringResource(R.string.settings_group_byd)) {

@@ -104,40 +104,79 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
     internal companion object {
         const val LOCALHOST = "127.0.0.1"
         const val PORT = 5555
-        const val CONNECT_TIMEOUT_MS = 2_000
-        const val HANDSHAKE_TIMEOUT_MS = 8_000
+        const val CONNECT_TIMEOUT_MS = io.github.dongshull.caro.common.CaroTimings.Timeouts.ADB_CONNECT_MS
+        const val HANDSHAKE_TIMEOUT_MS = io.github.dongshull.caro.common.CaroTimings.Timeouts.ADB_HANDSHAKE_MS
 
         /** 请求授权时，发出公钥后在原连接上等这么久（车机已经认这把钥匙、或者原连接上就放行时用得上）。 */
-        const val OFFER_WAIT_MS = 3_000
+        const val OFFER_WAIT_MS = io.github.dongshull.caro.common.CaroTimings.Timeouts.ADB_OFFER_WAIT_MS
 
         /** 等车主在车机上点「允许」，每隔 [APPROVAL_POLL_MS] 重新连一次看认不认。 */
-        const val APPROVAL_TIMEOUT_MS = 60_000
-        const val APPROVAL_POLL_MS = 2_000L
+        const val APPROVAL_TIMEOUT_MS = io.github.dongshull.caro.common.CaroTimings.Timeouts.ADB_APPROVAL_MS
+        const val APPROVAL_POLL_MS = io.github.dongshull.caro.common.CaroTimings.Retries.ADB_APPROVAL_POLL_MS
 
         /** 小程序 10 秒内自己退出，这里多留一些启动时间。 */
-        const val COMMAND_TIMEOUT_MS = 20_000
+        const val COMMAND_TIMEOUT_MS = io.github.dongshull.caro.common.CaroTimings.Timeouts.ADB_COMMAND_MS
         const val KEY_DIR = "adb"
         const val KEY_COMMENT = "CarO"
         val keyLock = Any()
 
-        /** 读本应用的 ADB 钥匙，没有就生成一把。几个功能的后台线程可能同时来读，加锁免得各生成一把。 */
+        /** 读本应用的 ADB 钥匙，没有就生成一把（原子落盘，与 CarPlay 扩展共享同一路径，避免并发半写）。 */
         internal fun loadKeys(app: Context): KeyPair = synchronized(keyLock) {
             val dir = File(app.noBackupFilesDir, KEY_DIR)
             val private = File(dir, "key")
             val public = File(dir, "key.pub")
             val factory = KeyFactory.getInstance("RSA")
             if (private.isFile && public.isFile) {
-                return KeyPair(
-                    factory.generatePublic(X509EncodedKeySpec(public.readBytes())),
-                    factory.generatePrivate(PKCS8EncodedKeySpec(private.readBytes())),
-                )
+                try {
+                    return KeyPair(
+                        factory.generatePublic(X509EncodedKeySpec(public.readBytes())),
+                        factory.generatePrivate(PKCS8EncodedKeySpec(private.readBytes())),
+                    )
+                } catch (e: GeneralSecurityException) {
+                    Log.w("CarO-Adb", "本地 ADB 钥匙损坏，准备重新生成：${e.javaClass.simpleName}")
+                } catch (e: IOException) {
+                    Log.w("CarO-Adb", "本地 ADB 钥匙读取异常，准备重新生成：${e.javaClass.simpleName}")
+                }
             }
+            return generateAndPersistLocked(dir, private, public, reason = "首次生成")
+        }
+
+        /** 重新生成一对 2048 位 RSA ADB 钥匙并原子替换本地文件（供钥匙重配/换包名失效恢复使用）。 */
+        internal fun regenerateKeys(app: Context, reason: String = "钥匙重配"): KeyPair = synchronized(keyLock) {
+            val dir = File(app.noBackupFilesDir, KEY_DIR)
+            val private = File(dir, "key")
+            val public = File(dir, "key.pub")
+            generateAndPersistLocked(dir, private, public, reason = reason)
+        }
+
+        /** 计算当前公钥短指纹（SHA-256 前 12 位十六进制），用于日志与重装校验。 */
+        internal fun keyFingerprint(pair: KeyPair): String {
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(pair.public.encoded)
+            return digest.take(6).joinToString("") { "%02x".format(it) }
+        }
+
+        private fun generateAndPersistLocked(dir: File, private: File, public: File, reason: String): KeyPair {
             if (!dir.isDirectory && !dir.mkdirs()) throw IOException("建不了钥匙目录")
             val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(AdbAuth.KEY_BITS) }.generateKeyPair()
-            private.writeBytes(pair.private.encoded)
-            public.writeBytes(pair.public.encoded)
-            Log.i("CarO-Adb", "生成了本应用的 ADB 钥匙")
-            pair
+            val privTmp = File(dir, "key.tmp.${System.nanoTime()}")
+            val pubTmp = File(dir, "key.pub.tmp.${System.nanoTime()}")
+            try {
+                privTmp.writeBytes(pair.private.encoded)
+                pubTmp.writeBytes(pair.public.encoded)
+                if (!privTmp.renameTo(private)) {
+                    private.writeBytes(pair.private.encoded)
+                    privTmp.delete()
+                }
+                if (!pubTmp.renameTo(public)) {
+                    public.writeBytes(pair.public.encoded)
+                    pubTmp.delete()
+                }
+            } finally {
+                if (privTmp.exists()) privTmp.delete()
+                if (pubTmp.exists()) pubTmp.delete()
+            }
+            Log.i("CarO-Adb", "已生成本应用 ADB 钥匙（$reason，指纹=${keyFingerprint(pair)}）")
+            return pair
         }
     }
 }

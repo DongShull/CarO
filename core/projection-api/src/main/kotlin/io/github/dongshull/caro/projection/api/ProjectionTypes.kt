@@ -150,7 +150,25 @@ data class ProjectionToggleOption(
 }
 
 /**
- * 宿主从通用设置读取后下发给任意协议后端的统一画面、音频、昼夜、蓝牙目标与按键参数（HiCar 与所有扩展协议共用一套设置）。
+ * HiCar 与 CarPlay 共用的统一投屏 Wi-Fi 频段偏好（改进 8）：
+ * - [AUTO]：自动（5 GHz 可用且链路健康时优先 5 GHz，不支持或连接劣化时自动回退 2.4 GHz）；
+ * - [BAND_2_4_GHZ]：强制 2.4 GHz；
+ * - [BAND_5_GHZ]：优先 5 GHz（硬件不支持或固件拒绝时仍自动回退 2.4 GHz 并记日志）。
+ */
+object ProjectionWifiBand {
+    const val AUTO = 0
+    const val BAND_2_4_GHZ = 2
+    const val BAND_5_GHZ = 5
+
+    fun sanitize(value: Int): Int = when (value) {
+        BAND_2_4_GHZ -> BAND_2_4_GHZ
+        BAND_5_GHZ -> BAND_5_GHZ
+        else -> AUTO
+    }
+}
+
+/**
+ * 宿主从通用设置读取后下发给任意协议后端的统一画面、音频、昼夜、蓝牙目标、Wi-Fi 频段与按键参数（HiCar 与所有扩展协议共用一套设置）。
  */
 data class ProjectionSessionOptions(
     val widthPx: Int = 1280,
@@ -172,6 +190,7 @@ data class ProjectionSessionOptions(
     val audioNavigationGainDb: Int = 0,
     val audioDelayMillis: Int = 0,
     val disableInternalAutoReconnect: Boolean = false,
+    val wifiBandPreference: Int = ProjectionWifiBand.AUTO,
 ) {
     override fun hashCode(): Int {
         var result = widthPx
@@ -193,6 +212,7 @@ data class ProjectionSessionOptions(
         result = 31 * result + audioNavigationGainDb
         result = 31 * result + audioDelayMillis
         result = 31 * result + if (disableInternalAutoReconnect) 1231 else 1237
+        result = 31 * result + wifiBandPreference
         return result
     }
 }

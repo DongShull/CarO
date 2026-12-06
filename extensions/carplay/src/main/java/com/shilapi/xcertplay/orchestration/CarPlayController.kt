@@ -170,8 +170,9 @@ internal fun isRfcommEofAfterAirPlaySession(
     sessionActive: Boolean,
     frameRendered: Boolean,
     airPlaySetupReached: Boolean = false,
+    startSessionSent: Boolean = false,
 ): Boolean =
-    (sessionActive || frameRendered || airPlaySetupReached) &&
+    (sessionActive || frameRendered || airPlaySetupReached || startSessionSent) &&
         error is IOException &&
         error.message?.contains("iAP2 link ended") == true
 
@@ -1806,11 +1807,14 @@ class CarPlayController(
                             handoffRequested = wirelessHandoffRequested.get(),
                             tunnelActive = wirelessTunnelChannel != null,
                             sessionActive = activeSession != null,
-                        )
+                        ) || wirelessAirPlayHandshake.hasSentStartSession(generation)
                         if (!handoffInProgress) {
                             throw IOException(
                                 "Wireless CarPlay control channel closed before tunnel iAP2 ready",
                             )
+                        }
+                        if (activeSession == null && !wirelessConnectionProof.hasRenderedFrame(generation)) {
+                            armSetupKeepAlive(generation)
                         }
                         debugLog(
                             "wireless Bluetooth bootstrap closed during handoff; " +
@@ -1833,6 +1837,7 @@ class CarPlayController(
             val sessionActive = activeSession != null
             val frameRendered = wirelessConnectionProof.hasRenderedFrame(generation)
             val airPlaySetupReached = wirelessAirPlayHandshake.reachedSessionSetup(generation)
+            val startSessionSent = wirelessAirPlayHandshake.hasSentStartSession(generation)
             if (
                 !wirelessActiveReported.get() &&
                 isRfcommEofAfterAirPlaySession(
@@ -1840,6 +1845,7 @@ class CarPlayController(
                     sessionActive = sessionActive,
                     frameRendered = frameRendered,
                     airPlaySetupReached = airPlaySetupReached,
+                    startSessionSent = startSessionSent,
                 )
             ) {
                 if (sessionActive || frameRendered) {
@@ -1849,7 +1855,7 @@ class CarPlayController(
                     )
                 } else {
                     debugLog(
-                        "wireless RFCOMM ended after AirPlay SETUP; " +
+                        "wireless RFCOMM ended after CarPlayStartSession/SETUP (setup=$airPlaySetupReached, startSent=$startSessionSent); " +
                             "keeping the Wi-Fi AirPlay tunnel alive pending session",
                     )
                     armSetupKeepAlive(generation)
@@ -3258,8 +3264,20 @@ class CarPlayController(
 
     private fun connectedBluetoothDevices(adapter: BluetoothAdapter): Set<BluetoothDevice> =
         buildSet {
-            addAll(connectedBluetoothDevices(adapter, BluetoothProfile.HEADSET, BluetoothHeadset::class.java))
-            addAll(connectedBluetoothDevices(adapter, BluetoothProfile.A2DP, BluetoothA2dp::class.java))
+            // Only query HEADSET / A2DP proxies when actually connected — on car head units these
+            // phone-side profiles are normally absent and waiting unconditionally burns up to 6s.
+            for ((profile, cls) in listOf(
+                BluetoothProfile.HEADSET to BluetoothHeadset::class.java,
+                BluetoothProfile.A2DP to BluetoothA2dp::class.java,
+            )) {
+                val connected = try {
+                    adapter.getProfileConnectionState(profile) == BluetoothProfile.STATE_CONNECTED
+                } catch (error: SecurityException) {
+                    Log.w(IphoneCarPlayConfiguration.TAG, "Could not read Bluetooth profile $profile state", error)
+                    false
+                }
+                if (connected) addAll(connectedBluetoothDevices(adapter, profile, cls))
+            }
             // A head unit is the sink side of a phone's audio and calls, so the iPhone shows up under
             // these hidden profiles. Asked only when connected: an absent profile service never
             // answers the proxy request and would cost its full timeout.

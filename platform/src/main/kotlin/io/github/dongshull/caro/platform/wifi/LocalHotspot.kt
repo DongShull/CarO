@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.platform.wifi
 
 import android.annotation.SuppressLint
+import android.annotation.TargetApi
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -74,8 +75,9 @@ interface LocalHotspotHandle {
 // 权限由调用方在开始前确认（见类注释）；没有时系统拒绝申请或回失败，都按失败报。
 @SuppressLint("MissingPermission")
 class LocalHotspotOwner private constructor(context: Context) {
-    /** 安卓 7.0 以前用界面 Context 取 WifiManager 会泄漏，统一从应用 Context 取；本对象不另外持有 Context。 */
-    private val wifi: WifiManager? = (context.applicationContext ?: context).getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    /** 安卓 7.0 以前用界面 Context 取 WifiManager 会泄漏，统一从应用 Context 取。 */
+    private val app: Context = context.applicationContext ?: context
+    private val wifi: WifiManager? = app.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     private val thread = HandlerThread("CarO-Hotspot").also { it.start() }
     private val handler = Handler(thread.looper)
 
@@ -123,6 +125,10 @@ class LocalHotspotOwner private constructor(context: Context) {
 
     @Volatile
     private var busyNow = false
+
+    /** 统一投屏 Wi-Fi 频段偏好（0=自动，2=2.4 GHz，5=5 GHz），供 HiCar 本地热点与 CarPlay 共享同一套设置。 */
+    @Volatile
+    var preferredBand: Int = 0
 
     private val idLock = Any()
     private var nextId = 1
@@ -349,7 +355,9 @@ class LocalHotspotOwner private constructor(context: Context) {
         infoWatcher?.register()
         val stationOn = stationEnabled()
         if (stationOn) stationNote = true
-        note("向系统申请本地热点（车机 WiFi ${if (stationOn) "开着，当前连接 ${stationFrequency()} MHz" else "关着"}）")
+        val bandResolution = WifiFiveGhzProbe.resolveBand(app, preferredBand)
+        bandResolution.fallbackTo24Reason?.let { note(it) }
+        note("向系统申请本地热点（频段=${bandResolution.band.label}，车机 WiFi ${if (stationOn) "开着，当前连接 ${stationFrequency()} MHz" else "关着"}）")
         // 看门狗在另一条线程上跑：写到哪个日志在这里先取好，调用返回后它不再记、也不再排下一次。
         val log = currentLog()
         val returned = AtomicBoolean(false)
@@ -363,19 +371,21 @@ class LocalHotspotOwner private constructor(context: Context) {
             }
         }
         watchHandler.postDelayed(watchdog, CALL_WATCH_FIRST_MS)
+        val callback = object : WifiManager.LocalOnlyHotspotCallback() {
+            override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation?) = onSystemStarted(reservation)
+
+            override fun onStopped() = onSystemStopped()
+
+            override fun onFailed(reason: Int) = onSystemFailed(reason)
+        }
         try {
-            // 系统的回话都在工作线程上（给了它这个 Handler）。
-            manager.startLocalOnlyHotspot(
-                object : WifiManager.LocalOnlyHotspotCallback() {
-                    override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation?) = onSystemStarted(reservation)
-
-                    override fun onStopped() = onSystemStopped()
-
-                    override fun onFailed(reason: Int) = onSystemFailed(reason)
-                },
-                handler,
-            )
-            note("系统收下了申请（调用用时 ${now() - calledAt} 毫秒），等系统回话")
+            // Android 13（API 33）及 Android 16+ 支持带 SoftApConfiguration 指定 5 GHz / 2.4 GHz 频段；
+            // 若车机固件拒绝或无权限，自动静默回退标准 startLocalOnlyHotspot。
+            val startedWithBand = tryStartWithBandConfig(manager, bandResolution.band, callback)
+            if (!startedWithBand) {
+                manager.startLocalOnlyHotspot(callback, handler)
+            }
+            note("系统收下了申请（调用用时 ${now() - calledAt} 毫秒，带频段配置=$startedWithBand），等系统回话")
         } catch (e: SecurityException) {
             rejected("系统不让开热点（${e.message}）：安卓 8～12 要精确位置权限、系统定位开关要打开，安卓 13 起要「附近的 WiFi 设备」权限")
         } catch (e: IllegalStateException) {
@@ -386,6 +396,40 @@ class LocalHotspotOwner private constructor(context: Context) {
         } finally {
             returned.set(true)
             watchHandler.removeCallbacks(watchdog)
+        }
+    }
+
+    /** 尝试按统一频段偏好通过 SoftApConfiguration 拉起本地热点（仅 API 33 / 36+），不支持时安全返回 false 走默认接口。 */
+    @TargetApi(Build.VERSION_CODES.O)
+    private fun tryStartWithBandConfig(
+        manager: WifiManager,
+        band: WifiBand,
+        callback: WifiManager.LocalOnlyHotspotCallback,
+    ): Boolean {
+        if (Build.VERSION.SDK_INT != 33 && Build.VERSION.SDK_INT < 36) return false
+        return try {
+            val softApCls = Class.forName("android.net.wifi.SoftApConfiguration")
+            val builderCls = Class.forName("android.net.wifi.SoftApConfiguration\$Builder")
+            val builder = builderCls.getDeclaredConstructor().newInstance()
+            val bandConst = if (band == WifiBand.GHZ_5) {
+                softApCls.getField("BAND_5GHZ").getInt(null)
+            } else {
+                softApCls.getField("BAND_2GHZ").getInt(null)
+            }
+            builderCls.getMethod("setBand", Int::class.javaPrimitiveType).invoke(builder, bandConst)
+            val cfg = builderCls.getMethod("build").invoke(builder)
+            val executor = java.util.concurrent.Executor { r -> handler.post(r) }
+            val methodName = if (Build.VERSION.SDK_INT >= 36) "startLocalOnlyHotspotWithConfiguration" else "startLocalOnlyHotspot"
+            WifiManager::class.java.getMethod(
+                methodName,
+                softApCls,
+                java.util.concurrent.Executor::class.java,
+                WifiManager.LocalOnlyHotspotCallback::class.java,
+            ).invoke(manager, cfg, executor, callback)
+            true
+        } catch (e: Throwable) {
+            note("固件不支持带频段本地热点（${e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName}），回退系统默认本地热点")
+            false
         }
     }
 

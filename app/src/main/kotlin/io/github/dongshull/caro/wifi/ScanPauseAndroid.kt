@@ -28,10 +28,10 @@ class ScanPausePreferences(context: Context) : PendingJournal {
 internal fun createScanPause(context: Context): ScanPause {
     val prefs = ScanPausePreferences(context)
     return ScanPause(
-        runner = LocalAdbRunner(context, ScanSwitchCommand.helper, "ScanPause"),
+        runner = LocalAdbRunner(context, ScanSwitchCommand.helper, "CarO-ScanPause"),
         journal = prefs,
         enabled = { prefs.enabled },
         worker = ExecutorWorker("caro-scan-pause"),
-        log = { Log.i("ScanPause", it) },
+        log = { Log.i("CarO-ScanPause", it) },
     )
 }

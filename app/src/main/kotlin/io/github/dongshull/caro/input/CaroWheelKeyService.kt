@@ -26,6 +26,7 @@ class CaroWheelKeyService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         _connected.value = true
+        AccessibilityRecoveryStore.markBound(this)
         Log.i(TAG, "全局方向盘按键无障碍服务已连接并绑定（HiCar / CarPlay 通用）")
     }
 

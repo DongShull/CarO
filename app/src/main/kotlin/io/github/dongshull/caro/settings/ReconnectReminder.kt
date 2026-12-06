@@ -19,6 +19,7 @@ enum class PendingSetting(val wirelessOnly: Boolean = false, val offIsImmediate:
     NAVIGATION_STREAM,
     MEDIA_STREAM,
     WIRELESS_MODE(wirelessOnly = true),
+    WIFI_BAND(wirelessOnly = true),
     CAR_HOTSPOT_NAME(wirelessOnly = true),
     CAR_HOTSPOT_PASSWORD(wirelessOnly = true),
     CAR_HOTSPOT_BAND(wirelessOnly = true),

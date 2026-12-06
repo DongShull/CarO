@@ -20,14 +20,18 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
-    kotlinOptions {
-        // DiPlay 协议引擎使用了 Kotlin 2.2 稳定的 HexFormat/toHexString，在 Kotlin 2.1 下统一开启 OptIn。
-        freeCompilerArgs += "-opt-in=kotlin.ExperimentalStdlibApi"
-    }
-
     lint {
-        // 移入的第三方协议引擎保留原生日志与版本兼容写法，不影响主应用严格 Lint 检查。
+        // 移入的第三方协议引擎保留原生日志与版本兼容写法，产出文本报告但不阻塞主应用构建。
         abortOnError = false
+        checkReleaseBuilds = false
+        textReport = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        // DiPlay 协议引擎使用了 Kotlin 2.2 稳定的 HexFormat/toHexString，在 Kotlin 2.1 下统一开启 OptIn。
+        freeCompilerArgs.add("-opt-in=kotlin.ExperimentalStdlibApi")
     }
 }
 

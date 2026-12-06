@@ -202,16 +202,28 @@ internal object LogRecorder {
             val result = pump(tailOnly = tailOnly, lastRecordedLine = lastLogcatLine)
             if (result.lastLine != null) lastLogcatLine = result.lastLine
             val livedMs = (System.nanoTime() - startedAt) / 1_000_000L
-            val decision = backoff.onExited(livedMillis = livedMs, launchFailed = result.launchFailed)
+            val decision = backoff.onExited(
+                livedMillis = livedMs,
+                launchFailed = result.launchFailed,
+                unexpectedEof = result.unexpectedEof,
+                linesProduced = result.linesProduced,
+            )
             if (decision.stopPermanently) {
                 mark("读系统日志的 logcat 连续 ${decision.attempt} 次启动失败（${result.reason}），停止读取（CarO 自己的日志照记）")
                 return
             }
             tailOnly = true
-            if (decision.shouldMark) {
-                val sec = decision.delayMillis / 1000L
+            val sec = decision.delayMillis / 1000L
+            if (decision.isEnvNoise && !decision.escalateToAnomaly) {
+                // BYD aplog 轮转导致的常规 EOF 降级为 DEBUG 级，不再刷进诊断异常列表。
+                Log.d(TAG, "系统日志管道重连（${result.reason}，本次产出 ${result.linesProduced} 行），${sec} 秒后续抓")
+            } else if (decision.shouldMark) {
                 val suffix = if (decision.attempt > 1) "（第 ${decision.attempt} 次退避）" else ""
-                mark("读系统日志的 logcat 退出了（${result.reason}），$sec 秒后重连$suffix（CarO 自己的日志照记）")
+                if (result.unexpectedEof && decision.escalateToAnomaly) {
+                    mark("读系统日志的 logcat 连续 ${backoff.consecutiveEmptyEof} 次中断且无日志产出（${result.reason}），$sec 秒后重连$suffix（CarO 自己的日志照记）")
+                } else {
+                    mark("读系统日志的 logcat 退出了（${result.reason}），$sec 秒后重连$suffix（CarO 自己的日志照记）")
+                }
             }
             try {
                 Thread.sleep(decision.delayMillis)
@@ -225,6 +237,8 @@ internal object LogRecorder {
         val reason: String,
         val launchFailed: Boolean,
         val lastLine: String?,
+        val unexpectedEof: Boolean = false,
+        val linesProduced: Int = 0,
     )
 
     /** 跑一个 `logcat` 直到它退出，返回退出原因。[tailOnly]：重启时按上次时间戳续抓新日志，抵御外部 `logcat -c` 清空缓冲。 */
@@ -247,6 +261,7 @@ internal object LogRecorder {
         var lastSeen = lastRecordedLine
         val deduplicator = LogcatBackoff.RestartDeduplicator(tailOnly, lastRecordedLine)
         var unexpectedEof = false
+        var linesProduced = 0
         try {
             BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8)).use { reader ->
                 while (true) {
@@ -260,6 +275,7 @@ internal object LogRecorder {
                     if (deduplicator.shouldSkip(line)) continue
                     if (!line.startsWith("--------- beginning of ")) {
                         lastSeen = line
+                        linesProduced++
                     }
                     val more = try {
                         reader.ready()
@@ -273,7 +289,13 @@ internal object LogRecorder {
                 }
             }
         } catch (e: IOException) {
-            return PumpResult("读失败：${e.message}", launchFailed = false, lastLine = lastSeen)
+            return PumpResult(
+                reason = "读失败：${e.message}",
+                launchFailed = false,
+                lastLine = lastSeen,
+                unexpectedEof = unexpectedEof,
+                linesProduced = linesProduced,
+            )
         } finally {
             process.destroy()
         }
@@ -281,6 +303,8 @@ internal object LogRecorder {
             reason = if (unexpectedEof) "系统日志管道中断（EOF）" else "输出结束",
             launchFailed = false,
             lastLine = lastSeen,
+            unexpectedEof = unexpectedEof,
+            linesProduced = linesProduced,
         )
     }
 

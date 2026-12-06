@@ -73,6 +73,7 @@ internal object MultiDeviceLogic {
     private val MAC_REGEX = Regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
     private val json = Json { ignoreUnknownKeys = true }
 
+    const val IAP2_IPHONE_UUID = "00000000-deca-fade-deca-deafdecacafe"
     private val APPLE_NAME_HINTS = listOf("iphone", "ios", "apple")
     private val HUAWEI_NAME_HINTS = listOf("huawei", "honor", "mate", "pura", "nova", "magic", "华为", "荣耀")
 
@@ -87,14 +88,15 @@ internal object MultiDeviceLogic {
         return "${norm.take(5)}:**:**:${norm.takeLast(5)}"
     }
 
-    /** 根据蓝牙名称特征自动猜测目标协议（用户添加后可随时手动切换）。 */
+    /** 根据蓝牙特征（iAP2 UUID + 设备名称）自动猜测目标协议（用户添加后可随时手动切换）。 */
     fun guessProtocolId(
         deviceName: String?,
         availableProtocols: Set<String>,
         fallbackProtocolId: String = PROTOCOL_HICAR,
+        hasIap2Uuid: Boolean = false,
     ): String {
         val lower = deviceName?.trim()?.lowercase(Locale.US).orEmpty()
-        if (PROTOCOL_CARPLAY in availableProtocols && APPLE_NAME_HINTS.any { it in lower }) {
+        if (PROTOCOL_CARPLAY in availableProtocols && (hasIap2Uuid || APPLE_NAME_HINTS.any { it in lower })) {
             return PROTOCOL_CARPLAY
         }
         if (PROTOCOL_HICAR in availableProtocols && HUAWEI_NAME_HINTS.any { it in lower }) {

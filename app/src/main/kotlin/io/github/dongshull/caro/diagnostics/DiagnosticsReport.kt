@@ -128,7 +128,10 @@ internal object DiagnosticsReport {
      */
     fun classifyLine(line: String): LineKind {
         if (line.startsWith("===== ") && line.endsWith(" =====")) {
-            return if ("丢了" in line || "退出了" in line) LineKind.WARN else LineKind.MARKER
+            if ("系统日志管道重连" in line || ("系统日志管道中断（EOF）" in line && "无日志产出" !in line)) {
+                return LineKind.MARKER
+            }
+            return if ("丢了" in line || "退出了" in line || "无日志产出" in line) LineKind.WARN else LineKind.MARKER
         }
         val idx = threadtimeLevelIndex(line)
         return if (idx >= 0) {

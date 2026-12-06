@@ -178,7 +178,7 @@ internal class AudioFocusCoordinator(
     }
 
     private companion object {
-        const val TAG = "DiPlay-AudioFocus"
+        const val TAG = "CarO-CarPlay-AudioFocus"
         const val FULL_VOLUME = 1f
         const val DUCKED_VOLUME = 0.2f
     }

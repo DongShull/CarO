@@ -35,10 +35,25 @@ object DirectGroupRules {
     /**
      * 依次尝试的频率（MHz），最后一个 null 表示不指定、交给系统自己定。[stationMhz] 是车机作为终端正连着的
      * WiFi 的频率，没连为 null 或 0。
+     * [bandPreference] 遵循统一频段常量：0=自动（默认）、2=2.4 GHz、5=5 GHz（失败仍自动回退 2.4 GHz）。
      */
-    fun plan(stationMhz: Int?): List<Int?> {
+    fun plan(stationMhz: Int?, bandPreference: Int = 0): List<Int?> {
         val station = stationMhz?.takeIf { it > 0 }
         val out = LinkedHashSet<Int?>()
+        if (bandPreference == 2) {
+            if (station != null && isAlignable24(station)) out += station
+            out += TWO_GHZ
+            out += null
+            return out.toList()
+        }
+        if (bandPreference == 5) {
+            if (station != null && isFiveGhz(station) && station in ALIGNABLE_5G) out += station
+            out += FIVE_GHZ
+            // 若车机固件拒绝全部 5 GHz 信道，最后仍保留 2.4 GHz 与系统默认作为兜底回退。
+            out += TWO_GHZ
+            out += null
+            return out.toList()
+        }
         when {
             station == null -> out += FIVE_GHZ
             isFiveGhz(station) -> if (station in ALIGNABLE_5G) out += station
@@ -56,8 +71,8 @@ object DirectGroupRules {
      * 安卓 6～9 依次尝试的频率：同 [plan]，但去掉「交给系统定」（这两个版本读不回组的频率，只能用指定的信道），
      * 车机不支持 5 GHz（[fiveGhz] 为 false）时去掉 5 GHz 的频率。
      */
-    fun pinnedPlan(stationMhz: Int?, fiveGhz: Boolean): List<Int> =
-        plan(stationMhz).filterNotNull().filter { fiveGhz || !isFiveGhz(it) }
+    fun pinnedPlan(stationMhz: Int?, fiveGhz: Boolean, bandPreference: Int = 0): List<Int> =
+        plan(stationMhz, bandPreference).filterNotNull().filter { fiveGhz || !isFiveGhz(it) }
 
     fun isFiveGhz(mhz: Int): Boolean = mhz in 5150..5895
 

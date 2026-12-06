@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_group_extensions">扩展协议</string>
+    <string name="settings_group_extensions">CarPlay 与协议管理</string>
     <string name="settings_subtitle_extensions">可选第三方投屏扩展，支持运行时一键熔断，不影响华为 HiCar 核心</string>
     <string name="extensions_runtime_switch_title">启用 %1$s 扩展</string>
     <string name="extensions_runtime_switch_summary">关闭即刻熔断停止并隐藏首页入口，彻底交还车机资源给华为 HiCar</string>

@@ -220,6 +220,10 @@ internal fun MediaKeySettingsSection() {
             if (bindState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND) {
                 RowNote(stringResource(R.string.settings_boot_a11y_stale_note), warn = true)
             }
+            RowDescription(
+                text = "提示：车机整机重启后系统安全策略会清除无障碍绑定，CarO 会自动弹窗引导重新激活，仅需开关一次（此为车机 ROM 行为）。",
+                modifier = Modifier.padding(top = 2.dp),
+            )
             adbNote?.let { RowNote(it, warn = adbNoteWarn) }
         }
 

@@ -44,24 +44,32 @@ internal class ExtensionHomeActions(
 )
 
 /**
- * 首页协议切换滑块：放置在顶栏「待连接」徽章与「Wi-Fi」徽章中间（窄屏自动回落到底下一行），
- * 仅当存在已启用的扩展协议时渲染；华为 HiCar 始终位于首位并默认选中。
+ * 首页协议平权切换滑块（改进 9）：放置在顶栏「待连接」徽章与「多手机 / Wi-Fi」徽章中间（窄屏自动回落到底下一行），
+ * 仅当存在已启用的扩展协议（如 CarPlay）时渲染 `HiCar | CarPlay | 自动` 三段对等切换控件；
+ * 点击目标协议一键停止旧等待态并切入新协议（正在投屏时先弹确认保护），点击「自动」由车机按手机硬件自动路由。
  */
 @Composable
 internal fun ProtocolSwitcherBar(
     enabledExtensions: List<ExtensionUiSnapshot>,
     selectedProtocolId: String,
+    protocolMode: String = io.github.dongshull.caro.settings.AppSettings.PROTOCOL_MODE_AUTO,
     onSelectProtocol: (String) -> Unit,
+    onSelectAutoMode: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (enabledExtensions.isEmpty()) return
     val compact = LocalCompact.current
     val items = buildList {
-        add(HiCarProjectionBackend.PROTOCOL.id to stringResource(R.string.extensions_protocol_hicar))
+        add(HiCarProjectionBackend.PROTOCOL.id to "HiCar")
         for (ext in enabledExtensions) {
-            add(ext.protocol.id to ext.protocol.displayName)
+            val shortName = if (ext.protocol.id == "carplay") "CarPlay" else ext.protocol.displayName
+            add(ext.protocol.id to shortName)
+        }
+        if (onSelectAutoMode != null) {
+            add(io.github.dongshull.caro.settings.AppSettings.PROTOCOL_MODE_AUTO to "自动")
         }
     }
+    val autoSelected = protocolMode == io.github.dongshull.caro.settings.AppSettings.PROTOCOL_MODE_AUTO && onSelectAutoMode != null
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -72,7 +80,12 @@ internal fun ProtocolSwitcherBar(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         for ((id, label) in items) {
-            val selected = id == selectedProtocolId
+            val isAutoChip = id == io.github.dongshull.caro.settings.AppSettings.PROTOCOL_MODE_AUTO
+            val selected = if (isAutoChip) {
+                autoSelected
+            } else {
+                !autoSelected && id == selectedProtocolId
+            }
             val chipShape = RoundedCornerShape(9.dp)
             val interactionSource = remember { MutableInteractionSource() }
             val bg by animateColorAsState(
@@ -97,8 +110,14 @@ internal fun ProtocolSwitcherBar(
                         interactionSource = interactionSource,
                         indication = LocalIndication.current,
                         role = Role.Tab,
-                    ) { onSelectProtocol(id) }
-                    .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 7.dp),
+                    ) {
+                        if (isAutoChip) {
+                            onSelectAutoMode?.invoke()
+                        } else {
+                            onSelectProtocol(id)
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = if (compact) 6.dp else 7.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

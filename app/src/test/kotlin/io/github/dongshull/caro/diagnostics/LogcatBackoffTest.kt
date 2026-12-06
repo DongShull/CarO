@@ -67,4 +67,28 @@ class LogcatBackoffTest {
         )
         assertTrue(!yearWrap.shouldSkip("01-01 00:00:00.001  100  100 I Tag: new year"))
     }
+
+    @Test
+    fun downgradesRoutineEofWithOutputAndEscalatesOnlyOnRepeatedEmptyEof() {
+        val backoff = LogcatBackoff()
+        val normalEof = backoff.onExited(livedMillis = 15_000L, launchFailed = false, unexpectedEof = true, linesProduced = 42)
+        assertTrue(normalEof.isEnvNoise)
+        assertTrue(!normalEof.escalateToAnomaly)
+        assertTrue(!normalEof.shouldMark)
+        assertEquals(0, backoff.consecutiveEmptyEof)
+
+        val empty1 = backoff.onExited(livedMillis = 2_000L, launchFailed = false, unexpectedEof = true, linesProduced = 0)
+        assertTrue(empty1.isEnvNoise)
+        assertTrue(!empty1.escalateToAnomaly)
+        assertTrue(!empty1.shouldMark)
+
+        val empty2 = backoff.onExited(livedMillis = 2_000L, launchFailed = false, unexpectedEof = true, linesProduced = 0)
+        assertTrue(empty2.isEnvNoise)
+        assertTrue(!empty2.escalateToAnomaly)
+
+        val empty3 = backoff.onExited(livedMillis = 2_000L, launchFailed = false, unexpectedEof = true, linesProduced = 0)
+        assertTrue(!empty3.isEnvNoise)
+        assertTrue(empty3.escalateToAnomaly)
+        assertTrue(empty3.shouldMark)
+    }
 }

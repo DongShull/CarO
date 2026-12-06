@@ -278,16 +278,22 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
                 return@post
             }
 
-            // 未开启多手机模式（或未在列表中）：若明显是 iPhone 且 CarPlay 已启用且设为默认协议，直接拉起 CarPlay 而不误触发 HiCar。
+            // 未开启多手机模式（或未在列表中）：按「协议连接策略（自动 / HiCar / CarPlay）」平权路由，
+            // 自动模式下识别到 iPhone（按 iAP2 UUID 或设备名）自动进 CarPlay、华为/荣耀自动进 HiCar；手动模式覆盖自动判定。
             val settings = AppSettings(app)
-            val carplayAvailable = MultiDeviceLogic.PROTOCOL_CARPLAY in availableProtocolIds()
+            val available = availableProtocolIds()
             val isKnownHiCar = mac != null && MultiDeviceLogic.normalizeMac(app.wirelessPrefs.lastPhone) == mac
-            if (carplayAvailable &&
-                !isKnownHiCar &&
-                MultiDeviceLogic.isLikelyAppleDevice(deviceName) &&
-                settings.defaultProtocolId == MultiDeviceLogic.PROTOCOL_CARPLAY
-            ) {
-                Log.i(TAG, "检测到 iPhone 蓝牙连上（${deviceName ?: rawAddress}），直接启动 CarPlay 连接")
+            val hasIap2 = hasBondedIap2Uuid(mac)
+            val targetProto = io.github.dongshull.caro.projection.ProtocolSwitchPolicy.resolveBluetoothProtocol(
+                protocolMode = settings.protocolMode,
+                deviceName = deviceName,
+                hasIap2Uuid = hasIap2,
+                isKnownHiCarPhone = isKnownHiCar,
+                availableProtocols = available,
+                fallbackProtocolId = settings.defaultProtocolId,
+            )
+            if (targetProto == MultiDeviceLogic.PROTOCOL_CARPLAY && MultiDeviceLogic.PROTOCOL_CARPLAY in available) {
+                Log.i(TAG, "蓝牙自动路由至 CarPlay（设备=${deviceName ?: rawAddress}，iAP2=$hasIap2，策略=${settings.protocolMode}）")
                 holdBroadcastResult(pendingResult)
                 val failReason = startSingleProtocolWithMac(
                     protocolId = MultiDeviceLogic.PROTOCOL_CARPLAY,
@@ -302,7 +308,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
                 return@post
             }
 
-            // 其余情况沿用原有华为 HiCar 蓝牙触发逻辑。
+            // 其余情况沿用华为 HiCar 蓝牙触发逻辑。
             app.wireless.onPhoneBluetooth(true, rawAddress, pendingResult)
         }
     }
@@ -720,7 +726,27 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
             audioNavigationGainDb = audioPrefs.navigationGainDb,
             audioDelayMillis = audioPrefs.delayMillis,
             disableInternalAutoReconnect = disableInternalAutoReconnect,
+            wifiBandPreference = settings.projectionWifiBand,
         )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun hasBondedIap2Uuid(normalizedMac: String?): Boolean {
+        if (normalizedMac.isNullOrBlank()) return false
+        val adapter = BluetoothStatus.adapter(app) ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(app, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        val dev = runCatching {
+            adapter.bondedDevices.orEmpty().firstOrNull {
+                MultiDeviceLogic.normalizeMac(runCatching { it.address }.getOrNull()) == normalizedMac
+            }
+        }.getOrNull() ?: return false
+        return runCatching {
+            dev.uuids?.any { it.uuid.toString().equals(MultiDeviceLogic.IAP2_IPHONE_UUID, ignoreCase = true) } == true
+        }.getOrDefault(false)
     }
 
     @SuppressLint("MissingPermission")

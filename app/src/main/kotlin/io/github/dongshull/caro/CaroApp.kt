@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import io.github.dongshull.caro.adb.LocalAdbManager
 import io.github.dongshull.caro.byd.BydAppYieldController
 import io.github.dongshull.caro.byd.BydCallPopupController
 import io.github.dongshull.caro.byd.BydClusterSongController
@@ -102,6 +103,12 @@ class CaroApp : Application() {
     private val bydCallPopupLazy = lazy { BydCallPopupController(this) }
     private val bydClusterSongLazy = lazy { BydClusterSongController(this) }
     private val bydAppYieldLazy = lazy { BydAppYieldController(this) }
+    private val localAdbManagerLazy = lazy { LocalAdbManager(this) }
+
+    /** 进程级本机网络 ADB 统一管理中心（授权状态机、钥匙重配、7 天保活心跳、蓝牙唤醒哨兵）。 */
+    internal val localAdbManager: LocalAdbManager by localAdbManagerLazy
+    internal val localAdbManagerIfCreated: LocalAdbManager?
+        get() = if (localAdbManagerLazy.isInitialized()) localAdbManager else null
 
     /** 「连接时暂停车机 WiFi 扫描」（可选，默认关）。 */
     internal val scanPause: ScanPause by scanPauseLazy
@@ -193,6 +200,7 @@ class CaroApp : Application() {
                 LePairingNames.restoreIfNeeded(this, "应用启动")
                 CarBluetoothMusicDrop.restoreIfNeeded(this)
                 recoverAdbSwitchesIfNeeded("应用启动")
+                localAdbManager.startBackgroundTasks("应用启动")
                 val identity = IdentityLoader.load(this)
                 val reg = projectionRegistry
                 io.github.dongshull.caro.core.auth.KotlinAccessoryAuthenticator.warmUp()

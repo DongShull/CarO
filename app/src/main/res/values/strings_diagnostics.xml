@@ -52,7 +52,8 @@
     <string name="settings_diag_filter_warn_label">筛选：%1$s · 仅异常 (%2$d)</string>
     <string name="settings_diag_archive_title">自动按时间段落盘</string>
     <string name="settings_diag_archive_badge_ok">运行正常</string>
-    <string name="settings_diag_archive_badge_anomaly">识别异常 %1$d 条</string>
+    <string name="settings_diag_archive_badge_anomaly">应用异常 %1$d 条</string>
+    <string name="settings_diag_archive_badge_env_noise">环境噪声 %1$d 条</string>
     <string name="settings_diag_archive_path">自动保存到：%1$s/%2$s</string>
     <string name="settings_diag_archive_hint">从应用启动起全量收集 App / HiCar / CarPlay 日志并自动转中文、在顶部汇总识别到的异常，无需手动导出，直接打开文件管理即可拷贝。</string>
     <string name="settings_diag_archive_sync_now">立即落盘</string>

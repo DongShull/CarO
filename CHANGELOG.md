@@ -1,5 +1,40 @@
 # 更新记录
 
+## 0.3.49（2026-12-06）
+
+- 改进（诊断日志降噪）：将 BYD `aplog` 轮转导致的常规 `logcat` EOF 重连降级为 DEBUG 级，仅连续多次空产出 EOF 才升级为异常提示；排除系统音频框架常规通知（`AudioTrack`/`AudioRecord` 的 `notifyTrackSessionId`、`createRecord_l`、`isKaraokeUsbMicDisable` 等），并在诊断页区分「应用异常」与「环境噪声」两类统计。
+- 新增（网络 ADB 授权状态机与钥匙重配）：维护 `APPROVED / NOT_APPROVED / WAITING_APPROVAL / KEY_STALE` 状态机；换包名/重装检测到签名指纹变化时自动触发重配；授权等待期间首页顶部展示 60 秒倒计时条与「重新弹窗 / 重配钥匙」按钮，超时按防抖规则自动重配重发；修复「恢复车机高德」按钮被来源判定静默跳过的问题（车主显式点击强制 `pm enable` 并 Toast 反馈，授权通过后自动重试此前因未授权跳过的待执行操作）。
+- 新增（整机重启后无障碍恢复引导）：检测车机整机重启清除 CarO 无障碍绑定或假启用态后，每个点火周期自动弹出一次 2 秒激活引导并一键直达 BYD 无障碍页，检测到绑定成功自动收起、拉回 CarO 并提示「方向盘按键已激活」。
+- 新增（ADB 蓝牙唤醒哨兵）：经本机 ADB 幂等向 `/data/local/tmp/` 注入轻量守护脚本，覆盖「App 被划掉（force-stop）」后手机连上车机蓝牙自动 `am start` 拉活 CarO 的场景；设置页展示哨兵运行 PID、监听设备数、手动重新注入按钮与断电边界说明。
+- 新增（ADB 7 天保活心跳）：每 24 小时发送一次极轻量 `echo keepalive` 刷新车机 7 天复核期滚动窗口，并在第 6 天提供到期预告与连续失败告警。
+- 改进（CarPlay 无线首连提速与在场门控）：无线 CarPlay 增加已配对 iPhone 蓝牙在场门控（未连蓝牙时不空跑热点与退避，连上蓝牙立即清零退避发起连接）；跳过车机上不存在的 `HEADSET`/`A2DP` profile 3 秒无效等待；修复 `0x4301` 发出后 Wi-Fi 切换期 RFCOMM EOF 过早拆热点问题。
+- 新增（HiCar / CarPlay 统一 Wi-Fi 频段设置）：新增「投屏 Wi-Fi 频段」（自动 / 2.4 GHz / 5 GHz，默认自动），HiCar 热点/直连与 CarPlay P2P/LOH 共用同一套设置与站优先 5 GHz 能力探测缓存，不支持或链路严重抖动时自动回退 2.4 GHz 并记日志。
+- 改进（HiCar / CarPlay 协议平权与一键互切）：首页顶栏升级为 `HiCar | CarPlay | 自动` 对等切换控件，等待态一键停止旧协议并切换目标协议（投屏中先弹确认保护、超时自动回退），自动模式下蓝牙识别 iPhone 进 CarPlay、华为/荣耀进 HiCar。
+- 改进（工程基建）：补齐 `BydAppYieldPolicy`、`BydPanoramaPolicy`、`MediaKeyLearningPolicy`、`AdbAuthStateMachine`、`AdbBluetoothSentinelPolicy`、`AccessibilityRecoveryPolicy`、`ProtocolSwitchPolicy`、`WifiFiveGhzPolicy`、`WirelessPresenceGatePolicy` 单测；将 `Widgets.kt` 拆分为 3 个内聚文件；新增 `CaroTimings` 集中管理毫秒常量；CI 新增 `:platform:lintDebug`、`:core:*:animalsnifferMain`、`skip_checks` 审计标记与 Dependabot 配置；收敛 `localeFilters` 并为本地无签名 `assembleRelease` 增加 fail-fast 保护；统一非 CarO 日志标签前缀并更新架构文档与变更日志。
+
+## 0.3.48（2026-12-06）
+
+- 新增：首次启动「车机功能授权检测」弹窗与设置页随时复检入口（集中检测通知/定位/蓝牙/无障碍/悬浮窗/电池优化等权限）。
+- 新增：App 层多手机优先级连接与自动降级（`MultiDeviceCoordinator`）及首页顶部网络状态左侧动态交互按钮。
+- 改进：CarPlay 稳定性与 DiPlay 功能补齐（统一前台服务保活、48 张 BYD 仪表 HUD 转向图标、通话状态路由、VPN 生命周期与原子化密钥存储）。
+- 调整：全仓品牌命名统一为 `CarO` / `caro`，并内置旧版 `openhc-*` 配置无损自动迁移。
+
+## 0.3.47（2026-12-06）
+
+- 调整：应用包名统一迁移至 `io.github.dongshull.caro`；移除界面与日志中的离线 MFi 认证文案；修复全仓深度代码审查发现的并发与资源释放隐患。
+
+## 0.3.46（2026-12-05）
+
+- 改进：音乐播放深缓冲抗抖动优化、设置页分类重组（比亚迪车机功能独立一级分组）、后台线程分层与 CI 产物上传重试加固。
+
+## 0.3.45（2026-12-05）
+
+- 改进：`logcat -T <timestamp>` 续抓去重器（抵御 BYD 外部 `logcat -c` 清缓冲与同毫秒重复行）、实时日志通道筛选与脱敏切换、局域网扫码下载日志。
+
+## 0.3.44（2026-12-04）
+
+- 新增：投屏认证期间自动停用车机高德与全退出路径强还原（`BydAppYieldController`）、比亚迪 360 全景共存探测（`BydPanoramaMonitor`）与视频拥塞动态码率控制（`CongestionBitrateController`）。
+
 ## 0.3.0（2026-11-25）
 
 - 新增（默认关）：设置 → 连接方式 →「自动打开车机热点」，只在「车机自带热点」时出现。手机连上来要加入车机热点时，热点没开着

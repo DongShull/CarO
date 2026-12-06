@@ -110,17 +110,20 @@ internal class BydAppYieldController(context: Context) {
                 val disabledPackagesOut = client.shell("pm list packages -d")
                 val recorded = readDisabledByCaro().toMutableSet()
                 for (pkg in targets) {
-                    if (!BydAppYieldPolicy.isPackageInPmList(allPackagesOut, pkg)) {
-                        Log.i(TAG, "投屏认证避让跳过 $pkg（$source）：车机未安装该应用")
-                        continue
-                    }
-                    if (BydAppYieldPolicy.isPackageInPmList(disabledPackagesOut, pkg)) {
-                        if (pkg in recorded) {
-                            Log.i(TAG, "投屏认证避让跳过 $pkg（$source）：已由 CarO 停用，保持幂等")
-                        } else {
-                            Log.i(TAG, "投屏认证避让跳过 $pkg（$source）：原状态已被车主停用，保留原始状态")
+                    when (BydAppYieldPolicy.decideYieldAction(pkg, allPackagesOut, disabledPackagesOut, recorded)) {
+                        BydAppYieldPolicy.YieldAction.SKIP_NOT_INSTALLED -> {
+                            Log.i(TAG, "投屏认证避让跳过 $pkg（$source）：车机未安装该应用")
+                            continue
                         }
-                        continue
+                        BydAppYieldPolicy.YieldAction.SKIP_ALREADY_DISABLED_BY_CARO -> {
+                            Log.i(TAG, "投屏认证避让跳过 $pkg（$source）：已由 CarO 停用，保持幂等")
+                            continue
+                        }
+                        BydAppYieldPolicy.YieldAction.SKIP_DISABLED_BY_USER -> {
+                            Log.i(TAG, "投屏认证避让跳过 $pkg（$source）：原状态已被车主停用，保留原始状态")
+                            continue
+                        }
+                        BydAppYieldPolicy.YieldAction.DISABLE -> Unit
                     }
                     // 预记录模式：先持久化记录再执行停用，彻底消除「停用成功但落盘前进程被杀」导致高德永久停用的窗口。
                     recorded.add(pkg)
@@ -137,6 +140,13 @@ internal class BydAppYieldController(context: Context) {
                     }
                 }
                 AdbSwitchResult.DONE
+            }
+            (app as? io.github.dongshull.caro.CaroApp)?.localAdbManagerIfCreated?.reportExternalResult(access, "高德避让/$source")
+            if (access == AdbSwitchResult.NOT_APPROVED) {
+                (app as? io.github.dongshull.caro.CaroApp)?.localAdbManager?.registerPendingAction("byd_yield_disable") {
+                    nextRetryAtMs = 0L
+                    onProjectionAuthenticated("ADB授权通过自动补执行/$source")
+                }
             }
             if (access != AdbSwitchResult.DONE) {
                 nextRetryAtMs = SystemClock.elapsedRealtime() + BydAppYieldPolicy.FAILURE_BACKOFF_MS
@@ -195,8 +205,9 @@ internal class BydAppYieldController(context: Context) {
     }
 
     /**
-     * 设置页手动点击「恢复车机高德」：允许车机弹一次 ADB 授权窗，仅恢复由 CarO 停用并记录在 `disabled_by_caro` 的包；
-     * 若高德处于停用但不在 CarO 记录中，明确提示「非 CarO 停用」而不擅自改动车主原始停用状态。
+     * 设置页手动点击「恢复车机高德」：
+     * - 属于车主显式意图，覆盖来源判定（即使高德不是由 CarO 停用、或停用记录为空，也会对其执行 `pm enable` 并如实反馈）；
+     * - 若 ADB 当前未授权，自动登记待执行任务：一旦授权通过立即自动补恢复，无需车主反复点击。
      */
     fun restoreNow(onComplete: (AdbSwitchResult, String) -> Unit = { _, _ -> }) {
         worker.execute {
@@ -214,7 +225,7 @@ internal class BydAppYieldController(context: Context) {
                 return@execute
             }
             val restored = mutableListOf<String>()
-            val userDisabled = mutableListOf<String>()
+            val forceRestoredExternal = mutableListOf<String>()
             val skipped = mutableListOf<String>()
             val failed = mutableListOf<String>()
             val access = runWithAdb(ask = true) { client ->
@@ -222,26 +233,41 @@ internal class BydAppYieldController(context: Context) {
                 val disabledPackagesOut = client.shell("pm list packages -d")
                 val recorded = readDisabledByCaro().toMutableSet()
                 for (pkg in targets) {
-                    if (!BydAppYieldPolicy.isPackageInPmList(allPackagesOut, pkg)) {
-                        recorded.remove(pkg)
-                        skipped += "$pkg（未安装）"
-                        Log.i(TAG, "手动恢复跳过 $pkg：车机未安装该应用")
-                        continue
-                    }
-                    if (pkg !in recorded) {
-                        if (BydAppYieldPolicy.isPackageInPmList(disabledPackagesOut, pkg)) {
-                            userDisabled += pkg
-                            Log.i(TAG, "手动恢复跳过 $pkg：当前停用非 CarO 触发，保留车主原始状态")
+                    val wasRecordedByCaro = pkg in recorded
+                    when (
+                        BydAppYieldPolicy.decideRestoreAction(
+                            pkg = pkg,
+                            allPackagesOut = allPackagesOut,
+                            disabledPackagesOut = disabledPackagesOut,
+                            recordedByCaro = recorded,
+                            explicitUserIntent = true,
+                        )
+                    ) {
+                        BydAppYieldPolicy.RestoreAction.SKIP_NOT_INSTALLED -> {
+                            recorded.remove(pkg)
+                            skipped += "$pkg（未安装）"
+                            Log.i(TAG, "手动恢复跳过 $pkg：车机未安装该应用")
+                            continue
                         }
-                        continue
+                        BydAppYieldPolicy.RestoreAction.ALREADY_ENABLED -> {
+                            recorded.remove(pkg)
+                            continue
+                        }
+                        BydAppYieldPolicy.RestoreAction.SKIP_NOT_DISABLED_BY_CARO -> continue
+                        BydAppYieldPolicy.RestoreAction.ENABLE -> Unit
                     }
                     val out = client.shell("pm enable $pkg 2>&1; echo EXIT:\$?").trim()
                     val enabledCheck = client.shell("pm list packages -e $pkg")
                     val ok = BydAppYieldPolicy.isPackageInPmList(enabledCheck, pkg)
                     if (ok) {
                         recorded.remove(pkg)
-                        restored += pkg
-                        Log.i(TAG, "手动恢复 $pkg：成功")
+                        if (wasRecordedByCaro) {
+                            restored += pkg
+                            Log.i(TAG, "手动恢复 $pkg：成功")
+                        } else {
+                            forceRestoredExternal += pkg
+                            Log.i(TAG, "手动强制恢复 $pkg（非 CarO 停用，按车主显式操作启用）：成功")
+                        }
                     } else {
                         failed += pkg
                         Log.w(TAG, "手动恢复 $pkg：失败（${out.lineSequence().firstOrNull().orEmpty()}）")
@@ -250,18 +276,27 @@ internal class BydAppYieldController(context: Context) {
                 writeDisabledByCaro(recorded)
                 if (failed.isEmpty()) AdbSwitchResult.DONE else AdbSwitchResult.FAILED
             }
+            (app as? io.github.dongshull.caro.CaroApp)?.localAdbManager?.reportExternalResult(access, "手动恢复车机高德")
+            if (access == AdbSwitchResult.NOT_APPROVED) {
+                (app as? io.github.dongshull.caro.CaroApp)?.localAdbManager?.registerPendingAction("byd_yield_restore") {
+                    restoreNow()
+                }
+            }
             if (access == AdbSwitchResult.DONE) {
                 nextRetryAtMs = 0L
             }
             val message = when (access) {
                 AdbSwitchResult.DONE -> when {
+                    restored.isNotEmpty() && forceRestoredExternal.isNotEmpty() ->
+                        "已恢复：${(restored + forceRestoredExternal).joinToString("、")}"
                     restored.isNotEmpty() -> "已恢复：${restored.joinToString("、")}"
-                    userDisabled.isNotEmpty() -> "未改动：${userDisabled.joinToString("、")}（非 CarO 停用，已保留原状）"
+                    forceRestoredExternal.isNotEmpty() ->
+                        "已强制启用：${forceRestoredExternal.joinToString("、")}（原为非 CarO 停用状态）"
                     skipped.isNotEmpty() -> "已检查（${skipped.joinToString("、")}）"
-                    else -> "车机高德已处于可用状态"
+                    else -> "车机高德已处于可用状态，无需恢复"
                 }
                 AdbSwitchResult.ADB_OFF -> "本机网络 ADB（127.0.0.1:5555）未开启，请先打开无线/网络调试"
-                AdbSwitchResult.NOT_APPROVED -> "车机未同意调试授权，请在弹窗中勾选「一律允许」后重试"
+                AdbSwitchResult.NOT_APPROVED -> "车机未同意调试授权，请在弹窗中勾选「一律允许」（同意后将自动重试恢复）"
                 AdbSwitchResult.TLS_ONLY -> "车机仅开启了 TLS 无线调试，未开放 5555 本地网络 ADB"
                 else -> if (failed.isNotEmpty()) "恢复失败：${failed.joinToString("、")}" else "恢复失败（ADB 状态：$access）"
             }

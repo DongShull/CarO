@@ -670,7 +670,10 @@ class ConnectionController(context: Context) {
             }
             is SessionEvent.DeviceSessionReady -> {
                 CarHome.onDeviceSessionReady()
-                (app as? io.github.dongshull.caro.CaroApp)?.bydAppYield?.onProjectionAuthenticated("有线 HiCar #${current.id}")
+                (app as? io.github.dongshull.caro.CaroApp)?.let {
+                    it.bydAppYield.onProjectionAuthenticated("有线 HiCar #${current.id}")
+                    it.localAdbManager.onProjectionAuthenticated("有线 HiCar #${current.id}")
+                }
                 val dark = io.github.dongshull.caro.ui.Palette.dark
                 current.post {
                     runCatching { current.session.sendDayNightMode(dark) }.getOrElse { emptyList() }

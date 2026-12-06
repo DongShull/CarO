@@ -138,7 +138,7 @@ class AndroidCarPlayLocationProvider(
     }
 
     companion object {
-        private const val TAG = "CarPlayLocation"
+        private const val TAG = "CarO-CarPlay-Location"
         private const val UPDATE_INTERVAL_MILLIS = 1_000L
         private const val MIN_DISTANCE_METERS = 0f
         private const val DEFAULT_PREFERRED_LOCATION_AGE_MILLIS = 30_000L

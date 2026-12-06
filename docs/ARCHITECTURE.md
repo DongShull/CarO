@@ -43,18 +43,25 @@ WiFi 数据通道协商都在蓝牙上做；车机在手机认证通过后开热
 ## 模块与依赖
 
 ```
-app ─▶ platform ─▶ core:common
- └──▶ core:session ─▶ core:hisight / core:dmsdp / core:auth / core:nearby ─▶ core:common
+app ─▶ platform ─▶ core:common / core:projection-api / core:hisight
+ ├──▶ core:session ─▶ core:hisight / core:dmsdp / core:auth / core:nearby ─▶ core:common
+ └──▶ extensions:carplay（可选按需编入，ServiceLoader 动态发现）─▶ core:projection-api / platform
 
 tools:desktop ─▶ core:session        （开发工具，不进安装包）
+tools:btprobe ─▶ core:common         （蓝牙探测工具，不进安装包）
 ```
 
 - **core:\***：纯 Kotlin/JVM，不引用安卓类，在电脑上就能跑单元测试。只处理字节；收发、计时由调用方注入，方便测试。
+  - `core:projection-api`：多协议抽象 SPI（`ProjectionBackend`、`ProjectionCoordinator`、`ProjectionSessionOptions`、`ProjectionWifiBand`），保证核心 `app` 与可选协议扩展完全解耦。
 - **core:session**：唯一同时依赖四个协议层的 core 模块，负责层间交接；另带一个基于 java.net 的阻塞 I/O 执行器。
-- **tools:desktop**：在电脑的 JVM 上直接连真手机跑完整会话的调试程序，见 [`tools/desktop/README.md`](../tools/desktop/README.md)。
-- **platform**：安卓系统接口的适配，见 [`platform/README.md`](../platform/README.md)。除 core:common 外还依赖
-  core:hisight（media 包的接口直接用协议层的类型）和 core:nearby（只在内部用：GATT 服务端按 nearby 的布局挂服务）。
-- **app**：界面、设置、把各层串成一次完整连接。
+- **extensions:carplay**：可拔插 CarPlay 扩展（运行时在主进程内，仅在构建层隔离以支持许可合规与按需裁剪 `-Pcaro.extensions=`）。含 `CaroCarPlayBackend`、`WirelessPresenceGatePolicy`（iPhone 蓝牙在场门控）、`BydHudBridge`（48 张比亚迪仪表转向图标与通话路由）。
+- **platform**：安卓系统接口的适配，见 [`platform/README.md`](../platform/README.md)。包含音视频编解码与动态拥塞控制（`CongestionBitrateController`）、Wi-Fi 5 GHz 能力统一探测与回退缓存（`WifiFiveGhzProbe`）、直连/热点规则（`DirectGroupRules` / `LocalHotspot`）与方向盘按键状态机（`MediaKeyForwarder`）。
+- **app**：界面、设置、多协议与多手机调度，主要子系统：
+  - **多手机优先级与协议平权**：`MultiDeviceCoordinator` / `MultiDeviceLogic` / `ProtocolSwitchPolicy`（支持主/备手机优先级队列与超时降级、自动按蓝牙特征路由 iPhone→CarPlay / 华为→HiCar、首页一键互切与活跃会话保护）。
+  - **本机网络 ADB 统一管理**：`LocalAdbManager` / `AdbAuthStateMachine` / `AdbBluetoothSentinelPolicy`（授权状态机、换包名/重装钥匙重配、60 秒倒计时弹窗提示、7 天有效期 24h 保活心跳、`force-stop` 防划掉蓝牙唤醒哨兵）。
+  - **比亚迪车机深度适配**：`BydAppYieldController` + `BydAppYieldPolicy`（投屏期车机高德避让与全退出路径强还原，硬禁停用原车语音）、`BydPanoramaMonitor` + `BydPanoramaPolicy`（360 AVM 全景只读共存探测）、`BydCallPopupController`、`BydClusterSongController`。
+  - **启动与无障碍恢复**：`SilentConnect` / `SilentConnectPolicy`（开机/蓝牙静默连接与前台拉起）、`AccessibilityRecoveryPolicy`（整机重启后无障碍授权丢失自动检测与引导）、`HeadUnitAuthChecker`（首次启动授权清单检测）。
+  - **诊断日志管线**：`LogRecorder` / `LogcatBackoff` / `DiagnosticsLogPipeline` / `SessionLogArchiver`（分通道路由、中文语义解析、BYD `aplog` EOF 与系统音频框架常规通知降噪、应用异常与环境噪声分类统计、局域网扫码下载）。
 
 各 `core` 层的职责见对应目录下的 `README.md`。
 

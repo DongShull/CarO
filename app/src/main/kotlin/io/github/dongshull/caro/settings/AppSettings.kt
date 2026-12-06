@@ -125,6 +125,42 @@ class AppSettings(context: Context) {
         get() = prefs.getString(KEY_DEFAULT_PROTOCOL, DEFAULT_PROTOCOL_HICAR)?.takeIf { it.isNotBlank() } ?: DEFAULT_PROTOCOL_HICAR
         set(value) = prefs.edit { putString(KEY_DEFAULT_PROTOCOL, value.ifBlank { DEFAULT_PROTOCOL_HICAR }) }
 
+    /**
+     * 协议连接策略（改进 9）：`auto`（自动按手机型号选 HiCar / CarPlay）、`hicar`（指定华为 HiCar）、`carplay`（指定苹果 CarPlay）。
+     * 默认 `auto`（仅当 CarPlay 扩展未编译或被熔断关闭时表现为纯 HiCar）。
+     */
+    var protocolMode: String
+        get() {
+            val saved = prefs.getString(KEY_PROTOCOL_MODE, null)
+            return when (saved) {
+                PROTOCOL_MODE_AUTO, DEFAULT_PROTOCOL_HICAR, PROTOCOL_MODE_CARPLAY -> saved
+                else -> PROTOCOL_MODE_AUTO
+            }
+        }
+        set(value) {
+            val clean = when (value) {
+                DEFAULT_PROTOCOL_HICAR, PROTOCOL_MODE_CARPLAY -> value
+                else -> PROTOCOL_MODE_AUTO
+            }
+            prefs.edit { putString(KEY_PROTOCOL_MODE, clean) }
+        }
+
+    /**
+     * HiCar 与 CarPlay 共用的统一投屏 Wi-Fi 频段设置（改进 8）：
+     * - [io.github.dongshull.caro.projection.api.ProjectionWifiBand.AUTO]（默认）：自动（5 GHz 可用优先 5 GHz，不可用/劣化自动回退 2.4 GHz）；
+     * - [io.github.dongshull.caro.projection.api.ProjectionWifiBand.BAND_2_4_GHZ]：2.4 GHz；
+     * - [io.github.dongshull.caro.projection.api.ProjectionWifiBand.BAND_5_GHZ]：5 GHz（硬件不支持或固件拒绝时自动回退 2.4 GHz）。
+     */
+    var projectionWifiBand: Int
+        get() = io.github.dongshull.caro.projection.api.ProjectionWifiBand.sanitize(
+            prefs.getInt(KEY_PROJECTION_WIFI_BAND, io.github.dongshull.caro.projection.api.ProjectionWifiBand.AUTO),
+        )
+        set(value) {
+            val clean = io.github.dongshull.caro.projection.api.ProjectionWifiBand.sanitize(value)
+            prefs.edit { putInt(KEY_PROJECTION_WIFI_BAND, clean) }
+            io.github.dongshull.caro.platform.wifi.WifiFiveGhzProbe.clearDegradation()
+        }
+
     /** 诊断日志关键信息脱敏开关（默认开：遮蔽 MAC、IP、SSID、密钥、序列号等；关闭时查看/导出原始日志）。 */
     var redactLogs: Boolean
         get() = prefs.getBoolean(KEY_REDACT_LOGS, true)
@@ -176,8 +212,12 @@ class AppSettings(context: Context) {
         const val THEME_LIGHT = 1
         const val THEME_DARK = 2
         const val DEFAULT_PROTOCOL_HICAR = "hicar"
+        const val PROTOCOL_MODE_AUTO = "auto"
+        const val PROTOCOL_MODE_CARPLAY = "carplay"
 
         private const val FILE = "caro-settings"
+        private const val KEY_PROTOCOL_MODE = "protocol_mode"
+        private const val KEY_PROJECTION_WIFI_BAND = "projection_wifi_band"
         private const val KEY_FPS = "fps"
         private const val KEY_UI_SCALE = "ui_scale_percent"
         private const val KEY_MANUAL_BT = "manual_bluetooth_address"

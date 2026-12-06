@@ -90,6 +90,7 @@ class WifiDirectGroupOwner(
     context: Context,
     private val events: DirectGroupEvents,
     private val log: (String) -> Unit,
+    private val bandPreference: Int = 0,
 ) : LocalHotspotHandle {
     private val app: Context = context.applicationContext ?: context
     private val thread = HandlerThread("CarO-Direct").also { it.start() }
@@ -161,9 +162,17 @@ class WifiDirectGroupOwner(
         }
         if (!on) return fail("车机 WiFi 关着，建不了直连组（等了 ${WIFI_ON_WAIT_MS / 1000} 秒也没开）")
         val station = stationFrequency()
-        plan = if (legacy) DirectGroupRules.pinnedPlan(station, fiveGhzSupported()) else DirectGroupRules.plan(station)
+        val resolved = WifiFiveGhzProbe.resolveBand(app, bandPreference)
+        val effectiveBandPref = if (resolved.band == WifiBand.GHZ_2) 2 else bandPreference
+        val fiveGhzOk = resolved.band == WifiBand.GHZ_5 && fiveGhzSupported()
+        resolved.fallbackTo24Reason?.let { log(it) }
+        plan = if (legacy) {
+            DirectGroupRules.pinnedPlan(station, fiveGhzOk, effectiveBandPref)
+        } else {
+            DirectGroupRules.plan(station, effectiveBandPref).filter { fiveGhzOk || it == null || !DirectGroupRules.isFiveGhz(it) }
+        }
         log(
-            "开始建直连组：车机 WiFi ${if (station > 0) "连在 $station MHz" else "没连"}，" +
+            "开始建直连组（频段偏好=${bandLabel(bandPreference)} → 生效=${resolved.band.label}）：车机 WiFi ${if (station > 0) "连在 $station MHz" else "没连"}，" +
                 "依次试 ${plan.joinToString("、") { it?.let { mhz -> "$mhz" } ?: "由系统定" }}" +
                 if (legacy) "（安卓 6～9：先用系统内部接口指定信道再建组）" else "",
         )
@@ -174,6 +183,12 @@ class WifiDirectGroupOwner(
             deadline = now() + CLEAR_WAIT_MS
             removeGroup { waitCleared() }
         }
+    }
+
+    private fun bandLabel(pref: Int): String = when (pref) {
+        2 -> "2.4 GHz"
+        5 -> "5 GHz"
+        else -> "自动"
     }
 
     private fun waitCleared() {

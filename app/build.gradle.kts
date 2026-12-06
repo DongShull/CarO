@@ -44,6 +44,14 @@ val identityDir: File? = (
 
 val overrideVersionName: String? = providers.gradleProperty("caro.versionName").orNull?.takeIf { it.isNotBlank() }
 val overrideVersionCode: Int? = providers.gradleProperty("caro.versionCode").orNull?.toIntOrNull()
+    ?: overrideVersionName?.let { ver ->
+        val parts = ver.split('.').mapNotNull { it.toIntOrNull() }
+        if (parts.size == 3) parts[0] * 10000 + parts[1] * 100 + parts[2] else null
+    }
+val allowDebugSignedRelease: Boolean = (
+    providers.gradleProperty("caro.allowDebugSignedRelease").orNull
+        ?: providers.environmentVariable("CI").orNull
+    )?.equals("true", ignoreCase = true) == true
 
 // 是否将设置页「诊断」下方的「开源致谢」页面打进安装包：
 // 可由 GitHub Actions 参数（-Pcaro.includeCredits=true/false）或环境变量 CARO_INCLUDE_CREDITS 控制，默认 true。
@@ -258,8 +266,8 @@ android {
     }
 
     androidResources {
-        // 仅保留中英文资源（本应用界面为中文，裁剪 AndroidX 附带的 70+ 种车机无用语言字符串表）。
-        localeFilters += listOf("zh", "zh-rCN", "zh-rHK", "zh-rTW", "en", "en-rAU", "en-rCA", "en-rGB", "en-rIN")
+        // 仅保留中英文 BCP-47 资源（本应用界面为中文，裁剪 AndroidX 附带的 70+ 种车机无用语言字符串表）。
+        localeFilters += listOf("zh", "en")
     }
 
     packaging {
@@ -318,4 +326,17 @@ dependencies {
 
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit)
+}
+
+// 本地未配置正式签名参数时直接打 assembleRelease/bundleRelease 立即报错提示，避免误产 debug 签名或陈旧 0.3.0(300) 正式包。
+gradle.taskGraph.whenReady {
+    val buildingRelease = allTasks.any { task ->
+        task.project == project && task.name.contains("Release") && (task.name.startsWith("assemble") || task.name.startsWith("bundle"))
+    }
+    if (buildingRelease && signingProperties == null && !allowDebugSignedRelease) {
+        throw GradleException(
+            "未配置正式签名参数（CARO_SIGNING 或 local.properties 中的 caro.signing），禁止本地打包未正式签名的 Release 安装包。" +
+                "请走 GitHub Actions 发版流程；若确需本地调试 Release 包，请追加 -Pcaro.allowDebugSignedRelease=true。",
+        )
+    }
 }

@@ -340,13 +340,21 @@ jobs:
           if [ "$SKIP_CHECKS" != "true" ]; then
             TASKS+=(
               :core:common:test
+              :core:common:animalsnifferMain
               :core:projection-api:test
+              :core:projection-api:animalsnifferMain
               :core:nearby:test
+              :core:nearby:animalsnifferMain
               :core:auth:test
+              :core:auth:animalsnifferMain
               :core:dmsdp:test
+              :core:dmsdp:animalsnifferMain
               :core:hisight:test
+              :core:hisight:animalsnifferMain
               :core:session:test
+              :core:session:animalsnifferMain
               :platform:testDebugUnitTest
+              :platform:lintDebug
               :app:testDebugUnitTest
               :app:lintDebug
             )
@@ -378,7 +386,7 @@ jobs:
       - name: 输出 Lint 报错摘要（仅检查失败时）
         if: failure()
         run: |
-          for f in app/build/intermediates/lint_intermediate_text_report/*/lintReport*/lint-results-*.txt; do
+          for f in app/build/intermediates/lint_intermediate_text_report/*/lintReport*/lint-results-*.txt platform/build/reports/lint-results-*.txt; do
             if [ -f "$f" ]; then
               echo "===== $f ====="
               grep -n -C 2 "Error:" "$f" | head -n 120 || true
@@ -399,6 +407,7 @@ jobs:
           EXPECTED_PKG: ${{ steps.cfg.outputs.expected_package }}
           INCLUDE_UPDATER: ${{ steps.cfg.outputs.include_updater }}
           BUILD_SUMMARY: ${{ steps.cfg.outputs.build_summary }}
+          SKIP_CHECKS: ${{ steps.cfg.outputs.skip_checks }}
           GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
           GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
         run: |
@@ -441,6 +450,14 @@ jobs:
             --mode notes \
             --version "$VER_NAME" \
             --out-notes dist/release-notes.md
+
+          if [ "${SKIP_CHECKS:-false}" = "true" ]; then
+            {
+              echo "> ⚠️ **审计标记**：本次发版启用了 \`skip_checks=true\`，已跳过自动化单元测试、API 23 检查与 Lint 检查，请谨慎验证。"
+              echo ""
+              cat dist/release-notes.md
+            } > dist/release-notes.tmp && mv dist/release-notes.tmp dist/release-notes.md
+          fi
 
           cat dist/apk-qa-report.md >> "$GITHUB_STEP_SUMMARY"
           cat dist/release-notes.md >> "$GITHUB_STEP_SUMMARY"

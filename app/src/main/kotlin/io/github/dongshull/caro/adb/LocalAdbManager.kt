@@ -1,0 +1,675 @@
+package io.github.dongshull.caro.adb
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Base64
+import io.github.dongshull.caro.CaroApp
+import io.github.dongshull.caro.core.common.adb.AdbClient
+import io.github.dongshull.caro.multidevice.MultiDevicePreferences
+import io.github.dongshull.caro.platform.log.Log
+import io.github.dongshull.caro.settings.WirelessPreferences
+import io.github.dongshull.caro.wifi.AdbSwitchResult
+import io.github.dongshull.caro.wifi.LocalAdbRunner
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.BufferedInputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.security.KeyPair
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 进程级本机网络 ADB（127.0.0.1:5555）统一管理中心，聚合三大核心能力：
+ * 1. **授权状态机与钥匙重配（改进 3）**：投屏前/手动授权前检测授权与重装指纹，等待弹窗期间提供 60 秒倒计时提示，
+ *    60 秒未确认按防抖策略（单次最多 2 次、间隔 30 秒）自动重配 RSA 钥匙并重发弹窗，支持手动「重新配钥匙」；
+ *    授权由未授权变为 APPROVED 后自动重试此前因未授权跳过的待执行操作（高德让路/恢复等）。
+ * 2. **ADB 蓝牙唤醒哨兵（改进 5）**：在应用启动、投屏认证成功、授权转 APPROVED 时幂等向 `/data/local/tmp/`
+ *    注入轻量守护脚本，覆盖「App 被划掉（force-stop）」后手机连上蓝牙自动 `am start` 拉活 CarO 的场景。
+ * 3. **7 天有效期保活心跳（改进 6）**：每 24 小时发送一次轻量 `echo keepalive`（<100ms），持续刷新车机
+ *    `AdbDebuggingManager` 的 `lastConnectionTime` 滚动窗口，并记录距首次授权天数便于实车验证滚动/绝对策略。
+ */
+internal class LocalAdbManager(context: Context) {
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val stateLock = Any()
+
+    private val machine = AdbAuthStateMachine(
+        initialFirstApprovedAtMs = prefs.getLong(KEY_FIRST_APPROVED_AT, 0L),
+        initialLastApprovedAtMs = prefs.getLong(KEY_LAST_APPROVED_AT, 0L),
+        initialLastKeepaliveAtMs = prefs.getLong(KEY_LAST_KEEPALIVE_AT, 0L),
+        initialKeyFingerprint = prefs.getString(KEY_FINGERPRINT, "").orEmpty(),
+    )
+
+    private val _authSnapshot = MutableStateFlow(machine.snapshot(System.currentTimeMillis()))
+    val authSnapshot: StateFlow<AdbAuthSnapshot> = _authSnapshot.asStateFlow()
+
+    private val _sentinelStatus = MutableStateFlow(
+        AdbBluetoothSentinelPolicy.SentinelStatus(
+            lastInjectedAtMs = prefs.getLong(KEY_SENTINEL_INJECTED_AT, 0L),
+        ),
+    )
+    val sentinelStatus: StateFlow<AdbBluetoothSentinelPolicy.SentinelStatus> = _sentinelStatus.asStateFlow()
+
+    private val authInFlight = AtomicBoolean(false)
+    private val pendingOnApproved = ConcurrentHashMap<String, () -> Unit>()
+
+    private val worker = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "CarO-AdbManager").apply { isDaemon = true }
+    }
+    private val ticker = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "CarO-AdbTicker").apply { isDaemon = true }
+    }
+    private var keepaliveTask: ScheduledFuture<*>? = null
+
+    init {
+        val currentStamp = computeInstallStamp()
+        val savedStamp = prefs.getString(KEY_INSTALL_STAMP, null)
+        if (savedStamp == null) {
+            prefs.edit().putString(KEY_INSTALL_STAMP, currentStamp).apply()
+        } else {
+            val stale = synchronized(stateLock) {
+                machine.evaluateInstallFingerprint(savedStamp, currentStamp, System.currentTimeMillis())
+            }
+            if (stale) {
+                Log.w(TAG, "检测到应用重装或包名/签名变更，标记旧 ADB 钥匙为 KEY_STALE，待重新配钥匙")
+                publishAuthSnapshot()
+            }
+        }
+    }
+
+    /** 启动后台保活调度（应用冷启动预热线程调用）：开机检查授权 + 注入哨兵 + 每 6 小时巡检是否满 24h 心跳。 */
+    fun startBackgroundTasks(reason: String = "应用启动") {
+        worker.execute {
+            runKeepaliveIfDue(reason, force = false)
+            ensureSentinelInjectedInternal(reason = reason, ask = false)
+        }
+        synchronized(stateLock) {
+            if (keepaliveTask == null) {
+                keepaliveTask = worker.scheduleWithFixedDelay(
+                    { runCatching { runKeepaliveIfDue("周期巡检", force = false) } },
+                    KEEPALIVE_POLL_HOURS,
+                    KEEPALIVE_POLL_HOURS,
+                    TimeUnit.HOURS,
+                )
+            }
+        }
+    }
+
+    /**
+     * 注册一条「因 ADB 未授权被跳过」的待执行操作（按 [key] 去重）。
+     * 一旦授权状态从非 APPROVED 变为 APPROVED，自动触发一次并清空队列，无需用户再次点击。
+     */
+    fun registerPendingAction(key: String, action: () -> Unit) {
+        pendingOnApproved[key] = action
+        Log.i(TAG, "已登记 ADB 授权通过后的待重试任务：$key")
+    }
+
+    /** 每次投屏认证开始前轻量检测授权状态；若检测到换包名/重装导致的 KEY_STALE，自动先重配新钥匙。 */
+    fun checkAuthBeforeProjection(source: String) {
+        worker.execute {
+            synchronized(stateLock) {
+                machine.resetSessionRekeyBudget()
+            }
+            val currentState = _authSnapshot.value.state
+            if (currentState == AdbAuthState.KEY_STALE) {
+                Log.i(TAG, "投屏前检测发现旧 ADB 钥匙失效（$source），主动重配 RSA 钥匙")
+                rekeyKeysOnly("投屏前检测到换包名/重装")
+            }
+            val access = probeSilent(source)
+            if (access == AdbSwitchResult.DONE) {
+                ensureSentinelInjectedInternal(reason = "投屏认证/$source", ask = false)
+            }
+        }
+    }
+
+    /** 投屏认证成功后调用：顺手刷新保活时间并幂等确保蓝牙唤醒哨兵在岗。 */
+    fun onProjectionAuthenticated(source: String) {
+        worker.execute {
+            val access = probeSilent("投屏成功/$source")
+            if (access == AdbSwitchResult.DONE) {
+                ensureSentinelInjectedInternal(reason = "投屏认证成功/$source", ask = false)
+            }
+        }
+    }
+
+    /** 外部 ADB 调用方（如 BydAppYieldController / ScanPause 等）上报一次结果，联动更新状态机与待执行任务。 */
+    fun reportExternalResult(result: AdbSwitchResult, source: String) {
+        val now = System.currentTimeMillis()
+        var becameApproved = false
+        synchronized(stateLock) {
+            when (result) {
+                AdbSwitchResult.DONE, AdbSwitchResult.READY, AdbSwitchResult.ALREADY_ON -> {
+                    val fp = runCatching { LocalAdbRunner.keyFingerprint(LocalAdbRunner.loadKeys(app)) }.getOrNull()
+                    becameApproved = machine.onApproved(now, fp, "本机网络 ADB 已授权（$source）")
+                    persistAuthTimestampsLocked()
+                }
+                AdbSwitchResult.NOT_APPROVED -> machine.onNotApproved("本机网络 ADB 未授权（$source）")
+                AdbSwitchResult.ADB_OFF -> machine.onAdbOff("本机网络 ADB（127.0.0.1:5555）未开启")
+                else -> Unit
+            }
+        }
+        publishAuthSnapshot()
+        if (becameApproved) {
+            onTransitionedToApproved(source)
+        }
+    }
+
+    /**
+     * 主动发起网络 ADB 授权请求（供首页倒计时条 [重新弹窗]、设置页「一键 ADB 授权」调用）：
+     * - 全程每 1 秒更新 [authSnapshot] 剩余倒计时（60 -> 0 秒），UI 显著展示避免车机弹窗被遮挡；
+     * - 60 秒仍未通过则按防抖规则（单次最多 2 次、最小间隔 30 秒）自动重配新 RSA 钥匙并重新弹窗；
+     * - 任一次确认后立即转 APPROVED、清理旧缓存、触发待重试操作并注入蓝牙哨兵。
+     */
+    fun requestAuthorization(
+        rekeyFirst: Boolean = false,
+        reason: String = "用户点击一键授权",
+        onComplete: (AdbSwitchResult, String) -> Unit = { _, _ -> },
+    ) {
+        if (!authInFlight.compareAndSet(false, true)) {
+            val msg = "正在等待车机 ADB 授权确认中，请查看车机屏幕弹窗"
+            onComplete(AdbSwitchResult.NOT_APPROVED, msg)
+            return
+        }
+        worker.execute {
+            try {
+                if (rekeyFirst || _authSnapshot.value.state == AdbAuthState.KEY_STALE) {
+                    rekeyKeysOnly(reason)
+                }
+                var finalResult = AdbSwitchResult.NOT_APPROVED
+                var finalMessage = "等待车机授权超时"
+                while (true) {
+                    finalResult = runInteractiveApprovalOnce(reason)
+                    if (finalResult == AdbSwitchResult.DONE) {
+                        finalMessage = "本机网络 ADB 授权已通过"
+                        break
+                    }
+                    if (finalResult == AdbSwitchResult.ADB_OFF) {
+                        finalMessage = "本机网络 ADB（127.0.0.1:5555）未开启，请先打开车机网络调试"
+                        break
+                    }
+                    if (finalResult == AdbSwitchResult.TLS_ONLY) {
+                        finalMessage = "车机仅开启 TLS 无线调试，未开放 5555 本地端口"
+                        break
+                    }
+                    // 60 秒未通过：询问状态机是否可以自动重配钥匙并重发弹窗（最多 2 次、防抖 30 秒）。
+                    val decision = synchronized(stateLock) { machine.decideAutoRekey(System.currentTimeMillis()) }
+                    when (decision) {
+                        is AdbRekeyDecision.RekeyAndRetry -> {
+                            Log.w(TAG, "ADB 授权等待 60 秒无确认，自动重配 RSA 钥匙并重新弹窗（第 ${decision.attempt} 次）")
+                            rekeyKeysOnly("60 秒未确认自动重配 #${decision.attempt}")
+                            continue
+                        }
+                        is AdbRekeyDecision.Cooldown -> {
+                            finalMessage = "授权未确认，请 ${decision.waitMs / 1000L} 秒后再试或点击「重配钥匙」"
+                            break
+                        }
+                        AdbRekeyDecision.Exhausted -> {
+                            finalMessage = "车机未确认 ADB 授权（已自动重发 ${AdbAuthStateMachine.MAX_REKEY_ATTEMPTS_PER_SESSION} 次），可点击「重配钥匙」手动重试"
+                            break
+                        }
+                    }
+                }
+                if (finalResult != AdbSwitchResult.DONE) {
+                    synchronized(stateLock) {
+                        if (finalResult == AdbSwitchResult.ADB_OFF) {
+                            machine.onAdbOff(finalMessage)
+                        } else {
+                            machine.onNotApproved(finalMessage)
+                        }
+                    }
+                    publishAuthSnapshot()
+                }
+                onComplete(finalResult, finalMessage)
+            } finally {
+                authInFlight.set(false)
+            }
+        }
+    }
+
+    /** 手动「重新配钥匙」按钮入口：重置会话重发额度、立即生成新 RSA 钥匙对并重新弹窗授权。 */
+    fun rekeyAndRequestAuthorization(
+        reason: String = "用户手动重配钥匙",
+        onComplete: (AdbSwitchResult, String) -> Unit = { _, _ -> },
+    ) {
+        synchronized(stateLock) {
+            machine.resetSessionRekeyBudget()
+        }
+        requestAuthorization(rekeyFirst = true, reason = reason, onComplete = onComplete)
+    }
+
+    /** 立即执行一次保活心跳（设置页可手动触发，或后台每 24 小时自动执行）。 */
+    fun runKeepaliveNow(reason: String = "手动心跳", onComplete: (Boolean, String) -> Unit = { _, _ -> }) {
+        worker.execute {
+            val (ok, msg) = runKeepaliveIfDue(reason, force = true)
+            onComplete(ok, msg)
+        }
+    }
+
+    /** 查询当前蓝牙唤醒哨兵存活状态（不弹窗）。 */
+    fun refreshSentinelStatus() {
+        worker.execute {
+            val macs = collectWatchedBluetoothMacs()
+            val (result, output) = runShellSilent(AdbBluetoothSentinelPolicy.buildStatusCheckCommand(), "查询蓝牙哨兵状态")
+            val pid = if (result == AdbSwitchResult.DONE) AdbBluetoothSentinelPolicy.parseRunningPid(output) else null
+            _sentinelStatus.value = _sentinelStatus.value.copy(
+                running = pid != null,
+                pid = pid,
+                watchedMacCount = macs.size,
+                busy = false,
+                lastMessage = when {
+                    pid != null -> "蓝牙唤醒哨兵运行中（PID $pid，监听 ${macs.size} 台已配对手机）"
+                    result == AdbSwitchResult.ADB_OFF -> "本机网络 ADB 未开启，无法检查哨兵"
+                    result == AdbSwitchResult.NOT_APPROVED -> "本机网络 ADB 未授权，请先授权后再注入哨兵"
+                    else -> "蓝牙唤醒哨兵未运行"
+                },
+                lastWarn = pid == null && result != AdbSwitchResult.DONE,
+            )
+        }
+    }
+
+    /** 手动或自动向 `/data/local/tmp/` 注入蓝牙唤醒哨兵（幂等：已在跑则不重复启动）。 */
+    fun ensureSentinelInjected(
+        reason: String = "手动注入",
+        ask: Boolean = false,
+        forceRestart: Boolean = false,
+        onComplete: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
+        worker.execute {
+            val (ok, msg) = ensureSentinelInjectedInternal(reason = reason, ask = ask, forceRestart = forceRestart)
+            onComplete(ok, msg)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 内部实现
+    // -------------------------------------------------------------------------
+
+    private fun rekeyKeysOnly(reason: String) {
+        try {
+            val newPair = LocalAdbRunner.regenerateKeys(app, reason)
+            val fp = LocalAdbRunner.keyFingerprint(newPair)
+            val now = System.currentTimeMillis()
+            val currentStamp = computeInstallStamp()
+            synchronized(stateLock) {
+                machine.onKeyRegenerated(now, fp)
+                prefs.edit()
+                    .putString(KEY_FINGERPRINT, fp)
+                    .putString(KEY_INSTALL_STAMP, currentStamp)
+                    .remove(KEY_FIRST_APPROVED_AT)
+                    .remove(KEY_LAST_APPROVED_AT)
+                    .remove(KEY_LAST_KEEPALIVE_AT)
+                    .apply()
+            }
+            // 清理可能关联旧钥匙的本地会话缓存状态
+            pendingOnApproved.remove(KEY_STALE_SESSION_CACHE)
+            publishAuthSnapshot()
+            Log.i(TAG, "ADB 钥匙重配完成（$reason，新指纹=$fp）")
+        } catch (t: Throwable) {
+            // 幂等与安全：新钥匙生成失败不得影响投屏主流程
+            Log.w(TAG, "ADB 钥匙重配失败（不影响投屏主流程）：${t.javaClass.simpleName}：${t.message}")
+        }
+    }
+
+    private fun probeSilent(source: String): AdbSwitchResult {
+        val (result, _) = runShellSilent("echo caro_probe", source)
+        reportExternalResult(result, source)
+        return result
+    }
+
+    private fun runKeepaliveIfDue(reason: String, force: Boolean): Pair<Boolean, String> {
+        val now = System.currentTimeMillis()
+        val due = synchronized(stateLock) { force || machine.shouldRunKeepalive(now) }
+        if (!due) return true to "距离上次保活心跳未满 24 小时，无需重复发送"
+        val startMs = System.currentTimeMillis()
+        val (result, out) = runShellSilent("echo keepalive", "保活心跳/$reason")
+        val costMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+        val ok = result == AdbSwitchResult.DONE && "keepalive" in out
+        val adbOff = result == AdbSwitchResult.ADB_OFF
+        val shouldWarnRekey = synchronized(stateLock) {
+            val needRekey = machine.onKeepaliveResult(ok = ok, adbOff = adbOff, nowMs = System.currentTimeMillis())
+            persistAuthTimestampsLocked()
+            needRekey
+        }
+        val snap = publishAuthSnapshot()
+        return if (ok) {
+            Log.i(
+                TAG,
+                "ADB 7 天保活心跳成功（$reason，耗时 ${costMs}ms，距首次授权第 ${snap.daysSinceFirstApproval} 天）",
+            )
+            true to "保活心跳成功（耗时 ${costMs}ms，距首次授权第 ${snap.daysSinceFirstApproval} 天）"
+        } else {
+            Log.w(
+                TAG,
+                "ADB 7 天保活心跳失败（$reason，状态=$result，连续失败=${snap.consecutiveKeepaliveFailures} 次，需重配=$shouldWarnRekey）",
+            )
+            false to snap.statusMessage
+        }
+    }
+
+    private fun runInteractiveApprovalOnce(reason: String): AdbSwitchResult {
+        val keys = try {
+            LocalAdbRunner.loadKeys(app)
+        } catch (t: Throwable) {
+            Log.w(TAG, "读取 ADB 钥匙失败：${t.javaClass.simpleName}")
+            return AdbSwitchResult.FAILED
+        }
+        val promptSocket = openLocalSocket() ?: return AdbSwitchResult.ADB_OFF
+        var tickFuture: ScheduledFuture<*>? = null
+        try {
+            synchronized(stateLock) {
+                machine.onWaitingStarted(
+                    remainingSec = AdbAuthStateMachine.WAITING_TIMEOUT_SEC,
+                    message = "车机屏幕正在等待 ADB 授权确认（$reason）",
+                )
+            }
+            publishAuthSnapshot()
+
+            val first = executeOnSocket(promptSocket, keys, "echo approved", mayAsk = true, handshakeMs = LocalAdbRunner.OFFER_WAIT_MS)
+            if (first.first == AdbSwitchResult.DONE) {
+                reportExternalResult(AdbSwitchResult.DONE, reason)
+                return AdbSwitchResult.DONE
+            }
+            if (first.first != AdbSwitchResult.NOT_APPROVED) {
+                return first.first
+            }
+
+            Log.i(TAG, "已向车机发送 ADB 公钥弹窗请求（$reason），开始 60 秒倒计时轮询")
+            val deadline = System.currentTimeMillis() + LocalAdbRunner.APPROVAL_TIMEOUT_MS
+            tickFuture = ticker.scheduleAtFixedRate(
+                {
+                    val rem = ((deadline - System.currentTimeMillis()).coerceAtLeast(0L) / 1000L).toInt()
+                    synchronized(stateLock) { machine.onWaitingTick(rem) }
+                    publishAuthSnapshot()
+                },
+                1L,
+                1L,
+                TimeUnit.SECONDS,
+            )
+
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    Thread.sleep(LocalAdbRunner.APPROVAL_POLL_MS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return AdbSwitchResult.FAILED
+                }
+                val (pollResult, _) = runShellSilentWithKeys(keys, "echo approved", "等待授权轮询")
+                if (pollResult == AdbSwitchResult.DONE) {
+                    reportExternalResult(AdbSwitchResult.DONE, reason)
+                    return AdbSwitchResult.DONE
+                }
+                if (pollResult != AdbSwitchResult.NOT_APPROVED) {
+                    return pollResult
+                }
+            }
+            return AdbSwitchResult.NOT_APPROVED
+        } finally {
+            tickFuture?.cancel(false)
+            runCatching { promptSocket.close() }
+        }
+    }
+
+    private fun ensureSentinelInjectedInternal(
+        reason: String,
+        ask: Boolean,
+        forceRestart: Boolean = false,
+    ): Pair<Boolean, String> {
+        val macs = collectWatchedBluetoothMacs()
+        _sentinelStatus.value = _sentinelStatus.value.copy(busy = true, watchedMacCount = macs.size)
+
+        val checkRunner: (String) -> Pair<AdbSwitchResult, String> = { cmd ->
+            if (ask) {
+                val res = runInteractiveShell(cmd, reason)
+                res
+            } else {
+                runShellSilent(cmd, "蓝牙哨兵/$reason")
+            }
+        }
+
+        if (!forceRestart) {
+            val (checkRes, checkOut) = checkRunner(AdbBluetoothSentinelPolicy.buildStatusCheckCommand())
+            if (checkRes != AdbSwitchResult.DONE) {
+                val msg = when (checkRes) {
+                    AdbSwitchResult.ADB_OFF -> "本机网络 ADB 未开启，暂无法注入蓝牙唤醒哨兵"
+                    AdbSwitchResult.NOT_APPROVED -> "本机网络 ADB 未授权，授权后将自动注入蓝牙唤醒哨兵"
+                    else -> "检查蓝牙唤醒哨兵状态失败（$checkRes）"
+                }
+                _sentinelStatus.value = _sentinelStatus.value.copy(
+                    running = false,
+                    pid = null,
+                    busy = false,
+                    lastMessage = msg,
+                    lastWarn = ask,
+                )
+                return false to msg
+            }
+            val existingPid = AdbBluetoothSentinelPolicy.parseRunningPid(checkOut)
+            if (existingPid != null) {
+                val msg = "蓝牙唤醒哨兵已在运行（PID $existingPid，监听 ${macs.size} 台已配对手机）"
+                _sentinelStatus.value = _sentinelStatus.value.copy(
+                    running = true,
+                    pid = existingPid,
+                    busy = false,
+                    lastMessage = msg,
+                    lastWarn = false,
+                )
+                Log.d(TAG, "蓝牙哨兵幂等跳过（$reason）：$msg")
+                return true to msg
+            }
+        }
+
+        val script = AdbBluetoothSentinelPolicy.buildScript(macs)
+        val encoded = Base64.encodeToString(script.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val scriptPath = AdbBluetoothSentinelPolicy.SCRIPT_PATH
+        val pidPath = AdbBluetoothSentinelPolicy.PID_PATH
+        val killExisting = if (forceRestart) {
+            "if [ -f '$pidPath' ]; then kill \$(cat '$pidPath' 2>/dev/null) 2>/dev/null; rm -f '$pidPath' 2>/dev/null; fi; "
+        } else {
+            ""
+        }
+        val injectCmd = killExisting +
+            "echo '$encoded' | base64 -d > '$scriptPath' && " +
+            "chmod 755 '$scriptPath' && " +
+            "(nohup /system/bin/sh '$scriptPath' </dev/null >/dev/null 2>&1 &) && " +
+            "sleep 1 && " +
+            AdbBluetoothSentinelPolicy.buildStatusCheckCommand()
+
+        val (injectRes, injectOut) = runShellSilent(injectCmd, "注入蓝牙哨兵/$reason")
+        val newPid = if (injectRes == AdbSwitchResult.DONE) AdbBluetoothSentinelPolicy.parseRunningPid(injectOut) else null
+        val now = System.currentTimeMillis()
+        return if (newPid != null) {
+            prefs.edit().putLong(KEY_SENTINEL_INJECTED_AT, now).apply()
+            val msg = "蓝牙唤醒哨兵已注入运行（PID $newPid，监听 ${macs.size} 台已配对手机）"
+            _sentinelStatus.value = AdbBluetoothSentinelPolicy.SentinelStatus(
+                running = true,
+                pid = newPid,
+                lastInjectedAtMs = now,
+                watchedMacCount = macs.size,
+                busy = false,
+                lastMessage = msg,
+                lastWarn = false,
+            )
+            Log.i(TAG, "蓝牙唤醒哨兵注入成功（$reason）：PID=$newPid，白名单=${macs.size} 台")
+            true to msg
+        } else {
+            val msg = "蓝牙唤醒哨兵注入未确认存活（ADB=$injectRes）"
+            _sentinelStatus.value = _sentinelStatus.value.copy(
+                running = false,
+                pid = null,
+                busy = false,
+                lastMessage = msg,
+                lastWarn = true,
+            )
+            Log.w(TAG, "蓝牙唤醒哨兵注入失败（$reason）：ADB=$injectRes，out=${injectOut.take(120)}")
+            false to msg
+        }
+    }
+
+    private fun runInteractiveShell(command: String, reason: String): Pair<AdbSwitchResult, String> {
+        val (first, out) = runShellSilent(command, reason)
+        if (first != AdbSwitchResult.NOT_APPROVED) return first to out
+        val authRes = runInteractiveApprovalOnce(reason)
+        if (authRes != AdbSwitchResult.DONE) return authRes to ""
+        return runShellSilent(command, "$reason/授权后")
+    }
+
+    private fun onTransitionedToApproved(source: String) {
+        Log.i(TAG, "ADB 授权状态转为 APPROVED（$source），自动执行待重试任务并注入蓝牙唤醒哨兵")
+        val pending = pendingOnApproved.entries.toList()
+        pendingOnApproved.clear()
+        for ((key, action) in pending) {
+            worker.execute {
+                Log.i(TAG, "授权通过，自动重试此前跳过的待执行任务：$key")
+                runCatching { action() }
+                    .onFailure { Log.w(TAG, "待执行任务 $key 重试失败：${it.message}") }
+            }
+        }
+        worker.execute {
+            ensureSentinelInjectedInternal(reason = "授权转 APPROVED/$source", ask = false)
+        }
+    }
+
+    private fun collectWatchedBluetoothMacs(): List<String> {
+        val raw = LinkedHashSet<String>()
+        runCatching {
+            val multiPrefs = MultiDevicePreferences(app)
+            for (p in multiPrefs.profiles) {
+                if (p.enabled) raw += p.bluetoothAddress
+            }
+        }
+        runCatching {
+            val wirelessPrefs = WirelessPreferences(app)
+            raw.addAll(wirelessPrefs.knownPhoneList)
+        }
+        runCatching {
+            val caroApp = app as? CaroApp
+            caroApp?.multiDeviceIfCreated?.listPairedBluetoothCandidates()?.forEach { raw += it.address }
+        }
+        return AdbBluetoothSentinelPolicy.sanitizeMacs(raw)
+    }
+
+    private fun runShellSilent(command: String, source: String): Pair<AdbSwitchResult, String> {
+        val keys = try {
+            LocalAdbRunner.loadKeys(app)
+        } catch (t: Throwable) {
+            Log.w(TAG, "读取 ADB 钥匙失败（$source）：${t.javaClass.simpleName}")
+            return AdbSwitchResult.FAILED to ""
+        }
+        return runShellSilentWithKeys(keys, command, source)
+    }
+
+    private fun runShellSilentWithKeys(keys: KeyPair, command: String, source: String): Pair<AdbSwitchResult, String> {
+        val socket = openLocalSocket() ?: return AdbSwitchResult.ADB_OFF to ""
+        return socket.use {
+            executeOnSocket(it, keys, command, mayAsk = false, handshakeMs = LocalAdbRunner.HANDSHAKE_TIMEOUT_MS)
+        }
+    }
+
+    private fun openLocalSocket(): Socket? {
+        val socket = Socket()
+        return try {
+            socket.connect(
+                InetSocketAddress(InetAddress.getByName(LocalAdbRunner.LOCALHOST), LocalAdbRunner.PORT),
+                LocalAdbRunner.CONNECT_TIMEOUT_MS,
+            )
+            socket
+        } catch (_: IOException) {
+            runCatching { socket.close() }
+            null
+        }
+    }
+
+    private fun executeOnSocket(
+        socket: Socket,
+        keys: KeyPair,
+        command: String,
+        mayAsk: Boolean,
+        handshakeMs: Int,
+    ): Pair<AdbSwitchResult, String> = try {
+        socket.tcpNoDelay = true
+        socket.soTimeout = handshakeMs
+        val client = AdbClient(
+            BufferedInputStream(socket.getInputStream()),
+            socket.getOutputStream(),
+            keys,
+            LocalAdbRunner.KEY_COMMENT,
+        )
+        when (client.connect(mayAsk)) {
+            AdbClient.Access.READY -> {
+                socket.soTimeout = SHELL_TIMEOUT_MS
+                val output = client.shell(command)
+                AdbSwitchResult.DONE to output
+            }
+            AdbClient.Access.NOT_APPROVED -> AdbSwitchResult.NOT_APPROVED to ""
+            AdbClient.Access.TLS_ONLY -> AdbSwitchResult.TLS_ONLY to ""
+            AdbClient.Access.FAILED -> AdbSwitchResult.FAILED to ""
+        }
+    } catch (_: IOException) {
+        AdbSwitchResult.FAILED to ""
+    }
+
+    @Suppress("DEPRECATION")
+    private fun computeInstallStamp(): String {
+        val pkg = app.packageName
+        val certHash = runCatching {
+            val pm = app.packageManager
+            val sigBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+                val signers = info.signingInfo?.apkContentsSigners ?: info.signingInfo?.signingCertificateHistory
+                signers?.firstOrNull()?.toByteArray()
+            } else {
+                val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+                info.signatures?.firstOrNull()?.toByteArray()
+            }
+            if (sigBytes != null) {
+                MessageDigest.getInstance("SHA-256").digest(sigBytes)
+                    .take(8).joinToString("") { "%02x".format(it) }
+            } else {
+                "nosig"
+            }
+        }.getOrDefault("err")
+        val firstInstall = runCatching {
+            app.packageManager.getPackageInfo(pkg, 0).firstInstallTime
+        }.getOrDefault(0L)
+        return "$pkg:$certHash:$firstInstall"
+    }
+
+    private fun persistAuthTimestampsLocked() {
+        val snap = machine.snapshot(System.currentTimeMillis())
+        prefs.edit()
+            .putLong(KEY_FIRST_APPROVED_AT, snap.firstApprovedAtMs)
+            .putLong(KEY_LAST_APPROVED_AT, snap.lastApprovedAtMs)
+            .putLong(KEY_LAST_KEEPALIVE_AT, snap.lastKeepaliveAtMs)
+            .putString(KEY_FINGERPRINT, snap.keyFingerprint)
+            .apply()
+    }
+
+    private fun publishAuthSnapshot(): AdbAuthSnapshot {
+        val snap = synchronized(stateLock) { machine.snapshot(System.currentTimeMillis()) }
+        _authSnapshot.value = snap
+        return snap
+    }
+
+    companion object {
+        private const val TAG = "CarO-AdbMgr"
+        private const val PREFS_NAME = "caro-adb-state"
+        private const val KEY_FIRST_APPROVED_AT = "first_approved_at"
+        private const val KEY_LAST_APPROVED_AT = "last_approved_at"
+        private const val KEY_LAST_KEEPALIVE_AT = "last_keepalive_at"
+        private const val KEY_FINGERPRINT = "key_fingerprint"
+        private const val KEY_INSTALL_STAMP = "install_stamp"
+        private const val KEY_SENTINEL_INJECTED_AT = "sentinel_injected_at"
+        private const val KEY_STALE_SESSION_CACHE = "__stale_cache__"
+        private const val SHELL_TIMEOUT_MS = 8_000
+        private const val KEEPALIVE_POLL_HOURS = 6L
+    }
+}

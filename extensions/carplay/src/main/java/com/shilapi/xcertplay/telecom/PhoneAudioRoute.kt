@@ -109,7 +109,7 @@ internal class PhoneAudioRouteController(
     }
 
     companion object {
-        private const val TAG = "DiPlay-PhoneAudio"
+        private const val TAG = "CarO-CarPlay-PhoneAudio"
         private const val NEVER = Long.MIN_VALUE
         private const val REFUSED = "Telecom refused the call that selects the car's phone audio state"
 
@@ -130,7 +130,7 @@ internal class PhoneAudioRouteController(
  * [BydOutputSettings.phoneAudioRouteApps].
  */
 object PhoneAudioRoute {
-    private const val TAG = "DiPlay-PhoneAudio"
+    private const val TAG = "CarO-CarPlay-PhoneAudio"
 
     private val executor: ScheduledExecutorService by lazy {
         Executors.newSingleThreadScheduledExecutor { Thread(it, "diplay-phone-audio").apply { isDaemon = true } }

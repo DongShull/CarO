@@ -153,4 +153,39 @@ class DiagnosticsLogPipelineTest {
         assertEquals("carplay", snap[1].channelId)
         assertTrue(snap[1].displayText(redact = true).contains("[CarPlay] 视频解码：首帧画面已上屏"))
     }
+
+    @Test
+    fun classifiesLogcatEofAndAudioFrameworkRoutineNoticesAsEnvNoise() {
+        val eofMarker = DiagnosticsLogPipeline.parseLine(
+            "===== 12-06 18:30:00.000 CarO 诊断记录：读系统日志的 logcat 退出了（系统日志管道中断（EOF）），5 秒后重连 =====",
+            allProfiles,
+        )
+        assertFalse(eofMarker.isAnomaly)
+        assertTrue(eofMarker.isEnvNoise)
+        assertEquals(DiagnosticsLogPipeline.AnomalyCategory.ENV_NOISE, eofMarker.anomalyCategory)
+
+        val audioTrackNotice = DiagnosticsLogPipeline.parseLine(
+            "12-05 18:41:12.100  3210  3250 E AudioTrack: notifyTrackSessionId: sessionId=48",
+            allProfiles,
+        )
+        assertFalse(audioTrackNotice.isAnomaly)
+        assertTrue(audioTrackNotice.isEnvNoise)
+        assertEquals(DiagnosticsReport.LineKind.NORMAL, audioTrackNotice.kind)
+
+        val audioRecordNotice = DiagnosticsLogPipeline.parseLine(
+            "12-05 18:42:05.200  3210  3251 E AudioRecord: createRecord_l isKaraokeUsbMicDisable=0",
+            allProfiles,
+        )
+        assertFalse(audioRecordNotice.isAnomaly)
+        assertTrue(audioRecordNotice.isEnvNoise)
+
+        // 真正的 AudioTrack 报错仍然归类为应用异常，不能被误过滤。
+        val realAudioError = DiagnosticsLogPipeline.parseLine(
+            "12-05 18:43:00.300  3210  3252 E AudioTrack: obtainBuffer timed out (is the CPU pegged?)",
+            allProfiles,
+        )
+        assertTrue(realAudioError.isAnomaly)
+        assertFalse(realAudioError.isEnvNoise)
+        assertEquals(DiagnosticsLogPipeline.AnomalyCategory.APP, realAudioError.anomalyCategory)
+    }
 }

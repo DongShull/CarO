@@ -26,8 +26,8 @@ class CarHotspotAutoPreferences(context: Context) : PendingJournal {
 }
 
 internal fun createCarHotspotAuto(context: Context): CarHotspotAuto = CarHotspotAuto(
-    runner = LocalAdbRunner(context, HotspotSwitchCommand.helper, "CarHotspotAuto"),
+    runner = LocalAdbRunner(context, HotspotSwitchCommand.helper, "CarO-CarHotspotAuto"),
     journal = CarHotspotAutoPreferences(context),
     worker = ExecutorWorker("caro-car-hotspot-auto"),
-    log = { Log.i("CarHotspotAuto", it) },
+    log = { Log.i("CarO-CarHotspotAuto", it) },
 )

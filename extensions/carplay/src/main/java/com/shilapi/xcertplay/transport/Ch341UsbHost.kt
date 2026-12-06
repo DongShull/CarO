@@ -330,7 +330,7 @@ class Ch341UsbSession internal constructor(
         /** CH341A bulk endpoints report wMaxPacketSize 32; never request across a boundary. */
         const val MAX_USB_PACKET_BYTES = 32
 
-        const val TAG = "Ch341UsbHost"
+        const val TAG = "CarO-CarPlay-UsbHost"
 
         /** Milliseconds allowed for the halt-clear control transfer before recovery is abandoned. */
         const val RECOVERY_TIMEOUT_MILLIS = 200

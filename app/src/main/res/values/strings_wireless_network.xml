@@ -8,6 +8,9 @@
 
     <!-- 设置页：无线方式 -->
     <string name="settings_wireless_mode">无线方式</string>
+    <string name="settings_projection_wifi_band">投屏 Wi-Fi 频段</string>
+    <string name="settings_projection_wifi_band_summary">HiCar 与 CarPlay 共用，切换协议即时继承</string>
+    <string name="settings_projection_wifi_band_hint">对华为 HiCar 与苹果 CarPlay 同时生效。5 GHz 是否可用取决于车机 Wi-Fi 芯片、固件与手机支持情况；若 5 GHz 建链失败或链路严重抖动，将自动回退 2.4 GHz 并在诊断日志说明原因。</string>
     <string name="settings_wireless_mode_hotspot">车机开热点</string>
     <string name="settings_wireless_mode_direct">5 GHz 直连</string>
     <string name="settings_wireless_mode_car">车机自带热点</string>

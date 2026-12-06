@@ -225,7 +225,14 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
                 },
                 kind = ActionKind.NORMAL,
                 enabled = !status.busy,
-                onClick = { app.bydAppYield.restoreNow() },
+                onClick = {
+                    val main = android.os.Handler(android.os.Looper.getMainLooper())
+                    app.bydAppYield.restoreNow { _, msg ->
+                        main.post {
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                },
             )
         }
     }

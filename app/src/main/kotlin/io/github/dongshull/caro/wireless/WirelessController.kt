@@ -1445,12 +1445,15 @@ class WirelessController(
                 } else {
                     // 收尾已经开始（停止之前排着的认证通过才走到这里）：别把收尾马上要排的复查取消掉。
                     if (!tearingDown) wifiRestore.onHotspotRequested()
-                    LocalHotspotOwner.get(app).create(events) { Log.i(TAG, "[$id] 热点：$it") }
+                    val owner = LocalHotspotOwner.get(app)
+                    owner.preferredBand = AppSettings(app).projectionWifiBand
+                    owner.create(events) { Log.i(TAG, "[$id] 热点：$it") }
                 }
             },
             // 直连：不开热点、不动车机自己的 WiFi，所以也不排「恢复车机 WiFi」。
             startDirect = if (directGroup) {
-                { events -> WifiDirectGroupOwner(app, events) { Log.i(TAG, "[$id] 直连：$it") } }
+                val bandPref = AppSettings(app).projectionWifiBand
+                { events -> WifiDirectGroupOwner(app, events, { Log.i(TAG, "[$id] 直连：$it") }, bandPref) }
             } else {
                 null
             },
@@ -1623,6 +1626,7 @@ class WirelessController(
             is SessionEvent.DeviceSessionReady -> {
                 CarHome.onDeviceSessionReady()
                 caroApp?.bydAppYield?.onProjectionAuthenticated("无线 HiCar #${current.id}")
+                caroApp?.localAdbManager?.onProjectionAuthenticated("无线 HiCar #${current.id}")
                 val dark = io.github.dongshull.caro.ui.Palette.dark
                 current.runner.submit {
                     runCatching { current.bridge.sendDayNightMode(dark) }.getOrElse { emptyList() }
@@ -1680,6 +1684,14 @@ class WirelessController(
             )
             val targetBitrate = decision.targetBitrateBps ?: return
             Log.i(TAG, "[$attemptId] ${decision.reason}")
+            if (targetBitrate <= current.bitrateController.floorBitrateBps &&
+                stats.maxArrivalJitterMs >= 350f &&
+                AppSettings(app).projectionWifiBand == io.github.dongshull.caro.projection.api.ProjectionWifiBand.AUTO
+            ) {
+                io.github.dongshull.caro.platform.wifi.WifiFiveGhzProbe.noteFiveGhzFailedOrDegraded(
+                    "HiCar 无线视频持续抖动（${stats.maxArrivalJitterMs}ms）且已触达最低码率，下轮自动回退 2.4 GHz",
+                )
+            }
             current.runner.submit {
                 runCatching { current.bridge.requestVideoBitrate(targetBitrate) }.getOrElse { emptyList() }
             }

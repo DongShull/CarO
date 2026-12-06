@@ -81,7 +81,10 @@ internal fun HomeScreen(
     onOpenSettings: () -> Unit,
     enabledExtensions: List<ExtensionUiSnapshot> = emptyList(),
     selectedProtocolId: String = HiCarProjectionBackend.PROTOCOL.id,
+    protocolMode: String = AppSettings.PROTOCOL_MODE_AUTO,
+    switchingProtocolMessage: String? = null,
     onSelectProtocol: (String) -> Unit = {},
+    onSelectAutoMode: (() -> Unit)? = null,
     extensionActions: ExtensionHomeActions = ExtensionHomeActions(),
 ) {
     val context = LocalContext.current
@@ -154,7 +157,9 @@ internal fun HomeScreen(
                     activeExt = activeExt,
                     enabledExtensions = enabledExtensions,
                     selectedProtocolId = effectiveProtocolId,
+                    protocolMode = protocolMode,
                     onSelectProtocol = onSelectProtocol,
+                    onSelectAutoMode = onSelectAutoMode,
                     inlineSwitcher = inlineSwitcher,
                     showBadge = showTopBadge,
                     compactActions = narrowBar,
@@ -167,11 +172,20 @@ internal fun HomeScreen(
                     ProtocolSwitcherBar(
                         enabledExtensions = enabledExtensions,
                         selectedProtocolId = effectiveProtocolId,
+                        protocolMode = protocolMode,
                         onSelectProtocol = onSelectProtocol,
+                        onSelectAutoMode = onSelectAutoMode,
                         modifier = Modifier
-                            .widthIn(max = 320.dp)
+                            .widthIn(max = 340.dp)
                             .fillMaxWidth()
                             .padding(top = if (compact) 8.dp else 10.dp),
+                    )
+                }
+
+                if (!switchingProtocolMessage.isNullOrBlank()) {
+                    WarnBanner(
+                        text = switchingProtocolMessage,
+                        modifier = Modifier.padding(top = 8.dp),
                     )
                 }
 
@@ -181,6 +195,7 @@ internal fun HomeScreen(
                 }
 
                 if (dualPane) {
+                    AdbAuthWaitingBanner(modifier = Modifier.padding(top = gap))
                     HomeMultiDeviceBar(
                         isAnyProjectionActive = isAnyProjecting,
                         modifier = Modifier.padding(top = gap),
@@ -240,6 +255,7 @@ internal fun HomeScreen(
                             .padding(top = gap, bottom = if (compact) 14.dp else 20.dp),
                         verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
+                        AdbAuthWaitingBanner()
                         HomeMultiDeviceBar(isAnyProjectionActive = isAnyProjecting)
                         if (activeExt != null) {
                             ExtensionHomeBanners(activeExt, onOpenSettings)
@@ -291,7 +307,9 @@ private fun HomeTopBar(
     activeExt: ExtensionUiSnapshot?,
     enabledExtensions: List<ExtensionUiSnapshot>,
     selectedProtocolId: String,
+    protocolMode: String,
     onSelectProtocol: (String) -> Unit,
+    onSelectAutoMode: (() -> Unit)?,
     inlineSwitcher: Boolean,
     showBadge: Boolean,
     compactActions: Boolean,
@@ -322,9 +340,11 @@ private fun HomeTopBar(
                 ProtocolSwitcherBar(
                     enabledExtensions = enabledExtensions,
                     selectedProtocolId = selectedProtocolId,
+                    protocolMode = protocolMode,
                     onSelectProtocol = onSelectProtocol,
+                    onSelectAutoMode = onSelectAutoMode,
                     modifier = Modifier
-                        .widthIn(max = 280.dp)
+                        .widthIn(max = 300.dp)
                         .fillMaxWidth(),
                 )
             }

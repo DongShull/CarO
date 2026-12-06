@@ -33,6 +33,9 @@ internal class WirelessAirPlayHandshake {
         if (this.generation == generation && tcpAccepted) sessionSetup = true
     }
 
+    @Synchronized fun hasSentStartSession(generation: Int): Boolean =
+        this.generation == generation && startSessionSent
+
     @Synchronized fun reachedSessionSetup(generation: Int): Boolean =
         this.generation == generation && startSessionSent && tcpAccepted && sessionSetup
 

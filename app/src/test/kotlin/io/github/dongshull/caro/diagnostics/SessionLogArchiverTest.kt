@@ -71,10 +71,11 @@ class SessionLogArchiverTest {
             errorCount = 1,
             anomalies = listOf("【严重异常】12-04 16:05:00.000 E [CarPlay] 解码器异常"),
             redacted = true,
+            envNoiseCount = 5,
         )
         assertTrue(header.contains("运行时间段："))
         assertTrue(header.contains("App 10 行 · HiCar 20 行 · CarPlay 12 行"))
-        assertTrue(header.contains("共识别 1 条异常（其中严重异常 1 条）"))
+        assertTrue(header.contains("应用异常 1 条（其中严重异常 1 条），已过滤环境噪声 5 条"))
         assertTrue(header.contains("[1] 【严重异常】12-04 16:05:00.000 E [CarPlay] 解码器异常"))
     }
 }

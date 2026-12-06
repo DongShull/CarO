@@ -53,6 +53,7 @@ internal object SessionLogArchiver {
         val totalLines: Int = 0,
         val anomalyCount: Int = 0,
         val errorCount: Int = 0,
+        val envNoiseCount: Int = 0,
         val lastSyncedAtMillis: Long = 0L,
         val recentAnomalies: List<String> = emptyList(),
     )
@@ -83,6 +84,7 @@ internal object SessionLogArchiver {
     private var totalLines = 0
     private var anomalyCount = 0
     private var errorCount = 0
+    private var envNoiseCount = 0
     private val channelCounts = LinkedHashMap<String, Int>()
     private val recentAnomalies = ArrayDeque<String>(MAX_ANOMALY_SUMMARY_ITEMS)
     private var dirty = false
@@ -129,6 +131,8 @@ internal object SessionLogArchiver {
                 if (parsed.anomaly == DiagnosticsLogPipeline.AnomalyLevel.ERROR) errorCount++
                 if (recentAnomalies.size >= MAX_ANOMALY_SUMMARY_ITEMS) recentAnomalies.removeFirst()
                 recentAnomalies.addLast(archivedLine)
+            } else if (parsed.isEnvNoise) {
+                envNoiseCount++
             }
             try {
                 val w = privateBodyWriter
@@ -191,6 +195,7 @@ internal object SessionLogArchiver {
             channelCounts = channelCounts.toMap(),
             anomalyCount = anomalyCount,
             errorCount = errorCount,
+            envNoiseCount = envNoiseCount,
             anomalies = recentAnomalies.toList(),
             redacted = redact,
         )
@@ -241,6 +246,7 @@ internal object SessionLogArchiver {
         totalLines = 0
         anomalyCount = 0
         errorCount = 0
+        envNoiseCount = 0
         channelCounts.clear()
         recentAnomalies.clear()
         publicMediaUri = null
@@ -364,6 +370,7 @@ internal object SessionLogArchiver {
             totalLines = totalLines,
             anomalyCount = anomalyCount,
             errorCount = errorCount,
+            envNoiseCount = envNoiseCount,
             lastSyncedAtMillis = syncedAtMillis,
             recentAnomalies = recentAnomalies.toList(),
         )
@@ -413,6 +420,7 @@ internal object SessionLogArchiver {
         errorCount: Int,
         anomalies: List<String>,
         redacted: Boolean,
+        envNoiseCount: Int = 0,
     ): String {
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val channelText = if (channelCounts.isEmpty()) {
@@ -428,7 +436,8 @@ internal object SessionLogArchiver {
             append("应用版本：").append(appVersion).append('\n')
             append("车机环境：").append(deviceInfo).append('\n')
             append("日志统计：共 ").append(totalLines).append(" 行（").append(channelText).append("）\n")
-            append("异常识别：共识别 ").append(anomalyCount).append(" 条异常（其中严重异常 ").append(errorCount).append(" 条）\n")
+            append("异常识别：应用异常 ").append(anomalyCount).append(" 条（其中严重异常 ").append(errorCount)
+                .append(" 条），已过滤环境噪声 ").append(envNoiseCount).append(" 条\n")
             append("隐私脱敏：").append(if (redacted) "已开启（MAC / IP / Wi-Fi / 密钥 / 手机号已打码）" else "已关闭（原始日志）").append("\n\n")
             if (anomalies.isEmpty()) {
                 append("===== 自动识别异常汇总：本时间段运行正常，未发现异常 =====\n")

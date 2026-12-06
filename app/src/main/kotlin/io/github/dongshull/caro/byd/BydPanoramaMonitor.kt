@@ -19,41 +19,28 @@ internal class BydPanoramaMonitor(context: Context) {
     private var initialized = false
     private var device: Any? = null
     private var stateMethod: Method? = null
-    private var lastQueryAt = 0L
-    private var lastActive = false
-    private var loggedStateChange = false
+    private val policy = BydPanoramaPolicy()
 
     /** 查询当前 AVM 全景是否处于激活状态（带节流，可在任意后台线程调用）。 */
     fun isPanoramaActive(): Boolean {
         val now = SystemClock.elapsedRealtime()
         synchronized(lock) {
-            if (now - lastQueryAt < QUERY_INTERVAL_MS && initialized) {
-                return lastActive
-            }
-            lastQueryAt = now
+            policy.cachedIfThrottled(now)?.let { return it }
             if (!initialized) {
                 initLocked()
             }
-            val inst = device ?: return false
-            val method = stateMethod ?: return false
-            val active = try {
-                val raw = method.invoke(inst)
-                when (raw) {
-                    is Int -> raw > 0
-                    is Boolean -> raw
-                    else -> false
-                }
-            } catch (_: Throwable) {
-                false
+            val inst = device
+            val method = stateMethod
+            val raw = if (inst != null && method != null) {
+                runCatching { method.invoke(inst) }.getOrNull()
+            } else {
+                null
             }
-            if (active != lastActive || !loggedStateChange) {
-                if (active != lastActive) {
-                    Log.i(TAG, if (active) "检测到比亚迪 AVM 全景已激活（保持投屏共存不中断）" else "检测到比亚迪 AVM 全景已退出")
-                }
-                loggedStateChange = true
-                lastActive = active
+            val update = policy.recordQueryResult(now, raw)
+            if (update.stateChanged) {
+                Log.i(TAG, if (update.active) "检测到比亚迪 AVM 全景已激活（保持投屏共存不中断）" else "检测到比亚迪 AVM 全景已退出")
             }
-            return active
+            return update.active
         }
     }
 
@@ -78,6 +65,5 @@ internal class BydPanoramaMonitor(context: Context) {
 
     private companion object {
         const val TAG = "CarO-BydPano"
-        const val QUERY_INTERVAL_MS = 1_000L
     }
 }

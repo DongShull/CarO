@@ -30,6 +30,7 @@ internal fun pendingSettingsSnapshot(context: Context, settings: AppSettings): M
             PendingSetting.NAVIGATION_STREAM -> audio.navigationStream.toString()
             PendingSetting.MEDIA_STREAM -> audio.mediaStream.toString()
             PendingSetting.WIRELESS_MODE -> "${wireless.wifiDirect}/${wireless.carHotspot}"
+            PendingSetting.WIFI_BAND -> settings.projectionWifiBand.toString()
             PendingSetting.CAR_HOTSPOT_NAME -> wireless.carHotspotName
             PendingSetting.CAR_HOTSPOT_PASSWORD -> wireless.carHotspotPassword
             PendingSetting.CAR_HOTSPOT_BAND -> wireless.carHotspotFiveGhz.toString()
@@ -52,6 +53,7 @@ private fun PendingSetting.label(): Int = when (this) {
     PendingSetting.NAVIGATION_STREAM -> R.string.settings_audio_navigation_stream
     PendingSetting.MEDIA_STREAM -> R.string.settings_audio_media_stream
     PendingSetting.WIRELESS_MODE -> R.string.settings_wireless_mode
+    PendingSetting.WIFI_BAND -> R.string.settings_projection_wifi_band
     PendingSetting.CAR_HOTSPOT_NAME -> R.string.settings_car_hotspot_name
     PendingSetting.CAR_HOTSPOT_PASSWORD -> R.string.settings_car_hotspot_password
     PendingSetting.CAR_HOTSPOT_BAND -> R.string.settings_car_hotspot_band

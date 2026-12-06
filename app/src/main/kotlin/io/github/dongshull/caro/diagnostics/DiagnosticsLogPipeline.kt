@@ -26,6 +26,9 @@ internal object DiagnosticsLogPipeline {
     /** 自动识别的异常严重程度（不仅按日志级别 W/E/F/A，还自动识别内容中的异常/超时/失败/崩溃/断连信号）。 */
     enum class AnomalyLevel { NONE, WARN, ERROR }
 
+    /** 异常分类：区分「应用异常」与「环境噪声（BYD aplog 轮转 EOF / 系统音频框架常规通知）」。 */
+    enum class AnomalyCategory { NONE, APP, ENV_NOISE }
+
     /** 单行日志经过通道归类、中文解析、异常识别与双版本（脱敏/原始）渲染后的结构。 */
     data class ParsedLine(
         val channelId: String,
@@ -34,15 +37,18 @@ internal object DiagnosticsLogPipeline {
         val redactedFormatted: String,
         val rawFormatted: String,
         val anomaly: AnomalyLevel = AnomalyLevel.NONE,
+        val anomalyCategory: AnomalyCategory = if (anomaly != AnomalyLevel.NONE) AnomalyCategory.APP else AnomalyCategory.NONE,
     ) {
         val isConnectionLog: Boolean get() = channelId != CHANNEL_APP
-        val isAnomaly: Boolean get() = anomaly != AnomalyLevel.NONE
+        val isAnomaly: Boolean get() = anomaly != AnomalyLevel.NONE && anomalyCategory == AnomalyCategory.APP
+        val isEnvNoise: Boolean get() = anomalyCategory == AnomalyCategory.ENV_NOISE
 
         fun formatted(redact: Boolean): String = if (redact) redactedFormatted else rawFormatted
 
-        /** 用于时间段自动落盘文件的行格式：异常行自动加注【异常】/【严重异常】标签便于快速检索。 */
+        /** 用于时间段自动落盘文件的行格式：仅真实应用异常行加注【异常】/【严重异常】标签便于快速检索。 */
         fun archivedLine(redact: Boolean): String {
             val base = formatted(redact)
+            if (anomalyCategory != AnomalyCategory.APP) return base
             return when (anomaly) {
                 AnomalyLevel.ERROR -> "【严重异常】$base"
                 AnomalyLevel.WARN -> "【异常】$base"
@@ -83,11 +89,17 @@ internal object DiagnosticsLogPipeline {
         if (parts == null) {
             val translated = translateNonThreadtime(rawLine)
             val channel = detectExplicitChannel(rawLine, profiles)
-            val anomaly = detectAnomaly(level = null, rawLine = rawLine, message = translated)
-            val kind = if (anomaly != AnomalyLevel.NONE && baseKind == DiagnosticsReport.LineKind.NORMAL) {
-                DiagnosticsReport.LineKind.WARN
-            } else {
-                baseKind
+            val envNoise = isSystemEnvNoise(tag = "", rawLine = rawLine, message = translated)
+            val anomaly = if (envNoise) AnomalyLevel.NONE else detectAnomaly(level = null, rawLine = rawLine, message = translated)
+            val category = when {
+                envNoise -> AnomalyCategory.ENV_NOISE
+                anomaly != AnomalyLevel.NONE -> AnomalyCategory.APP
+                else -> AnomalyCategory.NONE
+            }
+            val kind = when {
+                envNoise -> if (baseKind == DiagnosticsReport.LineKind.MARKER) DiagnosticsReport.LineKind.MARKER else DiagnosticsReport.LineKind.NORMAL
+                anomaly != AnomalyLevel.NONE && baseKind == DiagnosticsReport.LineKind.NORMAL -> DiagnosticsReport.LineKind.WARN
+                else -> baseKind
             }
             val tagged = if (rawLine.startsWith("===== ") && rawLine.endsWith(" =====")) {
                 translated
@@ -101,6 +113,7 @@ internal object DiagnosticsLogPipeline {
                 redactedFormatted = redactSensitive(tagged),
                 rawFormatted = tagged,
                 anomaly = anomaly,
+                anomalyCategory = category,
             )
         }
 
@@ -108,11 +121,17 @@ internal object DiagnosticsLogPipeline {
         val cleanMsg = stripDuplicateBadge(parts.message, channelBadge)
         val customZh = customTranslator?.invoke(channelId, parts.tag, cleanMsg)?.takeIf { it.isNotBlank() }
         val localizedMsg = customZh ?: translateMessage(parts.tag, cleanMsg)
-        val anomaly = detectAnomaly(level = parts.level, rawLine = rawLine, message = "$cleanMsg $localizedMsg")
-        val kind = if (anomaly != AnomalyLevel.NONE && baseKind == DiagnosticsReport.LineKind.NORMAL) {
-            DiagnosticsReport.LineKind.WARN
-        } else {
-            baseKind
+        val envNoise = isSystemEnvNoise(tag = parts.tag, rawLine = rawLine, message = "$cleanMsg $localizedMsg")
+        val anomaly = if (envNoise) AnomalyLevel.NONE else detectAnomaly(level = parts.level, rawLine = rawLine, message = "$cleanMsg $localizedMsg")
+        val category = when {
+            envNoise -> AnomalyCategory.ENV_NOISE
+            anomaly != AnomalyLevel.NONE -> AnomalyCategory.APP
+            else -> AnomalyCategory.NONE
+        }
+        val kind = when {
+            envNoise -> DiagnosticsReport.LineKind.NORMAL
+            anomaly != AnomalyLevel.NONE && baseKind == DiagnosticsReport.LineKind.NORMAL -> DiagnosticsReport.LineKind.WARN
+            else -> baseKind
         }
         val tagNote = if (parts.tag.startsWith("CarO", ignoreCase = true) ||
             parts.tag.startsWith("xcertplay", ignoreCase = true) ||
@@ -131,6 +150,7 @@ internal object DiagnosticsLogPipeline {
             redactedFormatted = redactedFormatted,
             rawFormatted = rawFormatted,
             anomaly = anomaly,
+            anomalyCategory = category,
         )
     }
 
@@ -508,14 +528,38 @@ internal object DiagnosticsLogPipeline {
     }
 
     /**
+     * 识别车机环境噪声（不计入「应用异常」，避免稀释真正的问题）：
+     * 1. BYD `aplog` 轮转导致的单次 `logcat` EOF 重连（未升级为连续空产出异常）；
+     * 2. Android / BYD 音频框架在通话开始/暂停时打出的 E 级常规通知
+     *    （`AudioTrack`/`AudioRecord` 的 `notifyTrackSessionId`、`createRecord_l`、`isKaraokeUsbMicDisable` 等）。
+     */
+    fun isSystemEnvNoise(tag: String, rawLine: String, message: String): Boolean {
+        if (rawLine == "read: unexpected EOF!") return true
+        if ("系统日志管道重连" in rawLine || ("系统日志管道中断（EOF）" in rawLine && "无日志产出" !in rawLine)) {
+            return true
+        }
+        if (AUDIO_FRAMEWORK_NOISE_TAGS.any { tag.equals(it, ignoreCase = true) }) {
+            if (AUDIO_FRAMEWORK_ROUTINE_PATTERNS.any { message.contains(it, ignoreCase = true) }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
      * 自动识别异常日志：
      * - 级别 E / F / A 直接标为 [AnomalyLevel.ERROR]，W 标为 [AnomalyLevel.WARN]；
      * - 即使日志级别为 I/D，只要内容命中崩溃、异常类名、断流、超时、拒绝、无声、黑屏、ADB/解码/音频失败等关键词，
      *   也会自动识别为异常（同时排除明确无害的 0 异常 / 未发现异常 汇总句）。
      */
     fun detectAnomaly(level: Char?, rawLine: String, message: String): AnomalyLevel {
+        if (isSystemEnvNoise(tag = "", rawLine = rawLine, message = message)) return AnomalyLevel.NONE
         if (rawLine.startsWith("===== ") && rawLine.endsWith(" =====")) {
-            return if ("丢了" in rawLine || "退出了" in rawLine || "崩溃" in rawLine) AnomalyLevel.WARN else AnomalyLevel.NONE
+            return if ("丢了" in rawLine || "退出了" in rawLine || "崩溃" in rawLine || "无日志产出" in rawLine) {
+                AnomalyLevel.WARN
+            } else {
+                AnomalyLevel.NONE
+            }
         }
         if (level == 'E' || level == 'F' || level == 'A') return AnomalyLevel.ERROR
         if (BENIGN_ANOMALY_PHRASES.any { message.contains(it, ignoreCase = true) }) {
@@ -593,6 +637,21 @@ internal object DiagnosticsLogPipeline {
     private val IPV6 = Regex("""(?<![0-9A-Fa-f:])(?:fe80|fc[0-9a-fA-F]{2}|fd[0-9a-fA-F]{2}|2[0-9a-fA-F]{3})::[0-9A-Fa-f:]+(?![0-9A-Fa-f:])""", RegexOption.IGNORE_CASE)
     private val GEO_COORD = Regex("""((?:lat|lon|latitude|longitude|纬度|经度)\s*[:=：]\s*)-?\d{1,3}\.\d{3,}""", RegexOption.IGNORE_CASE)
     private val CN_MOBILE = Regex("""(?<!\d)1[3-9]\d{9}(?!\d)""")
+    private val AUDIO_FRAMEWORK_NOISE_TAGS = listOf(
+        "AudioTrack",
+        "AudioRecord",
+        "AudioFlinger",
+        "AudioPolicyManager",
+        "APM_AudioPolicyManager",
+        "audio_hw_primary",
+    )
+    private val AUDIO_FRAMEWORK_ROUTINE_PATTERNS = listOf(
+        "notifyTrackSessionId",
+        "createRecord_l",
+        "isKaraokeUsbMicDisable",
+        "setClientName",
+        "getMinBufferSize",
+    )
     private val BENIGN_ANOMALY_PHRASES = listOf(
         "未发现异常",
         "无异常",
