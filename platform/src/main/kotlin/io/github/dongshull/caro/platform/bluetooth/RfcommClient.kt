@@ -253,15 +253,15 @@ class RfcommClient(
         const val READ_BUFFER_BYTES = 4096
         const val PEER_CLOSED_TEXT = "read return: -1"
 
+        val insecureRfcommMethod: java.lang.reflect.Method? by lazy { resolveInsecureRfcommMethod() }
+
         @android.annotation.SuppressLint("BlockedPrivateApi", "SoonBlockedPrivateApi", "DiscouragedPrivateApi", "PrivateApi")
-        val insecureRfcommMethod: java.lang.reflect.Method? by lazy {
-            try {
-                BluetoothDevice::class.java.getMethod("createInsecureRfcommSocket", Int::class.javaPrimitiveType)
-            } catch (_: ReflectiveOperationException) {
-                null
-            } catch (_: SecurityException) {
-                null
-            }
+        private fun resolveInsecureRfcommMethod(): java.lang.reflect.Method? = try {
+            BluetoothDevice::class.java.getMethod("createInsecureRfcommSocket", Int::class.javaPrimitiveType)
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: SecurityException) {
+            null
         }
 
         fun daemon(name: String, body: () -> Unit) {
