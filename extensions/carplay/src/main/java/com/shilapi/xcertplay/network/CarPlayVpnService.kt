@@ -191,9 +191,12 @@ class CarPlayVpnService : VpnService() {
 
     override fun onRevoke() {
         val listener = attachment?.listener
-        Log.w(TAG, "CarPlay VPN 授权被系统撤销，立即释放虚拟网卡与会话")
-        detach()
-        runCatching { listener?.onTransportError("系统撤销了 CarPlay 虚拟网卡授权，请重新连接") }
+        Log.w(TAG, "CarPlay VPN 授权被系统撤销，异步释放虚拟网卡与会话")
+        Thread({
+            detach()
+            runCatching { listener?.onTransportError("系统撤销了 CarPlay 虚拟网卡授权，请重新连接") }
+            stopSelf()
+        }, "CarO-CarPlayVpnRevoke").apply { isDaemon = true }.start()
         super.onRevoke()
     }
 

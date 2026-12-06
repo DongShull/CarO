@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -132,38 +134,47 @@ internal fun MultiDeviceTopBarButton(
         label = "md_pill_icon",
     )
 
-    val pulseTransition = rememberInfiniteTransition(label = "md_pulse")
-    val pulseScale by pulseTransition.animateFloat(
-        initialValue = 0.82f,
-        targetValue = 1.32f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(720, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "md_pulse_scale",
-    )
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(720, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "md_pulse_alpha",
-    )
+    val pulseScale: Float
+    val pulseAlpha: Float
+    if (isTrying) {
+        val pulseTransition = rememberInfiniteTransition(label = "md_pulse")
+        pulseScale = pulseTransition.animateFloat(
+            initialValue = 0.82f,
+            targetValue = 1.32f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(720, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "md_pulse_scale",
+        ).value
+        pulseAlpha = pulseTransition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(720, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "md_pulse_alpha",
+        ).value
+    } else {
+        pulseScale = 1f
+        pulseAlpha = 1f
+    }
 
-    val dynamicLabel = remember(state, onlineCount, compactActions) {
+    val activeProfile = state.activeProfile
+    val downgradeNote = state.downgradeNote
+    val dynamicLabel = remember(state, onlineCount, compactActions, activeProfile, downgradeNote) {
         when {
             state.isTrying -> {
                 val rank = state.candidateIndex + 1
-                if (state.downgradeNote != null) {
+                if (downgradeNote != null) {
                     "降级#$rank ${state.remainingSeconds}s"
                 } else {
                     "#$rank ${state.remainingSeconds}s"
                 }
             }
-            state.phase == MultiDevicePhase.CONNECTED && state.activeProfile != null -> {
-                state.activeProfile.displayName.take(8)
+            state.phase == MultiDevicePhase.CONNECTED && activeProfile != null -> {
+                activeProfile.displayName.take(8)
             }
             state.enabled && onlineCount > 0 -> "多手机·${onlineCount}在线"
             state.enabled && state.enabledProfiles.isNotEmpty() -> "多手机·${state.enabledProfiles.size}"
@@ -317,12 +328,39 @@ private fun MultiDeviceQuickDialog(
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SwitchRow(
-                title = stringResource(R.string.multidevice_enable_title),
-                summary = stringResource(R.string.multidevice_enable_summary),
-                checked = state.enabled,
-                onCheckedChange = onToggleEnabled,
-            )
+            val toggleShape = RoundedCornerShape(12.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(toggleShape)
+                    .background(Palette.Card)
+                    .border(1.dp, Palette.CardBorder, toggleShape)
+                    .clickable { onToggleEnabled(!state.enabled) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.multidevice_enable_title),
+                        style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
+                        color = Palette.Text,
+                    )
+                    Text(
+                        text = stringResource(R.string.multidevice_enable_summary),
+                        style = UiType.footer(true),
+                        color = Palette.Muted,
+                    )
+                }
+                Switch(
+                    checked = state.enabled,
+                    onCheckedChange = onToggleEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Palette.OnAccent,
+                        checkedTrackColor = Palette.Accent,
+                    ),
+                )
+            }
 
             if (isAnyProjectionActive) {
                 DetailNote("当前已有手机正在投屏，已启用防互踢保护；如需切换手机，请先断开当前连接。", warn = false)
@@ -538,16 +576,17 @@ internal fun HomeMultiDeviceBar(
             modifier = Modifier.size(18.dp),
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val downgradeText = state.downgradeNote
             Text(
-                text = state.statusMessage ?: state.downgradeNote.orEmpty(),
+                text = state.statusMessage ?: downgradeText.orEmpty(),
                 style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
                 color = Palette.Text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (state.isTrying && !state.downgradeNote.isNullOrBlank()) {
+            if (state.isTrying && !downgradeText.isNullOrBlank()) {
                 Text(
-                    text = state.downgradeNote,
+                    text = downgradeText,
                     style = UiType.footer(true),
                     color = Palette.Muted,
                     maxLines = 1,

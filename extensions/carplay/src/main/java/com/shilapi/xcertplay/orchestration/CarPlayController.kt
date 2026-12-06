@@ -288,6 +288,9 @@ class CarPlayController(
     fun nowPlayingSnapshot(): com.shilapi.xcertplay.media.CarPlayNowPlaying =
         synchronized(playbackStatus) { playbackStatus.nowPlaying }
 
+    /** 当前无线 CarPlay 实际握手连上的 iPhone 蓝牙地址（供宿主多手机自动收录使用）。 */
+    fun connectedWirelessBluetoothAddress(): String? = wirelessIphoneAddress
+
     /** One bounded payload, never a nearest-cover guess when a reference is absent. */
     fun matchingArtworkSnapshot(id: Int?): com.shilapi.xcertplay.transport.Iap2ArtworkTransfer? =
         synchronized(albumReplayLock) { initialArtworkReplay?.takeIf { id != null && it.id == id } }

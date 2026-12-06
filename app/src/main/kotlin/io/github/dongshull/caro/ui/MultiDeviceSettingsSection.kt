@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -122,7 +123,13 @@ internal fun MultiDeviceSettingsSection() {
                                 }
                                 coordinator.setProfileProtocol(profile.id, nextProto)
                             },
-                            onConnectNow = { coordinator.connectSpecificProfile(profile.id, forceSwitch = false) },
+                            onConnectNow = {
+                                if (app.hasAnyProjectionActive()) {
+                                    Toast.makeText(context, "当前已有手机正在投屏，请先断开后再直连其他手机", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    coordinator.connectSpecificProfile(profile.id, forceSwitch = false)
+                                }
+                            },
                             onRemove = { coordinator.removeProfile(profile.id) },
                         )
                     }
@@ -152,7 +159,13 @@ internal fun MultiDeviceSettingsSection() {
                         ActionButton(
                             text = stringResource(R.string.multidevice_try_now),
                             kind = ActionKind.ACTIVE,
-                            onClick = { coordinator.startPrioritySequence("设置页立即测试") },
+                            onClick = {
+                                if (app.hasAnyProjectionActive()) {
+                                    Toast.makeText(context, "当前已有手机正在投屏，请先断开后再按优先级重连", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    coordinator.startPrioritySequence("设置页立即测试")
+                                }
+                            },
                         )
                     }
                 }

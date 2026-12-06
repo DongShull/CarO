@@ -333,6 +333,27 @@ class WirelessController(
     }
 
     /**
+     * 多手机优先级调度专用：终止当前尚未进入投屏态的任意尝试（AUTO / RECONNECT / MANUAL），
+     * 不污染 `userStopped`，确保降级到下一台设备时 HiCar 能立即彻底释放并落回 IDLE。
+     */
+    fun abortForMultiDevice(why: String) = post {
+        cancelAutoRetry()
+        cancelPendingSurfaceDial()
+        cancelPendingBluetoothDial("$why，取消待拨")
+        val current = attempt
+        if (current == null) {
+            releaseForeground()
+            return@post
+        }
+        if (state.value.phase == WirelessPhase.PROJECTING || current.tearingDown) return@post
+        Log.i(TAG, "$why，终止第 ${current.id} 次未投屏无线尝试（${current.kind}）")
+        current.stopReason = StopReason.YIELD
+        current.causes.onUserStop()
+        apply(WirelessSignal.StopRequested)
+        teardown(current)
+    }
+
+    /**
      * 让出后台等待/待机资源给其他投屏协议（如 CarPlay），不记作用户主动停止（避免污染 userStopped 导致退出 CarPlay 后 HiCar 无法自动回连）。
      */
     fun yieldToOtherProtocol() = post {
@@ -1187,11 +1208,12 @@ class WirelessController(
         }
     }
 
-    /** 清单里「手机蓝牙连上」的入口：「自动连接手机」或「蓝牙触发静默运行」开着、没开只用数据线连接时启用。 */
+    /** 清单里「手机蓝牙连上」的入口：「自动连接手机」「蓝牙触发静默运行」或「多手机优先级」任一开启时启用。 */
     private fun syncBluetoothReceiver() {
+        val multiDeviceOn = io.github.dongshull.caro.multidevice.MultiDevicePreferences(app).enabled
         BluetoothConnectionReceiver.sync(
             app,
-            BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly, wirelessPrefs.bluetoothSilentMode),
+            multiDeviceOn || BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly, wirelessPrefs.bluetoothSilentMode),
         )
     }
 

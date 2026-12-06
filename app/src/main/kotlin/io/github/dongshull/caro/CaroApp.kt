@@ -167,6 +167,7 @@ class CaroApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        migrateLegacyOpenHcPrefsIfNeeded()
         // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)
         Log.i(
@@ -232,6 +233,40 @@ class CaroApp : Application() {
                 "未知来源安装=$canInstallUnknown，扩展协议=$extSummary，" +
                 "无线缺权限=${if (missingPerms.isEmpty()) "无" else missingPerms.joinToString("、") { it.substringAfterLast('.') }}",
         )
+    }
+
+    /**
+     * 覆盖升级无损迁移：从旧版 `openhc-*`/`openhc_*` SharedPreferences 一次性搬迁至新 `caro-*`/`caro_*`，
+     * 保留用户既有设置、CarPlay 身份与配对、自定义方向盘键映射及异常退出残留的 ADB/蓝牙恢复记录。
+     */
+    private fun migrateLegacyOpenHcPrefsIfNeeded() {
+        val marker = getSharedPreferences("caro_migration", MODE_PRIVATE)
+        if (marker.getBoolean("migrated_openhc_prefs_v1", false)) return
+        val prefsDir = java.io.File(applicationInfo.dataDir, "shared_prefs")
+        val legacyFiles = prefsDir.listFiles { _, name ->
+            (name.startsWith("openhc-") || name.startsWith("openhc_")) && name.endsWith(".xml")
+        }.orEmpty()
+        for (file in legacyFiles) {
+            val oldName = file.name.removeSuffix(".xml")
+            val newName = "caro" + oldName.removePrefix("openhc")
+            val oldPrefs = getSharedPreferences(oldName, MODE_PRIVATE)
+            val newPrefs = getSharedPreferences(newName, MODE_PRIVATE)
+            val oldAll = oldPrefs.all
+            if (oldAll.isEmpty() || newPrefs.all.isNotEmpty()) continue
+            val editor = newPrefs.edit()
+            for ((k, v) in oldAll) {
+                when (v) {
+                    is Boolean -> editor.putBoolean(k, v)
+                    is Int -> editor.putInt(k, v)
+                    is Long -> editor.putLong(k, v)
+                    is Float -> editor.putFloat(k, v)
+                    is String -> editor.putString(k, v)
+                    is Set<*> -> editor.putStringSet(k, v.filterIsInstance<String>().toSet())
+                }
+            }
+            editor.commit()
+        }
+        marker.edit().putBoolean("migrated_openhc_prefs_v1", true).commit()
     }
 
     /** 比亚迪 DiLink 方向盘挂断/复用键（314/309）在系统层吞掉 KeyEvent，松手后通过本系统广播通知（全进程共享）。 */

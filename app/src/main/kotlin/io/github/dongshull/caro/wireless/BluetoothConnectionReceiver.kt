@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.wireless
 
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -18,6 +19,7 @@ import io.github.dongshull.caro.settings.WirelessPreferences
  */
 class BluetoothConnectionReceiver : BroadcastReceiver() {
 
+    @SuppressLint("MissingPermission")
     override fun onReceive(context: Context, intent: Intent) {
         val connected = when (intent.action) {
             BluetoothDevice.ACTION_ACL_CONNECTED -> true

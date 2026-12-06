@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.ext.carplay
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.pm.PackageManager
@@ -32,7 +33,6 @@ import com.shilapi.xcertplay.orchestration.CarPlayController
 import com.shilapi.xcertplay.orchestration.CarPlayRuntimeConfig
 import com.shilapi.xcertplay.orchestration.CarPlayStatus
 import com.shilapi.xcertplay.orchestration.CarPlayTransport
-import com.shilapi.xcertplay.orchestration.ManualHotspotBand
 import com.shilapi.xcertplay.orchestration.MfiTarget
 import com.shilapi.xcertplay.orchestration.WirelessHotspotMode
 import com.shilapi.xcertplay.telecom.PhoneAudioRoute
@@ -59,7 +59,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * CarO 可拔插 CarPlay 后端：
  * - 完整封装 DiPlay / xcertplay 协议会话、音视频管线、通话路由、GPS 转发与生命周期；
  * - 严格串行化启停清理：`stop()` 先切 `STOPPING`，待底层控制器与热点/VPN/音频彻底释放后再发出 `IDLE`，杜绝切回 HiCar 撞资源；
- * - 无线断线自动指数退避重连，彻底消除假 `WAITING` 死锁；
+ * - 无线断线自动指数退避重连（按代际原子递增屏蔽旧控制器迟到回调，并服从多手机降级调度关闭内部重试）；
  * - 全部公开入口带异常隔离与运行时熔断开关，随时可一键关闭或物理切割且零影响核心 HiCar。
  */
 internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
@@ -229,7 +229,7 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
             }
             TOGGLE_AUTO_RECONNECT -> {
                 prefs.autoReconnect = enabled
-                if (!enabled) cancelRetryLocked()
+                if (!enabled) synchronized(lock) { cancelRetryLocked() }
                 Log.i(TAG, "CarPlay 无线断线自动重连设为：${if (enabled) "开" else "关"}")
             }
             TOGGLE_HEVC -> {
@@ -428,7 +428,7 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
     }
 
     private fun launchNewGeneration(detail: String) {
-        val gen = generation.incrementAndGet()
+        val gen = synchronized(lock) { generation.incrementAndGet() }
         teardownAndTransition(
             nextPhase = ProjectionPhase.PREPARING,
             detail = detail,
@@ -447,9 +447,7 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
             val mode = prefs.modeId
             val wireless = mode != CarPlayPreferences.MODE_WIRED_USB
             val hotspotMode = when (mode) {
-                CarPlayPreferences.MODE_WIRELESS_CAR_HOTSPOT -> WirelessHotspotMode.MANUAL
                 CarPlayPreferences.MODE_WIRELESS_LOH -> WirelessHotspotMode.LOCAL_ONLY_HOTSPOT
-                CarPlayPreferences.MODE_WIRELESS_EXISTING_WIFI -> WirelessHotspotMode.EXISTING_WIFI
                 else -> WirelessHotspotMode.WIFI_P2P
             }
             val identity = CarPlayStorage.loadOrCreateIdentity(appContext)
@@ -496,7 +494,6 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 hostMac = hostMac,
                 transport = if (wireless) CarPlayTransport.WIRELESS else CarPlayTransport.WIRED,
                 wirelessHotspotMode = hotspotMode,
-                manualHotspotBand = ManualHotspotBand.GHZ_5,
                 wirelessBluetoothDeviceAddress = targetBtAddr,
                 locationReportingEnabled = actualGpsEnabled,
             )
@@ -533,7 +530,6 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
             val pacingDelayMs = if (prefs.smoothVideo) 40 + 3000 / targetFps else 0
             val navStreamType = opts.audioNavigationStream.takeIf { it >= 0 }
                 ?: AudioChannelMapper.DEFAULT_NAVIGATION_STREAM_TYPE
-            val navAttenuationDb = (-opts.audioNavigationGainDb).coerceIn(0, 24)
             val mediaBufMs = if (opts.audioDelayMillis > 0) {
                 opts.audioDelayMillis.coerceIn(20, 400)
             } else {
@@ -546,16 +542,13 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 videoHeight = videoH,
                 audioFocusEnabled = opts.audioOutputEnabled,
                 audioFocusAutoYield = true,
-                navigationAttenuationDb = navAttenuationDb,
                 context = appContext,
                 navigationStreamType = navStreamType,
                 mediaBufferMillis = mediaBufMs,
                 callBufferMillis = MediaAudioBuffer.callMillis(wireless),
                 onAudioDiagnostic = { line -> Log.i(TAG, "[音频] $line") },
                 onMediaAudioChanged = { active ->
-                    if (generation.get() == gen) {
-                        updateState { cur -> if (cur.mediaAudioActive == active) cur else cur.copy(mediaAudioActive = active) }
-                    }
+                    updateStateIfGen(gen) { cur -> if (cur.mediaAudioActive == active) cur else cur.copy(mediaAudioActive = active) }
                 },
                 videoPacingDelayMillis = pacingDelayMs,
                 mainVideoFrameRate = targetFps,
@@ -573,43 +566,31 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 override val wantsTrace: Boolean = false
 
                 override fun onDeviceInfo(session: AirPlaySession, info: AirPlayDeviceInfo) {
-                    if (generation.get() != gen) return
-                    updateState { cur ->
+                    val peerBt = currentConnectedBt(targetBtAddr)
+                    updateStateIfGen(gen) { cur ->
                         cur.copy(
                             deviceName = info.name.takeIf { n -> n.isNotBlank() } ?: cur.deviceName,
-                            bluetoothAddress = targetBtAddr ?: cur.bluetoothAddress,
+                            bluetoothAddress = peerBt ?: cur.bluetoothAddress,
                         )
                     }
                 }
 
                 override fun onSessionActive(session: AirPlaySession) {
-                    if (generation.get() != gen) return
-                    activeSession = session
-                    val wasActive = sessionActive
-                    sessionActive = true
-                    sessionStartedElapsedMs = SystemClock.elapsedRealtime()
-                    synchronized(lock) { cancelRetryLocked() }
+                    val peerBt = currentConnectedBt(targetBtAddr)
                     val initialNight = sessionOptions.nightMode
-                    controlWorker.execute {
-                        runCatching {
-                            val sent = session.setNightMode(initialNight)
-                            Log.i(TAG, "CarPlay 会话建立后同步昼夜模式：nightMode=$initialNight，下发=$sent")
-                        }.onFailure {
-                            Log.w(TAG, "初始化 CarPlay 昼夜模式失败：${it.message}")
+                    val accepted = updateStateIfGen(gen, onMatchLocked = {
+                        activeSession = session
+                        sessionActive = true
+                        if (sessionStartedElapsedMs == 0L) {
+                            sessionStartedElapsedMs = SystemClock.elapsedRealtime()
                         }
-                    }
-                    Log.i(TAG, "CarPlay 会话已激活（${session.host}）")
-                    updateState { cur ->
-                        // 同控制器内二次重连进入 PROJECTING 时递增 attempt，确保 MainActivity 自动切回全屏投屏页。
-                        val nextAttempt = if (!wasActive && cur.phase != ProjectionPhase.PROJECTING) {
-                            cur.attempt + 1
-                        } else {
-                            cur.attempt
-                        }
+                        cancelRetryLocked()
+                    }) { cur ->
+                        val nextAttempt = if (cur.phase != ProjectionPhase.PROJECTING) cur.attempt + 1 else cur.attempt
                         cur.copy(
                             phase = ProjectionPhase.PROJECTING,
                             attempt = nextAttempt,
-                            bluetoothAddress = targetBtAddr ?: cur.bluetoothAddress,
+                            bluetoothAddress = peerBt ?: cur.bluetoothAddress,
                             statusDetail = "CarPlay 投屏中",
                             errorMessage = null,
                             view = ProjectionViewState(
@@ -620,43 +601,64 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                             ),
                         )
                     }
+                    if (!accepted) return
+                    controlWorker.execute {
+                        runCatching {
+                            val sent = session.setNightMode(initialNight)
+                            Log.i(TAG, "CarPlay 会话建立后同步昼夜模式：nightMode=$initialNight，下发=$sent")
+                        }.onFailure {
+                            Log.w(TAG, "初始化 CarPlay 昼夜模式失败：${it.message}")
+                        }
+                    }
+                    Log.i(TAG, "CarPlay 会话已激活（${session.host}）")
                 }
 
                 override fun onVideoFrameRendered(session: AirPlaySession) {
-                    if (generation.get() != gen) return
-                    sessionActive = true
-                    if (!currentState.view.firstFrame || currentState.phase != ProjectionPhase.PROJECTING) {
-                        updateState { cur ->
-                            cur.copy(
-                                phase = ProjectionPhase.PROJECTING,
-                                statusDetail = "CarPlay 投屏中",
-                                view = cur.view.copy(
-                                    videoWidth = videoW,
-                                    videoHeight = videoH,
-                                    firstFrame = true,
-                                    fullScreen = opts.fullScreen,
-                                ),
-                            )
+                    val peerBt = currentConnectedBt(targetBtAddr)
+                    updateStateIfGen(gen, onMatchLocked = {
+                        sessionActive = true
+                        if (sessionStartedElapsedMs == 0L) {
+                            sessionStartedElapsedMs = SystemClock.elapsedRealtime()
                         }
+                    }) { cur ->
+                        if (cur.view.firstFrame && cur.phase == ProjectionPhase.PROJECTING) return@updateStateIfGen cur
+                        val nextAttempt = if (cur.phase != ProjectionPhase.PROJECTING) cur.attempt + 1 else cur.attempt
+                        cur.copy(
+                            phase = ProjectionPhase.PROJECTING,
+                            attempt = nextAttempt,
+                            bluetoothAddress = peerBt ?: cur.bluetoothAddress,
+                            statusDetail = "CarPlay 投屏中",
+                            view = cur.view.copy(
+                                videoWidth = videoW,
+                                videoHeight = videoH,
+                                firstFrame = true,
+                                fullScreen = opts.fullScreen,
+                            ),
+                        )
                     }
                 }
 
                 override fun onSessionEnded(session: AirPlaySession) {
-                    if (generation.get() != gen) return
-                    if (activeSession === session) activeSession = null
-                    val lastedMs = if (sessionStartedElapsedMs > 0L) {
-                        SystemClock.elapsedRealtime() - sessionStartedElapsedMs
-                    } else {
-                        0L
+                    val lastedMs: Long
+                    synchronized(lock) {
+                        if (generation.get() != gen) return
+                        if (activeSession === session) activeSession = null
+                        lastedMs = if (sessionStartedElapsedMs > 0L) {
+                            SystemClock.elapsedRealtime() - sessionStartedElapsedMs
+                        } else {
+                            0L
+                        }
+                        sessionStartedElapsedMs = 0L
+                        sessionActive = false
+                        activeSeekButton = 0
                     }
-                    sessionActive = false
-                    activeSeekButton = 0
                     Log.i(TAG, "CarPlay 会话已结束（持续 ${lastedMs / 1000}s，无线=$wireless）")
                     if (wireless) {
                         if (lastedMs >= CarPlayBackendHelpers.STABLE_SESSION_RESET_MS) {
                             synchronized(lock) { consecutiveRetries = 0 }
                         }
-                        if (prefs.autoReconnect && scheduleWirelessRetry(gen, "iPhone 连接已断开")) {
+                        val allowAutoRetry = prefs.autoReconnect && !sessionOptions.disableInternalAutoReconnect
+                        if (allowAutoRetry && scheduleWirelessRetry(gen, "iPhone 连接已断开")) {
                             return
                         }
                         // 不重连时必须彻底释放热点与互斥锁，绝不永久滞留在假 WAITING 状态锁死 HiCar。
@@ -667,7 +669,7 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                             expectedGen = gen,
                         )
                     } else {
-                        updateState { cur ->
+                        updateStateIfGen(gen) { cur ->
                             cur.copy(
                                 phase = ProjectionPhase.WAITING,
                                 statusDetail = "iPhone 已断开，请重新插拔数据线连接",
@@ -678,10 +680,20 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 }
 
                 override fun onTransportError(message: String) {
-                    if (generation.get() != gen) return
                     val localized = CarPlayBackendHelpers.localizeError(message)
                     Log.w(TAG, "CarPlay 传输异常：$message -> $localized")
-                    updateState { it.copy(errorMessage = localized) }
+                    val isVpnRevoked = "虚拟网卡" in localized || "vpn" in message.lowercase()
+                    if (isVpnRevoked) {
+                        teardownAndTransition(
+                            nextPhase = ProjectionPhase.IDLE,
+                            detail = "虚拟网卡授权已撤销",
+                            error = localized,
+                            awaitIdleAfterTeardown = true,
+                            expectedGen = gen,
+                        )
+                    } else {
+                        updateStateIfGen(gen) { it.copy(errorMessage = localized) }
+                    }
                 }
 
                 override fun onDebugLog(message: String) {
@@ -741,10 +753,10 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
     }
 
     override fun stop() {
-        val gen = generation.incrementAndGet()
-        synchronized(lock) {
+        val gen = synchronized(lock) {
             cancelRetryLocked()
             consecutiveRetries = 0
+            generation.incrementAndGet()
         }
         activeSeekButton = 0
         teardownAndTransition(
@@ -845,18 +857,22 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         videoH: Int,
         wireless: Boolean,
     ) {
-        if (generation.get() != gen) return
         val isTerminal = status is CarPlayStatus.ControlEnded || status is CarPlayStatus.Failed
-        if (isTerminal) {
-            sessionActive = false
-            activeSeekButton = 0
-        } else if (sessionActive) {
-            // AirPlay 会话已进入投屏后，无线 iAP2 隧道交接完成会延后上报 WirelessActive 等中间状态；
-            // 绝不能把已投屏的 PROJECTING 降级回 CONNECTING（否则宿主会把投屏页退回首页造成画面闪退）。
-            Log.d(TAG, "投屏进行中，忽略延后控制阶段状态：${status.javaClass.simpleName}")
-            return
+        synchronized(lock) {
+            if (generation.get() != gen) return
+            if (isTerminal) {
+                sessionActive = false
+                sessionStartedElapsedMs = 0L
+                activeSeekButton = 0
+            } else if (sessionActive) {
+                // AirPlay 会话已进入投屏后，无线 iAP2 隧道交接完成会延后上报 WirelessActive 等中间状态；
+                // 绝不能把已投屏的 PROJECTING 降级回 CONNECTING（否则宿主会把投屏页退回首页造成画面闪退）。
+                Log.d(TAG, "投屏进行中，忽略延后控制阶段状态：${status.javaClass.simpleName}")
+                return
+            }
         }
-        if (status is CarPlayStatus.Failed && wireless && prefs.autoReconnect &&
+        val allowAutoRetry = prefs.autoReconnect && !sessionOptions.disableInternalAutoReconnect
+        if (status is CarPlayStatus.Failed && wireless && allowAutoRetry &&
             CarPlayBackendHelpers.isRecoverableFailure(status.message) &&
             scheduleWirelessRetry(gen, CarPlayBackendHelpers.localizeError(status.message))
         ) {
@@ -875,7 +891,7 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
             )
             return
         }
-        updateState { cur ->
+        updateStateIfGen(gen) { cur ->
             cur.copy(
                 phase = phase,
                 statusDetail = detail,
@@ -891,27 +907,33 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         }
     }
 
-    /** 安排无线 CarPlay 指数退避自动重连；超出最大重试次数返回 false，由调用方彻底落回 IDLE。 */
+    /**
+     * 安排无线 CarPlay 指数退避自动重连：
+     * - 在锁内原子递增代际为 [retryGen]，立刻屏蔽旧控制器后续迟到的 ControlEnded/Failed 回调，
+     *   杜绝状态误落 IDLE 却残留孤儿定时器突破多协议互斥；
+     * - 超出最大重试次数返回 false，由调用方彻底落回 IDLE。
+     */
     private fun scheduleWirelessRetry(expectedGen: Int, reason: String): Boolean {
         val retryIndex: Int
         val delayMs: Long
+        val retryGen: Int
         synchronized(lock) {
             if (generation.get() != expectedGen || !prefs.enabled) return false
             retryIndex = consecutiveRetries
             delayMs = CarPlayBackendHelpers.retryDelayMillis(retryIndex) ?: return false
             consecutiveRetries = retryIndex + 1
+            retryGen = generation.incrementAndGet()
             cancelRetryLocked()
             val sec = (delayMs / 1000L).coerceAtLeast(1L)
             Log.i(TAG, "安排无线 CarPlay 第 ${retryIndex + 1} 次自动重连（${sec}s 后）：$reason")
             retryTask = retryScheduler.schedule({
-                if (generation.get() != expectedGen || !prefs.enabled) return@schedule
+                if (generation.get() != retryGen || !prefs.enabled) return@schedule
                 launchNewGeneration("正在自动重连 CarPlay（第 ${retryIndex + 1} 次）…")
             }, delayMs, TimeUnit.MILLISECONDS)
         }
         val sec = (delayMs / 1000L).coerceAtLeast(1L)
-        // 先彻底释放旧控制器/热点资源，再保持 WAITING 等待退避定时器拉起新代际。
         teardownControllerOnly()
-        updateState { cur ->
+        updateStateIfGen(retryGen) { cur ->
             cur.copy(
                 phase = ProjectionPhase.WAITING,
                 statusDetail = "$reason，${sec} 秒后自动重连（第 ${retryIndex + 1}/${CarPlayBackendHelpers.MAX_AUTO_RETRIES} 次）",
@@ -929,11 +951,12 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
     }
 
     private fun teardownControllerOnly() {
-        activeSession = null
-        sessionActive = false
         val oldController: CarPlayController?
         val oldSink: AndroidMediaSink?
         synchronized(lock) {
+            activeSession = null
+            sessionActive = false
+            sessionStartedElapsedMs = 0L
             oldController = controller
             oldSink = mediaSink
             controller = null
@@ -991,7 +1014,7 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
     /**
      * 释放当前活跃控制器与音视频槽位：
      * - 当 [awaitIdleAfterTeardown] 为 true 且存在需要释放的旧控制器时，先发 `STOPPING`，
-     *   待 `teardownWorker` 完成 `close()` + `awaitClosed(2s)` 后再发出最终 `IDLE`，确保切回 HiCar 零热点/音频冲突。
+     *   待 `teardownWorker` 完成 `close()` + `awaitClosed(2s)` 后再在锁内校验代际并原子发出最终 `IDLE`。
      */
     private fun teardownAndTransition(
         nextPhase: ProjectionPhase,
@@ -1001,20 +1024,24 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         awaitIdleAfterTeardown: Boolean,
         expectedGen: Int,
     ) {
-        activeSession = null
-        sessionActive = false
         val oldController: CarPlayController?
         val oldSink: AndroidMediaSink?
+        val nextAttempt: Int
         synchronized(lock) {
+            if (generation.get() != expectedGen) return
+            if (nextPhase == ProjectionPhase.IDLE) cancelRetryLocked()
+            activeSession = null
+            sessionActive = false
+            sessionStartedElapsedMs = 0L
             oldController = controller
             oldSink = mediaSink
             controller = null
             mediaSink = null
+            nextAttempt = if (nextPhase == ProjectionPhase.PREPARING) currentState.attempt + 1 else currentState.attempt
         }
-        val nextAttempt = if (nextPhase == ProjectionPhase.PREPARING) currentState.attempt + 1 else currentState.attempt
         val hasResources = oldController != null || oldSink != null
         if (awaitIdleAfterTeardown && nextPhase == ProjectionPhase.IDLE && hasResources) {
-            emitState(
+            updateStateIfGen(expectedGen) {
                 ProjectionBackendState(
                     protocolId = PROTOCOL.id,
                     phase = ProjectionPhase.STOPPING,
@@ -1022,28 +1049,26 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                     statusDetail = "正在安全释放 CarPlay 通道…",
                     errorMessage = error,
                     suggestWiredFallback = suggestWired,
-                ),
-            )
+                )
+            }
             teardownWorker.execute {
                 runCatching { oldController?.close() }
                 runCatching { oldController?.awaitClosed(2_000L) }
                 runCatching { oldSink?.close() }
-                if (generation.get() == expectedGen) {
-                    emitState(
-                        ProjectionBackendState(
-                            protocolId = PROTOCOL.id,
-                            phase = ProjectionPhase.IDLE,
-                            attempt = nextAttempt,
-                            statusDetail = detail,
-                            errorMessage = error,
-                            suggestWiredFallback = suggestWired,
-                        ),
+                updateStateIfGen(expectedGen) {
+                    ProjectionBackendState(
+                        protocolId = PROTOCOL.id,
+                        phase = ProjectionPhase.IDLE,
+                        attempt = nextAttempt,
+                        statusDetail = detail,
+                        errorMessage = error,
+                        suggestWiredFallback = suggestWired,
                     )
                 }
             }
             return
         }
-        emitState(
+        updateStateIfGen(expectedGen) {
             ProjectionBackendState(
                 protocolId = PROTOCOL.id,
                 phase = nextPhase,
@@ -1051,8 +1076,8 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 statusDetail = detail,
                 errorMessage = error,
                 suggestWiredFallback = suggestWired,
-            ),
-        )
+            )
+        }
         if (hasResources) {
             teardownWorker.execute {
                 runCatching { oldController?.close() }
@@ -1062,6 +1087,12 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         }
     }
 
+    private fun currentConnectedBt(fallbackTarget: String?): String? {
+        val live = synchronized(lock) { controller?.connectedWirelessBluetoothAddress() }
+        return live?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US) ?: fallbackTarget
+    }
+
+    @SuppressLint("MissingPermission", "HardwareIds")
     private fun readLocalBluetoothMac(context: Context): String? {
         val fromSettings = runCatching {
             Settings.Secure.getString(context.contentResolver, "bluetooth_address")
@@ -1081,6 +1112,27 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         if (mac.isNullOrBlank()) return false
         if (mac == "02:00:00:00:00:00" || mac == "00:00:00:00:00:00") return false
         return MAC_REGEX.matches(mac)
+    }
+
+    /** 锁内原子校验代际并更新状态，彻底消除旧代际回调在并发 stop/start 后倒写脏状态的竞态。 */
+    private fun updateStateIfGen(
+        expectedGen: Int,
+        onMatchLocked: (() -> Unit)? = null,
+        transform: (ProjectionBackendState) -> ProjectionBackendState,
+    ): Boolean {
+        val next: ProjectionBackendState
+        val snapshot: List<(ProjectionBackendState) -> Unit>
+        synchronized(lock) {
+            if (generation.get() != expectedGen) return false
+            onMatchLocked?.invoke()
+            next = transform(currentState)
+            currentState = next
+            snapshot = listeners.toList()
+        }
+        for (listener in snapshot) {
+            runCatching { listener(next) }
+        }
+        return true
     }
 
     private fun updateState(transform: (ProjectionBackendState) -> ProjectionBackendState) {
@@ -1127,7 +1179,10 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 "CarO-CarPlay",
                 "xcertplay",
                 "DiPlay",
+                "DiPlayTrace",
+                "DiPlayWifiScan",
                 "CarPlay",
+                "CarPlayLocation",
                 "AirPlay",
                 "Iap2",
                 "AndroidMediaSink",
@@ -1138,7 +1193,7 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         val PROTOCOL = ProjectionProtocol(
             id = "carplay",
             displayName = "苹果 CarPlay",
-            summary = "可插拔扩展模块：支持 iPhone 无线（Wi-Fi 直连 / 车机热点 / 本地热点 / 共 Wi-Fi）与有线 USB 原生 CarPlay，随时可熔断或切割",
+            summary = "可插拔扩展模块：支持 iPhone 无线（Wi-Fi 直连 / 本地热点）与有线 USB 原生 CarPlay，随时可熔断或切割",
             transports = setOf(ProjectionTransport.WIRELESS, ProjectionTransport.WIRED),
             builtIn = false,
             logProfile = LOG_PROFILE,

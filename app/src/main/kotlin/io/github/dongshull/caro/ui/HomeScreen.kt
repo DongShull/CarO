@@ -119,6 +119,9 @@ internal fun HomeScreen(
     val isSessionActive = wiredState.phase != Phase.IDLE ||
         wireless.phase != WirelessPhase.IDLE ||
         enabledExtensions.any { it.state.isActive }
+    val isAnyProjecting = wiredState.phase == Phase.PROJECTING ||
+        wireless.phase == WirelessPhase.PROJECTING ||
+        enabledExtensions.any { it.state.isProjecting }
 
     BoxWithConstraints(
         Modifier
@@ -155,7 +158,7 @@ internal fun HomeScreen(
                     inlineSwitcher = inlineSwitcher,
                     showBadge = showTopBadge,
                     compactActions = narrowBar,
-                    isSessionActive = isSessionActive,
+                    isSessionActive = isAnyProjecting,
                     onOpenSettings = onOpenSettings,
                     modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
                 )
@@ -179,7 +182,7 @@ internal fun HomeScreen(
 
                 if (dualPane) {
                     HomeMultiDeviceBar(
-                        isAnyProjectionActive = isSessionActive,
+                        isAnyProjectionActive = isAnyProjecting,
                         modifier = Modifier.padding(top = gap),
                     )
                     if (activeExt != null) {
@@ -237,7 +240,7 @@ internal fun HomeScreen(
                             .padding(top = gap, bottom = if (compact) 14.dp else 20.dp),
                         verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
-                        HomeMultiDeviceBar(isAnyProjectionActive = isSessionActive)
+                        HomeMultiDeviceBar(isAnyProjectionActive = isAnyProjecting)
                         if (activeExt != null) {
                             ExtensionHomeBanners(activeExt, onOpenSettings)
                         } else {

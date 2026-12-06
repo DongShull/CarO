@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
     /** 无线连接开始前申请权限；结果回调要在 onCreate 之前注册，所以在构造时创建。 */
     private val wirelessStart = WirelessStartFlow(this) { wireless }
 
+    @android.annotation.SuppressLint("InlinedApi")
     private val extensionPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
             val id = pendingExtensionId ?: return@registerForActivityResult
@@ -123,10 +124,12 @@ class MainActivity : ComponentActivity() {
                 AudioPreferences(this).micPermissionAsked = true
             }
             val denied = results.filterValues { !it }.keys
+            val ext = registry.backend(id)
+            val wirelessMode = ext != null && ext.selectedModeId != "wired_usb"
             val fatalDenied = denied.filter { perm ->
                 perm == Manifest.permission.BLUETOOTH_CONNECT ||
                     perm == Manifest.permission.NEARBY_WIFI_DEVICES ||
-                    perm == Manifest.permission.ACCESS_FINE_LOCATION
+                    (perm == Manifest.permission.ACCESS_FINE_LOCATION && wirelessMode && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
             }
             if (fatalDenied.isNotEmpty()) {
                 pendingExtensionId = null
@@ -490,7 +493,7 @@ class MainActivity : ComponentActivity() {
         if (ext.state.isActive) return
         Log.i(TAG, "$reason：自动切至有线 USB 并启动 ${ext.protocol.displayName}")
         registry.selectExtensionMode(ext.protocol.id, "wired_usb")
-        startExtension(ext.protocol.id)
+        requestStartExtension(ext.protocol.id)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -513,7 +516,7 @@ class MainActivity : ComponentActivity() {
                 val ext = registry.backend(defaultProto)
                 if (ext != null && ext.enabled && ext.credentialsReady) {
                     Log.i(TAG, "开机自动打开：默认协议为 ${ext.protocol.displayName}，自动开始连接")
-                    startExtension(ext.protocol.id)
+                    requestStartExtension(ext.protocol.id)
                     return
                 }
             }

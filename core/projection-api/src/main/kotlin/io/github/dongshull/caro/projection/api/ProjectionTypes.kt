@@ -171,6 +171,7 @@ data class ProjectionSessionOptions(
     val audioNavigationStream: Int = -1,
     val audioNavigationGainDb: Int = 0,
     val audioDelayMillis: Int = 0,
+    val disableInternalAutoReconnect: Boolean = false,
 ) {
     override fun hashCode(): Int {
         var result = widthPx
@@ -191,6 +192,7 @@ data class ProjectionSessionOptions(
         result = 31 * result + audioNavigationStream
         result = 31 * result + audioNavigationGainDb
         result = 31 * result + audioDelayMillis
+        result = 31 * result + if (disableInternalAutoReconnect) 1231 else 1237
         return result
     }
 }

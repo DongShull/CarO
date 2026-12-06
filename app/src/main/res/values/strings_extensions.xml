@@ -5,7 +5,7 @@
     <string name="extensions_runtime_switch_title">启用 %1$s 扩展</string>
     <string name="extensions_runtime_switch_summary">关闭即刻熔断停止并隐藏首页入口，彻底交还车机资源给华为 HiCar</string>
     <string name="extensions_mode_title">连接方式</string>
-    <string name="extensions_mode_summary">可在无线（Wi-Fi 直连 / 车机热点 5GHz / 本地热点 / 共 Wi-Fi）与有线 USB 间切换，下次连接生效</string>
+    <string name="extensions_mode_summary">可在无线（Wi-Fi 直连 / 本地热点）与有线 USB 间切换，下次连接生效</string>
     <string name="extensions_credentials_ready">认证状态：%1$s</string>
     <string name="extensions_credentials_missing">认证未就绪：%1$s</string>
     <string name="extensions_protocol_hicar">华为 HiCar</string>

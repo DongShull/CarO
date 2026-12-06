@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.projection
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
@@ -123,18 +124,39 @@ class ExtensionSessionService : Service() {
         }
     }
 
-    private fun enterForeground(title: String, text: String): Boolean = try {
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(title, text), foregroundType())
-        inForeground = true
-        lastTitle = title
-        lastText = text
-        acquireLocks()
-        true
-    } catch (e: RuntimeException) {
-        Log.e(TAG, "扩展投屏前台服务启动失败：${e.javaClass.simpleName}：${e.message}", e)
-        leaving = true
-        stopSelf()
-        false
+    private fun enterForeground(title: String, text: String): Boolean {
+        val notification = buildNotification(title, text)
+        val fullType = foregroundType()
+        return try {
+            try {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fullType)
+            } catch (e: SecurityException) {
+                // Android 14+ 后台拉起 FGS 不允许附带 MICROPHONE/LOCATION，立即降级为 CONNECTED_DEVICE 保活，杜绝崩溃。
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    fullType != ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                ) {
+                    Log.w(TAG, "前台服务附带麦克风/定位类型被系统拒绝，降级为 connectedDevice 保活：${e.message}")
+                    ServiceCompat.startForeground(
+                        this,
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                    )
+                } else {
+                    throw e
+                }
+            }
+            inForeground = true
+            lastTitle = title
+            lastText = text
+            acquireLocks()
+            true
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "扩展投屏前台服务启动失败：${e.javaClass.simpleName}：${e.message}", e)
+            leaving = true
+            stopSelf()
+            false
+        }
     }
 
     private fun leave() {
@@ -189,9 +211,11 @@ class ExtensionSessionService : Service() {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
-            .setContentIntent(AppIntents.openMain(this))
+            .setContentIntent(AppIntents.openApp(this))
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, "断开", stopPending)
             .build()
     }
@@ -230,6 +254,7 @@ class ExtensionSessionService : Service() {
         }
     }
 
+    @SuppressLint("WakelockTimeout")
     private fun acquireLocks() {
         runCatching { if (wakeLock?.isHeld == false) wakeLock?.acquire() }
         runCatching { if (wifiLock?.isHeld == false) wifiLock?.acquire() }

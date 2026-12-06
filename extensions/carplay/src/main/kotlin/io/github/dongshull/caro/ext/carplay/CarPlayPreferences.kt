@@ -63,9 +63,7 @@ internal class CarPlayPreferences(context: Context) {
         private const val KEY_AUTO_APPEARANCE = "auto_appearance"
 
         const val MODE_WIRELESS_P2P = "wireless_p2p"
-        const val MODE_WIRELESS_CAR_HOTSPOT = "wireless_car_hotspot"
         const val MODE_WIRELESS_LOH = "wireless_loh"
-        const val MODE_WIRELESS_EXISTING_WIFI = "wireless_existing_wifi"
         const val MODE_WIRED_USB = "wired_usb"
 
         val MODES: List<ProjectionModeOption> = listOf(
@@ -75,19 +73,9 @@ internal class CarPlayPreferences(context: Context) {
                 description = "推荐：蓝牙握手 + 车机 Wi-Fi 直连热点，无需手动配密码",
             ),
             ProjectionModeOption(
-                id = MODE_WIRELESS_CAR_HOTSPOT,
-                label = "无线（车机热点 5GHz）",
-                description = "稳定备选：使用车机自带 5GHz 热点承载无线 CarPlay，抗干扰更强",
-            ),
-            ProjectionModeOption(
                 id = MODE_WIRELESS_LOH,
                 label = "无线（本地热点）",
                 description = "备选：由车机系统创建临时本地热点（需 Android 8+）",
-            ),
-            ProjectionModeOption(
-                id = MODE_WIRELESS_EXISTING_WIFI,
-                label = "无线（同一 Wi-Fi）",
-                description = "高级：车机与 iPhone 同连一个 5GHz 路由器或随身 Wi-Fi 时使用",
             ),
             ProjectionModeOption(
                 id = MODE_WIRED_USB,
