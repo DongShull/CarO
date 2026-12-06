@@ -1088,8 +1088,8 @@ class VideoDecoder @JvmOverloads constructor(
         if (tier <= TIER_STANDARD) {
             format.setInteger(MediaFormat.KEY_PRIORITY, 0) // 0 = 实时
             if (fpsHint > 0) {
-                // 声明高于目标帧率的工作频率（按硬件能力封顶），促使解码器时钟升频降低单帧解码延迟。
-                val desired = maxOf(fpsHint * 2, MIN_OPERATING_RATE_FPS)
+                // 声明 1.5 倍目标帧率的工作频率（下限 60fps、按硬件能力封顶），兼顾低解码延迟与控温降耗（避免 30/60fps 常态锁 120fps 发热）。
+                val desired = maxOf((fpsHint * 3 + 1) / 2, MIN_OPERATING_RATE_FPS)
                 val cap = candidate?.maxOperatingRate ?: 0
                 val operatingRate = if (cap >= fpsHint) minOf(desired, cap) else fpsHint
                 format.setInteger(MediaFormat.KEY_OPERATING_RATE, operatingRate)
@@ -1464,7 +1464,7 @@ class VideoDecoder @JvmOverloads constructor(
         const val MAX_INPUT_SIZE = 16 * 1024 * 1024
 
         const val PLACEHOLDER_IMAGES = 2
-        const val MIN_OPERATING_RATE_FPS = 120
+        const val MIN_OPERATING_RATE_FPS = 60
         const val SURFACE_DESTROY_WAIT_MS = 500L
 
         /** 每个新解码器头几帧打一行「到达后等了多久才送进去」。 */

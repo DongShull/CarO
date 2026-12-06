@@ -71,8 +71,8 @@ class UsbSocketRunner(
         val stopGraceMillis: Long = 3_000,
         val threadName: String = "openhc-usb-stack",
         val log: (String) -> Unit = {},
-        /** 没有定时任务时协议线程多久醒一次（毫秒）。 */
-        val idlePollMillis: Long = 20,
+        /** 没有定时任务时协议线程多久醒一次（毫秒）：活跃帧与提交任务均立即唤醒，空闲放宽至 150ms 减少无意义空转。 */
+        val idlePollMillis: Long = 150,
         /** 主动连接的超时（毫秒）。 */
         val connectTimeoutMillis: Long = 5_000,
         /** USB 读超时（毫秒）。 */
@@ -214,10 +214,11 @@ class UsbSocketRunner(
         sender.start()
     }
 
-    /** 请求结束会话（非阻塞）。 */
+    /** 请求结束会话（非阻塞）：向协议线程与发送线程同时投递停止毒丸，零轮询立刻唤醒退出。 */
     fun stop() {
         running.set(false)
         inboundFrames.add(Frame(STOP_MARKER, 0))
+        outboundBlocks.offer(SEND_STOP_SENTINEL)
     }
 
     /**
@@ -249,7 +250,7 @@ class UsbSocketRunner(
                 Thread.currentThread().interrupt()
             }
         }
-        // 发送线程用 200ms 轮询等队列，running=false 之后最多再跑一轮就退出。
+        // 发送线程阻塞等待队列并由停止毒丸立即唤醒退出（零空闲轮询）。
         sendThread?.let { thread ->
             try {
                 thread.join(options.stopGraceMillis)
@@ -615,12 +616,14 @@ class UsbSocketRunner(
      * 单独一条线程的意义见 [sendEthernetFrame]：`bulkTransfer` 是同步的，不能占着协议线程。
      */
     private fun sendLoop() {
+        io.github.gcbond.openhc.platform.media.ThreadBoost.boostSecondaryTier("${options.threadName}-tx")
         while (running.get()) {
             val block = try {
-                outboundBlocks.poll(200, TimeUnit.MILLISECONDS)
+                outboundBlocks.take()
             } catch (e: InterruptedException) {
                 return
-            } ?: continue
+            }
+            if (block === SEND_STOP_SENTINEL || !running.get()) return
             val ok = try {
                 link.send(block, block.size, SEND_TIMEOUT_MILLIS)
             } catch (e: Exception) {
@@ -766,5 +769,8 @@ class UsbSocketRunner(
 
         /** 结束标记：一个长度为 0 的"帧"。 */
         private val STOP_MARKER = ByteArray(0)
+
+        /** 发送队列停止毒丸：用于阻塞 take() 零轮询即时唤醒退出。 */
+        private val SEND_STOP_SENTINEL = ByteArray(0)
     }
 }

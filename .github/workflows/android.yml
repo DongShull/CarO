@@ -515,7 +515,19 @@ jobs:
             REQ_ASSETS+=("$DBG_NAME")
           fi
 
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${UPLOAD_FILES[@]}"
+          UPLOAD_OK=0
+          for attempt in 1 2 3; do
+            if gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${UPLOAD_FILES[@]}"; then
+              UPLOAD_OK=1
+              break
+            fi
+            echo "::warning::第 ${attempt}/3 次上传 Release 附件失败，准备退避重试…"
+            sleep $((attempt * 5))
+          done
+          if [ "$UPLOAD_OK" -ne 1 ]; then
+            echo "::error::连续 3 次上传 Release 附件失败，中止转正"
+            exit 1
+          fi
 
           ASSETS=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
           for req in "${REQ_ASSETS[@]}"; do

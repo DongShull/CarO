@@ -499,6 +499,7 @@ class ConnectionController(context: Context) {
         val bitrateController = CongestionBitrateController(
             config.display.bitrate ?: CongestionBitrateController.DEFAULT_FULL_BITRATE_BPS,
         )
+        val videoActivity = io.github.gcbond.openhc.platform.media.VideoActivityDetector()
 
         /** 统一把任务投到当前真正在跑的协议执行器（TUN → runner，免 VPN → usbRunner）。 */
         fun post(task: (Long) -> List<SessionOutput>) {
@@ -604,6 +605,9 @@ class ConnectionController(context: Context) {
             val current = inputTarget ?: return
             if (current.id != attemptId || current.tearingDown || current.finished) return
             val panoActive = panoramaMonitor.isPanoramaActive()
+            current.videoActivity.onStats(stats.inputFps)?.let { active ->
+                current.audio.onVideoActive(active)
+            }
             val decision = current.bitrateController.onStats(
                 inputFps = stats.inputFps,
                 waitingForInput = stats.waitingForInput,
@@ -676,7 +680,10 @@ class ConnectionController(context: Context) {
                     appInst.bydClusterSong.onMetadata(event.title, event.artist, event.playing)
                 }
             }
-            SessionEvent.ProjectionPaused -> CarHome.onProjectionPaused("有线 #${current.id}")
+            SessionEvent.ProjectionPaused -> {
+                CarHome.onProjectionPaused("有线 #${current.id}")
+                current.videoActivity.onPaused()?.let { active -> current.audio.onVideoActive(active) }
+            }
             is SessionEvent.Ended -> if (current.tearingDown) maybeFinish(current) else teardown(current)
             else -> Unit
         }
@@ -803,19 +810,32 @@ class ConnectionController(context: Context) {
         current.tearingDown = true
         current.inputReady = false
         MediaKeys.gone(current.keys)
+        // 0. 立即解绑并并行关闭视频解码器（不再干等协议执行器最多 3 秒超时后才释放解码器，缩短重连黑屏时间）。
+        val decoder = synchronized(current.decoderLock) {
+            current.sink.target = null
+            mutableDecoder.value = null
+            current.videoDecoder.also { current.videoDecoder = null }
+        }
+        val decoderCloseThread = decoder?.let { d ->
+            Thread({ runCatching { d.close() } }, "OpenHC-DecoderClose-${current.id}").apply {
+                isDaemon = true
+                start()
+            }
+        }
         // 1. 协议层：链路还在时 TEARDOWN 才发得出去；会话已经结束时立即返回，否则最多阻塞几秒。
         current.usbRunner?.close()
         current.runner.close()
         // 声音：执行器已经停了，不会再有音频回调。
         current.audio.close()
         current.mic.close()
-        // 2. 解码器：执行器停了就不会再有帧送进来；关闭超时、强行放弃时协议线程可能还在建，见 [Attempt.decoderLock]。
-        val decoder = synchronized(current.decoderLock) {
+        // 兜底：若关闭超时期间协议线程刚建了新解码器，再收一次；并等待并行关闭线程收尾。
+        val lateDecoder = synchronized(current.decoderLock) {
             current.sink.target = null
             mutableDecoder.value = null
             current.videoDecoder.also { current.videoDecoder = null }
         }
-        decoder?.close()
+        lateDecoder?.close()
+        decoderCloseThread?.let { runCatching { it.join(1_500L) } }
         // 3. 有线链路：稍等一下，让 TEARDOWN 和关连接的包经 TUN、USB 发到手机，再停。
         val wired = current.wired
         if (wired != null && !current.wiredEnded) {
@@ -1019,7 +1039,8 @@ class ConnectionController(context: Context) {
 
         /** 手机要连续拔下这么久，才自动开始下一次连接。 */
         private const val REPLUG_ABSENT_MS = 5_000L
-        private const val GATE_POLL_MS = 500L
+        /** 结合插线系统广播即时响应，拔线闸门兜底轮询放宽至 2 秒以减少空闲 binder 唤醒。 */
+        private const val GATE_POLL_MS = 2_000L
 
         private const val FOREGROUND_FAILED = "前台服务启动失败"
 

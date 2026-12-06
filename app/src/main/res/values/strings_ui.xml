@@ -18,7 +18,9 @@
 
     <!-- 设置页：分组名与分段选择里的短选项 -->
     <string name="settings_group_picture">画面</string>
-    <string name="settings_group_connection">连接方式</string>
+    <string name="settings_group_connection">连接</string>
+    <string name="settings_group_automation">自动化</string>
+    <string name="settings_group_byd">比亚迪功能</string>
     <string name="settings_group_audio_debug">声音调试</string>
     <string name="settings_choice_auto">自动</string>
     <string name="settings_audio_codec_pcm_short">PCM</string>
@@ -89,6 +91,14 @@
     <string name="settings_subtitle_picture">清晰度、帧率、全屏显示与投屏界面缩放</string>
     <string name="settings_subtitle_connection">无线网络方式、蓝牙地址与数据线优先策略</string>
     <string name="settings_subtitle_startup">车机开机自启、后台放行与自动回连设置</string>
+    <string name="settings_subtitle_automation">蓝牙自动连手机、静默运行、开机自启与后台放行</string>
+    <string name="settings_subtitle_byd">原车仪表歌名、投屏停用高德、来电浮窗屏蔽等车机深度增强</string>
+    <string name="settings_auth_banner_title">存在待完成的系统授权</string>
+    <string name="settings_auth_banner_a11y_disabled">方向盘无障碍服务未开启，按键转发与蓝牙静默将不可用</string>
+    <string name="settings_auth_banner_a11y_stale">方向盘无障碍处于假启用（未绑定），需在无障碍开关中关闭后重开</string>
+    <string name="settings_auth_banner_overlay_missing">缺少悬浮窗权限，开机自启与蓝牙自动连接无法把投屏拉起到前台</string>
+    <string name="settings_auth_banner_bt_missing">缺少蓝牙/附近设备权限，无线自动回连暂不可用</string>
+    <string name="settings_auth_banner_go_fix">前往处理</string>
     <string name="settings_subtitle_audio">车机扬声器传输编码、声道分流与麦克风</string>
     <string name="settings_subtitle_keys">方向盘按键与媒体控制映射</string>
     <string name="settings_subtitle_diagnostics">导出诊断报告与查看车机实时运行日志</string>
@@ -199,7 +209,7 @@
     <string name="settings_byd_song_ready">已通过网络 ADB 验证，播放音乐时自动同步至仪表盘。</string>
     <string name="settings_byd_amap_yield_title">投屏时停用车机高德</string>
     <string name="settings_byd_amap_yield_summary">HiCar / CarPlay 认证就绪后静默停用高德车机版，减少导航播报与资源抢占（需网络 ADB）</string>
-    <string name="settings_byd_amap_yield_hint">复用本应用本机网络 ADB（127.0.0.1:5555）执行 pm disable-user，仅作用于车机高德（com.autonavi.amapauto），严格保护原车「你好小迪」语音组件不作改动；若高德原本已停用则自动跳过，不会破坏原状态；未授权时静默跳过，绝不阻塞投屏。</string>
+    <string name="settings_byd_amap_yield_hint">复用本应用本机网络 ADB（127.0.0.1:5555）执行 pm disable-user，仅作用于车机高德（com.autonavi.amapauto），严格保护原车「你好小迪」语音组件不作改动；若高德原本已停用则自动跳过，不会破坏原状态；未授权时静默跳过，绝不阻塞投屏。卸载或清除 CarO 应用数据前请先确认高德已恢复可用。</string>
     <string name="settings_byd_amap_yield_currently_disabled">当前已由 CarO 临时停用：%1$s（退出投屏或关闭 CarO 时将自动恢复）</string>
     <string name="settings_byd_amap_restore_title">投屏结束时恢复高德</string>
     <string name="settings_byd_amap_restore_summary">投屏断开、应用被划掉或异常退出重启时自动恢复 CarO 停用的高德</string>

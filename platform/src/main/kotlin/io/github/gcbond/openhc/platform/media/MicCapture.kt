@@ -259,7 +259,7 @@ class MicCapture(
     }
 
     private fun loop(rec: AudioRecord, captureRate: Int) {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        ThreadBoost.boostSecondaryTier("OpenHC-MicCapture")
         val inputFrames = captureRate / CHUNKS_PER_SECOND
         val input = ShortArray(inputFrames)
         val resampler = if (captureRate != format.sampleRate) PcmResampler(captureRate, format.sampleRate) else null

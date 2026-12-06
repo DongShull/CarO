@@ -89,8 +89,12 @@ internal fun SettingsScreen(
 ) {
     val wireless = rememberWirelessSettingsState()
     val context = androidx.compose.ui.platform.LocalContext.current
-    val hasExtensions = remember(context) {
-        (context.applicationContext as OpenHcApp).projectionRegistry.hasExtensions
+    val app = context.applicationContext as OpenHcApp
+    val hasExtensions = remember(context) { app.projectionRegistry.hasExtensions }
+    val showBydCategory = remember(context) {
+        io.github.gcbond.openhc.update.AppUpdater.isBydHeadUnit(context) ||
+            app.bydCallPopup.isDeviceCandidate() ||
+            app.bydAppYield.isAnyTargetInstalled()
     }
     BoxWithConstraints(
         Modifier
@@ -101,7 +105,7 @@ internal fun SettingsScreen(
         val compact = maxHeight < Dimens.CompactHeight
         val rail = maxWidth >= RAIL_MIN
         val narrowBack = maxWidth < 460.dp
-        var selected by rememberSaveable { mutableStateOf(SettingsCategory.PICTURE) }
+        var selected by rememberSaveable { mutableStateOf(SettingsCategory.CONNECTION) }
         val detailScroll = rememberScrollState()
         LaunchedEffect(selected) {
             detailScroll.scrollTo(0)
@@ -118,6 +122,7 @@ internal fun SettingsScreen(
                         onBack = onBack,
                         compact = compact,
                         hasExtensions = hasExtensions,
+                        showBydCategory = showBydCategory,
                     )
                     BoxWithConstraints(
                         Modifier
@@ -144,7 +149,12 @@ internal fun SettingsScreen(
                             ) {
                                 // ThemeToggle 固定在 AnimatedContent 之外，切分类时不闪烁。
                                 DetailHeader(selected, compact)
-                                Spacer(Modifier.size(if (compact) 14.dp else 18.dp))
+                                Spacer(Modifier.size(if (compact) 12.dp else 16.dp))
+                                SettingsAuthStatusBanner(
+                                    wireless = wireless,
+                                    onJumpAutomation = { selected = SettingsCategory.AUTOMATION },
+                                    modifier = Modifier.padding(bottom = if (compact) 10.dp else 14.dp),
+                                )
                                 AnimatedContent(
                                     targetState = selected,
                                     modifier = Modifier.fillMaxWidth(),
@@ -190,7 +200,7 @@ internal fun SettingsScreen(
                             .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        for (category in SettingsCategory.visibleEntries(hasExtensions)) {
+                        for (category in SettingsCategory.visibleEntries(hasExtensions, showBydCategory)) {
                             CompactCategoryPill(
                                 category = category,
                                 selected = category == selected,
@@ -207,6 +217,10 @@ internal fun SettingsScreen(
                             .padding(top = if (compact) 12.dp else 16.dp, bottom = if (compact) 14.dp else 20.dp),
                         verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
                     ) {
+                        SettingsAuthStatusBanner(
+                            wireless = wireless,
+                            onJumpAutomation = { selected = SettingsCategory.AUTOMATION },
+                        )
                         val subtitleText = if (selected == SettingsCategory.CREDITS) {
                             stringResource(selected.subtitle)
                         } else {
@@ -242,6 +256,7 @@ private fun SettingsSidebar(
     onBack: () -> Unit,
     compact: Boolean,
     hasExtensions: Boolean,
+    showBydCategory: Boolean,
 ) {
     val backInteraction = remember { MutableInteractionSource() }
     Column(
@@ -301,7 +316,7 @@ private fun SettingsSidebar(
                 .selectableGroup(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (category in SettingsCategory.visibleEntries(hasExtensions)) {
+            for (category in SettingsCategory.visibleEntries(hasExtensions, showBydCategory)) {
                 NavItem(category, category == selected) { onSelect(category) }
             }
         }
@@ -361,21 +376,23 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
     }
 }
 
-/** 设置的分类：左边目录的一项，对应一个分组。 */
+/** 设置的分类：按车机高频心智模型重组，比亚迪深度特色功能与自动化策略各自独立成组。 */
 private enum class SettingsCategory(val label: Int, val subtitle: Int) {
-    PICTURE(R.string.settings_group_picture, R.string.settings_subtitle_picture),
     CONNECTION(R.string.settings_group_connection, R.string.settings_subtitle_connection),
-    STARTUP(R.string.settings_boot_title, R.string.settings_subtitle_startup),
-    AUDIO(R.string.settings_audio, R.string.settings_subtitle_audio),
+    AUTOMATION(R.string.settings_group_automation, R.string.settings_subtitle_automation),
+    BYD_FEATURES(R.string.settings_group_byd, R.string.settings_subtitle_byd),
     KEYS(R.string.settings_media_keys, R.string.settings_subtitle_keys),
+    AUDIO(R.string.settings_audio, R.string.settings_subtitle_audio),
+    PICTURE(R.string.settings_group_picture, R.string.settings_subtitle_picture),
     EXTENSIONS(R.string.settings_group_extensions, R.string.settings_subtitle_extensions),
     DIAGNOSTICS(R.string.settings_group_diagnostics, R.string.settings_subtitle_diagnostics),
     CREDITS(CreditsPageFeature.labelRes, CreditsPageFeature.subtitleRes),
     ;
 
     companion object {
-        fun visibleEntries(hasExtensions: Boolean): List<SettingsCategory> = values().filter { category ->
+        fun visibleEntries(hasExtensions: Boolean, showBydCategory: Boolean): List<SettingsCategory> = values().filter { category ->
             when (category) {
+                BYD_FEATURES -> showBydCategory
                 EXTENSIONS -> hasExtensions
                 CREDITS -> CreditsPageFeature.ENABLED
                 else -> true
@@ -385,11 +402,12 @@ private enum class SettingsCategory(val label: Int, val subtitle: Int) {
 }
 
 private fun SettingsCategory.glyph(): ImageVector = when (this) {
-    SettingsCategory.PICTURE -> Glyphs.Monitor
     SettingsCategory.CONNECTION -> Glyphs.Wifi
-    SettingsCategory.STARTUP -> Glyphs.Power
-    SettingsCategory.AUDIO -> Glyphs.Speaker
+    SettingsCategory.AUTOMATION -> Glyphs.AutoLink
+    SettingsCategory.BYD_FEATURES -> Glyphs.Gear
     SettingsCategory.KEYS -> Glyphs.Wheel
+    SettingsCategory.AUDIO -> Glyphs.Speaker
+    SettingsCategory.PICTURE -> Glyphs.Monitor
     SettingsCategory.EXTENSIONS -> Glyphs.CarLink
     SettingsCategory.DIAGNOSTICS -> Glyphs.Document
     SettingsCategory.CREDITS -> Glyphs.Heart
@@ -405,7 +423,6 @@ private fun CategoryContent(
     wireless: WirelessSettingsState,
 ) {
     when (category) {
-        SettingsCategory.PICTURE -> PictureSettingsSection(settings, screen)
         SettingsCategory.CONNECTION -> SettingsGroup(stringResource(R.string.settings_group_connection)) {
             WiredOnlySetting(wireless)
             WirelessModeSetting(wireless)
@@ -413,6 +430,7 @@ private fun CategoryContent(
             if (systemBluetoothAddress == null) {
                 BluetoothAddressSection(settings, null)
             }
+            // 高级折叠区仅保留低频谨慎项；比亚迪深度功能已提级至独立一级分组。
             ExpandableAdvancedSection(
                 title = stringResource(R.string.settings_connection_advanced_title),
                 summary = stringResource(R.string.settings_connection_advanced_summary),
@@ -422,12 +440,9 @@ private fun CategoryContent(
                     BluetoothAddressSection(settings, systemBluetoothAddress)
                 }
                 RestoreWifiSetting()
-                BydAmapYieldSetting(settings)
-                BydCallPopupSetting(settings)
-                BydClusterSongSetting(settings)
             }
         }
-        SettingsCategory.STARTUP -> {
+        SettingsCategory.AUTOMATION -> {
             var bootSyncKey by remember { mutableStateOf(0) }
             BootStartSettingsSection(
                 autoConnect = (wireless.connectOnBluetooth || wireless.bluetoothSilentMode) && !wireless.wiredOnly,
@@ -438,8 +453,14 @@ private fun CategoryContent(
                 BluetoothSilentSetting(wireless) { bootSyncKey++ }
             }
         }
-        SettingsCategory.AUDIO -> AudioSettingsSection()
+        SettingsCategory.BYD_FEATURES -> SettingsGroup(stringResource(R.string.settings_group_byd)) {
+            BydClusterSongSetting(settings)
+            BydAmapYieldSetting(settings)
+            BydCallPopupSetting(settings)
+        }
         SettingsCategory.KEYS -> MediaKeySettingsSection()
+        SettingsCategory.AUDIO -> AudioSettingsSection()
+        SettingsCategory.PICTURE -> PictureSettingsSection(settings, screen)
         SettingsCategory.EXTENSIONS -> ExtensionsSettingsSection()
         SettingsCategory.DIAGNOSTICS -> DiagnosticsSettingsSection()
         SettingsCategory.CREDITS -> CreditsPageFeature.Content()

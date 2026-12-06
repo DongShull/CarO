@@ -1,0 +1,191 @@
+package io.github.gcbond.openhc.ui
+
+import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.input.CaroWheelKeyService
+import io.github.gcbond.openhc.settings.MediaKeyPreferences
+import io.github.gcbond.openhc.startup.BootStart
+import io.github.gcbond.openhc.startup.BootStartPolicy
+import io.github.gcbond.openhc.wireless.WirelessPermissions
+
+/**
+ * 设置页顶部统一授权状态横幅：
+ * 聚合检测「方向盘无障碍（真实 Bound）」「悬浮窗权限」「无线蓝牙/附近设备权限」三类核心授权；
+ * 仅在有实际缺失项时弹出醒目黄色提醒并提供一键直达修复入口，全部就绪时自动隐身零噪声。
+ */
+@Composable
+internal fun SettingsAuthStatusBanner(
+    wireless: WirelessSettingsState,
+    onJumpAutomation: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val compact = LocalCompact.current
+    val a11yConnected by CaroWheelKeyService.connected.collectAsState()
+    var refreshTick by remember { mutableStateOf(0) }
+
+    DisposableEffect(context) {
+        val owner = findLifecycleOwner(context)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
+
+    val a11yState = remember(context, a11yConnected, refreshTick) {
+        CaroWheelKeyService.queryBindState(context)
+    }
+    val keyPrefs = remember(context, refreshTick) { MediaKeyPreferences(context) }
+    val needsA11y = keyPrefs.enabled || keyPrefs.voiceKeysEnabled || keyPrefs.callKeysEnabled ||
+        keyPrefs.blockCarVoiceDuringProjection || wireless.bluetoothSilentMode
+    val a11yMissing = needsA11y && a11yState != CaroWheelKeyService.BindState.BOUND
+
+    val needsOverlay = !wireless.wiredOnly &&
+        (BootStart.isEnabled(context) || wireless.connectOnBluetooth || wireless.bluetoothSilentMode) &&
+        BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT)
+    val overlayMissing = remember(context, needsOverlay, refreshTick) {
+        needsOverlay && !BootStart.canDrawOverlays(context)
+    }
+
+    val btPermsMissing = remember(context, wireless.wiredOnly, refreshTick) {
+        !wireless.wiredOnly && WirelessPermissions.missing(Build.VERSION.SDK_INT) { perm ->
+            ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+        }.isNotEmpty()
+    }
+
+    if (!a11yMissing && !overlayMissing && !btPermsMissing) return
+
+    val noPageTip = stringResource(R.string.settings_boot_no_settings_page)
+    val noA11yTip = stringResource(R.string.settings_boot_a11y_manual_tip)
+    val shape = RoundedCornerShape(14.dp)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Palette.WarnBackground)
+            .border(1.dp, Palette.WarnBorder, shape)
+            .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 10.dp else 14.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Glyphs.Alert,
+                contentDescription = null,
+                tint = Palette.Warn,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.settings_auth_banner_title),
+                style = UiType.rowTitle(compact),
+                color = Palette.Warn,
+            )
+        }
+        if (a11yMissing) {
+            AuthIssueRow(
+                text = stringResource(
+                    if (a11yState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND) {
+                        R.string.settings_auth_banner_a11y_stale
+                    } else {
+                        R.string.settings_auth_banner_a11y_disabled
+                    },
+                ),
+                actionText = stringResource(R.string.settings_boot_a11y_action),
+                compact = compact,
+                onClick = {
+                    if (!CaroWheelKeyService.openAccessibilitySettings(context)) {
+                        Toast.makeText(context, noA11yTip, Toast.LENGTH_LONG).show()
+                    }
+                },
+            )
+        }
+        if (overlayMissing) {
+            AuthIssueRow(
+                text = stringResource(R.string.settings_auth_banner_overlay_missing),
+                actionText = stringResource(R.string.settings_boot_overlay_action),
+                compact = compact,
+                onClick = {
+                    val opened = listOf(BootStart.overlaySettingsIntent(context), BootStart.appDetailsIntent(context)).any { intent ->
+                        try {
+                            context.startActivity(intent)
+                            true
+                        } catch (_: ActivityNotFoundException) {
+                            false
+                        } catch (_: SecurityException) {
+                            false
+                        }
+                    }
+                    if (!opened) Toast.makeText(context, noPageTip, Toast.LENGTH_LONG).show()
+                },
+            )
+        }
+        if (btPermsMissing) {
+            AuthIssueRow(
+                text = stringResource(R.string.settings_auth_banner_bt_missing),
+                actionText = stringResource(R.string.settings_auth_banner_go_fix),
+                compact = compact,
+                onClick = onJumpAutomation,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthIssueRow(
+    text: String,
+    actionText: String,
+    compact: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = text,
+            style = UiType.rowSummary(compact),
+            color = Palette.Text,
+            modifier = Modifier.weight(1f),
+        )
+        ActionButton(
+            text = actionText,
+            kind = ActionKind.PRIMARY,
+            onClick = onClick,
+        )
+    }
+}

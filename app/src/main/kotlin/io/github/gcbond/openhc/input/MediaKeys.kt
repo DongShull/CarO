@@ -100,21 +100,22 @@ object MediaKeys {
     /** 这次连接可以发键了（HiCar 接受 PLAY，或 CarPlay 进入投屏态）。 */
     fun ready(context: Context, target: Target) {
         val app = context.applicationContext ?: context
-        val prefs = MediaKeyPreferences(app)
-        val musicOn = prefs.enabled
-        val voiceOn = prefs.voiceKeysEnabled
-        val doubleVoice = prefs.doublePressVoice
-        val voiceLongOnly = prefs.voiceLongPressOnly
-        val blockCarVoice = prefs.blockCarVoiceDuringProjection
-        val callOn = prefs.callKeysEnabled
-        val bindings = prefs.customBindings()
         main.post {
             if (target.retired) return@post
             appContext = app
             this.target?.takeIf { it !== target }?.let {
                 Log.w(TAG, "上一个连接（${it.label}）没报结束，按已结束处理")
+                cancelPendingVoice()
                 forwarder.ready = false
             }
+            val prefs = MediaKeyPreferences(app)
+            val musicOn = prefs.enabled
+            val voiceOn = prefs.voiceKeysEnabled
+            val doubleVoice = prefs.doublePressVoice
+            val voiceLongOnly = prefs.voiceLongPressOnly
+            val blockCarVoice = prefs.blockCarVoiceDuringProjection
+            val callOn = prefs.callKeysEnabled
+            val bindings = prefs.customBindings()
             this.target = target
             target.keysReady = true
             applyForwarderSettings(musicOn, voiceOn, doubleVoice, voiceLongOnly, blockCarVoice, callOn, bindings)
@@ -131,15 +132,16 @@ object MediaKeys {
 
     /** 设置页实时切换开关或学习新按键后同步给当前转发器（立即生效，无需重连）。 */
     fun syncPreferences(context: Context) {
-        val prefs = MediaKeyPreferences(context.applicationContext ?: context)
-        val musicOn = prefs.enabled
-        val voiceOn = prefs.voiceKeysEnabled
-        val doubleVoice = prefs.doublePressVoice
-        val voiceLongOnly = prefs.voiceLongPressOnly
-        val blockCarVoice = prefs.blockCarVoiceDuringProjection
-        val callOn = prefs.callKeysEnabled
-        val bindings = prefs.customBindings()
+        val app = context.applicationContext ?: context
         main.post {
+            val prefs = MediaKeyPreferences(app)
+            val musicOn = prefs.enabled
+            val voiceOn = prefs.voiceKeysEnabled
+            val doubleVoice = prefs.doublePressVoice
+            val voiceLongOnly = prefs.voiceLongPressOnly
+            val blockCarVoice = prefs.blockCarVoiceDuringProjection
+            val callOn = prefs.callKeysEnabled
+            val bindings = prefs.customBindings()
             applyForwarderSettings(musicOn, voiceOn, doubleVoice, voiceLongOnly, blockCarVoice, callOn, bindings)
             Log.i(
                 TAG,
@@ -160,6 +162,7 @@ object MediaKeys {
         callOn: Boolean,
         bindings: Map<WheelAction, WheelKey>,
     ) {
+        if (!voiceOn || !doubleVoice) cancelPendingVoice()
         forwarder.mediaKeysEnabled = musicOn
         forwarder.voiceKeysEnabled = voiceOn
         forwarder.doublePressVoice = doubleVoice
@@ -167,6 +170,11 @@ object MediaKeys {
         forwarder.blockCarVoiceDuringProjection = blockCarVoice
         forwarder.callKeysEnabled = callOn
         forwarder.customBindings = bindings
+    }
+
+    private fun cancelPendingVoice() {
+        pendingVoiceRunnable?.let(main::removeCallbacks)
+        pendingVoiceRunnable = null
     }
 
     /** 连接收尾：不再转键，关掉媒体按钮会话。可重复调用。 */
@@ -321,7 +329,7 @@ object MediaKeys {
         val task = Runnable {
             pendingVoiceRunnable = null
             val current = target ?: return@Runnable
-            if (!forwarder.ready || !forwarder.voiceKeysEnabled) return@Runnable
+            if (!forwarder.ready || !forwarder.voiceKeysEnabled || !forwarder.doublePressVoice) return@Runnable
             val dedicatedWake = current.wakeVoice
             if (dedicatedWake != null) {
                 Log.i(TAG, "双击语音键延迟到点，发送 HiCar 专用语音指令唤醒小艺（${current.label}）")

@@ -374,13 +374,15 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
     var bindState by remember(context, serviceBound) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
     var returnedFromA11y by remember { mutableStateOf(false) }
 
-    // 从系统无障碍开关页返回时短时轮询复核真实 Bound 状态（Enabled ≠ Bound）。
+    // 从系统无障碍开关页返回时轮询复核真实 Bound 状态（Enabled ≠ Bound），最长覆盖 10 秒并避免重复累积任务。
     DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
-        val pollDelays = longArrayOf(0L, 500L, 1_500L, 3_000L)
+        val pollDelays = longArrayOf(0L, 500L, 1_500L, 3_000L, 6_000L, 10_000L)
         val scheduled = ArrayList<Runnable>()
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                for (task in scheduled) mainHandler.removeCallbacks(task)
+                scheduled.clear()
                 for (delay in pollDelays) {
                     val task = Runnable { bindState = CaroWheelKeyService.queryBindState(context) }
                     scheduled += task
@@ -392,6 +394,7 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
         onDispose {
             owner?.lifecycle?.removeObserver(observer)
             for (task in scheduled) mainHandler.removeCallbacks(task)
+            scheduled.clear()
         }
     }
 

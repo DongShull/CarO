@@ -21,9 +21,9 @@ import kotlin.concurrent.withLock
  * 帧（frame）指一个采样时刻的全部声道。线程安全。时间取自 [clockNanos]（单调时钟，测试里可以换）。
  */
 class AudioJitterQueue(
-    val startFrames: Int,
-    val targetFrames: Int,
-    val maxFrames: Int,
+    startFrames: Int,
+    targetFrames: Int,
+    maxFrames: Int,
     val trimHoldMillis: Long = 2_000,
     val trimSpacingMillis: Long = 200,
     val trimStepFrames: Int = 1,
@@ -41,8 +41,24 @@ class AudioJitterQueue(
     val burstMaxHoldMillis: Long = 0,
     /** 是否启用队列内丢块削峰；false 时高水位交由播放器快放追赶（<=1.20x），消除跳秒听感。 */
     val steadyTrimEnabled: Boolean = true,
+    /**
+     * 超限惩罚软化（媒体播放器启用）：true 时队列超出上限仅丢弃「压回上限内所需的最小必要量」，
+     * 其余积压交由快放追赶自然消化，禁止一次整段砍回 [targetFrames] 造成数十秒丢音。
+     */
+    val softOverflowDrop: Boolean = false,
     private val clockNanos: () -> Long = System::nanoTime,
 ) {
+    @Volatile
+    var startFrames: Int = startFrames
+        private set
+
+    @Volatile
+    var targetFrames: Int = targetFrames
+        private set
+
+    @Volatile
+    var maxFrames: Int = maxFrames
+        private set
     class Chunk(val data: ByteArray, val frames: Int) {
         internal var length: Int = data.size
         internal var pooled: Boolean = false
@@ -99,6 +115,26 @@ class AudioJitterQueue(
 
     /** 稳态追赶目标：播放器快放追赶的目标水位。 */
     val target: Int get() = targetFrames
+
+    /**
+     * 运行时平滑切换缓冲阈值（如纯听歌深缓冲 9000ms ↔ 播视频同步 2000ms）：
+     * 仅更新阈值，绝不立刻丢弃队列内既有音频，让既有水位随正常播放/微速追赶自然过渡，无听感跳变。
+     */
+    fun updateThresholds(start: Int, target: Int, max: Int) {
+        require(start > 0) { "起播门槛必须为正" }
+        require(start <= target && target <= max) { "要求 起播门槛 ≤ 目标 ≤ 上限" }
+        lock.withLock {
+            startFrames = start
+            targetFrames = target
+            maxFrames = max
+            if (!releasing && buffered >= startFrames) {
+                releasing = true
+                releasedAt = clockNanos()
+                lastStartTrim = null
+                if (waiters > 0) ready.signalAll()
+            }
+        }
+    }
 
     /** 已经攒够、正在往外放（false 表示在攒数据）。 */
     val isReleasing: Boolean get() = lock.withLock { releasing }
@@ -205,8 +241,10 @@ class AudioJitterQueue(
         val frames = chunk.frames
         buffered += frames
         if (buffered > maxFrames) {
-            // 从最旧的丢起，至少留下刚放进来的这一块。
-            while (buffered > targetFrames && chunks.size > 1) {
+            // 软化模式仅丢弃压回 maxFrames 以内所需的最小必要量，其余交由快放追赶平滑排空；
+            // 默认模式仍丢到不超过 targetFrames（保持既有协议/语音行为兼容）。
+            val dropTarget = if (softOverflowDrop) maxFrames else targetFrames
+            while (buffered > dropTarget && chunks.size > 1) {
                 val old = chunks.removeFirst()
                 buffered -= old.frames
                 droppedNow += old.frames
@@ -252,9 +290,10 @@ class AudioJitterQueue(
                         if (burstLastOverflowAt != null) {
                             burstFirstOverflowAt = null
                             burstLastOverflowAt = null
-                            // 收敛窗口期间新到达的尾包可能已把队列再次垫高到硬上限附近；
-                            // 续播前先一次性对齐回 targetFrames，避免顶着上限悬崖起播立刻二次溢出。
-                            while (chunks.size > 1 && buffered - chunks.first.frames >= targetFrames) {
+                            // 收敛窗口期间新到达的尾包可能已把队列再次垫高：软化模式仅压回 maxFrames 以内，
+                            // 禁止整段丢回 targetFrames；默认模式对齐回 targetFrames。
+                            val settleTarget = if (softOverflowDrop) maxFrames else targetFrames
+                            while (chunks.size > 1 && buffered - chunks.first.frames >= settleTarget) {
                                 val old = chunks.removeFirst()
                                 buffered -= old.frames
                                 dropped += old.frames

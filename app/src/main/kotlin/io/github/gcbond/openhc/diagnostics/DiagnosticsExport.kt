@@ -352,6 +352,7 @@ internal object DiagnosticsExport {
             "悬浮窗权限" to yesNo(BootStart.canDrawOverlays(app)),
             "安装未知应用权限" to yesNo(canInstallUnknown),
             "无线缺的权限" to if (missing.isEmpty()) "无" else missing.joinToString("、") { it.substringAfterLast('.') },
+            "最近音频抗抖动统计" to (io.github.gcbond.openhc.audio.AudioOutput.lastAudioHealthSummary ?: "本次尚未播放媒体音频"),
         )
     }
 

@@ -176,11 +176,13 @@ internal fun BluetoothSilentSetting(state: WirelessSettingsState, onBootStateCha
     var bindState by remember(context, a11yConnected) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
     DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
+        var pollJob: kotlinx.coroutines.Job? = null
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                pollJob?.cancel()
                 bindState = CaroWheelKeyService.queryBindState(context)
-                scope.launch {
-                    for (waitMs in longArrayOf(500L, 1_000L, 1_500L)) {
+                pollJob = scope.launch {
+                    for (waitMs in longArrayOf(500L, 1_000L, 1_500L, 3_000L, 4_000L)) {
                         delay(waitMs)
                         bindState = CaroWheelKeyService.queryBindState(context)
                         if (bindState == CaroWheelKeyService.BindState.BOUND) break
@@ -189,7 +191,10 @@ internal fun BluetoothSilentSetting(state: WirelessSettingsState, onBootStateCha
             }
         }
         owner?.lifecycle?.addObserver(observer)
-        onDispose { owner?.lifecycle?.removeObserver(observer) }
+        onDispose {
+            owner?.lifecycle?.removeObserver(observer)
+            pollJob?.cancel()
+        }
     }
 
     val note = when {

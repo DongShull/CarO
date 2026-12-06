@@ -168,6 +168,33 @@ internal class CarBluetoothMusicGuard(
             if (device.isNullOrBlank()) return false
             return phone.isNullOrBlank() || device.equals(phone, ignoreCase = true)
         }
+
+        /** 仅在明确进入已连接（STATE_CONNECTED）时判定回连成立，避免 STATE_CONNECTING 过渡态诱发秒级乒乓。 */
+        fun linkConnected(state: Int, device: String?, phone: String?): Boolean {
+            if (state != BluetoothProfile.STATE_CONNECTED) return false
+            if (device.isNullOrBlank()) return false
+            return phone.isNullOrBlank() || device.equals(phone, ignoreCase = true)
+        }
+
+        /**
+         * 蓝牙隔离防抖锁定计算（纯 JVM）：
+         * 恢复车机蓝牙音乐后在 [lockMillis]（默认 10 秒）内禁止再次暂停，返回剩余需等待的毫秒数（0 表示已过锁定期）。
+         */
+        fun remainingRestoreLockMillis(
+            nowMillis: Long,
+            lastRestoreCompletedAt: Long,
+            lockMillis: Long = RESTORE_LOCK_MILLIS,
+        ): Long {
+            if (lastRestoreCompletedAt <= 0L) return 0L
+            val elapsed = nowMillis - lastRestoreCompletedAt
+            return if (elapsed in 0L until lockMillis) lockMillis - elapsed else 0L
+        }
+
+        /** 恢复蓝牙隔离后的最短防抖锁定时长（10 秒，消除「恢复→2秒重暂停」乒乓）。 */
+        const val RESTORE_LOCK_MILLIS = 10_000L
+
+        /** 同一 Profile 两次主动隔离断开之间的最短冷却间隔（3 秒）。 */
+        const val MIN_DROP_INTERVAL_MILLIS = 3_000L
     }
 }
 
@@ -203,8 +230,11 @@ object CarBluetoothMusicDrop {
         var dropWindowStart = 0L
         var dropsInWindow = 0
         var refusedForSession = false
+        var lastDropAt = 0L
+        var lastRestoreCompletedAt = 0L
     }
 
+    private var sessionEpoch = 0L
     private var activeOwner: Any? = null
     private var activeAddress: String? = null
     private var activeProfiles: Set<CarBtProfile> = emptySet()
@@ -225,7 +255,13 @@ object CarBluetoothMusicDrop {
             val journal = prefsJournal(app, profile)
             if (journal.dropped().isNullOrBlank()) continue
             withProfileProxy(app, profile, { Log.i(TAG, it) }) { link ->
-                CarBluetoothMusicGuard(journal, profile.label).restore(link)?.let { Log.i(TAG, it) }
+                if (synchronized(lock) { activeOwner != null }) return@withProfileProxy
+                CarBluetoothMusicGuard(journal, profile.label).restore(link)?.let {
+                    synchronized(lock) {
+                        runtimes.getValue(profile).lastRestoreCompletedAt = SystemClock.elapsedRealtime()
+                    }
+                    Log.i(TAG, "$it（触发原因=冷启动兜底恢复）")
+                }
             }
         }
     }
@@ -254,9 +290,10 @@ object CarBluetoothMusicDrop {
             if (dropCallLink) add(CarBtProfile.HEADSET_CLIENT)
         }
         val now = SystemClock.elapsedRealtime()
-        synchronized(lock) {
+        val epoch = synchronized(lock) {
             cancelPendingRestoreLocked()
             unregisterReceiverLocked()
+            sessionEpoch++
             activeOwner = owner
             activeAddress = normalized
             activeProfiles = profiles
@@ -270,13 +307,14 @@ object CarBluetoothMusicDrop {
                 rt.dropsInWindow = 0
                 rt.refusedForSession = false
             }
-            registerReceiverLocked(app, owner, normalized, profiles)
+            registerReceiverLocked(app, owner, sessionEpoch, normalized, profiles)
+            sessionEpoch
         }
         val modeDesc = if (dropCallLink) "蓝牙音乐 + 蓝牙通话（防来电抢频道）" else "仅蓝牙音乐（保留原车蓝牙通话）"
-        emit(log, "已启用投屏蓝牙防冲突隔离：$modeDesc")
-        // 首帧刚切换进投屏页时略延 1.5s 再做蓝牙 Profile 断开，避免与画面切换、音频初始化抢主线程及蓝牙 HAL。
+        emit(log, "已启用投屏蓝牙防冲突隔离：$modeDesc（触发原因=投屏画面就绪）")
+        // 首帧刚切换进投屏页时略延 1.5s 再做蓝牙 Profile 断开；若刚恢复过蓝牙则遵守 10 秒防抖锁定。
         for (profile in profiles) {
-            scheduleDrop(app, owner, normalized, profile, delayMillis = INITIAL_DROP_DELAY_MILLIS)
+            scheduleDrop(app, owner, epoch, normalized, profile, delayMillis = INITIAL_DROP_DELAY_MILLIS, reason = "投屏开始初始隔离")
         }
     }
 
@@ -285,6 +323,7 @@ object CarBluetoothMusicDrop {
         val app = context.applicationContext
         val hasDropped = synchronized(lock) {
             if (activeOwner !== owner) return
+            sessionEpoch++
             activeOwner = null
             activeAddress = null
             activeProfiles = emptySet()
@@ -306,7 +345,14 @@ object CarBluetoothMusicDrop {
                 val journal = prefsJournal(app, profile)
                 if (journal.dropped().isNullOrBlank()) continue
                 withProfileProxy(app, profile, log) { link ->
-                    CarBluetoothMusicGuard(journal, profile.label).restore(link)?.let { emit(log, it) }
+                    // 异步绑定 proxy 期间若有新投屏会话启动，立即放弃恢复，防止刚恢复就被新会话踢断形成乒乓。
+                    if (synchronized(lock) { activeOwner != null }) return@withProfileProxy
+                    CarBluetoothMusicGuard(journal, profile.label).restore(link)?.let {
+                        synchronized(lock) {
+                            runtimes.getValue(profile).lastRestoreCompletedAt = SystemClock.elapsedRealtime()
+                        }
+                        emit(log, "$it（触发原因=投屏结束恢复；随后锁定 10 秒防抖）")
+                    }
                 }
             }
         }
@@ -320,15 +366,31 @@ object CarBluetoothMusicDrop {
     private fun scheduleDrop(
         app: Context,
         owner: Any,
+        epoch: Long,
         address: String?,
         profile: CarBtProfile,
         delayMillis: Long,
+        reason: String,
     ) {
         val rt = runtimes.getValue(profile)
+        val effectiveDelay = synchronized(lock) {
+            val now = SystemClock.elapsedRealtime()
+            val lockRemain = CarBluetoothMusicGuard.remainingRestoreLockMillis(now, rt.lastRestoreCompletedAt)
+            val cooldownRemain = if (rt.lastDropAt > 0L) {
+                (CarBluetoothMusicGuard.MIN_DROP_INTERVAL_MILLIS - (now - rt.lastDropAt)).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            val computed = maxOf(delayMillis, lockRemain, cooldownRemain)
+            if (lockRemain > delayMillis) {
+                emit(activeLog, "车机${profile.label}隔离处于恢复后 10 秒防抖锁定，延后 ${lockRemain}ms 再执行（触发原因=$reason）")
+            }
+            computed
+        }
         val task = Runnable {
             val (ok, log) = synchronized(lock) {
                 rt.pendingDrop = null
-                if (activeOwner !== owner || profile !in activeProfiles || rt.refusedForSession || !activeCheck()) {
+                if (sessionEpoch != epoch || activeOwner !== owner || profile !in activeProfiles || rt.refusedForSession || !activeCheck()) {
                     return@Runnable
                 }
                 val now = SystemClock.elapsedRealtime()
@@ -338,21 +400,27 @@ object CarBluetoothMusicDrop {
                 }
                 if (rt.dropsInWindow >= MAX_DROPS_PER_WINDOW) {
                     rt.refusedForSession = true
-                    emit(activeLog, "60 秒内车机${profile.label}反复重连超过上限，已自动停止拦截以防循环")
+                    emit(activeLog, "60 秒内车机${profile.label}反复重连超过上限，已自动停止拦截以防循环（触发原因=$reason）")
                     return@Runnable
                 }
                 true to activeLog
             }
             if (!ok) return@Runnable
             withProfileProxy(app, profile, log) { link ->
+                // 异步绑定 proxy 完成后再次核验会话代次与活跃状态，彻底杜绝 stop() 后残留滞后断开。
+                val stillValid = synchronized(lock) {
+                    sessionEpoch == epoch && activeOwner === owner && profile in activeProfiles && !rt.refusedForSession && activeCheck()
+                }
+                if (!stillValid) return@withProfileProxy
                 val journal = prefsJournal(app, profile)
                 val guard = CarBluetoothMusicGuard(journal, profile.label)
                 val line = guard.drop(link, address)
-                emit(log, line)
+                emit(log, "$line（触发原因=$reason）")
                 synchronized(lock) {
-                    if (activeOwner === owner) {
+                    if (sessionEpoch == epoch && activeOwner === owner) {
                         if (guard.dropped) {
                             rt.dropsInWindow++
+                            rt.lastDropAt = SystemClock.elapsedRealtime()
                             if (activeAddress == null) {
                                 activeAddress = journal.dropped()
                             }
@@ -364,15 +432,17 @@ object CarBluetoothMusicDrop {
             }
         }
         synchronized(lock) {
+            if (sessionEpoch != epoch || activeOwner !== owner) return
             rt.pendingDrop?.let { main.removeCallbacks(it) }
             rt.pendingDrop = task
-            if (delayMillis <= 0L) main.post(task) else main.postDelayed(task, delayMillis)
+            if (effectiveDelay <= 0L) main.post(task) else main.postDelayed(task, effectiveDelay)
         }
     }
 
     private fun registerReceiverLocked(
         app: Context,
         owner: Any,
+        epoch: Long,
         address: String?,
         profiles: Set<CarBtProfile>,
     ) {
@@ -384,8 +454,17 @@ object CarBluetoothMusicDrop {
                 @Suppress("DEPRECATION")
                 val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
                 val targetAddress = synchronized(lock) { activeAddress ?: address }
-                if (CarBluetoothMusicGuard.linkUp(state, device?.address, targetAddress)) {
-                    scheduleDrop(app, owner, targetAddress ?: device?.address, profile, DEBOUNCE_MILLIS)
+                // 仅在真正进入 STATE_CONNECTED 时防抖隔离，忽略过渡态 STATE_CONNECTING 抖动。
+                if (CarBluetoothMusicGuard.linkConnected(state, device?.address, targetAddress)) {
+                    scheduleDrop(
+                        app,
+                        owner,
+                        epoch,
+                        targetAddress ?: device?.address,
+                        profile,
+                        delayMillis = DEBOUNCE_MILLIS,
+                        reason = "检测到车机${profile.label}已回连广播",
+                    )
                 }
             }
         }

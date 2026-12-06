@@ -52,7 +52,7 @@
 
     <!-- 蓝牙触发静默运行（免开机自启）与模式互斥 -->
     <string name="settings_wireless_bt_silent_title">蓝牙触发静默运行（免开机自启）</string>
-    <string name="settings_wireless_bt_silent_summary">手机蓝牙连上车机后后台静默认证无线 HiCar，就绪后再自动弹出投屏画面</string>
+    <string name="settings_wireless_bt_silent_summary">手机蓝牙连上车机后后台静默认证，就绪后再弹出投屏（与开机自启互斥，开启此项将自动关闭开机自启）</string>
     <string name="settings_wireless_bt_silent_hint">无需常驻开机自启：本开关与「开机自动打开 OpenHC」严格互斥（开启本项将自动关闭开机自启）；当你手动打开 CarO 进入前台时，当前会话也会自动让出静默模式，互不冲突。此功能依赖 CarO 方向盘无障碍服务真实绑定运行。</string>
     <string name="settings_wireless_bt_silent_wired_only">「只用数据线连接」开着时蓝牙静默运行不起作用。</string>
     <string name="settings_wireless_bt_silent_ready">前置无障碍服务已真实绑定，蓝牙静默待命就绪。</string>

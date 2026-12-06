@@ -56,8 +56,8 @@ internal class AudioOutput(
     private val tuning: AudioTuning = prefs.playbackTuning()
 
     /**
-     * 播视频时的音乐参数（抗高负载短断流厚度）：兼顾音画同步与 AVM 全景 1～2 秒高负载抖动抗欠载，
-     * 保持中等起播水位同时把削峰上限放宽到 2000ms，不申请低延迟输出避免抢占视频解码 CPU。
+     * 播视频时的音乐参数（音画同步模式）：兼顾音画同步与 AVM 全景 1～2 秒高负载抖动抗欠载，
+     * 保持中等起播水位并把削峰上限保持在 2000ms，温和追赶（上限 1.08x），不申请低延迟输出避免抢占视频解码 CPU。
      */
     private val videoTuning: AudioTuning = prefs.playbackTuning().let {
         AudioTuning(
@@ -73,6 +73,30 @@ internal class AudioOutput(
             mediaStream = it.mediaStream,
             navigationStream = it.navigationStream,
             navigationGainDb = it.navigationGainDb,
+            maxCatchUpRate = VIDEO_SYNC_MAX_CATCH_UP,
+        )
+    }
+
+    /**
+     * 纯听歌/静态画面时的音乐深缓冲参数（无音画同步约束）：
+     * 上限放大到 9000ms，将 Wi-Fi 周期性 1～3 秒断流+补包洪峰全部吸收进缓冲、彻底消除削峰丢音；
+     * 积压超过 3000ms（target 800ms + tolerance 2200ms）后启用最高 1.10x 追赶平滑消化。
+     */
+    private val audioOnlyDeepTuning: AudioTuning = prefs.playbackTuning().let {
+        AudioTuning(
+            startMillis = 480,
+            targetMillis = 800,
+            maxMillis = AUDIO_ONLY_MAX_MILLIS,
+            trackMillis = 200,
+            startWindowMillis = 0,
+            trimHoldMillis = 600_000,
+            extraDelayMillis = it.extraDelayMillis,
+            catchUpToleranceMillis = AUDIO_ONLY_CATCH_UP_TOLERANCE_MILLIS,
+            lowLatency = false,
+            mediaStream = it.mediaStream,
+            navigationStream = it.navigationStream,
+            navigationGainDb = it.navigationGainDb,
+            maxCatchUpRate = AUDIO_ONLY_MAX_CATCH_UP,
         )
     }
 
@@ -107,10 +131,29 @@ internal class AudioOutput(
     private var closed = false
     private var muted = 0L
 
-    /** 视频流已就绪或结束时通知音频出口切换缓冲档位，修复无线投屏播视频约 1 秒音画不同步。 */
+    /**
+     * 视频流活跃或进入静态/后台纯听歌时动态切换音乐缓冲档位：
+     * - [active] == true：切至音画同步模式（上限 2000ms）；
+     * - [active] == false：切至纯听歌深缓冲模式（上限 9000ms，超 3 秒才启用最高 1.10x 追赶）。
+     * 对已建的 MEDIA 播放器就地渐变更新阈值，不重建 AudioTrack、不整段丢弃既有音频。
+     */
     fun onVideoActive(active: Boolean) {
+        val prev = videoActive
         videoActive = active
+        if (prev == active) return
+        val nextTuning = mediaTuningFor(active)
+        val updated = synchronized(lock) {
+            if (closed) return
+            streams.values.filter { it.usage == AudioUsage.MEDIA }.onEach { it.player.updateTuning(nextTuning) }.size
+        }
+        Log.i(
+            TAG,
+            "[$attemptId] 音乐缓冲模式渐变切换：${if (active) "音画同步（上限 2000ms）" else "纯听歌深缓冲（上限 ${AUDIO_ONLY_MAX_MILLIS}ms）"}（已平滑更新 $updated 路活跃播放器）",
+        )
     }
+
+    private fun mediaTuningFor(activeVideo: Boolean): AudioTuning =
+        if (activeVideo) videoTuning else audioOnlyDeepTuning
 
     private data class StreamKey(val dataSessionId: String, val lane: Long, val route: AudioRoute = AudioRoute.MEDIA)
 
@@ -293,6 +336,9 @@ internal class AudioOutput(
                 statsLine =
                     "[$attemptId] ${stream.label()}已送进播放器 ${stream.packets} 包（静音 $muted$dup）；${target.latency ?: "延迟还没测到"}；" +
                     "突发超限丢 ${target.droppedMillis}ms，放空 ${target.starvations} 次$speed$underruns"
+                if (stream.usage == AudioUsage.MEDIA) {
+                    recordHealthSummary(target, videoActive)
+                }
             }
             return stale to statsLine
         }
@@ -307,7 +353,12 @@ internal class AudioOutput(
             fastStream1 = null
             streams.values.toList().also { streams.clear() }
         }
-        for (stream in all) stream.finish()
+        for (stream in all) {
+            if (stream.usage == AudioUsage.MEDIA) {
+                recordHealthSummary(stream.player, videoActive)
+            }
+            stream.finish()
+        }
         // 各路的「停止出声」已经投给焦点控制；它在这些之后放掉全部焦点、停线程。
         synchronized(lock) { focus.also { focus = null } }?.close()
         synchronized(lock) { capture }?.close()
@@ -482,10 +533,9 @@ internal class AudioOutput(
         }
         val usage = usageOf(packet.route)
         val stream = Stream(laneKey.copy(route = packet.route), usage)
-        val videoThin = videoActive && usage == AudioUsage.MEDIA
-        val cushioned = wireless && !videoThin && (usage == AudioUsage.MEDIA || usage == AudioUsage.NAVIGATION)
+        val cushioned = wireless && usage == AudioUsage.NAVIGATION
         val effectiveTuning = when {
-            videoThin -> videoTuning
+            usage == AudioUsage.MEDIA -> mediaTuningFor(videoActive)
             cushioned -> tuning.withCushion(WIRELESS_CUSHION_MILLIS, WIRELESS_EXTRA_HEADROOM_MILLIS)
             else -> tuning
         }
@@ -522,25 +572,49 @@ internal class AudioOutput(
         }
     }
 
-    private companion object {
-        const val TAG = "OpenHC-Audio"
+    companion object {
+        private const val TAG = "OpenHC-Audio"
+
+        /** 最近一次活跃媒体播放器的抗抖动健康汇总，供诊断报告页/导出摘要直接展示。 */
+        @Volatile
+        internal var lastAudioHealthSummary: String? = null
+            private set
+
+        private fun recordHealthSummary(player: AudioPlayer, videoActive: Boolean) {
+            val mode = if (videoActive) "音画同步 2000ms" else "纯听歌深缓冲 ${AUDIO_ONLY_MAX_MILLIS}ms"
+            val underruns = player.trackUnderruns?.let { "，音轨欠载 $it 次" } ?: ""
+            lastAudioHealthSummary =
+                "突发超限丢 ${player.droppedMillis}ms，放空 ${player.starvations} 次$underruns（$mode）"
+        }
 
         /** 每一路每这么多包记一行统计（媒体 AAC 约 10 秒）。 */
-        const val STATS_EVERY = 500L
+        private const val STATS_EVERY = 500L
 
-        /** 无线时音乐和导航多攒的毫秒数：吸收车机扫描 WiFi 与全景/高负载瞬时抖动，留出更稳妥的抗欠载余量。 */
-        const val WIRELESS_CUSHION_MILLIS = 350
+        /** 纯听歌/静态画面无音画同步约束时的音乐深缓冲上限（9 秒）。 */
+        private const val AUDIO_ONLY_MAX_MILLIS = 9_000
 
-        /** 无线时额外增加的硬上限突发裕量：撑过 1～2 秒高负载短停顿及随后的补包洪峰（不超过 AudioTuning.MAX_EXTRA_DELAY_MILLIS = 1000ms）。 */
-        const val WIRELESS_EXTRA_HEADROOM_MILLIS = 900
+        /** 纯听歌深缓冲的追赶容差：target(800ms) + 2200ms = 3000ms，积压超 3 秒才启用快放追赶。 */
+        private const val AUDIO_ONLY_CATCH_UP_TOLERANCE_MILLIS = 2_200
+
+        /** 纯听歌深缓冲快放追赶上限（1.10x）。 */
+        private const val AUDIO_ONLY_MAX_CATCH_UP = 1.10
+
+        /** 视频同步模式快放追赶上限（1.08x，兼顾同步与音高自然）。 */
+        private const val VIDEO_SYNC_MAX_CATCH_UP = 1.08
+
+        /** 无线时导航多攒的毫秒数：吸收车机扫描 WiFi 与全景/高负载瞬时抖动。 */
+        private const val WIRELESS_CUSHION_MILLIS = 350
+
+        /** 无线时额外增加的硬上限突发裕量（不超过 AudioTuning.MAX_EXTRA_DELAY_MILLIS = 1000ms）。 */
+        private const val WIRELESS_EXTRA_HEADROOM_MILLIS = 900
 
         /** 控制连接上的声音这么久之内收到过，就算还在放。 */
         private const val CONTROL_AUDIO_ACTIVE_MS = 1_500L
 
-        fun encodingOf(codec: AudioCodec): AudioPlayer.Encoding =
+        private fun encodingOf(codec: AudioCodec): AudioPlayer.Encoding =
             if (codec == AudioCodec.PCM) AudioPlayer.Encoding.PCM_16 else AudioPlayer.Encoding.AAC
 
-        fun usageOf(route: AudioRoute): AudioUsage = when (route) {
+        private fun usageOf(route: AudioRoute): AudioUsage = when (route) {
             AudioRoute.MEDIA -> AudioUsage.MEDIA
             AudioRoute.NAVIGATION -> AudioUsage.NAVIGATION
             AudioRoute.VOICE -> AudioUsage.ASSISTANT

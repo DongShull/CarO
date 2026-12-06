@@ -27,11 +27,15 @@ import java.nio.ByteBuffer
 class AudioPlayer(
     val format: Format,
     private val listener: Listener = Listener { },
-    val tuning: AudioTuning = AudioTuning(),
+    tuning: AudioTuning = AudioTuning(),
     val usage: AudioUsage = AudioUsage.MEDIA,
     /** 写音轨前乘的固定数字增益（1 原样）；只有导航那一路会大于 1，见 [AudioTuning.gainFor]。 */
     val gain: Float = 1f,
 ) : Closeable {
+    /** 当前生效的缓冲与追赶参数；支持运行时按视频活跃度平滑切换，无需重建 AudioTrack。 */
+    @Volatile
+    var tuning: AudioTuning = tuning
+        private set
 
     enum class Encoding { PCM_16, AAC }
 
@@ -138,9 +142,22 @@ class AudioPlayer(
         // 连续媒体启用突发溢出静默收敛：遇到数秒断流后 TCP 集中补包时，一次性对齐到最新实时位置，杜绝 10 倍速快进听感。
         burstSettleMillis = if (usage == AudioUsage.MEDIA) BURST_SETTLE_MILLIS else 0L,
         burstMaxHoldMillis = if (usage == AudioUsage.MEDIA) BURST_MAX_HOLD_MILLIS else 0L,
-        // 正常高水位不再靠丢块削峰，改由 AudioTrack 微速快放（<=1.20x）平滑追赶，彻底消除跳秒/咔哒听感。
+        // 正常高水位不再靠丢块削峰，改由 AudioTrack 微速快放平滑追赶，彻底消除跳秒/咔哒听感；
+        // 媒体流同步启用超限惩罚软化，避免单次突发洪峰整段丢弃数十秒音频。
         steadyTrimEnabled = false,
+        softOverflowDrop = (usage == AudioUsage.MEDIA),
     )
+
+    /** 运行时平滑更新缓冲与追赶参数（例如纯听歌 9000ms 深缓冲 ↔ 视频同步 2000ms 之间自动切换）。 */
+    fun updateTuning(newTuning: AudioTuning) {
+        if (closed) return
+        tuning = newTuning
+        queue.updateThresholds(
+            start = newTuning.startFramesFor(usage, format.sampleRate),
+            target = newTuning.targetFramesFor(usage, format.sampleRate),
+            max = newTuning.maxFrames(format.sampleRate),
+        )
+    }
 
     @Volatile
     private var closed = false
@@ -271,7 +288,7 @@ class AudioPlayer(
 
     private fun run() {
         try {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+            ThreadBoost.boostTopTier("OpenHC-AudioPlayer-${usage.name.lowercase()}")
         } catch (e: RuntimeException) {
             // 拿不到高优先级也照样放。
         }

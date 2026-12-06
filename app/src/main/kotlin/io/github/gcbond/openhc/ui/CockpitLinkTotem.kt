@@ -43,19 +43,8 @@ internal fun CockpitLinkTotem(
     modifier: Modifier = Modifier,
 ) {
     val compact = LocalCompact.current
+    // 仅在活跃连接中运行轻柔动效；待机、已插线与投屏常驻态使用静态值，避免空闲每帧唤醒 RenderThread。
     val phaseState: State<Float> = when (mode) {
-        TotemMode.IDLE, TotemMode.PLUGGED_READY -> {
-            val transition = rememberInfiniteTransition(label = "totem_idle")
-            transition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 3200, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart,
-                ),
-                label = "idle_stream",
-            )
-        }
         TotemMode.CONNECTING -> {
             val transition = rememberInfiniteTransition(label = "totem_connect")
             transition.animateFloat(
@@ -68,19 +57,8 @@ internal fun CockpitLinkTotem(
                 label = "connect_flow",
             )
         }
-        TotemMode.PROJECTING -> {
-            val transition = rememberInfiniteTransition(label = "totem_projecting")
-            transition.animateFloat(
-                initialValue = 0.45f,
-                targetValue = 0.88f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 3800, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "projecting_aura",
-            )
-        }
-        TotemMode.WARNING -> remember { mutableFloatStateOf(0.5f) }
+        TotemMode.PROJECTING -> remember { mutableFloatStateOf(0.75f) }
+        TotemMode.IDLE, TotemMode.PLUGGED_READY, TotemMode.WARNING -> remember { mutableFloatStateOf(0.5f) }
     }
 
     val surfaceFill = Palette.CardElevated

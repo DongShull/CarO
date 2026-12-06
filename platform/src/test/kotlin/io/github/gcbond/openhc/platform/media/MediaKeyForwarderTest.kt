@@ -252,4 +252,24 @@ class MediaKeyForwarderTest {
         assertFalse(idleDown.handled)
         assertEquals(emptyList(), idleDown.sent())
     }
+
+    @Test
+    fun togglingBlockCarVoiceMidHoldNeverCreatesOrphanDownOrUp() {
+        val f = ready().apply {
+            voiceKeysEnabled = false
+            blockCarVoiceDuringProjection = true
+        }
+        // DOWN 被屏蔽吃掉，中途关掉屏蔽开关或退出投屏，配对 UP 必须同样吃掉（无孤立 UP 泄漏给车机）。
+        assertTrue(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 1_000L).handled)
+        f.blockCarVoiceDuringProjection = false
+        f.ready = false
+        assertTrue(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 1_100L).handled)
+
+        // 反之：DOWN 放行给车机，中途打开屏蔽开关，配对 UP 必须继续放行给车机（无孤立 DOWN 卡死车机）。
+        f.ready = true
+        f.blockCarVoiceDuringProjection = false
+        assertFalse(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 2_000L).handled)
+        f.blockCarVoiceDuringProjection = true
+        assertFalse(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 2_100L).handled)
+    }
 }

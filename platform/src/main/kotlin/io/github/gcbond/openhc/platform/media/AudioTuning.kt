@@ -40,6 +40,8 @@ class AudioTuning(
     val navigationStream: Int = AudioStreamChoice.AUTO,
     /** 导航那一路额外加的数字增益（分贝，0～[MAX_NAVIGATION_GAIN_DB]），只作用于导航。 */
     val navigationGainDb: Int = 0,
+    /** 快放追赶倍率上限（1.0～[MAX_CATCH_UP]）：纯听歌深缓冲或视频同步可单独限定柔和追赶上限。 */
+    val maxCatchUpRate: Double = MAX_CATCH_UP,
 ) {
     init {
         require(startMillis > 0 && startMillis <= targetMillis && targetMillis <= maxMillis) { "要求 0 < 起播 ≤ 削峰目标 ≤ 上限" }
@@ -52,6 +54,7 @@ class AudioTuning(
         require(AudioStreamChoice.normalize(mediaStream) == mediaStream) { "音乐声道超出范围: $mediaStream" }
         require(AudioStreamChoice.normalize(navigationStream) == navigationStream) { "导航声道超出范围: $navigationStream" }
         require(navigationGainDb in 0..MAX_NAVIGATION_GAIN_DB) { "导航增益超出范围: $navigationGainDb" }
+        require(maxCatchUpRate in 1.0..MAX_CATCH_UP) { "追赶上限超出范围: $maxCatchUpRate" }
     }
 
     /** 这一路放到哪个声道：只有媒体和导航能指定，提示音、通话、铃声一律自动。 */
@@ -89,19 +92,19 @@ class AudioTuning(
         require(extraHeadroomMillis in 0..MAX_EXTRA_DELAY_MILLIS) { "突发裕量超出范围: $extraHeadroomMillis" }
         return AudioTuning(
             startMillis, targetMillis, maxMillis + extraHeadroomMillis, trimHoldMillis, trimSpacingMillis, trimStepMillis, startWindowMillis,
-            trackMillis, extraDelayMillis, millis, catchUpToleranceMillis, lowLatency, mediaStream, navigationStream, navigationGainDb,
+            trackMillis, extraDelayMillis, millis, catchUpToleranceMillis, lowLatency, mediaStream, navigationStream, navigationGainDb, maxCatchUpRate,
         )
     }
 
     /**
      * 队列比追赶目标高出 [excessFrames] 帧时建议的播放倍率（≥1.0）：
-     * 超出 [catchUpToleranceMillis] 以内的算正常波动不加速；之后每多 100ms 快 5%，上限 [MAX_CATCH_UP]（1.20x）。
+     * 超出 [catchUpToleranceMillis] 以内的算正常波动不加速；之后每多 100ms 快 5%，上限 [maxCatchUpRate]。
      */
     fun catchUpRate(sampleRate: Int, excessFrames: Long): Double {
         val excessMillis = AudioTuning.millisFor(sampleRate, excessFrames.coerceAtLeast(0))
         val above = excessMillis - catchUpToleranceMillis
         if (above <= 0) return 1.0
-        return minOf(MAX_CATCH_UP, 1.0 + above / 100.0 * 0.05)
+        return minOf(maxCatchUpRate, 1.0 + above / 100.0 * 0.05)
     }
 
     /**

@@ -67,10 +67,12 @@ internal fun MediaKeySettingsSection() {
 
     DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
-        val pollDelays = longArrayOf(0L, 500L, 1_500L, 3_000L)
+        val pollDelays = longArrayOf(0L, 500L, 1_500L, 3_000L, 6_000L, 10_000L)
         val scheduled = ArrayList<Runnable>()
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                for (task in scheduled) mainHandler.removeCallbacks(task)
+                scheduled.clear()
                 for (delay in pollDelays) {
                     val task = Runnable { bindState = CaroWheelKeyService.queryBindState(context) }
                     scheduled += task
@@ -82,6 +84,7 @@ internal fun MediaKeySettingsSection() {
         onDispose {
             owner?.lifecycle?.removeObserver(observer)
             for (task in scheduled) mainHandler.removeCallbacks(task)
+            scheduled.clear()
             MediaKeys.cancelLearning()
         }
     }
@@ -126,16 +129,17 @@ internal fun MediaKeySettingsSection() {
                 prefs.voiceLongPressOnly = it
                 MediaKeys.syncPreferences(context)
             }
-            SwitchRow(
-                title = stringResource(R.string.settings_media_keys_voice_block_car_title),
-                summary = stringResource(R.string.settings_media_keys_voice_block_car_summary),
-                checked = blockCarVoice,
-                description = stringResource(R.string.settings_media_keys_voice_block_car_hint),
-            ) {
-                blockCarVoice = it
-                prefs.blockCarVoiceDuringProjection = it
-                MediaKeys.syncPreferences(context)
-            }
+        }
+        // 独立于「转发语音键」总开关展示：防止关掉语音键后屏蔽开关被隐藏形成死角。
+        SwitchRow(
+            title = stringResource(R.string.settings_media_keys_voice_block_car_title),
+            summary = stringResource(R.string.settings_media_keys_voice_block_car_summary),
+            checked = blockCarVoice,
+            description = stringResource(R.string.settings_media_keys_voice_block_car_hint),
+        ) {
+            blockCarVoice = it
+            prefs.blockCarVoiceDuringProjection = it
+            MediaKeys.syncPreferences(context)
         }
         SwitchRow(
             title = stringResource(R.string.settings_media_keys_call_title),

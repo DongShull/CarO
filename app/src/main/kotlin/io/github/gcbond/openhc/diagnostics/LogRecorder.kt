@@ -245,7 +245,7 @@ internal object LogRecorder {
             return PumpResult("起不来：${e.message}", launchFailed = true, lastLine = lastRecordedLine)
         }
         var lastSeen = lastRecordedLine
-        var skippedFirstDuplicate = false
+        val deduplicator = LogcatBackoff.RestartDeduplicator(tailOnly, lastRecordedLine)
         var unexpectedEof = false
         try {
             BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8)).use { reader ->
@@ -257,13 +257,9 @@ internal object LogRecorder {
                     }
                     if (filterLines && !DiagnosticsReport.fromProcess(line, ownPid)) continue
                     if (DiagnosticsReport.writtenDirectly(line)) continue
-                    if (!skippedFirstDuplicate && LogcatBackoff.isNoiseOnRestart(line, tailOnly, lastRecordedLine)) {
-                        if (lastRecordedLine != null && line == lastRecordedLine) skippedFirstDuplicate = true
-                        continue
-                    }
+                    if (deduplicator.shouldSkip(line)) continue
                     if (!line.startsWith("--------- beginning of ")) {
                         lastSeen = line
-                        skippedFirstDuplicate = true
                     }
                     val more = try {
                         reader.ready()

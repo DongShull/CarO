@@ -239,6 +239,8 @@ class WirelessController(
 
     private var pendingBluetoothDial: PendingBluetoothDial? = null
     private var autoRetry: Runnable? = null
+    /** 记录本次蓝牙连接周期内已经执行过单次静默自动重拨的手机地址，防无限循环重拨。 */
+    private var silentRetriedAddress: String? = null
     private var lastWiredActive = false
 
     /**
@@ -448,7 +450,14 @@ class WirelessController(
     fun onBluetoothSilentModeChanged() = post {
         syncBluetoothReceiver()
         if (!wirelessPrefs.connectOnBluetooth && !wirelessPrefs.bluetoothSilentMode) cancelPendingBluetoothDial()
+        if (!wirelessPrefs.bluetoothSilentMode) cancelAutoRetry()
         refreshIdleStatus("切了蓝牙触发静默运行")
+    }
+
+    /** 用户手动从桌面打开 CarO：立即取消尚未开始的蓝牙静默待拨与静默重拨，交由前台交互路径接管。 */
+    fun onManualForegroundOpen() = post {
+        cancelPendingBluetoothDial("用户手动打开 CarO，取消待执行的蓝牙静默拨号")
+        cancelAutoRetry()
     }
 
     /**
@@ -582,6 +591,7 @@ class WirelessController(
         reconnect: ReconnectTarget? = null,
         resumeWiredAfter: Boolean = false,
         dial: ReconnectTarget? = null,
+        silentBackground: Boolean = false,
     ) {
         if (attempt != null) return
         userStopped = false
@@ -689,7 +699,7 @@ class WirelessController(
         val carHotspotAutoOpen = carHotspot != null && CarHotspotAutoPreferences(app).enabled
         val current = Attempt(
             ++attemptCounter, kind, config, adapter, identity.host, beacon, bluetoothTrigger, reconnect, resumeWiredAfter, directGroup,
-            carHotspot, carHotspotAutoOpen, dial,
+            carHotspot, carHotspotAutoOpen, dial, silentBackground,
         )
         attempt = current
         // 点「开始」顺带拨的也记进拨号规则：自动拨号不再叠着拨这台手机。
@@ -814,6 +824,15 @@ class WirelessController(
         }
         cancelPendingBluetoothDial()
         Log.i(TAG, "手机蓝牙连上了车机（${MacText.mask(address)}），等待 ${BLUETOOTH_SETTLE_MS} 毫秒确认蓝牙链路稳定后再拨")
+        scheduleBluetoothDialCheck(key, delayMillis = BLUETOOTH_SETTLE_MS, a11yWaitStep = 0)
+    }
+
+    /**
+     * 蓝牙稳定等待与冷启动无障碍绑定等待：
+     * 冷启动拉起进程场景下，系统 AMS 异步绑定 CaroWheelKeyService 可能晚于 2.5s 蓝牙稳定等待；
+     * 若系统列表显示已启用（ENABLED_NOT_BOUND），最多再宽限 8 秒轮询等待真实 Bound 完成后立即放行，避免误判失效。
+     */
+    private fun scheduleBluetoothDialCheck(key: String, delayMillis: Long, a11yWaitStep: Int) {
         val task = object : Runnable {
             override fun run() {
                 val pending = pendingBluetoothDial ?: return
@@ -841,9 +860,16 @@ class WirelessController(
                 when (silentDecision) {
                     BluetoothSilentPolicy.TriggerDecision.BLOCKED_ACCESSIBILITY_UNBOUND -> {
                         val bindState = CaroWheelKeyService.queryBindState(app)
+                        if (bindState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND && a11yWaitStep < SILENT_A11Y_WAIT_MAX_STEPS) {
+                            if (a11yWaitStep == 0) {
+                                Log.i(TAG, "蓝牙触发静默运行：系统无障碍列表已启用但尚未完成冷启动绑定，宽限等待最多 ${(SILENT_A11Y_WAIT_MAX_STEPS * SILENT_A11Y_WAIT_POLL_MS) / 1000} 秒")
+                            }
+                            scheduleBluetoothDialCheck(key, delayMillis = SILENT_A11Y_WAIT_POLL_MS, a11yWaitStep = a11yWaitStep + 1)
+                            return
+                        }
                         Log.w(
                             TAG,
-                            "蓝牙触发静默运行已拦截：方向盘按键无障碍服务未真实绑定（状态=$bindState），请先打开无障碍开关并重开 CarO 无障碍服务",
+                            "蓝牙触发静默运行已拦截：方向盘按键无障碍服务未真实绑定（状态=$bindState，已等待 ${a11yWaitStep * SILENT_A11Y_WAIT_POLL_MS}ms），请先打开无障碍开关并重开 CarO 无障碍服务",
                         )
                         notifySilentAccessibilityUnbound(bindState)
                         syncHotspotStandby()
@@ -887,11 +913,15 @@ class WirelessController(
             }
         }
         pendingBluetoothDial = PendingBluetoothDial(key, task)
-        handler.postDelayed(task, BLUETOOTH_SETTLE_MS)
+        handler.postDelayed(task, delayMillis)
     }
 
     private fun onPhoneBluetoothDisconnected(address: String) {
         val key = address.trim().uppercase()
+        if (silentRetriedAddress.equals(key, ignoreCase = true)) {
+            silentRetriedAddress = null
+            cancelAutoRetry()
+        }
         if (pendingBluetoothDial?.address.equals(key, ignoreCase = true)) {
             cancelPendingBluetoothDial("手机蓝牙在稳定等待期内断开（${MacText.mask(key)}），取消待拨，不占冷却")
         }
@@ -978,7 +1008,7 @@ class WirelessController(
         val target = ReconnectTarget(address, name)
         if (silentBackground) {
             Log.i(TAG, "蓝牙触发静默运行：后台直接拨手机（${MacText.mask(address)}），投屏就绪后再自动弹出画面（$why）")
-            begin(Kind.RECONNECT, reconnect = target, resumeWiredAfter = resumeWiredAfter)
+            begin(Kind.RECONNECT, reconnect = target, resumeWiredAfter = resumeWiredAfter, silentBackground = true)
             if (attempt == null) giveUp()
             return
         }
@@ -1265,6 +1295,8 @@ class WirelessController(
         val carHotspotAutoOpen: Boolean = false,
         /** 扫码等待时同时由车机去拨的手机（[Kind.MANUAL] 点「开始」时），其他为 null。 */
         val dial: ReconnectTarget? = null,
+        /** 是否由「蓝牙触发静默运行」发起的后台静默连接（失败时允许单次冷却后自动重拨）。 */
+        val silentBackground: Boolean = false,
     ) {
         /** 投屏开始过。 */
         var projected = false
@@ -1351,6 +1383,7 @@ class WirelessController(
         val bitrateController = CongestionBitrateController(
             config.display.bitrate ?: CongestionBitrateController.DEFAULT_FULL_BITRATE_BPS,
         )
+        val videoActivity = io.github.gcbond.openhc.platform.media.VideoActivityDetector()
         val causes = WirelessEndTracker()
         var touchNegotiated = false
         var keyNegotiated = false
@@ -1505,7 +1538,10 @@ class WirelessController(
                     openHcApp?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
                 }
             }
-            SessionEvent.ProjectionPaused -> CarHome.onProjectionPaused("无线 #${current.id}")
+            SessionEvent.ProjectionPaused -> {
+                CarHome.onProjectionPaused("无线 #${current.id}")
+                current.videoActivity.onPaused()?.let { active -> current.audio.onVideoActive(active) }
+            }
             else -> Unit
         }
     }
@@ -1536,6 +1572,9 @@ class WirelessController(
             val current = inputTarget ?: return
             if (current.id != attemptId || current.tearingDown || current.finished) return
             val panoActive = panoramaMonitor.isPanoramaActive()
+            current.videoActivity.onStats(stats.inputFps)?.let { active ->
+                current.audio.onVideoActive(active)
+            }
             val decision = current.bitrateController.onStats(
                 inputFps = stats.inputFps,
                 waitingForInput = stats.waitingForInput,
@@ -1584,19 +1623,31 @@ class WirelessController(
         current.tearingDown = true
         current.inputReady = false
         MediaKeys.gone(current.keys)
-        // 0. 先停广播：收尾可能要几秒，别让手机这时再按广播连过来。
+        // 0. 先停广播并立即解绑并行关闭解码器，避免干等协议收尾才释放解码器拖慢重连首帧。
         current.beacon?.stop("连接收尾")
-        // 1. 协议层：会话按顺序收尾（TEARDOWN、关蓝牙、拆 WiFi 网络）；已经结束时立即返回，否则最多阻塞几秒。
-        current.runner.close()
-        // 2. 声音、麦克风、解码器：执行器停了就不会再有回调；关闭超时、强行放弃时协议线程可能还在建解码器，见 [Attempt.decoderLock]。
-        current.audio.close()
-        current.mic.close()
         val decoder = synchronized(current.decoderLock) {
             current.sink.target = null
             mutableDecoder.value = null
             current.videoDecoder.also { current.videoDecoder = null }
         }
-        decoder?.close()
+        val decoderCloseThread = decoder?.let { d ->
+            Thread({ runCatching { d.close() } }, "OpenHC-WDecoderClose-${current.id}").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        // 1. 协议层：会话按顺序收尾（TEARDOWN、关蓝牙、拆 WiFi 网络）；已经结束时立即返回，否则最多阻塞几秒。
+        current.runner.close()
+        // 2. 声音、麦克风与兜底解码器关闭。
+        current.audio.close()
+        current.mic.close()
+        val lateDecoder = synchronized(current.decoderLock) {
+            current.sink.target = null
+            mutableDecoder.value = null
+            current.videoDecoder.also { current.videoDecoder = null }
+        }
+        lateDecoder?.close()
+        decoderCloseThread?.let { runCatching { it.join(1_500L) } }
         // 3. 平台资源兜底：正常收尾时会话已经逐个关过，这里什么都不剩；执行器意外退出时靠这一步撤掉服务记录、拆 WiFi 网络。
         current.executor.closeAll()
         maybeFinish(current)
@@ -1651,7 +1702,46 @@ class WirelessController(
             begin(Kind.MANUAL)
             if (attempt != null) return
         }
+        if (current.projected) {
+            silentRetriedAddress = null
+        } else if (current.silentBackground && current.stopReason == null && current.phoneAddress != null &&
+            !silentRetriedAddress.equals(current.phoneAddress, ignoreCase = true) &&
+            !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()
+        ) {
+            val retryAddr = current.phoneAddress!!
+            silentRetriedAddress = retryAddr
+            scheduleSilentRetry(retryAddr)
+        }
         refreshIdleStatus("上一次连接结束")
+    }
+
+    /** 蓝牙触发静默连接首次失败后（非用户停止），遵守全局冷却 65 秒后执行单次后台自动重拨。 */
+    private fun scheduleSilentRetry(address: String) {
+        cancelAutoRetry()
+        Log.i(TAG, "蓝牙触发静默运行首拨未成，${SILENT_RETRY_DELAY_MS / 1000} 秒后执行单次自动重拨（${MacText.mask(address)}）")
+        val retry = Runnable {
+            autoRetry = null
+            if (attempt != null || wiredActive() || otherProtocolActive() || phoneOnCable()) return@Runnable
+            val decision = BluetoothSilentPolicy.evaluateTrigger(
+                silentEnabled = wirelessPrefs.bluetoothSilentMode,
+                bootStartEnabled = BootStart.isEnabled(app),
+                appInForeground = uiVisible(),
+                wiredOnly = wirelessPrefs.wiredOnly,
+                accessibilityBound = CaroWheelKeyService.isConnected,
+            )
+            if (decision != BluetoothSilentPolicy.TriggerDecision.RUN_SILENT) {
+                Log.i(TAG, "蓝牙静默自动重拨取消：当前条件变为 $decision")
+                return@Runnable
+            }
+            val connected = BluetoothStatus.adapter(app)?.let { phoneConnected(it, address) }
+            if (connected == false) {
+                Log.i(TAG, "蓝牙静默自动重拨取消：手机蓝牙已断开（${MacText.mask(address)}）")
+                return@Runnable
+            }
+            beginReconnect(address, "蓝牙静默失败后单次自动重拨", preemptWired = true, silentBackground = true)
+        }
+        autoRetry = retry
+        handler.postDelayed(retry, SILENT_RETRY_DELAY_MS)
     }
 
     // ---------------------------------------------------------------- 前台服务
@@ -1736,6 +1826,13 @@ class WirelessController(
 
         /** 收到手机经典蓝牙连上广播后先等待链路稳定这么久再发起 RFCOMM，避开解锁瞬间车机 HFP/A2DP 建链冲突。 */
         const val BLUETOOTH_SETTLE_MS = 2_500L
+
+        /** 蓝牙静默冷启动等待系统绑定无障碍服务的轮询步长与最大次数（16 × 500ms = 8 秒）。 */
+        const val SILENT_A11Y_WAIT_POLL_MS = 500L
+        const val SILENT_A11Y_WAIT_MAX_STEPS = 16
+
+        /** 蓝牙静默首拨失败后的单次重拨延迟（略大于 60 秒全局冷却）。 */
+        const val SILENT_RETRY_DELAY_MS = 65_000L
 
         /** 同一台手机两次车机主动回连之间至少隔这么久。 */
         const val RECONNECT_COOLDOWN_MS = 60_000L

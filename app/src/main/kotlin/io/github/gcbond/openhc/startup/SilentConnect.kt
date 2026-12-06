@@ -132,7 +132,7 @@ internal class ProjectionSurfacer(private val app: OpenHcApp) {
         val wired = app.connection.state.value
         // 无线调度还没建的话不为看一眼状态去建它（建的时候会注册广播、启停组件）。
         val wireless = app.wirelessIfCreated?.state?.value ?: WirelessUiState()
-        val wp = WirelessPreferences(app)
+        val wp = app.wirelessPrefs
         val btSilentActive = BluetoothSilentPolicy.isEffective(
             silentEnabled = wp.bluetoothSilentMode,
             bootStartEnabled = BootStart.isEnabled(app),

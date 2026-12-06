@@ -479,7 +479,8 @@ class MainActivity : ComponentActivity() {
             }
         } else {
             if (intent?.action == Intent.ACTION_MAIN && io.github.gcbond.openhc.settings.WirelessPreferences(this).bluetoothSilentMode) {
-                Log.i(TAG, "用户手动打开 CarO，当前前台会话自动让出蓝牙触发静默模式")
+                Log.i(TAG, "用户手动打开 CarO，前台模式将接管后续自动连接")
+                wireless.onManualForegroundOpen()
             }
             handleUsbAttach(intent)
         }

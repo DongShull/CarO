@@ -40,7 +40,7 @@ class OpenHcApp : Application() {
             controller.addHostListener {
                 wirelessIfCreated?.onWiredChanged()
                 projectionRegistryIfCreated?.onHiCarChanged()
-                if (BootStart.SILENT_AVAILABLE || WirelessPreferences(this).bluetoothSilentMode) surfacer.onStateChanged()
+                if (BootStart.SILENT_AVAILABLE || wirelessPrefs.bluetoothSilentMode) surfacer.onStateChanged()
             }
         }
     }
@@ -70,7 +70,7 @@ class OpenHcApp : Application() {
         ).also { controller ->
             controller.addHostListener {
                 projectionRegistryIfCreated?.onHiCarChanged()
-                if (BootStart.SILENT_AVAILABLE || WirelessPreferences(this).bluetoothSilentMode) surfacer.onStateChanged()
+                if (BootStart.SILENT_AVAILABLE || wirelessPrefs.bluetoothSilentMode) surfacer.onStateChanged()
             }
         }
     }
@@ -132,6 +132,9 @@ class OpenHcApp : Application() {
             bydAppYield.onAppOrServiceExit(reason) { hasAnyProjectionActive() }
         }
     }
+
+    /** 无线偏好常驻实例，供连接监听与静默弹出逻辑复用，避免状态变化时反复新建对象。 */
+    internal val wirelessPrefs: WirelessPreferences by lazy { WirelessPreferences(this) }
 
     /** 本应用有没有界面在前台。 */
     internal val uiVisibility = UiVisibility()
@@ -226,7 +229,7 @@ class OpenHcApp : Application() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != BYD_HANGUP_ACTION) return
             val rawKey = intent.getIntExtra("keycode", MediaKeyForwarder.KEYCODE_BYD_HANG_UP)
-            val keyCode = if (rawKey > 0) rawKey else MediaKeyForwarder.KEYCODE_BYD_HANG_UP
+            val keyCode = if (rawKey in BYD_BROADCAST_ALLOWED_KEYS) rawKey else MediaKeyForwarder.KEYCODE_BYD_HANG_UP
             MediaKeys.onBroadcastKey(keyCode, "BYD 挂断广播")
         }
     }
@@ -234,6 +237,15 @@ class OpenHcApp : Application() {
     private companion object {
         const val TAG = "OpenHC-App"
         const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
+        /** 仅放行挂断/接听/复用通话键码，避免导出广播被外部应用伪造注入任意媒体/语音键。 */
+        val BYD_BROADCAST_ALLOWED_KEYS = setOf(
+            MediaKeyForwarder.KEYCODE_BYD_HANG_UP,
+            MediaKeyForwarder.KEYCODE_BYD_MULTIPLEXING,
+            MediaKeyForwarder.KEYCODE_BYD_DIAL_ANSWER,
+            MediaKeyForwarder.KEYCODE_CALL,
+            MediaKeyForwarder.KEYCODE_ENDCALL,
+            MediaKeyForwarder.KEYCODE_HEADSETHOOK,
+        )
         /** 有线还没接上手机的阶段：准备中、等插线。 */
         val WIRED_WAITING_PHASES = setOf(Phase.PREPARING, Phase.WAITING_FOR_PHONE)
     }

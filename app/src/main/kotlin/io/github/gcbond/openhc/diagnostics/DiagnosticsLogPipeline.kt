@@ -613,7 +613,7 @@ internal object DiagnosticsLogPipeline {
         RegexOption.IGNORE_CASE,
     )
     private val WARN_ANOMALY_PATTERN = Regex(
-        """SocketException|SocketTimeoutException|ConnectException|IOException|Broken pipe|Connection reset|Connection refused|timed out|timeout|refused|rejected|denied|The surface has been released|BufferQueue has been abandoned|err -\d+|失败|异常|超时|断流|黑屏|无声|被拒绝|丢了\s*\d+\s*行""",
+        """SocketException|SocketTimeoutException|ConnectException|IOException|Broken pipe|Connection reset|Connection refused|timed out|timeout|refused|rejected|denied|The surface has been released|BufferQueue has been abandoned|err -\d+|失败|异常|超时|断流|黑屏|无声|被拒绝|丢了\s*\d+\s*行|突发超限丢\s*[1-9]\d*ms|积压超限丢掉旧数据|缓冲放空|音轨欠载\s*[1-9]\d*\s*次""",
         RegexOption.IGNORE_CASE,
     )
 }
