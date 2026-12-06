@@ -62,6 +62,7 @@ import io.github.dongshull.caro.settings.WiredNetworkPreferences
 import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.startup.BootStartPolicy
 import io.github.dongshull.caro.ui.ExtensionHomeActions
+import io.github.dongshull.caro.ui.HeadUnitAuthDialog
 import io.github.dongshull.caro.ui.HomeActions
 import io.github.dongshull.caro.ui.HomeScreen
 import io.github.dongshull.caro.ui.LauncherIconController
