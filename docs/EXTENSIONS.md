@@ -1,6 +1,6 @@
-# OpenHC 可插拔协议扩展架构说明
+# CarO 可插拔协议扩展架构说明
 
-OpenHC 的核心永远是**纯净、轻量的华为 HiCar 协议栈**（`:core:nearby` / `:core:auth` / `:core:dmsdp` / `:core:hisight` / `:core:session`）。
+CarO 的核心永远是**纯净、轻量的华为 HiCar 协议栈**（`:core:nearby` / `:core:auth` / `:core:dmsdp` / `:core:hisight` / `:core:session`）。
 
 为了在未来能够按需挂载其他车机互联协议（例如 Android Auto 或外置 MFi 芯片的 CarPlay），同时确保**随时一键切割、零代码残留、不污染华为 HiCar 核心**，仓库现已建立独立契约模块 `:core:projection-api` 与动态构建插槽。
 
@@ -9,7 +9,7 @@ OpenHC 的核心永远是**纯净、轻量的华为 HiCar 协议栈**（`:core:n
 ## 1. 模块分层与隔离边界
 
 ```text
-OpenHC/
+CarO/
 ├── core/
 │   ├── common/              # 公共字节工具、加密原语、ADB 客户端
 │   ├── projection-api/      # 【纯 JVM 契约层】零安卓依赖、零 HiCar 依赖
@@ -37,9 +37,9 @@ OpenHC/
 4. 在扩展模块的 `src/main/resources/META-INF/services/io.github.dongshull.caro.projection.api.ProjectionExtensionProvider` 中写入实现类的全限定名。
 5. 打包时启用扩展：
    ```bash
-   ./gradlew -Popenhc.extensions=<扩展名> :app:assembleRelease
+   ./gradlew -Pcaro.extensions=<扩展名> :app:assembleRelease
    # 或通过环境变量：
-   OPENHC_EXTENSIONS=<扩展名> ./gradlew :app:assembleRelease
+   CARO_EXTENSIONS=<扩展名> ./gradlew :app:assembleRelease
    ```
    诊断日志中的 `BUILD_FEATURES` 会自动记录本次安装包启用的扩展列表（默认 `扩展协议=无(纯HiCar)`）。
 
@@ -49,8 +49,8 @@ OpenHC/
 
 无需修改 `:app`、`:platform` 或任何 HiCar 核心代码，只需二选一：
 - **构建期关闭**：
-  - GitHub Actions 网页手动打包：取消勾选 **「包含 CarPlay 扩展模块」**（或将仓库 Variable `OPENHC_INCLUDE_CARPLAY` 设为 `false`）；
-  - 本地命令行：构建时不传 `-Popenhc.extensions`（或留空），Gradle 根本不会把 `:extensions:*` 加入工程依赖图，APK 回到 100% 纯净原版 HiCar；
+  - GitHub Actions 网页手动打包：取消勾选 **「包含 CarPlay 扩展模块」**（或将仓库 Variable `CARO_INCLUDE_CARPLAY` 设为 `false`）；
+  - 本地命令行：构建时不传 `-Pcaro.extensions`（或留空），Gradle 根本不会把 `:extensions:*` 加入工程依赖图，APK 回到 100% 纯净原版 HiCar；
 - **源码级移除**：直接删除 `extensions/<扩展名>/` 文件夹即可，仓库其余代码与 CI 流水线零报错、零残留；
 - **运行时一键熔断**：在车机 App 进入 **设置 → 扩展协议**，关闭对应扩展开关即可立刻停止会话、释放全部无线/蓝牙/音频资源，并在首页隐藏入口。
 

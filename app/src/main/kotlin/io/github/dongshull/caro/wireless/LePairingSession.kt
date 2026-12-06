@@ -15,7 +15,7 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.content.edit
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.UiVisibility
 import io.github.dongshull.caro.platform.bluetooth.BluetoothStatus
 import io.github.dongshull.caro.platform.bluetooth.LePairingPeripheral
@@ -36,7 +36,7 @@ import java.lang.ref.WeakReference
  * 本应用的界面离开前台超过 [AWAY_LIMIT_MS] 就自动关掉（[LePairingStage.EXPIRED]），免得车主忘了关、名称一直是临时的。
  * 不在离开的那一刻就关：有的车机把系统的配对确认做成全屏页面，弹出来时本应用也算离开了前台。
  *
- * 全部方法在主线程上调用；平台回调先投回主线程。日志标签 `OpenHC-LePair`，地址打码。
+ * 全部方法在主线程上调用；平台回调先投回主线程。日志标签 `CarO-LePair`，地址打码。
  */
 internal class LePairingSession(context: Context) {
 
@@ -61,7 +61,7 @@ internal class LePairingSession(context: Context) {
     private var closed = false
     private var nameWait: Runnable? = null
     private val expire = Runnable { onAwayTooLong() }
-    private val visibility: UiVisibility? = (app as? OpenHcApp)?.uiVisibility
+    private val visibility: UiVisibility? = (app as? CaroApp)?.uiVisibility
     private val visibilityListener = UiVisibility.Listener { visible -> onUiVisibilityChanged(visible) }
 
     /** 开入口。只做一次；结果看 [status]。 */
@@ -305,7 +305,7 @@ internal class LePairingSession(context: Context) {
     }
 
     companion object {
-        private const val TAG = "OpenHC-LePair"
+        private const val TAG = "CarO-LePair"
 
         /** 改名后最多等多久看它生效。 */
         const val NAME_WAIT_MS = 2_000L
@@ -318,11 +318,11 @@ internal class LePairingSession(context: Context) {
 
 /**
  * 车机蓝牙原名称的记录与恢复（单独一个 SharedPreferences 文件）。改名前同步落盘；改回去以后删掉。
- * 进程中途没了，下次启动（[OpenHcApp]）、或本进程里蓝牙重新打开时，按 [LePairingRules.restorePlan] 改回去。
+ * 进程中途没了，下次启动（[CaroApp]）、或本进程里蓝牙重新打开时，按 [LePairingRules.restorePlan] 改回去。
  */
 internal object LePairingNames {
-    private const val TAG = "OpenHC-LePair"
-    private const val FILE = "openhc-le-pairing"
+    private const val TAG = "CarO-LePair"
+    private const val FILE = "caro-le-pairing"
     private const val KEY_ORIGINAL = "original_name"
 
     @Volatile

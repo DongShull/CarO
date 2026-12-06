@@ -102,7 +102,7 @@ class ConnectionController(context: Context) {
 
     private val app: Context = context.applicationContext ?: context
     private val settings = AppSettings(app)
-    private val worker = HandlerThread("OpenHC-Connection").also { it.start() }
+    private val worker = HandlerThread("CarO-Connection").also { it.start() }
     private val handler = Handler(worker.looper)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val usbManager = app.getSystemService(Context.USB_SERVICE) as? UsbManager
@@ -492,7 +492,7 @@ class ConnectionController(context: Context) {
             session,
             { event -> onProtocolEvent(this, event) },
             SocketRunner.Options(
-                threadName = "OpenHC-Session-$id",
+                threadName = "CarO-Session-$id",
                 log = { Log.i(TAG_SESSION, "[$id] $it") },
                 onThreadStart = { ThreadBoost.boostNetworkThread(it) },
                 onTerminated = { this@ConnectionController.post { onRunnerTerminated(this) } },
@@ -670,7 +670,7 @@ class ConnectionController(context: Context) {
             }
             is SessionEvent.DeviceSessionReady -> {
                 CarHome.onDeviceSessionReady()
-                (app as? io.github.dongshull.caro.OpenHcApp)?.bydAppYield?.onProjectionAuthenticated("有线 HiCar #${current.id}")
+                (app as? io.github.dongshull.caro.CaroApp)?.bydAppYield?.onProjectionAuthenticated("有线 HiCar #${current.id}")
                 val dark = io.github.dongshull.caro.ui.Palette.dark
                 current.post {
                     runCatching { current.session.sendDayNightMode(dark) }.getOrElse { emptyList() }
@@ -678,7 +678,7 @@ class ConnectionController(context: Context) {
                 Log.i(TAG, "[${current.id}] HiCar 有线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}")
             }
             is SessionEvent.MediaMetadataUpdated -> {
-                val appInst = app as? io.github.dongshull.caro.OpenHcApp
+                val appInst = app as? io.github.dongshull.caro.CaroApp
                 if (appInst != null && AppSettings(app).bydClusterSong) {
                     appInst.bydClusterSong.onMetadata(event.title, event.artist, event.playing)
                 }
@@ -732,7 +732,7 @@ class ConnectionController(context: Context) {
                         link,
                         CAR_ADDRESS.address,
                         UsbSocketRunner.Options(
-                            threadName = "OpenHC-UsbStack-${current.id}",
+                            threadName = "CarO-UsbStack-${current.id}",
                             log = { Log.i(TAG_SESSION, "[${current.id}] 用户态栈: $it") },
                             onThreadStart = { ThreadBoost.boostNetworkThread(it) },
                             onTerminated = { post { onRunnerTerminated(current) } },
@@ -833,7 +833,7 @@ class ConnectionController(context: Context) {
             current.videoDecoder.also { current.videoDecoder = null }
         }
         val decoderCloseThread = decoder?.let { d ->
-            Thread({ runCatching { d.close() } }, "OpenHC-DecoderClose-${current.id}").apply {
+            Thread({ runCatching { d.close() } }, "CarO-DecoderClose-${current.id}").apply {
                 isDaemon = true
                 start()
             }
@@ -883,7 +883,7 @@ class ConnectionController(context: Context) {
         if (current.wired != null && !current.wiredEnded) return
         current.finished = true
         CarBluetoothMusicDrop.stop(app, owner = current)
-        (app as? io.github.dongshull.caro.OpenHcApp)?.bydClusterSongIfCreated?.clear()
+        (app as? io.github.dongshull.caro.CaroApp)?.bydClusterSongIfCreated?.clear()
         current.wiredDrainStop?.let(handler::removeCallbacks)
         current.wiredStopTimeout?.let(handler::removeCallbacks)
         current.wiredDrainStop = null
@@ -912,7 +912,7 @@ class ConnectionController(context: Context) {
         if (replugPending) gate.arm(SystemClock.elapsedRealtime(), phonePresent())
         if (!keepConnecting) connectionWanted = false
         apply(ConnectionSignal.AttemptFinished(cause, replugPending, keepConnecting))
-        (app as? io.github.dongshull.caro.OpenHcApp)?.let { appInst ->
+        (app as? io.github.dongshull.caro.CaroApp)?.let { appInst ->
             if (appInst.bydAppYieldIfCreated != null || io.github.dongshull.caro.byd.BydAppYieldController.hasPendingRestore(app)) {
                 appInst.bydAppYield.onProjectionEnded("有线 HiCar #${current.id}") { appInst.hasAnyProjectionActive() }
             }
@@ -1036,15 +1036,15 @@ class ConnectionController(context: Context) {
     }
 
     companion object {
-        private const val TAG = "OpenHC-Connection"
-        private const val TAG_SESSION = "OpenHC-Session"
+        private const val TAG = "CarO-Connection"
+        private const val TAG_SESSION = "CarO-Session"
 
         /** 车机在 USB 网卡上的地址：carInfo 里这个字段定长 14 个字符，取 192.168.66.x 里正好 14 个字符的一个。 */
         const val CAR_IP = "192.168.66.150"
         private val CAR_ADDRESS =
             InetAddress.getByAddress(CAR_IP.split('.').map { it.toInt().toByte() }.toByteArray()) as Inet4Address
 
-        private const val VPN_SESSION_NAME = "OpenHC"
+        private const val VPN_SESSION_NAME = "CarO"
         private const val TRUST_DIR = "trust"
 
         /** 执行器收尾后再等这么久才停有线链路，让 TEARDOWN 等最后几个包经 USB 发出去。 */

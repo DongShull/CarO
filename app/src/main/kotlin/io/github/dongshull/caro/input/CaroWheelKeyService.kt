@@ -59,7 +59,7 @@ class CaroWheelKeyService : AccessibilityService() {
     }
 
     companion object {
-        private const val TAG = "OpenHC-WheelKeySvc"
+        private const val TAG = "CarO-WheelKeySvc"
         const val ACTION_BYD_ACCESSIBILITY = "android.intent.action.BYD_ACCESSIBILITY"
         private const val BYD_SETTINGS_PACKAGE = "com.byd.systemsettings"
         private const val BYD_ACCESSIBILITY_ACTIVITY = "com.byd.systemsettings.accessibility.AccessibilityMainActivity"

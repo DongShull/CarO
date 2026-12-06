@@ -22,8 +22,8 @@ import java.util.concurrent.TimeUnit
 internal object BydNavigationOutputs {
     enum class CallPhase { RINGING, DIALING, ACTIVE }
 
-    private val hud = NavigationOutputWorker("openhc-hud-output", BydHudBridge::clear)
-    private val cluster = NavigationOutputWorker("openhc-cluster-output", BydClusterBridge::clear)
+    private val hud = NavigationOutputWorker("caro-hud-output", BydHudBridge::clear)
+    private val cluster = NavigationOutputWorker("caro-cluster-output", BydClusterBridge::clear)
     private val callLock = Any()
     private val activeCalls = LinkedHashMap<String, Int>()
     @Volatile
@@ -89,7 +89,7 @@ internal object BydNavigationOutputs {
             if (nextPhase == currentCall) return
             currentCall = nextPhase
         }
-        Log.i("OpenHC-CarPlay-Call", "CarPlay 通话状态变更：${nextPhase ?: "空闲"}")
+        Log.i("CarO-CarPlay-Call", "CarPlay 通话状态变更：${nextPhase ?: "空闲"}")
         PhoneAudioRoute.carPlayCall(nextPhase != null)
     }
 
@@ -201,7 +201,7 @@ internal object NavigationOutputLog {
 }
 
 internal object BydOutputSettings {
-    private const val PREFS = "openhc_byd_outputs"
+    private const val PREFS = "caro_byd_outputs"
     private const val KEY_NAV_ENABLED = "navigation_enabled"
     private const val KEY_CLUSTER_SONG = "cluster_song"
 

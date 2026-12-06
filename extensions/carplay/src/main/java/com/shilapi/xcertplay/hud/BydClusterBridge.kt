@@ -80,7 +80,7 @@ internal data class BydClusterFrame(
  * 比亚迪原车仪表盘导航桥接（零 ADB，通过高德标准广播将 CarPlay 路线箭头、距离、路名与剩余时间投射至仪表盘）。
  */
 internal object BydClusterBridge {
-    private const val TAG = "OpenHC-CarPlay-Cluster"
+    private const val TAG = "CarO-CarPlay-Cluster"
     private const val AMAP_ACTION = "AUTONAVI_STANDARD_BROADCAST_SEND"
     private const val KEY_GUIDANCE = 10001
     private const val KEY_STATE = 10019
@@ -109,7 +109,7 @@ internal object BydClusterBridge {
         }
         if (available && senderTask == null) {
             val exec = scheduler ?: Executors.newSingleThreadScheduledExecutor { runnable ->
-                Thread(runnable, "openhc-byd-cluster").apply { isDaemon = true }
+                Thread(runnable, "caro-byd-cluster").apply { isDaemon = true }
             }.also { scheduler = it }
             senderTask = exec.scheduleAtFixedRate(::tick, 1, 1, TimeUnit.SECONDS)
         }

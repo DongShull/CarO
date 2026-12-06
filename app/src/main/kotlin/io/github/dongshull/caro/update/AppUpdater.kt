@@ -81,10 +81,10 @@ internal sealed class UpdateState {
  *   1. `ACTION_VIEW` + [FileProvider]（标准安卓）；
  *   2. `ACTION_INSTALL_PACKAGE` + [FileProvider]（部分旧车机 ROM 仅监听该动作）；
  *   3. `PackageInstaller.Session` 官方会话接口（绕过 `ACTION_VIEW` / `FileProvider` 限制）；
- *   4. 自动导出到公共「下载/OpenHC」目录并支持一键打开车机自带「文件管理」点击安装（适配比亚迪 DiLink 等禁止第三方应用直接调起安装器的车机）。
+ *   4. 自动导出到公共「下载/CarO」目录并支持一键打开车机自带「文件管理」点击安装（适配比亚迪 DiLink 等禁止第三方应用直接调起安装器的车机）。
  */
 internal object AppUpdater {
-    private const val TAG = "OpenHC-Update"
+    private const val TAG = "CarO-Update"
     private const val UPDATES_DIR = "updates"
     private const val PUBLIC_DOWNLOAD_SUBDIR = "CarO"
     private const val APK_MIME = "application/vnd.android.package-archive"
@@ -134,7 +134,7 @@ internal object AppUpdater {
             } finally {
                 checking.set(false)
             }
-        }, "OpenHC-UpdateCheck").apply {
+        }, "CarO-UpdateCheck").apply {
             isDaemon = true
             start()
         }
@@ -161,7 +161,7 @@ internal object AppUpdater {
                 downloadCancel = null
                 downloading.set(false)
             }
-        }, "OpenHC-UpdateDownload").apply {
+        }, "CarO-UpdateDownload").apply {
             isDaemon = true
             start()
         }
@@ -227,7 +227,7 @@ internal object AppUpdater {
      * 1) `ACTION_VIEW` + FileProvider（附带 ClipData 与显式 URI 授权）；
      * 2) `ACTION_INSTALL_PACKAGE` + FileProvider；
      * 3) `PackageInstaller.Session` 官方会话接口（不依赖 `ACTION_VIEW` / `FileProvider`）；
-     * 4) 若三路均被车机拦截，自动导出 APK 到公共「下载/OpenHC」目录，供车机自带文件管理点击安装。
+     * 4) 若三路均被车机拦截，自动导出 APK 到公共「下载/CarO」目录，供车机自带文件管理点击安装。
      */
     fun launchInstaller(context: Context, apkPath: String): Boolean {
         val file = File(apkPath)
@@ -275,7 +275,7 @@ internal object AppUpdater {
         return true
     }
 
-    /** 主动将已下载的 APK 导出到系统公共「下载/OpenHC」目录，方便比亚迪自带「文件管理」直接点击安装。 */
+    /** 主动将已下载的 APK 导出到系统公共「下载/CarO」目录，方便比亚迪自带「文件管理」直接点击安装。 */
     fun exportReadyApkToDownloads(context: Context, reasonPrefix: String? = null) {
         val ready = mutableState.value as? UpdateState.ReadyToInstall ?: return
         val file = File(ready.apkPath)
@@ -308,7 +308,7 @@ internal object AppUpdater {
                 Log.w(TAG, "导出更新安装包失败：$err")
                 updateReadyState { it.copy(installHint = hint, installingViaSession = false) }
             }
-        }, "OpenHC-ExportApk").apply {
+        }, "CarO-ExportApk").apply {
             isDaemon = true
             start()
         }
@@ -377,7 +377,7 @@ internal object AppUpdater {
                 val sessionId = installer.createSession(params)
                 session = installer.openSession(sessionId)
                 FileInputStream(file).use { input ->
-                    session.openWrite("openhc_update.apk", 0L, file.length()).use { out ->
+                    session.openWrite("caro_update.apk", 0L, file.length()).use { out ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
                             val n = input.read(buf)
@@ -410,14 +410,14 @@ internal object AppUpdater {
                 Log.w(TAG, "PackageInstaller 会话失败：$reason")
                 onSessionInstallFailed(app, "车机系统不支持应用内直装（$reason）")
             }
-        }, "OpenHC-SessionInstall").apply {
+        }, "CarO-SessionInstall").apply {
             isDaemon = true
             start()
         }
     }
 
     private fun exportApkToPublicDownloads(app: Context, source: File, apkName: String): String {
-        val safeName = apkName.ifBlank { "OpenHC-update.apk" }
+        val safeName = apkName.ifBlank { "CarO-update.apk" }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             exportViaMediaStoreDownloads(app, source, safeName)
         } else {
@@ -727,7 +727,7 @@ internal object AppUpdater {
                 connectTimeout = connectTimeoutMs
                 readTimeout = readTimeoutMs
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "OpenHC/${BuildConfig.VERSION_NAME}")
+                setRequestProperty("User-Agent", "CarO/${BuildConfig.VERSION_NAME}")
                 setRequestProperty("Accept", accept)
             }
             val code = conn.responseCode

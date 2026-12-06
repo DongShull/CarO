@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - 第二梯队（`THREAD_PRIORITY_AUDIO` -16）：USB/网络发送、协议控制/保活、麦克风采集线程。
  */
 object ThreadBoost {
-    private const val TAG = "OpenHC-Boost"
+    private const val TAG = "CarO-Boost"
     private val loggedSummary = AtomicBoolean(false)
 
     @Volatile

@@ -55,7 +55,7 @@ data class ProjectionProtocol(
         logProfile ?: ProjectionLogProfile(
             channelId = id,
             badge = displayName,
-            tagPrefixes = setOf("OpenHC-$id"),
+            tagPrefixes = setOf("CarO-$id"),
         )
 
     override fun hashCode(): Int {

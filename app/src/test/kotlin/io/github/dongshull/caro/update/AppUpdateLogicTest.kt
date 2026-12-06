@@ -29,12 +29,12 @@ class AppUpdateLogicTest {
 
     @Test
     fun downloadCandidatesTryDirectFirstThenGhfastProxy() {
-        val raw = "https://github.com/DongShull/OpenHC/releases/download/v0.3.13/OpenHC-0.3.13.apk"
+        val raw = "https://github.com/DongShull/CarO/releases/download/v0.3.13/CarO-0.3.13.apk"
         val candidates = AppUpdateLogic.downloadCandidates(raw)
         assertEquals(2, candidates.size)
         assertEquals(DownloadRoute.DIRECT to raw, candidates[0])
         assertEquals(
-            DownloadRoute.PROXY to "https://ghfast.top/https://github.com/DongShull/OpenHC/releases/download/v0.3.13/OpenHC-0.3.13.apk",
+            DownloadRoute.PROXY to "https://ghfast.top/https://github.com/DongShull/CarO/releases/download/v0.3.13/CarO-0.3.13.apk",
             candidates[1],
         )
         // 不重复拼接代理前缀
@@ -58,13 +58,13 @@ class AppUpdateLogicTest {
               "versionName": "0.3.19",
               "versionCode": 319,
               "tagName": "v0.3.19",
-              "title": "OpenHC 0.3.19（测试预发布版）",
+              "title": "CarO 0.3.19（测试预发布版）",
               "notes": "### 📌 本版新增改动\n#### ✨ 新增功能\n- **[update]** 新增 Gitee 国内镜像兜底\n### 📦 安装包校验清单\n- SHA-256",
-              "apkName": "OpenHC-0.3.19.apk",
+              "apkName": "CarO-0.3.19.apk",
               "apkSizeBytes": 1885000,
               "sha256": "$sha",
               "prerelease": true,
-              "githubHtmlUrl": "https://github.com/DongShull/OpenHC/releases/tag/v0.3.19"
+              "githubHtmlUrl": "https://github.com/DongShull/CarO/releases/tag/v0.3.19"
             }
         """.trimIndent()
         val release = AppUpdateLogic.parseGiteeManifestJson(manifest)
@@ -79,7 +79,7 @@ class AppUpdateLogicTest {
         assertEquals(DownloadRoute.DIRECT, routes[0].first)
         assertEquals(DownloadRoute.PROXY, routes[1].first)
         assertEquals(DownloadRoute.GITEE, routes[2].first)
-        assertEquals("https://gitee.com/DongShul/openhc-releases/raw/main/OpenHC-0.3.19.apk", routes[2].second)
+        assertEquals("https://gitee.com/DongShul/openhc-releases/raw/main/CarO-0.3.19.apk", routes[2].second)
     }
 
     @Test
@@ -91,34 +91,34 @@ class AppUpdateLogicTest {
                 "name": "Draft Release",
                 "draft": true,
                 "prerelease": true,
-                "html_url": "https://github.com/DongShull/OpenHC/releases/tag/v0.3.14",
+                "html_url": "https://github.com/DongShull/CarO/releases/tag/v0.3.14",
                 "body": "draft",
                 "assets": [
-                  {"name": "OpenHC-0.3.14.apk", "size": 1800000, "browser_download_url": "https://github.com/DongShull/OpenHC/releases/download/v0.3.14/OpenHC-0.3.14.apk"}
+                  {"name": "CarO-0.3.14.apk", "size": 1800000, "browser_download_url": "https://github.com/DongShull/CarO/releases/download/v0.3.14/CarO-0.3.14.apk"}
                 ]
               },
               {
                 "tag_name": "v0.3.13",
-                "name": "OpenHC 0.3.13",
+                "name": "CarO 0.3.13",
                 "draft": false,
                 "prerelease": true,
-                "html_url": "https://github.com/DongShull/OpenHC/releases/tag/v0.3.13",
+                "html_url": "https://github.com/DongShull/CarO/releases/tag/v0.3.13",
                 "body": "### 本版新增\n- 优化侧边栏版本更新卡片\n- 支持 ghfast.top 代理回退下载",
                 "assets": [
-                  {"name": "OpenHC-0.3.13-debug.apk", "size": 14000000, "browser_download_url": "https://github.com/DongShull/OpenHC/releases/download/v0.3.13/OpenHC-0.3.13-debug.apk"},
-                  {"name": "OpenHC-0.3.13.apk", "size": 1850000, "browser_download_url": "https://github.com/DongShull/OpenHC/releases/download/v0.3.13/OpenHC-0.3.13.apk"},
-                  {"name": "checksums.txt", "size": 170, "browser_download_url": "https://github.com/DongShull/OpenHC/releases/download/v0.3.13/checksums.txt"}
+                  {"name": "CarO-0.3.13-debug.apk", "size": 14000000, "browser_download_url": "https://github.com/DongShull/CarO/releases/download/v0.3.13/CarO-0.3.13-debug.apk"},
+                  {"name": "CarO-0.3.13.apk", "size": 1850000, "browser_download_url": "https://github.com/DongShull/CarO/releases/download/v0.3.13/CarO-0.3.13.apk"},
+                  {"name": "checksums.txt", "size": 170, "browser_download_url": "https://github.com/DongShull/CarO/releases/download/v0.3.13/checksums.txt"}
                 ]
               },
               {
                 "tag_name": "v0.3.12",
-                "name": "OpenHC 0.3.12",
+                "name": "CarO 0.3.12",
                 "draft": false,
                 "prerelease": true,
-                "html_url": "https://github.com/DongShull/OpenHC/releases/tag/v0.3.12",
+                "html_url": "https://github.com/DongShull/CarO/releases/tag/v0.3.12",
                 "body": "",
                 "assets": [
-                  {"name": "OpenHC-0.3.12.apk", "size": 1840000, "browser_download_url": "https://github.com/DongShull/OpenHC/releases/download/v0.3.12/OpenHC-0.3.12.apk"}
+                  {"name": "CarO-0.3.12.apk", "size": 1840000, "browser_download_url": "https://github.com/DongShull/CarO/releases/download/v0.3.12/CarO-0.3.12.apk"}
                 ]
               }
             ]
@@ -127,9 +127,9 @@ class AppUpdateLogicTest {
         val latest = AppUpdateLogic.parseLatestReleaseJson(json)
         assertNotNull(latest)
         assertEquals("0.3.13", latest!!.versionName)
-        assertEquals("OpenHC-0.3.13.apk", latest.apkName)
+        assertEquals("CarO-0.3.13.apk", latest.apkName)
         assertEquals(1850000L, latest.apkSizeBytes)
-        assertEquals("https://github.com/DongShull/OpenHC/releases/download/v0.3.13/checksums.txt", latest.checksumUrl)
+        assertEquals("https://github.com/DongShull/CarO/releases/download/v0.3.13/checksums.txt", latest.checksumUrl)
         assertTrue(AppUpdateLogic.isUpdateAvailable("0.3.12", latest))
         assertFalse(AppUpdateLogic.isUpdateAvailable("0.3.13", latest))
         assertTrue(latest.notes.contains("优化侧边栏版本更新卡片"))
@@ -141,13 +141,13 @@ class AppUpdateLogicTest {
             <?xml version="1.0" encoding="UTF-8"?>
             <feed xmlns="http://www.w3.org/2005/Atom">
               <entry>
-                <title>OpenHC 0.3.15（测试预发布版）</title>
-                <link rel="alternate" type="text/html" href="https://github.com/DongShull/OpenHC/releases/tag/v0.3.15"/>
+                <title>CarO 0.3.15（测试预发布版）</title>
+                <link rel="alternate" type="text/html" href="https://github.com/DongShull/CarO/releases/tag/v0.3.15"/>
                 <content type="html">&lt;h4&gt;✨ 新增功能&lt;/h4&gt;&lt;ul&gt;&lt;li&gt;按定位/时区太阳起落自动切换昼夜&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;📦 安装包校验清单&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;SHA256 boilerplate&lt;/li&gt;&lt;/ul&gt;</content>
               </entry>
               <entry>
-                <title>OpenHC 0.3.12</title>
-                <link rel="alternate" type="text/html" href="https://github.com/DongShull/OpenHC/releases/tag/v0.3.12"/>
+                <title>CarO 0.3.12</title>
+                <link rel="alternate" type="text/html" href="https://github.com/DongShull/CarO/releases/tag/v0.3.12"/>
               </entry>
             </feed>
         """.trimIndent()
@@ -195,10 +195,10 @@ class AppUpdateLogicTest {
     fun parsesSha256ChecksumLine() {
         val hash = "c7ad4bb7b0a49a091234567890abcdef1234567890abcdef1234567890abcdef"
         val txt = """
-            a036398be89c37781234567890abcdef1234567890abcdef1234567890abcdef  OpenHC-0.3.12-debug.apk
-            $hash  OpenHC-0.3.12.apk
+            a036398be89c37781234567890abcdef1234567890abcdef1234567890abcdef  CarO-0.3.12-debug.apk
+            $hash  CarO-0.3.12.apk
         """.trimIndent()
-        assertEquals(hash, AppUpdateLogic.parseChecksumFor(txt, "OpenHC-0.3.12.apk"))
+        assertEquals(hash, AppUpdateLogic.parseChecksumFor(txt, "CarO-0.3.12.apk"))
         assertNull(AppUpdateLogic.parseChecksumFor(txt, "missing.apk"))
     }
 
@@ -222,17 +222,17 @@ class AppUpdateLogicTest {
     @Test
     fun parseChannelConfigSupportsOverridesAndSafeDefaults() {
         val custom = AppUpdateLogic.parseChannelConfig(
-            repo = "MyOrg/MyOpenHC",
+            repo = "MyOrg/MyCarO",
             proxyOrigin = "https://mirror.example.com/",
             giteeOwner = "MyGitee",
             giteeRepo = "my-releases",
         )
         assertEquals("MyOrg", custom.repoOwner)
-        assertEquals("MyOpenHC", custom.repoName)
+        assertEquals("MyCarO", custom.repoName)
         assertEquals("https://mirror.example.com", custom.proxyBase)
         assertEquals("https://gitee.com/MyGitee/my-releases/raw/main/latest.json", custom.giteeManifestUrl)
         val candidates = AppUpdateLogic.checkCandidates(custom)
-        assertTrue(candidates.any { it.url == "https://mirror.example.com/https://github.com/MyOrg/MyOpenHC/releases.atom" })
+        assertTrue(candidates.any { it.url == "https://mirror.example.com/https://github.com/MyOrg/MyCarO/releases.atom" })
 
         val fallback = AppUpdateLogic.parseChannelConfig(
             repo = "invalid-repo",

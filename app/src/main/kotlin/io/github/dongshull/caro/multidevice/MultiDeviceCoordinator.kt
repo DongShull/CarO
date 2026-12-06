@@ -9,7 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.connection.DisplayArea
 import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.connection.ResolutionChoice
@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
  * - 单台手机连接超时（默认 15s，可配 10~30s）或遇致命失败时，先安全释放当前协议直至彻底 IDLE，再自动降级尝试下一优先级设备；
  * - 与具体扩展模块零耦合：通过 [ProjectionRegistry] 与 [ProjectionSessionOptions.preferredBluetoothAddress] 驱动 CarPlay 等扩展协议。
  */
-internal class MultiDeviceCoordinator(private val app: OpenHcApp) {
+internal class MultiDeviceCoordinator(private val app: CaroApp) {
     private val prefs = MultiDevicePreferences(app)
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

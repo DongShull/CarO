@@ -16,9 +16,9 @@ import java.security.MessageDigest
  * - 持久化 AirPlay Ed25519 长期身份、已配对 iPhone 公钥及有线 Lockdown 信任记录。
  */
 internal object CarPlayStorage {
-    private const val PREFS_IDENTITY = "openhc-ext-carplay-identity"
-    private const val PREFS_PAIRINGS = "openhc-ext-carplay-pairings"
-    private const val PREFS_LOCKDOWN = "openhc-ext-carplay-lockdown"
+    private const val PREFS_IDENTITY = "caro-ext-carplay-identity"
+    private const val PREFS_PAIRINGS = "caro-ext-carplay-pairings"
+    private const val PREFS_LOCKDOWN = "caro-ext-carplay-lockdown"
     private const val KEY_PRIV = "ed25519_priv"
     private const val KEY_PUB = "ed25519_pub"
     private const val KEY_PAIRING_ID = "pairing_id"

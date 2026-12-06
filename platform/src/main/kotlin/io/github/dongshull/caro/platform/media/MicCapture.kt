@@ -140,7 +140,7 @@ class MicCapture(
             listener.onEvent(Event.OpenFailed("开始录音后状态不对（多半被别的应用占着）"))
             return false
         }
-        val worker = Thread({ loop(rec, opened.rate) }, "OpenHC-MicCapture")
+        val worker = Thread({ loop(rec, opened.rate) }, "CarO-MicCapture")
         val cancelled = synchronized(lock) {
             if (closed) {
                 true
@@ -259,7 +259,7 @@ class MicCapture(
     }
 
     private fun loop(rec: AudioRecord, captureRate: Int) {
-        ThreadBoost.boostSecondaryTier("OpenHC-MicCapture")
+        ThreadBoost.boostSecondaryTier("CarO-MicCapture")
         val inputFrames = captureRate / CHUNKS_PER_SECOND
         val input = ShortArray(inputFrames)
         val resampler = if (captureRate != format.sampleRate) PcmResampler(captureRate, format.sampleRate) else null

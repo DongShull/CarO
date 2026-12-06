@@ -40,9 +40,9 @@ class ProjectionAdaptersTest {
         assertEquals(231, backKey.keyCode)
         assertEquals(16L, backKey.metaState)
 
-        val text = HiSightInput.Text("你好OpenHC")
+        val text = HiSightInput.Text("你好CarO")
         val backText = text.toProjectionInput().toHiSightInput() as HiSightInput.Text
-        assertEquals("你好OpenHC", backText.text)
+        assertEquals("你好CarO", backText.text)
     }
 
     @Test

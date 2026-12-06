@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import io.github.dongshull.caro.R
 
 /**
- * 打包开关（开启态）：由 Gradle `openhc.includeCredits=true` 编入安装包，
+ * 打包开关（开启态）：由 Gradle `caro.includeCredits=true` 编入安装包，
  * 在设置页「诊断」下方提供独立的「开源致谢」页面。
  */
 internal object CreditsPageFeature {

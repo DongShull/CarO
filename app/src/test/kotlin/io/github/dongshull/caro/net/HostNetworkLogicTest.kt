@@ -9,7 +9,7 @@ import org.junit.Test
 class HostNetworkLogicTest {
 
     @Test
-    fun offlineOrOnlyOpenHcVpnReturnsNone() {
+    fun offlineOrOnlyCaroVpnReturnsNone() {
         assertEquals(HostNetworkKind.NONE, HostNetworkLogic.classify(emptyList()))
         assertFalse(HostNetworkKind.NONE.isConnected)
 

@@ -6,7 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import io.github.dongshull.caro.IdentityLoader
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.net.VpnConsent
 import io.github.dongshull.caro.settings.WirelessPreferences
@@ -23,7 +23,7 @@ import io.github.dongshull.caro.wireless.WirelessUiState
  * 由首页说明原因。全在主线程上。
  */
 internal class SilentBootWatch(
-    private val app: OpenHcApp,
+    private val app: CaroApp,
     private val pending: BroadcastReceiver.PendingResult?,
 ) {
     private val handler = Handler(Looper.getMainLooper())
@@ -124,7 +124,7 @@ internal class SilentBootWatch(
  *
  * 安卓 10 起后台应用打开界面要悬浮窗权限：没有的话请求不报错、界面不出来，这时前台服务的通知还在，点它回到本应用。
  */
-internal class ProjectionSurfacer(private val app: OpenHcApp) {
+internal class ProjectionSurfacer(private val app: CaroApp) {
     private val tracker = SilentSurfaceTracker()
 
     /** 主线程。 */

@@ -206,8 +206,8 @@ internal class CarBluetoothMusicGuard(
  * - 全程不动蓝牙总开关、不删配对记录、不改 PRIORITY_OFF，投屏结束 20 秒后自动双路重连恢复，崩溃后冷启动自动补恢复。
  */
 object CarBluetoothMusicDrop {
-    private const val TAG = "OpenHC-BtMusicDrop"
-    private const val PREFS = "openhc_bt_music_drop"
+    private const val TAG = "CarO-BtMusicDrop"
+    private const val PREFS = "caro_bt_music_drop"
     private const val INITIAL_DROP_DELAY_MILLIS = 1_500L
     private const val DEBOUNCE_MILLIS = 500L
 
@@ -220,7 +220,7 @@ object CarBluetoothMusicDrop {
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val ioWorker by lazy {
         Executors.newSingleThreadExecutor { r ->
-            Thread(r, "OpenHC-BtMusicDrop").apply { isDaemon = true }
+            Thread(r, "CarO-BtMusicDrop").apply { isDaemon = true }
         }
     }
     private val lock = Any()

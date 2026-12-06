@@ -296,10 +296,10 @@ jobs:
           set -euo pipefail
           umask 077
           if [ -n "$IDENTITY_JSON" ]; then
-            ID_DIR="$RUNNER_TEMP/openhc-identity"
+            ID_DIR="$RUNNER_TEMP/caro-identity"
             mkdir -p "$ID_DIR"
-            printf '%s' "$IDENTITY_JSON" > "$ID_DIR/openhc-identity.json"
-            echo "OPENHC_IDENTITY_DIR=$ID_DIR" >> "$GITHUB_ENV"
+            printf '%s' "$IDENTITY_JSON" > "$ID_DIR/caro-identity.json"
+            echo "CARO_IDENTITY_DIR=$ID_DIR" >> "$GITHUB_ENV"
             echo "HAS_SECRETS=true" >> "$GITHUB_ENV"
           fi
           if [[ ",$ENABLED_EXTENSIONS," == *",carplay,"* ]] && [ -n "$CARPLAY_MFI_CERT_B64" ] && [ -n "$CARPLAY_MFI_KEY_B64" ]; then
@@ -307,15 +307,15 @@ jobs:
             mkdir -p "$CP_DIR/offline-mfi"
             printf '%s' "$CARPLAY_MFI_CERT_B64" | tr -d '\r\n ' | base64 -d > "$CP_DIR/offline-mfi/certificate.p7b"
             printf '%s' "$CARPLAY_MFI_KEY_B64" | tr -d '\r\n ' | base64 -d > "$CP_DIR/offline-mfi/identity.pk8"
-            echo "OPENHC_CARPLAY_AUTH_DIR=$CP_DIR" >> "$GITHUB_ENV"
+            echo "CARO_CARPLAY_AUTH_DIR=$CP_DIR" >> "$GITHUB_ENV"
           fi
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEY_PASSWORD" ]; then
-            SIGN_DIR="$RUNNER_TEMP/openhc-signing"
+            SIGN_DIR="$RUNNER_TEMP/caro-signing"
             mkdir -p "$SIGN_DIR"
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$SIGN_DIR/release.p12"
             printf 'storeFile=%s/release.p12\nstorePassword=%s\nkeyAlias=openhc\nkeyPassword=%s\n' \
               "$SIGN_DIR" "$KEY_PASSWORD" "$KEY_PASSWORD" > "$SIGN_DIR/signing.properties"
-            echo "OPENHC_SIGNING=$SIGN_DIR/signing.properties" >> "$GITHUB_ENV"
+            echo "CARO_SIGNING=$SIGN_DIR/signing.properties" >> "$GITHUB_ENV"
           fi
 
       - name: 单机热构建（核心单测 + API 23 Lint + 正式签名打包）
@@ -361,18 +361,18 @@ jobs:
 
           ./gradlew --console=plain \
             "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
-            "-Popenhc.versionName=$VER_NAME" \
-            "-Popenhc.versionCode=$VER_CODE" \
-            "-Popenhc.includeCredits=$INCLUDE_CREDITS" \
-            "-Popenhc.includeUpdater=$INCLUDE_UPDATER" \
-            "-Popenhc.extensions=$ENABLED_EXTENSIONS" \
-            "-Popenhc.betaCoexist=$BETA_COEXIST" \
-            "-Popenhc.feedbackFormUrl=$FEEDBACK_FORM_URL" \
-            "-Popenhc.feedbackFormLabel=$FEEDBACK_FORM_LABEL" \
-            "-Popenhc.updateProxyOrigin=$UPDATE_PROXY_ORIGIN" \
-            "-Popenhc.updateRepo=$UPDATE_REPO" \
-            "-Popenhc.giteeOwner=$GITEE_OWNER" \
-            "-Popenhc.giteeRepo=$GITEE_REPO" \
+            "-Pcaro.versionName=$VER_NAME" \
+            "-Pcaro.versionCode=$VER_CODE" \
+            "-Pcaro.includeCredits=$INCLUDE_CREDITS" \
+            "-Pcaro.includeUpdater=$INCLUDE_UPDATER" \
+            "-Pcaro.extensions=$ENABLED_EXTENSIONS" \
+            "-Pcaro.betaCoexist=$BETA_COEXIST" \
+            "-Pcaro.feedbackFormUrl=$FEEDBACK_FORM_URL" \
+            "-Pcaro.feedbackFormLabel=$FEEDBACK_FORM_LABEL" \
+            "-Pcaro.updateProxyOrigin=$UPDATE_PROXY_ORIGIN" \
+            "-Pcaro.updateRepo=$UPDATE_REPO" \
+            "-Pcaro.giteeOwner=$GITEE_OWNER" \
+            "-Pcaro.giteeRepo=$GITEE_REPO" \
             "${TASKS[@]}"
 
       - name: 输出 Lint 报错摘要（仅检查失败时）
@@ -387,7 +387,7 @@ jobs:
 
       - name: 清理临时签名与连接凭据
         if: always()
-        run: rm -rf "$RUNNER_TEMP/openhc-identity" "$RUNNER_TEMP/openhc-signing" "$RUNNER_TEMP/carplay-auth"
+        run: rm -rf "$RUNNER_TEMP/caro-identity" "$RUNNER_TEMP/caro-signing" "$RUNNER_TEMP/carplay-auth"
 
       - name: APK 守门质检（签名/权限/体积变化）并生成中文更新说明
         env:
@@ -614,8 +614,8 @@ jobs:
           chmod 700 "$ASKPASS"
 
           git -C "$SYNC_DIR/repo" init -b main
-          git -C "$SYNC_DIR/repo" config user.name "OpenHC Release Bot"
-          git -C "$SYNC_DIR/repo" config user.email "noreply@openhc.local"
+          git -C "$SYNC_DIR/repo" config user.name "CarO Release Bot"
+          git -C "$SYNC_DIR/repo" config user.email "noreply@caro.local"
           git -C "$SYNC_DIR/repo" add "$REL_NAME" checksums.txt latest.json
           git -C "$SYNC_DIR/repo" commit -m "release: $TAG"
           git -C "$SYNC_DIR/repo" remote add gitee "https://gitee.com/$GITEE_OWNER/$GITEE_REPO.git"

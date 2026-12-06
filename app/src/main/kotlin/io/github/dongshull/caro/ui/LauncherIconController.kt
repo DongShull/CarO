@@ -14,7 +14,7 @@ import io.github.dongshull.caro.settings.AppSettings
  * - 仅在退回桌面（`onStop` 且未在投屏中）或开机广播时应用变更，避免部分车机桌面在应用前台切换别名时误杀界面。
  */
 internal object LauncherIconController {
-    private const val TAG = "OpenHC-Icon"
+    private const val TAG = "CarO-Icon"
     private const val ALIAS_LIGHT = ".LauncherLight"
     private const val ALIAS_DARK = ".LauncherDark"
 

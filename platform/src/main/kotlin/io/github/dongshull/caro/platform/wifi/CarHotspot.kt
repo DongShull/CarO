@@ -23,7 +23,7 @@ interface CarHotspotSwitch {
 }
 
 /**
- * 用车机自带的热点（车主在车机设置里打开、在 OpenHC 里填名称和密码）给手机加入，不开本地热点。用法同 [LocalHotspotHandle]。
+ * 用车机自带的热点（车主在车机设置里打开、在 CarO 里填名称和密码）给手机加入，不开本地热点。用法同 [LocalHotspotHandle]。
  *
  * 普通应用开不了、也读不到系统的热点配置，所以：
  * - 热点要车主自己先开着，或者给了 [switch]（设置里打开了「自动打开车机热点」）由它先打开。[start] 后在 [FIND_WAIT_MS]
@@ -45,7 +45,7 @@ class CarHotspot(
     private val log: (String) -> Unit,
 ) : LocalHotspotHandle {
     private val app: Context = context.applicationContext ?: context
-    private val thread = HandlerThread("OpenHC-CarHotspot").also { it.start() }
+    private val thread = HandlerThread("CarO-CarHotspot").also { it.start() }
     private val handler = Handler(thread.looper)
 
     @Volatile

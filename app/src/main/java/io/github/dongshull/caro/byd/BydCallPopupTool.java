@@ -24,7 +24,7 @@ import java.util.List;
  * 只操作固定包 com.byd.bluetoothcall 的 SYSTEM_ALERT_WINDOW，并由 10 秒心跳租约兜底自动还原。
  */
 public final class BydCallPopupTool {
-    public static final String DIRECTORY = "/data/local/tmp/openhc-call-popup";
+    public static final String DIRECTORY = "/data/local/tmp/caro-call-popup";
     public static final String PACKAGE = "com.byd.bluetoothcall";
 
     private final String base;
@@ -110,7 +110,7 @@ public final class BydCallPopupTool {
                 lease.tick();
             }
         };
-        Thread hook = new Thread(restore, "openhc-call-popup-restore");
+        Thread hook = new Thread(restore, "caro-call-popup-restore");
         Runtime.getRuntime().addShutdownHook(hook);
         try {
             report("READY");

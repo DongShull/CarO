@@ -307,7 +307,7 @@ internal object AppUpdateLogic {
 
     /**
      * 解析 GitHub `releases.atom` XML（当 api.github.com 直连不可达且经代理回退时使用）。
-     * 按仓库固定发布规范拼接正式签名包 `OpenHC-<version>.apk` 与 `checksums.txt` 下载地址，并提取更新日志。
+     * 按仓库固定发布规范拼接正式签名包 `CarO-<version>.apk` 与 `checksums.txt` 下载地址，并提取更新日志。
      */
     fun parseLatestReleaseAtom(atomXml: String, config: ChannelConfig = ChannelConfig()): ReleaseInfo? {
         val entryRegex = Regex("""<entry>([\s\S]*?)</entry>""")

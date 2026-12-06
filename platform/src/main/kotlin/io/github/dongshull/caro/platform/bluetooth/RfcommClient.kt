@@ -29,7 +29,7 @@ class RfcommClient(
     private val remoteAddress: String,
     private val uuid: UUID,
     private val events: Events,
-    private val threadName: String = "OpenHC-RfcommClient",
+    private val threadName: String = "CarO-RfcommClient",
     private val channel: Int? = null,
     /** 是否要求加密链路（默认不加密；只认加密链路的手机在不加密失败后改用 true 重试一次）。 */
     private val secure: Boolean = false,

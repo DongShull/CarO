@@ -29,7 +29,7 @@ import java.util.EnumMap
 /**
  * 一次连接的声音出口：接会话的音频回调（都在协议线程上），按数据会话里的每一路（SSRC）和它该放的通道各建一个
  * [AudioPlayer]：媒体、导航、提示与语音、通话各用各的音轨用途，导航放完不影响音乐。调试构建顺带把原始字节和识别结果
- * 写进抓包文件（[AudioCapture]）。日志标签 `OpenHC-Audio`。
+ * 写进抓包文件（[AudioCapture]）。日志标签 `CarO-Audio`。
  *
  * - 播放器在这一路第一包音频到来时才建（采样参数取自那次数据会话，编码按载荷判断的实际编码），数据会话结束或数据连接断开就关。
  *   识别时判为「不像声音」的载荷不放，免得放出噪声。缓冲参数在连接开始时读一次设置。
@@ -573,7 +573,7 @@ internal class AudioOutput(
     }
 
     companion object {
-        private const val TAG = "OpenHC-Audio"
+        private const val TAG = "CarO-Audio"
 
         /** 最近一次活跃媒体播放器的抗抖动健康汇总，供诊断报告页/导出摘要直接展示。 */
         @Volatile

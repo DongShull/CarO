@@ -10,7 +10,7 @@
 
 支持阶段：
   1. `--mode resolve`（构建前执行）：自动推算本次要构建并发布的 `X.Y.Z` 与 `versionCode`，
-     供 `./gradlew -Popenhc.versionName=... -Popenhc.versionCode=...` 直接打进 APK 内部。
+     供 `./gradlew -Pcaro.versionName=... -Pcaro.versionCode=...` 直接打进 APK 内部。
   2. `--mode notes`（构建并校验 APK 后执行）：按正式版/测试预发布版自动截取对应区间的 Git 提交说明
      （含标题与多行正文）及 APK SHA-256 元数据，生成完整的 GitHub Release 更新日志。
 """
@@ -392,7 +392,7 @@ def main() -> int:
         sections.append(
             "### 📦 安装包校验清单\n"
             + "\n".join(rows)
-            + f"\n\n- **连接参数 `openhc-identity.json`**：{id_badge} · **最低系统**：Android API {meta.get('minSdk', 23)}+\n"
+            + f"\n\n- **连接参数 `caro-identity.json`**：{id_badge} · **最低系统**：Android API {meta.get('minSdk', 23)}+\n"
             + f"- **签名证书 SHA-256 前缀**：`{cert_fp}…`（完整校验值见附件 `checksums.txt`）"
         )
 

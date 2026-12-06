@@ -30,7 +30,7 @@ class WirelessPreferences(context: Context) {
 
     /**
      * 蓝牙触发静默运行（免开机自启，默认关）：应用未在前台且未开开机自启时，手机经典蓝牙连上车机后在后台静默认证并连接无线 HiCar，
-     * 投屏就绪后再自动弹出画面；与「开机自动打开 OpenHC」严格互斥，且要求方向盘按键无障碍服务真实已绑定。
+     * 投屏就绪后再自动弹出画面；与「开机自动打开 CarO」严格互斥，且要求方向盘按键无障碍服务真实已绑定。
      */
     var bluetoothSilentMode: Boolean
         get() = prefs.getBoolean(KEY_BLUETOOTH_SILENT_MODE, false)
@@ -53,7 +53,7 @@ class WirelessPreferences(context: Context) {
     val usesWifiDirect: Boolean get() = wifiDirect && !carHotspot && wifiDirectSupported
 
     /**
-     * 无线方式选「车机自带热点」（试验，默认关）：车主先在车机设置里打开车机自带的热点，OpenHC 不开本地热点，
+     * 无线方式选「车机自带热点」（试验，默认关）：车主先在车机设置里打开车机自带的热点，CarO 不开本地热点，
      * 用车主填的热点名、密码和频段（[carHotspotSettings]）。和 [wifiDirect] 二选一，设置页保证只开一个。
      */
     var carHotspot: Boolean
@@ -139,7 +139,7 @@ class WirelessPreferences(context: Context) {
         /** 设置页给的几个重新发布间隔（秒）。 */
         val REPUBLISH_CHOICES = intArrayOf(0, 30, 120, 600)
 
-        private const val FILE = "openhc-wireless"
+        private const val FILE = "caro-wireless"
         private const val KEY_WIRED_ONLY = "wired_only"
         private const val KEY_WIFI_DIRECT = "wifi_direct"
         private const val KEY_CAR_HOTSPOT = "car_hotspot"
@@ -157,7 +157,7 @@ class WirelessPreferences(context: Context) {
 
         /**
          * 系统支持「WiFi 直连」这种无线方式：要按指定频率建组。安卓 10 起有公开接口；安卓 6～9 靠系统内部的设信道接口，
-         * 有的车机不认，建组时会明说（见 WifiDirectGroupOwner）。所以 OpenHC 支持的系统（安卓 6 起）都算支持。
+         * 有的车机不认，建组时会明说（见 WifiDirectGroupOwner）。所以 CarO 支持的系统（安卓 6 起）都算支持。
          */
         val wifiDirectSupported: Boolean get() = true
         private const val KEY_REPUBLISH_SECONDS = "debug_beacon_republish_seconds"

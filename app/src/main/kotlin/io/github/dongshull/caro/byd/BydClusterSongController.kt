@@ -37,10 +37,10 @@ internal class BydClusterSongController(context: Context) {
     private val app = context.applicationContext
     private val settings = AppSettings(app)
     private val writer = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "OpenHC-BydSong").apply { isDaemon = true }
+        Thread(r, "CarO-BydSong").apply { isDaemon = true }
     }
     private val checkWorker = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "OpenHC-BydSong-Check").apply { isDaemon = true }
+        Thread(r, "CarO-BydSong-Check").apply { isDaemon = true }
     }
 
     private val _status = MutableStateFlow(Status())
@@ -196,7 +196,7 @@ internal class BydClusterSongController(context: Context) {
     }
 
     companion object {
-        private const val TAG = "OpenHC-BydSong"
+        private const val TAG = "CarO-BydSong"
         private const val LOCALHOST = "127.0.0.1"
         private const val PORT = 5555
         private const val CONNECT_TIMEOUT_MS = 2_000

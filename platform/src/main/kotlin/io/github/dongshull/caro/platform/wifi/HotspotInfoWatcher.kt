@@ -112,7 +112,7 @@ internal class HotspotInfoWatcher(
             }
             "equals" -> proxy === args?.firstOrNull()
             "hashCode" -> System.identityHashCode(proxy)
-            "toString" -> "OpenHC-HotspotInfoWatcher"
+            "toString" -> "CarO-HotspotInfoWatcher"
             else -> null
         }
     }

@@ -8,7 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.wifi.AdbSwitchResult
 import io.github.dongshull.caro.wifi.CarHotspotAuto
@@ -22,7 +22,7 @@ import io.github.dongshull.caro.wifi.CarHotspotAutoPreferences
 @Composable
 internal fun CarHotspotAutoSetting() {
     val context = LocalContext.current
-    val app = context.applicationContext as? OpenHcApp ?: return
+    val app = context.applicationContext as? CaroApp ?: return
     val prefs = remember(context) { CarHotspotAutoPreferences(context) }
     var enabled by remember { mutableStateOf(prefs.enabled) }
     var confirming by remember { mutableStateOf(false) }

@@ -15,7 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.AppIntents
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.platform.log.Log
 
@@ -42,12 +42,12 @@ class ConnectionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        controller = (application as OpenHcApp).connection
+        controller = (application as CaroApp).connection
         controller.addHostListener(listener)
         createChannel()
         try {
             val pm = applicationContext.getSystemService(POWER_SERVICE) as? PowerManager
-            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OpenHC:Wired")?.apply { setReferenceCounted(false) }
+            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CarO:Wired")?.apply { setReferenceCounted(false) }
         } catch (e: RuntimeException) {
             Log.w(TAG, "创建有线 WakeLock 失败：${e.message}")
         }
@@ -65,7 +65,7 @@ class ConnectionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        (application as? OpenHcApp)?.restoreBydYieldOnExit("有线服务/应用从最近任务划掉")
+        (application as? CaroApp)?.restoreBydYieldOnExit("有线服务/应用从最近任务划掉")
         super.onTaskRemoved(rootIntent)
     }
 
@@ -74,7 +74,7 @@ class ConnectionService : Service() {
         controller.removeHostListener(listener)
         if (inForeground) controller.serviceInForeground = false
         if (!leaving) controller.onServiceDestroyed()
-        (application as? OpenHcApp)?.restoreBydYieldOnExit("有线投屏服务销毁")
+        (application as? CaroApp)?.restoreBydYieldOnExit("有线投屏服务销毁")
         super.onDestroy()
     }
 
@@ -184,7 +184,7 @@ class ConnectionService : Service() {
     }
 
     private companion object {
-        const val TAG = "OpenHC-Connection"
+        const val TAG = "CarO-Connection"
         const val CHANNEL_ID = "connection"
         const val NOTIFICATION_ID = 1
     }

@@ -82,13 +82,13 @@ class AudioDeepBufferAndVideoActivityTest {
 
     @Test
     fun threadBoostSeparatesTopTierFromSecondaryTier() {
-        assertTrue(ThreadBoost.isTopTierLabel("OpenHC-VideoDecoder"))
-        assertTrue(ThreadBoost.isTopTierLabel("OpenHC-AudioPlayer-media"))
-        assertTrue(ThreadBoost.isTopTierLabel("openhc-usb-rx"))
+        assertTrue(ThreadBoost.isTopTierLabel("CarO-VideoDecoder"))
+        assertTrue(ThreadBoost.isTopTierLabel("CarO-AudioPlayer-media"))
+        assertTrue(ThreadBoost.isTopTierLabel("caro-usb-rx"))
         assertTrue(ThreadBoost.isTopTierLabel("socket-VIDEO"))
-        assertFalse(ThreadBoost.isTopTierLabel("openhc-usb-tx"))
+        assertFalse(ThreadBoost.isTopTierLabel("caro-usb-tx"))
         assertFalse(ThreadBoost.isTopTierLabel("socket-KEEPALIVE"))
         assertFalse(ThreadBoost.isTopTierLabel("socket-DMSDP_CONTROL"))
-        assertFalse(ThreadBoost.isTopTierLabel("OpenHC-MicCapture"))
+        assertFalse(ThreadBoost.isTopTierLabel("CarO-MicCapture"))
     }
 }

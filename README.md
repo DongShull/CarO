@@ -78,7 +78,7 @@
 <summary><b>4. 老版本系统或其他社区分支参考</b></summary>
 
 - 本分支主要面向 Android 8.0 及以上设备持续维护；如需适配更早期的安卓版本或特定系统组合，也可参考社区内其他开源维护仓库：
-  - [LinkeZhang/OpenHC](https://github.com/LinkeZhang/OpenHC/releases)
+  - [LinkeZhang/CarO](https://github.com/LinkeZhang/CarO/releases)
   - [hicar-android-receiver](https://github.com/huducat586/hicar-android-receiver)
 </details>
 
@@ -86,7 +86,7 @@
 
 ## 问题反馈
 
-如遇到异常，请先在应用内打开 **「设置 → 诊断 → 实时日志 → 导出」**（Android 10+ 位于 `下载/OpenHC/`，更早系统位于应用外部私有目录，已自动遮蔽完整设备地址且不含密钥），随后在 [Issues](https://github.com/DongShull/CarO/issues) 中说明设备系统版本、操作步骤并附上日志。
+如遇到异常，请先在应用内打开 **「设置 → 诊断 → 实时日志 → 导出」**（Android 10+ 位于 `下载/CarO/`，更早系统位于应用外部私有目录，已自动遮蔽完整设备地址且不含密钥），随后在 [Issues](https://github.com/DongShull/CarO/issues) 中说明设备系统版本、操作步骤并附上日志。
 
 安全原则与隐私边界详见 [SECURITY.md](SECURITY.md)。
 
@@ -114,10 +114,10 @@
 - **特别致敬原作者 — [GGBondLab/OpenHC](https://github.com/GGBondLab/OpenHC)（作者 GGBondLab）**
   没有原作者从零开始搭建的清晰架构、纯 Kotlin 协议实现、细致严谨的工程文档与实车验证，就没有今天的一切。感谢原作者毫不保留的开源精神，也祝愿原作者玩 GTA6 玩得开心！
 - **致敬灵感与架构原型 — [DiPlay](https://github.com/shihabal3amri/DiPlay)（作者 [shihabal3amri](https://github.com/shihabal3amri)）**
-  安卓车机端极具代表性的开源投屏接收端原型，为 OpenHC 的整体思路、声道方案与诸多底层实践提供了宝贵启发。向先行者致敬！
-- **感谢社区探索者 — [LinkeZhang/OpenHC](https://github.com/LinkeZhang/OpenHC)（作者 [LinkeZhang](https://github.com/LinkeZhang)）**
+  安卓车机端极具代表性的开源投屏接收端原型，为 CarO 的整体思路、声道方案与诸多底层实践提供了宝贵启发。向先行者致敬！
+- **感谢社区探索者 — [LinkeZhang/CarO](https://github.com/LinkeZhang/CarO)（作者 [LinkeZhang](https://github.com/LinkeZhang)）**
   感谢在无线麦克风回传、视频音画同步、鸿蒙语音助手分流判断、微信语音防重复、RFCOMM 加密链路重试以及免 VPN 用户态 TCP 协议栈上的宝贵探索与实车验证。
-- **感谢社区贡献分支 — [USTHzhanglu/OpenHC-NetaL](https://github.com/USTHzhanglu/OpenHC-NetaL)、[lu-xiaoliang/OpenHC](https://github.com/lu-xiaoliang/OpenHC)、[qq1217492030-droid/OpenHC](https://github.com/qq1217492030-droid/OpenHC)、[taowen/OpenHC](https://github.com/taowen/OpenHC)**
+- **感谢社区贡献分支 — [USTHzhanglu/CarO-NetaL](https://github.com/USTHzhanglu/CarO-NetaL)、[lu-xiaoliang/CarO](https://github.com/lu-xiaoliang/CarO)、[qq1217492030-droid/CarO](https://github.com/qq1217492030-droid/CarO)、[taowen/CarO](https://github.com/taowen/CarO)**
   感谢在导航/通话音频焦点收尾、导航数字增益、跟随车机昼夜主题、音频快放追赶、华为 USB PID 兼容放宽与融合桌面数据通道上的开源分享。
 - **感谢开源基础组件 — OpenHarmony `security_device_auth` 及全体上游依赖作者**
   认证相关基础实现移植自 OpenHarmony 开源组件（Apache-2.0），完整第三方开源组件与许可声明详见 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。

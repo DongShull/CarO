@@ -1,6 +1,6 @@
 // 可拔插 CarPlay 扩展模块（基于 GPL-3.0 DiPlay / xcertplay 纯 Kotlin 协议核心，已剥离 JNI/NDK、HUD 与 UI 外壳）。
 // 本模块只依赖 :core:projection-api 与 :platform，绝不依赖任何华为 HiCar 核心模块；
-// 构建时清空 -Popenhc.extensions 或直接删除本目录即可彻底切割，零残留。
+// 构建时清空 -Pcaro.extensions 或直接删除本目录即可彻底切割，零残留。
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)

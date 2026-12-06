@@ -303,7 +303,7 @@ class VideoDecoder @JvmOverloads constructor(
     var lastStats: VideoStats? = null
         private set
 
-    private val thread = HandlerThread("OpenHC-VideoDecoder", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY).also { it.start() }
+    private val thread = HandlerThread("CarO-VideoDecoder", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY).also { it.start() }
     private val handler = Handler(thread.looper)
     private val codecCallback = CodecCallback()
     private val renderListener = MediaCodec.OnFrameRenderedListener { c, _, _ ->
@@ -328,7 +328,7 @@ class VideoDecoder @JvmOverloads constructor(
         stats.start(now())
         // 在已有 URGENT_DISPLAY 基础上尝试进一步提权至 URGENT_AUDIO（失败时静默保持 URGENT_DISPLAY），
         // 减轻比亚迪车机 AVM/语音并发抢占 CPU 时的解码与送显抖动。
-        handler.post { ThreadBoost.boostNetworkThread("OpenHC-VideoDecoder") }
+        handler.post { ThreadBoost.boostNetworkThread("CarO-VideoDecoder") }
         handler.postDelayed(tick, options.statsIntervalMs)
     }
 
@@ -1450,7 +1450,7 @@ class VideoDecoder @JvmOverloads constructor(
     private fun now(): Long = SystemClock.elapsedRealtime()
 
     private companion object {
-        const val TAG = "OpenHC-Video"
+        const val TAG = "CarO-Video"
 
         const val TIER_FULL = 0
         const val TIER_STANDARD = 1

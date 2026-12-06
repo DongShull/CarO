@@ -12,7 +12,7 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import io.github.dongshull.caro.BuildConfig
 import io.github.dongshull.caro.IdentityLoader
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.connection.DeviceInfo
 import io.github.dongshull.caro.connection.UsbAutoConnect
 import io.github.dongshull.caro.projection.HiCarProjectionBackend
@@ -36,8 +36,8 @@ import java.util.Locale
  * 「导出诊断日志」：开头一段摘要（版本、系统、车机型号、关键设置、缺的权限，不含地址和密钥），接着上次崩溃的记录和
  * [LogRecorder] 记下的运行日志，存成一个文本文件，车主报告问题时附上。
  *
- * 存到哪：安卓 10 起经系统的媒体库存进公共的「下载/OpenHC」（不要权限，文件管理里能看到）；
- * 更早的系统写公共下载目录要存储权限，所以存进本应用的外部目录（`Android/data/…/files/OpenHC`），那些系统的文件管理一般也看得到。
+ * 存到哪：安卓 10 起经系统的媒体库存进公共的「下载/CarO」（不要权限，文件管理里能看到）；
+ * 更早的系统写公共下载目录要存储权限，所以存进本应用的外部目录（`Android/data/…/files/CarO`），那些系统的文件管理一般也看得到。
  *
  * 阻塞：要读写几 MB 文件，别在界面线程上调。
  */
@@ -209,7 +209,7 @@ internal object DiagnosticsExport {
     }
 
     private fun resolveLogProfiles(app: Context): Pair<List<ProjectionLogProfile>, ((String, String, String) -> String?)?> {
-        val registry = (app as? OpenHcApp)?.projectionRegistryIfCreated
+        val registry = (app as? CaroApp)?.projectionRegistryIfCreated
         return if (registry != null) {
             registry.logProfiles() to registry::translateProtocolLog
         } else {
@@ -319,14 +319,14 @@ internal object DiagnosticsExport {
         } else {
             true
         }
-        val extSummary = (app as? OpenHcApp)?.projectionRegistryIfCreated?.extensions?.value
+        val extSummary = (app as? CaroApp)?.projectionRegistryIfCreated?.extensions?.value
             ?.joinToString("、") {
                 "${it.protocol.displayName}（${if (it.enabled) "开" else "关"}，凭据${if (it.credentialsReady) "就绪" else "缺失"}）"
             }?.ifEmpty { "无" } ?: "未加载"
         return listOf(
             "导出时间" to SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(now),
             "隐私脱敏" to if (redact) "已开启（MAC / IP / Wi-Fi / 密钥 / 手机号已打码）" else "已关闭（原始日志，请注意保护隐私）",
-            "OpenHC" to "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}）",
+            "CarO" to "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}）",
             "构建配置" to BuildConfig.BUILD_FEATURES,
             "系统" to "Android ${Build.VERSION.RELEASE}（API $sdk）",
             "车机" to "${Build.MANUFACTURER} / ${Build.BRAND} / ${Build.MODEL}（${Build.DEVICE}，${Build.HARDWARE}）",

@@ -174,7 +174,7 @@ internal class DiagnosticsLanShareServer {
                 DiagnosticsExport.cleanupShareCache(app)
                 mutableState.value = LanShareState.Error("启动局域网共享失败：$reason")
             }
-        }, "OpenHC-LanShare").apply {
+        }, "CarO-LanShare").apply {
             isDaemon = true
             start()
         }
@@ -203,7 +203,7 @@ internal class DiagnosticsLanShareServer {
             if (activeClients.get() <= 0) {
                 runCatching { DiagnosticsExport.cleanupShareCache(app) }
             }
-        }, "OpenHC-LanShareStop").apply {
+        }, "CarO-LanShareStop").apply {
             isDaemon = true
             start()
         }
@@ -251,7 +251,7 @@ internal class DiagnosticsLanShareServer {
                         activeClients.decrementAndGet()
                         runCatching { client.close() }
                     }
-                }, "OpenHC-LanShareClient").apply {
+                }, "CarO-LanShareClient").apply {
                     isDaemon = true
                     start()
                 }
@@ -401,7 +401,7 @@ internal class DiagnosticsLanShareServer {
     }
 
     companion object {
-        private const val TAG = "OpenHC-LanShare"
+        private const val TAG = "CarO-LanShare"
         private const val TTL_MILLIS = 180_000L
         private const val ACCEPT_POLL_MS = 1_000
         private const val CLIENT_TIMEOUT_MS = 10_000

@@ -66,7 +66,7 @@ class WiredSessionConfig(
 
     private companion object {
         const val DEFAULT_PREFIX_LENGTH = 24
-        const val DEFAULT_VPN_SESSION_NAME = "OpenHC"
+        const val DEFAULT_VPN_SESSION_NAME = "CarO"
         const val MAX_CAR_INFO_LENGTH = 4096
 
         fun toLong(bytes: ByteArray): Long =

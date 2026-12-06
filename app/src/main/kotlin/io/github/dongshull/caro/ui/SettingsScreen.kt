@@ -63,7 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.connection.ScreenSpec
 import io.github.dongshull.caro.settings.AppSettings
@@ -89,7 +89,7 @@ internal fun SettingsScreen(
 ) {
     val wireless = rememberWirelessSettingsState()
     val context = androidx.compose.ui.platform.LocalContext.current
-    val app = context.applicationContext as OpenHcApp
+    val app = context.applicationContext as CaroApp
     val hasExtensions = remember(context) { app.projectionRegistry.hasExtensions }
     val showBydCategory = remember(context) {
         io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(context) ||

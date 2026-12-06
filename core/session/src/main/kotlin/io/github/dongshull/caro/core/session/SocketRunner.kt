@@ -53,7 +53,7 @@ class SocketRunner(
         /** [close] 等会话正常收尾的时间，以及收尾后等各线程退出的时间（毫秒）。 */
         val stopGraceMillis: Long = 3_000,
         /** 线程名前缀。 */
-        val threadName: String = "openhc-session",
+        val threadName: String = "caro-session",
         /** 执行器自己的诊断日志（不含收发的内容）。 */
         val log: (String) -> Unit = {},
         /** 协议线程或关键网络读写线程启动时的可选回调（例如安卓侧提升线程调度优先级，防高负载饿死）。 */

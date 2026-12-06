@@ -35,7 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.SolarThemeCalculator
@@ -88,7 +88,7 @@ internal fun ThemeToggle(modifier: Modifier = Modifier) {
             settings.resolveDark(context)
         }
         applyDark(dark, window)
-        (context.applicationContext as? OpenHcApp)?.projectionRegistryIfCreated?.setNightMode(dark)
+        (context.applicationContext as? CaroApp)?.projectionRegistryIfCreated?.setNightMode(dark)
     }
     val autoWidth = if (compact) 46.dp else 52.dp
     val iconWidth = if (compact) 38.dp else 42.dp

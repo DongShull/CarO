@@ -8,7 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.projection.HiCarProjectionBackend
@@ -22,7 +22,7 @@ import io.github.dongshull.caro.settings.AppSettings
 internal fun ExtensionsSettingsSection() {
     val context = LocalContext.current
     val appSettings = remember(context) { AppSettings(context) }
-    val registry = (context.applicationContext as OpenHcApp).projectionRegistry
+    val registry = (context.applicationContext as CaroApp).projectionRegistry
     val snapshots by registry.extensions.collectAsState()
     val enabledList = remember(snapshots) { snapshots.filter { it.enabled } }
     var defaultProtocolId by remember(appSettings, enabledList) {
@@ -49,7 +49,7 @@ internal fun ExtensionsSettingsSection() {
                 val chosen = protocolChoices.getOrNull(idx)?.first ?: return@ChoiceRow
                 defaultProtocolId = chosen
                 appSettings.defaultProtocolId = chosen
-                Log.i("OpenHC-App", "设置变更：默认启动协议改为 $chosen")
+                Log.i("CarO-App", "设置变更：默认启动协议改为 $chosen")
             }
         }
     }
@@ -72,7 +72,7 @@ internal fun ExtensionsSettingsSection() {
                 },
                 noteWarn = !item.credentialsReady,
             ) { checked ->
-                Log.i("OpenHC-App", "设置变更：扩展协议 ${item.protocol.displayName} 开关设为 ${if (checked) "开启" else "关闭"}")
+                Log.i("CarO-App", "设置变更：扩展协议 ${item.protocol.displayName} 开关设为 ${if (checked) "开启" else "关闭"}")
                 registry.setExtensionEnabled(item.protocol.id, checked)
                 if (!checked && appSettings.defaultProtocolId == item.protocol.id) {
                     appSettings.defaultProtocolId = HiCarProjectionBackend.PROTOCOL.id
@@ -89,7 +89,7 @@ internal fun ExtensionsSettingsSection() {
                     selected = selectedIdx,
                 ) { idx ->
                     modes.getOrNull(idx)?.let { mode ->
-                        Log.i("OpenHC-App", "设置变更：${item.protocol.displayName} 连接方式改为 ${mode.label}（${mode.id}）")
+                        Log.i("CarO-App", "设置变更：${item.protocol.displayName} 连接方式改为 ${mode.label}（${mode.id}）")
                         registry.selectExtensionMode(item.protocol.id, mode.id)
                     }
                 }
@@ -112,7 +112,7 @@ internal fun ExtensionsSettingsSection() {
                                 note = toggle.note,
                                 noteWarn = toggle.noteWarn,
                             ) { checked ->
-                                Log.i("OpenHC-App", "设置变更：${item.protocol.displayName} 功能「${toggle.title}」设为 ${if (checked) "开启" else "关闭"}")
+                                Log.i("CarO-App", "设置变更：${item.protocol.displayName} 功能「${toggle.title}」设为 ${if (checked) "开启" else "关闭"}")
                                 registry.setExtensionFeatureToggle(item.protocol.id, toggle.id, checked)
                             }
                         }
@@ -133,7 +133,7 @@ internal fun ExtensionsSettingsSection() {
                                 note = toggle.note,
                                 noteWarn = toggle.noteWarn,
                             ) { checked ->
-                                Log.i("OpenHC-App", "设置变更：${item.protocol.displayName} 功能「${toggle.title}」设为 ${if (checked) "开启" else "关闭"}")
+                                Log.i("CarO-App", "设置变更：${item.protocol.displayName} 功能「${toggle.title}」设为 ${if (checked) "开启" else "关闭"}")
                                 registry.setExtensionFeatureToggle(item.protocol.id, toggle.id, checked)
                             }
                         }

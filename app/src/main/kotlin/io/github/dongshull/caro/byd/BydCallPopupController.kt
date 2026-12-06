@@ -39,10 +39,10 @@ internal class BydCallPopupController(context: Context) {
     private val settings = AppSettings(app)
     private val gate = java.lang.Object()
     private val worker = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "OpenHC-BydCallPopup").apply { isDaemon = true }
+        Thread(r, "CarO-BydCallPopup").apply { isDaemon = true }
     }
     private val checkWorker = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "OpenHC-BydCallPopup-Check").apply { isDaemon = true }
+        Thread(r, "CarO-BydCallPopup-Check").apply { isDaemon = true }
     }
 
     private val _status = MutableStateFlow(Status())
@@ -377,7 +377,7 @@ internal class BydCallPopupController(context: Context) {
             return detected
         }
 
-        private const val TAG = "OpenHC-BydCallPopup"
+        private const val TAG = "CarO-BydCallPopup"
         private const val LOCALHOST = "127.0.0.1"
         private const val PORT = 5555
         private const val CONNECT_TIMEOUT_MS = 2_000

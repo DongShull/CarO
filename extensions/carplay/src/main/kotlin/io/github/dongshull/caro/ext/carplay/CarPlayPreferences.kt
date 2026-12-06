@@ -6,7 +6,7 @@ import io.github.dongshull.caro.projection.api.ProjectionModeOption
 import io.github.dongshull.caro.projection.api.ProjectionTransport
 
 /**
- * CarPlay 扩展专属配置（独立 SharedPreferences 文件 `openhc-ext-carplay`，绝不触碰华为 HiCar 配置）。
+ * CarPlay 扩展专属配置（独立 SharedPreferences 文件 `caro-ext-carplay`，绝不触碰华为 HiCar 配置）。
  */
 internal class CarPlayPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -52,7 +52,7 @@ internal class CarPlayPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_AUTO_APPEARANCE, value) }
 
     companion object {
-        private const val FILE = "openhc-ext-carplay"
+        private const val FILE = "caro-ext-carplay"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_MODE = "mode"
         private const val KEY_SMOOTH_VIDEO = "smooth_video"

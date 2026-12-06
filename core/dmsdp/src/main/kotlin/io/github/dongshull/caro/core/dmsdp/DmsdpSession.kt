@@ -337,8 +337,8 @@ class DmsdpSession(
         val payload = (
             """{"frontEndInfo":{"wakeType":"buttonPress","intent":"$intent",""" +
                 """"car":{"micNumber":1,"speakerNumber":2},""" +
-                """"centralControl":{"vendorName":"OpenHC","version":"1.0.0"},""" +
-                """"voice":{"vendorName":"OpenHC","version":"1.0.0","infoToVendorCloud":"HicarManager"}}}"""
+                """"centralControl":{"vendorName":"CarO","version":"1.0.0"},""" +
+                """"voice":{"vendorName":"CarO","version":"1.0.0","infoToVendorCloud":"HicarManager"}}}"""
             ).toByteArray(Charsets.UTF_8)
         val out = Outputs()
         sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_VOICE_HOT_WORD, payload, out)

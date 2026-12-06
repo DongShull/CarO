@@ -18,27 +18,27 @@ class LiveLogBufferTest {
         val buf = LiveLogBuffer(maxLines = 3)
         buf.enqueueInitial(
             listOf(
-                "01-02 03:04:05.001  1000  1001 I OpenHC: connect 11:22:33:44:55:66",
-                "01-02 03:04:05.002  1000  1001 W OpenHC: retry",
+                "01-02 03:04:05.001  1000  1001 I CarO: connect 11:22:33:44:55:66",
+                "01-02 03:04:05.002  1000  1001 W CarO: retry",
             ),
         )
         val first = buf.drainAndSnapshot()
         assertEquals(2, first.size)
-        assertEquals("01-02 03:04:05.001  1000  1001 I OpenHC: connect 11:**:**:**:55:66", first[0].text)
+        assertEquals("01-02 03:04:05.001  1000  1001 I CarO: connect 11:**:**:**:55:66", first[0].text)
         assertFalse(first[0].isWarn)
         assertTrue(first[1].isWarn)
         val retryId = first[1].id
 
-        assertTrue(buf.enqueueRaw("01-02 03:04:05.003  1000  1001 D OpenHC: step 3"))
-        assertFalse(buf.enqueueRaw("01-02 03:04:05.004  1000  1001 E OpenHC: boom aa:bb:cc:dd:ee:ff"))
+        assertTrue(buf.enqueueRaw("01-02 03:04:05.003  1000  1001 D CarO: step 3"))
+        assertFalse(buf.enqueueRaw("01-02 03:04:05.004  1000  1001 E CarO: boom aa:bb:cc:dd:ee:ff"))
         assertEquals(2, buf.pendingCount())
         // pendingCount() 重置唤醒位，下一条到达会再次触发唤醒。
-        assertTrue(buf.enqueueRaw("===== 01-02 03:04:05.005 OpenHC 诊断记录：进程 1000 开始记录 ====="))
+        assertTrue(buf.enqueueRaw("===== 01-02 03:04:05.005 CarO 诊断记录：进程 1000 开始记录 ====="))
 
         val second = buf.drainAndSnapshot()
         assertEquals(3, second.size)
-        assertEquals("01-02 03:04:05.003  1000  1001 D OpenHC: step 3", second[0].text)
-        assertEquals("01-02 03:04:05.004  1000  1001 E OpenHC: boom aa:**:**:**:ee:ff", second[1].text)
+        assertEquals("01-02 03:04:05.003  1000  1001 D CarO: step 3", second[0].text)
+        assertEquals("01-02 03:04:05.004  1000  1001 E CarO: boom aa:**:**:**:ee:ff", second[1].text)
         assertTrue(second[1].isWarn)
         assertEquals(DiagnosticsReport.LineKind.MARKER, second[2].kind)
         assertTrue(second[0].id > retryId)

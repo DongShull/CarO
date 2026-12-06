@@ -1,6 +1,6 @@
 package io.github.dongshull.caro.projection
 
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.connection.DisplayArea
 import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.projection.api.ProjectionBackend
@@ -14,10 +14,10 @@ import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.wireless.WirelessPhase
 
 /**
- * 内置华为 HiCar 协议后端包装：把现有的有线（[OpenHcApp.connection]）与无线（[OpenHcApp.wireless]）
+ * 内置华为 HiCar 协议后端包装：把现有的有线（[CaroApp.connection]）与无线（[CaroApp.wireless]）
  * 调度以只读适配方式接入 [ProjectionBackend]，不修改任何既有 HiCar 状态机与协议实现。
  */
-internal class HiCarProjectionBackend(private val app: OpenHcApp) : ProjectionBackend {
+internal class HiCarProjectionBackend(private val app: CaroApp) : ProjectionBackend {
 
     override val protocol: ProjectionProtocol = PROTOCOL
 
@@ -110,7 +110,7 @@ internal class HiCarProjectionBackend(private val app: OpenHcApp) : ProjectionBa
         }
     }
 
-    /** 由 [OpenHcApp] 在有线/无线宿主状态变更时回调，通知多协议协调器与观察者。 */
+    /** 由 [CaroApp] 在有线/无线宿主状态变更时回调，通知多协议协调器与观察者。 */
     internal fun notifyChanged() {
         val snapshot = state
         val copy = synchronized(lock) { listeners.toList() }
@@ -122,15 +122,15 @@ internal class HiCarProjectionBackend(private val app: OpenHcApp) : ProjectionBa
             channelId = "hicar",
             badge = "HiCar",
             tagPrefixes = setOf(
-                "OpenHC-Wired",
-                "OpenHC-Wireless",
-                "OpenHC-Connection",
-                "OpenHC-Audio",
-                "OpenHC-Video",
-                "OpenHC-Mic",
-                "OpenHC-Keys",
-                "OpenHC-LePair",
-                "OpenHC-CarHome",
+                "CarO-Wired",
+                "CarO-Wireless",
+                "CarO-Connection",
+                "CarO-Audio",
+                "CarO-Video",
+                "CarO-Mic",
+                "CarO-Keys",
+                "CarO-LePair",
+                "CarO-CarHome",
                 "CarHotspotAuto",
                 "ScanPause",
             ),

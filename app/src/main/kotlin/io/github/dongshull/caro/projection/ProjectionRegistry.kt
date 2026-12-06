@@ -1,6 +1,6 @@
 package io.github.dongshull.caro.projection
 
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.input.MediaKeys
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.projection.api.ProjectionBackend
@@ -42,7 +42,7 @@ internal data class ExtensionUiSnapshot(
  * - 通过 [ServiceLoader] 自动发现编入安装包的可选扩展协议（`extensions/<名称>`）；
  * - 任何单个扩展加载或运行异常都会隔离记日志，绝不影响核心 HiCar 正常启动与投屏。
  */
-internal class ProjectionRegistry(private val app: OpenHcApp) {
+internal class ProjectionRegistry(private val app: CaroApp) {
     private val hiCarBackend = HiCarProjectionBackend(app)
     val coordinator = ProjectionCoordinator()
     private val _extensions = MutableStateFlow<List<ExtensionUiSnapshot>>(emptyList())
@@ -244,7 +244,7 @@ internal class ProjectionRegistry(private val app: OpenHcApp) {
         }
     }
 
-    private fun discoverExtensions(app: OpenHcApp) {
+    private fun discoverExtensions(app: CaroApp) {
         val loaded = mutableListOf<String>()
         val loader = ServiceLoader.load(ProjectionExtensionProvider::class.java, app.classLoader)
         val iterator = loader.iterator()
@@ -280,6 +280,6 @@ internal class ProjectionRegistry(private val app: OpenHcApp) {
     }
 
     private companion object {
-        const val TAG = "OpenHC-Projection"
+        const val TAG = "CarO-Projection"
     }
 }

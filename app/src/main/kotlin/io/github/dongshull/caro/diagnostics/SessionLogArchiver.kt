@@ -8,7 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import io.github.dongshull.caro.BuildConfig
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.projection.HiCarProjectionBackend
 import io.github.dongshull.caro.projection.api.ProjectionLogProfile
 import io.github.dongshull.caro.settings.AppSettings
@@ -69,7 +69,7 @@ internal object SessionLogArchiver {
 
     private val syncScheduler by lazy {
         Executors.newSingleThreadScheduledExecutor { r ->
-            Thread(r, "OpenHC-LogArchiveSync").apply { isDaemon = true }
+            Thread(r, "CarO-LogArchiveSync").apply { isDaemon = true }
         }
     }
 
@@ -370,7 +370,7 @@ internal object SessionLogArchiver {
     }
 
     private fun resolveLogProfiles(app: Context): Pair<List<ProjectionLogProfile>, ((String, String, String) -> String?)?> {
-        val registry = (app as? OpenHcApp)?.projectionRegistryIfCreated
+        val registry = (app as? CaroApp)?.projectionRegistryIfCreated
         return if (registry != null) {
             registry.logProfiles() to registry::translateProtocolLog
         } else {

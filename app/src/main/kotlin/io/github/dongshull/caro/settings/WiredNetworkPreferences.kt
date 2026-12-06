@@ -69,7 +69,7 @@ class WiredNetworkPreferences(context: Context) {
         set(value) = prefs.edit { putString(KEY_MODE, value.storageValue) }
 
     private companion object {
-        const val FILE = "openhc-wired-network"
+        const val FILE = "caro-wired-network"
         const val KEY_MODE = "wired_network_mode"
     }
 }

@@ -7,7 +7,7 @@ plugins {
 
 application {
     mainClass.set("io.github.dongshull.caro.tools.desktop.MainKt")
-    applicationName = "openhc-desktop"
+    applicationName = "caro-desktop"
 }
 
 dependencies {

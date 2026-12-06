@@ -12,7 +12,7 @@ import io.github.dongshull.caro.platform.log.Log
  * 接收 [PackageInstaller.Session.commit] 的系统回调：
  * - [PackageInstaller.STATUS_PENDING_USER_ACTION]：系统已解析好当前 ROM 的确认安装界面，直接拉起；
  * - [PackageInstaller.STATUS_FAILURE_ABORTED]：用户主动取消，恢复可重试状态；
- * - 其余失败码：记录真实系统原因并自动把 APK 导出到公共「下载/OpenHC」目录，方便车机自带文件管理安装。
+ * - 其余失败码：记录真实系统原因并自动把 APK 导出到公共「下载/CarO」目录，方便车机自带文件管理安装。
  */
 internal class ApkInstallReceiver : BroadcastReceiver() {
 
@@ -69,7 +69,7 @@ internal class ApkInstallReceiver : BroadcastReceiver() {
         }
 
     companion object {
-        private const val TAG = "OpenHC-Update"
+        private const val TAG = "CarO-Update"
         const val ACTION_INSTALL_RESULT = "io.github.dongshull.caro.update.ACTION_INSTALL_RESULT"
 
         internal fun describeStatus(status: Int, rawMessage: String): String = when (status) {

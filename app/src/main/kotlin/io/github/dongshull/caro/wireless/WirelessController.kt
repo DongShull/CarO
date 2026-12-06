@@ -19,7 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.IdentityLoader
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.audio.AudioOutput
 import io.github.dongshull.caro.audio.MicInput
@@ -124,7 +124,7 @@ import kotlinx.coroutines.flow.update
  * 另一个设置：「只用数据线连接」开着时完全不做无线（不拨手机、开始不了，手机还没连上的扫码等待立刻停）。
  *
  * 线程：调度在自己的 [HandlerThread] 上串行执行，公开方法可以在任意线程调用（[sendInput] 在主线程，直接投到协议线程）。
- * 日志标签 `OpenHC-Wireless`。
+ * 日志标签 `CarO-Wireless`。
  */
 @Stable
 class WirelessController(
@@ -151,13 +151,13 @@ class WirelessController(
     }
 
     private val app: Context = context.applicationContext ?: context
-    private val openHcApp: OpenHcApp? get() = app as? OpenHcApp
+    private val caroApp: CaroApp? get() = app as? CaroApp
 
     /** 「连接时暂停车机 WiFi 扫描」；单元测试里没有应用对象时为 null。 */
-    private val scanPause: ScanPause? get() = openHcApp?.scanPause
-    private val carHotspotAuto: CarHotspotAuto? get() = openHcApp?.carHotspotAuto
+    private val scanPause: ScanPause? get() = caroApp?.scanPause
+    private val carHotspotAuto: CarHotspotAuto? get() = caroApp?.carHotspotAuto
     private val settings = AppSettings(app)
-    private val worker = HandlerThread("OpenHC-Wireless").also { it.start() }
+    private val worker = HandlerThread("CarO-Wireless").also { it.start() }
     private val handler = Handler(worker.looper)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val trustDir by lazy { File(app.noBackupFilesDir, TRUST_DIR) }
@@ -666,7 +666,7 @@ class WirelessController(
         if (attempt != null) return
         userStopped = false
         // 熄火不一定结束进程：之前暂停的车机 WiFi 扫描或自动打开的热点没恢复成的，有待恢复记号时才补一次。
-        openHcApp?.recoverAdbSwitchesIfNeeded("开始无线连接")
+        caroApp?.recoverAdbSwitchesIfNeeded("开始无线连接")
         if (wirelessPrefs.wiredOnly) return blocked(kind, WirelessNotice.WiredOnly, AutoHold.WIRED_ONLY)
         if (wiredActive()) return blocked(kind, WirelessNotice.WiredActive, AutoHold.WIRED_ACTIVE)
         if (otherProtocolActive()) {
@@ -1129,7 +1129,7 @@ class WirelessController(
         if (logReason != null) Log.i(TAG, logReason)
     }
 
-    private fun uiVisible(): Boolean = (app as? OpenHcApp)?.uiVisibility?.visible != false
+    private fun uiVisible(): Boolean = (app as? CaroApp)?.uiVisibility?.visible != false
 
     /**
      * 车机主动回连前把界面带到前台；界面已经在前台返回 false，否则发出打开请求后返回 true。
@@ -1406,11 +1406,11 @@ class WirelessController(
         val session: WirelessReceiverSession = WirelessReceiverSession(config, sink, audio, mic)
         private val results = RunnerResults()
         val executor = WirelessPlatformExecutor(
-            openRfcomm = { name, uuid, events -> RfcommServer(adapter, name, uuid, events, "OpenHC-Rfcomm-$id") },
+            openRfcomm = { name, uuid, events -> RfcommServer(adapter, name, uuid, events, "CarO-Rfcomm-$id") },
             dialRfcomm = { address, uuid, channel, secure, events ->
                 val byChannel = channel.takeUnless { DebugOverrides.forceRfcommSdp }
                 if (channel != null && byChannel == null) Log.i(TAG, "[$id] 调试开关：认证子通道改按 SDP 查")
-                RfcommClient(adapter, address, uuid, events, "OpenHC-Wireless-$id-dial", byChannel, secure)
+                RfcommClient(adapter, address, uuid, events, "CarO-Wireless-$id-dial", byChannel, secure)
             },
             // 会话在手机认证通过后才要热点；无线开着时热点已经先开好留着，这里直接接手。之前排的「恢复车机 WiFi」作废。
             startHotspot = { events ->
@@ -1446,7 +1446,7 @@ class WirelessController(
             bridge,
             { event -> onProtocolEvent(this, event) },
             SocketRunner.Options(
-                threadName = "OpenHC-Wireless-$id",
+                threadName = "CarO-Wireless-$id",
                 log = { Log.i(TAG, "[$id] 执行器：$it") },
                 onThreadStart = { ThreadBoost.boostNetworkThread(it) },
                 onTerminated = { post { onRunnerTerminated(this) } },
@@ -1600,7 +1600,7 @@ class WirelessController(
             }
             is SessionEvent.DeviceSessionReady -> {
                 CarHome.onDeviceSessionReady()
-                openHcApp?.bydAppYield?.onProjectionAuthenticated("无线 HiCar #${current.id}")
+                caroApp?.bydAppYield?.onProjectionAuthenticated("无线 HiCar #${current.id}")
                 val dark = io.github.dongshull.caro.ui.Palette.dark
                 current.runner.submit {
                     runCatching { current.bridge.sendDayNightMode(dark) }.getOrElse { emptyList() }
@@ -1609,7 +1609,7 @@ class WirelessController(
             }
             is SessionEvent.MediaMetadataUpdated -> {
                 if (AppSettings(app).bydClusterSong) {
-                    openHcApp?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
+                    caroApp?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
                 }
             }
             SessionEvent.ProjectionPaused -> {
@@ -1705,7 +1705,7 @@ class WirelessController(
             current.videoDecoder.also { current.videoDecoder = null }
         }
         val decoderCloseThread = decoder?.let { d ->
-            Thread({ runCatching { d.close() } }, "OpenHC-WDecoderClose-${current.id}").apply {
+            Thread({ runCatching { d.close() } }, "CarO-WDecoderClose-${current.id}").apply {
                 isDaemon = true
                 start()
             }
@@ -1731,8 +1731,8 @@ class WirelessController(
         if (current.finished || !current.tearingDown || !current.runner.isTerminated) return
         current.finished = true
         CarBluetoothMusicDrop.stop(app, owner = current)
-        openHcApp?.bydClusterSongIfCreated?.clear()
-        openHcApp?.scanPauseIfCreated?.sessionEnded(current.id)
+        caroApp?.bydClusterSongIfCreated?.clear()
+        caroApp?.scanPauseIfCreated?.sessionEnded(current.id)
         // 兜底：广播、GATT、定时一样不留。
         current.beacon?.stop("兜底")
         if (current.beacon?.isClean == false) Log.e(TAG, "[${current.id}] 广播资源没有收干净")
@@ -1743,7 +1743,7 @@ class WirelessController(
         val cause = current.causes.result()
         Log.i(TAG, "第 ${current.id} 次无线连接已收尾：$cause")
         apply(WirelessSignal.AttemptFinished(cause))
-        openHcApp?.let { appInst ->
+        caroApp?.let { appInst ->
             if (appInst.bydAppYieldIfCreated != null || io.github.dongshull.caro.byd.BydAppYieldController.hasPendingRestore(app)) {
                 appInst.bydAppYield.onProjectionEnded("无线 HiCar #${current.id}") { appInst.hasAnyProjectionActive() }
             }
@@ -1917,8 +1917,8 @@ class WirelessController(
         /** 车机主动回连时界面不在前台：带到前台后最多等这么久再判打不开（期间界面一到前台会提前立即拨）。 */
         const val SURFACE_WAIT_MS = 3_500L
 
-        const val TAG = "OpenHC-Wireless"
-        const val SILENT_ALERT_CHANNEL_ID = "openhc_silent_alert"
+        const val TAG = "CarO-Wireless"
+        const val SILENT_ALERT_CHANNEL_ID = "caro_silent_alert"
         const val SILENT_A11Y_NOTIFICATION_ID = 4102
 
         /** 与有线共用同一份配对记录：同一台手机有线、无线配一次就行。 */

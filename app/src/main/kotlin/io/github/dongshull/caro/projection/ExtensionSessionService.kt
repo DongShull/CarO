@@ -18,7 +18,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.AppIntents
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.projection.api.ProjectionPhase
@@ -51,7 +51,7 @@ class ExtensionSessionService : Service() {
         super.onCreate()
         createChannel()
         initLocks()
-        val app = application as? OpenHcApp ?: return
+        val app = application as? CaroApp ?: return
         watchJob = scope.launch {
             app.projectionRegistry.extensions.collect { list ->
                 onExtensionsChanged(list)
@@ -61,13 +61,13 @@ class ExtensionSessionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            val app = application as? OpenHcApp
+            val app = application as? CaroApp
             app?.projectionRegistryIfCreated?.stopAllExtensions()
             leave()
             return START_NOT_STICKY
         }
         leaving = false
-        val app = application as? OpenHcApp
+        val app = application as? CaroApp
         val active = app?.projectionRegistryIfCreated?.extensions?.value?.firstOrNull { it.state.isActive }
         val (title, text) = formatContent(active)
         if (!enterForeground(title, text)) return START_NOT_STICKY
@@ -78,7 +78,7 @@ class ExtensionSessionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val app = application as? OpenHcApp
+        val app = application as? CaroApp
         if (app != null) {
             runCatching { app.projectionRegistryIfCreated?.onTaskRemoved() }
             runCatching { app.projectionRegistryIfCreated?.stopAllExtensions() }
@@ -93,7 +93,7 @@ class ExtensionSessionService : Service() {
         scope.cancel()
         releaseLocks()
         inForeground = false
-        val app = application as? OpenHcApp
+        val app = application as? CaroApp
         if (!leaving) {
             runCatching { app?.projectionRegistryIfCreated?.stopAllExtensions() }
         }

@@ -33,7 +33,7 @@ import io.github.dongshull.caro.wifi.createCarHotspotAuto
 import io.github.dongshull.caro.wifi.createScanPause
 import io.github.dongshull.caro.wireless.WirelessController
 
-class OpenHcApp : Application() {
+class CaroApp : Application() {
 
     private val connectionLazy = lazy {
         ConnectionController(this).also { controller ->
@@ -171,7 +171,7 @@ class OpenHcApp : Application() {
         LogRecorder.start(this)
         Log.i(
             TAG,
-            "应用冷启动：OpenHC ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}），" +
+            "应用冷启动：CarO ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}），" +
                 "系统 Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}），" +
                 "机型 ${Build.MANUFACTURER} ${Build.MODEL}，构建：${BuildConfig.BUILD_FEATURES}",
         )
@@ -199,7 +199,7 @@ class OpenHcApp : Application() {
             } catch (t: Throwable) {
                 Log.w(TAG, "启动预热或状态恢复异常：${t.javaClass.simpleName}：${t.message}")
             }
-        }, "OpenHC-StartupWarmUp").apply { isDaemon = true }.start()
+        }, "CarO-StartupWarmUp").apply { isDaemon = true }.start()
     }
 
     private fun logStartupSnapshot(identityLoaded: Boolean, registry: ProjectionRegistry) {
@@ -245,7 +245,7 @@ class OpenHcApp : Application() {
     }
 
     private companion object {
-        const val TAG = "OpenHC-App"
+        const val TAG = "CarO-App"
         const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
         /** 仅放行挂断/接听/复用通话键码，避免导出广播被外部应用伪造注入任意媒体/语音键。 */
         val BYD_BROADCAST_ALLOWED_KEYS = setOf(

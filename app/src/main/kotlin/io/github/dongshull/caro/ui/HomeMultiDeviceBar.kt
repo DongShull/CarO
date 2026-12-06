@@ -49,7 +49,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.multidevice.MultiDeviceLogic
 import io.github.dongshull.caro.multidevice.MultiDevicePhase
@@ -73,7 +73,7 @@ internal fun MultiDeviceTopBarButton(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val app = remember(context) { context.applicationContext as OpenHcApp }
+    val app = remember(context) { context.applicationContext as CaroApp }
     val coordinator = remember(app) { app.multiDevice }
     val state by coordinator.state.collectAsState()
     val extensions by app.projectionRegistry.extensions.collectAsState()
@@ -233,7 +233,7 @@ internal fun MultiDeviceTopBarButton(
             hasCarPlay = hasCarPlay,
             isAnyProjectionActive = isAnyProjectionActive,
             onToggleEnabled = { checked ->
-                Log.i("OpenHC-App", "首页多手机按钮：多手机优先级开关设为 ${if (checked) "开启" else "关闭"}")
+                Log.i("CarO-App", "首页多手机按钮：多手机优先级开关设为 ${if (checked) "开启" else "关闭"}")
                 coordinator.setEnabled(checked)
             },
             onStartPriority = {
@@ -513,7 +513,7 @@ internal fun HomeMultiDeviceBar(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val app = remember(context) { context.applicationContext as OpenHcApp }
+    val app = remember(context) { context.applicationContext as CaroApp }
     val coordinator = remember(app) { app.multiDevice }
     val state by coordinator.state.collectAsState()
     val showBanner = state.isTrying || (!state.downgradeNote.isNullOrBlank() && state.phase != MultiDevicePhase.IDLE)

@@ -31,7 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.multidevice.MultiDeviceLogic
 import io.github.dongshull.caro.multidevice.PairedBluetoothCandidate
@@ -46,7 +46,7 @@ import io.github.dongshull.caro.platform.log.Log
 @Composable
 internal fun MultiDeviceSettingsSection() {
     val context = LocalContext.current
-    val app = remember(context) { context.applicationContext as OpenHcApp }
+    val app = remember(context) { context.applicationContext as CaroApp }
     val coordinator = remember(app) { app.multiDevice }
     val state by coordinator.state.collectAsState()
     val extensions by app.projectionRegistry.extensions.collectAsState()
@@ -65,7 +65,7 @@ internal fun MultiDeviceSettingsSection() {
             note = state.statusMessage,
             noteWarn = false,
         ) { checked ->
-            Log.i("OpenHC-App", "设置变更：多手机优先级自动降级设为 ${if (checked) "开启" else "关闭"}")
+            Log.i("CarO-App", "设置变更：多手机优先级自动降级设为 ${if (checked) "开启" else "关闭"}")
             coordinator.setEnabled(checked)
         }
 
@@ -78,7 +78,7 @@ internal fun MultiDeviceSettingsSection() {
             selected = selectedTimeoutIdx,
         ) { idx ->
             val sec = timeoutOptions[idx]
-            Log.i("OpenHC-App", "设置变更：多手机降级超时改为 ${sec}s")
+            Log.i("CarO-App", "设置变更：多手机降级超时改为 ${sec}s")
             coordinator.setFailoverTimeoutSec(sec)
         }
 

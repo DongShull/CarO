@@ -3,7 +3,7 @@ package io.github.dongshull.caro.ui
 import androidx.compose.runtime.Composable
 
 /**
- * 打包开关（关闭态）：当 GitHub Actions 传入 `openhc.includeCredits=false` 时编入此空壳，
+ * 打包开关（关闭态）：当 GitHub Actions 传入 `caro.includeCredits=false` 时编入此空壳，
  * 整个「开源致谢」页面与相关字符串资源不会被编译进 APK。
  */
 internal object CreditsPageFeature {

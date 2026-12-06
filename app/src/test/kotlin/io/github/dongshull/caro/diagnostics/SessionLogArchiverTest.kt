@@ -11,7 +11,7 @@ class SessionLogArchiverTest {
     private val carPlayProfile = ProjectionLogProfile(
         channelId = "carplay",
         badge = "CarPlay",
-        tagPrefixes = setOf("OpenHC-CarPlay", "xcertplay", "DiPlay", "CarPlay", "AirPlay"),
+        tagPrefixes = setOf("CarO-CarPlay", "xcertplay", "DiPlay", "CarPlay", "AirPlay"),
     )
     private val profiles = listOf(HiCarProjectionBackend.LOG_PROFILE, carPlayProfile)
 
@@ -29,14 +29,14 @@ class SessionLogArchiverTest {
     @Test
     fun automaticAnomalyDetectionCatchesWarningsErrorsAndContentKeywords() {
         val normal = DiagnosticsLogPipeline.parseLine(
-            "12-04 16:00:01.001  1000  1001 I OpenHC-App: 应用冷启动：CarO 0.3.40",
+            "12-04 16:00:01.001  1000  1001 I CarO-App: 应用冷启动：CarO 0.3.40",
             profiles,
         )
         assertFalse(normal.isAnomaly)
         assertEquals(DiagnosticsLogPipeline.AnomalyLevel.NONE, normal.anomaly)
 
         val infoTimeout = DiagnosticsLogPipeline.parseLine(
-            "12-04 16:00:02.002  1000  1001 I OpenHC-CarPlay: AirPlay transport error: SocketTimeoutException",
+            "12-04 16:00:02.002  1000  1001 I CarO-CarPlay: AirPlay transport error: SocketTimeoutException",
             profiles,
         )
         assertTrue(infoTimeout.isAnomaly)
@@ -52,7 +52,7 @@ class SessionLogArchiverTest {
         assertTrue(fatal.archivedLine(true).startsWith("【严重异常】"))
 
         val benignSummary = DiagnosticsLogPipeline.parseLine(
-            "12-04 16:00:04.004  1000  1001 I OpenHC-App: 本时间段未发现异常 error=0",
+            "12-04 16:00:04.004  1000  1001 I CarO-App: 本时间段未发现异常 error=0",
             profiles,
         )
         assertFalse(benignSummary.isAnomaly)

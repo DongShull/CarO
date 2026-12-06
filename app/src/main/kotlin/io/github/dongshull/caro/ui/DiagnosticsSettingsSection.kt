@@ -65,7 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.SystemIntents
 import io.github.dongshull.caro.diagnostics.DiagnosticsExport
@@ -113,7 +113,7 @@ private fun UnifiedLogCard() {
     val compact = LocalCompact.current
     val appSettings = remember(context) { AppSettings(context) }
     val archive by SessionLogArchiver.status.collectAsState()
-    val registry = remember(context) { (context.applicationContext as? OpenHcApp)?.projectionRegistry }
+    val registry = remember(context) { (context.applicationContext as? CaroApp)?.projectionRegistry }
     val logProfiles = remember(registry) {
         registry?.logProfiles() ?: listOf(HiCarProjectionBackend.LOG_PROFILE)
     }
@@ -146,7 +146,7 @@ private fun UnifiedLogCard() {
             synchronized(buffer) {
                 if (disposed) d() else detach = d
             }
-        }, "OpenHC-LiveLogInit").apply {
+        }, "CarO-LiveLogInit").apply {
             isDaemon = true
             start()
         }
@@ -248,7 +248,7 @@ private fun UnifiedLogCard() {
                     )
                 }
             }
-        }, "OpenHC-DiagExport").start()
+        }, "CarO-DiagExport").start()
     }
 
     val filterControls: @Composable () -> Unit = {
@@ -277,7 +277,7 @@ private fun UnifiedLogCard() {
                 redactLogs = next
                 appSettings.redactLogs = next
                 Log.i(
-                    "OpenHC-App",
+                    "CarO-App",
                     "诊断日志脱敏开关：${if (next) "已开启（隐藏关键信息）" else "已关闭（显示原始日志）"}",
                 )
             },

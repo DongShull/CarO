@@ -36,7 +36,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.settings.WirelessPreferences
@@ -54,7 +54,7 @@ import kotlinx.coroutines.launch
 internal class WirelessSettingsState(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = WirelessPreferences(context)
-    private val controller = (appContext as? OpenHcApp)?.wireless
+    private val controller = (appContext as? CaroApp)?.wireless
 
     var wiredOnly by mutableStateOf(prefs.wiredOnly)
         private set
@@ -110,7 +110,7 @@ internal class WirelessSettingsState(context: Context) {
         controller?.onConnectOnBluetoothChanged()
     }
 
-    /** 切换「蓝牙触发静默运行」：开启时自动关闭「开机自动打开 OpenHC」（严格互斥）。 */
+    /** 切换「蓝牙触发静默运行」：开启时自动关闭「开机自动打开 CarO」（严格互斥）。 */
     fun changeBluetoothSilentMode(value: Boolean) {
         bluetoothSilentMode = value
         prefs.bluetoothSilentMode = value
@@ -165,7 +165,7 @@ internal fun ConnectOnBluetoothSetting(state: WirelessSettingsState) {
 
 /**
  * 蓝牙触发静默运行（免开机自启，默认关）：
- * - 与「开机自动打开 OpenHC」严格互斥（开启时自动关开机自启）；
+ * - 与「开机自动打开 CarO」严格互斥（开启时自动关开机自启）；
  * - 依赖方向盘按键无障碍服务真实处于 Bound 状态，未绑定时明确提示并可一键跳转无障碍开关。
  */
 @Composable

@@ -4,7 +4,7 @@
 在发布到 GitHub Releases 前，强制对构建出的正式 APK 做校验：
 1. `aapt2 dump badging`：核对 applicationId、versionName、versionCode、minSdkVersion，且禁止 debuggable；
 2. `aapt2 dump permissions`：提取完整权限清单并校验禁用权限（如纯离线版禁止出现 REQUEST_INSTALL_PACKAGES）；
-3. ZIP / DEX 结构自检：确认 `assets/openhc-identity.json` 已打进包内且非空，确认 ADB 辅助入口类
+3. ZIP / DEX 结构自检：确认 `assets/caro-identity.json` 已打进包内且非空，确认 ADB 辅助入口类
    `HotspotSwitchMain` 与 `ScanSwitchMain` 未被 R8 误裁；
 4. `apksigner verify --verbose --print-certs`：核对 APK 签名有效，提取证书 SHA-256 指纹（配置了正式密钥时禁止 Debug 证书）；
 5. 计算 dist 目录下全部 APK 的 SHA-256 校验和，生成 `checksums.txt`、`apk-metadata.json` 与中文质检报告 `apk-qa-report.md`。
@@ -68,13 +68,13 @@ def verify_release_apk(
     has_identity = False
     with zipfile.ZipFile(apk, "r") as zf:
         names = set(zf.namelist())
-        if "assets/openhc-identity.json" in names:
-            identity_bytes = zf.read("assets/openhc-identity.json")
+        if "assets/caro-identity.json" in names:
+            identity_bytes = zf.read("assets/caro-identity.json")
             if len(identity_bytes) < 50:
-                raise ValueError("assets/openhc-identity.json 内容异常过短")
+                raise ValueError("assets/caro-identity.json 内容异常过短")
             has_identity = True
         elif require_release_cert:
-            raise ValueError("正式安装包缺少 assets/openhc-identity.json，装上车机无法连接手机，拒绝发版")
+            raise ValueError("正式安装包缺少 assets/caro-identity.json，装上车机无法连接手机，拒绝发版")
 
         dex_blobs = [zf.read(n) for n in names if n.startswith("classes") and n.endswith(".dex")]
         for required_cls in (b"HotspotSwitchMain", b"ScanSwitchMain", b"BydCallPopupTool", b"BydClusterSongMain"):

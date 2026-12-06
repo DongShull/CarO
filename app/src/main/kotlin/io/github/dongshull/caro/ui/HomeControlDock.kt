@@ -131,7 +131,7 @@ internal fun CockpitControlDock(
                         val next = !fullScreenOn
                         fullScreenOn = next
                         appSettings.fullScreen = next
-                        Log.i("OpenHC-App", "首页快捷开关：全屏显示改为 ${if (next) "开启" else "关闭"}")
+                        Log.i("CarO-App", "首页快捷开关：全屏显示改为 ${if (next) "开启" else "关闭"}")
                         if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
                     },
                     modifier = tileModifier(),
@@ -153,7 +153,7 @@ internal fun CockpitControlDock(
                         val next = !audioOn
                         audioOn = next
                         audioPrefs.enabled = next
-                        Log.i("OpenHC-App", "首页快捷开关：车机声音改为 ${if (next) "开启" else "关闭"}")
+                        Log.i("CarO-App", "首页快捷开关：车机声音改为 ${if (next) "开启" else "关闭"}")
                         if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
                     },
                     modifier = tileModifier(),
@@ -176,7 +176,7 @@ internal fun CockpitControlDock(
                         val next = scaleChoices[(idx + 1) % scaleChoices.size]
                         scalePercent = next
                         appSettings.uiScalePercent = next
-                        Log.i("OpenHC-App", "首页快捷开关：界面缩放改为 $next%")
+                        Log.i("CarO-App", "首页快捷开关：界面缩放改为 $next%")
                         if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
                     },
                     modifier = tileModifier(),

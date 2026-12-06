@@ -22,9 +22,9 @@ import java.util.concurrent.Executors
  * - 仅在用户主动点击按钮时才允许车机弹 ADB 授权窗，后台恢复绝不打扰用户。
  */
 internal object BydBootRepairController {
-    private const val TAG = "OpenHC-BydRepair"
+    private const val TAG = "CarO-BydRepair"
     private val worker = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "OpenHC-BydRepair").apply { isDaemon = true }
+        Thread(r, "CarO-BydRepair").apply { isDaemon = true }
     }
 
     data class ItemResult(val label: String, val ok: Boolean, val detail: String = "")

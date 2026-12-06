@@ -174,7 +174,7 @@ internal object DiagnosticsLanShareLogic {
 
     const val DEFAULT_FEEDBACK_FORM_LABEL = "打开反馈收集表提交"
 
-    private val SUMMARY_FACT_KEYS = listOf("OpenHC", "系统", "车机", "固件", "无线方式", "导出时间")
+    private val SUMMARY_FACT_KEYS = listOf("CarO", "系统", "车机", "固件", "无线方式", "导出时间")
 
     /**
      * 校验编译期配置的在线反馈收集表链接（飞书多维表格表单 / WPS 表单 / 腾讯文档收集表等）：
@@ -283,7 +283,7 @@ internal object DiagnosticsLanShareLogic {
             <head>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width,initial-scale=1">
-            <title>OpenHC 诊断日志取回</title>
+            <title>CarO 诊断日志取回</title>
             <style>
             :root{--bg:#f4f6f8;--card:#fff;--border:#e2e8f0;--text:#0f172a;--muted:#64748b;--accent:#2563eb;--accent-fg:#fff;--ok:#16a34a;--code:#f8fafc}
             @media(prefers-color-scheme:dark){:root{--bg:#0b1118;--card:#131c26;--border:#233142;--text:#f1f5f9;--muted:#94a3b8;--accent:#3b82f6;--accent-fg:#fff;--ok:#4ade80;--code:#0f1720}}
@@ -316,7 +316,7 @@ internal object DiagnosticsLanShareLogic {
             <body>
             <div class="wrap">
               <div class="card">
-                <h1>OpenHC 诊断日志</h1>
+                <h1>CarO 诊断日志</h1>
                 <p class="sub">$privacySubtitle</p>
                 <div class="btns">
                   <a class="btn primary" href="/r/$safeToken/download.zip" download="${escapeHtml(zipFileName)}">

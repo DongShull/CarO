@@ -192,15 +192,15 @@ class NcmDataPath(
         rxFree.clear()
         rxPending.clear()
         repeat(RX_POOL_SIZE) { rxFree.add(RxSlot(ByteArray(port.receiveSize))) }
-        deliverer = Thread({ deliverLoop() }, "OpenHC-NcmDeliver").apply {
+        deliverer = Thread({ deliverLoop() }, "CarO-NcmDeliver").apply {
             isDaemon = true
             start()
         }
-        receiver = Thread({ receiveLoop() }, "OpenHC-NcmRx").apply {
+        receiver = Thread({ receiveLoop() }, "CarO-NcmRx").apply {
             isDaemon = true
             start()
         }
-        transmitter = Thread({ transmitLoop() }, "OpenHC-NcmTx").apply {
+        transmitter = Thread({ transmitLoop() }, "CarO-NcmTx").apply {
             isDaemon = true
             start()
         }

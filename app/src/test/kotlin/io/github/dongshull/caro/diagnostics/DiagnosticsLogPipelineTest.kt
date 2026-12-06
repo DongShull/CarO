@@ -12,13 +12,13 @@ class DiagnosticsLogPipelineTest {
     private val carPlayProfile = ProjectionLogProfile(
         channelId = "carplay",
         badge = "CarPlay",
-        tagPrefixes = setOf("OpenHC-CarPlay", "xcertplay", "DiPlay", "Ch341UsbHost"),
+        tagPrefixes = setOf("CarO-CarPlay", "xcertplay", "DiPlay", "Ch341UsbHost"),
     )
 
     private val carLinkProfile = ProjectionLogProfile(
         channelId = "carlink",
         badge = "CarLink",
-        tagPrefixes = setOf("OpenHC-CarLink", "ICCOA"),
+        tagPrefixes = setOf("CarO-CarLink", "ICCOA"),
     )
 
     private val allProfiles = listOf(HiCarProjectionBackend.LOG_PROFILE, carPlayProfile, carLinkProfile)
@@ -38,7 +38,7 @@ class DiagnosticsLogPipelineTest {
     @Test
     fun classifiesAppHiCarCarPlayAndFutureCarLinkCleanly() {
         val appLine = DiagnosticsLogPipeline.parseLine(
-            "11-30 09:00:01.001  1200  1201 I OpenHC-App: 应用冷启动：OpenHC 0.3.30",
+            "11-30 09:00:01.001  1200  1201 I CarO-App: 应用冷启动：CarO 0.3.30",
             allProfiles,
         )
         assertEquals("app", appLine.channelId)
@@ -47,7 +47,7 @@ class DiagnosticsLogPipelineTest {
         assertTrue(appLine.formatted(true).contains("[App] 应用冷启动"))
 
         val hiCarLine = DiagnosticsLogPipeline.parseLine(
-            "11-30 09:00:02.002  1200  1201 I OpenHC-Wireless: 无线投屏就绪",
+            "11-30 09:00:02.002  1200  1201 I CarO-Wireless: 无线投屏就绪",
             allProfiles,
         )
         assertEquals("hicar", hiCarLine.channelId)
@@ -93,11 +93,11 @@ class DiagnosticsLogPipelineTest {
         assertTrue(airplay.formatted(true).contains("AirPlay 收到请求：会话密钥校验（pair-verify）"))
 
         val fatal = DiagnosticsLogPipeline.parseLine(
-            "11-30 09:01:02.300  1200  1201 E AndroidRuntime: FATAL EXCEPTION: OpenHC-LanShareClient",
+            "11-30 09:01:02.300  1200  1201 E AndroidRuntime: FATAL EXCEPTION: CarO-LanShareClient",
             allProfiles,
         )
         assertEquals(DiagnosticsReport.LineKind.WARN, fatal.kind)
-        assertTrue(fatal.formatted(true).contains("【致命崩溃】线程 OpenHC-LanShareClient 发生未捕获异常"))
+        assertTrue(fatal.formatted(true).contains("【致命崩溃】线程 CarO-LanShareClient 发生未捕获异常"))
 
         val unknown = DiagnosticsLogPipeline.parseLine(
             "11-30 09:01:03.400  1200  1201 D CustomVendorTag: opaque vendor diagnostic code=0x7f12",
@@ -108,7 +108,7 @@ class DiagnosticsLogPipelineTest {
 
     @Test
     fun redactionToggleMasksSensitiveFieldsAndRawPreservesOriginal() {
-        val raw = "11-30 09:02:00.001  1200  1201 I OpenHC-CarPlay: peer=AA:BB:CC:DD:EE:FF ip=192.168.43.18 " +
+        val raw = "11-30 09:02:00.001  1200  1201 I CarO-CarPlay: peer=AA:BB:CC:DD:EE:FF ip=192.168.43.18 " +
             "SSID=MyCarHotspot passphrase=SuperSecret99 publicKey=0123456789abcdef0123456789abcdef " +
             "lat=31.230416 phone=13812345678 loopback=127.0.0.1"
         val parsed = DiagnosticsLogPipeline.parseLine(raw, allProfiles)
@@ -141,8 +141,8 @@ class DiagnosticsLogPipelineTest {
         val buf = LiveLogBuffer(maxLines = 5, profiles = allProfiles)
         buf.enqueueInitial(
             listOf(
-                "11-30 09:03:00.001  1200  1201 I OpenHC-App: 主界面创建 ip=10.20.30.40",
-                "11-30 09:03:00.002  1200  1201 I OpenHC-CarPlay: first frame rendered",
+                "11-30 09:03:00.001  1200  1201 I CarO-App: 主界面创建 ip=10.20.30.40",
+                "11-30 09:03:00.002  1200  1201 I CarO-CarPlay: first frame rendered",
             ),
         )
         val snap = buf.drainAndSnapshot()

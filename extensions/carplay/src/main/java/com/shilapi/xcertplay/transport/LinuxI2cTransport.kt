@@ -118,14 +118,14 @@ internal class LinuxI2cNativeException(
 
 private object NativeLinuxI2cBridge : LinuxI2cBridge {
     override fun open(devicePath: String): Int =
-        throw LinuxI2cNativeException(19, "OpenHC CarPlay 扩展未打包 Linux I2C 原生库")
+        throw LinuxI2cNativeException(19, "CarO CarPlay 扩展未打包 Linux I2C 原生库")
 
     override fun transaction(
         handle: Int,
         address7Bit: Int,
         writeData: ByteArray,
         readLength: Int,
-    ): ByteArray = throw LinuxI2cNativeException(19, "OpenHC CarPlay 扩展未打包 Linux I2C 原生库")
+    ): ByteArray = throw LinuxI2cNativeException(19, "CarO CarPlay 扩展未打包 Linux I2C 原生库")
 
     override fun close(handle: Int) {}
 }

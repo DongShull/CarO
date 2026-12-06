@@ -18,7 +18,7 @@ import io.github.dongshull.caro.projection.api.ProjectionInput
 import io.github.dongshull.caro.settings.MediaKeyPreferences
 
 /**
- * 车机方向盘与硬件媒体键总控（全进程唯一，HiCar 有线/无线 + CarPlay 等全部扩展协议共用）。日志标签 `OpenHC-Keys`。
+ * 车机方向盘与硬件媒体键总控（全进程唯一，HiCar 有线/无线 + CarPlay 等全部扩展协议共用）。日志标签 `CarO-Keys`。
  *
  * 四个入口共用同一个 [MediaKeyForwarder]（自定义物理键映射 + 内置比亚迪键码归一化 + 配对按下抬起 + 多入口去重）：
  * 1. **全局无障碍按键服务**（[onAccessibilityKey]，可选）：捕获比亚迪等原车在系统层拦截的特殊键及后台物理键；
@@ -27,7 +27,7 @@ import io.github.dongshull.caro.settings.MediaKeyPreferences
  * 4. **系统广播**（[onBroadcastKey]）：进程级监听比亚迪挂断广播 `CLOSE_BLUETOOTHSETTING`，后台通话也能一键挂断。
  */
 object MediaKeys {
-    private const val TAG = "OpenHC-Keys"
+    private const val TAG = "CarO-Keys"
 
     /**
      * 一次投屏连接：[label] 用于日志，[send] 把通用按键投给当前活跃协议（主线程上调用，不阻塞）；
@@ -404,5 +404,5 @@ object MediaKeys {
 
     private fun yesNo(value: Boolean) = if (value) "是" else "否"
 
-    private const val SESSION_TAG = "OpenHC"
+    private const val SESSION_TAG = "CarO"
 }

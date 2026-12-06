@@ -47,11 +47,11 @@ internal class BydAppYieldController(context: Context) {
     private val settings = AppSettings(app)
     private val prefs = app.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
     private val worker = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "OpenHC-BydYield").apply { isDaemon = true }
+        Thread(r, "CarO-BydYield").apply { isDaemon = true }
     }
     /** 专用于应用/服务退出强还原的独立高优通道，绝不被主工作队列的停用或授权轮询阻塞。 */
     private val exitWorker = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "OpenHC-BydYieldExit").apply {
+        Thread(r, "CarO-BydYieldExit").apply {
             priority = Thread.MAX_PRIORITY
             isDaemon = false
         }
@@ -469,8 +469,8 @@ internal class BydAppYieldController(context: Context) {
     }
 
     companion object {
-        private const val TAG = "OpenHC-BydYield"
-        private const val PREFS_FILE = "openhc-byd-yield"
+        private const val TAG = "CarO-BydYield"
+        private const val PREFS_FILE = "caro-byd-yield"
         private const val KEY_DISABLED_BY_CARO = "disabled_by_caro"
         private const val COMMAND_TIMEOUT_MS = 4_000
         private const val EXIT_CONNECT_TIMEOUT_MS = 600

@@ -69,7 +69,7 @@ class UsbSocketRunner(
         val carMac: ByteArray = EthernetEndpoint.DEFAULT_CAR_MAC,
         val readBufferBytes: Int = 64 * 1024,
         val stopGraceMillis: Long = 3_000,
-        val threadName: String = "openhc-usb-stack",
+        val threadName: String = "caro-usb-stack",
         val log: (String) -> Unit = {},
         /** 没有定时任务时协议线程多久醒一次（毫秒）：活跃帧与提交任务均立即唤醒，空闲放宽至 150ms 减少无意义空转。 */
         val idlePollMillis: Long = 150,

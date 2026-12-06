@@ -62,19 +62,19 @@ import java.util.concurrent.atomic.AtomicInteger
  * - 无线断线自动指数退避重连，彻底消除假 `WAITING` 死锁；
  * - 全部公开入口带异常隔离与运行时熔断开关，随时可一键关闭或物理切割且零影响核心 HiCar。
  */
-internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
+internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
     private val appContext = context.applicationContext
     private val prefs = CarPlayPreferences(appContext)
     private val lock = Any()
     private val listeners = LinkedHashSet<(ProjectionBackendState) -> Unit>()
     private val teardownWorker = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "OpenHC-CarPlay-Teardown").apply { isDaemon = true }
+        Thread(r, "CarO-CarPlay-Teardown").apply { isDaemon = true }
     }
     private val controlWorker = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "OpenHC-CarPlay-Control").apply { isDaemon = true }
+        Thread(r, "CarO-CarPlay-Control").apply { isDaemon = true }
     }
     private val retryScheduler = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, "OpenHC-CarPlay-Retry").apply { isDaemon = true }
+        Thread(r, "CarO-CarPlay-Retry").apply { isDaemon = true }
     }
     private val generation = AtomicInteger(0)
 
@@ -1101,7 +1101,7 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
     }
 
     companion object {
-        private const val TAG = "OpenHC-CarPlay"
+        private const val TAG = "CarO-CarPlay"
         private const val CARPLAY_AIRPLAY_PREFS = "xcertplay_airplay"
         private const val KEY_CAR_MUSIC_LINK_DROP = "car_music_link_drop"
         private const val KEY_CAR_CALL_LINK_DROP = "car_call_link_drop"
@@ -1124,7 +1124,7 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
             channelId = "carplay",
             badge = "CarPlay",
             tagPrefixes = setOf(
-                "OpenHC-CarPlay",
+                "CarO-CarPlay",
                 "xcertplay",
                 "DiPlay",
                 "CarPlay",

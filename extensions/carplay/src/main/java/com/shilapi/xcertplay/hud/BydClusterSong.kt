@@ -82,14 +82,14 @@ internal class ClusterSongState {
  * 比亚迪仪表盘歌名/歌手显示（可选，默认关闭，复用 CarO 已授权的本机网络 ADB 钥匙，后台不弹授权窗）。
  */
 internal object BydClusterSong {
-    private const val TAG = "OpenHC-CarPlay-Song"
+    private const val TAG = "CarO-CarPlay-Song"
     private const val SOURCE_OTHERS = 11
     private const val STATE_PLAYING = 1
     private const val STATE_PAUSED = 2
     private const val STATE_STOPPED = 3
 
     private val shell = BydAdbShell(TAG)
-    private val writer = Executors.newSingleThreadExecutor { Thread(it, "openhc-cluster-song").apply { isDaemon = true } }
+    private val writer = Executors.newSingleThreadExecutor { Thread(it, "caro-cluster-song").apply { isDaemon = true } }
     private val state = ClusterSongState()
 
     @Volatile

@@ -260,7 +260,7 @@ private val LightColorScheme = lightColorScheme(
     onErrorContainer = Color(0xFFB86B00),
 )
 
-private val OpenHcTypography: Typography = Typography().let { d ->
+private val CaroTypography: Typography = Typography().let { d ->
     Typography(
         bodyLarge = d.bodyLarge.copy(letterSpacing = 0.sp),
         bodyMedium = d.bodyMedium.copy(letterSpacing = 0.sp),
@@ -277,7 +277,7 @@ private val OpenHcTypography: Typography = Typography().let { d ->
  * 全应用的主题：按 [Palette.dark] 用深色石墨或浅色纯白。
  */
 @Composable
-internal fun OpenHcTheme(content: @Composable () -> Unit) {
+internal fun CaroTheme(content: @Composable () -> Unit) {
     val colors = if (Palette.dark) DarkColorScheme else LightColorScheme
-    MaterialTheme(colorScheme = colors, typography = OpenHcTypography, content = content)
+    MaterialTheme(colorScheme = colors, typography = CaroTypography, content = content)
 }

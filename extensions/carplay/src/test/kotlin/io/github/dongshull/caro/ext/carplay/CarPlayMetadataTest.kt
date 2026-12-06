@@ -9,7 +9,7 @@ class CarPlayMetadataTest {
 
     @Test
     fun carPlayProtocolIsMarkedAsRemovableExtension() {
-        val protocol = OpenHcCarPlayBackend.PROTOCOL
+        val protocol = CaroCarPlayBackend.PROTOCOL
         assertEquals("carplay", protocol.id)
         assertFalse(protocol.builtIn)
         assertTrue(protocol.displayName.contains("CarPlay"))

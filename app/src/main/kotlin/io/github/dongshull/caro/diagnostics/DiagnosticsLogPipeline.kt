@@ -114,7 +114,7 @@ internal object DiagnosticsLogPipeline {
         } else {
             baseKind
         }
-        val tagNote = if (parts.tag.startsWith("OpenHC", ignoreCase = true) ||
+        val tagNote = if (parts.tag.startsWith("CarO", ignoreCase = true) ||
             parts.tag.startsWith("xcertplay", ignoreCase = true) ||
             parts.tag.startsWith("DiPlay", ignoreCase = true)
         ) {

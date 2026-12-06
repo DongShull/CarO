@@ -82,12 +82,12 @@ class DiagnosticsLanShareLogicTest {
 
     @Test
     fun writeZipCreatesValidArchiveWithExactEntryAndContent() {
-        val dir = Files.createTempDirectory("openhc-lan-zip-test").toFile()
+        val dir = Files.createTempDirectory("caro-lan-zip-test").toFile()
         try {
-            val txt = File(dir, "openhc-diagnostics-20261129-185000.txt")
-            val content = "OpenHC 诊断日志\n车机：BYD DiLink3.0\n" + "W OpenHC-Audio: test line\n".repeat(200)
+            val txt = File(dir, "caro-diagnostics-20261129-185000.txt")
+            val content = "CarO 诊断日志\n车机：BYD DiLink3.0\n" + "W CarO-Audio: test line\n".repeat(200)
             txt.writeText(content, Charsets.UTF_8)
-            val zip = File(dir, "openhc-diagnostics-20261129-185000.zip")
+            val zip = File(dir, "caro-diagnostics-20261129-185000.zip")
 
             DiagnosticsLanShareLogic.writeZip(txt, txt.name, zip)
 
@@ -109,12 +109,12 @@ class DiagnosticsLanShareLogicTest {
         val token = "abcdef0123456789"
         val html = DiagnosticsLanShareLogic.renderLandingHtml(
             token = token,
-            txtFileName = "openhc-diagnostics-20261129-185000.txt",
-            zipFileName = "openhc-diagnostics-20261129-185000.zip",
+            txtFileName = "caro-diagnostics-20261129-185000.txt",
+            zipFileName = "caro-diagnostics-20261129-185000.zip",
             txtBytes = 2_450_000L,
             zipBytes = 215_000L,
             facts = listOf("车机" to "BYD <DiLink & 3.0>"),
-            recentWarnings = listOf("11-29 18:50:00 W OpenHC: <script>alert(1)</script>"),
+            recentWarnings = listOf("11-29 18:50:00 W CarO: <script>alert(1)</script>"),
             warningCount = 3,
         )
 
@@ -146,7 +146,7 @@ class DiagnosticsLanShareLogicTest {
             zipFileName = "diag.zip",
             txtBytes = 1024L,
             zipBytes = 256L,
-            facts = listOf("OpenHC" to "0.3.23", "车机" to "BYD DiLink3.0"),
+            facts = listOf("CarO" to "0.3.23", "车机" to "BYD DiLink3.0"),
             recentWarnings = emptyList(),
             warningCount = 0,
             feedbackFormUrl = "https://f.wps.cn/g/abc123/",
@@ -156,7 +156,7 @@ class DiagnosticsLanShareLogicTest {
         assertTrue(html.contains("https://f.wps.cn/g/abc123/"))
         assertTrue(html.contains("去 WPS 收集表提交"))
         assertTrue(html.contains("rel=\"noopener noreferrer\""))
-        assertTrue(html.contains("OpenHC：0.3.23"))
+        assertTrue(html.contains("CarO：0.3.23"))
     }
 
     @Test

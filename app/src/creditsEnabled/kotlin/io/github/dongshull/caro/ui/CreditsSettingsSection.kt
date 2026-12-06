@@ -30,12 +30,12 @@ import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.R
 
 private const val UPSTREAM_REPO_URL = "https://github.com/GGBondLab/OpenHC"
-private const val FORK_REPO_URL = "https://github.com/DongShull/OpenHC"
+private const val FORK_REPO_URL = "https://github.com/DongShull/CarO"
 private const val LICENSE_URL = "https://github.com/GGBondLab/OpenHC/blob/main/LICENSE"
 
 /**
  * 独立的「开源致谢与项目来历」设置页（位于侧边栏「诊断」下方）。
- * 仅在构建参数 `openhc.includeCredits=true` 时编译进安装包。
+ * 仅在构建参数 `caro.includeCredits=true` 时编译进安装包。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

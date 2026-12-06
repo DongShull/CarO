@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - 检测到宿主机有外部网络时（启动时或开机后延迟连上网时），自动触发一次静默版本更新检查。
  */
 internal object HostNetworkMonitor {
-    private const val TAG = "OpenHC-HostNet"
+    private const val TAG = "CarO-HostNet"
 
     private val mutableState = MutableStateFlow(HostNetworkKind.NONE)
     val state: StateFlow<HostNetworkKind> = mutableState.asStateFlow()

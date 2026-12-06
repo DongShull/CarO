@@ -61,7 +61,7 @@ class WiredVpnService : VpnService() {
     }
 
     internal companion object {
-        const val TAG = "OpenHC-Wired"
+        const val TAG = "CarO-Wired"
 
         /** 同进程绑定用的 action；系统绑定时用的是 [VpnService.SERVICE_INTERFACE]。 */
         const val ACTION_LOCAL_BIND = "io.github.dongshull.caro.platform.net.BIND_WIRED_VPN"

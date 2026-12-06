@@ -17,21 +17,21 @@ val localProperties = Properties().apply {
     if (file.isFile) file.inputStream().use { load(it) }
 }
 
-// 发布签名：密钥不进仓库。环境变量 OPENHC_SIGNING 或 local.properties 里的 openhc.signing 指向一份配置文件
+// 发布签名：密钥不进仓库。环境变量 CARO_SIGNING 或 local.properties 里的 caro.signing 指向一份配置文件
 // （storeFile、storePassword、keyAlias、keyPassword）；都没有时正式包不签名，调试包照常用调试密钥。
 val signingProperties: Properties? = (
-    providers.environmentVariable("OPENHC_SIGNING").orNull
-        ?: localProperties.getProperty("openhc.signing")
+    providers.environmentVariable("CARO_SIGNING").orNull
+        ?: localProperties.getProperty("caro.signing")
     )
     ?.takeIf { it.isNotBlank() }
     ?.let { path -> Properties().apply { file(path).inputStream().use { load(it) } } }
 
-// 连接参数（openhc-identity.json，格式见 docs/identity.example.json）：不进仓库，构建时从本机目录打进 assets。
-// 环境变量 OPENHC_IDENTITY_DIR 优先，其次 local.properties 的 openhc.identity.dir；都没有就不打包，装上后首页提示缺少。
-val identityFileName = "openhc-identity.json"
+// 连接参数（caro-identity.json，格式见 docs/identity.example.json）：不进仓库，构建时从本机目录打进 assets。
+// 环境变量 CARO_IDENTITY_DIR 优先，其次 local.properties 的 caro.identity.dir；都没有就不打包，装上后首页提示缺少。
+val identityFileName = "caro-identity.json"
 val identityDir: File? = (
-    providers.environmentVariable("OPENHC_IDENTITY_DIR").orNull
-        ?: localProperties.getProperty("openhc.identity.dir")
+    providers.environmentVariable("CARO_IDENTITY_DIR").orNull
+        ?: localProperties.getProperty("caro.identity.dir")
     )
     ?.takeIf { it.isNotBlank() }
     ?.let { file(it) }
@@ -42,15 +42,15 @@ val identityDir: File? = (
         }
     }
 
-val overrideVersionName: String? = providers.gradleProperty("openhc.versionName").orNull?.takeIf { it.isNotBlank() }
-val overrideVersionCode: Int? = providers.gradleProperty("openhc.versionCode").orNull?.toIntOrNull()
+val overrideVersionName: String? = providers.gradleProperty("caro.versionName").orNull?.takeIf { it.isNotBlank() }
+val overrideVersionCode: Int? = providers.gradleProperty("caro.versionCode").orNull?.toIntOrNull()
 
 // 是否将设置页「诊断」下方的「开源致谢」页面打进安装包：
-// 可由 GitHub Actions 参数（-Popenhc.includeCredits=true/false）或环境变量 OPENHC_INCLUDE_CREDITS 控制，默认 true。
+// 可由 GitHub Actions 参数（-Pcaro.includeCredits=true/false）或环境变量 CARO_INCLUDE_CREDITS 控制，默认 true。
 // 设为 false 时通过 Gradle sourceSet 彻底剔除源码与字符串资源，包内不包含该页面。
 val includeCreditsPage: Boolean = (
-    providers.gradleProperty("openhc.includeCredits").orNull
-        ?: providers.environmentVariable("OPENHC_INCLUDE_CREDITS").orNull
+    providers.gradleProperty("caro.includeCredits").orNull
+        ?: providers.environmentVariable("CARO_INCLUDE_CREDITS").orNull
     )
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
@@ -59,18 +59,18 @@ val includeCreditsPage: Boolean = (
 
 // 是否包含应用内检查更新与在线升级能力：设为 false 时变身纯离线版（不发联网检查、自动移除 REQUEST_INSTALL_PACKAGES 权限）。
 val includeUpdater: Boolean = (
-    providers.gradleProperty("openhc.includeUpdater").orNull
-        ?: providers.environmentVariable("OPENHC_INCLUDE_UPDATER").orNull
+    providers.gradleProperty("caro.includeUpdater").orNull
+        ?: providers.environmentVariable("CARO_INCLUDE_UPDATER").orNull
     )
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
     ?.equals("true", ignoreCase = true)
     ?: true
 
-// Beta 共存测试包开关：设为 true 时包名追加 `.beta`、桌面名显示「OpenHC Beta」，可与车机稳定版同时安装互不覆盖。
+// Beta 共存测试包开关：设为 true 时包名追加 `.beta`、桌面名显示「CarO Beta」，可与车机稳定版同时安装互不覆盖。
 val betaCoexist: Boolean = (
-    providers.gradleProperty("openhc.betaCoexist").orNull
-        ?: providers.environmentVariable("OPENHC_BETA_COEXIST").orNull
+    providers.gradleProperty("caro.betaCoexist").orNull
+        ?: providers.environmentVariable("CARO_BETA_COEXIST").orNull
     )
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
@@ -79,41 +79,41 @@ val betaCoexist: Boolean = (
 
 // 更新通道动态参数（代理站失效或换镜像仓库时，无需改代码，在 GitHub Actions 网页/Variables 改配置重打即可）。
 val updateRepo: String = (
-    providers.gradleProperty("openhc.updateRepo").orNull
-        ?: providers.environmentVariable("OPENHC_UPDATE_REPO").orNull
+    providers.gradleProperty("caro.updateRepo").orNull
+        ?: providers.environmentVariable("CARO_UPDATE_REPO").orNull
     )?.trim()?.takeIf { it.isNotEmpty() } ?: "DongShull/CarO"
 
 val updateProxyOrigin: String = (
-    providers.gradleProperty("openhc.updateProxyOrigin").orNull
-        ?: providers.environmentVariable("OPENHC_UPDATE_PROXY_ORIGIN").orNull
+    providers.gradleProperty("caro.updateProxyOrigin").orNull
+        ?: providers.environmentVariable("CARO_UPDATE_PROXY_ORIGIN").orNull
     )?.trim()?.takeIf { it.isNotEmpty() } ?: "https://ghfast.top"
 
 val giteeMirrorOwner: String = (
-    providers.gradleProperty("openhc.giteeOwner").orNull
+    providers.gradleProperty("caro.giteeOwner").orNull
         ?: providers.environmentVariable("GITEE_OWNER").orNull
     )?.trim()?.takeIf { it.isNotEmpty() } ?: "DongShul"
 
 val giteeMirrorRepo: String = (
-    providers.gradleProperty("openhc.giteeRepo").orNull
+    providers.gradleProperty("caro.giteeRepo").orNull
         ?: providers.environmentVariable("GITEE_REPO").orNull
     )?.trim()?.takeIf { it.isNotEmpty() } ?: "openhc-releases"
 
 // 可选：扫码取日志手机页内置的在线反馈收集表（飞书多维表格表单 / WPS 表单 / 腾讯文档收集表，仅支持 https://）。
-// 可由 GitHub Actions 参数（-Popenhc.feedbackFormUrl=...）或仓库 Variable OPENHC_FEEDBACK_FORM_URL 动态注入；留空时不显示该入口。
+// 可由 GitHub Actions 参数（-Pcaro.feedbackFormUrl=...）或仓库 Variable CARO_FEEDBACK_FORM_URL 动态注入；留空时不显示该入口。
 val feedbackFormUrl: String = (
-    providers.gradleProperty("openhc.feedbackFormUrl").orNull
-        ?: providers.environmentVariable("OPENHC_FEEDBACK_FORM_URL").orNull
+    providers.gradleProperty("caro.feedbackFormUrl").orNull
+        ?: providers.environmentVariable("CARO_FEEDBACK_FORM_URL").orNull
     )?.trim().orEmpty()
 
 val feedbackFormLabel: String = (
-    providers.gradleProperty("openhc.feedbackFormLabel").orNull
-        ?: providers.environmentVariable("OPENHC_FEEDBACK_FORM_LABEL").orNull
+    providers.gradleProperty("caro.feedbackFormLabel").orNull
+        ?: providers.environmentVariable("CARO_FEEDBACK_FORM_LABEL").orNull
     )?.trim().orEmpty()
 
 // 可拔插协议扩展列表（与 settings.gradle.kts 保持一致）：留空时仅编译纯净华为 HiCar 核心。
 val enabledExtensions: List<String> = (
-    providers.gradleProperty("openhc.extensions").orNull
-        ?: providers.environmentVariable("OPENHC_EXTENSIONS").orNull
+    providers.gradleProperty("caro.extensions").orNull
+        ?: providers.environmentVariable("CARO_EXTENSIONS").orNull
     )
     ?.split(',')
     ?.map { it.trim() }
@@ -122,12 +122,12 @@ val enabledExtensions: List<String> = (
     .orEmpty()
 
 // CarPlay 扩展可选外部认证资料目录（不进仓库）：仅当启用 carplay 扩展时读取，
-// 环境变量 OPENHC_CARPLAY_AUTH_DIR 优先，其次 local.properties 的 openhc.carplay.auth.dir。
+// 环境变量 CARO_CARPLAY_AUTH_DIR 优先，其次 local.properties 的 caro.carplay.auth.dir。
 // 目录内必须仅包含 offline-mfi/certificate.p7b 与 offline-mfi/identity.pk8。
 val carplayAuthDir: File? = if ("carplay" in enabledExtensions) {
     (
-        providers.environmentVariable("OPENHC_CARPLAY_AUTH_DIR").orNull
-            ?: localProperties.getProperty("openhc.carplay.auth.dir")
+        providers.environmentVariable("CARO_CARPLAY_AUTH_DIR").orNull
+            ?: localProperties.getProperty("caro.carplay.auth.dir")
         )
         ?.takeIf { it.isNotBlank() }
         ?.let { file(it) }

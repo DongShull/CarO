@@ -87,7 +87,7 @@ class MediaKeyPreferences(context: Context) {
     private fun bindingPrefKey(action: WheelAction): String = "$KEY_BINDING_PREFIX${action.id}"
 
     private companion object {
-        const val FILE = "openhc-media-keys"
+        const val FILE = "caro-media-keys"
         const val KEY_ENABLED = "enabled"
         const val KEY_VOICE_ENABLED = "voice_keys_enabled"
         const val KEY_DOUBLE_PRESS_VOICE = "voice_double_press"

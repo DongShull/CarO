@@ -77,7 +77,7 @@ internal class BydPanoramaMonitor(context: Context) {
     }
 
     private companion object {
-        const val TAG = "OpenHC-BydPano"
+        const val TAG = "CarO-BydPano"
         const val QUERY_INTERVAL_MS = 1_000L
     }
 }

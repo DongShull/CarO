@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
  * 比亚迪原车挡风玻璃 HUD 桥接（零 ADB，通过 com.ts.car.someip.service 发布导航箭头、距离与路名）。
  */
 internal object BydHudBridge {
-    private const val TAG = "OpenHC-CarPlay-HUD"
+    private const val TAG = "CarO-CarPlay-HUD"
     private const val ICON_ASSET_DIR = "byd-hud-icons"
     const val SOMEIP_PACKAGE = "com.ts.car.someip.service"
     private const val SOMEIP_CLASS = "com.ts.car.someip.service.manager.SomeIpServerService"
@@ -43,7 +43,7 @@ internal object BydHudBridge {
     )
 
     private val callbacks = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "openhc-hud-callback").apply { isDaemon = true }
+        Thread(task, "caro-hud-callback").apply { isDaemon = true }
     }
     private val lock = Any()
     private val route = BydHudRouteState()
@@ -96,7 +96,7 @@ internal object BydHudBridge {
         bindLocked()
         if (senderTask == null) {
             val exec = scheduler ?: Executors.newSingleThreadScheduledExecutor { runnable ->
-                Thread(runnable, "openhc-byd-hud").apply { isDaemon = true }
+                Thread(runnable, "caro-byd-hud").apply { isDaemon = true }
             }.also { scheduler = it }
             senderTask = exec.scheduleWithFixedDelay(::tick, BydHudProtocol.REPEAT_MILLIS, BydHudProtocol.REPEAT_MILLIS, TimeUnit.MILLISECONDS)
         }

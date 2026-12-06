@@ -11,7 +11,7 @@ import io.github.dongshull.caro.platform.log.Log
  * 跨模块复用的系统应用跳转工具（文件管理、外部浏览器等），避免诊断页与更新模块互相耦合。
  */
 internal object SystemIntents {
-    private const val TAG = "OpenHC-SystemIntents"
+    private const val TAG = "CarO-SystemIntents"
 
     /** 常见比亚迪 DiLink 与安卓车机自带文件管理器包名（按车机优先顺序尝试）。 */
     private val FILE_MANAGER_PACKAGES = listOf(

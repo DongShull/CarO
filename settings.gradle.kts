@@ -38,11 +38,11 @@ include(":core:session")
 // 安卓适配层（USB、网络、解码、蓝牙、WiFi）。
 include(":platform")
 
-// 可选协议扩展插槽：通过 -Popenhc.extensions=foo,bar 或环境变量 OPENHC_EXTENSIONS 按需编入。
+// 可选协议扩展插槽：通过 -Pcaro.extensions=foo,bar 或环境变量 CARO_EXTENSIONS 按需编入。
 // 默认留空（仅华为 HiCar 核心）；清空参数或删除 extensions/<名称> 目录即可彻底切割，不残留任何构建依赖。
 val enabledExtensionNames: List<String> = (
-    providers.gradleProperty("openhc.extensions").orNull
-        ?: providers.environmentVariable("OPENHC_EXTENSIONS").orNull
+    providers.gradleProperty("caro.extensions").orNull
+        ?: providers.environmentVariable("CARO_EXTENSIONS").orNull
     )
     ?.split(',')
     ?.map { it.trim() }

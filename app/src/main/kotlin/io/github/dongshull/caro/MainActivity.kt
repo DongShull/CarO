@@ -65,7 +65,7 @@ import io.github.dongshull.caro.ui.ExtensionHomeActions
 import io.github.dongshull.caro.ui.HomeActions
 import io.github.dongshull.caro.ui.HomeScreen
 import io.github.dongshull.caro.ui.LauncherIconController
-import io.github.dongshull.caro.ui.OpenHcTheme
+import io.github.dongshull.caro.ui.CaroTheme
 import io.github.dongshull.caro.ui.Palette
 import io.github.dongshull.caro.ui.ProjectionScreen
 import io.github.dongshull.caro.ui.ReconnectReminderDialog
@@ -109,9 +109,9 @@ class MainActivity : ComponentActivity() {
     private var pendingStart: StartKind? = null
     private var pendingExtensionId: String? = null
 
-    private val controller: ConnectionController get() = (application as OpenHcApp).connection
-    private val wireless: WirelessController get() = (application as OpenHcApp).wireless
-    private val registry: ProjectionRegistry get() = (application as OpenHcApp).projectionRegistry
+    private val controller: ConnectionController get() = (application as CaroApp).connection
+    private val wireless: WirelessController get() = (application as CaroApp).wireless
+    private val registry: ProjectionRegistry get() = (application as CaroApp).projectionRegistry
 
     /** 无线连接开始前申请权限；结果回调要在 onCreate 之前注册，所以在构造时创建。 */
     private val wirelessStart = WirelessStartFlow(this) { wireless }
@@ -201,7 +201,7 @@ class MainActivity : ComponentActivity() {
         syncTheme()
         measureNavigationBar()
         val spec = io.github.dongshull.caro.connection.DisplayArea.screenFor(this, settings.fullScreen)
-        (application as OpenHcApp).projectionRegistryIfCreated?.onDisplayConfigurationChanged(spec.width, spec.height)
+        (application as CaroApp).projectionRegistryIfCreated?.onDisplayConfigurationChanged(spec.width, spec.height)
     }
 
     private fun syncTheme() {
@@ -210,7 +210,7 @@ class MainActivity : ComponentActivity() {
         Palette.themeMode = settings.themeMode
         val dark = settings.resolveDark(this, carSystemNight = carUiModeLive)
         io.github.dongshull.caro.ui.applyDark(dark, window)
-        (application as OpenHcApp).projectionRegistryIfCreated?.setNightMode(dark)
+        (application as CaroApp).projectionRegistryIfCreated?.setNightMode(dark)
     }
 
     private fun measureNavigationBar() {
@@ -229,7 +229,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (isFinishing) {
-            (application as? OpenHcApp)?.restoreBydYieldOnExit("主界面关闭")
+            (application as? CaroApp)?.restoreBydYieldOnExit("主界面关闭")
         }
         super.onDestroy()
     }
@@ -249,7 +249,7 @@ class MainActivity : ComponentActivity() {
                 isAnyProjectionActive()
             ) {
                 Log.i(
-                    "OpenHC-Keys",
+                    "CarO-Keys",
                     "投屏前台收到未映射硬件键：keyCode=${event.keyCode} (${android.view.KeyEvent.keyCodeToString(event.keyCode)}) scanCode=${event.scanCode}",
                 )
             }
@@ -260,7 +260,7 @@ class MainActivity : ComponentActivity() {
     private fun isAnyProjectionActive(): Boolean =
         controller.state.value.phase == Phase.PROJECTING ||
             wireless.state.value.phase == WirelessPhase.PROJECTING ||
-            (application as OpenHcApp).projectionRegistryIfCreated?.coordinator?.projectingBackend()?.protocol?.builtIn == false
+            (application as CaroApp).projectionRegistryIfCreated?.coordinator?.projectingBackend()?.protocol?.builtIn == false
 
     private fun requestStartExtension(protocolId: String) {
         val ext = registry.backend(protocolId) ?: return
@@ -390,7 +390,7 @@ class MainActivity : ComponentActivity() {
             phonePlugged = { controller.phonePlugged() },
         )
         setContent {
-            OpenHcTheme {
+            CaroTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
                     AppRoot(
                         controller = controller,
@@ -436,7 +436,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         activityForeground = false
-        (application as OpenHcApp).bydCallPopupIfCreated?.update(this, foregroundProjecting = false) { false }
+        (application as CaroApp).bydCallPopupIfCreated?.update(this, foregroundProjecting = false) { false }
         io.github.dongshull.caro.diagnostics.LogRecorder.syncArchiveNowAsync()
         unregisterReceiver(themeClockReceiver)
         unregisterReceiver(usbAttached)
@@ -500,12 +500,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleLaunch(intent: Intent?) {
-        val openHcApp = application as OpenHcApp
+        val caroApp = application as CaroApp
         if (BootStart.isBootLaunch(intent)) {
-            val md = openHcApp.multiDevice.state.value
+            val md = caroApp.multiDevice.state.value
             if (md.enabled && md.enabledProfiles.isNotEmpty()) {
                 Log.i(TAG, "开机自动打开：已开启多手机优先级（${md.enabledProfiles.size} 台设备），按优先级自动连接")
-                openHcApp.multiDevice.startPrioritySequence("开机自动打开")
+                caroApp.multiDevice.startPrioritySequence("开机自动打开")
                 return
             }
             val defaultProto = settings.defaultProtocolId
@@ -643,7 +643,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        const val TAG = "OpenHC-App"
+        const val TAG = "CarO-App"
         const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
         const val APPLE_USB_VENDOR_ID = 1452
     }
@@ -707,7 +707,7 @@ private fun AppRoot(
     }
     // 前台投屏期间按设置临时屏蔽比亚迪原生来电浮窗（HiCar + CarPlay 通用），退出前台或断开时自动恢复。
     LaunchedEffect(activityForeground, anyProjecting, screen) {
-        val app = context.applicationContext as OpenHcApp
+        val app = context.applicationContext as CaroApp
         val wantHide = activityForeground && anyProjecting && screen == Screen.PROJECTION
         if (wantHide && settings.hideBydCallPopup) {
             app.bydCallPopup.update(context, foregroundProjecting = true) { isAnyProjectionActive() }
@@ -721,7 +721,7 @@ private fun AppRoot(
             Screen.SETTINGS -> "设置页"
             Screen.PROJECTION -> "投屏画面（协议=$projectionProtocolId）"
         }
-        Log.i("OpenHC-App", "界面切换：$screenName")
+        Log.i("CarO-App", "界面切换：$screenName")
     }
     LaunchedEffect(enabledExtensions) {
         if (selectedProtocolId != HiCarProjectionBackend.PROTOCOL.id &&
@@ -826,12 +826,12 @@ private fun AppRoot(
     val extensionActions = remember(registry, onStartExtension, enabledExtensions) {
         ExtensionHomeActions(
             onSelectMode = { id, modeId ->
-                Log.i("OpenHC-App", "切换扩展连接方式：$id -> $modeId")
+                Log.i("CarO-App", "切换扩展连接方式：$id -> $modeId")
                 registry.selectExtensionMode(id, modeId)
             },
             onStart = onStartExtension,
             onStop = { id ->
-                Log.i("OpenHC-App", "手动停止扩展协议：$id")
+                Log.i("CarO-App", "手动停止扩展协议：$id")
                 registry.stopExtension(id)
             },
             onShowProjection = { id ->
@@ -862,7 +862,7 @@ private fun AppRoot(
             selectedProtocolId = selectedProtocolId,
             onSelectProtocol = { next ->
                 if (next != selectedProtocolId) {
-                    Log.i("OpenHC-App", "首页切换投屏协议：$selectedProtocolId -> $next")
+                    Log.i("CarO-App", "首页切换投屏协议：$selectedProtocolId -> $next")
                     selectedProtocolId = next
                 }
             },

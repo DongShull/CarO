@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.byd.BydCallPopupController
 import io.github.dongshull.caro.byd.BydClusterSongController
@@ -30,7 +30,7 @@ import io.github.dongshull.caro.wifi.AdbSwitchResult
 @Composable
 internal fun BydCallPopupSetting(settings: AppSettings) {
     val context = LocalContext.current
-    val app = context.applicationContext as? OpenHcApp ?: return
+    val app = context.applicationContext as? CaroApp ?: return
     val visible = remember(context) {
         AppUpdater.isBydHeadUnit(context) || app.bydCallPopup.isDeviceCandidate()
     }
@@ -95,7 +95,7 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
 @Composable
 internal fun BydClusterSongSetting(settings: AppSettings) {
     val context = LocalContext.current
-    val app = context.applicationContext as? OpenHcApp ?: return
+    val app = context.applicationContext as? CaroApp ?: return
     val visible = remember(context) {
         AppUpdater.isBydHeadUnit(context) || app.bydCallPopup.isDeviceCandidate()
     }
@@ -163,7 +163,7 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
 @Composable
 internal fun BydAmapYieldSetting(settings: AppSettings) {
     val context = LocalContext.current
-    val app = context.applicationContext as? OpenHcApp ?: return
+    val app = context.applicationContext as? CaroApp ?: return
     val visible = remember(context) {
         AppUpdater.isBydHeadUnit(context) ||
             app.bydCallPopup.isDeviceCandidate() ||
