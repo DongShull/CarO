@@ -29,23 +29,44 @@ object AdbKeys {
         0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14,
     )
 
-    /** Loads the key from app-private storage, or makes one on first use. */
+    /** Loads the key from app-private storage, or makes one on first use (atomic write to avoid racing with host ADB). */
     @Synchronized
     fun load(context: Context): KeyPair {
         val dir = File(context.noBackupFilesDir, DIR)
         val privateFile = File(dir, PRIVATE)
         val publicFile = File(dir, PUBLIC)
-        runCatching {
-            val factory = KeyFactory.getInstance("RSA")
-            return KeyPair(
-                factory.generatePublic(X509EncodedKeySpec(publicFile.readBytes())),
-                factory.generatePrivate(PKCS8EncodedKeySpec(privateFile.readBytes())),
-            )
+        if (privateFile.length() > 0L && publicFile.length() > 0L) {
+            runCatching {
+                val factory = KeyFactory.getInstance("RSA")
+                return KeyPair(
+                    factory.generatePublic(X509EncodedKeySpec(publicFile.readBytes())),
+                    factory.generatePrivate(PKCS8EncodedKeySpec(privateFile.readBytes())),
+                )
+            }
         }
         val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(KEY_BITS) }.generateKeyPair()
         dir.mkdirs()
-        privateFile.writeBytes(pair.private.encoded)
-        publicFile.writeBytes(pair.public.encoded)
+        val tmpPriv = File(dir, "$PRIVATE.tmp.${Thread.currentThread().id}")
+        val tmpPub = File(dir, "$PUBLIC.tmp.${Thread.currentThread().id}")
+        try {
+            tmpPriv.writeBytes(pair.private.encoded)
+            tmpPub.writeBytes(pair.public.encoded)
+            // 若并发路径已抢先落盘有效钥匙，直接复用已落盘的钥匙，防止双向覆写导致车机重复弹 ADB 授权框。
+            if (privateFile.length() > 0L && publicFile.length() > 0L) {
+                runCatching {
+                    val factory = KeyFactory.getInstance("RSA")
+                    return KeyPair(
+                        factory.generatePublic(X509EncodedKeySpec(publicFile.readBytes())),
+                        factory.generatePrivate(PKCS8EncodedKeySpec(privateFile.readBytes())),
+                    )
+                }
+            }
+            if (!tmpPriv.renameTo(privateFile)) privateFile.writeBytes(pair.private.encoded)
+            if (!tmpPub.renameTo(publicFile)) publicFile.writeBytes(pair.public.encoded)
+        } finally {
+            tmpPriv.delete()
+            tmpPub.delete()
+        }
         return pair
     }
 

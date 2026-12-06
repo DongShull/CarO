@@ -119,9 +119,23 @@ class MainActivity : ComponentActivity() {
     private val extensionPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
             val id = pendingExtensionId ?: return@registerForActivityResult
+            if (Manifest.permission.RECORD_AUDIO in results) {
+                AudioPreferences(this).micPermissionAsked = true
+            }
             val denied = results.filterValues { !it }.keys
+            val fatalDenied = denied.filter { perm ->
+                perm == Manifest.permission.BLUETOOTH_CONNECT ||
+                    perm == Manifest.permission.NEARBY_WIFI_DEVICES ||
+                    perm == Manifest.permission.ACCESS_FINE_LOCATION
+            }
+            if (fatalDenied.isNotEmpty()) {
+                pendingExtensionId = null
+                Log.w(TAG, "扩展协议 $id 必需权限被拒，终止启动：${fatalDenied.joinToString("、") { it.substringAfterLast('.') }}")
+                Toast.makeText(this, R.string.extensions_notice_permission_denied, Toast.LENGTH_LONG).show()
+                return@registerForActivityResult
+            }
             if (denied.isNotEmpty()) {
-                Log.w(TAG, "扩展协议 $id 权限申请有拒绝项：${denied.joinToString("、") { it.substringAfterLast('.') }}")
+                Log.w(TAG, "扩展协议 $id 非必需权限被拒，继续启动：${denied.joinToString("、") { it.substringAfterLast('.') }}")
             } else {
                 Log.i(TAG, "扩展协议 $id 运行时权限已全部授予")
             }
@@ -133,7 +147,7 @@ class MainActivity : ComponentActivity() {
             val id = pendingExtensionId
             pendingExtensionId = null
             if (id == null) return@registerForActivityResult
-            if (result.resultCode == RESULT_OK) {
+            if (result.resultCode == RESULT_OK && VpnConsent.isGranted(this)) {
                 Log.i(TAG, "扩展协议 $id 系统授权已通过，准备激活连接")
                 activateExtensionNow(id)
             } else {
@@ -186,6 +200,8 @@ class MainActivity : ComponentActivity() {
         lastCarUiModeNight = nightNow
         syncTheme()
         measureNavigationBar()
+        val spec = io.github.dongshull.caro.connection.DisplayArea.screenFor(this, settings.fullScreen)
+        (application as OpenHcApp).projectionRegistryIfCreated?.onDisplayConfigurationChanged(spec.width, spec.height)
     }
 
     private fun syncTheme() {
@@ -257,8 +273,13 @@ class MainActivity : ComponentActivity() {
             return
         }
         pendingExtensionId = protocolId
+        val audioPrefs = AudioPreferences(this)
         val missing = ext.requiredPermissions().filter { perm ->
-            ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED
+            if (perm == Manifest.permission.RECORD_AUDIO && audioPrefs.micPermissionAsked) {
+                false
+            } else {
+                ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED
+            }
         }
         if (missing.isNotEmpty()) {
             extensionPermissions.launch(missing.toTypedArray())
@@ -299,6 +320,7 @@ class MainActivity : ComponentActivity() {
         }
         val audioPrefs = AudioPreferences(this)
         val keyPrefs = MediaKeyPreferences(this)
+        val scanPausePrefs = io.github.dongshull.caro.wifi.ScanPausePreferences(this)
         ext.updateSessionOptions(
             ProjectionSessionOptions(
                 widthPx = display?.width ?: screenSpec.width,
@@ -313,6 +335,11 @@ class MainActivity : ComponentActivity() {
                 dropCarBluetoothMusic = audioPrefs.dropCarBluetoothMusic,
                 dropCarBluetoothCall = audioPrefs.dropCarBluetoothCall,
                 bydClusterSong = settings.bydClusterSong,
+                wifiScanPauseEnabled = scanPausePrefs.enabled,
+                audioMediaStream = audioPrefs.mediaStream,
+                audioNavigationStream = audioPrefs.navigationStream,
+                audioNavigationGainDb = audioPrefs.navigationGainDb,
+                audioDelayMillis = audioPrefs.delayMillis,
             ),
         )
         Log.i(
@@ -437,6 +464,10 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context, intent: Intent) {
             @Suppress("DEPRECATION")
             val device = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE) ?: return
+            if (device.vendorId == APPLE_USB_VENDOR_ID) {
+                tryAutoStartAppleWiredUsb("界面开着时插入 iPhone USB")
+                return
+            }
             if (UsbDescriber.phoneMode(device) == PhoneUsbMode.NOT_A_PHONE) return
             controller.checkPlug { real ->
                 if (real) {
@@ -449,6 +480,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun tryAutoStartAppleWiredUsb(reason: String) {
+        val ext = registry.backend(io.github.dongshull.caro.multidevice.MultiDeviceLogic.PROTOCOL_CARPLAY) ?: return
+        if (!ext.enabled || !ext.credentialsReady) return
+        if (registry.hasActiveHiCar()) {
+            Log.i(TAG, "$reason：华为 HiCar 正在运行，严格互斥不打断")
+            return
+        }
+        if (ext.state.isActive) return
+        Log.i(TAG, "$reason：自动切至有线 USB 并启动 ${ext.protocol.displayName}")
+        registry.selectExtensionMode(ext.protocol.id, "wired_usb")
+        startExtension(ext.protocol.id)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -456,7 +500,23 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleLaunch(intent: Intent?) {
+        val openHcApp = application as OpenHcApp
         if (BootStart.isBootLaunch(intent)) {
+            val md = openHcApp.multiDevice.state.value
+            if (md.enabled && md.enabledProfiles.isNotEmpty()) {
+                Log.i(TAG, "开机自动打开：已开启多手机优先级（${md.enabledProfiles.size} 台设备），按优先级自动连接")
+                openHcApp.multiDevice.startPrioritySequence("开机自动打开")
+                return
+            }
+            val defaultProto = settings.defaultProtocolId
+            if (defaultProto != io.github.dongshull.caro.multidevice.MultiDeviceLogic.PROTOCOL_HICAR) {
+                val ext = registry.backend(defaultProto)
+                if (ext != null && ext.enabled && ext.credentialsReady) {
+                    Log.i(TAG, "开机自动打开：默认协议为 ${ext.protocol.displayName}，自动开始连接")
+                    startExtension(ext.protocol.id)
+                    return
+                }
+            }
             if (BootStart.waitForCable(this)) {
                 Log.i(TAG, "开机自动打开：开始等插线")
                 requestStart(StartKind.BOOT)
@@ -490,6 +550,12 @@ class MainActivity : ComponentActivity() {
         if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
         // 任务最初是插线拉起的话，从「最近任务」重开时系统会把那次的 Intent 再给一遍，那不是插线。
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        @Suppress("DEPRECATION")
+        val usbDev = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
+        if (usbDev?.vendorId == APPLE_USB_VENDOR_ID) {
+            tryAutoStartAppleWiredUsb("插线拉起 iPhone USB")
+            return
+        }
         // 被「设备接入」拉起，说明用户在系统框里同意过用本应用打开手机：之后有线会话先等系统自动授权。
         settings.usbAttachAccepted = true
         Log.i(TAG, "插线拉起")
@@ -579,6 +645,7 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val TAG = "OpenHC-App"
         const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
+        const val APPLE_USB_VENDOR_ID = 1452
     }
 }
 
@@ -710,13 +777,14 @@ private fun AppRoot(
         val before = settingsOnEntry
         settingsOnEntry = null
         if (before != null) {
+            val activeExt = enabledExtensions.firstOrNull { it.state.isActive }
             reconnectReminder = ReconnectReminder.changed(
                 before,
                 pendingSettingsSnapshot(context, settings),
-                wiredActive = ReconnectReminder.wiredUsesOldSettings(state.phase),
-                wirelessActive = ReconnectReminder.wirelessUsesOldSettings(wState.phase),
+                wiredActive = ReconnectReminder.wiredUsesOldSettings(state.phase) || (activeExt != null && activeExt.isWiredMode),
+                wirelessActive = ReconnectReminder.wirelessUsesOldSettings(wState.phase) || (activeExt != null && !activeExt.isWiredMode),
             )
-            reminderWhileProjecting = state.phase == Phase.PROJECTING || wirelessProjecting
+            reminderWhileProjecting = state.phase == Phase.PROJECTING || wirelessProjecting || projectingExt != null
         }
         wireless.onSettingsClosed()
         screen = Screen.HOME

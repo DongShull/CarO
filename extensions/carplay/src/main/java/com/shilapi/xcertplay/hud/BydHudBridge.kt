@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit
  */
 internal object BydHudBridge {
     private const val TAG = "OpenHC-CarPlay-HUD"
+    private const val ICON_ASSET_DIR = "byd-hud-icons"
     const val SOMEIP_PACKAGE = "com.ts.car.someip.service"
     private const val SOMEIP_CLASS = "com.ts.car.someip.service.manager.SomeIpServerService"
     private const val SOMEIP_ACTION = "com.ts.car.someip.SomeIpServerService"
@@ -53,6 +54,7 @@ internal object BydHudBridge {
     private var scheduler: java.util.concurrent.ScheduledExecutorService? = null
     private var senderTask: java.util.concurrent.ScheduledFuture<*>? = null
     private var showing = false
+    private var icons: Map<Int, ByteArray>? = null
     private var lastSendResult: Int? = null
     private var refusedBinds = 0
     private var nextBindAtMillis = 0L
@@ -140,7 +142,7 @@ internal object BydHudBridge {
         val payload = BydHudPayload.guidance(
             distanceMeters = guidance.distanceMeters,
             maneuver = guidance.maneuver,
-            icon = null,
+            icon = iconFor(guidance.gaode),
             road = guidance.road,
             eta = eta,
         )
@@ -170,6 +172,22 @@ internal object BydHudBridge {
         if (!sendLocked(BydHudPayload.clear())) return
         showing = false
         NavigationOutputLog.note(TAG, "hud.guidance", "HUD 导航引导已清除")
+    }
+
+    private fun iconFor(gaode: Int): ByteArray? {
+        if (gaode <= 0) return null
+        val loaded = icons ?: loadIcons().also { icons = it }
+        return loaded[gaode]
+    }
+
+    private fun loadIcons(): Map<Int, ByteArray> {
+        val assets = context?.assets ?: return emptyMap()
+        return runCatching {
+            assets.list(ICON_ASSET_DIR).orEmpty().mapNotNull { name ->
+                val code = name.removePrefix("0x").removeSuffix(".png").toIntOrNull(16) ?: return@mapNotNull null
+                code to assets.open("$ICON_ASSET_DIR/$name").use { it.readBytes() }
+            }.toMap()
+        }.onFailure { Log.w(TAG, "加载 BYD HUD 转向图标失败", it) }.getOrDefault(emptyMap())
     }
 
     fun someIpServiceAvailable(appContext: Context): Boolean = try {

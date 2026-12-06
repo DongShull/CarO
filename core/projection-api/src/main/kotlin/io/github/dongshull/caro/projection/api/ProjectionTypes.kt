@@ -129,6 +129,7 @@ data class ProjectionToggleOption(
     val checked: Boolean = false,
     val note: String? = null,
     val noteWarn: Boolean = false,
+    val group: String = GROUP_GENERAL,
 ) {
     override fun hashCode(): Int {
         var result = id.hashCode()
@@ -138,12 +139,18 @@ data class ProjectionToggleOption(
         result = 31 * result + if (checked) 1231 else 1237
         result = 31 * result + (note?.hashCode() ?: 0)
         result = 31 * result + if (noteWarn) 1231 else 1237
+        result = 31 * result + group.hashCode()
         return result
+    }
+
+    companion object {
+        const val GROUP_GENERAL = "general"
+        const val GROUP_BYD = "byd"
     }
 }
 
 /**
- * 宿主从通用设置读取后下发给任意协议后端的统一画面、音频、昼夜与按键参数（HiCar 与所有扩展协议共用一套设置）。
+ * 宿主从通用设置读取后下发给任意协议后端的统一画面、音频、昼夜、蓝牙目标与按键参数（HiCar 与所有扩展协议共用一套设置）。
  */
 data class ProjectionSessionOptions(
     val widthPx: Int = 1280,
@@ -158,6 +165,12 @@ data class ProjectionSessionOptions(
     val dropCarBluetoothMusic: Boolean = false,
     val dropCarBluetoothCall: Boolean = true,
     val bydClusterSong: Boolean = false,
+    val preferredBluetoothAddress: String? = null,
+    val wifiScanPauseEnabled: Boolean = false,
+    val audioMediaStream: Int = -1,
+    val audioNavigationStream: Int = -1,
+    val audioNavigationGainDb: Int = 0,
+    val audioDelayMillis: Int = 0,
 ) {
     override fun hashCode(): Int {
         var result = widthPx
@@ -172,6 +185,12 @@ data class ProjectionSessionOptions(
         result = 31 * result + if (dropCarBluetoothMusic) 1231 else 1237
         result = 31 * result + if (dropCarBluetoothCall) 1231 else 1237
         result = 31 * result + if (bydClusterSong) 1231 else 1237
+        result = 31 * result + (preferredBluetoothAddress?.hashCode() ?: 0)
+        result = 31 * result + if (wifiScanPauseEnabled) 1231 else 1237
+        result = 31 * result + audioMediaStream
+        result = 31 * result + audioNavigationStream
+        result = 31 * result + audioNavigationGainDb
+        result = 31 * result + audioDelayMillis
         return result
     }
 }
@@ -184,6 +203,7 @@ data class ProjectionBackendState(
     val phase: ProjectionPhase = ProjectionPhase.IDLE,
     val attempt: Int = 0,
     val deviceName: String? = null,
+    val bluetoothAddress: String? = null,
     val statusDetail: String? = null,
     val errorMessage: String? = null,
     val view: ProjectionViewState = ProjectionViewState(),
@@ -198,6 +218,7 @@ data class ProjectionBackendState(
         result = 31 * result + phase.hashCode()
         result = 31 * result + attempt
         result = 31 * result + (deviceName?.hashCode() ?: 0)
+        result = 31 * result + (bluetoothAddress?.hashCode() ?: 0)
         result = 31 * result + (statusDetail?.hashCode() ?: 0)
         result = 31 * result + (errorMessage?.hashCode() ?: 0)
         result = 31 * result + view.hashCode()

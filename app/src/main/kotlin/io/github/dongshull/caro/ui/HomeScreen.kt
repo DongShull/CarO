@@ -177,6 +177,10 @@ internal fun HomeScreen(
                 }
 
                 if (dualPane) {
+                    HomeMultiDeviceBar(
+                        isAnyProjectionActive = isSessionActive,
+                        modifier = Modifier.padding(top = gap),
+                    )
                     if (activeExt != null) {
                         ExtensionHomeBanners(activeExt, onOpenSettings, Modifier.padding(top = gap))
                     } else {
@@ -232,6 +236,7 @@ internal fun HomeScreen(
                             .padding(top = gap, bottom = if (compact) 14.dp else 20.dp),
                         verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
+                        HomeMultiDeviceBar(isAnyProjectionActive = isSessionActive)
                         if (activeExt != null) {
                             ExtensionHomeBanners(activeExt, onOpenSettings)
                         } else {

@@ -156,6 +156,33 @@ internal class ProjectionRegistry(private val app: OpenHcApp) {
         }
     }
 
+    /** 应用冷启动时通知所有已发现的扩展协议恢复上次异常退出遗留的系统开关（如 Wi-Fi 扫描暂停租约）。 */
+    fun recoverExtensionsOnStartup() {
+        for (protocol in coordinator.extensionProtocols()) {
+            val ext = coordinator.backend(protocol.id) ?: continue
+            runCatching { ext.recoverOnAppStart() }
+                .onFailure { Log.w(TAG, "扩展协议 ${protocol.id} 启动恢复异常：${it.message}") }
+        }
+    }
+
+    /** 应用从最近任务被划掉前同步回调所有扩展协议，第一时间清理车机 HUD / 仪表导航卡片。 */
+    fun onTaskRemoved() {
+        for (protocol in coordinator.extensionProtocols()) {
+            val ext = coordinator.backend(protocol.id) ?: continue
+            runCatching { ext.onTaskRemoved() }
+                .onFailure { Log.w(TAG, "扩展协议 ${protocol.id} 任务划掉清理异常：${it.message}") }
+        }
+    }
+
+    /** 车机屏幕旋转或窗口尺寸变化时通知所有已注册扩展协议。 */
+    fun onDisplayConfigurationChanged(widthPx: Int, heightPx: Int) {
+        for (protocol in coordinator.extensionProtocols()) {
+            val ext = coordinator.backend(protocol.id) ?: continue
+            runCatching { ext.onDisplayConfigurationChanged(widthPx, heightPx) }
+                .onFailure { Log.w(TAG, "通知扩展协议 ${protocol.id} 屏幕尺寸变化异常：${it.message}") }
+        }
+    }
+
     fun onHiCarChanged() {
         hiCarBackend.notifyChanged()
     }
@@ -179,6 +206,11 @@ internal class ProjectionRegistry(private val app: OpenHcApp) {
         val extActive = list.any { it.state.isActive }
         if (extActive != lastExtensionActive) {
             lastExtensionActive = extActive
+            if (extActive) {
+                ExtensionSessionService.start(app)
+            } else {
+                ExtensionSessionService.stop(app)
+            }
             app.wirelessIfCreated?.onOtherProtocolChanged()
         }
     }

@@ -5,7 +5,7 @@
     <string name="extensions_runtime_switch_title">启用 %1$s 扩展</string>
     <string name="extensions_runtime_switch_summary">关闭即刻熔断停止并隐藏首页入口，彻底交还车机资源给华为 HiCar</string>
     <string name="extensions_mode_title">连接方式</string>
-    <string name="extensions_mode_summary">可在无线（Wi-Fi 直连 / 本地热点）与有线 USB 间切换，下次连接生效</string>
+    <string name="extensions_mode_summary">可在无线（Wi-Fi 直连 / 车机热点 5GHz / 本地热点 / 共 Wi-Fi）与有线 USB 间切换，下次连接生效</string>
     <string name="extensions_credentials_ready">认证状态：%1$s</string>
     <string name="extensions_credentials_missing">认证未就绪：%1$s</string>
     <string name="extensions_protocol_hicar">华为 HiCar</string>
@@ -16,6 +16,7 @@
     <string name="extensions_notice_other_busy">%1$s 正在运行中，请先停止后再启动华为 HiCar。</string>
     <string name="extensions_notice_disabled">%1$s 扩展已在设置中熔断关闭。</string>
     <string name="extensions_notice_vpn_denied">未同意 VPN 授权，有线 USB 模式无法建立网络通道。</string>
+    <string name="extensions_notice_permission_denied">缺少蓝牙或 Wi-Fi/定位必需权限，无法启动无线扩展连接，请在车机应用权限中允许后重试。</string>
     <string name="extensions_badge_idle">待连接</string>
     <string name="extensions_badge_projecting">投屏中</string>
     <string name="extensions_badge_connecting">连接中</string>
@@ -24,8 +25,10 @@
     <string name="extensions_tile_mode_switch">点击切换连接方式</string>
     <string name="extensions_tile_mode_locked">断开连接后可切换</string>
     <string name="extensions_shared_settings_note">显示分辨率、界面大小、帧率、全屏、车机声音、麦克风、昼夜模式与方向盘按键均与华为 HiCar 通用共享。</string>
+    <string name="extensions_general_group_title">%1$s 进阶能力（画面 / 音频 / GPS / 通话）</string>
+    <string name="extensions_general_group_summary">平滑帧节拍、断线重连、HEVC 编码、车机 GPS 转发、导航压低原车音量与通话通道</string>
     <string name="extensions_byd_group_title">比亚迪车机联动（HUD / 仪表）</string>
-    <string name="extensions_byd_group_summary">投射路线导航到挡风玻璃 HUD 与仪表盘，或显示当前歌名</string>
+    <string name="extensions_byd_group_summary">投射转向图标、距离与路名到挡风玻璃 HUD 与仪表盘（歌名开关在「比亚迪专属」分组）</string>
     <string name="extensions_default_group">启动默认协议</string>
     <string name="extensions_default_protocol_title">打开应用默认进入</string>
     <string name="extensions_default_protocol_summary">决定每次启动 CarO 首页时默认选中的投屏协议（可在顶部滑块随时切换）</string>

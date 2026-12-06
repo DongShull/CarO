@@ -310,6 +310,42 @@ class WirelessController(
         return ReconnectTarget(last, name)
     }
 
+    /**
+     * 多手机优先级调度专用：主动回连指定的华为/荣耀蓝牙地址。
+     * 若未处于活跃态则直接对目标蓝牙发起回连（不改写 userStopped 标志）。
+     */
+    fun connectSpecificPhone(address: String, displayName: String? = null) = post {
+        if (otherProtocolActive()) return@post
+        if (attempt != null) {
+            if (state.value.phase == WirelessPhase.PROJECTING) return@post
+            yieldWaiting("切换多手机目标设备", anyKind = true)
+            if (attempt != null) return@post
+        }
+        cancelAutoRetry()
+        cancelPendingSurfaceDial()
+        cancelPendingBluetoothDial()
+        val adapter = BluetoothStatus.adapter(app)
+        val resolvedName = displayName?.takeIf { it.isNotBlank() }
+            ?: adapter?.let { phoneName(it, address) }
+            ?: "华为手机"
+        Log.i(TAG, "多手机优先级调度：主动拨号华为 HiCar（${MacText.mask(address)} / $resolvedName）")
+        begin(Kind.RECONNECT, reconnect = ReconnectTarget(address, resolvedName))
+    }
+
+    /**
+     * 让出后台等待/待机资源给其他投屏协议（如 CarPlay），不记作用户主动停止（避免污染 userStopped 导致退出 CarPlay 后 HiCar 无法自动回连）。
+     */
+    fun yieldToOtherProtocol() = post {
+        cancelAutoRetry()
+        cancelPendingSurfaceDial()
+        cancelPendingBluetoothDial("其他投屏协议启动，让出待拨")
+        yieldWaiting("其他投屏协议启动让出", anyKind = false)
+        if (attempt == null) {
+            setAutoHold(AutoHold.OTHER_PROTOCOL_ACTIVE)
+            releaseForeground()
+        }
+    }
+
     /** 「停止」：按顺序收尾。之后这次蓝牙连接里不再自动拨（手机蓝牙重新连上车机时再拨）。 */
     fun stop() = post {
         cancelPendingSurfaceDial()

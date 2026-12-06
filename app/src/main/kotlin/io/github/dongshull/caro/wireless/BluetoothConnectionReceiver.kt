@@ -8,16 +8,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.content.IntentCompat
 import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.multidevice.MultiDevicePreferences
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.settings.WirelessPreferences
 
 /**
- * 「蓝牙连上自动连接」的入口：手机的经典蓝牙连上 / 断开车机时（系统广播 ACL_CONNECTED / ACL_DISCONNECTED），
- * 交给 [WirelessController.onPhoneBluetooth]。清单里静态登记，本应用没在运行时系统也会把它拉起来
- * （车机系统要允许本应用在后台被拉起）。
- *
- * 清单里默认不启用，只在开关开着、且没开「只用数据线连接」时启用（[sync]），免得每连一个蓝牙设备都拉起本应用。
- * 认蓝牙设备类是「手机」的（[BluetoothTrigger.isPhone]）或已经在 [WirelessPreferences.knownPhones] 记录过的手机。
+ * 「蓝牙连上自动连接」与「多手机优先级」统一入口：手机经典蓝牙连上 / 断开车机时（系统广播 ACL_CONNECTED / ACL_DISCONNECTED），
+ * 交由 [OpenHcApp.multiDevice] 统一路由（投屏中严禁踢人；多手机模式按优先级与蓝牙在线态调度 HiCar / CarPlay；普通模式兼容原有 HiCar 逻辑）。
  */
 class BluetoothConnectionReceiver : BroadcastReceiver() {
 
@@ -28,23 +25,29 @@ class BluetoothConnectionReceiver : BroadcastReceiver() {
             else -> return
         }
         val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
-        // 读设备类在安卓 12 起要「附近的设备」权限；没有时读不到，已记住无线成功过的地址仍允许放行。
+        // 读设备类与名称在安卓 12 起要「附近的设备」权限；没有时读不到，已记住的地址仍允许放行。
         val major = try {
             device.bluetoothClass?.majorDeviceClass
-        } catch (e: SecurityException) {
+        } catch (_: SecurityException) {
             null
         }
         val address = try {
             device.address
-        } catch (e: RuntimeException) {
+        } catch (_: RuntimeException) {
             null
         } ?: return
-        val knownPhones = WirelessPreferences(context).knownPhones
+        val deviceName = try {
+            device.name
+        } catch (_: SecurityException) {
+            null
+        }
+        val knownPhones = WirelessPreferences(context).knownPhones +
+            MultiDevicePreferences(context).profiles.map { it.bluetoothAddress }
         if (!BluetoothTrigger.matches(major, address, knownPhones)) return
         val app = context.applicationContext as? OpenHcApp ?: return
         // 手机经典蓝牙连上时用 goAsync() 保活广播窗口，避免冷启动 2.5s 稳定等待期间进程被缓存冻结或错过后台前台服务豁免期。
         val pending = if (connected) goAsync() else null
-        app.wireless.onPhoneBluetooth(connected, address, pending)
+        app.multiDevice.onBluetoothAclEvent(connected, address, deviceName, pending)
     }
 
     companion object {

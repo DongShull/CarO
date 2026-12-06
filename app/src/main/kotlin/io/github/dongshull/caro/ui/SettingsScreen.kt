@@ -379,6 +379,7 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
 /** 设置的分类：按车机高频心智模型重组，比亚迪深度特色功能与自动化策略各自独立成组。 */
 private enum class SettingsCategory(val label: Int, val subtitle: Int) {
     CONNECTION(R.string.settings_group_connection, R.string.settings_subtitle_connection),
+    MULTI_DEVICE(R.string.settings_group_multidevice, R.string.settings_subtitle_multidevice),
     AUTOMATION(R.string.settings_group_automation, R.string.settings_subtitle_automation),
     BYD_FEATURES(R.string.settings_group_byd, R.string.settings_subtitle_byd),
     KEYS(R.string.settings_media_keys, R.string.settings_subtitle_keys),
@@ -403,6 +404,7 @@ private enum class SettingsCategory(val label: Int, val subtitle: Int) {
 
 private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.CONNECTION -> Glyphs.Wifi
+    SettingsCategory.MULTI_DEVICE -> Glyphs.Phone
     SettingsCategory.AUTOMATION -> Glyphs.AutoLink
     SettingsCategory.BYD_FEATURES -> Glyphs.Gear
     SettingsCategory.KEYS -> Glyphs.Wheel
@@ -442,6 +444,7 @@ private fun CategoryContent(
                 RestoreWifiSetting()
             }
         }
+        SettingsCategory.MULTI_DEVICE -> MultiDeviceSettingsSection()
         SettingsCategory.AUTOMATION -> {
             var bootSyncKey by remember { mutableStateOf(0) }
             BootStartSettingsSection(

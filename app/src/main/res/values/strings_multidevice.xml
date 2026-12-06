@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_group_multidevice">多手机优先级</string>
+    <string name="settings_subtitle_multidevice">单车机配置多台华为/苹果手机，按优先级自动连接，连不上自动降级下一台</string>
+    <string name="multidevice_enable_title">启用多手机优先级与自动降级</string>
+    <string name="multidevice_enable_summary">按下方设备顺位依次连接，首选手机超时或未在车内时自动降级第二台（投屏中绝不互踢）</string>
+    <string name="multidevice_enable_desc">适合主副驾双手机、工作/私人双机或华为 HiCar + 苹果 CarPlay 混用场景。只要当前已有手机正在投屏，其他手机连上蓝牙绝不会踢掉当前画面。</string>
+    <string name="multidevice_timeout_title">单台手机超时降级时间</string>
+    <string name="multidevice_timeout_summary">超过该时间未进入投屏，自动安全释放并降级尝试下一顺位手机</string>
+    <string name="multidevice_prefer_bt_title">优先连接已连车机蓝牙的手机（推荐）</string>
+    <string name="multidevice_prefer_bt_summary">若首选手机未在车内、第二顺位已连上车机蓝牙，跳过等待直接连接第二台</string>
+    <string name="multidevice_prefer_bt_desc">当两台手机同时在车内且蓝牙均已连上时，仍严格按 #1 → #2 优先级顺序尝试。</string>
+    <string name="multidevice_autolearn_title">连接成功后自动收录新手机</string>
+    <string name="multidevice_autolearn_summary">华为 HiCar 或苹果 CarPlay 无线投屏成功后，自动将该手机加入下方列表末尾</string>
+    <string name="multidevice_list_title">手机优先级列表（从上到下依次降级）</string>
+    <string name="multidevice_list_empty">尚未添加任何手机。点击下方按钮从车机已配对蓝牙一键导入，或先连接一次手机自动收录。</string>
+    <string name="multidevice_add_from_bt">从已配对蓝牙添加手机</string>
+    <string name="multidevice_try_now">立即按优先级连接</string>
+    <string name="multidevice_stop_try">取消本次轮询</string>
+    <string name="multidevice_dialog_title">选择要加入优先级的已配对手机</string>
+    <string name="multidevice_dialog_empty">未读取到已配对蓝牙设备。请先在车机系统蓝牙中完成手机配对，并授予 CarO「附近的设备」蓝牙权限。</string>
+    <string name="multidevice_action_up">上移</string>
+    <string name="multidevice_action_down">下移</string>
+    <string name="multidevice_action_connect">直连</string>
+    <string name="multidevice_action_remove">移除</string>
+    <string name="multidevice_action_close">关闭</string>
+    <string name="multidevice_badge_primary">#1 首选</string>
+    <string name="multidevice_badge_rank">#%1$d 备选</string>
+    <string name="multidevice_bt_online">蓝牙在线</string>
+    <string name="multidevice_home_priority_connect">按优先级连接</string>
+    <string name="multidevice_home_skip_next">降级下一台</string>
+    <string name="multidevice_home_cancel">取消</string>
+</resources>

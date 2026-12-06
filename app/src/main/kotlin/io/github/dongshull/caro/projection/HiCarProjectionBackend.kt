@@ -34,6 +34,7 @@ internal class HiCarProjectionBackend(private val app: OpenHcApp) : ProjectionBa
                     protocolId = PROTOCOL.id,
                     phase = ProjectionPhase.PROJECTING,
                     attempt = wireless.attempt,
+                    bluetoothAddress = app.wirelessPrefs.lastPhone,
                     statusDetail = "无线投屏中",
                     view = wireless.projection.toProjectionViewState(fullScreen),
                 )
@@ -81,6 +82,14 @@ internal class HiCarProjectionBackend(private val app: OpenHcApp) : ProjectionBa
     override fun stop() {
         app.wirelessIfCreated?.stop()
         app.connectionIfCreated?.stop()
+    }
+
+    override fun yieldToOtherProtocol() {
+        app.wirelessIfCreated?.yieldToOtherProtocol()
+        val wired = app.connectionIfCreated
+        if (wired != null && wired.state.value.phase != Phase.PROJECTING) {
+            wired.stop()
+        }
     }
 
     override fun setNightMode(night: Boolean) {

@@ -90,6 +90,25 @@ interface ProjectionBackend {
     /** 停止当前等待或断开投屏，释放协议独占资源（Wi-Fi/蓝牙/USB/音频焦点）。 */
     fun stop()
 
+    /**
+     * 为另一协议让出后台待机资源（不记作用户主动停止，避免破坏对方退出后的自动回连）。
+     * 默认实现直接调用 [stop]。
+     */
+    fun yieldToOtherProtocol() {
+        stop()
+    }
+
+    /** 应用冷启动时调用，用于恢复上次异常退出残留的外部系统开关（如 Wi-Fi 扫描暂停租约）。 */
+    fun recoverOnAppStart() {}
+
+    /** 应用从最近任务被划掉前同步回调，供扩展协议紧急清理车机 HUD / 仪表导航卡片。 */
+    fun onTaskRemoved() {}
+
+    /** 车机屏幕旋转或窗口尺寸变化时通知正在运行或待机的协议后端。 */
+    fun onDisplayConfigurationChanged(widthPx: Int, heightPx: Int) {
+        updateDisplaySize(widthPx, heightPx)
+    }
+
     /** 转发触摸、方向盘按键或文本输入到当前已连接的手机。 */
     fun sendInput(input: ProjectionInput)
 

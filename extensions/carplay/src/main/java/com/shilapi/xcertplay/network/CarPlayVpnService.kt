@@ -72,7 +72,8 @@ class CarPlayVpnService : VpnService() {
     @Volatile var lastAttachFailure: String? = null
         private set
 
-    override fun onBind(intent: Intent?): IBinder = binder
+    override fun onBind(intent: Intent?): IBinder? =
+        if (intent?.action == SERVICE_INTERFACE) super.onBind(intent) else binder
 
     @Synchronized
     fun attach(
@@ -187,6 +188,14 @@ class CarPlayVpnService : VpnService() {
      * refused is missing, and the caller must not publish it.
      */
     fun servedAddresses(): List<InetAddress> = attachment?.servedAddresses.orEmpty()
+
+    override fun onRevoke() {
+        val listener = attachment?.listener
+        Log.w(TAG, "CarPlay VPN 授权被系统撤销，立即释放虚拟网卡与会话")
+        detach()
+        runCatching { listener?.onTransportError("系统撤销了 CarPlay 虚拟网卡授权，请重新连接") }
+        super.onRevoke()
+    }
 
     override fun onDestroy() {
         detach()

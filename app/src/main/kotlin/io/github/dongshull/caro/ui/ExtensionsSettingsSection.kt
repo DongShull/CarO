@@ -95,22 +95,47 @@ internal fun ExtensionsSettingsSection() {
                 }
             }
             if (item.enabled && item.toggles.isNotEmpty()) {
-                ExpandableAdvancedSection(
-                    title = stringResource(R.string.extensions_byd_group_title),
-                    summary = stringResource(R.string.extensions_byd_group_summary),
-                    defaultExpanded = true,
-                ) {
-                    for (toggle in item.toggles) {
-                        SwitchRow(
-                            title = toggle.title,
-                            summary = toggle.summary,
-                            description = toggle.description.takeIf { it.isNotEmpty() },
-                            checked = toggle.checked,
-                            note = toggle.note,
-                            noteWarn = toggle.noteWarn,
-                        ) { checked ->
-                            Log.i("OpenHC-App", "设置变更：${item.protocol.displayName} 功能「${toggle.title}」设为 ${if (checked) "开启" else "关闭"}")
-                            registry.setExtensionFeatureToggle(item.protocol.id, toggle.id, checked)
+                val generalToggles = item.toggles.filter { it.group != io.github.dongshull.caro.projection.api.ProjectionToggleOption.GROUP_BYD }
+                val bydToggles = item.toggles.filter { it.group == io.github.dongshull.caro.projection.api.ProjectionToggleOption.GROUP_BYD }
+                if (generalToggles.isNotEmpty()) {
+                    ExpandableAdvancedSection(
+                        title = stringResource(R.string.extensions_general_group_title, item.protocol.displayName),
+                        summary = stringResource(R.string.extensions_general_group_summary),
+                        defaultExpanded = true,
+                    ) {
+                        for (toggle in generalToggles) {
+                            SwitchRow(
+                                title = toggle.title,
+                                summary = toggle.summary,
+                                description = toggle.description.takeIf { it.isNotEmpty() },
+                                checked = toggle.checked,
+                                note = toggle.note,
+                                noteWarn = toggle.noteWarn,
+                            ) { checked ->
+                                Log.i("OpenHC-App", "设置变更：${item.protocol.displayName} 功能「${toggle.title}」设为 ${if (checked) "开启" else "关闭"}")
+                                registry.setExtensionFeatureToggle(item.protocol.id, toggle.id, checked)
+                            }
+                        }
+                    }
+                }
+                if (bydToggles.isNotEmpty()) {
+                    ExpandableAdvancedSection(
+                        title = stringResource(R.string.extensions_byd_group_title),
+                        summary = stringResource(R.string.extensions_byd_group_summary),
+                        defaultExpanded = true,
+                    ) {
+                        for (toggle in bydToggles) {
+                            SwitchRow(
+                                title = toggle.title,
+                                summary = toggle.summary,
+                                description = toggle.description.takeIf { it.isNotEmpty() },
+                                checked = toggle.checked,
+                                note = toggle.note,
+                                noteWarn = toggle.noteWarn,
+                            ) { checked ->
+                                Log.i("OpenHC-App", "设置变更：${item.protocol.displayName} 功能「${toggle.title}」设为 ${if (checked) "开启" else "关闭"}")
+                                registry.setExtensionFeatureToggle(item.protocol.id, toggle.id, checked)
+                            }
                         }
                     }
                 }

@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import io.github.dongshull.caro.platform.log.Log
+import com.shilapi.xcertplay.iap2.body.Iap2BodyReader
 import com.shilapi.xcertplay.iap2.wire.Iap2Frame
+import com.shilapi.xcertplay.telecom.PhoneAudioRoute
 import io.github.dongshull.caro.platform.bluetooth.CarBluetoothMusicDrop
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -18,25 +20,43 @@ import java.util.concurrent.TimeUnit
  * - 跨协议蓝牙音乐防冲突 -> 复用 `:platform` 层的 [CarBluetoothMusicDrop]（仅断开 A2DP Sink，保留 HFP 通话与配对）。
  */
 internal object BydNavigationOutputs {
+    enum class CallPhase { RINGING, DIALING, ACTIVE }
+
     private val hud = NavigationOutputWorker("openhc-hud-output", BydHudBridge::clear)
     private val cluster = NavigationOutputWorker("openhc-cluster-output", BydClusterBridge::clear)
+    private val callLock = Any()
+    private val activeCalls = LinkedHashMap<String, Int>()
+    @Volatile
+    private var currentCall: CallPhase? = null
 
     fun start(context: Context) {
         val app = context.applicationContext
         hud.start { BydHudBridge.initialize(app) }
         cluster.start { BydClusterBridge.initialize(app) }
         BydClusterSong.attach(app)
+        PhoneAudioRoute.attach(app)
     }
 
     fun carPlaySessionStarted() {}
+
+    fun currentCallPhase(): CallPhase? = currentCall
 
     fun endNow(preserveTurnOverlay: Boolean = false) {
         hud.clear()
         cluster.clear()
         BydClusterSong.end()
+        synchronized(callLock) {
+            activeCalls.clear()
+            currentCall = null
+        }
+        PhoneAudioRoute.carPlayCall(false)
     }
 
     fun onFrame(frame: Iap2Frame) {
+        if (frame.messageId == CALL_STATE_UPDATE) {
+            onCallStateFrame(frame)
+            return
+        }
         if (frame.messageId == ClusterSongState.NOW_PLAYING_UPDATE) {
             BydClusterSong.onFrame(frame)
             return
@@ -47,6 +67,33 @@ internal object BydNavigationOutputs {
         hud.submit { BydHudBridge.onFrame(frame) }
         cluster.submit { BydClusterBridge.onFrame(frame) }
     }
+
+    private fun onCallStateFrame(frame: Iap2Frame) {
+        val body = runCatching { Iap2BodyReader.of(frame) }.getOrNull() ?: return
+        val status = runCatching { body.optionalU8(2) }.getOrNull() ?: return
+        val remote = runCatching { body.optionalString(0) }.getOrNull()?.trim().orEmpty()
+        val id = runCatching { body.optionalString(4) }.getOrNull()?.takeIf { it.isNotBlank() } ?: remote
+        val nextPhase: CallPhase?
+        synchronized(callLock) {
+            if (status == 0 || status == 6) {
+                activeCalls.remove(id)
+            } else {
+                activeCalls[id] = status
+            }
+            nextPhase = when {
+                activeCalls.values.any { it == 2 } -> CallPhase.RINGING
+                activeCalls.values.any { it == 4 || it == 5 } -> CallPhase.ACTIVE
+                activeCalls.values.any { it == 1 || it == 3 } -> CallPhase.DIALING
+                else -> null
+            }
+            if (nextPhase == currentCall) return
+            currentCall = nextPhase
+        }
+        Log.i("OpenHC-CarPlay-Call", "CarPlay 通话状态变更：${nextPhase ?: "空闲"}")
+        PhoneAudioRoute.carPlayCall(nextPhase != null)
+    }
+
+    private const val CALL_STATE_UPDATE = 0x4155
 
     fun navigationOutputChanged(enabled: Boolean) {
         if (!enabled) {
@@ -201,8 +248,16 @@ internal object BydOutputSettings {
             Build.PRODUCT.contains("BYD", ignoreCase = true) ||
             Build.DEVICE.contains("BYD", ignoreCase = true)
 
-    fun phoneAudioRoute(context: Context): Boolean = false
+    fun phoneAudioRoute(context: Context): Boolean = prefs(context).getBoolean(KEY_PHONE_AUDIO_ROUTE, false)
+
+    fun setPhoneAudioRoute(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_PHONE_AUDIO_ROUTE, enabled).apply()
+        PhoneAudioRoute.settingsChanged(context)
+    }
+
     fun phoneAudioRouteApps(context: Context): Boolean = false
+
+    private const val KEY_PHONE_AUDIO_ROUTE = "phone_audio_route"
 
     private fun installed(context: Context, pkg: String): Boolean =
         runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess

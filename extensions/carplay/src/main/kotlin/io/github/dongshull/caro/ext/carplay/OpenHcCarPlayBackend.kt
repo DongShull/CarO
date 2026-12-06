@@ -1,10 +1,13 @@
 package io.github.dongshull.caro.ext.carplay
 
 import android.Manifest
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.Surface
 import androidx.core.content.ContextCompat
@@ -20,14 +23,19 @@ import com.shilapi.xcertplay.airplay.CarPlayMediaEngine
 import com.shilapi.xcertplay.airplay.forTransport
 import com.shilapi.xcertplay.hud.BydNavigationOutputs
 import com.shilapi.xcertplay.hud.BydOutputSettings
+import com.shilapi.xcertplay.location.AndroidCarPlayLocationProvider
 import com.shilapi.xcertplay.media.AndroidMediaSink
+import com.shilapi.xcertplay.media.AudioChannelMapper
 import com.shilapi.xcertplay.media.MediaAudioBuffer
+import com.shilapi.xcertplay.network.WifiScanPause
 import com.shilapi.xcertplay.orchestration.CarPlayController
 import com.shilapi.xcertplay.orchestration.CarPlayRuntimeConfig
 import com.shilapi.xcertplay.orchestration.CarPlayStatus
 import com.shilapi.xcertplay.orchestration.CarPlayTransport
+import com.shilapi.xcertplay.orchestration.ManualHotspotBand
 import com.shilapi.xcertplay.orchestration.MfiTarget
 import com.shilapi.xcertplay.orchestration.WirelessHotspotMode
+import com.shilapi.xcertplay.telecom.PhoneAudioRoute
 import com.shilapi.xcertplay.transport.Iap2IdentificationConfig
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.projection.api.ProjectionBackend
@@ -41,15 +49,18 @@ import io.github.dongshull.caro.projection.api.ProjectionSessionOptions
 import io.github.dongshull.caro.projection.api.ProjectionToggleOption
 import io.github.dongshull.caro.projection.api.ProjectionTransport
 import io.github.dongshull.caro.projection.api.ProjectionViewState
+import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.roundToInt
 
 /**
- * OpenHC 可拔插 CarPlay 后端：
- * - 完全封装 DiPlay / xcertplay 协议会话、音视频管线与生命周期；
- * - 所有公开入口均带异常隔离保护与运行时熔断开关，任何错误都不会波及华为 HiCar；
- * - 停止连接时在独立后台线程彻底释放蓝牙、热点、VPN 与音频焦点。
+ * CarO 可拔插 CarPlay 后端：
+ * - 完整封装 DiPlay / xcertplay 协议会话、音视频管线、通话路由、GPS 转发与生命周期；
+ * - 严格串行化启停清理：`stop()` 先切 `STOPPING`，待底层控制器与热点/VPN/音频彻底释放后再发出 `IDLE`，杜绝切回 HiCar 撞资源；
+ * - 无线断线自动指数退避重连，彻底消除假 `WAITING` 死锁；
+ * - 全部公开入口带异常隔离与运行时熔断开关，随时可一键关闭或物理切割且零影响核心 HiCar。
  */
 internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
     private val appContext = context.applicationContext
@@ -61,6 +72,9 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
     }
     private val controlWorker = Executors.newSingleThreadExecutor { r ->
         Thread(r, "OpenHC-CarPlay-Control").apply { isDaemon = true }
+    }
+    private val retryScheduler = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "OpenHC-CarPlay-Retry").apply { isDaemon = true }
     }
     private val generation = AtomicInteger(0)
 
@@ -77,25 +91,19 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
     private var sessionActive = false
 
     @Volatile
+    private var sessionStartedElapsedMs = 0L
+
+    @Volatile
     private var activeSession: AirPlaySession? = null
 
-    @Volatile
     private var attachedSurface: Surface? = null
-
-    @Volatile
     private var controller: CarPlayController? = null
-
-    @Volatile
     private var mediaSink: AndroidMediaSink? = null
+    private var retryTask: ScheduledFuture<*>? = null
+    private var consecutiveRetries = 0
 
     @Volatile
     private var mfiResult: Result<Unit> = CarPlayStorage.ensureOfflineMfiReady(appContext)
-
-    @Volatile
-    private var lastTouchMoveNs = 0L
-
-    @Volatile
-    private var lastTouchCount = 0
 
     @Volatile
     private var activeSeekButton = 0
@@ -145,19 +153,69 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 id = TOGGLE_SMOOTH_VIDEO,
                 title = "平滑渲染节拍（推荐）",
                 summary = "按 iPhone 帧时间戳配合硬件低延迟解码均匀上屏，消除滑动掉帧卡顿",
-                description = "开启后复用 DiPlay 实车验证的低延迟解码器与 SurfaceView 自适应帧节拍送显，显著提升滚动列表与地图拖动流畅度；重新连接生效。",
+                description = "开启后使用低延迟解码器与 SurfaceView 自适应帧节拍送显，显著提升滚动列表与地图拖动流畅度；重新连接生效。",
                 checked = prefs.smoothVideo,
+                group = ProjectionToggleOption.GROUP_GENERAL,
+            ),
+            ProjectionToggleOption(
+                id = TOGGLE_AUTO_RECONNECT,
+                title = "无线断线自动重连",
+                summary = "无线 CarPlay 意外断开或干扰掉线时自动退避重连",
+                description = "开启后在短时干扰掉线时自动按 2s → 30s 退避重连，避免一直停在假等待界面；若已开启多手机降级则优先服从多手机调度。",
+                checked = prefs.autoReconnect,
+                group = ProjectionToggleOption.GROUP_GENERAL,
+            ),
+            ProjectionToggleOption(
+                id = TOGGLE_HEVC,
+                title = "HEVC (H.265) 画面编码",
+                summary = "同等画质下无线带宽更省、地图文字更锐利（老车机不支持可关闭）",
+                description = "开启后向 iPhone 声明支持 H.265 硬件解码，适合中新款车机；若出现黑屏或花屏请关闭后重连。",
+                checked = prefs.hevcEnabled,
+                group = ProjectionToggleOption.GROUP_GENERAL,
+            ),
+            ProjectionToggleOption(
+                id = TOGGLE_NAV_AUDIO_FOCUS,
+                title = "导航播报压低原车音频",
+                summary = "听原车收音机或音乐时，CarPlay 导航语音自动压低背景音量",
+                description = "开启后导航提示音会向车机申请短时可压低音频焦点（AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK）；重新连接生效。",
+                checked = prefs.navAudioFocus,
+                group = ProjectionToggleOption.GROUP_GENERAL,
+            ),
+            ProjectionToggleOption(
+                id = TOGGLE_GPS_FORWARDING,
+                title = "车机高精度 GPS 定位转发",
+                summary = "将车机外置天线 GPS 位置实时转发给 iPhone 导航（需精确定位权限）",
+                description = "贴有金属隔热膜或隧道高架桥场景下显著改善 iPhone 导航漂移；开启后重新连接生效。",
+                checked = prefs.gpsForwarding,
+                group = ProjectionToggleOption.GROUP_GENERAL,
+            ),
+            ProjectionToggleOption(
+                id = TOGGLE_PHONE_AUDIO_ROUTE,
+                title = "车机原厂通话通道（减回声）",
+                summary = "来电时通过系统 Telecom 通话态走车机自带硬件回声消除（Android 8+）",
+                description = "部分车机 CarPlay 通话对方听到回声时开启此项，将通话音频交给车机原厂通话通道处理；若车机不支持会自动安全回退。",
+                checked = BydOutputSettings.phoneAudioRoute(appContext),
+                group = ProjectionToggleOption.GROUP_GENERAL,
+            ),
+            ProjectionToggleOption(
+                id = TOGGLE_AUTO_APPEARANCE,
+                title = "声明自动深浅色外观",
+                summary = "向 iPhone 声明支持自动日夜模式切换（部分元 Plus / 哈曼车机不跟随时可关闭）",
+                description = "默认开启以兼容绝大多数车机；若发现切换车机日夜主题时 CarPlay 界面不跟随变化，关闭此项后重连即可。",
+                checked = prefs.autoAppearance,
+                group = ProjectionToggleOption.GROUP_GENERAL,
             ),
         )
         if (BydOutputSettings.available(appContext)) {
             list += ProjectionToggleOption(
                 id = TOGGLE_BYD_NAV_OUTPUT,
                 title = "导航投射比亚迪 HUD 与仪表盘",
-                summary = "同步 CarPlay 转向箭头、距离与路名（DiLink 4/5 免 ADB）",
-                description = "开启后，使用苹果地图、高德等 CarPlay 导航时自动同步至比亚迪原车仪表与挡风玻璃 HUD，实时生效。",
+                summary = "同步 CarPlay 转向箭头图标、距离与路名（DiLink 4/5 免 ADB）",
+                description = "开启后，使用苹果地图、高德等 CarPlay 导航时自动同步至比亚迪原车仪表与挡风玻璃 HUD（含完整转向图标），实时生效。",
                 checked = BydOutputSettings.enabled(appContext),
                 note = BydOutputSettings.receiverSummary(appContext),
                 noteWarn = false,
+                group = ProjectionToggleOption.GROUP_BYD,
             )
         }
         return list
@@ -168,6 +226,31 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
             TOGGLE_SMOOTH_VIDEO -> {
                 prefs.smoothVideo = enabled
                 Log.i(TAG, "CarPlay 平滑渲染节拍设为：${if (enabled) "开" else "关"}")
+            }
+            TOGGLE_AUTO_RECONNECT -> {
+                prefs.autoReconnect = enabled
+                if (!enabled) cancelRetryLocked()
+                Log.i(TAG, "CarPlay 无线断线自动重连设为：${if (enabled) "开" else "关"}")
+            }
+            TOGGLE_HEVC -> {
+                prefs.hevcEnabled = enabled
+                Log.i(TAG, "CarPlay HEVC 编码设为：${if (enabled) "开" else "关"}")
+            }
+            TOGGLE_NAV_AUDIO_FOCUS -> {
+                prefs.navAudioFocus = enabled
+                Log.i(TAG, "CarPlay 导航播报压低原车音频设为：${if (enabled) "开" else "关"}")
+            }
+            TOGGLE_GPS_FORWARDING -> {
+                prefs.gpsForwarding = enabled
+                Log.i(TAG, "CarPlay 车机高精度 GPS 转发设为：${if (enabled) "开" else "关"}")
+            }
+            TOGGLE_PHONE_AUDIO_ROUTE -> {
+                BydOutputSettings.setPhoneAudioRoute(appContext, enabled)
+                Log.i(TAG, "CarPlay 车机原厂通话通道设为：${if (enabled) "开" else "关"}")
+            }
+            TOGGLE_AUTO_APPEARANCE -> {
+                prefs.autoAppearance = enabled
+                Log.i(TAG, "CarPlay 自动深浅色外观声明设为：${if (enabled) "开" else "关"}")
             }
             TOGGLE_BYD_NAV_OUTPUT -> {
                 BydOutputSettings.setEnabled(appContext, enabled)
@@ -185,17 +268,30 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
 
     override fun requiredPermissions(): List<String> {
         val perms = mutableListOf<String>()
-        if (prefs.modeId != CarPlayPreferences.MODE_WIRED_USB) {
+        val wireless = prefs.modeId != CarPlayPreferences.MODE_WIRED_USB
+        if (wireless) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 perms += Manifest.permission.BLUETOOTH_CONNECT
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 perms += Manifest.permission.NEARBY_WIFI_DEVICES
             } else {
+                // Android 12/12L 强制要求 ACCESS_FINE_LOCATION 与 ACCESS_COARSE_LOCATION 同框申请，否则静默拒绝。
                 perms += Manifest.permission.ACCESS_FINE_LOCATION
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    perms += Manifest.permission.ACCESS_COARSE_LOCATION
+                }
             }
         }
-        perms += Manifest.permission.RECORD_AUDIO
+        if (prefs.gpsForwarding && Manifest.permission.ACCESS_FINE_LOCATION !in perms) {
+            perms += Manifest.permission.ACCESS_FINE_LOCATION
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Manifest.permission.ACCESS_COARSE_LOCATION !in perms) {
+                perms += Manifest.permission.ACCESS_COARSE_LOCATION
+            }
+        }
+        if (sessionOptions.micEnabled) {
+            perms += Manifest.permission.RECORD_AUDIO
+        }
         return perms
     }
 
@@ -211,6 +307,17 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         }
     }
 
+    override fun onDisplayConfigurationChanged(widthPx: Int, heightPx: Int) {
+        if (widthPx <= 0 || heightPx <= 0) return
+        val prev = sessionOptions
+        val prevPortrait = prev.heightPx > prev.widthPx
+        val nextPortrait = heightPx > widthPx
+        sessionOptions = prev.copy(widthPx = widthPx, heightPx = heightPx)
+        if (prevPortrait != nextPortrait && sessionActive) {
+            Log.i(TAG, "检测到车机横竖屏切换（${prev.widthPx}x${prev.heightPx} -> ${widthPx}x${heightPx}），下次重连将按新比例协商画布")
+        }
+    }
+
     override fun updateSessionOptions(options: ProjectionSessionOptions) {
         sessionOptions = options
         val micGranted = options.micEnabled && ContextCompat.checkSelfPermission(
@@ -221,6 +328,8 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
             .edit()
             .putBoolean(KEY_CAR_MUSIC_LINK_DROP, options.dropCarBluetoothMusic)
             .putBoolean(KEY_CAR_CALL_LINK_DROP, options.dropCarBluetoothCall && micGranted)
+            // 严格与宿主「暂停车机 Wi-Fi 扫描」开关对齐，不再私自通过 ADB 修改车机扫描策略。
+            .putBoolean(KEY_WIFI_DIRECT_SCAN_PAUSE, options.wifiScanPauseEnabled)
             .apply()
         BydOutputSettings.setClusterSong(appContext, options.bydClusterSong)
         BydNavigationOutputs.clusterSongChanged(options.bydClusterSong)
@@ -243,10 +352,15 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
 
     override fun attachSurface(surface: Any?) {
         val next = surface as? Surface
-        val prev = attachedSurface
-        if (next === prev) return
-        attachedSurface = next
-        val sink = mediaSink ?: return
+        val prev: Surface?
+        val sink: AndroidMediaSink?
+        synchronized(lock) {
+            prev = attachedSurface
+            if (next === prev) return
+            attachedSurface = next
+            sink = mediaSink
+        }
+        if (sink == null) return
         runCatching {
             if (next != null) {
                 sink.setSurface(MAIN_SCREEN_TYPE, next)
@@ -259,6 +373,16 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         }.onFailure {
             Log.w(TAG, "切换 CarPlay 渲染 Surface 失败：${it.message}")
         }
+    }
+
+    override fun recoverOnAppStart() {
+        runCatching { WifiScanPause.restoreIfNeeded(appContext) }
+            .onFailure { Log.w(TAG, "CarPlay 启动恢复 Wi-Fi 扫描暂停状态异常：${it.message}") }
+    }
+
+    override fun onTaskRemoved() {
+        runCatching { BydNavigationOutputs.endNow() }
+        runCatching { PhoneAudioRoute.carPlayCall(false) }
     }
 
     override fun addStateListener(listener: (ProjectionBackendState) -> Unit) {
@@ -296,9 +420,21 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
             return
         }
 
-        val gen = generation.incrementAndGet()
-        teardownActiveLocked(nextPhase = ProjectionPhase.PREPARING, detail = "正在初始化 CarPlay…")
+        synchronized(lock) {
+            cancelRetryLocked()
+            consecutiveRetries = 0
+        }
+        launchNewGeneration(detail = "正在初始化 CarPlay…")
+    }
 
+    private fun launchNewGeneration(detail: String) {
+        val gen = generation.incrementAndGet()
+        teardownAndTransition(
+            nextPhase = ProjectionPhase.PREPARING,
+            detail = detail,
+            awaitIdleAfterTeardown = false,
+            expectedGen = gen,
+        )
         // 在 teardownWorker 上与旧会话清理严格串行执行新会话启动，杜绝旧控制器异步 detach() 误杀新会话 VPN/AudioFocus/Surface。
         teardownWorker.execute {
             if (generation.get() != gen) return@execute
@@ -311,36 +447,58 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
             val mode = prefs.modeId
             val wireless = mode != CarPlayPreferences.MODE_WIRED_USB
             val hotspotMode = when (mode) {
+                CarPlayPreferences.MODE_WIRELESS_CAR_HOTSPOT -> WirelessHotspotMode.MANUAL
                 CarPlayPreferences.MODE_WIRELESS_LOH -> WirelessHotspotMode.LOCAL_ONLY_HOTSPOT
+                CarPlayPreferences.MODE_WIRELESS_EXISTING_WIFI -> WirelessHotspotMode.EXISTING_WIFI
                 else -> WirelessHotspotMode.WIFI_P2P
             }
             val identity = CarPlayStorage.loadOrCreateIdentity(appContext)
             val deviceId = CarPlayStorage.deviceId(identity)
             val compactId = deviceId.replace(":", "")
             val hostMac = deviceId.split(":").map { it.toInt(16).toByte() }.toByteArray()
+            val realBtMac = readLocalBluetoothMac(appContext) ?: deviceId
             val opts = sessionOptions
-            val (videoW, videoH) = negotiatedSize(opts)
-            val safeDpi = opts.dpi.coerceIn(100, 480)
-            val widthMm = (videoW * 25.4 / safeDpi).roundToInt().coerceIn(80, 600)
-            val heightMm = (videoH * 25.4 / safeDpi).roundToInt().coerceIn(50, 400)
+            val (videoW, videoH) = CarPlayBackendHelpers.negotiatedSize(opts)
+            val (widthMm, heightMm) = CarPlayBackendHelpers.physicalMm(videoW, videoH, opts.dpi)
             val targetFps = opts.fps.takeIf { it in 24..60 } ?: 60
+
+            val gpsPermGranted = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+            ) == PackageManager.PERMISSION_GRANTED
+            val enableGps = prefs.gpsForwarding && gpsPermGranted
+            val locationProvider = if (enableGps) {
+                runCatching { AndroidCarPlayLocationProvider(appContext) }.getOrNull()
+            } else {
+                null
+            }
+            val actualGpsEnabled = enableGps && locationProvider != null
+
+            val targetBtAddr = opts.preferredBluetoothAddress
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.uppercase(Locale.US)
 
             val runtimeConfig = CarPlayRuntimeConfig(
                 mfiTarget = MfiTarget.LOCAL,
                 identification = Iap2IdentificationConfig(
-                    name = "OpenHC CarPlay",
-                    modelIdentifier = "OpenHC",
-                    manufacturer = "OpenHC",
-                    serialNumber = "OPENHC-$compactId",
+                    name = "CarO CarPlay",
+                    modelIdentifier = "CarO",
+                    manufacturer = "CarO",
+                    serialNumber = "CARO-$compactId",
                     firmwareVersion = "1.0.0",
                     hardwareVersion = "1.0",
                     carPlayUsbInterfaceNumber = 3,
+                    locationInformationEnabled = actualGpsEnabled,
                 ),
-                label = "OpenHC",
-                hostName = "openhc-${compactId.lowercase()}",
+                label = "CarO",
+                hostName = "caro-${compactId.lowercase()}",
                 hostMac = hostMac,
                 transport = if (wireless) CarPlayTransport.WIRELESS else CarPlayTransport.WIRED,
                 wirelessHotspotMode = hotspotMode,
+                manualHotspotBand = ManualHotspotBand.GHZ_5,
+                wirelessBluetoothDeviceAddress = targetBtAddr,
+                locationReportingEnabled = actualGpsEnabled,
             )
 
             val micGranted = opts.micEnabled && ContextCompat.checkSelfPermission(
@@ -349,9 +507,9 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
             ) == PackageManager.PERMISSION_GRANTED
 
             val airPlayConfig = AirPlayConfig(
-                deviceName = "OpenHC CarPlay",
+                deviceName = "CarO CarPlay",
                 deviceId = deviceId,
-                btMac = deviceId,
+                btMac = realBtMac,
                 sourceVersion = "950.7.1",
                 main = AirPlayDisplayConfig(
                     widthPixels = videoW,
@@ -360,24 +518,38 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                     heightPhysicalMm = heightMm,
                     fps = targetFps,
                 ),
+                hevc = prefs.hevcEnabled,
                 disableAudioOutput = !opts.audioOutputEnabled,
                 microphone = micGranted,
-                manufacturer = "OpenHC",
-                model = "OpenHC",
-                oemLabel = "OpenHC",
+                manufacturer = "CarO",
+                model = "CarO",
+                oemLabel = "CarO",
                 mainBufferedAudio = wireless,
                 mediaSeekKeys = opts.mediaKeysEnabled,
+                declareAutomaticAppearance = prefs.autoAppearance,
             ).forTransport(wireless)
 
-            // 全面对齐 DiPlay 流畅渲染参数：高通/MTK 低延迟解码 + 独立高优输出线程 + KEY_OPERATING_RATE + SurfaceView 自适应帧节拍。
+            // 同步宿主共享音频参数（导航流类型、缓冲延迟、导航压低原车音频焦点）与流畅解码参数。
             val pacingDelayMs = if (prefs.smoothVideo) 40 + 3000 / targetFps else 0
+            val navStreamType = opts.audioNavigationStream.takeIf { it >= 0 }
+                ?: AudioChannelMapper.DEFAULT_NAVIGATION_STREAM_TYPE
+            val navAttenuationDb = (-opts.audioNavigationGainDb).coerceIn(0, 24)
+            val mediaBufMs = if (opts.audioDelayMillis > 0) {
+                opts.audioDelayMillis.coerceIn(20, 400)
+            } else {
+                MediaAudioBuffer.DEFAULT_MILLIS
+            }
+            val initialSurface = synchronized(lock) { attachedSurface }
             val sink = AndroidMediaSink(
-                surface = attachedSurface,
+                surface = initialSurface,
                 videoWidth = videoW,
                 videoHeight = videoH,
                 audioFocusEnabled = opts.audioOutputEnabled,
                 audioFocusAutoYield = true,
+                navigationAttenuationDb = navAttenuationDb,
                 context = appContext,
+                navigationStreamType = navStreamType,
+                mediaBufferMillis = mediaBufMs,
                 callBufferMillis = MediaAudioBuffer.callMillis(wireless),
                 onAudioDiagnostic = { line -> Log.i(TAG, "[音频] $line") },
                 onMediaAudioChanged = { active ->
@@ -389,6 +561,7 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 mainVideoFrameRate = targetFps,
                 vendorLowLatencyDecoder = true,
                 mtkDecoderTuningEnabled = true,
+                navigationPromptAudioFocus = prefs.navAudioFocus && opts.audioOutputEnabled,
             )
             val mediaEngine = CarPlayMediaEngine(
                 sink = sink,
@@ -401,13 +574,21 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
 
                 override fun onDeviceInfo(session: AirPlaySession, info: AirPlayDeviceInfo) {
                     if (generation.get() != gen) return
-                    updateState { it.copy(deviceName = info.name.takeIf { n -> n.isNotBlank() }) }
+                    updateState { cur ->
+                        cur.copy(
+                            deviceName = info.name.takeIf { n -> n.isNotBlank() } ?: cur.deviceName,
+                            bluetoothAddress = targetBtAddr ?: cur.bluetoothAddress,
+                        )
+                    }
                 }
 
                 override fun onSessionActive(session: AirPlaySession) {
                     if (generation.get() != gen) return
                     activeSession = session
+                    val wasActive = sessionActive
                     sessionActive = true
+                    sessionStartedElapsedMs = SystemClock.elapsedRealtime()
+                    synchronized(lock) { cancelRetryLocked() }
                     val initialNight = sessionOptions.nightMode
                     controlWorker.execute {
                         runCatching {
@@ -419,8 +600,16 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                     }
                     Log.i(TAG, "CarPlay 会话已激活（${session.host}）")
                     updateState { cur ->
+                        // 同控制器内二次重连进入 PROJECTING 时递增 attempt，确保 MainActivity 自动切回全屏投屏页。
+                        val nextAttempt = if (!wasActive && cur.phase != ProjectionPhase.PROJECTING) {
+                            cur.attempt + 1
+                        } else {
+                            cur.attempt
+                        }
                         cur.copy(
                             phase = ProjectionPhase.PROJECTING,
+                            attempt = nextAttempt,
+                            bluetoothAddress = targetBtAddr ?: cur.bluetoothAddress,
                             statusDetail = "CarPlay 投屏中",
                             errorMessage = null,
                             view = ProjectionViewState(
@@ -455,21 +644,44 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 override fun onSessionEnded(session: AirPlaySession) {
                     if (generation.get() != gen) return
                     if (activeSession === session) activeSession = null
+                    val lastedMs = if (sessionStartedElapsedMs > 0L) {
+                        SystemClock.elapsedRealtime() - sessionStartedElapsedMs
+                    } else {
+                        0L
+                    }
                     sessionActive = false
-                    Log.i(TAG, "CarPlay 会话已结束")
-                    updateState { cur ->
-                        cur.copy(
-                            phase = ProjectionPhase.WAITING,
-                            statusDetail = "iPhone 已断开，等待重新连接",
-                            view = cur.view.copy(firstFrame = false),
+                    activeSeekButton = 0
+                    Log.i(TAG, "CarPlay 会话已结束（持续 ${lastedMs / 1000}s，无线=$wireless）")
+                    if (wireless) {
+                        if (lastedMs >= CarPlayBackendHelpers.STABLE_SESSION_RESET_MS) {
+                            synchronized(lock) { consecutiveRetries = 0 }
+                        }
+                        if (prefs.autoReconnect && scheduleWirelessRetry(gen, "iPhone 连接已断开")) {
+                            return
+                        }
+                        // 不重连时必须彻底释放热点与互斥锁，绝不永久滞留在假 WAITING 状态锁死 HiCar。
+                        teardownAndTransition(
+                            nextPhase = ProjectionPhase.IDLE,
+                            detail = "iPhone 已断开连接",
+                            awaitIdleAfterTeardown = true,
+                            expectedGen = gen,
                         )
+                    } else {
+                        updateState { cur ->
+                            cur.copy(
+                                phase = ProjectionPhase.WAITING,
+                                statusDetail = "iPhone 已断开，请重新插拔数据线连接",
+                                view = cur.view.copy(firstFrame = false),
+                            )
+                        }
                     }
                 }
 
                 override fun onTransportError(message: String) {
                     if (generation.get() != gen) return
-                    Log.w(TAG, "CarPlay 传输异常：$message")
-                    updateState { it.copy(errorMessage = message) }
+                    val localized = CarPlayBackendHelpers.localizeError(message)
+                    Log.w(TAG, "CarPlay 传输异常：$message -> $localized")
+                    updateState { it.copy(errorMessage = localized) }
                 }
 
                 override fun onDebugLog(message: String) {
@@ -485,13 +697,15 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 pairings = pairings,
                 listener = sessionListener,
                 media = mediaEngine,
-                reportStatus = { status -> onControllerStatus(gen, status, videoW, videoH) },
+                reportStatus = { status -> onControllerStatus(gen, status, videoW, videoH, wireless) },
                 loadPairRecord = { key -> CarPlayStorage.loadLockdownRecord(appContext, key) },
                 loadNewestPairRecord = { CarPlayStorage.loadNewestLockdownRecord(appContext) },
                 savePairRecord = { record -> CarPlayStorage.saveLockdownRecord(appContext, record) },
                 clearPairRecord = { key -> CarPlayStorage.clearLockdownRecord(appContext, key) },
+                locationProvider = locationProvider,
             )
 
+            val surfaceAttachedDuringStart: Surface?
             synchronized(lock) {
                 if (generation.get() != gen) {
                     runCatching { nextController.close() }
@@ -500,37 +714,54 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 }
                 mediaSink = sink
                 controller = nextController
+                surfaceAttachedDuringStart = attachedSurface
+            }
+            // 若在 startSerialized 创建 sink 期间主线程调用了 attachSurface，补绑定最新 Surface，彻底杜绝竞态黑屏。
+            if (surfaceAttachedDuringStart != null && surfaceAttachedDuringStart !== initialSurface) {
+                runCatching {
+                    sink.setSurface(MAIN_SCREEN_TYPE, surfaceAttachedDuringStart)
+                    sink.refreshPicture(MAIN_SCREEN_TYPE)
+                }
             }
             nextController.start()
-            Log.i(TAG, "CarPlay 扩展已启动：模式=$mode，协商画面=${videoW}x${videoH}")
+            Log.i(
+                TAG,
+                "CarPlay 扩展已启动：模式=$mode，协商画面=${videoW}x${videoH}，HEVC=${prefs.hevcEnabled}，GPS=$actualGpsEnabled，目标蓝牙=${targetBtAddr ?: "自动"}",
+            )
         } catch (t: Throwable) {
             Log.w(TAG, "启动 CarPlay 扩展失败，已安全隔离：${t.javaClass.simpleName}：${t.message}")
-            teardownActiveLocked(
+            teardownAndTransition(
                 nextPhase = ProjectionPhase.IDLE,
                 detail = "启动失败",
-                error = "CarPlay 启动异常（已隔离，不影响 HiCar）：${t.message ?: t.javaClass.simpleName}",
+                error = CarPlayBackendHelpers.localizeError(t.message ?: t.javaClass.simpleName),
+                awaitIdleAfterTeardown = true,
+                expectedGen = gen,
             )
         }
     }
 
     override fun stop() {
-        generation.incrementAndGet()
-        teardownActiveLocked(nextPhase = ProjectionPhase.IDLE, detail = "已停止")
+        val gen = generation.incrementAndGet()
+        synchronized(lock) {
+            cancelRetryLocked()
+            consecutiveRetries = 0
+        }
+        activeSeekButton = 0
+        teardownAndTransition(
+            nextPhase = ProjectionPhase.IDLE,
+            detail = "已停止",
+            awaitIdleAfterTeardown = true,
+            expectedGen = gen,
+        )
     }
 
     override fun sendInput(input: ProjectionInput) {
-        val active = controller ?: return
+        val active = synchronized(lock) { controller } ?: return
         runCatching {
             when (input) {
                 is ProjectionInput.Touch -> {
-                    val isMove = input.action == ProjectionInput.Touch.Action.MOVE
-                    val count = input.points.size
-                    val nowNs = System.nanoTime()
-                    if (isMove && count == lastTouchCount && nowNs - lastTouchMoveNs < MIN_MOVE_INTERVAL_NS) {
-                        return
-                    }
-                    lastTouchCount = if (input.action == ProjectionInput.Touch.Action.UP) 0 else count
-                    lastTouchMoveNs = if (isMove) nowNs else 0L
+                    // ProjectionSurface 已关闭 CarPlay 非缓冲触摸（Android VSync 已合帧），CarPlayController 内部也有 PendingMove 合并，
+                    // 不再做硬丢点节流，彻底消除 60Hz 拖动掉帧与松手前丢末点问题。
                     val w = input.width.coerceAtLeast(1).toDouble()
                     val h = input.height.coerceAtLeast(1).toDouble()
                     val down = input.action != ProjectionInput.Touch.Action.UP
@@ -547,11 +778,12 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 is ProjectionInput.Key -> {
                     val isDown = input.action == ProjectionInput.Key.Action.DOWN
                     when (input.keyCode) {
-                        // 比亚迪等车机常按自身状态误发 PLAY 或 PAUSE，统一走 PLAY_PAUSE 切换更可靠（与 DiPlay 一致）。
+                        // 比亚迪等车机常按自身状态误发 PLAY 或 PAUSE，统一走 PLAY_PAUSE 切换更可靠。
                         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
                         KeyEvent.KEYCODE_MEDIA_PLAY,
                         KeyEvent.KEYCODE_MEDIA_PAUSE,
                         -> if (isDown) active.sendMediaButton(CarPlayMediaButton.PLAY_PAUSE)
+                        KeyEvent.KEYCODE_MEDIA_STOP -> if (isDown) active.sendMediaButton(CarPlayMediaButton.PAUSE)
                         KeyEvent.KEYCODE_MEDIA_NEXT -> if (isDown) active.sendMediaButton(CarPlayMediaButton.NEXT)
                         KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (isDown) active.sendMediaButton(CarPlayMediaButton.PREVIOUS)
                         KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
@@ -577,7 +809,15 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                         -> if (isDown) active.requestSiri()
                         KeyEvent.KEYCODE_CALL,
                         KeyEvent.KEYCODE_HEADSETHOOK,
-                        -> if (isDown) active.answerCall()
+                        -> if (isDown) {
+                            // 结合 iAP2 实时通话状态：来电振铃时接听，通话中/拨号中则一键挂断。
+                            when (BydNavigationOutputs.currentCallPhase()) {
+                                BydNavigationOutputs.CallPhase.ACTIVE,
+                                BydNavigationOutputs.CallPhase.DIALING,
+                                -> active.endCall()
+                                else -> active.answerCall()
+                            }
+                        }
                         KeyEvent.KEYCODE_ENDCALL -> if (isDown) active.endCall()
                         KeyEvent.KEYCODE_DPAD_UP,
                         KeyEvent.KEYCODE_DPAD_LEFT,
@@ -598,19 +838,43 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         }
     }
 
-    private fun onControllerStatus(gen: Int, status: CarPlayStatus, videoW: Int, videoH: Int) {
+    private fun onControllerStatus(
+        gen: Int,
+        status: CarPlayStatus,
+        videoW: Int,
+        videoH: Int,
+        wireless: Boolean,
+    ) {
         if (generation.get() != gen) return
         val isTerminal = status is CarPlayStatus.ControlEnded || status is CarPlayStatus.Failed
         if (isTerminal) {
             sessionActive = false
+            activeSeekButton = 0
         } else if (sessionActive) {
             // AirPlay 会话已进入投屏后，无线 iAP2 隧道交接完成会延后上报 WirelessActive 等中间状态；
             // 绝不能把已投屏的 PROJECTING 降级回 CONNECTING（否则宿主会把投屏页退回首页造成画面闪退）。
             Log.d(TAG, "投屏进行中，忽略延后控制阶段状态：${status.javaClass.simpleName}")
             return
         }
+        if (status is CarPlayStatus.Failed && wireless && prefs.autoReconnect &&
+            CarPlayBackendHelpers.isRecoverableFailure(status.message) &&
+            scheduleWirelessRetry(gen, CarPlayBackendHelpers.localizeError(status.message))
+        ) {
+            return
+        }
         val (phase, detail, error) = translateStatus(status)
         val suggestWired = status is CarPlayStatus.Failed && prefs.modeId != CarPlayPreferences.MODE_WIRED_USB
+        if (isTerminal) {
+            teardownAndTransition(
+                nextPhase = ProjectionPhase.IDLE,
+                detail = detail,
+                error = error,
+                suggestWired = suggestWired,
+                awaitIdleAfterTeardown = true,
+                expectedGen = gen,
+            )
+            return
+        }
         updateState { cur ->
             cur.copy(
                 phase = phase,
@@ -624,6 +888,63 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                     cur.view.copy(firstFrame = false)
                 },
             )
+        }
+    }
+
+    /** 安排无线 CarPlay 指数退避自动重连；超出最大重试次数返回 false，由调用方彻底落回 IDLE。 */
+    private fun scheduleWirelessRetry(expectedGen: Int, reason: String): Boolean {
+        val retryIndex: Int
+        val delayMs: Long
+        synchronized(lock) {
+            if (generation.get() != expectedGen || !prefs.enabled) return false
+            retryIndex = consecutiveRetries
+            delayMs = CarPlayBackendHelpers.retryDelayMillis(retryIndex) ?: return false
+            consecutiveRetries = retryIndex + 1
+            cancelRetryLocked()
+            val sec = (delayMs / 1000L).coerceAtLeast(1L)
+            Log.i(TAG, "安排无线 CarPlay 第 ${retryIndex + 1} 次自动重连（${sec}s 后）：$reason")
+            retryTask = retryScheduler.schedule({
+                if (generation.get() != expectedGen || !prefs.enabled) return@schedule
+                launchNewGeneration("正在自动重连 CarPlay（第 ${retryIndex + 1} 次）…")
+            }, delayMs, TimeUnit.MILLISECONDS)
+        }
+        val sec = (delayMs / 1000L).coerceAtLeast(1L)
+        // 先彻底释放旧控制器/热点资源，再保持 WAITING 等待退避定时器拉起新代际。
+        teardownControllerOnly()
+        updateState { cur ->
+            cur.copy(
+                phase = ProjectionPhase.WAITING,
+                statusDetail = "$reason，${sec} 秒后自动重连（第 ${retryIndex + 1}/${CarPlayBackendHelpers.MAX_AUTO_RETRIES} 次）",
+                errorMessage = null,
+                mediaAudioActive = false,
+                view = cur.view.copy(firstFrame = false),
+            )
+        }
+        return true
+    }
+
+    private fun cancelRetryLocked() {
+        retryTask?.cancel(false)
+        retryTask = null
+    }
+
+    private fun teardownControllerOnly() {
+        activeSession = null
+        sessionActive = false
+        val oldController: CarPlayController?
+        val oldSink: AndroidMediaSink?
+        synchronized(lock) {
+            oldController = controller
+            oldSink = mediaSink
+            controller = null
+            mediaSink = null
+        }
+        if (oldController != null || oldSink != null) {
+            teardownWorker.execute {
+                runCatching { oldController?.close() }
+                runCatching { oldController?.awaitClosed(2_000L) }
+                runCatching { oldSink?.close() }
+            }
         }
     }
 
@@ -664,13 +985,21 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         CarPlayStatus.ControlEnded ->
             Triple(ProjectionPhase.IDLE, "CarPlay 连接已结束", null)
         is CarPlayStatus.Failed ->
-            Triple(ProjectionPhase.IDLE, "连接未成功", status.message)
+            Triple(ProjectionPhase.IDLE, "连接未成功", CarPlayBackendHelpers.localizeError(status.message))
     }
 
-    private fun teardownActiveLocked(
+    /**
+     * 释放当前活跃控制器与音视频槽位：
+     * - 当 [awaitIdleAfterTeardown] 为 true 且存在需要释放的旧控制器时，先发 `STOPPING`，
+     *   待 `teardownWorker` 完成 `close()` + `awaitClosed(2s)` 后再发出最终 `IDLE`，确保切回 HiCar 零热点/音频冲突。
+     */
+    private fun teardownAndTransition(
         nextPhase: ProjectionPhase,
         detail: String,
         error: String? = null,
+        suggestWired: Boolean = false,
+        awaitIdleAfterTeardown: Boolean,
+        expectedGen: Int,
     ) {
         activeSession = null
         sessionActive = false
@@ -683,6 +1012,37 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
             mediaSink = null
         }
         val nextAttempt = if (nextPhase == ProjectionPhase.PREPARING) currentState.attempt + 1 else currentState.attempt
+        val hasResources = oldController != null || oldSink != null
+        if (awaitIdleAfterTeardown && nextPhase == ProjectionPhase.IDLE && hasResources) {
+            emitState(
+                ProjectionBackendState(
+                    protocolId = PROTOCOL.id,
+                    phase = ProjectionPhase.STOPPING,
+                    attempt = nextAttempt,
+                    statusDetail = "正在安全释放 CarPlay 通道…",
+                    errorMessage = error,
+                    suggestWiredFallback = suggestWired,
+                ),
+            )
+            teardownWorker.execute {
+                runCatching { oldController?.close() }
+                runCatching { oldController?.awaitClosed(2_000L) }
+                runCatching { oldSink?.close() }
+                if (generation.get() == expectedGen) {
+                    emitState(
+                        ProjectionBackendState(
+                            protocolId = PROTOCOL.id,
+                            phase = ProjectionPhase.IDLE,
+                            attempt = nextAttempt,
+                            statusDetail = detail,
+                            errorMessage = error,
+                            suggestWiredFallback = suggestWired,
+                        ),
+                    )
+                }
+            }
+            return
+        }
         emitState(
             ProjectionBackendState(
                 protocolId = PROTOCOL.id,
@@ -690,9 +1050,10 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
                 attempt = nextAttempt,
                 statusDetail = detail,
                 errorMessage = error,
+                suggestWiredFallback = suggestWired,
             ),
         )
-        if (oldController != null || oldSink != null) {
+        if (hasResources) {
             teardownWorker.execute {
                 runCatching { oldController?.close() }
                 runCatching { oldController?.awaitClosed(2_000L) }
@@ -701,11 +1062,25 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         }
     }
 
-    private fun negotiatedSize(opts: ProjectionSessionOptions): Pair<Int, Int> {
-        val rawW = opts.widthPx.coerceIn(800, 2560)
-        val rawH = opts.heightPx.coerceIn(480, 1600)
-        // H.264/CarPlay 要求偶数宽高，按 16 像素对齐兼容绝大多数车机硬解。
-        return (rawW and 0x7FFFFFF0) to (rawH and 0x7FFFFFF0)
+    private fun readLocalBluetoothMac(context: Context): String? {
+        val fromSettings = runCatching {
+            Settings.Secure.getString(context.contentResolver, "bluetooth_address")
+        }.getOrNull()?.trim()?.uppercase(Locale.US)
+        if (isValidMac(fromSettings)) return fromSettings
+        val adapter = runCatching {
+            context.getSystemService(BluetoothManager::class.java)?.adapter
+        }.getOrNull() ?: return null
+        val fromAdapter = runCatching {
+            @Suppress("DEPRECATION")
+            adapter.address
+        }.getOrNull()?.trim()?.uppercase(Locale.US)
+        return fromAdapter?.takeIf { isValidMac(it) }
+    }
+
+    private fun isValidMac(mac: String?): Boolean {
+        if (mac.isNullOrBlank()) return false
+        if (mac == "02:00:00:00:00:00" || mac == "00:00:00:00:00:00") return false
+        return MAC_REGEX.matches(mac)
     }
 
     private fun updateState(transform: (ProjectionBackendState) -> ProjectionBackendState) {
@@ -730,13 +1105,20 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         private const val CARPLAY_AIRPLAY_PREFS = "xcertplay_airplay"
         private const val KEY_CAR_MUSIC_LINK_DROP = "car_music_link_drop"
         private const val KEY_CAR_CALL_LINK_DROP = "car_call_link_drop"
+        private const val KEY_WIFI_DIRECT_SCAN_PAUSE = "wifi_direct_scan_pause"
         private const val TOGGLE_SMOOTH_VIDEO = "smooth_video"
+        private const val TOGGLE_AUTO_RECONNECT = "auto_reconnect"
+        private const val TOGGLE_HEVC = "hevc"
+        private const val TOGGLE_NAV_AUDIO_FOCUS = "nav_audio_focus"
+        private const val TOGGLE_GPS_FORWARDING = "gps_forwarding"
+        private const val TOGGLE_PHONE_AUDIO_ROUTE = "phone_audio_route"
+        private const val TOGGLE_AUTO_APPEARANCE = "auto_appearance"
         private const val TOGGLE_BYD_NAV_OUTPUT = "byd_nav_output"
         private const val TOGGLE_BYD_CLUSTER_SONG = "byd_cluster_song"
-        private const val MIN_MOVE_INTERVAL_NS = 14_000_000L
         private const val MAIN_SCREEN_TYPE = 110
         private const val DEFAULT_WIDTH = 1280
         private const val DEFAULT_HEIGHT = 720
+        private val MAC_REGEX = Regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
 
         val LOG_PROFILE = ProjectionLogProfile(
             channelId = "carplay",
@@ -756,7 +1138,7 @@ internal class OpenHcCarPlayBackend(context: Context) : ProjectionBackend {
         val PROTOCOL = ProjectionProtocol(
             id = "carplay",
             displayName = "苹果 CarPlay",
-            summary = "可插拔扩展模块：支持 iPhone 无线（Wi-Fi 直连 / 热点）与有线 USB 原生 CarPlay，随时可熔断或切割",
+            summary = "可插拔扩展模块：支持 iPhone 无线（Wi-Fi 直连 / 车机热点 / 本地热点 / 共 Wi-Fi）与有线 USB 原生 CarPlay，随时可熔断或切割",
             transports = setOf(ProjectionTransport.WIRELESS, ProjectionTransport.WIRED),
             builtIn = false,
             logProfile = LOG_PROFILE,

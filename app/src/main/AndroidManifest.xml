@@ -10,8 +10,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- 投屏期间保持 CPU 与无线网卡低延迟唤醒，防止车机切后台或关屏听歌时 Wi-Fi 进省电休眠抖动断流。 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- 安卓 14 起前台服务要按类型声明权限。 -->
+    <!-- 安卓 14 起前台服务要按类型声明权限（含 CarPlay 后台保活、切后台麦克风与车机 GPS 定位转发）。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- CarPlay 通话期间切换 MODE_IN_COMMUNICATION 与扬声器路由必需。 -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!--
         安卓 14 起 connectedDevice 类型的前台服务还要满足运行时前置条件之一（声明几种网络类普通权限之一、
         拿到蓝牙运行时权限，或已有 USB 设备授权）。开始等插线时手机还没插上、没有 USB 授权可用，
@@ -33,12 +37,9 @@
           更早的版本要精确位置（安卓 12/12L 上要和大致位置一起申请，系统框里才能选精确；安卓 8～12 开热点还要系统定位开关打开）。
           安卓 9 及以下「退出后恢复车机 WiFi」用 CHANGE_WIFI_STATE 打开 WiFi。本应用不读取位置。
     -->
-    <uses-permission
-        android:name="android.permission.BLUETOOTH"
-        android:maxSdkVersion="30" />
-    <uses-permission
-        android:name="android.permission.BLUETOOTH_ADMIN"
-        android:maxSdkVersion="30" />
+    <!-- 保留不带 maxSdkVersion 的旧蓝牙权限声明，兼容部分 Android 12 ROM（如 MIUI 13）校验 RFCOMM 权限。 -->
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!--
         无线自动回连：车机发 BLE 广播、挂 GATT 服务，让配对过的手机靠近时自己连上来。安卓 12 起发广播要运行时权限
@@ -48,9 +49,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-    <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="32" />
+    <!-- 不限 maxSdkVersion：Android 8~12 开本地热点与 Android 13+ 车机高精度 GPS 转发给手机导航均需此权限。 -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- 若已获授权则读取粗略定位以精确计算本地日出日落（不主动弹窗索要，未授权时自动按设备时区推算）。 -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- 这个属性安卓 12 起才有、这个权限安卓 13 起才有，老版本上两者都不起作用。 -->
@@ -237,6 +237,12 @@
             android:name=".wireless.WirelessService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- 可拔插扩展协议（如 CarPlay）统一前台保活服务：防后台被杀、保活切后台麦克风/GPS 转发与划掉任务强清理。 -->
+        <service
+            android:name=".projection.ExtensionSessionService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|microphone|location" />
 
         <!-- 可选全局方向盘物理按键捕获服务（仅过滤硬件按键，不读取屏幕内容；HiCar 与 CarPlay 通用）。 -->
         <service

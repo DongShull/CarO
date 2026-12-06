@@ -15,6 +15,7 @@ import io.github.dongshull.caro.connection.ConnectionController
 import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.diagnostics.LogRecorder
 import io.github.dongshull.caro.input.MediaKeys
+import io.github.dongshull.caro.multidevice.MultiDeviceCoordinator
 import io.github.dongshull.caro.platform.bluetooth.CarBluetoothMusicDrop
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.media.MediaKeyForwarder
@@ -82,12 +83,19 @@ class OpenHcApp : Application() {
     internal val wirelessIfCreated: WirelessController? get() = if (wirelessLazy.isInitialized()) wireless else null
 
     private val projectionRegistryLazy = lazy { ProjectionRegistry(this) }
+    private val multiDeviceLazy = lazy { MultiDeviceCoordinator(this) }
 
     /** 多协议投屏注册中心（核心 HiCar + 按需编入的可选扩展协议）。 */
     internal val projectionRegistry: ProjectionRegistry by projectionRegistryLazy
 
     internal val projectionRegistryIfCreated: ProjectionRegistry?
         get() = if (projectionRegistryLazy.isInitialized()) projectionRegistry else null
+
+    /** App 层面多手机优先级连接与自动降级协调器（单车机支持多台华为/苹果手机按优先级自动衔接）。 */
+    internal val multiDevice: MultiDeviceCoordinator by multiDeviceLazy
+
+    internal val multiDeviceIfCreated: MultiDeviceCoordinator?
+        get() = if (multiDeviceLazy.isInitialized()) multiDevice else null
 
     private val scanPauseLazy = lazy { createScanPause(this) }
     private val carHotspotAutoLazy = lazy { createCarHotspotAuto(this) }
@@ -127,9 +135,9 @@ class OpenHcApp : Application() {
     }
 
     /** 应用关闭、从最近任务划掉或投屏服务销毁时的车机高德强还原兜底。 */
-    internal fun restoreBydYieldOnExit(reason: String) {
+    internal fun restoreBydYieldOnExit(reason: String, forceIgnoreActive: Boolean = false) {
         if (bydAppYieldLazy.isInitialized() || BydAppYieldController.hasPendingRestore(this)) {
-            bydAppYield.onAppOrServiceExit(reason) { hasAnyProjectionActive() }
+            bydAppYield.onAppOrServiceExit(reason) { if (forceIgnoreActive) false else hasAnyProjectionActive() }
         }
     }
 
@@ -153,6 +161,8 @@ class OpenHcApp : Application() {
         if (bydAppYieldLazy.isInitialized() || BydAppYieldController.hasPendingRestore(this)) {
             bydAppYield.recoverOnStartup(why)
         }
+        // 同时触发可拔插扩展协议（如 CarPlay）的启动恢复（如上次崩溃残留的 Wi-Fi 扫描暂停租约）。
+        runCatching { projectionRegistry.recoverExtensionsOnStartup() }
     }
 
     override fun onCreate() {

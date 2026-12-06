@@ -105,7 +105,9 @@ class ProjectionCoordinator {
             }
             toStop = others
         }
-        for (other in toStop) other.stop()
+        for (other in toStop) {
+            if (forceSwitch) other.stop() else other.yieldToOtherProtocol()
+        }
         target.start()
         return ActivateResult.Started
     }
