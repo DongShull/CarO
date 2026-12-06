@@ -34,7 +34,7 @@ OpenHC/
 2. 实现 `ProjectionBackend`（视频帧直接喂给实现 `ProjectionVideoSink` 的 `VideoDecoder`，输入统一接收 `ProjectionInput`）。
    - 如需在「设置 → 诊断」里自动拥有独立筛选按钮（例如未来接入 **ICCOA CarLink** 时的 `[CarLink]`）并与 App 运行日志分离，只需在 `ProjectionProtocol.logProfile` 中声明 `ProjectionLogProfile(channelId, badge, tagPrefixes)`，并可按需覆写 `ProjectionBackend.formatDiagnosticLine(tag, message)` 提供专属中文语义解析；无需改动 `:app` 诊断界面任何代码。
 3. 实现 `ProjectionExtensionProvider`（须提供无参构造，`protocol.builtIn` 必须为 `false`）。
-4. 在扩展模块的 `src/main/resources/META-INF/services/io.github.gcbond.openhc.projection.api.ProjectionExtensionProvider` 中写入实现类的全限定名。
+4. 在扩展模块的 `src/main/resources/META-INF/services/io.github.dongshull.caro.projection.api.ProjectionExtensionProvider` 中写入实现类的全限定名。
 5. 打包时启用扩展：
    ```bash
    ./gradlew -Popenhc.extensions=<扩展名> :app:assembleRelease
@@ -58,10 +58,10 @@ OpenHC/
 
 ## 4. CarPlay 扩展凭据安全注入（零凭据入库）
 
-`:extensions:carplay` 基于 GPL-3.0 协议的 DiPlay / xcertplay 纯 Kotlin 核心（已剔除 C/JNI、HUD 与 UI 外壳），**仓库与公开代码树禁止存放任何 `.p7b` / `.pk8` 认证文件**（`tools/check_public_tree.py` 会强制拦截）。
+`:extensions:carplay` 基于 GPL-3.0 协议的 DiPlay / xcertplay 纯 Kotlin 核心（已剔除 C/JNI、HUD 与 UI 外壳），**仓库与公开代码树禁止存放任何 `.p7b` / `.pk8` 私有凭据文件**（`tools/check_public_tree.py` 会强制拦截）。
 
-如需在自己的 GitHub Actions 构建中为 CarPlay 扩展注入离线 MFi 认证文件，请在自己仓库的 **Settings → Secrets and variables → Actions** 中新增两个 Repository Secrets（Base64 编码）：
-- `CARPLAY_MFI_CERT_B64`：`certificate.p7b` 的 Base64 内容
-- `CARPLAY_MFI_KEY_B64`：`identity.pk8` 的 Base64 内容
+如需在自己的 GitHub Actions 构建中为 CarPlay 扩展注入运行凭据，请在自己仓库的 **Settings → Secrets and variables → Actions** 中新增两个 Repository Secrets（Base64 编码）：
+- `CARPLAY_MFI_CERT_B64`：扩展凭据证书的 Base64 内容
+- `CARPLAY_MFI_KEY_B64`：扩展凭据私钥的 Base64 内容
 
-构建阶段流水线会在临时隔离目录解码并仅打包进 `assets/offline-mfi/`，打包结束后立即通过 `if: always()` 清理临时文件；若未配置这两个 Secrets，安装包依然正常编译且华为 HiCar 完全不受影响，CarPlay 卡片会提示缺少认证文件。
+构建阶段流水线会在临时隔离目录解码并打入安装包，打包结束后立即通过 `if: always()` 清理临时文件；若未配置这两个 Secrets，安装包依然正常编译且华为 HiCar 完全不受影响。

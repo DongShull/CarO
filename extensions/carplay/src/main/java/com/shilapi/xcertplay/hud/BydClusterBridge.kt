@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.text.format.DateFormat
-import io.github.gcbond.openhc.platform.log.Log
+import io.github.dongshull.caro.platform.log.Log
 import com.shilapi.xcertplay.iap2.wire.Iap2Frame
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -93,7 +93,8 @@ internal object BydClusterBridge {
     private var context: Context? = null
     private var available = false
     private var adapter: BydAmapAdapter? = null
-    private var senderStarted = false
+    private var scheduler: java.util.concurrent.ScheduledExecutorService? = null
+    private var senderTask: java.util.concurrent.ScheduledFuture<*>? = null
     private var lastSent: BydClusterFrame? = null
     private var ticksSinceSend = 0
     private var guidanceLogged = false
@@ -106,16 +107,19 @@ internal object BydClusterBridge {
         adapter?.let {
             NavigationOutputLog.note(TAG, "cluster.adapter", "原车仪表适配服务已就绪：${it.packageName}")
         }
-        if (available && !senderStarted) {
-            senderStarted = true
-            Executors.newSingleThreadScheduledExecutor { runnable ->
+        if (available && senderTask == null) {
+            val exec = scheduler ?: Executors.newSingleThreadScheduledExecutor { runnable ->
                 Thread(runnable, "openhc-byd-cluster").apply { isDaemon = true }
-            }.scheduleAtFixedRate(::tick, 1, 1, TimeUnit.SECONDS)
+            }.also { scheduler = it }
+            senderTask = exec.scheduleAtFixedRate(::tick, 1, 1, TimeUnit.SECONDS)
         }
     }
 
     fun onFrame(frame: Iap2Frame) = synchronized(lock) {
         if (!available) return@synchronized
+        if (senderTask == null && scheduler != null) {
+            senderTask = scheduler?.scheduleAtFixedRate(::tick, 1, 1, TimeUnit.SECONDS)
+        }
         when (route.accept(frame.messageId, frame.payload)) {
             BydHudRouteChange.GUIDANCE -> sendCurrentLocked(force = false)
             BydHudRouteChange.CLEAR -> if (lastSent != null) sendEndLocked()
@@ -126,6 +130,8 @@ internal object BydClusterBridge {
     fun clear() = synchronized(lock) {
         route.clear()
         if (available && lastSent != null) sendEndLocked()
+        senderTask?.cancel(false)
+        senderTask = null
     }
 
     private fun tick() = synchronized(lock) {

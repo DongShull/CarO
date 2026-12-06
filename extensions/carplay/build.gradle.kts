@@ -7,7 +7,7 @@ plugins {
 }
 
 android {
-    namespace = "io.github.gcbond.openhc.ext.carplay"
+    namespace = "io.github.dongshull.caro.ext.carplay"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {

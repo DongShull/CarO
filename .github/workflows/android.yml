@@ -225,11 +225,11 @@ jobs:
           fi
 
           if [ "$BETA_COEXIST" = "true" ]; then
-            EXPECTED_PKG="io.github.gcbond.openhc.beta"
+            EXPECTED_PKG="io.github.dongshull.caro.beta"
             REL_APK_NAME="CarO-${VER_NAME}-beta.apk"
             DBG_APK_NAME="CarO-${VER_NAME}-beta-debug.apk"
           else
-            EXPECTED_PKG="io.github.gcbond.openhc"
+            EXPECTED_PKG="io.github.dongshull.caro"
             REL_APK_NAME="$BASE_REL_NAME"
             DBG_APK_NAME="$BASE_DBG_NAME"
           fi

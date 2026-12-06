@@ -241,7 +241,7 @@
         <!-- 可选全局方向盘物理按键捕获服务（仅过滤硬件按键，不读取屏幕内容；HiCar 与 CarPlay 通用）。 -->
         <service
             android:name=".input.CaroWheelKeyService"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/wheel_key_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

@@ -1,0 +1,252 @@
+package io.github.dongshull.caro
+
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+import io.github.dongshull.caro.byd.BydAppYieldController
+import io.github.dongshull.caro.byd.BydCallPopupController
+import io.github.dongshull.caro.byd.BydClusterSongController
+import io.github.dongshull.caro.connection.ConnectionController
+import io.github.dongshull.caro.connection.Phase
+import io.github.dongshull.caro.diagnostics.LogRecorder
+import io.github.dongshull.caro.input.MediaKeys
+import io.github.dongshull.caro.platform.bluetooth.CarBluetoothMusicDrop
+import io.github.dongshull.caro.platform.log.Log
+import io.github.dongshull.caro.platform.media.MediaKeyForwarder
+import io.github.dongshull.caro.projection.ProjectionRegistry
+import io.github.dongshull.caro.settings.AppSettings
+import io.github.dongshull.caro.settings.AudioPreferences
+import io.github.dongshull.caro.settings.WirelessPreferences
+import io.github.dongshull.caro.startup.BootStart
+import io.github.dongshull.caro.startup.ProjectionSurfacer
+import io.github.dongshull.caro.wireless.LePairingNames
+import io.github.dongshull.caro.wireless.WirelessPermissions
+import io.github.dongshull.caro.wifi.CarHotspotAuto
+import io.github.dongshull.caro.wifi.ScanPause
+import io.github.dongshull.caro.wifi.createCarHotspotAuto
+import io.github.dongshull.caro.wifi.createScanPause
+import io.github.dongshull.caro.wireless.WirelessController
+
+class OpenHcApp : Application() {
+
+    private val connectionLazy = lazy {
+        ConnectionController(this).also { controller ->
+            // 有线开始时无线让出等回连，有线结束后无线再回到等待。
+            controller.addHostListener {
+                wirelessIfCreated?.onWiredChanged()
+                projectionRegistryIfCreated?.onHiCarChanged()
+                if (BootStart.SILENT_AVAILABLE || wirelessPrefs.bluetoothSilentMode) surfacer.onStateChanged()
+            }
+        }
+    }
+
+    /** 有线投屏的总调度，进程内唯一。 */
+    val connection: ConnectionController by connectionLazy
+
+    internal val connectionIfCreated: ConnectionController? get() = if (connectionLazy.isInitialized()) connection else null
+
+    private val wirelessLazy = lazy {
+        WirelessController(
+            this,
+            wiredActive = { connectionIfCreated?.state?.value?.active == true },
+            // 有线在准备或等插线、车机上又没插着手机：只是在等插线，认识的手机蓝牙连上时让给无线。
+            wiredWaitingForPhone = {
+                connectionIfCreated?.state?.value?.phase in WIRED_WAITING_PHASES && !BootStart.phonePlugged(this)
+            },
+            stopWiredWaiting = { connectionIfCreated?.stop() },
+            // 仅在确实插着数据线且没有其他协议（如 CarPlay）运行时才恢复有线，防止抢占当前投屏或误弹插线卡。
+            resumeWiredWaiting = {
+                if (BootStart.phonePlugged(this) && projectionRegistryIfCreated?.hasActiveExtension() != true) {
+                    connection.start()
+                }
+            },
+            phoneOnCable = { BootStart.phonePlugged(this) },
+            otherProtocolActive = { projectionRegistryIfCreated?.hasActiveExtension() == true },
+        ).also { controller ->
+            controller.addHostListener {
+                projectionRegistryIfCreated?.onHiCarChanged()
+                if (BootStart.SILENT_AVAILABLE || wirelessPrefs.bluetoothSilentMode) surfacer.onStateChanged()
+            }
+        }
+    }
+
+    /** 无线投屏的总调度，进程内唯一；和有线互斥（有线在进行时不开始）。 */
+    val wireless: WirelessController by wirelessLazy
+
+    /** 无线调度已经建了才返回它：只想看一眼状态时不为此去建。 */
+    internal val wirelessIfCreated: WirelessController? get() = if (wirelessLazy.isInitialized()) wireless else null
+
+    private val projectionRegistryLazy = lazy { ProjectionRegistry(this) }
+
+    /** 多协议投屏注册中心（核心 HiCar + 按需编入的可选扩展协议）。 */
+    internal val projectionRegistry: ProjectionRegistry by projectionRegistryLazy
+
+    internal val projectionRegistryIfCreated: ProjectionRegistry?
+        get() = if (projectionRegistryLazy.isInitialized()) projectionRegistry else null
+
+    private val scanPauseLazy = lazy { createScanPause(this) }
+    private val carHotspotAutoLazy = lazy { createCarHotspotAuto(this) }
+    private val bydCallPopupLazy = lazy { BydCallPopupController(this) }
+    private val bydClusterSongLazy = lazy { BydClusterSongController(this) }
+    private val bydAppYieldLazy = lazy { BydAppYieldController(this) }
+
+    /** 「连接时暂停车机 WiFi 扫描」（可选，默认关）。 */
+    internal val scanPause: ScanPause by scanPauseLazy
+    internal val scanPauseIfCreated: ScanPause? get() = if (scanPauseLazy.isInitialized()) scanPause else null
+
+    /** 「自动打开车机热点」（可选，默认关）。 */
+    internal val carHotspotAuto: CarHotspotAuto by carHotspotAutoLazy
+    internal val carHotspotAutoIfCreated: CarHotspotAuto? get() = if (carHotspotAutoLazy.isInitialized()) carHotspotAuto else null
+
+    /** 「屏蔽比亚迪原生来电浮窗」（HiCar + CarPlay 通用，可选网络 ADB，默认关）。 */
+    internal val bydCallPopup: BydCallPopupController by bydCallPopupLazy
+    internal val bydCallPopupIfCreated: BydCallPopupController?
+        get() = if (bydCallPopupLazy.isInitialized()) bydCallPopup else null
+
+    /** 「比亚迪仪表盘显示当前歌名」（HiCar + CarPlay 通用，可选网络 ADB，默认关）。 */
+    internal val bydClusterSong: BydClusterSongController by bydClusterSongLazy
+    internal val bydClusterSongIfCreated: BydClusterSongController?
+        get() = if (bydClusterSongLazy.isInitialized()) bydClusterSong else null
+
+    /** 「投屏认证期间停用车机高德与全退出路径强还原」（HiCar + CarPlay 双协议通用）。 */
+    internal val bydAppYield: BydAppYieldController by bydAppYieldLazy
+    internal val bydAppYieldIfCreated: BydAppYieldController?
+        get() = if (bydAppYieldLazy.isInitialized()) bydAppYield else null
+
+    /** 当前是否仍有任意投屏协议（有线 HiCar / 无线 HiCar / CarPlay 等扩展协议）处于投屏中。 */
+    internal fun hasAnyProjectionActive(): Boolean {
+        val wiredProjecting = connectionIfCreated?.state?.value?.phase == Phase.PROJECTING
+        val wirelessProjecting = wirelessIfCreated?.state?.value?.phase == io.github.dongshull.caro.wireless.WirelessPhase.PROJECTING
+        val extProjecting = projectionRegistryIfCreated?.coordinator?.projectingBackend()?.protocol?.builtIn == false
+        return wiredProjecting || wirelessProjecting || extProjecting
+    }
+
+    /** 应用关闭、从最近任务划掉或投屏服务销毁时的车机高德强还原兜底。 */
+    internal fun restoreBydYieldOnExit(reason: String) {
+        if (bydAppYieldLazy.isInitialized() || BydAppYieldController.hasPendingRestore(this)) {
+            bydAppYield.onAppOrServiceExit(reason) { hasAnyProjectionActive() }
+        }
+    }
+
+    /** 无线偏好常驻实例，供连接监听与静默弹出逻辑复用，避免状态变化时反复新建对象。 */
+    internal val wirelessPrefs: WirelessPreferences by lazy { WirelessPreferences(this) }
+
+    /** 本应用有没有界面在前台。 */
+    internal val uiVisibility = UiVisibility()
+
+    /** 开机静默连接：手机连上时把界面带到前台（静默关着时什么都不做）。 */
+    private val surfacer by lazy { ProjectionSurfacer(this) }
+
+    /** 只有确实已创建或磁盘上留有待恢复记号时才触发恢复，避免无谓创建两条 ADB 后台线程。 */
+    internal fun recoverAdbSwitchesIfNeeded(why: String) {
+        if (scanPauseLazy.isInitialized() || io.github.dongshull.caro.wifi.ScanPausePreferences(this).pending) {
+            scanPause.recover(why)
+        }
+        if (carHotspotAutoLazy.isInitialized() || io.github.dongshull.caro.wifi.CarHotspotAutoPreferences(this).pending) {
+            carHotspotAuto.recover(why)
+        }
+        if (bydAppYieldLazy.isInitialized() || BydAppYieldController.hasPendingRestore(this)) {
+            bydAppYield.recoverOnStartup(why)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
+        LogRecorder.start(this)
+        Log.i(
+            TAG,
+            "应用冷启动：OpenHC ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}），" +
+                "系统 Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}），" +
+                "机型 ${Build.MANUFACTURER} ${Build.MODEL}，构建：${BuildConfig.BUILD_FEATURES}",
+        )
+        registerActivityLifecycleCallbacks(uiVisibility)
+        // 进程级注册比亚迪方向盘挂断/复用键系统广播：即使 CarO 退到后台，HiCar 与 CarPlay 通话也能正常一键挂断。
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                bydHangupReceiver,
+                IntentFilter(BYD_HANGUP_ACTION),
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+        }
+        // 启动恢复检查、身份参数缓存预读与曲线预计算全部挪到后台守护线程，不阻塞主线程冷启动首帧。
+        Thread({
+            try {
+                // 「补全手机蓝牙配对」上次没改回去的车机蓝牙名称（进程中途没了）：现在改回去，蓝牙关着就等它打开。
+                LePairingNames.restoreIfNeeded(this, "应用启动")
+                CarBluetoothMusicDrop.restoreIfNeeded(this)
+                recoverAdbSwitchesIfNeeded("应用启动")
+                val identity = IdentityLoader.load(this)
+                val reg = projectionRegistry
+                io.github.dongshull.caro.core.auth.KotlinAccessoryAuthenticator.warmUp()
+                logStartupSnapshot(identity is IdentityLoader.Result.Loaded, reg)
+            } catch (t: Throwable) {
+                Log.w(TAG, "启动预热或状态恢复异常：${t.javaClass.simpleName}：${t.message}")
+            }
+        }, "OpenHC-StartupWarmUp").apply { isDaemon = true }.start()
+    }
+
+    private fun logStartupSnapshot(identityLoaded: Boolean, registry: ProjectionRegistry) {
+        val sdk = Build.VERSION.SDK_INT
+        val metrics = resources.displayMetrics
+        val appSettings = AppSettings(this)
+        val wirelessPrefs = WirelessPreferences(this)
+        val audioPrefs = AudioPreferences(this)
+        val missingPerms = WirelessPermissions.missing(sdk) {
+            checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+        }
+        val canInstallUnknown = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        } else {
+            true
+        }
+        val extSummary = registry.extensions.value.joinToString("、") {
+            "${it.protocol.displayName}(${if (it.enabled) "开" else "关"},凭据=${if (it.credentialsReady) "就绪" else "缺失"})"
+        }.ifEmpty { "无" }
+        Log.i(
+            TAG,
+            "启动配置快照：屏幕=${metrics.widthPixels}x${metrics.heightPixels}@${metrics.densityDpi}dpi，" +
+                "默认协议=${appSettings.defaultProtocolId}，缩放=${appSettings.uiScalePercent}%，全屏=${appSettings.fullScreen}，" +
+                "声音=${audioPrefs.enabled}，麦克风=${audioPrefs.micEnabled}，自动回连=${wirelessPrefs.connectOnBluetooth}，" +
+                "日志脱敏=${appSettings.redactLogs}，身份参数=${if (identityLoaded) "已加载" else "缺失"}",
+        )
+        Log.i(
+            TAG,
+            "启动权限与扩展：开机自启=${BootStart.isEnabled(this)}，悬浮窗=${BootStart.canDrawOverlays(this)}，" +
+                "未知来源安装=$canInstallUnknown，扩展协议=$extSummary，" +
+                "无线缺权限=${if (missingPerms.isEmpty()) "无" else missingPerms.joinToString("、") { it.substringAfterLast('.') }}",
+        )
+    }
+
+    /** 比亚迪 DiLink 方向盘挂断/复用键（314/309）在系统层吞掉 KeyEvent，松手后通过本系统广播通知（全进程共享）。 */
+    private val bydHangupReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != BYD_HANGUP_ACTION) return
+            val rawKey = intent.getIntExtra("keycode", MediaKeyForwarder.KEYCODE_BYD_HANG_UP)
+            val keyCode = if (rawKey in BYD_BROADCAST_ALLOWED_KEYS) rawKey else MediaKeyForwarder.KEYCODE_BYD_HANG_UP
+            MediaKeys.onBroadcastKey(keyCode, "BYD 挂断广播")
+        }
+    }
+
+    private companion object {
+        const val TAG = "OpenHC-App"
+        const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
+        /** 仅放行挂断/接听/复用通话键码，避免导出广播被外部应用伪造注入任意媒体/语音键。 */
+        val BYD_BROADCAST_ALLOWED_KEYS = setOf(
+            MediaKeyForwarder.KEYCODE_BYD_HANG_UP,
+            MediaKeyForwarder.KEYCODE_BYD_MULTIPLEXING,
+            MediaKeyForwarder.KEYCODE_BYD_DIAL_ANSWER,
+            MediaKeyForwarder.KEYCODE_CALL,
+            MediaKeyForwarder.KEYCODE_ENDCALL,
+            MediaKeyForwarder.KEYCODE_HEADSETHOOK,
+        )
+        /** 有线还没接上手机的阶段：准备中、等插线。 */
+        val WIRED_WAITING_PHASES = setOf(Phase.PREPARING, Phase.WAITING_FOR_PHONE)
+    }
+}

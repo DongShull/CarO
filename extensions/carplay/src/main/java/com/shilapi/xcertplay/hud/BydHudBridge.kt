@@ -11,7 +11,7 @@ import android.os.IBinder
 import android.os.Parcel
 import android.os.SystemClock
 import android.text.format.DateFormat
-import io.github.gcbond.openhc.platform.log.Log
+import io.github.dongshull.caro.platform.log.Log
 import com.shilapi.xcertplay.iap2.wire.Iap2Frame
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -50,7 +50,8 @@ internal object BydHudBridge {
     private var binder: IBinder? = null
     private var binding = false
     private var started = false
-    private var senderStarted = false
+    private var scheduler: java.util.concurrent.ScheduledExecutorService? = null
+    private var senderTask: java.util.concurrent.ScheduledFuture<*>? = null
     private var showing = false
     private var lastSendResult: Int? = null
     private var refusedBinds = 0
@@ -91,15 +92,18 @@ internal object BydHudBridge {
         if (context == null) context = appContext.applicationContext
         if (!someIpServiceAvailable(appContext)) return@synchronized
         bindLocked()
-        if (!senderStarted) {
-            senderStarted = true
-            Executors.newSingleThreadScheduledExecutor { runnable ->
+        if (senderTask == null) {
+            val exec = scheduler ?: Executors.newSingleThreadScheduledExecutor { runnable ->
                 Thread(runnable, "openhc-byd-hud").apply { isDaemon = true }
-            }.scheduleWithFixedDelay(::tick, BydHudProtocol.REPEAT_MILLIS, BydHudProtocol.REPEAT_MILLIS, TimeUnit.MILLISECONDS)
+            }.also { scheduler = it }
+            senderTask = exec.scheduleWithFixedDelay(::tick, BydHudProtocol.REPEAT_MILLIS, BydHudProtocol.REPEAT_MILLIS, TimeUnit.MILLISECONDS)
         }
     }
 
     fun onFrame(frame: Iap2Frame) = synchronized(lock) {
+        if (senderTask == null && scheduler != null) {
+            senderTask = scheduler?.scheduleWithFixedDelay(::tick, BydHudProtocol.REPEAT_MILLIS, BydHudProtocol.REPEAT_MILLIS, TimeUnit.MILLISECONDS)
+        }
         when (route.accept(frame.messageId, frame.payload)) {
             BydHudRouteChange.GUIDANCE -> sendCurrentLocked()
             BydHudRouteChange.CLEAR -> clearHudLocked()
@@ -110,6 +114,8 @@ internal object BydHudBridge {
     fun clear() = synchronized(lock) {
         route.clear()
         clearHudLocked()
+        senderTask?.cancel(false)
+        senderTask = null
     }
 
     private fun tick() = synchronized(lock) {

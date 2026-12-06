@@ -121,7 +121,7 @@ val enabledExtensions: List<String> = (
     ?.distinct()
     .orEmpty()
 
-// CarPlay 扩展可选离线 MFi 认证目录（不进仓库）：仅当启用 carplay 扩展时读取，
+// CarPlay 扩展可选外部认证资料目录（不进仓库）：仅当启用 carplay 扩展时读取，
 // 环境变量 OPENHC_CARPLAY_AUTH_DIR 优先，其次 local.properties 的 openhc.carplay.auth.dir。
 // 目录内必须仅包含 offline-mfi/certificate.p7b 与 offline-mfi/identity.pk8。
 val carplayAuthDir: File? = if ("carplay" in enabledExtensions) {
@@ -181,11 +181,11 @@ abstract class StripUpdaterManifestTask : DefaultTask() {
 }
 
 android {
-    namespace = "io.github.gcbond.openhc"
+    namespace = "io.github.dongshull.caro"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "io.github.gcbond.openhc"
+        applicationId = "io.github.dongshull.caro"
         if (betaCoexist) {
             applicationIdSuffix = ".beta"
         }

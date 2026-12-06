@@ -39,7 +39,7 @@ def verify_release_apk(
     require_release_cert: bool,
     expected_version: str,
     expected_code: int,
-    expected_package: str = "io.github.gcbond.openhc",
+    expected_package: str = "io.github.dongshull.caro",
     forbidden_permissions: list[str] | None = None,
 ) -> dict:
     badging = subprocess.check_output([aapt2, "dump", "badging", str(apk)], text=True)
@@ -77,7 +77,7 @@ def verify_release_apk(
             raise ValueError("正式安装包缺少 assets/openhc-identity.json，装上车机无法连接手机，拒绝发版")
 
         dex_blobs = [zf.read(n) for n in names if n.startswith("classes") and n.endswith(".dex")]
-        for required_cls in (b"HotspotSwitchMain", b"ScanSwitchMain"):
+        for required_cls in (b"HotspotSwitchMain", b"ScanSwitchMain", b"BydCallPopupTool", b"BydClusterSongMain"):
             if not any(required_cls in blob for blob in dex_blobs):
                 raise ValueError(f"R8 裁剪检查失败：classes.dex 中缺少 {required_cls.decode()}")
 
@@ -166,7 +166,7 @@ def main() -> int:
     parser.add_argument("--apksigner", required=True)
     parser.add_argument("--expected-version", default="")
     parser.add_argument("--expected-code", type=int, default=0)
-    parser.add_argument("--expected-package", default="io.github.gcbond.openhc")
+    parser.add_argument("--expected-package", default="io.github.dongshull.caro")
     parser.add_argument("--forbid-permission", action="append", default=[])
     parser.add_argument("--prev-size-bytes", type=int, default=0)
     parser.add_argument("--size-warn-kb", type=int, default=250)

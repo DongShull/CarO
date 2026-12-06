@@ -600,11 +600,26 @@ class CarPlayMediaEngine(
         sessionStreams
             .filter { isScreenStreamType(it.type) }
             .forEach { sink.onScreenStreamActive(it.type, false) }
-        sessionStreams.forEach { streams.remove(it)?.close() }
-        audioMeta.clear()
-        pendingMicrophone.clear()
-        audioCaptures.values.forEach(AudioPacketCapture::close)
-        audioCaptures.clear()
+        sessionStreams.forEach { key ->
+            val streamId = AudioStreamId(key.type, key.audioType)
+            if (pendingMicrophone.remove(key) != null) sink.onMicrophoneStopped(streamId)
+            audioMeta.remove(key)
+            audioCaptures.remove(key)?.close()
+            if (key.type in setOf(100, 101, 102)) sink.onAudioStopped(streamId)
+            streams.remove(key)?.close()
+        }
+        pendingMicrophone.keys.filter { it.session === session }.forEach { key ->
+            if (pendingMicrophone.remove(key) != null) {
+                sink.onMicrophoneStopped(AudioStreamId(key.type, key.audioType))
+            }
+        }
+        audioMeta.keys.filter { it.session === session }.forEach { key ->
+            audioMeta.remove(key)
+            if (key.type in setOf(100, 101, 102)) sink.onAudioStopped(AudioStreamId(key.type, key.audioType))
+        }
+        audioCaptures.keys.filter { it.session === session }.forEach { key ->
+            audioCaptures.remove(key)?.close()
+        }
     }
 
     /** Removes ownership before a close that may block on delivery or invoke the sink. */

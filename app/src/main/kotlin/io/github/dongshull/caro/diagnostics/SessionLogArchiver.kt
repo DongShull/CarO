@@ -1,0 +1,444 @@
+package io.github.dongshull.caro.diagnostics
+
+import android.annotation.TargetApi
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import io.github.dongshull.caro.BuildConfig
+import io.github.dongshull.caro.OpenHcApp
+import io.github.dongshull.caro.projection.HiCarProjectionBackend
+import io.github.dongshull.caro.projection.api.ProjectionLogProfile
+import io.github.dongshull.caro.settings.AppSettings
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.BufferedWriter
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.io.OutputStreamWriter
+import java.text.SimpleDateFormat
+import java.util.ArrayDeque
+import java.util.Date
+import java.util.LinkedHashMap
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * 自动按使用时间段落盘的全量中文运行日志归档器（免手动导出，车机「文件管理」直接可见）：
+ * - App 冷启动即开启当前运行时间段，全量收录 App + HiCar + CarPlay 日志（英文自动解析为中文）；
+ * - 自动识别异常信息日志（按级别 + 关键词双维度），行前标注【异常】/【严重异常】并在文件头部生成「自动识别异常汇总」；
+ * - 每行实时追加至私有运行段文件（断电不丢），并按 15 秒节流 + 退后台/崩溃立即刷新至公共目录：
+ *   - Android 10+：`下载/CarO/logs/CarO_yyyy-MM-dd_HH-mm-ss_运行日志.txt`（免存储权限，文件管理立即可见）；
+ *   - Android 9 及以下：`Android/data/<包名>/files/CarO/logs/CarO_yyyy-MM-dd_HH-mm-ss_运行日志.txt`；
+ * - 单次运行超过 2 小时或正文超过 3 MB 自动切新时间段文件，并自动清理超限历史文件防止占满存储。
+ */
+internal object SessionLogArchiver {
+    const val SUBFOLDER = "logs"
+    private const val PRIVATE_SESSIONS_DIR = "diagnostics/sessions"
+    private const val SEGMENT_MAX_DURATION_MS = 2L * 60 * 60 * 1000
+    private const val SEGMENT_MAX_BYTES = 3L * 1024 * 1024
+    private const val MAX_KEEP_SEGMENTS = 24
+    private const val MAX_ANOMALY_SUMMARY_ITEMS = 80
+    private const val SYNC_INTERVAL_SECONDS = 15L
+
+    data class ArchiveStatus(
+        val directoryLabel: String = "下载/${DiagnosticsReport.FOLDER}/$SUBFOLDER",
+        val currentFileName: String = "",
+        val totalLines: Int = 0,
+        val anomalyCount: Int = 0,
+        val errorCount: Int = 0,
+        val lastSyncedAtMillis: Long = 0L,
+        val recentAnomalies: List<String> = emptyList(),
+    )
+
+    private val lock = Any()
+    private val _status = MutableStateFlow(ArchiveStatus())
+    val status: StateFlow<ArchiveStatus> = _status.asStateFlow()
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var started = false
+
+    private val syncScheduler by lazy {
+        Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "OpenHC-LogArchiveSync").apply { isDaemon = true }
+        }
+    }
+
+    // 以下状态均受 lock 保护。
+    private var segmentStartMillis = 0L
+    private var lastLineMillis = 0L
+    private var segmentFileName = ""
+    private var privateBodyFile: File? = null
+    private var privateBodyWriter: BufferedWriter? = null
+    private var bodyBytes = 0L
+    private var totalLines = 0
+    private var anomalyCount = 0
+    private var errorCount = 0
+    private val channelCounts = LinkedHashMap<String, Int>()
+    private val recentAnomalies = ArrayDeque<String>(MAX_ANOMALY_SUMMARY_ITEMS)
+    private var dirty = false
+    private var publicMediaUri: Uri? = null
+    private var publicDirectFile: File? = null
+    private var resolvedDirectoryLabel = "下载/${DiagnosticsReport.FOLDER}/$SUBFOLDER"
+
+    fun start(context: Context) {
+        val app = context.applicationContext ?: context
+        synchronized(lock) {
+            if (started) return
+            appContext = app
+            started = true
+            startNewSegmentLocked(app, System.currentTimeMillis())
+        }
+        syncScheduler.scheduleWithFixedDelay(
+            { runCatching { syncIfDirty() } },
+            SYNC_INTERVAL_SECONDS,
+            SYNC_INTERVAL_SECONDS,
+            TimeUnit.SECONDS,
+        )
+    }
+
+    /** 由 [LogRecorder] 写线程每落盘一行原始日志后顺带喂入，自动做中文解析、异常识别与按时间段落盘。 */
+    fun onRawLine(rawLine: String) {
+        val app = appContext ?: return
+        val now = System.currentTimeMillis()
+        val (profiles, translator) = resolveLogProfiles(app)
+        val redact = runCatching { AppSettings(app).redactLogs }.getOrDefault(true)
+        val parsed = DiagnosticsLogPipeline.parseLine(rawLine, profiles, translator)
+        val archivedLine = parsed.archivedLine(redact)
+
+        synchronized(lock) {
+            if (!started) return
+            if (shouldRotateSegmentLocked(now)) {
+                flushAndSyncLocked(app)
+                startNewSegmentLocked(app, now)
+            }
+            lastLineMillis = now
+            totalLines++
+            channelCounts[parsed.channelBadge] = (channelCounts[parsed.channelBadge] ?: 0) + 1
+            if (parsed.isAnomaly) {
+                anomalyCount++
+                if (parsed.anomaly == DiagnosticsLogPipeline.AnomalyLevel.ERROR) errorCount++
+                if (recentAnomalies.size >= MAX_ANOMALY_SUMMARY_ITEMS) recentAnomalies.removeFirst()
+                recentAnomalies.addLast(archivedLine)
+            }
+            try {
+                val w = privateBodyWriter
+                if (w != null) {
+                    w.write(archivedLine)
+                    w.write("\n")
+                    bodyBytes += archivedLine.length * 2L + 1L
+                }
+            } catch (_: IOException) {
+            }
+            dirty = true
+            publishStatusLocked()
+        }
+    }
+
+    /** 立即把当前运行时间段的完整中文日志（含顶部异常汇总）同步到公共「文件管理」目录（文件 I/O 在锁外执行，不阻塞日志写线程）。 */
+    fun syncNow() {
+        val app = appContext ?: return
+        val snap = synchronized(lock) {
+            if (!started) return
+            prepareSyncSnapshotLocked(app)
+        } ?: return
+        performSyncOutsideLock(app, snap)
+    }
+
+    /** 退后台 / 投屏结束时异步触发一次落盘刷新，不阻塞主线程。 */
+    fun syncNowAsync() {
+        if (!started) return
+        syncScheduler.execute { runCatching { syncNow() } }
+    }
+
+    private fun syncIfDirty() {
+        val app = appContext ?: return
+        val snap = synchronized(lock) {
+            if (!started || !dirty) return
+            prepareSyncSnapshotLocked(app)
+        } ?: return
+        performSyncOutsideLock(app, snap)
+    }
+
+    private data class SyncSnapshot(
+        val fileName: String,
+        val header: String,
+        val bodyFile: File,
+        val mediaUri: Uri?,
+        val directFile: File?,
+    )
+
+    private fun prepareSyncSnapshotLocked(app: Context): SyncSnapshot? {
+        runCatching { privateBodyWriter?.flush() }
+        val bodyFile = privateBodyFile ?: return null
+        if (!bodyFile.isFile) return null
+        val redact = runCatching { AppSettings(app).redactLogs }.getOrDefault(true)
+        val header = buildArchiveHeader(
+            startMillis = segmentStartMillis,
+            endMillis = lastLineMillis.coerceAtLeast(segmentStartMillis),
+            appVersion = "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}）",
+            deviceInfo = "${Build.MANUFACTURER} / ${Build.BRAND} / ${Build.MODEL} · Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）",
+            totalLines = totalLines,
+            channelCounts = channelCounts.toMap(),
+            anomalyCount = anomalyCount,
+            errorCount = errorCount,
+            anomalies = recentAnomalies.toList(),
+            redacted = redact,
+        )
+        return SyncSnapshot(
+            fileName = segmentFileName,
+            header = header,
+            bodyFile = bodyFile,
+            mediaUri = publicMediaUri,
+            directFile = publicDirectFile,
+        )
+    }
+
+    private fun performSyncOutsideLock(app: Context, snap: SyncSnapshot) {
+        val synced = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                writeToDownloadsQ(app, snap)
+            } else {
+                writeToAppExternal(app, snap)
+            }
+        } catch (_: Throwable) {
+            runCatching { writeToAppExternal(app, snap) }.getOrDefault(false)
+        }
+        if (synced) {
+            synchronized(lock) {
+                if (segmentFileName == snap.fileName) {
+                    dirty = false
+                    publishStatusLocked(syncedAtMillis = System.currentTimeMillis())
+                }
+            }
+        }
+    }
+
+    private fun shouldRotateSegmentLocked(nowMillis: Long): Boolean =
+        shouldRotateSegment(
+            startedAtMillis = segmentStartMillis,
+            nowMillis = nowMillis,
+            bodyBytes = bodyBytes,
+            maxDurationMillis = SEGMENT_MAX_DURATION_MS,
+            maxBytes = SEGMENT_MAX_BYTES,
+        )
+
+    private fun startNewSegmentLocked(app: Context, nowMillis: Long) {
+        closePrivateWriterLocked()
+        segmentStartMillis = nowMillis
+        lastLineMillis = nowMillis
+        segmentFileName = buildSegmentFileName(nowMillis)
+        bodyBytes = 0L
+        totalLines = 0
+        anomalyCount = 0
+        errorCount = 0
+        channelCounts.clear()
+        recentAnomalies.clear()
+        publicMediaUri = null
+        publicDirectFile = null
+        dirty = false
+
+        val privDir = File(app.filesDir, PRIVATE_SESSIONS_DIR).apply { mkdirs() }
+        pruneOldFiles(privDir, MAX_KEEP_SEGMENTS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            syncScheduler.execute { runCatching { pruneDownloadsQ(app) } }
+        }
+        val bodyFile = File(privDir, "$segmentFileName.body")
+        privateBodyFile = bodyFile
+        privateBodyWriter = runCatching {
+            BufferedWriter(OutputStreamWriter(FileOutputStream(bodyFile, false), Charsets.UTF_8))
+        }.getOrNull()
+        publishStatusLocked()
+    }
+
+    private fun flushAndSyncLocked(app: Context) {
+        val snap = prepareSyncSnapshotLocked(app) ?: return
+        syncScheduler.execute { runCatching { performSyncOutsideLock(app, snap) } }
+    }
+
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun writeToDownloadsQ(app: Context, snap: SyncSnapshot): Boolean {
+        val resolver = app.contentResolver
+        val relPath = "${Environment.DIRECTORY_DOWNLOADS}/${DiagnosticsReport.FOLDER}/$SUBFOLDER"
+        var uri = snap.mediaUri
+        if (uri == null) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, snap.fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+            synchronized(lock) {
+                if (segmentFileName == snap.fileName) {
+                    publicMediaUri = uri
+                    resolvedDirectoryLabel = "下载/${DiagnosticsReport.FOLDER}/$SUBFOLDER"
+                }
+            }
+        }
+        val stream = try {
+            resolver.openOutputStream(uri, "wt")
+        } catch (_: Throwable) {
+            // 若用户手动删掉了文件管理器里的原文件，自动重新建一个
+            synchronized(lock) {
+                if (segmentFileName == snap.fileName) publicMediaUri = null
+            }
+            null
+        } ?: return false
+        stream.use { out -> writeCombined(out, snap.header, snap.bodyFile) }
+        return true
+    }
+
+    /** Android 10+ 公共 Downloads/CarO/logs/ 定期清理超出上限的旧日志段，防止长期驻车无限占满车机闪存。 */
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun pruneDownloadsQ(app: Context) {
+        val resolver = app.contentResolver
+        val relPathPrefix = "${Environment.DIRECTORY_DOWNLOADS}/${DiagnosticsReport.FOLDER}/$SUBFOLDER/"
+        val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_MODIFIED)
+        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
+        val args = arrayOf(relPathPrefix)
+        val sortOrder = "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+        val uris = ArrayList<Uri>()
+        resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args, sortOrder)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+            if (idIdx >= 0) {
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idIdx)
+                    uris += android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+                }
+            }
+        }
+        if (uris.size <= MAX_KEEP_SEGMENTS) return
+        for (oldUri in uris.drop(MAX_KEEP_SEGMENTS)) {
+            runCatching { resolver.delete(oldUri, null, null) }
+        }
+    }
+
+    private fun writeToAppExternal(app: Context, snap: SyncSnapshot): Boolean {
+        val base = app.getExternalFilesDir(null) ?: return false
+        val dir = File(base, "${DiagnosticsReport.FOLDER}/$SUBFOLDER")
+        if (!dir.isDirectory && !dir.mkdirs()) return false
+        pruneOldFiles(dir, MAX_KEEP_SEGMENTS)
+        val target = snap.directFile ?: File(dir, snap.fileName)
+        synchronized(lock) {
+            if (segmentFileName == snap.fileName) {
+                publicDirectFile = target
+                resolvedDirectoryLabel = dir.absolutePath
+            }
+        }
+        FileOutputStream(target, false).use { out -> writeCombined(out, snap.header, snap.bodyFile) }
+        return true
+    }
+
+    private fun writeCombined(out: OutputStream, header: String, bodyFile: File) {
+        out.write(header.toByteArray(Charsets.UTF_8))
+        bodyFile.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                out.write(buf, 0, n)
+            }
+        }
+        out.flush()
+    }
+
+    private fun closePrivateWriterLocked() {
+        runCatching { privateBodyWriter?.close() }
+        privateBodyWriter = null
+    }
+
+    private fun publishStatusLocked(syncedAtMillis: Long = _status.value.lastSyncedAtMillis) {
+        _status.value = ArchiveStatus(
+            directoryLabel = resolvedDirectoryLabel,
+            currentFileName = segmentFileName,
+            totalLines = totalLines,
+            anomalyCount = anomalyCount,
+            errorCount = errorCount,
+            lastSyncedAtMillis = syncedAtMillis,
+            recentAnomalies = recentAnomalies.toList(),
+        )
+    }
+
+    private fun resolveLogProfiles(app: Context): Pair<List<ProjectionLogProfile>, ((String, String, String) -> String?)?> {
+        val registry = (app as? OpenHcApp)?.projectionRegistryIfCreated
+        return if (registry != null) {
+            registry.logProfiles() to registry::translateProtocolLog
+        } else {
+            listOf(HiCarProjectionBackend.LOG_PROFILE) to null
+        }
+    }
+
+    private fun pruneOldFiles(dir: File, keepMax: Int) {
+        val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: return
+        if (files.size <= keepMax) return
+        for (old in files.drop(keepMax)) {
+            runCatching { old.delete() }
+        }
+    }
+
+    /** 纯 JVM 可测：按运行开始时间生成清晰可读的中文时间段文件名。 */
+    internal fun buildSegmentFileName(startMillis: Long): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
+        return "CarO_${fmt.format(Date(startMillis))}_运行日志.txt"
+    }
+
+    /** 纯 JVM 可测：判断是否需要切分新的时间段日志文件。 */
+    internal fun shouldRotateSegment(
+        startedAtMillis: Long,
+        nowMillis: Long,
+        bodyBytes: Long,
+        maxDurationMillis: Long = SEGMENT_MAX_DURATION_MS,
+        maxBytes: Long = SEGMENT_MAX_BYTES,
+    ): Boolean = (nowMillis - startedAtMillis >= maxDurationMillis) || (bodyBytes >= maxBytes)
+
+    /** 纯 JVM 可测：生成自动落盘文件顶部的运行时间段概览与自动识别异常汇总。 */
+    internal fun buildArchiveHeader(
+        startMillis: Long,
+        endMillis: Long,
+        appVersion: String,
+        deviceInfo: String,
+        totalLines: Int,
+        channelCounts: Map<String, Int>,
+        anomalyCount: Int,
+        errorCount: Int,
+        anomalies: List<String>,
+        redacted: Boolean,
+    ): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val channelText = if (channelCounts.isEmpty()) {
+            "暂无"
+        } else {
+            channelCounts.entries.joinToString(" · ") { "${it.key} ${it.value} 行" }
+        }
+        return buildString {
+            append("============================================================\n")
+            append("CarO 自动运行日志（按使用时间段落盘 · 全量中文解析）\n")
+            append("============================================================\n")
+            append("运行时间段：").append(fmt.format(Date(startMillis))).append(" ~ ").append(fmt.format(Date(endMillis))).append('\n')
+            append("应用版本：").append(appVersion).append('\n')
+            append("车机环境：").append(deviceInfo).append('\n')
+            append("日志统计：共 ").append(totalLines).append(" 行（").append(channelText).append("）\n")
+            append("异常识别：共识别 ").append(anomalyCount).append(" 条异常（其中严重异常 ").append(errorCount).append(" 条）\n")
+            append("隐私脱敏：").append(if (redacted) "已开启（MAC / IP / Wi-Fi / 密钥 / 手机号已打码）" else "已关闭（原始日志）").append("\n\n")
+            if (anomalies.isEmpty()) {
+                append("===== 自动识别异常汇总：本时间段运行正常，未发现异常 =====\n")
+            } else {
+                append("===== 自动识别异常汇总（共 ").append(anomalyCount).append(" 条，展示最近 ").append(anomalies.size).append(" 条）=====\n")
+                anomalies.forEachIndexed { idx, line ->
+                    append('[').append(idx + 1).append("] ").append(line).append('\n')
+                }
+            }
+            append("\n===== 完整运行日志（App + HiCar + CarPlay，按时间顺序）=====\n")
+        }
+    }
+}

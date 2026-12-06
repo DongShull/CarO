@@ -23,7 +23,7 @@ class PairVerify(
     val isVerified: Boolean get() = verified
     val verifiedControllerId: String? get() = controllerId
     val controlKeys: ControlKeys? get() = keys
-    val shared: ByteArray? get() = sharedSecret
+    val shared: ByteArray? get() = if (verified) sharedSecret else null
 
     fun handle(body: ByteArray): ByteArray {
         val tlv = Tlv8Codec.decode(body)

@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# 证书、密钥库、私钥、安装包：一律不进仓库（含 CarPlay 离线 MFi 证书 .p7b/.pk8）。
+# 证书、密钥库、私钥、安装包：一律不进仓库（含 .p7b/.pk8）。
 BLOCKED_SUFFIXES = {".jks", ".keystore", ".p12", ".pfx", ".pk8", ".p7b", ".pem", ".key", ".apk", ".aab"}
 # 连接参数文件、本机配置；名字里带 signing.properties 的签名配置。
 BLOCKED_NAMES = {"openhc-identity.json", "local.properties", "identity.pk8", "certificate.p7b"}

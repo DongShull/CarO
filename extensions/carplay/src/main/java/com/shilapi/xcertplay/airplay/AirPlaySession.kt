@@ -119,8 +119,11 @@ class AirPlaySession(
     private val closed = AtomicBoolean(false)
     internal val isClosed: Boolean get() = closed.get()
     private val notified = AtomicBoolean(false)
+    @Volatile
     private var eventServer: ServerSocket? = null
+    @Volatile
     private var eventSocket: Socket? = null
+    @Volatile
     private var eventCipher: ControlCipher? = null
     private var eventCseq = 0
     private var pendingNightMode: Boolean? = null
@@ -129,6 +132,7 @@ class AirPlaySession(
     // Only the controller's single touch thread calls sendTouch.
     private val touchSlots = AirPlayTouchSlots(AirPlayHid.TOUCH_CONTACTS)
     private val ntp = NtpClock()
+    @Volatile
     private var keepAliveSocket: DatagramSocket? = null
     private var keepAliveThread: Thread? = null
     private val eventWriteLock = Any()
@@ -568,6 +572,16 @@ class AirPlaySession(
     }
 
     private fun handle(request: RtspMessage.Request): RtspMessage.Response {
+        val path = request.path.lowercase()
+        val isPreAuthRequest = path.endsWith("/info") ||
+            path.endsWith("/pair-setup") ||
+            path.endsWith("/pair-verify") ||
+            path.endsWith("/auth-setup") ||
+            request.method == "OPTIONS"
+        if (!isPreAuthRequest && (!pairVerify.isVerified || cipher == null)) {
+            Log.w(TAG, "airplay rejected unauthenticated ${request.method} ${request.path}")
+            return RtspMessage.Response(status = 403)
+        }
         when (request.method) {
             "SETUP" -> return handleSetup(request)
             "SET_PARAMETER" -> {
@@ -599,7 +613,6 @@ class AirPlaySession(
             )
         }
 
-        val path = request.path.lowercase()
         return when {
             path.endsWith("/pair-setup") -> RtspMessage.Response(
                 headers = mapOf("Content-Type" to PAIRING_CONTENT_TYPE),
@@ -857,6 +870,7 @@ class AirPlaySession(
     }
 
     private fun openKeepAlive(): Int {
+        safeClose(keepAliveSocket)
         val socket = DatagramSocket(null)
         socket.reuseAddress = true
         socket.bind(InetSocketAddress(InetAddress.getByName("::"), 0))
@@ -880,6 +894,7 @@ class AirPlaySession(
     }
 
     private fun openEvent(): Int {
+        safeClose(eventServer)
         val server = ServerSocket(0, 50, InetAddress.getByName("::"))
         eventServer = server
         spawnEvent("airplay-event-accept") { acceptEvent(server) }
@@ -912,7 +927,6 @@ class AirPlaySession(
             // need not wait for earlier unacknowledged data.
             socket.tcpNoDelay = true
             debugLog("airplay event connection accepted from ${socket.remoteSocketAddress} noDelay=${socket.tcpNoDelay}")
-            eventSocket = socket
             val shared = pairVerify.shared
             if (shared == null) {
                 Log.e(TAG, "airplay event rejected: pair-verify shared secret unavailable")
@@ -932,8 +946,15 @@ class AirPlaySession(
                 "Events-Read-Encryption-Key".asciiBytes(),
                 32,
             )
-            eventCipher = ControlCipher(readKey, writeKey)
+            val nextCipher = ControlCipher(readKey, writeKey)
             synchronized(eventWriteLock) {
+                if (closed.get()) {
+                    safeClose(socket)
+                    return
+                }
+                safeClose(eventSocket)
+                eventSocket = socket
+                eventCipher = nextCipher
                 sendPendingNightModeLocked()
             }
             val videoDelivery = videoPlaybackAvailability.setEventReady(true)

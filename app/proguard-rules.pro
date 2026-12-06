@@ -4,16 +4,16 @@
 -keepattributes SourceFile,LineNumberTable
 
 # 经车机本机网络 ADB（app_process）从命令行直接按类名反射启动的入口类，R8 静态可达性分析不到，必须保留。
--keep class io.github.gcbond.openhc.wifi.HotspotSwitchMain {
+-keep class io.github.dongshull.caro.wifi.HotspotSwitchMain {
     public static void main(java.lang.String[]);
 }
--keep class io.github.gcbond.openhc.wifi.ScanSwitchMain {
+-keep class io.github.dongshull.caro.wifi.ScanSwitchMain {
     public static void main(java.lang.String[]);
 }
--keep class io.github.gcbond.openhc.byd.BydCallPopupTool {
+-keep class io.github.dongshull.caro.byd.BydCallPopupTool {
     public static void main(java.lang.String[]);
 }
--keep class io.github.gcbond.openhc.byd.BydClusterSongMain {
+-keep class io.github.dongshull.caro.byd.BydClusterSongMain {
     public static void main(java.lang.String[]);
 }
 
@@ -21,7 +21,7 @@
 -dontwarn org.bouncycastle.**
 
 # 保留通过 ServiceLoader 动态发现的可拔插投屏协议扩展实现类及其无参构造。
--keep class * implements io.github.gcbond.openhc.projection.api.ProjectionExtensionProvider {
+-keep class * implements io.github.dongshull.caro.projection.api.ProjectionExtensionProvider {
     public <init>();
 }
 

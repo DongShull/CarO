@@ -4,9 +4,9 @@ import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import io.github.gcbond.openhc.platform.log.Log
+import io.github.dongshull.caro.platform.log.Log
 import com.shilapi.xcertplay.iap2.wire.Iap2Frame
-import io.github.gcbond.openhc.platform.bluetooth.CarBluetoothMusicDrop
+import io.github.dongshull.caro.platform.bluetooth.CarBluetoothMusicDrop
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
