@@ -421,7 +421,7 @@ object DeviceProfilePolicy {
      * 例如 `trinket` + `Adreno (TM) 610` → `高通骁龙 662 / SM6115（trinket，Adreno 610）`。
      */
     fun formatSocDisplayName(
-        socModel: String,
+        socModel: String = "",
         hardware: String = "",
         board: String = "",
         gpuRenderer: String = "",
