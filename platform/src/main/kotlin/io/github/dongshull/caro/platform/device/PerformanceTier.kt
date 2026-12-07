@@ -3,8 +3,8 @@ package io.github.dongshull.caro.platform.device
 /**
  * 车机硬件性能档位（0.3.50 DeviceProfile 统一分级）：
  * - [LOW]：低配车机（<2GB 内存或小核-only，如 RK3228 / 全志 A33 级）→ 720p30 ≤4Mbps、禁重动效、仅视频解码线程提权、加宽抗抖动缓冲；
- * - [MID]：中配车机（2~3GB，如 msm8953 / msm8996 级）→ 1080p30 ≤8Mbps、保留焦点动效、标准缓冲；
- * - [HIGH]：高配车机（≥4GB，如 sdm660 / 8155 / 8295 级）→ 1080p60 全量清晰度、完整动效、深缓冲激进追帧。
+ * - [MID]：中配车机（2~4GB，如 msm8953 / msm8996 级）→ 1080p60（若硬解不支持 1080p60 或实测过载则保守封顶 30fps）≤8Mbps、保留焦点动效、标准缓冲；
+ * - [HIGH]：高配车机（≥4GB 且实测硬件达标，如骁龙 660/662/665/8155/8295 级）→ 1080p60 全量清晰度、完整动效、深缓冲激进追帧。
  */
 enum class PerformanceTier(val label: String, val rank: Int) {
     LOW("LOW", 0),
@@ -98,7 +98,7 @@ data class DeviceTierParams(
             tier = PerformanceTier.MID,
             maxVideoLongSide = 1920,
             maxVideoShortSide = 1080,
-            maxFps = 30,
+            maxFps = 60,
             maxBitrateBps = 8_000_000,
             allowVendorLowLatencyCodec = true,
             allowHighOperatingRate = true,
@@ -167,9 +167,18 @@ object ActiveDeviceTier {
     @Volatile
     var effectiveTier: PerformanceTier = PerformanceTier.MID
 
+    /** 当前硬件/实测校准是否允许协商 60fps（LOW 档、硬解明确不支持 1080p60 或投屏实测持续丢帧降级时为 false，封顶 30fps）。 */
+    @Volatile
+    var allow60Fps: Boolean = true
+
     /** 当前是否处于 `onTrimMemory` 内存紧张临时收紧缓冲状态。 */
     @Volatile
     var memoryPressureTrimmed: Boolean = false
+
+    fun effectiveMaxFpsFor(tier: PerformanceTier = hardwareTier): Int {
+        val tierMax = DeviceTierParams.forTier(tier).maxFps
+        return if (allow60Fps) tierMax else minOf(tierMax, 30)
+    }
 
     fun hardwareParams(): DeviceTierParams = DeviceTierParams.forTier(hardwareTier)
 

@@ -33,6 +33,7 @@ class DeviceProfilePolicyTest {
             ),
         )
         assertEquals(PerformanceTier.MID, msm8953.tier)
+        assertTrue(msm8953.allow60Fps)
 
         val rk3228 = DeviceProfilePolicy.classify(
             DeviceProfilePolicy.HardwareSample(
@@ -44,6 +45,7 @@ class DeviceProfilePolicyTest {
             ),
         )
         assertEquals(PerformanceTier.LOW, rk3228.tier)
+        assertFalse(rk3228.allow60Fps)
         assertTrue(rk3228.disableHeavyGpuEffects)
 
         // 即使白名单命中高配芯片，总内存不足 2GB 仍强制走 LOW
@@ -92,6 +94,136 @@ class DeviceProfilePolicyTest {
             ),
         )
         assertEquals(PerformanceTier.HIGH, unknownStrong.tier)
+    }
+
+    @Test
+    fun midWhitelistCalibratesSnapdragon662TrinketToHighAndProtectsReal30FpsCaps() {
+        // 实车复现：比亚迪 DiLink 3.0 骁龙 662（trinket），8核 2016MHz、7.4G 内存、Adreno 610、1080p 硬解、60Hz 屏
+        val dilink662 = DeviceProfilePolicy.classify(
+            DeviceProfilePolicy.HardwareSample(
+                socModel = "trinket",
+                hardware = "qcom",
+                cpuCores = 8,
+                maxCpuFreqKhz = 2_016_000L,
+                bigCoreCount = 4,
+                totalMemBytes = 7_945_000_000L, // ~7.4 GiB
+                gpuRenderer = "Adreno (TM) 610",
+                hasHardware1080pAvc = true,
+                hasHardware1080p60Avc = true,
+                hardware1080pMaxFps = 60,
+                screenWidthPx = 1920,
+                screenHeightPx = 990,
+                refreshRateHz = 60f,
+            ),
+        )
+        assertEquals(PerformanceTier.HIGH, dilink662.tier)
+        assertEquals(DeviceProfilePolicy.ClassificationSource.HARDWARE_CALIBRATED, dilink662.source)
+        assertTrue(dilink662.allow60Fps)
+        assertEquals(93, dilink662.score)
+
+        // 即使某 ROM 未上报 areSizeAndRateSupported(1080p60)，静态硬件证据（7.4G + 1080p硬解 + 60Hz + 非弱GPU + 93分）仍应校准升档 HIGH
+        val dilink662NoRateFlag = DeviceProfilePolicy.classify(
+            DeviceProfilePolicy.HardwareSample(
+                socModel = "trinket",
+                cpuCores = 8,
+                maxCpuFreqKhz = 2_016_000L,
+                totalMemBytes = 7_945_000_000L,
+                gpuRenderer = "Adreno (TM) 610",
+                hasHardware1080pAvc = true,
+                hasHardware1080p60Avc = false,
+                hardware1080pMaxFps = 0,
+                screenWidthPx = 1920,
+                screenHeightPx = 990,
+                refreshRateHz = 60f,
+            ),
+        )
+        assertEquals(PerformanceTier.HIGH, dilink662NoRateFlag.tier)
+        assertEquals(DeviceProfilePolicy.ClassificationSource.HARDWARE_CALIBRATED, dilink662NoRateFlag.source)
+        assertTrue(dilink662NoRateFlag.allow60Fps)
+
+        // 若某台 3GB 中配车机硬件解码器明确上限仅 30fps，MID 档保守封顶 30fps
+        val midCodec30Only = DeviceProfilePolicy.classify(
+            DeviceProfilePolicy.HardwareSample(
+                hardware = "mt8666",
+                cpuCores = 4,
+                maxCpuFreqKhz = 1_500_000L,
+                totalMemBytes = 3L * DeviceProfilePolicy.ONE_GIB_BYTES,
+                hasHardware1080pAvc = true,
+                hasHardware1080p60Avc = false,
+                hardware1080pMaxFps = 30,
+                refreshRateHz = 60f,
+            ),
+        )
+        assertEquals(PerformanceTier.MID, midCodec30Only.tier)
+        assertFalse(midCodec30Only.allow60Fps)
+
+        // 真实投屏实测 60fps 过载降级：即使原本可升档，也保护上限 30fps
+        val demoted = DeviceProfilePolicy.classify(
+            DeviceProfilePolicy.HardwareSample(
+                socModel = "trinket",
+                cpuCores = 8,
+                maxCpuFreqKhz = 2_016_000L,
+                totalMemBytes = 7_945_000_000L,
+                gpuRenderer = "Adreno (TM) 610",
+                hasHardware1080pAvc = true,
+                hasHardware1080p60Avc = true,
+                refreshRateHz = 60f,
+                runtimeCalibration = DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS,
+            ),
+        )
+        assertEquals(PerformanceTier.MID, demoted.tier)
+        assertEquals(DeviceProfilePolicy.ClassificationSource.RUNTIME_CALIBRATED, demoted.source)
+        assertFalse(demoted.allow60Fps)
+
+        // 真实投屏实测 60fps 零压力：4GB 中配白名单机也可由实测校准升档 HIGH
+        val verified60 = DeviceProfilePolicy.classify(
+            DeviceProfilePolicy.HardwareSample(
+                hardware = "msm8953",
+                cpuCores = 4,
+                maxCpuFreqKhz = 1_800_000L,
+                totalMemBytes = 4L * DeviceProfilePolicy.ONE_GIB_BYTES,
+                gpuRenderer = "Adreno (TM) 506",
+                hasHardware1080pAvc = true,
+                runtimeCalibration = DeviceProfilePolicy.RuntimeCalibration.VERIFIED_60FPS,
+            ),
+        )
+        assertEquals(PerformanceTier.HIGH, verified60.tier)
+        assertEquals(DeviceProfilePolicy.ClassificationSource.RUNTIME_CALIBRATED, verified60.source)
+        assertTrue(verified60.allow60Fps)
+    }
+
+    @Test
+    fun manualOverrideTakesHighestPriorityAndSocNamesFormatInChinese() {
+        val lowSample = DeviceProfilePolicy.HardwareSample(
+            hardware = "rk3228",
+            totalMemBytes = 1536L * 1024L * 1024L,
+            gpuRenderer = "Mali-400 MP",
+        )
+        val forcedHigh = DeviceProfilePolicy.classify(lowSample, manualOverride = PerformanceTier.HIGH)
+        assertEquals(PerformanceTier.HIGH, forcedHigh.tier)
+        assertEquals(DeviceProfilePolicy.ClassificationSource.MANUAL_OVERRIDE, forcedHigh.source)
+        assertTrue(forcedHigh.allow60Fps)
+
+        val forcedLow = DeviceProfilePolicy.classify(
+            DeviceProfilePolicy.HardwareSample(socModel = "sa8155", totalMemBytes = 8L * DeviceProfilePolicy.ONE_GIB_BYTES),
+            manualOverride = PerformanceTier.LOW,
+        )
+        assertEquals(PerformanceTier.LOW, forcedLow.tier)
+        assertEquals(DeviceProfilePolicy.ClassificationSource.MANUAL_OVERRIDE, forcedLow.source)
+        assertFalse(forcedLow.allow60Fps)
+
+        assertEquals(
+            "高通骁龙 662 / SM6115（trinket，Adreno 610）",
+            DeviceProfilePolicy.formatSocDisplayName(
+                socModel = "trinket",
+                hardware = "qcom",
+                gpuRenderer = "Adreno (TM) 610",
+                includeGpu = true,
+            ),
+        )
+        assertEquals("高通骁龙 8155", DeviceProfilePolicy.formatSocDisplayName(socModel = "SA8155"))
+        assertEquals("瑞芯微 RK3588", DeviceProfilePolicy.formatSocDisplayName(hardware = "rk3588"))
+        assertEquals("custom_soc", DeviceProfilePolicy.formatSocDisplayName(socModel = "custom_soc"))
     }
 
     @Test

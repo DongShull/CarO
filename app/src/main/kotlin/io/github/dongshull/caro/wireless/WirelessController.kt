@@ -749,7 +749,11 @@ class WirelessController(
                 settings.fps,
                 settings.uiScalePercent,
             )
-            DisplayPlan.capByTier(raw, io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier)
+            DisplayPlan.capByTier(
+                raw,
+                io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
+                io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
+            )
         } catch (e: IllegalArgumentException) {
             return blocked(kind, WirelessNotice.StartFailed("屏幕参数不对：${e.message}"), AutoHold.START_FAILED)
         }
@@ -771,6 +775,7 @@ class WirelessController(
                 display = DisplayPlan.capByTier(
                     display.withClarity(clarity),
                     io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
+                    io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
                 ),
                 trustStore = trustStore,
                 supportsUsb = true,
@@ -1499,6 +1504,7 @@ class WirelessController(
         val bitrateController = CongestionBitrateController(
             config.display.bitrate ?: CongestionBitrateController.DEFAULT_FULL_BITRATE_BPS,
         )
+        val performanceCalibrator = io.github.dongshull.caro.platform.device.VideoPerformanceCalibrator()
         val videoActivity = io.github.dongshull.caro.platform.media.VideoActivityDetector()
         val causes = WirelessEndTracker()
         var touchNegotiated = false
@@ -1707,6 +1713,24 @@ class WirelessController(
                 bitrateBps = current.bitrateController.currentBitrateBps,
                 linkSummary = "无线投屏",
             )
+            current.performanceCalibrator.onStats(
+                width = stats.width,
+                height = stats.height,
+                inputFps = stats.inputFps,
+                decodedFps = stats.decodedFps,
+                droppedInWindow = stats.dropped,
+                avgDecodeLatencyMs = stats.avgDecodeLatencyMs,
+                maxDecodeLatencyMs = stats.maxDecodeLatencyMs,
+                waitingForInput = stats.waitingForInput,
+                maxArrivalJitterMs = stats.maxArrivalJitterMs,
+                panoramaActive = panoActive,
+            )?.let { verdict ->
+                io.github.dongshull.caro.device.DeviceProfile.recordRuntimeCalibration(
+                    app,
+                    verdict.calibration,
+                    verdict.reason,
+                )
+            }
             val targetBitrate = decision.targetBitrateBps ?: return
             Log.i(TAG, "[$attemptId] ${decision.reason}")
             if (targetBitrate <= current.bitrateController.floorBitrateBps &&

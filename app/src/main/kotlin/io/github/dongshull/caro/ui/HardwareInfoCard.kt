@@ -182,7 +182,7 @@ internal fun HardwareInfoCard(
     } else {
         val p = profile.effectiveParams
         val maxMbps = p.maxBitrateBps / 1_000_000
-        stringResource(R.string.hw_card_proj_cap, p.maxFps, maxMbps)
+        stringResource(R.string.hw_card_proj_cap, profile.effectiveMaxFps, maxMbps)
     }
     val bandSummary = channels.wifiBandActive.ifBlank {
         when (appSettings.projectionWifiBand) {
@@ -435,15 +435,20 @@ internal fun HardwareInfoCard(
                     )
                     HardwareKvRow(
                         stringResource(R.string.hw_card_k_soc),
-                        "${s.socModel.ifBlank { unknownText }} / ${s.hardware.ifBlank { unknownText }}",
+                        profile.socDisplayName.ifBlank { "${s.socModel.ifBlank { unknownText }} / ${s.hardware.ifBlank { unknownText }}" },
                     )
                     HardwareKvRow(
                         stringResource(R.string.hw_card_k_cpu_mem),
                         "${s.cpuCores}核（${if (s.maxCpuFreqKhz > 0) "${s.maxCpuFreqKhz / 1000L}MHz" else unknownText}）· $memSummary",
                     )
+                    val avcLabel = when {
+                        s.hasHardware1080p60Avc -> "1080p@60 AVC ${stringResource(R.string.hw_card_v_supported)}"
+                        s.hasHardware1080pAvc -> "1080p AVC ${stringResource(R.string.hw_card_v_supported)}"
+                        else -> "1080p AVC ${stringResource(R.string.hw_card_v_unsupported)}"
+                    }
                     HardwareKvRow(
                         stringResource(R.string.hw_card_k_gpu),
-                        "${s.gpuRenderer.ifBlank { unknownText }} · 1080p AVC ${stringResource(if (s.hasHardware1080pAvc) R.string.hw_card_v_supported else R.string.hw_card_v_unsupported)}",
+                        "${s.gpuRenderer.ifBlank { unknownText }} · $avcLabel",
                     )
                     HardwareKvRow(
                         stringResource(R.string.hw_card_k_screen),

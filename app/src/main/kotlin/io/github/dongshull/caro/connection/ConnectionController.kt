@@ -380,7 +380,11 @@ class ConnectionController(context: Context) {
         val fullScreen = settings.fullScreen
         val display = try {
             val raw = DisplayPlan.resolve(DisplayArea.screenFor(app, fullScreen), ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
-            DisplayPlan.capByTier(raw, io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier)
+            DisplayPlan.capByTier(
+                raw,
+                io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
+                io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
+            )
         } catch (e: IllegalArgumentException) {
             return block(Notice.StartFailed("屏幕参数不对：${e.message}"))
         }
@@ -403,6 +407,7 @@ class ConnectionController(context: Context) {
                 display = DisplayPlan.capByTier(
                     display.withClarity(clarity),
                     io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
+                    io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
                 ),
                 authEnvelopeVersion = identity.authEnvelopeVersion,
                 trustStore = trustStore,
@@ -506,6 +511,7 @@ class ConnectionController(context: Context) {
         val bitrateController = CongestionBitrateController(
             config.display.bitrate ?: CongestionBitrateController.DEFAULT_FULL_BITRATE_BPS,
         )
+        val performanceCalibrator = io.github.dongshull.caro.platform.device.VideoPerformanceCalibrator()
         val videoActivity = io.github.dongshull.caro.platform.media.VideoActivityDetector()
 
         /** 统一把任务投到当前真正在跑的协议执行器（TUN → runner，免 VPN → usbRunner）。 */
@@ -630,6 +636,24 @@ class ConnectionController(context: Context) {
                 bitrateBps = current.bitrateController.currentBitrateBps,
                 linkSummary = "有线 USB",
             )
+            current.performanceCalibrator.onStats(
+                width = stats.width,
+                height = stats.height,
+                inputFps = stats.inputFps,
+                decodedFps = stats.decodedFps,
+                droppedInWindow = stats.dropped,
+                avgDecodeLatencyMs = stats.avgDecodeLatencyMs,
+                maxDecodeLatencyMs = stats.maxDecodeLatencyMs,
+                waitingForInput = stats.waitingForInput,
+                maxArrivalJitterMs = stats.maxArrivalJitterMs,
+                panoramaActive = panoActive,
+            )?.let { verdict ->
+                io.github.dongshull.caro.device.DeviceProfile.recordRuntimeCalibration(
+                    app,
+                    verdict.calibration,
+                    verdict.reason,
+                )
+            }
             val targetBitrate = decision.targetBitrateBps ?: return
             Log.i(TAG, "[$attemptId] ${decision.reason}")
             current.post {

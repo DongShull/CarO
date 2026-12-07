@@ -119,15 +119,34 @@ class DisplayPlanTest {
         assertEquals(60, low.gop)
         assertEquals(4_000_000, low.bitrate)
 
-        val mid = DisplayPlan.capByTier(raw, PerformanceTier.MID)
-        assertEquals(1920 to 1080, mid.width to mid.height)
-        assertEquals(30, mid.fps)
-        assertEquals(8_000_000, mid.bitrate)
+        // 0.3.53：MID 档默认允许 60fps（码率仍控 8Mbps，配合丢帧动态降码率）；硬解不支持或实测过载时 allow60Fps=false 封顶 30fps。
+        val mid60 = DisplayPlan.capByTier(raw, PerformanceTier.MID, allow60Fps = true)
+        assertEquals(1920 to 1080, mid60.width to mid60.height)
+        assertEquals(60, mid60.fps)
+        assertEquals(120, mid60.gop)
+        assertEquals(8_000_000, mid60.bitrate)
+
+        val mid30 = DisplayPlan.capByTier(raw, PerformanceTier.MID, allow60Fps = false)
+        assertEquals(1920 to 1080, mid30.width to mid30.height)
+        assertEquals(30, mid30.fps)
+        assertEquals(60, mid30.gop)
+        assertEquals(8_000_000, mid30.bitrate)
 
         val high = DisplayPlan.capByTier(raw, PerformanceTier.HIGH)
         assertEquals(1920 to 1080, high.width to high.height)
         assertEquals(60, high.fps)
         assertEquals(12_000_000, high.bitrate)
+
+        // 实车 1920x990@60Hz（比亚迪 DiLink 3.0）：HIGH / MID(allow60Fps=true) 均完整协商 1920x990@60
+        val dilink = DisplayPlan.resolve(
+            ScreenSpec(width = 1920, height = 990, densityDpi = 240, autoFps = 60),
+            ResolutionChoice.Auto,
+            fpsSetting = 0,
+        )
+        val dilinkHigh = DisplayPlan.capByTier(dilink, PerformanceTier.HIGH, allow60Fps = true)
+        assertEquals(1920 to 990, dilinkHigh.width to dilinkHigh.height)
+        assertEquals(60, dilinkHigh.fps)
+        assertEquals(120, dilinkHigh.gop)
 
         // HIGH 档未显式设清晰度码率时保持 null（由手机自行决定）；MID/LOW 档注入档位封顶码率。
         val noBitrate = DisplayPlan.resolve(screen, ResolutionChoice.Auto, fpsSetting = 60)

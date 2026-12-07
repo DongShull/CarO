@@ -17,6 +17,23 @@ class AppSettings(context: Context) {
         get() = prefs.getInt(KEY_FPS, 0).coerceAtLeast(0)
         set(value) = prefs.edit { putInt(KEY_FPS, value.coerceAtLeast(0)) }
 
+    /**
+     * 用户手动覆盖的投屏画质档位（0.3.53 改进 1）：
+     * - `null`（默认）：自动按车机硬件与投屏实测能力校准判档；
+     * - `HIGH` / `MID` / `LOW`：手动固定档位，跳过自动压档逻辑。
+     */
+    var performanceTierOverride: io.github.dongshull.caro.platform.device.PerformanceTier?
+        get() = io.github.dongshull.caro.platform.device.PerformanceTier.fromNameOrNull(
+            prefs.getString(KEY_PERFORMANCE_TIER_OVERRIDE, null),
+        )
+        set(value) = prefs.edit {
+            if (value == null) {
+                remove(KEY_PERFORMANCE_TIER_OVERRIDE)
+            } else {
+                putString(KEY_PERFORMANCE_TIER_OVERRIDE, value.name)
+            }
+        }
+
     /** 「界面大小」：声明给手机的 DPI 按这个百分比缩小，只认设置页列出的档位，别的值按默认。下次连接生效。 */
     var uiScalePercent: Int
         get() = prefs.getInt(KEY_UI_SCALE, DisplayPlan.DEFAULT_UI_SCALE).takeIf { it in DisplayPlan.UI_SCALE_CHOICES }
@@ -256,6 +273,7 @@ class AppSettings(context: Context) {
         private const val KEY_PROTOCOL_MODE = "protocol_mode"
         private const val KEY_PROJECTION_WIFI_BAND = "projection_wifi_band"
         private const val KEY_FPS = "fps"
+        private const val KEY_PERFORMANCE_TIER_OVERRIDE = "performance_tier_override"
         private const val KEY_UI_SCALE = "ui_scale_percent"
         private const val KEY_MANUAL_BT = "manual_bluetooth_address"
         private const val KEY_AUTO_BT = "auto_bluetooth_address"

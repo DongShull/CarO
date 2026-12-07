@@ -336,6 +336,7 @@ class MainActivity : ComponentActivity() {
             DisplayPlan.capByTier(
                 DisplayPlan.resolve(screenSpec, ResolutionChoice.Auto, settings.fps, settings.uiScalePercent),
                 ActiveDeviceTier.hardwareTier,
+                ActiveDeviceTier.allow60Fps,
             )
         } catch (_: IllegalArgumentException) {
             null

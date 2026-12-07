@@ -11,6 +11,9 @@ import androidx.compose.ui.res.stringResource
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.connection.ScreenSpec
+import io.github.dongshull.caro.device.DeviceProfile
+import io.github.dongshull.caro.device.LocalDeviceProfile
+import io.github.dongshull.caro.platform.device.PerformanceTier
 import io.github.dongshull.caro.settings.AppSettings
 
 /**
@@ -27,6 +30,7 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
     SettingsGroup(stringResource(R.string.settings_group_picture)) {
         UiScaleSetting(settings)
         ClaritySettingsSection()
+        PerformanceTierSetting(settings)
         FullScreenSetting(settings)
         ExpandableAdvancedSection(
             title = stringResource(R.string.settings_picture_advanced_title),
@@ -41,6 +45,39 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
                 settings.dynamicLauncherIcon = it
             }
         }
+    }
+}
+
+/** 投屏画质档位：自动（硬件+投屏实测校准）或手动覆盖高/中/低档。 */
+@Composable
+internal fun PerformanceTierSetting(settings: AppSettings) {
+    val context = LocalContext.current
+    val profile = LocalDeviceProfile.current
+    var overrideTier by remember(profile.manualTierOverride) {
+        mutableStateOf(profile.manualTierOverride ?: settings.performanceTierOverride)
+    }
+    val values: List<PerformanceTier?> = listOf(null, PerformanceTier.HIGH, PerformanceTier.MID, PerformanceTier.LOW)
+    val selectedOverride = overrideTier
+    val summary = if (selectedOverride == null) {
+        stringResource(R.string.settings_perf_tier_summary_auto, profile.autoTier.label, profile.effectiveMaxFps)
+    } else {
+        stringResource(R.string.settings_perf_tier_summary_manual, selectedOverride.label, profile.effectiveMaxFps)
+    }
+    ChoiceRow(
+        title = stringResource(R.string.settings_perf_tier_title),
+        summary = summary,
+        options = listOf(
+            stringResource(R.string.settings_perf_tier_opt_auto),
+            stringResource(R.string.settings_perf_tier_opt_high),
+            stringResource(R.string.settings_perf_tier_opt_mid),
+            stringResource(R.string.settings_perf_tier_opt_low),
+        ),
+        selected = values.indexOf(overrideTier).coerceAtLeast(0),
+        description = stringResource(R.string.settings_perf_tier_hint),
+    ) { index ->
+        val chosen = values[index]
+        overrideTier = chosen
+        DeviceProfile.applyManualTierOverride(context, chosen)
     }
 }
 

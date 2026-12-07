@@ -705,7 +705,11 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         val screenSpec = DisplayArea.screenFor(app, fullScreen)
         val display = try {
             val raw = DisplayPlan.resolve(screenSpec, ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
-            DisplayPlan.capByTier(raw, io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier)
+            DisplayPlan.capByTier(
+                raw,
+                io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
+                io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
+            )
         } catch (_: IllegalArgumentException) {
             null
         }

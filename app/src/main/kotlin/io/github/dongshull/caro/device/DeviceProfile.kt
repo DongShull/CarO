@@ -16,6 +16,7 @@ import io.github.dongshull.caro.platform.device.DeviceTierParams
 import io.github.dongshull.caro.platform.device.DynamicTierController
 import io.github.dongshull.caro.platform.device.PerformanceTier
 import io.github.dongshull.caro.platform.log.Log
+import io.github.dongshull.caro.settings.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,6 +32,12 @@ internal data class DeviceProfileSnapshot(
     val fromCache: Boolean = false,
     val hardwareTier: PerformanceTier = PerformanceTier.MID,
     val effectiveTier: PerformanceTier = PerformanceTier.MID,
+    /** 自动判档结果（不含手动覆盖），供设置页「自动（当前：X）」展示。 */
+    val autoTier: PerformanceTier = PerformanceTier.MID,
+    /** 用户手动覆盖档位（null 表示自动）。 */
+    val manualTierOverride: PerformanceTier? = null,
+    /** 是否允许协商 60fps（受硬件硬解能力、投屏实测校准与手动覆盖共同决定）。 */
+    val allow60Fps: Boolean = true,
     val memoryPressureTrimmed: Boolean = false,
     val disableHeavyGpuEffects: Boolean = false,
     val source: DeviceProfilePolicy.ClassificationSource = DeviceProfilePolicy.ClassificationSource.HEURISTIC,
@@ -42,6 +49,10 @@ internal data class DeviceProfileSnapshot(
     val hardwareParams: DeviceTierParams get() = DeviceTierParams.forTier(hardwareTier)
     val effectiveParams: DeviceTierParams get() = DeviceTierParams.forTier(effectiveTier)
 
+    /** 实际可协商的最大帧率上限（考虑 `allow60Fps` 硬件/实测门控）。 */
+    val effectiveMaxFps: Int
+        get() = if (allow60Fps) effectiveParams.maxFps else minOf(effectiveParams.maxFps, 30)
+
     /** 动效总开关：LOW 档、内存紧张降档或低端 GPU 时统一关闭呼吸/循环/重动效，换静态值。 */
     val enableUiAnimations: Boolean
         get() = effectiveParams.enableUiAnimations && !disableHeavyGpuEffects && !memoryPressureTrimmed
@@ -50,12 +61,29 @@ internal data class DeviceProfileSnapshot(
     val enableUiEffects: Boolean
         get() = effectiveParams.enableUiEffects && !disableHeavyGpuEffects
 
-    /** 首页折叠态单行摘要：`SoC msm8953 · 4核 · 2.0G`。 */
+    /** 车主易读的芯片中文名（例如 `高通骁龙 662 / SM6115（trinket）`）。 */
+    val socDisplayName: String
+        get() = DeviceProfilePolicy.formatSocDisplayName(
+            socModel = sample.socModel,
+            hardware = sample.hardware,
+            board = sample.board,
+        )
+
+    /** 带 GPU 型号的芯片完整中文名（例如 `高通骁龙 662 / SM6115（trinket，Adreno 610）`）。 */
+    val socDisplayNameWithGpu: String
+        get() = DeviceProfilePolicy.formatSocDisplayName(
+            socModel = sample.socModel,
+            hardware = sample.hardware,
+            board = sample.board,
+            gpuRenderer = sample.gpuRenderer,
+            includeGpu = true,
+        )
+
+    /** 首页折叠态单行摘要：`高通骁龙 662 / SM6115（trinket） · 8核 · 7.4G`。 */
     val compactSummary: String
         get() {
-            val chip = sample.socModel.ifBlank { sample.hardware.ifBlank { sample.board } }.ifBlank { "未知" }
             val ram = DeviceProfilePolicy.formatMemoryGb(sample.totalMemBytes)
-            return "SoC $chip · ${sample.cpuCores}核 · $ram"
+            return "$socDisplayName · ${sample.cpuCores}核 · $ram"
         }
 }
 
@@ -71,16 +99,17 @@ internal data class ProjectionTelemetry(
 internal val LocalDeviceProfile = staticCompositionLocalOf { DeviceProfileSnapshot() }
 
 /**
- * 车机设备性能画像与动态流畅度调优单例（0.3.50 DeviceProfile）：
- * - 采样在启动预热后台线程异步执行（含安全离屏 1x1 EGL14 上下文读取 `GL_RENDERER`），绝不阻塞主线程；
- * - 硬件画像按 `Build.FINGERPRINT` 持久缓存 30 天（芯片硬件不变，免重复扫 `/sys` 与创建 EGL）；
- * - 采样与判档日志写入 `CarO-DeviceProfile`，自动进入 `DiagnosticsLogPipeline` 便于排查；
- * - 接收 `CaroApp.onTrimMemory` / `onLowMemory` 与周期恢复信号，通过 [DynamicTierController] 执行「快降缓升」滞回调档，
- *   并回调活跃音频输出平滑收缩/恢复缓冲（投屏中途绝不重建视频解码器）。
+ * 车机设备性能画像与动态流畅度调优单例（0.3.50/0.3.53 实测校准版）：
+ * - 采样在启动预热后台线程异步执行（含安全离屏 1x1 EGL14 上下文读取 `GL_RENDERER` 与 `VideoCapabilities` 1080p@60 硬解探测），绝不阻塞主线程；
+ * - 硬件画像按 `Build.FINGERPRINT` + `CACHE_SCHEMA_VERSION` 持久缓存 30 天（结构升级时自动失效重采）；
+ * - 支持设置页手动档位覆盖（即时更新 UI/缓存策略，画布上限下次连接生效）与投屏实测遥测自校准（绝不中途重建解码器）；
+ * - 采样与判档日志写入 `CarO-DeviceProfile`（含中英对照芯片名），自动进入 `DiagnosticsLogPipeline` 便于排查。
  */
 internal object DeviceProfile {
     private const val TAG = "CarO-DeviceProfile"
     private const val PREFS_NAME = "caro-device-profile"
+    private const val CACHE_SCHEMA_VERSION = 2
+    private const val KEY_CACHE_VERSION = "cache_schema_version"
     private const val KEY_SAMPLED_AT = "sampled_at_ms"
     private const val KEY_FINGERPRINT = "build_fingerprint"
     private const val KEY_SOC = "soc_model"
@@ -92,9 +121,19 @@ internal object DeviceProfile {
     private const val KEY_TOTAL_MEM = "total_mem_bytes"
     private const val KEY_GPU = "gpu_renderer"
     private const val KEY_HW_1080P = "hw_1080p_avc"
+    private const val KEY_HW_1080P_60 = "hw_1080p60_avc"
+    private const val KEY_HW_1080P_MAX_FPS = "hw_1080p_max_fps"
     private const val KEY_SCREEN_W = "screen_w"
     private const val KEY_SCREEN_H = "screen_h"
     private const val KEY_REFRESH_HZ = "refresh_hz"
+    private const val KEY_RUNTIME_CALIBRATION = "runtime_calibration"
+    private const val KEY_RUNTIME_CALIBRATION_FP = "runtime_calibration_fp"
+
+    private data class HardwareCodecProbe(
+        val supports1080p: Boolean,
+        val supports1080p60: Boolean,
+        val max1080pFps: Int,
+    )
 
     private val warmed = AtomicBoolean(false)
     private val controller = DynamicTierController(hardwareTier = PerformanceTier.MID)
@@ -131,34 +170,95 @@ internal object DeviceProfile {
         dynamicListeners -= listener
     }
 
-    /** 启动预热后台线程调用：优先命中 30 天持久缓存，未命中或系统升级后执行一次全量硬件采样并落盘。 */
+    /** 启动预热后台线程调用：优先命中 30 天持久缓存（校验 schema 版本与系统指纹），否则后台全量采样并落盘。 */
     fun warmUpOnBackgroundThread(context: Context) {
         if (!warmed.compareAndSet(false, true)) return
         val app = context.applicationContext ?: context
-        val (sample, fromCache) = loadCachedSample(app)?.let { it to true } ?: run {
-            val fresh = sampleHardwareOnBackground(app)
-            saveCachedSample(app, fresh)
-            fresh to false
-        }
-        val classification = DeviceProfilePolicy.classify(sample)
-        controller.updateHardwareTier(classification.tier)
-        syncActiveTier(
+        val cached = loadCachedSample(app)
+        val fromCache = cached != null
+        val baseSample = cached ?: sampleHardwareOnBackground(app).also { saveCachedSample(app, it) }
+        val calibration = loadRuntimeCalibration(app)
+        val sample = baseSample.copy(runtimeCalibration = calibration)
+        val manualOverride = AppSettings(app).performanceTierOverride
+
+        applyClassificationLocked(
             sample = sample,
-            classification = classification,
+            manualOverride = manualOverride,
             fromCache = fromCache,
+            sampled = true,
         )
+
         val snap = _snapshot.value
+        val fpsCapNote = if (sample.hardware1080pMaxFps > 0) "，上限=${sample.hardware1080pMaxFps}fps" else ""
         Log.i(
             TAG,
             "车机性能画像就绪（${if (fromCache) "30天缓存" else "首次采样"}）：" +
-                "档位=${snap.hardwareTier.label}（来源=${snap.source.label}，评分=${snap.score}），" +
-                "SoC=${sample.socModel.ifBlank { sample.hardware }}，CPU=${sample.cpuCores}核" +
+                "档位=${snap.hardwareTier.label}（来源=${snap.source.label}，评分=${snap.score}，允许60fps=${snap.allow60Fps}），" +
+                "SoC=${snap.socDisplayNameWithGpu}，CPU=${sample.cpuCores}核" +
                 "（大核=${sample.bigCoreCount}，最高=${sample.maxCpuFreqKhz / 1000L}MHz），" +
                 "内存=${DeviceProfilePolicy.formatMemoryGb(sample.totalMemBytes)}，" +
                 "GPU=${sample.gpuRenderer.ifBlank { "未知" }}（弱GPU=${snap.disableHeavyGpuEffects}），" +
-                "1080p硬解=${sample.hasHardware1080pAvc}，屏幕=${sample.screenWidthPx}x${sample.screenHeightPx}@${sample.refreshRateHz.toInt()}Hz；" +
+                "1080p硬解=${sample.hasHardware1080pAvc}（1080p@60=${sample.hasHardware1080p60Avc}$fpsCapNote），" +
+                "实测校准=${sample.runtimeCalibration.label}，" +
+                "屏幕=${sample.screenWidthPx}x${sample.screenHeightPx}@${sample.refreshRateHz.toInt()}Hz；" +
                 "判档依据：${snap.reason}",
         )
+    }
+
+    /** 设置页切换「投屏画质档位」覆盖时即时生效（动效/首页徽章立刻更新，画布上限下次连接生效）。 */
+    @Synchronized
+    fun applyManualTierOverride(context: Context, override: PerformanceTier?) {
+        val app = context.applicationContext ?: context
+        AppSettings(app).performanceTierOverride = override
+        val cur = _snapshot.value
+        applyClassificationLocked(
+            sample = cur.sample,
+            manualOverride = override,
+            fromCache = cur.fromCache,
+            sampled = cur.sampled,
+        )
+        val updated = _snapshot.value
+        Log.i(
+            TAG,
+            "用户切换投屏画质档位：覆盖=${override?.label ?: "自动"} -> 生效档位=${updated.hardwareTier.label}" +
+                "（来源=${updated.source.label}，允许60fps=${updated.allow60Fps}）；依据：${updated.reason}",
+        )
+        notifyDynamicListeners()
+    }
+
+    /**
+     * 投屏解码实测校准回调（由 `VideoPerformanceCalibrator` 触发）：
+     * 按 `Build.FINGERPRINT` 持久化实测能力结论并刷新画像（绝不重建当前会话的视频解码器，下次连接起生效）。
+     */
+    @Synchronized
+    fun recordRuntimeCalibration(
+        context: Context,
+        calibration: DeviceProfilePolicy.RuntimeCalibration,
+        detail: String,
+    ) {
+        val cur = _snapshot.value
+        if (cur.sample.runtimeCalibration == calibration) return
+        val app = context.applicationContext ?: context
+        saveRuntimeCalibration(app, calibration)
+        val updatedSample = cur.sample.copy(runtimeCalibration = calibration)
+        val prevTier = cur.hardwareTier
+        val prevAllow60 = cur.allow60Fps
+        applyClassificationLocked(
+            sample = updatedSample,
+            manualOverride = cur.manualTierOverride,
+            fromCache = cur.fromCache,
+            sampled = cur.sampled,
+        )
+        val next = _snapshot.value
+        Log.i(
+            TAG,
+            "投屏性能实测校准已落盘：${calibration.label}（$detail）；" +
+                "基线档位 ${prevTier.label}(60fps=$prevAllow60) -> ${next.hardwareTier.label}(60fps=${next.allow60Fps})，" +
+                "来源=${next.source.label}（下次连接生效）",
+        )
+        if (prevTier != next.hardwareTier) {
+            notifyDynamicListeners()
+        }
     }
 
     /** 响应 `Application.onTrimMemory(level)`：触发运行时快速降档（丢动效、缩缓冲，不重建解码器）。 */
@@ -201,6 +301,42 @@ internal object DeviceProfile {
         }
     }
 
+    @Synchronized
+    private fun applyClassificationLocked(
+        sample: DeviceProfilePolicy.HardwareSample,
+        manualOverride: PerformanceTier?,
+        fromCache: Boolean,
+        sampled: Boolean,
+    ) {
+        val autoResult = DeviceProfilePolicy.classify(sample, manualOverride = null)
+        val effectiveResult = if (manualOverride != null) {
+            DeviceProfilePolicy.classify(sample, manualOverride = manualOverride)
+        } else {
+            autoResult
+        }
+        controller.updateHardwareTier(effectiveResult.tier)
+        ActiveDeviceTier.hardwareTier = effectiveResult.tier
+        ActiveDeviceTier.effectiveTier = controller.effectiveTier
+        ActiveDeviceTier.allow60Fps = effectiveResult.allow60Fps
+        ActiveDeviceTier.memoryPressureTrimmed = controller.memoryPressureTrimmed
+        _snapshot.value = DeviceProfileSnapshot(
+            sampled = sampled,
+            fromCache = fromCache,
+            hardwareTier = effectiveResult.tier,
+            effectiveTier = controller.effectiveTier,
+            autoTier = autoResult.tier,
+            manualTierOverride = manualOverride,
+            allow60Fps = effectiveResult.allow60Fps,
+            memoryPressureTrimmed = controller.memoryPressureTrimmed,
+            disableHeavyGpuEffects = effectiveResult.disableHeavyGpuEffects,
+            source = effectiveResult.source,
+            score = effectiveResult.score,
+            matchedChip = effectiveResult.matchedChip,
+            reason = effectiveResult.reason,
+            sample = sample,
+        )
+    }
+
     private fun publishDynamicTransition(transition: DynamicTierController.Transition) {
         ActiveDeviceTier.hardwareTier = controller.hardwareTier
         ActiveDeviceTier.effectiveTier = transition.currentTier
@@ -216,32 +352,13 @@ internal object DeviceProfile {
             "动态性能档位变更：${transition.previousTier.label} -> ${transition.currentTier.label}" +
                 "（内存收紧=${transition.memoryPressureTrimmed}）：${transition.reason}",
         )
+        notifyDynamicListeners()
+    }
+
+    private fun notifyDynamicListeners() {
         for (listener in dynamicListeners) {
             runCatching { listener() }
         }
-    }
-
-    private fun syncActiveTier(
-        sample: DeviceProfilePolicy.HardwareSample,
-        classification: DeviceProfilePolicy.ClassificationResult,
-        fromCache: Boolean,
-    ) {
-        ActiveDeviceTier.hardwareTier = classification.tier
-        ActiveDeviceTier.effectiveTier = controller.effectiveTier
-        ActiveDeviceTier.memoryPressureTrimmed = controller.memoryPressureTrimmed
-        _snapshot.value = DeviceProfileSnapshot(
-            sampled = true,
-            fromCache = fromCache,
-            hardwareTier = classification.tier,
-            effectiveTier = controller.effectiveTier,
-            memoryPressureTrimmed = controller.memoryPressureTrimmed,
-            disableHeavyGpuEffects = classification.disableHeavyGpuEffects,
-            source = classification.source,
-            score = classification.score,
-            matchedChip = classification.matchedChip,
-            reason = classification.reason,
-            sample = sample,
-        )
     }
 
     // -------------------------------------------------------------------------
@@ -259,7 +376,7 @@ internal object DeviceProfile {
         val (cores, maxFreqKhz, bigCores) = readCpuTopology()
         val totalMem = readTotalMemoryBytes(app)
         val gpuRenderer = readGlRendererOffscreen()
-        val has1080pAvc = checkHardware1080pAvcSupport()
+        val codecProbe = probeHardware1080pAvcCapability()
         val (w, h, hz) = readDisplaySpec(app)
         return DeviceProfilePolicy.HardwareSample(
             socModel = socModel,
@@ -270,11 +387,13 @@ internal object DeviceProfile {
             bigCoreCount = bigCores,
             totalMemBytes = totalMem,
             gpuRenderer = gpuRenderer,
-            hasHardware1080pAvc = has1080pAvc,
+            hasHardware1080pAvc = codecProbe.supports1080p,
             screenWidthPx = w,
             screenHeightPx = h,
             refreshRateHz = hz,
             sdkInt = Build.VERSION.SDK_INT,
+            hasHardware1080p60Avc = codecProbe.supports1080p60,
+            hardware1080pMaxFps = codecProbe.max1080pFps,
         )
     }
 
@@ -357,24 +476,41 @@ internal object DeviceProfile {
         }
     }
 
-    /** 检查设备是否具备支持 1080p 的 H.264 硬件解码器。 */
-    private fun checkHardware1080pAvcSupport(): Boolean = runCatching {
+    /** 探测设备 H.264 硬件解码器真实 1080p 与 1080p@60fps 支持能力（零解码开销，不占 OMX 实例）。 */
+    private fun probeHardware1080pAvcCapability(): HardwareCodecProbe = runCatching {
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-        list.codecInfos.any { info ->
-            if (info.isEncoder) return@any false
+        var supports1080p = false
+        var supports1080p60 = false
+        var max1080pFps = 0
+        for (info in list.codecInfos) {
+            if (info.isEncoder) continue
             val isHw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 !info.isSoftwareOnly
             } else {
                 val lower = info.name.lowercase(java.util.Locale.ROOT)
                 !lower.startsWith("omx.google.") && !lower.startsWith("c2.android.") && !lower.contains("sw")
             }
-            if (!isHw) return@any false
+            if (!isHw) continue
             val supportsAvc = info.supportedTypes.any { it.equals("video/avc", ignoreCase = true) }
-            if (!supportsAvc) return@any false
-            val caps = runCatching { info.getCapabilitiesForType("video/avc").videoCapabilities }.getOrNull()
-            caps?.isSizeSupported(1920, 1080) == true || caps?.isSizeSupported(1080, 1920) == true
+            if (!supportsAvc) continue
+            val caps = runCatching { info.getCapabilitiesForType("video/avc").videoCapabilities }.getOrNull() ?: continue
+            val landscapeOk = runCatching { caps.isSizeSupported(1920, 1080) }.getOrDefault(false)
+            val portraitOk = !landscapeOk && runCatching { caps.isSizeSupported(1080, 1920) }.getOrDefault(false)
+            if (!landscapeOk && !portraitOk) continue
+            supports1080p = true
+            val w = if (landscapeOk) 1920 else 1080
+            val h = if (landscapeOk) 1080 else 1920
+            val ok60 = runCatching { caps.areSizeAndRateSupported(w, h, 60.0) }.getOrDefault(false)
+            if (ok60) supports1080p60 = true
+            val upperFps = runCatching { caps.getSupportedFrameRatesFor(w, h).upper.toInt() }.getOrDefault(0)
+            if (upperFps > max1080pFps) max1080pFps = upperFps
         }
-    }.getOrDefault(true)
+        HardwareCodecProbe(
+            supports1080p = supports1080p,
+            supports1080p60 = supports1080p60 || max1080pFps >= 58,
+            max1080pFps = max1080pFps,
+        )
+    }.getOrDefault(HardwareCodecProbe(supports1080p = true, supports1080p60 = false, max1080pFps = 0))
 
     @Suppress("DEPRECATION")
     private fun readDisplaySpec(app: Context): Triple<Int, Int, Float> {
@@ -392,11 +528,12 @@ internal object DeviceProfile {
     }.getOrNull()
 
     // -------------------------------------------------------------------------
-    // 30 天持久缓存
+    // 30 天持久缓存（schema v2 含 1080p@60 硬解探测）与实测校准存储
     // -------------------------------------------------------------------------
 
     private fun loadCachedSample(app: Context): DeviceProfilePolicy.HardwareSample? {
         val p = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (p.getInt(KEY_CACHE_VERSION, 0) != CACHE_SCHEMA_VERSION) return null
         val sampledAt = p.getLong(KEY_SAMPLED_AT, 0L)
         if (sampledAt <= 0L) return null
         if ((System.currentTimeMillis() - sampledAt) > DeviceProfilePolicy.CACHE_TTL_MS) return null
@@ -417,11 +554,14 @@ internal object DeviceProfile {
             screenHeightPx = p.getInt(KEY_SCREEN_H, 720),
             refreshRateHz = p.getFloat(KEY_REFRESH_HZ, 60f),
             sdkInt = Build.VERSION.SDK_INT,
+            hasHardware1080p60Avc = p.getBoolean(KEY_HW_1080P_60, false),
+            hardware1080pMaxFps = p.getInt(KEY_HW_1080P_MAX_FPS, 0),
         )
     }
 
     private fun saveCachedSample(app: Context, sample: DeviceProfilePolicy.HardwareSample) {
         app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_CACHE_VERSION, CACHE_SCHEMA_VERSION)
             .putLong(KEY_SAMPLED_AT, System.currentTimeMillis())
             .putString(KEY_FINGERPRINT, Build.FINGERPRINT)
             .putString(KEY_SOC, sample.socModel)
@@ -433,9 +573,28 @@ internal object DeviceProfile {
             .putLong(KEY_TOTAL_MEM, sample.totalMemBytes)
             .putString(KEY_GPU, sample.gpuRenderer)
             .putBoolean(KEY_HW_1080P, sample.hasHardware1080pAvc)
+            .putBoolean(KEY_HW_1080P_60, sample.hasHardware1080p60Avc)
+            .putInt(KEY_HW_1080P_MAX_FPS, sample.hardware1080pMaxFps)
             .putInt(KEY_SCREEN_W, sample.screenWidthPx)
             .putInt(KEY_SCREEN_H, sample.screenHeightPx)
             .putFloat(KEY_REFRESH_HZ, sample.refreshRateHz)
+            .apply()
+    }
+
+    private fun loadRuntimeCalibration(app: Context): DeviceProfilePolicy.RuntimeCalibration {
+        val p = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (p.getString(KEY_RUNTIME_CALIBRATION_FP, null) != Build.FINGERPRINT) {
+            return DeviceProfilePolicy.RuntimeCalibration.NONE
+        }
+        return DeviceProfilePolicy.RuntimeCalibration.fromNameOrNull(
+            p.getString(KEY_RUNTIME_CALIBRATION, null),
+        ) ?: DeviceProfilePolicy.RuntimeCalibration.NONE
+    }
+
+    private fun saveRuntimeCalibration(app: Context, calibration: DeviceProfilePolicy.RuntimeCalibration) {
+        app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_RUNTIME_CALIBRATION_FP, Build.FINGERPRINT)
+            .putString(KEY_RUNTIME_CALIBRATION, calibration.name)
             .apply()
     }
 }
