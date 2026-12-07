@@ -70,7 +70,10 @@ class AdbAuthStateMachineTest {
         assertTrue("trap '' HUP" in script)
         assertTrue("70:AA:BB:CC:B3:BF|11:22:33:44:55:66" in script)
         assertTrue("grep -ivE 'DISCONNECTED|ACL_DISCONNECTED" in script)
-        assertTrue("am start -n \"\$COMP\" --ez caro_sentinel_wake true" in script)
+        assertTrue("am start -n \"\$COMP\" --ez caro_sentinel_wake true --ez from_sentinel true" in script)
+        assertTrue("BYD_ACCESSIBILITY" in script)
+        val nonBydScript = AdbBluetoothSentinelPolicy.buildScript(macs, launchBydA11yIfMissing = false)
+        assertFalse("BYD_ACCESSIBILITY" in nonBydScript)
         assertFalse("rm -rf" in script)
 
         val statusCmd = AdbBluetoothSentinelPolicy.buildStatusCheckCommand()

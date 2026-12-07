@@ -312,4 +312,10 @@
     <string name="settings_bt_auto_read_adb_off">未检测到本机网络 ADB（5555）：开启车机网络调试后可一键读取，也可点「系统设置」查看后手填。</string>
     <string name="settings_bt_auto_read_need_auth">正在请求车机 ADB 授权：请在弹窗勾选「一律允许」并点「允许」，通过后将自动填入蓝牙地址。</string>
     <string name="settings_bt_auto_read_unavailable">未从系统读取到真实蓝牙地址，可点「系统设置」查看后在上方手填。</string>
+    <!-- 0.3.54 改进 1 & 2：手动停止抑制自动重连与看门狗待人工确认提示 -->
+    <string name="home_badge_manual_stopped">已停止</string>
+    <string name="home_manual_stopped_subtitle">已手动停止，点「连接」恢复投屏</string>
+    <string name="settings_manual_stopped_banner">当前处于「已手动停止」状态，所有自动重连已暂停（跨熄火保持，点击恢复或重启 CarO 后生效）。</string>
+    <string name="settings_manual_stopped_resume">恢复自动连接</string>
+    <string name="settings_auth_banner_a11y_awaiting_manual">方向盘无障碍连续 3 次自动写回仍未绑定（BYD ROM 限制），本点火周期已暂停写回等待人工确认，点右侧前往开关一次（2 秒恢复）。</string>
 </resources>

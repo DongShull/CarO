@@ -36,11 +36,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.connection.ManualStopGuard
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.settings.MediaKeyPreferences
 import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.startup.BootStartPolicy
+import io.github.dongshull.caro.startup.PermissionWatchdogPolicy
 import io.github.dongshull.caro.wireless.WirelessPermissions
 
 /**
@@ -57,6 +60,15 @@ internal fun SettingsAuthStatusBanner(
     val context = LocalContext.current
     val compact = LocalCompact.current
     val a11yConnected by CaroWheelKeyService.connected.collectAsState()
+    val manualStop by ManualStopGuard.state.collectAsState()
+    val manualSuppressed = remember(context, manualStop.suppressed) {
+        ManualStopGuard.ensureLoaded(context).suppressed
+    }
+    val watchdogFlow = remember(context) {
+        (context.applicationContext as? CaroApp)?.permissionWatchdog?.a11yState
+    }
+    val watchdogA11yState = watchdogFlow?.collectAsState()?.value
+        ?: PermissionWatchdogPolicy.A11yWatchdogState.HEALTHY
     var refreshTick by remember { mutableIntStateOf(0) }
     var showAuthDialog by remember { mutableStateOf(false) }
 
@@ -104,7 +116,7 @@ internal fun SettingsAuthStatusBanner(
         }
     }
     val btPermsMissing = missingBtPerms.isNotEmpty()
-    val hasIssues = a11yMissing || overlayMissing || btPermsMissing
+    val hasIssues = manualSuppressed || a11yMissing || overlayMissing || btPermsMissing
 
     if (hasIssues) {
         val noPageTip = stringResource(R.string.settings_boot_no_settings_page)
@@ -134,13 +146,26 @@ internal fun SettingsAuthStatusBanner(
                 color = Palette.Warn,
             )
         }
+        if (manualSuppressed) {
+            AuthIssueRow(
+                text = stringResource(R.string.settings_manual_stopped_banner),
+                actionText = stringResource(R.string.settings_manual_stopped_resume),
+                compact = compact,
+                onClick = {
+                    ManualStopGuard.clearUserStopped(context, "设置页手动恢复自动连接")
+                    (context.applicationContext as? CaroApp)?.wirelessIfCreated?.onSettingsClosed()
+                },
+            )
+        }
         if (a11yMissing) {
             AuthIssueRow(
                 text = stringResource(
-                    if (a11yState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND) {
-                        R.string.settings_auth_banner_a11y_stale
-                    } else {
-                        R.string.settings_auth_banner_a11y_disabled
+                    when {
+                        watchdogA11yState == PermissionWatchdogPolicy.A11yWatchdogState.AWAITING_MANUAL ->
+                            R.string.settings_auth_banner_a11y_awaiting_manual
+                        a11yState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND ->
+                            R.string.settings_auth_banner_a11y_stale
+                        else -> R.string.settings_auth_banner_a11y_disabled
                     },
                 ),
                 actionText = stringResource(R.string.settings_boot_a11y_action),

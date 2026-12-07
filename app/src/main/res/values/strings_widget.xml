@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_control_name">CarO 投屏控制（2×2）</string>
+    <string name="widget_bar_name">CarO 投屏控制条（4×1）</string>
+    <string name="widget_status_idle">未连接</string>
+    <string name="widget_btn_connect">连接</string>
+    <string name="widget_subtitle_idle">点击「连接」发起投屏</string>
+    <string name="widget_badge_default_hicar">HiCar</string>
+    <string name="widget_badge_default_auto">自动</string>
+</resources>

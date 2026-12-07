@@ -63,6 +63,7 @@ class ExtensionSessionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             val app = application as? CaroApp
+            io.github.dongshull.caro.connection.ManualStopGuard.markUserStopped(this, "通知栏停止扩展投屏")
             app?.projectionRegistryIfCreated?.stopAllExtensions()
             leave()
             return START_NOT_STICKY

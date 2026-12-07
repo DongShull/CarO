@@ -88,7 +88,7 @@ internal class HiCarProjectionBackend(private val app: CaroApp) : ProjectionBack
         app.wirelessIfCreated?.yieldToOtherProtocol()
         val wired = app.connectionIfCreated
         if (wired != null && wired.state.value.phase != Phase.PROJECTING) {
-            wired.stop()
+            wired.stop(userInitiated = false)
         }
     }
 

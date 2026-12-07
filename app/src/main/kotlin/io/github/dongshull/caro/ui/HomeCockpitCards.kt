@@ -20,6 +20,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.connection.ConnectionUiState
+import io.github.dongshull.caro.connection.ManualStopGuard
 import io.github.dongshull.caro.connection.Notice
 import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.connection.Step
@@ -126,6 +129,11 @@ internal fun PrimaryCockpitCard(
                 }
             }
             else -> {
+                val context = LocalContext.current
+                val manualStop by ManualStopGuard.state.collectAsState()
+                val suppressed = remember(context, manualStop.suppressed) {
+                    ManualStopGuard.ensureLoaded(context).suppressed
+                }
                 val primaryFocus = remember { FocusRequester() }
                 val view = LocalView.current
                 LaunchedEffect(wiredOnly, plugged, identityLoaded) {
@@ -139,6 +147,9 @@ internal fun PrimaryCockpitCard(
                         CockpitIdleHero(wiredOnly, plugged)
                     },
                     body = {
+                        if (suppressed) {
+                            Line(stringResource(R.string.home_manual_stopped_subtitle), Palette.Warn)
+                        }
                         if (autoProtocolActive) {
                             Line(stringResource(R.string.protocol_mode_auto_banner), Palette.Accent)
                         }
@@ -255,6 +266,14 @@ private fun ColumnScope.ExtensionPrimaryContent(
                 )
             },
             body = {
+                val ctx = LocalContext.current
+                val manualStop by ManualStopGuard.state.collectAsState()
+                val suppressed = remember(ctx, manualStop.suppressed) {
+                    ManualStopGuard.ensureLoaded(ctx).suppressed
+                }
+                if (suppressed) {
+                    Line(stringResource(R.string.home_manual_stopped_subtitle), Palette.Warn)
+                }
                 if (autoProtocolActive) {
                     Line(stringResource(R.string.protocol_mode_auto_banner), Palette.Accent)
                 }

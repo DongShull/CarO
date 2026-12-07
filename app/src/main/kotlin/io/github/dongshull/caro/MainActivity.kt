@@ -200,6 +200,7 @@ class MainActivity : ComponentActivity() {
 
     private var lastCarUiModeNight: Boolean? = null
     private var carUiModeLive: Boolean? = null
+    private var lastVolumeHintToastAtMs: Long = 0L
 
     override fun onResume() {
         super.onResume()
@@ -262,6 +263,27 @@ class MainActivity : ComponentActivity() {
         val action = event.action
         if (action == android.view.KeyEvent.ACTION_DOWN || action == android.view.KeyEvent.ACTION_UP) {
             val down = action == android.view.KeyEvent.ACTION_DOWN
+            if (down &&
+                (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) &&
+                isAnyProjectionActive()
+            ) {
+                io.github.dongshull.caro.audio.AudioOutput.notifyUserVolumeKey()
+                val route = io.github.dongshull.caro.audio.AudioOutput.activeSoundingRoute
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastVolumeHintToastAtMs >= 1_800L) {
+                    val hintRes = when (route) {
+                        io.github.dongshull.caro.core.dmsdp.audio.AudioRoute.CALL,
+                        io.github.dongshull.caro.core.dmsdp.audio.AudioRoute.RINGTONE,
+                        -> R.string.audio_volume_key_toast_call
+                        io.github.dongshull.caro.core.dmsdp.audio.AudioRoute.NAVIGATION -> R.string.audio_volume_key_toast_nav
+                        else -> null
+                    }
+                    if (hintRes != null) {
+                        lastVolumeHintToastAtMs = now
+                        Toast.makeText(this, hintRes, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
             if (io.github.dongshull.caro.input.MediaKeys.onWindowKey(event)) return true
             if (down && event.repeatCount == 0 && !event.isPrintingKey && event.keyCode >= 80 &&
                 MediaKeyForwarder.normalizeKeyCode(event.keyCode) !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES &&
@@ -281,7 +303,10 @@ class MainActivity : ComponentActivity() {
             wireless.state.value.phase == WirelessPhase.PROJECTING ||
             (application as CaroApp).projectionRegistryIfCreated?.coordinator?.projectingBackend()?.protocol?.builtIn == false
 
-    private fun requestStartExtension(protocolId: String) {
+    private fun requestStartExtension(protocolId: String, userInitiated: Boolean = true) {
+        if (userInitiated) {
+            io.github.dongshull.caro.connection.ManualStopGuard.clearUserStopped(this, "手动启动扩展协议 $protocolId")
+        }
         val ext = registry.backend(protocolId) ?: return
         if (!ext.enabled) {
             Toast.makeText(this, getString(R.string.extensions_notice_disabled, ext.protocol.displayName), Toast.LENGTH_LONG).show()
@@ -398,6 +423,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = AppSettings(this)
+        io.github.dongshull.caro.connection.ManualStopGuard.onMainActivityLaunched(this, intent)
         syncTheme()
         HostNetworkMonitor.start(this)
         val identity = IdentityLoader.load(this)
@@ -432,7 +458,7 @@ class MainActivity : ComponentActivity() {
                                 wireless = wireless,
                                 wirelessStart = wirelessStart,
                                 registry = registry,
-                                onStartExtension = ::requestStartExtension,
+                                onStartExtension = { id -> requestStartExtension(id, userInitiated = true) },
                                 activityForeground = activityForeground,
                                 isAnyProjectionActive = ::isAnyProjectionActive,
                             )
@@ -503,6 +529,10 @@ class MainActivity : ComponentActivity() {
                 return
             }
             if (UsbDescriber.phoneMode(device) == PhoneUsbMode.NOT_A_PHONE) return
+            if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(context)) {
+                io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "界面开着时插入手机 USB")
+                return
+            }
             controller.checkPlug { real ->
                 if (real) {
                     Log.i(TAG, "界面开着时插上了手机（${UsbDescriber.summary(device)}）")
@@ -515,6 +545,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun tryAutoStartAppleWiredUsb(reason: String) {
+        if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(this)) {
+            io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, reason)
+            return
+        }
         val ext = registry.backend(io.github.dongshull.caro.multidevice.MultiDeviceLogic.PROTOCOL_CARPLAY) ?: return
         if (!ext.enabled || !ext.credentialsReady) return
         if (registry.hasActiveHiCar()) {
@@ -524,18 +558,28 @@ class MainActivity : ComponentActivity() {
         if (ext.state.isActive) return
         Log.i(TAG, "$reason：自动切至有线 USB 并启动 ${ext.protocol.displayName}")
         registry.selectExtensionMode(ext.protocol.id, "wired_usb")
-        requestStartExtension(ext.protocol.id)
+        requestStartExtension(ext.protocol.id, userInitiated = false)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        io.github.dongshull.caro.connection.ManualStopGuard.onMainActivityLaunched(this, intent)
         handleLaunch(intent)
     }
 
     private fun handleLaunch(intent: Intent?) {
         val caroApp = application as CaroApp
+        if (intent?.getBooleanExtra(io.github.dongshull.caro.connection.ManualStopPolicy.EXTRA_WIDGET_CONNECT, false) == true) {
+            intent.removeExtra(io.github.dongshull.caro.connection.ManualStopPolicy.EXTRA_WIDGET_CONNECT)
+            handleWidgetConnectLaunch()
+            return
+        }
         if (BootStart.isBootLaunch(intent)) {
+            if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(this)) {
+                io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "开机自动打开")
+                return
+            }
             val md = caroApp.multiDevice.state.value
             if (md.enabled && md.enabledProfiles.isNotEmpty()) {
                 Log.i(TAG, "开机自动打开：已开启多手机优先级（${md.enabledProfiles.size} 台设备），按优先级自动连接")
@@ -547,7 +591,7 @@ class MainActivity : ComponentActivity() {
                 val ext = registry.backend(defaultProto)
                 if (ext != null && ext.enabled && ext.credentialsReady) {
                     Log.i(TAG, "开机自动打开：默认协议为 ${ext.protocol.displayName}，自动开始连接")
-                    requestStartExtension(ext.protocol.id)
+                    requestStartExtension(ext.protocol.id, userInitiated = false)
                     return
                 }
             }
@@ -580,10 +624,38 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun handleWidgetConnectLaunch() {
+        val defaultProto = settings.defaultProtocolId
+        if (settings.protocolMode == AppSettings.PROTOCOL_MODE_CARPLAY ||
+            (settings.protocolMode != AppSettings.PROTOCOL_MODE_AUTO && defaultProto != io.github.dongshull.caro.multidevice.MultiDeviceLogic.PROTOCOL_HICAR)
+        ) {
+            val targetId = if (settings.protocolMode == AppSettings.PROTOCOL_MODE_CARPLAY) {
+                io.github.dongshull.caro.multidevice.MultiDeviceLogic.PROTOCOL_CARPLAY
+            } else {
+                defaultProto
+            }
+            val ext = registry.backend(targetId)
+            if (ext != null && ext.enabled && ext.credentialsReady) {
+                requestStartExtension(ext.protocol.id, userInitiated = true)
+                return
+            }
+        }
+        val wp = io.github.dongshull.caro.settings.WirelessPreferences(this)
+        if (wp.wiredOnly || controller.phonePlugged()) {
+            requestStart(StartKind.START)
+        } else {
+            wirelessStart.start()
+        }
+    }
+
     private fun handleUsbAttach(intent: Intent?) {
         if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
         // 任务最初是插线拉起的话，从「最近任务」重开时系统会把那次的 Intent 再给一遍，那不是插线。
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(this)) {
+            io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "USB 设备接入拉起")
+            return
+        }
         @Suppress("DEPRECATION")
         val usbDev = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
         if (usbDev?.vendorId == APPLE_USB_VENDOR_ID) {
@@ -785,9 +857,9 @@ private fun AppRoot(
             switchingProtocolMessage = context.getString(R.string.protocol_switching_msg, targetLabel)
             activeSwitchJob = switchScope.launch {
                 try {
-                    // 1. 停止当前正在运行或等待中的全部协议会话
-                    controller.stop()
-                    wireless.stop()
+                    // 1. 停止当前正在运行或等待中的全部协议会话（协议切换内部让出，不置位手动停止抑制）
+                    controller.stop(userInitiated = false)
+                    wireless.stop(userInitiated = false)
                     for (ext in enabledExtensions) {
                         if (ext.state.isActive) {
                             registry.stopExtension(ext.protocol.id)
@@ -989,7 +1061,7 @@ private fun AppRoot(
                     wirelessStart.start()
                 }
             },
-            onStop = wireless::stop,
+            onStop = { wireless.stop(userInitiated = true) },
             onShowProjection = {
                 if (wirelessProjecting) {
                     projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
@@ -1023,6 +1095,7 @@ private fun AppRoot(
             onStart = onStartExtension,
             onStop = { id ->
                 Log.i("CarO-App", "手动停止扩展协议：$id")
+                io.github.dongshull.caro.connection.ManualStopGuard.markUserStopped(context, "手动停止扩展协议 $id")
                 registry.stopExtension(id)
             },
             onShowProjection = { id ->
@@ -1108,7 +1181,13 @@ private fun AppRoot(
                     onInput = extBackend::sendInput,
                     onSurfaceChanged = extBackend::attachSurface,
                     onBackHome = { screen = Screen.HOME },
-                    onStopProjection = { registry.stopExtension(projectionProtocolId) },
+                    onStopProjection = {
+                        io.github.dongshull.caro.connection.ManualStopGuard.markUserStopped(
+                            context,
+                            "投屏页手动停止扩展协议 $projectionProtocolId",
+                        )
+                        registry.stopExtension(projectionProtocolId)
+                    },
                 )
             }
         } else if (projectionWireless) {
@@ -1120,7 +1199,7 @@ private fun AppRoot(
                 touchResets = wTouchResets,
                 onInput = { wireless.sendInput(it.toHiSightInput()) },
                 onBackHome = { screen = Screen.HOME },
-                onStopProjection = wireless::stop,
+                onStopProjection = { wireless.stop(userInitiated = true) },
             )
         } else {
             val decoder by controller.decoder.collectAsState()
@@ -1131,7 +1210,7 @@ private fun AppRoot(
                 touchResets = touchResets,
                 onInput = { controller.sendInput(it.toHiSightInput()) },
                 onBackHome = { screen = Screen.HOME },
-                onStopProjection = controller::stop,
+                onStopProjection = { controller.stop(userInitiated = true) },
             )
         }
     }

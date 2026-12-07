@@ -21,6 +21,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbManager
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.IdentityLoader
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.connection.ConnectionUiState
+import io.github.dongshull.caro.connection.ManualStopGuard
 import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.projection.ExtensionUiSnapshot
 import io.github.dongshull.caro.projection.HiCarProjectionBackend
@@ -322,7 +324,14 @@ private fun HomeTopBar(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val (badgeText, badgeTone) = if (activeExt != null) {
+    val context = LocalContext.current
+    val manualStopState by ManualStopGuard.state.collectAsState()
+    val manualStopped = remember(context, manualStopState.suppressed) {
+        ManualStopGuard.ensureLoaded(context).suppressed
+    }
+    val (badgeText, badgeTone) = if (!isSessionActive && manualStopped) {
+        stringResource(R.string.home_badge_manual_stopped) to BadgeTone.WARN
+    } else if (activeExt != null) {
         extensionStatusBadge(activeExt)
     } else {
         topStatusBadge(wired, wireless, wiredOnly)

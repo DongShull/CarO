@@ -296,6 +296,39 @@
             android:name=".update.ApkInstallReceiver"
             android:exported="false" />
 
+        <!-- 0.3.54 改进 3：CarO 桌面小组件（2×2 基础控制卡，RemoteViews + 广播 PendingIntent 唤醒进程）。 -->
+        <receiver
+            android:name=".widget.CaroControlWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_control_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="io.github.dongshull.caro.widget.CONNECT" />
+                <action android:name="io.github.dongshull.caro.widget.STOP" />
+                <action android:name="io.github.dongshull.caro.widget.REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_caro_control_info" />
+        </receiver>
+
+        <!-- 0.3.54 改进 3：CarO 桌面小组件（4×1 横条控制卡，含协议切换与连接/停止按钮）。 -->
+        <receiver
+            android:name=".widget.CaroBarWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_bar_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="io.github.dongshull.caro.widget.CONNECT" />
+                <action android:name="io.github.dongshull.caro.widget.STOP" />
+                <action android:name="io.github.dongshull.caro.widget.SWITCH_PROTOCOL" />
+                <action android:name="io.github.dongshull.caro.widget.REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_caro_bar_info" />
+        </receiver>
+
         <!-- 仅开放应用私有 cache/updates/ 目录给系统包安装器做版本覆盖安装。 -->
         <provider
             android:name="androidx.core.content.FileProvider"

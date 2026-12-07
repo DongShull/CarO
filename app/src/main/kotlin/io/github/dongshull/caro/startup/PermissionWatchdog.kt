@@ -1,10 +1,13 @@
 package io.github.dongshull.caro.startup
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.adb.AdbAuthState
 import io.github.dongshull.caro.input.AccessibilityRecoveryStore
@@ -50,6 +53,9 @@ internal class PermissionWatchdog(private val app: CaroApp) {
 
     private val _pendingPrompt = MutableStateFlow<PromptEvent?>(null)
     val pendingPrompt: StateFlow<PromptEvent?> = _pendingPrompt.asStateFlow()
+
+    private val _a11yState = MutableStateFlow(PermissionWatchdogPolicy.A11yWatchdogState.HEALTHY)
+    val a11yState: StateFlow<PermissionWatchdogPolicy.A11yWatchdogState> = _a11yState.asStateFlow()
 
     /** 启动每 5 分钟一次的周期巡检，并立即执行一次启动自查。 */
     fun start(reason: String = "应用启动") {
@@ -110,57 +116,78 @@ internal class PermissionWatchdog(private val app: CaroApp) {
             }
         }
 
-        // 2. 第一层 A：检测并自愈无障碍服务（检测到缺失 -> 持 WRITE_SECURE_SETTINGS 写回 -> 等待绑定 -> 连续 3 次失败升级引导）。
+        // 2. 第一层 A：检测并自愈无障碍服务（0.3.54 改进 2b：连续 3 次写回不绑定即收敛为「待人工确认」态，本点火周期不再循环写回刷屏）。
         var a11yEscalated = false
         val needWheelService = AccessibilityRecoveryStore.wasEverBound(app) ||
             WirelessPreferences(app).bluetoothSilentMode ||
             hasWriteSecure
+        val bootId = currentBootId()
         if (CaroWheelKeyService.isConnected) {
-            if (consecutiveA11yFailures.getAndSet(0) > 0) {
-                Log.i(TAG, "看门狗确认方向盘无障碍服务已恢复绑定，重置失败计数")
+            val prevFailures = consecutiveA11yFailures.getAndSet(0)
+            val wasPaused = loadPausedBootId() != null
+            if (wasPaused) savePausedBootId(null)
+            _a11yState.value = PermissionWatchdogPolicy.A11yWatchdogState.HEALTHY
+            if (prevFailures > 0 || wasPaused) {
+                Log.i(TAG, "看门狗确认方向盘无障碍服务已恢复绑定，重置失败计数与待人工确认状态")
             }
         } else if (needWheelService && hasWriteSecure) {
-            val listedBefore = CaroWheelKeyService.isListedEnabled(app)
-            Log.i(
-                TAG,
-                "看门狗检测到无障碍服务未绑定（$reason，列表包含=$listedBefore），准备持 WRITE_SECURE_SETTINGS 静默写回",
-            )
-            val writeResult = CaroWheelKeyService.trySelfWriteEnabledList(app, "看门狗/$reason")
-            var boundAfter = CaroWheelKeyService.isConnected
-            if (writeResult == CaroWheelKeyService.SelfWriteResult.WRITTEN && !boundAfter) {
-                // 等待系统 AccessibilityManagerService 完成 bindService（最多 4 秒，每 400ms 复查一次）。
-                val deadline = SystemClock.elapsedRealtime() + A11Y_BIND_WAIT_MS
-                while (SystemClock.elapsedRealtime() < deadline) {
-                    if (CaroWheelKeyService.isConnected) {
-                        boundAfter = true
-                        break
-                    }
-                    try {
-                        Thread.sleep(400L)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        break
+            val pausedBootId = loadPausedBootId()
+            if (PermissionWatchdogPolicy.isAwaitingManualInCurrentBoot(pausedBootId, bootId)) {
+                _a11yState.value = PermissionWatchdogPolicy.A11yWatchdogState.AWAITING_MANUAL
+                Log.d(TAG, "无障碍本点火周期已进入「待人工确认」态，跳过重复自动写回（$reason）")
+            } else {
+                if (pausedBootId != null) {
+                    // 新点火周期自动重置，再尝试一轮自愈
+                    savePausedBootId(null)
+                    consecutiveA11yFailures.set(0)
+                }
+                val listedBefore = CaroWheelKeyService.isListedEnabled(app)
+                Log.i(
+                    TAG,
+                    "看门狗检测到无障碍服务未绑定（$reason，列表包含=$listedBefore），准备持 WRITE_SECURE_SETTINGS 静默写回",
+                )
+                val writeResult = CaroWheelKeyService.trySelfWriteEnabledList(app, "看门狗/$reason")
+                var boundAfter = CaroWheelKeyService.isConnected
+                if (writeResult == CaroWheelKeyService.SelfWriteResult.WRITTEN && !boundAfter) {
+                    // 等待系统 AccessibilityManagerService 完成 bindService（最多 4 秒，每 400ms 复查一次）。
+                    val deadline = SystemClock.elapsedRealtime() + A11Y_BIND_WAIT_MS
+                    while (SystemClock.elapsedRealtime() < deadline) {
+                        if (CaroWheelKeyService.isConnected) {
+                            boundAfter = true
+                            break
+                        }
+                        try {
+                            Thread.sleep(400L)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            break
+                        }
                     }
                 }
-            }
-            val decision = PermissionWatchdogPolicy.evaluateAccessibilityOutcome(
-                previousFailureCount = consecutiveA11yFailures.get(),
-                boundAfterWrite = boundAfter,
-            )
-            consecutiveA11yFailures.set(decision.nextFailureCount)
-            if (boundAfter) {
-                Log.i(TAG, "看门狗无障碍静默写回并重新绑定成功（$reason），用户零感知自愈完成")
-            } else if (decision.shouldEscalateToGuide) {
-                a11yEscalated = true
-                Log.w(
-                    TAG,
-                    "看门狗连续 ${decision.nextFailureCount} 次无障碍写回仍未绑定（$reason），升级为 BYD/系统无障碍页人工引导",
+                val decision = PermissionWatchdogPolicy.evaluateAccessibilityOutcome(
+                    previousFailureCount = consecutiveA11yFailures.get(),
+                    boundAfterWrite = boundAfter,
                 )
-            } else {
-                Log.w(
-                    TAG,
-                    "看门狗本次无障碍写回后尚未回调绑定（第 ${decision.nextFailureCount}/${PermissionWatchdogPolicy.MAX_CONSECUTIVE_A11Y_WRITE_FAILURES} 次，$reason）",
-                )
+                consecutiveA11yFailures.set(decision.nextFailureCount)
+                if (boundAfter) {
+                    savePausedBootId(null)
+                    _a11yState.value = PermissionWatchdogPolicy.A11yWatchdogState.HEALTHY
+                    Log.i(TAG, "看门狗无障碍静默写回并重新绑定成功（$reason），用户零感知自愈完成")
+                } else if (decision.enterAwaitingManual) {
+                    a11yEscalated = true
+                    savePausedBootId(bootId)
+                    _a11yState.value = PermissionWatchdogPolicy.A11yWatchdogState.AWAITING_MANUAL
+                    Log.w(
+                        TAG,
+                        "看门狗连续 ${decision.nextFailureCount} 次无障碍写回仍未绑定（$reason），本点火周期停止自动写回并转为「待人工确认」态",
+                    )
+                } else {
+                    _a11yState.value = PermissionWatchdogPolicy.A11yWatchdogState.RETRYING
+                    Log.w(
+                        TAG,
+                        "看门狗本次无障碍写回后尚未回调绑定（第 ${decision.nextFailureCount}/${PermissionWatchdogPolicy.MAX_CONSECUTIVE_A11Y_WRITE_FAILURES} 次，$reason）",
+                    )
+                }
             }
         }
 
@@ -231,8 +258,28 @@ internal class PermissionWatchdog(private val app: CaroApp) {
     private fun hasPermission(permission: String): Boolean =
         ContextCompat.checkSelfPermission(app, permission) == PackageManager.PERMISSION_GRANTED
 
+    private fun currentBootId(): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val count = runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1)
+            if (count >= 0) return "boot_$count"
+        }
+        val approxBootBucket = (System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 120_000L
+        return "boot_epoch_$approxBootBucket"
+    }
+
+    private fun loadPausedBootId(): String? =
+        app.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE).getString(KEY_A11Y_PAUSED_BOOT_ID, null)
+
+    private fun savePausedBootId(bootId: String?) {
+        app.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE).edit {
+            if (bootId == null) remove(KEY_A11Y_PAUSED_BOOT_ID) else putString(KEY_A11Y_PAUSED_BOOT_ID, bootId)
+        }
+    }
+
     private companion object {
         const val TAG = "CarO-Watchdog"
+        const val PREFS_FILE = "caro-watchdog"
+        const val KEY_A11Y_PAUSED_BOOT_ID = "a11y_awaiting_manual_boot_id"
         const val A11Y_BIND_WAIT_MS = 4_000L
         const val ADB_HEAL_MIN_INTERVAL_MS = 5 * 60_000L
     }

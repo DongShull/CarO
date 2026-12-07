@@ -120,23 +120,39 @@ internal object PermissionWatchdogPolicy {
         return cmds.joinToString("; ")
     }
 
+    /** 无障碍看门狗本点火周期状态（0.3.54 改进 2b：连续 3 次写回不绑定则停止循环写回，转为待人工确认）。 */
+    enum class A11yWatchdogState {
+        HEALTHY,
+        RETRYING,
+        AWAITING_MANUAL,
+    }
+
     data class A11yEscalationDecision(
         val nextFailureCount: Int,
         val shouldEscalateToGuide: Boolean,
+        val enterAwaitingManual: Boolean = shouldEscalateToGuide,
     )
 
-    /** 评估无障碍自写后绑定状态：成功即清零计数；连续失败达 3 次升级为人工引导（自动拉起 BYD 无障碍页）。 */
+    /** 评估无障碍自写后绑定状态：成功即清零计数；连续失败达 3 次升级为人工引导并在本点火周期停止继续写回刷屏。 */
     fun evaluateAccessibilityOutcome(
         previousFailureCount: Int,
         boundAfterWrite: Boolean,
     ): A11yEscalationDecision {
-        if (boundAfterWrite) return A11yEscalationDecision(0, false)
+        if (boundAfterWrite) return A11yEscalationDecision(0, false, false)
         val next = previousFailureCount.coerceAtLeast(0) + 1
+        val reached = next >= MAX_CONSECUTIVE_A11Y_WRITE_FAILURES
         return A11yEscalationDecision(
             nextFailureCount = next,
-            shouldEscalateToGuide = next >= MAX_CONSECUTIVE_A11Y_WRITE_FAILURES,
+            shouldEscalateToGuide = reached,
+            enterAwaitingManual = reached,
         )
     }
+
+    /** 判定当前点火周期是否已进入「无障碍待人工确认」收敛态（同一点火周期不再循环写回；下次重启自动重置）。 */
+    fun isAwaitingManualInCurrentBoot(
+        pausedBootId: String?,
+        currentBootId: String,
+    ): Boolean = !pausedBootId.isNullOrBlank() && pausedBootId == currentBootId
 
     /** 评估第三层（运行时权限/悬浮窗）是否应弹出系统授权提示（尊重首次向导状态与防抖冷却窗口）。 */
     fun shouldEmitLayer3Prompt(

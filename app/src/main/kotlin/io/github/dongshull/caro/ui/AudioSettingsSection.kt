@@ -3,6 +3,7 @@ package io.github.dongshull.caro.ui
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -57,6 +58,7 @@ import io.github.dongshull.caro.platform.media.AudioPreview
 import io.github.dongshull.caro.platform.media.AudioStreamChoice
 import io.github.dongshull.caro.platform.media.AudioTuning
 import io.github.dongshull.caro.platform.media.AudioUsage
+import io.github.dongshull.caro.platform.media.CallVolumePolicy
 import io.github.dongshull.caro.settings.AudioPreferences
 import io.github.dongshull.caro.settings.PcmPhoneRecord
 import java.text.DateFormat
@@ -97,6 +99,21 @@ internal fun AudioSettingsSection() {
     }
     var dropBtMusic by remember { mutableStateOf(prefs.dropCarBluetoothMusic) }
     var dropBtCall by remember { mutableStateOf(prefs.dropCarBluetoothCall) }
+    val audioMgr = remember(context) { context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
+    val musicStreamMax = remember(audioMgr) {
+        runCatching { audioMgr?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 30 }.getOrDefault(30).coerceAtLeast(5)
+    }
+    val callStreamMax = remember(audioMgr) {
+        runCatching { audioMgr?.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) ?: 30 }.getOrDefault(30).coerceAtLeast(5)
+    }
+    var callVolManage by remember { mutableStateOf(prefs.callVolumeManageEnabled) }
+    var musicBaseline by remember {
+        mutableIntStateOf(CallVolumePolicy.clampBaseline(prefs.musicVolumeBaseline, musicStreamMax))
+    }
+    var callBaseline by remember {
+        mutableIntStateOf(CallVolumePolicy.clampBaseline(prefs.callVolumeBaseline, callStreamMax))
+    }
+    var rememberManualVol by remember { mutableStateOf(prefs.rememberManualVolume) }
     var delay by remember { mutableIntStateOf(prefs.delayMillis) }
     var navigationStream by remember { mutableIntStateOf(prefs.navigationStream) }
     var navigationGain by remember { mutableIntStateOf(prefs.navigationGainDb) }
@@ -143,6 +160,41 @@ internal fun AudioSettingsSection() {
         ) {
             dropBtMusic = it
             prefs.dropCarBluetoothMusic = it
+        }
+        SwitchRow(
+            title = stringResource(R.string.settings_audio_call_vol_manage),
+            summary = stringResource(R.string.settings_audio_call_vol_manage_summary),
+            checked = callVolManage,
+            description = stringResource(R.string.settings_audio_call_vol_manage_hint),
+        ) {
+            callVolManage = it
+            prefs.callVolumeManageEnabled = it
+        }
+        if (callVolManage) {
+            VolumeBaselineSliderRow(
+                title = stringResource(R.string.settings_audio_music_baseline),
+                summary = stringResource(R.string.settings_audio_music_baseline_summary, musicStreamMax),
+                value = musicBaseline,
+                max = musicStreamMax,
+                onValueChange = { musicBaseline = it },
+                onValueChangeFinished = { prefs.musicVolumeBaseline = musicBaseline },
+            )
+            VolumeBaselineSliderRow(
+                title = stringResource(R.string.settings_audio_call_baseline),
+                summary = stringResource(R.string.settings_audio_call_baseline_summary, callStreamMax),
+                value = callBaseline,
+                max = callStreamMax,
+                onValueChange = { callBaseline = it },
+                onValueChangeFinished = { prefs.callVolumeBaseline = callBaseline },
+            )
+            SwitchRow(
+                title = stringResource(R.string.settings_audio_remember_manual_vol),
+                summary = stringResource(R.string.settings_audio_remember_manual_vol_summary),
+                checked = rememberManualVol,
+            ) {
+                rememberManualVol = it
+                prefs.rememberManualVolume = it
+            }
         }
         val delays = AudioPreferences.DELAY_CHOICES
         val autoLabel = stringResource(R.string.settings_audio_stream_auto)
@@ -300,6 +352,50 @@ private fun StreamRow(
         StreamChips(selected) {
             note = null
             onSelect(it)
+        }
+    }
+}
+
+/** 音乐/通话音量基线滑条：按车机对应流实际最大格数动态校准范围，松手立即保存生效。 */
+@Composable
+private fun VolumeBaselineSliderRow(
+    title: String,
+    summary: String,
+    value: Int,
+    max: Int,
+    onValueChange: (Int) -> Unit,
+    onValueChangeFinished: () -> Unit,
+) {
+    val compact = LocalCompact.current
+    val safeMax = max.coerceAtLeast(1)
+    GroupRow {
+        RowHeader(title, help = null, summary = summary)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = if (compact) 4.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Slider(
+                value = value.coerceIn(0, safeMax).toFloat(),
+                onValueChange = { onValueChange(it.roundToInt().coerceIn(0, safeMax)) },
+                valueRange = 0f..safeMax.toFloat(),
+                steps = (safeMax - 1).coerceAtLeast(0),
+                onValueChangeFinished = onValueChangeFinished,
+                modifier = Modifier.weight(1f),
+                colors = SliderDefaults.colors(
+                    thumbColor = Palette.On,
+                    activeTrackColor = Palette.On,
+                    inactiveTrackColor = Palette.SegmentBackground,
+                ),
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = stringResource(R.string.settings_audio_baseline_value, value.coerceIn(0, safeMax)),
+                style = UiType.option(compact),
+                color = Palette.Text,
+                modifier = Modifier.widthIn(min = if (compact) 56.dp else 68.dp),
+            )
         }
     }
 }

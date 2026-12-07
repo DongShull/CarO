@@ -42,17 +42,25 @@ object WiredRoutePolicy {
     /**
      * @param mode 设置里选的方式。
      * @param vpnGranted 当前有没有 VPN 授权（[io.github.dongshull.caro.platform.net.VpnConsent.isGranted]）。
+     * @param tunUnavailableOrFailed 本设备 TUN/VPN 不可用或上次建链失败时，自动档主动回退用户态协议栈（0.3.54 改进 4）。
      */
-    fun decide(mode: WiredNetworkMode, vpnGranted: Boolean): WiredRoute = when (mode) {
+    fun decide(
+        mode: WiredNetworkMode,
+        vpnGranted: Boolean,
+        tunUnavailableOrFailed: Boolean = false,
+    ): WiredRoute = when (mode) {
         WiredNetworkMode.USER_STACK ->
             WiredRoute(userStack = true, reason = "设置里指定走用户态协议栈（不碰 VPN）")
         WiredNetworkMode.TUN ->
             WiredRoute(userStack = false, reason = "设置里指定走 TUN")
         WiredNetworkMode.AUTO ->
-            if (vpnGranted) {
-                WiredRoute(userStack = false, reason = "自动：有 VPN 授权，走 TUN")
-            } else {
-                WiredRoute(userStack = true, reason = "自动：没有 VPN 授权，降级到用户态协议栈")
+            when {
+                tunUnavailableOrFailed ->
+                    WiredRoute(userStack = true, reason = "自动：TUN/VPN 不可用或建链失败，自动回退免 VPN 用户态协议栈")
+                vpnGranted ->
+                    WiredRoute(userStack = false, reason = "自动：有 VPN 授权，走 TUN")
+                else ->
+                    WiredRoute(userStack = true, reason = "自动：没有 VPN 授权，降级到用户态协议栈")
             }
     }
 }
@@ -63,13 +71,22 @@ object WiredRoutePolicy {
 class WiredNetworkPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    /** 设置页选的方式；默认 [WiredNetworkMode.AUTO]。 */
+    /** 设置页选的方式；默认 [WiredNetworkMode.AUTO]。切档时清除自动回退记录。 */
     var mode: WiredNetworkMode
         get() = WiredNetworkMode.fromStorage(prefs.getString(KEY_MODE, null))
-        set(value) = prefs.edit { putString(KEY_MODE, value.storageValue) }
+        set(value) = prefs.edit {
+            putString(KEY_MODE, value.storageValue)
+            remove(KEY_AUTO_FALLBACK_USER_STACK)
+        }
+
+    /** 自动档下若 TUN/VPN 曾失败，记住自动回退到免 VPN 用户态协议栈（切换模式时自动清空）。 */
+    var autoFallbackToUserStack: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_FALLBACK_USER_STACK, false)
+        set(value) = prefs.edit { putBoolean(KEY_AUTO_FALLBACK_USER_STACK, value) }
 
     private companion object {
         const val FILE = "caro-wired-network"
         const val KEY_MODE = "wired_network_mode"
+        const val KEY_AUTO_FALLBACK_USER_STACK = "auto_fallback_user_stack"
     }
 }

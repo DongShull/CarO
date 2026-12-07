@@ -569,7 +569,11 @@ internal class LocalAdbManager(context: Context) {
             }
         }
 
-        val script = AdbBluetoothSentinelPolicy.buildScript(macs, packageName = pkg)
+        val script = AdbBluetoothSentinelPolicy.buildScript(
+            watchedMacs = macs,
+            packageName = pkg,
+            launchBydA11yIfMissing = io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(app),
+        )
         val encoded = Base64.encodeToString(script.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         val scriptPath = AdbBluetoothSentinelPolicy.scriptPath(pkg)
         val pidPath = AdbBluetoothSentinelPolicy.pidPath(pkg)

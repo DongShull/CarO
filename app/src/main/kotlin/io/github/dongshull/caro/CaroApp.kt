@@ -43,6 +43,7 @@ class CaroApp : Application() {
                 wirelessIfCreated?.onWiredChanged()
                 projectionRegistryIfCreated?.onHiCarChanged()
                 if (BootStart.SILENT_AVAILABLE || wirelessPrefs.bluetoothSilentMode) surfacer.onStateChanged()
+                io.github.dongshull.caro.widget.CaroWidgetUpdater.updateAll(this)
             }
         }
     }
@@ -60,7 +61,7 @@ class CaroApp : Application() {
             wiredWaitingForPhone = {
                 connectionIfCreated?.state?.value?.phase in WIRED_WAITING_PHASES && !BootStart.phonePlugged(this)
             },
-            stopWiredWaiting = { connectionIfCreated?.stop() },
+            stopWiredWaiting = { connectionIfCreated?.stop(userInitiated = false) },
             // 仅在确实插着数据线且没有其他协议（如 CarPlay）运行时才恢复有线，防止抢占当前投屏或误弹插线卡。
             resumeWiredWaiting = {
                 if (BootStart.phonePlugged(this) && projectionRegistryIfCreated?.hasActiveExtension() != true) {
@@ -73,6 +74,7 @@ class CaroApp : Application() {
             controller.addHostListener {
                 projectionRegistryIfCreated?.onHiCarChanged()
                 if (BootStart.SILENT_AVAILABLE || wirelessPrefs.bluetoothSilentMode) surfacer.onStateChanged()
+                io.github.dongshull.caro.widget.CaroWidgetUpdater.updateAll(this)
             }
         }
     }
@@ -190,6 +192,11 @@ class CaroApp : Application() {
                 "机型 ${Build.MANUFACTURER} ${Build.MODEL}，构建：${BuildConfig.BUILD_FEATURES}",
         )
         registerActivityLifecycleCallbacks(uiVisibility)
+        io.github.dongshull.caro.connection.ManualStopGuard.ensureLoaded(this)
+        io.github.dongshull.caro.connection.ManualStopGuard.addListener {
+            io.github.dongshull.caro.widget.CaroWidgetUpdater.updateAll(this)
+        }
+        io.github.dongshull.caro.widget.CaroWidgetUpdater.updateAll(this)
         // 进程级注册比亚迪方向盘挂断/复用键系统广播：即使 CarO 退到后台，HiCar 与 CarPlay 通话也能正常一键挂断。
         runCatching {
             ContextCompat.registerReceiver(

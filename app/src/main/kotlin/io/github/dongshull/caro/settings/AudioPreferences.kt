@@ -91,6 +91,29 @@ class AudioPreferences(context: Context) {
         get() = prefs.getInt(KEY_NAVIGATION_GAIN, 0).coerceIn(0, AudioTuning.MAX_NAVIGATION_GAIN_DB)
         set(value) = prefs.edit { putInt(KEY_NAVIGATION_GAIN, value.coerceIn(0, AudioTuning.MAX_NAVIGATION_GAIN_DB)) }
 
+    /**
+     * 0.3.54 改进 5：通话（微信语音/电话）与音乐动态双基线音量管理与双向平滑过渡（默认开）。
+     * 关闭后完全不干预系统音量与播放增益，保持原生默认行为。绝不影响导航播报分路。
+     */
+    var callVolumeManageEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CALL_VOL_MANAGE, true)
+        set(value) = prefs.edit { putBoolean(KEY_CALL_VOL_MANAGE, value) }
+
+    /** 音乐音量基线（默认 13，按车机实际最大格数动态钳位）：挂断后从低起点平滑爬升回此值。 */
+    var musicVolumeBaseline: Int
+        get() = prefs.getInt(KEY_MUSIC_VOL_BASELINE, io.github.dongshull.caro.platform.media.CallVolumePolicy.DEFAULT_MUSIC_BASELINE).coerceAtLeast(0)
+        set(value) = prefs.edit { putInt(KEY_MUSIC_VOL_BASELINE, value.coerceAtLeast(0)) }
+
+    /** 通话音量基线（默认 24，按车机实际最大格数动态钳位）：进入通话/微信语音时渐亮爬升至此值。 */
+    var callVolumeBaseline: Int
+        get() = prefs.getInt(KEY_CALL_VOL_BASELINE, io.github.dongshull.caro.platform.media.CallVolumePolicy.DEFAULT_CALL_BASELINE).coerceAtLeast(0)
+        set(value) = prefs.edit { putInt(KEY_CALL_VOL_BASELINE, value.coerceAtLeast(0)) }
+
+    /** 记住投屏期间在音乐/通话稳态下手动调节的系统音量并自动更新对应基线（默认开）。 */
+    var rememberManualVolume: Boolean
+        get() = prefs.getBoolean(KEY_REMEMBER_MANUAL_VOL, true)
+        set(value) = prefs.edit { putBoolean(KEY_REMEMBER_MANUAL_VOL, value) }
+
     /** 车机麦克风交给手机（打电话、语音助手）。默认开；没有录音权限时照样不声明。 */
     var micEnabled: Boolean
         get() = prefs.getBoolean(KEY_MIC_ENABLED, true)
@@ -183,6 +206,10 @@ class AudioPreferences(context: Context) {
         private const val KEY_MEDIA_STREAM = "media_stream"
         private const val KEY_NAVIGATION_STREAM = "navigation_stream"
         private const val KEY_NAVIGATION_GAIN = "navigation_gain_db"
+        private const val KEY_CALL_VOL_MANAGE = "call_volume_manage_enabled"
+        private const val KEY_MUSIC_VOL_BASELINE = "music_volume_baseline"
+        private const val KEY_CALL_VOL_BASELINE = "call_volume_baseline"
+        private const val KEY_REMEMBER_MANUAL_VOL = "remember_manual_volume"
         private const val KEY_MIC_ENABLED = "mic_enabled"
         private const val KEY_MIC_PROFILE = "debug_mic_profile"
         private const val KEY_MIC_ASKED = "mic_permission_asked"

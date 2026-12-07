@@ -35,6 +35,12 @@ internal class SilentBootWatch(
     private var done = false
 
     fun start() {
+        if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app)) {
+            io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(BootStart.TAG, "开机静默连接广播")
+            done = true
+            pending?.finish()
+            return
+        }
         val kind = if (BootStartPolicy.isFreshBoot(sinceBootMillis)) "系统刚启动" else "系统已运行 ${sinceBootMillis / 60_000} 分钟"
         route = SilentConnectPolicy.route(
             silent = true,

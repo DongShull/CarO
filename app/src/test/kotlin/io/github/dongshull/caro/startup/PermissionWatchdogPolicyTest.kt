@@ -47,10 +47,16 @@ class PermissionWatchdogPolicyTest {
         val d3 = PermissionWatchdogPolicy.evaluateAccessibilityOutcome(d2.nextFailureCount, boundAfterWrite = false)
         assertEquals(3, d3.nextFailureCount)
         assertTrue(d3.shouldEscalateToGuide)
+        assertTrue(d3.enterAwaitingManual)
+
+        assertTrue(PermissionWatchdogPolicy.isAwaitingManualInCurrentBoot("boot_12", "boot_12"))
+        assertFalse(PermissionWatchdogPolicy.isAwaitingManualInCurrentBoot("boot_12", "boot_13"))
+        assertFalse(PermissionWatchdogPolicy.isAwaitingManualInCurrentBoot(null, "boot_13"))
 
         val reset = PermissionWatchdogPolicy.evaluateAccessibilityOutcome(d3.nextFailureCount, boundAfterWrite = true)
         assertEquals(0, reset.nextFailureCount)
         assertFalse(reset.shouldEscalateToGuide)
+        assertFalse(reset.enterAwaitingManual)
     }
 
     @Test

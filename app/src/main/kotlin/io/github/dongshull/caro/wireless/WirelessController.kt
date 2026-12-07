@@ -291,6 +291,8 @@ class WirelessController(
      * （手机自己回连在断开后一段时间内不会来，车机拨号不受这个限制）。运行时权限由界面先申请好（见 [WirelessStartFlow]）。
      */
     fun start() = post {
+        io.github.dongshull.caro.connection.ManualStopGuard.clearUserStopped(app, "手动发起无线连接")
+        userStopped = false
         if (attempt != null) return@post
         cancelAutoRetry()
         cancelPendingSurfaceDial()
@@ -367,18 +369,22 @@ class WirelessController(
         }
     }
 
-    /** 「停止」：按顺序收尾。之后这次蓝牙连接里不再自动拨（手机蓝牙重新连上车机时再拨）。 */
-    fun stop() = post {
+    /** 「停止」：按顺序收尾。[userInitiated]=true 时置位持久化手动停止抑制，直至手动连接或重启 App 才恢复自动重连。 */
+    fun stop(userInitiated: Boolean = true) = post {
         cancelPendingSurfaceDial()
         cancelPendingBluetoothDial()
+        cancelAutoRetry()
         val current = attempt
         apply(WirelessSignal.StopRequested)
+        if (userInitiated) {
+            userStopped = true
+            io.github.dongshull.caro.connection.ManualStopGuard.markUserStopped(app, "手动停止无线连接")
+        }
         if (current == null) {
             releaseForeground()
             return@post
         }
-        Log.i(TAG, "用户停止第 ${current.id} 次无线连接")
-        userStopped = true
+        Log.i(TAG, "用户停止第 ${current.id} 次无线连接（手动抑制=$userInitiated）")
         current.stopReason = StopReason.USER
         current.causes.onUserStop()
         teardown(current)
@@ -386,6 +392,13 @@ class WirelessController(
 
     /** 界面回到前台（含开机自动打开）：若正在等界面出来拨号就立即接续；否则「自动连接手机」开着就拨最近连成功的那台。 */
     fun onAppForeground() = post {
+        if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app)) {
+            cancelPendingSurfaceDial()
+            cancelPendingBluetoothDial()
+            io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "界面回到前台")
+            refreshIdleStatus("用户已手动停止")
+            return@post
+        }
         if (otherProtocolActive()) {
             cancelPendingSurfaceDial()
             cancelPendingBluetoothDial()
@@ -435,6 +448,11 @@ class WirelessController(
      * 记在 [WirelessUiState.autoHold]，开机那边据此决定待命（等手机蓝牙连上时系统把本应用叫起来）还是改为打开界面。
      */
     fun onSilentBoot() = post {
+        if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app)) {
+            io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "开机静默连接")
+            refreshIdleStatus("用户已手动停止")
+            return@post
+        }
         refreshIdleStatus("开机静默连接")
     }
 
@@ -907,8 +925,12 @@ class WirelessController(
     private fun dialFromUi(why: String) {
         refreshIdleStatus(why)
         if (attempt != null || waitingForUi || pendingBluetoothDial != null || !wirelessPrefs.connectOnBluetooth || wirelessPrefs.wiredOnly || otherProtocolActive()) return
+        if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app)) {
+            io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, why)
+            return
+        }
         if (userStopped) {
-            Log.i(TAG, "点过停止，回到界面不自动拨；手机蓝牙重新连上车机时再拨（$why）")
+            io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, why)
             return
         }
         val last = wirelessPrefs.lastPhone ?: return
@@ -930,6 +952,11 @@ class WirelessController(
 
     private fun onPhoneBluetoothConnected(address: String) {
         val key = address.trim().uppercase()
+        if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app)) {
+            io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "手机蓝牙连上 ${MacText.mask(address)}")
+            finishHeldBroadcast()
+            return
+        }
         if (otherProtocolActive()) {
             Log.i(TAG, "其他投屏协议正在运行，忽略 HiCar 蓝牙自动回连（${MacText.mask(address)}）")
             return
@@ -954,6 +981,12 @@ class WirelessController(
                 val pending = pendingBluetoothDial ?: return
                 if (pending.runnable !== this) return
                 pendingBluetoothDial = null
+                if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app)) {
+                    io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "蓝牙稳定等待结束 ${MacText.mask(key)}")
+                    finishHeldBroadcast()
+                    syncHotspotStandby()
+                    return
+                }
                 if (otherProtocolActive()) {
                     Log.i(TAG, "稳定等待结束后其他投屏协议正在运行，取消 HiCar 自动回连（${MacText.mask(key)}）")
                     syncHotspotStandby()
@@ -1050,8 +1083,10 @@ class WirelessController(
             }
         }
         triggers.onBluetoothDisconnected(key)
-        // 认识的手机蓝牙断开：点过的停止只管到这次蓝牙连接为止。
-        if (userStopped && wirelessPrefs.knownPhones.any { it.trim().equals(key, ignoreCase = true) }) {
+        // 0.3.54 改进 1：蓝牙断开不再解除手动停止抑制（仅手动连接或重启 App 解除）。
+        if (!io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app) &&
+            userStopped && wirelessPrefs.knownPhones.any { it.trim().equals(key, ignoreCase = true) }
+        ) {
             userStopped = false
             refreshIdleStatus("手机蓝牙断开了")
         }
@@ -1062,6 +1097,8 @@ class WirelessController(
      * 真的拨出去了同样计入冷却和这次蓝牙连接（[ReconnectTriggers.commitDial]，在 [begin] 里记）。
      */
     fun reconnectPhone(address: String, why: String) = post {
+        io.github.dongshull.caro.connection.ManualStopGuard.clearUserStopped(app, "手动回连手机（$why）")
+        userStopped = false
         beginReconnect(address, why, preemptWired = true)
     }
 
@@ -1713,6 +1750,7 @@ class WirelessController(
                 bitrateBps = current.bitrateController.currentBitrateBps,
                 linkSummary = "无线投屏",
             )
+            io.github.dongshull.caro.widget.CaroWidgetUpdater.updateTelemetryThrottled(app)
             current.performanceCalibrator.onStats(
                 width = stats.width,
                 height = stats.height,

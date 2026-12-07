@@ -203,6 +203,7 @@ internal class ProjectionRegistry(private val app: CaroApp) {
             )
         }
         _extensions.value = list
+        io.github.dongshull.caro.widget.CaroWidgetUpdater.updateAll(app)
         val extActive = list.any { it.state.isActive }
         if (extActive != lastExtensionActive) {
             lastExtensionActive = extActive

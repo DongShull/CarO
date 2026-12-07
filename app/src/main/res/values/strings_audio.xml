@@ -52,4 +52,18 @@
     <string name="settings_audio_low_latency">低延迟输出（默认开）</string>
     <string name="settings_audio_low_latency_hint">安卓 8.0 起向系统要低延迟的输出路径；关掉就走普通的媒体输出，用来对比延迟。更低的安卓版本上没有这一项，开关不起作用。</string>
     <string name="settings_audio_transport_udp">UDP（只看手机的反应：手机侧已知建不起发送端，车机这边也不收 UDP 包）</string>
+
+    <!-- 0.3.54 改进 5：通话/音乐动态双基线音量管理与音量键反馈 -->
+    <string name="settings_audio_call_vol_manage">通话音量基线与平滑过渡</string>
+    <string name="settings_audio_call_vol_manage_summary">来电渐亮、挂断先落低起点再平滑回音乐基线，防音爆且不影响导航</string>
+    <string name="settings_audio_call_vol_manage_hint">媒体播放自动回到的音量档；通话（微信语音/电话）自动切到的音量档。按自己听感调节，挂断后先落到低起点再平滑爬升回到音乐基线，避免音爆；爬升中按音量键立即交还控制权。导航播报维持原样不受影响。</string>
+    <string name="settings_audio_music_baseline">音乐音量基线</string>
+    <string name="settings_audio_music_baseline_summary">挂断后自动平滑回到的音乐音量（0 ～ %1$d 格）</string>
+    <string name="settings_audio_call_baseline">通话音量基线</string>
+    <string name="settings_audio_call_baseline_summary">微信语音/来电自动补偿并渐亮到的通话音量（0 ～ %1$d 格）</string>
+    <string name="settings_audio_baseline_value">%1$d 格</string>
+    <string name="settings_audio_remember_manual_vol">记住我手动调节的音量</string>
+    <string name="settings_audio_remember_manual_vol_summary">投屏期间手动调节音乐或通话音量后自动写回对应基线</string>
+    <string name="audio_volume_key_toast_call">正在调节通话音量</string>
+    <string name="audio_volume_key_toast_nav">正在调节导航音量</string>
 </resources>

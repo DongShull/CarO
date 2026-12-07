@@ -95,6 +95,18 @@ internal class AudioOutput(
     /** 焦点决定的各用途音量（新建的播放器也照这个设）。 */
     private val volumes = EnumMap<AudioUsage, Float>(AudioUsage::class.java)
 
+    /** 0.3.54 改进 5：通话/音乐双向渐进爬升的增益乘子（仅覆盖 MEDIA 与 CALL，绝不触碰 NAVIGATION）。 */
+    private val rampGains = EnumMap<AudioUsage, Float>(AudioUsage::class.java)
+
+    /** 0.3.54 改进 5：四层动态双基线音量与双向平滑爬升管理器。 */
+    private val callVolumeManager = CallVolumeManager(app, attemptId) { usage, gain ->
+        synchronized(lock) {
+            if (closed) return@CallVolumeManager
+            rampGains[usage] = gain.coerceIn(0f, 1f)
+            applyEffectiveVolumeLocked(usage)
+        }
+    }
+
     /** 最近一次收到控制连接上的声音的时间（elapsedRealtime）；在 [lock] 里读写。 */
     private var lastControlAudioAt = Long.MIN_VALUE / 2
 
@@ -117,6 +129,8 @@ internal class AudioOutput(
     init {
         // 必须在 streams / videoActive / closed 等全部成员初始化完成后再注册动态档位监听，避免并发初始化竞态 NPE。
         io.github.dongshull.caro.device.DeviceProfile.addDynamicTierListener(dynamicTierListener)
+        activeInstance = this
+        callVolumeManager.onSessionStart()
     }
 
     /**
@@ -170,6 +184,7 @@ internal class AudioOutput(
         fun sound(on: Boolean) {
             if (on == sounding || (on && finished)) return
             sounding = on
+            updateActiveSoundingRoute(key.route, on)
             val controller = focusController() ?: return
             if (on) controller.soundStarted(usage) else controller.soundStopped(usage)
         }
@@ -230,23 +245,25 @@ internal class AudioOutput(
     }
 
     override fun onAudioPacket(packet: AudioPacket) {
-        val (staleList, statsLine) = deliver(packet)
+        val (staleList, statsLine, enteredCallRoute) = deliver(packet)
         statsLine?.let { Log.i(TAG, it) }
+        enteredCallRoute?.let { callVolumeManager.onCallEntering(it, "首次收到${it.label}音频包") }
         if (staleList != null) {
             for (stale in staleList) stale.finish()
         }
     }
 
-    /** 在 [lock] 里找到（或建好）这一路、送进播放器；若有被替换/清理的旧播放器或统计日志，返回给调用方在锁外处理。 */
-    private fun deliver(packet: AudioPacket): Pair<List<Stream>?, String?> {
+    /** 在 [lock] 里找到（或建好）这一路、送进播放器；若有被替换/清理的旧播放器、统计日志或通话进入事件，返回给调用方在锁外处理（严防锁序反转）。 */
+    private fun deliver(packet: AudioPacket): Triple<List<Stream>?, String?, AudioRoute?> {
         var stale: MutableList<Stream>? = null
         var statsLine: String? = null
+        var enteredCallRoute: AudioRoute? = null
         synchronized(lock) {
-            if (closed) return null to null
+            if (closed) return Triple(null, null, null)
             if (!packet.playable) {
                 muted++
                 if (muted == 1L) Log.w(TAG, "[$attemptId] 载荷不像声音（多半还有一层没解开），静音不放；看分帧识别的日志和抓包")
-                return null to null
+                return Triple(null, null, null)
             }
             // 挂断后手机还可能继续往通话/铃声那一路送数据：不再建播放器，免得车机一直当成在通话静音。
             if (callPhase == PhoneCallPhase.IDLE &&
@@ -256,7 +273,7 @@ internal class AudioOutput(
                 if (droppedCallPackets == 1L) {
                     Log.i(TAG, "[$attemptId] 挂断后${packet.route.label}那一路还在送数据，不再播放")
                 }
-                return null to null
+                return Triple(null, null, null)
             }
             val info = packet.stream
             val control = info.dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID)
@@ -282,7 +299,7 @@ internal class AudioOutput(
                             if (dup.isEmpty()) "（累计在统计里）" else "（关掉控制连接的 ${dup.size} 个播放器）",
                     )
                 }
-                return stale to null
+                return Triple(stale, null, null)
             }
             val expectedEncoding = encodingOf(packet.codec)
             var stream = matchFastStream(info.dataSessionId, packet.lane)
@@ -305,7 +322,10 @@ internal class AudioOutput(
                 val created = streamFor(packet, expectedEncoding, now) { old ->
                     (stale ?: ArrayList<Stream>(1).also { stale = it }).add(old)
                 }
-                if (created == null) return stale to null
+                if (created == null) return Triple(stale, null, null)
+                if (created.usage == AudioUsage.CALL || created.usage == AudioUsage.RINGTONE) {
+                    enteredCallRoute = packet.route
+                }
                 stream = created
             }
             val target = stream.player
@@ -327,13 +347,18 @@ internal class AudioOutput(
                     recordHealthSummary(target, videoActive)
                 }
             }
-            return stale to statsLine
+            return Triple(stale, statsLine, enteredCallRoute)
         }
     }
 
     /** 连接结束：停掉播放、放掉焦点、写完抓包。只在调度线程上调用（执行器已经停了，不会再有回调）。 */
     override fun close() {
         io.github.dongshull.caro.device.DeviceProfile.removeDynamicTierListener(dynamicTierListener)
+        if (activeInstance === this) {
+            activeInstance = null
+            activeSoundingRoute = null
+        }
+        callVolumeManager.close()
         val all = synchronized(lock) {
             if (closed) return
             closed = true
@@ -368,7 +393,7 @@ internal class AudioOutput(
         override fun onVolume(usage: AudioUsage, volume: Float) {
             synchronized(lock) {
                 volumes[usage] = volume
-                for (stream in streams.values) if (stream.usage == usage) stream.player.setVolume(volume)
+                applyEffectiveVolumeLocked(usage)
             }
         }
 
@@ -407,13 +432,23 @@ internal class AudioOutput(
         }
         val controller = focusController() ?: return
         when (message.action) {
-            PhoneAudioFocus.Action.REQUEST ->
+            PhoneAudioFocus.Action.REQUEST -> {
+                if (usage == AudioUsage.CALL || usage == AudioUsage.RINGTONE) {
+                    callVolumeManager.onCallEntering(route ?: AudioRoute.CALL, "手机申请通话焦点")
+                }
                 controller.phoneRequested(usage, AudioFocusPolicy.Gain.ofPhoneFocusType(message.focusType))
+            }
             PhoneAudioFocus.Action.ABANDON -> {
+                if (usage == AudioUsage.CALL || usage == AudioUsage.RINGTONE) {
+                    callVolumeManager.onCallEnded("手机放弃通话焦点（focusType=${message.focusType}）")
+                }
                 val transientOnly = !message.split && usage == AudioUsage.MEDIA && route != null && route != AudioRoute.MEDIA
                 controller.phoneAbandoned(usage, transientOnly = transientOnly)
             }
-            PhoneAudioFocus.Action.ABANDON_ALL -> controller.phoneAbandonedAll()
+            PhoneAudioFocus.Action.ABANDON_ALL -> {
+                callVolumeManager.onCallEnded("手机放弃全部音频焦点")
+                controller.phoneAbandonedAll()
+            }
             PhoneAudioFocus.Action.POLICY, PhoneAudioFocus.Action.OTHER -> Unit
         }
     }
@@ -440,18 +475,29 @@ internal class AudioOutput(
             callPhase = phase ?: callPhase
             if (phase != PhoneCallPhase.IDLE) {
                 droppedCallPackets = 0L
-                return
+                null
+            } else {
+                val matched = streams.entries.filter {
+                    it.value.key.route == AudioRoute.CALL || it.value.key.route == AudioRoute.RINGTONE
+                }
+                for ((k, s) in matched) {
+                    streams.remove(k)
+                    clearFastStream(s)
+                }
+                matched.map { it.value }
             }
-            val matched = streams.entries.filter {
-                it.value.key.route == AudioRoute.CALL || it.value.key.route == AudioRoute.RINGTONE
-            }
-            for ((k, s) in matched) {
-                streams.remove(k)
-                clearFastStream(s)
-            }
-            matched.map { it.value }
         }
-        for (stream in stale) {
+        if (phase == PhoneCallPhase.ACTIVE || phase == PhoneCallPhase.RINGING) {
+            callVolumeManager.onCallEntering(
+                if (phase == PhoneCallPhase.RINGING) AudioRoute.RINGTONE else AudioRoute.CALL,
+                "手机通话状态=${phase.name}",
+            )
+            return
+        }
+        if (phase == PhoneCallPhase.IDLE) {
+            callVolumeManager.onCallEnded("手机通话状态挂断")
+        }
+        for (stream in stale.orEmpty()) {
             Log.i(TAG, "[$attemptId] 挂断，关掉${stream.label()}")
             stream.finish()
         }
@@ -528,7 +574,12 @@ internal class AudioOutput(
             else -> tuning
         }
         stream.player = AudioPlayer(format, stream, effectiveTuning, usage, effectiveTuning.gainFor(usage))
-        volumes[usage]?.let { stream.player.setVolume(it) }
+        val focusVol = volumes[usage] ?: 1f
+        val rampVol = rampGains[usage] ?: callVolumeManager.currentGainFor(usage)
+        val combinedVol = (focusVol * rampVol).coerceIn(0f, 1f)
+        if (combinedVol != 1f || volumes.containsKey(usage)) {
+            stream.player.setVolume(combinedVol)
+        }
         streams[laneKey] = stream
         promoteFastStream(stream)
         Log.i(
@@ -554,14 +605,68 @@ internal class AudioOutput(
             }
             gone.map { it.value }
         }
+        var stoppedCall = false
         for (stream in stopped) {
+            if (stream.usage == AudioUsage.CALL || stream.usage == AudioUsage.RINGTONE) {
+                stoppedCall = true
+            }
             stream.finish()
             Log.i(TAG, "[$attemptId] 关播放器：${stream.label()}，$why")
         }
+        if (stoppedCall) {
+            val anyCallLeft = synchronized(lock) {
+                streams.values.any { it.usage == AudioUsage.CALL || it.usage == AudioUsage.RINGTONE }
+            }
+            if (!anyCallLeft) {
+                callVolumeManager.onCallEnded("通话音频数据会话结束（$why）")
+            }
+        }
+    }
+
+    /** 必须在持有 [lock] 时调用：将焦点音量与通话双向爬升增益乘子合成后下发到该用途的全部活跃播放器。 */
+    private fun applyEffectiveVolumeLocked(usage: AudioUsage) {
+        val focusVol = volumes[usage] ?: 1f
+        val rampVol = if (usage == AudioUsage.NAVIGATION) 1f else (rampGains[usage] ?: 1f)
+        val effective = (focusVol * rampVol).coerceIn(0f, 1f)
+        for (stream in streams.values) {
+            if (stream.usage == usage) stream.player.setVolume(effective)
+        }
+    }
+
+    private fun updateActiveSoundingRoute(route: AudioRoute, on: Boolean) {
+        if (on) {
+            // 优先级：通话 > 导航 > 媒体，供音量键 Toast 反馈当前实际调节对象。
+            val current = activeSoundingRoute
+            if (current == null || routePriority(route) >= routePriority(current)) {
+                activeSoundingRoute = route
+            }
+        } else if (activeSoundingRoute == route) {
+            activeSoundingRoute = null
+        }
+    }
+
+    private fun routePriority(route: AudioRoute): Int = when (route) {
+        AudioRoute.CALL, AudioRoute.RINGTONE -> 3
+        AudioRoute.NAVIGATION -> 2
+        AudioRoute.VOICE -> 2
+        AudioRoute.MEDIA -> 1
     }
 
     companion object {
         private const val TAG = "CarO-Audio"
+
+        @Volatile
+        private var activeInstance: AudioOutput? = null
+
+        /** 当前正在出声的最高优先级音频路（供投屏前台按音量键时 Toast 反馈正在调节哪一路）。 */
+        @Volatile
+        internal var activeSoundingRoute: AudioRoute? = null
+            private set
+
+        /** 投屏前台用户按下音量键时通知当前音频出口：立即中止爬升并触发稳态基线学习。 */
+        internal fun notifyUserVolumeKey() {
+            activeInstance?.callVolumeManager?.onUserVolumeKeyPressed()
+        }
 
         /** 最近一次活跃媒体播放器的抗抖动健康汇总，供诊断报告页/导出摘要直接展示。 */
         @Volatile

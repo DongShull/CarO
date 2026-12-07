@@ -543,6 +543,14 @@ internal object DiagnosticsLogPipeline {
                 return true
             }
         }
+        // 0.3.54 附录 B 降噪：投屏 Surface 切换/重建时系统 BufferQueueProducer 常规帧队列释放提示不计入应用异常。
+        if (tag.equals("BufferQueueProducer", ignoreCase = true) &&
+            (message.contains("abandoned", ignoreCase = true) ||
+                message.contains("disconnect", ignoreCase = true) ||
+                message.contains("渲染帧队列已释放"))
+        ) {
+            return true
+        }
         return false
     }
 

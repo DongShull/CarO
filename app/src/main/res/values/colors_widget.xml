@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="caro_widget_bg">#F7F9FC</color>
+    <color name="caro_widget_border">#D8E0EC</color>
+    <color name="caro_widget_title">#101828</color>
+    <color name="caro_widget_subtitle">#475467</color>
+    <color name="caro_widget_badge_bg">#E8F0FE</color>
+    <color name="caro_widget_badge_text">#1D4ED8</color>
+    <color name="caro_widget_btn_connect_bg">#2563EB</color>
+    <color name="caro_widget_btn_stop_bg">#DC2626</color>
+    <color name="caro_widget_btn_text">#FFFFFF</color>
+</resources>

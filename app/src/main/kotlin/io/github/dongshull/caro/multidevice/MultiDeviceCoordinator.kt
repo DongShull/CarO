@@ -236,6 +236,12 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
                 app.wireless.onPhoneBluetooth(false, rawAddress, pendingResult)
                 return@post
             }
+            // 0.3.54 改进 1：车主手动停止后一律抑制自动重连，直至手动连接或冷启动重启 App。
+            if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app)) {
+                io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "蓝牙 ACL 连上 ${deviceName ?: rawAddress}")
+                runCatching { pendingResult?.finish() }
+                return@post
+            }
             // 双向零踢出闭环：只要任意协议正在投屏，绝不打断当前投屏中的手机！
             if (app.hasAnyProjectionActive()) {
                 Log.i(TAG, "当前已有手机正在投屏，忽略新连上的蓝牙设备 ${deviceName ?: rawAddress}，绝不踢出")
@@ -582,13 +588,13 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         val wireless = app.wirelessIfCreated
         if (wireless != null && wireless.state.value.active) {
             if (includeProjecting) {
-                wireless.stop()
+                wireless.stop(userInitiated = false)
             } else if (wireless.state.value.phase != WirelessPhase.PROJECTING) {
                 wireless.abortForMultiDevice("多手机优先级切换/降级")
             }
         }
         if (includeProjecting) {
-            app.connectionIfCreated?.stop()
+            app.connectionIfCreated?.stop(userInitiated = false)
         }
     }
 

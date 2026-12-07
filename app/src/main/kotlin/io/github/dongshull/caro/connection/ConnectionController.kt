@@ -157,12 +157,17 @@ class ConnectionController(context: Context) {
 
     /** 首页「开始」。 */
     fun start() = post {
+        ManualStopGuard.clearUserStopped(app, "手动发起有线连接")
         stoppedWhilePlugged = false
         onStartRequest(StartTrigger.BUTTON)
     }
 
     /** 应用被「设备接入」拉起（插线）。手机重新枚举也会走到这里，按 [StartPolicy] 忽略。 */
     fun onUsbAttached() = post {
+        if (ManualStopGuard.isSuppressed(app)) {
+            ManualStopGuard.logSuppressed(TAG, "USB 设备接入")
+            return@post
+        }
         // 闸门关着时的「接入」多半是手机切换模式的重新枚举（例如用户点了停止之后手机退回普通状态），不算重新插线。
         if (gateOpen()) stoppedWhilePlugged = false
         onStartRequest(StartTrigger.USB_ATTACH)
@@ -181,6 +186,10 @@ class ConnectionController(context: Context) {
      * 界面回到前台时：手机插着、没在连接、闸门开着、用户也没在这次插入上点过「停止」，就在主线程上调 [start]（当作刚插上）。
      */
     fun startIfPlugged(start: () -> Unit) = post {
+        if (ManualStopGuard.isSuppressed(app)) {
+            ManualStopGuard.logSuppressed(TAG, "界面回到前台检测插线")
+            return@post
+        }
         if (!phonePresent()) {
             stoppedWhilePlugged = false
             return@post
@@ -196,24 +205,28 @@ class ConnectionController(context: Context) {
 
     /** 等拔线重插时，用户坚持马上再试（例如手机其实已经换过）。 */
     fun retryNow() = post {
+        ManualStopGuard.clearUserStopped(app, "手动重试有线连接")
         if (attempt != null) return@post
         gate.disarm()
         connectionWanted = true
         beginAttempt()
     }
 
-    /** 首页「停止」：本次连接按顺序收尾，不再自动重连。 */
-    fun stop() = post {
+    /** 首页「停止」：本次连接按顺序收尾。[userInitiated]=true 时置位持久化手动停止抑制。 */
+    fun stop(userInitiated: Boolean = true) = post {
         connectionWanted = false
         // 手机还插着时用户点了停止：这次插入不再自动开始，拔下重插（或点开始）再说。
         stoppedWhilePlugged = phonePresent()
+        if (userInitiated) {
+            ManualStopGuard.markUserStopped(app, "手动停止有线连接")
+        }
         val current = attempt
         apply(ConnectionSignal.StopRequested)
         if (current == null) {
             releaseForeground()
             return@post
         }
-        Log.i(TAG, "用户停止第 ${current.id} 次连接")
+        Log.i(TAG, "用户停止第 ${current.id} 次连接（手动抑制=$userInitiated）")
         current.causes.onUserStop()
         teardown(current)
     }
@@ -358,15 +371,18 @@ class ConnectionController(context: Context) {
             is IdentityLoader.Result.Invalid -> return block(Notice.IdentityInvalid(loaded.reason))
         }
         (app as? io.github.dongshull.caro.CaroApp)?.localAdbManager?.checkAuthBeforeProjection("有线 HiCar")
-        // 有线路由在此算一次并存进 Attempt.route：自动档无 VPN 授权时自动降级到免 VPN 用户态协议栈。
-        val vpnGranted = VpnConsent.isGranted(app)
-        val wiredRoute = WiredRoutePolicy.decide(WiredNetworkPreferences(app).mode, vpnGranted)
+        // 有线路由在此算一次并存进 Attempt.route：自动档无 VPN 授权或 TUN 不可用/曾失败时自动回退免 VPN 用户态协议栈（0.3.54 改进 4）。
+        val wiredPrefs = WiredNetworkPreferences(app)
+        val vpnConsentStatus = VpnConsent.check(app)
+        val vpnGranted = vpnConsentStatus == VpnConsent.Status.Granted
+        val tunUnavailableOrFailed = wiredPrefs.autoFallbackToUserStack || vpnConsentStatus is VpnConsent.Status.Unavailable
+        val wiredRoute = WiredRoutePolicy.decide(wiredPrefs.mode, vpnGranted, tunUnavailableOrFailed)
         Log.i(TAG, "VPN 授权：${if (vpnGranted) "有" else "无"}；有线方式：${wiredRoute.reason}")
         if (!wiredRoute.userStack) {
-            when (val consent = VpnConsent.check(app)) {
+            when (vpnConsentStatus) {
                 VpnConsent.Status.Granted -> Unit
                 is VpnConsent.Status.NeedsUserConsent -> return block(Notice.VpnConsentRequired)
-                is VpnConsent.Status.Unavailable -> return block(Notice.VpnUnavailable(consent.reason))
+                is VpnConsent.Status.Unavailable -> return block(Notice.VpnUnavailable(vpnConsentStatus.reason))
             }
         }
         val trustStore = try {
@@ -636,6 +652,7 @@ class ConnectionController(context: Context) {
                 bitrateBps = current.bitrateController.currentBitrateBps,
                 linkSummary = "有线 USB",
             )
+            io.github.dongshull.caro.widget.CaroWidgetUpdater.updateTelemetryThrottled(app)
             current.performanceCalibrator.onStats(
                 width = stats.width,
                 height = stats.height,
@@ -803,6 +820,13 @@ class ConnectionController(context: Context) {
         current.waitingForSwitch = state is WiredState.WaitingForPhoneSwitch
         if (current.waitingForSwitch) watchUnplugWhileSwitching(current)
         if (state is WiredState.Ended) {
+            if (!current.route.userStack &&
+                state.reason in TUN_FALLBACK_REASONS &&
+                WiredNetworkPreferences(app).mode == io.github.dongshull.caro.settings.WiredNetworkMode.AUTO
+            ) {
+                WiredNetworkPreferences(app).autoFallbackToUserStack = true
+                Log.w(TAG, "自动档 TUN 建链失败（${state.reason}），已记住自动回退至免 VPN 用户态协议栈")
+            }
             current.wiredEnded = true
             current.replugRequired = state.replugRequired
             current.causes.onWiredEnded(state.reason, state.detail)
@@ -1076,6 +1100,11 @@ class ConnectionController(context: Context) {
 
     companion object {
         private const val TAG = "CarO-Connection"
+        private val TUN_FALLBACK_REASONS = setOf(
+            WiredEndReason.VPN_FAILED,
+            WiredEndReason.VPN_UNAVAILABLE,
+            WiredEndReason.VPN_REVOKED,
+        )
         private const val TAG_SESSION = "CarO-Session"
 
         /** 车机在 USB 网卡上的地址：carInfo 里这个字段定长 14 个字符，取 192.168.66.x 里正好 14 个字符的一个。 */
