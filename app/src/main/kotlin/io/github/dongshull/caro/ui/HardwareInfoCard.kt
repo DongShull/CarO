@@ -159,9 +159,9 @@ internal fun HardwareInfoCard(
     val s = profile.sample
     val totalMemText = DeviceProfilePolicy.formatMemoryGb(s.totalMemBytes)
     val memSummary = if (channels.availMemBytes > 0L) {
-        "内存 $totalMemText(可用${DeviceProfilePolicy.formatMemoryGb(channels.availMemBytes)})"
+        stringResource(R.string.hw_card_mem_avail, totalMemText, DeviceProfilePolicy.formatMemoryGb(channels.availMemBytes))
     } else {
-        "内存 $totalMemText"
+        stringResource(R.string.hw_card_mem_total, totalMemText)
     }
     val screenSummary = if (s.screenWidthPx > 0 && s.screenHeightPx > 0) {
         "${s.screenWidthPx}×${s.screenHeightPx}"
@@ -170,21 +170,24 @@ internal fun HardwareInfoCard(
     }
     val projSummary = if (isSessionActive && telemetry.active && telemetry.fps > 0) {
         val mbps = String.format(Locale.US, "%.1fMbps", telemetry.bitrateBps / 1_000_000f)
-        "投屏 ${telemetry.fps}fps/$mbps"
+        stringResource(R.string.hw_card_proj_live, telemetry.fps, mbps)
     } else {
         val p = profile.effectiveParams
         val maxMbps = p.maxBitrateBps / 1_000_000
-        "投屏 ${p.maxFps}fps/${maxMbps}Mbps"
+        stringResource(R.string.hw_card_proj_cap, p.maxFps, maxMbps)
     }
     val bandSummary = channels.wifiBandActive.ifBlank {
         when (appSettings.projectionWifiBand) {
             ProjectionWifiBand.BAND_5_GHZ -> "5GHz"
             ProjectionWifiBand.BAND_2_4_GHZ -> "2.4GHz"
-            else -> "自动频段"
+            else -> stringResource(R.string.hw_card_band_auto)
         }
     }
     val versionSummary = stringResource(R.string.home_version, BuildConfig.VERSION_NAME)
     val secondLineSummary = "Android ${Build.VERSION.RELEASE} · $memSummary · $screenSummary · $projSummary · $bandSummary · $versionSummary"
+    val expandStateDesc = stringResource(if (expanded) R.string.hw_card_state_expanded else R.string.hw_card_state_collapsed)
+    val toastMacFull = stringResource(R.string.hw_card_toast_mac_full)
+    val toastMacMasked = stringResource(R.string.hw_card_toast_mac_masked)
 
     val shape = RoundedCornerShape(Dimens.SubCardRadius)
     Column(
@@ -211,7 +214,7 @@ internal fun HardwareInfoCard(
                     .clip(toggleShape)
                     .dpadFocusRing(toggleShape)
                     .semantics {
-                        stateDescription = if (expanded) "已展开" else "已折叠"
+                        stateDescription = expandStateDesc
                     }
                     .clickable(role = Role.Button) { expanded = !expanded }
                     .padding(vertical = 4.dp),
@@ -223,7 +226,7 @@ internal fun HardwareInfoCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = if (expanded) "▾ 车机信息" else "▸ 车机信息",
+                        text = stringResource(if (expanded) R.string.hw_card_title_expanded else R.string.hw_card_title_collapsed),
                         style = UiType.footer(compact).copy(fontWeight = FontWeight.SemiBold),
                         color = Palette.Text,
                         maxLines = 1,
@@ -306,94 +309,128 @@ internal fun HardwareInfoCard(
 
         if (expanded) {
             Spacer(Modifier.height(4.dp))
-            val bodyModifier = if (fillHeight) {
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
+            if (!channels.loaded) {
+                // U13：展开态 IO 采集未完成前展示加载占位，避免短暂闪烁默认「未开启 / 未授予」。
+                Text(
+                    text = stringResource(R.string.hw_card_loading),
+                    style = UiType.footer(compact),
+                    color = Palette.Muted,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
             } else {
-                Modifier.fillMaxWidth()
-            }
-            Column(modifier = bodyModifier) {
-                val adbLabel = when (adbAuth.state) {
-                    AdbAuthState.APPROVED -> "已连接（已授权）"
-                    AdbAuthState.WAITING_APPROVAL -> "待配对（等待确认 ${adbAuth.waitingRemainingSec}s）"
-                    AdbAuthState.KEY_STALE -> "待配对（旧钥匙失效）"
-                    AdbAuthState.NOT_APPROVED -> "待配对（未授权）"
-                    AdbAuthState.ADB_OFF -> "已禁用（5555 未开）"
-                    AdbAuthState.UNKNOWN -> "未检测"
-                }
-                val a11yLabel = when {
-                    a11yConnected -> "已绑定"
-                    channels.a11yListedEnabled -> "假启用（需重开关）"
-                    else -> "未开启"
-                }
-                val hotspotP2pStatus = when (wirelessState?.phase) {
-                    WirelessPhase.WAITING_FOR_SCAN -> "待扫码（蓝牙广播中）"
-                    WirelessPhase.CONNECTING -> "热点/P2P 建链中"
-                    WirelessPhase.PROJECTING -> "投屏数据通道活跃（$bandSummary）"
-                    WirelessPhase.PREPARING -> "正在初始化无线通道"
-                    else -> "空闲（频段策略：$bandSummary）"
-                }
-
-                // 1. 性能画像与系统运行态
-                HardwareGroupHeader("性能画像 · 判档 ${profile.hardwareTier.label}")
-                HardwareKvRow("当前档位", "${profile.effectiveTier.label}（基线 ${profile.hardwareTier.label} · ${profile.source.label} · ${profile.score}分）")
-                HardwareKvRow("车机型号", "${Build.MANUFACTURER} ${Build.MODEL}")
-                HardwareKvRow("系统 / 运行", "Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）· 已运行 ${channels.uptimeLabel.ifBlank { formatUptime(SystemClock.elapsedRealtime()) }}")
-                HardwareKvRow("SoC / 硬件", "${s.socModel.ifBlank { "未知" }} / ${s.hardware.ifBlank { "未知" }}")
-                HardwareKvRow(
-                    "CPU / 内存",
-                    "${s.cpuCores}核（最高 ${if (s.maxCpuFreqKhz > 0) "${s.maxCpuFreqKhz / 1000L}MHz" else "未知"}）· $memSummary",
-                )
-                HardwareKvRow("GPU / 硬解", "${s.gpuRenderer.ifBlank { "未知" }} · 1080p AVC ${if (s.hasHardware1080pAvc) "支持" else "不支持"}")
-                HardwareKvRow("屏幕 / 投屏", "$screenSummary @ ${s.refreshRateHz.toInt()}Hz · $projSummary")
-                if (profile.memoryPressureTrimmed) {
-                    HardwareKvRow("动态降档", "内存紧张临时收紧缓冲与动效，稳定 30s 后自动缓升")
-                }
-
-                Spacer(Modifier.height(6.dp))
-                // 2. 授权与通道状态
-                HardwareGroupHeader("授权与通道")
-                HardwareKvRow("本机 ADB", adbLabel)
-                HardwareKvRow("WRITE_SECURE_SETTINGS", if (channels.writeSecureGranted) "已授予（看门狗静默写回就绪）" else "未授予（一次性 pm grant 解锁自愈）")
-                HardwareKvRow("方向盘无障碍", a11yLabel)
-
-                Spacer(Modifier.height(6.dp))
-                // 3. 蓝牙（长按 MAC 切换脱敏/完整值）
-                HardwareGroupHeader("蓝牙（长按地址可查看完整值）")
-                HardwareKvRow("适配器", if (channels.btEnabled) "已开启" else "未开启")
-                val displayBtMac = if (channels.btLocalMac.isBlank()) {
-                    "系统限制未读取"
-                } else if (revealFullMac) {
-                    channels.btLocalMac
+                val bodyModifier = if (fillHeight) {
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
                 } else {
-                    DeviceProfilePolicy.maskMac(channels.btLocalMac)
+                    Modifier.fillMaxWidth()
                 }
-                HardwareKvRow(
-                    key = "本机 BT MAC",
-                    value = displayBtMac,
-                    modifier = Modifier.combinedClickable(
-                        onClick = {},
-                        onLongClick = {
-                            revealFullMac = !revealFullMac
-                            Toast.makeText(
-                                context,
-                                if (revealFullMac) "已显示完整 MAC 地址" else "已恢复 MAC 隐私脱敏",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        },
-                    ),
-                )
-                HardwareKvRow("已连设备", channels.btConnectedSummary)
+                Column(modifier = bodyModifier) {
+                    val unknownText = stringResource(R.string.hw_card_v_unknown)
+                    val onText = stringResource(R.string.hw_card_v_on)
+                    val offText = stringResource(R.string.hw_card_v_off)
+                    val adbLabel = when (adbAuth.state) {
+                        AdbAuthState.APPROVED -> stringResource(R.string.hw_card_v_adb_approved)
+                        AdbAuthState.WAITING_APPROVAL -> stringResource(R.string.hw_card_v_adb_waiting, adbAuth.waitingRemainingSec)
+                        AdbAuthState.KEY_STALE -> stringResource(R.string.hw_card_v_adb_stale)
+                        AdbAuthState.NOT_APPROVED -> stringResource(R.string.hw_card_v_adb_not_approved)
+                        AdbAuthState.ADB_OFF -> stringResource(R.string.hw_card_v_adb_off)
+                        AdbAuthState.UNKNOWN -> stringResource(R.string.hw_card_v_adb_unknown)
+                    }
+                    val a11yLabel = when {
+                        a11yConnected -> stringResource(R.string.hw_card_v_a11y_bound)
+                        channels.a11yListedEnabled -> stringResource(R.string.hw_card_v_a11y_zombie)
+                        else -> offText
+                    }
+                    val hotspotP2pStatus = when (wirelessState?.phase) {
+                        WirelessPhase.WAITING_FOR_SCAN -> stringResource(R.string.hw_card_v_hotspot_scan)
+                        WirelessPhase.CONNECTING -> stringResource(R.string.hw_card_v_hotspot_connecting)
+                        WirelessPhase.PROJECTING -> stringResource(R.string.hw_card_v_hotspot_projecting, bandSummary)
+                        WirelessPhase.PREPARING -> stringResource(R.string.hw_card_v_hotspot_preparing)
+                        else -> stringResource(R.string.hw_card_v_hotspot_idle, bandSummary)
+                    }
 
-                Spacer(Modifier.height(6.dp))
-                // 4. Wi-Fi、热点/P2P 与 USB
-                HardwareGroupHeader("Wi-Fi、热点/P2P 与 USB")
-                HardwareKvRow("热点 / P2P", hotspotP2pStatus)
-                HardwareKvRow("Wi-Fi 状态", if (channels.wifiEnabled) "已开启${channels.wifiSsid.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()}" else "未开启")
-                HardwareKvRow("Wi-Fi MAC", channels.wifiMacNote)
-                HardwareKvRow("USB 外设", channels.usbSummary)
+                    // 1. 性能画像与系统运行态
+                    HardwareGroupHeader(stringResource(R.string.hw_card_group_profile, profile.hardwareTier.label))
+                    HardwareKvRow(
+                        stringResource(R.string.hw_card_k_tier),
+                        "${profile.effectiveTier.label}（基线 ${profile.hardwareTier.label} · ${profile.source.label} · ${profile.score}分）",
+                    )
+                    HardwareKvRow(stringResource(R.string.hw_card_k_model), "${Build.MANUFACTURER} ${Build.MODEL}")
+                    HardwareKvRow(
+                        stringResource(R.string.hw_card_k_os),
+                        "Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）· ${channels.uptimeLabel.ifBlank { formatUptime(SystemClock.elapsedRealtime()) }}",
+                    )
+                    HardwareKvRow(
+                        stringResource(R.string.hw_card_k_soc),
+                        "${s.socModel.ifBlank { unknownText }} / ${s.hardware.ifBlank { unknownText }}",
+                    )
+                    HardwareKvRow(
+                        stringResource(R.string.hw_card_k_cpu_mem),
+                        "${s.cpuCores}核（${if (s.maxCpuFreqKhz > 0) "${s.maxCpuFreqKhz / 1000L}MHz" else unknownText}）· $memSummary",
+                    )
+                    HardwareKvRow(
+                        stringResource(R.string.hw_card_k_gpu),
+                        "${s.gpuRenderer.ifBlank { unknownText }} · 1080p AVC ${stringResource(if (s.hasHardware1080pAvc) R.string.hw_card_v_supported else R.string.hw_card_v_unsupported)}",
+                    )
+                    HardwareKvRow(
+                        stringResource(R.string.hw_card_k_screen),
+                        "$screenSummary @ ${s.refreshRateHz.toInt()}Hz · $projSummary",
+                    )
+                    if (profile.memoryPressureTrimmed) {
+                        HardwareKvRow(stringResource(R.string.hw_card_k_trim), stringResource(R.string.hw_card_v_trim))
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    // 2. 授权与通道状态
+                    HardwareGroupHeader(stringResource(R.string.hw_card_group_auth))
+                    HardwareKvRow(stringResource(R.string.hw_card_k_adb), adbLabel)
+                    HardwareKvRow(
+                        "WRITE_SECURE_SETTINGS",
+                        stringResource(if (channels.writeSecureGranted) R.string.hw_card_v_write_secure_on else R.string.hw_card_v_write_secure_off),
+                    )
+                    HardwareKvRow(stringResource(R.string.hw_card_k_a11y), a11yLabel)
+
+                    Spacer(Modifier.height(6.dp))
+                    // 3. 蓝牙（长按 MAC 切换脱敏/完整值）
+                    HardwareGroupHeader(stringResource(R.string.hw_card_group_bt))
+                    HardwareKvRow(stringResource(R.string.hw_card_k_bt_adapter), if (channels.btEnabled) onText else offText)
+                    val displayBtMac = if (channels.btLocalMac.isBlank()) {
+                        stringResource(R.string.hw_card_v_bt_mac_restricted)
+                    } else if (revealFullMac) {
+                        channels.btLocalMac
+                    } else {
+                        DeviceProfilePolicy.maskMac(channels.btLocalMac)
+                    }
+                    HardwareKvRow(
+                        key = stringResource(R.string.hw_card_k_bt_mac),
+                        value = displayBtMac,
+                        modifier = Modifier.combinedClickable(
+                            onClick = {},
+                            onLongClick = {
+                                revealFullMac = !revealFullMac
+                                Toast.makeText(
+                                    context,
+                                    if (revealFullMac) toastMacFull else toastMacMasked,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                        ),
+                    )
+                    HardwareKvRow(stringResource(R.string.hw_card_k_bt_connected), channels.btConnectedSummary)
+
+                    Spacer(Modifier.height(6.dp))
+                    // 4. Wi-Fi、热点/P2P 与 USB
+                    HardwareGroupHeader(stringResource(R.string.hw_card_group_network))
+                    HardwareKvRow(stringResource(R.string.hw_card_k_hotspot), hotspotP2pStatus)
+                    HardwareKvRow(
+                        stringResource(R.string.hw_card_k_wifi),
+                        if (channels.wifiEnabled) "$onText${channels.wifiSsid.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()}" else offText,
+                    )
+                    HardwareKvRow(stringResource(R.string.hw_card_k_wifi_mac), channels.wifiMacNote)
+                    HardwareKvRow(stringResource(R.string.hw_card_k_usb), channels.usbSummary)
+                }
             }
         }
     }

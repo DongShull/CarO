@@ -16,7 +16,6 @@
     <string name="settings_scan_pause_summary">画面、音乐卡顿时可以打开</string>
     <string name="settings_car_hotspot_band_summary">按车机热点设置里选的填</string>
     <string name="settings_bt_summary">一般不用改</string>
-    <string name="settings_le_pair_summary">能扫码连、上车却不自动连时用</string>
     <string name="settings_usb_auto_summary">插上手机直接连，不用每次点「确定」</string>
     <string name="settings_wireless_restore_summary">连接结束后把车机 WiFi 打开</string>
 

@@ -69,23 +69,28 @@ internal fun AdbAuthWaitingBanner(modifier: Modifier = Modifier) {
         else -> stringResource(R.string.adb_banner_expiry_desc)
     }
 
+    val rekeyPrimary = snap.state == AdbAuthState.KEY_STALE || snap.expiryWarning
     WarnBanner(
         title = headline,
         text = subline,
         modifier = modifier,
         actions = {
-            ActionButton(
-                text = stringResource(R.string.auth_action_adb_reprompt),
-                kind = ActionKind.PRIMARY,
-                onClick = {
-                    app.localAdbManager.requestAuthorization(rekeyFirst = false, reason = "提示条重新弹窗") { _, msg ->
-                        mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
-                    }
-                },
-            )
+            if (snap.state != AdbAuthState.KEY_STALE) {
+                ActionButton(
+                    text = stringResource(R.string.auth_action_adb_reprompt),
+                    kind = if (rekeyPrimary) ActionKind.NORMAL else ActionKind.PRIMARY,
+                    enabled = !snap.isWaiting || snap.waitingRemainingSec <= 50,
+                    onClick = {
+                        app.localAdbManager.requestAuthorization(rekeyFirst = false, reason = "提示条重新弹窗") { _, msg ->
+                            mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                        }
+                    },
+                )
+            }
             ActionButton(
                 text = stringResource(R.string.auth_action_adb_rekey),
-                kind = ActionKind.NORMAL,
+                kind = if (rekeyPrimary) ActionKind.PRIMARY else ActionKind.NORMAL,
+                enabled = !snap.isWaiting || snap.waitingRemainingSec <= 50,
                 onClick = {
                     app.localAdbManager.rekeyAndRequestAuthorization(reason = "提示条重配钥匙") { _, msg ->
                         mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
@@ -141,13 +146,18 @@ internal fun AdbAuthAndSentinelSettingsSection() {
         }
     }
 
+    var confirmApprovedRekey by remember { mutableStateOf(false) }
+
     GroupRow(spacing = 8.dp) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            RowTitle(stringResource(R.string.adb_section_title))
+            RowTitle(
+                text = stringResource(R.string.adb_section_title),
+                modifier = Modifier.weight(1f, fill = false),
+            )
             StatusBadge(authBadgeText, authBadgeTone)
         }
         RowDescription(
@@ -178,8 +188,12 @@ internal fun AdbAuthAndSentinelSettingsSection() {
                 kind = ActionKind.NORMAL,
                 enabled = !auth.isWaiting,
                 onClick = {
-                    app.localAdbManager.rekeyAndRequestAuthorization(reason = "设置页重配钥匙") { _, msg ->
-                        mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                    if (auth.state == AdbAuthState.APPROVED) {
+                        confirmApprovedRekey = true
+                    } else {
+                        app.localAdbManager.rekeyAndRequestAuthorization(reason = "设置页重配钥匙") { _, msg ->
+                            mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                        }
                     }
                 },
             )
@@ -192,6 +206,31 @@ internal fun AdbAuthAndSentinelSettingsSection() {
                     }
                 },
             )
+        }
+    }
+
+    if (confirmApprovedRekey) {
+        DialogCard(
+            title = stringResource(R.string.adb_rekey_confirm_title),
+            onDismiss = { confirmApprovedRekey = false },
+            buttons = {
+                ActionButton(
+                    text = stringResource(R.string.settings_adb_cancel),
+                    onClick = { confirmApprovedRekey = false },
+                )
+                ActionButton(
+                    text = stringResource(R.string.adb_rekey_confirm_ok),
+                    kind = ActionKind.DANGER,
+                    onClick = {
+                        confirmApprovedRekey = false
+                        app.localAdbManager.rekeyAndRequestAuthorization(reason = "设置页二次确认重配钥匙") { _, msg ->
+                            mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                        }
+                    },
+                )
+            },
+        ) {
+            DialogText(stringResource(R.string.adb_rekey_confirm_body), color = Palette.Text2)
         }
     }
 
@@ -214,7 +253,10 @@ internal fun AdbAuthAndSentinelSettingsSection() {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            RowTitle(stringResource(R.string.adb_sentinel_title))
+            RowTitle(
+                text = stringResource(R.string.adb_sentinel_title),
+                modifier = Modifier.weight(1f, fill = false),
+            )
             StatusBadge(sentinelBadgeText, sentinelBadgeTone)
         }
         RowDescription(

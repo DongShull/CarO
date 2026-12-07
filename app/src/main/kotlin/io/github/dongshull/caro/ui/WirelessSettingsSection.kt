@@ -260,15 +260,24 @@ internal fun UnifiedProtocolModeSetting(settings: AppSettings) {
         else -> 0
     }
     CardChoiceRow(
-        title = "投屏协议策略",
-        summary = "控制车机默认等待与蓝牙自动路由的协议",
+        title = stringResource(R.string.settings_protocol_mode_title),
+        summary = stringResource(R.string.settings_protocol_mode_summary),
         options = listOf(
-            CardOption("自动识别（推荐）", "iPhone 自动拉起 CarPlay，华为/荣耀自动拉起 HiCar"),
-            CardOption("华为 HiCar", "始终优先等待并连接华为 HiCar"),
-            CardOption("苹果 CarPlay", "始终优先等待并连接苹果 CarPlay"),
+            CardOption(
+                stringResource(R.string.settings_protocol_mode_auto),
+                stringResource(R.string.settings_protocol_mode_auto_desc),
+            ),
+            CardOption(
+                stringResource(R.string.settings_protocol_mode_hicar),
+                stringResource(R.string.settings_protocol_mode_hicar_desc),
+            ),
+            CardOption(
+                stringResource(R.string.settings_protocol_mode_carplay),
+                stringResource(R.string.settings_protocol_mode_carplay_desc),
+            ),
         ),
         selected = selectedIdx,
-        description = "提示：切换协议仅控制车机等待哪条协议；手机侧协议由手机硬件决定（iPhone 无法运行 HiCar，华为无法运行 CarPlay）。",
+        description = stringResource(R.string.settings_protocol_mode_hint),
     ) { idx ->
         val next = when (idx) {
             1 -> AppSettings.DEFAULT_PROTOCOL_HICAR
@@ -299,9 +308,18 @@ internal fun UnifiedWifiBandSetting(settings: AppSettings) {
         title = stringResource(R.string.settings_projection_wifi_band),
         summary = stringResource(R.string.settings_projection_wifi_band_summary),
         options = listOf(
-            CardOption("自动（优先 5 GHz）", "5 GHz 可用时优先 5 GHz；硬件不支持或链路劣化时自动回退 2.4 GHz"),
-            CardOption("2.4 GHz", "兼容性最好，适合老款单频车机或 5 GHz 固件受限场景"),
-            CardOption("5 GHz", "高带宽低延迟（苹果 CarPlay 规范推荐）；若车机芯片不支持仍自动回退 2.4 GHz"),
+            CardOption(
+                stringResource(R.string.settings_projection_wifi_band_auto),
+                stringResource(R.string.settings_projection_wifi_band_auto_desc),
+            ),
+            CardOption(
+                stringResource(R.string.settings_projection_wifi_band_24),
+                stringResource(R.string.settings_projection_wifi_band_24_desc),
+            ),
+            CardOption(
+                stringResource(R.string.settings_projection_wifi_band_5),
+                stringResource(R.string.settings_projection_wifi_band_5_desc),
+            ),
         ),
         selected = selectedIdx,
         description = stringResource(R.string.settings_projection_wifi_band_hint),
@@ -393,13 +411,29 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
                 modifier = modifier.dpadEscape(),
             )
         }
+        var showHotspotPassword by remember { mutableStateOf(false) }
         val password: @Composable (Modifier) -> Unit = { modifier ->
             OutlinedTextField(
                 value = state.carHotspotPassword,
                 onValueChange = { state.changeCarHotspotPassword(it) },
                 label = { Text(stringResource(R.string.settings_car_hotspot_password)) },
                 singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
+                visualTransformation = if (showHotspotPassword) {
+                    androidx.compose.ui.text.input.VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                trailingIcon = {
+                    androidx.compose.material3.IconButton(onClick = { showHotspotPassword = !showHotspotPassword }) {
+                        androidx.compose.material3.Icon(
+                            imageVector = if (showHotspotPassword) Glyphs.EyeOff else Glyphs.Eye,
+                            contentDescription = stringResource(
+                                if (showHotspotPassword) R.string.settings_password_hide else R.string.settings_password_show,
+                            ),
+                            tint = Palette.Text2,
+                        )
+                    }
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = {
                     keyboardController?.hide()

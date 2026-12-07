@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -171,7 +173,7 @@ internal fun ActionButton(
         ActionKind.NORMAL -> Palette.Button to Palette.ButtonText
         ActionKind.PRIMARY -> Palette.On to Palette.OnAccent
         ActionKind.ACTIVE -> Palette.Tint to Palette.Accent
-        ActionKind.DANGER -> Palette.Warn to Palette.Background
+        ActionKind.DANGER -> Palette.Danger to Palette.OnDanger
     }
     Box(
         modifier
@@ -209,6 +211,7 @@ internal const val DISABLED_ALPHA = 0.4f
 /**
  * 弹框：标题、可滚动的正文、右下角一排按钮。车机屏幕大、误触多，默认点框外不关，按返回或点按钮才关。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DialogCard(
     title: String,
@@ -218,16 +221,24 @@ internal fun DialogCard(
     buttons: @Composable RowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(dismissOnClickOutside = dismissOnClickOutside)) {
+    val compact = LocalCompact.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnClickOutside = dismissOnClickOutside,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
         Column(
             Modifier
+                .padding(horizontal = 20.dp, vertical = 16.dp)
                 .widthIn(max = 640.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(Dimens.CardRadius))
                 .background(Palette.Raised)
                 .border(1.dp, Palette.CardBorder, RoundedCornerShape(Dimens.CardRadius))
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(if (compact) 18.dp else 24.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
         ) {
             if (titleTrailing != null) {
                 Row(
@@ -239,7 +250,7 @@ internal fun DialogCard(
                         title,
                         style = UiType.status,
                         color = Palette.Text,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
@@ -254,7 +265,13 @@ internal fun DialogCard(
                     .verticalScroll(rememberScrollState()),
                 content = content,
             )
-            Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(12.dp), content = buttons)
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                buttons()
+            }
         }
     }
 }

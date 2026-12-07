@@ -347,7 +347,7 @@ private fun AuthCheckItemCard(
         else -> stringResource(R.string.auth_action_grant)
     }
 
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
@@ -358,68 +358,76 @@ private fun AuthCheckItemCard(
                 shape,
             )
             .padding(horizontal = 13.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
-            Modifier
-                .size(26.dp)
-                .clip(CircleShape)
-                .background(badgeBg),
-            contentAlignment = Alignment.Center,
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(
-                imageVector = if (item.isGranted) Glyphs.Check else Glyphs.Alert,
-                contentDescription = badgeText,
-                tint = badgeFg,
-                modifier = Modifier.size(14.dp),
-            )
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Box(
+                Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = item.title,
-                    style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
-                    color = Palette.Text,
-                )
-                Text(
-                    text = badgeText,
-                    style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
-                    color = badgeFg,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(badgeBg)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                Icon(
+                    imageVector = if (item.isGranted) Glyphs.Check else Glyphs.Alert,
+                    contentDescription = badgeText,
+                    tint = badgeFg,
+                    modifier = Modifier.size(14.dp),
                 )
             }
-            Text(
-                text = item.summary,
-                style = UiType.footer(true),
-                color = Palette.Muted,
-            )
-            val cmd = item.copyCommand
-            if (!item.isGranted && !cmd.isNullOrBlank()) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = item.title,
+                        style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
+                        color = Palette.Text,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Text(
+                        text = badgeText,
+                        style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
+                        color = badgeFg,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(badgeBg)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
                 Text(
-                    text = cmd,
-                    color = Palette.Text2,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier
-                        .padding(top = 2.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Palette.Button)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    text = item.summary,
+                    style = UiType.footer(true),
+                    color = Palette.Muted,
+                )
+            }
+            if (!item.isGranted) {
+                ActionButton(
+                    text = actionText,
+                    kind = if (item.optional) ActionKind.NORMAL else ActionKind.ACTIVE,
+                    onClick = onAction,
                 )
             }
         }
-        if (!item.isGranted) {
-            ActionButton(
-                text = actionText,
-                kind = if (item.optional) ActionKind.NORMAL else ActionKind.ACTIVE,
-                onClick = onAction,
+        val cmd = item.copyCommand
+        if (!item.isGranted && !cmd.isNullOrBlank()) {
+            Text(
+                text = cmd,
+                color = Palette.Text2,
+                fontSize = 12.5.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Palette.Button)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
     }

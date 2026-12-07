@@ -28,7 +28,7 @@
     <string name="extensions_general_group_title">%1$s 进阶能力（画面 / 音频 / GPS / 通话）</string>
     <string name="extensions_general_group_summary">平滑帧节拍、断线重连、HEVC 编码、车机 GPS 转发、导航压低原车音量与通话通道</string>
     <string name="extensions_byd_group_title">比亚迪车机联动（HUD / 仪表）</string>
-    <string name="extensions_byd_group_summary">投射转向图标、距离与路名到挡风玻璃 HUD 与仪表盘（歌名开关在「比亚迪专属」分组）</string>
+    <string name="extensions_byd_group_summary">投射转向图标、距离与路名到挡风玻璃 HUD 与仪表盘（歌名开关在「比亚迪功能」分组）</string>
     <string name="extensions_default_group">启动默认协议</string>
     <string name="extensions_default_protocol_title">打开应用默认进入</string>
     <string name="extensions_default_protocol_summary">决定每次启动 CarO 首页时默认选中的投屏协议（可在顶部滑块随时切换）</string>

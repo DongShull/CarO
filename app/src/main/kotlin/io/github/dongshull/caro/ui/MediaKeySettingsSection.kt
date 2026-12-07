@@ -7,6 +7,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,11 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -39,6 +44,7 @@ import io.github.dongshull.caro.wifi.AdbSwitchResult
  * - 可选全局无障碍按键服务（仅监听物理键，支持一键本地 ADB 启用）；
  * - 自定义方向盘物理按键学习与映射（实时生效，冲突自动去重、系统保命键防误绑）。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MediaKeySettingsSection() {
     val context = LocalContext.current
@@ -152,76 +158,75 @@ internal fun MediaKeySettingsSection() {
             MediaKeys.syncPreferences(context)
         }
 
-        // 可选全局方向盘物理按键无障碍服务（一键本地 ADB 启用或手动打开系统无障碍设置）。
-        GroupRow(spacing = 6.dp) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        RowTitle(stringResource(R.string.settings_wheel_service_title))
-                        StatusBadge(
-                            text = when (bindState) {
-                                CaroWheelKeyService.BindState.BOUND -> stringResource(R.string.settings_wheel_service_badge_on)
-                                CaroWheelKeyService.BindState.ENABLED_NOT_BOUND -> stringResource(R.string.settings_wheel_service_badge_stale)
-                                CaroWheelKeyService.BindState.DISABLED -> stringResource(R.string.settings_wheel_service_badge_off)
-                            },
-                            tone = when (bindState) {
-                                CaroWheelKeyService.BindState.BOUND -> BadgeTone.POSITIVE
-                                CaroWheelKeyService.BindState.ENABLED_NOT_BOUND -> BadgeTone.WARN
-                                CaroWheelKeyService.BindState.DISABLED -> BadgeTone.NEUTRAL
-                            },
-                        )
-                    }
-                    RowDescription(
-                        stringResource(R.string.settings_wheel_service_summary),
-                        Modifier.padding(top = 2.dp),
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!serviceConnected) {
-                        ActionButton(
-                            text = stringResource(
-                                if (adbEnabling) R.string.settings_wheel_service_adb_enabling else R.string.settings_wheel_service_adb_enable,
-                            ),
-                            kind = ActionKind.PRIMARY,
-                            enabled = !adbEnabling,
-                            onClick = {
-                                adbEnabling = true
-                                adbNote = null
-                                BydBootRepairController.enableAccessibilityService(
-                                    context = context,
-                                    componentName = CaroWheelKeyService.componentName(context),
-                                    ask = true,
-                                ) { result ->
-                                    mainHandler.post {
-                                        adbEnabling = false
-                                        val ok = result == AdbSwitchResult.DONE
-                                        adbNote = if (ok) adbOkText else adbFailText
-                                        adbNoteWarn = !ok
-                                    }
-                                }
-                            },
-                        )
-                    }
+        // 可选全局方向盘物理按键无障碍服务（U7：上下结构 + FlowRow 防止窄屏挤压按钮与徽章）。
+        GroupRow(spacing = 8.dp) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RowTitle(
+                    text = stringResource(R.string.settings_wheel_service_title),
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                StatusBadge(
+                    text = when (bindState) {
+                        CaroWheelKeyService.BindState.BOUND -> stringResource(R.string.settings_wheel_service_badge_on)
+                        CaroWheelKeyService.BindState.ENABLED_NOT_BOUND -> stringResource(R.string.settings_wheel_service_badge_stale)
+                        CaroWheelKeyService.BindState.DISABLED -> stringResource(R.string.settings_wheel_service_badge_off)
+                    },
+                    tone = when (bindState) {
+                        CaroWheelKeyService.BindState.BOUND -> BadgeTone.POSITIVE
+                        CaroWheelKeyService.BindState.ENABLED_NOT_BOUND -> BadgeTone.WARN
+                        CaroWheelKeyService.BindState.DISABLED -> BadgeTone.NEUTRAL
+                    },
+                )
+            }
+            RowDescription(stringResource(R.string.settings_wheel_service_summary))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!serviceConnected) {
                     ActionButton(
-                        text = stringResource(R.string.settings_wheel_service_open_sys),
-                        kind = if (serviceConnected) ActionKind.NORMAL else ActionKind.PRIMARY,
+                        text = stringResource(
+                            if (adbEnabling) R.string.settings_wheel_service_adb_enabling else R.string.settings_wheel_service_adb_enable,
+                        ),
+                        kind = ActionKind.PRIMARY,
+                        enabled = !adbEnabling,
                         onClick = {
-                            if (!CaroWheelKeyService.openAccessibilitySettings(context)) {
-                                Toast.makeText(context, noA11yPageTip, Toast.LENGTH_LONG).show()
+                            adbEnabling = true
+                            adbNote = null
+                            BydBootRepairController.enableAccessibilityService(
+                                context = context,
+                                componentName = CaroWheelKeyService.componentName(context),
+                                ask = true,
+                            ) { result ->
+                                mainHandler.post {
+                                    adbEnabling = false
+                                    val ok = result == AdbSwitchResult.DONE
+                                    adbNote = if (ok) adbOkText else adbFailText
+                                    adbNoteWarn = !ok
+                                }
                             }
                         },
                     )
                 }
+                ActionButton(
+                    text = stringResource(R.string.settings_wheel_service_open_sys),
+                    kind = if (serviceConnected) ActionKind.NORMAL else ActionKind.PRIMARY,
+                    onClick = {
+                        if (!CaroWheelKeyService.openAccessibilitySettings(context)) {
+                            Toast.makeText(context, noA11yPageTip, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                )
             }
             if (bindState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND) {
-                RowNote(stringResource(R.string.settings_boot_a11y_stale_note), warn = true)
+                RowNote(stringResource(R.string.settings_wheel_service_stale_note_local), warn = true)
             }
             RowDescription(
-                text = "提示：车机整机重启后系统安全策略会清除无障碍绑定，CarO 会自动弹窗引导重新激活，仅需开关一次（此为车机 ROM 行为）。",
+                text = stringResource(R.string.settings_wheel_service_reboot_hint),
                 modifier = Modifier.padding(top = 2.dp),
             )
             adbNote?.let { RowNote(it, warn = adbNoteWarn) }
@@ -229,6 +234,7 @@ internal fun MediaKeySettingsSection() {
 
         // 自定义方向盘物理按键学习与映射（HiCar 与 CarPlay 共用）。
         val customCount = bindings.size
+        var confirmResetAll by remember { mutableStateOf(false) }
         ExpandableAdvancedSection(
             title = stringResource(R.string.settings_wheel_map_title),
             summary = stringResource(R.string.settings_wheel_map_summary),
@@ -240,66 +246,63 @@ internal fun MediaKeySettingsSection() {
         ) {
             for (action in WheelAction.entries) {
                 val bound = bindings[action]
-                GroupRow {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            RowTitle(action.title)
-                            RowDescription(
-                                text = if (bound != null) {
-                                    stringResource(R.string.settings_wheel_map_bound, bound.displayLabel())
-                                } else {
-                                    stringResource(R.string.settings_wheel_map_unbound)
+                GroupRow(spacing = 6.dp) {
+                    RowTitle(action.title)
+                    RowDescription(
+                        text = if (bound != null) {
+                            stringResource(R.string.settings_wheel_map_bound, bound.displayLabel())
+                        } else {
+                            stringResource(R.string.settings_wheel_map_unbound)
+                        },
+                        color = if (bound != null) Palette.Accent else Palette.Muted,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (bound != null) {
+                            ActionButton(
+                                text = stringResource(R.string.settings_wheel_map_clear),
+                                onClick = {
+                                    prefs.setCustomBinding(action, null)
+                                    bindings = prefs.customBindings()
+                                    MediaKeys.syncPreferences(context)
                                 },
-                                color = if (bound != null) Palette.Accent else Palette.Muted,
-                                modifier = Modifier.padding(top = 2.dp),
                             )
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (bound != null) {
-                                ActionButton(
-                                    text = stringResource(R.string.settings_wheel_map_clear),
-                                    onClick = {
-                                        prefs.setCustomBinding(action, null)
-                                        bindings = prefs.customBindings()
-                                        MediaKeys.syncPreferences(context)
+                        ActionButton(
+                            text = stringResource(R.string.settings_wheel_map_learn),
+                            kind = if (bound == null) ActionKind.NORMAL else ActionKind.PRIMARY,
+                            onClick = {
+                                learningAction = action
+                                MediaKeys.startLearning(
+                                    timeoutMs = 10_000L,
+                                    onCaptured = { captured ->
+                                        learningAction = null
+                                        if (WheelKeyPolicy.isProtectedKey(captured.keyCode, action)) {
+                                            Toast.makeText(context, protectedToast, Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            prefs.setCustomBinding(action, captured)
+                                            bindings = prefs.customBindings()
+                                            MediaKeys.syncPreferences(context)
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(
+                                                    R.string.settings_wheel_map_toast_bound,
+                                                    captured.displayLabel(),
+                                                    action.title,
+                                                ),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    },
+                                    onTimeout = {
+                                        learningAction = null
+                                        Toast.makeText(context, timeoutToast, Toast.LENGTH_SHORT).show()
                                     },
                                 )
-                            }
-                            ActionButton(
-                                text = stringResource(R.string.settings_wheel_map_learn),
-                                kind = if (bound == null) ActionKind.NORMAL else ActionKind.PRIMARY,
-                                onClick = {
-                                    learningAction = action
-                                    MediaKeys.startLearning(
-                                        timeoutMs = 10_000L,
-                                        onCaptured = { captured ->
-                                            learningAction = null
-                                            if (WheelKeyPolicy.isProtectedKey(captured.keyCode, action)) {
-                                                Toast.makeText(context, protectedToast, Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                prefs.setCustomBinding(action, captured)
-                                                bindings = prefs.customBindings()
-                                                MediaKeys.syncPreferences(context)
-                                                Toast.makeText(
-                                                    context,
-                                                    context.getString(
-                                                        R.string.settings_wheel_map_toast_bound,
-                                                        captured.displayLabel(),
-                                                        action.title,
-                                                    ),
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
-                                            }
-                                        },
-                                        onTimeout = {
-                                            learningAction = null
-                                            Toast.makeText(context, timeoutToast, Toast.LENGTH_SHORT).show()
-                                        },
-                                    )
-                                },
-                            )
-                        }
+                            },
+                        )
                     }
                 }
             }
@@ -308,20 +311,49 @@ internal fun MediaKeySettingsSection() {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         ActionButton(
                             text = stringResource(R.string.settings_wheel_map_reset_all),
-                            onClick = {
-                                prefs.clearAllCustomBindings()
-                                bindings = prefs.customBindings()
-                                MediaKeys.syncPreferences(context)
-                                Toast.makeText(context, resetToast, Toast.LENGTH_SHORT).show()
-                            },
+                            kind = ActionKind.DANGER,
+                            onClick = { confirmResetAll = true },
                         )
                     }
                 }
             }
         }
+        if (confirmResetAll) {
+            DialogCard(
+                title = stringResource(R.string.mediakey_reset_confirm_title),
+                onDismiss = { confirmResetAll = false },
+                buttons = {
+                    ActionButton(
+                        text = stringResource(R.string.settings_wheel_map_dialog_cancel),
+                        onClick = { confirmResetAll = false },
+                    )
+                    ActionButton(
+                        text = stringResource(R.string.mediakey_reset_confirm_ok),
+                        kind = ActionKind.DANGER,
+                        onClick = {
+                            confirmResetAll = false
+                            prefs.clearAllCustomBindings()
+                            bindings = prefs.customBindings()
+                            MediaKeys.syncPreferences(context)
+                            Toast.makeText(context, resetToast, Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                },
+            ) {
+                DialogText(stringResource(R.string.mediakey_reset_confirm_body), color = Palette.Text2)
+            }
+        }
     }
 
     learningAction?.let { action ->
+        var remainingSec by remember(action) { mutableIntStateOf(10) }
+        LaunchedEffect(action) {
+            for (sec in 10 downTo 1) {
+                remainingSec = sec
+                delay(1_000L)
+            }
+            remainingSec = 0
+        }
         DialogCard(
             title = stringResource(R.string.settings_wheel_map_dialog_title),
             onDismiss = {
@@ -339,7 +371,7 @@ internal fun MediaKeySettingsSection() {
                 )
             },
         ) {
-            RowDescription(stringResource(R.string.settings_wheel_map_dialog_body, action.title))
+            RowDescription(stringResource(R.string.settings_wheel_map_dialog_body, action.title, remainingSec))
         }
     }
 }

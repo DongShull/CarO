@@ -15,6 +15,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -368,6 +370,7 @@ private fun BydAutostartRow(onOpen: () -> Unit) {
 }
 
 /** 比亚迪 / 车机一键本地 ADB 后台保活与系统权限授权修复 + 方向盘无障碍开关快捷入口。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BydAdbRepairRow(onRepaired: () -> Unit) {
     val context = LocalContext.current
@@ -425,64 +428,63 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
         CaroWheelKeyService.BindState.DISABLED -> BadgeTone.NEUTRAL
     }
 
-    GroupRow(spacing = 6.dp) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    RowTitle(stringResource(R.string.settings_boot_adb_repair_title))
-                    StatusBadge(text = a11yBadgeText, tone = a11yBadgeTone)
-                }
-                RowDescription(
-                    stringResource(R.string.settings_boot_adb_repair_summary),
-                    Modifier.padding(top = 2.dp),
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (showCopy) {
-                    ActionButton(
-                        stringResource(R.string.settings_boot_adb_repair_copy),
-                        onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(
-                                ClipData.newPlainText("CarO ADB", BydBootRepairController.manualShellCommand(context.packageName)),
-                            )
-                            Toast.makeText(context, copiedTip, Toast.LENGTH_SHORT).show()
-                        },
-                    )
-                }
+    GroupRow(spacing = 8.dp) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            RowTitle(
+                text = stringResource(R.string.settings_boot_adb_repair_title),
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            StatusBadge(text = a11yBadgeText, tone = a11yBadgeTone)
+        }
+        RowDescription(stringResource(R.string.settings_boot_adb_repair_summary))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (showCopy) {
                 ActionButton(
-                    text = stringResource(R.string.settings_boot_a11y_action),
-                    kind = if (bindState == CaroWheelKeyService.BindState.BOUND) ActionKind.NORMAL else ActionKind.PRIMARY,
+                    stringResource(R.string.settings_boot_adb_repair_copy),
                     onClick = {
-                        returnedFromA11y = true
-                        if (!CaroWheelKeyService.openAccessibilitySettings(context)) {
-                            Toast.makeText(context, noA11yPageTip, Toast.LENGTH_LONG).show()
-                        }
-                    },
-                )
-                ActionButton(
-                    text = stringResource(
-                        if (running) R.string.settings_boot_adb_repair_running else R.string.settings_boot_adb_repair_action,
-                    ),
-                    kind = ActionKind.NORMAL,
-                    enabled = !running,
-                    onClick = {
-                        running = true
-                        BydBootRepairController.runRepair(context) { res ->
-                            mainHandler.post {
-                                running = false
-                                report = res
-                                bindState = CaroWheelKeyService.queryBindState(context)
-                                if (res.access == AdbSwitchResult.DONE) onRepaired()
-                            }
-                        }
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(
+                            ClipData.newPlainText("CarO ADB", BydBootRepairController.manualShellCommand(context.packageName)),
+                        )
+                        Toast.makeText(context, copiedTip, Toast.LENGTH_SHORT).show()
                     },
                 )
             }
+            ActionButton(
+                text = stringResource(R.string.settings_boot_a11y_action),
+                kind = if (bindState == CaroWheelKeyService.BindState.BOUND) ActionKind.NORMAL else ActionKind.PRIMARY,
+                onClick = {
+                    returnedFromA11y = true
+                    if (!CaroWheelKeyService.openAccessibilitySettings(context)) {
+                        Toast.makeText(context, noA11yPageTip, Toast.LENGTH_LONG).show()
+                    }
+                },
+            )
+            ActionButton(
+                text = stringResource(
+                    if (running) R.string.settings_boot_adb_repair_running else R.string.settings_boot_adb_repair_action,
+                ),
+                kind = ActionKind.NORMAL,
+                enabled = !running,
+                onClick = {
+                    running = true
+                    BydBootRepairController.runRepair(context) { res ->
+                        mainHandler.post {
+                            running = false
+                            report = res
+                            bindState = CaroWheelKeyService.queryBindState(context)
+                            if (res.access == AdbSwitchResult.DONE) onRepaired()
+                        }
+                    }
+                },
+            )
         }
         if (bindState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND) {
             RowNote(stringResource(R.string.settings_boot_a11y_stale_note), warn = true)

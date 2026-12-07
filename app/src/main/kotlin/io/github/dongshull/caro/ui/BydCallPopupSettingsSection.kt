@@ -112,7 +112,7 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
             AdbSwitchResult.ADB_OFF -> R.string.settings_adb_adb_off
             AdbSwitchResult.NOT_APPROVED -> R.string.settings_adb_not_approved
             AdbSwitchResult.TLS_ONLY -> R.string.settings_adb_tls_only
-            AdbSwitchResult.UNSUPPORTED -> R.string.settings_byd_call_popup_unsupported
+            AdbSwitchResult.UNSUPPORTED -> R.string.settings_byd_song_unsupported
             AdbSwitchResult.DENIED -> R.string.settings_scan_pause_denied
             AdbSwitchResult.FAILED -> R.string.settings_adb_failed
         }
@@ -173,6 +173,7 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
 
     var yieldEnabled by remember(settings) { mutableStateOf(settings.bydYieldAmapDuringProjection) }
     var restoreEnabled by remember(settings) { mutableStateOf(settings.bydRestoreAmapOnProjectionEnd) }
+    var confirmingYield by remember { mutableStateOf(false) }
     val status by app.bydAppYield.status.collectAsState()
 
     val statusNote = when {
@@ -192,11 +193,28 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
         note = statusNote,
         noteWarn = status.lastWarn,
     ) { checked ->
-        yieldEnabled = checked
-        settings.bydYieldAmapDuringProjection = checked
-        if (!checked && status.disabledByCaro.isNotEmpty()) {
-            app.bydAppYield.onProjectionEnded("关闭停用高德开关") { false }
+        if (checked) {
+            confirmingYield = true
+        } else {
+            yieldEnabled = false
+            settings.bydYieldAmapDuringProjection = false
+            if (status.disabledByCaro.isNotEmpty()) {
+                app.bydAppYield.onProjectionEnded("关闭停用高德开关") { false }
+            }
         }
+    }
+
+    if (confirmingYield) {
+        AdbConfirmDialog(
+            title = stringResource(R.string.settings_byd_amap_yield_title),
+            text = stringResource(R.string.settings_byd_amap_yield_confirm_text),
+            onCancel = { confirmingYield = false },
+            onConfirm = {
+                confirmingYield = false
+                yieldEnabled = true
+                settings.bydYieldAmapDuringProjection = true
+            },
+        )
     }
 
     SwitchRow(

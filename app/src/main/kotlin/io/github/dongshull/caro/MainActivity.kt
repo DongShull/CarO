@@ -415,21 +415,27 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             val deviceProfile by DeviceProfile.snapshot.collectAsState()
-            CompositionLocalProvider(LocalDeviceProfile provides deviceProfile) {
-                CaroTheme {
-                    Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
-                        AppRoot(
-                            controller = controller,
-                            settings = settings,
-                            identity = identity,
-                            actions = actions,
-                            wireless = wireless,
-                            wirelessStart = wirelessStart,
-                            registry = registry,
-                            onStartExtension = ::requestStartExtension,
-                            activityForeground = activityForeground,
-                            isAnyProjectionActive = ::isAnyProjectionActive,
-                        )
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                val rootCompact = maxHeight < io.github.dongshull.caro.ui.Dimens.CompactHeight
+                CompositionLocalProvider(
+                    LocalDeviceProfile provides deviceProfile,
+                    io.github.dongshull.caro.ui.LocalCompact provides rootCompact,
+                ) {
+                    CaroTheme {
+                        Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
+                            AppRoot(
+                                controller = controller,
+                                settings = settings,
+                                identity = identity,
+                                actions = actions,
+                                wireless = wireless,
+                                wirelessStart = wirelessStart,
+                                registry = registry,
+                                onStartExtension = ::requestStartExtension,
+                                activityForeground = activityForeground,
+                                isAnyProjectionActive = ::isAnyProjectionActive,
+                            )
+                        }
                     }
                 }
             }
@@ -726,6 +732,7 @@ private fun AppRoot(
     var protocolMode by remember(settings) { mutableStateOf(settings.protocolMode) }
     var switchingProtocolMessage by remember { mutableStateOf<String?>(null) }
     var pendingSwitchTargetId by remember { mutableStateOf<String?>(null) }
+    var pendingTrustResetAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val switchScope = androidx.compose.runtime.rememberCoroutineScope()
     var activeSwitchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
@@ -774,7 +781,7 @@ private fun AppRoot(
         settings.protocolMode = targetId
         settings.defaultProtocolId = targetId
         if (wasWaitingOrActive) {
-            switchingProtocolMessage = "正在切换到 $targetLabel…"
+            switchingProtocolMessage = context.getString(R.string.protocol_switching_msg, targetLabel)
             activeSwitchJob = switchScope.launch {
                 try {
                     // 1. 停止当前正在运行或等待中的全部协议会话
@@ -803,7 +810,7 @@ private fun AppRoot(
                         protocolMode = previousMode
                         settings.protocolMode = previousMode
                         settings.defaultProtocolId = previousDefault
-                        Toast.makeText(context, "切换到 $targetLabel 失败，已回退原协议", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, context.getString(R.string.protocol_switch_failed_toast, targetLabel), Toast.LENGTH_LONG).show()
                         return@launch
                     }
                     // 3. 启动目标协议等待态
@@ -818,7 +825,7 @@ private fun AppRoot(
                         onStartExtension(targetId)
                     }
                 } finally {
-                    if (switchingProtocolMessage == "正在切换到 $targetLabel…") {
+                    if (switchingProtocolMessage == context.getString(R.string.protocol_switching_msg, targetLabel)) {
                         switchingProtocolMessage = null
                     }
                 }
@@ -992,7 +999,17 @@ private fun AppRoot(
             onOpenSettings = openSettings,
             onOpenAppSettings = wirelessStart::openAppSettings,
             onEnableBluetooth = wirelessStart::requestEnableBluetooth,
-            onResetTrustStore = wireless::resetTrustStoreAndStart,
+            onResetTrustStore = { pendingTrustResetAction = wireless::resetTrustStoreAndStart },
+        )
+    }
+    val safeHomeActions = remember(actions) {
+        HomeActions(
+            onStart = actions.onStart,
+            onStop = actions.onStop,
+            onRetryNow = actions.onRetryNow,
+            onGrantVpn = actions.onGrantVpn,
+            onResetTrustStore = { pendingTrustResetAction = actions.onResetTrustStore },
+            phonePlugged = actions.phonePlugged,
         )
     }
 
@@ -1021,7 +1038,7 @@ private fun AppRoot(
             wired = state,
             wireless = wState,
             identity = identity,
-            actions = actions,
+            actions = safeHomeActions,
             wirelessActions = wirelessActions,
             onShowProjection = {
                 if (state.phase == Phase.PROJECTING) {
@@ -1064,7 +1081,7 @@ private fun AppRoot(
                 protocolMode = AppSettings.PROTOCOL_MODE_AUTO
                 settings.protocolMode = AppSettings.PROTOCOL_MODE_AUTO
                 Log.i("CarO-App", "已切换为自动选协议模式（iPhone 自动 CarPlay，华为/荣耀自动 HiCar）")
-                Toast.makeText(context, "已开启自动选协议：连 iPhone 进 CarPlay，连华为/荣耀进 HiCar", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.protocol_auto_enabled_toast), Toast.LENGTH_SHORT).show()
             },
             extensionActions = extensionActions,
         )
@@ -1088,6 +1105,8 @@ private fun AppRoot(
                     touchResets = 0,
                     onInput = extBackend::sendInput,
                     onSurfaceChanged = extBackend::attachSurface,
+                    onBackHome = { screen = Screen.HOME },
+                    onStopProjection = { registry.stopExtension(projectionProtocolId) },
                 )
             }
         } else if (projectionWireless) {
@@ -1098,6 +1117,8 @@ private fun AppRoot(
                 decoder = wDecoder,
                 touchResets = wTouchResets,
                 onInput = { wireless.sendInput(it.toHiSightInput()) },
+                onBackHome = { screen = Screen.HOME },
+                onStopProjection = wireless::stop,
             )
         } else {
             val decoder by controller.decoder.collectAsState()
@@ -1107,6 +1128,8 @@ private fun AppRoot(
                 decoder = decoder,
                 touchResets = touchResets,
                 onInput = { controller.sendInput(it.toHiSightInput()) },
+                onBackHome = { screen = Screen.HOME },
+                onStopProjection = controller::stop,
             )
         }
     }
@@ -1131,12 +1154,16 @@ private fun AppRoot(
             enabledExtensions.firstOrNull { it.protocol.id == switchTarget }?.protocol?.displayName ?: switchTarget
         }
         DialogCard(
-            title = "切换到 $targetName？",
+            title = androidx.compose.ui.res.stringResource(R.string.protocol_switch_title, targetName),
             onDismiss = { pendingSwitchTargetId = null },
             buttons = {
-                ActionButton(text = "取消", kind = ActionKind.NORMAL, onClick = { pendingSwitchTargetId = null })
                 ActionButton(
-                    text = "断开并切换",
+                    text = androidx.compose.ui.res.stringResource(R.string.multidevice_home_cancel),
+                    kind = ActionKind.NORMAL,
+                    onClick = { pendingSwitchTargetId = null },
+                )
+                ActionButton(
+                    text = androidx.compose.ui.res.stringResource(R.string.protocol_switch_confirm),
                     kind = ActionKind.PRIMARY,
                     onClick = {
                         pendingSwitchTargetId = null
@@ -1146,7 +1173,34 @@ private fun AppRoot(
             },
         ) {
             io.github.dongshull.caro.ui.DialogText(
-                text = "当前正在投屏中，确认后将先断开当前投屏会话，再切换车机等待 $targetName（手机侧协议由手机硬件决定：iPhone 用 CarPlay，华为/荣耀用 HiCar）。",
+                text = androidx.compose.ui.res.stringResource(R.string.protocol_switch_body, targetName),
+                color = io.github.dongshull.caro.ui.Palette.Text2,
+            )
+        }
+    }
+    val trustReset = pendingTrustResetAction
+    if (trustReset != null && screen == Screen.HOME) {
+        DialogCard(
+            title = androidx.compose.ui.res.stringResource(R.string.trust_reset_confirm_title),
+            onDismiss = { pendingTrustResetAction = null },
+            buttons = {
+                ActionButton(
+                    text = androidx.compose.ui.res.stringResource(R.string.multidevice_home_cancel),
+                    kind = ActionKind.NORMAL,
+                    onClick = { pendingTrustResetAction = null },
+                )
+                ActionButton(
+                    text = androidx.compose.ui.res.stringResource(R.string.trust_reset_confirm_ok),
+                    kind = ActionKind.DANGER,
+                    onClick = {
+                        pendingTrustResetAction = null
+                        trustReset()
+                    },
+                )
+            },
+        ) {
+            io.github.dongshull.caro.ui.DialogText(
+                text = androidx.compose.ui.res.stringResource(R.string.trust_reset_confirm_body),
                 color = io.github.dongshull.caro.ui.Palette.Text2,
             )
         }

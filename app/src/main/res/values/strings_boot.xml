@@ -35,7 +35,7 @@
     <string name="settings_boot_a11y_badge_bound">无障碍已绑定</string>
     <string name="settings_boot_a11y_badge_stale">假启用（未绑定）</string>
     <string name="settings_boot_a11y_badge_unbound">无障碍未绑定</string>
-    <string name="settings_boot_a11y_stale_note">检测到无障碍处于更新后「假启用」（系统列表已开但实际未绑定），请点「无障碍开关」关闭再重新打开 CarO 方向盘按键监听，也可到方向盘设置点「一键 ADB 启用」兜底重绑。</string>
+    <string name="settings_boot_a11y_stale_note">检测到无障碍处于更新后「假启用」（系统列表已开但实际未绑定），请点「无障碍开关」关闭再重新打开 CarO 方向盘按键监听，也可到方向盘按键页点「一键 ADB 重绑」兜底恢复。</string>
     <string name="settings_boot_a11y_unbound_note">CarO 无障碍服务尚未绑定就绪，请在系统无障碍页开启「CarO 方向盘按键监听」后返回复核。</string>
     <string name="settings_boot_a11y_manual_tip">无法直接打开无障碍页面，请在车机系统设置中手动找到「无障碍 / 辅助功能」开启 CarO 方向盘按键监听。</string>
     <string name="settings_boot_last">上次开机：%1$s（%2$s）：%3$s</string>

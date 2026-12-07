@@ -1,37 +1,18 @@
 package io.github.dongshull.caro.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.wifi.AdbSwitchResult
 import io.github.dongshull.caro.wifi.ScanPause
 import io.github.dongshull.caro.wifi.ScanPausePreferences
-import io.github.dongshull.caro.wifi.AdbSwitchResult
 
 /**
  * 直连时暂停车机 WiFi 扫描（默认关，见 [ScanPause]）。打开前先弹框写清用途和风险，车主点「打开」才打开并检查一遍
@@ -94,33 +75,18 @@ internal fun ScanPauseSetting() {
     }
 }
 
-/** 用到车机网络 ADB 的功能打开前的确认：用途、要车主自己做的事、风险。点框外不关，免得误触。 */
+/** 用到车机网络 ADB 的功能打开前的确认：复用 [DialogCard] 统一边框、滚动、宽限与防误触。 */
 @Composable
 internal fun AdbConfirmDialog(title: String, text: String, onCancel: () -> Unit, onConfirm: () -> Unit) {
-    Dialog(onDismissRequest = onCancel, properties = DialogProperties(dismissOnClickOutside = false)) {
-        val compact = LocalCompact.current
-        Column(
-            Modifier
-                .widthIn(max = 640.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(Dimens.CardRadius))
-                .background(Palette.Raised)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Text(title, style = UiType.status, color = Palette.Text)
-            Text(
-                text,
-                style = UiType.rowTitle(compact).copy(lineHeight = 1.5.em, fontWeight = FontWeight.Normal),
-                color = Palette.Text,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-            )
-            Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ActionButton(stringResource(R.string.settings_adb_cancel), onClick = onCancel)
-                ActionButton(stringResource(R.string.settings_adb_confirm), onClick = onConfirm, kind = ActionKind.PRIMARY)
-            }
-        }
+    DialogCard(
+        title = title,
+        onDismiss = onCancel,
+        dismissOnClickOutside = false,
+        buttons = {
+            ActionButton(stringResource(R.string.settings_adb_cancel), onClick = onCancel)
+            ActionButton(stringResource(R.string.settings_adb_confirm), onClick = onConfirm, kind = ActionKind.PRIMARY)
+        },
+    ) {
+        DialogText(text = text, color = Palette.Text2)
     }
 }

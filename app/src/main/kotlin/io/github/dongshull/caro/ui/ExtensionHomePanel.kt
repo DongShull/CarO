@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -59,6 +60,7 @@ internal fun ProtocolSwitcherBar(
 ) {
     if (enabledExtensions.isEmpty()) return
     val compact = LocalCompact.current
+    val autoLabel = stringResource(R.string.protocol_mode_auto_short)
     val items = buildList {
         add(HiCarProjectionBackend.PROTOCOL.id to "HiCar")
         for (ext in enabledExtensions) {
@@ -66,7 +68,7 @@ internal fun ProtocolSwitcherBar(
             add(ext.protocol.id to shortName)
         }
         if (onSelectAutoMode != null) {
-            add(io.github.dongshull.caro.settings.AppSettings.PROTOCOL_MODE_AUTO to "自动")
+            add(io.github.dongshull.caro.settings.AppSettings.PROTOCOL_MODE_AUTO to autoLabel)
         }
     }
     val autoSelected = protocolMode == io.github.dongshull.caro.settings.AppSettings.PROTOCOL_MODE_AUTO && onSelectAutoMode != null
@@ -101,6 +103,7 @@ internal fun ProtocolSwitcherBar(
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = 44.dp)
                     .clip(chipShape)
                     .background(bg)
                     .then(if (selected) Modifier.border(1.dp, Palette.SegmentSelectedBorder, chipShape) else Modifier)

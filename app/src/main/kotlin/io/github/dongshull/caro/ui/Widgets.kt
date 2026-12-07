@@ -67,7 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -122,22 +122,31 @@ internal fun Modifier.dpadFocusRing(shape: Shape = RectangleShape): Modifier {
         .then(if (focused) Modifier.border(2.5.dp, Palette.FocusRing, shape) else Modifier)
 }
 
-/** 卡片顶部 0.5dp 极细微光高光边，为深浅两套材质提供克制的物理厚度感。 */
-internal fun Modifier.topEdgeSheen(cornerRadius: Dp): Modifier = drawWithContent {
-    drawContent()
+/** 卡片顶部 0.5dp 极细微光高光边，为深浅两套材质提供克制的物理厚度感。使用 drawWithCache 避免每帧重复分配渐变。 */
+internal fun Modifier.topEdgeSheen(cornerRadius: Dp): Modifier = drawWithCache {
     val inset = cornerRadius.toPx().coerceAtMost(size.width * 0.4f)
-    if (size.width > inset * 2f) {
-        val y = 0.5.dp.toPx()
-        drawLine(
-            brush = Brush.horizontalGradient(
-                colors = listOf(Color.Transparent, Palette.CardSheen, Color.Transparent),
-                startX = inset,
-                endX = size.width - inset,
-            ),
-            start = Offset(inset, y),
-            end = Offset(size.width - inset, y),
-            strokeWidth = 0.5.dp.toPx(),
+    val y = 0.5.dp.toPx()
+    val stroke = 0.5.dp.toPx()
+    val sheenColor = Palette.CardSheen
+    val brush = if (size.width > inset * 2f) {
+        Brush.horizontalGradient(
+            colors = listOf(Color.Transparent, sheenColor, Color.Transparent),
+            startX = inset,
+            endX = size.width - inset,
         )
+    } else {
+        null
+    }
+    onDrawWithContent {
+        drawContent()
+        if (brush != null) {
+            drawLine(
+                brush = brush,
+                start = Offset(inset, y),
+                end = Offset(size.width - inset, y),
+                strokeWidth = stroke,
+            )
+        }
     }
 }
 

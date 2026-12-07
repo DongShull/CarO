@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- 设置页：声音（实验） -->
-    <string name="settings_audio">声音（实验）</string>
+    <string name="settings_audio">声音</string>
     <string name="settings_audio_enabled">把手机的声音放到车机上</string>
     <string name="settings_audio_hint">手机的音乐、导航播报用车机放，导航和音乐分开走两个声道；车机别的应用出声时，手机这边会暂停或压低。试验功能：车机放不出声时手机也不响，关掉就回到手机自己出声。下次连接生效。</string>
     <string name="settings_audio_drop_bt_music">投屏期间暂停车机蓝牙（防冲突）</string>
@@ -26,6 +26,8 @@
     <string name="settings_audio_media_stream">音乐声道</string>
     <string name="settings_audio_media_stream_hint">一般留「自动」。指定了号，音乐的延迟会大一点。</string>
     <string name="settings_audio_stream_auto">自动</string>
+    <string name="settings_audio_stream_channel">%1$d号</string>
+    <string name="settings_audio_disabled_note">当前已关闭车机声音，以下延迟与声道参数将在重新开启车机声音后生效。</string>
     <string name="settings_audio_preview">试听</string>
     <string name="settings_audio_preview_playing">试听中</string>
     <string name="settings_audio_preview_auto">已按「自动」放了一段提示音。</string>

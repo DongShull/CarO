@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 电视/车机 Leanback 桌面横幅（新版双弧中心点品牌徽标）。 -->
+<!-- 电视/车机 Leanback 桌面横幅（双弧中心点品牌徽标 + CarO 矢量字标）。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="320dp"
     android:height="180dp"
@@ -9,7 +9,7 @@
         android:fillColor="#0F172A"
         android:pathData="M0,0h320v180h-320z" />
     <group
-        android:translateX="42"
+        android:translateX="34"
         android:translateY="32"
         android:scaleX="0.2265625"
         android:scaleY="0.2265625">
@@ -33,10 +33,31 @@
             android:fillColor="#FFFFFF"
             android:pathData="M256,234 A22,22 0 1,0 256,278 A22,22 0 1,0 256,234 Z" />
     </group>
+    <!-- CarO 矢量字标（C / a / r / 同心圆 O） -->
     <path
-        android:fillColor="#F3F4F6"
-        android:pathData="M178,74h92a6,6 0,0 1,0 12h-92a6,6 0,0 1,0 -12z" />
+        android:fillColor="#00000000"
+        android:pathData="M198.7,77.3 A18,18 0 1,0 198.7,102.7"
+        android:strokeColor="#F8FAFC"
+        android:strokeLineCap="round"
+        android:strokeWidth="7" />
     <path
-        android:fillColor="#60A5FA"
-        android:pathData="M178,100h62a5,5 0,0 1,0 10h-62a5,5 0,0 1,0 -10z" />
+        android:fillColor="#00000000"
+        android:pathData="M230,97 A11,11 0 1,0 208,97 A11,11 0 1,0 230,97 M230,86 V108"
+        android:strokeColor="#F8FAFC"
+        android:strokeLineCap="round"
+        android:strokeWidth="6.5" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M243,86 V108 M243,95 A9,9 0 0,1 253,86"
+        android:strokeColor="#F8FAFC"
+        android:strokeLineCap="round"
+        android:strokeWidth="6.5" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M276,72 A18,18 0 1,0 276,108 A18,18 0 1,0 276,72 Z"
+        android:strokeColor="#60A5FA"
+        android:strokeWidth="7" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M276,85 A5,5 0 1,0 276,95 A5,5 0 1,0 276,85 Z" />
 </vector>

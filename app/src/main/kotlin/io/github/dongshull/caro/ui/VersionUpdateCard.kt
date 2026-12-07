@@ -24,11 +24,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -46,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -178,22 +178,34 @@ internal fun VersionUpdateCard(
         }
         if (state is UpdateState.Downloading) {
             val dl = state as UpdateState.Downloading
-            val fraction = if (dl.totalBytes > 0L) (dl.downloadedBytes.toFloat() / dl.totalBytes.toFloat()).coerceIn(0.03f, 1f) else 0.35f
-            val animated by animateFloatAsState(fraction, tween(150), label = "ver_card_prog")
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp)
-                    .height(3.dp)
-                    .clip(CircleShape)
-                    .background(Palette.Divider),
-            ) {
+            if (dl.totalBytes > 0L) {
+                val fraction = (dl.downloadedBytes.toFloat() / dl.totalBytes.toFloat()).coerceIn(0.03f, 1f)
+                val animated by animateFloatAsState(fraction, tween(150), label = "ver_card_prog")
                 Box(
                     Modifier
-                        .fillMaxWidth(animated)
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
                         .height(3.dp)
                         .clip(CircleShape)
-                        .background(Palette.Accent),
+                        .background(Palette.Divider),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(animated)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(Palette.Accent),
+                    )
+                }
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
+                        .height(3.dp)
+                        .clip(CircleShape),
+                    color = Palette.Accent,
+                    trackColor = Palette.Divider,
                 )
             }
         }
@@ -290,8 +302,15 @@ private fun VersionUpdateDialog(
 ) {
     val context = LocalContext.current
     val compact = LocalCompact.current
+    val network by HostNetworkMonitor.state.collectAsState()
     var canInstall by remember(context) { mutableStateOf(AppUpdater.canInstallPackages(context)) }
     val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
+    // U12：在 Idle 态主动点开版本弹窗且车机联网时自动触发一次检查，无需再手动点「检查更新」。
+    LaunchedEffect(Unit) {
+        if (state is UpdateState.Idle && network.isConnected) {
+            AppUpdater.checkNow()
+        }
+    }
     val installPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         canInstall = AppUpdater.canInstallPackages(context)
         val ready = AppUpdater.state.value as? UpdateState.ReadyToInstall
@@ -536,21 +555,32 @@ private fun VersionUpdateDialog(
         // 下载进度条
         if (state is UpdateState.Downloading) {
             Spacer(Modifier.height(12.dp))
-            val fraction = if (state.totalBytes > 0L) (state.downloadedBytes.toFloat() / state.totalBytes.toFloat()).coerceIn(0.02f, 1f) else 0.35f
-            val animated by animateFloatAsState(fraction, tween(150), label = "dialog_prog")
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(CircleShape)
-                    .background(Palette.SegmentBackground),
-            ) {
+            if (state.totalBytes > 0L) {
+                val fraction = (state.downloadedBytes.toFloat() / state.totalBytes.toFloat()).coerceIn(0.02f, 1f)
+                val animated by animateFloatAsState(fraction, tween(150), label = "dialog_prog")
                 Box(
                     Modifier
-                        .fillMaxWidth(animated)
+                        .fillMaxWidth()
                         .height(6.dp)
                         .clip(CircleShape)
-                        .background(Palette.Accent),
+                        .background(Palette.SegmentBackground),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(animated)
+                            .height(6.dp)
+                            .clip(CircleShape)
+                            .background(Palette.Accent),
+                    )
+                }
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape),
+                    color = Palette.Accent,
+                    trackColor = Palette.SegmentBackground,
                 )
             }
             Spacer(Modifier.height(6.dp))
@@ -673,18 +703,12 @@ private fun VersionUpdateDialog(
                 val notesBody = activeRelease.notes.ifBlank {
                     stringResource(R.string.update_dialog_changelog_empty)
                 }
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = if (compact) 128.dp else 176.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Text(
-                        text = notesBody,
-                        style = UiType.footer(compact),
-                        color = Palette.Text2,
-                    )
-                }
+                // U12：取消内嵌 verticalScroll，交给外层 DialogCard 统一滚动，避免双滚动容器手势打架。
+                Text(
+                    text = notesBody,
+                    style = UiType.footer(compact),
+                    color = Palette.Text2,
+                )
             }
         }
     }
@@ -700,7 +724,7 @@ private fun VersionKeyValue(
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(label, style = UiType.rowSummary(compact), color = Palette.Muted)
         Text(
@@ -709,6 +733,8 @@ private fun VersionKeyValue(
             color = valueColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f),
         )
     }
 }

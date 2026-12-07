@@ -157,7 +157,7 @@
         android:icon="@drawable/ic_launcher"
         android:label="${appLabel}"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.CarO">
 
         <!--
             车机屏幕可能会旋转、切换昼夜，界面自己处理，不重建 Activity。
@@ -168,7 +168,8 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="true"
-            android:launchMode="singleTop" />
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- 浅色/标准桌面图标入口（安装默认启用）。 -->
         <activity-alias

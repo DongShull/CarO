@@ -4,6 +4,8 @@ import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,7 +57,18 @@ internal fun SettingsAuthStatusBanner(
     val context = LocalContext.current
     val compact = LocalCompact.current
     val a11yConnected by CaroWheelKeyService.connected.collectAsState()
-    var refreshTick by remember { mutableStateOf(0) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    var showAuthDialog by remember { mutableStateOf(false) }
+
+    val btPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        refreshTick++
+        if (results.values.any { !it }) {
+            // 若权限被永久拒绝导致系统未弹框，打开完整授权清单便于直达系统详情页。
+            showAuthDialog = true
+        }
+    }
 
     DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
@@ -80,27 +94,32 @@ internal fun SettingsAuthStatusBanner(
         needsOverlay && !BootStart.canDrawOverlays(context)
     }
 
-    val btPermsMissing = remember(context, wireless.wiredOnly, refreshTick) {
-        !wireless.wiredOnly && WirelessPermissions.missing(Build.VERSION.SDK_INT) { perm ->
-            ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
-        }.isNotEmpty()
+    val missingBtPerms = remember(context, wireless.wiredOnly, refreshTick) {
+        if (wireless.wiredOnly) {
+            emptyList()
+        } else {
+            WirelessPermissions.missing(Build.VERSION.SDK_INT) { perm ->
+                ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+            }
+        }
     }
+    val btPermsMissing = missingBtPerms.isNotEmpty()
+    val hasIssues = a11yMissing || overlayMissing || btPermsMissing
 
-    if (!a11yMissing && !overlayMissing && !btPermsMissing) return
+    if (hasIssues) {
+        val noPageTip = stringResource(R.string.settings_boot_no_settings_page)
+        val noA11yTip = stringResource(R.string.settings_boot_a11y_manual_tip)
+        val shape = RoundedCornerShape(14.dp)
 
-    val noPageTip = stringResource(R.string.settings_boot_no_settings_page)
-    val noA11yTip = stringResource(R.string.settings_boot_a11y_manual_tip)
-    val shape = RoundedCornerShape(14.dp)
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Palette.WarnBackground)
-            .border(1.dp, Palette.WarnBorder, shape)
-            .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 10.dp else 14.dp),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
-    ) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(Palette.WarnBackground)
+                .border(1.dp, Palette.WarnBorder, shape)
+                .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 10.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+        ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 Glyphs.Alert,
@@ -158,9 +177,24 @@ internal fun SettingsAuthStatusBanner(
                 text = stringResource(R.string.settings_auth_banner_bt_missing),
                 actionText = stringResource(R.string.settings_auth_banner_go_fix),
                 compact = compact,
-                onClick = onJumpAutomation,
+                onClick = {
+                    if (missingBtPerms.isNotEmpty()) {
+                        btPermissionLauncher.launch(missingBtPerms.toTypedArray())
+                    } else {
+                        showAuthDialog = true
+                    }
+                },
             )
         }
+        }
+    }
+    if (showAuthDialog) {
+        HeadUnitAuthDialog(
+            onDismiss = {
+                showAuthDialog = false
+                refreshTick++
+            },
+        )
     }
 }
 

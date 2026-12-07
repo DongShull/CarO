@@ -8,7 +8,7 @@
     <string name="credits_origin_author_line">原作者：GGBondLab · github.com/GGBondLab/OpenHC</string>
     <string name="credits_license_badge">GPL-3.0</string>
     <string name="credits_origin_body_1">本应用的核心互联协议、有线与无线投屏底座、加密认证及车机适配架构，全部源于原作者 GGBondLab 潜心研究并无私开源的 OpenHC 项目。没有原作者的开创性工作与代码共享，就不会有本分支的存在，在此向原作者致以诚挚感谢与敬意。</string>
-    <string name="credits_origin_body_2">当前安装包来自社区个人维护分支（DongShull/OpenHC），在完整保留原作者底层架构与开源协议的前提下，围绕车机座舱界面、太阳起落自动昼夜、通信延迟优化与大屏遥控器体验进行了持续打磨。</string>
+    <string name="credits_origin_body_2">当前安装包来自社区个人维护分支（DongShull/CarO），在完整保留原作者底层架构与开源协议的前提下，围绕车机座舱界面、太阳起落自动昼夜、通信延迟优化与大屏遥控器体验进行了持续打磨。</string>
 
     <string name="credits_section_principles">开源承诺与边界说明</string>
     <string name="credits_point_attribution_title">1. 饮水思源 · 完整保留原作者署名与 GPL-3.0 协议</string>

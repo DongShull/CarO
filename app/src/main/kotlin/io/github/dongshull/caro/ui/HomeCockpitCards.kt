@@ -66,10 +66,11 @@ internal fun PrimaryCockpitCard(
     activeExt: ExtensionUiSnapshot? = null,
     extensionActions: ExtensionHomeActions = ExtensionHomeActions(),
     applePlugged: Boolean = false,
+    autoProtocolActive: Boolean = false,
 ) {
     CardBox(modifier) {
         when {
-            activeExt != null -> ExtensionPrimaryContent(activeExt, extensionActions, fillHeight, applePlugged)
+            activeExt != null -> ExtensionPrimaryContent(activeExt, extensionActions, fillHeight, applePlugged, autoProtocolActive)
             wired.phase != Phase.IDLE -> {
                 val warning = wired.phase == Phase.USB_DEBUGGING_ON || wired.phase == Phase.REPLUG_REQUIRED ||
                     wired.step == Step.PHONE_SWITCH_SLOW
@@ -138,6 +139,9 @@ internal fun PrimaryCockpitCard(
                         CockpitIdleHero(wiredOnly, plugged)
                     },
                     body = {
+                        if (autoProtocolActive) {
+                            Line(stringResource(R.string.protocol_mode_auto_banner), Palette.Accent)
+                        }
                         if (!wiredOnly && wireless.autoHold != AutoHold.READY) {
                             WirelessIdleLines(wireless)
                         }
@@ -162,6 +166,7 @@ private fun ColumnScope.ExtensionPrimaryContent(
     actions: ExtensionHomeActions,
     fillHeight: Boolean,
     applePlugged: Boolean = false,
+    autoProtocolActive: Boolean = false,
 ) {
     val compact = LocalCompact.current
     val state = snapshot.state
@@ -250,6 +255,9 @@ private fun ColumnScope.ExtensionPrimaryContent(
                 )
             },
             body = {
+                if (autoProtocolActive) {
+                    Line(stringResource(R.string.protocol_mode_auto_banner), Palette.Accent)
+                }
                 val hint = state.statusDetail?.takeIf { it.isNotBlank() }
                     ?: snapshot.credentialsSummary?.takeIf { snapshot.credentialsReady }
                 if (hint != null) {
@@ -530,6 +538,16 @@ private fun IdleButtons(
                     modifier = if (wiredOnly) primaryModifier else Modifier,
                     primary = wiredOnly,
                     wide = wiredOnly,
+                    glyph = Glyphs.Plug,
+                )
+            } else if (wiredOnly) {
+                // U13：仅走有线但系统未即时枚举到手机 USB 时保留手动等待按钮，避免空白死胡同。
+                PillButton(
+                    stringResource(R.string.home_wired_wait_start),
+                    actions.onStart,
+                    modifier = primaryModifier,
+                    primary = false,
+                    wide = true,
                     glyph = Glyphs.Plug,
                 )
             } else if (suggestWired) {

@@ -216,8 +216,13 @@ class ProjectionView @JvmOverloads constructor(
         for (touch in touches) listener(touch)
     }
 
-    /** 「全屏显示」：false 时只藏状态栏、保留底部导航栏（见 [SystemBars.hide]）。在 [immersive] 之前设。 */
+    /** 「全屏显示」：false 时只藏状态栏、保留底部导航栏（见 [SystemBars.hide]）；动态变更时立即同步系统栏。 */
     var fullScreen: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (isAttachedToWindow && immersive) hideSystemBars()
+        }
 
     private fun hideSystemBars() {
         val window = hostWindow() ?: return

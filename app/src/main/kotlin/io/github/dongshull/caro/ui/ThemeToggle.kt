@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -40,9 +41,12 @@ import io.github.dongshull.caro.R
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.SolarThemeCalculator
 
-/** 丝滑平移胶囊深浅色切换：自动（按定位/时区太阳起落自动切换）、浅色、深色。 */
+/** 丝滑平移胶囊深浅色切换：自动（按定位/时区太阳起落自动切换）、浅色、深色；窄屏可收为 48dp 单圆钮循环切换（U5）。 */
 @Composable
-internal fun ThemeToggle(modifier: Modifier = Modifier) {
+internal fun ThemeToggle(
+    modifier: Modifier = Modifier,
+    compactSingleButton: Boolean = false,
+) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val settings = remember(context) { AppSettings(context) }
@@ -89,6 +93,41 @@ internal fun ThemeToggle(modifier: Modifier = Modifier) {
         }
         applyDark(dark, window)
         (context.applicationContext as? CaroApp)?.projectionRegistryIfCreated?.setNightMode(dark)
+    }
+
+    if (compactSingleButton) {
+        val nextMode = when (mode) {
+            AppSettings.THEME_AUTO -> AppSettings.THEME_LIGHT
+            AppSettings.THEME_LIGHT -> AppSettings.THEME_DARK
+            else -> AppSettings.THEME_AUTO
+        }
+        val desc = when (mode) {
+            AppSettings.THEME_LIGHT -> stringResource(R.string.theme_light)
+            AppSettings.THEME_DARK -> stringResource(R.string.theme_dark)
+            else -> stringResource(R.string.theme_auto)
+        }
+        Box(
+            modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(Palette.SegmentBackground)
+                .border(0.5.dp, Palette.CardBorder, CircleShape)
+                .dpadFocusRing(CircleShape)
+                .clickable(role = Role.Button) { pick(nextMode) },
+            contentAlignment = Alignment.Center,
+        ) {
+            when (mode) {
+                AppSettings.THEME_LIGHT -> Icon(Glyphs.Sun, contentDescription = desc, tint = Palette.Sun, modifier = Modifier.size(19.dp))
+                AppSettings.THEME_DARK -> Icon(Glyphs.Moon, contentDescription = desc, tint = Palette.Moon, modifier = Modifier.size(19.dp))
+                else -> Text(
+                    text = stringResource(R.string.theme_auto),
+                    style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
+                    color = Palette.Text,
+                    maxLines = 1,
+                )
+            }
+        }
+        return
     }
     val autoWidth = if (compact) 48.dp else 54.dp
     val iconWidth = if (compact) 42.dp else 46.dp

@@ -51,7 +51,7 @@ import io.github.dongshull.caro.settings.AppSettings
 internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddress: String?) {
     val context = LocalContext.current
     var savedManual by remember { mutableStateOf(settings.manualBluetoothAddress) }
-    var manualText by remember { mutableStateOf(savedManual ?: "") }
+    var manualText by rememberSaveable { mutableStateOf(savedManual ?: "") }
     val current = BluetoothAddressPolicy.choose(systemBluetoothAddress, savedManual)
     var editing by rememberSaveable { mutableStateOf(current.source == BluetoothSource.UNAVAILABLE) }
 

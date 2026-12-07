@@ -346,7 +346,8 @@ private fun QrAndPin(qr: String, pin: String?, size: QrPinSize) {
 @Composable
 private fun ScanMetaLines(state: WirelessUiState) {
     val compact = LocalCompact.current
-    val pillShape = RoundedCornerShape(percent = 50)
+    // U13：多行换行时使用固定 14dp 圆角，避免 percent=50 胶囊圆角裁切折行文字。
+    val pillShape = RoundedCornerShape(14.dp)
     val centered = LocalCenteredText.current
     val beaconText = state.beacon?.let { wirelessBeaconText(it) }
     FlowRow(

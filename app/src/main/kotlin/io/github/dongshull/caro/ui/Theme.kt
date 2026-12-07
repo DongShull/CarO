@@ -32,12 +32,14 @@ import androidx.core.view.WindowCompat
 internal fun isSystemNight(uiMode: Int): Boolean =
     uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
-/** 套用深浅色：同步更新 Palette、窗口底色与状态栏图标深浅。 */
+/** 套用深浅色：同步更新 Palette、窗口底色与状态栏/导航栏图标深浅。 */
 internal fun applyDark(dark: Boolean, window: Window?) {
     Palette.dark = dark
     if (window == null) return
     window.setBackgroundDrawable(Palette.Background.toArgb().toDrawable())
-    WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    controller.isAppearanceLightStatusBars = !dark
+    controller.isAppearanceLightNavigationBars = !dark
 }
 
 /** 顺着 Context 包装找到 Activity 的窗口；不在 Activity 里返回 null。 */
@@ -95,8 +97,8 @@ internal object Palette {
     /** 比正文淡一档、仍清晰可读的说明文字。 */
     val Text2 get() = pick(0xFFA1A7B3, 0xFF4F5665)
 
-    /** 次要文字：摘要、提示、页脚。 */
-    val Muted get() = pick(0xFF6F7685, 0xFF838A98)
+    /** 次要文字：摘要、提示、页脚（U6：满足 WCAG AA ≥4.5:1 车机日间可读对比度）。 */
+    val Muted get() = pick(0xFF8E96A6, 0xFF5C6473)
 
     /** 品牌强调蓝（克制使用：主操作、开关开启、当前图标高亮）。 */
     val Accent get() = pick(0xFF0A84FF, 0xFF007AFF)
@@ -110,10 +112,15 @@ internal object Palette {
     val WarnBackground get() = if (dark) Color(0x18FFB340) else Color(0xFFFFF7E6)
     val WarnBorder get() = if (dark) Color(0x45FFB340) else Color(0x45D9820B)
 
-    /** 好的状态（开着、已连上、投屏中）。 */
-    val Positive get() = pick(0xFF30D158, 0xFF18A957)
-    val PositiveBackground get() = if (dark) Color(0x1C30D158) else Color(0x1618A957)
-    val PositiveBorder get() = if (dark) Color(0x3830D158) else Color(0x3318A957)
+    /** 好的状态（开着、已连上、投屏中；U6：浅色加深满足 WCAG AA）。 */
+    val Positive get() = pick(0xFF30D158, 0xFF0F7D3E)
+    val OnPositive get() = pick(0xFF0B0D11, 0xFFFFFFFF)
+    val PositiveBackground get() = if (dark) Color(0x1C30D158) else Color(0x160F7D3E)
+    val PositiveBorder get() = if (dark) Color(0x3830D158) else Color(0x330F7D3E)
+
+    /** 危险/破坏性操作专用红底白字（U6：独立于 Warn 琥珀提示色，对比度 ≥4.5:1）。 */
+    val Danger get() = pick(0xFFFF453A, 0xFFD92D20)
+    val OnDanger get() = Color.White
 
     /** 主按钮与开关开启态。 */
     val On get() = pick(0xFF0A84FF, 0xFF007AFF)
@@ -144,9 +151,9 @@ internal object Palette {
     val NavSelected get() = pick(0xFF222631, 0xFFEDF0F5)
     val NavSelectedText get() = pick(0xFFF5F6F8, 0xFF111318)
 
-    /** 太阳、月亮选中时的颜色。 */
-    val Sun get() = Color(0xFFF59E0B)
-    val Moon get() = Color(0xFFFBBF24)
+    /** 太阳、月亮选中时的颜色（U6：浅色模式加深避免白底低对比）。 */
+    val Sun get() = pick(0xFFF59E0B, 0xFFB45309)
+    val Moon get() = pick(0xFFFBBF24, 0xFFB45309)
 
     /** 发现新版本小红点与右上角角标醒目红，及其上的前景字色。 */
     val UpdateDot get() = Color(0xFFFF3B30)

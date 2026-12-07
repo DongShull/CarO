@@ -57,10 +57,10 @@ internal class HomeActions(
     val phonePlugged: () -> Boolean,
 )
 
-/** 宽屏双栏与顶栏居中协议滑块的最小宽度阈值。 */
+/** 宽屏双栏与顶栏居中协议滑块的最小宽度阈值（U5：920dp 起再居中排协议条，避免 740–840dp 挤扁）。 */
 private val WIDE_CARD_MIN = 640.dp
 private val DUAL_PANE_MIN = 780.dp
-private val INLINE_SWITCHER_MIN = 740.dp
+private val INLINE_SWITCHER_MIN = 920.dp
 private val TOP_BADGE_MIN = 560.dp
 private val NARROW_TOPBAR_MAX = 520.dp
 
@@ -137,12 +137,13 @@ internal fun HomeScreen(
         val contentWidth = maxWidth - side * 2
         val wide = contentWidth >= WIDE_CARD_MIN
         val narrowBar = contentWidth < NARROW_TOPBAR_MAX
-        val fill = maxHeight >= 420.dp && wide
-        // 无论是否正在显示二维码或配对码，横屏宽屏始终保留左右双栏，让二维码与配对码自然呈现在左侧「连接手机」卡片内，不再跳变割裂。
+        // U5：矮屏（<500dp）回落单列可滚动布局，避免双栏顶部叠加多条横幅时把主卡与控制坞压死。
+        val fill = maxHeight >= 500.dp && wide
         val dualPane = fill && contentWidth >= DUAL_PANE_MIN
         val gap = if (compact) 12.dp else 18.dp
         val showTopBadge = contentWidth >= TOP_BADGE_MIN
         val inlineSwitcher = enabledExtensions.isNotEmpty() && contentWidth >= INLINE_SWITCHER_MIN
+        val autoProtocolActive = enabledExtensions.isNotEmpty() && protocolMode == AppSettings.PROTOCOL_MODE_AUTO
 
         CompositionLocalProvider(LocalCompact provides compact) {
             Column(
@@ -228,6 +229,7 @@ internal fun HomeScreen(
                             activeExt = activeExt,
                             extensionActions = extensionActions,
                             applePlugged = applePlugged,
+                            autoProtocolActive = autoProtocolActive,
                             modifier = Modifier
                                 .weight(1.12f)
                                 .fillMaxHeight(),
@@ -279,6 +281,7 @@ internal fun HomeScreen(
                             activeExt = activeExt,
                             extensionActions = extensionActions,
                             applePlugged = applePlugged,
+                            autoProtocolActive = autoProtocolActive,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         CockpitControlDock(
@@ -358,7 +361,7 @@ private fun HomeTopBar(
                 isAnyProjectionActive = isSessionActive,
                 compactActions = compactActions,
             )
-            ThemeToggle()
+            ThemeToggle(compactSingleButton = compactActions)
             TopBarButton(
                 text = stringResource(R.string.action_settings),
                 onClick = onOpenSettings,

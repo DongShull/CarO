@@ -3,6 +3,7 @@ package io.github.dongshull.caro.ui
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -364,6 +365,9 @@ private fun UnifiedLogCard() {
             }
         }
 
+        if (exporting) {
+            RowNote(stringResource(R.string.settings_diag_exporting), warn = false)
+        }
         exportNote?.let { notice ->
             RowNote(notice.text, notice.warn)
         }
@@ -504,9 +508,9 @@ private fun LogFilterDropdown(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier
-                .background(Palette.Raised)
-                .border(1.dp, Palette.CardBorder, RoundedCornerShape(12.dp)),
+            shape = RoundedCornerShape(12.dp),
+            containerColor = Palette.Raised,
+            border = BorderStroke(1.dp, Palette.CardBorder),
         ) {
             for (tab in channelTabs) {
                 val count = channelCounts[tab.id] ?: 0

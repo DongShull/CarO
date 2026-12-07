@@ -240,6 +240,7 @@ private fun QuickControlTile(
     }
     val targetIconTint = when {
         !enabled -> Palette.Muted
+        active && positiveTone -> Palette.OnPositive
         active -> Palette.OnAccent
         else -> Palette.Text2
     }

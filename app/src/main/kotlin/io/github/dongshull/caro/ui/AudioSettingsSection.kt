@@ -1,8 +1,12 @@
 package io.github.dongshull.caro.ui
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
@@ -15,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -28,6 +33,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,7 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -43,6 +48,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.media.AudioPreview
@@ -64,6 +72,29 @@ internal fun AudioSettingsSection() {
     val context = LocalContext.current
     val prefs = remember(context) { AudioPreferences(context) }
     var enabled by remember { mutableStateOf(prefs.enabled) }
+    var micEnabled by remember { mutableStateOf(prefs.micEnabled) }
+    var micPermGranted by remember(context) {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        micPermGranted = granted
+        prefs.micPermissionAsked = true
+    }
+    DisposableEffect(context) {
+        val owner = findLifecycleOwner(context)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                micPermGranted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
     var dropBtMusic by remember { mutableStateOf(prefs.dropCarBluetoothMusic) }
     var dropBtCall by remember { mutableStateOf(prefs.dropCarBluetoothCall) }
     var delay by remember { mutableIntStateOf(prefs.delayMillis) }
@@ -83,6 +114,28 @@ internal fun AudioSettingsSection() {
             prefs.enabled = it
         }
         SwitchRow(
+            title = stringResource(R.string.settings_mic_enabled),
+            summary = stringResource(R.string.settings_mic_hint),
+            checked = micEnabled,
+            note = if (micEnabled) {
+                stringResource(if (micPermGranted) R.string.settings_mic_permission_granted else R.string.settings_mic_permission_missing)
+            } else {
+                null
+            },
+            noteWarn = micEnabled && !micPermGranted,
+            onNoteClick = if (micEnabled && !micPermGranted) {
+                { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+            } else {
+                null
+            },
+        ) {
+            micEnabled = it
+            prefs.micEnabled = it
+            if (it && !micPermGranted) {
+                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+        SwitchRow(
             title = stringResource(R.string.settings_audio_drop_bt_music),
             summary = stringResource(R.string.settings_audio_drop_bt_music_summary),
             checked = dropBtMusic,
@@ -94,8 +147,8 @@ internal fun AudioSettingsSection() {
         val delays = AudioPreferences.DELAY_CHOICES
         val autoLabel = stringResource(R.string.settings_audio_stream_auto)
         val delayLabel = if (delay == 0) stringResource(R.string.settings_audio_delay_min) else stringResource(R.string.settings_audio_delay_plus, delay)
-        val navLabel = if (navigationStream == AudioStreamChoice.AUTO) autoLabel else "${navigationStream}号"
-        val mediaLabel = if (mediaStream == AudioStreamChoice.AUTO) autoLabel else "${mediaStream}号"
+        val navLabel = if (navigationStream == AudioStreamChoice.AUTO) autoLabel else stringResource(R.string.settings_audio_stream_channel, navigationStream)
+        val mediaLabel = if (mediaStream == AudioStreamChoice.AUTO) autoLabel else stringResource(R.string.settings_audio_stream_channel, mediaStream)
         ExpandableAdvancedSection(
             title = stringResource(R.string.settings_audio_advanced_title),
             summary = stringResource(R.string.settings_audio_advanced_summary, delayLabel, navLabel, mediaLabel),
@@ -111,8 +164,12 @@ internal fun AudioSettingsSection() {
                     prefs.dropCarBluetoothCall = it
                 }
             }
-            // 声音总开关关闭时柔和降权下方播放参数，提示当前不经车机发声（仍保留预览与预设修改能力）。
-            Column(Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.48f)) {
+            if (!enabled) {
+                GroupRow {
+                    DetailNote(stringResource(R.string.settings_audio_disabled_note), warn = false)
+                }
+            }
+            Column(Modifier.fillMaxWidth()) {
                 ChoiceRow(
                     title = stringResource(R.string.settings_audio_delay),
                     summary = stringResource(R.string.settings_audio_delay_summary),
@@ -336,6 +393,7 @@ private fun StreamChips(selected: Int, onSelect: (Int) -> Unit) {
             Box(
                 Modifier
                     .width(CHIP_WIDTH)
+                    .heightIn(min = 48.dp)
                     .clip(chipShape)
                     .background(chipBg)
                     .then(if (on) Modifier.border(1.dp, Palette.SegmentSelectedBorder, chipShape) else Modifier)

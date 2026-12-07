@@ -13,7 +13,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,11 +25,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -100,15 +103,15 @@ internal fun SettingsScreen(
         Modifier
             .fillMaxSize()
             .cockpitBackground()
-            .systemBarsPadding(),
+            .systemBarsPadding()
+            .imePadding(),
     ) {
         val compact = maxHeight < Dimens.CompactHeight
         val rail = maxWidth >= RAIL_MIN
         val narrowBack = maxWidth < 460.dp
         var selected by rememberSaveable { mutableStateOf(SettingsCategory.CONNECTION) }
-        val detailScroll = rememberScrollState()
-        LaunchedEffect(selected) {
-            detailScroll.scrollTo(0)
+        val visibleCategories = remember(hasExtensions, showBydCategory) {
+            SettingsCategory.visibleEntries(hasExtensions, showBydCategory)
         }
         val content: @Composable (SettingsCategory) -> Unit = { category ->
             CategoryContent(category, settings, screen, systemBluetoothAddress, wireless)
@@ -124,53 +127,78 @@ internal fun SettingsScreen(
                         hasExtensions = hasExtensions,
                         showBydCategory = showBydCategory,
                     )
-                    BoxWithConstraints(
+                    Column(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        val minDetailHeight = maxHeight
-                        Column(
+                        val hPad = if (compact) 26.dp else 36.dp
+                        val topPad = if (compact) 20.dp else 28.dp
+                        // ThemeToggle 与页头固定在 AnimatedContent 之外，切分类时不闪烁，也不受正文滚动位置影响。
+                        Box(
                             Modifier
-                                .fillMaxSize()
-                                .verticalScroll(detailScroll)
-                                .padding(
-                                    horizontal = if (compact) 26.dp else 36.dp,
-                                    vertical = if (compact) 20.dp else 28.dp,
-                                ),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                                .fillMaxWidth()
+                                .padding(start = hPad, end = hPad, top = topPad, bottom = if (compact) 12.dp else 16.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            val verticalPad = if (compact) 40.dp else 56.dp
-                            Column(
+                            Box(
                                 Modifier
                                     .widthIn(max = DETAIL_CONTENT_MAX)
-                                    .fillMaxWidth()
-                                    .heightIn(min = (minDetailHeight - verticalPad).coerceAtLeast(0.dp)),
+                                    .fillMaxWidth(),
                             ) {
-                                // ThemeToggle 固定在 AnimatedContent 之外，切分类时不闪烁。
                                 DetailHeader(selected, compact)
-                                Spacer(Modifier.size(if (compact) 12.dp else 16.dp))
-                                SettingsAuthStatusBanner(
-                                    wireless = wireless,
-                                    onJumpAutomation = { selected = SettingsCategory.AUTOMATION },
-                                    modifier = Modifier.padding(bottom = if (compact) 10.dp else 14.dp),
-                                )
-                                AnimatedContent(
-                                    targetState = selected,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
-                                    label = "settings_category",
-                                ) { category ->
-                                    CompositionLocalProvider(LocalGroupTitles provides false) { content(category) }
+                            }
+                        }
+                        BoxWithConstraints(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                        ) {
+                            val minDetailHeight = maxHeight
+                            val bottomPad = if (compact) 20.dp else 28.dp
+                            // U11：每个分类在 AnimatedContent 内部持有独立 scrollState，避免切页淡出期间跳回顶部闪烁。
+                            AnimatedContent(
+                                targetState = selected,
+                                modifier = Modifier.fillMaxSize(),
+                                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
+                                label = "settings_category",
+                            ) { category ->
+                                val categoryScroll = rememberScrollState()
+                                Column(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(categoryScroll)
+                                        .padding(start = hPad, end = hPad, bottom = bottomPad),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Column(
+                                        Modifier
+                                            .widthIn(max = DETAIL_CONTENT_MAX)
+                                            .fillMaxWidth()
+                                            .heightIn(min = (minDetailHeight - bottomPad).coerceAtLeast(0.dp)),
+                                    ) {
+                                        SettingsAuthStatusBanner(
+                                            wireless = wireless,
+                                            onJumpAutomation = { selected = SettingsCategory.AUTOMATION },
+                                            modifier = Modifier.padding(bottom = if (compact) 10.dp else 14.dp),
+                                        )
+                                        CompositionLocalProvider(LocalGroupTitles provides false) { content(category) }
+                                        Spacer(Modifier.weight(1f, fill = true))
+                                        DetailFooter(compact)
+                                    }
                                 }
-                                Spacer(Modifier.weight(1f, fill = true))
-                                DetailFooter(compact)
                             }
                         }
                     }
                 }
             } else {
                 val side = if (maxWidth >= Dimens.WIDE_PAGE_MIN) Dimens.PageSide else Dimens.PageSideNarrow
+                val stripState = rememberLazyListState()
+                LaunchedEffect(selected, visibleCategories) {
+                    val idx = visibleCategories.indexOf(selected)
+                    if (idx >= 0) stripState.animateScrollToItem(idx)
+                }
                 Column(
                     Modifier
                         .fillMaxSize()
@@ -187,19 +215,19 @@ internal fun SettingsScreen(
                             PageTitle(stringResource(R.string.settings_title))
                         },
                         end = {
-                            ThemeToggle()
+                            ThemeToggle(compactSingleButton = narrowBack)
                         },
                         modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
                     )
-                    Row(
-                        Modifier
+                    LazyRow(
+                        state = stripState,
+                        modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = if (compact) 10.dp else 14.dp)
-                            .horizontalScroll(rememberScrollState())
                             .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        for (category in SettingsCategory.visibleEntries(hasExtensions, showBydCategory)) {
+                        items(visibleCategories, key = { it.name }) { category ->
                             CompactCategoryPill(
                                 category = category,
                                 selected = category == selected,
@@ -208,38 +236,40 @@ internal fun SettingsScreen(
                             )
                         }
                     }
-                    Column(
-                        Modifier
+                    AnimatedContent(
+                        targetState = selected,
+                        modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(detailScroll)
-                            .padding(top = if (compact) 12.dp else 16.dp, bottom = if (compact) 14.dp else 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
-                    ) {
-                        SettingsAuthStatusBanner(
-                            wireless = wireless,
-                            onJumpAutomation = { selected = SettingsCategory.AUTOMATION },
-                        )
-                        val subtitleText = if (selected == SettingsCategory.CREDITS) {
-                            stringResource(selected.subtitle)
-                        } else {
-                            stringResource(selected.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
-                        }
-                        Text(
-                            text = subtitleText,
-                            style = UiType.footer(compact),
-                            color = Palette.Muted,
-                            modifier = Modifier.padding(horizontal = 2.dp),
-                        )
-                        AnimatedContent(
-                            targetState = selected,
-                            modifier = Modifier.fillMaxWidth(),
-                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
-                            label = "settings_category_narrow",
-                        ) { category ->
+                            .fillMaxWidth(),
+                        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
+                        label = "settings_category_narrow",
+                    ) { category ->
+                        val categoryScroll = rememberScrollState()
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(categoryScroll)
+                                .padding(top = if (compact) 12.dp else 16.dp, bottom = if (compact) 14.dp else 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
+                        ) {
+                            SettingsAuthStatusBanner(
+                                wireless = wireless,
+                                onJumpAutomation = { selected = SettingsCategory.AUTOMATION },
+                            )
+                            val subtitleText = if (category == SettingsCategory.CREDITS) {
+                                stringResource(category.subtitle)
+                            } else {
+                                stringResource(category.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
+                            }
+                            Text(
+                                text = subtitleText,
+                                style = UiType.footer(compact),
+                                color = Palette.Muted,
+                                modifier = Modifier.padding(horizontal = 2.dp),
+                            )
                             CompositionLocalProvider(LocalGroupTitles provides false) { content(category) }
+                            NarrowVersionFooter()
                         }
-                        NarrowVersionFooter()
                     }
                 }
             }
@@ -284,7 +314,7 @@ private fun SettingsSidebar(
         ) {
             Box(
                 Modifier
-                    .size(if (compact) 36.dp else 40.dp)
+                    .size(48.dp)
                     .pressScale(backInteraction, pressedScale = 0.94f)
                     .clip(CircleShape)
                     .background(Palette.Button)
@@ -358,7 +388,7 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
                     subtitleText,
                     style = UiType.rowSummary(compact),
                     color = Palette.Muted,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 3.dp),
                 )
@@ -503,7 +533,7 @@ private fun NavItem(category: SettingsCategory, selected: Boolean, onClick: () -
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = if (compact) 46.dp else 50.dp)
+            .heightIn(min = if (compact) 48.dp else 50.dp)
             .pressScale(interactionSource, pressedScale = 0.98f)
             .clip(shape)
             .background(bgColor)

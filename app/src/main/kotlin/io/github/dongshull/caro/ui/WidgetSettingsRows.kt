@@ -568,7 +568,7 @@ internal fun ExpandableAdvancedSection(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    RowTitle(title, color = Palette.Text2)
+                    RowTitle(title, Modifier.weight(1f, fill = false), color = Palette.Text2)
                     if (badge != null) {
                         StatusBadge(badge.first, badge.second)
                     }
@@ -683,19 +683,30 @@ internal fun RowHeader(title: String, help: String?, modifier: Modifier = Modifi
             if (help != null) HelpButton(shown) { shown = !shown }
         }
         if (summary != null) {
-            Text(summary, style = UiType.rowSummary(compact), color = Palette.Muted, modifier = Modifier.padding(top = 2.dp))
-        }
-        if (help != null && shown) {
-            RowDescription(
-                help,
-                Modifier
-                    .padding(top = 8.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Palette.SegmentBackground)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                color = Palette.Text2,
+            Text(
+                summary,
+                style = UiType.rowSummary(compact),
+                color = Palette.Muted,
+                modifier = Modifier.padding(top = if (help != null) 0.dp else 2.dp),
             )
+        }
+        AnimatedVisibility(
+            visible = help != null && shown,
+            enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+            exit = shrinkVertically(tween(150)) + fadeOut(tween(110)),
+        ) {
+            if (help != null) {
+                RowDescription(
+                    help,
+                    Modifier
+                        .padding(top = 8.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Palette.SegmentBackground)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    color = Palette.Text2,
+                )
+            }
         }
     }
 }
@@ -709,7 +720,7 @@ private fun HelpButton(shown: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .padding(start = 2.dp)
-            .size(if (compact) 30.dp else 34.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .dpadFocusRing(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
@@ -823,7 +834,7 @@ private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> U
         val gapPx = 2.dp.roundToPx()
         val totalGap = gapPx * (count - 1).coerceAtLeast(0)
         val minSlotPx = (if (compact) 58.dp else 68.dp).roundToPx()
-        val heightPx = (if (compact) 36.dp else 40.dp).roundToPx()
+        val heightPx = 48.dp.roundToPx()
         val maxAvailable = if (constraints.hasBoundedWidth) {
             ((constraints.maxWidth - totalGap) / count).coerceAtLeast(1)
         } else {

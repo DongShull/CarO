@@ -2,8 +2,12 @@ package io.github.dongshull.caro.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -11,6 +15,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.common.BitMatrix
@@ -39,20 +45,35 @@ internal object QrCodes {
 /**
  * 显示二维码：白底黑块，不随深色模式反色（反色了很多手机扫不出来）。
  * 直接在画布上按每模块整数像素居中绘制，零位图分配且消除非整数倍缩放产生的宽窄交替模糊。
+ * 编码失败时给出明确提示，不留空白方块。
  */
 @Composable
 internal fun QrCodeImage(content: String, modifier: Modifier = Modifier) {
     val matrix = remember(content) { runCatching { QrCodes.encode(content) }.getOrNull() }
     val desc = stringResource(R.string.wireless_qr_description)
+    if (matrix == null || matrix.width <= 0 || matrix.height <= 0) {
+        Box(
+            modifier = modifier
+                .background(Palette.CardElevated)
+                .padding(12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(R.string.qr_encode_failed),
+                style = UiType.footer(LocalCompact.current),
+                color = Palette.Warn,
+                textAlign = TextAlign.Center,
+            )
+        }
+        return
+    }
     Canvas(
         modifier = modifier
             .background(Color.White)
             .semantics { contentDescription = desc },
     ) {
-        val m = matrix ?: return@Canvas
-        val cols = m.width
-        val rows = m.height
-        if (cols <= 0 || rows <= 0) return@Canvas
+        val cols = matrix.width
+        val rows = matrix.height
         val rawCell = minOf(size.width / cols, size.height / rows)
         val cell = if (rawCell >= 2f) floor(rawCell) else rawCell
         val left = floor((size.width - cell * cols) / 2f)
@@ -60,9 +81,9 @@ internal fun QrCodeImage(content: String, modifier: Modifier = Modifier) {
         for (y in 0 until rows) {
             var x = 0
             while (x < cols) {
-                if (m.get(x, y)) {
+                if (matrix.get(x, y)) {
                     var run = 1
-                    while (x + run < cols && m.get(x + run, y)) run++
+                    while (x + run < cols && matrix.get(x + run, y)) run++
                     drawRect(
                         color = Color.Black,
                         topLeft = Offset(left + x * cell, top + y * cell),
