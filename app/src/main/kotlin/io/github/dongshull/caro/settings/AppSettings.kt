@@ -31,6 +31,16 @@ class AppSettings(context: Context) {
         }
 
     /**
+     * 通过本机 ADB 或系统通道自动探测并永久缓存的车机真实蓝牙硬件 MAC（硬件地址永不变，缓存后重启/关 ADB 仍免手填）。
+     * 与 [manualBluetoothAddress] 独立存储，不覆盖用户主动手填的覆写值。
+     */
+    var autoBluetoothAddress: String?
+        get() = prefs.getString(KEY_AUTO_BT, null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit {
+            if (value.isNullOrBlank()) remove(KEY_AUTO_BT) else putString(KEY_AUTO_BT, value.trim())
+        }
+
+    /**
      * 应用被「设备接入」拉起过：用户在系统框里同意过用本应用打开手机（勾了「默认」之后系统会自动授权）。
      * 这之后（「插线时不再弹窗」开着时）有线会话先等一会儿看系统会不会自动授权，再自己弹授权框，免掉一个多余的框。
      */
@@ -248,6 +258,7 @@ class AppSettings(context: Context) {
         private const val KEY_FPS = "fps"
         private const val KEY_UI_SCALE = "ui_scale_percent"
         private const val KEY_MANUAL_BT = "manual_bluetooth_address"
+        private const val KEY_AUTO_BT = "auto_bluetooth_address"
         private const val KEY_USB_ATTACH_ACCEPTED = "usb_attach_accepted"
         private const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"
         private const val KEY_AUTH_GUIDE_SHOWN = "auth_guide_shown"

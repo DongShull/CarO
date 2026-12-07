@@ -16,6 +16,9 @@
 -keep class io.github.dongshull.caro.byd.BydClusterSongMain {
     public static void main(java.lang.String[]);
 }
+-keep class io.github.dongshull.caro.adb.DeviceAdbReadMain {
+    public static void main(java.lang.String[]);
+}
 
 # BouncyCastle 仅用到轻量级 RFC7748/RFC8032 纯数学类，忽略其可选 JCA/LDAP/OSGi 引用告警。
 -dontwarn org.bouncycastle.**

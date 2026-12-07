@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +28,15 @@ internal fun CarHotspotAutoSetting() {
     var enabled by remember { mutableStateOf(prefs.enabled) }
     var confirming by remember { mutableStateOf(false) }
     val status by app.carHotspotAuto.status.collectAsState()
+    LaunchedEffect(status.phase, status.last) {
+        val last = status.last
+        if (status.phase == CarHotspotAuto.Phase.IDLE &&
+            (last == AdbSwitchResult.READY || last == AdbSwitchResult.DONE || last == AdbSwitchResult.ALREADY_ON)
+        ) {
+            app.localAdbManager.reportExternalResult(last, "自动打开车机热点检查通过")
+            app.localAdbManager.syncDeviceConfigsAsync("自动打开车机热点检查通过")
+        }
+    }
     val note = when (status.phase) {
         CarHotspotAuto.Phase.CHECKING -> R.string.settings_adb_checking
         CarHotspotAuto.Phase.OPENING -> R.string.settings_car_hotspot_auto_opening

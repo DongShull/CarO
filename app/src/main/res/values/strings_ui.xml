@@ -306,4 +306,10 @@
     <string name="hw_card_v_hotspot_projecting">投屏数据通道活跃（%1$s）</string>
     <string name="hw_card_v_hotspot_preparing">正在初始化无线通道</string>
     <string name="hw_card_v_hotspot_idle">空闲（频段策略：%1$s）</string>
+    <string name="settings_bt_auto_read_btn">自动读取蓝牙地址</string>
+    <string name="settings_bt_auto_reading">读取中…</string>
+    <string name="settings_bt_auto_read_ok">已自动读取并永久缓存车机真实蓝牙地址：%1$s</string>
+    <string name="settings_bt_auto_read_adb_off">未检测到本机网络 ADB（5555）：开启车机网络调试后可一键读取，也可点「系统设置」查看后手填。</string>
+    <string name="settings_bt_auto_read_need_auth">正在请求车机 ADB 授权：请在弹窗勾选「一律允许」并点「允许」，通过后将自动填入蓝牙地址。</string>
+    <string name="settings_bt_auto_read_unavailable">未从系统读取到真实蓝牙地址，可点「系统设置」查看后在上方手填。</string>
 </resources>

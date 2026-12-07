@@ -704,11 +704,14 @@ class WirelessController(
             is IdentityLoader.Result.Invalid ->
                 return blocked(kind, WirelessNotice.IdentityInvalid(loaded.reason), AutoHold.IDENTITY_MISSING)
         }
-        // 二维码、握手、认证里的车机身份都由它推出，必须是真实地址：读不到就只能让车主填。
+        // 二维码、握手、认证里的车机身份都由它推出，必须是真实地址：读不到时异步经本机 ADB 补查，仍缺失才让车主填。
         val systemAddress = DeviceInfo.systemBluetoothAddress(app)
         val bluetooth = BluetoothAddressPolicy.chooseForWireless(systemAddress, settings.manualBluetoothAddress)
         val address = bluetooth.address
-            ?: return blocked(kind, WirelessNotice.BluetoothAddressMissing, AutoHold.BLUETOOTH_ADDRESS_MISSING)
+        if (address == null) {
+            caroApp?.localAdbManager?.syncDeviceConfigsAsync("无线连接缺失蓝牙地址")
+            return blocked(kind, WirelessNotice.BluetoothAddressMissing, AutoHold.BLUETOOTH_ADDRESS_MISSING)
+        }
         // 无线用系统里读到的真实地址；手填的只在读不到时用。手填的像编出来的地址时，界面提醒一句。
         val manual = BluetoothAddressPolicy.normalize(settings.manualBluetoothAddress)
         if (bluetooth.source == BluetoothSource.SYSTEM_PROPERTY && manual != null && manual != address) {
@@ -784,9 +787,19 @@ class WirelessController(
             return blocked(kind, WirelessNotice.StartFailed(FOREGROUND_FAILED), AutoHold.FOREGROUND_UNAVAILABLE)
         }
 
-        val carHotspot = wirelessPrefs.carHotspotSettings()
+        var carHotspot = wirelessPrefs.carHotspotSettings()
         if (wirelessPrefs.carHotspot && carHotspot == null) {
-            return blocked(kind, WirelessNotice.StartFailed(CAR_HOTSPOT_MISSING), AutoHold.START_FAILED)
+            // 先试零授权应用侧读取（兼容部分 Android 6–9 车机），同时触发后台本机 ADB 自动同步。
+            DeviceInfo.readCarHotspotWithoutAdb(app)?.let { cfg ->
+                if (cfg.ssid.isNotBlank()) wirelessPrefs.carHotspotName = cfg.ssid
+                if (cfg.passphrase.isNotEmpty()) wirelessPrefs.carHotspotPassword = cfg.passphrase
+                wirelessPrefs.carHotspotFiveGhz = cfg.fiveGhz
+                carHotspot = wirelessPrefs.carHotspotSettings()
+            }
+            if (carHotspot == null) {
+                caroApp?.localAdbManager?.syncDeviceConfigsAsync("无线连接缺失热点配置")
+                return blocked(kind, WirelessNotice.StartFailed(CAR_HOTSPOT_MISSING), AutoHold.START_FAILED)
+            }
         }
         cancelAutoRetry()
         cancelPendingBluetoothDial()

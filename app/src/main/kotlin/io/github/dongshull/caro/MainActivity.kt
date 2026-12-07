@@ -1090,7 +1090,8 @@ private fun AppRoot(
             val screenSpec = remember(configuration, settings.fullScreen) {
                 io.github.dongshull.caro.connection.DisplayArea.screenFor(context, settings.fullScreen)
             }
-            val systemBluetooth = remember(context) { DeviceInfo.systemBluetoothAddress(context) }
+            val liveBluetooth by DeviceInfo.bluetoothAddressFlow.collectAsState()
+            val systemBluetooth = liveBluetooth ?: remember(context) { DeviceInfo.systemBluetoothAddress(context) }
             SettingsScreen(settings, screenSpec, systemBluetooth, onBack = closeSettings)
         }
         Screen.PROJECTION -> if (projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id) {

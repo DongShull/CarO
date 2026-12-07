@@ -52,6 +52,14 @@ object BluetoothAddressPolicy {
         "persist.radio.bt.mac",
         "vendor.bluetooth.address",
         "sys.bt.address",
+        "ro.bt.bdaddr",
+        "ro.boot.bt_mac",
+        "ro.vendor.btmac",
+        "persist.sys.bluetooth.mac",
+        "persist.vendor.bluetooth.address",
+        "persist.odm.bt.mac",
+        "sys.byd.bt.mac",
+        "persist.byd.bt.address",
     )
 
     /** 几个系统属性读到的值（按 [SYSTEM_PROPERTY_KEYS] 的顺序）里第一个有效的地址；都无效返回 null。 */

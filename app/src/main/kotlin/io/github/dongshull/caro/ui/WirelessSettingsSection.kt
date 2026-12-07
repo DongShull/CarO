@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardActions
@@ -12,6 +14,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -39,12 +42,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.adb.AdbDeviceAutoReader
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.startup.BootStart
+import io.github.dongshull.caro.wifi.AdbSwitchResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 无线连接的两项设置在设置页里分在两组：「连接方式」里是只用数据线连接，「启动」里是自动连接手机。切换立即生效。
@@ -104,6 +111,13 @@ internal class WirelessSettingsState(context: Context) {
     fun changeCarHotspotFiveGhz(value: Boolean) {
         carHotspotFiveGhz = value
         prefs.carHotspotFiveGhz = value
+    }
+
+    /** 将后台自动读取并落盘的车机热点配置同步回界面状态。 */
+    fun syncHotspotFromPrefs() {
+        carHotspotName = prefs.carHotspotName
+        carHotspotPassword = prefs.carHotspotPassword
+        carHotspotFiveGhz = prefs.carHotspotFiveGhz
     }
 
     fun changeConnectOnBluetooth(value: Boolean) {
@@ -376,11 +390,108 @@ internal fun WirelessModeSetting(state: WirelessSettingsState) {
 }
 
 
-/** 车机自带热点的名称、密码（输入即保存，密码显示成圆点；宽屏时并排）和频段。 */
+/** 车机自带热点的名称、密码（支持一键/自动经本机 ADB 同步，无需手动输入；已同步时折叠手动输入框）和频段。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CarHotspotFields(state: WirelessSettingsState) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val syncTick by AdbDeviceAutoReader.hotspotSyncTick.collectAsState()
+    var autoReading by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    val hasCredentials = state.carHotspotName.isNotEmpty() && state.carHotspotPassword.isNotEmpty()
+    var showManualFields by remember { mutableStateOf(!hasCredentials) }
+
+    LaunchedEffect(syncTick) {
+        state.syncHotspotFromPrefs()
+        if (syncTick > 0 && state.carHotspotName.isNotEmpty() && state.carHotspotPassword.isNotEmpty()) {
+            showManualFields = false
+        }
+    }
+    // 切入「车机自带热点」且尚未有完整凭据时，自动在 IO 线程静默尝试读取系统热点配置（不弹窗）。
+    LaunchedEffect(Unit) {
+        if (state.carHotspotName.isEmpty() || state.carHotspotPassword.isEmpty()) {
+            val res = withContext(Dispatchers.IO) {
+                AdbDeviceAutoReader.probeCarHotspotSync(context, "设置页打开车机自带热点", overwriteExisting = true)
+            }
+            if (res.outcome == AdbDeviceAutoReader.Outcome.FOUND) {
+                state.syncHotspotFromPrefs()
+                if (state.carHotspotName.isNotEmpty() && state.carHotspotPassword.isNotEmpty()) {
+                    showManualFields = false
+                }
+            }
+        }
+    }
+
+    val readOkMsg = stringResource(R.string.settings_car_hotspot_read_ok)
+    val readAdbOffMsg = stringResource(R.string.settings_car_hotspot_read_adb_off)
+    val readNeedAuthMsg = stringResource(R.string.settings_car_hotspot_read_need_auth)
+    val readUnavailableMsg = stringResource(R.string.settings_car_hotspot_read_unavailable)
+
+    val triggerAutoRead: () -> Unit = {
+        if (!autoReading) {
+            autoReading = true
+            feedback = null
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    AdbDeviceAutoReader.probeCarHotspotSync(context, "用户手动自动读取热点", overwriteExisting = true)
+                }
+                when (res.outcome) {
+                    AdbDeviceAutoReader.Outcome.FOUND -> {
+                        state.syncHotspotFromPrefs()
+                        autoReading = false
+                        val cfg = res.config
+                        feedback = if (cfg != null && cfg.passphrase.isEmpty()) {
+                            context.getString(R.string.settings_car_hotspot_read_open_ap, cfg.ssid) to false
+                        } else {
+                            readOkMsg to true
+                        }
+                    }
+                    AdbDeviceAutoReader.Outcome.NOT_APPROVED -> {
+                        feedback = readNeedAuthMsg to false
+                        val adbMgr = (context.applicationContext as? CaroApp)?.localAdbManager
+                        if (adbMgr != null) {
+                            adbMgr.requestAuthorization(reason = "自动读取车机热点配置") { authRes, _ ->
+                                scope.launch {
+                                    if (authRes == AdbSwitchResult.DONE) {
+                                        val retry = withContext(Dispatchers.IO) {
+                                            AdbDeviceAutoReader.probeCarHotspotSync(context, "授权后自动读取热点", overwriteExisting = true)
+                                        }
+                                        state.syncHotspotFromPrefs()
+                                        val cfg = retry.config
+                                        feedback = when {
+                                            retry.outcome == AdbDeviceAutoReader.Outcome.FOUND && cfg != null && cfg.passphrase.isEmpty() ->
+                                                context.getString(R.string.settings_car_hotspot_read_open_ap, cfg.ssid) to false
+                                            retry.outcome == AdbDeviceAutoReader.Outcome.FOUND -> readOkMsg to true
+                                            else -> readUnavailableMsg to false
+                                        }
+                                    } else if (authRes == AdbSwitchResult.ADB_OFF) {
+                                        feedback = readAdbOffMsg to false
+                                    } else {
+                                        feedback = readUnavailableMsg to false
+                                    }
+                                    autoReading = false
+                                }
+                            }
+                        } else {
+                            autoReading = false
+                        }
+                    }
+                    AdbDeviceAutoReader.Outcome.ADB_OFF -> {
+                        autoReading = false
+                        feedback = readAdbOffMsg to false
+                    }
+                    else -> {
+                        autoReading = false
+                        feedback = readUnavailableMsg to false
+                    }
+                }
+            }
+        }
+    }
+
     val dpadEscape: Modifier.() -> Modifier = {
         onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -400,62 +511,100 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
         }
     }
     GroupRow(spacing = 8.dp) {
-        val name: @Composable (Modifier) -> Unit = { modifier ->
-            OutlinedTextField(
-                value = state.carHotspotName,
-                onValueChange = { state.changeCarHotspotName(it) },
-                label = { Text(stringResource(R.string.settings_car_hotspot_name)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
-                modifier = modifier.dpadEscape(),
+        if (hasCredentials) {
+            val bandLabel = if (state.carHotspotFiveGhz) "5 GHz" else "2.4 GHz"
+            RowDescription(
+                text = stringResource(R.string.settings_car_hotspot_synced_summary, state.carHotspotName, bandLabel),
+                color = Palette.Positive,
             )
         }
-        var showHotspotPassword by remember { mutableStateOf(false) }
-        val password: @Composable (Modifier) -> Unit = { modifier ->
-            OutlinedTextField(
-                value = state.carHotspotPassword,
-                onValueChange = { state.changeCarHotspotPassword(it) },
-                label = { Text(stringResource(R.string.settings_car_hotspot_password)) },
-                singleLine = true,
-                visualTransformation = if (showHotspotPassword) {
-                    androidx.compose.ui.text.input.VisualTransformation.None
-                } else {
-                    PasswordVisualTransformation()
-                },
-                trailingIcon = {
-                    androidx.compose.material3.IconButton(onClick = { showHotspotPassword = !showHotspotPassword }) {
-                        androidx.compose.material3.Icon(
-                            imageVector = if (showHotspotPassword) Glyphs.EyeOff else Glyphs.Eye,
-                            contentDescription = stringResource(
-                                if (showHotspotPassword) R.string.settings_password_hide else R.string.settings_password_show,
-                            ),
-                            tint = Palette.Text2,
-                        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ActionButton(
+                text = stringResource(
+                    when {
+                        autoReading -> R.string.settings_car_hotspot_auto_reading
+                        hasCredentials -> R.string.settings_car_hotspot_auto_reread_btn
+                        else -> R.string.settings_car_hotspot_auto_read_btn
+                    },
+                ),
+                kind = if (hasCredentials) ActionKind.NORMAL else ActionKind.PRIMARY,
+                enabled = !autoReading,
+                onClick = triggerAutoRead,
+            )
+            if (hasCredentials) {
+                ActionButton(
+                    text = stringResource(
+                        if (showManualFields) R.string.settings_car_hotspot_manual_hide else R.string.settings_car_hotspot_manual_edit,
+                    ),
+                    onClick = { showManualFields = !showManualFields },
+                )
+            }
+        }
+        feedback?.let { (text, positive) ->
+            RowDescription(text, color = if (positive) Palette.Positive else Palette.Warn)
+        }
+
+        if (showManualFields || !hasCredentials) {
+            val name: @Composable (Modifier) -> Unit = { modifier ->
+                OutlinedTextField(
+                    value = state.carHotspotName,
+                    onValueChange = { state.changeCarHotspotName(it) },
+                    label = { Text(stringResource(R.string.settings_car_hotspot_name)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                    modifier = modifier.dpadEscape(),
+                )
+            }
+            var showHotspotPassword by remember { mutableStateOf(false) }
+            val password: @Composable (Modifier) -> Unit = { modifier ->
+                OutlinedTextField(
+                    value = state.carHotspotPassword,
+                    onValueChange = { state.changeCarHotspotPassword(it) },
+                    label = { Text(stringResource(R.string.settings_car_hotspot_password)) },
+                    singleLine = true,
+                    visualTransformation = if (showHotspotPassword) {
+                        androidx.compose.ui.text.input.VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        androidx.compose.material3.IconButton(onClick = { showHotspotPassword = !showHotspotPassword }) {
+                            androidx.compose.material3.Icon(
+                                imageVector = if (showHotspotPassword) Glyphs.EyeOff else Glyphs.Eye,
+                                contentDescription = stringResource(
+                                    if (showHotspotPassword) R.string.settings_password_hide else R.string.settings_password_show,
+                                ),
+                                tint = Palette.Text2,
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        keyboardController?.hide()
+                        focusManager.moveFocus(FocusDirection.Down)
+                    }),
+                    modifier = modifier.dpadEscape(),
+                )
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (maxWidth >= FIELDS_ACROSS_MIN) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        name(Modifier.weight(1f))
+                        password(Modifier.weight(1f))
                     }
-                },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = {
-                    keyboardController?.hide()
-                    focusManager.moveFocus(FocusDirection.Down)
-                }),
-                modifier = modifier.dpadEscape(),
-            )
-        }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth >= FIELDS_ACROSS_MIN) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    name(Modifier.weight(1f))
-                    password(Modifier.weight(1f))
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    name(Modifier.fillMaxWidth())
-                    password(Modifier.fillMaxWidth())
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        name(Modifier.fillMaxWidth())
+                        password(Modifier.fillMaxWidth())
+                    }
                 }
             }
         }
-        if (state.carHotspotName.isEmpty() || state.carHotspotPassword.isEmpty()) {
+        if (!hasCredentials) {
             RowNote(stringResource(R.string.settings_car_hotspot_missing))
         }
     }

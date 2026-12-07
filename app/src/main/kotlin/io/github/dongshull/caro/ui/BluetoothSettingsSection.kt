@@ -13,9 +13,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -35,10 +37,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.adb.AdbDeviceAutoReader
 import io.github.dongshull.caro.connection.BluetoothAddressPolicy
 import io.github.dongshull.caro.connection.BluetoothSource
 import io.github.dongshull.caro.settings.AppSettings
+import io.github.dongshull.caro.wifi.AdbSwitchResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 「连接方式」组里的车机蓝牙地址：一行「车机蓝牙地址 [当前地址 ›]」，说明里写来源；点它在下面展开手动填写（保存、清除）。
@@ -50,10 +58,28 @@ import io.github.dongshull.caro.settings.AppSettings
 @Composable
 internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddress: String?) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var savedManual by remember { mutableStateOf(settings.manualBluetoothAddress) }
     var manualText by rememberSaveable { mutableStateOf(savedManual ?: "") }
     val current = BluetoothAddressPolicy.choose(systemBluetoothAddress, savedManual)
     var editing by rememberSaveable { mutableStateOf(current.source == BluetoothSource.UNAVAILABLE) }
+    var autoReading by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    // 一旦后台本机 ADB 自动读取到真实蓝牙地址，立即收起手动输入框。
+    LaunchedEffect(systemBluetoothAddress) {
+        if (systemBluetoothAddress != null && savedManual == null) {
+            editing = false
+        }
+    }
+    // 缺失蓝牙地址时进入设置页自动静默探测一次（不弹窗）。
+    LaunchedEffect(systemBluetoothAddress == null) {
+        if (systemBluetoothAddress == null) {
+            withContext(Dispatchers.IO) {
+                AdbDeviceAutoReader.probeBluetoothAddressSync(context, "设置页进入")
+            }
+        }
+    }
 
     val address = current.address
     ValueRow(
@@ -75,7 +101,6 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
     val fieldFocus = remember { FocusRequester() }
     val saveFocus = remember { FocusRequester() }
     val clearFocus = remember { FocusRequester() }
-    var feedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
     GroupRow(spacing = 8.dp) {
         val normalized = BluetoothAddressPolicy.normalize(manualText)
@@ -141,10 +166,76 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
                 },
         )
         val noSettingsMsg = stringResource(R.string.settings_bt_no_system_settings)
+        val autoReadAdbOff = stringResource(R.string.settings_bt_auto_read_adb_off)
+        val autoReadNeedAuth = stringResource(R.string.settings_bt_auto_read_need_auth)
+        val autoReadUnavailable = stringResource(R.string.settings_bt_auto_read_unavailable)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (systemBluetoothAddress == null) {
+                ActionButton(
+                    stringResource(if (autoReading) R.string.settings_bt_auto_reading else R.string.settings_bt_auto_read_btn),
+                    onClick = {
+                        if (autoReading) return@ActionButton
+                        autoReading = true
+                        feedback = null
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                AdbDeviceAutoReader.probeBluetoothAddressSync(context, "用户手动自动读取")
+                            }
+                            when (result.outcome) {
+                                AdbDeviceAutoReader.Outcome.FOUND -> {
+                                    autoReading = false
+                                    val found = result.address.orEmpty()
+                                    val okMsg = context.getString(R.string.settings_bt_auto_read_ok, found)
+                                    feedback = okMsg to true
+                                    Toast.makeText(context, okMsg, Toast.LENGTH_SHORT).show()
+                                }
+                                AdbDeviceAutoReader.Outcome.NOT_APPROVED -> {
+                                    feedback = autoReadNeedAuth to false
+                                    val adbMgr = (context.applicationContext as? CaroApp)?.localAdbManager
+                                    if (adbMgr != null) {
+                                        adbMgr.requestAuthorization(reason = "自动读取车机蓝牙地址") { authRes, _ ->
+                                            scope.launch {
+                                                if (authRes == AdbSwitchResult.DONE) {
+                                                    val retry = withContext(Dispatchers.IO) {
+                                                        AdbDeviceAutoReader.probeBluetoothAddressSync(context, "授权后自动读取")
+                                                    }
+                                                    if (retry.outcome == AdbDeviceAutoReader.Outcome.FOUND) {
+                                                        val okMsg = context.getString(R.string.settings_bt_auto_read_ok, retry.address.orEmpty())
+                                                        feedback = okMsg to true
+                                                        Toast.makeText(context, okMsg, Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        feedback = autoReadUnavailable to false
+                                                    }
+                                                } else if (authRes == AdbSwitchResult.ADB_OFF) {
+                                                    feedback = autoReadAdbOff to false
+                                                } else {
+                                                    feedback = autoReadUnavailable to false
+                                                }
+                                                autoReading = false
+                                            }
+                                        }
+                                    } else {
+                                        autoReading = false
+                                    }
+                                }
+                                AdbDeviceAutoReader.Outcome.ADB_OFF -> {
+                                    autoReading = false
+                                    feedback = autoReadAdbOff to false
+                                }
+                                else -> {
+                                    autoReading = false
+                                    feedback = autoReadUnavailable to false
+                                }
+                            }
+                        }
+                    },
+                    kind = ActionKind.PRIMARY,
+                    enabled = !autoReading,
+                )
+            }
             ActionButton(
                 stringResource(R.string.action_save),
                 onClick = {
@@ -160,7 +251,7 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
                         up = fieldFocus
                         if (canClear) right = clearFocus
                     },
-                kind = ActionKind.PRIMARY,
+                kind = if (systemBluetoothAddress == null) ActionKind.NORMAL else ActionKind.PRIMARY,
                 enabled = canSave,
             )
             ActionButton(

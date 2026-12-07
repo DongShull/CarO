@@ -98,11 +98,12 @@ internal class LocalAdbManager(context: Context) {
         }
     }
 
-    /** 启动后台保活调度（应用冷启动预热线程调用）：开机检查授权 + 注入哨兵 + 每 6 小时巡检是否满 24h 心跳。 */
+    /** 启动后台保活调度（应用冷启动预热线程调用）：开机检查授权 + 注入哨兵 + 自动补全蓝牙 MAC / 热点配置 + 每 6 小时巡检。 */
     fun startBackgroundTasks(reason: String = "应用启动") {
         worker.execute {
             runKeepaliveIfDue(reason, force = false)
             ensureSentinelInjectedInternal(reason = reason, ask = false)
+            AdbDeviceAutoReader.syncMissingConfigsSilently(app, reason)
         }
         synchronized(stateLock) {
             if (keepaliveTask == null) {
@@ -198,8 +199,12 @@ internal class LocalAdbManager(context: Context) {
         val myGen = authGeneration.incrementAndGet()
         cancelActiveAuthPrompt()
         authWorker.execute {
-            if (authGeneration.get() != myGen) return@execute
+            if (authGeneration.get() != myGen) {
+                onComplete(AdbSwitchResult.FAILED, "授权请求已被新操作替换")
+                return@execute
+            }
             synchronized(authLock) { activeAuthThread = Thread.currentThread() }
+            var completed = false
             try {
                 if (rekeyFirst || _authSnapshot.value.state == AdbAuthState.KEY_STALE) {
                     rekeyKeysOnly(reason)
@@ -250,10 +255,14 @@ internal class LocalAdbManager(context: Context) {
                     }
                     publishAuthSnapshot()
                 }
+                completed = true
                 onComplete(finalResult, finalMessage)
             } finally {
                 synchronized(authLock) {
                     if (activeAuthThread === Thread.currentThread()) activeAuthThread = null
+                }
+                if (!completed) {
+                    onComplete(AdbSwitchResult.FAILED, "授权请求已被新操作替换")
                 }
             }
         }
@@ -578,7 +587,15 @@ internal class LocalAdbManager(context: Context) {
         }
         worker.execute {
             ensureSentinelInjectedInternal(reason = "授权转 APPROVED/$source", ask = false)
+            AdbDeviceAutoReader.syncMissingConfigsSilently(app, "授权转 APPROVED/$source")
             (app as? io.github.dongshull.caro.CaroApp)?.permissionWatchdogIfCreated?.triggerNow("ADB授权通过/$source")
+        }
+    }
+
+    /** 在后台线程静默触发一次车机蓝牙 MAC 与自带热点配置自动读取（不弹窗）。 */
+    fun syncDeviceConfigsAsync(reason: String) {
+        worker.execute {
+            AdbDeviceAutoReader.syncMissingConfigsSilently(app, reason)
         }
     }
 
