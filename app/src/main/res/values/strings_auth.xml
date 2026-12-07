@@ -8,6 +8,9 @@
     <string name="auth_action_open_settings">去开启</string>
     <string name="auth_action_reopen">去重开</string>
     <string name="auth_action_grant">去授权</string>
+    <string name="auth_action_open_location">开启定位开关</string>
+    <string name="auth_action_restricted_guide">允许受限设置</string>
+    <string name="auth_action_open_system_settings">系统设置</string>
     <string name="auth_action_adb_pair">一键配对</string>
     <string name="auth_action_adb_reprompt">重新弹窗</string>
     <string name="auth_action_adb_rekey">重配钥匙</string>
@@ -18,9 +21,11 @@
     <string name="auth_badge_needs_rebind">需重开</string>
     <string name="auth_badge_optional">可选</string>
     <string name="auth_badge_missing">未授权</string>
+    <string name="auth_badge_unsupported">本设备不支持</string>
     <string name="auth_badge_waiting">等待确认（%1$ds）</string>
 
     <string name="auth_summary_all_granted">全部 %1$d 项核心与增强功能均已授权</string>
+    <string name="auth_summary_all_supported_granted">本设备支持项已全部就绪（已授权 %1$d 项，%2$d 项本设备不支持）</string>
     <string name="auth_summary_required_granted">核心 %1$d 项均已授权 · 可选增强项可按需配置</string>
     <string name="auth_summary_missing">核心已授权 %1$d / %2$d 项 · 还有 %3$d 项未授权</string>
     <string name="auth_summary_desc_ready">无线连接、通话语音、GPS 转发、方向盘按键与后台弹出均已就绪；一次人工授权后由看门狗自动守护。</string>
@@ -30,9 +35,13 @@
     <string name="auth_adb_pair_started_toast">已发起本机 ADB 配对，请在车机弹窗勾选「一律允许」</string>
     <string name="auth_copy_cmd_toast">已复制命令，在电脑终端执行一次即可永久生效</string>
     <string name="auth_adb_granted_toast">已通过本机 ADB 授予 WRITE_SECURE_SETTINGS，正在验证无障碍自动绑定…</string>
+    <string name="auth_location_open_failed">未能直接打开定位设置页，请前往「系统设置 → 位置信息」手动开启定位开关</string>
+    <string name="auth_a11y_manual_guide_title">请手动开启无障碍服务</string>
+    <string name="auth_a11y_manual_guide_body">本设备固件未开放标准无障碍直达入口，请前往「系统设置 → 通用/设备偏好设置 → 无障碍」，找到「CarO 方向盘按键」并手动开启；若系统中无此菜单，说明本设备已裁剪无障碍模块，不影响正常无线/有线投屏。</string>
 
     <string name="auth_setting_row_title">车机功能授权检测</string>
     <string name="auth_setting_row_all_ok">全部 %1$d 项核心与增强功能均已授权，完整体验已就绪</string>
+    <string name="auth_setting_row_supported_ok">本设备支持项已全部就绪（已授权 %1$d 项，%2$d 项本设备不支持）</string>
     <string name="auth_setting_row_req_ok">核心 %1$d 项均已授权（另有可选 ADB/增强项可按需配置）</string>
     <string name="auth_setting_row_missing">核心已授权 %1$d / %2$d 项，还有 %3$d 项未授权（全部授权解锁完整体验）</string>
     <string name="auth_setting_row_view">查看清单</string>
@@ -70,6 +79,7 @@
     <string name="adb_sentinel_badge_checking">检查中…</string>
     <string name="adb_sentinel_badge_running">运行中 PID %1$d</string>
     <string name="adb_sentinel_badge_stopped">未注入</string>
+    <string name="adb_sentinel_badge_unsupported">本设备不支持</string>
     <string name="adb_sentinel_last_injected">上次注入：%1$s · 白名单 %2$d 台手机</string>
     <string name="adb_sentinel_not_injected">尚未注入（授权通过或投屏成功后会自动注入）</string>
     <string name="adb_sentinel_default_desc">通过本机 ADB 注入轻量守护进程，即使 CarO 被从最近任务划掉，手机连上车机蓝牙也会自动拉起 CarO 并同步补授看门狗权限。</string>

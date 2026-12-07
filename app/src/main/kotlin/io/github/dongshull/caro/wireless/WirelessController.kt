@@ -1250,7 +1250,7 @@ class WirelessController(
                 .build()
             nm.createNotificationChannel(channel)
             val pm = app.packageManager
-            val targetIntent = CaroWheelKeyService.accessibilitySettingsIntents().firstOrNull { candidate ->
+            val targetIntent = CaroWheelKeyService.accessibilitySettingsIntents(app).firstOrNull { candidate ->
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         pm.resolveActivity(candidate, PackageManager.ResolveInfoFlags.of(0)) != null

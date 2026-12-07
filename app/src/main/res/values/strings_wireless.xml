@@ -13,7 +13,7 @@
     <!-- 阶段 -->
     <string name="wireless_phase_idle">未开始</string>
     <string name="wireless_phase_preparing">正在准备</string>
-    <string name="wireless_phase_scan">扫码 / 手机提醒连接</string>
+    <string name="wireless_phase_scan">扫码连接</string>
     <string name="wireless_phase_connecting">正在连接</string>
     <string name="wireless_phase_projecting">投屏中</string>
     <string name="wireless_phase_stopping">正在断开</string>

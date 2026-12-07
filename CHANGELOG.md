@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.3.52（2026-12-07）
+
+- 改进（扫码卡片布局重排与首页右侧消除大块空白）：将宽屏扫码态的 6 位连接配对码从左侧二维码栏拆出，移至左右双栏（左紧凑二维码白卡 + 右缩小三步走）下方独占卡片全宽一行，配合 `QrPinLayout.planWideSplit` 放大至 130–140dp 认证页观感；缩短扫码标题为「扫码连接」单行完整显示并更新 `QrPinLayoutTest` 单测；修复横屏双栏首页右侧「车机信息」默认折叠却被 `weight(1f)` 拉伸产生大块空白的问题——横屏双栏默认展开为「2×2 核心指标速览 + 实时通道详单」，手动折叠时自动交由上方 2×2 快捷磁贴自然撑满与左栏底边齐平，任意状态均零空白浪费。
+- 改进（Android 8–16 定位/附近设备权限矩阵与授权向导）：`HeadUnitAuthChecker` 与 `HeadUnitAuthDialog` 新增系统定位总开关检查（Android 8–12 强制「定位开关 + 精确定位权限」双条件与两步跳转引导；Android 13+ 由 `NEARBY_WIFI_DEVICES (neverForLocation)` 接管建热点并附侧载「受限设置」两步放行入口；Android 15+ 增加私人空间隔离风险提示）；新增 `WirelessErrorMapper` 将 `Location mode is not enabled`、`NEARBY_WIFI_DEVICES` 缺失、受限设置 `SecurityException` 与系统热点冲突统一翻译为中文引导并配一键跳转按钮。
+- 改进（非 BYD 精简固件能力探测与优雅降级）：新增 `DeviceCapabilities` 按 `Build.FINGERPRINT` 探测并记忆设备能力，解决 XGIMI 等精简固件上的反复静默重试与误导报错——哨兵与系统热点读取被系统拒绝/不可用后自动降级记忆不再刷屏重试；无障碍跳转在非 BYD 设备跳过无效比亚迪入口，全部不可解析时降级为手动文字指引弹窗；授权向导新增「本设备不支持」状态清晰区分硬件/固件不支持与未授权；Android 8–9 缺失悬浮窗时在向导提供可选开启入口；严格隐藏非 BYD 设备上的比亚迪专属设置入口与 ADB 保活修复项。
+
 ## 0.3.51（2026-12-07）
 
 - 修复（`WRITE_SECURE_SETTINGS` 自授权路径断裂）：在 `AndroidManifest.xml` 补齐 `WRITE_SECURE_SETTINGS` 权限声明，彻底解决实车执行 `pm grant` 报 `has not requested permission` 的缺陷；授权向导新增授予结果校验（已配对本机 ADB 时支持直接授予并复制备份命令），授予后立即自写 `enabled_accessibility_services`（保留其他应用条目）并监听 `CaroWheelKeyService.connected` 反馈「授权链路全部就绪」。

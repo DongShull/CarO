@@ -64,6 +64,11 @@
     <string name="wireless_end_step_join_hotspot">手机没能连上车机热点（%1$s）。可以重新开始再试一次。</string>
     <string name="wireless_end_step_direct">车机建 WiFi 直连组失败（%1$s）。先确认车机 WiFi 开着；还不行就在设置里把「无线方式」改回「车机开热点」。</string>
     <string name="wireless_end_step_join_direct">手机没能加入车机的 WiFi 直连组（%1$s）。可以重新开始再试一次；总是不行就在设置里把「无线方式」改回「车机开热点」。</string>
+    <string name="wireless_err_location_disabled">车机系统定位总开关未打开：Android 8～12 开启本地热点/直连必须打开定位开关，请点下方「打开定位开关」开启后重试。</string>
+    <string name="wireless_err_nearby_wifi_perm">缺少「附近的 Wi-Fi 设备」权限（Android 13+ 建热点必需），请点下方「授权」允许后重试。</string>
+    <string name="wireless_err_restricted_settings">系统安全策略拦截了热点权限（Android 13+ 侧载应用需在应用详情右上角菜单开启「允许受限设置」），请点下方「去系统设置」放行后重试。</string>
+    <string name="wireless_err_hotspot_conflict">车机系统个人热点正在占用无线通道，请先关闭系统个人热点，或在设置中切换为「车机自带热点」模式。</string>
+    <string name="wireless_action_open_location">打开定位开关</string>
 
     <!-- 退出后恢复车机 WiFi：应用打不开 WiFi 时的提示 -->
     <string name="wireless_restore_title">车机 WiFi 还关着</string>

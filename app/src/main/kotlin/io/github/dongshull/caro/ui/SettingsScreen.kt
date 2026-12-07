@@ -94,10 +94,10 @@ internal fun SettingsScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val app = context.applicationContext as CaroApp
     val hasExtensions = remember(context) { app.projectionRegistry.hasExtensions }
+    // 0.3.52 改进 3：BYD 专属一级分类严格按 BYD 设备特征显示，非 BYD 设备自动隐藏。
     val showBydCategory = remember(context) {
         io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(context) ||
-            io.github.dongshull.caro.byd.BydCallPopupController.isDeviceCandidate(context) ||
-            io.github.dongshull.caro.byd.BydAppYieldController.isAnyTargetInstalled(context)
+            io.github.dongshull.caro.byd.BydCallPopupController.isDeviceCandidate(context)
     }
     BoxWithConstraints(
         Modifier

@@ -1,7 +1,10 @@
 package io.github.dongshull.caro.ui
 
 import android.app.ActivityOptions
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,10 +40,13 @@ internal fun AccessibilityRebootGuideDialog(
     val compact = LocalCompact.current
     val connected by CaroWheelKeyService.connected.collectAsState()
     var launchedSettings by remember { mutableStateOf(false) }
+    var openFailed by remember { mutableStateOf(false) }
 
     LaunchedEffect(autoLaunchSettingsOnAppear) {
         if (autoLaunchSettingsOnAppear && !launchedSettings) {
-            launchedSettings = CaroWheelKeyService.openAccessibilitySettings(context)
+            val ok = CaroWheelKeyService.openAccessibilitySettings(context)
+            launchedSettings = ok
+            if (!ok) openFailed = true
         }
     }
 
@@ -83,13 +89,28 @@ internal fun AccessibilityRebootGuideDialog(
                 onClick = dismissForBoot,
             )
             ActionButton(
-                text = stringResource(R.string.a11y_reboot_open_settings),
+                text = stringResource(if (openFailed) R.string.auth_action_open_system_settings else R.string.a11y_reboot_open_settings),
                 kind = ActionKind.PRIMARY,
                 onClick = {
-                    val opened = CaroWheelKeyService.openAccessibilitySettings(context)
-                    launchedSettings = opened
-                    if (!opened) {
-                        Toast.makeText(context, context.getString(R.string.a11y_reboot_open_failed), Toast.LENGTH_LONG).show()
+                    if (openFailed) {
+                        val opened = try {
+                            context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            true
+                        } catch (_: ActivityNotFoundException) {
+                            false
+                        } catch (_: SecurityException) {
+                            false
+                        }
+                        if (!opened) {
+                            Toast.makeText(context, context.getString(R.string.a11y_reboot_open_failed), Toast.LENGTH_LONG).show()
+                        }
+                    } else {
+                        val opened = CaroWheelKeyService.openAccessibilitySettings(context)
+                        launchedSettings = opened
+                        if (!opened) {
+                            openFailed = true
+                            Toast.makeText(context, context.getString(R.string.a11y_reboot_open_failed), Toast.LENGTH_LONG).show()
+                        }
                     }
                 },
             )
@@ -97,7 +118,7 @@ internal fun AccessibilityRebootGuideDialog(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             DialogText(
-                text = stringResource(R.string.a11y_reboot_desc),
+                text = stringResource(if (openFailed) R.string.auth_a11y_manual_guide_body else R.string.a11y_reboot_desc),
                 color = Palette.Text2,
             )
             if (launchedSettings) {

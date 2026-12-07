@@ -98,11 +98,22 @@ internal class LocalAdbManager(context: Context) {
         }
     }
 
-    /** 启动后台保活调度（应用冷启动预热线程调用）：开机检查授权 + 注入哨兵 + 自动补全蓝牙 MAC / 热点配置 + 每 6 小时巡检。 */
+    /** 启动后台保活调度（应用冷启动预热线程调用）：开机检查授权 + 按设备能力决定哨兵注入 + 自动补全蓝牙 MAC / 热点配置。 */
     fun startBackgroundTasks(reason: String = "应用启动") {
         worker.execute {
             runKeepaliveIfDue(reason, force = false)
-            ensureSentinelInjectedInternal(reason = reason, ask = false)
+            if (io.github.dongshull.caro.device.DeviceCapabilities.isSentinelUnsupported(app)) {
+                _sentinelStatus.value = _sentinelStatus.value.copy(
+                    running = false,
+                    pid = null,
+                    busy = false,
+                    unsupported = true,
+                    lastMessage = "本设备不支持蓝牙唤醒哨兵（精简固件或未开放本机 ADB 后台守护）",
+                    lastWarn = false,
+                )
+            } else {
+                ensureSentinelInjectedInternal(reason = reason, ask = false)
+            }
             AdbDeviceAutoReader.syncMissingConfigsSilently(app, reason)
         }
         synchronized(stateLock) {
@@ -303,18 +314,24 @@ internal class LocalAdbManager(context: Context) {
             val (result, output) = runShellSilent(AdbBluetoothSentinelPolicy.buildStatusCheckCommand(pkg), "查询蓝牙哨兵状态")
             reportExternalResult(result, "哨兵状态检查")
             val pid = if (result == AdbSwitchResult.DONE) AdbBluetoothSentinelPolicy.parseRunningPid(output) else null
+            val unsupportedCached = pid == null && io.github.dongshull.caro.device.DeviceCapabilities.isSentinelUnsupported(app)
+            if (pid != null) {
+                io.github.dongshull.caro.device.DeviceCapabilities.clearSentinelUnsupported(app)
+            }
             _sentinelStatus.value = _sentinelStatus.value.copy(
                 running = pid != null,
                 pid = pid,
                 watchedMacCount = macs.size,
                 busy = false,
+                unsupported = unsupportedCached,
                 lastMessage = when {
                     pid != null -> "蓝牙唤醒哨兵运行中（PID $pid，监听 ${macs.size} 台已配对手机）"
+                    unsupportedCached -> "本设备不支持蓝牙唤醒哨兵（精简固件或未开放本机 ADB 后台守护）"
                     result == AdbSwitchResult.ADB_OFF -> "本机网络 ADB 未开启，无法检查哨兵"
                     result == AdbSwitchResult.NOT_APPROVED -> "本机网络 ADB 未授权，请先授权后再注入哨兵"
                     else -> "蓝牙唤醒哨兵未运行"
                 },
-                lastWarn = pid == null && result != AdbSwitchResult.DONE,
+                lastWarn = pid == null && !unsupportedCached && result != AdbSwitchResult.DONE,
             )
         }
     }
@@ -472,6 +489,18 @@ internal class LocalAdbManager(context: Context) {
         ask: Boolean,
         forceRestart: Boolean = false,
     ): Pair<Boolean, String> {
+        if (!ask && !forceRestart && io.github.dongshull.caro.device.DeviceCapabilities.isSentinelUnsupported(app)) {
+            val msg = "本设备不支持蓝牙唤醒哨兵（精简固件或未开放本机 ADB 后台守护）"
+            _sentinelStatus.value = _sentinelStatus.value.copy(
+                running = false,
+                pid = null,
+                busy = false,
+                unsupported = true,
+                lastMessage = msg,
+                lastWarn = false,
+            )
+            return false to msg
+        }
         val pkg = app.packageName
         val macs = collectWatchedBluetoothMacs()
         _sentinelStatus.value = _sentinelStatus.value.copy(busy = true, watchedMacCount = macs.size)
@@ -496,15 +525,26 @@ internal class LocalAdbManager(context: Context) {
         }
 
         if (checkRes != AdbSwitchResult.DONE) {
-            val msg = when (checkRes) {
-                AdbSwitchResult.ADB_OFF -> "本机网络 ADB 未开启，暂无法注入蓝牙唤醒哨兵"
-                AdbSwitchResult.NOT_APPROVED -> "本机网络 ADB 未授权，授权后将自动注入蓝牙唤醒哨兵"
+            val isByd = io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(app)
+            val markedUnsupported = if (!ask && (checkRes == AdbSwitchResult.ADB_OFF || checkRes == AdbSwitchResult.DENIED || checkRes == AdbSwitchResult.TLS_ONLY || (!isByd && checkRes == AdbSwitchResult.FAILED))) {
+                io.github.dongshull.caro.device.DeviceCapabilities.recordSentinelSilentFailure(
+                    app,
+                    immediate = !isByd && (checkRes == AdbSwitchResult.ADB_OFF || checkRes == AdbSwitchResult.DENIED),
+                )
+            } else {
+                io.github.dongshull.caro.device.DeviceCapabilities.isSentinelUnsupported(app)
+            }
+            val msg = when {
+                markedUnsupported && !ask -> "本设备不支持蓝牙唤醒哨兵（未开放本机网络 ADB 或系统限制后台守护）"
+                checkRes == AdbSwitchResult.ADB_OFF -> "本机网络 ADB 未开启，暂无法注入蓝牙唤醒哨兵"
+                checkRes == AdbSwitchResult.NOT_APPROVED -> "本机网络 ADB 未授权，授权后将自动注入蓝牙唤醒哨兵"
                 else -> "检查蓝牙唤醒哨兵状态失败（$checkRes）"
             }
             _sentinelStatus.value = _sentinelStatus.value.copy(
                 running = false,
                 pid = null,
                 busy = false,
+                unsupported = markedUnsupported,
                 lastMessage = msg,
                 lastWarn = ask,
             )
@@ -514,11 +554,13 @@ internal class LocalAdbManager(context: Context) {
         if (!forceRestart) {
             val existingPid = AdbBluetoothSentinelPolicy.parseRunningPid(checkOut)
             if (existingPid != null) {
+                io.github.dongshull.caro.device.DeviceCapabilities.clearSentinelUnsupported(app)
                 val msg = "蓝牙唤醒哨兵已在运行（PID $existingPid，监听 ${macs.size} 台已配对手机）"
                 _sentinelStatus.value = _sentinelStatus.value.copy(
                     running = true,
                     pid = existingPid,
                     busy = false,
+                    unsupported = false,
                     lastMessage = msg,
                     lastWarn = false,
                 )
@@ -547,6 +589,7 @@ internal class LocalAdbManager(context: Context) {
         val newPid = if (injectRes == AdbSwitchResult.DONE) AdbBluetoothSentinelPolicy.parseRunningPid(injectOut) else null
         val now = System.currentTimeMillis()
         return if (newPid != null) {
+            io.github.dongshull.caro.device.DeviceCapabilities.clearSentinelUnsupported(app)
             prefs.edit().putLong(KEY_SENTINEL_INJECTED_AT, now).apply()
             val msg = "蓝牙唤醒哨兵已注入运行（PID $newPid，监听 ${macs.size} 台已配对手机）"
             _sentinelStatus.value = AdbBluetoothSentinelPolicy.SentinelStatus(
@@ -557,19 +600,34 @@ internal class LocalAdbManager(context: Context) {
                 busy = false,
                 lastMessage = msg,
                 lastWarn = false,
+                unsupported = false,
             )
             Log.i(TAG, "蓝牙唤醒哨兵注入成功（$reason）：PID=$newPid，白名单=${macs.size} 台")
             true to msg
         } else {
-            val msg = "蓝牙唤醒哨兵注入未确认存活（ADB=$injectRes）"
+            val isByd = io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(app)
+            val markedUnsupported = if (!ask) {
+                io.github.dongshull.caro.device.DeviceCapabilities.recordSentinelSilentFailure(
+                    app,
+                    immediate = !isByd,
+                )
+            } else {
+                false
+            }
+            val msg = if (markedUnsupported) {
+                "本设备不支持蓝牙唤醒哨兵（精简固件限制后台守护，已停止自动重试）"
+            } else {
+                "蓝牙唤醒哨兵注入未确认存活（ADB=$injectRes）"
+            }
             _sentinelStatus.value = _sentinelStatus.value.copy(
                 running = false,
                 pid = null,
                 busy = false,
+                unsupported = markedUnsupported,
                 lastMessage = msg,
-                lastWarn = true,
+                lastWarn = !markedUnsupported,
             )
-            Log.w(TAG, "蓝牙唤醒哨兵注入失败（$reason）：ADB=$injectRes，out=${injectOut.take(120)}")
+            Log.w(TAG, "蓝牙唤醒哨兵注入失败（$reason）：ADB=$injectRes，unsupported=$markedUnsupported")
             false to msg
         }
     }

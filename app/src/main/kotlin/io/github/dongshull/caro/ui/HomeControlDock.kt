@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -27,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,12 +86,23 @@ internal fun CockpitControlDock(
     }
 
     val spacing = if (compact) 8.dp else 10.dp
+    // 横屏双栏（fillHeight=true）默认展开下方「车机信息」面板，填满剩余高度消除大块空白；
+    // 若车主手动折叠车机信息，则由上方 2×2 快捷磁贴自然撑满与左栏底边齐平，绝不在卡片内部留空白洞。
+    var hwExpanded by rememberSaveable(fillHeight) { mutableStateOf(fillHeight) }
+    val tilesFillRemaining = fillHeight && !hwExpanded
     val tileMinHeight = if (compact) 62.dp else 72.dp
-    val tileMaxHeight = if (compact) 80.dp else 96.dp
+    val tileMaxHeight = if (compact) 80.dp else 92.dp
     val tileModifier: RowScope.() -> Modifier = {
-        Modifier
-            .weight(1f)
-            .heightIn(min = tileMinHeight, max = tileMaxHeight)
+        if (tilesFillRemaining) {
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .heightIn(min = tileMinHeight)
+        } else {
+            Modifier
+                .weight(1f)
+                .heightIn(min = tileMinHeight, max = tileMaxHeight)
+        }
     }
 
     Column(
@@ -97,11 +110,11 @@ internal fun CockpitControlDock(
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
         Column(
-            Modifier.fillMaxWidth(),
+            if (tilesFillRemaining) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(spacing),
         ) {
             Row(
-                Modifier.fillMaxWidth(),
+                if (tilesFillRemaining) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(spacing),
             ) {
                 QuickControlTile(
@@ -150,7 +163,7 @@ internal fun CockpitControlDock(
                 )
             }
             Row(
-                Modifier.fillMaxWidth(),
+                if (tilesFillRemaining) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(spacing),
             ) {
                 QuickControlTile(
@@ -192,13 +205,15 @@ internal fun CockpitControlDock(
             }
         }
 
-        // 下方信息增强「车机信息」卡片（内置合并的「更多设置」齿轮按钮与版本号；fillHeight 模式下接管剩余空间）
+        // 下方信息增强「车机信息」卡片：仅在展开态接管剩余高度，折叠态紧贴内容不留空白。
         HardwareInfoCard(
             usbTick = usbTick,
             isSessionActive = isSessionActive,
             onOpenSettings = onOpenSettings,
             fillHeight = fillHeight,
-            modifier = if (fillHeight) Modifier.weight(1f) else Modifier,
+            expandedOverride = hwExpanded,
+            onExpandedChange = { hwExpanded = it },
+            modifier = if (fillHeight && hwExpanded) Modifier.weight(1f) else Modifier,
         )
     }
 }

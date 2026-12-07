@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.ui
 
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import io.github.dongshull.caro.R
@@ -11,6 +12,7 @@ import io.github.dongshull.caro.core.session.WirelessStep as SessionStep
 import io.github.dongshull.caro.wireless.AutoHold
 import io.github.dongshull.caro.wireless.BeaconStatus
 import io.github.dongshull.caro.wireless.WirelessEndCause
+import io.github.dongshull.caro.wireless.WirelessErrorMapper
 import io.github.dongshull.caro.wireless.WirelessNotice
 import io.github.dongshull.caro.wireless.WirelessPermissions
 import io.github.dongshull.caro.wireless.WirelessPhase
@@ -130,16 +132,34 @@ private fun wirelessEndText(reason: WirelessEndReason, direct: Boolean): String 
         AuthFailure.NotTrusted -> stringResource(R.string.wireless_end_not_trusted)
         else -> stringResource(R.string.wireless_end_auth_failed, reason.failure.toString())
     }
-    is WirelessEndReason.Failed -> stringResource(
-        when (reason.step) {
-            SessionStep.BLUETOOTH -> R.string.wireless_end_step_bluetooth
-            SessionStep.AUTH -> R.string.wireless_end_step_auth
-            SessionStep.NEGOTIATION -> R.string.wireless_end_step_negotiation
-            SessionStep.WIFI_NETWORK -> if (direct) R.string.wireless_end_step_direct else R.string.wireless_end_step_hotspot
-            SessionStep.PHONE_JOIN -> if (direct) R.string.wireless_end_step_join_direct else R.string.wireless_end_step_join_hotspot
-        },
-        reason.detail,
-    )
+    is WirelessEndReason.Failed -> {
+        val mapped = if (reason.step == SessionStep.WIFI_NETWORK) {
+            WirelessErrorMapper.classify(reason.detail, Build.VERSION.SDK_INT)
+        } else {
+            null
+        }
+        if (mapped != null) {
+            stringResource(
+                when (mapped.category) {
+                    WirelessErrorMapper.Category.LOCATION_DISABLED -> R.string.wireless_err_location_disabled
+                    WirelessErrorMapper.Category.NEARBY_WIFI_PERMISSION -> R.string.wireless_err_nearby_wifi_perm
+                    WirelessErrorMapper.Category.RESTRICTED_OR_SECURITY -> R.string.wireless_err_restricted_settings
+                    WirelessErrorMapper.Category.HOTSPOT_CONFLICT -> R.string.wireless_err_hotspot_conflict
+                },
+            )
+        } else {
+            stringResource(
+                when (reason.step) {
+                    SessionStep.BLUETOOTH -> R.string.wireless_end_step_bluetooth
+                    SessionStep.AUTH -> R.string.wireless_end_step_auth
+                    SessionStep.NEGOTIATION -> R.string.wireless_end_step_negotiation
+                    SessionStep.WIFI_NETWORK -> if (direct) R.string.wireless_end_step_direct else R.string.wireless_end_step_hotspot
+                    SessionStep.PHONE_JOIN -> if (direct) R.string.wireless_end_step_join_direct else R.string.wireless_end_step_join_hotspot
+                },
+                reason.detail,
+            )
+        }
+    }
     is WirelessEndReason.ReconnectFailed ->
         if (reason.needsPairing) stringResource(R.string.wireless_end_reconnect_pairing) else stringResource(R.string.wireless_end_reconnect, reason.detail)
     is WirelessEndReason.InternalError -> stringResource(R.string.wireless_end_internal, reason.message)

@@ -127,4 +127,75 @@ class HeadUnitAuthCheckerTest {
         assertFalse(stdUnknown.isGranted)
         assertFalse(stdReport.allRequiredGranted)
     }
+
+    @Test
+    fun android9FailsLocationItemWhenSystemLocationSwitchIsOff() {
+        val report = HeadUnitAuthChecker.evaluate(
+            sdkInt = 28,
+            hasPermission = { true },
+            canDrawOverlays = false,
+            accessibilityState = CaroWheelKeyService.BindState.BOUND,
+            locationServiceEnabled = false,
+            includeOptionalOverlayOnPreQ = true,
+        )
+        val loc = report.items.first { it.id == AuthItemId.LOCATION }
+        assertEquals(AuthItemState.MISSING, loc.state)
+        assertTrue(loc.needsLocationSwitch)
+        assertFalse(report.allRequiredGranted)
+
+        // Android 9 上缺失悬浮窗且设备支持设置页时作为可选建议项展示（覆盖 XGIMI）
+        val overlay = report.items.first { it.id == AuthItemId.OVERLAY }
+        assertTrue(overlay.optional)
+        assertEquals(AuthItemState.MISSING, overlay.state)
+    }
+
+    @Test
+    fun android13ShowsRestrictedSettingsHintAndAndroid15DetectsPrivateSpace() {
+        val r13 = HeadUnitAuthChecker.evaluate(
+            sdkInt = 33,
+            hasPermission = { true },
+            canDrawOverlays = true,
+            accessibilityState = CaroWheelKeyService.BindState.DISABLED,
+            locationServiceEnabled = false,
+        )
+        // Android 13+ 无线建热点已由 NEARBY_WIFI_DEVICES 接管，定位开关关闭不卡住 LOCATION（已有精确定位权限）
+        val loc13 = r13.items.first { it.id == AuthItemId.LOCATION }
+        assertEquals(AuthItemState.GRANTED, loc13.state)
+        assertFalse(loc13.needsLocationSwitch)
+        val a11y13 = r13.items.first { it.id == AuthItemId.ACCESSIBILITY }
+        assertTrue(a11y13.needsRestrictedSettingsHint)
+
+        val r15 = HeadUnitAuthChecker.evaluate(
+            sdkInt = 35,
+            hasPermission = { true },
+            canDrawOverlays = true,
+            accessibilityState = CaroWheelKeyService.BindState.BOUND,
+            inPrivateSpace = true,
+        )
+        val ps = r15.items.firstOrNull { it.id == AuthItemId.PRIVATE_SPACE }
+        assertNotNull(ps)
+        assertTrue(ps.optional)
+    }
+
+    @Test
+    fun unsupportedCapabilitiesAreDistinguishedFromMissingOnStreamlinedFirmware() {
+        val report = HeadUnitAuthChecker.evaluate(
+            sdkInt = 28,
+            hasPermission = { true },
+            canDrawOverlays = true,
+            accessibilityState = CaroWheelKeyService.BindState.DISABLED,
+            adbState = AdbAuthState.ADB_OFF,
+            writeSecureSettingsGranted = false,
+            accessibilitySettingsAvailable = false,
+        )
+        val a11y = report.items.first { it.id == AuthItemId.ACCESSIBILITY }
+        val adb = report.items.first { it.id == AuthItemId.ADB_PAIRING }
+        val secure = report.items.first { it.id == AuthItemId.WRITE_SECURE_SETTINGS }
+        assertEquals(AuthItemState.UNSUPPORTED, a11y.state)
+        assertEquals(AuthItemState.UNSUPPORTED, adb.state)
+        assertEquals(AuthItemState.UNSUPPORTED, secure.state)
+        assertEquals(3, report.unsupportedCount)
+        assertTrue(report.allRequiredGranted)
+        assertTrue(report.allGranted)
+    }
 }

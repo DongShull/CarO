@@ -90,15 +90,25 @@ internal object AdbDeviceAutoReader {
     /**
      * 在后台线程同步读取车机系统已保存的热点名称/密码/频段，并在读取成功时自动写入 [WirelessPreferences]：
      * 1. 先尝试无 ADB 反射 [DeviceInfo.readCarHotspotWithoutAdb]；
-     * 2. 失败时经本机 ADB 运行 `DeviceAdbReadMain softap` 读取 `SoftApConfiguration` / `WifiConfiguration`；
-     * 3. 全程不打印 SSID 与密码至日志。
+     * 2. 若本设备此前已被系统安全策略明确拒绝（[DeviceCapabilities.isSoftApReadDenied]）且非用户手动重试（[forceRetry]=false），
+     *    直接返回 [Outcome.DENIED] 不再反复空试与刷屏；
+     * 3. 否则经本机 ADB 运行 `DeviceAdbReadMain softap` 读取 `SoftApConfiguration` / `WifiConfiguration`，全程不写凭据至日志。
      */
-    fun probeCarHotspotSync(context: Context, reason: String, overwriteExisting: Boolean = true): HotspotReadResult {
+    fun probeCarHotspotSync(
+        context: Context,
+        reason: String,
+        overwriteExisting: Boolean = true,
+        forceRetry: Boolean = false,
+    ): HotspotReadResult {
         val app = context.applicationContext
         DeviceInfo.readCarHotspotWithoutAdb(app)?.let { cfg ->
+            io.github.dongshull.caro.device.DeviceCapabilities.clearSoftApReadDenied(app)
             applyHotspotConfig(app, cfg, overwriteExisting)
             Log.i(TAG, "已通过系统接口自动读取车机热点配置（$reason，$cfg）")
             return HotspotReadResult(Outcome.FOUND, cfg)
+        }
+        if (!forceRetry && io.github.dongshull.caro.device.DeviceCapabilities.isSoftApReadDenied(app)) {
+            return HotspotReadResult(Outcome.DENIED)
         }
         val adb = (app as? CaroApp)?.localAdbManager ?: return HotspotReadResult(Outcome.UNAVAILABLE)
         val apkPath = app.applicationInfo.sourceDir
@@ -113,12 +123,14 @@ internal object AdbDeviceAutoReader {
         if (res == AdbSwitchResult.DONE) {
             val cfg = AdbDeviceAutoReaderPolicy.parseDeviceReadSoftApLine(out)
             if (cfg != null) {
+                io.github.dongshull.caro.device.DeviceCapabilities.clearSoftApReadDenied(app)
                 applyHotspotConfig(app, cfg, overwriteExisting)
                 Log.i(TAG, "已通过本机 ADB 自动读取并同步车机热点配置（$reason，$cfg）")
                 return HotspotReadResult(Outcome.FOUND, cfg)
             }
             if (AdbDeviceAutoReaderPolicy.isDenied(out)) {
-                Log.w(TAG, "车机系统拒绝 shell 读取系统热点配置（$reason）")
+                io.github.dongshull.caro.device.DeviceCapabilities.markSoftApReadDenied(app)
+                Log.w(TAG, "车机系统拒绝 shell 读取系统热点配置（$reason），已记为本设备不支持，不再静默重试")
                 return HotspotReadResult(Outcome.DENIED)
             }
         }

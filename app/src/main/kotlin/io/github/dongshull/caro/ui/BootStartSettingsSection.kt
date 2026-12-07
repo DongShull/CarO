@@ -186,7 +186,8 @@ internal fun BootStartSettingsSection(
         if (bydAutostart != null) {
             BydAutostartRow { openFirstAvailable(listOf(bydAutostart, BootStart.appDetailsIntent(context))) }
         }
-        if (bydAutostart != null || isByd || enabled || autoConnect) {
+        // 0.3.52 改进 3：比亚迪 ADB 一键保活修复仅在 BYD 车机展示，非 BYD 精简固件自动隐藏。
+        if (bydAutostart != null || isByd) {
             BydAdbRepairRow(
                 onRepaired = {
                     overlay = BootStart.canDrawOverlays(context)

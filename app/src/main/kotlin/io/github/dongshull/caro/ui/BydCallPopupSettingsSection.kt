@@ -165,9 +165,7 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
     val visible = remember(context) {
-        AppUpdater.isBydHeadUnit(context) ||
-            app.bydCallPopup.isDeviceCandidate() ||
-            app.bydAppYield.isAnyTargetInstalled()
+        AppUpdater.isBydHeadUnit(context) || app.bydCallPopup.isDeviceCandidate()
     }
     if (!visible) return
 

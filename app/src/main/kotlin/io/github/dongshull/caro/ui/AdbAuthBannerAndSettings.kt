@@ -238,6 +238,7 @@ internal fun AdbAuthAndSentinelSettingsSection() {
     val sentinelBadgeText = when {
         sentinel.busy -> stringResource(R.string.adb_sentinel_badge_checking)
         sentinel.running && sentinelPid != null -> stringResource(R.string.adb_sentinel_badge_running, sentinelPid)
+        sentinel.unsupported -> stringResource(R.string.adb_sentinel_badge_unsupported)
         else -> stringResource(R.string.adb_sentinel_badge_stopped)
     }
     val sentinelBadgeTone = if (sentinel.running) BadgeTone.POSITIVE else BadgeTone.NEUTRAL

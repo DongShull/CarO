@@ -5,9 +5,11 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +18,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -80,6 +84,7 @@ internal fun HeadUnitAuthDialog(
     var refreshTick by remember { mutableIntStateOf(0) }
     var selfWriteVerified by remember { mutableStateOf(false) }
     var chainReadyToastShown by remember { mutableStateOf(false) }
+    var showA11yManualGuide by remember { mutableStateOf(false) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     DisposableEffect(context) {
@@ -129,44 +134,60 @@ internal fun HeadUnitAuthDialog(
     }
 
     val noPageTip = stringResource(R.string.settings_boot_no_settings_page)
-    val noA11yTip = stringResource(R.string.settings_boot_a11y_manual_tip)
     val permOpenFailedTip = stringResource(R.string.update_perm_open_failed)
+    val locationOpenFailedTip = stringResource(R.string.auth_location_open_failed)
+
+    val openFirstIntent: (List<Intent>, String) -> Unit = { intents, failMsg ->
+        val opened = intents.any { intent ->
+            try {
+                context.startActivity(intent)
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+        }
+        if (!opened) Toast.makeText(context, failMsg, Toast.LENGTH_LONG).show()
+    }
 
     val launchItemAction: (HeadUnitAuthItem) -> Unit = { item ->
         when (item.id) {
-            AuthItemId.OVERLAY -> {
-                val opened = listOf(
-                    BootStart.overlaySettingsIntent(context),
-                    BootStart.appDetailsIntent(context),
-                ).any { intent ->
-                    try {
-                        context.startActivity(intent)
-                        true
-                    } catch (_: ActivityNotFoundException) {
-                        false
-                    } catch (_: SecurityException) {
-                        false
-                    }
+            AuthItemId.LOCATION -> {
+                if (item.needsLocationSwitch) {
+                    openFirstIntent(
+                        listOf(
+                            Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        ),
+                        locationOpenFailedTip,
+                    )
+                } else if (item.runtimePermissions.isNotEmpty()) {
+                    permissionLauncher.launch(item.runtimePermissions.toTypedArray())
                 }
-                if (!opened) Toast.makeText(context, noPageTip, Toast.LENGTH_LONG).show()
+            }
+            AuthItemId.OVERLAY -> {
+                openFirstIntent(
+                    listOf(BootStart.overlaySettingsIntent(context), BootStart.appDetailsIntent(context)),
+                    noPageTip,
+                )
             }
             AuthItemId.UNKNOWN_APPS -> {
-                val opened = AppUpdater.unknownSourcesIntents(context).any { intent ->
-                    try {
-                        context.startActivity(intent)
-                        true
-                    } catch (_: ActivityNotFoundException) {
-                        false
-                    } catch (_: SecurityException) {
-                        false
-                    }
-                }
-                if (!opened) Toast.makeText(context, permOpenFailedTip, Toast.LENGTH_LONG).show()
+                openFirstIntent(AppUpdater.unknownSourcesIntents(context), permOpenFailedTip)
             }
             AuthItemId.ACCESSIBILITY -> {
                 if (!CaroWheelKeyService.openAccessibilitySettings(context)) {
-                    Toast.makeText(context, noA11yTip, Toast.LENGTH_LONG).show()
+                    showA11yManualGuide = true
                 }
+            }
+            AuthItemId.PRIVATE_SPACE -> {
+                openFirstIntent(
+                    listOf(
+                        Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        BootStart.appDetailsIntent(context),
+                    ),
+                    noPageTip,
+                )
             }
             AuthItemId.ADB_PAIRING -> {
                 val mgr = app?.localAdbManager
@@ -270,6 +291,11 @@ internal fun HeadUnitAuthDialog(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = when {
+                            report.allGranted && report.unsupportedCount > 0 -> stringResource(
+                                R.string.auth_summary_all_supported_granted,
+                                report.grantedCount,
+                                report.unsupportedCount,
+                            )
                             report.allGranted -> stringResource(R.string.auth_summary_all_granted, report.totalCount)
                             report.allRequiredGranted -> stringResource(R.string.auth_summary_required_granted, report.requiredCount)
                             else -> stringResource(
@@ -299,19 +325,53 @@ internal fun HeadUnitAuthDialog(
                         adbAuth = adbAuth,
                         compact = compact,
                         onAction = { launchItemAction(item) },
+                        onOpenAppDetails = {
+                            openFirstIntent(listOf(BootStart.appDetailsIntent(context)), noPageTip)
+                        },
                     )
                 }
             }
         }
     }
+
+    if (showA11yManualGuide) {
+        DialogCard(
+            title = stringResource(R.string.auth_a11y_manual_guide_title),
+            onDismiss = { showA11yManualGuide = false },
+            buttons = {
+                ActionButton(
+                    text = stringResource(R.string.action_close),
+                    onClick = { showA11yManualGuide = false },
+                )
+                ActionButton(
+                    text = stringResource(R.string.auth_action_open_system_settings),
+                    kind = ActionKind.PRIMARY,
+                    onClick = {
+                        showA11yManualGuide = false
+                        openFirstIntent(
+                            listOf(
+                                Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                BootStart.appDetailsIntent(context),
+                            ),
+                            noPageTip,
+                        )
+                    },
+                )
+            },
+        ) {
+            DialogText(stringResource(R.string.auth_a11y_manual_guide_body), color = Palette.Text2)
+        }
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AuthCheckItemCard(
     item: HeadUnitAuthItem,
     adbAuth: AdbAuthSnapshot,
     compact: Boolean,
     onAction: () -> Unit,
+    onOpenAppDetails: () -> Unit,
 ) {
     val shape = RoundedCornerShape(12.dp)
     val badgeBg = when {
@@ -322,26 +382,32 @@ private fun AuthCheckItemCard(
     val badgeFg = when {
         item.state == AuthItemState.GRANTED -> Palette.Positive
         item.state == AuthItemState.NEEDS_REBIND -> Palette.Warn
+        item.state == AuthItemState.UNSUPPORTED -> Palette.Muted
         item.optional -> Palette.Text2
         else -> Palette.Warn
     }
     val badgeText = when {
         item.state == AuthItemState.GRANTED -> stringResource(R.string.auth_badge_granted)
+        item.state == AuthItemState.UNSUPPORTED -> stringResource(R.string.auth_badge_unsupported)
         item.state == AuthItemState.NEEDS_REBIND -> stringResource(R.string.auth_badge_needs_rebind)
         item.id == AuthItemId.ADB_PAIRING && adbAuth.state == AdbAuthState.WAITING_APPROVAL ->
             stringResource(R.string.auth_badge_waiting, adbAuth.waitingRemainingSec)
         item.optional -> stringResource(R.string.auth_badge_optional)
         else -> stringResource(R.string.auth_badge_missing)
     }
-    val actionText = when (item.id) {
-        AuthItemId.OVERLAY, AuthItemId.UNKNOWN_APPS, AuthItemId.ACCESSIBILITY ->
+    val actionText = when {
+        item.id == AuthItemId.LOCATION && item.needsLocationSwitch ->
+            stringResource(R.string.auth_action_open_location)
+        item.id == AuthItemId.PRIVATE_SPACE ->
+            stringResource(R.string.auth_action_open_system_settings)
+        item.id == AuthItemId.OVERLAY || item.id == AuthItemId.UNKNOWN_APPS || item.id == AuthItemId.ACCESSIBILITY ->
             stringResource(if (item.state == AuthItemState.NEEDS_REBIND) R.string.auth_action_reopen else R.string.auth_action_open_settings)
-        AuthItemId.ADB_PAIRING -> when (adbAuth.state) {
+        item.id == AuthItemId.ADB_PAIRING -> when (adbAuth.state) {
             AdbAuthState.WAITING_APPROVAL -> stringResource(R.string.auth_action_adb_reprompt)
             AdbAuthState.KEY_STALE -> stringResource(R.string.auth_action_adb_rekey)
             else -> stringResource(R.string.auth_action_adb_pair)
         }
-        AuthItemId.WRITE_SECURE_SETTINGS -> stringResource(
+        item.id == AuthItemId.WRITE_SECURE_SETTINGS -> stringResource(
             if (adbAuth.state == AdbAuthState.APPROVED) R.string.auth_action_adb_grant_and_copy else R.string.auth_action_copy_cmd,
         )
         else -> stringResource(R.string.auth_action_grant)
@@ -408,7 +474,7 @@ private fun AuthCheckItemCard(
                     color = Palette.Muted,
                 )
             }
-            if (!item.isGranted) {
+            if (!item.isResolved) {
                 ActionButton(
                     text = actionText,
                     kind = if (item.optional) ActionKind.NORMAL else ActionKind.ACTIVE,
@@ -416,8 +482,20 @@ private fun AuthCheckItemCard(
                 )
             }
         }
+        if (item.needsRestrictedSettingsHint && !item.isResolved) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ActionButton(
+                    text = stringResource(R.string.auth_action_restricted_guide),
+                    kind = ActionKind.NORMAL,
+                    onClick = onOpenAppDetails,
+                )
+            }
+        }
         val cmd = item.copyCommand
-        if (!item.isGranted && !cmd.isNullOrBlank()) {
+        if (!item.isResolved && !cmd.isNullOrBlank()) {
             Text(
                 text = cmd,
                 color = Palette.Text2,
@@ -468,6 +546,11 @@ internal fun HeadUnitAuthCheckSettingRow() {
                 RowTitle(stringResource(R.string.auth_setting_row_title))
                 Text(
                     text = when {
+                        report.allGranted && report.unsupportedCount > 0 -> stringResource(
+                            R.string.auth_setting_row_supported_ok,
+                            report.grantedCount,
+                            report.unsupportedCount,
+                        )
                         report.allGranted -> stringResource(R.string.auth_setting_row_all_ok, report.totalCount)
                         report.allRequiredGranted -> stringResource(R.string.auth_setting_row_req_ok, report.requiredCount)
                         else -> stringResource(

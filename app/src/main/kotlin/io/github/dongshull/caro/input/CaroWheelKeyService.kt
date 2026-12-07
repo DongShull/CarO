@@ -170,20 +170,33 @@ class CaroWheelKeyService : AccessibilityService() {
         }
 
         /**
-         * 无障碍开关页面跳转候选列表（按实车验证优先级排序）：
-         * 1. 比亚迪专用 Action：`android.intent.action.BYD_ACCESSIBILITY`；
-         * 2. 比亚迪专用组件：`com.byd.systemsettings/.accessibility.AccessibilityMainActivity`；
-         * 3. 标准 Android：`android.settings.ACCESSIBILITY_SETTINGS`。
+         * 无障碍开关页面跳转候选列表（0.3.52 改进 3 按设备能力分流）：
+         * - 比亚迪车机：优先 `BYD_ACCESSIBILITY` 与 `com.byd.systemsettings`，最后回退标准入口；
+         * - 非比亚迪设备：直接使用标准 `Settings.ACTION_ACCESSIBILITY_SETTINGS`，避免尝试无效的比亚迪专用入口。
          */
-        fun accessibilitySettingsIntents(): List<Intent> = listOf(
-            Intent(ACTION_BYD_ACCESSIBILITY),
-            Intent().setComponent(ComponentName(BYD_SETTINGS_PACKAGE, BYD_ACCESSIBILITY_ACTIVITY)),
-            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
-        )
+        fun accessibilitySettingsIntents(context: Context? = null): List<Intent> {
+            val includeByd = context == null || io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(context)
+            return buildList {
+                if (includeByd) {
+                    add(Intent(ACTION_BYD_ACCESSIBILITY))
+                    add(Intent().setComponent(ComponentName(BYD_SETTINGS_PACKAGE, BYD_ACCESSIBILITY_ACTIVITY)))
+                }
+                add(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
 
-        /** 按优先级尝试拉起无障碍开关页面，成功返回 true，全部不可解析返回 false。 */
+        /** 设备上是否存在可解析的无障碍设置页面入口（XGIMI 等精简固件可能彻底裁掉了无障碍页）。 */
+        fun hasResolvableAccessibilitySettings(context: Context): Boolean {
+            val pm = context.applicationContext.packageManager
+            return accessibilitySettingsIntents(context).any { intent ->
+                runCatching { pm.resolveActivity(intent, 0) != null }.getOrDefault(false)
+            }
+        }
+
+        /** 按优先级尝试拉起无障碍开关页面，成功返回 true，全部不可解析返回 false（仅在非 BYD 时如实记标准入口不可解析）。 */
         fun openAccessibilitySettings(context: Context): Boolean {
-            for (intent in accessibilitySettingsIntents()) {
+            val candidates = accessibilitySettingsIntents(context)
+            for (intent in candidates) {
                 try {
                     val launch = Intent(intent).apply {
                         if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -197,7 +210,15 @@ class CaroWheelKeyService : AccessibilityService() {
                     // 尝试下一个降级入口
                 }
             }
-            Log.w(TAG, "无法拉起系统无障碍开关页（比亚迪专用入口与标准入口均不可解析）")
+            val isByd = io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(context)
+            Log.w(
+                TAG,
+                if (isByd) {
+                    "无法拉起系统无障碍开关页（比亚迪专用入口与标准入口均不可解析）"
+                } else {
+                    "本设备未提供标准无障碍设置页面入口，已降级为手动文字指引"
+                },
+            )
             return false
         }
     }

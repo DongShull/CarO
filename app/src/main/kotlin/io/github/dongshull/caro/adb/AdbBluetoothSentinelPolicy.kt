@@ -27,6 +27,7 @@ internal object AdbBluetoothSentinelPolicy {
         val busy: Boolean = false,
         val lastMessage: String = "",
         val lastWarn: Boolean = false,
+        val unsupported: Boolean = false,
     )
 
     fun sanitizePackageName(packageName: String?): String =

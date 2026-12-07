@@ -108,6 +108,8 @@ internal fun HardwareInfoCard(
     isSessionActive: Boolean = false,
     onOpenSettings: (() -> Unit)? = null,
     fillHeight: Boolean = false,
+    expandedOverride: Boolean? = null,
+    onExpandedChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -115,6 +117,7 @@ internal fun HardwareInfoCard(
     val profile = LocalDeviceProfile.current
     val telemetry by DeviceProfile.telemetry.collectAsState()
     val updateState by AppUpdater.state.collectAsState()
+    val liveBtMac by DeviceInfo.bluetoothAddressFlow.collectAsState()
     val app = context.applicationContext as? CaroApp
     val adbAuth by (app?.localAdbManager?.authSnapshot?.collectAsState()
         ?: remember { mutableStateOf(AdbAuthSnapshot()) })
@@ -123,12 +126,17 @@ internal fun HardwareInfoCard(
     val a11yConnected by CaroWheelKeyService.connected.collectAsState()
     val appSettings = remember(context) { AppSettings(context) }
 
-    var expanded by rememberSaveable { mutableStateOf(false) }
+    var internalExpanded by rememberSaveable(fillHeight) { mutableStateOf(fillHeight) }
+    val expanded = expandedOverride ?: internalExpanded
+    val toggleExpanded = {
+        val next = !expanded
+        if (onExpandedChange != null) onExpandedChange(next) else internalExpanded = next
+    }
     var revealFullMac by remember { mutableStateOf(false) }
     var channels by remember { mutableStateOf(LiveHardwareChannels()) }
 
     // 首次组合即在 IO 线程采一次轻量内存与频段信息供两行摘要使用；展开或 USB/无障碍变化时全量刷新，绝不在组合期调 Binder。
-    LaunchedEffect(expanded, usbTick, a11yConnected, isSessionActive) {
+    LaunchedEffect(expanded, usbTick, a11yConnected, isSessionActive, liveBtMac) {
         channels = withContext(Dispatchers.IO) {
             if (expanded) sampleLiveChannels(context) else sampleSummaryMetrics(context, channels)
         }
@@ -216,7 +224,7 @@ internal fun HardwareInfoCard(
                     .semantics {
                         stateDescription = expandStateDesc
                     }
-                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .clickable(role = Role.Button) { toggleExpanded() }
                     .padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
@@ -351,6 +359,69 @@ internal fun HardwareInfoCard(
                         else -> stringResource(R.string.hw_card_v_hotspot_idle, bandSummary)
                     }
 
+                    // 0. 顶部 2×2 核心状态速览小卡（一眼看全机型/内存/链路/通道，填满双栏右侧不留大片空白）
+                    val uptimeText = channels.uptimeLabel.ifBlank { formatUptime(SystemClock.elapsedRealtime()) }
+                    val availText = if (channels.availMemBytes > 0L) {
+                        DeviceProfilePolicy.formatMemoryGb(channels.availMemBytes)
+                    } else {
+                        "—"
+                    }
+                    val adbOk = adbAuth.state == AdbAuthState.APPROVED
+                    val channelHighlight = when {
+                        adbOk && a11yConnected -> Palette.Positive
+                        adbOk || a11yConnected || channels.btEnabled -> Palette.Accent
+                        else -> Palette.Muted
+                    }
+                    val channelShort = buildString {
+                        append("ADB ")
+                        append(if (adbOk) "✓" else "–")
+                        append(" · 无障碍 ")
+                        append(if (a11yConnected) "✓" else "–")
+                        append(" · 蓝牙 ")
+                        append(if (channels.btEnabled) "开" else "关")
+                    }
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            HardwareMetricCell(
+                                label = stringResource(R.string.hw_card_k_model),
+                                primary = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+                                secondary = "Android ${Build.VERSION.RELEASE} · $uptimeText",
+                                modifier = Modifier.weight(1f),
+                            )
+                            HardwareMetricCell(
+                                label = stringResource(R.string.hw_card_k_cpu_mem),
+                                primary = "$availText / $totalMemText",
+                                secondary = "${s.cpuCores}核 · ${profile.effectiveTier.label}（${profile.score}分）",
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            HardwareMetricCell(
+                                label = stringResource(R.string.hw_card_k_screen),
+                                primary = "$screenSummary @ ${s.refreshRateHz.toInt()}Hz",
+                                secondary = "$projSummary · $bandSummary",
+                                modifier = Modifier.weight(1f),
+                            )
+                            HardwareMetricCell(
+                                label = stringResource(R.string.hw_card_group_auth),
+                                primary = channelShort,
+                                secondary = hotspotP2pStatus,
+                                primaryColor = channelHighlight,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
                     // 1. 性能画像与系统运行态
                     HardwareGroupHeader(stringResource(R.string.hw_card_group_profile, profile.hardwareTier.label))
                     HardwareKvRow(
@@ -396,12 +467,13 @@ internal fun HardwareInfoCard(
                     // 3. 蓝牙（长按 MAC 切换脱敏/完整值）
                     HardwareGroupHeader(stringResource(R.string.hw_card_group_bt))
                     HardwareKvRow(stringResource(R.string.hw_card_k_bt_adapter), if (channels.btEnabled) onText else offText)
-                    val displayBtMac = if (channels.btLocalMac.isBlank()) {
+                    val effectiveBtMac = liveBtMac?.takeIf { it.isNotBlank() } ?: channels.btLocalMac
+                    val displayBtMac = if (effectiveBtMac.isBlank()) {
                         stringResource(R.string.hw_card_v_bt_mac_restricted)
                     } else if (revealFullMac) {
-                        channels.btLocalMac
+                        effectiveBtMac
                     } else {
-                        DeviceProfilePolicy.maskMac(channels.btLocalMac)
+                        DeviceProfilePolicy.maskMac(effectiveBtMac)
                     }
                     HardwareKvRow(
                         key = stringResource(R.string.hw_card_k_bt_mac),
@@ -433,6 +505,48 @@ internal fun HardwareInfoCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HardwareMetricCell(
+    label: String,
+    primary: String,
+    secondary: String,
+    modifier: Modifier = Modifier,
+    primaryColor: androidx.compose.ui.graphics.Color = Palette.Text,
+) {
+    val cellShape = RoundedCornerShape(10.dp)
+    Column(
+        modifier = modifier
+            .clip(cellShape)
+            .background(Palette.CardElevated)
+            .border(1.dp, Palette.CardBorder, cellShape)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = label,
+            color = Palette.Muted,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = primary,
+            color = primaryColor,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = secondary,
+            color = Palette.Text2,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

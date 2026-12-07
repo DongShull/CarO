@@ -436,7 +436,12 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
             feedback = null
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
-                    AdbDeviceAutoReader.probeCarHotspotSync(context, "用户手动自动读取热点", overwriteExisting = true)
+                    AdbDeviceAutoReader.probeCarHotspotSync(
+                        context = context,
+                        reason = "用户手动自动读取热点",
+                        overwriteExisting = true,
+                        forceRetry = true,
+                    )
                 }
                 when (res.outcome) {
                     AdbDeviceAutoReader.Outcome.FOUND -> {
@@ -457,7 +462,12 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
                                 scope.launch {
                                     if (authRes == AdbSwitchResult.DONE) {
                                         val retry = withContext(Dispatchers.IO) {
-                                            AdbDeviceAutoReader.probeCarHotspotSync(context, "授权后自动读取热点", overwriteExisting = true)
+                                            AdbDeviceAutoReader.probeCarHotspotSync(
+                                                context = context,
+                                                reason = "授权后自动读取热点",
+                                                overwriteExisting = true,
+                                                forceRetry = true,
+                                            )
                                         }
                                         state.syncHotspotFromPrefs()
                                         val cfg = retry.config

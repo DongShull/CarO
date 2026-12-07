@@ -1,5 +1,10 @@
 package io.github.dongshull.caro.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +44,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -46,7 +52,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.core.session.WirelessEndReason
+import io.github.dongshull.caro.core.session.WirelessStep as SessionStep
 import io.github.dongshull.caro.wireless.AutoHold
+import io.github.dongshull.caro.wireless.WirelessEndCause
+import io.github.dongshull.caro.wireless.WirelessErrorMapper
 import io.github.dongshull.caro.wireless.WirelessNotice
 import io.github.dongshull.caro.wireless.WirelessPhase
 import io.github.dongshull.caro.wireless.WirelessUiState
@@ -90,48 +100,76 @@ internal fun ColumnScope.WirelessScanContent(
     BoxWithConstraints(
         if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
     ) {
-        // 按卡片实际可用宽度决定左右排或上下排（在双栏左侧「连接手机」卡片内自适应，绝不挤出或跳变）。
+        // 0.3.52 改进 1：宽屏卡片采用「上排左右双栏（左二维码白卡 | 右三步走）+ 下排连接码独占全宽一行」。
         val cardWide = wide && fillHeight && maxWidth >= 540.dp
         if (cardWide) {
-            Row(Modifier.fillMaxHeight().fillMaxWidth()) {
-                BoxWithConstraints(
+            val pin = state.pinCode
+            val cardWidthDp = maxWidth.value
+            val gapDp = if (compact) 12f else 18f
+            val qrColWidthDp = ((cardWidthDp - gapDp) * (0.84f / 2.0f)).coerceAtLeast(1f)
+            val splitSize = QrPinLayout.planWideSplit(
+                cardWidth = cardWidthDp,
+                qrColumnWidth = qrColWidthDp,
+                totalHeight = maxHeight.value,
+                digits = pin?.length ?: 0,
+                compact = compact,
+            )
+            Column(Modifier.fillMaxHeight().fillMaxWidth()) {
+                Row(
                     Modifier
-                        .weight(0.95f)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.Center,
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val pin = state.pinCode
-                    QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, maxHeight.value, pin?.length ?: 0, compact))
-                }
-                Spacer(Modifier.width(if (compact) 14.dp else 22.dp))
-                Column(
-                    Modifier
-                        .weight(1.05f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Box(
+                        Modifier
+                            .weight(0.84f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            wirelessPhaseTitle(state),
-                            style = UiType.cardTitle(compact),
-                            color = Palette.Text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        StatusBadge(stringResource(R.string.home_badge_scanning), BadgeTone.ACCENT)
+                        QrCodeCard(qr = qr, qrSizeDp = splitSize.qr)
                     }
-                    Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
-                    ScanStepGuide()
-                    Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
-                    ScanMetaLines(state)
-                    Spacer(Modifier.height(if (compact) 12.dp else 18.dp))
-                    StopButton(state, actions, Modifier.focusRequester(stopFocus))
+                    Spacer(Modifier.width(gapDp.dp))
+                    Column(
+                        Modifier
+                            .weight(1.16f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                wirelessPhaseTitle(state),
+                                style = UiType.cardTitle(compact),
+                                color = Palette.Text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            StatusBadge(stringResource(R.string.home_badge_scanning), BadgeTone.ACCENT)
+                        }
+                        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+                        ScanStepGuide()
+                        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+                        ScanMetaLines(state)
+                        Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+                        StopButton(state, actions, Modifier.focusRequester(stopFocus))
+                    }
+                }
+                if (pin != null && splitSize.pinBox > 0f) {
+                    Spacer(Modifier.height(splitSize.pinTop.dp))
+                    PinBoxes(
+                        pin = pin,
+                        box = splitSize.pinBox.dp,
+                        gap = splitSize.pinGap.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        description = stringResource(R.string.home_pin_description, pin),
+                    )
+                    Spacer(Modifier.height(QrPinLayout.QR_MARGIN.dp))
                 }
             }
         } else {
@@ -240,7 +278,7 @@ private fun ScanStepRow(number: String, title: String, desc: String, showConnect
                     Modifier
                         .padding(vertical = 2.dp)
                         .width(1.dp)
-                        .height(if (compact) 14.dp else 18.dp)
+                        .height(if (compact) 10.dp else 14.dp)
                         .background(Palette.Divider),
                 )
             }
@@ -248,7 +286,7 @@ private fun ScanStepRow(number: String, title: String, desc: String, showConnect
         Column(
             Modifier
                 .weight(1f)
-                .padding(bottom = if (showConnector) (if (compact) 6.dp else 8.dp) else 0.dp),
+                .padding(bottom = if (showConnector) (if (compact) 4.dp else 6.dp) else 0.dp),
         ) {
             Text(
                 title,
@@ -277,48 +315,54 @@ private fun StopButton(state: WirelessUiState, actions: WirelessActions, modifie
     )
 }
 
-/** 二维码（同心圆弧包角取景框）与下方等宽连接码。严格遵循 [QrPinLayout] 尺寸预算。 */
+/** 独立紧凑二维码白卡（同心圆弧包角取景框）：供宽屏左栏与窄屏堆叠共用。 */
 @Composable
-private fun QrAndPin(qr: String, pin: String?, size: QrPinSize) {
+private fun QrCodeCard(qr: String, qrSizeDp: Float) {
     val qrCorner = 12.dp
     val qrPad = 6.dp
     val qrShape = RoundedCornerShape(qrCorner)
     val bracketColor = Palette.Accent.copy(alpha = 0.72f)
+    Box(
+        Modifier
+            .size(qrSizeDp.dp)
+            .drawWithContent {
+                drawContent()
+                val stroke = 2.5.dp.toPx()
+                val inset = 1.5.dp.toPx()
+                // 与内层白卡圆角同心：inset + arcRadius == qrPad + qrCorner
+                val arcRadius = (qrPad + qrCorner).toPx() - inset
+                val arcDiameter = arcRadius * 2f
+                val arcSize = Size(arcDiameter, arcDiameter)
+                val arcStyle = Stroke(width = stroke, cap = StrokeCap.Round)
+                val w = this.size.width
+                val h = this.size.height
+                // 左上、右上、右下、左下四段同心圆弧
+                drawArc(bracketColor, 180f, 90f, false, Offset(inset, inset), arcSize, style = arcStyle)
+                drawArc(bracketColor, 270f, 90f, false, Offset(w - inset - arcDiameter, inset), arcSize, style = arcStyle)
+                drawArc(bracketColor, 0f, 90f, false, Offset(w - inset - arcDiameter, h - inset - arcDiameter), arcSize, style = arcStyle)
+                drawArc(bracketColor, 90f, 90f, false, Offset(inset, h - inset - arcDiameter), arcSize, style = arcStyle)
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        QrCodeImage(
+            qr,
+            Modifier
+                .size(qrSizeDp.dp)
+                .padding(qrPad)
+                .clip(qrShape)
+                .background(Color.White)
+                .border(1.dp, Palette.CardBorder, qrShape)
+                .padding((qrSizeDp * QR_EXTRA_QUIET).dp),
+        )
+    }
+}
+
+/** 二维码与下方等宽连接码（窄屏/单栏堆叠态）。严格遵循 [QrPinLayout] 尺寸预算。 */
+@Composable
+private fun QrAndPin(qr: String, pin: String?, size: QrPinSize) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(QrPinLayout.QR_MARGIN.dp))
-        Box(
-            Modifier
-                .size(size.qr.dp)
-                .drawWithContent {
-                    drawContent()
-                    val stroke = 2.5.dp.toPx()
-                    val inset = 1.5.dp.toPx()
-                    // 与内层白卡圆角同心：inset + arcRadius == qrPad + qrCorner
-                    val arcRadius = (qrPad + qrCorner).toPx() - inset
-                    val arcDiameter = arcRadius * 2f
-                    val arcSize = Size(arcDiameter, arcDiameter)
-                    val arcStyle = Stroke(width = stroke, cap = StrokeCap.Round)
-                    val w = this.size.width
-                    val h = this.size.height
-                    // 左上、右上、右下、左下四段同心圆弧
-                    drawArc(bracketColor, 180f, 90f, false, Offset(inset, inset), arcSize, style = arcStyle)
-                    drawArc(bracketColor, 270f, 90f, false, Offset(w - inset - arcDiameter, inset), arcSize, style = arcStyle)
-                    drawArc(bracketColor, 0f, 90f, false, Offset(w - inset - arcDiameter, h - inset - arcDiameter), arcSize, style = arcStyle)
-                    drawArc(bracketColor, 90f, 90f, false, Offset(inset, h - inset - arcDiameter), arcSize, style = arcStyle)
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            QrCodeImage(
-                qr,
-                Modifier
-                    .size(size.qr.dp)
-                    .padding(qrPad)
-                    .clip(qrShape)
-                    .background(Color.White)
-                    .border(1.dp, Palette.CardBorder, qrShape)
-                    .padding((size.qr * QR_EXTRA_QUIET).dp),
-            )
-        }
+        QrCodeCard(qr = qr, qrSizeDp = size.qr)
         if (pin != null && size.pinBox > 0f) {
             if (size.pinTop >= 28f) {
                 Box(
@@ -497,6 +541,50 @@ internal fun WirelessIdleButtons(
             PillButton(stringResource(R.string.wireless_action_fill_bt), actions.onOpenSettings, modifier = primaryModifier)
         is WirelessNotice.TrustStoreCorrupt ->
             PillButton(stringResource(R.string.action_reset_trust), actions.onResetTrustStore, modifier = primaryModifier)
+        is WirelessNotice.Ended -> {
+            val failedReason = ((notice.cause as? WirelessEndCause.Session)?.reason as? WirelessEndReason.Failed)
+                ?.takeIf { it.step == SessionStep.WIFI_NETWORK }
+            val mapped = WirelessErrorMapper.classify(failedReason?.detail, Build.VERSION.SDK_INT)
+            val context = LocalContext.current
+            val locOpenFailed = stringResource(R.string.auth_location_open_failed)
+            when (mapped?.action) {
+                WirelessErrorMapper.QuickAction.OPEN_LOCATION_SETTINGS -> {
+                    PillButton(
+                        stringResource(R.string.wireless_action_open_location),
+                        onClick = {
+                            val opened = listOf(
+                                Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            ).any { intent ->
+                                try {
+                                    context.startActivity(intent)
+                                    true
+                                } catch (_: ActivityNotFoundException) {
+                                    false
+                                } catch (_: SecurityException) {
+                                    false
+                                }
+                            }
+                            if (!opened) Toast.makeText(context, locOpenFailed, Toast.LENGTH_LONG).show()
+                        },
+                        modifier = primaryModifier,
+                    )
+                    PillButton(start, actions.onStart, primary = false, enabled = identityLoaded, glyph = Glyphs.Wifi)
+                }
+                WirelessErrorMapper.QuickAction.REQUEST_PERMISSIONS -> {
+                    PillButton(stringResource(R.string.wireless_action_grant), actions.onStart, modifier = primaryModifier)
+                }
+                WirelessErrorMapper.QuickAction.OPEN_APP_DETAILS -> {
+                    PillButton(stringResource(R.string.wireless_action_app_settings), actions.onOpenAppSettings, modifier = primaryModifier)
+                    PillButton(start, actions.onStart, primary = false, enabled = identityLoaded, glyph = Glyphs.Wifi)
+                }
+                WirelessErrorMapper.QuickAction.OPEN_CARO_SETTINGS -> {
+                    PillButton(stringResource(R.string.home_banner_open_settings), actions.onOpenSettings, modifier = primaryModifier)
+                    PillButton(start, actions.onStart, primary = false, enabled = identityLoaded, glyph = Glyphs.Wifi)
+                }
+                null -> PillButton(start, actions.onStart, modifier = primaryModifier, enabled = identityLoaded, wide = true, glyph = Glyphs.Wifi)
+            }
+        }
         else -> PillButton(start, actions.onStart, modifier = primaryModifier, enabled = identityLoaded, wide = true, glyph = Glyphs.Wifi)
     }
 }
