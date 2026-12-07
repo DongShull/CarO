@@ -63,6 +63,14 @@ class CaroWheelKeyService : AccessibilityService() {
         DISABLED,
     }
 
+    /** 持 `WRITE_SECURE_SETTINGS` 静默写回无障碍启用列表的结果。 */
+    enum class SelfWriteResult {
+        NO_PERMISSION,
+        ALREADY_BOUND,
+        WRITTEN,
+        FAILED,
+    }
+
     companion object {
         private const val TAG = "CarO-WheelKeySvc"
         const val ACTION_BYD_ACCESSIBILITY = "android.intent.action.BYD_ACCESSIBILITY"
@@ -76,14 +84,6 @@ class CaroWheelKeyService : AccessibilityService() {
 
         /** 当前进程内无障碍服务是否真实处于 Bound 运行态的同步读取入口。 */
         val isConnected: Boolean get() = _connected.value
-
-        /** 持 `WRITE_SECURE_SETTINGS` 静默写回无障碍启用列表的结果。 */
-        enum class SelfWriteResult {
-            NO_PERMISSION,
-            ALREADY_BOUND,
-            WRITTEN,
-            FAILED,
-        }
 
         /** 返回符合 `enabled_accessibility_services` 格式的完整组件名。 */
         fun componentName(context: Context): String =

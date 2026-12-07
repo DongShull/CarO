@@ -97,24 +97,26 @@ internal object DeviceInfo {
      */
     @Suppress("DEPRECATION")
     @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
-    fun readCarHotspotWithoutAdb(context: Context): SoftApAutoConfig? = try {
-        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            ?: return null
-        val method = wifi.javaClass.getMethod("getWifiApConfiguration")
-        val cfg = method.invoke(wifi) ?: return null
-        val rawSsid = runCatching { cfg.javaClass.getField("SSID").get(cfg) as? String }.getOrNull().orEmpty()
-        val ssid = stripSurroundingQuotes(rawSsid)
-        if (ssid.isBlank()) return null
-        val pass = runCatching { cfg.javaClass.getField("preSharedKey").get(cfg) as? String }.getOrNull().orEmpty()
-        val apBand = runCatching { cfg.javaClass.getField("apBand").getInt(cfg) }.getOrDefault(1)
-        val fiveGhz = apBand != 0
-        SoftApAutoConfig(ssid = ssid, passphrase = pass, fiveGhz = fiveGhz)
-    } catch (_: ReflectiveOperationException) {
-        null
-    } catch (_: SecurityException) {
-        null
-    } catch (_: RuntimeException) {
-        null
+    fun readCarHotspotWithoutAdb(context: Context): SoftApAutoConfig? {
+        return try {
+            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                ?: return null
+            val method = wifi.javaClass.getMethod("getWifiApConfiguration")
+            val cfg = method.invoke(wifi) ?: return null
+            val rawSsid = runCatching { cfg.javaClass.getField("SSID").get(cfg) as? String }.getOrNull().orEmpty()
+            val ssid = stripSurroundingQuotes(rawSsid)
+            if (ssid.isBlank()) return null
+            val pass = runCatching { cfg.javaClass.getField("preSharedKey").get(cfg) as? String }.getOrNull().orEmpty()
+            val apBand = runCatching { cfg.javaClass.getField("apBand").getInt(cfg) }.getOrDefault(1)
+            val fiveGhz = apBand != 0
+            SoftApAutoConfig(ssid = ssid, passphrase = pass, fiveGhz = fiveGhz)
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
     }
 
     private fun rememberAddress(address: String) {
@@ -164,19 +166,21 @@ internal object DeviceInfo {
     }
 
     @SuppressLint("DiscouragedPrivateApi", "PrivateApi")
-    private fun readFromBluetoothServiceReflection(context: Context): String? = try {
-        val manager = context.applicationContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        val adapter = manager?.adapter ?: return null
-        val field = BluetoothAdapter::class.java.getDeclaredField("mService").apply { isAccessible = true }
-        val service = field.get(adapter) ?: return null
-        val method = service.javaClass.getMethod("getAddress")
-        BluetoothAddressPolicy.normalize(method.invoke(service) as? String)
-    } catch (_: ReflectiveOperationException) {
-        null
-    } catch (_: SecurityException) {
-        null
-    } catch (_: RuntimeException) {
-        null
+    private fun readFromBluetoothServiceReflection(context: Context): String? {
+        return try {
+            val manager = context.applicationContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            val adapter = manager?.adapter ?: return null
+            val field = BluetoothAdapter::class.java.getDeclaredField("mService").apply { isAccessible = true }
+            val service = field.get(adapter) ?: return null
+            val method = service.javaClass.getMethod("getAddress")
+            BluetoothAddressPolicy.normalize(method.invoke(service) as? String)
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
     }
 
     private fun readFromSysfs(): String? = try {
