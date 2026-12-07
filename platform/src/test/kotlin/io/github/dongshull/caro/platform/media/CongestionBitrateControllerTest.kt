@@ -1,5 +1,7 @@
 package io.github.dongshull.caro.platform.media
 
+import io.github.dongshull.caro.platform.device.DeviceTierParams
+import io.github.dongshull.caro.platform.device.PerformanceTier
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -76,5 +78,36 @@ class CongestionBitrateControllerTest {
         assertEquals(9_000_000, restored.targetBitrateBps)
         assertTrue(restored.restored)
         assertTrue("全景退出" !in restored.reason, restored.reason)
+    }
+
+    @Test
+    fun sustainedHighDropRateTriggersTierAwareDowngradeWithLowFpsGuard() {
+        val c = CongestionBitrateController(
+            fullBitrateBps = 8_000_000,
+            stepDownCooldownMs = 2_000L,
+            restoreHoldMs = 1_000L,
+        )
+        val lowParams = DeviceTierParams.forTier(PerformanceTier.LOW)
+        // 低帧率静止画面（inputFps < 3）即使有少量丢帧也不误触发降码率
+        repeat(5) { i ->
+            assertNull(
+                c.onStats(
+                    inputFps = 1.5f,
+                    waitingForInput = 0,
+                    maxArrivalJitterMs = 10f,
+                    panoramaActive = false,
+                    nowMillis = 1_000L + i * 1_000L,
+                    droppedInWindow = 2,
+                    decodedFps = 2f,
+                    tierParams = lowParams,
+                ).targetBitrateBps,
+            )
+        }
+        // LOW 档阈值 10% 持续 3 秒：前 2 秒不触发，第 3 秒触发温和降码率
+        assertNull(c.onStats(25f, 0, 10f, false, 10_000L, droppedInWindow = 4, decodedFps = 20f, tierParams = lowParams).targetBitrateBps)
+        assertNull(c.onStats(25f, 0, 10f, false, 11_000L, droppedInWindow = 4, decodedFps = 20f, tierParams = lowParams).targetBitrateBps)
+        val d = c.onStats(25f, 0, 10f, false, 12_000L, droppedInWindow = 4, decodedFps = 20f, tierParams = lowParams)
+        assertEquals(6_400_000, d.targetBitrateBps)
+        assertTrue("丢帧率过高" in d.reason, d.reason)
     }
 }

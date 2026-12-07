@@ -241,6 +241,7 @@ internal fun HomeScreen(
                             onOpenSettings = onOpenSettings,
                             fillHeight = true,
                             narrowStrip = false,
+                            usbTick = usbTick,
                             modifier = Modifier
                                 .weight(0.94f)
                                 .fillMaxHeight(),
@@ -289,6 +290,7 @@ internal fun HomeScreen(
                             onOpenSettings = onOpenSettings,
                             fillHeight = false,
                             narrowStrip = narrowBar,
+                            usbTick = usbTick,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }

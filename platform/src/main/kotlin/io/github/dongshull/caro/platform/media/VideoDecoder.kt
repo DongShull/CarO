@@ -966,8 +966,9 @@ class VideoDecoder @JvmOverloads constructor(
             if (lock.withLock { closed || configGeneration != gen }) return
             val candidates: List<DecoderCatalog.Candidate?> =
                 DecoderCatalog.candidates(sps.width, sps.height).ifEmpty { listOf(null) }
+            val tierParams = io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareParams()
             loop@ for (candidate in candidates) {
-                val vendorKeys = if (options.vendorLowLatency && candidate != null) {
+                val vendorKeys = if (options.vendorLowLatency && tierParams.allowVendorLowLatencyCodec && candidate != null) {
                     VendorLowLatency.keys(candidate.name, decodeOrder)
                 } else {
                     emptyList()
@@ -976,7 +977,7 @@ class VideoDecoder @JvmOverloads constructor(
                 for (tier in tiers) {
                     if (lock.withLock { closed || configGeneration != gen }) return
                     val c = createCodec(candidate) ?: break
-                    val format = buildFormat(candidate, tier, sps, csd0, csd1, inputSize, fpsHint, vendorKeys)
+                    val format = buildFormat(candidate, tier, sps, csd0, csd1, inputSize, fpsHint, vendorKeys, tierParams)
                     if (startCodec(c, format, surface, tier)) {
                         startedCodec = c
                         startedTier = tier
@@ -1080,6 +1081,7 @@ class VideoDecoder @JvmOverloads constructor(
         inputSize: Int,
         fpsHint: Int,
         vendorKeys: List<Pair<String, Int>>,
+        tierParams: io.github.dongshull.caro.platform.device.DeviceTierParams = io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareParams(),
     ): MediaFormat {
         val format = MediaFormat.createVideoFormat(DecoderCatalog.MIME, sps.width, sps.height)
         format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
@@ -1088,14 +1090,21 @@ class VideoDecoder @JvmOverloads constructor(
         if (tier <= TIER_STANDARD) {
             format.setInteger(MediaFormat.KEY_PRIORITY, 0) // 0 = 实时
             if (fpsHint > 0) {
-                // 声明 1.5 倍目标帧率的工作频率（下限 60fps、按硬件能力封顶），兼顾低解码延迟与控温降耗（避免 30/60fps 常态锁 120fps 发热）。
-                val desired = maxOf((fpsHint * 3 + 1) / 2, MIN_OPERATING_RATE_FPS)
+                // LOW 档保守申请目标帧率（不强推 1.5x / 60fps），避免低配车机硬解配置拒收后掉软解卡顿。
+                val desired = if (tierParams.allowHighOperatingRate) {
+                    maxOf((fpsHint * 3 + 1) / 2, MIN_OPERATING_RATE_FPS)
+                } else {
+                    minOf(fpsHint, tierParams.maxFps)
+                }
                 val cap = candidate?.maxOperatingRate ?: 0
-                val operatingRate = if (cap >= fpsHint) minOf(desired, cap) else fpsHint
+                val operatingRate = if (cap >= fpsHint) minOf(desired, cap) else minOf(fpsHint, desired)
                 format.setInteger(MediaFormat.KEY_OPERATING_RATE, operatingRate)
             }
-            // 不支持低延迟模式的解码器碰上这个键可能直接配置失败，所以只给声明支持的。
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && candidate?.lowLatency == true) {
+            // 不支持低延迟模式或低配档位的解码器不强加 KEY_LOW_LATENCY，避免配置失败回退软解。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                candidate?.lowLatency == true &&
+                tierParams.allowVendorLowLatencyCodec
+            ) {
                 format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             }
         }

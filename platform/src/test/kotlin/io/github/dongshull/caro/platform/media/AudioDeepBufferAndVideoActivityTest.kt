@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.platform.media
 
+import io.github.dongshull.caro.platform.device.PerformanceTier
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -90,5 +91,38 @@ class AudioDeepBufferAndVideoActivityTest {
         assertFalse(ThreadBoost.isTopTierLabel("socket-KEEPALIVE"))
         assertFalse(ThreadBoost.isTopTierLabel("socket-DMSDP_CONTROL"))
         assertFalse(ThreadBoost.isTopTierLabel("CarO-MicCapture"))
+        // 精确白名单不再把含无关子串的杂项线程误判为高优
+        assertFalse(ThreadBoost.isTopTierLabel("CarO-LogVideoHelper"))
+    }
+
+    @Test
+    fun threadBoostRespectsLowTierVideoOnlyConstraint() {
+        // LOW 档仅允许视频解码线程提权，避免低配车机 CPU 饥饿
+        assertEquals(2, ThreadBoost.boostLevelFor("CarO-VideoDecoder", PerformanceTier.LOW))
+        assertEquals(0, ThreadBoost.boostLevelFor("CarO-AudioPlayer-media", PerformanceTier.LOW))
+        assertEquals(0, ThreadBoost.boostLevelFor("socket-KEEPALIVE", PerformanceTier.LOW))
+
+        // MID / HIGH 档启用两级分层提权
+        assertEquals(2, ThreadBoost.boostLevelFor("CarO-VideoDecoder", PerformanceTier.MID))
+        assertEquals(2, ThreadBoost.boostLevelFor("CarO-AudioPlayer-media", PerformanceTier.MID))
+        assertEquals(1, ThreadBoost.boostLevelFor("socket-KEEPALIVE", PerformanceTier.MID))
+        assertEquals(1, ThreadBoost.boostLevelFor("CarO-MicCapture", PerformanceTier.HIGH))
+    }
+
+    @Test
+    fun audioTuningForTierEnforcesLowCapAndMemoryTrim() {
+        val lowVideo = AudioTuning.forTier(PerformanceTier.LOW, audioOnly = false)
+        assertEquals(420, lowVideo.startMillis)
+        assertEquals(640, lowVideo.targetMillis)
+        assertEquals(2_800, lowVideo.maxMillis)
+
+        // LOW 档纯音频深缓冲硬封顶 5,500ms（避免切回视频时积压过长整段丢弃）
+        val lowAudioOnly = AudioTuning.forTier(PerformanceTier.LOW, audioOnly = true)
+        assertTrue(lowAudioOnly.maxMillis <= 5_500)
+
+        // 内存紧张时（memoryTrimmed=true）上限平滑收紧且不低于 target+600ms
+        val highTrimmed = AudioTuning.forTier(PerformanceTier.HIGH, audioOnly = true, memoryTrimmed = true)
+        assertTrue(highTrimmed.maxMillis < AudioTuning.forTier(PerformanceTier.HIGH, audioOnly = true).maxMillis)
+        assertTrue(highTrimmed.maxMillis >= highTrimmed.targetMillis + 600)
     }
 }

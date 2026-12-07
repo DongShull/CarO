@@ -134,9 +134,10 @@ internal fun MultiDeviceTopBarButton(
         label = "md_pill_icon",
     )
 
+    val animationsEnabled = io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations
     val pulseScale: Float
     val pulseAlpha: Float
-    if (isTrying) {
+    if (isTrying && animationsEnabled) {
         val pulseTransition = rememberInfiniteTransition(label = "md_pulse")
         pulseScale = pulseTransition.animateFloat(
             initialValue = 0.82f,

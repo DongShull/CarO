@@ -71,6 +71,7 @@ internal fun CockpitControlDock(
     onOpenSettings: () -> Unit,
     fillHeight: Boolean,
     narrowStrip: Boolean,
+    usbTick: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val compact = LocalCompact.current
@@ -201,6 +202,9 @@ internal fun CockpitControlDock(
                 )
             }
         }
+
+        // 底部可折叠「车机硬件信息与性能画像」卡片（默认折叠为单行，不改首页布局骨架）
+        HardwareInfoCard(usbTick = usbTick)
 
         // 底部精简「更多设置」与版本号入口条
         MoreSettingsStrip(

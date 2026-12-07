@@ -115,5 +115,41 @@ object DisplayPlan {
         return (fps.toLong() * KEY_FRAME_SECONDS).coerceIn(MIN_GOP.toLong(), MAX_GOP.toLong()).toInt()
     }
 
+    /**
+     * 按车机硬件性能档位收敛投屏分辨率、帧率与码率上限（0.3.50 DeviceProfile，仅在会话启动时应用，绝不中途重建解码器）：
+     * - LOW 档：等比收敛至 ≤1280×720（偶数对齐）、帧率 ≤30fps、码率 ≤4Mbps；
+     * - MID 档：等比收敛至 ≤1920×1080、帧率 ≤30fps、码率 ≤8Mbps；
+     * - HIGH 档：保留完整 1080p60+ 与用户清晰度配置。
+     */
+    fun capByTier(
+        display: DisplaySettings,
+        tier: io.github.dongshull.caro.platform.device.PerformanceTier,
+    ): DisplaySettings {
+        val params = io.github.dongshull.caro.platform.device.DeviceTierParams.forTier(tier)
+        val landscape = display.width >= display.height
+        val maxW = if (landscape) params.maxVideoLongSide else params.maxVideoShortSide
+        val maxH = if (landscape) params.maxVideoShortSide else params.maxVideoLongSide
+        val scale = minOf(1.0, maxW.toDouble() / display.width, maxH.toDouble() / display.height)
+        val width = if (scale < 1.0) even((display.width * scale).roundToInt()) else display.width
+        val height = if (scale < 1.0) even((display.height * scale).roundToInt()) else display.height
+        val dpi = if (scale < 1.0) max(MIN_DPI, (display.dpi * scale).roundToInt()) else display.dpi
+        val fps = minOf(display.fps, params.maxFps)
+        val existingBitrate = display.bitrate
+        val cappedBitrate = when {
+            existingBitrate != null -> minOf(existingBitrate, params.maxBitrateBps)
+            tier != io.github.dongshull.caro.platform.device.PerformanceTier.HIGH -> params.maxBitrateBps
+            else -> null
+        }
+        return DisplaySettings(
+            width = width,
+            height = height,
+            fps = fps,
+            dpi = dpi,
+            density = dpi / BASE_DPI,
+            gop = keyFrameInterval(fps),
+            bitrate = cappedBitrate,
+        )
+    }
+
     private fun even(value: Int): Int = max(2, value and 1.inv())
 }

@@ -55,8 +55,9 @@ tools:btprobe ─▶ core:common         （蓝牙探测工具，不进安装包
   - `core:projection-api`：多协议抽象 SPI（`ProjectionBackend`、`ProjectionCoordinator`、`ProjectionSessionOptions`、`ProjectionWifiBand`），保证核心 `app` 与可选协议扩展完全解耦。
 - **core:session**：唯一同时依赖四个协议层的 core 模块，负责层间交接；另带一个基于 java.net 的阻塞 I/O 执行器。
 - **extensions:carplay**：可拔插 CarPlay 扩展（运行时在主进程内，仅在构建层隔离以支持许可合规与按需裁剪 `-Pcaro.extensions=`）。含 `CaroCarPlayBackend`、`WirelessPresenceGatePolicy`（iPhone 蓝牙在场门控）、`BydHudBridge`（48 张比亚迪仪表转向图标与通话路由）。
-- **platform**：安卓系统接口的适配，见 [`platform/README.md`](../platform/README.md)。包含音视频编解码与动态拥塞控制（`CongestionBitrateController`）、Wi-Fi 5 GHz 能力统一探测与回退缓存（`WifiFiveGhzProbe`）、直连/热点规则（`DirectGroupRules` / `LocalHotspot`）与方向盘按键状态机（`MediaKeyForwarder`）。
+- **platform**：安卓系统接口的适配，见 [`platform/README.md`](../platform/README.md)。包含车机性能画像判档与动态滞回调档（`PerformanceTier`、`DeviceTierParams`、`DeviceProfilePolicy`、`DynamicTierController`、`ActiveDeviceTier`）、音视频编解码与动态拥塞控制（`CongestionBitrateController`、`AudioTuning.forTier`、`ThreadBoost`）、Wi-Fi 5 GHz 能力统一探测与回退缓存（`WifiFiveGhzProbe`）、直连/热点规则（`DirectGroupRules` / `LocalHotspot`）与方向盘按键状态机（`MediaKeyForwarder`）。
 - **app**：界面、设置、多协议与多手机调度，主要子系统：
+  - **设备性能画像与动态流畅度调优**：`DeviceProfile` / `LocalDeviceProfile` / `HardwareInfoCard`（后台异步硬件采样与 30 天指纹缓存、离屏安全 EGL GPU 探测、`onTrimMemory` 动态快降缓升、LOW 档/弱 GPU Compose 动效关闭、首页折叠式车机信息卡与 MAC 脱敏）。
   - **多手机优先级与协议平权**：`MultiDeviceCoordinator` / `MultiDeviceLogic` / `ProtocolSwitchPolicy`（支持主/备手机优先级队列与超时降级、自动按蓝牙特征路由 iPhone→CarPlay / 华为→HiCar、首页一键互切与活跃会话保护）。
   - **本机网络 ADB 统一管理**：`LocalAdbManager` / `AdbAuthStateMachine` / `AdbBluetoothSentinelPolicy`（授权状态机、换包名/重装钥匙重配、60 秒倒计时弹窗提示、7 天有效期 24h 保活心跳、`force-stop` 防划掉蓝牙唤醒哨兵）。
   - **比亚迪车机深度适配**：`BydAppYieldController` + `BydAppYieldPolicy`（投屏期车机高德避让与全退出路径强还原，硬禁停用原车语音）、`BydPanoramaMonitor` + `BydPanoramaPolicy`（360 AVM 全景只读共存探测）、`BydCallPopupController`、`BydClusterSongController`。

@@ -379,7 +379,8 @@ class ConnectionController(context: Context) {
         val bluetooth = BluetoothAddressPolicy.choose(DeviceInfo.systemBluetoothAddress(app), settings.manualBluetoothAddress)
         val fullScreen = settings.fullScreen
         val display = try {
-            DisplayPlan.resolve(DisplayArea.screenFor(app, fullScreen), ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
+            val raw = DisplayPlan.resolve(DisplayArea.screenFor(app, fullScreen), ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
+            DisplayPlan.capByTier(raw, io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier)
         } catch (e: IllegalArgumentException) {
             return block(Notice.StartFailed("屏幕参数不对：${e.message}"))
         }
@@ -399,7 +400,10 @@ class ConnectionController(context: Context) {
                 bluetoothAddress = bluetooth.address,
                 localIp = CAR_IP,
                 controlPort = port,
-                display = display.withClarity(clarity),
+                display = DisplayPlan.capByTier(
+                    display.withClarity(clarity),
+                    io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
+                ),
                 authEnvelopeVersion = identity.authEnvelopeVersion,
                 trustStore = trustStore,
                 touchInput = true,
@@ -618,6 +622,8 @@ class ConnectionController(context: Context) {
                 maxArrivalJitterMs = stats.maxArrivalJitterMs,
                 panoramaActive = panoActive,
                 nowMillis = SystemClock.elapsedRealtime(),
+                droppedInWindow = stats.dropped,
+                decodedFps = stats.decodedFps,
             )
             val targetBitrate = decision.targetBitrateBps ?: return
             Log.i(TAG, "[$attemptId] ${decision.reason}")

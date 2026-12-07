@@ -56,48 +56,31 @@ internal class AudioOutput(
     private val tuning: AudioTuning = prefs.playbackTuning()
 
     /**
-     * 播视频时的音乐参数（音画同步模式）：兼顾音画同步与 AVM 全景 1～2 秒高负载抖动抗欠载，
-     * 保持中等起播水位并把削峰上限保持在 2000ms，温和追赶（上限 1.08x），不申请低延迟输出避免抢占视频解码 CPU。
+     * 按当前动态性能档位生成「音画同步」与「纯听歌深缓冲」两套音乐参数（0.3.50 DeviceProfile）：
+     * - LOW 档音画同步加宽缓冲抗抖动、纯音频上限封顶 5.5s（防视频恢复切回时整段砍过长音频积压）；
+     * - MID / HIGH 档按性能表取标准或全量深缓冲；
+     * - 运行时 `onTrimMemory` 触发内存收紧时自动温和收缩上限释放内存。
      */
-    private val videoTuning: AudioTuning = prefs.playbackTuning().let {
-        AudioTuning(
-            startMillis = 320,
-            targetMillis = 480,
-            maxMillis = 2_000,
-            trackMillis = 200,
-            startWindowMillis = 0,
-            trimHoldMillis = 600_000,
-            extraDelayMillis = it.extraDelayMillis,
-            catchUpToleranceMillis = it.catchUpToleranceMillis,
-            lowLatency = false,
-            mediaStream = it.mediaStream,
-            navigationStream = it.navigationStream,
-            navigationGainDb = it.navigationGainDb,
-            maxCatchUpRate = VIDEO_SYNC_MAX_CATCH_UP,
+    private fun buildMediaTuning(activeVideo: Boolean): AudioTuning {
+        val base = prefs.playbackTuning()
+        val tier = io.github.dongshull.caro.platform.device.ActiveDeviceTier.effectiveTier
+        val trimmed = io.github.dongshull.caro.platform.device.ActiveDeviceTier.memoryPressureTrimmed
+        return AudioTuning.forTier(
+            tier = tier,
+            audioOnly = !activeVideo,
+            memoryTrimmed = trimmed,
+            base = base,
         )
     }
 
-    /**
-     * 纯听歌/静态画面时的音乐深缓冲参数（无音画同步约束）：
-     * 上限放大到 9000ms，将 Wi-Fi 周期性 1～3 秒断流+补包洪峰全部吸收进缓冲、彻底消除削峰丢音；
-     * 积压超过 3000ms（target 800ms + tolerance 2200ms）后启用最高 1.10x 追赶平滑消化。
-     */
-    private val audioOnlyDeepTuning: AudioTuning = prefs.playbackTuning().let {
-        AudioTuning(
-            startMillis = 480,
-            targetMillis = 800,
-            maxMillis = AUDIO_ONLY_MAX_MILLIS,
-            trackMillis = 200,
-            startWindowMillis = 0,
-            trimHoldMillis = 600_000,
-            extraDelayMillis = it.extraDelayMillis,
-            catchUpToleranceMillis = AUDIO_ONLY_CATCH_UP_TOLERANCE_MILLIS,
-            lowLatency = false,
-            mediaStream = it.mediaStream,
-            navigationStream = it.navigationStream,
-            navigationGainDb = it.navigationGainDb,
-            maxCatchUpRate = AUDIO_ONLY_MAX_CATCH_UP,
-        )
+    private val dynamicTierListener: () -> Unit = {
+        val nextTuning = mediaTuningFor(videoActive)
+        val updated = synchronized(lock) {
+            if (closed) 0 else streams.values.filter { it.usage == AudioUsage.MEDIA }.onEach { it.player.updateTuning(nextTuning) }.size
+        }
+        if (updated > 0) {
+            Log.i(TAG, "[$attemptId] 响应动态档位变更，已平滑更新 $updated 路活跃音乐播放器缓冲（上限 ${nextTuning.maxMillis}ms）")
+        }
     }
 
     /** 抓包到第一次有音频回调时才建（没声明扬声器、手机没要声音的连接不用开线程和文件）。 */
@@ -131,6 +114,11 @@ internal class AudioOutput(
     private var closed = false
     private var muted = 0L
 
+    init {
+        // 必须在 streams / videoActive / closed 等全部成员初始化完成后再注册动态档位监听，避免并发初始化竞态 NPE。
+        io.github.dongshull.caro.device.DeviceProfile.addDynamicTierListener(dynamicTierListener)
+    }
+
     /**
      * 视频流活跃或进入静态/后台纯听歌时动态切换音乐缓冲档位：
      * - [active] == true：切至音画同步模式（上限 2000ms）；
@@ -148,12 +136,11 @@ internal class AudioOutput(
         }
         Log.i(
             TAG,
-            "[$attemptId] 音乐缓冲模式渐变切换：${if (active) "音画同步（上限 2000ms）" else "纯听歌深缓冲（上限 ${AUDIO_ONLY_MAX_MILLIS}ms）"}（已平滑更新 $updated 路活跃播放器）",
+            "[$attemptId] 音乐缓冲模式渐变切换：${if (active) "音画同步（上限 ${nextTuning.maxMillis}ms）" else "纯听歌深缓冲（上限 ${nextTuning.maxMillis}ms）"}（已平滑更新 $updated 路活跃播放器）",
         )
     }
 
-    private fun mediaTuningFor(activeVideo: Boolean): AudioTuning =
-        if (activeVideo) videoTuning else audioOnlyDeepTuning
+    private fun mediaTuningFor(activeVideo: Boolean): AudioTuning = buildMediaTuning(activeVideo)
 
     private data class StreamKey(val dataSessionId: String, val lane: Long, val route: AudioRoute = AudioRoute.MEDIA)
 
@@ -346,6 +333,7 @@ internal class AudioOutput(
 
     /** 连接结束：停掉播放、放掉焦点、写完抓包。只在调度线程上调用（执行器已经停了，不会再有回调）。 */
     override fun close() {
+        io.github.dongshull.caro.device.DeviceProfile.removeDynamicTierListener(dynamicTierListener)
         val all = synchronized(lock) {
             if (closed) return
             closed = true

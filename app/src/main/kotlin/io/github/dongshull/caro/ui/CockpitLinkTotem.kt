@@ -43,9 +43,10 @@ internal fun CockpitLinkTotem(
     modifier: Modifier = Modifier,
 ) {
     val compact = LocalCompact.current
-    // 仅在活跃连接中运行轻柔动效；待机、已插线与投屏常驻态使用静态值，避免空闲每帧唤醒 RenderThread。
-    val phaseState: State<Float> = when (mode) {
-        TotemMode.CONNECTING -> {
+    val animationsEnabled = io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations
+    // 仅在活跃连接中且设备档位允许动效时运行轻柔动效；LOW 档 / 内存紧张 / 待机 / 投屏常驻态使用静态值，避免唤醒 RenderThread。
+    val phaseState: State<Float> = when {
+        mode == TotemMode.CONNECTING && animationsEnabled -> {
             val transition = rememberInfiniteTransition(label = "totem_connect")
             transition.animateFloat(
                 initialValue = 0f,
@@ -57,8 +58,8 @@ internal fun CockpitLinkTotem(
                 label = "connect_flow",
             )
         }
-        TotemMode.PROJECTING -> remember { mutableFloatStateOf(0.75f) }
-        TotemMode.IDLE, TotemMode.PLUGGED_READY, TotemMode.WARNING -> remember { mutableFloatStateOf(0.5f) }
+        mode == TotemMode.PROJECTING -> remember { mutableFloatStateOf(0.75f) }
+        else -> remember { mutableFloatStateOf(0.5f) }
     }
 
     val surfaceFill = Palette.CardElevated

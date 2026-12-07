@@ -1,8 +1,11 @@
 package io.github.dongshull.caro.connection
 
+import io.github.dongshull.caro.core.session.DisplaySettings
+import io.github.dongshull.caro.platform.device.PerformanceTier
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 
 /** 声明给手机的画布、DPI、帧率和关键帧间隔。 */
 class DisplayPlanTest {
@@ -95,5 +98,41 @@ class DisplayPlanTest {
         for (bad in listOf("", "1920", "1920x", "x1080", "0x1080", "-1x2", "axb", "1x2x3")) {
             assertEquals(ResolutionChoice.Auto, ResolutionChoice.parse(bad), bad)
         }
+    }
+
+    @Test
+    fun capByTierScalesAndCapsLowMidAndPreservesHigh() {
+        val base = DisplayPlan.resolve(screen, ResolutionChoice.Auto, fpsSetting = 60)
+        val raw = DisplaySettings(
+            width = base.width,
+            height = base.height,
+            fps = base.fps,
+            dpi = base.dpi,
+            density = base.density,
+            gop = base.gop,
+            bitrate = 12_000_000,
+        )
+
+        val low = DisplayPlan.capByTier(raw, PerformanceTier.LOW)
+        assertEquals(1280 to 720, low.width to low.height)
+        assertEquals(30, low.fps)
+        assertEquals(60, low.gop)
+        assertEquals(4_000_000, low.bitrate)
+
+        val mid = DisplayPlan.capByTier(raw, PerformanceTier.MID)
+        assertEquals(1920 to 1080, mid.width to mid.height)
+        assertEquals(30, mid.fps)
+        assertEquals(8_000_000, mid.bitrate)
+
+        val high = DisplayPlan.capByTier(raw, PerformanceTier.HIGH)
+        assertEquals(1920 to 1080, high.width to high.height)
+        assertEquals(60, high.fps)
+        assertEquals(12_000_000, high.bitrate)
+
+        // HIGH 档未显式设清晰度码率时保持 null（由手机自行决定）；MID/LOW 档注入档位封顶码率。
+        val noBitrate = DisplayPlan.resolve(screen, ResolutionChoice.Auto, fpsSetting = 60)
+        assertNull(DisplayPlan.capByTier(noBitrate, PerformanceTier.HIGH).bitrate)
+        assertEquals(8_000_000, DisplayPlan.capByTier(noBitrate, PerformanceTier.MID).bitrate)
+        assertEquals(4_000_000, DisplayPlan.capByTier(noBitrate, PerformanceTier.LOW).bitrate)
     }
 }

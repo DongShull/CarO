@@ -1,10 +1,12 @@
 package io.github.dongshull.caro.startup
 
+import io.github.dongshull.caro.adb.AdbAuthState
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.wireless.WirelessPermissions
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class HeadUnitAuthCheckerTest {
@@ -58,5 +60,40 @@ class HeadUnitAuthCheckerTest {
         assertEquals(4, report.grantedCount)
         assertTrue(report.allGranted)
         assertTrue(report.allMissingRuntimePermissions.isEmpty())
+    }
+
+    @Test
+    fun includesOptionalAdbAndWriteSecureSettingsWithoutBlockingCoreReady() {
+        val report = HeadUnitAuthChecker.evaluate(
+            sdkInt = 30,
+            hasPermission = { it != "android.permission.WRITE_SECURE_SETTINGS" },
+            canDrawOverlays = true,
+            accessibilityState = CaroWheelKeyService.BindState.BOUND,
+            adbState = AdbAuthState.NOT_APPROVED,
+            writeSecureSettingsGranted = false,
+            packageName = "io.github.dongshull.caro",
+        )
+        assertTrue(report.allRequiredGranted)
+        assertFalse(report.allGranted)
+        assertEquals(5, report.requiredCount)
+        assertEquals(7, report.totalCount)
+
+        val adbItem = report.items.first { it.id == AuthItemId.ADB_PAIRING }
+        assertTrue(adbItem.optional)
+        assertEquals(AuthItemState.MISSING, adbItem.state)
+
+        val secureItem = report.items.first { it.id == AuthItemId.WRITE_SECURE_SETTINGS }
+        assertTrue(secureItem.optional)
+        assertNotNull(secureItem.copyCommand)
+        assertTrue("pm grant io.github.dongshull.caro android.permission.WRITE_SECURE_SETTINGS" in secureItem.copyCommand!!)
+    }
+
+    @Test
+    fun versionedWizardDoesNotRePromptUpgradedUsersWithApprovedOrDisabledAdb() {
+        assertTrue(HeadUnitAuthChecker.shouldShowWizardOnLaunch(completedVersion = 0, currentVersion = 2, adbState = AdbAuthState.APPROVED))
+        assertFalse(HeadUnitAuthChecker.shouldShowWizardOnLaunch(completedVersion = 2, currentVersion = 2, adbState = AdbAuthState.NOT_APPROVED))
+        assertFalse(HeadUnitAuthChecker.shouldShowWizardOnLaunch(completedVersion = 1, currentVersion = 2, adbState = AdbAuthState.APPROVED))
+        assertFalse(HeadUnitAuthChecker.shouldShowWizardOnLaunch(completedVersion = 1, currentVersion = 2, adbState = AdbAuthState.ADB_OFF))
+        assertTrue(HeadUnitAuthChecker.shouldShowWizardOnLaunch(completedVersion = 1, currentVersion = 2, adbState = AdbAuthState.NOT_APPROVED))
     }
 }

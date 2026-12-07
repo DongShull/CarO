@@ -1,6 +1,9 @@
 package io.github.dongshull.caro.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,11 +33,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.adb.AdbAuthSnapshot
+import io.github.dongshull.caro.adb.AdbAuthState
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.startup.AuthItemId
@@ -44,10 +52,10 @@ import io.github.dongshull.caro.startup.HeadUnitAuthChecker
 import io.github.dongshull.caro.startup.HeadUnitAuthItem
 
 /**
- * 首次启动及设置页可随时复检的「车机功能授权检测」引导弹窗：
- * - 清晰逐项列出每一项车机功能授权的实时状态（已授权 / 未授权 / 需重开），明确提示全部授权后才能获得完整体验；
- * - 支持底部「一键授权常规权限」批量申请，以及每项独立的一键授权/跳转系统设置页；
- * - 从系统悬浮窗/无障碍设置返回或系统权限弹窗结束时实时自动刷新检测结果。
+ * 首次启动及设置页可随时复检的「车机功能授权检测」引导弹窗（0.3.50 第八章升级版）：
+ * - 清晰逐项列出核心权限 + 可选增强通道（本机无线 ADB 一次配对 / `WRITE_SECURE_SETTINGS` 命令复制）；
+ * - 遵循 Android 安全边界（一次人工授权，后续全自动，不私自绕过系统弹窗）；
+ * - 支持底部「一键授权常规权限」批量申请、每项独立授权/配对/复制命令，返回时实时刷新结果。
  */
 @Composable
 internal fun HeadUnitAuthDialog(
@@ -55,7 +63,10 @@ internal fun HeadUnitAuthDialog(
 ) {
     val context = LocalContext.current
     val compact = LocalCompact.current
+    val app = context.applicationContext as? CaroApp
     val a11yConnected by CaroWheelKeyService.connected.collectAsState()
+    val adbAuth by (app?.localAdbManager?.authSnapshot?.collectAsState()
+        ?: remember { mutableStateOf(AdbAuthSnapshot()) })
     var refreshTick by remember { mutableIntStateOf(0) }
 
     DisposableEffect(context) {
@@ -77,8 +88,8 @@ internal fun HeadUnitAuthDialog(
         refreshTick++
     }
 
-    val report = remember(context, a11yConnected, refreshTick) {
-        HeadUnitAuthChecker.inspect(context)
+    val report = remember(context, a11yConnected, adbAuth.state, refreshTick) {
+        HeadUnitAuthChecker.inspect(context, adbStateOverride = adbAuth.state)
     }
     val noPageTip = stringResource(R.string.settings_boot_no_settings_page)
     val noA11yTip = stringResource(R.string.settings_boot_a11y_manual_tip)
@@ -106,6 +117,31 @@ internal fun HeadUnitAuthDialog(
                     Toast.makeText(context, noA11yTip, Toast.LENGTH_LONG).show()
                 }
             }
+            AuthItemId.ADB_PAIRING -> {
+                val mgr = app?.localAdbManager
+                if (mgr == null) {
+                    Toast.makeText(context, "本机 ADB 服务未就绪", Toast.LENGTH_SHORT).show()
+                } else {
+                    val rekey = adbAuth.state == AdbAuthState.KEY_STALE
+                    Toast.makeText(context, "已发起本机 ADB 配对，请在车机弹窗勾选「一律允许」", Toast.LENGTH_LONG).show()
+                    mgr.requestAuthorization(
+                        rekeyFirst = rekey,
+                        reason = "首次启动授权向导",
+                    ) { _, message ->
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+            AuthItemId.WRITE_SECURE_SETTINGS -> {
+                val cmd = item.copyCommand
+                if (!cmd.isNullOrBlank()) {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("CarO WRITE_SECURE_SETTINGS", cmd))
+                    Toast.makeText(context, "已复制命令，在电脑终端执行一次即可永久生效", Toast.LENGTH_LONG).show()
+                }
+            }
             else -> {
                 if (item.runtimePermissions.isNotEmpty()) {
                     permissionLauncher.launch(item.runtimePermissions.toTypedArray())
@@ -128,17 +164,17 @@ internal fun HeadUnitAuthDialog(
                 )
             }
             ActionButton(
-                text = if (report.allGranted) "全部就绪，开始使用" else "稍后设置",
-                kind = if (report.allGranted) ActionKind.PRIMARY else ActionKind.NORMAL,
+                text = if (report.allRequiredGranted) "核心已就绪，开始使用" else "稍后设置",
+                kind = if (report.allRequiredGranted) ActionKind.PRIMARY else ActionKind.NORMAL,
                 onClick = onDismiss,
             )
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val summaryShape = RoundedCornerShape(12.dp)
-            val summaryBg = if (report.allGranted) Palette.PositiveBackground else Palette.WarnBackground
-            val summaryBorder = if (report.allGranted) Palette.PositiveBorder else Palette.WarnBorder
-            val summaryFg = if (report.allGranted) Palette.Positive else Palette.Warn
+            val summaryBg = if (report.allRequiredGranted) Palette.PositiveBackground else Palette.WarnBackground
+            val summaryBorder = if (report.allRequiredGranted) Palette.PositiveBorder else Palette.WarnBorder
+            val summaryFg = if (report.allRequiredGranted) Palette.Positive else Palette.Warn
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -150,7 +186,7 @@ internal fun HeadUnitAuthDialog(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
-                    imageVector = if (report.allGranted) Glyphs.Check else Glyphs.Alert,
+                    imageVector = if (report.allRequiredGranted) Glyphs.Check else Glyphs.Alert,
                     contentDescription = null,
                     tint = summaryFg,
                     modifier = Modifier.size(18.dp),
@@ -158,18 +194,20 @@ internal fun HeadUnitAuthDialog(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = if (report.allGranted) {
-                            "全部 ${report.totalCount} 项车机核心功能均已授权"
+                            "全部 ${report.totalCount} 项核心与增强功能均已授权"
+                        } else if (report.allRequiredGranted) {
+                            "核心 ${report.requiredCount} 项均已授权 · 可选增强项可按需配置"
                         } else {
-                            "已授权 ${report.grantedCount} / ${report.totalCount} 项 · 还有 ${report.missingCount} 项未授权"
+                            "核心已授权 ${report.requiredGrantedCount} / ${report.requiredCount} 项 · 还有 ${report.requiredMissingCount} 项未授权"
                         },
                         style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
                         color = summaryFg,
                     )
                     Text(
-                        text = if (report.allGranted) {
-                            "已解锁 CarO 完整车机体验：无线连接、通话语音、GPS 转发、方向盘按键与后台自动弹出画面均已就绪。"
+                        text = if (report.allRequiredGranted) {
+                            "无线连接、通话语音、GPS 转发、方向盘按键与后台弹出均已就绪；一次人工授权后后续全自动运行。"
                         } else {
-                            "需要全部授权才能实现完整车机体验（含无线 HiCar/CarPlay、多手机自动降级、语音通话、方向盘按键及自动弹出画面）。未授权项可点右侧按钮一键开启。"
+                            "全部核心项授权后可获得完整车机体验；Android 系统安全边界下需首次人工确认一次，完成后后续全自动运行。"
                         },
                         style = UiType.footer(true),
                         color = Palette.Text2,
@@ -181,6 +219,7 @@ internal fun HeadUnitAuthDialog(
                 for (item in report.items) {
                     AuthCheckItemCard(
                         item = item,
+                        adbAuth = adbAuth,
                         compact = compact,
                         onAction = { launchItemAction(item) },
                     )
@@ -193,28 +232,40 @@ internal fun HeadUnitAuthDialog(
 @Composable
 private fun AuthCheckItemCard(
     item: HeadUnitAuthItem,
+    adbAuth: AdbAuthSnapshot,
     compact: Boolean,
     onAction: () -> Unit,
 ) {
     val shape = RoundedCornerShape(12.dp)
-    val badgeBg = when (item.state) {
-        AuthItemState.GRANTED -> Palette.PositiveBackground
-        AuthItemState.NEEDS_REBIND -> Palette.WarnBackground
-        AuthItemState.MISSING -> Palette.Button
+    val badgeBg = when {
+        item.state == AuthItemState.GRANTED -> Palette.PositiveBackground
+        item.state == AuthItemState.NEEDS_REBIND -> Palette.WarnBackground
+        item.optional -> Palette.Button
+        else -> Palette.Button
     }
-    val badgeFg = when (item.state) {
-        AuthItemState.GRANTED -> Palette.Positive
-        AuthItemState.NEEDS_REBIND -> Palette.Warn
-        AuthItemState.MISSING -> Palette.Warn
+    val badgeFg = when {
+        item.state == AuthItemState.GRANTED -> Palette.Positive
+        item.state == AuthItemState.NEEDS_REBIND -> Palette.Warn
+        item.optional -> Palette.Text2
+        else -> Palette.Warn
     }
-    val badgeText = when (item.state) {
-        AuthItemState.GRANTED -> "已授权"
-        AuthItemState.NEEDS_REBIND -> "需重开"
-        AuthItemState.MISSING -> "未授权"
+    val badgeText = when {
+        item.state == AuthItemState.GRANTED -> "已授权"
+        item.state == AuthItemState.NEEDS_REBIND -> "需重开"
+        item.id == AuthItemId.ADB_PAIRING && adbAuth.state == AdbAuthState.WAITING_APPROVAL ->
+            "等待确认 ${adbAuth.waitingRemainingSec}s"
+        item.optional -> "可选"
+        else -> "未授权"
     }
     val actionText = when (item.id) {
         AuthItemId.OVERLAY, AuthItemId.ACCESSIBILITY ->
             if (item.state == AuthItemState.NEEDS_REBIND) "去重开" else "去开启"
+        AuthItemId.ADB_PAIRING -> when (adbAuth.state) {
+            AdbAuthState.WAITING_APPROVAL -> "重新弹窗"
+            AdbAuthState.KEY_STALE -> "重配钥匙"
+            else -> "一键配对"
+        }
+        AuthItemId.WRITE_SECURE_SETTINGS -> "复制命令"
         else -> "去授权"
     }
 
@@ -271,11 +322,25 @@ private fun AuthCheckItemCard(
                 style = UiType.footer(true),
                 color = Palette.Muted,
             )
+            val cmd = item.copyCommand
+            if (!item.isGranted && !cmd.isNullOrBlank()) {
+                Text(
+                    text = cmd,
+                    color = Palette.Text2,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Palette.Button)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
         }
         if (!item.isGranted) {
             ActionButton(
                 text = actionText,
-                kind = ActionKind.ACTIVE,
+                kind = if (item.optional) ActionKind.NORMAL else ActionKind.ACTIVE,
                 onClick = onAction,
             )
         }
@@ -287,7 +352,10 @@ private fun AuthCheckItemCard(
 internal fun HeadUnitAuthCheckSettingRow() {
     val context = LocalContext.current
     val compact = LocalCompact.current
+    val app = context.applicationContext as? CaroApp
     val a11yConnected by CaroWheelKeyService.connected.collectAsState()
+    val adbAuth by (app?.localAdbManager?.authSnapshot?.collectAsState()
+        ?: remember { mutableStateOf(AdbAuthSnapshot()) })
     var refreshTick by remember { mutableIntStateOf(0) }
     var showDialog by remember { mutableStateOf(false) }
 
@@ -300,8 +368,8 @@ internal fun HeadUnitAuthCheckSettingRow() {
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
 
-    val report = remember(context, a11yConnected, refreshTick) {
-        HeadUnitAuthChecker.inspect(context)
+    val report = remember(context, a11yConnected, adbAuth.state, refreshTick) {
+        HeadUnitAuthChecker.inspect(context, adbStateOverride = adbAuth.state)
     }
 
     GroupRow(spacing = 6.dp) {
@@ -314,17 +382,19 @@ internal fun HeadUnitAuthCheckSettingRow() {
                 RowTitle("车机功能授权检测")
                 Text(
                     text = if (report.allGranted) {
-                        "全部 ${report.totalCount} 项核心功能均已授权，完整体验已就绪"
+                        "全部 ${report.totalCount} 项核心与增强功能均已授权，完整体验已就绪"
+                    } else if (report.allRequiredGranted) {
+                        "核心 ${report.requiredCount} 项均已授权（另有可选 ADB/增强项可按需配置）"
                     } else {
-                        "已授权 ${report.grantedCount} / ${report.totalCount} 项，还有 ${report.missingCount} 项未授权（全部授权解锁完整体验）"
+                        "核心已授权 ${report.requiredGrantedCount} / ${report.requiredCount} 项，还有 ${report.requiredMissingCount} 项未授权（全部授权解锁完整体验）"
                     },
                     style = UiType.rowSummary(compact),
-                    color = if (report.allGranted) Palette.Positive else Palette.Warn,
+                    color = if (report.allRequiredGranted) Palette.Positive else Palette.Warn,
                 )
             }
             ActionButton(
-                text = if (report.allGranted) "查看清单" else "立即检测授权",
-                kind = if (report.allGranted) ActionKind.NORMAL else ActionKind.PRIMARY,
+                text = if (report.allRequiredGranted) "查看清单" else "立即检测授权",
+                kind = if (report.allRequiredGranted) ActionKind.NORMAL else ActionKind.PRIMARY,
                 onClick = { showDialog = true },
             )
         }

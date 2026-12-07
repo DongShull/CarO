@@ -740,12 +740,13 @@ class WirelessController(
         }
         val fullScreen = settings.fullScreen
         val display = try {
-            DisplayPlan.resolve(
+            val raw = DisplayPlan.resolve(
                 io.github.dongshull.caro.connection.DisplayArea.screenFor(app, fullScreen),
                 io.github.dongshull.caro.connection.ResolutionChoice.Auto,
                 settings.fps,
                 settings.uiScalePercent,
             )
+            DisplayPlan.capByTier(raw, io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier)
         } catch (e: IllegalArgumentException) {
             return blocked(kind, WirelessNotice.StartFailed("屏幕参数不对：${e.message}"), AutoHold.START_FAILED)
         }
@@ -764,7 +765,10 @@ class WirelessController(
             WirelessReceiverConfig(
                 identity = identity,
                 bluetoothAddress = address,
-                display = display.withClarity(clarity),
+                display = DisplayPlan.capByTier(
+                    display.withClarity(clarity),
+                    io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
+                ),
                 trustStore = trustStore,
                 supportsUsb = true,
                 touchInput = true,
@@ -1682,6 +1686,8 @@ class WirelessController(
                 maxArrivalJitterMs = stats.maxArrivalJitterMs,
                 panoramaActive = panoActive,
                 nowMillis = SystemClock.elapsedRealtime(),
+                droppedInWindow = stats.dropped,
+                decodedFps = stats.decodedFps,
             )
             val targetBitrate = decision.targetBitrateBps ?: return
             Log.i(TAG, "[$attemptId] ${decision.reason}")

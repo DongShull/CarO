@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,9 +39,12 @@ import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.connection.Notice
 import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.connection.ResolutionChoice
+import io.github.dongshull.caro.device.DeviceProfile
+import io.github.dongshull.caro.device.LocalDeviceProfile
 import io.github.dongshull.caro.input.AccessibilityRecoveryStore
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.net.HostNetworkMonitor
+import io.github.dongshull.caro.platform.device.ActiveDeviceTier
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.media.MediaKeyForwarder
 import io.github.dongshull.caro.platform.net.VpnConsent
@@ -64,6 +68,7 @@ import io.github.dongshull.caro.settings.WiredNetworkMode
 import io.github.dongshull.caro.settings.WiredNetworkPreferences
 import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.startup.BootStartPolicy
+import io.github.dongshull.caro.startup.HeadUnitAuthChecker
 import io.github.dongshull.caro.ui.ExtensionHomeActions
 import io.github.dongshull.caro.ui.AccessibilityRebootGuideDialog
 import io.github.dongshull.caro.ui.DialogCard
@@ -200,6 +205,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         syncTheme()
         HostNetworkMonitor.refresh(this, triggerUpdateIfOnline = true)
+        DeviceProfile.checkMemoryRecoveryAsync(this)
         CarHome.attach(this)
         measureNavigationBar()
     }
@@ -327,7 +333,10 @@ class MainActivity : ComponentActivity() {
         io.github.dongshull.caro.connection.DisplayArea.activeFullScreen = fullScreen
         val screenSpec = io.github.dongshull.caro.connection.DisplayArea.screenFor(this, fullScreen)
         val display = try {
-            DisplayPlan.resolve(screenSpec, ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
+            DisplayPlan.capByTier(
+                DisplayPlan.resolve(screenSpec, ResolutionChoice.Auto, settings.fps, settings.uiScalePercent),
+                ActiveDeviceTier.hardwareTier,
+            )
         } catch (_: IllegalArgumentException) {
             null
         }
@@ -405,20 +414,23 @@ class MainActivity : ComponentActivity() {
             phonePlugged = { controller.phonePlugged() },
         )
         setContent {
-            CaroTheme {
-                Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
-                    AppRoot(
-                        controller = controller,
-                        settings = settings,
-                        identity = identity,
-                        actions = actions,
-                        wireless = wireless,
-                        wirelessStart = wirelessStart,
-                        registry = registry,
-                        onStartExtension = ::requestStartExtension,
-                        activityForeground = activityForeground,
-                        isAnyProjectionActive = ::isAnyProjectionActive,
-                    )
+            val deviceProfile by DeviceProfile.snapshot.collectAsState()
+            CompositionLocalProvider(LocalDeviceProfile provides deviceProfile) {
+                CaroTheme {
+                    Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
+                        AppRoot(
+                            controller = controller,
+                            settings = settings,
+                            identity = identity,
+                            actions = actions,
+                            wireless = wireless,
+                            wirelessStart = wirelessStart,
+                            registry = registry,
+                            onStartExtension = ::requestStartExtension,
+                            activityForeground = activityForeground,
+                            isAnyProjectionActive = ::isAnyProjectionActive,
+                        )
+                    }
                 }
             }
         }
@@ -707,7 +719,9 @@ private fun AppRoot(
     var settingsOnEntry by remember { mutableStateOf<Map<PendingSetting, String>?>(null) }
     var reconnectReminder by remember { mutableStateOf<List<PendingSetting>>(emptyList()) }
     var reminderWhileProjecting by remember { mutableStateOf(false) }
-    var showFirstLaunchAuthGuide by remember { mutableStateOf(!settings.authGuideShown) }
+    var showFirstLaunchAuthGuide by remember {
+        mutableStateOf(HeadUnitAuthChecker.shouldShowOnLaunch(context, settings))
+    }
     var showA11yRebootGuide by remember { mutableStateOf(false) }
     var protocolMode by remember(settings) { mutableStateOf(settings.protocolMode) }
     var switchingProtocolMessage by remember { mutableStateOf<String?>(null) }
@@ -1048,7 +1062,7 @@ private fun AppRoot(
     if (showFirstLaunchAuthGuide && screen == Screen.HOME && !anyProjecting) {
         HeadUnitAuthDialog(
             onDismiss = {
-                settings.authGuideShown = true
+                settings.authGuideCompletedVersion = AppSettings.AUTH_GUIDE_CURRENT_VERSION
                 showFirstLaunchAuthGuide = false
             },
         )

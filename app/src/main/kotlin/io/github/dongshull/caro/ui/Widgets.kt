@@ -145,6 +145,7 @@ internal fun Modifier.pressScale(
     enabled: Boolean = true,
     pressedScale: Float = 0.965f,
 ): Modifier {
+    if (!io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiEffects) return this
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (enabled && pressed) pressedScale else 1f,

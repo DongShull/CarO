@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import io.github.dongshull.caro.CaroApp
+import io.github.dongshull.caro.adb.AdbAuthState
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.wireless.WirelessPermissions
 
@@ -16,6 +18,8 @@ internal enum class AuthItemId {
     NOTIFICATION,
     OVERLAY,
     ACCESSIBILITY,
+    ADB_PAIRING,
+    WRITE_SECURE_SETTINGS,
 }
 
 internal enum class AuthItemState {
@@ -30,6 +34,8 @@ internal data class HeadUnitAuthItem(
     val summary: String,
     val state: AuthItemState,
     val runtimePermissions: List<String> = emptyList(),
+    val optional: Boolean = false,
+    val copyCommand: String? = null,
 ) {
     val isGranted: Boolean get() = state == AuthItemState.GRANTED
 }
@@ -42,6 +48,11 @@ internal data class HeadUnitAuthReport(
     val missingCount: Int get() = items.count { !it.isGranted }
     val allGranted: Boolean get() = missingCount == 0
 
+    val requiredCount: Int get() = items.count { !it.optional }
+    val requiredGrantedCount: Int get() = items.count { !it.optional && it.isGranted }
+    val requiredMissingCount: Int get() = items.count { !it.optional && !it.isGranted }
+    val allRequiredGranted: Boolean get() = requiredMissingCount == 0
+
     /** 所有未授权的常规运行时权限合集（去重，用于弹窗底部「一键授权全部常规权限」）。 */
     val allMissingRuntimePermissions: List<String>
         get() = items.filter { !it.isGranted }.flatMap { it.runtimePermissions }.distinct()
@@ -49,32 +60,85 @@ internal data class HeadUnitAuthReport(
 
 /**
  * 车机完整体验功能授权检测器（纯 JVM 评估逻辑 + Android 运行态采集）：
- * 检测无线蓝牙/Wi-Fi、麦克风录音、精确定位、通知（Android 13+）、悬浮窗（Android 10+）与方向盘无障碍服务（真实 Bound）。
+ * 检测无线蓝牙/Wi-Fi、麦克风录音、精确定位、通知（Android 13+）、悬浮窗（Android 10+）、
+ * 方向盘无障碍服务（真实 Bound），以及 0.3.50 新增的本机无线 ADB 一次配对与可选 `WRITE_SECURE_SETTINGS`。
  */
 internal object HeadUnitAuthChecker {
 
+    /**
+     * 判断启动时是否应自动弹出「车机功能授权向导」（0.3.50 第八章 8.2.2）：
+     * - 首次安装（[completedVersion] == 0）：始终展示一次；
+     * - 已完成当前或更新版本（[completedVersion] >= [currentVersion]）：不再打扰；
+     * - 从旧版升级（1 <= [completedVersion] < [currentVersion]）：仅当新增的人工通道（本机 ADB）尚未授权且非已知关闭时引导一次，
+     *   避免已配好 ADB 或纯无 ADB 车机的老用户每次升级被反复弹窗。
+     */
+    fun shouldShowWizardOnLaunch(
+        completedVersion: Int,
+        currentVersion: Int,
+        adbState: AdbAuthState,
+    ): Boolean {
+        if (completedVersion <= 0) return true
+        if (completedVersion >= currentVersion) return false
+        return adbState != AdbAuthState.APPROVED && adbState != AdbAuthState.ADB_OFF
+    }
+
+    /** 非 Composable 入口：评估启动时是否弹窗；若老用户已满足新版要求则顺手静默升级已读版本号。 */
+    fun shouldShowOnLaunch(
+        context: Context,
+        settings: io.github.dongshull.caro.settings.AppSettings,
+    ): Boolean {
+        val adbState = (context.applicationContext as? CaroApp)
+            ?.localAdbManager
+            ?.authSnapshot
+            ?.value
+            ?.state
+            ?: AdbAuthState.UNKNOWN
+        val completed = settings.authGuideCompletedVersion
+        val shouldShow = shouldShowWizardOnLaunch(
+            completedVersion = completed,
+            currentVersion = io.github.dongshull.caro.settings.AppSettings.AUTH_GUIDE_CURRENT_VERSION,
+            adbState = adbState,
+        )
+        if (!shouldShow && completed < io.github.dongshull.caro.settings.AppSettings.AUTH_GUIDE_CURRENT_VERSION) {
+            settings.authGuideCompletedVersion = io.github.dongshull.caro.settings.AppSettings.AUTH_GUIDE_CURRENT_VERSION
+        }
+        return shouldShow
+    }
+
     @SuppressLint("InlinedApi")
-    fun inspect(context: Context): HeadUnitAuthReport {
+    fun inspect(
+        context: Context,
+        adbStateOverride: AdbAuthState? = null,
+    ): HeadUnitAuthReport {
         val app = context.applicationContext
         val sdkInt = Build.VERSION.SDK_INT
         val hasPerm: (String) -> Boolean = { perm ->
             ContextCompat.checkSelfPermission(app, perm) == PackageManager.PERMISSION_GRANTED
         }
+        val adbState = adbStateOverride
+            ?: (app as? CaroApp)?.localAdbManager?.authSnapshot?.value?.state
+            ?: AdbAuthState.UNKNOWN
         return evaluate(
             sdkInt = sdkInt,
             hasPermission = hasPerm,
             canDrawOverlays = BootStart.canDrawOverlays(app),
             accessibilityState = CaroWheelKeyService.queryBindState(app),
+            adbState = adbState,
+            writeSecureSettingsGranted = hasPerm(Manifest.permission.WRITE_SECURE_SETTINGS),
+            packageName = app.packageName,
         )
     }
 
-    /** 纯 JVM 可测评估逻辑，便于覆盖不同 Android 版本与无障碍异常绑定态。 */
+    /** 纯 JVM 可测评估逻辑，便于覆盖不同 Android 版本、无障碍异常绑定态与 ADB/增强权限通道。 */
     @SuppressLint("InlinedApi")
     fun evaluate(
         sdkInt: Int,
         hasPermission: (String) -> Boolean,
         canDrawOverlays: Boolean,
         accessibilityState: CaroWheelKeyService.BindState,
+        adbState: AdbAuthState? = null,
+        writeSecureSettingsGranted: Boolean? = null,
+        packageName: String = "io.github.dongshull.caro",
     ): HeadUnitAuthReport {
         val items = mutableListOf<HeadUnitAuthItem>()
 
@@ -153,6 +217,55 @@ internal object HeadUnitAuthChecker {
             },
             state = a11yState,
         )
+
+        // 7. 本机无线 ADB 一次配对（0.3.50 第八章 8.2.1，可选增强通道）
+        if (adbState != null) {
+            val itemState = when (adbState) {
+                AdbAuthState.APPROVED -> AuthItemState.GRANTED
+                AdbAuthState.KEY_STALE -> AuthItemState.NEEDS_REBIND
+                AdbAuthState.WAITING_APPROVAL,
+                AdbAuthState.NOT_APPROVED,
+                AdbAuthState.ADB_OFF,
+                AdbAuthState.UNKNOWN,
+                -> AuthItemState.MISSING
+            }
+            val adbSummary = when (adbState) {
+                AdbAuthState.APPROVED ->
+                    "已授权：车机增强能力（蓝牙唤醒哨兵、投屏高德让路、比亚迪仪表歌名与静默恢复）已全自动就绪"
+                AdbAuthState.WAITING_APPROVAL ->
+                    "正在等待车机系统确认：请在弹出的调试授权框中勾选「一律允许」并点确定"
+                AdbAuthState.KEY_STALE ->
+                    "应用重装或更新后旧 ADB 钥匙已失效，点右侧重新配对并在车机框勾选「一律允许」"
+                AdbAuthState.ADB_OFF ->
+                    "未检测到本机 127.0.0.1:5555 调试端口（比亚迪等车机开启网络 ADB 后可用；普通车机可忽略）"
+                AdbAuthState.NOT_APPROVED, AdbAuthState.UNKNOWN ->
+                    "一次勾选「一律允许」后，后续全部车机增强项（蓝牙唤醒、高德让路、仪表歌名）自动生效无需再确认"
+            }
+            items += HeadUnitAuthItem(
+                id = AuthItemId.ADB_PAIRING,
+                title = "本机网络 ADB 一次配对（可选增强）",
+                summary = adbSummary,
+                state = itemState,
+                optional = true,
+            )
+        }
+
+        // 8. WRITE_SECURE_SETTINGS 一次性命令行授权（0.3.50 第八章 8.2.1，可选）
+        if (writeSecureSettingsGranted != null) {
+            val cmd = "adb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
+            items += HeadUnitAuthItem(
+                id = AuthItemId.WRITE_SECURE_SETTINGS,
+                title = "系统安全设置写入（可选命令）",
+                summary = if (writeSecureSettingsGranted) {
+                    "已授予 WRITE_SECURE_SETTINGS：无需本机 5555 调试即可静默写入安全系统项"
+                } else {
+                    "可选增强：通过电脑 ADB 一次性执行命令授予后永久生效，点击右侧一键复制命令"
+                },
+                state = if (writeSecureSettingsGranted) AuthItemState.GRANTED else AuthItemState.MISSING,
+                optional = true,
+                copyCommand = cmd,
+            )
+        }
 
         return HeadUnitAuthReport(items)
     }

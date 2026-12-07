@@ -150,6 +150,46 @@ class AudioTuning(
 
         /** 帧换算成毫秒（向下取整）。 */
         fun millisFor(sampleRate: Int, frames: Long): Long = frames * 1000 / sampleRate
+
+        /**
+         * 按车机性能档位查表生成 [AudioTuning]（0.3.50 DeviceProfile 统一参数表）：
+         * - LOW 档：音画同步加宽抗抖动缓冲（420/640/2800ms），纯音频深缓冲封顶 5.5s（防视频切回时整段砍过长积压）；
+         * - MID 档：标准平衡缓冲（320/480/2000ms，纯音频 7.5s）；
+         * - HIGH 档：完整深缓冲与激进追帧（280/420/2000ms，纯音频 9s）；
+         * - [memoryTrimmed] 为真（运行时 `onTrimMemory` 压力）时，适度收紧上限缓冲释放内存。
+         */
+        fun forTier(
+            tier: io.github.dongshull.caro.platform.device.PerformanceTier,
+            audioOnly: Boolean = false,
+            memoryTrimmed: Boolean = false,
+            base: AudioTuning = AudioTuning(),
+        ): AudioTuning {
+            val p = io.github.dongshull.caro.platform.device.DeviceTierParams.forTier(tier)
+            val start = if (audioOnly) p.audioOnlyStartMs else p.videoAudioStartMs
+            val target = if (audioOnly) p.audioOnlyTargetMs else p.videoAudioTargetMs
+            val rawMax = if (audioOnly) p.audioOnlyMaxMs else p.videoAudioMaxMs
+            val max = if (memoryTrimmed) maxOf(target + 600, rawMax / 2) else rawMax
+            val catchUp = if (audioOnly) p.audioOnlyCatchUpRate else p.videoAudioCatchUpRate
+            val tolerance = if (audioOnly) 2_200 else base.catchUpToleranceMillis
+            return AudioTuning(
+                startMillis = start,
+                targetMillis = target,
+                maxMillis = max,
+                trimHoldMillis = base.trimHoldMillis,
+                trimSpacingMillis = base.trimSpacingMillis,
+                trimStepMillis = base.trimStepMillis,
+                startWindowMillis = base.startWindowMillis,
+                trackMillis = 200,
+                extraDelayMillis = base.extraDelayMillis,
+                cushionMillis = base.cushionMillis,
+                catchUpToleranceMillis = tolerance,
+                lowLatency = false,
+                mediaStream = base.mediaStream,
+                navigationStream = base.navigationStream,
+                navigationGainDb = base.navigationGainDb,
+                maxCatchUpRate = catchUp,
+            )
+        }
     }
 }
 

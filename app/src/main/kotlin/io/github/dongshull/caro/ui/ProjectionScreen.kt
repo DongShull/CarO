@@ -59,16 +59,21 @@ internal fun ProjectionScreen(
             onSurfaceChanged = onSurfaceChanged,
         )
         if (!state.firstFrame) {
-            val transition = rememberInfiniteTransition(label = "projection_wait")
-            val dotAlpha by transition.animateFloat(
-                initialValue = 0.35f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 900, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "wait_dot",
-            )
+            val animationsEnabled = io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations
+            val dotAlpha: Float = if (animationsEnabled) {
+                val transition = rememberInfiniteTransition(label = "projection_wait")
+                transition.animateFloat(
+                    initialValue = 0.35f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 900, easing = LinearEasing),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "wait_dot",
+                ).value
+            } else {
+                0.85f
+            }
             val pillShape = RoundedCornerShape(percent = 50)
             Row(
                 modifier = Modifier

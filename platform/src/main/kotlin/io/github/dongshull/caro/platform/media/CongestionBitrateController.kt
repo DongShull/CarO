@@ -27,6 +27,7 @@ class CongestionBitrateController(
     private var lastChangeAtMs: Long = Long.MIN_VALUE / 2
     private var healthySinceMs: Long = -1L
     private var consecutiveZeroInput: Int = 0
+    private var consecutiveHighDrop: Int = 0
     private var reducedByPanorama: Boolean = false
 
     /** 一次评估的结果。 */
@@ -54,11 +55,28 @@ class CongestionBitrateController(
         maxArrivalJitterMs: Float,
         panoramaActive: Boolean,
         nowMillis: Long,
+        droppedInWindow: Int = 0,
+        decodedFps: Float = 0f,
+        tierParams: io.github.dongshull.caro.platform.device.DeviceTierParams = io.github.dongshull.caro.platform.device.ActiveDeviceTier.effectiveParams(),
     ): Decision {
         if (inputFps < 1.0f) consecutiveZeroInput++ else consecutiveZeroInput = 0
-        // 非全景场景下仅单个 1 秒窗口 0 帧可能是静态画面停顿；连续 2 个窗口无输入或存在积压/高抖动才判拥塞。
+        // 丢帧率判定（沿用首帧/静止画面保护：仅在有持续视频帧输入 >=3fps 且总帧数>=4 时才计算丢帧率）。
+        val windowTotal = droppedInWindow + decodedFps.toInt().coerceAtLeast(0)
+        val dropRate = if (inputFps >= 3.0f && droppedInWindow > 0 && windowTotal >= 4) {
+            droppedInWindow.toFloat() / windowTotal.toFloat()
+        } else {
+            0f
+        }
+        if (dropRate >= tierParams.dropRateDowngradeThreshold) {
+            consecutiveHighDrop++
+        } else {
+            consecutiveHighDrop = 0
+        }
+        val sustainedDropPressure = consecutiveHighDrop >= tierParams.dropRateSustainSeconds
+
+        // 非全景场景下仅单个 1 秒窗口 0 帧可能是静态画面停顿；连续 2 个窗口无输入、积压/高抖动或持续超阈值丢帧才判拥塞。
         val sustainedZeroInput = consecutiveZeroInput >= 2
-        val severeStall = sustainedZeroInput || waitingForInput >= 4 || maxArrivalJitterMs >= 150.0f
+        val severeStall = sustainedZeroInput || waitingForInput >= 4 || maxArrivalJitterMs >= 150.0f || sustainedDropPressure
         val panoramaPressure = panoramaActive && (inputFps < 12.0f || waitingForInput >= 2 || maxArrivalJitterMs >= 80.0f)
         val congested = severeStall || panoramaPressure
 
@@ -75,7 +93,11 @@ class CongestionBitrateController(
             if (next >= currentBitrateBps) return Decision(null)
             currentBitrateBps = next
             lastChangeAtMs = nowMillis
-            val cause = if (panoramaActive) "AVM 全景并发高负载" else "视频链路拥塞/抖动"
+            val cause = when {
+                panoramaActive -> "AVM 全景并发高负载"
+                sustainedDropPressure -> "解码连续 ${consecutiveHighDrop}s 丢帧率过高（${"%.0f".format(java.util.Locale.ROOT, dropRate * 100f)}%）"
+                else -> "视频链路拥塞/抖动"
+            }
             return Decision(
                 targetBitrateBps = next,
                 restored = false,
@@ -113,6 +135,7 @@ class CongestionBitrateController(
         lastChangeAtMs = Long.MIN_VALUE / 2
         healthySinceMs = -1L
         consecutiveZeroInput = 0
+        consecutiveHighDrop = 0
         reducedByPanorama = false
     }
 

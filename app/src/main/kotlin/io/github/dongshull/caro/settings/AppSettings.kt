@@ -117,8 +117,33 @@ class AppSettings(context: Context) {
 
     /** 首次启动「车机功能授权检测」弹窗是否已展示过（用户可在设置页随时重新打开检测）。 */
     var authGuideShown: Boolean
-        get() = prefs.getBoolean(KEY_AUTH_GUIDE_SHOWN, false)
-        set(value) = prefs.edit { putBoolean(KEY_AUTH_GUIDE_SHOWN, value) }
+        get() = prefs.getBoolean(KEY_AUTH_GUIDE_SHOWN, false) || authGuideCompletedVersion > 0
+        set(value) = prefs.edit {
+            putBoolean(KEY_AUTH_GUIDE_SHOWN, value)
+            if (value && authGuideCompletedVersion == 0) {
+                putInt(KEY_AUTH_GUIDE_VERSION, 1)
+            } else if (!value) {
+                putInt(KEY_AUTH_GUIDE_VERSION, 0)
+            }
+        }
+
+    /**
+     * 车机授权向导已完成的清单版本号（0.3.50 第八章 8.2.2）：
+     * - 仅首次安装或版本升级且新增需要用户人工确认的授权项时才弹出，避免老用户每次升级被反复打扰；
+     * - 兼容旧版 `auth_guide_shown = true`（自动视作已完成第 1 版向导）。
+     */
+    var authGuideCompletedVersion: Int
+        get() {
+            if (prefs.contains(KEY_AUTH_GUIDE_VERSION)) {
+                return prefs.getInt(KEY_AUTH_GUIDE_VERSION, 0).coerceAtLeast(0)
+            }
+            return if (prefs.getBoolean(KEY_AUTH_GUIDE_SHOWN, false)) 1 else 0
+        }
+        set(value) = prefs.edit {
+            val clean = value.coerceAtLeast(0)
+            putInt(KEY_AUTH_GUIDE_VERSION, clean)
+            putBoolean(KEY_AUTH_GUIDE_SHOWN, clean > 0)
+        }
 
     /** 启动 CarO 首页时默认选中的投屏协议 id（默认 `hicar`，扩展协议禁用或被切割时自动回落到华为 HiCar）。 */
     var defaultProtocolId: String
@@ -214,6 +239,8 @@ class AppSettings(context: Context) {
         const val DEFAULT_PROTOCOL_HICAR = "hicar"
         const val PROTOCOL_MODE_AUTO = "auto"
         const val PROTOCOL_MODE_CARPLAY = "carplay"
+        /** 当前授权向导清单版本号：v2 新增本机无线 ADB 一次配对与可选 WRITE_SECURE_SETTINGS 引导。 */
+        const val AUTH_GUIDE_CURRENT_VERSION = 2
 
         private const val FILE = "caro-settings"
         private const val KEY_PROTOCOL_MODE = "protocol_mode"
@@ -224,6 +251,7 @@ class AppSettings(context: Context) {
         private const val KEY_USB_ATTACH_ACCEPTED = "usb_attach_accepted"
         private const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"
         private const val KEY_AUTH_GUIDE_SHOWN = "auth_guide_shown"
+        private const val KEY_AUTH_GUIDE_VERSION = "auth_guide_completed_version"
         private const val KEY_FULL_SCREEN = "full_screen"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_THEME_MODE = "theme_mode"

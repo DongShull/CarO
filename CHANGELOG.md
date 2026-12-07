@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.3.50（2026-12-07）
+
+- 新增（车机设备性能画像 `DeviceProfile` 与三档自适应）：启动预热后台异步采集 SoC / CPU 拓扑 / 内存 / 离屏安全 EGL `GL_RENDERER` / 1080p 硬解能力并按 `Build.FINGERPRINT` 持久缓存 30 天；采用车机芯片白名单（高通 8155/8295、比亚迪 DiLink、联发科、展锐等）+ 加权启发式双层判档（<2GB 内存强制 LOW 档、未知芯片绝不默认 HIGH 档），采样结论写入 `CarO-DeviceProfile` 诊断日志。
+- 改进（按档位收敛音视频与线程提权参数）：建立 `DeviceTierParams` 统一三档参数表并接入核心链路：`DisplayPlan.capByTier` 在会话启动期按档位收敛分辨率/帧率/码率上限（LOW ≤720p30/4Mbps、MID ≤1080p30/8Mbps、HIGH 完整 1080p60+）；`VideoDecoder` 在 LOW 档跳过易触发软解回退的厂商低延迟/高倍速键；`AudioTuning.forTier` 按档位分级调节音画同步与纯音频深缓冲（LOW 档纯音频上限封顶 5.5s）；`ThreadBoost` 收紧为精确白名单并在 LOW 档仅提权 `CarO-VideoDecoder`，杜绝低配车机 CPU 饥饿。
+- 新增（运行时动态降档与滞回恢复）：接入 `Application.onTrimMemory` / `onLowMemory` 与 `CongestionBitrateController` 持续丢帧率监测，通过 `DynamicTierController` 实现「快降缓升」滞回调档（稳定 ≥30s 逐级回升），投屏中途仅平滑收敛 UI 动效、音频缓冲与码率，绝不重建视频解码器造成黑屏。
+- 改进（LOW 档与弱 GPU 界面动效降级）：引入根级 `LocalDeviceProfile`，在 LOW 档、内存压力或弱 GPU（Mali-4xx/T7xx/Adreno 3xx 等）下自动关闭首页/投屏循环呼吸动画与按钮按压弹簧微缩，换取纯静态零重绘流畅度。
+- 新增（首页「车机信息」可折叠卡片）：在首页控制坞底部新增默认折叠的单行摘要卡片（`▸ 车机信息 SoC · N核 · XG` + 档位徽章），展开后在 `Dispatchers.IO` 异步展示性能画像、ADB/`WRITE_SECURE_SETTINGS`/无障碍授权状态及蓝牙/Wi-Fi/USB 实时通道；蓝牙 MAC 默认中段脱敏（`AA:BB:••:••:EE:FF`），长按可切换完整地址。
+- 改进（首次启动授权向导升级）：在 `HeadUnitAuthChecker` / `HeadUnitAuthDialog` 中新增本机无线 ADB 一次配对引导与可选 `WRITE_SECURE_SETTINGS` 一键复制命令，引入版本化完成标记（`authGuideCompletedVersion`），遵循「一次人工、后续全自动」边界且不因版本升级反复打扰老用户。
+
 ## 0.3.49（2026-12-06）
 
 - 改进（诊断日志降噪）：将 BYD `aplog` 轮转导致的常规 `logcat` EOF 重连降级为 DEBUG 级，仅连续多次空产出 EOF 才升级为异常提示；排除系统音频框架常规通知（`AudioTrack`/`AudioRecord` 的 `notifyTrackSessionId`、`createRecord_l`、`isKaraokeUsbMicDisable` 等），并在诊断页区分「应用异常」与「环境噪声」两类统计。

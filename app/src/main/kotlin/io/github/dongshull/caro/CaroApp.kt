@@ -193,9 +193,11 @@ class CaroApp : Application() {
                 ContextCompat.RECEIVER_EXPORTED,
             )
         }
-        // 启动恢复检查、身份参数缓存预读与曲线预计算全部挪到后台守护线程，不阻塞主线程冷启动首帧。
+        // 启动恢复检查、硬件性能画像采样、身份参数缓存预读与曲线预计算全部挪到后台守护线程，不阻塞主线程冷启动首帧。
         Thread({
             try {
+                // 设备性能画像优先走 30 天持久缓存，首次在后台采样（绝不阻塞主线程），供全模块查表取参。
+                io.github.dongshull.caro.device.DeviceProfile.warmUpOnBackgroundThread(this)
                 // 「补全手机蓝牙配对」上次没改回去的车机蓝牙名称（进程中途没了）：现在改回去，蓝牙关着就等它打开。
                 LePairingNames.restoreIfNeeded(this, "应用启动")
                 CarBluetoothMusicDrop.restoreIfNeeded(this)
@@ -209,6 +211,19 @@ class CaroApp : Application() {
                 Log.w(TAG, "启动预热或状态恢复异常：${t.javaClass.simpleName}：${t.message}")
             }
         }, "CarO-StartupWarmUp").apply { isDaemon = true }.start()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        io.github.dongshull.caro.device.DeviceProfile.onTrimMemory(level)
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        io.github.dongshull.caro.device.DeviceProfile.onTrimMemory(
+            android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+            lowMemory = true,
+        )
     }
 
     private fun logStartupSnapshot(identityLoaded: Boolean, registry: ProjectionRegistry) {
