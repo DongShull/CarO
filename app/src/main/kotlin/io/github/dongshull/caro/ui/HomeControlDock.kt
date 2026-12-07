@@ -11,26 +11,20 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,28 +32,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import io.github.dongshull.caro.BuildConfig
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.AudioPreferences
-import io.github.dongshull.caro.update.AppUpdater
-import io.github.dongshull.caro.update.UpdateState
 
 /**
- * 座舱通用快捷控制坞（HiCar 与 CarPlay 完全共用同一套固定卡片，切换协议时零跳变、不重排）：
- * - 2×2 全协议通用快捷磁贴：全屏显示 / 车机声音 / 界面缩放 / 开机自启；
- * - 底部「更多设置」与版本号入口条。
+ * 座舱通用快捷控制坞（0.3.51 改进 6 紧凑化重构 + 改进 7 语义补齐）：
+ * - 2×2 全协议通用快捷磁贴改为固定紧凑横向单行（普通档 ≤96dp、compact ≤80dp，热区 ≥48dp），
+ *   取消 `fillHeight` 下的无限高度膨胀，把释放的空间全部让给下方信息增强后的「车机信息」卡片；
+ * - 「更多设置」与版本号已合并进 [HardwareInfoCard] 头部，控制坞由三段精简为两段；
+ * - 开关类磁贴使用 `toggleable(role = Role.Switch)` + `stateDescription`，支持读屏与遥控器精确朗读开关状态。
  */
 @Composable
 internal fun CockpitControlDock(
@@ -80,7 +73,7 @@ internal fun CockpitControlDock(
 
     var fullScreenOn by remember(appSettings, isSessionActive) { mutableStateOf(appSettings.fullScreen) }
     var audioOn by remember(audioPrefs, isSessionActive) { mutableStateOf(audioPrefs.enabled) }
-    var scalePercent by remember(appSettings, isSessionActive) { mutableStateOf(appSettings.uiScalePercent) }
+    var scalePercent by remember(appSettings, isSessionActive) { mutableIntStateOf(appSettings.uiScalePercent) }
 
     val scaleChoices = DisplayPlan.UI_SCALE_CHOICES
     val scaleLevel = (scaleChoices.indexOf(scalePercent).takeIf { it >= 0 } ?: 0) + 1
@@ -90,38 +83,34 @@ internal fun CockpitControlDock(
         "$scalePercent%"
     }
 
-    val spacing = if (compact) 10.dp else 12.dp
+    val spacing = if (compact) 8.dp else 10.dp
+    val tileMinHeight = if (compact) 62.dp else 72.dp
+    val tileMaxHeight = if (compact) 80.dp else 96.dp
+    val tileModifier: RowScope.() -> Modifier = {
+        Modifier
+            .weight(1f)
+            .heightIn(min = tileMinHeight, max = tileMaxHeight)
+    }
+
     Column(
         modifier,
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
-        val gridModifier = if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth()
-        val rowModifier: ColumnScope.() -> Modifier = {
-            if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth().height(IntrinsicSize.Min)
-        }
-        val tileModifier: RowScope.() -> Modifier = {
-            if (fillHeight) {
-                Modifier.weight(1f).fillMaxHeight()
-            } else {
-                Modifier.weight(1f).fillMaxHeight().heightIn(min = if (compact) 116.dp else 132.dp)
-            }
-        }
-
         Column(
-            gridModifier,
+            Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(spacing),
         ) {
             Row(
-                rowModifier(),
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(spacing),
             ) {
                 QuickControlTile(
                     glyph = Glyphs.Monitor,
                     title = stringResource(R.string.home_tile_fullscreen_title),
                     value = stringResource(if (fullScreenOn) R.string.home_tile_fullscreen_on else R.string.home_tile_fullscreen_off),
-                    subtitle = stringResource(if (fullScreenOn) R.string.home_tile_fullscreen_on_sub else R.string.home_tile_fullscreen_off_sub),
                     active = fullScreenOn,
                     role = Role.Switch,
+                    stateText = stringResource(if (fullScreenOn) R.string.home_tile_state_on else R.string.home_tile_state_off),
                     trailing = {
                         TileStateTag(
                             text = stringResource(if (fullScreenOn) R.string.home_tile_state_on else R.string.home_tile_state_off),
@@ -140,10 +129,10 @@ internal fun CockpitControlDock(
                 QuickControlTile(
                     glyph = if (audioOn) Glyphs.Speaker else Glyphs.SpeakerOff,
                     title = stringResource(R.string.home_tile_audio),
-                    value = stringResource(if (audioOn) R.string.home_tile_state_on else R.string.home_tile_audio_off),
-                    subtitle = stringResource(if (audioOn) R.string.home_tile_audio_car else R.string.home_tile_audio_phone),
+                    value = stringResource(if (audioOn) R.string.home_tile_audio_car else R.string.home_tile_audio_phone),
                     active = audioOn,
                     role = Role.Switch,
+                    stateText = stringResource(if (audioOn) R.string.home_tile_state_on else R.string.home_tile_state_off),
                     trailing = {
                         TileStateTag(
                             text = stringResource(if (audioOn) R.string.home_tile_state_on else R.string.home_tile_state_off),
@@ -161,16 +150,16 @@ internal fun CockpitControlDock(
                 )
             }
             Row(
-                rowModifier(),
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(spacing),
             ) {
                 QuickControlTile(
                     glyph = Glyphs.AutoLink,
                     title = stringResource(R.string.home_tile_scale_title),
                     value = scaleLabel,
-                    subtitle = stringResource(R.string.home_tile_scale_sub),
                     active = scalePercent != DisplayPlan.DEFAULT_UI_SCALE,
                     role = Role.Button,
+                    stateText = scaleLabel,
                     trailing = { TierBars(level = scaleLevel, total = scaleChoices.size) },
                     onClick = {
                         val idx = scaleChoices.indexOf(scalePercent).coerceAtLeast(0)
@@ -186,10 +175,10 @@ internal fun CockpitControlDock(
                     glyph = Glyphs.Power,
                     title = stringResource(R.string.home_tile_boot),
                     value = stringResource(if (bootOn) R.string.home_tile_boot_on else R.string.home_tile_boot_off),
-                    subtitle = stringResource(R.string.settings_boot_summary),
                     active = bootOn,
                     positiveTone = true,
                     role = Role.Switch,
+                    stateText = stringResource(if (bootOn) R.string.home_tile_state_on else R.string.home_tile_state_off),
                     trailing = {
                         TileStateTag(
                             text = stringResource(if (bootOn) R.string.home_tile_state_on else R.string.home_tile_state_off),
@@ -203,14 +192,13 @@ internal fun CockpitControlDock(
             }
         }
 
-        // 底部可折叠「车机硬件信息与性能画像」卡片（默认折叠为单行，不改首页布局骨架）
-        HardwareInfoCard(usbTick = usbTick)
-
-        // 底部精简「更多设置」与版本号入口条
-        MoreSettingsStrip(
-            scalePercent = scalePercent,
-            showHint = !narrowStrip,
-            onClick = onOpenSettings,
+        // 下方信息增强「车机信息」卡片（内置合并的「更多设置」齿轮按钮与版本号；fillHeight 模式下接管剩余空间）
+        HardwareInfoCard(
+            usbTick = usbTick,
+            isSessionActive = isSessionActive,
+            onOpenSettings = onOpenSettings,
+            fillHeight = fillHeight,
+            modifier = if (fillHeight) Modifier.weight(1f) else Modifier,
         )
     }
 }
@@ -220,9 +208,9 @@ private fun QuickControlTile(
     glyph: ImageVector,
     title: String,
     value: String,
-    subtitle: String,
     active: Boolean,
     role: Role,
+    stateText: String,
     trailing: @Composable () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -260,7 +248,30 @@ private fun QuickControlTile(
     val iconBg by animateColorAsState(targetValue = targetIconBg, animationSpec = tween(160), label = "tile_icon_bg")
     val iconTint by animateColorAsState(targetValue = targetIconTint, animationSpec = tween(160), label = "tile_tint")
 
-    Column(
+    val interactionModifier = if (role == Role.Switch) {
+        Modifier
+            .semantics { stateDescription = stateText }
+            .toggleable(
+                value = active,
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = { onClick() },
+            )
+    } else {
+        Modifier
+            .semantics { stateDescription = stateText }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                role = role,
+                onClick = onClick,
+            )
+    }
+
+    Row(
         modifier
             .alpha(if (enabled) 1f else 0.45f)
             .pressScale(interactionSource, enabled = enabled, pressedScale = 0.965f)
@@ -269,56 +280,40 @@ private fun QuickControlTile(
             .topEdgeSheen(Dimens.SubCardRadius)
             .border(1.dp, border, shape)
             .dpadFocusRing(shape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = LocalIndication.current,
-                enabled = enabled,
-                role = role,
-                onClick = onClick,
-            )
-            .padding(horizontal = 18.dp, vertical = if (compact) 12.dp else 16.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
+            .then(interactionModifier)
+            .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 8.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        Box(
+            Modifier
+                .size(if (compact) 34.dp else 38.dp)
+                .clip(RoundedCornerShape(Dimens.ChipRadius))
+                .background(iconBg),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                Modifier
-                    .size(if (compact) 36.dp else 40.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(iconBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(glyph, contentDescription = null, tint = iconTint, modifier = Modifier.size(if (compact) 19.dp else 21.dp))
-            }
-            trailing()
+            Icon(glyph, contentDescription = null, tint = iconTint, modifier = Modifier.size(if (compact) 18.dp else 20.dp))
         }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(
+            Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(
                 title,
-                style = UiType.footer(compact).copy(fontWeight = FontWeight.Medium),
-                color = Palette.Muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                value,
-                style = UiType.status.copy(fontSize = if (compact) 17.sp else 20.sp),
+                style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
                 color = Palette.Text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                subtitle,
+                value,
                 style = UiType.footer(compact),
                 color = if (active) Palette.Text2 else Palette.Muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp),
             )
         }
+        trailing()
     }
 }
 
@@ -342,124 +337,21 @@ private fun TileStateTag(text: String, active: Boolean, positive: Boolean = fals
         modifier = Modifier
             .clip(CircleShape)
             .background(bg)
-            .padding(horizontal = 10.dp, vertical = 3.dp),
+            .padding(horizontal = 9.dp, vertical = 3.dp),
     )
 }
 
-/** 清晰度三段式能量条：远距离大屏一眼辨识当前画质档位。 */
+/** 清晰度/缩放四段式紧凑指示条。 */
 @Composable
 private fun TierBars(level: Int, total: Int) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
         for (i in 1..total) {
             Box(
                 Modifier
-                    .size(width = 14.dp, height = 5.dp)
+                    .size(width = 9.dp, height = 5.dp)
                     .clip(CircleShape)
                     .background(if (i <= level) Palette.Accent else Palette.Muted.copy(alpha = 0.28f)),
             )
         }
-    }
-}
-
-@Composable
-private fun MoreSettingsStrip(scalePercent: Int, showHint: Boolean, onClick: () -> Unit) {
-    val compact = LocalCompact.current
-    val updateState by AppUpdater.state.collectAsState()
-    val hasUpdate = BuildConfig.INCLUDE_UPDATER && (
-        updateState is UpdateState.Available ||
-            updateState is UpdateState.Downloading ||
-            updateState is UpdateState.ReadyToInstall
-        )
-    val shape = RoundedCornerShape(Dimens.SubCardRadius)
-    val interactionSource = remember { MutableInteractionSource() }
-    val hint = if (scalePercent != 100) {
-        stringResource(R.string.home_chip_scale, scalePercent) + " · " + stringResource(R.string.home_dock_more_hint)
-    } else {
-        stringResource(R.string.home_dock_more_hint)
-    }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .pressScale(interactionSource, pressedScale = 0.985f)
-            .clip(shape)
-            .background(Palette.Card)
-            .topEdgeSheen(Dimens.SubCardRadius)
-            .border(1.dp, Palette.CardBorder, shape)
-            .dpadFocusRing(shape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = LocalIndication.current,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = 16.dp, vertical = if (compact) 10.dp else 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(Glyphs.Gear, contentDescription = null, tint = Palette.Muted, modifier = Modifier.size(16.dp))
-        Text(
-            stringResource(R.string.home_dock_more_settings),
-            style = UiType.action(compact).copy(fontWeight = FontWeight.Medium),
-            color = Palette.Text,
-            maxLines = 1,
-            modifier = if (showHint) Modifier else Modifier.weight(1f),
-        )
-        if (showHint) {
-            Text(
-                hint,
-                style = UiType.footer(compact),
-                color = Palette.Muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (hasUpdate) {
-                Box(
-                    Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(Palette.UpdateDot),
-                )
-            }
-            Box(contentAlignment = Alignment.CenterEnd) {
-                Text(
-                    stringResource(R.string.home_version, BuildConfig.VERSION_NAME),
-                    style = UiType.footer(compact).copy(
-                        fontWeight = if (hasUpdate) FontWeight.Medium else FontWeight.Normal,
-                    ),
-                    color = if (hasUpdate) Palette.Text else Palette.Muted,
-                    maxLines = 1,
-                    modifier = Modifier.padding(
-                        top = if (hasUpdate) 6.dp else 0.dp,
-                        end = if (hasUpdate) 38.dp else 0.dp,
-                    ),
-                )
-                if (hasUpdate) {
-                    val badgeText = when (updateState) {
-                        is UpdateState.ReadyToInstall -> stringResource(R.string.update_badge_ready)
-                        is UpdateState.Downloading -> stringResource(R.string.update_badge_downloading_indet)
-                        else -> stringResource(R.string.update_badge_available)
-                    }
-                    Text(
-                        text = badgeText,
-                        style = UiType.footer(true).copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(y = (-2).dp)
-                            .clip(CircleShape)
-                            .background(Palette.UpdateDot)
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
-                    )
-                }
-            }
-        }
-        Icon(Glyphs.Chevron, contentDescription = null, tint = Palette.Muted, modifier = Modifier.size(16.dp))
     }
 }

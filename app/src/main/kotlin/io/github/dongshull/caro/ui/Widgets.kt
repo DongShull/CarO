@@ -26,6 +26,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -203,7 +206,7 @@ internal fun TopBarButton(
     if (iconOnly && glyph != null) {
         Box(
             modifier
-                .size(if (compact) 38.dp else 42.dp)
+                .size(48.dp)
                 .pressScale(interactionSource, pressedScale = 0.94f)
                 .clip(CircleShape)
                 .background(Palette.Button)
@@ -222,7 +225,7 @@ internal fun TopBarButton(
     }
     Row(
         modifier
-            .heightIn(min = if (compact) 40.dp else 44.dp)
+            .heightIn(min = 48.dp)
             .pressScale(interactionSource, pressedScale = 0.96f)
             .clip(shape)
             .background(Palette.Button)
@@ -403,12 +406,12 @@ internal fun ConnectionStepBar(steps: List<String>, activeStep: Int, modifier: M
                     contentAlignment = Alignment.Center,
                 ) {
                     if (done) {
-                        Icon(Glyphs.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                        Icon(Glyphs.Check, contentDescription = null, tint = Palette.OnAccent, modifier = Modifier.size(13.dp))
                     } else {
                         Text(
                             "${index + 1}",
                             style = UiType.footer(true).copy(fontWeight = FontWeight.Bold),
-                            color = if (current) Color.White else Palette.Muted,
+                            color = if (current) Palette.OnAccent else Palette.Muted,
                             maxLines = 1,
                         )
                     }
@@ -435,11 +438,71 @@ internal fun ConnectionStepBar(steps: List<String>, activeStep: Int, modifier: M
     }
 }
 
-/** 要车主处理的事：琥珀色细框的一条，左边提醒图标，右边可以带一个按钮。 */
+/**
+ * 统一顶部警告条（0.3.51 改进 7 统一规格：`Dimens.BannerRadius = 16.dp` + 统一 Alert 图标 + 标题/正文/多按钮）：
+ * - 单行模式（[title] == null && [actions] == null）：图标 + 正文 + 右侧单按钮；
+ * - 复合模式（带 [title] 或 [actions]）：图标 + 标题/正文 + 下方多按钮 `FlowRow`，统一 AdbAuthWaitingBanner / WifiRestoreCard 视觉层级。
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun WarnBanner(text: String, modifier: Modifier = Modifier, action: String? = null, onAction: (() -> Unit)? = null) {
+internal fun WarnBanner(
+    text: String,
+    modifier: Modifier = Modifier,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+    title: String? = null,
+    actions: (@Composable FlowRowScope.() -> Unit)? = null,
+) {
     val compact = LocalCompact.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(Dimens.BannerRadius)
+    if (title != null || actions != null) {
+        Column(
+            modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(Palette.WarnBackground)
+                .border(1.dp, Palette.WarnBorder, shape)
+                .padding(horizontal = 16.dp, vertical = if (compact) 10.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    Glyphs.Alert,
+                    contentDescription = null,
+                    tint = Palette.Warn,
+                    modifier = Modifier.padding(top = 2.dp).size(20.dp),
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (!title.isNullOrBlank()) {
+                        Text(
+                            text = title,
+                            style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
+                            color = Palette.Warn,
+                        )
+                    }
+                    if (text.isNotBlank()) {
+                        Text(
+                            text = text,
+                            style = UiType.hint.copy(fontSize = if (compact) 13.5.sp else 14.5.sp),
+                            color = Palette.Text,
+                        )
+                    }
+                }
+            }
+            if (actions != null) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    content = actions,
+                )
+            }
+        }
+        return
+    }
     Row(
         modifier
             .fillMaxWidth()
@@ -456,7 +519,7 @@ internal fun WarnBanner(text: String, modifier: Modifier = Modifier, action: Str
             val btnShape = RoundedCornerShape(percent = 50)
             Box(
                 Modifier
-                    .heightIn(min = 38.dp)
+                    .heightIn(min = 48.dp)
                     .clip(btnShape)
                     .background(Palette.Warn.copy(alpha = 0.14f))
                     .border(1.dp, Palette.Warn, btnShape)

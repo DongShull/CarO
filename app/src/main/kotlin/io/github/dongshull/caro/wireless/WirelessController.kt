@@ -1689,6 +1689,11 @@ class WirelessController(
                 droppedInWindow = stats.dropped,
                 decodedFps = stats.decodedFps,
             )
+            io.github.dongshull.caro.device.DeviceProfile.updateProjectionTelemetry(
+                fps = stats.decodedFps.toInt().takeIf { it > 0 } ?: stats.inputFps.toInt(),
+                bitrateBps = current.bitrateController.currentBitrateBps,
+                linkSummary = "无线投屏",
+            )
             val targetBitrate = decision.targetBitrateBps ?: return
             Log.i(TAG, "[$attemptId] ${decision.reason}")
             if (targetBitrate <= current.bitrateController.floorBitrateBps &&

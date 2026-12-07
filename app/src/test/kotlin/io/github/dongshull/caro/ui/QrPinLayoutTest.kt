@@ -9,10 +9,16 @@ class QrPinLayoutTest {
 
     @Test
     fun wideCardKeepsBothQrAndPin() {
-        // 横屏车机两栏的左卡片（约 686dp × 386dp）。
+        // 横屏车机两栏的左卡片（约 686dp × 386dp）：优先保连接码尺寸，二维码收紧至 <=210dp。
         val size = QrPinLayout.plan(width = 686f, height = 386f, digits = 6, compact = false)
+        assertEquals(210f, QrPinLayout.MAX_QR)
+        assertEquals(130f, QrPinLayout.PIN_BOX)
+        assertEquals(16f, QrPinLayout.PIN_TOP)
+        assertEquals(6f, QrPinLayout.QR_MARGIN)
         assertTrue(size.qr in QrPinLayout.MIN_QR..QrPinLayout.MAX_QR, "二维码 ${size.qr}")
         assertTrue(size.pinBox in QrPinLayout.MIN_PIN..QrPinLayout.PIN_BOX, "连接码方框 ${size.pinBox}")
+        // 连接码优先：宽屏 686px 宽度下应优先拿到接近目标上限的大方框（rowLimit=686/(6*1.32)≈86.6dp）
+        assertTrue(size.pinBox >= 85f, "连接码方框应显著放大，实际 ${size.pinBox}")
         assertTrue(6 * (size.pinBox + 2 * size.pinGap) <= 686f + 0.01f, "连接码一行不超宽")
         assertTrue(size.qr + size.pinTop + size.pinBox + 2 * QrPinLayout.QR_MARGIN <= 386f + 0.01f, "竖向放得下")
     }
@@ -34,7 +40,7 @@ class QrPinLayoutTest {
 
     @Test
     fun unboundedHeightUsesWidthAndCap() {
-        val size = QrPinLayout.plan(width = 1000f, height = Float.POSITIVE_INFINITY, digits = 6, compact = false)
+        val size = QrPinLayout.plan(width = 1200f, height = Float.POSITIVE_INFINITY, digits = 6, compact = false)
         assertEquals(QrPinLayout.MAX_QR, size.qr)
         assertEquals(QrPinLayout.PIN_BOX, size.pinBox)
         assertEquals(QrPinLayout.PIN_GAP, size.pinGap)

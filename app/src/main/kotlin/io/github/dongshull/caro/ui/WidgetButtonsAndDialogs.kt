@@ -165,7 +165,7 @@ internal fun ActionButton(
     kind: ActionKind = ActionKind.NORMAL,
     enabled: Boolean = true,
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(Dimens.ChipRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val (background, foreground) = when (kind) {
         ActionKind.NORMAL -> Palette.Button to Palette.ButtonText
@@ -175,7 +175,7 @@ internal fun ActionButton(
     }
     Box(
         modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
             .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .pressScale(interactionSource, enabled = enabled, pressedScale = 0.96f)
             .clip(shape)
@@ -214,6 +214,7 @@ internal fun DialogCard(
     title: String,
     onDismiss: () -> Unit,
     dismissOnClickOutside: Boolean = false,
+    titleTrailing: (@Composable RowScope.() -> Unit)? = null,
     buttons: @Composable RowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -228,7 +229,25 @@ internal fun DialogCard(
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(title, style = UiType.status, color = Palette.Text)
+            if (titleTrailing != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        title,
+                        style = UiType.status,
+                        color = Palette.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    titleTrailing()
+                }
+            } else {
+                Text(title, style = UiType.status, color = Palette.Text)
+            }
             Column(
                 Modifier
                     .weight(1f, fill = false)

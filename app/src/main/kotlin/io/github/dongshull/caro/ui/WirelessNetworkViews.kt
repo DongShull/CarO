@@ -84,26 +84,30 @@ internal fun WifiRestoreCard(modifier: Modifier = Modifier) {
     val wireless = (context.applicationContext as? CaroApp)?.wirelessIfCreated ?: return
     val needed by wireless.wifiRestore.needsUser.collectAsState()
     if (!needed) return
-    CardBox(modifier.fillMaxWidth(), color = Palette.WarnBackground, border = Palette.WarnBorder) {
-        Text(stringResource(R.string.wireless_restore_title), style = UiType.status, color = Palette.Warn)
-        Text(
-            stringResource(R.string.wireless_restore_text),
-            style = UiType.hint,
-            color = Palette.Text,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        FlowRow(
-            Modifier.padding(top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    WarnBanner(
+        title = stringResource(R.string.wireless_restore_title),
+        text = stringResource(R.string.wireless_restore_text),
+        modifier = modifier,
+        actions = {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                PillButton(stringResource(R.string.wireless_restore_open_panel), { openWifi(context, panel = true) })
+                ActionButton(
+                    text = stringResource(R.string.wireless_restore_open_panel),
+                    kind = ActionKind.PRIMARY,
+                    onClick = { openWifi(context, panel = true) },
+                )
             }
-            PillButton(stringResource(R.string.wireless_restore_open_settings), { openWifi(context, panel = false) }, primary = false)
-            PillButton(stringResource(R.string.wireless_restore_dismiss), { wireless.wifiRestore.dismiss() }, primary = false)
-        }
-    }
+            ActionButton(
+                text = stringResource(R.string.wireless_restore_open_settings),
+                kind = ActionKind.NORMAL,
+                onClick = { openWifi(context, panel = false) },
+            )
+            ActionButton(
+                text = stringResource(R.string.wireless_restore_dismiss),
+                kind = ActionKind.NORMAL,
+                onClick = { wireless.wifiRestore.dismiss() },
+            )
+        },
+    )
 }
 
 /**

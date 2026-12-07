@@ -59,6 +59,14 @@ internal data class DeviceProfileSnapshot(
         }
 }
 
+/** 当前活跃投屏的实时轻量遥测（供首页车机信息卡折叠第二行展示，空闲时自动回落为档位上限）。 */
+internal data class ProjectionTelemetry(
+    val active: Boolean = false,
+    val fps: Int = 0,
+    val bitrateBps: Int = 0,
+    val linkSummary: String = "",
+)
+
 /** Compose 根级 CompositionLocal：子组件只读缓存态，严禁在组合期现场读 `/proc` / Binder / GL。 */
 internal val LocalDeviceProfile = staticCompositionLocalOf { DeviceProfileSnapshot() }
 
@@ -95,7 +103,25 @@ internal object DeviceProfile {
     private val _snapshot = MutableStateFlow(DeviceProfileSnapshot())
     val snapshot: StateFlow<DeviceProfileSnapshot> = _snapshot.asStateFlow()
 
+    private val _telemetry = MutableStateFlow(ProjectionTelemetry())
+    val telemetry: StateFlow<ProjectionTelemetry> = _telemetry.asStateFlow()
+
     val current: DeviceProfileSnapshot get() = _snapshot.value
+
+    fun updateProjectionTelemetry(fps: Int, bitrateBps: Int, linkSummary: String = "") {
+        _telemetry.value = ProjectionTelemetry(
+            active = true,
+            fps = fps.coerceAtLeast(0),
+            bitrateBps = bitrateBps.coerceAtLeast(0),
+            linkSummary = linkSummary,
+        )
+    }
+
+    fun clearProjectionTelemetry() {
+        if (_telemetry.value.active) {
+            _telemetry.value = ProjectionTelemetry()
+        }
+    }
 
     fun addDynamicTierListener(listener: () -> Unit) {
         dynamicListeners += listener

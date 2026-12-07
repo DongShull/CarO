@@ -90,9 +90,9 @@ internal fun ThemeToggle(modifier: Modifier = Modifier) {
         applyDark(dark, window)
         (context.applicationContext as? CaroApp)?.projectionRegistryIfCreated?.setNightMode(dark)
     }
-    val autoWidth = if (compact) 46.dp else 52.dp
-    val iconWidth = if (compact) 38.dp else 42.dp
-    val slotHeight = if (compact) 32.dp else 36.dp
+    val autoWidth = if (compact) 48.dp else 54.dp
+    val iconWidth = if (compact) 42.dp else 46.dp
+    val slotHeight = 42.dp
     val gap = 2.dp
 
     val targetOffset = when (mode) {

@@ -187,7 +187,6 @@ internal fun SettingsScreen(
                             PageTitle(stringResource(R.string.settings_title))
                         },
                         end = {
-                            HostNetworkBadge()
                             ThemeToggle()
                         },
                         modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
@@ -370,7 +369,6 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            HostNetworkBadge()
             ThemeToggle()
         }
     }
@@ -449,7 +447,7 @@ private fun CategoryContent(
         }
         SettingsCategory.MULTI_DEVICE -> MultiDeviceSettingsSection()
         SettingsCategory.AUTOMATION -> {
-            var bootSyncKey by remember { mutableStateOf(0) }
+            var bootSyncKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
             BootStartSettingsSection(
                 autoConnect = (wireless.connectOnBluetooth || wireless.bluetoothSilentMode) && !wireless.wiredOnly,
                 bootSyncKey = bootSyncKey,
@@ -458,7 +456,7 @@ private fun CategoryContent(
                 ConnectOnBluetoothSetting(wireless)
                 BluetoothSilentSetting(wireless) { bootSyncKey++ }
             }
-            SettingsGroup("本机 ADB 保活与蓝牙唤醒哨兵") {
+            SettingsGroup(stringResource(R.string.adb_settings_group_title)) {
                 AdbAuthAndSentinelSettingsSection()
             }
         }
@@ -571,7 +569,7 @@ private fun CompactCategoryPill(
     )
     Row(
         Modifier
-            .heightIn(min = if (compact) 36.dp else 40.dp)
+            .heightIn(min = 48.dp)
             .pressScale(interactionSource, pressedScale = 0.96f)
             .clip(shape)
             .background(bgColor)

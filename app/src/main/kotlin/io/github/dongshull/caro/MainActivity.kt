@@ -729,6 +729,18 @@ private fun AppRoot(
     val switchScope = androidx.compose.runtime.rememberCoroutineScope()
     var activeSwitchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
+    val watchdogApp = context.applicationContext as? CaroApp
+    val watchdogPrompt by (watchdogApp?.permissionWatchdog?.pendingPrompt?.collectAsState()
+        ?: remember { mutableStateOf<io.github.dongshull.caro.startup.PermissionWatchdog.PromptEvent?>(null) })
+    val watchdogPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val denied = results.filterValues { !it }.keys
+        if (denied.isNotEmpty()) {
+            Log.i("CarO-Watchdog", "看门狗自动弹窗后仍有未允许权限：${denied.joinToString("、") { it.substringAfterLast('.') }}")
+        }
+    }
+
     LaunchedEffect(activityForeground, showFirstLaunchAuthGuide, screen) {
         if (activityForeground && !showFirstLaunchAuthGuide && screen == Screen.HOME) {
             if (CaroWheelKeyService.isListedEnabled(context) ||
@@ -822,6 +834,45 @@ private fun AppRoot(
 
     val projectingExt = enabledExtensions.firstOrNull { it.state.phase == ProjectionPhase.PROJECTING }
     val anyProjecting = state.phase == Phase.PROJECTING || wirelessProjecting || projectingExt != null
+    LaunchedEffect(anyProjecting) {
+        if (!anyProjecting) {
+            DeviceProfile.clearProjectionTelemetry()
+        }
+    }
+    // 0.3.51 改进 2（第三层）：看门狗检测到核心运行时权限/悬浮窗掉落或无障碍连续 3 次写回失败时，前台空闲自动拉起对应授权。
+    LaunchedEffect(watchdogPrompt, activityForeground, showFirstLaunchAuthGuide, screen, anyProjecting) {
+        val event = watchdogPrompt ?: return@LaunchedEffect
+        if (!activityForeground || showFirstLaunchAuthGuide || screen != Screen.HOME || anyProjecting) return@LaunchedEffect
+        watchdogApp?.permissionWatchdog?.consumePrompt(event)
+        when (event) {
+            is io.github.dongshull.caro.startup.PermissionWatchdog.PromptEvent.RuntimePermissions -> {
+                if (event.permissions.isNotEmpty()) {
+                    watchdogPermissionLauncher.launch(event.permissions.toTypedArray())
+                }
+            }
+            is io.github.dongshull.caro.startup.PermissionWatchdog.PromptEvent.OverlaySettings -> {
+                val opened = listOf(
+                    BootStart.overlaySettingsIntent(context),
+                    BootStart.appDetailsIntent(context),
+                ).any { intent ->
+                    try {
+                        context.startActivity(intent)
+                        true
+                    } catch (_: ActivityNotFoundException) {
+                        false
+                    } catch (_: SecurityException) {
+                        false
+                    }
+                }
+                if (!opened) {
+                    Toast.makeText(context, R.string.settings_boot_no_settings_page, Toast.LENGTH_LONG).show()
+                }
+            }
+            is io.github.dongshull.caro.startup.PermissionWatchdog.PromptEvent.AccessibilityGuide -> {
+                showA11yRebootGuide = true
+            }
+        }
+    }
     // 手动/自动切换车机深浅色主题时，实时同步昼夜模式到 CarPlay 等扩展会话。
     LaunchedEffect(Palette.dark) {
         registry.setNightMode(Palette.dark)

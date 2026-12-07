@@ -139,16 +139,22 @@ internal fun VersionUpdateCard(
                 )
             }
             Spacer(Modifier.width(6.dp))
-            Text(
-                text = badgeText,
-                style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
-                color = badgeFg,
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(badgeBg)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = badgeText,
+                    style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
+                    color = badgeFg,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(badgeBg)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+                HostNetworkBadge(showOffline = true, compactBadge = true)
+            }
         }
         Row(
             Modifier.fillMaxWidth(),
@@ -337,6 +343,7 @@ private fun VersionUpdateDialog(
         title = stringResource(R.string.update_dialog_title),
         onDismiss = onDismiss,
         dismissOnClickOutside = state !is UpdateState.Downloading,
+        titleTrailing = { HostNetworkBadge(showOffline = true, compactBadge = true) },
         buttons = {
             ActionButton(
                 text = stringResource(R.string.update_action_github),
@@ -453,8 +460,8 @@ private fun VersionUpdateDialog(
             )
         }
 
-        // 安装未知应用权限卡片（安卓 8.0+ 常驻可见，下载前即可像悬浮窗一样一键打开系统授权页）
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        // 安装未知应用权限卡片（0.3.51 改进 4：仅标准 Android 8.0+ 显示，比亚迪 DiLink 无此系统开关直接隐藏；复用已缓存 isByd 避免下载进度每帧触发 Binder）
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isByd) {
             Spacer(Modifier.height(10.dp))
             Row(
                 Modifier

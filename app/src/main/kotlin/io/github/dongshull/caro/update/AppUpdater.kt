@@ -171,6 +171,14 @@ internal object AppUpdater {
         downloadCancel?.set(true)
     }
 
+    /** 统一的「安装未知应用」权限评估状态（复用于更新弹窗、开机自启设置与首次启动授权向导，改进 4）。 */
+    enum class UnknownInstallStatus {
+        NOT_REQUIRED_OS,
+        HANDLED_BY_BYD_SYSTEM,
+        GRANTED,
+        MISSING,
+    }
+
     /** 安卓 8.0 起本应用是否已获「安装未知应用」权限。 */
     fun canInstallPackages(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || try {
@@ -181,10 +189,34 @@ internal object AppUpdater {
 
     /** 是否为比亚迪 DiLink 车机（该系统对 ACTION_MANAGE_UNKNOWN_APP_SOURCES 会弹出「多媒体不支持这个操作」并直接退回）。 */
     fun isBydHeadUnit(context: Context): Boolean {
-        val brand = "${Build.MANUFACTURER} ${Build.BRAND} ${Build.MODEL} ${Build.PRODUCT}".lowercase()
+        val brand = "${Build.MANUFACTURER} ${Build.BRAND} ${Build.MODEL} ${Build.PRODUCT}".lowercase(java.util.Locale.ROOT)
         if ("byd" in brand || "dilink" in brand) return true
         return io.github.dongshull.caro.startup.BootStart.bydAutostartIntent(context) != null
     }
+
+    /** 纯 JVM 可测的「安装未知应用」统一评估口径。 */
+    fun evaluateUnknownInstallStatus(
+        sdkInt: Int,
+        isByd: Boolean,
+        canRequestInstalls: Boolean,
+    ): UnknownInstallStatus = when {
+        sdkInt < Build.VERSION_CODES.O -> UnknownInstallStatus.NOT_REQUIRED_OS
+        isByd -> UnknownInstallStatus.HANDLED_BY_BYD_SYSTEM
+        canRequestInstalls -> UnknownInstallStatus.GRANTED
+        else -> UnknownInstallStatus.MISSING
+    }
+
+    /** 运行时统一查询当前宿主机的「安装未知应用」状态。 */
+    fun unknownInstallStatus(context: Context): UnknownInstallStatus =
+        evaluateUnknownInstallStatus(
+            sdkInt = Build.VERSION.SDK_INT,
+            isByd = isBydHeadUnit(context),
+            canRequestInstalls = canInstallPackages(context),
+        )
+
+    /** 更新弹窗内是否显示「安装未知应用权限」卡片：仅 Android 8.0+ 且非比亚迪宿主机显示。 */
+    fun shouldShowUnknownSourcesCard(context: Context): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isBydHeadUnit(context)
 
     /**
      * 打开本应用「允许安装未知应用」系统授权页的候选 Intent 链（与悬浮窗权限一致，不加 `FLAG_ACTIVITY_NEW_TASK`，

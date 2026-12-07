@@ -41,8 +41,9 @@ class BootStartReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         // 开机或点火时同步一次日夜桌面图标，确保夜间启动自动切换为深色图标。
         runCatching { LauncherIconController.syncForTheme(app, AppSettings(app).resolveDark(app)) }
-        // 熄火不一定结束进程：点火时也补一次「暂停车机 WiFi 扫描」的恢复、自动打开的车机热点的关闭。
+        // 熄火不一定结束进程：点火时也补一次「暂停车机 WiFi 扫描」的恢复、自动打开的车机热点的关闭与权限看门狗加急巡检。
         (app as? CaroApp)?.recoverAdbSwitchesIfNeeded("开机或点火")
+        (app as? CaroApp)?.permissionWatchdog?.start("开机广播")
         if (app is CaroApp && BootStart.isSilent(app)) {
             SilentBootWatch(app, goAsync()).start()
         } else {

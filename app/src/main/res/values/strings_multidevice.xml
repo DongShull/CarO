@@ -30,4 +30,24 @@
     <string name="multidevice_home_priority_connect">按优先级连接</string>
     <string name="multidevice_home_skip_next">降级下一台</string>
     <string name="multidevice_home_cancel">取消</string>
+    <string name="multidevice_pill_default">多手机</string>
+    <string name="multidevice_pill_online">多手机·%1$d在线</string>
+    <string name="multidevice_pill_count">多手机·%1$d</string>
+    <string name="multidevice_pill_trying">#%1$d %2$ds</string>
+    <string name="multidevice_pill_downgrade">降级#%1$d %2$ds</string>
+    <string name="multidevice_projecting_guard">当前已有手机正在投屏，已启用防互踢保护；如需切换手机，请先断开当前连接。</string>
+    <string name="multidevice_trying_fallback">正在按优先级依次尝试连接…</string>
+    <string name="multidevice_proto_hicar">华为 HiCar</string>
+    <string name="multidevice_proto_carplay">苹果 CarPlay</string>
+    <string name="multidevice_action_promote_first">设为首选</string>
+    <string name="multidevice_action_switch_hicar">改为 HiCar</string>
+    <string name="multidevice_action_switch_carplay">改为 CarPlay</string>
+    <string name="multidevice_action_add_hicar">添加为 HiCar</string>
+    <string name="multidevice_action_add_carplay">添加为 CarPlay</string>
+    <string name="multidevice_bt_pick_hint">点击添加已配对蓝牙手机：</string>
+    <string name="multidevice_badge_added">已添加</string>
+    <string name="multidevice_timeout_option">%1$d 秒</string>
+    <string name="multidevice_remove_confirm_title">移除「%1$s」的连接配置？</string>
+    <string name="multidevice_remove_confirm_body">移除后该手机将不再参与多手机优先级自动连接与降级，后续可随时从已配对蓝牙重新添加。</string>
+    <string name="multidevice_remove_confirm_ok">确认移除</string>
 </resources>

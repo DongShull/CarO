@@ -104,11 +104,17 @@ class CaroApp : Application() {
     private val bydClusterSongLazy = lazy { BydClusterSongController(this) }
     private val bydAppYieldLazy = lazy { BydAppYieldController(this) }
     private val localAdbManagerLazy = lazy { LocalAdbManager(this) }
+    private val permissionWatchdogLazy = lazy { io.github.dongshull.caro.startup.PermissionWatchdog(this) }
 
     /** 进程级本机网络 ADB 统一管理中心（授权状态机、钥匙重配、7 天保活心跳、蓝牙唤醒哨兵）。 */
     internal val localAdbManager: LocalAdbManager by localAdbManagerLazy
     internal val localAdbManagerIfCreated: LocalAdbManager?
         get() = if (localAdbManagerLazy.isInitialized()) localAdbManager else null
+
+    /** 进程级全权限授权看门狗（0.3.51 改进 1 & 2：每 5 分钟及关键时机自检自愈）。 */
+    internal val permissionWatchdog: io.github.dongshull.caro.startup.PermissionWatchdog by permissionWatchdogLazy
+    internal val permissionWatchdogIfCreated: io.github.dongshull.caro.startup.PermissionWatchdog?
+        get() = if (permissionWatchdogLazy.isInitialized()) permissionWatchdog else null
 
     /** 「连接时暂停车机 WiFi 扫描」（可选，默认关）。 */
     internal val scanPause: ScanPause by scanPauseLazy
@@ -193,6 +199,15 @@ class CaroApp : Application() {
                 ContextCompat.RECEIVER_EXPORTED,
             )
         }
+        // 进程级监听屏幕亮起：车机熄屏唤醒后第一时间加急运行一次权限看门狗自愈（不新增独立进程）。
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                screenOnWatchdogReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_ON),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
         // 启动恢复检查、硬件性能画像采样、身份参数缓存预读与曲线预计算全部挪到后台守护线程，不阻塞主线程冷启动首帧。
         Thread({
             try {
@@ -203,6 +218,7 @@ class CaroApp : Application() {
                 CarBluetoothMusicDrop.restoreIfNeeded(this)
                 recoverAdbSwitchesIfNeeded("应用启动")
                 localAdbManager.startBackgroundTasks("应用启动")
+                permissionWatchdog.start("应用启动")
                 val identity = IdentityLoader.load(this)
                 val reg = projectionRegistry
                 io.github.dongshull.caro.core.auth.KotlinAccessoryAuthenticator.warmUp()
@@ -299,6 +315,15 @@ class CaroApp : Application() {
             val rawKey = intent.getIntExtra("keycode", MediaKeyForwarder.KEYCODE_BYD_HANG_UP)
             val keyCode = if (rawKey in BYD_BROADCAST_ALLOWED_KEYS) rawKey else MediaKeyForwarder.KEYCODE_BYD_HANG_UP
             MediaKeys.onBroadcastKey(keyCode, "BYD 挂断广播")
+        }
+    }
+
+    /** 车机屏幕亮起时加急触发一次权限看门狗自检自愈。 */
+    private val screenOnWatchdogReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_ON) {
+                permissionWatchdogIfCreated?.triggerNow("屏幕亮起")
+            }
         }
     }
 

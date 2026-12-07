@@ -200,7 +200,13 @@ internal fun BootStartSettingsSection(
         // 系统权限与自启动：所有必需权限已就绪时折叠为一行绿色就绪摘要；若有缺失则直接展开方便一键开启。
         val overlayRequired = BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT)
         val unknownSourcesNeeded = BuildConfig.INCLUDE_UPDATER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-        val allPermissionsReady = (!overlayRequired || overlay) && (!unknownSourcesNeeded || canInstallUnknownApps || isByd)
+        val unknownStatus = AppUpdater.evaluateUnknownInstallStatus(
+            sdkInt = Build.VERSION.SDK_INT,
+            isByd = isByd,
+            canRequestInstalls = canInstallUnknownApps,
+        )
+        val allPermissionsReady = (!overlayRequired || overlay) &&
+            (!unknownSourcesNeeded || unknownStatus != AppUpdater.UnknownInstallStatus.MISSING)
         val permissionRows: @Composable () -> Unit = {
             GroupRow {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

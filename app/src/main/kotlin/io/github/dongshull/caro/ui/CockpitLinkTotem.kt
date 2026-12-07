@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.sin
@@ -41,8 +43,16 @@ internal fun CockpitLinkTotem(
     mode: TotemMode,
     wired: Boolean,
     modifier: Modifier = Modifier,
+    contentDescription: String? = null,
 ) {
     val compact = LocalCompact.current
+    val resolvedDescription = contentDescription ?: when (mode) {
+        TotemMode.IDLE -> if (wired) "有线互联待机状态图腾" else "无线互联待机状态图腾"
+        TotemMode.PLUGGED_READY -> "手机已插入数据线就绪状态图腾"
+        TotemMode.CONNECTING -> if (wired) "有线互联正在连接状态图腾" else "无线互联正在连接状态图腾"
+        TotemMode.PROJECTING -> if (wired) "有线投屏运行中状态图腾" else "无线投屏运行中状态图腾"
+        TotemMode.WARNING -> "车机互联需要处理提醒状态图腾"
+    }
     val animationsEnabled = io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations
     // 仅在活跃连接中且设备档位允许动效时运行轻柔动效；LOW 档 / 内存紧张 / 待机 / 投屏常驻态使用静态值，避免唤醒 RenderThread。
     val phaseState: State<Float> = when {
@@ -77,10 +87,12 @@ internal fun CockpitLinkTotem(
     val warnDash = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
 
     Canvas(
-        modifier.size(
-            width = if (compact) 244.dp else 296.dp,
-            height = if (compact) 96.dp else 118.dp,
-        ),
+        modifier
+            .size(
+                width = if (compact) 244.dp else 296.dp,
+                height = if (compact) 96.dp else 118.dp,
+            )
+            .semantics { this.contentDescription = resolvedDescription },
     ) {
         val phase = phaseState.value
         val breath = (0.5f - 0.5f * kotlin.math.cos(phase * 2.0 * PI)).toFloat()

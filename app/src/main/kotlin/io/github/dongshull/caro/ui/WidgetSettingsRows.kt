@@ -616,18 +616,35 @@ internal fun RowDescription(text: String, modifier: Modifier = Modifier, color: 
     Text(text, style = UiType.rowDesc(LocalCompact.current), color = color, modifier = modifier)
 }
 
-/** 行里的提示：默认琥珀色加粗（要用户注意的）；[warn] 为 false 时是普通说明的样子。可点时点它去处理。 */
+/** 行里的提示：默认琥珀色加粗（要用户注意的）；[warn] 为 false 时是普通说明的样子。可点时扩成整行 ≥48dp 热区。 */
 @Composable
 internal fun RowNote(text: String, warn: Boolean = true, onClick: (() -> Unit)? = null) {
     val compact = LocalCompact.current
-    Text(
-        text,
-        style = if (warn) UiType.rowNote(compact) else UiType.rowDesc(compact),
-        color = if (warn) Palette.Warn else Palette.Muted,
-        modifier = Modifier
-            .padding(top = 4.dp)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
-    )
+    val style = if (warn) UiType.rowNote(compact) else UiType.rowDesc(compact)
+    val color = if (warn) Palette.Warn else Palette.Muted
+    if (onClick != null) {
+        val shape = RoundedCornerShape(Dimens.ChipRadius)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp)
+                .heightIn(min = 48.dp)
+                .clip(shape)
+                .dpadFocusRing(shape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(vertical = 8.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(text, style = style, color = color)
+        }
+    } else {
+        Text(
+            text,
+            style = style,
+            color = color,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
 }
 
 /**
@@ -721,7 +738,7 @@ private fun HelpButton(shown: Boolean, onClick: () -> Unit) {
 
 /** 滑动开关：开 = 纯色品牌蓝轨道；关 = 哑光中性灰轨道，无多余描边。 */
 @Composable
-private fun PillSwitch(checked: Boolean) {
+internal fun PillSwitch(checked: Boolean) {
     val compact = LocalCompact.current
     val knob = if (compact) 22.dp else 25.dp
     val trackWidth = if (compact) 46.dp else 52.dp

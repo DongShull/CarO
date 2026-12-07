@@ -13,6 +13,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -61,7 +62,7 @@ internal object Palette {
     var dark by mutableStateOf(true)
 
     /** 当前选中的主题档位（0 自动按太阳起落、1 浅色、2 深色）。 */
-    var themeMode by mutableStateOf(0)
+    var themeMode by mutableIntStateOf(0)
 
     private fun pick(dark: Long, light: Long) = Color(if (this.dark) dark else light)
 
@@ -147,8 +148,9 @@ internal object Palette {
     val Sun get() = Color(0xFFF59E0B)
     val Moon get() = Color(0xFFFBBF24)
 
-    /** 发现新版本小红点与右上角角标醒目红。 */
+    /** 发现新版本小红点与右上角角标醒目红，及其上的前景字色。 */
     val UpdateDot get() = Color(0xFFFF3B30)
+    val OnUpdateDot get() = Color.White
 
     /** 遥控器 / 方向键焦点高光框（触屏模式下不触发，仅非触屏焦点导航时显示）。 */
     val FocusRing get() = if (dark) Color(0xFFF8FAFC) else Color(0xFF007AFF)
@@ -167,7 +169,9 @@ internal object Dimens {
     /** 低于这个高度算矮屏：字号、间距收一档。 */
     val CompactHeight = 560.dp
     val CardRadius = 18.dp
+    val BannerRadius = 16.dp
     val SubCardRadius = 14.dp
+    val ChipRadius = 10.dp
     val CardPadding = 22.dp
     val CardPaddingCompact = 16.dp
 }

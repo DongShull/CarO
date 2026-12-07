@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.3.51（2026-12-07）
+
+- 修复（`WRITE_SECURE_SETTINGS` 自授权路径断裂）：在 `AndroidManifest.xml` 补齐 `WRITE_SECURE_SETTINGS` 权限声明，彻底解决实车执行 `pm grant` 报 `has not requested permission` 的缺陷；授权向导新增授予结果校验（已配对本机 ADB 时支持直接授予并复制备份命令），授予后立即自写 `enabled_accessibility_services`（保留其他应用条目）并监听 `CaroWheelKeyService.connected` 反馈「授权链路全部就绪」。
+- 新增（三层全权限授权看门狗 `PermissionWatchdog`）：挂接在现有进程周期与 `BOOT_COMPLETED` / `ACTION_SCREEN_ON` / 投屏开始 / ADB 授权通过 / 向导完成等加急时机，每 5 分钟自查自愈；第一层持 `WRITE_SECURE_SETTINGS` 静默写回被 ROM 夜间复核清除的无障碍条目（连续 3 次失败自动升级拉起 BYD 无障碍页），并经本机 ADB 批量修复 `RUN_ANY_IN_BACKGROUND` / `WRITE_SETTINGS` / `ACTIVATE_VPN` / 电池优化白名单；第二层由 ADB 蓝牙唤醒哨兵在划掉拉活时同步以 shell 身份补授 `pm grant` 与后台权限；第三层对运行时权限/悬浮窗掉落按冷却防抖自动拉起系统授权框；全程记录 `CarO-Watchdog` 日志。
+- 调整（宿主机网络徽章迁移）：将 `HostNetworkBadge` 从首页顶栏移至设置页「版本与更新」折叠卡片与弹窗标题行右侧，离线时展示灰色「无网络」状态并与检查更新联动刷新。
+- 改进（「安装未知应用」统一口径与比亚迪自适应）：统一抽取 `AppUpdater.unknownInstallStatus`，比亚迪 DiLink 上隐藏更新弹窗内无效的「安装未知应用权限」卡片，并将该检查项纳入首次启动授权向导（比亚迪自动标注由系统安装器处理无需授权，标准安卓正常检测与跳转）。
+- 改进（扫码卡片与右侧控制坞紧凑化）：缩短扫码标题为单行、收紧二维码上限（260→210dp）与留白边框及三步走卡片、将连接配对码放大至 130dp 级并优先保障连接码尺寸；右侧 2×2 快捷控制磁贴改为固定紧凑横向单行，将释放空间交由升级为两行摘要的「车机信息」卡（新增系统版本、可用内存、分辨率、投屏 fps/Mbps、无线频段、版本号，展开补充车型/运行时长/热点 P2P 状态），并合并「更多设置」齿轮入口至车机信息卡头。
+- 改进（UI 专项审查修复包）：抽取授权/ADB/多手机/诊断共 30+ 处硬编码中文至 `strings_auth.xml` / `strings_multidevice.xml`；统一 `WarnBanner` 规格并迁移 `AdbAuthWaitingBanner` 与 `WifiRestoreCard`；全线核心按钮/胶囊/可点行热区抬高至 ≥48dp；多手机移除新增二次确认弹窗、直连按钮在投屏期统一禁用并附防互踢说明、快捷面板替换 M3 `Switch` 为自绘 `PillSwitch`；修复诊断日志初始载入闪烁「暂无日志」；补齐磁贴 `toggleable`/`stateDescription` 与图腾 `semantics`；统一「重配钥匙」与全角括号文案，补充 `Palette.OnUpdateDot` / `Dimens.BannerRadius` / `Dimens.ChipRadius` token。
+
 ## 0.3.50（2026-12-07）
 
 - 新增（车机设备性能画像 `DeviceProfile` 与三档自适应）：启动预热后台异步采集 SoC / CPU 拓扑 / 内存 / 离屏安全 EGL `GL_RENDERER` / 1080p 硬解能力并按 `Build.FINGERPRINT` 持久缓存 30 天；采用车机芯片白名单（高通 8155/8295、比亚迪 DiLink、联发科、展锐等）+ 加权启发式双层判档（<2GB 内存强制 LOW 档、未知芯片绝不默认 HIGH 档），采样结论写入 `CarO-DeviceProfile` 诊断日志。

@@ -38,27 +38,39 @@ import io.github.dongshull.caro.net.HostNetworkKind
 import io.github.dongshull.caro.net.HostNetworkMonitor
 
 /**
- * 位于主题切换胶囊左侧的宿主机网络状态按钮徽章：
+ * 宿主机网络状态按钮徽章（0.3.51 改进 3 迁移至设置页「版本与更新」卡片）：
  * - 实时展示 Wi-Fi / 以太网 / 5G / 4G / 3G / 2G / 移动网络图标与简短标签；
- * - 无外部网络连接时彻底隐藏，不占布局空间；
+ * - [showOffline] 为 true 时在离线态显示灰色「无网络」徽章，与检查更新失败因果自洽；
  * - 点击可立即刷新网络状态并弹出简短提示（如尚未检查更新且当前在线则顺带触发一次检查）。
  */
 @Composable
-internal fun HostNetworkBadge(modifier: Modifier = Modifier) {
+internal fun HostNetworkBadge(
+    modifier: Modifier = Modifier,
+    showOffline: Boolean = false,
+    compactBadge: Boolean = false,
+) {
     val kind by HostNetworkMonitor.state.collectAsState()
     val context = LocalContext.current
     val compact = LocalCompact.current
 
     AnimatedVisibility(
-        visible = kind.isConnected,
+        visible = kind.isConnected || showOffline,
         enter = fadeIn() + expandHorizontally(expandFrom = Alignment.End),
         exit = fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.End),
         modifier = modifier,
     ) {
-        if (!kind.isConnected) return@AnimatedVisibility
+        if (!kind.isConnected && !showOffline) return@AnimatedVisibility
+        val connected = kind.isConnected
         val (glyph, label) = networkPresentation(kind)
         val interactionSource = remember { MutableInteractionSource() }
-        val pillHeight = if (compact) 38.dp else 42.dp
+        val pillHeight = when {
+            compactBadge -> if (compact) 26.dp else 28.dp
+            compact -> 38.dp
+            else -> 42.dp
+        }
+        val dotColor = if (connected) Palette.Positive else Palette.Muted
+        val iconTint = if (connected) Palette.Text else Palette.Muted
+        val textColor = if (connected) Palette.Text2 else Palette.Muted
 
         Row(
             modifier = Modifier
@@ -74,32 +86,34 @@ internal fun HostNetworkBadge(modifier: Modifier = Modifier) {
                     role = Role.Button,
                     onClick = {
                         val latest = HostNetworkMonitor.refresh(context, triggerUpdateIfOnline = true)
-                        if (latest.isConnected) {
-                            val toastText = context.getString(R.string.host_net_toast_online, networkLabel(context, latest))
-                            Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+                        val toastText = if (latest.isConnected) {
+                            context.getString(R.string.host_net_toast_online, networkLabel(context, latest))
+                        } else {
+                            context.getString(R.string.host_net_toast_offline)
                         }
+                        Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
                     },
                 )
-                .padding(horizontal = if (compact) 11.dp else 13.dp),
+                .padding(horizontal = if (compactBadge) 8.dp else if (compact) 11.dp else 13.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compactBadge) 4.dp else 6.dp),
         ) {
             Box(
                 Modifier
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(Palette.Positive),
+                    .background(dotColor),
             )
             Icon(
                 imageVector = glyph,
                 contentDescription = label,
-                tint = Palette.Text,
-                modifier = Modifier.size(15.dp),
+                tint = iconTint,
+                modifier = Modifier.size(if (compactBadge) 13.dp else 15.dp),
             )
             Text(
                 text = label,
-                style = UiType.footer(compact).copy(fontWeight = FontWeight.SemiBold),
-                color = Palette.Text2,
+                style = UiType.footer(compact || compactBadge).copy(fontWeight = FontWeight.SemiBold),
+                color = textColor,
                 maxLines = 1,
             )
         }
@@ -116,7 +130,7 @@ private fun networkPresentation(kind: HostNetworkKind): Pair<ImageVector, String
     HostNetworkKind.CELLULAR_2G -> Glyphs.Signal to stringResource(R.string.host_net_2g)
     HostNetworkKind.CELLULAR -> Glyphs.Signal to stringResource(R.string.host_net_cellular)
     HostNetworkKind.OTHER -> Glyphs.Globe to stringResource(R.string.host_net_online)
-    HostNetworkKind.NONE -> Glyphs.Globe to ""
+    HostNetworkKind.NONE -> Glyphs.Globe to stringResource(R.string.host_net_offline)
 }
 
 private fun networkLabel(context: android.content.Context, kind: HostNetworkKind): String = when (kind) {
@@ -128,5 +142,5 @@ private fun networkLabel(context: android.content.Context, kind: HostNetworkKind
     HostNetworkKind.CELLULAR_2G -> context.getString(R.string.host_net_2g)
     HostNetworkKind.CELLULAR -> context.getString(R.string.host_net_cellular)
     HostNetworkKind.OTHER -> context.getString(R.string.host_net_online)
-    HostNetworkKind.NONE -> ""
+    HostNetworkKind.NONE -> context.getString(R.string.host_net_offline)
 }

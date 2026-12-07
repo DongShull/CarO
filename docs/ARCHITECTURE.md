@@ -61,7 +61,7 @@ tools:btprobe ─▶ core:common         （蓝牙探测工具，不进安装包
   - **多手机优先级与协议平权**：`MultiDeviceCoordinator` / `MultiDeviceLogic` / `ProtocolSwitchPolicy`（支持主/备手机优先级队列与超时降级、自动按蓝牙特征路由 iPhone→CarPlay / 华为→HiCar、首页一键互切与活跃会话保护）。
   - **本机网络 ADB 统一管理**：`LocalAdbManager` / `AdbAuthStateMachine` / `AdbBluetoothSentinelPolicy`（授权状态机、换包名/重装钥匙重配、60 秒倒计时弹窗提示、7 天有效期 24h 保活心跳、`force-stop` 防划掉蓝牙唤醒哨兵）。
   - **比亚迪车机深度适配**：`BydAppYieldController` + `BydAppYieldPolicy`（投屏期车机高德避让与全退出路径强还原，硬禁停用原车语音）、`BydPanoramaMonitor` + `BydPanoramaPolicy`（360 AVM 全景只读共存探测）、`BydCallPopupController`、`BydClusterSongController`。
-  - **启动与无障碍恢复**：`SilentConnect` / `SilentConnectPolicy`（开机/蓝牙静默连接与前台拉起）、`AccessibilityRecoveryPolicy`（整机重启后无障碍授权丢失自动检测与引导）、`HeadUnitAuthChecker`（首次启动授权清单检测）。
+  - **启动与无障碍恢复**：`SilentConnect` / `SilentConnectPolicy`（开机/蓝牙静默连接与前台拉起）、`PermissionWatchdog` / `PermissionWatchdogPolicy`（每 5 分钟及开机/亮屏/投屏开始加急巡检的三层全权限授权看门狗：第一层 `WRITE_SECURE_SETTINGS` 无障碍自写回与静默 ADB appops/白名单自愈、第二层 ADB 哨兵拉活补授、第三层安全边界内自动弹窗）、`AccessibilityRecoveryPolicy`（整机重启后无障碍授权丢失自动检测与引导）、`HeadUnitAuthChecker`（首次启动授权清单检测与统一未知来源安装判定）。
   - **诊断日志管线**：`LogRecorder` / `LogcatBackoff` / `DiagnosticsLogPipeline` / `SessionLogArchiver`（分通道路由、中文语义解析、BYD `aplog` EOF 与系统音频框架常规通知降噪、应用异常与环境噪声分类统计、局域网扫码下载）。
 
 各 `core` 层的职责见对应目录下的 `README.md`。

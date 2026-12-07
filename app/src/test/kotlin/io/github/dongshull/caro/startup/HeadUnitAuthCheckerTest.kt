@@ -2,6 +2,7 @@ package io.github.dongshull.caro.startup
 
 import io.github.dongshull.caro.adb.AdbAuthState
 import io.github.dongshull.caro.input.CaroWheelKeyService
+import io.github.dongshull.caro.update.AppUpdater
 import io.github.dongshull.caro.wireless.WirelessPermissions
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -95,5 +96,35 @@ class HeadUnitAuthCheckerTest {
         assertFalse(HeadUnitAuthChecker.shouldShowWizardOnLaunch(completedVersion = 1, currentVersion = 2, adbState = AdbAuthState.APPROVED))
         assertFalse(HeadUnitAuthChecker.shouldShowWizardOnLaunch(completedVersion = 1, currentVersion = 2, adbState = AdbAuthState.ADB_OFF))
         assertTrue(HeadUnitAuthChecker.shouldShowWizardOnLaunch(completedVersion = 1, currentVersion = 2, adbState = AdbAuthState.NOT_APPROVED))
+    }
+
+    @Test
+    fun unknownAppsItemAutoPassesOnBydAndRequiresGrantOnStandardAndroid() {
+        val bydStatus = AppUpdater.evaluateUnknownInstallStatus(sdkInt = 29, isByd = true, canRequestInstalls = false)
+        assertEquals(AppUpdater.UnknownInstallStatus.HANDLED_BY_BYD_SYSTEM, bydStatus)
+        val bydReport = HeadUnitAuthChecker.evaluate(
+            sdkInt = 29,
+            hasPermission = { true },
+            canDrawOverlays = true,
+            accessibilityState = CaroWheelKeyService.BindState.BOUND,
+            unknownInstallStatus = bydStatus,
+        )
+        val bydUnknown = bydReport.items.first { it.id == AuthItemId.UNKNOWN_APPS }
+        assertTrue(bydUnknown.isGranted)
+        assertTrue("无需授权" in bydUnknown.summary)
+        assertTrue(bydReport.allRequiredGranted)
+
+        val stdMissing = AppUpdater.evaluateUnknownInstallStatus(sdkInt = 29, isByd = false, canRequestInstalls = false)
+        assertEquals(AppUpdater.UnknownInstallStatus.MISSING, stdMissing)
+        val stdReport = HeadUnitAuthChecker.evaluate(
+            sdkInt = 29,
+            hasPermission = { true },
+            canDrawOverlays = true,
+            accessibilityState = CaroWheelKeyService.BindState.BOUND,
+            unknownInstallStatus = stdMissing,
+        )
+        val stdUnknown = stdReport.items.first { it.id == AuthItemId.UNKNOWN_APPS }
+        assertFalse(stdUnknown.isGranted)
+        assertFalse(stdReport.allRequiredGranted)
     }
 }

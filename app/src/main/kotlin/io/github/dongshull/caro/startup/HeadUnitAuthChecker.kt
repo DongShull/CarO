@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.adb.AdbAuthState
 import io.github.dongshull.caro.input.CaroWheelKeyService
+import io.github.dongshull.caro.update.AppUpdater
 import io.github.dongshull.caro.wireless.WirelessPermissions
 
 internal enum class AuthItemId {
@@ -17,6 +18,7 @@ internal enum class AuthItemId {
     LOCATION,
     NOTIFICATION,
     OVERLAY,
+    UNKNOWN_APPS,
     ACCESSIBILITY,
     ADB_PAIRING,
     WRITE_SECURE_SETTINGS,
@@ -88,7 +90,7 @@ internal object HeadUnitAuthChecker {
         settings: io.github.dongshull.caro.settings.AppSettings,
     ): Boolean {
         val adbState = (context.applicationContext as? CaroApp)
-            ?.localAdbManager
+            ?.localAdbManagerIfCreated
             ?.authSnapshot
             ?.value
             ?.state
@@ -126,10 +128,11 @@ internal object HeadUnitAuthChecker {
             adbState = adbState,
             writeSecureSettingsGranted = hasPerm(Manifest.permission.WRITE_SECURE_SETTINGS),
             packageName = app.packageName,
+            unknownInstallStatus = AppUpdater.unknownInstallStatus(app),
         )
     }
 
-    /** 纯 JVM 可测评估逻辑，便于覆盖不同 Android 版本、无障碍异常绑定态与 ADB/增强权限通道。 */
+    /** 纯 JVM 可测评估逻辑，便于覆盖不同 Android 版本、无障碍异常绑定态、未知应用安装与 ADB/增强权限通道。 */
     @SuppressLint("InlinedApi")
     fun evaluate(
         sdkInt: Int,
@@ -139,6 +142,7 @@ internal object HeadUnitAuthChecker {
         adbState: AdbAuthState? = null,
         writeSecureSettingsGranted: Boolean? = null,
         packageName: String = "io.github.dongshull.caro",
+        unknownInstallStatus: AppUpdater.UnknownInstallStatus? = null,
     ): HeadUnitAuthReport {
         val items = mutableListOf<HeadUnitAuthItem>()
 
@@ -201,6 +205,26 @@ internal object HeadUnitAuthChecker {
             )
         }
 
+        // 5.5 安装未知应用权限（0.3.51 改进 4：统一口径，比亚迪 DiLink 由系统安装器处理自动放行，标准 Android 8+ 检查开关）
+        if (unknownInstallStatus != null && unknownInstallStatus != AppUpdater.UnknownInstallStatus.NOT_REQUIRED_OS) {
+            val (itemState, itemSummary) = when (unknownInstallStatus) {
+                AppUpdater.UnknownInstallStatus.HANDLED_BY_BYD_SYSTEM ->
+                    AuthItemState.GRANTED to "由车机系统安装器处理，无需授权"
+                AppUpdater.UnknownInstallStatus.GRANTED ->
+                    AuthItemState.GRANTED to "已允许应用内一键下载并覆盖安装 CarO 新版本"
+                AppUpdater.UnknownInstallStatus.MISSING ->
+                    AuthItemState.MISSING to "用于设置页应用内检查更新后一键覆盖安装新版本"
+                AppUpdater.UnknownInstallStatus.NOT_REQUIRED_OS ->
+                    AuthItemState.GRANTED to ""
+            }
+            items += HeadUnitAuthItem(
+                id = AuthItemId.UNKNOWN_APPS,
+                title = "安装未知应用权限",
+                summary = itemSummary,
+                state = itemState,
+            )
+        }
+
         // 6. 方向盘物理按键无障碍服务
         val a11yState = when (accessibilityState) {
             CaroWheelKeyService.BindState.BOUND -> AuthItemState.GRANTED
@@ -250,16 +274,16 @@ internal object HeadUnitAuthChecker {
             )
         }
 
-        // 8. WRITE_SECURE_SETTINGS 一次性命令行授权（0.3.50 第八章 8.2.1，可选）
+        // 8. WRITE_SECURE_SETTINGS 一次性命令行授权（0.3.51 改进 1：已在 Manifest 声明，支持 pm grant 授予与看门狗静默写回）
         if (writeSecureSettingsGranted != null) {
-            val cmd = "adb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
+            val cmd = "pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
             items += HeadUnitAuthItem(
                 id = AuthItemId.WRITE_SECURE_SETTINGS,
-                title = "系统安全设置写入（可选命令）",
+                title = "系统安全设置写入（看门狗自愈）",
                 summary = if (writeSecureSettingsGranted) {
-                    "已授予 WRITE_SECURE_SETTINGS：无需本机 5555 调试即可静默写入安全系统项"
+                    "已授予 WRITE_SECURE_SETTINGS：看门狗可静默写回无障碍列表，车机复核清理后自动恢复"
                 } else {
-                    "可选增强：通过电脑 ADB 一次性执行命令授予后永久生效，点击右侧一键复制命令"
+                    "一次性经 ADB 执行下方 pm grant 命令授予后，看门狗可自动恢复被系统清理的无障碍权限"
                 },
                 state = if (writeSecureSettingsGranted) AuthItemState.GRANTED else AuthItemState.MISSING,
                 optional = true,

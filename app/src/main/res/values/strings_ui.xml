@@ -115,7 +115,9 @@
     <string name="host_net_2g">2G</string>
     <string name="host_net_cellular">移动网</string>
     <string name="host_net_online">已联网</string>
+    <string name="host_net_offline">无网络</string>
     <string name="host_net_toast_online">当前宿主机网络：%1$s（已连通）</string>
+    <string name="host_net_toast_offline">当前宿主机暂无外部网络，请检查车机 Wi-Fi 或移动数据</string>
 
     <!-- 自动昼夜（太阳起落）提示 -->
     <string name="theme_auto_source_location">按定位</string>

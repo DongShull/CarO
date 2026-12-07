@@ -625,6 +625,11 @@ class ConnectionController(context: Context) {
                 droppedInWindow = stats.dropped,
                 decodedFps = stats.decodedFps,
             )
+            io.github.dongshull.caro.device.DeviceProfile.updateProjectionTelemetry(
+                fps = stats.decodedFps.toInt().takeIf { it > 0 } ?: stats.inputFps.toInt(),
+                bitrateBps = current.bitrateController.currentBitrateBps,
+                linkSummary = "有线 USB",
+            )
             val targetBitrate = decision.targetBitrateBps ?: return
             Log.i(TAG, "[$attemptId] ${decision.reason}")
             current.post {

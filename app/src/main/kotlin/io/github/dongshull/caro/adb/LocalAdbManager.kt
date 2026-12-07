@@ -147,6 +147,7 @@ internal class LocalAdbManager(context: Context) {
             if (access == AdbSwitchResult.DONE) {
                 ensureSentinelInjectedInternal(reason = "投屏认证/$source", ask = false)
             }
+            (app as? io.github.dongshull.caro.CaroApp)?.permissionWatchdogIfCreated?.triggerNow("投屏开始/$source")
         }
     }
 
@@ -577,6 +578,7 @@ internal class LocalAdbManager(context: Context) {
         }
         worker.execute {
             ensureSentinelInjectedInternal(reason = "授权转 APPROVED/$source", ask = false)
+            (app as? io.github.dongshull.caro.CaroApp)?.permissionWatchdogIfCreated?.triggerNow("ADB授权通过/$source")
         }
     }
 
@@ -604,6 +606,25 @@ internal class LocalAdbManager(context: Context) {
             }
         }
         return AdbBluetoothSentinelPolicy.sanitizeMacs(raw)
+    }
+
+    /** 同步执行一条静默 ADB shell 命令（不弹窗，供看门狗第一层自愈等后台线程调用）并同步更新状态机。 */
+    internal fun runSilentShellSync(command: String, source: String): Pair<AdbSwitchResult, String> {
+        val result = runShellSilent(command, source)
+        reportExternalResult(result.first, source)
+        return result
+    }
+
+    /** 异步执行一条静默 ADB shell 命令（供 UI 按钮调用）。 */
+    internal fun runSilentShellAsync(
+        command: String,
+        source: String,
+        onComplete: (AdbSwitchResult, String) -> Unit = { _, _ -> },
+    ) {
+        worker.execute {
+            val (res, out) = runSilentShellSync(command, source)
+            onComplete(res, out)
+        }
     }
 
     private fun runShellSilent(command: String, source: String): Pair<AdbSwitchResult, String> {

@@ -1,9 +1,13 @@
 package io.github.dongshull.caro.ui
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,6 +42,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import io.github.dongshull.caro.CaroApp
@@ -50,12 +56,16 @@ import io.github.dongshull.caro.startup.AuthItemState
 import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.startup.HeadUnitAuthChecker
 import io.github.dongshull.caro.startup.HeadUnitAuthItem
+import io.github.dongshull.caro.update.AppUpdater
+import io.github.dongshull.caro.wifi.AdbSwitchResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * 首次启动及设置页可随时复检的「车机功能授权检测」引导弹窗（0.3.50 第八章升级版）：
- * - 清晰逐项列出核心权限 + 可选增强通道（本机无线 ADB 一次配对 / `WRITE_SECURE_SETTINGS` 命令复制）；
- * - 遵循 Android 安全边界（一次人工授权，后续全自动，不私自绕过系统弹窗）；
- * - 支持底部「一键授权常规权限」批量申请、每项独立授权/配对/复制命令，返回时实时刷新结果。
+ * 首次启动及设置页可随时复检的「车机功能授权检测」引导弹窗（0.3.51 改进 1 / 2 / 4 / 7）：
+ * - 核心权限 + 安装未知应用（比亚迪自动放行）+ 本机无线 ADB 一次配对 + `WRITE_SECURE_SETTINGS` 命令复制/本机 ADB 自授；
+ * - 检测到 `WRITE_SECURE_SETTINGS` 授予后自动校验并立即尝试静默写回无障碍列表，监听 `CaroWheelKeyService.connected` 反馈「授权链路全部就绪」；
+ * - 全部 UI 文案统一走 `strings_auth.xml` 资源体系，退出时移交全权限看门狗长期守护。
  */
 @Composable
 internal fun HeadUnitAuthDialog(
@@ -68,6 +78,9 @@ internal fun HeadUnitAuthDialog(
     val adbAuth by (app?.localAdbManager?.authSnapshot?.collectAsState()
         ?: remember { mutableStateOf(AdbAuthSnapshot()) })
     var refreshTick by remember { mutableIntStateOf(0) }
+    var selfWriteVerified by remember { mutableStateOf(false) }
+    var chainReadyToastShown by remember { mutableStateOf(false) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
@@ -91,8 +104,33 @@ internal fun HeadUnitAuthDialog(
     val report = remember(context, a11yConnected, adbAuth.state, refreshTick) {
         HeadUnitAuthChecker.inspect(context, adbStateOverride = adbAuth.state)
     }
+    val writeSecureGranted = remember(context, refreshTick) {
+        ContextCompat.checkSelfPermission(
+            context.applicationContext,
+            Manifest.permission.WRITE_SECURE_SETTINGS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    // 改进 1：检测到 WRITE_SECURE_SETTINGS 已授予后立即校验并自写一次无障碍启用列表，监听绑定回调反馈「授权链路全部就绪」。
+    LaunchedEffect(writeSecureGranted, a11yConnected) {
+        if (writeSecureGranted && !a11yConnected && !selfWriteVerified) {
+            selfWriteVerified = true
+            val res = withContext(Dispatchers.IO) {
+                CaroWheelKeyService.trySelfWriteEnabledList(context, "授权向导验证")
+            }
+            if (res == CaroWheelKeyService.SelfWriteResult.WRITTEN) {
+                refreshTick++
+            }
+        }
+        if (writeSecureGranted && a11yConnected && !chainReadyToastShown) {
+            chainReadyToastShown = true
+            Toast.makeText(context, context.getString(R.string.auth_chain_ready_toast), Toast.LENGTH_LONG).show()
+        }
+    }
+
     val noPageTip = stringResource(R.string.settings_boot_no_settings_page)
     val noA11yTip = stringResource(R.string.settings_boot_a11y_manual_tip)
+    val permOpenFailedTip = stringResource(R.string.update_perm_open_failed)
 
     val launchItemAction: (HeadUnitAuthItem) -> Unit = { item ->
         when (item.id) {
@@ -112,6 +150,19 @@ internal fun HeadUnitAuthDialog(
                 }
                 if (!opened) Toast.makeText(context, noPageTip, Toast.LENGTH_LONG).show()
             }
+            AuthItemId.UNKNOWN_APPS -> {
+                val opened = AppUpdater.unknownSourcesIntents(context).any { intent ->
+                    try {
+                        context.startActivity(intent)
+                        true
+                    } catch (_: ActivityNotFoundException) {
+                        false
+                    } catch (_: SecurityException) {
+                        false
+                    }
+                }
+                if (!opened) Toast.makeText(context, permOpenFailedTip, Toast.LENGTH_LONG).show()
+            }
             AuthItemId.ACCESSIBILITY -> {
                 if (!CaroWheelKeyService.openAccessibilitySettings(context)) {
                     Toast.makeText(context, noA11yTip, Toast.LENGTH_LONG).show()
@@ -120,16 +171,17 @@ internal fun HeadUnitAuthDialog(
             AuthItemId.ADB_PAIRING -> {
                 val mgr = app?.localAdbManager
                 if (mgr == null) {
-                    Toast.makeText(context, "本机 ADB 服务未就绪", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.auth_adb_not_ready_toast), Toast.LENGTH_SHORT).show()
                 } else {
                     val rekey = adbAuth.state == AdbAuthState.KEY_STALE
-                    Toast.makeText(context, "已发起本机 ADB 配对，请在车机弹窗勾选「一律允许」", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, context.getString(R.string.auth_adb_pair_started_toast), Toast.LENGTH_LONG).show()
                     mgr.requestAuthorization(
                         rekeyFirst = rekey,
                         reason = "首次启动授权向导",
                     ) { _, message ->
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        mainHandler.post {
                             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                            refreshTick++
                         }
                     }
                 }
@@ -139,7 +191,26 @@ internal fun HeadUnitAuthDialog(
                 if (!cmd.isNullOrBlank()) {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     cm?.setPrimaryClip(ClipData.newPlainText("CarO WRITE_SECURE_SETTINGS", cmd))
-                    Toast.makeText(context, "已复制命令，在电脑终端执行一次即可永久生效", Toast.LENGTH_LONG).show()
+                    val mgr = app?.localAdbManager
+                    if (mgr != null && adbAuth.state == AdbAuthState.APPROVED) {
+                        mgr.runSilentShellAsync(cmd, "向导自动授予 WRITE_SECURE_SETTINGS") { res, _ ->
+                            mainHandler.post {
+                                val grantedNow = ContextCompat.checkSelfPermission(
+                                    context.applicationContext,
+                                    Manifest.permission.WRITE_SECURE_SETTINGS,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (res == AdbSwitchResult.DONE && grantedNow) {
+                                    selfWriteVerified = false
+                                    refreshTick++
+                                    Toast.makeText(context, context.getString(R.string.auth_adb_granted_toast), Toast.LENGTH_LONG).show()
+                                } else {
+                                    Toast.makeText(context, context.getString(R.string.auth_copy_cmd_toast), Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    } else {
+                        Toast.makeText(context, context.getString(R.string.auth_copy_cmd_toast), Toast.LENGTH_LONG).show()
+                    }
                 }
             }
             else -> {
@@ -150,23 +221,28 @@ internal fun HeadUnitAuthDialog(
         }
     }
 
+    val finishAndHandoff: () -> Unit = {
+        app?.permissionWatchdog?.triggerNow("授权向导完成")
+        onDismiss()
+    }
+
     val missingRuntime = report.allMissingRuntimePermissions
     DialogCard(
-        title = "车机功能授权检测",
-        onDismiss = onDismiss,
+        title = stringResource(R.string.auth_dialog_title),
+        onDismiss = finishAndHandoff,
         dismissOnClickOutside = false,
         buttons = {
             if (missingRuntime.isNotEmpty()) {
                 ActionButton(
-                    text = "一键授权常规权限",
+                    text = stringResource(R.string.auth_action_grant_all_runtime),
                     kind = ActionKind.PRIMARY,
                     onClick = { permissionLauncher.launch(missingRuntime.toTypedArray()) },
                 )
             }
             ActionButton(
-                text = if (report.allRequiredGranted) "核心已就绪，开始使用" else "稍后设置",
+                text = stringResource(if (report.allRequiredGranted) R.string.auth_action_ready_start else R.string.auth_action_later),
                 kind = if (report.allRequiredGranted) ActionKind.PRIMARY else ActionKind.NORMAL,
-                onClick = onDismiss,
+                onClick = finishAndHandoff,
             )
         },
     ) {
@@ -193,22 +269,23 @@ internal fun HeadUnitAuthDialog(
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = if (report.allGranted) {
-                            "全部 ${report.totalCount} 项核心与增强功能均已授权"
-                        } else if (report.allRequiredGranted) {
-                            "核心 ${report.requiredCount} 项均已授权 · 可选增强项可按需配置"
-                        } else {
-                            "核心已授权 ${report.requiredGrantedCount} / ${report.requiredCount} 项 · 还有 ${report.requiredMissingCount} 项未授权"
+                        text = when {
+                            report.allGranted -> stringResource(R.string.auth_summary_all_granted, report.totalCount)
+                            report.allRequiredGranted -> stringResource(R.string.auth_summary_required_granted, report.requiredCount)
+                            else -> stringResource(
+                                R.string.auth_summary_missing,
+                                report.requiredGrantedCount,
+                                report.requiredCount,
+                                report.requiredMissingCount,
+                            )
                         },
                         style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
                         color = summaryFg,
                     )
                     Text(
-                        text = if (report.allRequiredGranted) {
-                            "无线连接、通话语音、GPS 转发、方向盘按键与后台弹出均已就绪；一次人工授权后后续全自动运行。"
-                        } else {
-                            "全部核心项授权后可获得完整车机体验；Android 系统安全边界下需首次人工确认一次，完成后后续全自动运行。"
-                        },
+                        text = stringResource(
+                            if (report.allRequiredGranted) R.string.auth_summary_desc_ready else R.string.auth_summary_desc_missing,
+                        ),
                         style = UiType.footer(true),
                         color = Palette.Text2,
                     )
@@ -240,7 +317,6 @@ private fun AuthCheckItemCard(
     val badgeBg = when {
         item.state == AuthItemState.GRANTED -> Palette.PositiveBackground
         item.state == AuthItemState.NEEDS_REBIND -> Palette.WarnBackground
-        item.optional -> Palette.Button
         else -> Palette.Button
     }
     val badgeFg = when {
@@ -250,23 +326,25 @@ private fun AuthCheckItemCard(
         else -> Palette.Warn
     }
     val badgeText = when {
-        item.state == AuthItemState.GRANTED -> "已授权"
-        item.state == AuthItemState.NEEDS_REBIND -> "需重开"
+        item.state == AuthItemState.GRANTED -> stringResource(R.string.auth_badge_granted)
+        item.state == AuthItemState.NEEDS_REBIND -> stringResource(R.string.auth_badge_needs_rebind)
         item.id == AuthItemId.ADB_PAIRING && adbAuth.state == AdbAuthState.WAITING_APPROVAL ->
-            "等待确认 ${adbAuth.waitingRemainingSec}s"
-        item.optional -> "可选"
-        else -> "未授权"
+            stringResource(R.string.auth_badge_waiting, adbAuth.waitingRemainingSec)
+        item.optional -> stringResource(R.string.auth_badge_optional)
+        else -> stringResource(R.string.auth_badge_missing)
     }
     val actionText = when (item.id) {
-        AuthItemId.OVERLAY, AuthItemId.ACCESSIBILITY ->
-            if (item.state == AuthItemState.NEEDS_REBIND) "去重开" else "去开启"
+        AuthItemId.OVERLAY, AuthItemId.UNKNOWN_APPS, AuthItemId.ACCESSIBILITY ->
+            stringResource(if (item.state == AuthItemState.NEEDS_REBIND) R.string.auth_action_reopen else R.string.auth_action_open_settings)
         AuthItemId.ADB_PAIRING -> when (adbAuth.state) {
-            AdbAuthState.WAITING_APPROVAL -> "重新弹窗"
-            AdbAuthState.KEY_STALE -> "重配钥匙"
-            else -> "一键配对"
+            AdbAuthState.WAITING_APPROVAL -> stringResource(R.string.auth_action_adb_reprompt)
+            AdbAuthState.KEY_STALE -> stringResource(R.string.auth_action_adb_rekey)
+            else -> stringResource(R.string.auth_action_adb_pair)
         }
-        AuthItemId.WRITE_SECURE_SETTINGS -> "复制命令"
-        else -> "去授权"
+        AuthItemId.WRITE_SECURE_SETTINGS -> stringResource(
+            if (adbAuth.state == AdbAuthState.APPROVED) R.string.auth_action_adb_grant_and_copy else R.string.auth_action_copy_cmd,
+        )
+        else -> stringResource(R.string.auth_action_grant)
     }
 
     Row(
@@ -327,7 +405,7 @@ private fun AuthCheckItemCard(
                 Text(
                     text = cmd,
                     color = Palette.Text2,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier
                         .padding(top = 2.dp)
@@ -379,21 +457,24 @@ internal fun HeadUnitAuthCheckSettingRow() {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                RowTitle("车机功能授权检测")
+                RowTitle(stringResource(R.string.auth_setting_row_title))
                 Text(
-                    text = if (report.allGranted) {
-                        "全部 ${report.totalCount} 项核心与增强功能均已授权，完整体验已就绪"
-                    } else if (report.allRequiredGranted) {
-                        "核心 ${report.requiredCount} 项均已授权（另有可选 ADB/增强项可按需配置）"
-                    } else {
-                        "核心已授权 ${report.requiredGrantedCount} / ${report.requiredCount} 项，还有 ${report.requiredMissingCount} 项未授权（全部授权解锁完整体验）"
+                    text = when {
+                        report.allGranted -> stringResource(R.string.auth_setting_row_all_ok, report.totalCount)
+                        report.allRequiredGranted -> stringResource(R.string.auth_setting_row_req_ok, report.requiredCount)
+                        else -> stringResource(
+                            R.string.auth_setting_row_missing,
+                            report.requiredGrantedCount,
+                            report.requiredCount,
+                            report.requiredMissingCount,
+                        )
                     },
                     style = UiType.rowSummary(compact),
                     color = if (report.allRequiredGranted) Palette.Positive else Palette.Warn,
                 )
             }
             ActionButton(
-                text = if (report.allRequiredGranted) "查看清单" else "立即检测授权",
+                text = stringResource(if (report.allRequiredGranted) R.string.auth_setting_row_view else R.string.auth_setting_row_check),
                 kind = if (report.allRequiredGranted) ActionKind.NORMAL else ActionKind.PRIMARY,
                 onClick = { showDialog = true },
             )
@@ -409,3 +490,4 @@ internal fun HeadUnitAuthCheckSettingRow() {
         )
     }
 }
+

@@ -28,11 +28,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -85,7 +84,7 @@ internal fun MultiDeviceTopBarButton(
     var showSheet by remember { mutableStateOf(false) }
 
     val compact = LocalCompact.current
-    val pillHeight = if (compact) 38.dp else 42.dp
+    val pillHeight = 48.dp
     val interactionSource = remember { MutableInteractionSource() }
 
     val onlineCount = remember(state.enabledProfiles, state.connectedBluetoothAddresses) {
@@ -164,23 +163,21 @@ internal fun MultiDeviceTopBarButton(
 
     val activeProfile = state.activeProfile
     val downgradeNote = state.downgradeNote
-    val dynamicLabel = remember(state, onlineCount, compactActions, activeProfile, downgradeNote) {
-        when {
-            state.isTrying -> {
-                val rank = state.candidateIndex + 1
-                if (downgradeNote != null) {
-                    "降级#$rank ${state.remainingSeconds}s"
-                } else {
-                    "#$rank ${state.remainingSeconds}s"
-                }
+    val dynamicLabel = when {
+        state.isTrying -> {
+            val rank = state.candidateIndex + 1
+            if (downgradeNote != null) {
+                stringResource(R.string.multidevice_pill_downgrade, rank, state.remainingSeconds)
+            } else {
+                stringResource(R.string.multidevice_pill_trying, rank, state.remainingSeconds)
             }
-            state.phase == MultiDevicePhase.CONNECTED && activeProfile != null -> {
-                activeProfile.displayName.take(8)
-            }
-            state.enabled && onlineCount > 0 -> "多手机·${onlineCount}在线"
-            state.enabled && state.enabledProfiles.isNotEmpty() -> "多手机·${state.enabledProfiles.size}"
-            else -> "多手机"
         }
+        state.phase == MultiDevicePhase.CONNECTED && activeProfile != null -> {
+            activeProfile.displayName.take(8)
+        }
+        state.enabled && onlineCount > 0 -> stringResource(R.string.multidevice_pill_online, onlineCount)
+        state.enabled && state.enabledProfiles.isNotEmpty() -> stringResource(R.string.multidevice_pill_count, state.enabledProfiles.size)
+        else -> stringResource(R.string.multidevice_pill_default)
     }
 
     Row(
@@ -249,9 +246,7 @@ internal fun MultiDeviceTopBarButton(
                 coordinator.setEnabled(checked)
             },
             onStartPriority = {
-                if (isAnyProjectionActive) {
-                    Toast.makeText(context, "当前正在投屏，请先断开后再切换手机", Toast.LENGTH_SHORT).show()
-                } else {
+                if (!isAnyProjectionActive) {
                     coordinator.startPrioritySequence("首页顶栏动态按钮触发")
                     showSheet = false
                 }
@@ -259,9 +254,7 @@ internal fun MultiDeviceTopBarButton(
             onSkipNext = { coordinator.skipToNext() },
             onCancel = { coordinator.cancel("首页顶栏面板取消") },
             onConnectSpecific = { id ->
-                if (isAnyProjectionActive) {
-                    Toast.makeText(context, "当前正在投屏，严禁互踢；请先断开再直连其他手机", Toast.LENGTH_SHORT).show()
-                } else {
+                if (!isAnyProjectionActive) {
                     coordinator.connectSpecificProfile(id, forceSwitch = false)
                     showSheet = false
                 }
@@ -336,8 +329,13 @@ private fun MultiDeviceQuickDialog(
                     .clip(toggleShape)
                     .background(Palette.Card)
                     .border(1.dp, Palette.CardBorder, toggleShape)
-                    .clickable { onToggleEnabled(!state.enabled) }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .dpadFocusRing(toggleShape)
+                    .toggleable(
+                        value = state.enabled,
+                        role = Role.Switch,
+                        onValueChange = onToggleEnabled,
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -353,20 +351,13 @@ private fun MultiDeviceQuickDialog(
                         color = Palette.Muted,
                     )
                 }
-                Switch(
-                    checked = state.enabled,
-                    onCheckedChange = onToggleEnabled,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Palette.OnAccent,
-                        checkedTrackColor = Palette.Accent,
-                    ),
-                )
+                PillSwitch(checked = state.enabled)
             }
 
             if (isAnyProjectionActive) {
-                DetailNote("当前已有手机正在投屏，已启用防互踢保护；如需切换手机，请先断开当前连接。", warn = false)
+                DetailNote(stringResource(R.string.multidevice_projecting_guard), warn = false)
             } else if (state.isTrying) {
-                DetailNote(state.statusMessage ?: "正在按优先级依次尝试连接…", warn = false)
+                DetailNote(state.statusMessage ?: stringResource(R.string.multidevice_trying_fallback), warn = false)
             } else if (!state.downgradeNote.isNullOrBlank()) {
                 DetailNote(state.downgradeNote, warn = false)
             }
@@ -429,7 +420,9 @@ private fun MultiDeviceQuickDialog(
                                     }
                                 }
                             }
-                            val protoLabel = if (profile.protocolId == MultiDeviceLogic.PROTOCOL_CARPLAY) "苹果 CarPlay" else "华为 HiCar"
+                            val protoLabel = stringResource(
+                                if (profile.protocolId == MultiDeviceLogic.PROTOCOL_CARPLAY) R.string.multidevice_proto_carplay else R.string.multidevice_proto_hicar,
+                            )
                             Text(
                                 text = "$protoLabel · ${MultiDeviceLogic.maskMac(profile.bluetoothAddress)}",
                                 style = UiType.footer(true),
@@ -447,7 +440,7 @@ private fun MultiDeviceQuickDialog(
                                 )
                                 if (idx > 0) {
                                     ActionButton(
-                                        text = "设为首选",
+                                        text = stringResource(R.string.multidevice_action_promote_first),
                                         kind = ActionKind.NORMAL,
                                         onClick = { onPromoteFirst(profile.id) },
                                     )
@@ -487,7 +480,7 @@ private fun MultiDeviceQuickDialog(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "点击添加已配对蓝牙手机：",
+                            text = stringResource(R.string.multidevice_bt_pick_hint),
                             style = UiType.rowSummary(compact).copy(fontWeight = FontWeight.SemiBold),
                             color = Palette.Text2,
                         )
@@ -495,9 +488,9 @@ private fun MultiDeviceQuickDialog(
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(Dimens.ChipRadius))
                                     .background(Palette.Card)
-                                    .border(1.dp, Palette.CardBorder, RoundedCornerShape(10.dp))
+                                    .border(1.dp, Palette.CardBorder, RoundedCornerShape(Dimens.ChipRadius))
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -517,7 +510,7 @@ private fun MultiDeviceQuickDialog(
                                     )
                                 }
                                 ActionButton(
-                                    text = "HiCar",
+                                    text = stringResource(R.string.multidevice_action_add_hicar),
                                     kind = if (cand.suggestedProtocolId == MultiDeviceLogic.PROTOCOL_HICAR) ActionKind.PRIMARY else ActionKind.NORMAL,
                                     onClick = {
                                         onAddProfile(cand.address, cand.name, MultiDeviceLogic.PROTOCOL_HICAR)
@@ -526,7 +519,7 @@ private fun MultiDeviceQuickDialog(
                                 )
                                 if (hasCarPlay) {
                                     ActionButton(
-                                        text = "CarPlay",
+                                        text = stringResource(R.string.multidevice_action_add_carplay),
                                         kind = if (cand.suggestedProtocolId == MultiDeviceLogic.PROTOCOL_CARPLAY) ActionKind.PRIMARY else ActionKind.NORMAL,
                                         onClick = {
                                             onAddProfile(cand.address, cand.name, MultiDeviceLogic.PROTOCOL_CARPLAY)
@@ -559,7 +552,7 @@ internal fun HomeMultiDeviceBar(
     if (!showBanner) return
 
     val compact = LocalCompact.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(Dimens.BannerRadius)
     Row(
         modifier
             .fillMaxWidth()

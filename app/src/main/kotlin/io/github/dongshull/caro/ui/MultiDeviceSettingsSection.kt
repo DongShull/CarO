@@ -50,12 +50,18 @@ internal fun MultiDeviceSettingsSection() {
     val app = remember(context) { context.applicationContext as CaroApp }
     val coordinator = remember(app) { app.multiDevice }
     val state by coordinator.state.collectAsState()
+    val wiredState by app.connection.state.collectAsState()
+    val wirelessState by app.wireless.state.collectAsState()
     val extensions by app.projectionRegistry.extensions.collectAsState()
+    val isAnyProjectionActive = wiredState.phase == io.github.dongshull.caro.connection.Phase.PROJECTING ||
+        wirelessState.phase == io.github.dongshull.caro.wireless.WirelessPhase.PROJECTING ||
+        extensions.any { it.enabled && it.state.isProjecting }
     val hasCarPlay = remember(extensions) {
         extensions.any { it.protocol.id == MultiDeviceLogic.PROTOCOL_CARPLAY && it.enabled }
     }
     var showPicker by remember { mutableStateOf(false) }
     var btCandidates by remember { mutableStateOf<List<PairedBluetoothCandidate>>(emptyList()) }
+    var pendingRemoveProfile by remember { mutableStateOf<SavedPhoneProfile?>(null) }
 
     SettingsGroup(stringResource(R.string.settings_group_multidevice)) {
         SwitchRow(
@@ -75,7 +81,7 @@ internal fun MultiDeviceSettingsSection() {
         ChoiceRow(
             title = stringResource(R.string.multidevice_timeout_title),
             summary = stringResource(R.string.multidevice_timeout_summary),
-            options = timeoutOptions.map { "${it} 秒" },
+            options = timeoutOptions.map { stringResource(R.string.multidevice_timeout_option, it) },
             selected = selectedTimeoutIdx,
         ) { idx ->
             val sec = timeoutOptions[idx]
@@ -102,6 +108,9 @@ internal fun MultiDeviceSettingsSection() {
 
         GroupRow(spacing = 10.dp) {
             RowTitle(stringResource(R.string.multidevice_list_title))
+            if (isAnyProjectionActive) {
+                DetailNote(stringResource(R.string.multidevice_projecting_guard), warn = false)
+            }
             if (state.profiles.isEmpty()) {
                 RowDescription(stringResource(R.string.multidevice_list_empty))
             } else {
@@ -113,6 +122,7 @@ internal fun MultiDeviceSettingsSection() {
                             profile = profile,
                             btOnline = profile.bluetoothAddress in state.connectedBluetoothAddresses,
                             hasCarPlay = hasCarPlay,
+                            connectEnabled = !isAnyProjectionActive,
                             onMoveUp = { coordinator.moveProfile(profile.id, -1) },
                             onMoveDown = { coordinator.moveProfile(profile.id, +1) },
                             onToggleProtocol = {
@@ -124,13 +134,11 @@ internal fun MultiDeviceSettingsSection() {
                                 coordinator.setProfileProtocol(profile.id, nextProto)
                             },
                             onConnectNow = {
-                                if (app.hasAnyProjectionActive()) {
-                                    Toast.makeText(context, "当前已有手机正在投屏，请先断开后再直连其他手机", Toast.LENGTH_SHORT).show()
-                                } else {
+                                if (!isAnyProjectionActive) {
                                     coordinator.connectSpecificProfile(profile.id, forceSwitch = false)
                                 }
                             },
-                            onRemove = { coordinator.removeProfile(profile.id) },
+                            onRemove = { pendingRemoveProfile = profile },
                         )
                     }
                 }
@@ -159,10 +167,9 @@ internal fun MultiDeviceSettingsSection() {
                         ActionButton(
                             text = stringResource(R.string.multidevice_try_now),
                             kind = ActionKind.ACTIVE,
+                            enabled = !isAnyProjectionActive,
                             onClick = {
-                                if (app.hasAnyProjectionActive()) {
-                                    Toast.makeText(context, "当前已有手机正在投屏，请先断开后再按优先级重连", Toast.LENGTH_SHORT).show()
-                                } else {
+                                if (!isAnyProjectionActive) {
                                     coordinator.startPrioritySequence("设置页立即测试")
                                 }
                             },
@@ -170,6 +177,33 @@ internal fun MultiDeviceSettingsSection() {
                     }
                 }
             }
+        }
+    }
+
+    pendingRemoveProfile?.let { target ->
+        DialogCard(
+            title = stringResource(R.string.multidevice_remove_confirm_title, target.displayName),
+            onDismiss = { pendingRemoveProfile = null },
+            buttons = {
+                ActionButton(
+                    text = stringResource(R.string.multidevice_home_cancel),
+                    kind = ActionKind.NORMAL,
+                    onClick = { pendingRemoveProfile = null },
+                )
+                ActionButton(
+                    text = stringResource(R.string.multidevice_remove_confirm_ok),
+                    kind = ActionKind.DANGER,
+                    onClick = {
+                        coordinator.removeProfile(target.id)
+                        pendingRemoveProfile = null
+                    },
+                )
+            },
+        ) {
+            DialogText(
+                text = stringResource(R.string.multidevice_remove_confirm_body),
+                color = Palette.Text2,
+            )
         }
     }
 
@@ -199,6 +233,7 @@ private fun PhonePriorityRow(
     profile: SavedPhoneProfile,
     btOnline: Boolean,
     hasCarPlay: Boolean,
+    connectEnabled: Boolean,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onToggleProtocol: () -> Unit,
@@ -261,7 +296,9 @@ private fun PhonePriorityRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val protoLabel = if (profile.protocolId == MultiDeviceLogic.PROTOCOL_CARPLAY) "苹果 CarPlay" else "华为 HiCar"
+            val protoLabel = stringResource(
+                if (profile.protocolId == MultiDeviceLogic.PROTOCOL_CARPLAY) R.string.multidevice_proto_carplay else R.string.multidevice_proto_hicar,
+            )
             Text(
                 text = "$protoLabel · ${MultiDeviceLogic.maskMac(profile.bluetoothAddress)}",
                 style = UiType.rowSummary(compact),
@@ -276,11 +313,18 @@ private fun PhonePriorityRow(
             ActionButton(
                 text = stringResource(R.string.multidevice_action_connect),
                 kind = ActionKind.ACTIVE,
+                enabled = connectEnabled,
                 onClick = onConnectNow,
             )
             if (hasCarPlay) {
                 ActionButton(
-                    text = if (profile.protocolId == MultiDeviceLogic.PROTOCOL_CARPLAY) "改为 HiCar" else "改为 CarPlay",
+                    text = stringResource(
+                        if (profile.protocolId == MultiDeviceLogic.PROTOCOL_CARPLAY) {
+                            R.string.multidevice_action_switch_hicar
+                        } else {
+                            R.string.multidevice_action_switch_carplay
+                        },
+                    ),
                     kind = ActionKind.NORMAL,
                     onClick = onToggleProtocol,
                 )
@@ -362,7 +406,7 @@ private fun PairedBluetoothPickerDialog(
                                 Tag(stringResource(R.string.multidevice_bt_online), highlight = true)
                             }
                             if (alreadyAdded) {
-                                Tag("已添加", highlight = false)
+                                Tag(stringResource(R.string.multidevice_badge_added), highlight = false)
                             }
                         }
                         Text(
@@ -373,13 +417,13 @@ private fun PairedBluetoothPickerDialog(
                         if (!alreadyAdded) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ActionButton(
-                                    text = "添加为华为 HiCar",
+                                    text = stringResource(R.string.multidevice_action_add_hicar),
                                     kind = if (item.suggestedProtocolId == MultiDeviceLogic.PROTOCOL_HICAR) ActionKind.PRIMARY else ActionKind.NORMAL,
                                     onClick = { onAdd(item, MultiDeviceLogic.PROTOCOL_HICAR) },
                                 )
                                 if (hasCarPlay) {
                                     ActionButton(
-                                        text = "添加为 CarPlay",
+                                        text = stringResource(R.string.multidevice_action_add_carplay),
                                         kind = if (item.suggestedProtocolId == MultiDeviceLogic.PROTOCOL_CARPLAY) ActionKind.PRIMARY else ActionKind.NORMAL,
                                         onClick = { onAdd(item, MultiDeviceLogic.PROTOCOL_CARPLAY) },
                                     )

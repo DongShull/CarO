@@ -335,7 +335,7 @@ private fun UnifiedLogCard() {
                 text = stringResource(
                     R.string.settings_diag_archive_path,
                     archive.directoryLabel,
-                    archive.currentFileName.ifEmpty { "CarO_运行日志.txt" },
+                    archive.currentFileName.ifEmpty { stringResource(R.string.settings_diag_fallback_filename) },
                 ),
                 modifier = Modifier.padding(top = 2.dp),
             )
@@ -413,6 +413,7 @@ private fun UnifiedLogCard() {
         ) {
             if (visibleEntries.isEmpty()) {
                 val emptyText = when {
+                    !loaded -> stringResource(R.string.settings_diag_live_connecting)
                     entries.isEmpty() -> stringResource(R.string.settings_diag_live_empty)
                     channelFiltered.isEmpty() -> stringResource(R.string.settings_diag_live_channel_empty, selectedChannelBadge)
                     else -> stringResource(R.string.settings_diag_live_no_warn, channelFiltered.size)
@@ -569,7 +570,7 @@ private fun RedactEyeToggleButton(
     onToggle: () -> Unit,
 ) {
     val compact = LocalCompact.current
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(Dimens.ChipRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val bg = if (redacted) Palette.Tint else Palette.Warn.copy(alpha = 0.14f)
     val fg = if (redacted) Palette.Accent else Palette.Warn
@@ -578,7 +579,7 @@ private fun RedactEyeToggleButton(
     val cd = stringResource(if (redacted) R.string.settings_diag_redact_cd_on else R.string.settings_diag_redact_cd_off)
     Row(
         modifier = Modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
             .pressScale(interactionSource, pressedScale = 0.96f)
             .clip(shape)
             .background(bg)

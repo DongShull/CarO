@@ -2,19 +2,24 @@ package io.github.dongshull.caro.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.bluetooth.BluetoothDevice
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbManager
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,9 +27,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,31 +46,47 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import io.github.dongshull.caro.BuildConfig
 import io.github.dongshull.caro.CaroApp
+import io.github.dongshull.caro.R
+import io.github.dongshull.caro.adb.AdbAuthSnapshot
 import io.github.dongshull.caro.adb.AdbAuthState
 import io.github.dongshull.caro.connection.DeviceInfo
+import io.github.dongshull.caro.device.DeviceProfile
 import io.github.dongshull.caro.device.LocalDeviceProfile
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.platform.bluetooth.BluetoothStatus
 import io.github.dongshull.caro.platform.device.DeviceProfilePolicy
 import io.github.dongshull.caro.platform.device.PerformanceTier
+import io.github.dongshull.caro.projection.api.ProjectionWifiBand
+import io.github.dongshull.caro.settings.AppSettings
+import io.github.dongshull.caro.update.AppUpdater
+import io.github.dongshull.caro.update.UpdateState
+import io.github.dongshull.caro.wireless.WirelessPhase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private data class LiveHardwareChannels(
     val loaded: Boolean = false,
+    val availMemBytes: Long = 0L,
+    val uptimeLabel: String = "",
     val btEnabled: Boolean = false,
     val btLocalMac: String = "",
     val btConnectedSummary: String = "未连接",
     val wifiEnabled: Boolean = false,
     val wifiSsid: String = "",
+    val wifiBandActive: String = "",
     val wifiMacNote: String = "Android 6.0+ 系统随机化 MAC",
     val usbSummary: String = "未检测到外设",
     val writeSecureGranted: Boolean = false,
@@ -70,34 +94,55 @@ private data class LiveHardwareChannels(
 )
 
 /**
- * 首页控制坞底部「车机信息」可折叠卡片（0.3.50 第七章）：
- * - 默认折叠为单行摘要：`▸ 车机信息   SoC msm8953 · 4核 · 2.0G` + `[MID]` 判档标签；
- * - 展开展示分组键值对（性能画像 / 授权与通道 / 系统 / 蓝牙 / Wi-Fi / USB），严格在 IO 协程异步采样，
- *   组合期仅读缓存态，绝不在 `remember {}` 内现场调 Binder；
- * - 蓝牙/Wi-Fi MAC 默认中段脱敏（`AA:BB:••:••:EE:FF`），长按可切换完整值。
+ * 首页控制坞「车机信息」可折叠卡片（0.3.51 改进 6 信息增强与「更多设置」入口合并版）：
+ * - 折叠态升级为两行高信息密度摘要：
+ *   - 第一行：`▸ 车机信息  SoC ... · N核 · XG` + `[档位]` 徽章 + 右侧合并的「更多设置」齿轮按钮（≥48dp 热区 + 更新小红点/同行角标）；
+ *   - 第二行：`Android X · 内存 XG(可用YG) · W×H · 投屏 fps/Mbps · 频段 · vX.Y.Z`；
+ * - 展开态补充车机型号、系统版本、运行时长、热点/P2P 状态、授权通道与蓝牙/Wi-Fi/USB 实时详情，严格在 `Dispatchers.IO` 异步采集；
+ * - 蓝牙 MAC 默认中段脱敏（`AA:BB:••:••:EE:FF`），长按切换完整值。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HardwareInfoCard(
     usbTick: Int = 0,
+    isSessionActive: Boolean = false,
+    onOpenSettings: (() -> Unit)? = null,
+    fillHeight: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val compact = LocalCompact.current
     val profile = LocalDeviceProfile.current
+    val telemetry by DeviceProfile.telemetry.collectAsState()
+    val updateState by AppUpdater.state.collectAsState()
     val app = context.applicationContext as? CaroApp
     val adbAuth by (app?.localAdbManager?.authSnapshot?.collectAsState()
-        ?: remember { mutableStateOf(io.github.dongshull.caro.adb.AdbAuthSnapshot()) })
+        ?: remember { mutableStateOf(AdbAuthSnapshot()) })
+    val wirelessState by (app?.wirelessIfCreated?.state?.collectAsState()
+        ?: remember { mutableStateOf<io.github.dongshull.caro.wireless.WirelessUiState?>(null) })
     val a11yConnected by CaroWheelKeyService.connected.collectAsState()
+    val appSettings = remember(context) { AppSettings(context) }
 
     var expanded by rememberSaveable { mutableStateOf(false) }
     var revealFullMac by remember { mutableStateOf(false) }
     var channels by remember { mutableStateOf(LiveHardwareChannels()) }
 
-    // 仅在展开、USB 拔插或无障碍状态变化时在 Dispatchers.IO 异步采集蓝牙/Wi-Fi/USB/无障碍状态，不阻塞主线程组合。
-    LaunchedEffect(expanded, usbTick, a11yConnected) {
-        if (!expanded) return@LaunchedEffect
-        channels = withContext(Dispatchers.IO) { sampleLiveChannels(context) }
+    // 首次组合即在 IO 线程采一次轻量内存与频段信息供两行摘要使用；展开或 USB/无障碍变化时全量刷新，绝不在组合期调 Binder。
+    LaunchedEffect(expanded, usbTick, a11yConnected, isSessionActive) {
+        channels = withContext(Dispatchers.IO) {
+            if (expanded) sampleLiveChannels(context) else sampleSummaryMetrics(context, channels)
+        }
+    }
+
+    val hasUpdate = BuildConfig.INCLUDE_UPDATER && (
+        updateState is UpdateState.Available ||
+            updateState is UpdateState.Downloading ||
+            updateState is UpdateState.ReadyToInstall
+        )
+    val updateBadgeText = when (updateState) {
+        is UpdateState.ReadyToInstall -> stringResource(R.string.update_badge_ready)
+        is UpdateState.Downloading -> stringResource(R.string.update_badge_downloading_indet)
+        else -> stringResource(R.string.update_badge_available)
     }
 
     val tierTone = when (profile.effectiveTier) {
@@ -111,48 +156,165 @@ internal fun HardwareInfoCard(
         profile.effectiveTier.label
     }
 
+    val s = profile.sample
+    val totalMemText = DeviceProfilePolicy.formatMemoryGb(s.totalMemBytes)
+    val memSummary = if (channels.availMemBytes > 0L) {
+        "内存 $totalMemText(可用${DeviceProfilePolicy.formatMemoryGb(channels.availMemBytes)})"
+    } else {
+        "内存 $totalMemText"
+    }
+    val screenSummary = if (s.screenWidthPx > 0 && s.screenHeightPx > 0) {
+        "${s.screenWidthPx}×${s.screenHeightPx}"
+    } else {
+        "—"
+    }
+    val projSummary = if (isSessionActive && telemetry.active && telemetry.fps > 0) {
+        val mbps = String.format(Locale.US, "%.1fMbps", telemetry.bitrateBps / 1_000_000f)
+        "投屏 ${telemetry.fps}fps/$mbps"
+    } else {
+        val p = profile.effectiveParams
+        val maxMbps = p.maxBitrateBps / 1_000_000
+        "投屏 ${p.maxFps}fps/${maxMbps}Mbps"
+    }
+    val bandSummary = channels.wifiBandActive.ifBlank {
+        when (appSettings.projectionWifiBand) {
+            ProjectionWifiBand.BAND_5_GHZ -> "5GHz"
+            ProjectionWifiBand.BAND_2_4_GHZ -> "2.4GHz"
+            else -> "自动频段"
+        }
+    }
+    val versionSummary = stringResource(R.string.home_version, BuildConfig.VERSION_NAME)
+    val secondLineSummary = "Android ${Build.VERSION.RELEASE} · $memSummary · $screenSummary · $projSummary · $bandSummary · $versionSummary"
+
     val shape = RoundedCornerShape(Dimens.SubCardRadius)
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Palette.CardElevated)
+            .background(Palette.Card)
+            .topEdgeSheen(Dimens.SubCardRadius)
             .border(1.dp, Palette.CardBorder, shape)
-            .padding(horizontal = 14.dp, vertical = if (compact) 9.dp else 11.dp),
+            .padding(horizontal = 14.dp, vertical = if (compact) 8.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        // 头部：左侧（两行摘要点击展开/收起，≥48dp 热区）+ 右侧合并的「更多设置」齿轮按钮（≥48dp 热区）
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { expanded = !expanded },
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = if (expanded) "▾ 车机信息" else "▸ 车机信息",
-                style = UiType.footer(compact).copy(fontWeight = FontWeight.SemiBold),
-                color = Palette.Text,
-                maxLines = 1,
-            )
-            Text(
-                text = profile.compactSummary,
-                style = UiType.footer(compact),
-                color = Palette.Text2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            StatusBadge(tierBadgeText, tierTone)
+            val toggleShape = RoundedCornerShape(Dimens.ChipRadius)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(toggleShape)
+                    .dpadFocusRing(toggleShape)
+                    .semantics {
+                        stateDescription = if (expanded) "已展开" else "已折叠"
+                    }
+                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = if (expanded) "▾ 车机信息" else "▸ 车机信息",
+                        style = UiType.footer(compact).copy(fontWeight = FontWeight.SemiBold),
+                        color = Palette.Text,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = profile.compactSummary,
+                        style = UiType.footer(compact),
+                        color = Palette.Text2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StatusBadge(tierBadgeText, tierTone)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = secondLineSummary,
+                        style = UiType.footer(true),
+                        color = Palette.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (hasUpdate) {
+                        Text(
+                            text = updateBadgeText,
+                            style = UiType.footer(true).copy(fontWeight = FontWeight.Bold),
+                            color = Palette.OnUpdateDot,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Palette.UpdateDot)
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+            }
+
+            if (onOpenSettings != null) {
+                val settingsInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .pressScale(settingsInteraction, pressedScale = 0.94f)
+                        .clip(CircleShape)
+                        .background(Palette.CardElevated)
+                        .border(1.dp, Palette.CardBorder, CircleShape)
+                        .dpadFocusRing(CircleShape)
+                        .clickable(
+                            interactionSource = settingsInteraction,
+                            indication = LocalIndication.current,
+                            role = Role.Button,
+                            onClick = onOpenSettings,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Glyphs.Gear,
+                        contentDescription = stringResource(R.string.home_dock_more_settings),
+                        tint = Palette.Text,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    if (hasUpdate) {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 8.dp, end = 8.dp)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Palette.UpdateDot),
+                        )
+                    }
+                }
+            }
         }
 
         if (expanded) {
-            Spacer(Modifier.height(10.dp))
-            Column(
-                modifier = Modifier
+            Spacer(Modifier.height(4.dp))
+            val bodyModifier = if (fillHeight) {
+                Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 220.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                val s = profile.sample
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+            } else {
+                Modifier.fillMaxWidth()
+            }
+            Column(modifier = bodyModifier) {
                 val adbLabel = when (adbAuth.state) {
                     AdbAuthState.APPROVED -> "已连接（已授权）"
                     AdbAuthState.WAITING_APPROVAL -> "待配对（等待确认 ${adbAuth.waitingRemainingSec}s）"
@@ -166,35 +328,39 @@ internal fun HardwareInfoCard(
                     channels.a11yListedEnabled -> "假启用（需重开关）"
                     else -> "未开启"
                 }
+                val hotspotP2pStatus = when (wirelessState?.phase) {
+                    WirelessPhase.WAITING_FOR_SCAN -> "待扫码（蓝牙广播中）"
+                    WirelessPhase.CONNECTING -> "热点/P2P 建链中"
+                    WirelessPhase.PROJECTING -> "投屏数据通道活跃（$bandSummary）"
+                    WirelessPhase.PREPARING -> "正在初始化无线通道"
+                    else -> "空闲（频段策略：$bandSummary）"
+                }
 
-                // 1. 性能画像
+                // 1. 性能画像与系统运行态
                 HardwareGroupHeader("性能画像 · 判档 ${profile.hardwareTier.label}")
                 HardwareKvRow("当前档位", "${profile.effectiveTier.label}（基线 ${profile.hardwareTier.label} · ${profile.source.label} · ${profile.score}分）")
+                HardwareKvRow("车机型号", "${Build.MANUFACTURER} ${Build.MODEL}")
+                HardwareKvRow("系统 / 运行", "Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）· 已运行 ${channels.uptimeLabel.ifBlank { formatUptime(SystemClock.elapsedRealtime()) }}")
                 HardwareKvRow("SoC / 硬件", "${s.socModel.ifBlank { "未知" }} / ${s.hardware.ifBlank { "未知" }}")
                 HardwareKvRow(
                     "CPU / 内存",
-                    "${s.cpuCores}核（最高 ${if (s.maxCpuFreqKhz > 0) "${s.maxCpuFreqKhz / 1000L}MHz" else "未知"}）· ${DeviceProfilePolicy.formatMemoryGb(s.totalMemBytes)}",
+                    "${s.cpuCores}核（最高 ${if (s.maxCpuFreqKhz > 0) "${s.maxCpuFreqKhz / 1000L}MHz" else "未知"}）· $memSummary",
                 )
                 HardwareKvRow("GPU / 硬解", "${s.gpuRenderer.ifBlank { "未知" }} · 1080p AVC ${if (s.hasHardware1080pAvc) "支持" else "不支持"}")
+                HardwareKvRow("屏幕 / 投屏", "$screenSummary @ ${s.refreshRateHz.toInt()}Hz · $projSummary")
                 if (profile.memoryPressureTrimmed) {
                     HardwareKvRow("动态降档", "内存紧张临时收紧缓冲与动效，稳定 30s 后自动缓升")
                 }
 
                 Spacer(Modifier.height(6.dp))
-                // 2. 授权与通道状态（第八章 8.2.3）
+                // 2. 授权与通道状态
                 HardwareGroupHeader("授权与通道")
                 HardwareKvRow("本机 ADB", adbLabel)
-                HardwareKvRow("WRITE_SECURE_SETTINGS", if (channels.writeSecureGranted) "已授予（静默写入就绪）" else "未授予（可选一次 pm grant）")
+                HardwareKvRow("WRITE_SECURE_SETTINGS", if (channels.writeSecureGranted) "已授予（看门狗静默写回就绪）" else "未授予（一次性 pm grant 解锁自愈）")
                 HardwareKvRow("方向盘无障碍", a11yLabel)
 
                 Spacer(Modifier.height(6.dp))
-                // 3. 系统
-                HardwareGroupHeader("系统")
-                HardwareKvRow("Android", "Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）")
-                HardwareKvRow("屏幕", "${s.screenWidthPx}×${s.screenHeightPx} @ ${s.refreshRateHz.toInt()}Hz")
-
-                Spacer(Modifier.height(6.dp))
-                // 4. 蓝牙（长按 MAC 切换脱敏/完整值）
+                // 3. 蓝牙（长按 MAC 切换脱敏/完整值）
                 HardwareGroupHeader("蓝牙（长按地址可查看完整值）")
                 HardwareKvRow("适配器", if (channels.btEnabled) "已开启" else "未开启")
                 val displayBtMac = if (channels.btLocalMac.isBlank()) {
@@ -222,8 +388,9 @@ internal fun HardwareInfoCard(
                 HardwareKvRow("已连设备", channels.btConnectedSummary)
 
                 Spacer(Modifier.height(6.dp))
-                // 5. Wi-Fi 与 USB
-                HardwareGroupHeader("Wi-Fi 与 USB")
+                // 4. Wi-Fi、热点/P2P 与 USB
+                HardwareGroupHeader("Wi-Fi、热点/P2P 与 USB")
+                HardwareKvRow("热点 / P2P", hotspotP2pStatus)
                 HardwareKvRow("Wi-Fi 状态", if (channels.wifiEnabled) "已开启${channels.wifiSsid.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()}" else "未开启")
                 HardwareKvRow("Wi-Fi MAC", channels.wifiMacNote)
                 HardwareKvRow("USB 外设", channels.usbSummary)
@@ -237,7 +404,7 @@ private fun HardwareGroupHeader(title: String) {
     Text(
         text = title,
         color = Palette.Accent,
-        fontSize = 11.sp,
+        fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
     )
@@ -252,29 +419,66 @@ private fun HardwareKvRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 1.5.dp),
+            .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Text(
             text = key,
             color = Palette.Muted,
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
             maxLines = 1,
         )
         Text(
             text = value,
             color = Palette.Text2,
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
             fontFamily = FontFamily.Monospace,
             modifier = Modifier.weight(1f),
         )
     }
 }
 
+private fun formatUptime(elapsedMs: Long): String {
+    val totalMin = (elapsedMs / 60_000L).coerceAtLeast(0L)
+    val days = totalMin / (24L * 60L)
+    val hours = (totalMin % (24L * 60L)) / 60L
+    val mins = totalMin % 60L
+    return when {
+        days > 0 -> "${days}天${hours}小时${mins}分"
+        hours > 0 -> "${hours}小时${mins}分"
+        else -> "${mins}分钟"
+    }
+}
+
+@SuppressLint("MissingPermission")
+private fun sampleSummaryMetrics(context: Context, previous: LiveHardwareChannels): LiveHardwareChannels {
+    val app = context.applicationContext
+    val am = app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    val memInfo = ActivityManager.MemoryInfo()
+    val avail = if (am != null && runCatching { am.getMemoryInfo(memInfo) }.isSuccess) memInfo.availMem else previous.availMemBytes
+    val wifi = app.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    @Suppress("DEPRECATION")
+    val freq = runCatching { wifi?.connectionInfo?.frequency ?: 0 }.getOrDefault(0)
+    val activeBand = when {
+        freq >= 4900 -> "5GHz"
+        freq in 2400..2500 -> "2.4GHz"
+        else -> previous.wifiBandActive
+    }
+    return previous.copy(
+        availMemBytes = avail,
+        uptimeLabel = formatUptime(SystemClock.elapsedRealtime()),
+        wifiBandActive = activeBand,
+    )
+}
+
 @SuppressLint("MissingPermission", "DiscouragedPrivateApi")
 private fun sampleLiveChannels(context: Context): LiveHardwareChannels {
     val app = context.applicationContext
+    val am = app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    val memInfo = ActivityManager.MemoryInfo()
+    val availMem = if (am != null && runCatching { am.getMemoryInfo(memInfo) }.isSuccess) memInfo.availMem else 0L
+
     val btAdapter = BluetoothStatus.adapter(app)
     val btEnabled = runCatching { btAdapter?.isEnabled == true }.getOrDefault(false)
     val localBtMac = runCatching { DeviceInfo.systemBluetoothAddress(app).orEmpty() }.getOrDefault("")
@@ -305,8 +509,16 @@ private fun sampleLiveChannels(context: Context): LiveHardwareChannels {
     val wifi = app.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     val wifiOn = runCatching { wifi?.isWifiEnabled == true }.getOrDefault(false)
     @Suppress("DEPRECATION")
-    val rawSsid = runCatching { wifi?.connectionInfo?.ssid }.getOrNull().orEmpty().trim('"')
+    val connInfo = runCatching { wifi?.connectionInfo }.getOrNull()
+    @Suppress("DEPRECATION")
+    val rawSsid = connInfo?.ssid.orEmpty().trim('"')
     val ssid = if (rawSsid.isBlank() || rawSsid == "<unknown ssid>") "" else rawSsid
+    val freq = connInfo?.frequency ?: 0
+    val activeBand = when {
+        freq >= 4900 -> "5GHz"
+        freq in 2400..2500 -> "2.4GHz"
+        else -> ""
+    }
     val wifiMacNote = "Android 6.0+ 系统随机化 MAC（隐私保护）"
 
     val usbMgr = app.getSystemService(Context.USB_SERVICE) as? UsbManager
@@ -330,11 +542,14 @@ private fun sampleLiveChannels(context: Context): LiveHardwareChannels {
 
     return LiveHardwareChannels(
         loaded = true,
+        availMemBytes = availMem,
+        uptimeLabel = formatUptime(SystemClock.elapsedRealtime()),
         btEnabled = btEnabled,
         btLocalMac = localBtMac,
         btConnectedSummary = connectedBt,
         wifiEnabled = wifiOn,
         wifiSsid = ssid,
+        wifiBandActive = activeBand,
         wifiMacNote = wifiMacNote,
         usbSummary = usbSummary,
         writeSecureGranted = writeSecure,

@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.wireless.AutoHold
@@ -111,10 +112,18 @@ internal fun ColumnScope.WirelessScanContent(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Row(
+                        Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(wirelessPhaseTitle(state), style = UiType.cardTitle(compact), color = Palette.Text)
+                        Text(
+                            wirelessPhaseTitle(state),
+                            style = UiType.cardTitle(compact),
+                            color = Palette.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
                         StatusBadge(stringResource(R.string.home_badge_scanning), BadgeTone.ACCENT)
                     }
                     Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
@@ -141,6 +150,9 @@ internal fun ColumnScope.WirelessScanContent(
                         style = UiType.cardTitle(compact),
                         color = Palette.Text,
                         textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     StatusBadge(stringResource(R.string.home_badge_scanning), BadgeTone.ACCENT)
                 }
@@ -178,7 +190,7 @@ private fun ScanStepGuide() {
             .background(Palette.CardElevated)
             .topEdgeSheen(Dimens.SubCardRadius)
             .border(1.dp, Palette.CardBorder, shape)
-            .padding(horizontal = 18.dp, vertical = if (compact) 12.dp else 16.dp),
+            .padding(horizontal = 14.dp, vertical = if (compact) 10.dp else 12.dp),
     ) {
         ScanStepRow(
             number = "1",
@@ -206,12 +218,12 @@ private fun ScanStepRow(number: String, title: String, desc: String, showConnect
     val compact = LocalCompact.current
     Row(
         Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 Modifier
-                    .size(if (compact) 22.dp else 24.dp)
+                    .size(if (compact) 18.dp else 20.dp)
                     .clip(CircleShape)
                     .background(Palette.Tint),
                 contentAlignment = Alignment.Center,
@@ -226,9 +238,9 @@ private fun ScanStepRow(number: String, title: String, desc: String, showConnect
             if (showConnector) {
                 Box(
                     Modifier
-                        .padding(vertical = 3.dp)
+                        .padding(vertical = 2.dp)
                         .width(1.dp)
-                        .height(if (compact) 20.dp else 26.dp)
+                        .height(if (compact) 14.dp else 18.dp)
                         .background(Palette.Divider),
                 )
             }
@@ -236,7 +248,7 @@ private fun ScanStepRow(number: String, title: String, desc: String, showConnect
         Column(
             Modifier
                 .weight(1f)
-                .padding(bottom = if (showConnector) (if (compact) 8.dp else 12.dp) else 0.dp),
+                .padding(bottom = if (showConnector) (if (compact) 6.dp else 8.dp) else 0.dp),
         ) {
             Text(
                 title,
@@ -268,8 +280,8 @@ private fun StopButton(state: WirelessUiState, actions: WirelessActions, modifie
 /** 二维码（同心圆弧包角取景框）与下方等宽连接码。严格遵循 [QrPinLayout] 尺寸预算。 */
 @Composable
 private fun QrAndPin(qr: String, pin: String?, size: QrPinSize) {
-    val qrCorner = 16.dp
-    val qrPad = 8.dp
+    val qrCorner = 12.dp
+    val qrPad = 6.dp
     val qrShape = RoundedCornerShape(qrCorner)
     val bracketColor = Palette.Accent.copy(alpha = 0.72f)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -378,8 +390,8 @@ private fun ScanMetaLines(state: WirelessUiState) {
     state.notice?.let { Line(wirelessNoticeText(it), Palette.Warn) }
 }
 
-/** 二维码外面补的白边占边长的比例（约 2 个模块）。 */
-private const val QR_EXTRA_QUIET = 0.04f
+/** 二维码外面补的白边占边长的比例（收紧留白同时保证可扫静区）。 */
+private const val QR_EXTRA_QUIET = 0.03f
 
 /** 无线连接中（没有二维码时）的正文：现在在做什么，连接码（手机连上蓝牙、还没认证完时还留着），要注意的事。 */
 @Composable

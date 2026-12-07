@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 车机功能授权检测向导（HeadUnitAuthDialog）与本机 ADB 保活 / 蓝牙哨兵（AdbAuthBannerAndSettings） -->
+    <string name="auth_dialog_title">车机功能授权检测</string>
+    <string name="auth_action_grant_all_runtime">一键授权常规权限</string>
+    <string name="auth_action_ready_start">核心已就绪，开始使用</string>
+    <string name="auth_action_later">稍后设置</string>
+    <string name="auth_action_open_settings">去开启</string>
+    <string name="auth_action_reopen">去重开</string>
+    <string name="auth_action_grant">去授权</string>
+    <string name="auth_action_adb_pair">一键配对</string>
+    <string name="auth_action_adb_reprompt">重新弹窗</string>
+    <string name="auth_action_adb_rekey">重配钥匙</string>
+    <string name="auth_action_copy_cmd">复制命令</string>
+    <string name="auth_action_adb_grant_and_copy">ADB 授予 / 复制</string>
+
+    <string name="auth_badge_granted">已授权</string>
+    <string name="auth_badge_needs_rebind">需重开</string>
+    <string name="auth_badge_optional">可选</string>
+    <string name="auth_badge_missing">未授权</string>
+    <string name="auth_badge_waiting">等待确认（%1$ds）</string>
+
+    <string name="auth_summary_all_granted">全部 %1$d 项核心与增强功能均已授权</string>
+    <string name="auth_summary_required_granted">核心 %1$d 项均已授权 · 可选增强项可按需配置</string>
+    <string name="auth_summary_missing">核心已授权 %1$d / %2$d 项 · 还有 %3$d 项未授权</string>
+    <string name="auth_summary_desc_ready">无线连接、通话语音、GPS 转发、方向盘按键与后台弹出均已就绪；一次人工授权后由看门狗自动守护。</string>
+    <string name="auth_summary_desc_missing">全部核心项授权后可获得完整车机体验；Android 安全边界下需首次人工确认一次，完成后由看门狗持续自动守护。</string>
+    <string name="auth_chain_ready_toast">WRITE_SECURE_SETTINGS 与方向盘无障碍已连通，授权链路全部就绪</string>
+    <string name="auth_adb_not_ready_toast">本机 ADB 服务未就绪</string>
+    <string name="auth_adb_pair_started_toast">已发起本机 ADB 配对，请在车机弹窗勾选「一律允许」</string>
+    <string name="auth_copy_cmd_toast">已复制命令，在电脑终端执行一次即可永久生效</string>
+    <string name="auth_adb_granted_toast">已通过本机 ADB 授予 WRITE_SECURE_SETTINGS，正在验证无障碍自动绑定…</string>
+
+    <string name="auth_setting_row_title">车机功能授权检测</string>
+    <string name="auth_setting_row_all_ok">全部 %1$d 项核心与增强功能均已授权，完整体验已就绪</string>
+    <string name="auth_setting_row_req_ok">核心 %1$d 项均已授权（另有可选 ADB/增强项可按需配置）</string>
+    <string name="auth_setting_row_missing">核心已授权 %1$d / %2$d 项，还有 %3$d 项未授权（全部授权解锁完整体验）</string>
+    <string name="auth_setting_row_view">查看清单</string>
+    <string name="auth_setting_row_check">立即检测授权</string>
+
+    <!-- 本机网络 ADB 授权横幅与设置分组 -->
+    <string name="adb_settings_group_title">本机 ADB 保活与蓝牙唤醒哨兵</string>
+    <string name="adb_banner_approved_toast">本机网络 ADB 授权已通过，高德避让、权限看门狗与蓝牙哨兵已就绪</string>
+    <string name="adb_banner_waiting_title">车机屏幕正在等待 ADB 授权确认（剩余 %1$d 秒）</string>
+    <string name="adb_banner_stale_title">检测到应用重装或包名变更，旧 ADB 钥匙已失效</string>
+    <string name="adb_banner_expiry_title">车机 ADB 钥匙即将满 7 天复核期（第 %1$d 天）</string>
+    <string name="adb_banner_waiting_desc">若车机系统弹窗被遮挡或错过，可点下方「重新弹窗」或「重配钥匙」重发；60 秒未确认将自动重配钥匙重发。</string>
+    <string name="adb_banner_stale_desc">点击「重配钥匙」生成全新 RSA 钥匙并重新授权，即可恢复高德避让、仪表歌名、看门狗自愈与蓝牙唤醒哨兵。</string>
+    <string name="adb_banner_expiry_desc">CarO 已每 24 小时自动发送轻量保活心跳；若车机 ROM 强制 7 天绝对过期，可点「重配钥匙」提前续签。</string>
+
+    <string name="adb_state_approved">已授权</string>
+    <string name="adb_state_waiting">等待确认（%1$ds）</string>
+    <string name="adb_state_stale">钥匙已失效</string>
+    <string name="adb_state_not_approved">未授权</string>
+    <string name="adb_state_off">ADB 未开启</string>
+    <string name="adb_state_unknown">未检测</string>
+
+    <string name="adb_section_title">本机网络 ADB 授权与 7 天保活</string>
+    <string name="adb_section_default_desc">用于静默控制高德避让、仪表歌名、权限看门狗自愈与蓝牙唤醒哨兵。</string>
+    <string name="adb_keepalive_last">上次保活心跳：%1$s（%2$s）</string>
+    <string name="adb_keepalive_ok">正常</string>
+    <string name="adb_keepalive_fail">失败</string>
+    <string name="adb_keepalive_days">" · 已连续运行第 %1$d 天"</string>
+    <string name="adb_keepalive_default">每 24 小时自动发送一次极轻量保活心跳（&lt;100ms），持续刷新车机 ADB 7 天授权滚动窗口。</string>
+    <string name="adb_keepalive_fingerprint">" · 钥匙指纹 %1$s"</string>
+    <string name="adb_action_authorize">一键 ADB 授权</string>
+    <string name="adb_action_keepalive_now">立即保活心跳</string>
+
+    <string name="adb_sentinel_title">蓝牙唤醒哨兵（防划掉自动拉活）</string>
+    <string name="adb_sentinel_badge_checking">检查中…</string>
+    <string name="adb_sentinel_badge_running">运行中 PID %1$d</string>
+    <string name="adb_sentinel_badge_stopped">未注入</string>
+    <string name="adb_sentinel_last_injected">上次注入：%1$s · 白名单 %2$d 台手机</string>
+    <string name="adb_sentinel_not_injected">尚未注入（授权通过或投屏成功后会自动注入）</string>
+    <string name="adb_sentinel_default_desc">通过本机 ADB 注入轻量守护进程，即使 CarO 被从最近任务划掉，手机连上车机蓝牙也会自动拉起 CarO 并同步补授看门狗权限。</string>
+    <string name="adb_sentinel_boundary_desc">边界说明：哨兵随车机断电自动结束，重启后的唤醒由「开机自动打开」或蓝牙监听覆盖；若车机重启前曾手动划掉 CarO，重启后打开一次 CarO 即可重新注入哨兵。</string>
+    <string name="adb_sentinel_action_inject">手动重新注入</string>
+    <string name="adb_sentinel_action_injecting">注入中…</string>
+    <string name="adb_sentinel_action_refresh">刷新状态</string>
+</resources>

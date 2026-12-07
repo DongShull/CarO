@@ -16,24 +16,26 @@ internal data class QrPinSize(val qr: Float, val pinBox: Float, val pinGap: Floa
 /**
  * 按可用的宽高算二维码和连接码画多大。纯逻辑，有单元测试。
  *
- * 规则：二维码有个看着舒服的下限，空间够时先保住它，剩下的才给连接码；再挤就把连接码缩到最小，
- * 还放不下就不显示连接码（连接码已经在二维码里，扫码不用手输），二维码永远完整。二维码有上限，
- * 太大会把连接码挤掉。连接码一整行不能比可用宽度还宽，放不下时左右间距按方框大小等比缩。
+ * 规则（0.3.51 改进 5 紧凑化）：
+ * - 等待扫码场景下**先保连接码目标尺寸**（130dp 级，与认证页观感一致），剩余空间再给二维码（[MIN_QR]～[MAX_QR]）；
+ * - 高度偏紧时保住二维码舒适下限 [MIN_QR]，再挤就把连接码缩到 [MIN_PIN]；
+ * - 还放不下就不显示连接码（连接码已在二维码内），二维码永远完整不小于 [FLOOR_QR]。
+ * - 连接码一整行不能比可用宽度还宽，放不下时左右间距按方框大小等比缩。
  */
 internal object QrPinLayout {
-    const val MAX_QR = 260f
+    const val MAX_QR = 210f
     const val MIN_QR = 110f
     const val FLOOR_QR = 72f
-    const val PIN_BOX = 100f
-    const val PIN_BOX_COMPACT = 56f
+    const val PIN_BOX = 130f
+    const val PIN_BOX_COMPACT = 64f
     const val MIN_PIN = 32f
     const val PIN_GAP = 16f
     const val PIN_GAP_RATIO = 0.16f
-    const val PIN_TOP = 47f
+    const val PIN_TOP = 16f
     const val PIN_TOP_COMPACT = 12f
 
     /** 二维码上下各留的空。 */
-    const val QR_MARGIN = 8f
+    const val QR_MARGIN = 6f
 
     /**
      * 二维码 + 连接码一起放进 [width] × [height]。[digits] 为 0 表示没有连接码，二维码独占。
@@ -51,8 +53,12 @@ internal object QrPinLayout {
         if (target < MIN_PIN) {
             // 一行放不下连接码：不显示，二维码用全部空间
             qr = h - margins
+        } else if (h - pinTop - target - margins >= MIN_QR) {
+            // 优先保住完整目标连接码尺寸，剩余高度全部给二维码（封顶 MAX_QR）
+            pin = target
+            qr = h - pinTop - pin - margins
         } else if (h - pinTop - MIN_PIN - margins >= MIN_QR) {
-            // 空间够：先保二维码的舒适下限，剩下的才给连接码
+            // 高度中等：保住二维码舒适下限 MIN_QR，其余全给连接码
             val roomForPin = h - MIN_QR - margins - pinTop
             pin = max(MIN_PIN, min(target, roomForPin))
             qr = h - pinTop - pin - margins

@@ -358,7 +358,6 @@ private fun HomeTopBar(
                 isAnyProjectionActive = isSessionActive,
                 compactActions = compactActions,
             )
-            HostNetworkBadge()
             ThemeToggle()
             TopBarButton(
                 text = stringResource(R.string.action_settings),
