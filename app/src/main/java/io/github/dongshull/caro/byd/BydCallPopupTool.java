@@ -115,6 +115,7 @@ public final class BydCallPopupTool {
         return new PackageOps(system.createPackageContext("com.android.shell", 0));
     }
 
+    @TargetApi(Build.VERSION_CODES.Q)
     private void run() throws Exception {
         lease = new BydCallPopupLease(createPackageOps(), SystemClock::elapsedRealtime, this::report);
         Runnable restore = () -> {
