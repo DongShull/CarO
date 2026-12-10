@@ -361,6 +361,7 @@ private fun wirelessStepIndex(state: WirelessUiState): Int = when (state.phase) 
         -> 1
         WirelessStep.WAITING_PROJECTION,
         WirelessStep.NEGOTIATING_PROJECTION,
+        WirelessStep.WAITING_FIRST_FRAME,
         -> 2
     }
     else -> -1

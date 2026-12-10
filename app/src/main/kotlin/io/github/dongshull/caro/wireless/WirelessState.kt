@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import io.github.dongshull.caro.connection.ConnectionReducer
 import io.github.dongshull.caro.connection.ConnectionSignal
 import io.github.dongshull.caro.connection.ConnectionUiState
+import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.core.auth.AuthMode
 import io.github.dongshull.caro.core.session.SessionEvent
 import io.github.dongshull.caro.core.session.WirelessEndReason
@@ -53,6 +54,7 @@ enum class WirelessStep {
     DEVICE_SESSION,
     WAITING_PROJECTION,
     NEGOTIATING_PROJECTION,
+    WAITING_FIRST_FRAME,
 }
 
 /** 一次无线连接为什么结束。 */
@@ -316,7 +318,11 @@ object WirelessReducer {
         } else {
             state.projection
         }
-        val next = state.copy(projection = projection)
+        val next = state.copy(
+            projection = if (event is SessionEvent.VideoNegotiated && !state.projection.firstFrame) {
+                projection.copy(phase = Phase.CONNECTING)
+            } else projection,
+        )
         return when (event) {
             is SessionEvent.AuthStarted -> connecting(
                 next,
@@ -328,7 +334,8 @@ object WirelessReducer {
             is SessionEvent.ControlHandshakeCompleted -> connecting(next, WirelessStep.DEVICE_SESSION)
             is SessionEvent.DeviceSessionReady -> connecting(next, WirelessStep.WAITING_PROJECTION)
             is SessionEvent.ProjectionRequested -> connecting(next, WirelessStep.NEGOTIATING_PROJECTION)
-            is SessionEvent.VideoNegotiated, is SessionEvent.VideoStarted -> next.copy(phase = WirelessPhase.PROJECTING, step = null)
+            is SessionEvent.VideoNegotiated -> if (state.projection.firstFrame) next else connecting(next, WirelessStep.WAITING_FIRST_FRAME)
+            is SessionEvent.VideoStarted -> next.copy(phase = WirelessPhase.PROJECTING, step = null)
             // 回控就绪等只影响投屏段；诊断不改阶段；监听开好、显示连接码、有线的结束在无线里不会出现。
             else -> next
         }

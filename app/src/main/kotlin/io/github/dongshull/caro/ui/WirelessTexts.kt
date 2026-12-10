@@ -72,6 +72,7 @@ private fun stepHint(step: WirelessStep, direct: Boolean): Int = when (step) {
     WirelessStep.DEVICE_SESSION -> R.string.wireless_hint_device_session
     WirelessStep.WAITING_PROJECTION -> R.string.wireless_hint_waiting_projection
     WirelessStep.NEGOTIATING_PROJECTION -> R.string.wireless_hint_negotiating_projection
+    WirelessStep.WAITING_FIRST_FRAME -> R.string.wireless_hint_waiting_first_frame
 }
 
 @Composable
