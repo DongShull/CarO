@@ -94,7 +94,7 @@
 
 ## 问题反馈
 
-如遇到异常，请先在应用内打开 **「设置 → 诊断 → 实时日志 → 导出」**（Android 10+ 位于 `下载/CarO/`，更早系统位于应用外部私有目录，已自动遮蔽完整设备地址且不含密钥），随后在 [Issues](https://github.com/DongShull/CarO/issues) 中说明设备系统版本、操作步骤并附上日志。
+如遇到异常，可在 **「设置 → 车机工具 → 诊断」** 点「一键上报」，发送当前运行段的脱敏日志并保存本地副本。车机没有网络时，可连接手机热点再重试。也可点「导出到本地」，再到 [Issues](https://github.com/DongShull/CarO/issues) 描述操作步骤并附上脱敏日志。
 
 安全原则与隐私边界详见 [SECURITY.md](SECURITY.md)。
 
@@ -110,6 +110,7 @@
 
 构建产物位于 `app/build/outputs/apk/debug/`，模块划分与设计说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
+- 诊断上报使用环境变量 `CARO_REPORT_TOKEN` 注入专用小号令牌。GitHub Actions 使用同名仓库 Secret。默认目标为 `Car_O/caro-diagnostics`，可用 `-Pcaro.reportOwner` 和 `-Pcaro.reportRepo` 指定仓库，或用 `-Pcaro.reportEnabled=false` 构建离线包。
 - 本公开源码库不包含任何私有连接参数文件；开发者如需自行调试完整互联流程，请参考 [docs/identity.example.json](docs/identity.example.json) 自行准备本地配置文件并在构建环境中指定路径。
 - 欢迎符合本仓库开源规范与 [GPL-3.0](LICENSE) 协议的改进建议与 Pull Request（请勿提交任何反编译代码、私有密钥或真实设备抓包数据）。
 

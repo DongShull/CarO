@@ -259,6 +259,14 @@ class AppSettings(context: Context) {
             }
         }
 
+    var diagnosticsReportingEnabled: Boolean
+        get() = prefs.getBoolean("diagnostics_reporting_enabled", true)
+        set(value) = prefs.edit { putBoolean("diagnostics_reporting_enabled", value) }
+
+    var showAdvancedSettings: Boolean
+        get() = prefs.getBoolean("show_advanced_settings", false)
+        set(value) = prefs.edit { putBoolean("show_advanced_settings", value) }
+
     companion object {
         const val THEME_AUTO = 0
         const val THEME_LIGHT = 1

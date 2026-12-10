@@ -213,13 +213,7 @@ internal object DiagnosticsLogPipeline {
      */
     fun redactSensitive(text: String): String {
         var out = DiagnosticsReport.redact(text)
-        out = SSID_FIELD.replace(out) { m -> "${m.groupValues[1]}<已脱敏>${m.groupValues[3]}" }
-        out = SECRET_FIELD.replace(out) { m -> "${m.groupValues[1]}<已脱敏>${m.groupValues[3]}" }
-        out = LONG_HEX_FIELD.replace(out) { m ->
-            val v = m.groupValues[2]
-            val masked = if (v.length >= 10) "${v.take(4)}****${v.takeLast(4)}" else "****"
-            "${m.groupValues[1]}$masked${m.groupValues[3]}"
-        }
+        out = PRIVATE_FIELD.replace(out) { match -> "${match.groupValues[1]}${match.groupValues[2]}<已脱敏>" }
         out = SHARE_TOKEN_URL.replace(out) { m -> "${m.groupValues[1]}<已脱敏>" }
         out = IPV4.replace(out) { m ->
             val ip = m.value
@@ -637,9 +631,10 @@ internal object DiagnosticsLogPipeline {
     private val AIRPLAY_TX = Regex("""airplay tx status=(\d+)\s+cseq=(\d+)""", RegexOption.IGNORE_CASE)
     private val CARPLAY_STAGE = Regex("""stage=CarPlayStatus\$?([A-Za-z0-9_]+)""")
 
-    private val SSID_FIELD = Regex("""((?:SSID|ssid)\s*[:=]\s*"?)([^"\s,;，）)]+)("?)""")
-    private val SECRET_FIELD = Regex("""((?:passphrase|password|passwd|psk|secret|密码)\s*[:=：]\s*"?)([^"\s,;，）)]+)("?)""", RegexOption.IGNORE_CASE)
-    private val LONG_HEX_FIELD = Regex("""((?:publicKey|usbTransportIdentifier|usbIdentifier|serialNumber|deviceId|token)\s*[:=：]\s*"?)([0-9A-Za-z_-]{12,})("?)""", RegexOption.IGNORE_CASE)
+    private val PRIVATE_FIELD = Regex(
+        """(\b(?:ssid|access_token|accessToken|apiKey|passphrase|password|passwd|psk|secret|publicKey|privateKey|usbTransportIdentifier|usbIdentifier|serialNumber|serial|deviceId|token)|密码|序列号|密钥)(["']?\s*[:=：]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,;，；\r\n]+?(?=\s+(?:[A-Za-z][A-Za-z0-9_-]*|密码|序列号|密钥)\s*[:=：]|[,;，；]|$))""",
+        RegexOption.IGNORE_CASE,
+    )
     private val SHARE_TOKEN_URL = Regex("""(/d/)[0-9a-fA-F]{16,}""")
     private val IPV4 = Regex("""(?<![0-9.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![0-9.])""")
     private val IPV6 = Regex("""(?<![0-9A-Fa-f:])(?:fe80|fc[0-9a-fA-F]{2}|fd[0-9a-fA-F]{2}|2[0-9a-fA-F]{3})::[0-9A-Fa-f:]+(?![0-9A-Fa-f:])""", RegexOption.IGNORE_CASE)

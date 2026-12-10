@@ -62,13 +62,11 @@ import io.github.dongshull.caro.startup.HeadUnitAuthChecker
 import io.github.dongshull.caro.startup.HeadUnitAuthItem
 import io.github.dongshull.caro.update.AppUpdater
 import io.github.dongshull.caro.wifi.AdbSwitchResult
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * 首次启动及设置页可随时复检的「车机功能授权检测」引导弹窗（0.3.51 改进 1 / 2 / 4 / 7）：
  * - 核心权限 + 安装未知应用（比亚迪自动放行）+ 本机无线 ADB 一次配对 + `WRITE_SECURE_SETTINGS` 命令复制/本机 ADB 自授；
- * - 检测到 `WRITE_SECURE_SETTINGS` 授予后自动校验并立即尝试静默写回无障碍列表，监听 `CaroWheelKeyService.connected` 反馈「授权链路全部就绪」；
+ * - 无障碍服务以真实绑定状态为准，车主在系统设置页确认开启；
  * - 全部 UI 文案统一走 `strings_auth.xml` 资源体系，退出时移交全权限看门狗长期守护。
  */
 @Composable
@@ -78,12 +76,10 @@ internal fun HeadUnitAuthDialog(
     val context = LocalContext.current
     val compact = LocalCompact.current
     val app = context.applicationContext as? CaroApp
-    val a11yConnected by CaroWheelKeyService.connected.collectAsState()
+    val accessibilityState = rememberAccessibilityBindState()
     val adbAuth by (app?.localAdbManager?.authSnapshot?.collectAsState()
         ?: remember { mutableStateOf(AdbAuthSnapshot()) })
     var refreshTick by remember { mutableIntStateOf(0) }
-    var selfWriteVerified by remember { mutableStateOf(false) }
-    var chainReadyToastShown by remember { mutableStateOf(false) }
     var showA11yManualGuide by remember { mutableStateOf(false) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
@@ -96,6 +92,7 @@ internal fun HeadUnitAuthDialog(
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
 
+    var showPermissionSettings by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
@@ -104,35 +101,15 @@ internal fun HeadUnitAuthDialog(
             Log.i("CarO-AuthGuide", "授权引导有未允许项：${denied.joinToString("、") { it.substringAfterLast('.') }}")
         }
         refreshTick++
+        showPermissionSettings = results.isEmpty() || denied.isNotEmpty()
+        if (showPermissionSettings) {
+            Toast.makeText(context, "未授予的权限可在系统应用详情中开启", Toast.LENGTH_LONG).show()
+        }
     }
 
-    val report = remember(context, a11yConnected, adbAuth.state, refreshTick) {
+    val report = remember(context, accessibilityState, adbAuth.state, refreshTick) {
         HeadUnitAuthChecker.inspect(context, adbStateOverride = adbAuth.state)
     }
-    val writeSecureGranted = remember(context, refreshTick) {
-        ContextCompat.checkSelfPermission(
-            context.applicationContext,
-            Manifest.permission.WRITE_SECURE_SETTINGS,
-        ) == PackageManager.PERMISSION_GRANTED
-    }
-
-    // 改进 1：检测到 WRITE_SECURE_SETTINGS 已授予后立即校验并自写一次无障碍启用列表，监听绑定回调反馈「授权链路全部就绪」。
-    LaunchedEffect(writeSecureGranted, a11yConnected) {
-        if (writeSecureGranted && !a11yConnected && !selfWriteVerified) {
-            selfWriteVerified = true
-            val res = withContext(Dispatchers.IO) {
-                CaroWheelKeyService.trySelfWriteEnabledList(context, "授权向导验证")
-            }
-            if (res == CaroWheelKeyService.SelfWriteResult.WRITTEN) {
-                refreshTick++
-            }
-        }
-        if (writeSecureGranted && a11yConnected && !chainReadyToastShown) {
-            chainReadyToastShown = true
-            Toast.makeText(context, context.getString(R.string.auth_chain_ready_toast), Toast.LENGTH_LONG).show()
-        }
-    }
-
     val noPageTip = stringResource(R.string.settings_boot_no_settings_page)
     val permOpenFailedTip = stringResource(R.string.update_perm_open_failed)
     val locationOpenFailedTip = stringResource(R.string.auth_location_open_failed)
@@ -221,7 +198,6 @@ internal fun HeadUnitAuthDialog(
                                     Manifest.permission.WRITE_SECURE_SETTINGS,
                                 ) == PackageManager.PERMISSION_GRANTED
                                 if (res == AdbSwitchResult.DONE && grantedNow) {
-                                    selfWriteVerified = false
                                     refreshTick++
                                     Toast.makeText(context, context.getString(R.string.auth_adb_granted_toast), Toast.LENGTH_LONG).show()
                                 } else {
@@ -253,6 +229,11 @@ internal fun HeadUnitAuthDialog(
         onDismiss = finishAndHandoff,
         dismissOnClickOutside = false,
         buttons = {
+            if (showPermissionSettings) {
+                ActionButton("打开系统应用权限", onClick = {
+                    openFirstIntent(listOf(BootStart.appDetailsIntent(context)), noPageTip)
+                })
+            }
             if (missingRuntime.isNotEmpty()) {
                 ActionButton(
                     text = stringResource(R.string.auth_action_grant_all_runtime),
@@ -517,7 +498,7 @@ internal fun HeadUnitAuthCheckSettingRow() {
     val context = LocalContext.current
     val compact = LocalCompact.current
     val app = context.applicationContext as? CaroApp
-    val a11yConnected by CaroWheelKeyService.connected.collectAsState()
+    val accessibilityState = rememberAccessibilityBindState()
     val adbAuth by (app?.localAdbManager?.authSnapshot?.collectAsState()
         ?: remember { mutableStateOf(AdbAuthSnapshot()) })
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -532,7 +513,7 @@ internal fun HeadUnitAuthCheckSettingRow() {
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
 
-    val report = remember(context, a11yConnected, adbAuth.state, refreshTick) {
+    val report = remember(context, accessibilityState, adbAuth.state, refreshTick) {
         HeadUnitAuthChecker.inspect(context, adbStateOverride = adbAuth.state)
     }
 

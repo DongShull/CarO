@@ -106,18 +106,6 @@ val giteeMirrorRepo: String = (
         ?: providers.environmentVariable("GITEE_REPO").orNull
     )?.trim()?.takeIf { it.isNotEmpty() } ?: "openhc-releases"
 
-// 可选：扫码取日志手机页内置的在线反馈收集表（飞书多维表格表单 / WPS 表单 / 腾讯文档收集表，仅支持 https://）。
-// 可由 GitHub Actions 参数（-Pcaro.feedbackFormUrl=...）或仓库 Variable CARO_FEEDBACK_FORM_URL 动态注入；留空时不显示该入口。
-val feedbackFormUrl: String = (
-    providers.gradleProperty("caro.feedbackFormUrl").orNull
-        ?: providers.environmentVariable("CARO_FEEDBACK_FORM_URL").orNull
-    )?.trim().orEmpty()
-
-val feedbackFormLabel: String = (
-    providers.gradleProperty("caro.feedbackFormLabel").orNull
-        ?: providers.environmentVariable("CARO_FEEDBACK_FORM_LABEL").orNull
-    )?.trim().orEmpty()
-
 // 可拔插协议扩展列表（与 settings.gradle.kts 保持一致）：留空时仅编译纯净华为 HiCar 核心。
 val enabledExtensions: List<String> = (
     providers.gradleProperty("caro.extensions").orNull
@@ -163,7 +151,6 @@ val buildFeaturesSummary: String = listOf(
     "应用内更新=${if (includeUpdater) "开" else "关(纯离线)"}",
     "开源致谢=${if (includeCreditsPage) "开" else "关"}",
     "Beta共存=${if (betaCoexist) "开" else "关"}",
-    "反馈收集表=${if (feedbackFormUrl.isNotEmpty()) "已配" else "未配"}",
     "扩展协议=${if (enabledExtensions.isEmpty()) "无(纯HiCar)" else enabledExtensions.joinToString(",")}",
 ).joinToString(" · ")
 
@@ -188,6 +175,12 @@ abstract class StripUpdaterManifestTask : DefaultTask() {
     }
 }
 
+val diagnosticsToken = providers.environmentVariable("CARO_REPORT_TOKEN").orElse("").get().trim()
+val diagnosticsOwner = providers.gradleProperty("caro.reportOwner").orElse("Car_O").get()
+val diagnosticsRepo = providers.gradleProperty("caro.reportRepo").orElse("caro-diagnostics").get()
+val diagnosticsEnabled = providers.gradleProperty("caro.reportEnabled").orElse("true").get().toBoolean()
+require(listOf(diagnosticsOwner, diagnosticsRepo).all { it.matches(Regex("[A-Za-z0-9_-]+")) })
+
 android {
     namespace = "io.github.dongshull.caro"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -207,11 +200,13 @@ android {
         buildConfigField("boolean", "INCLUDE_UPDATER", includeUpdater.toString())
         buildConfigField("boolean", "BETA_COEXIST", betaCoexist.toString())
         buildConfigField("String", "UPDATE_REPO", "\"${escapeBuildConfigString(updateRepo)}\"")
+        buildConfigField("boolean", "REPORT_ENABLED", diagnosticsEnabled.toString())
+        buildConfigField("String", "REPORT_TOKEN", "\"${escapeBuildConfigString(if (diagnosticsEnabled) diagnosticsToken else "")}\"")
+        buildConfigField("String", "REPORT_OWNER", "\"$diagnosticsOwner\"")
+        buildConfigField("String", "REPORT_REPO", "\"$diagnosticsRepo\"")
         buildConfigField("String", "UPDATE_PROXY_ORIGIN", "\"${escapeBuildConfigString(updateProxyOrigin)}\"")
         buildConfigField("String", "GITEE_MIRROR_OWNER", "\"${escapeBuildConfigString(giteeMirrorOwner)}\"")
         buildConfigField("String", "GITEE_MIRROR_REPO", "\"${escapeBuildConfigString(giteeMirrorRepo)}\"")
-        buildConfigField("String", "FEEDBACK_FORM_URL", "\"${escapeBuildConfigString(feedbackFormUrl)}\"")
-        buildConfigField("String", "FEEDBACK_FORM_LABEL", "\"${escapeBuildConfigString(feedbackFormLabel)}\"")
         buildConfigField("String", "ENABLED_EXTENSIONS", "\"${escapeBuildConfigString(enabledExtensions.joinToString(","))}\"")
         buildConfigField("boolean", "CARPLAY_MFI_BUNDLED", (carplayAuthDir != null).toString())
         buildConfigField("String", "BUILD_FEATURES", "\"${escapeBuildConfigString(buildFeaturesSummary)}\"")

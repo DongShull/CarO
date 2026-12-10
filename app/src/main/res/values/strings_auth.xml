@@ -34,7 +34,7 @@
     <string name="auth_adb_not_ready_toast">本机 ADB 服务未就绪</string>
     <string name="auth_adb_pair_started_toast">已发起本机 ADB 配对，请在车机弹窗勾选「一律允许」</string>
     <string name="auth_copy_cmd_toast">已复制命令，在电脑终端执行一次即可永久生效</string>
-    <string name="auth_adb_granted_toast">已通过本机 ADB 授予 WRITE_SECURE_SETTINGS，正在验证无障碍自动绑定…</string>
+    <string name="auth_adb_granted_toast">已授予系统设置写入权限。请在无障碍页开启 CarO，并返回确认服务已绑定。</string>
     <string name="auth_location_open_failed">未能直接打开定位设置页，请前往「系统设置 → 位置信息」手动开启定位开关</string>
     <string name="auth_a11y_manual_guide_title">请手动开启无障碍服务</string>
     <string name="auth_a11y_manual_guide_body">本设备固件未开放标准无障碍直达入口，请前往「系统设置 → 通用/设备偏好设置 → 无障碍」，找到「CarO 方向盘按键」并手动开启；若系统中无此菜单，说明本设备已裁剪无障碍模块，不影响正常无线/有线投屏。</string>

@@ -6,7 +6,6 @@ import androidx.compose.ui.res.stringResource
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.AudioPreferences
-import io.github.dongshull.caro.settings.ClarityPreferences
 import io.github.dongshull.caro.settings.MediaKeyPreferences
 import io.github.dongshull.caro.settings.PendingSetting
 import io.github.dongshull.caro.settings.WirelessPreferences
@@ -21,7 +20,7 @@ internal fun pendingSettingsSnapshot(context: Context, settings: AppSettings): M
         when (key) {
             PendingSetting.FPS -> settings.fps.toString()
             PendingSetting.UI_SCALE -> settings.uiScalePercent.toString()
-            PendingSetting.CLARITY -> ClarityPreferences(context).clarity.key
+            PendingSetting.CLARITY -> settings.performanceTierOverride?.name.orEmpty()
             PendingSetting.FULL_SCREEN -> settings.fullScreen.toString()
             PendingSetting.MEDIA_KEYS -> MediaKeyPreferences(context).anyEnabled.toString()
             PendingSetting.BLUETOOTH_ADDRESS -> settings.manualBluetoothAddress.orEmpty()
@@ -44,7 +43,7 @@ internal fun pendingSettingsSnapshot(context: Context, settings: AppSettings): M
 private fun PendingSetting.label(): Int = when (this) {
     PendingSetting.FPS -> R.string.settings_fps
     PendingSetting.UI_SCALE -> R.string.settings_ui_scale
-    PendingSetting.CLARITY -> R.string.settings_clarity
+    PendingSetting.CLARITY -> R.string.settings_perf_tier_title
     PendingSetting.FULL_SCREEN -> R.string.settings_full_screen
     PendingSetting.MEDIA_KEYS -> R.string.settings_media_keys
     PendingSetting.BLUETOOTH_ADDRESS -> R.string.settings_bt

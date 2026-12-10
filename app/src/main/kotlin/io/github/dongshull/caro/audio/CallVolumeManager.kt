@@ -38,7 +38,10 @@ internal class CallVolumeManager(
 
     private var scheduler: ScheduledExecutorService? = null
     private var activeRamp: ScheduledFuture<*>? = null
+    private var rampGeneration = 0L
     private var activeLearnTask: ScheduledFuture<*>? = null
+    private var pendingVolumeStream: Int? = null
+    private var learnGeneration = 0L
 
     @Volatile
     private var inCall = false
@@ -79,156 +82,159 @@ internal class CallVolumeManager(
 
     /** 检测到通话/铃声路音频或通话焦点进入（层 0 通话探测 + 层 3 来电方向渐亮爬升）。 */
     fun onCallEntering(route: AudioRoute, reason: String) {
-        if (closed.get()) return
-        val am = audioManager
-        if (am != null && !callProbeLogged) {
-            callProbeLogged = true
-            val musicVol = safeStreamVolume(am, AudioManager.STREAM_MUSIC)
-            val musicMax = safeStreamMaxVolume(am, AudioManager.STREAM_MUSIC)
-            val callVol = safeStreamVolume(am, AudioManager.STREAM_VOICE_CALL)
-            val callMax = safeStreamMaxVolume(am, AudioManager.STREAM_VOICE_CALL)
-            Log.i(
-                TAG,
-                "[$attemptId] 层0通话流探测（${route.label}/$reason）：音频通道走 ${if (route == AudioRoute.RINGTONE) "STREAM_RING" else "STREAM_VOICE_CALL"}，" +
-                    "当前 STREAM_MUSIC=$musicVol/$musicMax，STREAM_VOICE_CALL=$callVol/$callMax，mode=${am.mode}",
-            )
-        }
         synchronized(lock) {
             if (closed.get()) return
+            val am = audioManager
+            if (am != null && !callProbeLogged) {
+                callProbeLogged = true
+                val musicVol = safeStreamVolume(am, AudioManager.STREAM_MUSIC)
+                val musicMax = safeStreamMaxVolume(am, AudioManager.STREAM_MUSIC)
+                val callVol = safeStreamVolume(am, AudioManager.STREAM_VOICE_CALL)
+                val callMax = safeStreamMaxVolume(am, AudioManager.STREAM_VOICE_CALL)
+                Log.i(
+                    TAG,
+                    "[$attemptId] 层0通话流探测（${route.label}/$reason）：音频通道走 ${if (route == AudioRoute.RINGTONE) "STREAM_RING" else "STREAM_VOICE_CALL"}，" +
+                        "当前 STREAM_MUSIC=$musicVol/$musicMax，STREAM_VOICE_CALL=$callVol/$callMax，mode=${am.mode}",
+                )
+            }
             if (inCall) return
-            // 进入通话前若音乐处于稳态且开启了记忆学习，记录一次当前音乐音量
+            learnPendingVolumeLocked()
             inCall = true
             cancelRampLocked()
-            if (!prefs.callVolumeManageEnabled) return
-        }
-
-        // 来电方向：音乐轻微压低让位 + 新建通话播放器从低增益前快后缓 1000ms 渐亮至 1.0
-        applyPlayerRampGain(AudioUsage.MEDIA, CallVolumePolicy.MEDIA_DUCK_GAIN)
-        applyPlayerRampGain(AudioUsage.CALL, CallVolumePolicy.CALL_ENTRY_INITIAL_GAIN)
-
-        val stepsCount = (CallVolumePolicy.CALL_ENTRY_RAMP_MS / CallVolumePolicy.STEP_INTERVAL_MS).toInt().coerceAtLeast(1)
-        val callMax = if (am != null) safeStreamMaxVolume(am, AudioManager.STREAM_VOICE_CALL) else 0
-        val callStart = if (am != null) safeStreamVolume(am, AudioManager.STREAM_VOICE_CALL) else 0
-        val callTarget = if (callMax > 0) CallVolumePolicy.clampBaseline(prefs.callVolumeBaseline, callMax) else 0
-        val streamSteps = if (am != null && callMax > 0 && callStart < callTarget) {
-            CallVolumePolicy.buildRampSteps(callStart, callTarget, stepsCount, callMax)
-        } else {
-            emptyList()
-        }
-
-        Log.i(
-            TAG,
-            "[$attemptId] 层3通话渐亮启动（$reason）：通话增益 ${"%.2f".format(java.util.Locale.ROOT, CallVolumePolicy.CALL_ENTRY_INITIAL_GAIN)}->1.00" +
-                if (streamSteps.isNotEmpty()) "，STREAM_VOICE_CALL $callStart->$callTarget（${CallVolumePolicy.CALL_ENTRY_RAMP_MS}ms 前快后缓）" else "",
-        )
-
-        var stepIdx = 0
-        var lastWrittenCall = callStart
-        var streamAborted = false
-        ramping = true
-        scheduleRamp {
-            if (closed.get() || !inCall) {
-                finishRampLocked()
-                return@scheduleRamp
+            if (!prefs.callVolumeManageEnabled) {
+                applyCallRampGain(1.0f)
+                applyPlayerRampGain(AudioUsage.MEDIA, 1.0f)
+                return
             }
-            stepIdx++
-            val progress = (stepIdx.toFloat() / stepsCount.toFloat()).coerceIn(0f, 1f)
-            applyPlayerRampGain(AudioUsage.CALL, CallVolumePolicy.callEntryGain(progress))
 
-            if (!streamAborted && am != null && stepIdx <= streamSteps.size) {
-                val actual = safeStreamVolume(am, AudioManager.STREAM_VOICE_CALL)
-                if (stepIdx > 1 && CallVolumePolicy.isManualIntervention(actual, lastWrittenCall)) {
-                    streamAborted = true
-                    Log.i(TAG, "[$attemptId] 检测到通话渐亮期间用户手动调音量（$actual != $lastWrittenCall），立即中止流音量爬升并交还控制权")
-                    applyPlayerRampGain(AudioUsage.CALL, 1.0f)
+            // 来电方向：音乐轻微压低让位 + 新建通话播放器从低增益前快后缓 1000ms 渐亮至 1.0
+            applyPlayerRampGain(AudioUsage.MEDIA, CallVolumePolicy.MEDIA_DUCK_GAIN)
+            applyCallRampGain(CallVolumePolicy.CALL_ENTRY_INITIAL_GAIN)
+
+            val stepsCount = (CallVolumePolicy.CALL_ENTRY_RAMP_MS / CallVolumePolicy.STEP_INTERVAL_MS).toInt().coerceAtLeast(1)
+            val callMax = if (am != null) safeStreamMaxVolume(am, AudioManager.STREAM_VOICE_CALL) else 0
+            val callStart = if (am != null) safeStreamVolume(am, AudioManager.STREAM_VOICE_CALL) else 0
+            val callTarget = if (callMax > 0) CallVolumePolicy.clampBaseline(prefs.callVolumeBaseline, callMax) else 0
+            val streamSteps = if (am != null && callMax > 0 && callStart < callTarget) {
+                CallVolumePolicy.buildRampSteps(callStart, callTarget, stepsCount, callMax)
+            } else {
+                emptyList()
+            }
+
+            Log.i(
+                TAG,
+                "[$attemptId] 层3通话渐亮启动（$reason）：通话增益 ${"%.2f".format(java.util.Locale.ROOT, CallVolumePolicy.CALL_ENTRY_INITIAL_GAIN)}->1.00" +
+                    if (streamSteps.isNotEmpty()) "，STREAM_VOICE_CALL $callStart->$callTarget（${CallVolumePolicy.CALL_ENTRY_RAMP_MS}ms 前快后缓）" else "",
+            )
+
+            var stepIdx = 0
+            var lastWrittenCall = callStart
+            var streamAborted = false
+            ramping = true
+            scheduleRamp {
+                if (closed.get() || !inCall) {
                     finishRampLocked()
                     return@scheduleRamp
                 }
-                val nextVol = streamSteps[stepIdx - 1]
-                if (nextVol != actual && safeSetStreamVolume(am, AudioManager.STREAM_VOICE_CALL, nextVol)) {
-                    lastWrittenCall = nextVol
-                } else {
-                    lastWrittenCall = actual
+                stepIdx++
+                val progress = (stepIdx.toFloat() / stepsCount.toFloat()).coerceIn(0f, 1f)
+                applyCallRampGain(CallVolumePolicy.callEntryGain(progress))
+
+                if (!streamAborted && am != null && stepIdx <= streamSteps.size) {
+                    val actual = safeStreamVolume(am, AudioManager.STREAM_VOICE_CALL)
+                    if (CallVolumePolicy.isManualIntervention(actual, lastWrittenCall)) {
+                        streamAborted = true
+                        Log.i(TAG, "[$attemptId] 检测到通话渐亮期间用户手动调音量（$actual != $lastWrittenCall），立即中止流音量爬升并交还控制权")
+                        applyCallRampGain(1.0f)
+                        finishRampLocked()
+                        return@scheduleRamp
+                    }
+                    val nextVol = streamSteps[stepIdx - 1]
+                    if (nextVol != actual && safeSetStreamVolume(am, AudioManager.STREAM_VOICE_CALL, nextVol)) {
+                        lastWrittenCall = nextVol
+                    } else {
+                        lastWrittenCall = actual
+                    }
                 }
-            }
-            if (stepIdx >= stepsCount) {
-                applyPlayerRampGain(AudioUsage.CALL, 1.0f)
-                finishRampLocked()
+                if (stepIdx >= stepsCount) {
+                    applyCallRampGain(1.0f)
+                    finishRampLocked()
+                }
             }
         }
     }
 
     /** 检测到通话结束/挂断/焦点放弃（层 3 挂断低起点防爆音 + 连续渐进爬升至音乐基线）。 */
     fun onCallEnded(reason: String) {
-        if (closed.get()) return
         synchronized(lock) {
             if (closed.get() || !inCall) return
+            learnPendingVolumeLocked()
             inCall = false
             cancelRampLocked()
             if (!prefs.callVolumeManageEnabled) {
-                applyPlayerRampGain(AudioUsage.CALL, 1.0f)
+                applyCallRampGain(1.0f)
                 applyPlayerRampGain(AudioUsage.MEDIA, 1.0f)
                 return
             }
-        }
 
-        val am = audioManager
-        val musicMax = if (am != null) safeStreamMaxVolume(am, AudioManager.STREAM_MUSIC) else 0
-        val musicTarget = if (musicMax > 0) CallVolumePolicy.clampBaseline(prefs.musicVolumeBaseline, musicMax) else 0
-        val lowStart = if (musicMax > 0) CallVolumePolicy.hangupLowStartVolume(musicTarget, musicMax) else 0
+            val am = audioManager
+            val musicMax = if (am != null) safeStreamMaxVolume(am, AudioManager.STREAM_MUSIC) else 0
+            val musicTarget = if (musicMax > 0) CallVolumePolicy.clampBaseline(prefs.musicVolumeBaseline, musicMax) else 0
+            val lowStart = if (musicMax > 0) CallVolumePolicy.hangupLowStartVolume(musicTarget, musicMax) else 0
 
-        // 1. 挂断瞬间先将媒体流音量落至「音乐基线 - 3」（如 13 -> 10），从数学上杜绝 24 格直灌爆音；
-        //    同时保持音乐播放连续（不归零静音），从柔和增益 0.72 渐升至 1.0。
-        var lastWrittenMusic = lowStart
-        if (am != null && musicMax > 0) {
-            val beforeMusic = safeStreamVolume(am, AudioManager.STREAM_MUSIC)
-            safeSetStreamVolume(am, AudioManager.STREAM_MUSIC, lowStart)
-            lastWrittenMusic = safeStreamVolume(am, AudioManager.STREAM_MUSIC)
-            Log.i(
-                TAG,
-                "[$attemptId] 层3挂断防音爆启动（$reason）：STREAM_MUSIC $beforeMusic -> 低起点 $lowStart，" +
-                    "将在 ${CallVolumePolicy.HANGUP_RAMP_MS}ms 内连续渐进爬升至音乐基线 $musicTarget",
-            )
-        }
-        applyPlayerRampGain(AudioUsage.CALL, 1.0f)
-        applyPlayerRampGain(AudioUsage.MEDIA, CallVolumePolicy.HANGUP_INITIAL_GAIN)
-
-        val stepsCount = (CallVolumePolicy.HANGUP_RAMP_MS / CallVolumePolicy.STEP_INTERVAL_MS).toInt().coerceAtLeast(1)
-        val streamSteps = if (am != null && musicMax > 0 && lastWrittenMusic < musicTarget) {
-            CallVolumePolicy.buildRampSteps(lastWrittenMusic, musicTarget, stepsCount, musicMax)
-        } else {
-            emptyList()
-        }
-
-        var stepIdx = 0
-        ramping = true
-        scheduleRamp {
-            if (closed.get() || inCall) {
-                finishRampLocked()
-                return@scheduleRamp
+            // 1. 挂断瞬间先将媒体流音量落至「音乐基线 - 3」（如 13 -> 10），从数学上杜绝 24 格直灌爆音；
+            //    同时保持音乐播放连续（不归零静音），从柔和增益 0.72 渐升至 1.0。
+            var lastWrittenMusic = lowStart
+            if (am != null && musicMax > 0) {
+                val beforeMusic = safeStreamVolume(am, AudioManager.STREAM_MUSIC)
+                safeSetStreamVolume(am, AudioManager.STREAM_MUSIC, lowStart)
+                lastWrittenMusic = safeStreamVolume(am, AudioManager.STREAM_MUSIC)
+                Log.i(
+                    TAG,
+                    "[$attemptId] 层3挂断防音爆启动（$reason）：STREAM_MUSIC $beforeMusic -> 低起点 $lowStart，" +
+                        "将在 ${CallVolumePolicy.HANGUP_RAMP_MS}ms 内连续渐进爬升至音乐基线 $musicTarget",
+                )
             }
-            stepIdx++
-            val progress = (stepIdx.toFloat() / stepsCount.toFloat()).coerceIn(0f, 1f)
-            applyPlayerRampGain(AudioUsage.MEDIA, CallVolumePolicy.hangupMediaGain(progress))
+            applyCallRampGain(1.0f)
+            applyPlayerRampGain(AudioUsage.MEDIA, CallVolumePolicy.HANGUP_INITIAL_GAIN)
 
-            if (am != null && stepIdx <= streamSteps.size) {
-                val actual = safeStreamVolume(am, AudioManager.STREAM_MUSIC)
-                if (stepIdx > 1 && CallVolumePolicy.isManualIntervention(actual, lastWrittenMusic)) {
-                    Log.i(TAG, "[$attemptId] 检测到挂断回升期间用户手动调音量（$actual != $lastWrittenMusic），立即中止爬升并尊重用户值")
-                    applyPlayerRampGain(AudioUsage.MEDIA, 1.0f)
+            val stepsCount = (CallVolumePolicy.HANGUP_RAMP_MS / CallVolumePolicy.STEP_INTERVAL_MS).toInt().coerceAtLeast(1)
+            val streamSteps = if (am != null && musicMax > 0 && lastWrittenMusic < musicTarget) {
+                CallVolumePolicy.buildRampSteps(lastWrittenMusic, musicTarget, stepsCount, musicMax)
+            } else {
+                emptyList()
+            }
+
+            var stepIdx = 0
+            ramping = true
+            scheduleRamp {
+                if (closed.get() || inCall) {
                     finishRampLocked()
                     return@scheduleRamp
                 }
-                val nextVol = streamSteps[stepIdx - 1]
-                if (nextVol != actual && safeSetStreamVolume(am, AudioManager.STREAM_MUSIC, nextVol)) {
-                    lastWrittenMusic = nextVol
-                } else {
-                    lastWrittenMusic = actual
+                stepIdx++
+                val progress = (stepIdx.toFloat() / stepsCount.toFloat()).coerceIn(0f, 1f)
+                applyPlayerRampGain(AudioUsage.MEDIA, CallVolumePolicy.hangupMediaGain(progress))
+
+                if (am != null && stepIdx <= streamSteps.size) {
+                    val actual = safeStreamVolume(am, AudioManager.STREAM_MUSIC)
+                    if (CallVolumePolicy.isManualIntervention(actual, lastWrittenMusic)) {
+                        Log.i(TAG, "[$attemptId] 检测到挂断回升期间用户手动调音量（$actual != $lastWrittenMusic），立即中止爬升并尊重用户值")
+                        applyPlayerRampGain(AudioUsage.MEDIA, 1.0f)
+                        finishRampLocked()
+                        return@scheduleRamp
+                    }
+                    val nextVol = streamSteps[stepIdx - 1]
+                    if (nextVol != actual && safeSetStreamVolume(am, AudioManager.STREAM_MUSIC, nextVol)) {
+                        lastWrittenMusic = nextVol
+                    } else {
+                        lastWrittenMusic = actual
+                    }
                 }
-            }
-            if (stepIdx >= stepsCount) {
-                applyPlayerRampGain(AudioUsage.MEDIA, 1.0f)
-                finishRampLocked()
+                if (stepIdx >= stepsCount) {
+                    applyPlayerRampGain(AudioUsage.MEDIA, 1.0f)
+                    finishRampLocked()
+                }
             }
         }
     }
@@ -236,42 +242,27 @@ internal class CallVolumeManager(
     /**
      * 用户按下车机/方向盘音量键时由 `MainActivity` 通知：
      * 1. 若正处于双向爬升中，立即中止爬升并交还满增益控制权；
-     * 2. 若开启「记住我手动调节的值」，延迟 600ms 待系统完成步进后将最新格数回写对应基线。
+     * 2. 延迟 600ms 待系统完成步进后将最新格数回写对应基线。
      */
-    fun onUserVolumeKeyPressed() {
-        if (closed.get()) return
-        val wasRamping: Boolean
-        synchronized(lock) {
-            wasRamping = ramping
-            if (wasRamping) {
-                cancelRampLocked()
-            }
-        }
-        if (wasRamping) {
-            applyPlayerRampGain(AudioUsage.CALL, 1.0f)
-            applyPlayerRampGain(AudioUsage.MEDIA, 1.0f)
-            Log.i(TAG, "[$attemptId] 收到用户音量键操作，已立即中止自动爬升并交还音量控制权")
-        }
-        if (!prefs.callVolumeManageEnabled || !prefs.rememberManualVolume) return
-        val am = audioManager ?: return
+    fun onUserVolumeKeyPressed(learnVolume: Boolean) {
         synchronized(lock) {
             if (closed.get()) return
+            val wasRamping = ramping
+            if (wasRamping) cancelRampLocked()
+            if (wasRamping) {
+                applyCallRampGain(1.0f)
+                applyPlayerRampGain(AudioUsage.MEDIA, 1.0f)
+                Log.i(TAG, "[$attemptId] 收到用户音量键操作，已立即中止自动爬升并交还音量控制权")
+            }
+            if (!learnVolume || !prefs.callVolumeManageEnabled || audioManager == null) return
             activeLearnTask?.cancel(false)
+            val stream = if (inCall) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
+            pendingVolumeStream = stream
+            val generation = ++learnGeneration
             activeLearnTask = ensureSchedulerLocked().schedule(
                 {
-                    if (closed.get() || ramping) return@schedule
-                    if (inCall) {
-                        val v = safeStreamVolume(am, AudioManager.STREAM_VOICE_CALL)
-                        if (v != prefs.callVolumeBaseline) {
-                            prefs.callVolumeBaseline = v
-                            Log.i(TAG, "[$attemptId] 层2学习用户手动通话音量 -> 更新通话基线为 $v")
-                        }
-                    } else {
-                        val v = safeStreamVolume(am, AudioManager.STREAM_MUSIC)
-                        if (v != prefs.musicVolumeBaseline) {
-                            prefs.musicVolumeBaseline = v
-                            Log.i(TAG, "[$attemptId] 层2学习用户手动音乐音量 -> 更新音乐基线为 $v")
-                        }
+                    synchronized(lock) {
+                        if (!closed.get() && generation == learnGeneration) learnPendingVolumeLocked()
                     }
                 },
                 LEARN_DEBOUNCE_MS,
@@ -280,12 +271,32 @@ internal class CallVolumeManager(
         }
     }
 
+    private fun learnPendingVolumeLocked() {
+        learnGeneration++
+        activeLearnTask?.cancel(false)
+        activeLearnTask = null
+        val stream = pendingVolumeStream ?: return
+        pendingVolumeStream = null
+        if (ramping || !prefs.callVolumeManageEnabled) return
+        val am = audioManager ?: return
+        val volume = safeStreamVolume(am, stream)
+        when (stream) {
+            AudioManager.STREAM_VOICE_CALL -> prefs.callVolumeBaseline = volume
+            AudioManager.STREAM_MUSIC -> prefs.musicVolumeBaseline = volume
+        }
+    }
+
     /** 新建通话播放器时返回当前应继承的爬升增益，避免爬升中途新建音轨瞬跳满音。 */
     fun currentGainFor(usage: AudioUsage): Float = when {
         !prefs.callVolumeManageEnabled -> 1.0f
         usage == AudioUsage.MEDIA && inCall -> CallVolumePolicy.MEDIA_DUCK_GAIN
-        usage == AudioUsage.CALL && inCall && ramping -> CallVolumePolicy.CALL_ENTRY_INITIAL_GAIN
+        (usage == AudioUsage.CALL || usage == AudioUsage.RINGTONE) && inCall && ramping -> CallVolumePolicy.CALL_ENTRY_INITIAL_GAIN
         else -> 1.0f
+    }
+
+    private fun applyCallRampGain(gain: Float) {
+        applyPlayerRampGain(AudioUsage.CALL, gain)
+        applyPlayerRampGain(AudioUsage.RINGTONE, gain)
     }
 
     override fun close() {
@@ -294,35 +305,35 @@ internal class CallVolumeManager(
             cancelRampLocked()
             activeLearnTask?.cancel(false)
             activeLearnTask = null
+            pendingVolumeStream = null
             scheduler?.shutdownNow()
             scheduler = null
         }
     }
 
     private fun scheduleRamp(stepAction: () -> Unit) {
-        synchronized(lock) {
-            if (closed.get()) return
-            activeRamp?.cancel(false)
-            activeRamp = ensureSchedulerLocked().scheduleAtFixedRate(
-                {
-                    if (!closed.get()) runCatching { stepAction() }
-                },
-                CallVolumePolicy.STEP_INTERVAL_MS,
-                CallVolumePolicy.STEP_INTERVAL_MS,
-                TimeUnit.MILLISECONDS,
-            )
-        }
+        val generation = rampGeneration
+        activeRamp = ensureSchedulerLocked().scheduleAtFixedRate(
+            {
+                synchronized(lock) {
+                    if (!closed.get() && generation == rampGeneration) {
+                        runCatching { stepAction() }.onFailure {
+                            cancelRampLocked()
+                            Log.w(TAG, "[$attemptId] 音量渐变中止：${it.javaClass.simpleName}")
+                        }
+                    }
+                }
+            },
+            CallVolumePolicy.STEP_INTERVAL_MS,
+            CallVolumePolicy.STEP_INTERVAL_MS,
+            TimeUnit.MILLISECONDS,
+        )
     }
 
-    private fun finishRampLocked() {
-        synchronized(lock) {
-            activeRamp?.cancel(false)
-            activeRamp = null
-            ramping = false
-        }
-    }
+    private fun finishRampLocked() = cancelRampLocked()
 
     private fun cancelRampLocked() {
+        rampGeneration++
         activeRamp?.cancel(false)
         activeRamp = null
         ramping = false

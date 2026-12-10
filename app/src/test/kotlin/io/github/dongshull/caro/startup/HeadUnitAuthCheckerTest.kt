@@ -198,4 +198,24 @@ class HeadUnitAuthCheckerTest {
         assertTrue(report.allRequiredGranted)
         assertTrue(report.allGranted)
     }
+    @Test
+    fun bydWithAdbOffCanRetryAndUnusedFeaturesAreOptional() {
+        val report = HeadUnitAuthChecker.evaluate(
+            sdkInt = 32,
+            hasPermission = { false },
+            canDrawOverlays = false,
+            accessibilityState = CaroWheelKeyService.BindState.DISABLED,
+            adbState = AdbAuthState.ADB_OFF,
+            retryableAdbOff = true,
+            wirelessRequired = false,
+            microphoneRequired = false,
+            accessibilityRequired = false,
+            overlayNeeded = false,
+        )
+        assertEquals(AuthItemState.MISSING, report.items.first { it.id == AuthItemId.ADB_PAIRING }.state)
+        assertTrue(report.items.filter { it.id in setOf(
+            AuthItemId.WIRELESS, AuthItemId.LOCATION, AuthItemId.MICROPHONE,
+            AuthItemId.ACCESSIBILITY, AuthItemId.OVERLAY,
+        ) }.all { it.optional })
+    }
 }

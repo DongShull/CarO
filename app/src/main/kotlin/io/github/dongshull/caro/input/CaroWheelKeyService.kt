@@ -77,6 +77,7 @@ class CaroWheelKeyService : AccessibilityService() {
         private const val BYD_SETTINGS_PACKAGE = "com.byd.systemsettings"
         private const val BYD_ACCESSIBILITY_ACTIVITY = "com.byd.systemsettings.accessibility.AccessibilityMainActivity"
 
+        private val settingsWriteLock = Any()
         private val _connected = MutableStateFlow(false)
 
         /** 服务当前是否处于系统已绑定运行态（以实际 Bound 为准，Enabled 不代表 Bound）。 */
@@ -97,7 +98,7 @@ class CaroWheelKeyService : AccessibilityService() {
          * 使用已授予的 `WRITE_SECURE_SETTINGS` 静默将本服务写回 `enabled_accessibility_services`（保留其他 App 条目不覆盖），
          * 并确保 `accessibility_enabled=1`，触发系统绑定本无障碍服务（0.3.51 改进 1 & 2）。
          */
-        fun trySelfWriteEnabledList(context: Context, reason: String = "自动恢复"): SelfWriteResult {
+        fun trySelfWriteEnabledList(context: Context, reason: String = "自动恢复"): SelfWriteResult = synchronized(settingsWriteLock) {
             val app = context.applicationContext
             if (_connected.value) return SelfWriteResult.ALREADY_BOUND
             val granted = ContextCompat.checkSelfPermission(
@@ -105,16 +106,20 @@ class CaroWheelKeyService : AccessibilityService() {
                 Manifest.permission.WRITE_SECURE_SETTINGS,
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) return SelfWriteResult.NO_PERMISSION
-            return try {
+            try {
                 val cr = app.contentResolver
                 val existing = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
                 val full = componentName(app)
                 val short = shortComponentName(app)
                 val merged = PermissionWatchdogPolicy.mergeAccessibilityServices(existing, full, short)
-                // 若列表中此前已存在但未绑定（假启用），先写回完整列表再置 enabled=1，尝试重新唤醒系统绑定。
-                val okServices = Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, merged)
-                val okMaster = Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
-                if (okServices && okMaster) {
+                val wasEnabled = Settings.Secure.getInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
+                // 不改写其他服务，也不循环写入相同值。列表已开启而服务未绑定时由系统设置页重绑。
+                if (existing == merged && wasEnabled) return SelfWriteResult.FAILED
+                val okServices = existing == merged ||
+                    Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, merged)
+                val okMaster = okServices && (wasEnabled ||
+                    Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1))
+                if (okServices && okMaster && isListedEnabled(app)) {
                     Log.i(TAG, "无障碍列表自写成功（$reason）：已保留原有服务并写入 $full")
                     SelfWriteResult.WRITTEN
                 } else {
@@ -175,13 +180,15 @@ class CaroWheelKeyService : AccessibilityService() {
          * - 非比亚迪设备：直接使用标准 `Settings.ACTION_ACCESSIBILITY_SETTINGS`，避免尝试无效的比亚迪专用入口。
          */
         fun accessibilitySettingsIntents(context: Context? = null): List<Intent> {
-            val includeByd = context == null || io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(context)
+            val includeByd = context == null || io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(context) ||
+                io.github.dongshull.caro.byd.BydCallPopupController.isDeviceCandidate(context)
             return buildList {
                 if (includeByd) {
-                    add(Intent(ACTION_BYD_ACCESSIBILITY))
+                    add(Intent(ACTION_BYD_ACCESSIBILITY).setPackage(BYD_SETTINGS_PACKAGE))
                     add(Intent().setComponent(ComponentName(BYD_SETTINGS_PACKAGE, BYD_ACCESSIBILITY_ACTIVITY)))
                 }
                 add(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                if (includeByd) add(Intent(ACTION_BYD_ACCESSIBILITY))
             }
         }
 

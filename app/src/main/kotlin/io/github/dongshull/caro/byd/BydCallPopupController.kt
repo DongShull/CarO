@@ -71,7 +71,16 @@ internal class BydCallPopupController(context: Context) {
             _status.value = Status(Phase.CHECKING, _status.value.last)
             val result = probeAdbWithApproval()
             Log.i(TAG, "检查「屏蔽比亚迪来电浮窗」结果：$result")
-            _status.value = Status(if (leased) Phase.HIDDEN else Phase.IDLE, result)
+            synchronized(gate) {
+                _status.value = Status(if (leased) Phase.HIDDEN else Phase.IDLE, result)
+                if (result == AdbSwitchResult.READY && owner != null && !leased) {
+                    generation++
+                    if (!running) {
+                        running = true
+                        worker.execute(::drain)
+                    }
+                }
+            }
         }
     }
 
@@ -271,8 +280,17 @@ internal class BydCallPopupController(context: Context) {
             when (client.connect(mayAsk)) {
                 AdbClient.Access.READY -> {
                     socket.soTimeout = COMMAND_TIMEOUT_MS
-                    val out = client.shell("test -x /system/bin/nohup && test -x /system/bin/setsid && echo READY").trim()
-                    if (out == "READY") AdbSwitchResult.READY else AdbSwitchResult.UNSUPPORTED
+                    val quotedApk = "'" + app.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
+                    val out = client.shell(
+                        "test -x /system/bin/nohup && test -x /system/bin/setsid && " +
+                            "CLASSPATH=$quotedApk /system/bin/app_process /system/bin ${BydCallPopupTool::class.java.name} --probe",
+                    )
+                    if (out.lineSequence().any { it.trim() == "probe=READY" }) {
+                        AdbSwitchResult.READY
+                    } else {
+                        Log.w(TAG, "比亚迪来电浮窗接口检测未通过：${out.lineSequence().firstOrNull().orEmpty().take(100)}")
+                        AdbSwitchResult.UNSUPPORTED
+                    }
                 }
                 AdbClient.Access.NOT_APPROVED -> AdbSwitchResult.NOT_APPROVED
                 AdbClient.Access.TLS_ONLY -> AdbSwitchResult.TLS_ONLY

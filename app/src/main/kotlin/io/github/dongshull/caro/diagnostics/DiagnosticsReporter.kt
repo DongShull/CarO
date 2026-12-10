@@ -1,0 +1,85 @@
+package io.github.dongshull.caro.diagnostics
+
+import android.content.Context
+import android.os.Build
+import android.util.Base64
+import io.github.dongshull.caro.BuildConfig
+import io.github.dongshull.caro.CaroApp
+import io.github.dongshull.caro.device.DeviceProfile
+import java.io.IOException
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.HttpsURLConnection
+import org.json.JSONObject
+
+internal object DiagnosticsReporter {
+    data class Result(val message: String, val success: Boolean = false)
+
+    private val sending = AtomicBoolean()
+    val enabled: Boolean get() = BuildConfig.REPORT_ENABLED
+
+    fun send(context: Context): Result {
+        if (!enabled || BuildConfig.REPORT_TOKEN.isBlank()) return Result("当前安装包未配置诊断上报")
+        if (!io.github.dongshull.caro.settings.AppSettings(context).diagnosticsReportingEnabled) {
+            return Result("诊断上报已关闭")
+        }
+        if (!sending.compareAndSet(false, true)) return Result("正在上报，请稍候")
+        return try {
+            val app = context.applicationContext
+            LogRecorder.flush()
+            val segment = SessionLogArchiver.snapshotForReport() ?: return Result("当前没有可上报的日志")
+            val start = Date(segment.startedAt)
+            val end = Date(segment.endedAt)
+            val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(end)
+            val clock = SimpleDateFormat("HH:mm", Locale.US)
+            val model = Build.MODEL.replace(Regex("[^A-Za-z0-9_-]+"), "-").trim('-').take(48).ifEmpty { "Android" }
+            val stamp = SimpleDateFormat("HHmm", Locale.US).format(end)
+            val name = "${stamp}_${model}_diagnostics_${UUID.randomUUID().toString().take(8)}.log"
+            val protocol = (app as? CaroApp)?.projectionRegistryIfCreated?.activeExtensionProtocol()?.displayName
+                ?: segment.channels.filter { it.contains("HiCar", true) || it.contains("CarPlay", true) }
+                    .joinToString("+").ifBlank { "协议未知" }
+            val link = DeviceProfile.telemetry.value.linkSummary.ifBlank { "连接方式未知" }
+            val summary = "[诊断] $model | ${BuildConfig.VERSION_NAME} | $protocol/$link | " +
+                "E×${segment.errors} W×${segment.warnings} | ${clock.format(start)}-${clock.format(end)}"
+            val local = DiagnosticsExport.saveReportedLog(app, name, segment.content)
+            if (local is DiagnosticsExport.Result.Failed) return Result("保存上报副本失败：${local.reason}")
+            val payload = JSONObject()
+                .put("access_token", BuildConfig.REPORT_TOKEN)
+                .put("content", Base64.encodeToString(segment.content, Base64.NO_WRAP))
+                .put("message", DiagnosticsLogPipeline.redactSensitive(summary))
+                .toString().toByteArray(Charsets.UTF_8)
+            val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/logs/$day/$name")
+            val connection = url.openConnection() as HttpsURLConnection
+            try {
+                connection.requestMethod = "POST"
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 5_000
+                connection.readTimeout = 10_000
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                connection.setFixedLengthStreamingMode(payload.size)
+                connection.outputStream.use { it.write(payload) }
+                when (val code = connection.responseCode) {
+                    201 -> Result("上报成功，已保存同一份脱敏日志副本", true)
+                    401, 403 -> Result("上报失败：令牌失效或仓库权限不足（HTTP $code）")
+                    404 -> Result("上报失败：诊断仓库不可访问（HTTP 404）")
+                    413 -> Result("上报失败：日志超过接收平台大小限制（HTTP 413）")
+                    429 -> Result("上报过于频繁，请稍后重试（HTTP 429）")
+                    else -> Result("诊断仓库拒绝或未能处理上报（HTTP $code）")
+                }
+            } finally {
+                connection.disconnect()
+            }
+        } catch (_: IOException) {
+            Result("上报未完成，请连接网络（可开手机热点）后重试")
+        } catch (_: RuntimeException) {
+            Result("上报未完成，无法处理当前诊断日志")
+        } finally {
+            sending.set(false)
+        }
+    }
+}

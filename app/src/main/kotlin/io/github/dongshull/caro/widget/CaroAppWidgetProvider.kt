@@ -147,12 +147,16 @@ internal object CaroWidgetUpdater {
 
         val primaryAction = if (snap.isActive) CaroWidgetActions.ACTION_STOP else CaroWidgetActions.ACTION_CONNECT
         val primaryIntent = Intent(context, providerClass).setAction(primaryAction)
-        val primaryPending = PendingIntent.getBroadcast(
-            context,
-            layoutResId + 1,
-            primaryIntent,
-            pendingIntentFlags(),
-        )
+        val wiredRequested = WirelessPreferences(context).wiredOnly || BootStart.phonePlugged(context)
+        val requiresVpnConsent = wiredRequested &&
+            AppSettings(context).protocolMode != AppSettings.PROTOCOL_MODE_CARPLAY &&
+            WiredNetworkPreferences(context).mode == WiredNetworkMode.TUN &&
+            !VpnConsent.isGranted(context)
+        val primaryPending = if (!snap.isActive && requiresVpnConsent) {
+            PendingIntent.getActivity(context, layoutResId + 1, widgetConnectIntent(context), pendingIntentFlags())
+        } else {
+            PendingIntent.getBroadcast(context, layoutResId + 1, primaryIntent, pendingIntentFlags())
+        }
         rv.setOnClickPendingIntent(R.id.widget_primary_btn, primaryPending)
 
         if (allowProtocolToggle) {
@@ -205,20 +209,22 @@ abstract class CaroBaseWidgetProvider : AppWidgetProvider() {
         val wp = WirelessPreferences(app)
         val carplaySelected = settings.protocolMode == AppSettings.PROTOCOL_MODE_CARPLAY
         if (!carplaySelected) {
-            if (wp.wiredOnly || BootStart.phonePlugged(app)) {
+            val plugged = BootStart.phonePlugged(app)
+            if (wp.wiredOnly || plugged) {
                 val wiredMode = WiredNetworkPreferences(app).mode
                 if (wiredMode != WiredNetworkMode.TUN || VpnConsent.isGranted(app)) {
-                    app.wirelessIfCreated?.yieldToWired(plugged = BootStart.phonePlugged(app))
+                    app.wirelessIfCreated?.yieldToWired(plugged = plugged)
                     app.connection.start()
                     CaroWidgetUpdater.updateAll(app)
                     return
                 }
-            }
-            val lastPhone = wp.lastPhone
-            if (!lastPhone.isNullOrBlank() && BootStart.wirelessPermissionsGranted(app)) {
-                app.wireless.reconnectPhone(lastPhone, "桌面小组件点击连接")
-                CaroWidgetUpdater.updateAll(app)
-                return
+            } else {
+                val lastPhone = wp.lastPhone
+                if (!lastPhone.isNullOrBlank() && BootStart.wirelessPermissionsGranted(app)) {
+                    app.wireless.reconnectPhone(lastPhone, "桌面小组件点击连接")
+                    CaroWidgetUpdater.updateAll(app)
+                    return
+                }
             }
         }
         launchMainForConnect(app)
@@ -250,11 +256,7 @@ abstract class CaroBaseWidgetProvider : AppWidgetProvider() {
     }
 
     private fun launchMainForConnect(context: Context) {
-        val intent = Intent(context, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            putExtra(ManualStopPolicy.EXTRA_WIDGET_CONNECT, true)
-        }
-        runCatching { context.startActivity(intent) }
+        runCatching { context.startActivity(widgetConnectIntent(context)) }
             .onFailure { Log.w(TAG, "桌面小组件拉起主界面失败：${it.message}") }
     }
 
@@ -268,3 +270,10 @@ class CaroControlWidgetProvider : CaroBaseWidgetProvider()
 
 /** 4×1 横条控制小组件（状态 + 点击徽章切换协议 + 连接/停止双态按钮）。 */
 class CaroBarWidgetProvider : CaroBaseWidgetProvider()
+
+
+private fun widgetConnectIntent(context: Context): Intent =
+    Intent(context, MainActivity::class.java).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        putExtra(ManualStopPolicy.EXTRA_WIDGET_CONNECT, true)
+    }

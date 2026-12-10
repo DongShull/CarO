@@ -133,6 +133,11 @@ internal object HeadUnitAuthChecker {
             ?: (app as? CaroApp)?.localAdbManager?.authSnapshot?.value?.state
             ?: AdbAuthState.UNKNOWN
         val caps = DeviceCapabilities.probe(app)
+        val isByd = AppUpdater.isBydHeadUnit(app) ||
+            io.github.dongshull.caro.byd.BydCallPopupController.isDeviceCandidate(app)
+        val wireless = io.github.dongshull.caro.settings.WirelessPreferences(app)
+        val keys = io.github.dongshull.caro.settings.MediaKeyPreferences(app)
+        val audio = io.github.dongshull.caro.settings.AudioPreferences(app)
         return evaluate(
             sdkInt = sdkInt,
             hasPermission = hasPerm,
@@ -143,7 +148,14 @@ internal object HeadUnitAuthChecker {
             packageName = app.packageName,
             unknownInstallStatus = AppUpdater.unknownInstallStatus(app),
             locationServiceEnabled = caps.locationServiceEnabled,
-            accessibilitySettingsAvailable = caps.hasAccessibilitySettingsPage,
+            accessibilitySettingsAvailable = caps.hasAccessibilitySettingsPage || isByd,
+            retryableAdbOff = isByd,
+            wirelessRequired = !wireless.wiredOnly,
+            microphoneRequired = audio.micEnabled,
+            accessibilityRequired = keys.voiceKeysEnabled || keys.callKeysEnabled ||
+                keys.blockCarVoiceDuringProjection || (wireless.bluetoothSilentMode && !wireless.wiredOnly),
+            overlayNeeded = BootStart.isEnabled(app) ||
+                (!wireless.wiredOnly && (wireless.connectOnBluetooth || wireless.bluetoothSilentMode)),
             inPrivateSpace = caps.inPrivateSpace,
             includeOptionalOverlayOnPreQ = caps.hasOverlaySettingsPage,
         )
@@ -164,6 +176,11 @@ internal object HeadUnitAuthChecker {
         accessibilitySettingsAvailable: Boolean = true,
         inPrivateSpace: Boolean = false,
         includeOptionalOverlayOnPreQ: Boolean = false,
+        retryableAdbOff: Boolean = false,
+        wirelessRequired: Boolean = true,
+        microphoneRequired: Boolean = true,
+        accessibilityRequired: Boolean = true,
+        overlayNeeded: Boolean = true,
     ): HeadUnitAuthReport {
         val items = mutableListOf<HeadUnitAuthItem>()
 
@@ -188,6 +205,7 @@ internal object HeadUnitAuthChecker {
             summary = wirelessSummary,
             state = if (missingWireless.isEmpty()) AuthItemState.GRANTED else AuthItemState.MISSING,
             runtimePermissions = missingWireless,
+            optional = !wirelessRequired,
         )
 
         // 2. 车机麦克风录音
@@ -197,6 +215,7 @@ internal object HeadUnitAuthChecker {
             title = "车机麦克风录音",
             summary = "投屏期间使用车机麦克风接打电话、唤醒小艺或 Siri 语音助手",
             state = if (micGranted) AuthItemState.GRANTED else AuthItemState.MISSING,
+            optional = !microphoneRequired,
             runtimePermissions = if (micGranted) emptyList() else listOf(Manifest.permission.RECORD_AUDIO),
         )
 
@@ -232,6 +251,7 @@ internal object HeadUnitAuthChecker {
             state = if (locationReady) AuthItemState.GRANTED else AuthItemState.MISSING,
             runtimePermissions = locationPerms,
             needsLocationSwitch = needsLocSwitch,
+            optional = !locationRequiredForHotspot || !wirelessRequired,
         )
 
         // 4. 通知权限（仅 Android 13+ 需要）
@@ -258,7 +278,7 @@ internal object HeadUnitAuthChecker {
                     "部分安卓 8～9 车机/投影仪固件后台弹起画面需此权限（可选建议开启）"
                 },
                 state = if (canDrawOverlays) AuthItemState.GRANTED else AuthItemState.MISSING,
-                optional = !overlayRequired,
+                optional = !overlayRequired || !overlayNeeded,
             )
         }
 
@@ -308,7 +328,7 @@ internal object HeadUnitAuthChecker {
             title = "方向盘按键无障碍服务",
             summary = a11ySummary,
             state = a11yState,
-            optional = a11yUnsupported,
+            optional = a11yUnsupported || !accessibilityRequired,
             needsRestrictedSettingsHint = restrictedHint,
         )
 
@@ -317,7 +337,7 @@ internal object HeadUnitAuthChecker {
             val itemState = when (adbState) {
                 AdbAuthState.APPROVED -> AuthItemState.GRANTED
                 AdbAuthState.KEY_STALE -> AuthItemState.NEEDS_REBIND
-                AdbAuthState.ADB_OFF -> AuthItemState.UNSUPPORTED
+                AdbAuthState.ADB_OFF -> if (retryableAdbOff) AuthItemState.MISSING else AuthItemState.UNSUPPORTED
                 AdbAuthState.WAITING_APPROVAL,
                 AdbAuthState.NOT_APPROVED,
                 AdbAuthState.UNKNOWN,
@@ -325,7 +345,7 @@ internal object HeadUnitAuthChecker {
             }
             val adbSummary = when (adbState) {
                 AdbAuthState.APPROVED ->
-                    "已授权：自动读取蓝牙 MAC/热点配置、蓝牙唤醒哨兵、高德让路与看门狗静默恢复已全自动就绪"
+                    "本机 ADB 已授权。各项比亚迪功能会单独检测车机接口与执行结果"
                 AdbAuthState.WAITING_APPROVAL ->
                     "正在等待车机系统确认：请在弹出的调试授权框中勾选「一律允许」并点确定"
                 AdbAuthState.KEY_STALE ->
@@ -333,7 +353,7 @@ internal object HeadUnitAuthChecker {
                 AdbAuthState.ADB_OFF ->
                     "本设备未开放 127.0.0.1:5555 网络 ADB 端口（不影响核心投屏；支持网络调试的车机开启后可用）"
                 AdbAuthState.NOT_APPROVED, AdbAuthState.UNKNOWN ->
-                    "一次勾选「一律允许」后，自动读取蓝牙地址/热点配置与全部车机增强项将全自动生效"
+                    "在车机调试授权框勾选「一律允许」。配对后可逐项检查比亚迪功能"
             }
             items += HeadUnitAuthItem(
                 id = AuthItemId.ADB_PAIRING,

@@ -25,7 +25,10 @@ import io.github.dongshull.caro.settings.WiredNetworkPreferences
 internal fun WiredModeSetting() {
     val context = LocalContext.current
     var mode by remember(context) { mutableStateOf(WiredNetworkPreferences(context).mode) }
-    val vpnGranted = remember(context, mode) { VpnConsent.isGranted(context) }
+    val prefs = remember(context) { WiredNetworkPreferences(context) }
+    val route = io.github.dongshull.caro.settings.WiredRoutePolicy.decide(
+        mode, VpnConsent.isGranted(context), prefs.autoFallbackToUserStack,
+    )
     val modes = WiredNetworkMode.entries
     val labels = listOf(
         stringResource(R.string.settings_wired_mode_auto),
@@ -35,7 +38,7 @@ internal fun WiredModeSetting() {
     // 「自动」时把这次会走哪条路直接写出来，车主不用去猜自己的授权状态。
     val autoNote = stringResource(
         R.string.settings_wired_mode_note_auto,
-        stringResource(if (vpnGranted) R.string.settings_wired_mode_tun else R.string.settings_wired_mode_user_stack),
+        stringResource(if (route.userStack) R.string.settings_wired_mode_user_stack else R.string.settings_wired_mode_tun),
     )
     val options = listOf(
         CardOption(labels[0], autoNote),
@@ -44,6 +47,9 @@ internal fun WiredModeSetting() {
     )
     CardChoiceRow(
         title = stringResource(R.string.settings_wired_mode),
+        currentValue = if (mode == WiredNetworkMode.AUTO) {
+            if (route.userStack) "自动 · 免 VPN" else "自动 · TUN"
+        } else null,
         options = options,
         selected = modes.indexOf(mode).coerceAtLeast(0),
         description = stringResource(R.string.settings_wired_mode_hint),

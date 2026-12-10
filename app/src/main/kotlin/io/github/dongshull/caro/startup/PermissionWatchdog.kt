@@ -13,10 +13,8 @@ import io.github.dongshull.caro.adb.AdbAuthState
 import io.github.dongshull.caro.input.AccessibilityRecoveryStore
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.platform.log.Log
-import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.wifi.AdbSwitchResult
-import io.github.dongshull.caro.wireless.WirelessPermissions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,15 +30,9 @@ import java.util.concurrent.atomic.AtomicLong
  * - 挂在现有 `CaroApp` 进程与前台服务周期内，不新增独立进程；
  * - 每 5 分钟定期自检，并在 `应用启动 / BOOT_COMPLETED / ACTION_SCREEN_ON / 投屏开始 / 向导完成 / ADB 授权通过` 时加急巡检；
  * - 第一层静默自愈：持 `WRITE_SECURE_SETTINGS` 自写回无障碍列表（保留其他 App 条目）、本机 ADB `APPROVED` 时批量补齐后台 appops / WRITE_SETTINGS / VPN / 电池白名单 / WRITE_SECURE_SETTINGS；
- * - 第三层边界弹窗：连续 3 次无障碍自写仍未绑定则升级为 BYD 无障碍页引导；已过首次向导后若运行时权限或悬浮窗被撤销，按冷却周期向 `MainActivity` 发出自动弹窗事件。
+ * - 连续写回未绑定后只更新状态，车主可从设置进入系统页处理。
  */
 internal class PermissionWatchdog(private val app: CaroApp) {
-
-    sealed interface PromptEvent {
-        data class RuntimePermissions(val permissions: List<String>, val reason: String) : PromptEvent
-        data class OverlaySettings(val reason: String) : PromptEvent
-        data class AccessibilityGuide(val reason: String) : PromptEvent
-    }
 
     private val worker = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "CarO-AuthWatchdog").apply { isDaemon = true }
@@ -48,11 +40,7 @@ internal class PermissionWatchdog(private val app: CaroApp) {
     private val started = AtomicBoolean(false)
     private var periodicFuture: ScheduledFuture<*>? = null
     private val consecutiveA11yFailures = AtomicInteger(0)
-    private val lastLayer3PromptAtMs = AtomicLong(0L)
     private val lastAdbHealAtMs = AtomicLong(0L)
-
-    private val _pendingPrompt = MutableStateFlow<PromptEvent?>(null)
-    val pendingPrompt: StateFlow<PromptEvent?> = _pendingPrompt.asStateFlow()
 
     private val _a11yState = MutableStateFlow(PermissionWatchdogPolicy.A11yWatchdogState.HEALTHY)
     val a11yState: StateFlow<PermissionWatchdogPolicy.A11yWatchdogState> = _a11yState.asStateFlow()
@@ -79,33 +67,32 @@ internal class PermissionWatchdog(private val app: CaroApp) {
         }
     }
 
-    /** 前台 UI 消费完一条自动弹窗事件后清空待办，防止重复触发。 */
-    fun consumePrompt(event: PromptEvent) {
-        if (_pendingPrompt.value == event) {
-            _pendingPrompt.value = null
-        }
-    }
-
     private fun runSweep(reason: String) {
         val nowMs = SystemClock.elapsedRealtime()
-        val settings = AppSettings(app)
-        val wizardCompleted = settings.authGuideCompletedVersion > 0
 
         // 1. 第一层 B：若本机 ADB 已授权，按需静默批量补齐 shell 级权限/appops/电池白名单。
         var hasWriteSecure = hasPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
         val adbState = app.localAdbManagerIfCreated?.authSnapshot?.value?.state ?: AdbAuthState.UNKNOWN
+        val wireless = WirelessPreferences(app)
+        val keys = io.github.dongshull.caro.settings.MediaKeyPreferences(app)
+        val needsWheelService = keys.anyEnabled || keys.blockCarVoiceDuringProjection ||
+            (wireless.bluetoothSilentMode && !wireless.wiredOnly)
+        val locallyManagedAccessibility = AccessibilityRecoveryStore.wasEverBound(app) && needsWheelService
+        val needsOverlay = BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT) &&
+            (BootStart.isEnabled(app) || (!wireless.wiredOnly && wireless.bluetoothSilentMode))
         val shouldRunAdbHeal = adbState == AdbAuthState.APPROVED &&
-            (!hasWriteSecure || !BootStart.canDrawOverlays(app) || lastAdbHealAtMs.get() == 0L || nowMs - lastAdbHealAtMs.get() >= ADB_HEAL_MIN_INTERVAL_MS)
+            (locallyManagedAccessibility || needsOverlay) &&
+            (lastAdbHealAtMs.get() == 0L || nowMs - lastAdbHealAtMs.get() >= ADB_HEAL_MIN_INTERVAL_MS)
         if (shouldRunAdbHeal) {
-            val needOverlayOp = BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT) && !BootStart.canDrawOverlays(app)
+            lastAdbHealAtMs.set(nowMs)
+            val needOverlayOp = needsOverlay && !BootStart.canDrawOverlays(app)
             val cmd = PermissionWatchdogPolicy.buildLayer1AdbHealCommand(
                 packageName = app.packageName,
-                grantWriteSecureSettings = !hasWriteSecure,
+                grantWriteSecureSettings = locallyManagedAccessibility && !hasWriteSecure,
                 grantOverlayAppOp = needOverlayOp,
             )
             val (res, out) = app.localAdbManager.runSilentShellSync(cmd, "看门狗第一层自愈/$reason")
             if (res == AdbSwitchResult.DONE && "CARO_WATCHDOG_OK" in out) {
-                lastAdbHealAtMs.set(nowMs)
                 val nowGranted = hasPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
                 if (!hasWriteSecure && nowGranted) {
                     Log.i(TAG, "看门狗静默 ADB 自愈成功（$reason）：已自动补授 WRITE_SECURE_SETTINGS 与后台 appops/电池白名单")
@@ -117,10 +104,6 @@ internal class PermissionWatchdog(private val app: CaroApp) {
         }
 
         // 2. 第一层 A：检测并自愈无障碍服务（0.3.54 改进 2b：连续 3 次写回不绑定即收敛为「待人工确认」态，本点火周期不再循环写回刷屏）。
-        var a11yEscalated = false
-        val needWheelService = AccessibilityRecoveryStore.wasEverBound(app) ||
-            WirelessPreferences(app).bluetoothSilentMode ||
-            hasWriteSecure
         val bootId = currentBootId()
         if (CaroWheelKeyService.isConnected) {
             val prevFailures = consecutiveA11yFailures.getAndSet(0)
@@ -130,7 +113,7 @@ internal class PermissionWatchdog(private val app: CaroApp) {
             if (prevFailures > 0 || wasPaused) {
                 Log.i(TAG, "看门狗确认方向盘无障碍服务已恢复绑定，重置失败计数与待人工确认状态")
             }
-        } else if (needWheelService && hasWriteSecure) {
+        } else if (locallyManagedAccessibility && hasWriteSecure) {
             val pausedBootId = loadPausedBootId()
             if (PermissionWatchdogPolicy.isAwaitingManualInCurrentBoot(pausedBootId, bootId)) {
                 _a11yState.value = PermissionWatchdogPolicy.A11yWatchdogState.AWAITING_MANUAL
@@ -174,7 +157,6 @@ internal class PermissionWatchdog(private val app: CaroApp) {
                     _a11yState.value = PermissionWatchdogPolicy.A11yWatchdogState.HEALTHY
                     Log.i(TAG, "看门狗无障碍静默写回并重新绑定成功（$reason），用户零感知自愈完成")
                 } else if (decision.enterAwaitingManual) {
-                    a11yEscalated = true
                     savePausedBootId(bootId)
                     _a11yState.value = PermissionWatchdogPolicy.A11yWatchdogState.AWAITING_MANUAL
                     Log.w(
@@ -189,6 +171,12 @@ internal class PermissionWatchdog(private val app: CaroApp) {
                     )
                 }
             }
+        } else {
+            _a11yState.value = if (needsWheelService) {
+                PermissionWatchdogPolicy.A11yWatchdogState.AWAITING_MANUAL
+            } else {
+                PermissionWatchdogPolicy.A11yWatchdogState.HEALTHY
+            }
         }
 
         // 3. 车机高德让路一致性兜底（未投屏但存在残留待恢复记录时自动拉起恢复）。
@@ -196,63 +184,6 @@ internal class PermissionWatchdog(private val app: CaroApp) {
             app.recoverAdbSwitchesIfNeeded("看门狗巡检/$reason")
         }
 
-        // 4. 第三层：检测运行期被用户/系统撤销的运行时权限或悬浮窗，满足冷却防抖后发出自动弹窗事件。
-        if (!wizardCompleted) return
-        if (a11yEscalated &&
-            PermissionWatchdogPolicy.shouldEmitLayer3Prompt(
-                wizardCompleted = true,
-                hasMissingLayer3Item = true,
-                lastPromptElapsedMs = lastLayer3PromptAtMs.get(),
-                nowElapsedMs = nowMs,
-            )
-        ) {
-            lastLayer3PromptAtMs.set(nowMs)
-            _pendingPrompt.value = PromptEvent.AccessibilityGuide(reason)
-            return
-        }
-
-        val missingRuntime = collectMissingLayer3RuntimePermissions()
-        val missingOverlay = BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT) && !BootStart.canDrawOverlays(app)
-        val hasMissingLayer3 = missingRuntime.isNotEmpty() || missingOverlay
-        if (PermissionWatchdogPolicy.shouldEmitLayer3Prompt(
-                wizardCompleted = true,
-                hasMissingLayer3Item = hasMissingLayer3,
-                lastPromptElapsedMs = lastLayer3PromptAtMs.get(),
-                nowElapsedMs = nowMs,
-            )
-        ) {
-            lastLayer3PromptAtMs.set(nowMs)
-            if (missingRuntime.isNotEmpty()) {
-                Log.w(
-                    TAG,
-                    "看门狗检测到核心运行时权限掉落（$reason）：${missingRuntime.joinToString("、") { it.substringAfterLast('.') }}，将自动拉起系统授权框",
-                )
-                _pendingPrompt.value = PromptEvent.RuntimePermissions(missingRuntime, reason)
-            } else if (missingOverlay) {
-                Log.w(TAG, "看门狗检测到悬浮窗权限掉落（$reason），将自动引导打开悬浮窗设置页")
-                _pendingPrompt.value = PromptEvent.OverlaySettings(reason)
-            }
-        }
-    }
-
-    @android.annotation.SuppressLint("InlinedApi")
-    private fun collectMissingLayer3RuntimePermissions(): List<String> {
-        val sdk = Build.VERSION.SDK_INT
-        val missing = LinkedHashSet<String>()
-        missing += WirelessPermissions.missing(sdk, ::hasPermission)
-        if (!hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
-            missing += Manifest.permission.ACCESS_FINE_LOCATION
-            if (sdk >= Build.VERSION_CODES.S) {
-                missing += Manifest.permission.ACCESS_COARSE_LOCATION
-            }
-        }
-        if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
-            missing += Manifest.permission.RECORD_AUDIO
-        }
-        if (sdk >= Build.VERSION_CODES.TIRAMISU && !hasPermission(Manifest.permission.POST_NOTIFICATIONS)) {
-            missing += Manifest.permission.POST_NOTIFICATIONS
-        }
-        return missing.toList()
     }
 
     private fun hasPermission(permission: String): Boolean =

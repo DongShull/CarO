@@ -110,6 +110,22 @@ import kotlin.math.roundToInt
 /** 设置页左边有目录时，目录已经写了分组名，分组不再重复写（见 [SettingsGroup]）。 */
 internal val LocalGroupTitles = compositionLocalOf { true }
 
+internal val LocalSettingsQuery = compositionLocalOf { "" }
+internal val LocalAdvancedSettings = compositionLocalOf { false }
+
+@Composable
+internal fun settingsMatch(vararg terms: String?): Boolean {
+    val query = LocalSettingsQuery.current
+    return query.isBlank() || query.split(Regex("\\s+")).all { word ->
+        terms.any { it?.contains(word, ignoreCase = true) == true }
+    }
+}
+
+@Composable
+internal fun AdvancedSetting(content: @Composable () -> Unit) {
+    if (LocalAdvancedSettings.current || LocalSettingsQuery.current.isNotBlank()) content()
+}
+
 /**
  * 设置页的一个分组：组名（有目录时不写），组里各行放在同一个圆角框里，行与行之间一条左侧缩进的细线。
  *
@@ -118,6 +134,10 @@ internal val LocalGroupTitles = compositionLocalOf { true }
  */
 @Composable
 internal fun SettingsGroup(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    if (LocalSettingsQuery.current.isNotBlank()) {
+        Column(modifier.fillMaxWidth(), content = content)
+        return
+    }
     val compact = LocalCompact.current
     Column(modifier.fillMaxWidth()) {
         if (LocalGroupTitles.current) {
@@ -154,29 +174,20 @@ internal fun SwitchRow(
     summary: String? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    val compact = LocalCompact.current
-    val interactionSource = remember { MutableInteractionSource() }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .groupDivider()
-            .dpadFocusRing()
-            .toggleable(
-                value = checked,
-                interactionSource = interactionSource,
-                indication = LocalIndication.current,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = onCheckedChange,
-            )
-            .rowPadding(compact)
-            .alpha(if (enabled) 1f else DISABLED_ALPHA),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RowTexts(title, summary, description, note, noteWarn, onNoteClick, Modifier.weight(1f))
-        Spacer(Modifier.width(16.dp))
-        PillSwitch(checked)
-    }
+    if (!settingsMatch(title, summary, description)) return
+    SettingsDisclosure(title, description, summary, note, noteWarn, onNoteClick, trailing = {
+        val interaction = remember { MutableInteractionSource() }
+        Box(
+            Modifier
+                .heightIn(min = 48.dp)
+                .padding(start = 12.dp)
+                .dpadFocusRing()
+                .toggleable(checked, interaction, LocalIndication.current, enabled, Role.Switch, onCheckedChange)
+                .semantics { contentDescription = title }
+                .alpha(if (enabled) 1f else DISABLED_ALPHA),
+            contentAlignment = Alignment.Center,
+        ) { PillSwitch(checked) }
+    })
 }
 
 /**
@@ -193,32 +204,13 @@ internal fun ChoiceRow(
     summary: String? = null,
     onSelect: (Int) -> Unit,
 ) {
-    val compact = LocalCompact.current
-    BoxWithConstraints(
-        Modifier
-            .fillMaxWidth()
-            .groupDivider()
-            .rowPadding(compact),
-    ) {
-        val width = maxWidth
-        if (options.size <= INLINE_OPTIONS_MAX && width >= INLINE_CHOICE_MIN) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RowTexts(title, summary, description, note, true, null, Modifier.weight(1f))
-                Spacer(Modifier.width(16.dp))
-                Segmented(options, selected, onSelect, Modifier.widthIn(max = width * 0.55f), fill = false)
-            }
-        } else {
-            Column {
-                RowTexts(title, summary, description, note, true, null, Modifier)
-                Spacer(Modifier.height(if (compact) 8.dp else 10.dp))
-                Segmented(options, selected, onSelect, Modifier.fillMaxWidth(), fill = true)
-            }
-        }
+    if (!settingsMatch(title, summary, description)) return
+    SettingsDisclosure(title, description, summary, note, trailing = {
+        Text(options.getOrNull(selected).orEmpty(), style = UiType.option(LocalCompact.current), color = Palette.Text)
+    }) {
+        Segmented(options, selected, onSelect, Modifier.fillMaxWidth(), fill = true)
     }
 }
-
-private const val INLINE_OPTIONS_MAX = 4
-private val INLINE_CHOICE_MIN = 560.dp
 
 /** [CardChoiceRow] 的一个选项：名称、一句话说明、可选的小标签（如「推荐」「试验」）。 */
 @androidx.compose.runtime.Immutable
@@ -245,66 +237,66 @@ internal fun CardChoiceRow(
     description: String? = null,
     note: String? = null,
     summary: String? = null,
+    currentValue: String? = null,
     detail: (Int) -> (@Composable ColumnScope.() -> Unit)? = { null },
     onSelect: (Int) -> Unit,
 ) {
-    val compact = LocalCompact.current
-    BoxWithConstraints(
-        Modifier
-            .fillMaxWidth()
-            .groupDivider()
-            .rowPadding(compact),
-    ) {
-        val across = maxWidth >= CARD_CHOICE_ACROSS_MIN
-        val gap = 12.dp
-        val cardWidth = (maxWidth - gap * (options.size - 1)) / options.size
-        Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
-            RowTexts(title, summary, description, note, true, null, Modifier)
-            Column {
-                val cards: @Composable (Modifier) -> Unit = { cardModifier ->
-                    options.forEachIndexed { index, option -> OptionCard(option, index == selected, cardModifier) { onSelect(index) } }
-                }
-                if (across) {
-                    Row(
-                        Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
-                        horizontalArrangement = Arrangement.spacedBy(gap),
-                    ) {
-                        cards(Modifier.weight(1f).fillMaxHeight())
+    if (!settingsMatch(title, summary, description, *options.map { it.title }.toTypedArray())) return
+    SettingsDisclosure(title, description, summary, note, trailing = {
+        Text(currentValue ?: options.getOrNull(selected)?.title.orEmpty(), style = UiType.option(LocalCompact.current), color = Palette.Text)
+    }) {
+        val compact = LocalCompact.current
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val across = maxWidth >= CARD_CHOICE_ACROSS_MIN
+            val gap = 12.dp
+            val cardWidth = (maxWidth - gap * (options.size - 1)) / options.size
+            Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
+                Column {
+                    val cards: @Composable (Modifier) -> Unit = { cardModifier ->
+                        options.forEachIndexed { index, option -> OptionCard(option, index == selected, cardModifier) { onSelect(index) } }
                     }
-                } else {
-                    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        cards(Modifier.fillMaxWidth())
+                    if (across) {
+                        Row(
+                            Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
+                            horizontalArrangement = Arrangement.spacedBy(gap),
+                        ) {
+                            cards(Modifier.weight(1f).fillMaxHeight())
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            cards(Modifier.fillMaxWidth())
+                        }
                     }
-                }
-                // 尖角：并排时指着选中卡片的中间，竖排时靠左。
-                val caretTarget = if (across) cardWidth * (selected + 0.5f) + gap * selected else CARET_HALF_WIDTH + 24.dp
-                val caretX by animateDpAsState(caretTarget, label = "选项面板尖角")
-                // 车主换了选项、新选项有面板时，等面板展开完把它整块滚进来；页面刚打开时的选中项不算。
-                // 面板底下再多露一截（下一行的开头），一看就知道面板到底了。
-                val panel = remember { BringIntoViewRequester() }
-                var panelSize by remember { mutableStateOf(IntSize.Zero) }
-                val margin = with(LocalDensity.current) { DETAIL_SCROLL_MARGIN.toPx() }
-                var shownFor by remember { mutableIntStateOf(selected) }
-                LaunchedEffect(selected) {
-                    if (selected == shownFor) return@LaunchedEffect
-                    shownFor = selected
-                    if (detail(selected) == null) return@LaunchedEffect
-                    delay(DETAIL_SETTLE_MS)
-                    panel.bringIntoView(Rect(0f, 0f, panelSize.width.toFloat(), panelSize.height + margin))
-                }
-                AnimatedContent(
-                    targetState = selected,
-                    modifier = Modifier
-                        .bringIntoViewRequester(panel)
-                        .onSizeChanged { panelSize = it },
-                    transitionSpec = {
-                        fadeIn(tween(DETAIL_FADE_IN_MS, delayMillis = DETAIL_FADE_OUT_MS)) togetherWith
-                            fadeOut(tween(DETAIL_FADE_OUT_MS)) using SizeTransform(clip = true)
-                    },
-                    label = "选项面板",
-                ) { index ->
-                    val content = detail(index)
-                    if (content != null) OptionDetail({ caretX }, content) else Spacer(Modifier.fillMaxWidth())
+                    // 尖角：并排时指着选中卡片的中间，竖排时靠左。
+                    val caretTarget = if (across) cardWidth * (selected + 0.5f) + gap * selected else CARET_HALF_WIDTH + 24.dp
+                    val caretX by animateDpAsState(caretTarget, label = "选项面板尖角")
+                    // 车主换了选项、新选项有面板时，等面板展开完把它整块滚进来；页面刚打开时的选中项不算。
+                    // 面板底下再多露一截（下一行的开头），一看就知道面板到底了。
+                    val panel = remember { BringIntoViewRequester() }
+                    var panelSize by remember { mutableStateOf(IntSize.Zero) }
+                    val margin = with(LocalDensity.current) { DETAIL_SCROLL_MARGIN.toPx() }
+                    var shownFor by remember { mutableIntStateOf(selected) }
+                    LaunchedEffect(selected) {
+                        if (selected == shownFor) return@LaunchedEffect
+                        shownFor = selected
+                        if (detail(selected) == null) return@LaunchedEffect
+                        delay(DETAIL_SETTLE_MS)
+                        panel.bringIntoView(Rect(0f, 0f, panelSize.width.toFloat(), panelSize.height + margin))
+                    }
+                    AnimatedContent(
+                        targetState = selected,
+                        modifier = Modifier
+                            .bringIntoViewRequester(panel)
+                            .onSizeChanged { panelSize = it },
+                        transitionSpec = {
+                            fadeIn(tween(DETAIL_FADE_IN_MS, delayMillis = DETAIL_FADE_OUT_MS)) togetherWith
+                                fadeOut(tween(DETAIL_FADE_OUT_MS)) using SizeTransform(clip = true)
+                        },
+                        label = "选项面板",
+                    ) { index ->
+                        val content = detail(index)
+                        if (content != null) OptionDetail({ caretX }, content) else Spacer(Modifier.fillMaxWidth())
+                    }
                 }
             }
         }
@@ -488,31 +480,16 @@ internal fun ValueRow(
     summary: String? = null,
     onClick: () -> Unit,
 ) {
-    val compact = LocalCompact.current
-    val interactionSource = remember { MutableInteractionSource() }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .groupDivider()
-            .dpadFocusRing()
-            .clickable(
-                interactionSource = interactionSource,
-                indication = LocalIndication.current,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .rowPadding(compact),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RowTexts(title, summary, description, note, true, null, Modifier.weight(1f))
+    if (!settingsMatch(title, summary, description)) return
+    SettingsDisclosure(title, description, summary, note, trailing = {
         Text(
             value,
-            style = if (monospace) UiType.value(compact) else UiType.option(compact),
+            style = if (monospace) UiType.value(LocalCompact.current) else UiType.option(LocalCompact.current),
             color = valueColor,
             maxLines = 1,
-            modifier = Modifier.padding(start = 16.dp),
         )
-        Icon(Glyphs.Chevron, contentDescription = null, tint = Palette.Muted, modifier = Modifier.padding(start = 6.dp).size(20.dp))
+    }) {
+        ActionButton("修改", onClick = onClick)
     }
 }
 
@@ -541,6 +518,10 @@ internal fun ExpandableAdvancedSection(
     defaultExpanded: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (LocalSettingsQuery.current.isNotBlank() || LocalAdvancedSettings.current) {
+        Column(Modifier.fillMaxWidth(), content = content)
+        return
+    }
     var expanded by rememberSaveable(title) { mutableStateOf(defaultExpanded) }
     val compact = LocalCompact.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -647,25 +628,57 @@ internal fun RowNote(text: String, warn: Boolean = true, onClick: (() -> Unit)? 
     }
 }
 
-/**
- * 行里的名称和文字：名称下面一句话（[summary]）一直显示；更长的解释（说明、非警告的附注）收进名称后的「?」，点开才显示；
- * 警告和可点的附注照常显示，免得车主漏看要处理的事。
- */
 @Composable
-private fun RowTexts(
+private fun SettingsDisclosure(
     title: String,
-    summary: String?,
     description: String?,
+    summary: String?,
     note: String?,
-    noteWarn: Boolean,
-    onNoteClick: (() -> Unit)?,
-    modifier: Modifier,
+    noteWarn: Boolean = true,
+    onNoteClick: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit,
+    content: (@Composable () -> Unit)? = null,
 ) {
-    val noteInHelp = note != null && !noteWarn && onNoteClick == null
-    val help = listOfNotNull(description, note.takeIf { noteInHelp }).joinToString("\n").ifEmpty { null }
-    Column(modifier) {
-        RowHeader(title, help, summary = summary)
-        if (note != null && !noteInHelp) RowNote(note, noteWarn, onNoteClick)
+    val searching = LocalSettingsQuery.current.isNotBlank()
+    var expanded by rememberSaveable(title, searching) { mutableStateOf(searching) }
+    val compact = LocalCompact.current
+    val canExpand = description != null || summary != null || (note != null && !noteWarn) || content != null
+    Column(Modifier.fillMaxWidth().groupDivider()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().rowPadding(compact),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val header = if (canExpand) {
+                Modifier.dpadFocusRing().clickable(role = Role.Button) { expanded = !expanded }
+                    .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+            } else Modifier
+            Row(
+                Modifier.weight(1f).then(header).heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RowTitle(title, Modifier.weight(1f))
+                if (canExpand) {
+                    Icon(
+                        Glyphs.Chevron, null, Modifier.size(18.dp).rotate(if (expanded) 90f else 0f),
+                        tint = Palette.Muted,
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            trailing()
+        }
+        if (note != null && noteWarn) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                RowNote(note, true, onNoteClick)
+            }
+        }
+        AnimatedVisibility(expanded) {
+            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                listOfNotNull(summary, description).distinct().forEach { RowDescription(it) }
+                if (note != null && !noteWarn) RowNote(note, false, onNoteClick)
+                content?.invoke()
+            }
+        }
     }
 }
 

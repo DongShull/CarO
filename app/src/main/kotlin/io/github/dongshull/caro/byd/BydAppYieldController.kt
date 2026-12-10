@@ -86,15 +86,23 @@ internal class BydAppYieldController(context: Context) {
      * 1. 若总开关关闭但磁盘仍有上次残留停用记录，先顺手恢复；
      * 2. 若总开关开启，静默停用清单内所有「已安装且当前处于启用状态」的目标包并持久化记录。
      */
+    fun onSettingChanged(enabled: Boolean, projecting: Boolean) {
+        nextRetryAtMs = 0L
+        if (!enabled || projecting) onProjectionAuthenticated("比亚迪设置")
+    }
+
     fun onProjectionAuthenticated(source: String) {
         worker.execute {
             if (!settings.bydYieldAmapDuringProjection) {
                 val leftover = readDisabledByCaro()
-                if (leftover.isNotEmpty() && settings.bydRestoreAmapOnProjectionEnd) {
+                if (leftover.isNotEmpty()) {
                     restorePackagesSilent(leftover, source = "开关已关/$source", ignoreBackoff = true)
                 }
                 return@execute
             }
+            if (!io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(app) &&
+                !BydCallPopupController.isDeviceCandidate(app)
+            ) return@execute
             val targets = BydAppYieldPolicy.sanitizePackages(settings.bydYieldPackages)
             if (targets.isEmpty()) {
                 Log.i(TAG, "投屏认证避让跳过（$source）：有效包名清单为空")
@@ -105,11 +113,14 @@ internal class BydAppYieldController(context: Context) {
                 Log.i(TAG, "投屏认证避让跳过（$source）：本机网络 ADB 处于 30 秒退避窗口内")
                 return@execute
             }
+            var installed = 0
+            var failed = false
             val access = runWithAdb(ask = false) { client ->
                 val allPackagesOut = client.shell("pm list packages")
                 val disabledPackagesOut = client.shell("pm list packages -d")
                 val recorded = readDisabledByCaro().toMutableSet()
                 for (pkg in targets) {
+                    if (BydAppYieldPolicy.isPackageInPmList(allPackagesOut, pkg)) installed++
                     when (BydAppYieldPolicy.decideYieldAction(pkg, allPackagesOut, disabledPackagesOut, recorded)) {
                         BydAppYieldPolicy.YieldAction.SKIP_NOT_INSTALLED -> {
                             Log.i(TAG, "投屏认证避让跳过 $pkg（$source）：车机未安装该应用")
@@ -134,12 +145,17 @@ internal class BydAppYieldController(context: Context) {
                     if (ok) {
                         Log.i(TAG, "投屏认证停用 $pkg（$source）：成功")
                     } else {
+                        failed = true
                         recorded.remove(pkg)
                         writeDisabledByCaro(recorded)
                         Log.w(TAG, "投屏认证停用 $pkg（$source）：失败（${disableOut.lineSequence().firstOrNull().orEmpty()}）")
                     }
                 }
-                AdbSwitchResult.DONE
+                when {
+                    installed == 0 -> AdbSwitchResult.UNSUPPORTED
+                    failed -> AdbSwitchResult.DENIED
+                    else -> AdbSwitchResult.DONE
+                }
             }
             (app as? io.github.dongshull.caro.CaroApp)?.localAdbManagerIfCreated?.reportExternalResult(access, "高德避让/$source")
             if (access == AdbSwitchResult.NOT_APPROVED) {
@@ -150,11 +166,23 @@ internal class BydAppYieldController(context: Context) {
                     }
                 }
             }
-            if (access != AdbSwitchResult.DONE) {
+            if (access != AdbSwitchResult.DONE && access != AdbSwitchResult.UNSUPPORTED) {
                 nextRetryAtMs = SystemClock.elapsedRealtime() + BydAppYieldPolicy.FAILURE_BACKOFF_MS
                 Log.w(TAG, "投屏认证停用车机高德未执行（$source）：网络 ADB 状态 $access（30 秒内静默跳过，不影响投屏）")
             }
             refreshStatus(lastResult = access)
+            _status.value = _status.value.copy(
+                lastMessage = when (access) {
+                    AdbSwitchResult.UNSUPPORTED -> "当前车机用户未检测到受支持的高德应用"
+                    AdbSwitchResult.DENIED -> "车机拒绝停用高德，系统状态未按预期改变"
+                    AdbSwitchResult.NOT_APPROVED -> "网络 ADB 尚未授权，请先在车机工具中完成配对"
+                    AdbSwitchResult.ADB_OFF -> "本机网络 ADB 未开启，请开启后重新检测"
+                    AdbSwitchResult.TLS_ONLY -> "车机要求 TLS 调试配对，当前本机 ADB 通道不支持"
+                    AdbSwitchResult.FAILED -> "高德避让执行失败，请查看诊断日志"
+                    else -> null
+                },
+                lastWarn = access != AdbSwitchResult.DONE,
+            )
         }
     }
 

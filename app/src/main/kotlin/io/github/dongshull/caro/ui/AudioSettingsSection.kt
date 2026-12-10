@@ -113,12 +113,10 @@ internal fun AudioSettingsSection() {
     var callBaseline by remember {
         mutableIntStateOf(CallVolumePolicy.clampBaseline(prefs.callVolumeBaseline, callStreamMax))
     }
-    var rememberManualVol by remember { mutableStateOf(prefs.rememberManualVolume) }
     var delay by remember { mutableIntStateOf(prefs.delayMillis) }
     var navigationStream by remember { mutableIntStateOf(prefs.navigationStream) }
     var navigationGain by remember { mutableIntStateOf(prefs.navigationGainDb) }
     var mediaStream by remember { mutableIntStateOf(prefs.mediaStream) }
-    var fallbacks by remember { mutableStateOf(prefs.pcmFallbacks().records.filter { it.useAac }) }
 
     SettingsGroup(stringResource(R.string.settings_audio)) {
         SwitchRow(
@@ -187,14 +185,7 @@ internal fun AudioSettingsSection() {
                 onValueChange = { callBaseline = it },
                 onValueChangeFinished = { prefs.callVolumeBaseline = callBaseline },
             )
-            SwitchRow(
-                title = stringResource(R.string.settings_audio_remember_manual_vol),
-                summary = stringResource(R.string.settings_audio_remember_manual_vol_summary),
-                checked = rememberManualVol,
-            ) {
-                rememberManualVol = it
-                prefs.rememberManualVolume = it
-            }
+
         }
         val delays = AudioPreferences.DELAY_CHOICES
         val autoLabel = stringResource(R.string.settings_audio_stream_auto)
@@ -266,14 +257,21 @@ internal fun AudioSettingsSection() {
                 }
             }
         }
-        if (fallbacks.isNotEmpty()) {
-            GroupRow {
-                RowHeader(stringResource(R.string.settings_audio_fallback_title), stringResource(R.string.settings_audio_fallback_help))
-                for (record in fallbacks) {
-                    FallbackRow(record) {
-                        prefs.forgetPcmFallback(record.key)
-                        fallbacks = prefs.pcmFallbacks().records.filter { it.useAac }
-                    }
+    }
+}
+
+@Composable
+internal fun AacFallbackDiagnostics() {
+    val context = LocalContext.current
+    val prefs = remember(context) { AudioPreferences(context) }
+    var fallbacks by remember(prefs) { mutableStateOf(prefs.pcmFallbacks().records.filter { it.useAac }) }
+    if (fallbacks.isNotEmpty()) {
+        GroupRow {
+            RowHeader(stringResource(R.string.settings_audio_fallback_title), stringResource(R.string.settings_audio_fallback_help))
+            for (record in fallbacks) {
+                FallbackRow(record) {
+                    prefs.forgetPcmFallback(record.key)
+                    fallbacks = prefs.pcmFallbacks().records.filter { it.useAac }
                 }
             }
         }
@@ -318,6 +316,7 @@ private fun StreamRow(
     lowLatency: Boolean,
     onSelect: (Int) -> Unit,
 ) {
+    if (!settingsMatch(title, summary)) return
     val appContext = LocalContext.current.applicationContext
     val main = remember { Handler(Looper.getMainLooper()) }
     var previewing by remember { mutableStateOf(false) }
@@ -366,6 +365,7 @@ private fun VolumeBaselineSliderRow(
     onValueChange: (Int) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
+    if (!settingsMatch(title, summary)) return
     val compact = LocalCompact.current
     val safeMax = max.coerceAtLeast(1)
     GroupRow {
@@ -410,6 +410,7 @@ private fun GainRow(
     onValueChange: (Int) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
+    if (!settingsMatch(title, summary)) return
     val compact = LocalCompact.current
     val max = AudioTuning.MAX_NAVIGATION_GAIN_DB
     GroupRow {

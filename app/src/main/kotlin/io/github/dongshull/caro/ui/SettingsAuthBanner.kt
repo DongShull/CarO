@@ -59,7 +59,7 @@ internal fun SettingsAuthStatusBanner(
 ) {
     val context = LocalContext.current
     val compact = LocalCompact.current
-    val a11yConnected by CaroWheelKeyService.connected.collectAsState()
+    val a11yState = rememberAccessibilityBindState()
     val manualStop by ManualStopGuard.state.collectAsState()
     val manualSuppressed = remember(context, manualStop.suppressed) {
         ManualStopGuard.ensureLoaded(context).suppressed
@@ -76,7 +76,7 @@ internal fun SettingsAuthStatusBanner(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
         refreshTick++
-        if (results.values.any { !it }) {
+        if (results.isEmpty() || results.values.any { !it }) {
             // 若权限被永久拒绝导致系统未弹框，打开完整授权清单便于直达系统详情页。
             showAuthDialog = true
         }
@@ -91,12 +91,9 @@ internal fun SettingsAuthStatusBanner(
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
 
-    val a11yState = remember(context, a11yConnected, refreshTick) {
-        CaroWheelKeyService.queryBindState(context)
-    }
     val keyPrefs = remember(context, refreshTick) { MediaKeyPreferences(context) }
     val needsA11y = keyPrefs.enabled || keyPrefs.voiceKeysEnabled || keyPrefs.callKeysEnabled ||
-        keyPrefs.blockCarVoiceDuringProjection || wireless.bluetoothSilentMode
+        keyPrefs.blockCarVoiceDuringProjection || (wireless.bluetoothSilentMode && !wireless.wiredOnly)
     val a11yMissing = needsA11y && a11yState != CaroWheelKeyService.BindState.BOUND
 
     val needsOverlay = !wireless.wiredOnly &&
@@ -161,10 +158,10 @@ internal fun SettingsAuthStatusBanner(
             AuthIssueRow(
                 text = stringResource(
                     when {
-                        watchdogA11yState == PermissionWatchdogPolicy.A11yWatchdogState.AWAITING_MANUAL ->
-                            R.string.settings_auth_banner_a11y_awaiting_manual
                         a11yState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND ->
                             R.string.settings_auth_banner_a11y_stale
+                        watchdogA11yState == PermissionWatchdogPolicy.A11yWatchdogState.AWAITING_MANUAL ->
+                            R.string.settings_auth_banner_a11y_awaiting_manual
                         else -> R.string.settings_auth_banner_a11y_disabled
                     },
                 ),
@@ -247,4 +244,39 @@ private fun AuthIssueRow(
             onClick = onClick,
         )
     }
+}
+
+
+/** Keep enabled-list changes and the actual service connection in sync with settings UI. */
+@Composable
+internal fun rememberAccessibilityBindState(): CaroWheelKeyService.BindState {
+    val context = LocalContext.current
+    val connected by CaroWheelKeyService.connected.collectAsState()
+    var refresh by remember(context) { mutableIntStateOf(0) }
+    DisposableEffect(context) {
+        val resolver = context.contentResolver
+        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                refresh++
+            }
+        }
+        runCatching {
+            listOf(
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                android.provider.Settings.Secure.ACCESSIBILITY_ENABLED,
+            ).forEach { key ->
+                resolver.registerContentObserver(android.provider.Settings.Secure.getUriFor(key), false, observer)
+            }
+        }
+        val owner = findLifecycleOwner(context)
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh++
+        }
+        owner?.lifecycle?.addObserver(lifecycleObserver)
+        onDispose {
+            runCatching { resolver.unregisterContentObserver(observer) }
+            owner?.lifecycle?.removeObserver(lifecycleObserver)
+        }
+    }
+    return remember(context, connected, refresh) { CaroWheelKeyService.queryBindState(context) }
 }

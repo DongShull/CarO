@@ -64,14 +64,6 @@ on:
         type: boolean
         required: false
         default: false
-      feedback_form_url:
-        description: "可选：扫码取日志手机页的飞书/WPS/腾讯文档收集表链接（https://...，留空不显示外链）"
-        required: false
-        default: ""
-      feedback_form_label:
-        description: "可选：收集表按钮文案（如「去飞书反馈表提交」，留空使用默认文案）"
-        required: false
-        default: ""
       update_proxy_origin:
         description: "可选：GitHub 加速代理域名（留空默认 https://ghfast.top，代理失效时网页直接更换）"
         required: false
@@ -151,10 +143,6 @@ jobs:
           VAR_CREDITS: ${{ vars.OPENHC_INCLUDE_CREDITS }}
           INPUT_CARPLAY: ${{ inputs.include_carplay }}
           VAR_CARPLAY: ${{ vars.OPENHC_INCLUDE_CARPLAY }}
-          INPUT_FEEDBACK_URL: ${{ inputs.feedback_form_url }}
-          VAR_FEEDBACK_URL: ${{ vars.OPENHC_FEEDBACK_FORM_URL }}
-          INPUT_FEEDBACK_LABEL: ${{ inputs.feedback_form_label }}
-          VAR_FEEDBACK_LABEL: ${{ vars.OPENHC_FEEDBACK_FORM_LABEL }}
           INPUT_PROXY: ${{ inputs.update_proxy_origin }}
           VAR_PROXY: ${{ vars.OPENHC_UPDATE_PROXY_ORIGIN }}
         run: |
@@ -200,22 +188,6 @@ jobs:
             ENABLED_EXTENSIONS=""
           fi
 
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_FEEDBACK_URL" ]; then
-            FEEDBACK_FORM_URL="$INPUT_FEEDBACK_URL"
-          elif [ -n "$VAR_FEEDBACK_URL" ]; then
-            FEEDBACK_FORM_URL="$VAR_FEEDBACK_URL"
-          else
-            FEEDBACK_FORM_URL=""
-          fi
-
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_FEEDBACK_LABEL" ]; then
-            FEEDBACK_FORM_LABEL="$INPUT_FEEDBACK_LABEL"
-          elif [ -n "$VAR_FEEDBACK_LABEL" ]; then
-            FEEDBACK_FORM_LABEL="$VAR_FEEDBACK_LABEL"
-          else
-            FEEDBACK_FORM_LABEL=""
-          fi
-
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_PROXY" ]; then
             UPDATE_PROXY_ORIGIN="$INPUT_PROXY"
           elif [ -n "$VAR_PROXY" ]; then
@@ -249,9 +221,8 @@ jobs:
           EXT_ZH=$([ -n "$ENABLED_EXTENSIONS" ] && echo "$ENABLED_EXTENSIONS" || echo "无(纯HiCar)")
           BETA_ZH=$([ "$BETA_COEXIST" = "true" ] && echo "开(.beta)" || echo "关")
           DBG_ZH=$([ "$BUILD_DEBUG_APK" = "true" ] && echo "含Debug" || echo "仅Release(极速)")
-          FB_ZH=$([ -n "$FEEDBACK_FORM_URL" ] && echo "已配置" || echo "未配置")
           MODE_ZH=$([ "$DRY_RUN" = "true" ] && echo "仅演练出包" || echo "正常发布")
-          SUMMARY="模式=${MODE_ZH} · 产物=${DBG_ZH} · 应用内更新=${UPD_ZH} · 开源致谢=${CRD_ZH} · 扩展协议=${EXT_ZH} · Beta共存=${BETA_ZH} · 反馈表=${FB_ZH} · 代理=${UPDATE_PROXY_ORIGIN}"
+          SUMMARY="模式=${MODE_ZH} · 产物=${DBG_ZH} · 应用内更新=${UPD_ZH} · 开源致谢=${CRD_ZH} · 扩展协议=${EXT_ZH} · Beta共存=${BETA_ZH} · 代理=${UPDATE_PROXY_ORIGIN}"
 
           {
             echo "release_apk_name=$REL_APK_NAME"
@@ -263,8 +234,6 @@ jobs:
             echo "beta_coexist=$BETA_COEXIST"
             echo "build_debug_apk=$BUILD_DEBUG_APK"
             echo "skip_checks=$SKIP_CHECKS"
-            echo "feedback_form_url=$FEEDBACK_FORM_URL"
-            echo "feedback_form_label=$FEEDBACK_FORM_LABEL"
             echo "update_proxy_origin=$UPDATE_PROXY_ORIGIN"
             echo "build_summary=$SUMMARY"
             echo "should_publish=$SHOULD_PUBLISH"
@@ -328,8 +297,7 @@ jobs:
           BETA_COEXIST: ${{ steps.cfg.outputs.beta_coexist }}
           BUILD_DEBUG_APK: ${{ steps.cfg.outputs.build_debug_apk }}
           SKIP_CHECKS: ${{ steps.cfg.outputs.skip_checks }}
-          FEEDBACK_FORM_URL: ${{ steps.cfg.outputs.feedback_form_url }}
-          FEEDBACK_FORM_LABEL: ${{ steps.cfg.outputs.feedback_form_label }}
+          CARO_REPORT_TOKEN: ${{ secrets.CARO_REPORT_TOKEN }}
           UPDATE_PROXY_ORIGIN: ${{ steps.cfg.outputs.update_proxy_origin }}
           UPDATE_REPO: ${{ vars.OPENHC_UPDATE_REPO || github.repository }}
           GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
@@ -375,8 +343,6 @@ jobs:
             "-Pcaro.includeUpdater=$INCLUDE_UPDATER" \
             "-Pcaro.extensions=$ENABLED_EXTENSIONS" \
             "-Pcaro.betaCoexist=$BETA_COEXIST" \
-            "-Pcaro.feedbackFormUrl=$FEEDBACK_FORM_URL" \
-            "-Pcaro.feedbackFormLabel=$FEEDBACK_FORM_LABEL" \
             "-Pcaro.updateProxyOrigin=$UPDATE_PROXY_ORIGIN" \
             "-Pcaro.updateRepo=$UPDATE_REPO" \
             "-Pcaro.giteeOwner=$GITEE_OWNER" \

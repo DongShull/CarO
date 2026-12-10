@@ -76,36 +76,40 @@ internal fun MultiDeviceSettingsSection() {
             coordinator.setEnabled(checked)
         }
 
-        val timeoutOptions = MultiDeviceLogic.ALLOWED_TIMEOUT_SECONDS
-        val selectedTimeoutIdx = timeoutOptions.indexOf(state.failoverTimeoutSec).let { if (it >= 0) it else 1 }
-        ChoiceRow(
-            title = stringResource(R.string.multidevice_timeout_title),
-            summary = stringResource(R.string.multidevice_timeout_summary),
-            options = timeoutOptions.map { stringResource(R.string.multidevice_timeout_option, it) },
-            selected = selectedTimeoutIdx,
-        ) { idx ->
-            val sec = timeoutOptions[idx]
-            Log.i("CarO-App", "设置变更：多手机降级超时改为 ${sec}s")
-            coordinator.setFailoverTimeoutSec(sec)
+        AdvancedSetting {
+            val timeoutOptions = MultiDeviceLogic.ALLOWED_TIMEOUT_SECONDS
+            val selectedTimeoutIdx = timeoutOptions.indexOf(state.failoverTimeoutSec).let { if (it >= 0) it else 1 }
+            ChoiceRow(
+                title = stringResource(R.string.multidevice_timeout_title),
+                summary = stringResource(R.string.multidevice_timeout_summary),
+                options = timeoutOptions.map { stringResource(R.string.multidevice_timeout_option, it) },
+                selected = selectedTimeoutIdx,
+            ) { idx ->
+                val sec = timeoutOptions[idx]
+                Log.i("CarO-App", "设置变更：多手机降级超时改为 ${sec}s")
+                coordinator.setFailoverTimeoutSec(sec)
+            }
+
+            SwitchRow(
+                title = stringResource(R.string.multidevice_prefer_bt_title),
+                summary = stringResource(R.string.multidevice_prefer_bt_summary),
+                description = stringResource(R.string.multidevice_prefer_bt_desc),
+                checked = state.preferConnectedBluetooth,
+            ) { checked ->
+                coordinator.setPreferConnectedBluetooth(checked)
+            }
+
+            SwitchRow(
+                title = stringResource(R.string.multidevice_autolearn_title),
+                summary = stringResource(R.string.multidevice_autolearn_summary),
+                checked = state.autoLearnPhones,
+            ) { checked ->
+                coordinator.setAutoLearnPhones(checked)
+            }
+
         }
 
-        SwitchRow(
-            title = stringResource(R.string.multidevice_prefer_bt_title),
-            summary = stringResource(R.string.multidevice_prefer_bt_summary),
-            description = stringResource(R.string.multidevice_prefer_bt_desc),
-            checked = state.preferConnectedBluetooth,
-        ) { checked ->
-            coordinator.setPreferConnectedBluetooth(checked)
-        }
-
-        SwitchRow(
-            title = stringResource(R.string.multidevice_autolearn_title),
-            summary = stringResource(R.string.multidevice_autolearn_summary),
-            checked = state.autoLearnPhones,
-        ) { checked ->
-            coordinator.setAutoLearnPhones(checked)
-        }
-
+        if (!settingsMatch("多手机 已保存的手机 优先级")) return@SettingsGroup
         GroupRow(spacing = 10.dp) {
             RowTitle(stringResource(R.string.multidevice_list_title))
             if (isAnyProjectionActive) {

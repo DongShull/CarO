@@ -31,7 +31,6 @@ import io.github.dongshull.caro.connection.CarHome
 import io.github.dongshull.caro.connection.DeviceInfo
 import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.connection.VideoClarity
-import io.github.dongshull.caro.connection.withClarity
 import io.github.dongshull.caro.core.common.identity.HostIdentity
 import io.github.dongshull.caro.core.hisight.AccessUnit
 import io.github.dongshull.caro.core.hisight.AccessUnitSink
@@ -68,7 +67,6 @@ import io.github.dongshull.caro.platform.wifi.WifiDirectGroupOwner
 import io.github.dongshull.caro.platform.wifi.WifiStatus
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.AudioPreferences
-import io.github.dongshull.caro.settings.ClarityPreferences
 import io.github.dongshull.caro.settings.MediaKeyPreferences
 import io.github.dongshull.caro.settings.WirelessNetworkPreferences
 import io.github.dongshull.caro.settings.WirelessPreferences
@@ -777,7 +775,6 @@ class WirelessController(
         }
         io.github.dongshull.caro.connection.DisplayArea.activeFullScreen = fullScreen
         Log.i(TAG, "画布 ${display.width}x${display.height}（全屏${if (fullScreen) "开" else "关"}）")
-        val clarity = ClarityPreferences(app).clarity
         val audioPrefs = AudioPreferences(app)
         val audio = audioPrefs.toSettings()
         val micGranted = MicPermission.granted(app)
@@ -790,11 +787,7 @@ class WirelessController(
             WirelessReceiverConfig(
                 identity = identity,
                 bluetoothAddress = address,
-                display = DisplayPlan.capByTier(
-                    display.withClarity(clarity),
-                    io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
-                    io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
-                ),
+                display = display,
                 trustStore = trustStore,
                 supportsUsb = true,
                 touchInput = true,
@@ -848,7 +841,6 @@ class WirelessController(
                 "广播 ${beacon?.let { "开（重新发布 ${it.republishMillis / 1000} 秒，GATT ${if (it.gatt) "开" else "关"}${if (it.declareRandomAddress) "，声明随机地址" else ""}）" } ?: "不发"}" +
                 (dial?.let { "，同时车机拨手机（${MacText.mask(it.address)}）" } ?: ""),
         )
-        Log.i(TAG, "第 ${current.id} 次无线连接的清晰度：${clarity.key}，声明码率 ${VideoClarity.describe(config.display.bitrate)}")
         setAutoHold(null)
         apply(WirelessSignal.AttemptStarted(current.id, addressMismatch, autoReconnect = kind == Kind.AUTO, direct = directGroup))
         current.runner.start()
@@ -1455,6 +1447,7 @@ class WirelessController(
     ) {
         /** 投屏开始过。 */
         var projected = false
+        val bandFallbackNotified = java.util.concurrent.atomic.AtomicBoolean()
 
         /** 这次连的手机的蓝牙地址：主动回连时是拨的那台，扫码时手机经蓝牙连上来才知道；投屏开始后记进「连成功过的手机」。 */
         var phoneAddress: String? = reconnect?.address
@@ -1748,7 +1741,11 @@ class WirelessController(
             io.github.dongshull.caro.device.DeviceProfile.updateProjectionTelemetry(
                 fps = stats.decodedFps.toInt().takeIf { it > 0 } ?: stats.inputFps.toInt(),
                 bitrateBps = current.bitrateController.currentBitrateBps,
-                linkSummary = "无线投屏",
+                linkSummary = when {
+                    current.directGroup -> "Wi-Fi 直连"
+                    current.carHotspot != null -> "车机热点"
+                    else -> "本地热点"
+                },
             )
             io.github.dongshull.caro.widget.CaroWidgetUpdater.updateTelemetryThrottled(app)
             current.performanceCalibrator.onStats(
@@ -1779,6 +1776,15 @@ class WirelessController(
                 io.github.dongshull.caro.platform.wifi.WifiFiveGhzProbe.noteFiveGhzFailedOrDegraded(
                     "HiCar 无线视频持续抖动（${stats.maxArrivalJitterMs}ms）且已触达最低码率，下轮自动回退 2.4 GHz",
                 )
+                if (current.bandFallbackNotified.compareAndSet(false, true)) {
+                    handler.post {
+                        android.widget.Toast.makeText(
+                            app,
+                            "当前无线连接不稳，下次连接将自动尝试 2.4 GHz",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
             }
             current.runner.submit {
                 runCatching { current.bridge.requestVideoBitrate(targetBitrate) }.getOrElse { emptyList() }

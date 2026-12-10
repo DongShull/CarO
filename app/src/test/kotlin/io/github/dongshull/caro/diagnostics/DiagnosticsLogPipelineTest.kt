@@ -137,6 +137,17 @@ class DiagnosticsLogPipelineTest {
     }
 
     @Test
+    fun redactionMasksQuotedCredentialsAndShortSerialNumbers() {
+        val raw = """SSID="My Car Wi-Fi" password='contains spaces' serial=abc42 ip=192.168.1.45 {"access_token":"abc-def"}"""
+        val masked = DiagnosticsLogPipeline.redactSensitive(raw)
+        assertFalse("My Car Wi-Fi" in masked)
+        assertFalse("contains spaces" in masked)
+        assertFalse("abc42" in masked)
+        assertFalse("abc-def" in masked)
+        assertTrue("192.168.*.*" in masked)
+    }
+
+    @Test
     fun liveLogBufferExposesDualFormattedDisplayAndChannels() {
         val buf = LiveLogBuffer(maxLines = 5, profiles = allProfiles)
         buf.enqueueInitial(

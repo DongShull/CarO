@@ -108,7 +108,7 @@ internal object BydClusterSong {
             val previous = state.current()
             state.accept(frame)
             val song = state.current()
-            if (song == previous || !BydOutputSettings.clusterSong(app)) return
+            if (!BydOutputSettings.clusterSong(app) || (song == null && previous == null)) return
             if (song == null) stopLocked(app) else showLocked(app, song)
         }
     }
@@ -209,9 +209,10 @@ object BydClusterSongTool {
         val deviceClass = Class.forName("android.hardware.bydauto.instrument.BYDAutoInstrumentDevice")
         val device = try {
             deviceClass.getMethod("getInstance", Context::class.java).invoke(null, context)
-        } catch (_: InvocationTargetException) {
+        } catch (error: ReflectiveOperationException) {
+            if (error !is InvocationTargetException && error !is NoSuchMethodException) throw error
             deviceClass.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(context)
-        }
+        } ?: error("Instrument service unavailable")
         val setState = deviceClass.getMethod("setMediaState", Int::class.java, Int::class.java, Int::class.java)
         val setInfo = deviceClass.getMethod("setMediaInfo", Int::class.java, Int::class.java, ByteArray::class.java)
         args.getOrNull(0)?.takeIf { it != "-" }?.let { println("source=${setState.invoke(device, DEVICE, SOURCE, it.toInt())}") }

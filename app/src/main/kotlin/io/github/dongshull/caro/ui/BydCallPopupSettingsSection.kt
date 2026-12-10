@@ -63,6 +63,7 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
         description = stringResource(R.string.settings_byd_call_popup_hint),
         note = note?.let { stringResource(it) },
         noteWarn = warn,
+        onNoteClick = if (enabled && warn) { { app.bydCallPopup.check() } } else null,
     ) { checked ->
         if (checked) {
             confirming = true
@@ -127,6 +128,7 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
         description = stringResource(R.string.settings_byd_song_hint),
         note = note?.let { stringResource(it) },
         noteWarn = warn,
+        onNoteClick = if (enabled && warn) { { app.bydClusterSong.check() } } else null,
     ) { checked ->
         if (checked) {
             confirming = true
@@ -196,9 +198,7 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
         } else {
             yieldEnabled = false
             settings.bydYieldAmapDuringProjection = false
-            if (status.disabledByCaro.isNotEmpty()) {
-                app.bydAppYield.onProjectionEnded("关闭停用高德开关") { false }
-            }
+            app.bydAppYield.onSettingChanged(enabled = false, projecting = false)
         }
     }
 
@@ -211,6 +211,7 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
                 confirmingYield = false
                 yieldEnabled = true
                 settings.bydYieldAmapDuringProjection = true
+                app.bydAppYield.onSettingChanged(enabled = true, projecting = app.hasAnyProjectionActive())
             },
         )
     }

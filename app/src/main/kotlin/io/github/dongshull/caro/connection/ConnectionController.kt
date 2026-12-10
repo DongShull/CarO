@@ -49,7 +49,6 @@ import io.github.dongshull.caro.platform.usb.WiredState
 import io.github.dongshull.caro.platform.usb.WiredTimeouts
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.AudioPreferences
-import io.github.dongshull.caro.settings.ClarityPreferences
 import io.github.dongshull.caro.settings.MediaKeyPreferences
 import io.github.dongshull.caro.settings.VideoPreferences
 import io.github.dongshull.caro.settings.WiredNetworkPreferences
@@ -155,9 +154,14 @@ class ConnectionController(context: Context) {
 
     // ---------------------------------------------------------------- 对外操作（任意线程）
 
-    /** 首页「开始」。 */
-    fun start() = post {
-        ManualStopGuard.clearUserStopped(app, "手动发起有线连接")
+    /** 用户开始或后台恢复有线。后台恢复必须遵守手动停止状态。 */
+    fun start(userInitiated: Boolean = true) = post {
+        if (userInitiated) {
+            ManualStopGuard.clearUserStopped(app, "手动发起有线连接")
+        } else if (ManualStopGuard.isSuppressed(app)) {
+            ManualStopGuard.logSuppressed(TAG, "后台恢复有线")
+            return@post
+        }
         stoppedWhilePlugged = false
         onStartRequest(StartTrigger.BUTTON)
     }
@@ -405,7 +409,6 @@ class ConnectionController(context: Context) {
             return block(Notice.StartFailed("屏幕参数不对：${e.message}"))
         }
         DisplayArea.activeFullScreen = fullScreen
-        val clarity = ClarityPreferences(app).clarity
         val port = try {
             pickControlPort()
         } catch (e: IOException) {
@@ -420,11 +423,7 @@ class ConnectionController(context: Context) {
                 bluetoothAddress = bluetooth.address,
                 localIp = CAR_IP,
                 controlPort = port,
-                display = DisplayPlan.capByTier(
-                    display.withClarity(clarity),
-                    io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
-                    io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
-                ),
+                display = display,
                 authEnvelopeVersion = identity.authEnvelopeVersion,
                 trustStore = trustStore,
                 touchInput = true,
@@ -448,7 +447,6 @@ class ConnectionController(context: Context) {
                 "（全屏${if (DisplayArea.activeFullScreen) "开" else "关，让出底部导航栏 ${DisplayArea.navigationBarHeight(app)} 像素"}），控制端口 $port，" +
                 "已配对手机 ${trustStore.peerCount} 台，USB 授权宽限 ${grace}ms",
         )
-        Log.i(TAG, "第 ${current.id} 次连接的清晰度：${clarity.key}，声明码率 ${VideoClarity.describe(config.display.bitrate)}")
         Log.i(TAG, "第 ${current.id} 次连接的声音设置：${audio ?: "关（不声明扬声器）"}")
         Log.i(
             TAG,

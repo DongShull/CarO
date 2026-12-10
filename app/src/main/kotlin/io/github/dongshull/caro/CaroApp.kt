@@ -65,7 +65,7 @@ class CaroApp : Application() {
             // 仅在确实插着数据线且没有其他协议（如 CarPlay）运行时才恢复有线，防止抢占当前投屏或误弹插线卡。
             resumeWiredWaiting = {
                 if (BootStart.phonePlugged(this) && projectionRegistryIfCreated?.hasActiveExtension() != true) {
-                    connection.start()
+                    connection.start(userInitiated = false)
                 }
             },
             phoneOnCable = { BootStart.phonePlugged(this) },

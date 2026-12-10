@@ -62,7 +62,7 @@ internal class SilentBootWatch(
     /** 和界面上点「开始」一样的顺序：无线在等回连的话先让出，再开始有线。 */
     private fun startWired() {
         app.wireless.yieldToWired()
-        app.connection.start()
+        app.connection.start(userInitiated = false)
     }
 
     private fun check() {

@@ -40,6 +40,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -110,22 +111,51 @@ internal fun SettingsScreen(
         val rail = maxWidth >= RAIL_MIN
         val narrowBack = maxWidth < 460.dp
         var selected by rememberSaveable { mutableStateOf(SettingsCategory.CONNECTION) }
-        val visibleCategories = remember(hasExtensions, showBydCategory) {
-            SettingsCategory.visibleEntries(hasExtensions, showBydCategory)
+        val visibleCategories = remember(showBydCategory) { SettingsCategory.visibleEntries(showBydCategory) }
+        var query by rememberSaveable { mutableStateOf("") }
+        var advanced by remember(settings) { mutableStateOf(settings.showAdvancedSettings) }
+        val inputAvailable = remember(context) {
+            (context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+                ?.enabledInputMethodList?.isNotEmpty() == true
+        }
+        val searchControls: @Composable () -> Unit = {
+            if (inputAvailable) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("搜索设置") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            SwitchRow("显示高级设置", advanced) {
+                advanced = it
+                settings.showAdvancedSettings = it
+            }
         }
         val content: @Composable (SettingsCategory) -> Unit = { category ->
-            CategoryContent(category, settings, screen, systemBluetoothAddress, wireless)
+            CompositionLocalProvider(LocalSettingsQuery provides query.trim()) {
+                if (query.isBlank()) {
+                    CategoryContent(category, settings, screen, systemBluetoothAddress, wireless, hasExtensions)
+                } else {
+                    for (resultCategory in visibleCategories) {
+                        androidx.compose.runtime.key(resultCategory) {
+                            CategoryContent(resultCategory, settings, screen, systemBluetoothAddress, wireless, hasExtensions)
+                        }
+                    }
+                }
+            }
         }
-        CompositionLocalProvider(LocalCompact provides compact) {
+        CompositionLocalProvider(LocalCompact provides compact, LocalAdvancedSettings provides advanced) {
             if (rail) {
                 Row(Modifier.fillMaxSize()) {
                     SettingsSidebar(
                         selected = selected,
-                        onSelect = { selected = it },
+                        onSelect = { selected = it; query = "" },
                         onBack = onBack,
                         compact = compact,
-                        hasExtensions = hasExtensions,
-                        showBydCategory = showBydCategory,
+                        categories = visibleCategories,
+                        searchControls = searchControls,
                     )
                     Column(
                         Modifier
@@ -165,6 +195,7 @@ internal fun SettingsScreen(
                                 label = "settings_category",
                             ) { category ->
                                 val categoryScroll = rememberScrollState()
+                                LaunchedEffect(query) { if (query.isNotBlank()) categoryScroll.scrollTo(0) }
                                 Column(
                                     Modifier
                                         .fillMaxSize()
@@ -219,6 +250,7 @@ internal fun SettingsScreen(
                         },
                         modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
                     )
+                    searchControls()
                     LazyRow(
                         state = stripState,
                         modifier = Modifier
@@ -232,7 +264,7 @@ internal fun SettingsScreen(
                                 category = category,
                                 selected = category == selected,
                                 compact = compact,
-                                onClick = { selected = category },
+                                onClick = { selected = category; query = "" },
                             )
                         }
                     }
@@ -245,6 +277,7 @@ internal fun SettingsScreen(
                         label = "settings_category_narrow",
                     ) { category ->
                         val categoryScroll = rememberScrollState()
+                        LaunchedEffect(query) { if (query.isNotBlank()) categoryScroll.scrollTo(0) }
                         Column(
                             Modifier
                                 .fillMaxSize()
@@ -256,7 +289,7 @@ internal fun SettingsScreen(
                                 wireless = wireless,
                                 onJumpAutomation = { selected = SettingsCategory.AUTOMATION },
                             )
-                            val subtitleText = if (category == SettingsCategory.CREDITS) {
+                            val subtitleText = if (category == SettingsCategory.TOOLS) {
                                 stringResource(category.subtitle)
                             } else {
                                 stringResource(category.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
@@ -284,8 +317,8 @@ private fun SettingsSidebar(
     onSelect: (SettingsCategory) -> Unit,
     onBack: () -> Unit,
     compact: Boolean,
-    hasExtensions: Boolean,
-    showBydCategory: Boolean,
+    categories: List<SettingsCategory>,
+    searchControls: @Composable () -> Unit,
 ) {
     val backInteraction = remember { MutableInteractionSource() }
     Column(
@@ -337,6 +370,7 @@ private fun SettingsSidebar(
             PageTitle(stringResource(R.string.settings_title))
         }
 
+        searchControls()
         Column(
             Modifier
                 .weight(1f)
@@ -345,7 +379,7 @@ private fun SettingsSidebar(
                 .selectableGroup(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (category in SettingsCategory.visibleEntries(hasExtensions, showBydCategory)) {
+            for (category in categories) {
                 NavItem(category, category == selected) { onSelect(category) }
             }
         }
@@ -379,7 +413,7 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitleText = if (current == SettingsCategory.CREDITS) {
+                val subtitleText = if (current == SettingsCategory.TOOLS) {
                     stringResource(current.subtitle)
                 } else {
                     stringResource(current.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
@@ -407,40 +441,25 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
 /** 设置的分类：按车机高频心智模型重组，比亚迪深度特色功能与自动化策略各自独立成组。 */
 private enum class SettingsCategory(val label: Int, val subtitle: Int) {
     CONNECTION(R.string.settings_group_connection, R.string.settings_subtitle_connection),
-    MULTI_DEVICE(R.string.settings_group_multidevice, R.string.settings_subtitle_multidevice),
+    PICTURE(R.string.settings_picture_audio, R.string.settings_subtitle_picture),
+    KEYS(R.string.settings_media_keys, R.string.settings_subtitle_keys),
     AUTOMATION(R.string.settings_group_automation, R.string.settings_subtitle_automation),
     BYD_FEATURES(R.string.settings_group_byd, R.string.settings_subtitle_byd),
-    KEYS(R.string.settings_media_keys, R.string.settings_subtitle_keys),
-    AUDIO(R.string.settings_audio, R.string.settings_subtitle_audio),
-    PICTURE(R.string.settings_group_picture, R.string.settings_subtitle_picture),
-    EXTENSIONS(R.string.settings_group_extensions, R.string.settings_subtitle_extensions),
-    DIAGNOSTICS(R.string.settings_group_diagnostics, R.string.settings_subtitle_diagnostics),
-    CREDITS(CreditsPageFeature.labelRes, CreditsPageFeature.subtitleRes),
-    ;
+    TOOLS(R.string.settings_car_tools, R.string.settings_subtitle_diagnostics);
 
     companion object {
-        fun visibleEntries(hasExtensions: Boolean, showBydCategory: Boolean): List<SettingsCategory> = values().filter { category ->
-            when (category) {
-                BYD_FEATURES -> showBydCategory
-                EXTENSIONS -> hasExtensions
-                CREDITS -> CreditsPageFeature.ENABLED
-                else -> true
-            }
-        }
+        fun visibleEntries(showBydCategory: Boolean): List<SettingsCategory> =
+            entries.filter { it != BYD_FEATURES || showBydCategory }
     }
 }
 
 private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.CONNECTION -> Glyphs.Wifi
-    SettingsCategory.MULTI_DEVICE -> Glyphs.Phone
     SettingsCategory.AUTOMATION -> Glyphs.AutoLink
     SettingsCategory.BYD_FEATURES -> Glyphs.Gear
     SettingsCategory.KEYS -> Glyphs.Wheel
-    SettingsCategory.AUDIO -> Glyphs.Speaker
     SettingsCategory.PICTURE -> Glyphs.Monitor
-    SettingsCategory.EXTENSIONS -> Glyphs.CarLink
-    SettingsCategory.DIAGNOSTICS -> Glyphs.Document
-    SettingsCategory.CREDITS -> Glyphs.Heart
+    SettingsCategory.TOOLS -> Glyphs.Document
 }
 
 /** 一类设置的内容。 */
@@ -451,44 +470,26 @@ private fun CategoryContent(
     screen: ScreenSpec,
     systemBluetoothAddress: String?,
     wireless: WirelessSettingsState,
+    hasExtensions: Boolean,
 ) {
     when (category) {
-        SettingsCategory.CONNECTION -> SettingsGroup(stringResource(R.string.settings_group_connection)) {
-            HeadUnitAuthCheckSettingRow()
-            UnifiedProtocolModeSetting(settings)
-            UnifiedWifiBandSetting(settings)
-            WiredOnlySetting(wireless)
-            WirelessModeSetting(wireless)
-            UsbAutoConnectSettingsSection()
-            if (systemBluetoothAddress == null) {
-                BluetoothAddressSection(settings, null)
-            }
-            // 高级折叠区仅保留低频谨慎项；比亚迪深度功能已提级至独立一级分组。
-            ExpandableAdvancedSection(
-                title = stringResource(R.string.settings_connection_advanced_title),
-                summary = stringResource(R.string.settings_connection_advanced_summary),
-            ) {
-                WiredModeSetting()
-                if (systemBluetoothAddress != null) {
-                    BluetoothAddressSection(settings, systemBluetoothAddress)
+        SettingsCategory.CONNECTION -> {
+            SettingsGroup(stringResource(R.string.settings_group_connection)) {
+                if (settingsMatch(stringResource(R.string.auth_setting_row_title), "授权 车机")) HeadUnitAuthCheckSettingRow()
+                WiredOnlySetting(wireless)
+                WirelessModeSetting(wireless)
+                if (systemBluetoothAddress == null && settings.autoBluetoothAddress == null) BluetoothAddressSection(settings, null)
+                AdvancedSetting {
+                    UnifiedProtocolModeSetting(settings)
+                    UnifiedWifiBandSetting(settings)
+                    WiredModeSetting()
                 }
-                RestoreWifiSetting()
             }
+            MultiDeviceSettingsSection()
+            if (hasExtensions) ExtensionsSettingsSection()
         }
-        SettingsCategory.MULTI_DEVICE -> MultiDeviceSettingsSection()
         SettingsCategory.AUTOMATION -> {
-            var bootSyncKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-            BootStartSettingsSection(
-                autoConnect = (wireless.connectOnBluetooth || wireless.bluetoothSilentMode) && !wireless.wiredOnly,
-                bootSyncKey = bootSyncKey,
-                onBootEnabledChanged = { wireless.syncBluetoothSilentFromPrefs() },
-            ) {
-                ConnectOnBluetoothSetting(wireless)
-                BluetoothSilentSetting(wireless) { bootSyncKey++ }
-            }
-            SettingsGroup(stringResource(R.string.adb_settings_group_title)) {
-                AdbAuthAndSentinelSettingsSection()
-            }
+            BootStartSettingsSection(wireless)
         }
         SettingsCategory.BYD_FEATURES -> SettingsGroup(stringResource(R.string.settings_group_byd)) {
             BydClusterSongSetting(settings)
@@ -496,11 +497,18 @@ private fun CategoryContent(
             BydCallPopupSetting(settings)
         }
         SettingsCategory.KEYS -> MediaKeySettingsSection()
-        SettingsCategory.AUDIO -> AudioSettingsSection()
-        SettingsCategory.PICTURE -> PictureSettingsSection(settings, screen)
-        SettingsCategory.EXTENSIONS -> ExtensionsSettingsSection()
-        SettingsCategory.DIAGNOSTICS -> DiagnosticsSettingsSection()
-        SettingsCategory.CREDITS -> CreditsPageFeature.Content()
+        SettingsCategory.PICTURE -> {
+            PictureSettingsSection(settings, screen)
+            AudioSettingsSection()
+        }
+        SettingsCategory.TOOLS -> {
+            SettingsGroup(stringResource(R.string.adb_settings_group_title)) {
+                if (settingsMatch("ADB 授权 配对 重配钥匙 哨兵 蓝牙 后台 保活")) AdbAuthAndSentinelSettingsSection()
+                if (settingsMatch("恢复车机 Wi-Fi WLAN 网络")) RestoreWifiToolRow()
+            }
+            if (settingsMatch("诊断 运行日志 一键上报 允许诊断上报 脱敏 AAC 上次开机结果 下载 导出")) DiagnosticsSettingsSection()
+            if (CreditsPageFeature.ENABLED && settingsMatch("开源 致谢")) CreditsPageFeature.Content()
+        }
     }
 }
 

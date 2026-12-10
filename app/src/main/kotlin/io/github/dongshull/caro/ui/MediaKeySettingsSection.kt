@@ -117,22 +117,22 @@ internal fun MediaKeySettingsSection() {
             MediaKeys.syncPreferences(context)
         }
         if (voiceEnabled) {
-            SwitchRow(
-                title = stringResource(R.string.settings_media_keys_voice_double_title),
-                summary = stringResource(R.string.settings_media_keys_voice_double_summary),
-                checked = doublePressVoice,
-            ) {
-                doublePressVoice = it
-                prefs.doublePressVoice = it
-                MediaKeys.syncPreferences(context)
+            val preset = when {
+                doublePressVoice && voiceLongOnly -> 3
+                doublePressVoice -> 1
+                voiceLongOnly -> 2
+                else -> 0
             }
-            SwitchRow(
-                title = stringResource(R.string.settings_media_keys_voice_long_title),
-                summary = stringResource(R.string.settings_media_keys_voice_long_summary),
-                checked = voiceLongOnly,
+            ChoiceRow(
+                title = "语音键唤醒预设",
+                options = listOf("单击", "双击", "长按", "双击长按键"),
+                selected = preset,
+                description = "选择车机语音键的唤醒手势。",
             ) {
-                voiceLongOnly = it
-                prefs.voiceLongPressOnly = it
+                doublePressVoice = it == 1 || it == 3
+                voiceLongOnly = it == 2 || it == 3
+                prefs.doublePressVoice = doublePressVoice
+                prefs.voiceLongPressOnly = voiceLongOnly
                 MediaKeys.syncPreferences(context)
             }
         }
@@ -157,6 +157,8 @@ internal fun MediaKeySettingsSection() {
             prefs.callKeysEnabled = it
             MediaKeys.syncPreferences(context)
         }
+
+        if (!settingsMatch(stringResource(R.string.settings_wheel_service_title), "按键 映射 学习 无障碍")) return@SettingsGroup
 
         // 可选全局方向盘物理按键无障碍服务（U7：上下结构 + FlowRow 防止窄屏挤压按钮与徽章）。
         GroupRow(spacing = 8.dp) {

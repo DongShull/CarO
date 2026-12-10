@@ -44,13 +44,18 @@ public final class BydClusterSongMain {
         Object device;
         try {
             device = deviceClass.getMethod("getInstance", Context.class).invoke(null, context);
-        } catch (InvocationTargetException e) {
+        } catch (InvocationTargetException | NoSuchMethodException e) {
             Constructor<?> ctor = deviceClass.getDeclaredConstructor(Context.class);
             ctor.setAccessible(true);
             device = ctor.newInstance(context);
         }
         Method setState = deviceClass.getMethod("setMediaState", int.class, int.class, int.class);
         Method setInfo = deviceClass.getMethod("setMediaInfo", int.class, int.class, byte[].class);
+        if (device == null) throw new IllegalStateException("Instrument service unavailable");
+        if (args.length == 1 && "--probe".equals(args[0])) {
+            System.out.println("probe=READY");
+            return;
+        }
         if (args.length > 0 && !"-".equals(args[0])) {
             System.out.println("source=" + setState.invoke(device, DEVICE, SOURCE, Integer.parseInt(args[0])));
         }

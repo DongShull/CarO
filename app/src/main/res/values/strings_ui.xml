@@ -317,5 +317,7 @@
     <string name="home_manual_stopped_subtitle">已手动停止，点「连接」恢复投屏</string>
     <string name="settings_manual_stopped_banner">当前处于「已手动停止」状态，所有自动重连已暂停（跨熄火保持，点击恢复或重启 CarO 后生效）。</string>
     <string name="settings_manual_stopped_resume">恢复自动连接</string>
-    <string name="settings_auth_banner_a11y_awaiting_manual">方向盘无障碍连续 3 次自动写回仍未绑定（BYD ROM 限制），本点火周期已暂停写回等待人工确认，点右侧前往开关一次（2 秒恢复）。</string>
+    <string name="settings_auth_banner_a11y_awaiting_manual">方向盘无障碍服务尚未绑定。请在系统无障碍页开启 CarO；如已开启，请关闭后再开启。</string>
+    <string name="settings_picture_audio">画面与声音</string>
+    <string name="settings_car_tools">车机工具</string>
 </resources>

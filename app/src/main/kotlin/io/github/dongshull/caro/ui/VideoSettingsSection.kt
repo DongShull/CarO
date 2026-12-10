@@ -24,18 +24,17 @@ import io.github.dongshull.caro.settings.AppSettings
 internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
     var fps by remember { mutableIntStateOf(settings.fps) }
     var dynamicIcon by remember { mutableStateOf(settings.dynamicLauncherIcon) }
-    val fpsLabel = if (fps == 0) stringResource(R.string.settings_choice_auto) else stringResource(R.string.settings_fps_fixed, fps)
-    val iconLabel = stringResource(if (dynamicIcon) R.string.settings_picture_icon_auto else R.string.settings_picture_icon_fixed)
-
     SettingsGroup(stringResource(R.string.settings_group_picture)) {
-        UiScaleSetting(settings)
-        ClaritySettingsSection()
-        PerformanceTierSetting(settings)
-        FullScreenSetting(settings)
-        ExpandableAdvancedSection(
-            title = stringResource(R.string.settings_picture_advanced_title),
-            summary = stringResource(R.string.settings_picture_advanced_summary, fpsLabel, iconLabel),
-        ) {
+        if (!LocalAdvancedSettings.current && LocalSettingsQuery.current.isBlank()) {
+            GroupRow {
+                RowTitle("画质")
+                RowDescription(settings.performanceTierOverride?.label ?: "自动")
+            }
+        }
+        AdvancedSetting {
+            PerformanceTierSetting(settings)
+            UiScaleSetting(settings)
+            FullScreenSetting(settings)
             FpsSetting(screen, fps) {
                 fps = it
                 settings.fps = it
@@ -65,7 +64,7 @@ internal fun PerformanceTierSetting(settings: AppSettings) {
     }
     ChoiceRow(
         title = stringResource(R.string.settings_perf_tier_title),
-        summary = summary,
+        summary = "$summary · 清晰度和码率随档位调整",
         options = listOf(
             stringResource(R.string.settings_perf_tier_opt_auto),
             stringResource(R.string.settings_perf_tier_opt_high),

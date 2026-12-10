@@ -208,6 +208,35 @@ internal object SessionLogArchiver {
         )
     }
 
+    data class ReportSegment(
+        val content: ByteArray,
+        val startedAt: Long,
+        val endedAt: Long,
+        val errors: Int,
+        val warnings: Int,
+        val channels: List<String>,
+    )
+
+    /** 冻结当前段的正文，不向正文追加上报摘要。 */
+    fun snapshotForReport(): ReportSegment? {
+        val snapshot = synchronized(lock) {
+            privateBodyWriter?.flush()
+            val file = privateBodyFile?.takeIf { it.isFile && it.length() > 0 } ?: return null
+            ReportSegment(
+                content = file.readBytes(),
+                startedAt = segmentStartMillis,
+                endedAt = lastLineMillis.coerceAtLeast(segmentStartMillis),
+                errors = errorCount,
+                warnings = (anomalyCount - errorCount).coerceAtLeast(0),
+                channels = channelCounts.keys.toList(),
+            )
+        }
+        val redacted = snapshot.content.toString(Charsets.UTF_8)
+            .lineSequence()
+            .joinToString("\n", transform = DiagnosticsLogPipeline::redactSensitive)
+        return snapshot.copy(content = redacted.toByteArray(Charsets.UTF_8))
+    }
+
     private fun performSyncOutsideLock(app: Context, snap: SyncSnapshot) {
         val synced = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

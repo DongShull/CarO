@@ -58,6 +58,12 @@ internal class BydClusterSongController(context: Context) {
             val result = probeAdbWithApproval()
             Log.i(TAG, "检查「比亚迪仪表显示当前歌名」结果：$result")
             _status.value = Status(Phase.IDLE, result)
+            if (result == AdbSwitchResult.READY) {
+                writer.execute {
+                    retryAtMillis = 0
+                    synchronized(lock) { wanted }?.let(::writeOnWorker)
+                }
+            }
         }
     }
 
@@ -71,7 +77,6 @@ internal class BydClusterSongController(context: Context) {
         val formatted = formatSongText(title, artist)
         val card = formatted?.let { SongCard(it, playing) }
         synchronized(lock) {
-            if (card == wanted) return
             wanted = card
         }
         writer.execute {
@@ -86,7 +91,7 @@ internal class BydClusterSongController(context: Context) {
     }
 
     private fun writeOnWorker(card: SongCard) {
-        if (synchronized(lock) { wanted } != card || card == shown) return
+        if (!settings.bydClusterSong || synchronized(lock) { wanted } != card || card == shown) return
         val encoded = Base64.encodeToString(card.text.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         val playState = if (card.playing) STATE_PLAYING else STATE_PAUSED
         if (runTool("$SOURCE_OTHERS $playState $encoded", clearing = false)) {
@@ -111,7 +116,7 @@ internal class BydClusterSongController(context: Context) {
         val keys = runCatching { LocalAdbRunner.loadKeys(app) }.getOrNull() ?: return false
         val socket = openSocket()
         if (socket == null) {
-            retryAtMillis = now + RETRY_BACKOFF_MS
+            recordWriteFailure(now, AdbSwitchResult.ADB_OFF)
             return false
         }
         return socket.use { s ->
@@ -124,19 +129,32 @@ internal class BydClusterSongController(context: Context) {
                     keys,
                     LocalAdbRunner.KEY_COMMENT,
                 )
-                if (client.connect(mayAsk = false) != AdbClient.Access.READY) {
-                    retryAtMillis = now + RETRY_BACKOFF_MS
-                    return@use false
+                when (client.connect(mayAsk = false)) {
+                    AdbClient.Access.READY -> Unit
+                    AdbClient.Access.NOT_APPROVED -> return@use recordWriteFailure(now, AdbSwitchResult.NOT_APPROVED)
+                    AdbClient.Access.TLS_ONLY -> return@use recordWriteFailure(now, AdbSwitchResult.TLS_ONLY)
+                    AdbClient.Access.FAILED -> return@use recordWriteFailure(now, AdbSwitchResult.FAILED)
                 }
                 s.soTimeout = COMMAND_TIMEOUT_MS
                 val quotedApk = "'" + app.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
                 val output = client.shell("CLASSPATH=$quotedApk app_process /system/bin ${BydClusterSongMain::class.java.name} $args")
-                accepted(output, clearing)
+                if (accepted(output, clearing)) {
+                    _status.value = Status(Phase.IDLE, AdbSwitchResult.DONE)
+                    true
+                } else {
+                    Log.w(TAG, "仪表写入未获车机确认：${output.lineSequence().firstOrNull().orEmpty().take(120)}")
+                    recordWriteFailure(now, AdbSwitchResult.DENIED)
+                }
             } catch (_: IOException) {
-                retryAtMillis = now + RETRY_BACKOFF_MS
-                false
+                recordWriteFailure(now, AdbSwitchResult.FAILED)
             }
         }
+    }
+
+    private fun recordWriteFailure(now: Long, result: AdbSwitchResult): Boolean {
+        retryAtMillis = now + RETRY_BACKOFF_MS
+        _status.value = Status(Phase.IDLE, result)
+        return false
     }
 
     private fun probeAdbWithApproval(): AdbSwitchResult {
@@ -175,7 +193,17 @@ internal class BydClusterSongController(context: Context) {
                 LocalAdbRunner.KEY_COMMENT,
             )
             when (client.connect(mayAsk)) {
-                AdbClient.Access.READY -> AdbSwitchResult.READY
+                AdbClient.Access.READY -> {
+                    socket.soTimeout = COMMAND_TIMEOUT_MS
+                    val quotedApk = "'" + app.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
+                    val output = client.shell("CLASSPATH=$quotedApk app_process /system/bin ${BydClusterSongMain::class.java.name} --probe")
+                    if (output.lineSequence().any { it.trim() == "probe=READY" }) {
+                        AdbSwitchResult.READY
+                    } else {
+                        Log.w(TAG, "车机仪表接口检测失败：${output.lineSequence().firstOrNull().orEmpty().take(120)}")
+                        AdbSwitchResult.UNSUPPORTED
+                    }
+                }
                 AdbClient.Access.NOT_APPROVED -> AdbSwitchResult.NOT_APPROVED
                 AdbClient.Access.TLS_ONLY -> AdbSwitchResult.TLS_ONLY
                 AdbClient.Access.FAILED -> AdbSwitchResult.FAILED

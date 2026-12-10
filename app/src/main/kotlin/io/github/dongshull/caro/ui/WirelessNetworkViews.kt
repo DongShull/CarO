@@ -50,6 +50,15 @@ internal fun RestoreWifiSetting() {
     }
 }
 
+@Composable
+internal fun RestoreWifiToolRow() {
+    val context = LocalContext.current
+    GroupRow(spacing = 4.dp) {
+        ActionButton("恢复车机 Wi-Fi", onClick = { openWifi(context, panel = true) })
+    }
+    AdvancedSetting { RestoreWifiSetting() }
+}
+
 /**
  * 无线连接怎么给手机准备 WiFi 的一句说明：车机开热点（车机原来连着的 WiFi 会断开）、5 GHz 直连，或者车机自带热点。
  * 直连按这次连接实际用的（进行中）或设置（空闲时）；车机自带热点按设置（设置页和首页不同时显示，回到首页时重新组合，

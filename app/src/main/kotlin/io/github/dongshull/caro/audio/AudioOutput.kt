@@ -439,7 +439,8 @@ internal class AudioOutput(
                 controller.phoneRequested(usage, AudioFocusPolicy.Gain.ofPhoneFocusType(message.focusType))
             }
             PhoneAudioFocus.Action.ABANDON -> {
-                if (usage == AudioUsage.CALL || usage == AudioUsage.RINGTONE) {
+                val callStillActive = synchronized(lock) { callPhase == PhoneCallPhase.ACTIVE }
+                if (usage == AudioUsage.CALL || (usage == AudioUsage.RINGTONE && !callStillActive)) {
                     callVolumeManager.onCallEnded("手机放弃通话焦点（focusType=${message.focusType}）")
                 }
                 val transientOnly = !message.split && usage == AudioUsage.MEDIA && route != null && route != AudioRoute.MEDIA
@@ -617,7 +618,8 @@ internal class AudioOutput(
             val anyCallLeft = synchronized(lock) {
                 streams.values.any { it.usage == AudioUsage.CALL || it.usage == AudioUsage.RINGTONE }
             }
-            if (!anyCallLeft) {
+            val callStillActive = synchronized(lock) { callPhase == PhoneCallPhase.ACTIVE }
+            if (!anyCallLeft && !callStillActive) {
                 callVolumeManager.onCallEnded("通话音频数据会话结束（$why）")
             }
         }
@@ -664,8 +666,10 @@ internal class AudioOutput(
             private set
 
         /** 投屏前台用户按下音量键时通知当前音频出口：立即中止爬升并触发稳态基线学习。 */
-        internal fun notifyUserVolumeKey() {
-            activeInstance?.callVolumeManager?.onUserVolumeKeyPressed()
+        internal fun notifyUserVolumeKey(route: AudioRoute?) {
+            if (route != AudioRoute.NAVIGATION) {
+                activeInstance?.callVolumeManager?.onUserVolumeKeyPressed(learnVolume = route != AudioRoute.RINGTONE)
+            }
         }
 
         /** 最近一次活跃媒体播放器的抗抖动健康汇总，供诊断报告页/导出摘要直接展示。 */

@@ -128,12 +128,15 @@ internal class WirelessSettingsState(context: Context) {
 
     /** 切换「蓝牙触发静默运行」：开启时自动关闭「开机自动打开 CarO」（严格互斥）。 */
     fun changeBluetoothSilentMode(value: Boolean) {
-        bluetoothSilentMode = value
-        prefs.bluetoothSilentMode = value
         if (value && BootStart.isEnabled(appContext)) {
             BootStart.setEnabled(appContext, false)
+            if (BootStart.isEnabled(appContext)) return
         }
-        controller?.onBluetoothSilentModeChanged()
+        if (prefs.bluetoothSilentMode != value) {
+            prefs.bluetoothSilentMode = value
+            controller?.onBluetoothSilentModeChanged()
+        }
+        bluetoothSilentMode = value
     }
 
     fun changeBluetoothSilentAutoFullscreen(value: Boolean) {
@@ -163,6 +166,7 @@ internal fun WiredOnlySetting(state: WirelessSettingsState) {
         checked = state.wiredOnly,
         description = stringResource(R.string.settings_wireless_wired_only_hint),
         note = if (state.wiredOnly) stringResource(R.string.settings_wireless_wired_only_note) else null,
+        noteWarn = false,
         onCheckedChange = state::changeWiredOnly,
     )
 }
@@ -185,7 +189,7 @@ internal fun ConnectOnBluetoothSetting(state: WirelessSettingsState) {
  * - 依赖方向盘按键无障碍服务真实处于 Bound 状态，未绑定时明确提示并可一键跳转无障碍开关。
  */
 @Composable
-internal fun BluetoothSilentSetting(state: WirelessSettingsState, onBootStateChanged: () -> Unit) {
+internal fun BluetoothSilentSettingDetails(state: WirelessSettingsState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val a11yConnected by CaroWheelKeyService.connected.collectAsState()
@@ -229,21 +233,9 @@ internal fun BluetoothSilentSetting(state: WirelessSettingsState, onBootStateCha
         null
     }
 
-    SwitchRow(
-        title = stringResource(R.string.settings_wireless_bt_silent_title),
-        summary = stringResource(R.string.settings_wireless_bt_silent_summary),
-        checked = state.bluetoothSilentMode,
-        enabled = !state.wiredOnly,
-        description = stringResource(R.string.settings_wireless_bt_silent_hint),
-        note = note,
-        noteWarn = warn,
-        onNoteClick = openA11y,
-        onCheckedChange = { checked ->
-            state.changeBluetoothSilentMode(checked)
-            if (checked) onBootStateChanged()
-        },
-    )
-
+    if (warn && note != null && LocalSettingsQuery.current.isBlank()) {
+        GroupRow { RowNote(note, warn = true, onClick = openA11y) }
+    }
     if (state.bluetoothSilentMode && !state.wiredOnly) {
         SwitchRow(
             title = stringResource(R.string.settings_wireless_bt_silent_fullscreen_title),
@@ -365,7 +357,7 @@ internal fun WirelessModeSetting(state: WirelessSettingsState) {
             state.wifiDirect -> 1
             else -> 0
         },
-        description = stringResource(R.string.settings_wireless_mode_hint),
+        description = stringResource(R.string.settings_wireless_mode_hint) + " 可编辑车机热点名称与密码。",
         // 选中的方式自己的设置放在卡片下面的面板里（见 CardChoiceRow）。
         detail = { mode ->
             when (mode) {

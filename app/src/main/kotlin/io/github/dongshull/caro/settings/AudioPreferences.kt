@@ -110,10 +110,6 @@ class AudioPreferences(context: Context) {
         set(value) = prefs.edit { putInt(KEY_CALL_VOL_BASELINE, value.coerceAtLeast(0)) }
 
     /** 记住投屏期间在音乐/通话稳态下手动调节的系统音量并自动更新对应基线（默认开）。 */
-    var rememberManualVolume: Boolean
-        get() = prefs.getBoolean(KEY_REMEMBER_MANUAL_VOL, true)
-        set(value) = prefs.edit { putBoolean(KEY_REMEMBER_MANUAL_VOL, value) }
-
     /** 车机麦克风交给手机（打电话、语音助手）。默认开；没有录音权限时照样不声明。 */
     var micEnabled: Boolean
         get() = prefs.getBoolean(KEY_MIC_ENABLED, true)
@@ -209,7 +205,6 @@ class AudioPreferences(context: Context) {
         private const val KEY_CALL_VOL_MANAGE = "call_volume_manage_enabled"
         private const val KEY_MUSIC_VOL_BASELINE = "music_volume_baseline"
         private const val KEY_CALL_VOL_BASELINE = "call_volume_baseline"
-        private const val KEY_REMEMBER_MANUAL_VOL = "remember_manual_volume"
         private const val KEY_MIC_ENABLED = "mic_enabled"
         private const val KEY_MIC_PROFILE = "debug_mic_profile"
         private const val KEY_MIC_ASKED = "mic_permission_asked"

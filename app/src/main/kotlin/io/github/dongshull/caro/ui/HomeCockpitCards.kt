@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -295,7 +296,7 @@ private fun ColumnScope.ExtensionPrimaryContent(
                     wide = !showWiredFallback,
                     glyph = if (isWired) Glyphs.Plug else Glyphs.Wifi,
                 )
-                if (showWiredFallback && wiredMode != null) {
+                if (showWiredFallback) {
                     PillButton(
                         stringResource(
                             if (applePlugged) R.string.home_connect_plugged else R.string.home_connect_wired_fallback_btn,
@@ -587,6 +588,20 @@ private fun IdleButtons(
 private fun WiredBody(state: ConnectionUiState, warning: Boolean) {
     val compact = LocalCompact.current
     BodyText(phaseHint(state), if (warning) Palette.Warn else Palette.Text2)
+    if (state.phase == Phase.WAITING_USB_PERMISSION) {
+        val context = LocalContext.current
+        val changes by io.github.dongshull.caro.connection.UsbAutoConnect.changes.collectAsState()
+        val rememberUsb = remember(context, changes) {
+            io.github.dongshull.caro.connection.UsbAutoConnect.isEnabled(context)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.Checkbox(
+                checked = rememberUsb,
+                onCheckedChange = { io.github.dongshull.caro.connection.UsbAutoConnect.setEnabled(context, it) },
+            )
+            BodyText("插线时不再询问（系统授权框中请选择始终用 CarO 打开）", Palette.Text2)
+        }
+    }
     val pin = state.pinCode
     if (state.phase == Phase.PAIRING && pin != null) {
         BoxWithConstraints(

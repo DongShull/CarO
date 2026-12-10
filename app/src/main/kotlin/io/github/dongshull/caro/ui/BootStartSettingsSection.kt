@@ -63,20 +63,16 @@ import java.util.Date
  */
 @Composable
 internal fun BootStartSettingsSection(
-    autoConnect: Boolean = false,
-    bootSyncKey: Int = 0,
-    onBootEnabledChanged: () -> Unit = {},
-    extraRows: @Composable () -> Unit = {},
+    wireless: WirelessSettingsState,
 ) {
     val context = LocalContext.current
-    var enabled by remember(context, bootSyncKey) { mutableStateOf(BootStart.isEnabled(context)) }
+    val autoConnect = (wireless.connectOnBluetooth || wireless.bluetoothSilentMode) && !wireless.wiredOnly
+    var enabled by remember(context) { mutableStateOf(BootStart.isEnabled(context)) }
     var silent by remember(context) { mutableStateOf(BootStart.isSilent(context)) }
     var notifications by remember(context) { mutableStateOf(notificationsGranted(context)) }
     val vpnGranted = remember(context) { VpnConsent.isGranted(context) }
     var overlay by remember(context) { mutableStateOf(BootStart.canDrawOverlays(context)) }
     var canInstallUnknownApps by remember(context) { mutableStateOf(AppUpdater.canInstallPackages(context)) }
-    val record = remember(context) { BootStart.lastRecord(context) }
-    val installedAt = remember(context) { BootStart.installedAtMillis(context) }
     // 自动连接手机在同一页里能切换：跟着 [autoConnect] 重算。
     val wirelessWanted = remember(context, autoConnect) { BootStart.wirelessWanted(context) }
     val usbChanges by UsbAutoConnect.changes.collectAsState()
@@ -142,20 +138,29 @@ internal fun BootStartSettingsSection(
     }
 
     SettingsGroup(stringResource(R.string.settings_boot_title)) {
-        SwitchRow(
-            title = stringResource(R.string.settings_boot),
-            summary = stringResource(R.string.settings_boot_summary),
-            checked = enabled,
-            description = stringResource(R.string.settings_boot_hint),
-            note = if (enabled) stringResource(afterBoot) else null,
-            noteWarn = false,
-        ) {
-            BootStart.setEnabled(context, it)
-            // 以系统里的实际状态为准（切换失败时开关弹回去）；开启开机自启时同步刷新蓝牙静默开关（模式互斥）。
-            enabled = BootStart.isEnabled(context)
-            onBootEnabledChanged()
+        val mode = when {
+            enabled -> 0
+            wireless.bluetoothSilentMode -> 1
+            else -> 2
         }
-        extraRows()
+        ChoiceRow(
+            title = "启动方式",
+            options = listOf("开机自启", "蓝牙唤醒静默", "全手动"),
+            selected = mode,
+            description = "选择 CarO 何时启动。自动连接手机可单独设置。",
+            summary = if (enabled) stringResource(afterBoot) else null,
+            note = if (wireless.wiredOnly) "仅有线模式下无法使用蓝牙唤醒静默" else null,
+        ) { selected ->
+            if (selected != 1 || !wireless.wiredOnly) {
+                BootStart.setEnabled(context, selected == 0)
+                enabled = BootStart.isEnabled(context)
+                if (!enabled) wireless.changeBluetoothSilentMode(selected == 1)
+                wireless.syncBluetoothSilentFromPrefs()
+            }
+        }
+        ConnectOnBluetoothSetting(wireless)
+        if (wireless.bluetoothSilentMode) BluetoothSilentSettingDetails(wireless)
+        if (LocalSettingsQuery.current.isNotBlank()) return@SettingsGroup
         // 开机静默连接还没在车上验证过，暂时不显示（见 BootStart.SILENT_AVAILABLE）。
         if (BootStart.SILENT_AVAILABLE) SwitchRow(
             title = stringResource(R.string.settings_boot_silent),
@@ -319,15 +324,15 @@ internal fun BootStartSettingsSection(
         } else {
             permissionRows()
         }
-        // 上次开机的结果
-        val seen = BootStartPolicy.bootSeenSinceInstall(record, installStamp = installedAt)
-        if (enabled && (record != null || !seen)) {
-            GroupRow(spacing = 4.dp) {
-                if (record != null) RowDescription(lastBootText(record), color = Palette.Text)
-                if (!seen) RowDescription(stringResource(R.string.settings_boot_not_seen))
-            }
-        }
+
     }
+}
+
+@Composable
+internal fun LastBootDiagnosticRow() {
+    val context = LocalContext.current
+    val record = remember(context) { BootStart.lastRecord(context) }
+    if (record != null) GroupRow { RowDescription(lastBootText(record)) }
 }
 
 @Composable

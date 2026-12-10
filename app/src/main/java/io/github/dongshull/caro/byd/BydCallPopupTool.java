@@ -36,10 +36,22 @@ public final class BydCallPopupTool {
     }
 
     public static void main(String[] args) {
-        if (args.length != 1 || !args[0].matches("[a-f0-9]{32}") ||
-                android.os.Process.myUid() != 2000 || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        if (args.length != 1 || android.os.Process.myUid() != 2000 ||
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             return;
         }
+        if ("--probe".equals(args[0])) {
+            try {
+                createPackageOps().query();
+                System.out.println("probe=READY");
+            } catch (Exception | LinkageError error) {
+                Throwable cause = error.getCause() == null ? error : error.getCause();
+                System.out.println("probe=ERROR " + cause.getClass().getSimpleName());
+            }
+            System.exit(0);
+            return;
+        }
+        if (!args[0].matches("[a-f0-9]{32}")) return;
         BydCallPopupTool tool = new BydCallPopupTool(args[0]);
         try {
             Os.umask(0077);
@@ -95,13 +107,16 @@ public final class BydCallPopupTool {
 
     @TargetApi(Build.VERSION_CODES.Q)
     @SuppressLint("PrivateApi")
-    private void run() throws Exception {
+    private static PackageOps createPackageOps() throws Exception {
         Looper.prepareMainLooper();
         Class<?> activityThread = Class.forName("android.app.ActivityThread");
         Object thread = activityThread.getMethod("systemMain").invoke(null);
         Context system = (Context) activityThread.getMethod("getSystemContext").invoke(thread);
-        Context shell = system.createPackageContext("com.android.shell", 0);
-        lease = new BydCallPopupLease(new PackageOps(shell), SystemClock::elapsedRealtime, this::report);
+        return new PackageOps(system.createPackageContext("com.android.shell", 0));
+    }
+
+    private void run() throws Exception {
+        lease = new BydCallPopupLease(createPackageOps(), SystemClock::elapsedRealtime, this::report);
         Runnable restore = () -> {
             lease.stop();
             long deadline = SystemClock.elapsedRealtime() + 10_000L;

@@ -28,7 +28,7 @@
     public <init>();
 }
 
-# 保留 ZXing 二维码编码核心类与枚举，防止 R8 裁剪导致扫码连接或扫码取日志生成二维码异常。
+# 保留 ZXing 二维码编码核心类与枚举，防止 R8 裁剪导致扫码连接生成二维码异常。
 -keep class com.google.zxing.qrcode.** { *; }
 -keepclassmembers enum com.google.zxing.** {
     public static **[] values();
