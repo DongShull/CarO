@@ -421,6 +421,25 @@ class ReceiverSessionTest {
     }
 
     @Test
+    fun controlResetBeforeHandoffStillEndsWithNetworkError() {
+        val d = Driver()
+        d.toAuthenticated()
+        assertEquals("event Ended(控制通道网络错误（测试错误）)", d.ioError(SessionChannel.CONTROL).endReason())
+    }
+
+    @Test
+    fun controlResetAfterHandoffDoesNotEndProjection() {
+        val frames = ArrayList<AccessUnit>()
+        val d = Driver(sink = AccessUnitSink { frames += it })
+        d.toPlaying()
+        d.data(SessionChannel.VIDEO, "frame")
+        assertEquals(listOf("close CONTROL", "diag"), d.ioError(SessionChannel.CONTROL))
+        assertTrue(d.ioError(SessionChannel.CONTROL).isEmpty())
+        assertTrue(d.data(SessionChannel.VIDEO, "frame").isEmpty())
+        assertEquals(2, frames.size)
+    }
+
+    @Test
     fun dmsdpSessionClosedBeforeNegotiationEnds() {
         val d = Driver()
         d.toDmsdp()

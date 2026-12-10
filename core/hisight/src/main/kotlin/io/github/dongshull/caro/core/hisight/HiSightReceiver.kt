@@ -461,7 +461,11 @@ class HiSightReceiver(
             out += sendControl(RtspTemplates.ok(message.cseq, date(wallClockMillis)))
             return
         }
-        if (setup != null || SETUP in pending.values) throw MalformedMessageException("重复的 SETUP 触发")
+        if (setup != null || SETUP in pending.values) {
+            out += HiSightOutput.Note("手机重复触发 SETUP，确认收到并沿用本次协商")
+            out += sendControl(RtspTemplates.ok(message.cseq, date(wallClockMillis)))
+            return
+        }
         if (capabilities.selection == null) out += HiSightOutput.Note(capabilities.selectDeclared())
         out += sendControl(RtspTemplates.ok(message.cseq, date(wallClockMillis)))
         val cseq = nextCseq()

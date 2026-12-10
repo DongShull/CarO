@@ -397,7 +397,14 @@ class ReceiverSession internal constructor(
             onMicIoError(ep, message, nowMillis, out)
             return@session
         }
-        // 除音频、麦克风以外，任何一条还在用的连接、监听或 UDP 出错都结束整个会话。
+        // Nearby 控制 TCP 用完后，手机可能用 RST 而不是 FIN 关闭它。
+        // 只处理已接入的控制连接，保留控制监听失败和交接前的原始错误。
+        if (ep === control && ep.state == State.OPEN && canContinueAfterControlClosed()) {
+            close(ep, out)
+            diag(SessionLayer.SESSION, "控制通道关闭（$message），设备会话继续", out)
+            return@session
+        }
+        // 还在使用的连接、监听或 UDP 出错，结束会话。
         finish(EndReason.NetworkError(ep.channel, message), out)
     }
 
@@ -620,13 +627,16 @@ class ReceiverSession internal constructor(
         handleNearby(call(SessionLayer.NEARBY) { layer.reject(request) }, out)
     }
 
+    private fun canContinueAfterControlClosed(): Boolean =
+        authSucceeded && dmsdpListener?.state == State.OPEN && pendingDmsdpRequests.isEmpty()
+
     /** 控制通道被手机关闭：设备会话的监听已经建立并回过端口才继续，否则结束。 */
     private fun onControlClosed(out: Out) {
         val listener = dmsdpListener
         when {
             !authSucceeded -> finish(EndReason.PeerClosed(SessionChannel.CONTROL, "认证完成前"), out)
             listener == null -> finish(EndReason.PeerClosed(SessionChannel.CONTROL, "设备会话还没开始"), out)
-            listener.state != State.OPEN || pendingDmsdpRequests.isNotEmpty() ->
+            !canContinueAfterControlClosed() ->
                 finish(EndReason.PeerClosed(SessionChannel.CONTROL, "设备会话请求还没应答"), out)
             else -> diag(SessionLayer.SESSION, "控制通道被手机关闭，设备会话继续", out)
         }
