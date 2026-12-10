@@ -45,6 +45,7 @@ import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.wireless.AutoHold
 import io.github.dongshull.caro.wireless.WirelessPhase
+import io.github.dongshull.caro.wireless.WirelessRecoveryStatus
 import io.github.dongshull.caro.wireless.WirelessUiState
 
 /** 首页上和有线连接有关的操作。 */
@@ -131,7 +132,7 @@ internal fun HomeScreen(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .cockpitBackground()
+            .cockpitBackdrop()
             .systemBarsPadding(),
     ) {
         val compact = maxHeight < Dimens.CompactHeight
@@ -233,7 +234,7 @@ internal fun HomeScreen(
                             applePlugged = applePlugged,
                             autoProtocolActive = autoProtocolActive,
                             modifier = Modifier
-                                .weight(1.12f)
+                                .weight(1.6f)
                                 .fillMaxHeight(),
                         )
                         CockpitControlDock(
@@ -247,7 +248,7 @@ internal fun HomeScreen(
                             narrowStrip = false,
                             usbTick = usbTick,
                             modifier = Modifier
-                                .weight(0.94f)
+                                .weight(1f)
                                 .fillMaxHeight(),
                         )
                     }
@@ -369,6 +370,7 @@ private fun HomeTopBar(
             MultiDeviceTopBarButton(
                 isAnyProjectionActive = isSessionActive,
                 compactActions = compactActions,
+                onOpenSettings = onOpenSettings,
             )
             ThemeToggle(compactSingleButton = compactActions)
             TopBarButton(
@@ -392,6 +394,8 @@ private fun topStatusBadge(
         stringResource(R.string.home_badge_projecting) to BadgeTone.POSITIVE
     wired.phase == Phase.USB_DEBUGGING_ON || wired.phase == Phase.REPLUG_REQUIRED ->
         stringResource(R.string.home_badge_attention) to BadgeTone.WARN
+    wireless.recoveryStatus == WirelessRecoveryStatus.RECOVERING ->
+        stringResource(R.string.home_badge_recovering) to BadgeTone.ACCENT
     wireless.phase == WirelessPhase.WAITING_FOR_SCAN ->
         stringResource(R.string.home_badge_scanning) to BadgeTone.ACCENT
     wired.phase != Phase.IDLE || wireless.phase != WirelessPhase.IDLE ->

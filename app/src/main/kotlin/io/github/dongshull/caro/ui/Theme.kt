@@ -52,8 +52,7 @@ internal fun Context.findWindow(): Window? {
     return null
 }
 
-// 克制、干净的现代车机配色（参考 HarmonyOS 车机 / Apple CarPlay 极简深色石墨与浅色纯白风格）：
-// 去掉浮夸霓虹蓝底与高对比白框，只靠中性灰阶层次拉开主次，品牌蓝仅用在核心操作与选中状态上。
+// CarO 座舱配色：日间冷灰与夜间石墨，冰蓝用于连接状态和主要操作。
 
 /**
  * 配色。各颜色按 [dark] 取深色或浅色那一套；[dark] 是快照状态，切换后读过它的界面都会重画，
@@ -69,13 +68,13 @@ internal object Palette {
     private fun pick(dark: Long, light: Long) = Color(if (this.dark) dark else light)
 
     /** 页面底色：深邃碳黑石墨 / 柔和陶瓷浅灰。 */
-    val Background get() = pick(0xFF0B0D11, 0xFFEFF1F6)
+    val Background get() = pick(0xFF0E1219, 0xFFEAF0F5)
 
     /** 设置页全高左侧导航栏底色。 */
     val RailBackground get() = pick(0xFF101319, 0xFFF8F9FC)
 
     /** 主卡片、分组框。 */
-    val Card get() = pick(0xFF161922, 0xFFFFFFFF)
+    val Card get() = pick(0xFF1A222E, 0xFFFFFFFF)
 
     /** 卡片内次级面板（子信息块、未选中选项卡）。 */
     val CardElevated get() = pick(0xFF1E222D, 0xFFF4F6FA)
@@ -101,14 +100,14 @@ internal object Palette {
     val Muted get() = pick(0xFF8E96A6, 0xFF5C6473)
 
     /** 品牌强调蓝（克制使用：主操作、开关开启、当前图标高亮）。 */
-    val Accent get() = pick(0xFF0A84FF, 0xFF007AFF)
+    val Accent get() = pick(0xFF91DCFF, 0xFF005E91)
 
     /** 轻柔蓝底（仅用于极少数强调图标或选中面板，不再满屏泛滥）。 */
-    val Tint get() = if (dark) Color(0x1F0A84FF) else Color(0x14007AFF)
-    val TintBorder get() = if (dark) Color(0x400A84FF) else Color(0x33007AFF)
+    val Tint get() = if (dark) Color(0x2391DCFF) else Color(0x14005E91)
+    val TintBorder get() = if (dark) Color(0x5091DCFF) else Color(0x33005E91)
 
     /** 要用户注意的：缺东西、出错、需要重开才生效。 */
-    val Warn get() = pick(0xFFFFB340, 0xFFB86B00)
+    val Warn get() = pick(0xFFFFC879, 0xFF8A4C00)
     val WarnBackground get() = if (dark) Color(0x18FFB340) else Color(0xFFFFF7E6)
     val WarnBorder get() = if (dark) Color(0x45FFB340) else Color(0x45D9820B)
 
@@ -119,12 +118,12 @@ internal object Palette {
     val PositiveBorder get() = if (dark) Color(0x3830D158) else Color(0x330F7D3E)
 
     /** 危险/破坏性操作专用红底白字（U6：独立于 Warn 琥珀提示色，对比度 ≥4.5:1）。 */
-    val Danger get() = pick(0xFFFF453A, 0xFFD92D20)
+    val Danger get() = pick(0xFFC53133, 0xFFBB2920)
     val OnDanger get() = Color.White
 
     /** 主按钮与开关开启态。 */
-    val On get() = pick(0xFF0A84FF, 0xFF007AFF)
-    val OnAccent get() = Color.White
+    val On get() = pick(0xFF91DCFF, 0xFF005E91)
+    val OnAccent get() = pick(0xFF0C2331, 0xFFFFFFFF)
     val SwitchOff get() = pick(0xFF343844, 0xFFD4D8E0)
 
     /** 次要按钮（「设置」「返回」「停止」、行内小按钮）。 */
@@ -218,16 +217,16 @@ internal object UiType {
 }
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFF0A84FF),
-    onPrimary = Color.White,
+    primary = Color(0xFF91DCFF),
+    onPrimary = Color(0xFF0C2331),
     primaryContainer = Color(0xFF1F2B3D),
     onPrimaryContainer = Color.White,
-    secondary = Color(0xFF0A84FF),
-    onSecondary = Color.White,
+    secondary = Color(0xFF91DCFF),
+    onSecondary = Color(0xFF0C2331),
     tertiary = Color(0xFF30D158),
-    background = Color(0xFF0B0D11),
+    background = Color(0xFF0E1219),
     onBackground = Color(0xFFF3F4F6),
-    surface = Color(0xFF161922),
+    surface = Color(0xFF1A222E),
     onSurface = Color(0xFFF3F4F6),
     surfaceVariant = Color(0xFF232732),
     onSurfaceVariant = Color(0xFFA1A7B3),
@@ -245,14 +244,14 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF007AFF),
+    primary = Color(0xFF005E91),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFE5F0FF),
     onPrimaryContainer = Color(0xFF0056B3),
-    secondary = Color(0xFF007AFF),
+    secondary = Color(0xFF005E91),
     onSecondary = Color.White,
     tertiary = Color(0xFF18A957),
-    background = Color(0xFFEFF1F6),
+    background = Color(0xFFEAF0F5),
     onBackground = Color(0xFF111318),
     surface = Color.White,
     onSurface = Color(0xFF111318),

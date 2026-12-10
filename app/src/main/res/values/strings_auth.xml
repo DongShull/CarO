@@ -2,6 +2,9 @@
 <resources>
     <!-- 车机功能授权检测向导（HeadUnitAuthDialog）与本机 ADB 保活 / 蓝牙哨兵（AdbAuthBannerAndSettings） -->
     <string name="auth_dialog_title">车机功能授权检测</string>
+    <string name="auth_action_grant_required">授权当前所需权限</string>
+    <string name="auth_show_optional">查看可选功能授权</string>
+    <string name="auth_hide_optional">收起可选功能授权</string>
     <string name="auth_action_grant_all_runtime">一键授权常规权限</string>
     <string name="auth_action_ready_start">核心已就绪，开始使用</string>
     <string name="auth_action_later">稍后设置</string>
@@ -18,7 +21,7 @@
     <string name="auth_action_adb_grant_and_copy">ADB 授予 / 复制</string>
 
     <string name="auth_badge_granted">已授权</string>
-    <string name="auth_badge_needs_rebind">需重开</string>
+    <string name="auth_badge_needs_rebind">服务未连接</string>
     <string name="auth_badge_optional">可选</string>
     <string name="auth_badge_missing">未授权</string>
     <string name="auth_badge_unsupported">本设备不支持</string>

@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
  * 界面上的线条图标：24×24 的画布、2 单位粗的圆头线，颜色由使用处着色。都是简单几何图形，在这里直接画，不用图标库。
  */
 internal object Glyphs {
+    val Search by lazy { stroke("search", "M17 10a7 7 0 1 1-14 0a7 7 0 0 1 14 0z M15 15l6 6") }
     val Back by lazy { stroke("back", "M15 18l-6-6 6-6") }
     val Chevron by lazy { stroke("chevron", "M9 18l6-6-6-6") }
     val Gear by lazy {

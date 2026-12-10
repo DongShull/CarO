@@ -5,7 +5,7 @@
     <string name="home_connect_status_idle">未连接</string>
     <string name="home_connect_status_wired">有线 · %1$s</string>
     <string name="home_connect_status_wireless">无线 · %1$s</string>
-    <string name="home_connect_start">开始连接</string>
+    <string name="home_connect_start">连接手机</string>
     <string name="home_connect_plugged">连接插着的手机</string>
     <string name="home_connect_wired_fallback_hint">无线 Wi-Fi 未连上？可插入数据线改用有线连接</string>
     <string name="home_connect_wired_fallback_btn">改用有线连接</string>
@@ -95,7 +95,7 @@
     <string name="settings_subtitle_byd">原车仪表歌名、投屏停用高德、来电浮窗屏蔽等车机深度增强</string>
     <string name="settings_auth_banner_title">存在待完成的系统授权</string>
     <string name="settings_auth_banner_a11y_disabled">方向盘无障碍服务未开启，按键转发与蓝牙静默将不可用</string>
-    <string name="settings_auth_banner_a11y_stale">方向盘无障碍处于假启用（未绑定），需在无障碍开关中关闭后重开</string>
+    <string name="settings_auth_banner_a11y_stale">系统开关已开启，方向盘服务尚未连接。请在无障碍设置中关闭 CarO 后重新开启。</string>
     <string name="settings_auth_banner_overlay_missing">缺少悬浮窗权限，开机自启与蓝牙自动连接无法把投屏拉起到前台</string>
     <string name="settings_auth_banner_bt_missing">缺少蓝牙/附近设备权限，无线自动回连暂不可用</string>
     <string name="settings_auth_banner_go_fix">前往处理</string>
@@ -172,8 +172,8 @@
     <string name="update_perm_byd_hint">比亚迪车机系统不支持单独打开「安装未知应用」页面，下载完成后直接点「立即覆盖安装」即可拉起车机软件安装器。</string>
     <string name="update_perm_open_failed">这台车机屏蔽了系统授权页，可直接点击下方「存到下载目录」并用比亚迪自带「文件管理」安装。</string>
     <string name="update_action_check">检查更新</string>
-    <string name="update_action_download">下载并覆盖安装</string>
-    <string name="update_action_install">立即覆盖安装</string>
+    <string name="update_action_download">下载更新</string>
+    <string name="update_action_install">安装更新</string>
     <string name="update_action_installing">正在调起安装…</string>
     <string name="update_action_grant_install">去允许安装</string>
     <string name="update_action_export_downloads">存到下载目录</string>
@@ -317,7 +317,7 @@
     <string name="home_manual_stopped_subtitle">已手动停止，点「连接」恢复投屏</string>
     <string name="settings_manual_stopped_banner">当前处于「已手动停止」状态，所有自动重连已暂停（跨熄火保持，点击恢复或重启 CarO 后生效）。</string>
     <string name="settings_manual_stopped_resume">恢复自动连接</string>
-    <string name="settings_auth_banner_a11y_awaiting_manual">方向盘无障碍服务尚未绑定。请在系统无障碍页开启 CarO；如已开启，请关闭后再开启。</string>
+    <string name="settings_auth_banner_a11y_awaiting_manual">方向盘服务尚未连接。请在系统无障碍设置中开启 CarO，已开启时请关闭后再重新开启。</string>
     <string name="settings_picture_audio">画面与声音</string>
     <string name="settings_car_tools">车机工具</string>
 </resources>

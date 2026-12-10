@@ -25,16 +25,10 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
     var fps by remember { mutableIntStateOf(settings.fps) }
     var dynamicIcon by remember { mutableStateOf(settings.dynamicLauncherIcon) }
     SettingsGroup(stringResource(R.string.settings_group_picture)) {
-        if (!LocalAdvancedSettings.current && LocalSettingsQuery.current.isBlank()) {
-            GroupRow {
-                RowTitle("画质")
-                RowDescription(settings.performanceTierOverride?.label ?: "自动")
-            }
-        }
-        AdvancedSetting {
+        FullScreenSetting(settings)
+        UiScaleSetting(settings)
+        SettingsFold(stringResource(R.string.settings_fold_picture)) {
             PerformanceTierSetting(settings)
-            UiScaleSetting(settings)
-            FullScreenSetting(settings)
             FpsSetting(screen, fps) {
                 fps = it
                 settings.fps = it

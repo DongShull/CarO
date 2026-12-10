@@ -5,7 +5,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -86,9 +85,8 @@ internal fun CockpitControlDock(
     }
 
     val spacing = if (compact) 8.dp else 10.dp
-    // 横屏双栏（fillHeight=true）默认展开下方「车机信息」面板，填满剩余高度消除大块空白；
-    // 若车主手动折叠车机信息，则由上方 2×2 快捷磁贴自然撑满与左栏底边齐平，绝不在卡片内部留空白洞。
-    var hwExpanded by rememberSaveable(fillHeight) { mutableStateOf(fillHeight) }
+    // 车机信息按需展开，横屏默认把空间留给快捷控制。
+    var hwExpanded by rememberSaveable(fillHeight) { mutableStateOf(false) }
     val tilesFillRemaining = fillHeight && !hwExpanded
     val tileMinHeight = if (compact) 62.dp else 72.dp
     val tileMaxHeight = if (compact) 80.dp else 92.dp
@@ -259,10 +257,11 @@ private fun QuickControlTile(
         active -> Palette.OnAccent
         else -> Palette.Text2
     }
-    val bg by animateColorAsState(targetValue = targetBg, animationSpec = tween(160), label = "tile_bg")
-    val border by animateColorAsState(targetValue = targetBorder, animationSpec = tween(160), label = "tile_border")
-    val iconBg by animateColorAsState(targetValue = targetIconBg, animationSpec = tween(160), label = "tile_icon_bg")
-    val iconTint by animateColorAsState(targetValue = targetIconTint, animationSpec = tween(160), label = "tile_tint")
+    val animationDuration = if (io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations) 160 else 0
+    val bg by animateColorAsState(targetValue = targetBg, animationSpec = tween(animationDuration), label = "tile_bg")
+    val border by animateColorAsState(targetValue = targetBorder, animationSpec = tween(animationDuration), label = "tile_border")
+    val iconBg by animateColorAsState(targetValue = targetIconBg, animationSpec = tween(animationDuration), label = "tile_icon_bg")
+    val iconTint by animateColorAsState(targetValue = targetIconTint, animationSpec = tween(animationDuration), label = "tile_tint")
 
     val interactionModifier = if (role == Role.Switch) {
         Modifier
@@ -291,10 +290,7 @@ private fun QuickControlTile(
         modifier
             .alpha(if (enabled) 1f else 0.45f)
             .pressScale(interactionSource, enabled = enabled, pressedScale = 0.965f)
-            .clip(shape)
-            .background(bg)
-            .topEdgeSheen(Dimens.SubCardRadius)
-            .border(1.dp, border, shape)
+            .cockpitGlass(shape, bg, border)
             .dpadFocusRing(shape)
             .then(interactionModifier)
             .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 8.dp else 10.dp),

@@ -72,6 +72,7 @@ import io.github.dongshull.caro.wifi.AdbSwitchResult
 @Composable
 internal fun HeadUnitAuthDialog(
     onDismiss: () -> Unit,
+    firstLaunch: Boolean = false,
 ) {
     val context = LocalContext.current
     val compact = LocalCompact.current
@@ -223,7 +224,13 @@ internal fun HeadUnitAuthDialog(
         onDismiss()
     }
 
-    val missingRuntime = report.allMissingRuntimePermissions
+    var showOptional by remember(firstLaunch) { mutableStateOf(!firstLaunch) }
+    val visibleItems = if (showOptional) report.items else report.items.filterNot { it.optional }
+    val missingRuntime = if (firstLaunch) {
+        report.items.filter { !it.optional && !it.isResolved }.flatMap { it.runtimePermissions }.distinct()
+    } else {
+        report.allMissingRuntimePermissions
+    }
     DialogCard(
         title = stringResource(R.string.auth_dialog_title),
         onDismiss = finishAndHandoff,
@@ -236,7 +243,7 @@ internal fun HeadUnitAuthDialog(
             }
             if (missingRuntime.isNotEmpty()) {
                 ActionButton(
-                    text = stringResource(R.string.auth_action_grant_all_runtime),
+                    text = stringResource(if (firstLaunch) R.string.auth_action_grant_required else R.string.auth_action_grant_all_runtime),
                     kind = ActionKind.PRIMARY,
                     onClick = { permissionLauncher.launch(missingRuntime.toTypedArray()) },
                 )
@@ -299,8 +306,14 @@ internal fun HeadUnitAuthDialog(
                 }
             }
 
+            if (firstLaunch && report.items.any { it.optional }) {
+                ActionButton(
+                    text = stringResource(if (showOptional) R.string.auth_hide_optional else R.string.auth_show_optional),
+                    onClick = { showOptional = !showOptional },
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (item in report.items) {
+                for (item in visibleItems) {
                     AuthCheckItemCard(
                         item = item,
                         adbAuth = adbAuth,

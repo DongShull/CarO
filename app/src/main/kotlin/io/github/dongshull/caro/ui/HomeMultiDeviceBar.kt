@@ -71,10 +71,11 @@ import io.github.dongshull.caro.platform.log.Log
 internal fun MultiDeviceTopBarButton(
     isAnyProjectionActive: Boolean,
     compactActions: Boolean,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val app = remember(context) { context.applicationContext as CaroApp }
+    val app = remember(context) { context.applicationContext as? CaroApp } ?: return
     val coordinator = remember(app) { app.multiDevice }
     val state by coordinator.state.collectAsState()
     val extensions by app.projectionRegistry.extensions.collectAsState()
@@ -259,8 +260,10 @@ internal fun MultiDeviceTopBarButton(
                     showSheet = false
                 }
             },
-            onPromoteFirst = { id -> coordinator.promoteProfileToFirst(id) },
-            onMove = { id, delta -> coordinator.moveProfile(id, delta) },
+            onManagePriority = {
+                showSheet = false
+                onOpenSettings()
+            },
             onLoadPairedBt = { coordinator.listPairedBluetoothCandidates() },
             onAddProfile = { mac, name, proto -> coordinator.addOrUpdateProfile(mac, name, proto) },
             onDismiss = { showSheet = false },
@@ -279,8 +282,7 @@ private fun MultiDeviceQuickDialog(
     onSkipNext: () -> Unit,
     onCancel: () -> Unit,
     onConnectSpecific: (String) -> Unit,
-    onPromoteFirst: (String) -> Unit,
-    onMove: (String, Int) -> Unit,
+    onManagePriority: () -> Unit,
     onLoadPairedBt: () -> List<PairedBluetoothCandidate>,
     onAddProfile: (String, String, String) -> Unit,
     onDismiss: () -> Unit,
@@ -314,6 +316,10 @@ private fun MultiDeviceQuickDialog(
                     onClick = onStartPriority,
                 )
             }
+            ActionButton(
+                text = stringResource(R.string.multidevice_manage_priority),
+                onClick = onManagePriority,
+            )
             ActionButton(
                 text = stringResource(R.string.multidevice_action_close),
                 kind = ActionKind.NORMAL,
@@ -438,25 +444,6 @@ private fun MultiDeviceQuickDialog(
                                     enabled = !isAnyProjectionActive,
                                     onClick = { onConnectSpecific(profile.id) },
                                 )
-                                if (idx > 0) {
-                                    ActionButton(
-                                        text = stringResource(R.string.multidevice_action_promote_first),
-                                        kind = ActionKind.NORMAL,
-                                        onClick = { onPromoteFirst(profile.id) },
-                                    )
-                                    ActionButton(
-                                        text = stringResource(R.string.multidevice_action_up),
-                                        kind = ActionKind.NORMAL,
-                                        onClick = { onMove(profile.id, -1) },
-                                    )
-                                }
-                                if (idx < state.profiles.lastIndex) {
-                                    ActionButton(
-                                        text = stringResource(R.string.multidevice_action_down),
-                                        kind = ActionKind.NORMAL,
-                                        onClick = { onMove(profile.id, +1) },
-                                    )
-                                }
                             }
                         }
                     }
@@ -545,7 +532,7 @@ internal fun HomeMultiDeviceBar(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val app = remember(context) { context.applicationContext as CaroApp }
+    val app = remember(context) { context.applicationContext as? CaroApp } ?: return
     val coordinator = remember(app) { app.multiDevice }
     val state by coordinator.state.collectAsState()
     val showBanner = state.isTrying || (!state.downgradeNote.isNullOrBlank() && state.phase != MultiDevicePhase.IDLE)

@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -36,12 +37,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -55,16 +60,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.dongshull.caro.CaroApp
@@ -93,9 +105,9 @@ internal fun SettingsScreen(
 ) {
     val wireless = rememberWirelessSettingsState()
     val context = androidx.compose.ui.platform.LocalContext.current
-    val app = context.applicationContext as CaroApp
-    val hasExtensions = remember(context) { app.projectionRegistry.hasExtensions }
-    // 0.3.52 改进 3：BYD 专属一级分类严格按 BYD 设备特征显示，非 BYD 设备自动隐藏。
+    val app = context.applicationContext as? CaroApp
+    val hasExtensions = remember(context) { app?.projectionRegistry?.hasExtensions == true }
+    // 比亚迪选项仅在兼容车机上显示。
     val showBydCategory = remember(context) {
         io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(context) ||
             io.github.dongshull.caro.byd.BydCallPopupController.isDeviceCandidate(context)
@@ -110,51 +122,83 @@ internal fun SettingsScreen(
         val compact = maxHeight < Dimens.CompactHeight
         val rail = maxWidth >= RAIL_MIN
         val narrowBack = maxWidth < 460.dp
-        var selected by rememberSaveable { mutableStateOf(SettingsCategory.CONNECTION) }
-        val visibleCategories = remember(showBydCategory) { SettingsCategory.visibleEntries(showBydCategory) }
+        var selected by rememberSaveable { mutableStateOf(SettingsCategory.COMMON) }
+        val visibleCategories = SettingsCategory.entries
         var query by rememberSaveable { mutableStateOf("") }
-        var advanced by remember(settings) { mutableStateOf(settings.showAdvancedSettings) }
-        val inputAvailable = remember(context) {
+        var searchOpen by rememberSaveable { mutableStateOf(false) }
+        val searching = query.isNotBlank()
+        val focusRequester = remember { FocusRequester() }
+        val keyboard = LocalSoftwareKeyboardController.current
+        val config = LocalConfiguration.current
+        val hasIme = remember(context, config) {
             (context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
                 ?.enabledInputMethodList?.isNotEmpty() == true
         }
+        val closeSearch: () -> Unit = {
+            query = ""
+            searchOpen = false
+            keyboard?.hide()
+        }
+        BackHandler(enabled = searchOpen, onBack = closeSearch)
+        val searchButton: @Composable () -> Unit = {
+            TopBarButton(
+                text = stringResource(if (searchOpen) R.string.settings_search_close else R.string.settings_search),
+                onClick = { if (searchOpen) closeSearch() else searchOpen = true },
+                glyph = if (searchOpen) Glyphs.Back else Glyphs.Search,
+                iconOnly = true,
+            )
+        }
         val searchControls: @Composable () -> Unit = {
-            if (inputAvailable) {
+            if (searchOpen) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("搜索设置") },
+                    label = { Text(stringResource(R.string.settings_search)) },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            TextButton(onClick = { query = "" }) {
+                                Text(stringResource(R.string.settings_search_clear))
+                            }
+                        }
+                    } else null,
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
                 )
-            }
-            SwitchRow("显示高级设置", advanced) {
-                advanced = it
-                settings.showAdvancedSettings = it
+                LaunchedEffect(Unit) {
+                    focusRequester.requestFocus()
+                    if (hasIme) keyboard?.show()
+                }
             }
         }
         val content: @Composable (SettingsCategory) -> Unit = { category ->
             CompositionLocalProvider(LocalSettingsQuery provides query.trim()) {
                 if (query.isBlank()) {
-                    CategoryContent(category, settings, screen, systemBluetoothAddress, wireless, hasExtensions)
+                    CategoryContent(category, settings, screen, systemBluetoothAddress, wireless, hasExtensions, showBydCategory)
                 } else {
-                    for (resultCategory in visibleCategories) {
-                        androidx.compose.runtime.key(resultCategory) {
-                            CategoryContent(resultCategory, settings, screen, systemBluetoothAddress, wireless, hasExtensions)
+                    SettingsSearchBlock(title = stringResource(R.string.settings_search_empty), showTitleWhenEmpty = true) {
+                        for (resultCategory in visibleCategories) {
+                            androidx.compose.runtime.key(resultCategory) {
+                                SettingsSearchBlock(title = stringResource(resultCategory.label)) {
+                                    CategoryContent(resultCategory, settings, screen, systemBluetoothAddress, wireless, hasExtensions, showBydCategory)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        CompositionLocalProvider(LocalCompact provides compact, LocalAdvancedSettings provides advanced) {
+        CompositionLocalProvider(LocalCompact provides compact, LocalAdvancedSettings provides false) {
             if (rail) {
                 Row(Modifier.fillMaxSize()) {
                     SettingsSidebar(
                         selected = selected,
-                        onSelect = { selected = it; query = "" },
-                        onBack = onBack,
+                        onSelect = { closeSearch(); selected = it },
+                        onBack = { if (searchOpen) closeSearch() else onBack() },
                         compact = compact,
                         categories = visibleCategories,
+                        searchButton = searchButton,
                         searchControls = searchControls,
                     )
                     Column(
@@ -195,11 +239,11 @@ internal fun SettingsScreen(
                                 label = "settings_category",
                             ) { category ->
                                 val categoryScroll = rememberScrollState()
-                                LaunchedEffect(query) { if (query.isNotBlank()) categoryScroll.scrollTo(0) }
+                                val searchScroll = remember(query) { ScrollState(0) }
                                 Column(
                                     Modifier
                                         .fillMaxSize()
-                                        .verticalScroll(categoryScroll)
+                                        .verticalScroll(if (searching) searchScroll else categoryScroll)
                                         .padding(start = hPad, end = hPad, bottom = bottomPad),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
@@ -209,14 +253,14 @@ internal fun SettingsScreen(
                                             .fillMaxWidth()
                                             .heightIn(min = (minDetailHeight - bottomPad).coerceAtLeast(0.dp)),
                                     ) {
-                                        SettingsAuthStatusBanner(
+                                        if (!searching && category == SettingsCategory.CAR) SettingsAuthStatusBanner(
                                             wireless = wireless,
-                                            onJumpAutomation = { selected = SettingsCategory.AUTOMATION },
+                                            onJumpAutomation = { selected = SettingsCategory.COMMON },
                                             modifier = Modifier.padding(bottom = if (compact) 10.dp else 14.dp),
                                         )
                                         CompositionLocalProvider(LocalGroupTitles provides false) { content(category) }
                                         Spacer(Modifier.weight(1f, fill = true))
-                                        DetailFooter(compact)
+                                        if (!searching && category == SettingsCategory.TOOLS) DetailFooter(compact)
                                     }
                                 }
                             }
@@ -239,13 +283,14 @@ internal fun SettingsScreen(
                         start = {
                             TopBarButton(
                                 text = stringResource(R.string.action_back),
-                                onClick = onBack,
+                                onClick = { if (searchOpen) closeSearch() else onBack() },
                                 glyph = Glyphs.Back,
                                 iconOnly = narrowBack,
                             )
                             PageTitle(stringResource(R.string.settings_title))
                         },
                         end = {
+                            searchButton()
                             ThemeToggle(compactSingleButton = narrowBack)
                         },
                         modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
@@ -264,7 +309,7 @@ internal fun SettingsScreen(
                                 category = category,
                                 selected = category == selected,
                                 compact = compact,
-                                onClick = { selected = category; query = "" },
+                                onClick = { closeSearch(); selected = category },
                             )
                         }
                     }
@@ -277,17 +322,17 @@ internal fun SettingsScreen(
                         label = "settings_category_narrow",
                     ) { category ->
                         val categoryScroll = rememberScrollState()
-                        LaunchedEffect(query) { if (query.isNotBlank()) categoryScroll.scrollTo(0) }
+                        val searchScroll = remember(query) { ScrollState(0) }
                         Column(
                             Modifier
                                 .fillMaxSize()
-                                .verticalScroll(categoryScroll)
+                                .verticalScroll(if (searching) searchScroll else categoryScroll)
                                 .padding(top = if (compact) 12.dp else 16.dp, bottom = if (compact) 14.dp else 20.dp),
                             verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
                         ) {
-                            SettingsAuthStatusBanner(
+                            if (!searching && category == SettingsCategory.CAR) SettingsAuthStatusBanner(
                                 wireless = wireless,
-                                onJumpAutomation = { selected = SettingsCategory.AUTOMATION },
+                                onJumpAutomation = { selected = SettingsCategory.COMMON },
                             )
                             val subtitleText = if (category == SettingsCategory.TOOLS) {
                                 stringResource(category.subtitle)
@@ -301,7 +346,7 @@ internal fun SettingsScreen(
                                 modifier = Modifier.padding(horizontal = 2.dp),
                             )
                             CompositionLocalProvider(LocalGroupTitles provides false) { content(category) }
-                            NarrowVersionFooter()
+                            if (!searching && category == SettingsCategory.TOOLS) DetailFooter(compact = true)
                         }
                     }
                 }
@@ -318,6 +363,7 @@ private fun SettingsSidebar(
     onBack: () -> Unit,
     compact: Boolean,
     categories: List<SettingsCategory>,
+    searchButton: @Composable () -> Unit,
     searchControls: @Composable () -> Unit,
 ) {
     val backInteraction = remember { MutableInteractionSource() }
@@ -367,7 +413,8 @@ private fun SettingsSidebar(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            PageTitle(stringResource(R.string.settings_title))
+            Box(Modifier.weight(1f)) { PageTitle(stringResource(R.string.settings_title)) }
+            searchButton()
         }
 
         searchControls()
@@ -384,10 +431,6 @@ private fun SettingsSidebar(
             }
         }
 
-        VersionUpdateCard(
-            compact = compact,
-            modifier = Modifier.padding(top = 12.dp),
-        )
     }
 }
 
@@ -438,31 +481,54 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
     }
 }
 
-/** 设置的分类：按车机高频心智模型重组，比亚迪深度特色功能与自动化策略各自独立成组。 */
-private enum class SettingsCategory(val label: Int, val subtitle: Int) {
-    CONNECTION(R.string.settings_group_connection, R.string.settings_subtitle_connection),
-    PICTURE(R.string.settings_picture_audio, R.string.settings_subtitle_picture),
-    KEYS(R.string.settings_media_keys, R.string.settings_subtitle_keys),
-    AUTOMATION(R.string.settings_group_automation, R.string.settings_subtitle_automation),
-    BYD_FEATURES(R.string.settings_group_byd, R.string.settings_subtitle_byd),
-    TOOLS(R.string.settings_car_tools, R.string.settings_subtitle_diagnostics);
-
-    companion object {
-        fun visibleEntries(showBydCategory: Boolean): List<SettingsCategory> =
-            entries.filter { it != BYD_FEATURES || showBydCategory }
+/** 仅在分组有匹配项时显示分组标题。 */
+@Composable
+private fun SettingsSearchBlock(
+    title: String,
+    showTitleWhenEmpty: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    Layout(
+        modifier = Modifier.fillMaxWidth(),
+        content = {
+            Text(title, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = Palette.Text2)
+            Column(content = { content() })
+        },
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minHeight = 0)
+        val rows = measurables[1].measure(loose)
+        val heading = if ((rows.height == 0) == showTitleWhenEmpty) measurables[0].measure(loose) else null
+        val headingHeight = heading?.height ?: 0
+        layout(rows.width, constraints.constrainHeight(headingHeight + rows.height)) {
+            heading?.placeRelative(0, 0)
+            rows.placeRelative(0, headingHeight)
+        }
     }
 }
 
+private enum class SettingsCategory(val label: Int, val subtitle: Int) {
+    COMMON(R.string.settings_tab_common, R.string.settings_tab_common_summary),
+    CONNECTION(R.string.settings_group_connection, R.string.settings_tab_connection_summary),
+    CAR(R.string.settings_tab_car, R.string.settings_tab_car_summary),
+    TOOLS(R.string.settings_tab_maintenance, R.string.settings_tab_maintenance_summary),
+}
+
 private fun SettingsCategory.glyph(): ImageVector = when (this) {
+    SettingsCategory.COMMON -> Glyphs.Gear
     SettingsCategory.CONNECTION -> Glyphs.Wifi
-    SettingsCategory.AUTOMATION -> Glyphs.AutoLink
-    SettingsCategory.BYD_FEATURES -> Glyphs.Gear
-    SettingsCategory.KEYS -> Glyphs.Wheel
-    SettingsCategory.PICTURE -> Glyphs.Monitor
+    SettingsCategory.CAR -> Glyphs.Wheel
     SettingsCategory.TOOLS -> Glyphs.Document
 }
 
-/** 一类设置的内容。 */
+@Composable
+internal fun SettingsFold(title: String, content: @Composable () -> Unit) {
+    if (LocalSettingsQuery.current.isNotBlank()) {
+        SettingsSearchBlock(title = title) { content() }
+    } else {
+        ExpandableAdvancedSection(title = title) { content() }
+    }
+}
+
 @Composable
 private fun CategoryContent(
     category: SettingsCategory,
@@ -471,43 +537,71 @@ private fun CategoryContent(
     systemBluetoothAddress: String?,
     wireless: WirelessSettingsState,
     hasExtensions: Boolean,
+    showBydCategory: Boolean,
 ) {
-    when (category) {
-        SettingsCategory.CONNECTION -> {
-            SettingsGroup(stringResource(R.string.settings_group_connection)) {
-                if (settingsMatch(stringResource(R.string.auth_setting_row_title), "授权 车机")) HeadUnitAuthCheckSettingRow()
-                WiredOnlySetting(wireless)
-                WirelessModeSetting(wireless)
-                if (systemBluetoothAddress == null && settings.autoBluetoothAddress == null) BluetoothAddressSection(settings, null)
-                AdvancedSetting {
-                    UnifiedProtocolModeSetting(settings)
-                    UnifiedWifiBandSetting(settings)
-                    WiredModeSetting()
+    Column(verticalArrangement = if (LocalSettingsQuery.current.isBlank()) Arrangement.spacedBy(8.dp) else Arrangement.Top) {
+        when (category) {
+            SettingsCategory.COMMON -> {
+                PictureSettingsSection(settings, screen)
+                AudioSettingsSection()
+                BootStartSettingsSection(wireless)
+            }
+            SettingsCategory.CONNECTION -> {
+                SettingsGroup(stringResource(R.string.settings_group_connection)) {
+                    ConnectOnBluetoothSetting(wireless)
+                    ProjectionRecoverySetting(wireless)
+                    WiredOnlySetting(wireless)
+                    SettingsFold(stringResource(R.string.settings_fold_compatibility)) {
+                        if (settingsMatch(stringResource(R.string.settings_bt), "手动 蓝牙地址 MAC")) {
+                            BluetoothAddressSection(settings, systemBluetoothAddress ?: settings.autoBluetoothAddress)
+                        }
+                        WirelessModeSetting(wireless)
+                        UnifiedProtocolModeSetting(settings)
+                        UnifiedWifiBandSetting(settings)
+                        WiredModeSetting()
+                    }
+                }
+                SettingsFold(stringResource(R.string.settings_fold_multidevice)) {
+                    CompositionLocalProvider(LocalAdvancedSettings provides true) { MultiDeviceSettingsSection() }
+                }
+                if (hasExtensions) {
+                    SettingsFold(stringResource(R.string.settings_fold_extensions)) { ExtensionsSettingsSection() }
                 }
             }
-            MultiDeviceSettingsSection()
-            if (hasExtensions) ExtensionsSettingsSection()
-        }
-        SettingsCategory.AUTOMATION -> {
-            BootStartSettingsSection(wireless)
-        }
-        SettingsCategory.BYD_FEATURES -> SettingsGroup(stringResource(R.string.settings_group_byd)) {
-            BydClusterSongSetting(settings)
-            BydAmapYieldSetting(settings)
-            BydCallPopupSetting(settings)
-        }
-        SettingsCategory.KEYS -> MediaKeySettingsSection()
-        SettingsCategory.PICTURE -> {
-            PictureSettingsSection(settings, screen)
-            AudioSettingsSection()
-        }
-        SettingsCategory.TOOLS -> {
-            SettingsGroup(stringResource(R.string.adb_settings_group_title)) {
-                if (settingsMatch("ADB 授权 配对 重配钥匙 哨兵 蓝牙 后台 保活")) AdbAuthAndSentinelSettingsSection()
-                if (settingsMatch("恢复车机 Wi-Fi WLAN 网络")) RestoreWifiToolRow()
+            SettingsCategory.CAR -> {
+                if (settingsMatch(stringResource(R.string.auth_setting_row_title), "授权 车机 权限 无障碍")) {
+                    HeadUnitAuthCheckSettingRow()
+                }
+                MediaKeySettingsSection()
+                if (showBydCategory) {
+                    SettingsFold(stringResource(R.string.settings_group_byd)) {
+                        SettingsGroup(stringResource(R.string.settings_group_byd)) {
+                            BydClusterSongSetting(settings)
+                            BydAmapYieldSetting(settings)
+                            BydCallPopupSetting(settings)
+                        }
+                    }
+                }
             }
-            if (settingsMatch("诊断 运行日志 一键上报 允许诊断上报 脱敏 AAC 上次开机结果 下载 导出")) DiagnosticsSettingsSection()
-            if (CreditsPageFeature.ENABLED && settingsMatch("开源 致谢")) CreditsPageFeature.Content()
+            SettingsCategory.TOOLS -> {
+                if (settingsMatch("检查更新 版本 关于 下载")) VersionUpdateCard(compact = LocalCompact.current)
+                SettingsFold(stringResource(R.string.settings_fold_diagnostics)) {
+                    if (settingsMatch("诊断 运行日志 一键上报 允许诊断上报 脱敏 AAC 上次开机结果 下载 导出")) DiagnosticsSettingsSection()
+                }
+                SettingsFold(stringResource(R.string.settings_fold_repair)) {
+                    SettingsGroup(stringResource(R.string.adb_settings_group_title)) {
+                        if (settingsMatch("ADB 授权 配对 重配钥匙 哨兵 蓝牙 后台 保活")) AdbAuthAndSentinelSettingsSection()
+                        if (settingsMatch("恢复车机 Wi-Fi WLAN 网络")) {
+                            CompositionLocalProvider(LocalAdvancedSettings provides true) { RestoreWifiToolRow() }
+                        }
+                    }
+                }
+                if (CreditsPageFeature.ENABLED) {
+                    SettingsFold(stringResource(R.string.settings_fold_about)) {
+                        if (settingsMatch("关于 开源 致谢 GPL")) CreditsPageFeature.Content()
+                    }
+                }
+            }
         }
     }
 }
@@ -688,20 +782,5 @@ private fun DetailFooter(compact: Boolean) {
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
-    }
-}
-
-@Composable
-private fun NarrowVersionFooter() {
-    val compact = LocalCompact.current
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        VersionUpdateCard(compact = compact)
-        DetailFooter(compact = true)
     }
 }

@@ -3,17 +3,15 @@ package io.github.dongshull.caro.ui
 import android.view.Surface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,7 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -33,10 +31,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.platform.media.VideoDecoder
@@ -52,6 +52,7 @@ import kotlinx.coroutines.delay
  * - 无物理返回键车机兜底（U1）：等待首帧超 3 秒浮现「返回首页 / 停止」轻按钮，防止黑屏卡死；
  * - 解码异常告警条避让状态栏/挖孔、拦截点击防穿透到手机画面，并提供一键收起按钮。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProjectionScreen(
     state: ProjectionViewState,
@@ -61,6 +62,9 @@ internal fun ProjectionScreen(
     onSurfaceChanged: ((Surface?) -> Unit)? = null,
     onBackHome: (() -> Unit)? = null,
     onStopProjection: (() -> Unit)? = null,
+    recovering: Boolean = false,
+    ending: Boolean = false,
+    onRetryProjection: (() -> Unit)? = null,
 ) {
     var showEscapeActions by remember(state.firstFrame) { mutableStateOf(false) }
     LaunchedEffect(state.firstFrame) {
@@ -82,29 +86,19 @@ internal fun ProjectionScreen(
             touchResetKey = touchResets,
             onSurfaceChanged = onSurfaceChanged,
         )
-        if (!state.firstFrame) {
-            val animationsEnabled = io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations
-            val dotAlpha: Float = if (animationsEnabled) {
-                val transition = rememberInfiniteTransition(label = "projection_wait")
-                transition.animateFloat(
-                    initialValue = 0.35f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 900, easing = LinearEasing),
-                        repeatMode = RepeatMode.Reverse,
-                    ),
-                    label = "wait_dot",
-                ).value
-            } else {
-                0.85f
-            }
-            val pillShape = RoundedCornerShape(22.dp)
+        val motion = io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations
+        AnimatedVisibility(
+            visible = !state.firstFrame || recovering || ending || onRetryProjection != null,
+            modifier = Modifier.align(Alignment.Center).safeDrawingPadding().padding(horizontal = 16.dp),
+            enter = fadeIn(tween(if (motion) 180 else 0)),
+            exit = fadeOut(tween(if (motion) 220 else 0)),
+        ) {
+            val pillShape = RoundedCornerShape(24.dp)
+            val failed = onRetryProjection != null
             Column(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .clip(pillShape)
-                    .background(Color(0xD9181B22))
-                    .border(1.dp, Color(0x1FFFFFFF), pillShape)
+                    .widthIn(max = 440.dp)
+                    .cockpitGlass(pillShape, Color(0xFF192330), Color(0x406E9DBE), overlay = true)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -118,34 +112,57 @@ internal fun ProjectionScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(
-                        Modifier
-                            .size(8.dp)
-                            .alpha(dotAlpha)
-                            .clip(CircleShape)
-                            .background(Color(0xFF0A84FF)),
+                    CockpitLinkTotem(
+                        mode = when {
+                            failed -> TotemMode.WARNING
+                            state.firstFrame && !recovering && !ending -> TotemMode.PROJECTING
+                            else -> TotemMode.CONNECTING
+                        },
+                        wired = false,
+                        diameter = 36.dp,
+                        accent = if (failed) Color(0xFFFFC879) else Color(0xFF91DCFF),
                     )
                     Text(
-                        stringResource(R.string.projection_waiting_frame),
+                        stringResource(
+                            when {
+                                failed -> R.string.projection_recovery_failed
+                                recovering -> R.string.projection_recovering
+                                ending -> R.string.projection_ending
+                                else -> R.string.projection_waiting_frame
+                            },
+                        ),
                         style = UiType.topButton,
                         color = Color(0xFFF3F4F6),
+                        modifier = Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
                 AnimatedVisibility(
-                    visible = showEscapeActions && (onBackHome != null || onStopProjection != null),
-                    enter = fadeIn(tween(220)),
+                    visible = (showEscapeActions || recovering || failed) &&
+                        (onBackHome != null || onStopProjection != null || failed),
+                    enter = fadeIn(tween(if (motion) 180 else 0)),
+                    exit = fadeOut(tween(if (motion) 140 else 0)),
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (onRetryProjection != null) {
+                            ActionButton(
+                                text = stringResource(R.string.action_retry_now),
+                                kind = ActionKind.PRIMARY,
+                                onClick = onRetryProjection,
+                            )
+                        }
                         if (onBackHome != null) {
                             ActionButton(
-                                text = stringResource(R.string.action_back),
+                                text = stringResource(R.string.action_back_home),
                                 kind = ActionKind.NORMAL,
                                 onClick = onBackHome,
                             )
                         }
-                        if (onStopProjection != null) {
+                        if (onStopProjection != null && !failed && !ending) {
                             ActionButton(
-                                text = stringResource(R.string.action_stop),
+                                text = stringResource(if (recovering) R.string.action_cancel_recovery else R.string.action_disconnect_projection),
                                 kind = ActionKind.DANGER,
                                 onClick = onStopProjection,
                             )

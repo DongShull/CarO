@@ -47,7 +47,7 @@ import io.github.dongshull.caro.platform.log.Log
 @Composable
 internal fun MultiDeviceSettingsSection() {
     val context = LocalContext.current
-    val app = remember(context) { context.applicationContext as CaroApp }
+    val app = remember(context) { context.applicationContext as? CaroApp } ?: return
     val coordinator = remember(app) { app.multiDevice }
     val state by coordinator.state.collectAsState()
     val wiredState by app.connection.state.collectAsState()
@@ -127,6 +127,7 @@ internal fun MultiDeviceSettingsSection() {
                             btOnline = profile.bluetoothAddress in state.connectedBluetoothAddresses,
                             hasCarPlay = hasCarPlay,
                             connectEnabled = !isAnyProjectionActive,
+                            onPromoteFirst = { coordinator.promoteProfileToFirst(profile.id) },
                             onMoveUp = { coordinator.moveProfile(profile.id, -1) },
                             onMoveDown = { coordinator.moveProfile(profile.id, +1) },
                             onToggleProtocol = {
@@ -238,6 +239,7 @@ private fun PhonePriorityRow(
     btOnline: Boolean,
     hasCarPlay: Boolean,
     connectEnabled: Boolean,
+    onPromoteFirst: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onToggleProtocol: () -> Unit,
@@ -334,6 +336,10 @@ private fun PhonePriorityRow(
                 )
             }
             if (rank > 0) {
+                ActionButton(
+                    text = stringResource(R.string.multidevice_action_promote_first),
+                    onClick = onPromoteFirst,
+                )
                 ActionButton(
                     text = stringResource(R.string.multidevice_action_up),
                     kind = ActionKind.NORMAL,

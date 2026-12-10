@@ -166,6 +166,8 @@ sealed class WirelessSignal {
     data class AutoHoldChanged(val hold: AutoHold?) : WirelessSignal()
 }
 
+enum class WirelessRecoveryStatus { IDLE, RECOVERING, FAILED, RECOVERED }
+
 /** 无线连接页看的状态。 */
 @Immutable
 data class WirelessUiState(
@@ -200,6 +202,7 @@ data class WirelessUiState(
     val phoneConnected: Boolean = false,
     /** 这次连接手机加入的是车机建的 WiFi 直连组（不是热点）：WiFi 那几步的说法跟着变。只在连接进行中有意义。 */
     val direct: Boolean = false,
+    val recoveryStatus: WirelessRecoveryStatus = WirelessRecoveryStatus.IDLE,
 ) {
     /** 无线 Wi-Fi / 热点建连未成功，此时在首页引导用户可插入数据线改用有线连接。 */
     fun shouldSuggestWiredFallback(): Boolean {

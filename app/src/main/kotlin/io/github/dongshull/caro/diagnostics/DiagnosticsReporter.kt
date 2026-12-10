@@ -17,7 +17,7 @@ import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
 internal object DiagnosticsReporter {
-    data class Result(val message: String, val success: Boolean = false)
+    data class Result(val message: String, val success: Boolean = false, val localCopy: String? = null)
 
     private val sending = AtomicBoolean()
     val enabled: Boolean get() = BuildConfig.REPORT_ENABLED
@@ -28,6 +28,7 @@ internal object DiagnosticsReporter {
             return Result("诊断上报已关闭")
         }
         if (!sending.compareAndSet(false, true)) return Result("正在上报，请稍候")
+        var localCopy: String? = null
         return try {
             val app = context.applicationContext
             LogRecorder.flush()
@@ -47,6 +48,7 @@ internal object DiagnosticsReporter {
                 "E×${segment.errors} W×${segment.warnings} | ${clock.format(start)}-${clock.format(end)}"
             val local = DiagnosticsExport.saveReportedLog(app, name, segment.content)
             if (local is DiagnosticsExport.Result.Failed) return Result("保存上报副本失败：${local.reason}")
+            localCopy = (local as? DiagnosticsExport.Result.Saved)?.location
             val payload = JSONObject()
                 .put("access_token", BuildConfig.REPORT_TOKEN)
                 .put("content", Base64.encodeToString(segment.content, Base64.NO_WRAP))
@@ -64,20 +66,21 @@ internal object DiagnosticsReporter {
                 connection.setFixedLengthStreamingMode(payload.size)
                 connection.outputStream.use { it.write(payload) }
                 when (val code = connection.responseCode) {
-                    201 -> Result("上报成功，已保存同一份脱敏日志副本", true)
-                    401, 403 -> Result("上报失败：令牌失效或仓库权限不足（HTTP $code）")
+                    201 -> Result("上报成功，已保存同一份脱敏日志副本", success = true)
+                    401, 403 -> Result("上报服务拒绝访问（HTTP $code）")
                     404 -> Result("上报失败：诊断仓库不可访问（HTTP 404）")
                     413 -> Result("上报失败：日志超过接收平台大小限制（HTTP 413）")
                     429 -> Result("上报过于频繁，请稍后重试（HTTP 429）")
                     else -> Result("诊断仓库拒绝或未能处理上报（HTTP $code）")
                 }
+                .copy(localCopy = localCopy)
             } finally {
                 connection.disconnect()
             }
         } catch (_: IOException) {
-            Result("上报未完成，请连接网络（可开手机热点）后重试")
+            Result("上报未完成，请连接网络（可开手机热点）后重试", localCopy = localCopy)
         } catch (_: RuntimeException) {
-            Result("上报未完成，无法处理当前诊断日志")
+            Result("上报未完成，无法处理当前诊断日志", localCopy = localCopy)
         } finally {
             sending.set(false)
         }

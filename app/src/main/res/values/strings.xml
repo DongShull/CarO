@@ -6,6 +6,11 @@
     <!-- 操作 -->
     <string name="action_start">开始</string>
     <string name="action_stop">停止</string>
+    <string name="action_stop_scan">停止搜索</string>
+    <string name="action_cancel_connection">取消连接</string>
+    <string name="action_disconnect_projection">断开投屏</string>
+    <string name="action_cancel_recovery">取消重连</string>
+    <string name="action_back_home">返回首页</string>
     <string name="action_settings">设置</string>
     <string name="action_back">返回</string>
     <!-- 设置项标题旁的「?」：点开看说明（读屏用） -->
@@ -102,7 +107,11 @@
     <string name="end_projection_remote_closed">触摸回传连接断开</string>
 
     <!-- 投屏页 -->
-    <string name="projection_waiting_frame">正在等待手机画面…</string>
+    <string name="projection_waiting_frame">已连接，正在等待手机画面…</string>
+    <string name="home_badge_recovering">正在恢复投屏</string>
+    <string name="projection_recovering">连接中断，正在重连…</string>
+    <string name="projection_recovery_failed">投屏恢复未成功</string>
+    <string name="projection_ending">正在结束连接…</string>
     <string name="projection_decoder_problem">解码器不可用：%1$s</string>
 
     <!-- 设置 -->
@@ -110,6 +119,27 @@
     <string name="theme_auto">自动</string>
     <string name="theme_light">浅色</string>
     <string name="theme_dark">深色</string>
+    <string name="settings_tab_common">常用</string>
+    <string name="settings_tab_common_summary">主题、画面、声音和启动方式</string>
+    <string name="settings_tab_connection_summary">自动连接、断线恢复和已配对手机</string>
+    <string name="settings_tab_car">车机</string>
+    <string name="settings_tab_car_summary">权限、方向盘按键和车机专属功能</string>
+    <string name="settings_tab_maintenance">维护</string>
+    <string name="settings_tab_maintenance_summary">应用更新、诊断日志和连接修复工具</string>
+    <string name="settings_fold_compatibility">连接兼容性 · 协议、频段、蓝牙地址</string>
+    <string name="settings_fold_multidevice">多手机 · 已配对设备和优先级</string>
+    <string name="settings_fold_extensions">投屏协议扩展</string>
+    <string name="settings_fold_diagnostics">运行诊断 · 查看、导出与上报日志</string>
+    <string name="settings_fold_about">关于 CarO · 开源许可与致谢</string>
+    <string name="settings_fold_repair">连接修复 · ADB 和车机 Wi-Fi</string>
+    <string name="settings_fold_picture">画面调校 · 帧率、性能与桌面图标</string>
+    <string name="settings_fold_audio">音频调校 · 麦克风、音量、延迟和声道</string>
+    <string name="settings_fold_startup">启动与后台 · 静默唤醒和系统权限</string>
+    <string name="settings_search_close">收起设置搜索</string>
+    <string name="settings_search">搜索设置</string>
+    <string name="settings_search_clear">清空搜索</string>
+    <string name="settings_search_empty">没有匹配的设置，试试其他关键词</string>
+    <string name="diagnostics_local_copy_saved">脱敏副本已保存到 %1$s</string>
     <string name="settings_apply_hint">大部分改动下次连接时生效</string>
     <string name="reconnect_reminder_title">需要重新连接</string>
     <string name="reconnect_reminder_projecting">「%1$s」已保存，正在投屏的这次不会变。断开后重新连接，就会用上新设置。</string>

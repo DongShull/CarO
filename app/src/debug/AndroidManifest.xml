@@ -20,5 +20,11 @@
             android:exported="true"
             android:label="主动回连（调试）" />
 
+        <activity
+            android:name=".demo.CockpitThemeDemoActivity"
+            android:exported="true"
+            android:label="CarO 主题预览"
+            android:screenOrientation="landscape" />
+
     </application>
 </manifest>

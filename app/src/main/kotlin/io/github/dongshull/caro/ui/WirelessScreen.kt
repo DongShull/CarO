@@ -142,6 +142,7 @@ internal fun ColumnScope.WirelessScanContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            CockpitLinkTotem(mode = TotemMode.CONNECTING, wired = false, diameter = 30.dp)
                             Text(
                                 wirelessPhaseTitle(state),
                                 style = UiType.cardTitle(compact),
@@ -150,7 +151,6 @@ internal fun ColumnScope.WirelessScanContent(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
-                            StatusBadge(stringResource(R.string.home_badge_scanning), BadgeTone.ACCENT)
                         }
                         Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
                         ScanStepGuide()
@@ -183,6 +183,7 @@ internal fun ColumnScope.WirelessScanContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    CockpitLinkTotem(mode = TotemMode.CONNECTING, wired = false, diameter = 30.dp)
                     Text(
                         wirelessPhaseTitle(state),
                         style = UiType.cardTitle(compact),
@@ -192,7 +193,6 @@ internal fun ColumnScope.WirelessScanContent(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    StatusBadge(stringResource(R.string.home_badge_scanning), BadgeTone.ACCENT)
                 }
                 BoxWithConstraints(
                     (if (fillHeight) Modifier.weight(1f) else Modifier)
@@ -307,7 +307,7 @@ private fun ScanStepRow(number: String, title: String, desc: String, showConnect
 @Composable
 private fun StopButton(state: WirelessUiState, actions: WirelessActions, modifier: Modifier = Modifier) {
     PillButton(
-        stringResource(R.string.action_stop),
+        stringResource(R.string.action_stop_scan),
         actions.onStop,
         modifier = modifier,
         primary = false,
@@ -510,7 +510,7 @@ internal fun WirelessActiveButtons(state: WirelessUiState, actions: WirelessActi
         PillButton(stringResource(R.string.action_show_projection), actions.onShowProjection, glyph = Glyphs.Monitor)
     }
     PillButton(
-        stringResource(R.string.action_stop),
+        stringResource(if (state.phase == WirelessPhase.PROJECTING) R.string.action_disconnect_projection else R.string.action_cancel_connection),
         actions.onStop,
         primary = false,
         enabled = state.phase != WirelessPhase.STOPPING,

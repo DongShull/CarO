@@ -48,6 +48,7 @@ import io.github.dongshull.caro.startup.BootStartPolicy
 import io.github.dongshull.caro.wireless.AutoHold
 import io.github.dongshull.caro.wireless.WirelessNotice
 import io.github.dongshull.caro.wireless.WirelessPhase
+import io.github.dongshull.caro.wireless.WirelessRecoveryStatus
 import io.github.dongshull.caro.wireless.WirelessStep
 import io.github.dongshull.caro.wireless.WirelessUiState
 
@@ -72,7 +73,7 @@ internal fun PrimaryCockpitCard(
     applePlugged: Boolean = false,
     autoProtocolActive: Boolean = false,
 ) {
-    CardBox(modifier) {
+    CardBox(modifier, glass = true) {
         when {
             activeExt != null -> ExtensionPrimaryContent(activeExt, extensionActions, fillHeight, applePlugged, autoProtocolActive)
             wired.phase != Phase.IDLE -> {
@@ -99,6 +100,25 @@ internal fun PrimaryCockpitCard(
                     },
                     body = { WiredBody(wired, warning) },
                     buttons = { WiredButtons(wired, actions, onShowProjection) },
+                )
+            }
+            wireless.recoveryStatus == WirelessRecoveryStatus.RECOVERING &&
+                wireless.phase == WirelessPhase.IDLE -> {
+                Hero(
+                    fillHeight,
+                    top = {
+                        StatusHead(
+                            mode = TotemMode.CONNECTING,
+                            wired = false,
+                            title = stringResource(R.string.home_badge_recovering),
+                            titleColor = Palette.Text,
+                            stepIndex = -1,
+                        )
+                    },
+                    body = { BodyText(stringResource(R.string.projection_recovering)) },
+                    buttons = {
+                        PillButton(stringResource(R.string.action_cancel_recovery), wirelessActions.onStop, primary = false)
+                    },
                 )
             }
             wireless.phase != WirelessPhase.IDLE -> {
@@ -227,7 +247,7 @@ private fun ColumnScope.ExtensionPrimaryContent(
                     )
                 }
                 PillButton(
-                    stringResource(R.string.action_stop),
+                    stringResource(if (state.isProjecting) R.string.action_disconnect_projection else R.string.action_cancel_connection),
                     { actions.onStop(protocolId) },
                     primary = false,
                     enabled = state.phase != ProjectionPhase.STOPPING,
@@ -316,7 +336,7 @@ private fun ColumnScope.ExtensionPrimaryContent(
     }
 }
 
-/** 宽屏双栏左卡空闲主视觉：极简车机 × 手机矢量互联图腾 + 大号干脆标题 + 单行引导。 */
+/** 待连接卡使用 CarO 连接环、标题和连接方式提示。 */
 @Composable
 private fun CockpitIdleHero(wiredOnly: Boolean, plugged: Boolean) {
     val compact = LocalCompact.current
@@ -628,10 +648,10 @@ private fun WiredButtons(state: ConnectionUiState, actions: HomeActions, onShowP
         PillButton(stringResource(R.string.action_show_projection), onShowProjection, glyph = Glyphs.Monitor)
     }
     if (state.phase == Phase.REPLUG_REQUIRED) {
-        PillButton(stringResource(R.string.action_retry_now), actions.onRetryNow, primary = false)
+        PillButton(stringResource(R.string.action_retry_now), actions.onRetryNow)
     }
     PillButton(
-        stringResource(R.string.action_stop),
+        stringResource(if (state.phase == Phase.PROJECTING) R.string.action_disconnect_projection else R.string.action_cancel_connection),
         actions.onStop,
         primary = false,
         enabled = state.phase != Phase.STOPPING,

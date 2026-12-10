@@ -128,132 +128,134 @@ internal fun AudioSettingsSection() {
             enabled = it
             prefs.enabled = it
         }
-        SwitchRow(
-            title = stringResource(R.string.settings_mic_enabled),
-            summary = stringResource(R.string.settings_mic_hint),
-            checked = micEnabled,
-            note = if (micEnabled) {
-                stringResource(if (micPermGranted) R.string.settings_mic_permission_granted else R.string.settings_mic_permission_missing)
-            } else {
-                null
-            },
-            noteWarn = micEnabled && !micPermGranted,
-            onNoteClick = if (micEnabled && !micPermGranted) {
-                { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) }
-            } else {
-                null
-            },
-        ) {
-            micEnabled = it
-            prefs.micEnabled = it
-            if (it && !micPermGranted) {
-                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        }
-        SwitchRow(
-            title = stringResource(R.string.settings_audio_drop_bt_music),
-            summary = stringResource(R.string.settings_audio_drop_bt_music_summary),
-            checked = dropBtMusic,
-            description = stringResource(R.string.settings_audio_drop_bt_music_hint),
-        ) {
-            dropBtMusic = it
-            prefs.dropCarBluetoothMusic = it
-        }
-        SwitchRow(
-            title = stringResource(R.string.settings_audio_call_vol_manage),
-            summary = stringResource(R.string.settings_audio_call_vol_manage_summary),
-            checked = callVolManage,
-            description = stringResource(R.string.settings_audio_call_vol_manage_hint),
-        ) {
-            callVolManage = it
-            prefs.callVolumeManageEnabled = it
-        }
-        if (callVolManage) {
-            VolumeBaselineSliderRow(
-                title = stringResource(R.string.settings_audio_music_baseline),
-                summary = stringResource(R.string.settings_audio_music_baseline_summary, musicStreamMax),
-                value = musicBaseline,
-                max = musicStreamMax,
-                onValueChange = { musicBaseline = it },
-                onValueChangeFinished = { prefs.musicVolumeBaseline = musicBaseline },
-            )
-            VolumeBaselineSliderRow(
-                title = stringResource(R.string.settings_audio_call_baseline),
-                summary = stringResource(R.string.settings_audio_call_baseline_summary, callStreamMax),
-                value = callBaseline,
-                max = callStreamMax,
-                onValueChange = { callBaseline = it },
-                onValueChangeFinished = { prefs.callVolumeBaseline = callBaseline },
-            )
-
-        }
-        val delays = AudioPreferences.DELAY_CHOICES
-        val autoLabel = stringResource(R.string.settings_audio_stream_auto)
-        val delayLabel = if (delay == 0) stringResource(R.string.settings_audio_delay_min) else stringResource(R.string.settings_audio_delay_plus, delay)
-        val navLabel = if (navigationStream == AudioStreamChoice.AUTO) autoLabel else stringResource(R.string.settings_audio_stream_channel, navigationStream)
-        val mediaLabel = if (mediaStream == AudioStreamChoice.AUTO) autoLabel else stringResource(R.string.settings_audio_stream_channel, mediaStream)
-        ExpandableAdvancedSection(
-            title = stringResource(R.string.settings_audio_advanced_title),
-            summary = stringResource(R.string.settings_audio_advanced_summary, delayLabel, navLabel, mediaLabel),
-        ) {
-            if (dropBtMusic) {
-                SwitchRow(
-                    title = stringResource(R.string.settings_audio_drop_bt_call),
-                    summary = stringResource(R.string.settings_audio_drop_bt_call_summary),
-                    checked = dropBtCall,
-                    description = stringResource(R.string.settings_audio_drop_bt_call_hint),
-                ) {
-                    dropBtCall = it
-                    prefs.dropCarBluetoothCall = it
+        SettingsFold(stringResource(R.string.settings_fold_audio)) {
+            SwitchRow(
+                title = stringResource(R.string.settings_mic_enabled),
+                summary = stringResource(R.string.settings_mic_hint),
+                checked = micEnabled,
+                note = if (micEnabled) {
+                    stringResource(if (micPermGranted) R.string.settings_mic_permission_granted else R.string.settings_mic_permission_missing)
+                } else {
+                    null
+                },
+                noteWarn = micEnabled && !micPermGranted,
+                onNoteClick = if (micEnabled && !micPermGranted) {
+                    { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+                } else {
+                    null
+                },
+            ) {
+                micEnabled = it
+                prefs.micEnabled = it
+                if (it && !micPermGranted) {
+                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
             }
-            if (!enabled) {
-                GroupRow {
-                    DetailNote(stringResource(R.string.settings_audio_disabled_note), warn = false)
-                }
+            SwitchRow(
+                title = stringResource(R.string.settings_audio_drop_bt_music),
+                summary = stringResource(R.string.settings_audio_drop_bt_music_summary),
+                checked = dropBtMusic,
+                description = stringResource(R.string.settings_audio_drop_bt_music_hint),
+            ) {
+                dropBtMusic = it
+                prefs.dropCarBluetoothMusic = it
             }
-            Column(Modifier.fillMaxWidth()) {
-                ChoiceRow(
-                    title = stringResource(R.string.settings_audio_delay),
-                    summary = stringResource(R.string.settings_audio_delay_summary),
-                    options = delays.map {
-                        if (it == 0) stringResource(R.string.settings_audio_delay_min) else stringResource(R.string.settings_audio_delay_plus, it)
-                    },
-                    selected = delays.indexOf(delay),
-                    description = stringResource(R.string.settings_audio_delay_hint),
-                ) { index ->
-                    delay = delays[index]
-                    prefs.delayMillis = delays[index]
-                }
-                StreamRow(
-                    title = stringResource(R.string.settings_audio_navigation_stream),
-                    summary = stringResource(R.string.settings_audio_navigation_stream_summary),
-                    description = stringResource(R.string.settings_audio_navigation_stream_hint),
-                    usage = AudioUsage.NAVIGATION,
-                    selected = navigationStream,
-                    lowLatency = prefs.lowLatency,
-                ) {
-                    navigationStream = it
-                    prefs.navigationStream = it
-                }
-                GainRow(
-                    title = stringResource(R.string.settings_audio_navigation_gain),
-                    summary = stringResource(R.string.settings_audio_navigation_gain_summary),
-                    description = stringResource(R.string.settings_audio_navigation_gain_hint),
-                    value = navigationGain,
-                    onValueChange = { navigationGain = it },
-                    onValueChangeFinished = { prefs.navigationGainDb = navigationGain },
+            SwitchRow(
+                title = stringResource(R.string.settings_audio_call_vol_manage),
+                summary = stringResource(R.string.settings_audio_call_vol_manage_summary),
+                checked = callVolManage,
+                description = stringResource(R.string.settings_audio_call_vol_manage_hint),
+            ) {
+                callVolManage = it
+                prefs.callVolumeManageEnabled = it
+            }
+            if (callVolManage) {
+                VolumeBaselineSliderRow(
+                    title = stringResource(R.string.settings_audio_music_baseline),
+                    summary = stringResource(R.string.settings_audio_music_baseline_summary, musicStreamMax),
+                    value = musicBaseline,
+                    max = musicStreamMax,
+                    onValueChange = { musicBaseline = it },
+                    onValueChangeFinished = { prefs.musicVolumeBaseline = musicBaseline },
                 )
-                StreamRow(
-                    title = stringResource(R.string.settings_audio_media_stream),
-                    summary = stringResource(R.string.settings_audio_media_stream_summary),
-                    description = stringResource(R.string.settings_audio_media_stream_hint),
-                    usage = AudioUsage.MEDIA,
-                    selected = mediaStream,
-                    lowLatency = prefs.lowLatency,
-                ) {
-                    mediaStream = it
-                    prefs.mediaStream = it
+                VolumeBaselineSliderRow(
+                    title = stringResource(R.string.settings_audio_call_baseline),
+                    summary = stringResource(R.string.settings_audio_call_baseline_summary, callStreamMax),
+                    value = callBaseline,
+                    max = callStreamMax,
+                    onValueChange = { callBaseline = it },
+                    onValueChangeFinished = { prefs.callVolumeBaseline = callBaseline },
+                )
+
+            }
+            val delays = AudioPreferences.DELAY_CHOICES
+            val autoLabel = stringResource(R.string.settings_audio_stream_auto)
+            val delayLabel = if (delay == 0) stringResource(R.string.settings_audio_delay_min) else stringResource(R.string.settings_audio_delay_plus, delay)
+            val navLabel = if (navigationStream == AudioStreamChoice.AUTO) autoLabel else stringResource(R.string.settings_audio_stream_channel, navigationStream)
+            val mediaLabel = if (mediaStream == AudioStreamChoice.AUTO) autoLabel else stringResource(R.string.settings_audio_stream_channel, mediaStream)
+            ExpandableAdvancedSection(
+                title = stringResource(R.string.settings_audio_advanced_title),
+                summary = stringResource(R.string.settings_audio_advanced_summary, delayLabel, navLabel, mediaLabel),
+            ) {
+                if (dropBtMusic) {
+                    SwitchRow(
+                        title = stringResource(R.string.settings_audio_drop_bt_call),
+                        summary = stringResource(R.string.settings_audio_drop_bt_call_summary),
+                        checked = dropBtCall,
+                        description = stringResource(R.string.settings_audio_drop_bt_call_hint),
+                    ) {
+                        dropBtCall = it
+                        prefs.dropCarBluetoothCall = it
+                    }
+                }
+                if (!enabled && settingsMatch("声音 音频 声道")) {
+                    GroupRow {
+                        DetailNote(stringResource(R.string.settings_audio_disabled_note), warn = false)
+                    }
+                }
+                Column(Modifier.fillMaxWidth()) {
+                    ChoiceRow(
+                        title = stringResource(R.string.settings_audio_delay),
+                        summary = stringResource(R.string.settings_audio_delay_summary),
+                        options = delays.map {
+                            if (it == 0) stringResource(R.string.settings_audio_delay_min) else stringResource(R.string.settings_audio_delay_plus, it)
+                        },
+                        selected = delays.indexOf(delay),
+                        description = stringResource(R.string.settings_audio_delay_hint),
+                    ) { index ->
+                        delay = delays[index]
+                        prefs.delayMillis = delays[index]
+                    }
+                    StreamRow(
+                        title = stringResource(R.string.settings_audio_navigation_stream),
+                        summary = stringResource(R.string.settings_audio_navigation_stream_summary),
+                        description = stringResource(R.string.settings_audio_navigation_stream_hint),
+                        usage = AudioUsage.NAVIGATION,
+                        selected = navigationStream,
+                        lowLatency = prefs.lowLatency,
+                    ) {
+                        navigationStream = it
+                        prefs.navigationStream = it
+                    }
+                    GainRow(
+                        title = stringResource(R.string.settings_audio_navigation_gain),
+                        summary = stringResource(R.string.settings_audio_navigation_gain_summary),
+                        description = stringResource(R.string.settings_audio_navigation_gain_hint),
+                        value = navigationGain,
+                        onValueChange = { navigationGain = it },
+                        onValueChangeFinished = { prefs.navigationGainDb = navigationGain },
+                    )
+                    StreamRow(
+                        title = stringResource(R.string.settings_audio_media_stream),
+                        summary = stringResource(R.string.settings_audio_media_stream_summary),
+                        description = stringResource(R.string.settings_audio_media_stream_hint),
+                        usage = AudioUsage.MEDIA,
+                        selected = mediaStream,
+                        lowLatency = prefs.lowLatency,
+                    ) {
+                        mediaStream = it
+                        prefs.mediaStream = it
+                    }
                 }
             }
         }

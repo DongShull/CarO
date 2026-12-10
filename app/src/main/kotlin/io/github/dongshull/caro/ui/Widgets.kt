@@ -4,10 +4,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -157,11 +155,11 @@ internal fun Modifier.pressScale(
     enabled: Boolean = true,
     pressedScale: Float = 0.965f,
 ): Modifier {
-    if (!io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiEffects) return this
+    if (!io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations) return this
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (enabled && pressed) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = tween(durationMillis = if (pressed) 100 else 140),
         label = "press_scale",
     )
     return graphicsLayer {
@@ -302,16 +300,15 @@ internal fun CardBox(
     border: Color = Palette.CardBorder,
     radius: Dp = Dimens.CardRadius,
     contentPadding: Dp = if (LocalCompact.current) Dimens.CardPaddingCompact else Dimens.CardPadding,
+    glass: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(radius)
+    val styled = if (glass) modifier.cockpitGlass(shape, color, border) else {
+        modifier.clip(shape).background(color).topEdgeSheen(radius).border(1.dp, border, shape)
+    }
     Column(
-        modifier
-            .clip(shape)
-            .background(color)
-            .topEdgeSheen(radius)
-            .border(1.dp, border, shape)
-            .padding(contentPadding),
+        styled.padding(contentPadding),
         content = content,
     )
 }

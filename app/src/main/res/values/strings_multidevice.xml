@@ -21,7 +21,7 @@
     <string name="multidevice_dialog_empty">未读取到已配对蓝牙设备。请先在车机系统蓝牙中完成手机配对，并授予 CarO「附近的设备」蓝牙权限。</string>
     <string name="multidevice_action_up">上移</string>
     <string name="multidevice_action_down">下移</string>
-    <string name="multidevice_action_connect">直连</string>
+    <string name="multidevice_action_connect">连接此手机</string>
     <string name="multidevice_action_remove">移除</string>
     <string name="multidevice_action_close">关闭</string>
     <string name="multidevice_badge_primary">#1 首选</string>
@@ -39,7 +39,8 @@
     <string name="multidevice_trying_fallback">正在按优先级依次尝试连接…</string>
     <string name="multidevice_proto_hicar">华为 HiCar</string>
     <string name="multidevice_proto_carplay">苹果 CarPlay</string>
-    <string name="multidevice_action_promote_first">设为首选</string>
+    <string name="multidevice_manage_priority">管理连接优先级</string>
+    <string name="multidevice_action_promote_first">设为优先连接</string>
     <string name="multidevice_action_switch_hicar">改为 HiCar</string>
     <string name="multidevice_action_switch_carplay">改为 CarPlay</string>
     <string name="multidevice_action_add_hicar">添加为 HiCar</string>

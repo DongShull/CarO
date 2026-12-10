@@ -378,6 +378,7 @@ class WirelessController(
         cancelPendingSurfaceDial()
         cancelPendingBluetoothDial()
         cancelAutoRetry()
+        setRecoveryStatus(WirelessRecoveryStatus.IDLE)
         val current = attempt
         apply(WirelessSignal.StopRequested)
         if (userInitiated) {
@@ -714,6 +715,7 @@ class WirelessController(
         recoveryAttempt: Int = 0,
     ) {
         if (attempt != null) return
+        if (recoveryAttempt == 0) setRecoveryStatus(WirelessRecoveryStatus.IDLE)
         userStopped = false
         // 熄火不一定结束进程：之前暂停的车机 WiFi 扫描或自动打开的热点没恢复成的，有待恢复记号时才补一次。
         caroApp?.recoverAdbSwitchesIfNeeded("开始无线连接")
@@ -1363,6 +1365,7 @@ class WirelessController(
         handler.removeCallbacks(retry)
         autoRetry = null
         if (autoRetryPending) recoveryHotspotExpiresAt = 0L
+        if (autoRetryPending) setRecoveryStatus(WirelessRecoveryStatus.IDLE)
         autoRetryPending = false
     }
 
@@ -1886,17 +1889,29 @@ class WirelessController(
         }
         val cause = current.causes.result()
         Log.i(TAG, "第 ${current.id} 次无线连接已收尾：$cause")
-        apply(WirelessSignal.AttemptFinished(cause))
+        val recoveryDelay = if (current.stopReason == null && wirelessPrefs.recoverInterruptedProjection &&
+            current.phoneAddress != null
+        ) {
+            ProjectionRecovery.delayAfter(current.projected, current.recoveryAttempt, (cause as? WirelessEndCause.Session)?.reason)
+        } else {
+            null
+        }
+        val recoveryStatus = when {
+            recoveryDelay != null -> WirelessRecoveryStatus.RECOVERING
+            current.recoveryAttempt > 0 && current.stopReason == null && !current.projected -> WirelessRecoveryStatus.FAILED
+            else -> WirelessRecoveryStatus.IDLE
+        }
+        apply(WirelessSignal.AttemptFinished(cause), recoveryStatus)
         caroApp?.let { appInst ->
             if (appInst.bydAppYieldIfCreated != null || io.github.dongshull.caro.byd.BydAppYieldController.hasPendingRestore(app)) {
                 appInst.bydAppYield.onProjectionEnded("无线 HiCar #${current.id}") { appInst.hasAnyProjectionActive() }
             }
         }
-        afterAttempt(current)
+        afterAttempt(current, recoveryDelay)
     }
 
     /** 一次连接收尾之后：回到空闲（更新空闲说明、退出前台）。 */
-    private fun afterAttempt(current: Attempt) {
+    private fun afterAttempt(current: Attempt, recoveryDelay: Long?) {
         // 热点跟着连接走：连接结束就关、复查车机 WiFi（见 [syncHotspotStandby]）。不再自动回到等待。
         lastEndByUser = current.stopReason == StopReason.USER
         current.phoneAddress?.let {
@@ -1911,10 +1926,9 @@ class WirelessController(
             releaseForeground()
             return
         }
-        if (current.stopReason == null && wirelessPrefs.recoverInterruptedProjection && current.phoneAddress != null) {
-            val reason = (current.causes.result() as? WirelessEndCause.Session)?.reason
-            val delay = ProjectionRecovery.delayAfter(current.projected, current.recoveryAttempt, reason)
-            if (delay != null && scheduleProjectionRecovery(current, delay)) return
+        if (recoveryDelay != null) {
+            if (scheduleProjectionRecovery(current, recoveryDelay)) return
+            setRecoveryStatus(WirelessRecoveryStatus.FAILED)
         }
         if (current.recoveryAttempt > 0) {
             recoveryHotspotExpiresAt = 0L
@@ -1976,6 +1990,7 @@ class WirelessController(
             handler.postDelayed({ syncHotspotStandby() }, holdMs)
         }
         autoRetryPending = true
+        setRecoveryStatus(WirelessRecoveryStatus.RECOVERING)
         Log.i(TAG, "投屏意外断开，${delayMs / 1000} 秒后执行第 $number 次恢复")
         val retry = Runnable {
             autoRetry = null
@@ -1992,6 +2007,7 @@ class WirelessController(
             }
             if (attempt == null) {
                 recoveryHotspotExpiresAt = 0L
+                setRecoveryStatus(WirelessRecoveryStatus.FAILED)
                 refreshIdleStatus("投屏恢复未启动")
             }
             syncHotspotStandby()
@@ -2060,9 +2076,16 @@ class WirelessController(
 
     // ---------------------------------------------------------------- 工具
 
-    private fun apply(signal: WirelessSignal) {
+    private fun setRecoveryStatus(status: WirelessRecoveryStatus) {
+        mutableState.update { it.copy(recoveryStatus = status) }
+    }
+
+    private fun apply(signal: WirelessSignal, recoveryStatus: WirelessRecoveryStatus = mutableState.value.recoveryStatus) {
         val before = mutableState.value
-        val after = WirelessReducer.reduce(before, signal)
+        val status = if (recoveryStatus == WirelessRecoveryStatus.RECOVERING &&
+            signal is WirelessSignal.Session && signal.event is SessionEvent.VideoStarted
+        ) WirelessRecoveryStatus.RECOVERED else recoveryStatus
+        val after = WirelessReducer.reduce(before, signal).copy(recoveryStatus = status)
         if (after == before) return
         mutableState.value = after
         // 回控刚就绪：清一次本地触摸状态，就绪前按下的手指不会接着发 MOVE。

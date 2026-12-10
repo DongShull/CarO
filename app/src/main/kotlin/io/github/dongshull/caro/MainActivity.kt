@@ -87,6 +87,7 @@ import io.github.dongshull.caro.ui.WirelessActions
 import io.github.dongshull.caro.ui.pendingSettingsSnapshot
 import io.github.dongshull.caro.wireless.WirelessController
 import io.github.dongshull.caro.wireless.WirelessPhase
+import io.github.dongshull.caro.wireless.WirelessRecoveryStatus
 import io.github.dongshull.caro.wireless.WirelessStartFlow
 
 /**
@@ -924,6 +925,7 @@ private fun AppRoot(
         state.attempt,
         wState.phase,
         wState.attempt,
+        wState.recoveryStatus,
         projectingExt?.protocol?.id,
         projectingExt?.state?.attempt,
     ) {
@@ -934,7 +936,9 @@ private fun AppRoot(
                 selectedProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionWireless = true
-                screen = Screen.PROJECTION
+                if (wState.recoveryStatus != WirelessRecoveryStatus.RECOVERED && screen != Screen.SETTINGS) {
+                    screen = Screen.PROJECTION
+                }
             }
             state.phase == Phase.PROJECTING && autoShownAttempt != state.attempt -> {
                 autoShownAttempt = state.attempt
@@ -953,7 +957,8 @@ private fun AppRoot(
             screen == Screen.PROJECTION && projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id &&
                 projectingExt?.protocol?.id != projectionProtocolId -> screen = Screen.HOME
             screen == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
-                projectionWireless && !wirelessProjecting -> screen = Screen.HOME
+                projectionWireless && !wirelessProjecting && wState.phase != WirelessPhase.STOPPING &&
+                wState.recoveryStatus == WirelessRecoveryStatus.IDLE -> screen = Screen.HOME
             screen == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
                 !projectionWireless && state.phase != Phase.PROJECTING -> screen = Screen.HOME
             // 要输连接码时回首页，免得用户停在设置页看不到。
@@ -1135,7 +1140,18 @@ private fun AppRoot(
                 touchResets = wTouchResets,
                 onInput = { wireless.sendInput(it.toHiSightInput()) },
                 onBackHome = { screen = Screen.HOME },
-                onStopProjection = { wireless.stop(userInitiated = true) },
+                onStopProjection = {
+                    wireless.stop(userInitiated = true)
+                    screen = Screen.HOME
+                },
+                recovering = wState.recoveryStatus == WirelessRecoveryStatus.RECOVERING,
+                ending = wState.phase == WirelessPhase.STOPPING,
+                onRetryProjection = if (wState.recoveryStatus == WirelessRecoveryStatus.FAILED) {
+                    {
+                        screen = Screen.HOME
+                        wirelessActions.onStart()
+                    }
+                } else null,
             )
         } else {
             val decoder by controller.decoder.collectAsState()
@@ -1152,6 +1168,7 @@ private fun AppRoot(
     }
     if (showFirstLaunchAuthGuide && screen == Screen.HOME && !anyProjecting) {
         HeadUnitAuthDialog(
+            firstLaunch = true,
             onDismiss = {
                 settings.authGuideCompletedVersion = AppSettings.AUTH_GUIDE_CURRENT_VERSION
                 showFirstLaunchAuthGuide = false

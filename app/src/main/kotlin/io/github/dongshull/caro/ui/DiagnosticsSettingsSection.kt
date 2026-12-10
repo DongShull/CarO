@@ -394,7 +394,22 @@ private fun UnifiedLogCard() {
             if (allowReporting) {
                 RowDescription("上报当前运行段的脱敏日志，包含车型、版本和运行记录。")
             }
-            reportResult?.let { RowNote(it.message, warn = !it.success) }
+            reportResult?.let { result ->
+                RowNote(result.message, warn = !result.success)
+                if (!result.success) {
+                    result.localCopy?.let { location ->
+                        RowDescription(stringResource(R.string.diagnostics_local_copy_saved, location))
+                        ActionButton(
+                            text = stringResource(R.string.settings_diag_open_files),
+                            onClick = {
+                                if (!SystemIntents.openFileManager(context)) {
+                                    Toast.makeText(context, noFileManagerText, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                        )
+                    }
+                }
+            }
         }
         if (exporting) {
             RowNote(stringResource(R.string.settings_diag_exporting), warn = false)

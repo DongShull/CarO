@@ -117,7 +117,13 @@ internal val LocalAdvancedSettings = compositionLocalOf { false }
 internal fun settingsMatch(vararg terms: String?): Boolean {
     val query = LocalSettingsQuery.current
     return query.isBlank() || query.split(Regex("\\s+")).all { word ->
-        terms.any { it?.contains(word, ignoreCase = true) == true }
+        val aliases = when {
+            word == "回连" || word == "重连" -> listOf(word, "断线恢复", "自动回连")
+            word.equals("wifi", ignoreCase = true) || word.equals("wi-fi", ignoreCase = true) ->
+                listOf("Wi-Fi", "WiFi", "WLAN")
+            else -> listOf(word)
+        }
+        terms.any { term -> term != null && aliases.any { term.contains(it, ignoreCase = true) } }
     }
 }
 
