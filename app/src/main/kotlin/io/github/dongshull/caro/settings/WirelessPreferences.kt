@@ -28,6 +28,10 @@ class WirelessPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_CONNECT_ON_BLUETOOTH, true)
         set(value) = prefs.edit { putBoolean(KEY_CONNECT_ON_BLUETOOTH, value) }
 
+    var recoverInterruptedProjection: Boolean
+        get() = prefs.getBoolean("recover_interrupted_projection", false)
+        set(value) = prefs.edit { putBoolean("recover_interrupted_projection", value) }
+
     /**
      * 蓝牙触发静默运行（免开机自启，默认关）：应用未在前台且未开开机自启时，手机经典蓝牙连上车机后在后台静默认证并连接无线 HiCar，
      * 投屏就绪后再自动弹出画面；与「开机自动打开 CarO」严格互斥，且要求方向盘按键无障碍服务真实已绑定。

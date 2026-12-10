@@ -240,6 +240,7 @@ class WirelessController(
     private var pendingBroadcast: BroadcastReceiver.PendingResult? = null
     private var pendingBroadcastTimeout: Runnable? = null
     private var autoRetry: Runnable? = null
+    private var recoveryHotspotExpiresAt = 0L
     /** 记录本次蓝牙连接周期内已经执行过单次静默自动重拨的手机地址，防无限循环重拨。 */
     private var silentRetriedAddress: String? = null
     private var lastWiredActive = false
@@ -260,8 +261,12 @@ class WirelessController(
         // 蓝牙打开时看看要不要进入等待（车机开机时蓝牙常常比应用晚就绪）。这是只有系统能发的广播，导出也无妨。
         val bluetoothState = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                val on = intent?.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR) == BluetoothAdapter.STATE_ON
-                if (on) post { refreshIdleStatus("蓝牙打开了") }
+                when (intent?.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                    BluetoothAdapter.STATE_ON -> post { refreshIdleStatus("蓝牙打开了") }
+                    BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> post {
+                        cancelProjectionRecovery("蓝牙关闭")
+                    }
+                }
             }
         }
         try {
@@ -357,6 +362,7 @@ class WirelessController(
      * 让出后台等待/待机资源给其他投屏协议（如 CarPlay），不记作用户主动停止（避免污染 userStopped 导致退出 CarPlay 后 HiCar 无法自动回连）。
      */
     fun yieldToOtherProtocol() = post {
+        cancelProjectionRecovery("其他协议开始")
         cancelAutoRetry()
         cancelPendingSurfaceDial()
         cancelPendingBluetoothDial("其他投屏协议启动，让出待拨")
@@ -460,6 +466,7 @@ class WirelessController(
         if (active == lastWiredActive) return@post
         lastWiredActive = active
         if (active) {
+            cancelProjectionRecovery("有线连接开始")
             yieldWaiting("有线连接开始了")
             if (attempt == null) {
                 setAutoHold(AutoHold.WIRED_ACTIVE)
@@ -482,9 +489,14 @@ class WirelessController(
      * 否则（点「开始」、开机等插线）只让出自动进入的等回连。
      */
     fun yieldToWired(plugged: Boolean = false) = post {
+        if (plugged) cancelProjectionRecovery("插上数据线")
         yieldWaiting(if (plugged) "插上了手机" else "有线要开始", anyKind = plugged)
     }
 
+
+    fun onProjectionRecoverySettingChanged() = post {
+        if (!wirelessPrefs.recoverInterruptedProjection) cancelProjectionRecovery("已关闭断线恢复")
+    }
 
     /** 从设置页回来：设置可能改了（例如刚打开「自动连接手机」），照界面回到前台一样看要不要拨。 */
     fun onSettingsClosed() = post {
@@ -699,6 +711,7 @@ class WirelessController(
         resumeWiredAfter: Boolean = false,
         dial: ReconnectTarget? = null,
         silentBackground: Boolean = false,
+        recoveryAttempt: Int = 0,
     ) {
         if (attempt != null) return
         userStopped = false
@@ -818,13 +831,14 @@ class WirelessController(
             }
         }
         cancelAutoRetry()
+        if (recoveryAttempt == 0) recoveryHotspotExpiresAt = 0L
         cancelPendingBluetoothDial()
         val directGroup = carHotspot == null && wirelessPrefs.usesWifiDirect
         // 和其他「下次连接生效」的设置一样，开始时读定。
         val carHotspotAutoOpen = carHotspot != null && CarHotspotAutoPreferences(app).enabled
         val current = Attempt(
             ++attemptCounter, kind, config, adapter, identity.host, beacon, bluetoothTrigger, reconnect, resumeWiredAfter, directGroup,
-            carHotspot, carHotspotAutoOpen, dial, silentBackground,
+            carHotspot, carHotspotAutoOpen, dial, silentBackground, recoveryAttempt,
         )
         // 已开始连接（并已申请前台服务），可以安全释放 ACL_CONNECTED 广播保活句柄。
         finishHeldBroadcast()
@@ -907,7 +921,7 @@ class WirelessController(
         if (hold == AutoHold.READY && userStopped) hold = AutoHold.PAUSED_BY_USER
         if (hold != state.value.autoHold) Log.i(TAG, "自动连接手机（$why）：$hold")
         setAutoHold(hold)
-        releaseForeground()
+        if (!autoRetryPending) releaseForeground()
     }
 
     /**
@@ -916,7 +930,7 @@ class WirelessController(
      */
     private fun dialFromUi(why: String) {
         refreshIdleStatus(why)
-        if (attempt != null || waitingForUi || pendingBluetoothDial != null || !wirelessPrefs.connectOnBluetooth || wirelessPrefs.wiredOnly || otherProtocolActive()) return
+        if (attempt != null || autoRetryPending || waitingForUi || pendingBluetoothDial != null || !wirelessPrefs.connectOnBluetooth || wirelessPrefs.wiredOnly || otherProtocolActive()) return
         if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app)) {
             io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, why)
             return
@@ -1348,6 +1362,7 @@ class WirelessController(
         val retry = autoRetry ?: return
         handler.removeCallbacks(retry)
         autoRetry = null
+        if (autoRetryPending) recoveryHotspotExpiresAt = 0L
         autoRetryPending = false
     }
 
@@ -1444,6 +1459,7 @@ class WirelessController(
         val dial: ReconnectTarget? = null,
         /** 是否由「蓝牙触发静默运行」发起的后台静默连接（失败时允许单次冷却后自动重拨）。 */
         val silentBackground: Boolean = false,
+        val recoveryAttempt: Int = 0,
     ) {
         /** 投屏开始过。 */
         var projected = false
@@ -1895,6 +1911,19 @@ class WirelessController(
             releaseForeground()
             return
         }
+        if (current.stopReason == null && wirelessPrefs.recoverInterruptedProjection && current.phoneAddress != null) {
+            val reason = (current.causes.result() as? WirelessEndCause.Session)?.reason
+            val delay = ProjectionRecovery.delayAfter(current.projected, current.recoveryAttempt, reason)
+            if (delay != null && scheduleProjectionRecovery(current, delay)) return
+        }
+        if (current.recoveryAttempt > 0) {
+            recoveryHotspotExpiresAt = 0L
+            if (current.stopReason == null && !current.projected) {
+                block(WirelessNotice.StartFailed("恢复投屏未成功，可在首页重新连接"))
+            }
+            refreshIdleStatus("投屏恢复结束")
+            return
+        }
         // 点「开始」时车机拨通了手机、手机却没跟着连（没确认、要输码……）：再亮一次二维码等扫码，这次不拨，不会来回重复。
         val reason = (current.causes.result() as? WirelessEndCause.Session)?.reason
         if (current.dial != null && current.stopReason == null && !current.projected && reason is WirelessEndReason.ReconnectFailed &&
@@ -1915,6 +1944,63 @@ class WirelessController(
             scheduleSilentRetry(retryAddr)
         }
         refreshIdleStatus("上一次连接结束")
+    }
+
+    private fun cancelProjectionRecovery(reason: String) {
+        if (autoRetryPending) {
+            cancelAutoRetry()
+            refreshIdleStatus(reason)
+        }
+        val current = attempt ?: return
+        if (current.recoveryAttempt == 0 || current.projected || current.tearingDown) return
+        recoveryHotspotExpiresAt = 0L
+        current.stopReason = StopReason.YIELD
+        current.causes.onUserStop()
+        apply(WirelessSignal.StopRequested)
+        teardown(current)
+    }
+
+    private fun scheduleProjectionRecovery(previous: Attempt, delayMs: Long): Boolean {
+        val address = previous.phoneAddress ?: return false
+        fun allowed(): Boolean = wirelessPrefs.recoverInterruptedProjection &&
+            !userStopped && !waitingForUi && !io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app) &&
+            !wiredActive() && !otherProtocolActive() && !phoneOnCable() &&
+            ReconnectPolicy.hold(reconnectConditions(forDial = true)) == AutoHold.READY
+        if (!allowed()) return false
+
+        cancelAutoRetry()
+        val number = if (previous.projected) 1 else previous.recoveryAttempt + 1
+        if (number == 1 && hotspotStandby && !previous.directGroup && previous.carHotspot == null) {
+            val holdMs = 15_000L
+            recoveryHotspotExpiresAt = SystemClock.elapsedRealtime() + holdMs
+            handler.postDelayed({ syncHotspotStandby() }, holdMs)
+        }
+        autoRetryPending = true
+        Log.i(TAG, "投屏意外断开，${delayMs / 1000} 秒后执行第 $number 次恢复")
+        val retry = Runnable {
+            autoRetry = null
+            autoRetryPending = false
+            val adapter = BluetoothStatus.adapter(app)
+            val name = adapter?.let { phoneName(it, address) }
+            if (attempt == null && allowed() && name != null && phoneConnected(checkNotNull(adapter), address) != false) {
+                begin(
+                    Kind.RECONNECT,
+                    reconnect = ReconnectTarget(address, name),
+                    silentBackground = previous.silentBackground,
+                    recoveryAttempt = number,
+                )
+            }
+            if (attempt == null) {
+                recoveryHotspotExpiresAt = 0L
+                refreshIdleStatus("投屏恢复未启动")
+            }
+            syncHotspotStandby()
+            notifyHost()
+        }
+        autoRetry = retry
+        handler.postDelayed(retry, delayMs)
+        notifyHost()
+        return true
     }
 
     /** 蓝牙触发静默连接首次失败后（非用户停止），遵守全局冷却 65 秒后执行单次后台自动重拨。 */
@@ -2003,8 +2089,13 @@ class WirelessController(
         // 车机主动回连要等车机连上手机的蓝牙控制通道才开：手机不在旁边时不顶掉车机自己的 WiFi。
         // 建直连组的连接不开热点（开热点会停掉车机 WiFi，组就建不起来了）。
         // 用车机自带热点的连接也不开：开本地热点会把车主开的热点挤掉。
-        val wanted = current != null && !current.directGroup && current.carHotspot == null &&
-            (current.kind != Kind.RECONNECT || current.phoneSeen) &&
+        val normalStandby = current != null && !current.directGroup && current.carHotspot == null &&
+            (current.kind != Kind.RECONNECT || current.phoneSeen)
+        val recoveryStandby = recoveryHotspotExpiresAt > SystemClock.elapsedRealtime() &&
+            (autoRetryPending || (current != null && current.recoveryAttempt > 0 &&
+                !current.tearingDown && !current.directGroup && current.carHotspot == null)) &&
+            wirelessPrefs.recoverInterruptedProjection && !phoneOnCable()
+        val wanted = (normalStandby || recoveryStandby) &&
             !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()
         if (wanted == hotspotStandby) return
         hotspotStandby = wanted

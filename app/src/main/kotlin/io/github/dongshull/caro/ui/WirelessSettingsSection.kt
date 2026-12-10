@@ -67,6 +67,8 @@ internal class WirelessSettingsState(context: Context) {
 
     var wiredOnly by mutableStateOf(prefs.wiredOnly)
         private set
+    var recoverInterruptedProjection by mutableStateOf(prefs.recoverInterruptedProjection)
+        private set
     var connectOnBluetooth by mutableStateOf(prefs.connectOnBluetooth)
         private set
     var bluetoothSilentMode by mutableStateOf(prefs.bluetoothSilentMode)
@@ -118,6 +120,12 @@ internal class WirelessSettingsState(context: Context) {
         carHotspotName = prefs.carHotspotName
         carHotspotPassword = prefs.carHotspotPassword
         carHotspotFiveGhz = prefs.carHotspotFiveGhz
+    }
+
+    fun changeProjectionRecovery(enabled: Boolean) {
+        recoverInterruptedProjection = enabled
+        prefs.recoverInterruptedProjection = enabled
+        controller?.onProjectionRecoverySettingChanged()
     }
 
     fun changeConnectOnBluetooth(value: Boolean) {
@@ -180,6 +188,17 @@ internal fun ConnectOnBluetoothSetting(state: WirelessSettingsState) {
         checked = state.connectOnBluetooth,
         description = stringResource(R.string.settings_wireless_connect_on_bt_hint),
         onCheckedChange = state::changeConnectOnBluetooth,
+    )
+}
+
+@Composable
+internal fun ProjectionRecoverySetting(state: WirelessSettingsState) {
+    SwitchRow(
+        title = "无线 HiCar 断线恢复",
+        checked = state.recoverInterruptedProjection,
+        description = "投屏意外断开时，按 2、5、10 秒退避间隔尝试恢复，最多三次。",
+        enabled = !state.wiredOnly,
+        onCheckedChange = state::changeProjectionRecovery,
     )
 }
 

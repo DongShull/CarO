@@ -159,6 +159,7 @@ internal fun BootStartSettingsSection(
             }
         }
         ConnectOnBluetoothSetting(wireless)
+        ProjectionRecoverySetting(wireless)
         if (wireless.bluetoothSilentMode) BluetoothSilentSettingDetails(wireless)
         if (LocalSettingsQuery.current.isNotBlank()) return@SettingsGroup
         // 开机静默连接还没在车上验证过，暂时不显示（见 BootStart.SILENT_AVAILABLE）。
