@@ -189,7 +189,9 @@ internal fun MediaKeySettingsSection() {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (!serviceConnected) {
+                if (!serviceConnected && bindState == CaroWheelKeyService.BindState.DISABLED &&
+                    !CaroWheelKeyService.requiresManualBinding(context)
+                ) {
                     ActionButton(
                         text = stringResource(
                             if (adbEnabling) R.string.settings_wheel_service_adb_enabling else R.string.settings_wheel_service_adb_enable,
@@ -231,7 +233,7 @@ internal fun MediaKeySettingsSection() {
                 text = stringResource(R.string.settings_wheel_service_reboot_hint),
                 modifier = Modifier.padding(top = 2.dp),
             )
-            adbNote?.let { RowNote(it, warn = adbNoteWarn) }
+            if (!serviceConnected) adbNote?.let { RowNote(it, warn = adbNoteWarn) }
         }
 
         // 自定义方向盘物理按键学习与映射（HiCar 与 CarPlay 共用）。

@@ -9,6 +9,13 @@ import kotlin.test.assertTrue
 class PermissionWatchdogPolicyTest {
 
     @Test
+    fun bydAndAlreadyEnabledServicesRequireManualBinding() {
+        assertTrue(PermissionWatchdogPolicy.requiresManualAccessibilityBinding(isByd = true, listedEnabled = false))
+        assertTrue(PermissionWatchdogPolicy.requiresManualAccessibilityBinding(isByd = false, listedEnabled = true))
+        assertFalse(PermissionWatchdogPolicy.requiresManualAccessibilityBinding(isByd = false, listedEnabled = false))
+    }
+
+    @Test
     fun mergeAccessibilityServicesPreservesExistingAppsAndDeduplicatesSelf() {
         val selfFull = "io.github.dongshull.caro/io.github.dongshull.caro.input.CaroWheelKeyService"
         val selfShort = "io.github.dongshull.caro/.input.CaroWheelKeyService"

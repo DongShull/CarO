@@ -29,9 +29,9 @@
     <string name="settings_wheel_service_adb_enable">一键 ADB 重绑</string>
     <string name="settings_wheel_service_adb_enabling">启用中…</string>
     <string name="settings_wheel_service_open_sys">无障碍开关</string>
-    <string name="settings_wheel_service_adb_ok">已通过本地 ADB 启用全局方向盘按键服务</string>
+    <string name="settings_wheel_service_adb_ok">已写入无障碍开关，等待系统绑定。若一直未绑定，请在系统设置关闭后重新开启。</string>
     <string name="settings_wheel_service_adb_fail">本地 ADB 不可用或未授权，请点「无障碍开关」手动开启 CarO 方向盘按键监听</string>
-    <string name="settings_wheel_service_stale_note_local">检测到无障碍处于更新后「假启用」（系统列表已开但实际未绑定），请点上方「无障碍开关」关闭再重开，或点「一键 ADB 重绑」兜底恢复。</string>
+    <string name="settings_wheel_service_stale_note_local">系统开关已开启，但 CarO 服务尚未绑定。请点击上方「无障碍开关」，手动关闭 CarO 后再开启。</string>
     <string name="settings_wheel_service_reboot_hint">提示：车机整机重启后系统安全策略可能清除无障碍绑定，看门狗会自动写回自愈；若 ROM 拦截则自动弹窗引导一键重开。</string>
 
     <!-- 自定义方向盘按键映射 -->

@@ -77,7 +77,8 @@ internal class PermissionWatchdog(private val app: CaroApp) {
         val keys = io.github.dongshull.caro.settings.MediaKeyPreferences(app)
         val needsWheelService = keys.anyEnabled || keys.blockCarVoiceDuringProjection ||
             (wireless.bluetoothSilentMode && !wireless.wiredOnly)
-        val locallyManagedAccessibility = AccessibilityRecoveryStore.wasEverBound(app) && needsWheelService
+        val locallyManagedAccessibility = needsWheelService && AccessibilityRecoveryStore.wasEverBound(app) &&
+            !CaroWheelKeyService.requiresManualBinding(app)
         val needsOverlay = BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT) &&
             (BootStart.isEnabled(app) || (!wireless.wiredOnly && wireless.bluetoothSilentMode))
         val shouldRunAdbHeal = adbState == AdbAuthState.APPROVED &&
@@ -172,7 +173,7 @@ internal class PermissionWatchdog(private val app: CaroApp) {
                 }
             }
         } else {
-            _a11yState.value = if (needsWheelService) {
+            _a11yState.value = if (needsWheelService || CaroWheelKeyService.isListedEnabled(app)) {
                 PermissionWatchdogPolicy.A11yWatchdogState.AWAITING_MANUAL
             } else {
                 PermissionWatchdogPolicy.A11yWatchdogState.HEALTHY

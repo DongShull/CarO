@@ -86,6 +86,13 @@ class CaroWheelKeyService : AccessibilityService() {
         /** 当前进程内无障碍服务是否真实处于 Bound 运行态的同步读取入口。 */
         val isConnected: Boolean get() = _connected.value
 
+        fun requiresManualBinding(context: Context): Boolean =
+            PermissionWatchdogPolicy.requiresManualAccessibilityBinding(
+                isByd = io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(context) ||
+                    io.github.dongshull.caro.byd.BydCallPopupController.isDeviceCandidate(context),
+                listedEnabled = isListedEnabled(context),
+            )
+
         /** 返回符合 `enabled_accessibility_services` 格式的完整组件名。 */
         fun componentName(context: Context): String =
             ComponentName(context.packageName, CaroWheelKeyService::class.java.name).flattenToString()
@@ -101,6 +108,7 @@ class CaroWheelKeyService : AccessibilityService() {
         fun trySelfWriteEnabledList(context: Context, reason: String = "自动恢复"): SelfWriteResult = synchronized(settingsWriteLock) {
             val app = context.applicationContext
             if (_connected.value) return SelfWriteResult.ALREADY_BOUND
+            if (requiresManualBinding(app)) return SelfWriteResult.FAILED
             val granted = ContextCompat.checkSelfPermission(
                 app,
                 Manifest.permission.WRITE_SECURE_SETTINGS,

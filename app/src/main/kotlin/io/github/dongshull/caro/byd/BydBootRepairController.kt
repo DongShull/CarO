@@ -70,7 +70,7 @@ internal object BydBootRepairController {
 
     /**
      * 经本地网络 ADB 启用方向盘按键无障碍服务（不覆盖其他已开启的无障碍服务）。
-     * 若服务已在列表中但系统未绑定（常见于比亚迪强杀后标志为崩溃），先移除 1 秒再重新写回以触发系统重绑。
+     * 只用于支持程序化启用且服务尚未开启的固件；已启用的服务一律交给系统设置页。
      */
     fun enableAccessibilityService(
         context: Context,
@@ -80,6 +80,10 @@ internal object BydBootRepairController {
     ) {
         val app = context.applicationContext
         worker.execute {
+            if (io.github.dongshull.caro.input.CaroWheelKeyService.requiresManualBinding(app)) {
+                onComplete(AdbSwitchResult.UNSUPPORTED)
+                return@execute
+            }
             val report = runWithAdb(app, ask = ask) { client ->
                 val current = client.shell("settings get secure enabled_accessibility_services").trim()
                 val existing = current
@@ -94,19 +98,8 @@ internal object BydBootRepairController {
                     entry.equals(componentName, ignoreCase = true) ||
                         (targetComp != null && android.content.ComponentName.unflattenFromString(entry) == targetComp)
                 }
-                if (existing.any(matchesTarget)) {
-                    val without = existing.filterNot(matchesTarget).joinToString(":")
-                    if (without.isEmpty()) {
-                        client.shell("settings delete secure enabled_accessibility_services")
-                    } else {
-                        client.shell("settings put secure enabled_accessibility_services '$without'")
-                    }
-                    runCatching { Thread.sleep(1_000L) }
-                    existing.removeAll(matchesTarget)
-                    existing.add(componentName)
-                } else {
-                    existing.add(componentName)
-                }
+                if (existing.any(matchesTarget)) return@runWithAdb RepairReport(AdbSwitchResult.UNSUPPORTED)
+                existing.add(componentName)
                 val merged = existing.distinct().joinToString(":")
                 val out = client.shell(
                     "settings put secure enabled_accessibility_services '$merged' && " +

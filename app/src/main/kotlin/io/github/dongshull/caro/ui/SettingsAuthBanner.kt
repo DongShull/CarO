@@ -94,7 +94,8 @@ internal fun SettingsAuthStatusBanner(
     val keyPrefs = remember(context, refreshTick) { MediaKeyPreferences(context) }
     val needsA11y = keyPrefs.enabled || keyPrefs.voiceKeysEnabled || keyPrefs.callKeysEnabled ||
         keyPrefs.blockCarVoiceDuringProjection || (wireless.bluetoothSilentMode && !wireless.wiredOnly)
-    val a11yMissing = needsA11y && a11yState != CaroWheelKeyService.BindState.BOUND
+    val a11yMissing = a11yState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND ||
+        (needsA11y && a11yState == CaroWheelKeyService.BindState.DISABLED)
 
     val needsOverlay = !wireless.wiredOnly &&
         (BootStart.isEnabled(context) || wireless.connectOnBluetooth || wireless.bluetoothSilentMode) &&

@@ -120,6 +120,10 @@ internal object PermissionWatchdogPolicy {
         return cmds.joinToString("; ")
     }
 
+    /** 比亚迪须经系统界面绑定；其他固件已启用但未绑定时也不改写其开关。 */
+    fun requiresManualAccessibilityBinding(isByd: Boolean, listedEnabled: Boolean): Boolean =
+        isByd || listedEnabled
+
     /** 无障碍看门狗本点火周期状态（0.3.54 改进 2b：连续 3 次写回不绑定则停止循环写回，转为待人工确认）。 */
     enum class A11yWatchdogState {
         HEALTHY,
