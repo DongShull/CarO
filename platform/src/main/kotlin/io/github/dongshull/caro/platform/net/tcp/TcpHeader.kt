@@ -74,6 +74,7 @@ class TcpHeader private constructor(
         const val OPTION_NOP = 1
         const val OPTION_MSS = 2
         const val OPTION_WINDOW_SCALE = 3
+        internal const val MAX_WINDOW_SCALE = 14
         const val OPTION_SACK_PERMITTED = 4
 
         /**
@@ -104,7 +105,7 @@ class TcpHeader private constructor(
                 if (length < 2 || at + length > end) return null
                 when (kind) {
                     OPTION_MSS -> if (length == 4) mss = packet.u16be(at + 2)
-                    OPTION_WINDOW_SCALE -> if (length == 3) windowScale = packet.u8(at + 2)
+                    OPTION_WINDOW_SCALE -> if (length == 3) windowScale = packet.u8(at + 2).coerceAtMost(MAX_WINDOW_SCALE)
                     OPTION_SACK_PERMITTED -> if (length == 2) sackPermitted = true
                     else -> Unit
                 }

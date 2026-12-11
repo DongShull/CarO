@@ -38,6 +38,8 @@ class SendBuffer(private val capacity: Int) {
     /** 还没被确认的序号数（包括待发数据和 SYN/FIN）。 */
     val outstanding: Int get() = Seq.minus(end, una)
 
+    internal val hasData: Boolean get() = outstanding > reserved
+
     /** 已发出但还没被确认的序号数。 */
     val inFlight: Int get() = Seq.minus(nxt, una)
 

@@ -187,6 +187,44 @@ class TcpConnectionTest {
     }
 
     @Test
+    fun `握手末 ACK 打开零窗口且过大缩放因子钳到十四`() {
+        val connection = newConnection()
+        connection.listen()
+        val syn = ByteArray(28)
+        TcpHeader.write(syn, 0, remotePort, localPort, 5000, 0, TcpHeader.FLAG_SYN, 0,
+            mss = 1460, windowScale = 255)
+        assertEquals(14, TcpHeader.parse(syn, 0, syn.size)?.windowScale)
+        connection.onSegment(syn, 0, syn.size, 0)
+        single(connection)
+        val (ack, length) = segment(5001, 1001, TcpHeader.FLAG_ACK, window = 1)
+        connection.onSegment(ack, 0, length, 1)
+        connection.write(ByteArray(2000), 0, 2000, 2)
+        assertEquals(2000, connection.takeOutgoing().sumOf { it.payloadLength })
+    }
+
+    @Test
+    fun `零窗口定时重复探测同一个字节直到窗口打开`() {
+        val connection = established()
+        val (zeroWindow, zeroLength) = segment(5001, 1001, TcpHeader.FLAG_ACK, window = 0)
+        connection.onSegment(zeroWindow, 0, zeroLength, 20)
+        connection.write(byteArrayOf(1, 2, 3), 0, 3, 30)
+        assertEquals(1030L, connection.nextTimeoutMillis())
+        assertTrue(connection.onTimeout(1030))
+        val probe = single(connection)
+        assertEquals(1001, probe.seq)
+        assertContentEquals(byteArrayOf(1), probe.payload)
+        assertEquals(3030L, connection.nextTimeoutMillis())
+        assertTrue(connection.onTimeout(3030))
+        assertEquals(probe.seq, single(connection).seq)
+
+        val (openWindow, openLength) = segment(5001, 1002, TcpHeader.FLAG_ACK, window = 2)
+        connection.onSegment(openWindow, 0, openLength, 3040)
+        val remaining = single(connection)
+        assertEquals(1002, remaining.seq)
+        assertContentEquals(byteArrayOf(2, 3), remaining.payload)
+    }
+
+    @Test
     fun `ACK 推进后可以继续发`() {
         val connection = established()
         connection.write(ByteArray(1000), 0, 1000, 40)

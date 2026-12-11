@@ -122,6 +122,8 @@ class TcpConnection(
     private var retransmitAtMillis: Long? = null
     private var currentRto: Long = options.initialRtoMillis
     private var retransmitCount = 0
+    private var persistAtMillis: Long? = null
+    private var persistInterval = options.initialRtoMillis
     private var timeWaitUntilMillis: Long = 0
 
     private var localFinSent = false
@@ -364,6 +366,7 @@ class TcpConnection(
     ): Boolean {
         if (header.ack != sendBuffer.nxt) return true
         sendBuffer.acknowledge(header.ack)
+        updateSendWindow(header)
         enterEstablished(now)
         handlePayload(header, segment, payloadOffset, payloadLength, now)
         if (closeRequested) sendFin(now)
@@ -459,8 +462,7 @@ class TcpConnection(
             currentRto = options.initialRtoMillis
             if (sendBuffer.inFlight == 0) retransmitAtMillis = null else retransmitAtMillis = now + currentRto
         }
-        sendWindow = header.window
-        if (sendWindowScale > 0) sendWindow = sendWindow shl sendWindowScale
+        updateSendWindow(header)
 
         // FIN 被确认了？
         if (localFinSent && ack == sendBuffer.nxt && Seq.atOrAfter(ack, localFinSeq + 1)) {
@@ -480,6 +482,10 @@ class TcpConnection(
                 else -> Unit
             }
         }
+    }
+
+    private fun updateSendWindow(header: TcpHeader) {
+        sendWindow = (header.window.toLong() shl sendWindowScale).coerceAtMost(MAX_SEND_WINDOW).toInt()
     }
 
     /** 记下对方的窗口、MSS、缩放因子。 */
@@ -531,6 +537,16 @@ class TcpConnection(
 
     /** 把待发数据按窗口和 MSS 切段发出。 */
     private fun flushData(now: Long) {
+        if (sendWindow == 0 && sendBuffer.hasData) {
+            if (persistAtMillis == null) persistAtMillis = now + persistInterval
+            retransmitAtMillis = null
+            return
+        }
+        if (persistAtMillis != null) {
+            persistAtMillis = null
+            persistInterval = options.initialRtoMillis
+            if (sendBuffer.inFlight > 0 && retransmitAtMillis == null) retransmitAtMillis = now + currentRto
+        }
         if (!state.canTransfer) return
         var guard = 0
         while (guard++ < 64) {
@@ -565,8 +581,9 @@ class TcpConnection(
     fun nextTimeoutMillis(): Long? {
         if (finished) return null
         if (windowUpdatePending) return lastReceiveAtMillis
-        val candidates = ArrayList<Long>(2)
+        val candidates = ArrayList<Long>(3)
         retransmitAtMillis?.let { candidates.add(it) }
+        persistAtMillis?.let { candidates.add(it) }
         if (state == TcpState.TIME_WAIT) candidates.add(timeWaitUntilMillis)
         return candidates.minOrNull()
     }
@@ -579,6 +596,11 @@ class TcpConnection(
         if (state == TcpState.TIME_WAIT && nowMillis >= timeWaitUntilMillis) {
             end("TIME_WAIT 到期", nowMillis)
             return false
+        }
+
+        persistAtMillis?.let {
+            if (nowMillis >= it) probeZeroWindow(nowMillis)
+            return true
         }
 
         val due = retransmitAtMillis ?: return true
@@ -600,6 +622,22 @@ class TcpConnection(
         }
         retransmitAtMillis = nowMillis + currentRto
         return true
+    }
+
+    /** 有未确认数据时重探最老的字节，否则发送待发队列的首字节。 */
+    private fun probeZeroWindow(now: Long) {
+        val seq = sendBuffer.una
+        val payload = if (sendBuffer.inFlight > 0) {
+            sendBuffer.peekUnacknowledged(1)
+        } else {
+            ByteArray(1).also {
+                sendBuffer.peekPending(it, 0, 1)
+                sendBuffer.advanceSent(1)
+            }
+        }
+        out.add(OutgoingSegment(seq, receiveBuffer.rcvNxt, FLAG_ACK, payload, payload.size))
+        persistInterval = minOf(persistInterval * 2, options.maxRtoMillis)
+        persistAtMillis = now + persistInterval
     }
 
     /** 重传最老的一段未确认数据，只有到达 FIN 序号时才带上 FIN。 */
@@ -651,6 +689,7 @@ class TcpConnection(
         /** 对方没报 MSS 时的默认值（RFC 1122 要求至少 536）。 */
         const val DEFAULT_MSS = 536
 
+        private const val MAX_SEND_WINDOW = 65535L shl TcpHeader.MAX_WINDOW_SCALE
         private val EMPTY = ByteArray(0)
     }
 }
