@@ -175,15 +175,17 @@ class WirelessController(
     /** 每次加一，投屏视图就清一次本地触摸状态（回控刚就绪、或发送端报告状态对不上时）。 */
     val touchResets: StateFlow<Int> = mutableTouchResets.asStateFlow()
 
+    private val foregroundLease = ForegroundLease()
+
     /** 前台服务应该在前台：有连接期间为 true。 */
-    @Volatile
-    var wantsForeground: Boolean = false
-        private set
+    val wantsForeground: Boolean get() = foregroundLease.wantsForeground
 
     /** 前台服务真的进了前台（服务自己报）。开机静默连接据此判断后台等待建立起来没有。 */
-    @Volatile
-    var serviceInForeground: Boolean = false
-        internal set
+    var serviceInForeground: Boolean
+        get() = foregroundLease.serviceInForeground
+        internal set(value) {
+            foregroundLease.serviceInForeground = value
+        }
 
     /** 有一次无线连接在进行（含等已配对的手机回连）。 */
     val isActive: Boolean get() = state.value.active
@@ -666,38 +668,43 @@ class WirelessController(
     }
 
     /** 前台服务起不来。自动进入的等待安静放弃，等界面回到前台再试。 */
-    fun onServiceStartFailed(message: String) = post {
-        wantsForeground = false
-        // 两次等待之间、或自动进入的等待：都是自动回连这边的，安静放弃。
-        val automatic = autoRetry != null || state.value.autoReconnect
-        cancelAutoRetry()
-        val current = attempt
-        if (current == null) {
-            if (automatic) setAutoHold(AutoHold.FOREGROUND_UNAVAILABLE) else block(WirelessNotice.StartFailed(message))
-        } else if (current.kind == Kind.AUTO) {
-            Log.w(TAG, "前台服务起不来（$message），放弃这次等待，界面回到前台时再试")
-            current.stopReason = StopReason.SERVICE_GONE
-            current.causes.onUserStop()
-            apply(WirelessSignal.StopRequested)
-            teardown(current)
-        } else {
-            current.causes.onFailure(message)
-            apply(WirelessSignal.StopRequested)
-            teardown(current)
+    fun onServiceStartFailed(message: String) {
+        val lostGen = foregroundLease.onServiceLost() ?: return
+        post {
+            if (!foregroundLease.isCurrent(lostGen)) return@post
+            // 两次等待之间、或自动进入的等待：都是自动回连这边的，安静放弃。
+            val automatic = autoRetry != null || state.value.autoReconnect
+            cancelAutoRetry()
+            val current = attempt
+            if (current == null) {
+                if (automatic) setAutoHold(AutoHold.FOREGROUND_UNAVAILABLE) else block(WirelessNotice.StartFailed(message))
+            } else if (current.kind == Kind.AUTO) {
+                Log.w(TAG, "前台服务起不来（$message），放弃这次等待，界面回到前台时再试")
+                current.stopReason = StopReason.SERVICE_GONE
+                current.causes.onUserStop()
+                apply(WirelessSignal.StopRequested)
+                teardown(current)
+            } else {
+                current.causes.onFailure(message)
+                apply(WirelessSignal.StopRequested)
+                teardown(current)
+            }
         }
     }
 
     /** 前台服务不是自己要退出、却被销毁了：没有保活，停掉连接（自动回连等界面回到前台再试）。 */
-    fun onServiceDestroyed() = post {
-        if (!wantsForeground) return@post
-        Log.w(TAG, "前台服务被系统结束，停止无线连接")
-        wantsForeground = false
-        cancelAutoRetry()
-        val current = attempt ?: return@post
-        apply(WirelessSignal.StopRequested)
-        current.stopReason = StopReason.SERVICE_GONE
-        current.causes.onUserStop()
-        teardown(current)
+    fun onServiceDestroyed() {
+        val lostGen = foregroundLease.onServiceLost() ?: return
+        post {
+            if (!foregroundLease.isCurrent(lostGen)) return@post
+            Log.w(TAG, "前台服务被系统结束，停止无线连接")
+            cancelAutoRetry()
+            val current = attempt ?: return@post
+            apply(WirelessSignal.StopRequested)
+            current.stopReason = StopReason.SERVICE_GONE
+            current.causes.onUserStop()
+            teardown(current)
+        }
     }
 
     // ---------------------------------------------------------------- 开始
@@ -2005,6 +2012,7 @@ class WirelessController(
         if (!allowed()) return false
 
         cancelAutoRetry()
+        if (!requestForeground()) return false
         val number = if (previous.projected) 1 else previous.recoveryAttempt + 1
         if (number == 1 && hotspotStandby && !previous.directGroup && previous.carHotspot == null) {
             val holdMs = 15_000L
@@ -2073,23 +2081,20 @@ class WirelessController(
     // ---------------------------------------------------------------- 前台服务
 
     private fun requestForeground(): Boolean {
-        if (wantsForeground) return true
-        wantsForeground = true
+        val generation = foregroundLease.acquire() ?: return true
         return try {
             ContextCompat.startForegroundService(app, Intent(app, WirelessService::class.java))
             true
         } catch (e: RuntimeException) {
             // 例如安卓 12 起应用在后台时不能起前台服务。
             Log.e(TAG, "起不了前台服务", e)
-            wantsForeground = false
+            foregroundLease.rollback(generation)
             false
         }
     }
 
     private fun releaseForeground() {
-        if (!wantsForeground) return
-        wantsForeground = false
-        notifyHost()
+        if (foregroundLease.release()) notifyHost()
     }
 
     private fun notifyHost() {
