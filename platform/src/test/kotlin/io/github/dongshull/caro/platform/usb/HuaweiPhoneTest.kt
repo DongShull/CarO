@@ -46,6 +46,14 @@ class HuaweiPhoneTest {
     }
 
     @Test
+    fun wiredModeAcceptsUnknownNormalPidButKeepsDebugAndNcmSeparate() {
+        assertEquals(PhoneUsbMode.NORMAL, UsbDescriber.phoneMode(normal(product = 0x1234)))
+        assertEquals(PhoneUsbMode.NORMAL, UsbDescriber.phoneMode(normal(vendor = 0x339B, product = 0x1234)))
+        assertEquals(PhoneUsbMode.USB_DEBUGGING, UsbDescriber.phoneMode(normal(product = 0x5000)))
+        assertEquals(PhoneUsbMode.NCM, UsbDescriber.phoneMode(ncm(product = 0x1234)))
+    }
+
+    @Test
     fun selectsNcmInterfacesAndEndpoints() {
         val selection = assertNotNull(NcmInterfaces.select(ncm()))
         assertEquals(0, selection.control.index)
