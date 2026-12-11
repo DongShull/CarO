@@ -489,21 +489,34 @@ class WiredSession(
         enterPhase(Phase.ENDED)
         onGranted = null
         handler?.removeCallbacksAndMessages(null)
-        unregisterReceiver()
-        // 顺序要紧：先等搬运线程或用户态栈退出，再关 USB 连接和 TUN，最后解除 VPN 服务绑定。
-        dataPath?.let { if (!it.stop()) log("搬运线程没有按时退出") }
-        dataPath = null
-        if (config.networkMode == WiredSessionConfig.NetworkMode.USER_STACK) {
-            runCatching { callback.onUsbLinkClosing() }
+        runCatching { unregisterReceiver() }.onFailure { Log.e(TAG, "注销 USB 广播失败", it) }
+        finishEnd(reason, detail)
+    }
+
+    private fun finishEnd(reason: WiredEndReason, detail: String?) {
+        // 搬运线程可能还卡在 OEM 的 USB 调用里。保留资源和 ACTIVE，等退出后再关。
+        if (dataPath?.stop() == false) {
+            handler?.postDelayed({ finishEnd(reason, detail) }, CLEANUP_RETRY_MS)
+            return
         }
-        usbLink?.close()
-        usbLink = null
-        vpnTunnel?.close()
-        vpnTunnel = null
-        ACTIVE.compareAndSet(this, null)
-        log("会话结束：$reason${detail?.let { "（$it）" } ?: ""}")
-        setState(WiredState.Ended(reason, replugRequired = carInfoSent, detail = detail))
-        thread?.quitSafely()
+        dataPath = null
+        try {
+            if (config.networkMode == WiredSessionConfig.NetworkMode.USER_STACK && usbLink != null) {
+                runCatching { callback.onUsbLinkClosing() }.onFailure { Log.e(TAG, "停止用户态协议栈失败", it) }
+            }
+            runCatching { usbLink?.close() }.onFailure { Log.e(TAG, "关闭 USB 网卡失败", it) }
+            runCatching { vpnTunnel?.close() }.onFailure { Log.e(TAG, "关闭 VPN 隧道失败", it) }
+        } finally {
+            usbLink = null
+            vpnTunnel = null
+            ACTIVE.compareAndSet(this, null)
+            try {
+                log("会话结束：$reason${detail?.let { "（$it）" } ?: ""}")
+                setState(WiredState.Ended(reason, replugRequired = carInfoSent, detail = detail))
+            } finally {
+                thread?.quitSafely()
+            }
+        }
     }
 
     // ---------------------------------------------------------------- 工具
@@ -591,6 +604,7 @@ class WiredSession(
         const val GRACE_POLL_MS = 50L
         const val CAR_INFO_ATTEMPTS = 3
         const val CAR_INFO_RETRY_DELAY_MS = 300L
+        const val CLEANUP_RETRY_MS = 500L
         const val STATS_INTERVAL_MS = 10_000L
         const val TUN_MTU = 1500
 

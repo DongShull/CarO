@@ -5,6 +5,7 @@ import io.github.dongshull.caro.platform.net.TestFrames.PHONE_IP
 import io.github.dongshull.caro.platform.net.TestFrames.PHONE_MAC
 import org.junit.After
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertContentEquals
@@ -258,6 +259,30 @@ class NcmDataPathTest {
     }
 
     @Test
+    fun stopCanBeRetriedAfterUsbReadUnblocks() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val blockingPort = object : NtbPort by port {
+            override fun receive(buffer: ByteArray, timeoutMs: Int): Int {
+                entered.countDown()
+                release.await()
+                return 0
+            }
+        }
+        path = NcmDataPath(blockingPort, tunnel, EthernetEndpoint(CAR_IP), events,
+            NcmDataPath.Timing(joinTimeoutMs = 50))
+        path.start()
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertFalse(path.stop())
+        } finally {
+            release.countDown()
+        }
+        waitUntil { path.stop() }
+        assertNull(events.linkDown.poll())
+    }
+
+    @Test
     fun linkDownListenerMayCallStop() {
         val selfStopping = object : NcmDataPath.Listener {
             lateinit var target: NcmDataPath
@@ -271,7 +296,8 @@ class NcmDataPathTest {
         path.start()
         port.broken = true
         // 在搬运线程上调 stop：不等自己，只等另一个线程。
-        assertTrue(selfStopping.stopped.next())
+        assertFalse(selfStopping.stopped.next())
+        assertTrue(path.stop())
     }
 
     @Test

@@ -32,8 +32,11 @@ internal class VpnTunnel private constructor(
         if (closed) return
         closed = true
         if (service.revokeListener === onRevoked) service.revokeListener = null
-        tunnel.close()
-        unbindQuietly(context, connection)
+        try {
+            tunnel.close()
+        } finally {
+            unbindQuietly(context, connection)
+        }
     }
 
     companion object {

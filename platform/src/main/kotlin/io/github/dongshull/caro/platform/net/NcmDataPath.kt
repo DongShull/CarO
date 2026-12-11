@@ -219,13 +219,17 @@ class NcmDataPath(
      */
     fun stop(): Boolean {
         running.set(false)
-        tunnel.wakeup()
+        runCatching { tunnel.wakeup() }
         rxPending.offer(rxEndSentinel)
         rxFree.offer(rxEndSentinel)
         val deadline = System.nanoTime() + timing.joinTimeoutMs * 1_000_000
         var allStopped = true
         for (thread in listOf(receiver, deliverer, transmitter)) {
-            if (thread == null || thread === Thread.currentThread()) continue
+            if (thread == null) continue
+            if (thread === Thread.currentThread()) {
+                allStopped = false
+                continue
+            }
             val remainingMs = (deadline - System.nanoTime()) / 1_000_000
             if (remainingMs > 0) {
                 try {
