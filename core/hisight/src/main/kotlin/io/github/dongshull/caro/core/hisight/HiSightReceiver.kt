@@ -37,7 +37,8 @@ import java.util.TimeZone
  *
  * 线程：控制连接相关的方法（[start]、[feedControl]、各 `on…` 通知、[shutdown]）、视频方法
  * （[feedVideo]）、输入方法（[sendInput]、[releaseInputs]）可以分别在不同线程调用，内部各有锁；
- * 同一组方法要串行调用。视频回调在 [feedVideo] 的线程上执行，回调里不要阻塞等待其他会话方法。
+ * 同一组方法要串行调用。结束时按控制 → 视频 → 输入的顺序取锁，等正在投递的视频帧返回。
+ * 视频回调在 [feedVideo] 的线程上执行，回调里不要调用控制方法或阻塞等待其他会话方法。
  *
  * @param sessionKey 认证得到的 16 字节会话密钥，三条连接共用。
  * @param random IV 来源，每个加密单元取 16 字节。
@@ -182,19 +183,22 @@ class HiSightReceiver(
      */
     fun feedVideo(data: ByteArray, offset: Int, length: Int) {
         checkRange(data, offset, length)
-        if (ended) return
-        synchronized(videoLock) { video.feed(data, offset, length) }
+        synchronized(videoLock) {
+            if (ended) return
+            video.feed(data, offset, length)
+        }
     }
 
     /** 视频连接被对端关闭：检查没有残帧后正常结束会话（释放按下的输入、发 TEARDOWN）。 */
     fun onVideoClosed(): List<HiSightOutput> {
-        if (ended) return emptyList()
-        synchronized(videoLock) { video.finish() }
         synchronized(controlLock) {
             if (ended) return emptyList()
-            val out = takeCarryOver()
-            terminate(HiSightEndReason.VIDEO_CLOSED, out, sendTeardown = true, releaseInputs = true)
-            return out
+            synchronized(videoLock) {
+                video.finish()
+                val out = takeCarryOver()
+                terminate(HiSightEndReason.VIDEO_CLOSED, out, sendTeardown = true, releaseInputs = true)
+                return out
+            }
         }
     }
 
@@ -518,6 +522,7 @@ class HiSightReceiver(
     ) {
         if (ended) return
         ended = true
+        synchronized(videoLock) { /* 等正在同步投递的帧返回。 */ }
         synchronized(inputLock) {
             val enc = encoder
             if (enc != null && releaseInputs && remoteOpen) {

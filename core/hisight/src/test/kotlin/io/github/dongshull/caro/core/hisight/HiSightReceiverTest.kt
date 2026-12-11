@@ -8,6 +8,9 @@ import io.github.dongshull.caro.core.hisight.control.RtspParser
 import io.github.dongshull.caro.core.hisight.crypto.AesCtr
 import java.security.SecureRandom
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -204,6 +207,43 @@ class HiSightReceiverTest {
         s2.feed(byteArrayOf(0, 0))
         assertFailsWith<MalformedMessageException> { s2.onControlClosed() }
         assertEquals(listOf("TEARDOWN  RTSP/1.0#4"), phone2.read(s2.shutdown()))
+    }
+
+    @Test
+    fun shutdownWaitsForInFlightVideoCallback() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val shuttingDown = CountDownLatch(1)
+        val ended = CountDownLatch(1)
+        var frames = 0
+        val s = session(sink = AccessUnitSink {
+            frames++
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+        })
+        val es = byteArrayOf(0, 0, 0, 1, 0x65, 1, 2, 3)
+        val sealed = AesCtr(key).seal(es, SecureRandom())
+        val pes = byteArrayOf(0, 0, 1, 0xE0.toByte(), 0, 0, 0x84.toByte(), 0x80.toByte(), 5, 0x21, 0, 1, 0, 1) + sealed
+        val rtp = byteArrayOf(0x80.toByte(), 0xE0.toByte(), 0, 1, 0, 0, 0, 0, 0, 0, 0, 1) + pes
+        val packet = byteArrayOf(0, 0, 0, rtp.size.toByte()) + rtp
+        val feeder = thread { s.feedVideo(packet, 0, packet.size) }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        val shutdown = thread {
+            shuttingDown.countDown()
+            s.shutdown()
+            ended.countDown()
+        }
+        try {
+            assertTrue(shuttingDown.await(5, TimeUnit.SECONDS))
+            assertTrue(!ended.await(100, TimeUnit.MILLISECONDS))
+        } finally {
+            release.countDown()
+            feeder.join(5000)
+            shutdown.join(5000)
+        }
+        assertTrue(ended.await(0, TimeUnit.MILLISECONDS))
+        s.feedVideo(packet, 0, packet.size)
+        assertEquals(1, frames)
     }
 
     @Test
