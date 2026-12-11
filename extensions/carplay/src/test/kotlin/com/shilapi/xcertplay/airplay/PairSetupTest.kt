@@ -81,6 +81,53 @@ class PairSetupTest {
         assertTrue(pairings.allowSetupAttempt(peer, now = window))
     }
 
+    @Test fun state1AfterSrpClearsSessionKeyAndRejectsState5() {
+        val pairings = PairingStore()
+        val setup = PairSetup(identity, pairings, peer)
+        val m5 = completeSrp(setup, "first", AirPlayCrypto.ed25519Generate())
+
+        val outOfOrderM2 = decode(setup.handle(pairingTlv(1)))
+        assertArrayEquals(byteArrayOf(2), outOfOrderM2[6])
+        assertNotNull(outOfOrderM2[7])
+        assertNull(outOfOrderM2[3])
+
+        val rejectedM6 = decode(setup.handle(m5))
+        assertArrayEquals(byteArrayOf(6), rejectedM6[6])
+        assertNotNull(rejectedM6[7])
+        assertFalse(setup.complete)
+        assertTrue(pairings.isEmpty())
+    }
+
+    @Test fun completedSetupRejectsState5ReplayEvenAfterStoreClear() {
+        val pairings = PairingStore()
+        val setup = PairSetup(identity, pairings, peer)
+        val m5 = completeSrp(setup, "first", AirPlayCrypto.ed25519Generate())
+
+        val m6 = decode(setup.handle(m5))
+        assertNull(m6[7])
+        assertTrue(setup.complete)
+
+        pairings.clear()
+        val replay = decode(setup.handle(m5))
+        assertArrayEquals(byteArrayOf(6), replay[6])
+        assertNotNull(replay[7])
+        assertTrue(pairings.isEmpty())
+    }
+
+    @Test fun failedOrUnexpectedStateInvalidatesSetupInstance() {
+        val pairings = PairingStore()
+        val setup = PairSetup(identity, pairings, peer)
+        assertNotNull(decode(setup.handle(pairingTlv(1)))[3])
+
+        // Unexpected state must clear SRP and fail the instance.
+        val badState = decode(setup.handle(pairingTlv(99)))
+        assertNotNull(badState[7])
+
+        // Subsequent M3 or M1 on the failed instance is rejected.
+        assertNotNull(decode(setup.handle(pairingTlv(3, Tlv8Item(3, ByteArray(384)), Tlv8Item(4, ByteArray(64)))))[7])
+        assertNotNull(decode(setup.handle(pairingTlv(1)))[7])
+    }
+
     private fun completeSrp(setup: PairSetup, id: String, controller: AirPlayCrypto.Ed25519KeyPair): ByteArray {
         val reply = decode(setup.handle(pairingTlv(1)))
         val salt = checkNotNull(reply[2])
