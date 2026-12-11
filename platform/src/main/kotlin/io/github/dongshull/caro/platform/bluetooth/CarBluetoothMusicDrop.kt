@@ -65,7 +65,7 @@ interface CarMusicLinkJournal {
  * 纯逻辑状态机（零 Android 依赖）：
  * - 投屏建立后仅对目标手机单次断开指定蓝牙链路（A2DP 音乐与可选 HFP 通话），**绝不关蓝牙总开关、绝不删配对、绝不改 PRIORITY_OFF**；
  * - 有线连接未拿到手机蓝牙地址时，若当前仅连接 1 台手机则自动精准匹配该手机，连着多台时自动跳过以防误断；
- * - 每次断开前先落盘 `commit()` 恢复记号；会话结束后自动重连恢复；遇到车机不支持 `connect()` 时清理记号不死循环。
+ * - 每次断开前先落盘 `commit()` 恢复记号；会话结束后自动重连恢复。
  */
 internal class CarBluetoothMusicGuard(
     private val journal: CarMusicLinkJournal,
@@ -75,8 +75,14 @@ internal class CarBluetoothMusicGuard(
     var dropped: Boolean = false
         private set
 
+    var staleRestorePending = false
+        private set
+    var restoreConfirmed = false
+        private set
+
     fun drop(link: CarMusicLink, address: String?): String {
         dropped = false
+        staleRestorePending = false
         val up = link.connected() ?: return "跳过暂停车机${label}：当前读不到蓝牙配置文件"
         val target = resolveTarget(up, address)
             ?: return if (address.isNullOrBlank()) {
@@ -85,8 +91,15 @@ internal class CarBluetoothMusicGuard(
             } else {
                 "该手机未连车机${label}，无需断开"
             }
-        val stale = runCatching { journal.dropped() }.getOrNull()
-        val staleLine = if (stale != null && !stale.equals(target, ignoreCase = true)) restore(link) else null
+        val stale = runCatching { journal.dropped() }.getOrElse {
+            return "跳过暂停车机$label：无法读取恢复记号"
+        }
+        val staleLine = if (stale != null && !stale.equals(target, ignoreCase = true)) {
+            val line = restore(link)
+            staleRestorePending = runCatching { journal.dropped() != null }.getOrDefault(true)
+            if (staleRestorePending) return "$line；旧设备仍待恢复，暂缓暂停车机$label"
+            line
+        } else null
         return listOfNotNull(staleLine, dropOwn(link, target)).joinToString("；")
     }
 
@@ -110,7 +123,8 @@ internal class CarBluetoothMusicGuard(
         }
     }
 
-    fun restore(link: CarMusicLink): String? {
+    fun restore(link: CarMusicLink, requestReconnect: Boolean = true): String? {
+        restoreConfirmed = false
         val address = runCatching { journal.dropped() }.getOrNull() ?: return null
         when (link.bonded(address)) {
             false -> {
@@ -122,25 +136,19 @@ internal class CarBluetoothMusicGuard(
         }
         val up = link.connected() ?: return "暂缓恢复车机$label：读不到蓝牙配置文件，下次打开应用时补恢复"
         if (up.any { it.equals(address, ignoreCase = true) }) {
-            clear()
-            return "车机$label 已处于连接状态，清理恢复记号"
+            restoreConfirmed = true
+            return if (clear()) "车机$label 已处于连接状态，清理恢复记号"
+            else "车机$label 已处于连接状态，恢复记号暂未清除"
         }
+        if (!requestReconnect) return "尚未确认车机$label 已恢复，保留恢复记号"
         return when (link.connect(address)) {
-            true -> {
-                clear()
-                "已请求恢复车机$label（${MacText.mask(address)}）"
-            }
-            null -> {
-                clear()
-                "当前车机未开放$label 重连接口，已清理恢复记号"
-            }
-            false -> "车机暂时拒绝重连$label，保留记号待下次打开应用重试"
+            true -> "已请求恢复车机$label（${MacText.mask(address)}），等待确认连接"
+            null -> "当前车机未开放$label 重连接口，保留恢复记号"
+            false -> "车机暂时拒绝重连$label，保留恢复记号"
         }
     }
 
-    private fun clear() {
-        runCatching { journal.write(null) }
-    }
+    private fun clear(): Boolean = runCatching { journal.write(null) }.getOrDefault(false)
 
     companion object {
         fun skipReason(
@@ -217,6 +225,8 @@ object CarBluetoothMusicDrop {
     private const val PROXY_TIMEOUT_MILLIS = 5_000L
     private const val PROXY_RETRY_DELAY_MILLIS = 2_000L
     private const val MAX_PROXY_RETRIES = 2
+    private const val RESTORE_CHECK_DELAY_MILLIS = 8_000L
+    private const val MAX_RESTORE_CHECKS = 3
     private const val MAX_DROPS_PER_WINDOW = 5
     private const val DROP_WINDOW_MILLIS = 60_000L
 
@@ -267,6 +277,7 @@ object CarBluetoothMusicDrop {
         log: (String) -> Unit,
         reason: String,
         retriesLeft: Int = MAX_PROXY_RETRIES,
+        checksLeft: Int = MAX_RESTORE_CHECKS,
     ) {
         fun isCurrent() = synchronized(lock) { activeOwner == null && sessionEpoch == epoch }
         if (!isCurrent()) return
@@ -275,16 +286,23 @@ object CarBluetoothMusicDrop {
         withProfileProxy(app, profile, log, onFailure = {
             if (retriesLeft > 0 && isCurrent()) {
                 main.postDelayed({
-                    restoreProfile(app, profile, epoch, log, reason, retriesLeft - 1)
+                    restoreProfile(app, profile, epoch, log, reason, retriesLeft - 1, checksLeft)
                 }, PROXY_RETRY_DELAY_MILLIS)
             }
         }) { link ->
             if (!isCurrent()) return@withProfileProxy
-            CarBluetoothMusicGuard(journal, profile.label).restore(link)?.let {
+            val guard = CarBluetoothMusicGuard(journal, profile.label)
+            val line = guard.restore(link, requestReconnect = checksLeft > 0)
+            if (guard.restoreConfirmed) {
                 synchronized(lock) {
                     runtimes.getValue(profile).lastRestoreCompletedAt = SystemClock.elapsedRealtime()
                 }
-                emit(log, "$it（触发原因=$reason）")
+            }
+            if (line != null) emit(log, "$line（触发原因=$reason）")
+            if (checksLeft > 0 && journal.dropped() != null && isCurrent()) {
+                main.postDelayed({
+                    restoreProfile(app, profile, epoch, log, reason, checksLeft = checksLeft - 1)
+                }, RESTORE_CHECK_DELAY_MILLIS)
             }
         }
     }
@@ -391,6 +409,7 @@ object CarBluetoothMusicDrop {
         delayMillis: Long,
         reason: String,
         retriesLeft: Int = MAX_PROXY_RETRIES,
+        checksLeft: Int = MAX_RESTORE_CHECKS,
     ) {
         val rt = runtimes.getValue(profile)
         val effectiveDelay = synchronized(lock) {
@@ -431,7 +450,7 @@ object CarBluetoothMusicDrop {
                 if (retriesLeft > 0) {
                     synchronized(lock) {
                         if (rt.pendingDrop == null) {
-                            scheduleDrop(app, owner, epoch, address, profile, PROXY_RETRY_DELAY_MILLIS, reason, retriesLeft - 1)
+                            scheduleDrop(app, owner, epoch, address, profile, PROXY_RETRY_DELAY_MILLIS, reason, retriesLeft - 1, checksLeft)
                         }
                     }
                 }
@@ -445,7 +464,7 @@ object CarBluetoothMusicDrop {
                 val guard = CarBluetoothMusicGuard(journal, profile.label)
                 val line = guard.drop(link, address)
                 emit(log, "$line（触发原因=$reason）")
-                val needImmediateRestore = synchronized(lock) {
+                val restoreEpoch = synchronized(lock) {
                     if (sessionEpoch == epoch && activeOwner === owner) {
                         if (guard.dropped) {
                             rt.dropsInWindow++
@@ -453,23 +472,24 @@ object CarBluetoothMusicDrop {
                             if (activeAddress == null) {
                                 activeAddress = journal.dropped()
                             }
+                        } else if (guard.staleRestorePending) {
+                            if (checksLeft > 0 && rt.pendingDrop == null) {
+                                scheduleDrop(app, owner, epoch, address, profile, RESTORE_CHECK_DELAY_MILLIS, reason,
+                                    checksLeft = checksLeft - 1)
+                            }
                         } else if (line.contains("拒绝") || line.contains("未开放")) {
                             rt.refusedForSession = true
                         }
-                        false
+                        null
                     } else {
-                        // TOCTOU 兜底：若 drop 期间会话已 stop()（此时 stop() 看到空 journal 未排恢复），
-                        // 立即趁当前已绑定的 profile proxy 尚未关闭就地恢复，杜绝车机蓝牙永久断开。
-                        guard.dropped
+                        // stop 可能在断开记号写入前已检查过 journal，需为迟到的断开补排恢复。
+                        sessionEpoch.takeIf { guard.dropped && activeOwner == null && pendingRestore == null }
                     }
                 }
-                if (needImmediateRestore) {
-                    guard.restore(link)?.let {
-                        synchronized(lock) {
-                            runtimes.getValue(profile).lastRestoreCompletedAt = SystemClock.elapsedRealtime()
-                        }
-                        emit(log, "$it（触发原因=收尾竞态就地回补恢复）")
-                    }
+                if (restoreEpoch != null) {
+                    main.postDelayed({
+                        restoreProfile(app, profile, restoreEpoch, log, "收尾竞态补恢复")
+                    }, RESTORE_DELAY_MILLIS)
                 }
             }
         }

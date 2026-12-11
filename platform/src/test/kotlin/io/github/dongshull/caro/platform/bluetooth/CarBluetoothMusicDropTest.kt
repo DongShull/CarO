@@ -66,8 +66,48 @@ class CarBluetoothMusicDropTest {
         assertNotNull(hfpGuard.restore(hfpLink))
         assertEquals(listOf("AA:BB:CC:DD:EE:FF"), a2dpLink.reconnected)
         assertEquals(listOf("AA:BB:CC:DD:EE:FF"), hfpLink.reconnected)
+        assertFalse(a2dpGuard.restoreConfirmed)
+        assertFalse(hfpGuard.restoreConfirmed)
+        assertEquals("AA:BB:CC:DD:EE:FF", a2dpJournal.value)
+        assertEquals("AA:BB:CC:DD:EE:FF", hfpJournal.value)
+
+        a2dpGuard.restore(a2dpLink, requestReconnect = false)
+        assertEquals("AA:BB:CC:DD:EE:FF", a2dpJournal.value)
+        assertEquals(1, a2dpLink.reconnected.size)
+
+        a2dpLink.connectedList = listOf("aa:bb:cc:dd:ee:ff")
+        hfpLink.connectedList = a2dpLink.connectedList
+        a2dpGuard.restore(a2dpLink)
+        hfpGuard.restore(hfpLink)
+        assertTrue(a2dpGuard.restoreConfirmed)
+        assertTrue(hfpGuard.restoreConfirmed)
         assertNull(a2dpJournal.value)
         assertNull(hfpJournal.value)
+    }
+
+    @Test
+    fun staleJournalSurvivesRejectedAndUnconfirmedRestore() {
+        val stale = "AA:BB:CC:DD:EE:FF"
+        val target = "11:22:33:44:55:66"
+        val journal = MemoryJournal().apply { value = stale }
+        val link = FakeLink(connectedList = listOf(target), bondedSet = setOf(stale, target), connectResult = false)
+        val guard = CarBluetoothMusicGuard(journal)
+
+        guard.drop(link, target)
+        assertTrue(guard.staleRestorePending)
+        assertEquals(stale, journal.value)
+
+        link.connectResult = true
+        guard.drop(link, target)
+        assertTrue(guard.staleRestorePending)
+        assertEquals(stale, journal.value)
+        assertTrue(link.disconnected.isEmpty())
+
+        link.connectedList = listOf(stale, target)
+        guard.drop(link, target)
+        assertTrue(guard.dropped)
+        assertEquals(listOf(target), link.disconnected)
+        assertEquals(target, journal.value)
     }
 
     @Test
