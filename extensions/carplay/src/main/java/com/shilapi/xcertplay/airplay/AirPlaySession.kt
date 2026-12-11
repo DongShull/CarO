@@ -96,6 +96,7 @@ class AirPlaySession(
     internal var cipher: ControlCipher? = null
     private var authSetupComplete = false
     private var sessionSetupComplete = false
+    private var pairSetupRequests = 0
     internal var encBuf = ByteArray(0)
     internal var deviceBtMac = ""
     internal val activeStreams = linkedSetOf<Int>()
@@ -620,10 +621,16 @@ class AirPlaySession(
         }
 
         return when {
-            isPairSetup -> RtspMessage.Response(
-                headers = mapOf("Content-Type" to PAIRING_CONTENT_TYPE),
-                body = pairSetup.handle(request.body),
-            )
+            isPairSetup -> {
+                if (++pairSetupRequests > MAX_PAIR_SETUP_REQUESTS) {
+                    Log.w(TAG, "airplay rejected excessive /pair-setup requests from $host")
+                    return RtspMessage.Response(status = 429, statusText = "Too Many Requests")
+                }
+                RtspMessage.Response(
+                    headers = mapOf("Content-Type" to PAIRING_CONTENT_TYPE),
+                    body = pairSetup.handle(request.body),
+                )
+            }
             isPairVerify -> RtspMessage.Response(
                 headers = mapOf("Content-Type" to PAIRING_CONTENT_TYPE),
                 body = pairVerify.handle(request.body),
@@ -1085,6 +1092,7 @@ class AirPlaySession(
 
         const val READ_CHUNK_BYTES = 16 * 1024
         const val MAX_SETUP_STREAMS = 16
+        const val MAX_PAIR_SETUP_REQUESTS = 4
         const val ZOOM_DIRECTION_IN = 0
         const val ZOOM_DIRECTION_OUT = 1
         const val EVENT_READY_POLL_MILLIS = 25L

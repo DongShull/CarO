@@ -81,7 +81,7 @@ class PairSetup(
         val proof = tlv[TYPE_PROOF]
         val session = srp
         clearTransient()
-        if (session == null || publicKeyA == null || publicKeyA.size !in 1..384 || proof?.size != 64) {
+        if (session == null || publicKeyA == null || publicKeyA.size != Srp6a.N_BYTES || proof?.size != Srp6a.PROOF_BYTES) {
             fail()
             return err(4)
         }

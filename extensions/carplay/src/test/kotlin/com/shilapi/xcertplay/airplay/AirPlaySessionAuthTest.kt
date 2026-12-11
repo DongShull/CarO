@@ -80,6 +80,22 @@ class AirPlaySessionAuthTest {
         assertEquals(1, signatures)
     }
 
+    @Test fun rateLimitsPairSetupRequestsPerSessionAndRejectsOversizedA() {
+        val session = session()
+        val m2 = request(session, "POST", "/pair-setup", pairingTlv(1))
+        assertEquals(200, m2.status ?: 200)
+        assertNotNull(Tlv8Codec.decode(m2.body)[3])
+
+        val oversizedM3 = pairingTlv(3, Tlv8Item(3, ByteArray(64 * 1024) { 1 }), Tlv8Item(4, ByteArray(64)))
+        val m4 = request(session, "POST", "/pair-setup", oversizedM3)
+        assertNotNull(Tlv8Codec.decode(m4.body)[7])
+
+        // 3rd and 4th requests still handled, 5th hits per-session rate limit with 429.
+        assertEquals(200, request(session, "POST", "/pair-setup", pairingTlv(1)).status ?: 200)
+        assertEquals(200, request(session, "POST", "/pair-setup", pairingTlv(1)).status ?: 200)
+        assertEquals(429, request(session, "POST", "/pair-setup", pairingTlv(1)).status)
+    }
+
     private fun session(mfi: MfiAuthenticator? = null) = AirPlaySession(
         object : Socket() {
             override fun getInetAddress(): InetAddress = InetAddress.getLoopbackAddress()
