@@ -496,6 +496,7 @@ class AudioPlayer(
                     continue
                 }
                 playing = true
+                if (done >= length) trackRebuilds = 0
                 lastHead = -1L
                 headStuckSinceNanos = 0L
                 val leftoverFrames = leftover?.let { (it.length - leftoverOff) / trackFrameBytes } ?: 0
@@ -552,6 +553,7 @@ class AudioPlayer(
             zeroWrites = 0
             done += n
             framesWritten += n / trackFrameBytes
+            if (done >= length) trackRebuilds = 0
         }
     }
 
@@ -792,7 +794,7 @@ class AudioPlayer(
                     val size = info.size
                     var copied = false
                     try {
-                        if (size > 0) {
+                        if (size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                             val output = codec.getOutputBuffer(index)
                             if (output != null) {
                                 if (pcm.size < size) pcm = ByteArray(size)
@@ -806,7 +808,10 @@ class AudioPlayer(
                         // 写 AudioTrack 可能阻塞，先归还解码器输出缓冲。
                         codec.releaseOutputBuffer(index, false)
                     }
-                    if (copied) writePcm(pcm, 0, size)
+                    if (copied) {
+                        decoderErrors = 0
+                        writePcm(pcm, 0, size)
+                    }
                 }
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     val out = codec.outputFormat
