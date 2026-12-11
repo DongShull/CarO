@@ -180,6 +180,22 @@ class NcmDataPathTest {
     }
 
     @Test
+    fun receiveWatchdogIgnoresMalformedBlocksAndRefreshesOnValidTraffic() {
+        val beforeStart = System.nanoTime()
+        path.start()
+        val afterStart = System.nanoTime()
+        port.incoming.add(ByteArray(64) { 0x5A })
+        waitUntil { path.stats().malformedNtb == 1L }
+        val timeoutNs = TimeUnit.MILLISECONDS.toNanos(timing.receiveIdleTimeoutMs)
+        assertFalse(path.isReceiveStalled(beforeStart + timeoutNs - 1))
+        assertTrue(path.isReceiveStalled(afterStart + timeoutNs))
+
+        port.incoming.add(ntbOf(TestFrames.arpRequest(PHONE_MAC, PHONE_IP, CAR_IP)))
+        port.sent.next()
+        waitUntil { !path.isReceiveStalled(afterStart + timeoutNs) }
+    }
+
+    @Test
     fun reportsWhenPhoneAsksForAnotherAddress() {
         path.start()
         port.incoming.add(ntbOf(TestFrames.arpRequest(PHONE_MAC, PHONE_IP, TestFrames.OTHER_IP)))

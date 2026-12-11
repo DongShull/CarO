@@ -124,6 +124,8 @@ class NcmDataPath(
         val maxConsecutiveErrors: Int = 25,
         /** [stop] 等线程退出的最长时间。 */
         val joinTimeoutMs: Long = 3000,
+        /** 手机在找车机时实测每秒一次 ARP。留出重试及空闲流量间隔。 */
+        val receiveIdleTimeoutMs: Long = 60_000,
     )
 
     /** 计数快照。 */
@@ -149,6 +151,7 @@ class NcmDataPath(
 
     private val running = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
+    private val lastValidReceiveNs = AtomicLong()
     private val sequence = AtomicInteger(0)
     private val sendLock = Any()
     private val reported = AtomicInteger(0)
@@ -185,9 +188,13 @@ class NcmDataPath(
 
     val isRunning: Boolean get() = running.get()
 
+    internal fun isReceiveStalled(nowNs: Long = System.nanoTime()): Boolean =
+        running.get() && nowNs - lastValidReceiveNs.get() >= timing.receiveIdleTimeoutMs * 1_000_000
+
     /** 起收包、解包投递与发送三条流水线线程。只能调一次。 */
     fun start() {
         check(started.compareAndSet(false, true)) { "数据面只能启动一次" }
+        lastValidReceiveNs.set(System.nanoTime())
         running.set(true)
         rxFree.clear()
         rxPending.clear()
@@ -331,7 +338,9 @@ class NcmDataPath(
                 try {
                     if (ntbFromPhone.incrementAndGet() == 1L) milestone(Milestone.FIRST_NTB_FROM_PHONE, "$n 字节")
                     bytesFromPhone.addAndGet(n.toLong())
-                    Ntb16.parse(slot.buffer, 0, n, sink)
+                    if (Ntb16.parse(slot.buffer, 0, n, sink) > 0) {
+                        lastValidReceiveNs.set(System.nanoTime())
+                    }
                 } catch (e: MalformedMessageException) {
                     // 单块坏数据只丢这一块，线程必须活着，否则整条链路会静默失效。
                     if (malformedNtb.incrementAndGet() == 1L) {

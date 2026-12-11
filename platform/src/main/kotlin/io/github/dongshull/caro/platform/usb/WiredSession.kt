@@ -158,6 +158,9 @@ class WiredSession(
      * 按当前设备列表推进。插拔广播之外每秒也查一次：有的车机系统不发插入广播，或者广播在注册之前就发过了。
      */
     private fun scanDevices() {
+        if (phase == Phase.CONNECTED && dataPath?.isReceiveStalled() == true) {
+            return end(WiredEndReason.LINK_LOST, "长时间未收到有效 NTB")
+        }
         val usb = usbManager ?: return
         val deviceMap = try {
             usb.deviceList
