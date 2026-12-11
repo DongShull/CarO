@@ -90,7 +90,7 @@ internal class AudioOutput(
     private val streams = LinkedHashMap<StreamKey, Stream>()
     private var fastStream0: Stream? = null
     private var fastStream1: Stream? = null
-    private val unsupportedSessions = HashSet<String>()
+    private val unsupportedSessions = BoundedSessionSet(MAX_UNSUPPORTED_SESSIONS)
 
     /** 焦点决定的各用途音量（新建的播放器也照这个设）。 */
     private val volumes = EnumMap<AudioUsage, Float>(AudioUsage::class.java)
@@ -161,6 +161,7 @@ internal class AudioOutput(
     /** 一路声音。[sounding] 跟着播放器的「开始出声 / 放空」走，焦点按它算这个用途还在不在响。 */
     private inner class Stream(val key: StreamKey, val usage: AudioUsage) : AudioPlayer.Listener {
         val bornAt = SystemClock.elapsedRealtime()
+        var lastActiveAt = bornAt
         lateinit var player: AudioPlayer
         var packets = 0L
         private var sounding = false
@@ -335,6 +336,7 @@ internal class AudioOutput(
                 )
                 AudioCodec.AAC -> target.queueAac(packet.data, packet.offset, packet.length)
             }
+            stream.lastActiveAt = now
             stream.packets++
             if (stream.packets % STATS_EVERY == 0L) {
                 val underruns = target.trackUnderruns?.let { "，音轨欠载 $it 次" } ?: ""
@@ -364,6 +366,7 @@ internal class AudioOutput(
             closed = true
             fastStream0 = null
             fastStream1 = null
+            unsupportedSessions.clear()
             streams.values.toList().also { streams.clear() }
         }
         for (stream in all) {
@@ -575,6 +578,16 @@ internal class AudioOutput(
             else -> tuning
         }
         stream.player = AudioPlayer(format, stream, effectiveTuning, usage, effectiveTuning.gainFor(usage))
+        while (streams.size >= MAX_ACTIVE_STREAMS) {
+            val victimKey = selectStreamToEvict(streams, { it.lastActiveAt }, { it.bornAt }) ?: break
+            val victim = streams.remove(victimKey) ?: break
+            clearFastStream(victim)
+            onReplaced(victim)
+            Log.w(
+                TAG,
+                "[$attemptId] 活跃音频路数已达上限 $MAX_ACTIVE_STREAMS，淘汰最久未活跃的一路：${victim.label()}（会话 ${victim.key.dataSessionId}）",
+            )
+        }
         val focusVol = volumes[usage] ?: 1f
         val rampVol = rampGains[usage] ?: callVolumeManager.currentGainFor(usage)
         val combinedVol = (focusVol * rampVol).coerceIn(0f, 1f)
@@ -592,13 +605,14 @@ internal class AudioOutput(
     }
 
     private fun unsupported(stream: AudioStreamInfo, why: String): Stream? {
-        unsupportedSessions += stream.dataSessionId
+        unsupportedSessions.add(stream.dataSessionId)
         Log.w(TAG, "[$attemptId] 放不了这次的声音：$why")
         return null
     }
 
     private fun stopSession(dataSessionId: String, why: String) {
         val stopped = synchronized(lock) {
+            unsupportedSessions.remove(dataSessionId)
             val gone = streams.entries.filter { it.value.key.dataSessionId == dataSessionId }
             for ((k, stream) in gone) {
                 streams.remove(k)
@@ -708,6 +722,12 @@ internal class AudioOutput(
         /** 控制连接上的声音这么久之内收到过，就算还在放。 */
         private const val CONTROL_AUDIO_ACTIVE_MS = 1_500L
 
+        /** 同时允许的活跃播放器路数硬上限（防止异常手机反复建会话/换 SSRC 耗尽线程与 AudioTrack）。 */
+        internal const val MAX_ACTIVE_STREAMS = 8
+
+        /** 不可播放数据会话记录的 LRU 上限，避免无上限增长。 */
+        internal const val MAX_UNSUPPORTED_SESSIONS = 16
+
         private fun encodingOf(codec: AudioCodec): AudioPlayer.Encoding =
             if (codec == AudioCodec.PCM) AudioPlayer.Encoding.PCM_16 else AudioPlayer.Encoding.AAC
 
@@ -718,5 +738,63 @@ internal class AudioOutput(
             AudioRoute.CALL -> AudioUsage.CALL
             AudioRoute.RINGTONE -> AudioUsage.RINGTONE
         }
+
+        /**
+         * 从活跃音频路表里挑选要淘汰的一路：优先淘汰最久未收到音频包的一路（僵尸/孤儿流），
+         * 活跃时间相同时淘汰最早创建的一路，保护正在播放的主流不被异常新建流挤掉。
+         */
+        internal fun <K, V> selectStreamToEvict(
+            streams: LinkedHashMap<K, V>,
+            lastActiveAt: (V) -> Long,
+            bornAt: (V) -> Long,
+        ): K? {
+            var victimKey: K? = null
+            var victimActiveAt = Long.MAX_VALUE
+            var victimBornAt = Long.MAX_VALUE
+            for ((key, value) in streams) {
+                val activeAt = lastActiveAt(value)
+                val createdAt = bornAt(value)
+                if (victimKey == null ||
+                    activeAt < victimActiveAt ||
+                    (activeAt == victimActiveAt && createdAt < victimBornAt)
+                ) {
+                    victimKey = key
+                    victimActiveAt = activeAt
+                    victimBornAt = createdAt
+                }
+            }
+            return victimKey
+        }
+    }
+}
+
+/** 有界 LRU 会话 ID 集合（基于访问序 [LinkedHashMap]，API 1 可用），防止异常会话 ID 长期堆积。 */
+internal class BoundedSessionSet(private val maxSize: Int) {
+    init {
+        require(maxSize >= 1) { "maxSize 必须至少为 1: $maxSize" }
+    }
+
+    private val entries = LinkedHashMap<String, Unit>(maxSize + 1, 0.75f, true)
+
+    val size: Int get() = entries.size
+
+    operator fun contains(sessionId: String): Boolean = entries[sessionId] != null
+
+    fun add(sessionId: String) {
+        entries[sessionId] = Unit
+        while (entries.size > maxSize) {
+            val iterator = entries.entries.iterator()
+            if (!iterator.hasNext()) break
+            iterator.next()
+            iterator.remove()
+        }
+    }
+
+    fun remove(sessionId: String) {
+        entries.remove(sessionId)
+    }
+
+    fun clear() {
+        entries.clear()
     }
 }
