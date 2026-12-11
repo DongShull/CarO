@@ -190,8 +190,11 @@ class WiredSession(
                     }
                 }
             }
-            Phase.PERMISSION_PHONE ->
-                if (target == null || !deviceMap.containsKey(target)) backToWaitPhone("授权前手机被拔掉")
+            Phase.PERMISSION_PHONE -> {
+                val device = deviceMap[target]
+                if (device == null) backToWaitPhone("授权前手机被拔掉")
+                else pollPermission(usb, device)
+            }
             Phase.WAIT_NCM -> {
                 var found: UsbDevice? = null
                 for (device in deviceMap.values) {
@@ -202,8 +205,11 @@ class WiredSession(
                 }
                 if (found != null) onNcmDevice(found)
             }
-            Phase.PERMISSION_NCM, Phase.CONNECTED ->
-                if (target == null || !deviceMap.containsKey(target)) end(WiredEndReason.PHONE_UNPLUGGED)
+            Phase.PERMISSION_NCM, Phase.CONNECTED -> {
+                val device = deviceMap[target]
+                if (device == null) end(WiredEndReason.PHONE_UNPLUGGED)
+                else if (phase == Phase.PERMISSION_NCM) pollPermission(usb, device)
+            }
             Phase.IDLE, Phase.ENDED -> Unit
         }
     }
@@ -390,10 +396,17 @@ class WiredSession(
     private fun onPermissionResult(device: UsbDevice, granted: Boolean) {
         if (onGranted == null || device.deviceName != target) return
         val usb = usbManager ?: return
-        // 以系统记录的授权为准：安卓 13 以前动态注册的接收器对别的应用开放，广播里的「已授权」可能是伪造的。
-        when {
-            hasPermission(usb, device) -> permissionGranted(device)
-            !granted -> end(WiredEndReason.USB_PERMISSION_DENIED)
+        when (UsbCompat.permissionResult(Build.VERSION.SDK_INT, hasPermission(usb, device), granted)) {
+            UsbCompat.PermissionResult.GRANTED -> permissionGranted(device)
+            UsbCompat.PermissionResult.DENIED -> end(WiredEndReason.USB_PERMISSION_DENIED)
+            UsbCompat.PermissionResult.WAIT -> Unit
+        }
+    }
+
+    private fun pollPermission(usb: UsbManager, device: UsbDevice) {
+        // 安卓 13 前的授权广播可能来自其他应用。轮询系统授权，拒绝则由原有超时收尾。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && onGranted != null && hasPermission(usb, device)) {
+            permissionGranted(device)
         }
     }
 
@@ -413,8 +426,10 @@ class WiredSession(
             when (intent.action) {
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> scanDevices()
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> onDetached(device)
-                permissionAction ->
-                    onPermissionResult(device, intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
+                permissionAction -> {
+                    val granted = UsbCompat.permissionGrantedExtra(intent) ?: return
+                    onPermissionResult(device, granted)
+                }
             }
         }
     }
@@ -458,6 +473,8 @@ class WiredSession(
             scanDevices()
             if (phase == Phase.ENDED) return
             val delay = if (phase == Phase.WAIT_NCM) FAST_POLL_INTERVAL_MS else POLL_INTERVAL_MS
+            // scanDevices 可能在轮询获得权限后进入 WAIT_NCM，并已排下一次轮询。
+            handler?.removeCallbacks(this)
             handler?.postDelayed(this, delay)
         }
     }

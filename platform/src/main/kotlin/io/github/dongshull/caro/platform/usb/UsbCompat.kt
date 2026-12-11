@@ -10,6 +10,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Handler
+import android.os.Parcelable
 
 /** 不同安卓版本上 USB 授权与广播的写法差异，集中放在这里。 */
 internal object UsbCompat {
@@ -43,11 +44,31 @@ internal object UsbCompat {
     }
 
     /** 取广播里的设备。安卓 13 的带类型版本有缺陷，从 14 起才用。 */
-    fun deviceExtra(intent: Intent): UsbDevice? =
+    fun deviceExtra(intent: Intent): UsbDevice? = readBroadcastExtra {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
         } else {
             @Suppress("DEPRECATION")
-            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+            intent.getParcelableExtra<Parcelable>(UsbManager.EXTRA_DEVICE)
         }
+    }
+
+    fun permissionGrantedExtra(intent: Intent): Boolean? = readBroadcastExtra {
+        intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+    }
+
+    // 解包失败（包括 BadParcelableException）或类型不符时，忽略整条广播。
+    internal inline fun <reified T> readBroadcastExtra(read: () -> Any?): T? = try {
+        read() as? T
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    enum class PermissionResult { GRANTED, DENIED, WAIT }
+
+    fun permissionResult(sdk: Int, hasPermission: Boolean, reportedGranted: Boolean): PermissionResult = when {
+        hasPermission -> PermissionResult.GRANTED
+        sdk >= Build.VERSION_CODES.TIRAMISU && !reportedGranted -> PermissionResult.DENIED
+        else -> PermissionResult.WAIT
+    }
 }
