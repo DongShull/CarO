@@ -542,6 +542,20 @@ class SpeakerSessionTest {
     }
 
     @Test
+    fun repeatedOptionsOnlyKeepsLatestSetupCSeq() {
+        val session = toSetupSent(AudioRecorder())
+        var latest = ""
+        repeat(32) { index ->
+            val outputs = session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", cseq = "${100 + index}"), 2_000L + index)
+            latest = cseqOf(lastSetup(outputs))
+        }
+        for (cseq in 2 until latest.toInt()) {
+            assertIs<DmsdpEvent.UnhandledControlMessage>(accept(session, cseq.toString(), 3_000).single())
+        }
+        assertIs<DmsdpEvent.AudioSessionEstablished>(accept(session, latest, 3_100).single())
+    }
+
+    @Test
     fun malformedOrUnknownTriggersGetNoReply() {
         val audio = AudioRecorder()
         val session = speakerSession(audio = audio)

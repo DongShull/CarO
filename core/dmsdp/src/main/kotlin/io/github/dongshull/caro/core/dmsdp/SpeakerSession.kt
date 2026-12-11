@@ -57,9 +57,6 @@ internal class SpeakerSession(
 ) {
     private var current: Stream? = null
 
-    /** 本机发出、还没收到应答的 SETUP：CSeq 文本 → 数据会话。 */
-    private val setups = HashMap<String, Stream>()
-
     /** 当前这次调用的输出列表：深处的拆包回调要往里放诊断。 */
     private var out: DmsdpSession.Outputs? = null
     private var listenerFailures = 0
@@ -97,6 +94,7 @@ internal class SpeakerSession(
     private inner class Stream(val info: AudioStreamInfo) {
         /** 数据端口；0 表示还没开好（SETUP 还没发）。 */
         var port = 0
+        var pendingSetupCSeq: String? = null
         var setupAtMillis = -1L
         var answer: String? = null
 
@@ -184,7 +182,7 @@ internal class SpeakerSession(
 
     /** 这条加密的文本消息归不归扬声器管：请求看 ServiceID，响应看 CSeq 是不是本机发出的 SETUP。 */
     fun accepts(message: DmsdpMessage): Boolean = if (message.isResponse) {
-        message.header(CSEQ)?.let { setups.containsKey(it) } == true
+        message.header(CSEQ)?.let { it == current?.pendingSetupCSeq } == true
     } else {
         message.header(SERVICE_ID) == DmsdpConfig.SPEAKER_SERVICE_ID
     }
@@ -379,7 +377,6 @@ internal class SpeakerSession(
     /** 整个设备会话结束：当前的数据会话随之结束（资源由调用方统一关闭），PCM 有没有出声在这时下最后的结论。 */
     fun close(nowMillis: Long, out: DmsdpSession.Outputs) = using(out) {
         current?.let { end(it, AudioEndReason.SESSION_CLOSED, nowMillis) }
-        setups.clear()
         check?.onClose(nowMillis)?.let { verdict(it) }
     }
 
@@ -448,7 +445,9 @@ internal class SpeakerSession(
 
     private fun onSetupAnswer(message: DmsdpMessage, nowMillis: Long) {
         val cseq = message.header(CSEQ) ?: return
-        val stream = setups.remove(cseq) ?: return
+        val stream = current ?: return
+        if (stream.pendingSetupCSeq != cseq) return
+        stream.pendingSetupCSeq = null
         val after = if (stream.setupAtMillis >= 0) nowMillis - stream.setupAtMillis else -1
         stream.answer = message.startLine
         if (message.statusCode == STATUS_CODE_OK) stream.acceptedAtMillis = nowMillis
@@ -485,7 +484,7 @@ internal class SpeakerSession(
     private fun sendSetup(stream: Stream, nowMillis: Long) {
         val target = out ?: return
         val cseq = nextCSeq()
-        setups[cseq.toString()] = stream
+        stream.pendingSetupCSeq = cseq.toString()
         stream.setupAtMillis = nowMillis
         sendText(setupMessage(stream.info.dataSessionId, cseq, stream.port, stream.info.transport, stream.info.codec), target)
         emit(AudioEvent.SetupSent(stream.info, stream.port, cseq, stream.info.codec))
@@ -541,8 +540,6 @@ internal class SpeakerSession(
         }
         stream.data?.finish()
         if (current === stream) current = null
-        val pending = setups.entries.iterator()
-        while (pending.hasNext()) if (pending.next().value === stream) pending.remove()
         if (reason != AudioEndReason.SESSION_CLOSED) out?.add(DmsdpAction.CloseAudioTransport)
         out?.event(DmsdpEvent.AudioSessionTornDown(stream.info.dataSessionId, reason.label))
         emit(AudioEvent.Ended(stream.info, reason, summary(stream)))

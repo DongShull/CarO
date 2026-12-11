@@ -374,9 +374,15 @@ class MicSessionTest {
     }
 
     @Test
-    fun repeatedTriggerResendsNegotiationOnlyBeforeSetup() {
+    fun repeatedTriggerOnlyResendsNegotiationAfterOptionsResponseAndBeforeSetup() {
         val session = session()
         session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS"), now)
+        repeat(32) { index ->
+            val duplicate = texts(session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", cseq = "${100 + index}"), now))
+            assertTrue(duplicate.single().startsWith("DMSDP/1.0 200 OK"))
+        }
+        val answer = session.feed(DmsdpChannel.CONTROL, phone.encryptedText("DMSDP/1.0 200 OK\r\nCSeq: 2\r\n\r\n"), now)
+        assertTrue(answer.events().none { it is DmsdpEvent.UnhandledControlMessage })
         val again = texts(session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", cseq = "17"), now))
         assertEquals(2, again.size)
         assertTrue(again[1].startsWith("OPTIONS * DMSDP/1.0\r\n") && "CSeq: 3\r\n" in again[1])
