@@ -142,6 +142,9 @@ object LockdownPairRecordGenerator {
             material = material,
         )
     }
+
+    internal fun parseDevicePublicKey(pem: ByteArray): RSAPublicKey =
+        CertificateMaterialGenerator.parsePkcs1RsaPublicKey(pem)
 }
 
 internal class CertificateMaterial(
@@ -293,7 +296,7 @@ private object CertificateMaterialGenerator {
         if (critical) sequence(objectIdentifier(oid), boolean(true), octetString(value))
         else sequence(objectIdentifier(oid), octetString(value))
 
-    private fun parsePkcs1RsaPublicKey(pem: ByteArray): RSAPublicKey {
+    internal fun parsePkcs1RsaPublicKey(pem: ByteArray): RSAPublicKey {
         val text = pem.toString(StandardCharsets.US_ASCII).trim()
         val begin = "-----BEGIN RSA PUBLIC KEY-----"
         val end = "-----END RSA PUBLIC KEY-----"
