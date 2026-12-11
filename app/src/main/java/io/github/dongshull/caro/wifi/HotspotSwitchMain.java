@@ -41,16 +41,27 @@ public final class HotspotSwitchMain {
     private static final long DEADLINE_MS = 10_000L;
     private static final long RESULT_WAIT_MS = 3_000L;
     private static final long ENABLE_WAIT_MS = 6_000L;
+    private static final long DISABLE_WAIT_MS = 6_000L;
     private static final long POLL_MS = 200L;
     private static final int SHELL_UID = 2000;
     private static final int ROOT_UID = 0;
     private static final String SHELL_PACKAGE = "com.android.shell";
     private static final int TETHERING_WIFI = 0;
     /** 系统热点状态：10 正在关、11 关着、12 正在开、13 开着、14 出错。 */
+    static final int AP_DISABLING = 10;
+    static final int AP_DISABLED = 11;
     private static final int AP_ENABLING = 12;
-    private static final int AP_ENABLED = 13;
+    static final int AP_ENABLED = 13;
     private static final int AP_FAILED = 14;
     private static final int NO_ANSWER = Integer.MIN_VALUE;
+
+    interface IntSupplierWithException {
+        int get() throws Exception;
+    }
+
+    interface CommandRunner {
+        int run(String... command) throws Exception;
+    }
 
     private HotspotSwitchMain() {
     }
@@ -102,16 +113,11 @@ public final class HotspotSwitchMain {
                     result = "READY";
                     detail = legacySupported ? "tethering" : "softap";
                 } else if (STOP.equals(args[0])) {
-                    if (legacySupported) {
-                        if (stop.getParameterTypes().length == 2) {
-                            stop.invoke(connectivity, TETHERING_WIFI, SHELL_PACKAGE);
-                        } else {
-                            stop.invoke(connectivity, TETHERING_WIFI);
-                        }
-                    } else {
-                        stopModern(wifi, stopSoftAp);
-                    }
-                    result = "DONE";
+                    String[] outcome = legacySupported
+                        ? stopLegacy(wifi, state, connectivity, stop)
+                        : stopModern(wifi, state, stopSoftAp);
+                    result = outcome[0];
+                    detail = outcome[1];
                 } else if (legacySupported) {
                     String[] outcome = start(wifi, state, connectivity, tethered, start);
                     result = outcome[0];
@@ -215,20 +221,102 @@ public final class HotspotSwitchMain {
         return new String[]{"FAILED", "timeout state=" + now};
     }
 
-    private static void stopModern(Object wifi, Method stopSoftAp) throws Exception {
+    private static String[] stopLegacy(Object wifi, Method state, Object connectivity, Method stop) throws Exception {
+        return stopLegacy(wifi, state, connectivity, stop, DISABLE_WAIT_MS, POLL_MS);
+    }
+
+    static String[] stopLegacy(
+        final Object wifi,
+        final Method state,
+        Object connectivity,
+        Method stop,
+        long waitMs,
+        long pollMs
+    ) throws Exception {
+        int before = (Integer) state.invoke(wifi);
+        if (before == AP_DISABLED) {
+            return new String[]{"DONE", "state=" + before};
+        }
+        if (stop.getParameterTypes().length == 2) {
+            stop.invoke(connectivity, TETHERING_WIFI, SHELL_PACKAGE);
+        } else {
+            stop.invoke(connectivity, TETHERING_WIFI);
+        }
+        return awaitDisabled(new IntSupplierWithException() {
+            @Override
+            public int get() throws Exception {
+                return (Integer) state.invoke(wifi);
+            }
+        }, waitMs, pollMs);
+    }
+
+    private static String[] stopModern(Object wifi, Method state, Method stopSoftAp) throws Exception {
+        return stopModern(wifi, state, stopSoftAp, new CommandRunner() {
+            @Override
+            public int run(String... command) throws Exception {
+                Process proc = new ProcessBuilder(command).redirectErrorStream(true).start();
+                drainQuietly(proc.getInputStream());
+                return proc.waitFor();
+            }
+        }, DISABLE_WAIT_MS, POLL_MS);
+    }
+
+    static String[] stopModern(
+        final Object wifi,
+        final Method state,
+        Method stopSoftAp,
+        CommandRunner cmdRunner,
+        long waitMs,
+        long pollMs
+    ) throws Exception {
+        int before = (Integer) state.invoke(wifi);
+        if (before == AP_DISABLED) {
+            return new String[]{"DONE", "state=" + before};
+        }
+        boolean stoppedByBinder = false;
         if (stopSoftAp != null) {
             try {
                 Object ok = stopSoftAp.invoke(wifi);
                 if (!(ok instanceof Boolean) || (Boolean) ok) {
-                    return;
+                    stoppedByBinder = true;
                 }
             } catch (Throwable ignored) {
                 // 回退到 cmd wifi stop-softap
             }
         }
-        Process proc = new ProcessBuilder("cmd", "wifi", "stop-softap").redirectErrorStream(true).start();
-        drainQuietly(proc.getInputStream());
-        proc.waitFor();
+        if (!stoppedByBinder) {
+            int exit = cmdRunner.run("cmd", "wifi", "stop-softap");
+            if (exit != 0) {
+                int now = (Integer) state.invoke(wifi);
+                if (now == AP_DISABLED) {
+                    return new String[]{"DONE", "state=" + now};
+                }
+                return new String[]{"FAILED", "cmd_exit=" + exit + " state=" + now};
+            }
+        }
+        return awaitDisabled(new IntSupplierWithException() {
+            @Override
+            public int get() throws Exception {
+                return (Integer) state.invoke(wifi);
+            }
+        }, waitMs, pollMs);
+    }
+
+    static String[] awaitDisabled(IntSupplierWithException readState, long waitMs, long pollMs) throws Exception {
+        long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs);
+        int now = readState.get();
+        while (true) {
+            if (now == AP_DISABLED) {
+                return new String[]{"DONE", "state=" + now};
+            }
+            long remainingNs = deadlineNs - System.nanoTime();
+            if (remainingNs <= 0L) {
+                return new String[]{"FAILED", "timeout state=" + now};
+            }
+            long sleepMs = Math.min(pollMs, Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remainingNs)));
+            Thread.sleep(sleepMs);
+            now = readState.get();
+        }
     }
 
     private static void drainQuietly(java.io.InputStream in) {
