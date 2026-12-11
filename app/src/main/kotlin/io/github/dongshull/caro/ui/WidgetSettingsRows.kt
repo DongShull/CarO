@@ -342,7 +342,7 @@ private fun OptionDetail(caretX: () -> Dp, content: @Composable ColumnScope.() -
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(Dimens.SubCardRadius))
                 .background(panelColor)
                 .hideFirstDivider(),
             content = content,
@@ -380,7 +380,7 @@ internal fun DetailNote(text: String, warn: Boolean = false) {
 @Composable
 private fun OptionCard(option: CardOption, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val compact = LocalCompact.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(Dimens.SubCardRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val bgColor by animateColorAsState(
         targetValue = if (selected) Palette.TileActive else Palette.CardElevated,
@@ -397,7 +397,7 @@ private fun OptionCard(option: CardOption, selected: Boolean, modifier: Modifier
             .pressScale(interactionSource, pressedScale = 0.98f)
             .clip(shape)
             .background(bgColor)
-            .topEdgeSheen(16.dp)
+            .topEdgeSheen(Dimens.SubCardRadius)
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
                 color = borderColor,
@@ -465,7 +465,7 @@ internal fun Tag(text: String, highlight: Boolean = false) {
         color = if (highlight) Palette.Accent else Palette.Text2,
         maxLines = 1,
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(Dimens.RadiusXs))
             .background(if (highlight) Palette.Tint else Palette.Button)
             .padding(horizontal = 8.dp, vertical = 2.dp),
     )
@@ -717,7 +717,7 @@ internal fun RowHeader(title: String, help: String?, modifier: Modifier = Modifi
                     Modifier
                         .padding(top = 8.dp)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(Dimens.RadiusMd))
                         .background(Palette.SegmentBackground)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     color = Palette.Text2,
@@ -771,12 +771,17 @@ internal fun PillSwitch(checked: Boolean) {
     val trackWidth = if (compact) 46.dp else 52.dp
     val inset = 3.dp
     val x by animateDpAsState(if (checked) trackWidth - knob - inset else inset, label = "开关圆点")
-    val shape = RoundedCornerShape(percent = 50)
+    val shape = CircleShape
+    val trackBg = if (checked) {
+        Modifier.background(Brush.linearGradient(listOf(Palette.BrandStart, Palette.BrandPrimary)))
+    } else {
+        Modifier.background(Palette.SwitchOff)
+    }
     Box(
         Modifier
             .size(trackWidth, knob + inset * 2)
             .clip(shape)
-            .background(if (checked) Palette.On else Palette.SwitchOff),
+            .then(trackBg),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
@@ -784,7 +789,7 @@ internal fun PillSwitch(checked: Boolean) {
                 .offset { IntOffset(x.roundToPx(), 0) }
                 .size(knob)
                 .clip(CircleShape)
-                .background(Color.White),
+                .background(Palette.SwitchKnob),
         )
     }
 }
@@ -794,8 +799,8 @@ internal fun PillSwitch(checked: Boolean) {
 private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier, fill: Boolean) {
     if (options.isEmpty()) return
     val compact = LocalCompact.current
-    val troughShape = RoundedCornerShape(12.dp)
-    val itemShape = RoundedCornerShape(9.dp)
+    val troughShape = RoundedCornerShape(Dimens.RadiusMd)
+    val itemShape = RoundedCornerShape(Dimens.RadiusSm)
     val hasSelection = selected in options.indices
     val slideIndex by animateFloatAsState(
         targetValue = if (hasSelection) selected.toFloat() else 0f,
@@ -814,7 +819,7 @@ private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> U
                     Modifier
                         .clip(itemShape)
                         .background(Palette.SegmentSelected)
-                        .topEdgeSheen(9.dp)
+                        .topEdgeSheen(Dimens.RadiusSm)
                         .border(0.5.dp, Palette.SegmentSelectedBorder, itemShape),
                 )
             }

@@ -469,7 +469,7 @@ private fun StreamChips(selected: Int, onSelect: (Int) -> Unit) {
         state = state,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(Dimens.RadiusSm))
             .background(Palette.SegmentBackground)
             .padding(3.dp)
             .selectableGroup(),
@@ -477,7 +477,7 @@ private fun StreamChips(selected: Int, onSelect: (Int) -> Unit) {
     ) {
         items(choices, key = { it }) { value ->
             val on = value == selected
-            val chipShape = RoundedCornerShape(7.dp)
+            val chipShape = RoundedCornerShape(Dimens.RadiusXs)
             val interactionSource = remember { MutableInteractionSource() }
             val chipBg by animateColorAsState(
                 targetValue = if (on) Palette.SegmentSelected else Color.Transparent,

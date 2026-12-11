@@ -247,7 +247,7 @@ private fun PhonePriorityRow(
     onRemove: () -> Unit,
 ) {
     val compact = LocalCompact.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(Dimens.SubCardRadius)
     Column(
         Modifier
             .fillMaxWidth()
@@ -388,7 +388,7 @@ private fun PairedBluetoothPickerDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (item in candidates) {
                     val alreadyAdded = item.address in existingMacs
-                    val shape = RoundedCornerShape(12.dp)
+                    val shape = RoundedCornerShape(Dimens.RadiusMd)
                     Column(
                         Modifier
                             .fillMaxWidth()

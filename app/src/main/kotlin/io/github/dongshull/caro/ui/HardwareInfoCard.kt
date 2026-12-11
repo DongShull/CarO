@@ -521,7 +521,7 @@ private fun HardwareMetricCell(
     modifier: Modifier = Modifier,
     primaryColor: androidx.compose.ui.graphics.Color = Palette.Text,
 ) {
-    val cellShape = RoundedCornerShape(10.dp)
+    val cellShape = RoundedCornerShape(Dimens.ChipRadius)
     Column(
         modifier = modifier
             .clip(cellShape)

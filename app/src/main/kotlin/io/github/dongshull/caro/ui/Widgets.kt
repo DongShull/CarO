@@ -208,7 +208,7 @@ internal fun TopBarButton(
     iconOnly: Boolean = false,
 ) {
     val compact = LocalCompact.current
-    val shape = RoundedCornerShape(percent = 50)
+    val shape = CircleShape
     val interactionSource = remember { MutableInteractionSource() }
     if (iconOnly && glyph != null) {
         Box(
@@ -320,11 +320,11 @@ internal enum class BadgeTone { POSITIVE, ACCENT, WARN, NEUTRAL }
 internal fun StatusBadge(text: String, tone: BadgeTone, modifier: Modifier = Modifier) {
     val (bg, dot, fg) = when (tone) {
         BadgeTone.POSITIVE -> Triple(Palette.PositiveBackground, Palette.Positive, Palette.Positive)
-        BadgeTone.ACCENT -> Triple(Palette.Tint, Palette.Accent, Palette.Accent)
+        BadgeTone.ACCENT -> Triple(Palette.Tint, Palette.AccentBright, Palette.AccentBright)
         BadgeTone.WARN -> Triple(Palette.WarnBackground, Palette.Warn, Palette.Warn)
         BadgeTone.NEUTRAL -> Triple(Palette.Button, Palette.Muted, Palette.Text2)
     }
-    val shape = RoundedCornerShape(percent = 50)
+    val shape = CircleShape
     Row(
         modifier
             .clip(shape)
@@ -365,7 +365,7 @@ internal fun IconTile(
         large || !compact -> 50.dp
         else -> 42.dp
     }
-    val shape = RoundedCornerShape(if (large) 20.dp else 14.dp)
+    val shape = RoundedCornerShape(if (large) Dimens.RadiusXl else Dimens.SubCardRadius)
     Box(
         modifier
             .size(tile)
@@ -436,7 +436,7 @@ internal fun ConnectionStepBar(steps: List<String>, activeStep: Int, modifier: M
                         .weight(1f)
                         .padding(horizontal = 8.dp)
                         .height(2.dp)
-                        .clip(RoundedCornerShape(1.dp))
+                        .clip(CircleShape)
                         .background(if (done) Palette.Positive else Palette.Divider),
                 )
             }
@@ -522,7 +522,7 @@ internal fun WarnBanner(
         Icon(Glyphs.Alert, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(20.dp))
         Text(text, style = UiType.hint.copy(fontSize = if (compact) 14.sp else 15.sp), color = Palette.Text, modifier = Modifier.weight(1f))
         if (action != null && onAction != null) {
-            val btnShape = RoundedCornerShape(percent = 50)
+            val btnShape = CircleShape
             Box(
                 Modifier
                     .heightIn(min = 48.dp)

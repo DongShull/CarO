@@ -73,7 +73,7 @@ internal fun ProjectionScreen(
     }
     var dismissedProblem by remember(state.decoderProblem) { mutableStateOf<String?>(null) }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(Palette.ProjectionCanvas)) {
         ProjectionSurface(
             decoder = decoder,
             videoWidth = state.videoWidth,
@@ -91,7 +91,7 @@ internal fun ProjectionScreen(
             enter = fadeIn(tween(if (motion) 180 else 0)),
             exit = fadeOut(tween(if (motion) 220 else 0)),
         ) {
-            val pillShape = RoundedCornerShape(24.dp)
+            val pillShape = RoundedCornerShape(Dimens.RadiusOverlay)
             val failed = onRetryProjection != null
             Column(
                 modifier = Modifier
@@ -170,7 +170,7 @@ internal fun ProjectionScreen(
         }
         val problem = state.decoderProblem
         if (problem != null && problem != dismissedProblem) {
-            val warnShape = RoundedCornerShape(12.dp)
+            val warnShape = RoundedCornerShape(Dimens.RadiusMd)
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)

@@ -428,7 +428,7 @@ private fun VersionUpdateDialog(
         },
     ) {
         // 版本对比面板
-        val infoShape = RoundedCornerShape(12.dp)
+        val infoShape = RoundedCornerShape(Dimens.RadiusMd)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -596,7 +596,7 @@ private fun VersionUpdateDialog(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            val exportShape = RoundedCornerShape(12.dp)
+            val exportShape = RoundedCornerShape(Dimens.RadiusMd)
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -657,7 +657,7 @@ private fun VersionUpdateDialog(
         }
         if (activeRelease != null) {
             Spacer(Modifier.height(12.dp))
-            val notesShape = RoundedCornerShape(12.dp)
+            val notesShape = RoundedCornerShape(Dimens.RadiusMd)
             Column(
                 Modifier
                     .fillMaxWidth()

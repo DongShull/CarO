@@ -328,7 +328,7 @@ private fun MultiDeviceQuickDialog(
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            val toggleShape = RoundedCornerShape(12.dp)
+            val toggleShape = RoundedCornerShape(Dimens.RadiusMd)
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -376,7 +376,7 @@ private fun MultiDeviceQuickDialog(
                         val online = profile.bluetoothAddress in state.connectedBluetoothAddresses
                         val isCurrent = state.activeProfile?.id == profile.id &&
                             (state.isTrying || state.phase == MultiDevicePhase.CONNECTED)
-                        val cardShape = RoundedCornerShape(12.dp)
+                        val cardShape = RoundedCornerShape(Dimens.RadiusMd)
                         Column(
                             Modifier
                                 .fillMaxWidth()

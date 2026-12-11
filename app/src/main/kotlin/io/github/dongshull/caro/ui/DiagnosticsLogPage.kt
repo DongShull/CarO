@@ -426,7 +426,7 @@ internal fun DiagnosticsLogPage(modifier: Modifier = Modifier) {
             }
         }
 
-        val boxShape = RoundedCornerShape(12.dp)
+        val boxShape = RoundedCornerShape(Dimens.RadiusMd)
         val lineStyle = remember(compact) {
             UiType.value(compact).copy(
                 fontSize = if (compact) 15.sp else 17.sp,
@@ -494,7 +494,7 @@ internal fun DiagnosticsLogPage(modifier: Modifier = Modifier) {
                                     style = lineStyle.copy(fontWeight = FontWeight.SemiBold),
                                     color = color,
                                     modifier = if (error) {
-                                        Modifier.clip(RoundedCornerShape(4.dp)).background(Palette.Danger)
+                                        Modifier.clip(RoundedCornerShape(Dimens.RadiusMicro)).background(Palette.Danger)
                                             .padding(horizontal = 4.dp)
                                     } else Modifier,
                                 )

@@ -121,8 +121,13 @@ internal fun PillButton(
     glyph: ImageVector? = null,
 ) {
     val compact = LocalCompact.current
-    val shape = RoundedCornerShape(percent = 50)
+    val shape = CircleShape
     val interactionSource = remember { MutableInteractionSource() }
+    val bgModifier = if (primary) {
+        Modifier.background(Brush.linearGradient(listOf(Palette.BrandStart, Palette.BrandPrimary)))
+    } else {
+        Modifier.background(Palette.Button)
+    }
     Row(
         modifier
             .widthIn(min = if (wide) (if (compact) 220.dp else 272.dp) else if (compact) 132.dp else 160.dp)
@@ -130,7 +135,7 @@ internal fun PillButton(
             .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .pressScale(interactionSource, enabled = enabled, pressedScale = 0.965f)
             .clip(shape)
-            .background(if (primary) Palette.On else Palette.Button)
+            .then(bgModifier)
             .dpadFocusRing(shape)
             .clickable(
                 interactionSource = interactionSource,
@@ -298,7 +303,7 @@ internal fun PinBoxes(pin: String, box: Dp, gap: Dp, modifier: Modifier = Modifi
         fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
         letterSpacing = 0.sp,
     )
-    val corner = if (box < 48.dp) 10.dp else 14.dp
+    val corner = if (box < 48.dp) Dimens.RadiusSm else Dimens.SubCardRadius
     val shape = RoundedCornerShape(corner)
     val accentBarWidth = (box * 0.28f).coerceIn(10.dp, 20.dp)
     Row(

@@ -318,7 +318,7 @@ private fun StopButton(state: WirelessUiState, actions: WirelessActions, modifie
 /** 独立紧凑二维码白卡（同心圆弧包角取景框）：供宽屏左栏与窄屏堆叠共用。 */
 @Composable
 private fun QrCodeCard(qr: String, qrSizeDp: Float) {
-    val qrCorner = 12.dp
+    val qrCorner = Dimens.RadiusMd
     val qrPad = 6.dp
     val qrShape = RoundedCornerShape(qrCorner)
     val bracketColor = Palette.Accent.copy(alpha = 0.72f)
@@ -350,7 +350,7 @@ private fun QrCodeCard(qr: String, qrSizeDp: Float) {
                 .size(qrSizeDp.dp)
                 .padding(qrPad)
                 .clip(qrShape)
-                .background(Color.White)
+                .background(Palette.QrBackground)
                 .border(1.dp, Palette.CardBorder, qrShape)
                 .padding((qrSizeDp * QR_EXTRA_QUIET).dp),
         )
@@ -390,8 +390,8 @@ private fun QrAndPin(qr: String, pin: String?, size: QrPinSize) {
 @Composable
 private fun ScanMetaLines(state: WirelessUiState) {
     val compact = LocalCompact.current
-    // U13：多行换行时使用固定 14dp 圆角，避免 percent=50 胶囊圆角裁切折行文字。
-    val pillShape = RoundedCornerShape(14.dp)
+    // U13：多行换行时使用固定次级圆角，避免胶囊圆角裁切折行文字。
+    val pillShape = RoundedCornerShape(Dimens.SubCardRadius)
     val centered = LocalCenteredText.current
     val beaconText = state.beacon?.let { wirelessBeaconText(it) }
     FlowRow(

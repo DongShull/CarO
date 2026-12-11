@@ -122,7 +122,8 @@ internal fun SettingsScreen(
             .systemBarsPadding()
             .imePadding(),
     ) {
-        val compact = maxHeight < Dimens.CompactHeight
+        val uiScale = UiScale.from(maxWidth.value, maxHeight.value)
+        val compact = uiScale.compact
         val rail = maxWidth >= RAIL_MIN
         val narrowBack = maxWidth < 460.dp
         var selected by rememberSaveable { mutableStateOf(SettingsCategory.COMMON) }
@@ -218,7 +219,11 @@ internal fun SettingsScreen(
                 }
             }
         }
-        CompositionLocalProvider(LocalCompact provides compact, LocalAdvancedSettings provides false) {
+        CompositionLocalProvider(
+            LocalCompact provides compact,
+            LocalUiScale provides uiScale,
+            LocalAdvancedSettings provides false,
+        ) {
             if (rail) {
                 Row(Modifier.fillMaxSize()) {
                     SettingsSidebar(
@@ -656,7 +661,7 @@ private fun CategoryContent(
 @Composable
 private fun NavItem(category: SettingsCategory, selected: Boolean, onClick: () -> Unit) {
     val compact = LocalCompact.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(Dimens.RadiusMd)
     val interactionSource = remember { MutableInteractionSource() }
     val bgColor by animateColorAsState(
         targetValue = if (selected) Palette.NavSelected else Color.Transparent,

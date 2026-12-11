@@ -256,7 +256,7 @@ internal fun HeadUnitAuthDialog(
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            val summaryShape = RoundedCornerShape(12.dp)
+            val summaryShape = RoundedCornerShape(Dimens.RadiusMd)
             val summaryBg = if (report.allRequiredGranted) Palette.PositiveBackground else Palette.WarnBackground
             val summaryBorder = if (report.allRequiredGranted) Palette.PositiveBorder else Palette.WarnBorder
             val summaryFg = if (report.allRequiredGranted) Palette.Positive else Palette.Warn
@@ -367,7 +367,7 @@ private fun AuthCheckItemCard(
     onAction: () -> Unit,
     onOpenAppDetails: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(Dimens.RadiusMd)
     val badgeBg = when {
         item.state == AuthItemState.GRANTED -> Palette.PositiveBackground
         item.state == AuthItemState.NEEDS_REBIND -> Palette.WarnBackground
@@ -497,7 +497,7 @@ private fun AuthCheckItemCard(
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(Dimens.RadiusXs))
                     .background(Palette.Button)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )

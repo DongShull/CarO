@@ -67,9 +67,11 @@ internal fun QrCodeImage(content: String, modifier: Modifier = Modifier) {
         }
         return
     }
+    val qrBg = Palette.QrBackground
+    val qrFg = Palette.QrForeground
     Canvas(
         modifier = modifier
-            .background(Color.White)
+            .background(qrBg)
             .semantics { contentDescription = desc },
     ) {
         val cols = matrix.width
@@ -85,7 +87,7 @@ internal fun QrCodeImage(content: String, modifier: Modifier = Modifier) {
                     var run = 1
                     while (x + run < cols && matrix.get(x + run, y)) run++
                     drawRect(
-                        color = Color.Black,
+                        color = qrFg,
                         topLeft = Offset(left + x * cell, top + y * cell),
                         size = Size(cell * run, cell),
                     )

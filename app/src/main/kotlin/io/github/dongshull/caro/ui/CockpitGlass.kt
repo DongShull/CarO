@@ -21,14 +21,24 @@ import io.github.dongshull.caro.device.LocalDeviceProfile
 internal fun Modifier.cockpitBackdrop(): Modifier {
     val base = Palette.Background
     if (!LocalDeviceProfile.current.enableUiEffects) return background(base)
-    val glow = Palette.Glass.ambient
+    val primaryGlow = Palette.BridgeGlow
+    val secondaryGlow = Palette.BridgeGlowSecondary
     return drawWithCache {
-        val ambientLight = Brush.radialGradient(
-            colors = listOf(glow, base),
-            center = Offset(size.width * 0.24f, 0f),
-            radius = size.maxDimension.coerceAtLeast(1f),
+        val centerLight = Brush.radialGradient(
+            colors = listOf(primaryGlow, Color.Transparent),
+            center = Offset(size.width * 0.50f, size.height * 0.34f),
+            radius = (size.maxDimension * 0.58f).coerceAtLeast(1f),
         )
-        onDrawBehind { drawRect(ambientLight) }
+        val cornerLight = Brush.radialGradient(
+            colors = listOf(secondaryGlow, Color.Transparent),
+            center = Offset(size.width * 0.90f, size.height * 0.04f),
+            radius = (size.maxDimension * 0.44f).coerceAtLeast(1f),
+        )
+        onDrawBehind {
+            drawRect(base)
+            drawRect(centerLight)
+            drawRect(cornerLight)
+        }
     }
 }
 
