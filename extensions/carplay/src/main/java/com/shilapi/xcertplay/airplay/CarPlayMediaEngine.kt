@@ -476,7 +476,17 @@ class CarPlayMediaEngine(
                     else -> InetAddress.getByName("0.0.0.0")
                 },
         )
-        val bridge = AirPlayIapTunnelStream(session, tunnel)
+        val streamKey = StreamKey(session, STREAM_TYPE_DATA)
+        lateinit var bridge: AirPlayIapTunnelStream
+        bridge = AirPlayIapTunnelStream(
+            session = session,
+            tunnel = tunnel,
+            onTunnelClosed = {
+                if (streams.remove(streamKey, bridge)) {
+                    session.close()
+                }
+            },
+        )
         val handler = iapTunnelHandler
         val port = try {
             if (handler != null) {
@@ -488,16 +498,21 @@ class CarPlayMediaEngine(
                 replacePendingIapTunnel(session, PendingIapTunnel(bridge, handler))
                 boundPort
             } else {
+                clearPendingIapTunnel(session)
                 tunnel.listen(
                     object : IapTunnel.Listener {
-                        override fun onIap(bytes: ByteArray) = sink.onIapMessage(bytes)
+                        override fun onIap(bytes: ByteArray) {
+                            if (streams[streamKey] === tunnel) sink.onIapMessage(bytes)
+                        }
 
                         override fun onClosed(cause: Throwable?) {
                             Log.w(
                                 TAG,
                                 "iAP tunnel ended reason=${cause?.message ?: "peer EOF"}",
                             )
-                            session.close()
+                            if (streams.remove(streamKey, tunnel)) {
+                                session.close()
+                            }
                         }
                     },
                 )
@@ -506,7 +521,8 @@ class CarPlayMediaEngine(
             bridge.close()
             throw error
         }
-        streams[StreamKey(session, STREAM_TYPE_DATA)] = if (handler != null) bridge else tunnel
+        val replacement: Closeable = if (handler != null) bridge else tunnel
+        streams.put(streamKey, replacement)?.close()
         return linkedMapOf<String, Any?>("type" to STREAM_TYPE_DATA, "streamID" to 1L, "dataPort" to port)
             .apply {
                 stream["streamConnectionID"]?.let { connectionId ->
@@ -596,7 +612,10 @@ class CarPlayMediaEngine(
     }
 
     override fun onTeardown(session: AirPlaySession, type: Int) {
-        if (type == STREAM_TYPE_DATA) clearPendingIapTunnel(session)
+        if (type == STREAM_TYPE_DATA) {
+            clearPendingIapTunnel(session)
+            videoSettingsChannels.remove(session)?.close()
+        }
         if (type == BufferedAudioStream.STREAM_TYPE) {
             retireBuffered(session)
             return
