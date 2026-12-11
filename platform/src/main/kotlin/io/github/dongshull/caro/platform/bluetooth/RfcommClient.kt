@@ -11,10 +11,10 @@ import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 
 /**
- * 经典蓝牙 RFCOMM 客户端：主动连手机的 RFCOMM 服务（不加密、不要求认证），用于车机主动回连，和 [RfcommServer] 相对。
+ * 经典蓝牙 RFCOMM 客户端：主动连手机的 RFCOMM 服务（默认不加密、不要求认证），用于车机主动回连，和 [RfcommServer] 相对。
  *
- * 怎么连：[channel] 为 null 时按 [uuid] 查手机的 SDP 记录再连（例如手机的蓝牙控制服务 FE35）。
- * 不为 null 时先按这个通道号直连（手机在应答里给的认证子通道；原厂也这么连，用的是系统的隐藏接口），
+ * 怎么连：[secure] 为 true 或 [channel] 为 null 时按 [uuid] 查手机的 SDP 记录再连（例如手机的蓝牙控制服务 FE35）。
+ * 非加密且指定通道号时先按这个通道号直连（手机在应答里给的认证子通道；原厂也这么连，用的是系统的隐藏接口），
  * 拿不到这个接口时退回按 [uuid] 查 SDP（手机给这个通道也登记了 SDP 记录）。走的是哪条路经 [Events.onNote] 报出来。
  * 连之前先停掉本机的蓝牙扫描（扫描会拖慢连接）。
  *
@@ -165,8 +165,9 @@ class RfcommClient(
         readLoop(client)
     }
 
-    /** 按 [channel] 直连用的 socket；没给通道号或拿不到系统接口时返回 null（改按 SDP）。 */
+    /** 按 [channel] 直连用的 socket；要求加密、没给通道号或拿不到系统接口时返回 null（改按 SDP）。 */
     private fun openByChannel(device: BluetoothDevice): BluetoothSocket? {
+        if (secure) return null
         val ch = channel ?: return null
         val method = insecureRfcommMethod
         if (method == null) {
