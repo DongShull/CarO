@@ -44,9 +44,16 @@ object CdcNcm {
      */
     fun receivePlan(deviceInMax: Long?, sdkInt: Int): ReceivePlan {
         val systemMax = if (sdkInt < 28) LEGACY_MAX_BULK_TRANSFER else MAX_NTB16_BLOCK
-        if (deviceInMax == null) return ReceivePlan(systemMax, null)
+        if (deviceInMax == null || (sdkInt < 28 && deviceInMax < MIN_NTB_SIZE)) {
+            return ReceivePlan(systemMax, if (sdkInt < 28) systemMax else null)
+        }
         val device = deviceInMax.coerceIn(MIN_NTB_SIZE.toLong(), MAX_NTB16_BLOCK.toLong()).toInt()
         return if (device > systemMax) ReceivePlan(systemMax, systemMax) else ReceivePlan(device, null)
+    }
+
+    internal fun maxSendSize(deviceOutMax: Long?, sdkInt: Int): Int {
+        val limit = if (sdkInt < 28) LEGACY_MAX_BULK_TRANSFER else MAX_NTB16_BLOCK - 1
+        return (deviceOutMax ?: MIN_NTB_SIZE.toLong()).coerceIn(MIN_NTB_SIZE.toLong(), limit.toLong()).toInt()
     }
 
     /**

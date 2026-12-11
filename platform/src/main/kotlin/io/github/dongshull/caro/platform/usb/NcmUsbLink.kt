@@ -112,10 +112,8 @@ internal class NcmUsbLink private constructor(
                         CdcNcm.REQUEST_TYPE_OUT, CdcNcm.SET_NTB_INPUT_SIZE, 0, control.id,
                         payload, payload.size, CONTROL_TIMEOUT_MS,
                     )
-                    log(
-                        if (n == payload.size) "已把手机的 NTB 上限压到 $size 字节（系统单次传输上限）"
-                        else "压低手机 NTB 上限失败（返回 $n），超过 $size 字节的块会被截断丢弃",
-                    )
+                    if (n != payload.size) throw IOException("无法把手机 NTB 上限限制在 $size 字节（返回 $n）")
+                    log("已把手机的 NTB 上限压到 $size 字节（系统单次传输上限）")
                 }
                 if (!connection.setInterface(dataActive)) throw IOException("数据口切到备用 ${dataActive.alternateSetting} 失败")
                 notification?.let {
@@ -126,10 +124,7 @@ internal class NcmUsbLink private constructor(
                     ?.takeIf { NtbOutLayout.isValid(it.outDivisor, it.outAlignment) }
                     ?.let { NtbOutLayout.of(it.outDivisor, it.outPayloadRemainder, it.outAlignment) }
                     ?: NtbOutLayout.DEFAULT
-                val maxOut = parameters?.ntbOutMaxSize
-                    ?.coerceIn(CdcNcm.MIN_NTB_SIZE.toLong(), 0xFFFFL)
-                    ?.toInt()
-                    ?: CdcNcm.MIN_NTB_SIZE
+                val maxOut = CdcNcm.maxSendSize(parameters?.ntbOutMaxSize, sdkInt)
                 val maxOutDatagrams = when {
                     parameters == null -> 1
                     parameters.outMaxDatagrams == 0 -> MAX_OUT_DATAGRAMS
@@ -155,10 +150,15 @@ internal class NcmUsbLink private constructor(
 
         private fun readNtbParameters(connection: UsbDeviceConnection, controlId: Int, log: (String) -> Unit): NtbParameters? {
             val buffer = ByteArray(CdcNcm.NTB_PARAMETERS_LENGTH)
-            val n = connection.controlTransfer(
-                CdcNcm.REQUEST_TYPE_IN, CdcNcm.GET_NTB_PARAMETERS, 0, controlId,
-                buffer, buffer.size, CONTROL_TIMEOUT_MS,
-            )
+            val n = try {
+                connection.controlTransfer(
+                    CdcNcm.REQUEST_TYPE_IN, CdcNcm.GET_NTB_PARAMETERS, 0, controlId,
+                    buffer, buffer.size, CONTROL_TIMEOUT_MS,
+                )
+            } catch (e: RuntimeException) {
+                log("读 NTB 参数异常（${e.javaClass.simpleName}），用默认值")
+                return null
+            }
             val parameters = try {
                 NtbParameters.parse(buffer, maxOf(n, 0))
             } catch (e: MalformedMessageException) {

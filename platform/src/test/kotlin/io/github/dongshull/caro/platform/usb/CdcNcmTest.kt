@@ -52,8 +52,9 @@ class CdcNcmTest {
         assertEquals(CdcNcm.ReceivePlan(65536, null), CdcNcm.receivePlan(1_000_000, 30))
         // 不合理的小值按规范下限处理。
         assertEquals(CdcNcm.ReceivePlan(2048, null), CdcNcm.receivePlan(100, 30))
-        // 读不到参数：用系统上限，不发设置请求。
-        assertEquals(CdcNcm.ReceivePlan(16384, null), CdcNcm.receivePlan(null, 23))
+        // 读不到参数：用系统上限，老系统必须先发设置请求。
+        assertEquals(CdcNcm.ReceivePlan(16384, 16384), CdcNcm.receivePlan(null, 23))
+        assertEquals(CdcNcm.ReceivePlan(16384, 16384), CdcNcm.receivePlan(0, 27))
         assertEquals(CdcNcm.ReceivePlan(65536, null), CdcNcm.receivePlan(null, 33))
     }
 
@@ -110,5 +111,13 @@ class CdcNcmTest {
         assertFailsWith<IllegalArgumentException> { WiredTimeouts(phoneSwitchMs = 0) }
         assertFailsWith<IllegalArgumentException> { WiredTimeouts(phoneWaitMs = -1) }
         WiredTimeouts(phoneWaitMs = 0, permissionGraceMs = 0)
+    }
+    @Test
+    fun sendSizeRespectsSystemAndNtb16Limits() {
+        assertEquals(16384, CdcNcm.maxSendSize(32768, 27))
+        assertEquals(32768, CdcNcm.maxSendSize(32768, 28))
+        assertEquals(65535, CdcNcm.maxSendSize(65536, 36))
+        assertEquals(3568, CdcNcm.maxSendSize(3568, 23))
+        assertEquals(2048, CdcNcm.maxSendSize(null, 23))
     }
 }
