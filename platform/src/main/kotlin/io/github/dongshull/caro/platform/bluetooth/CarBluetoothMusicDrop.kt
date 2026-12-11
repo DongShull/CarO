@@ -473,14 +473,15 @@ object CarBluetoothMusicDrop {
                 val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
                 @Suppress("DEPRECATION")
                 val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                val deviceAddress = runCatching { device?.address }.getOrNull() ?: return
                 val targetAddress = synchronized(lock) { activeAddress ?: address }
                 // 仅在真正进入 STATE_CONNECTED 时防抖隔离，忽略过渡态 STATE_CONNECTING 抖动。
-                if (CarBluetoothMusicGuard.linkConnected(state, device?.address, targetAddress)) {
+                if (CarBluetoothMusicGuard.linkConnected(state, deviceAddress, targetAddress)) {
                     scheduleDrop(
                         app,
                         owner,
                         epoch,
-                        targetAddress ?: device?.address,
+                        targetAddress ?: deviceAddress,
                         profile,
                         delayMillis = DEBOUNCE_MILLIS,
                         reason = "检测到车机${profile.label}已回连广播",
@@ -493,6 +494,7 @@ object CarBluetoothMusicDrop {
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                // 这两项受系统保护的广播由蓝牙进程发出，非导出 receiver 可能收不到。
                 app.registerReceiver(rec, filter, Context.RECEIVER_EXPORTED)
             } else {
                 @Suppress("DEPRECATION")
