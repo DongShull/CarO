@@ -222,6 +222,26 @@ class UserSpaceStackTest {
     }
 
     @Test
+    fun `上层读满队列后通告窗口重新打开`() {
+        val stack = UserSpaceStack(carIp, UserSpaceStack.Options(receiveBufferBytes = 4))
+        val connection = established(stack)
+        val data = tcpPacket(50000, 8000, 1001, 0, TcpHeader.FLAG_ACK, ByteArray(8))
+        stack.onIpv4Packet(data, 0, data.size, 20)
+        assertEquals(4, connection.availableToRead())
+        val ack = parse(stack.takeOutboundPackets().single()).header
+        assertEquals(0, ack.window)
+        assertEquals(1005, ack.ack)
+
+        assertEquals(2, connection.read(ByteArray(2)))
+        assertEquals(20L, stack.nextTimeoutMillis())
+        stack.onTick(21)
+        assertEquals(2, parse(stack.takeOutboundPackets().single()).header.window)
+        assertEquals(2, connection.takeInbound().single().size)
+        stack.onTick(22)
+        assertEquals(4, parse(stack.takeOutboundPackets().single()).header.window)
+    }
+
+    @Test
     fun `收到的数据会回 ACK`() {
         val stack = newStack()
         established(stack)

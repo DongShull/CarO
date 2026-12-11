@@ -376,10 +376,7 @@ class UserSpaceStack(
 
     /** 这条连接该通告的接收窗口。 */
     private fun receiveWindowFor(tuple: TcpTuple): Int {
-        val connection = connections[tuple] ?: return options.receiveBufferBytes
-        // 通告剩余空间：缓冲总大小减去已收到未取走的数据。
-        val used = connection.bufferedForWindow()
-        return (options.receiveBufferBytes - used).coerceIn(0, 65535)
+        return connections[tuple]?.receiveWindow() ?: options.receiveBufferBytes.coerceIn(0, 65535)
     }
 
     /** 发一个 RST。 */

@@ -129,7 +129,10 @@ class TcpConnection(
     private var closeRequested = false
 
     private val out = ArrayList<OutgoingSegment>()
-    private val inbound = ArrayList<ByteArray>()
+    private val inbound = ArrayDeque<ByteArray>()
+    private var inboundBytes = 0
+    private var inboundOffset = 0
+    private var windowUpdatePending = false
 
     var finished = false
         private set
@@ -148,7 +151,9 @@ class TcpConnection(
     internal var queuedForAccept = false
 
     /** 接收缓冲里已收到但还没被取走的字节数，用于计算通告窗口。 */
-    fun bufferedForWindow(): Int = receiveBuffer.bufferedBytes()
+    fun bufferedForWindow(): Int = inboundBytes + receiveBuffer.bufferedBytes()
+
+    internal fun receiveWindow(): Int = (options.receiveBufferBytes - bufferedForWindow()).coerceIn(0, 65535)
 
     /** 对端是否已发来 FIN。 */
     val peerFinReceived: Boolean get() = state == TcpState.CLOSE_WAIT || state == TcpState.LAST_ACK ||
@@ -187,30 +192,28 @@ class TcpConnection(
         return accepted
     }
 
-    /**
-     * 上层读数据，返回读到的字节数（0 表示暂时没有）。
-     *
-     * 数据在 [deliverToApp] 时已经从接收缓冲搬进 [inbound] 队列，所以这里消费的是那个队列，
-     * **不能再去 receiveBuffer 取**——那里已经被取空了。
-     */
+    /** 上层读数据，返回读到的字节数（0 表示暂时没有）。 */
     fun read(out: ByteArray): Int {
+        val previousWindow = receiveWindow()
         var written = 0
         while (written < out.size && inbound.isNotEmpty()) {
-            val head = inbound[0]
-            val count = minOf(head.size, out.size - written)
-            System.arraycopy(head, 0, out, written, count)
+            val head = inbound.first()
+            val count = minOf(head.size - inboundOffset, out.size - written)
+            System.arraycopy(head, inboundOffset, out, written, count)
             written += count
-            if (count == head.size) {
-                inbound.removeAt(0)
-            } else {
-                inbound[0] = head.copyOfRange(count, head.size)
+            inboundOffset += count
+            if (inboundOffset == head.size) {
+                inbound.removeFirst()
+                inboundOffset = 0
             }
         }
+        inboundBytes -= written
+        windowUpdatePending = windowUpdatePending || receiveWindow() > previousWindow
         return written
     }
 
-    /** 还有多少已收到但没被上层取走的字节（接收缓冲 + 已交付队列）。 */
-    fun availableToRead(): Int = Seq.minus(receiveBuffer.rcvNxt, receiveBuffer.delivered)
+    /** 还有多少连续数据可以交给上层。 */
+    fun availableToRead(): Int = inboundBytes
 
     /**
      * 上层关闭写方向（发 FIN）。之后本机不再发数据，但仍可读。
@@ -227,6 +230,8 @@ class TcpConnection(
 
     /** 上层取走待发出的段。 */
     fun takeOutgoing(): List<OutgoingSegment> {
+        if (windowUpdatePending && !finished && out.none { it.flags and FLAG_ACK != 0 }) emitAck()
+        windowUpdatePending = false
         if (out.isEmpty()) return emptyList()
         val copy = ArrayList(out)
         out.clear()
@@ -237,7 +242,12 @@ class TcpConnection(
     fun takeInbound(): List<ByteArray> {
         if (inbound.isEmpty()) return emptyList()
         val copy = ArrayList(inbound)
+        if (inboundOffset > 0) copy[0] = copy[0].copyOfRange(inboundOffset, copy[0].size)
+        val previousWindow = receiveWindow()
         inbound.clear()
+        inboundBytes = 0
+        inboundOffset = 0
+        windowUpdatePending = windowUpdatePending || receiveWindow() > previousWindow
         return copy
     }
 
@@ -351,7 +361,9 @@ class TcpConnection(
     private fun handleData(
         header: TcpHeader, segment: ByteArray, payloadOffset: Int, payloadLength: Int, now: Long,
     ) {
-        val advanced = receiveBuffer.receive(header.seq, segment, payloadOffset, payloadLength)
+        val skip = Seq.minus(receiveBuffer.rcvNxt, header.seq).coerceIn(0, payloadLength)
+        val length = minOf(payloadLength - skip, receiveWindow() - Seq.minus(header.seq + skip, receiveBuffer.rcvNxt))
+        val advanced = receiveBuffer.receive(header.seq + skip, segment, payloadOffset + skip, length)
         if (advanced > 0) deliverToApp()
         // 无论有没有新数据都要回 ACK：乱序段要让对方知道我们期望的序号，重复段也要回应。
         emitAck()
@@ -364,7 +376,10 @@ class TcpConnection(
         if (available <= 0) return
         val chunk = ByteArray(available)
         val count = receiveBuffer.drain(chunk, 0, chunk.size)
-        if (count > 0) inbound.add(if (count == chunk.size) chunk else chunk.copyOf(count))
+        if (count > 0) {
+            inbound.addLast(if (count == chunk.size) chunk else chunk.copyOf(count))
+            inboundBytes += count
+        }
     }
 
     /** 处理 FIN。 */
@@ -518,6 +533,7 @@ class TcpConnection(
     /** 下次该被调用的时间（重传、TIME_WAIT 到期）。 */
     fun nextTimeoutMillis(): Long? {
         if (finished) return null
+        if (windowUpdatePending) return lastReceiveAtMillis
         val candidates = ArrayList<Long>(2)
         retransmitAtMillis?.let { candidates.add(it) }
         if (state == TcpState.TIME_WAIT) candidates.add(timeWaitUntilMillis)
