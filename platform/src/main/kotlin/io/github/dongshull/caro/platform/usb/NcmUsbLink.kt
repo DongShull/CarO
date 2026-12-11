@@ -9,6 +9,7 @@ import android.os.SystemClock
 import io.github.dongshull.caro.core.common.MalformedMessageException
 import io.github.dongshull.caro.platform.net.NtbOutLayout
 import io.github.dongshull.caro.platform.net.NtbPort
+import io.github.dongshull.caro.platform.net.NtbPortError
 import java.io.Closeable
 import java.io.IOException
 
@@ -33,20 +34,39 @@ internal class NcmUsbLink private constructor(
     override val maxOutDatagrams: Int,
     /** 手机报的 NTB 参数；取不到时为 null（用了默认值）。 */
     val parameters: NtbParameters?,
-) : NtbPort, Closeable {
+) : NtbPort, NtbPortError, Closeable {
 
     private var closed = false
 
+    override var lastError: String? = null
+        private set
+
+    @Synchronized
+    override fun reclaim(): Boolean {
+        if (closed) return false
+        return try {
+            connection.claimInterface(controlInterface, true) &&
+                connection.claimInterface(dataInterface, true) &&
+                connection.setInterface(dataInterface)
+        } catch (e: RuntimeException) {
+            false
+        }
+    }
+
     override fun receive(buffer: ByteArray, timeoutMs: Int): Int {
+        lastError = null
         val startedAt = SystemClock.elapsedRealtime()
         val n = try {
             connection.bulkTransfer(bulkIn, buffer, minOf(receiveSize, buffer.size), timeoutMs)
         } catch (e: RuntimeException) {
+            lastError = e.javaClass.simpleName
             return -1
         }
         if (n >= 0) return n
         // bulkTransfer 超时和出错都返回 -1，只能看耗时区分：设备拔掉、权限没了时会立刻返回。
-        return if (SystemClock.elapsedRealtime() - startedAt >= timeoutMs / 2) 0 else -1
+        if (SystemClock.elapsedRealtime() - startedAt >= timeoutMs / 2) return 0
+        lastError = "bulk-IN 返回 $n"
+        return -1
     }
 
     override fun send(buffer: ByteArray, length: Int, timeoutMs: Int): Boolean = try {

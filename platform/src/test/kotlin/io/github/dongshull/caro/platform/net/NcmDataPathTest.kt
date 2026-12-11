@@ -236,6 +236,43 @@ class NcmDataPathTest {
     }
 
     @Test
+    fun reclaimRecoversUsbReads() {
+        port.broken = true
+        val recoverable = object : NtbPort by port, NtbPortError {
+            override val lastError = "USB 接口被占用"
+
+            override fun reclaim(): Boolean {
+                port.broken = false
+                return true
+            }
+        }
+        path = NcmDataPath(recoverable, tunnel, EthernetEndpoint(CAR_IP), events, timing)
+        path.start()
+        port.incoming.add(ntbOf(TestFrames.arpRequest(PHONE_MAC, PHONE_IP, CAR_IP)))
+        port.sent.next()
+        assertTrue(events.milestones.contains(NcmDataPath.Milestone.USB_INTERFACE_RECLAIMED))
+        assertNull(events.linkDown.poll())
+    }
+
+    @Test
+    fun repeatedReadFailuresExhaustReclaimBudgetEvenAfterSuccessfulClaims() {
+        port.broken = true
+        var attempts = 0
+        val recoverable = object : NtbPort by port, NtbPortError {
+            override val lastError = "USB 读失败"
+
+            override fun reclaim(): Boolean {
+                attempts++
+                return true
+            }
+        }
+        path = NcmDataPath(recoverable, tunnel, EthernetEndpoint(CAR_IP), events, timing)
+        path.start()
+        assertEquals(NcmDataPath.LinkDown.USB_LINK_LOST, events.linkDown.next())
+        assertEquals(3, attempts)
+    }
+
+    @Test
     fun closedTunnelBringsTheLinkDown() {
         path.start()
         tunnel.closedByPeer = true

@@ -266,6 +266,8 @@ class NcmDataPath(
         } catch (_: Throwable) {
             // 单元测试或受限环境下拿不到优先级时照常运行。
         }
+        val recoverable = port as? NtbPortError
+        var reclaimAttempts = 0
         var consecutiveErrors = 0
         try {
             while (running.get()) {
@@ -277,15 +279,24 @@ class NcmDataPath(
                 val n = port.receive(slot.buffer, timing.receiveTimeoutMs)
                 if (n < 0) {
                     rxFree.offer(slot)
-                    usbReceiveErrors.incrementAndGet()
+                    if (usbReceiveErrors.incrementAndGet() == 1L) {
+                        milestone(Milestone.FIRST_USB_READ_ERROR, recoverable?.lastError.orEmpty())
+                    }
                     if (++consecutiveErrors >= timing.maxConsecutiveErrors) {
-                        linkDown(LinkDown.USB_LINK_LOST)
-                        return
+                        if (recoverable == null || reclaimAttempts >= MAX_RECLAIM_ATTEMPTS) {
+                            linkDown(LinkDown.USB_LINK_LOST)
+                            return
+                        }
+                        reclaimAttempts++
+                        val reclaimed = synchronized(sendLock) { running.get() && recoverable.reclaim() }
+                        if (reclaimed) milestone(Milestone.USB_INTERFACE_RECLAIMED, "第 $reclaimAttempts 次尝试")
+                        consecutiveErrors = 0
                     }
                     Thread.sleep(timing.errorBackoffMs)
                     continue
                 }
                 consecutiveErrors = 0
+                reclaimAttempts = 0
                 if (n == 0) {
                     rxFree.offer(slot)
                     continue
@@ -573,6 +584,7 @@ class NcmDataPath(
 
         /** 收方向线程自己发出的帧（ARP 应答）的上限。 */
         private const val MAX_REPLY_FRAME = Ethernet.HEADER_LENGTH + Arp.LENGTH
+        private const val MAX_RECLAIM_ATTEMPTS = 3
         private const val RX_POOL_SIZE = 4
         private const val MAX_TX_BATCH = 8
         private const val MIN_BATCH_BLOCK_BYTES = 2048
