@@ -514,23 +514,27 @@ internal fun BridgeHero(
             contentAlignment = Alignment.Center,
         ) {
             if (effectsEnabled && spec.ambientAlpha > 0f) {
-                val glow1 = Palette.BridgeGlow.copy(alpha = Palette.BridgeGlow.alpha * spec.ambientAlpha)
-                val glow2 = Palette.BridgeGlowSecondary.copy(alpha = Palette.BridgeGlowSecondary.alpha * spec.ambientAlpha)
+                val glow1 = Palette.BridgeGlow.copy(alpha = Palette.BridgeGlow.alpha * spec.ambientAlpha * 0.85f)
                 Canvas(Modifier.matchParentSize()) {
-                    drawRect(
-                        Brush.radialGradient(
-                            colors = listOf(glow1, Color.Transparent),
-                            center = Offset(size.width * 0.50f, size.height * 0.44f),
-                            radius = (size.width * 0.48f).coerceAtLeast(1f),
-                        ),
-                    )
-                    drawRect(
-                        Brush.radialGradient(
-                            colors = listOf(glow2, Color.Transparent),
-                            center = Offset(size.width * 0.86f, size.height * 0.14f),
-                            radius = (size.width * 0.32f).coerceAtLeast(1f),
-                        ),
-                    )
+                    // 椭圆形等比衰减光晕：半径严格收敛在组件宽高以内，避免边界出现矩形切痕。
+                    val rx = (size.width * 0.44f).coerceAtLeast(1f)
+                    val ry = (size.height * 0.46f).coerceAtLeast(1f)
+                    val cx = size.width * 0.50f
+                    val cy = size.height * 0.50f
+                    withTransform({
+                        translate(cx, cy)
+                        scale(1f, ry / rx, pivot = Offset.Zero)
+                    }) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(glow1, glow1.copy(alpha = glow1.alpha * 0.35f), Color.Transparent),
+                                center = Offset.Zero,
+                                radius = rx,
+                            ),
+                            radius = rx,
+                            center = Offset.Zero,
+                        )
+                    }
                 }
             }
 
@@ -957,6 +961,7 @@ private fun SuspensionBridgeCanvas(
     val onAccentColor = Palette.OnAccent
     val nodeIdleColor = Palette.BridgeNodeIdle
     val nodeIdleBorder = Palette.BridgeDeviceLine
+    val labelBackdrop = Palette.Card.copy(alpha = 0.78f)
 
     val cablePath = remember { Path() }
     val deckPath = remember { Path() }
@@ -1179,7 +1184,7 @@ private fun SuspensionBridgeCanvas(
         }
 
         // 2. 双向车道文案（在屏幕坐标下绘制，字号保持锐利不失真）
-        val upAnchor = toScreen(320f, if (spec.showStages) 124f else 138f)
+        val upAnchor = toScreen(320f, if (spec.showStages) 106f else 138f)
         drawText(
             textLayoutResult = laneUpLayout,
             color = laneUpColor.copy(alpha = spec.laneLabelAlpha),
@@ -1267,7 +1272,7 @@ private fun SuspensionBridgeCanvas(
                     ),
                 )
 
-                // 节点上方阶段标签（边缘自动安全防裁切）
+                // 节点上方阶段标签（边缘自动安全防裁切，柔底确保横跨塔柱时清晰可读）
                 val labelLayout = stageLabelLayouts[idx]
                 val labelPos = toScreen(anchor.x, anchor.labelY)
                 val labelColor = when (status) {
@@ -1275,9 +1280,17 @@ private fun SuspensionBridgeCanvas(
                     BridgeStageStatus.DONE -> mutedColor
                     BridgeStageStatus.PENDING -> faintColor
                 }
+                val padH = 4.dp.toPx()
+                val padV = 1.5.dp.toPx()
                 val labelX = (labelPos.x - labelLayout.size.width * 0.5f)
-                    .coerceIn(2f, (size.width - labelLayout.size.width - 2f).coerceAtLeast(2f))
-                val labelY = (center.y - nodeRadius - labelLayout.size.height - 4.dp.toPx()).coerceAtLeast(2f)
+                    .coerceIn(padH + 1f, (size.width - labelLayout.size.width - padH - 1f).coerceAtLeast(padH + 1f))
+                val labelY = (center.y - nodeRadius - labelLayout.size.height - 5.dp.toPx()).coerceAtLeast(padV + 1f)
+                drawRoundRect(
+                    color = labelBackdrop,
+                    topLeft = Offset(labelX - padH, labelY - padV),
+                    size = Size(labelLayout.size.width + padH * 2f, labelLayout.size.height + padV * 2f),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                )
                 drawText(
                     textLayoutResult = labelLayout,
                     color = labelColor,

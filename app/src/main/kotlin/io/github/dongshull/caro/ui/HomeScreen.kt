@@ -242,11 +242,12 @@ internal fun HomeScreen(
                             )
                         }
                         if (dualPane) {
+                            val primaryWeight = if (uiScale.tier == ScreenTier.COMPACT_CAR) 1.58f else 1.68f
                             Row(
                                 Modifier.fillMaxWidth().height(paneHeight),
                                 horizontalArrangement = Arrangement.spacedBy(gap),
                             ) {
-                                primaryCard(Modifier.weight(1.72f).fillMaxHeight())
+                                primaryCard(Modifier.weight(primaryWeight).fillMaxHeight())
                                 controlDock(Modifier.weight(1f).fillMaxHeight())
                             }
                         } else {

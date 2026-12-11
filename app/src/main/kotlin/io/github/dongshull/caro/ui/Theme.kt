@@ -134,8 +134,8 @@ private object ThemeTokens {
     val LightBridgeStroke = Color(0xFF55637A)
     val DarkBridgeNodeIdle = Color(0xFF232B3C)
     val LightBridgeNodeIdle = Color(0xFFE2E8F0)
-    val DarkBridgeScrim = Color(0xD90E1422)
-    val LightBridgeScrim = Color(0xF0FFFFFF)
+    val DarkBridgeScrim = Color(0xEB0E1422)
+    val LightBridgeScrim = Color(0xF7FFFFFF)
 
     // 边框与半透明发丝基色
     val DarkHairline = PureWhite
