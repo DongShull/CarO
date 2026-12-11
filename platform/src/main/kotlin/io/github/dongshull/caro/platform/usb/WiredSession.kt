@@ -99,8 +99,7 @@ class WiredSession(
     private var onGranted: ((UsbDevice) -> Unit)? = null
     private var carInfoSent = false
 
-    /** 发 carInfo 时已经存在的 USB 网卡设备，不是这次切过来的，不去碰。 */
-    private var staleNcm: Set<String> = emptySet()
+    private var ncmSwitch: NcmSwitch? = null
     private var receiverRegistered = false
     private var vpnTunnel: VpnTunnel? = null
     private var usbLink: NcmUsbLink? = null
@@ -218,14 +217,9 @@ class WiredSession(
                 else pollPermission(usb, device)
             }
             Phase.WAIT_NCM -> {
-                var found: UsbDevice? = null
-                for (device in deviceMap.values) {
-                    if (device.deviceName !in staleNcm && UsbDescriber.phoneMode(device) == PhoneUsbMode.NCM) {
-                        found = device
-                        break
-                    }
-                }
-                if (found != null) onNcmDevice(found)
+                val path = ncmSwitch?.candidate(deviceMap.mapValues { UsbDescriber.describe(it.value) },
+                    SystemClock.uptimeMillis()) ?: return
+                deviceMap[path]?.let { onNcmDevice(it) }
             }
             Phase.PERMISSION_NCM, Phase.CONNECTED -> {
                 val device = deviceMap[target]
@@ -255,7 +249,12 @@ class WiredSession(
     private fun sendCarInfo(device: UsbDevice) {
         val usb = usbManager ?: return
         setState(WiredState.SendingCarInfo)
-        staleNcm = ncmDeviceNames(usb)
+        ncmSwitch = NcmSwitch(
+            device.deviceName,
+            UsbDescriber.describe(device),
+            usb.deviceList.mapValues { UsbDescriber.describe(it.value) },
+            FAST_POLL_INTERVAL_MS,
+        )
         val expected = config.carInfo.size
         var result = 0
         for (attempt in 1..CAR_INFO_ATTEMPTS) {
@@ -461,16 +460,19 @@ class WiredSession(
     }
 
     private fun onDetached(device: UsbDevice) {
+        if (phase == Phase.WAIT_NCM) {
+            ncmSwitch?.detached(device.deviceName, UsbDescriber.describe(device))
+            scanDevices()
+            return
+        }
         if (device.deviceName != target) {
             if (phase == Phase.WAIT_PHONE) scanDevices()
             return
         }
         when (phase) {
             Phase.PERMISSION_PHONE -> backToWaitPhone("授权前手机被拔掉")
-            // 手机切成 USB 网卡时，普通状态的设备会先断开、约 1.5 秒后网卡设备出现（实测），这是预期的。
-            Phase.WAIT_NCM -> log("普通状态的手机已断开，等 USB 网卡出现")
             Phase.PERMISSION_NCM, Phase.CONNECTED -> end(WiredEndReason.PHONE_UNPLUGGED)
-            Phase.IDLE, Phase.WAIT_PHONE, Phase.ENDED -> Unit
+            Phase.IDLE, Phase.WAIT_PHONE, Phase.WAIT_NCM, Phase.ENDED -> Unit
         }
     }
 
@@ -613,12 +615,6 @@ class WiredSession(
         usb.deviceList.containsKey(device.deviceName)
     } catch (e: RuntimeException) {
         false
-    }
-
-    private fun ncmDeviceNames(usb: UsbManager): Set<String> = try {
-        usb.deviceList.values.filter { UsbDescriber.phoneMode(it) == PhoneUsbMode.NCM }.map { it.deviceName }.toSet()
-    } catch (e: RuntimeException) {
-        emptySet()
     }
 
     private fun log(message: String) {
