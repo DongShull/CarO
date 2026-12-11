@@ -61,11 +61,13 @@ class SessionChannelTest {
         assertIs<DmsdpAction.OpenControlListener>(
             session.feed(DmsdpChannel.SESSION, request.copyOfRange(5, request.size)).only<DmsdpAction>(),
         )
-        // 端口就绪前又来一次协商：不重复要求开监听，就绪后两次都应答。
-        assertTrue(session.feed(DmsdpChannel.SESSION, request).isEmpty())
-        val replies = session.controlListenerReady(40001).sends(DmsdpChannel.SESSION)
-        assertEquals(2, replies.size)
-        replies.forEach { assertEquals(CrossVectors.SESSION_NEG_REPLY_40001, it.toHex()) }
+        // 端口就绪前重复协商：只请求一次监听，就绪时合并回复。
+        repeat(1_000) {
+            assertTrue(session.feed(DmsdpChannel.SESSION, request).isEmpty())
+        }
+        val reply = session.controlListenerReady(40001).only<DmsdpAction.Send>()
+        assertEquals(CrossVectors.SESSION_NEG_REPLY_40001, reply.bytes.toHex())
+        assertTrue(session.controlListenerReady(40001).isEmpty())
         // 之后的重复协商直接用同一端口应答。
         val again = session.feed(DmsdpChannel.SESSION, request).only<DmsdpAction.Send>()
         assertEquals(CrossVectors.SESSION_NEG_REPLY_40001, again.bytes.toHex())

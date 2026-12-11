@@ -76,7 +76,7 @@ class DmsdpSession(
 
     private val sessionDecoder = SessionFrameDecoder()
     private var controlPort = 0
-    private var pendingNegotiations = 0
+    private var negotiationReplyPending = false
     private var listenerRequested = false
 
     private val controlDecoder = ControlFrameDecoder()
@@ -145,8 +145,10 @@ class DmsdpSession(
         check(controlPort == 0 || controlPort == port) { "控制监听端口不能更换" }
         controlPort = port
         val out = Outputs()
-        repeat(pendingNegotiations) { out.send(DmsdpChannel.SESSION, SessionFrames.negotiationReply(port)) }
-        pendingNegotiations = 0
+        if (negotiationReplyPending) {
+            out.send(DmsdpChannel.SESSION, SessionFrames.negotiationReply(port))
+            negotiationReplyPending = false
+        }
         return out.list
     }
 
@@ -388,7 +390,7 @@ class DmsdpSession(
             if (controlPort != 0) {
                 out.send(DmsdpChannel.SESSION, SessionFrames.negotiationReply(controlPort))
             } else {
-                pendingNegotiations++
+                negotiationReplyPending = true
                 if (!listenerRequested) {
                     listenerRequested = true
                     out.add(DmsdpAction.OpenControlListener)
