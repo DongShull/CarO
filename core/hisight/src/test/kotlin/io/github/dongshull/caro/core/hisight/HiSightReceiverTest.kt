@@ -496,6 +496,7 @@ class HiSightReceiverTest {
         // 2. 断流恢复（发送 his_idr_request + PLAY，CSeq 6、7）
         val rec = s.requestRecovery(3000L)
         assertEquals(listOf("SET_PARAMETER * RTSP/1.0#6", "PLAY * RTSP/1.0#7"), phone.read(rec))
+        assertTrue(s.requestRecovery(3100L).isEmpty(), "已有待应答恢复请求时不重复发送")
         val recNonStd = s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 6\r\n\r\n{}"))
         assertTrue(recNonStd.none { it is HiSightOutput.Ended })
         assertTrue(recNonStd.filterIsInstance<HiSightOutput.Note>().any { "RECOVER_IDR" in it.text })
@@ -511,6 +512,32 @@ class HiSightReceiverTest {
         assertTrue("width 640" in brPlain && "height 480" in brPlain && "fps 30" in brPlain, brPlain)
         assertTrue(s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 8\r\n\r\n")).none { it is HiSightOutput.Ended })
 
+        s.shutdown()
+    }
+    @Test
+    fun lateEvictedAdvisoryRepliesAreIgnoredEvenAfterPendingRepliesDrain() {
+        val phone = Phone()
+        val s = session(HiSightConfig(640, 480, 640, 480, 30, 160, bitrate = 9_000_000))
+        negotiate(s, phone, "RTP/AVP/TCP;unicast;server_port=5000")
+        assertEquals(listOf("PLAY * RTSP/1.0#4"), phone.read(s.onVideoConnected()))
+        assertEquals(listOf(HiSightOutput.PlayAccepted), s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 4\r\n\r\n")))
+
+        repeat(19) { index ->
+            phone.read(s.requestBitrate(5_000_000 + index * 100_000, 2000L + index))
+        }
+        for (cseq in 8..23) {
+            assertTrue(s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: $cseq\r\n\r\n")).isEmpty())
+        }
+
+        val lateReplies = listOf(
+            "RTSP/1.0 200 OK\r\nCSeq: 5\r\n\r\n",
+            "RTSP/1.0 400 Bad Request\r\nCSeq: 6\r\nContent-Length: 2\r\n\r\n{}",
+            "RTSP/1.0 200 OK\r\nCSeq: 7\r\n\r\n{}",
+        )
+        for (reply in lateReplies) {
+            assertTrue(s.feed(phone.frame(reply)).single() is HiSightOutput.Note)
+        }
+        assertEquals(listOf("OPTIONS * RTSP/1.0#24"), phone.read(s.keepAlive(3000L)))
         s.shutdown()
     }
 }

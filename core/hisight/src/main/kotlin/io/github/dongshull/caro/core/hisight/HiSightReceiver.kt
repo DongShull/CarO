@@ -67,6 +67,7 @@ class HiSightReceiver(
     private val pending = HashMap<Int, String>()
     /** 车机在投屏期间发出的可选/建议性请求（保活、关键帧恢复、纯码率提示）：对端返回非 200 或带正文时不判协议错误。 */
     private val advisoryPending = LinkedHashMap<Int, String>()
+    private var advisoryEvictedUpTo = 0
     private val carryOver = ArrayList<HiSightOutput>()
     private var started = false
     private var cryptoReady = false
@@ -268,17 +269,19 @@ class HiSightReceiver(
         synchronized(controlLock) {
             if (!isStreamingReadyLocked()) return emptyList()
             val out = ArrayList<HiSightOutput>(3)
-            val idrCseq = nextCseq()
-            recordAdvisoryLocked(idrCseq, RECOVER_IDR)
-            out += sendControl(
-                RtspTemplates.setParameter(idrCseq, date(wallClockMillis), "his_idr_request: true\r\n"),
-            )
+            if (RECOVER_IDR !in advisoryPending.values) {
+                val idrCseq = nextCseq()
+                recordAdvisoryLocked(idrCseq, RECOVER_IDR)
+                out += sendControl(
+                    RtspTemplates.setParameter(idrCseq, date(wallClockMillis), "his_idr_request: true\r\n"),
+                )
+            }
             if (RECOVER_PLAY !in advisoryPending.values) {
                 val playCseq = nextCseq()
                 recordAdvisoryLocked(playCseq, RECOVER_PLAY)
                 out += sendControl(RtspTemplates.play(playCseq))
             }
-            out += HiSightOutput.Note("投屏流输入中断或需同步关键帧，已发送 HiSight 关键帧与续流保活请求")
+            if (out.isNotEmpty()) out += HiSightOutput.Note("投屏流输入中断或需同步关键帧，已发送 HiSight 恢复请求")
             return out
         }
     }
@@ -343,6 +346,10 @@ class HiSightReceiver(
             if (message.firstLine != "RTSP/1.0 200 OK") {
                 out += HiSightOutput.Note("手机对车机主动请求 $advisory 返回 ${visible(message.firstLine)}，忽略并继续投屏")
             }
+            return
+        }
+        if (isEvictedAdvisory(message.cseq)) {
+            out += HiSightOutput.Note("手机迟回已淘汰的车机主动请求（CSeq=${message.cseq}），已忽略并继续投屏")
             return
         }
         if (message.firstLine != "RTSP/1.0 200 OK" || message.body.isNotEmpty()) {
@@ -576,12 +583,15 @@ class HiSightReceiver(
         error: MalformedMessageException,
         out: MutableList<HiSightOutput>,
     ): Boolean {
-        if (!playAccepted || advisoryPending.isEmpty() || pending.isNotEmpty()) return false
+        if (!playAccepted || pending.isNotEmpty()) return false
         val text = String(plain, Charsets.ISO_8859_1)
         if (!text.startsWith("RTSP/1.0 ")) return false
         val cseq = extractLooseCseq(text)
         val kind = if (cseq != null) advisoryPending.remove(cseq) else null
-        if (cseq != null && kind == null) return false
+        if (kind == null) {
+            if (cseq == null && advisoryPending.isEmpty()) return false
+            if (cseq != null && !isEvictedAdvisory(cseq)) return false
+        }
         val label = kind ?: "车机主动请求"
         out += HiSightOutput.Note("手机对 $label 的 RTSP 应答格式非标准（${error.message}），已忽略并继续投屏")
         return true
@@ -603,11 +613,15 @@ class HiSightReceiver(
     private fun isStreamingReadyLocked(): Boolean =
         cryptoReady && playAccepted && !ended && !failed && !controlEof
 
+    private fun isEvictedAdvisory(cseq: Int): Boolean =
+        cseq > 0 && cseq <= advisoryEvictedUpTo && cseq !in pending
+
     private fun recordAdvisoryLocked(cseq: Int, kind: String) {
         advisoryPending[cseq] = kind
         while (advisoryPending.size > MAX_ADVISORY_PENDING) {
             val oldest = advisoryPending.keys.firstOrNull() ?: break
             advisoryPending.remove(oldest)
+            advisoryEvictedUpTo = maxOf(advisoryEvictedUpTo, oldest)
         }
     }
 
