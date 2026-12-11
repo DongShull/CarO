@@ -1,7 +1,6 @@
 package com.shilapi.xcertplay.airplay
 
 import java.io.Closeable
-import java.io.InputStream
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -10,7 +9,6 @@ import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Receive-only iAP2-over-CarPlay DataStream tunnel (stream type 130).
@@ -31,19 +29,21 @@ class IapTunnel(
     }
 
     private val closed = AtomicBoolean(false)
-    private val readCounter = AtomicLong(0)
+    private val peerAccepted = AtomicBoolean(false)
+    private val stateLock = Any()
     private val bindAddress =
         if (bindAddress is Inet4Address) InetAddress.getByName("0.0.0.0") else bindAddress
     private val servers = mutableListOf<ServerSocket>()
-    private var socket: Socket? = null
+    private val activeSockets = HashSet<Socket>()
     private val threads = mutableListOf<Thread>()
     private val peerConnected = CountDownLatch(1)
     @Volatile private var listener: Listener = object : Listener {}
 
     fun listen(listener: Listener): Int {
+        check(!closed.get()) { "IapTunnel is closed" }
         this.listener = listener
         val bound = bindAny()
-        servers += bound
+        val boundServers = mutableListOf(bound)
         listener.onDebug("AirPlay iAP tunnel listener bound=${bound.localSocketAddress}")
         val secondaryAddress = if (bindAddress is java.net.Inet6Address) {
             InetAddress.getByName("0.0.0.0")
@@ -56,11 +56,11 @@ class IapTunnel(
                 reuseAddress = true
                 bind(InetSocketAddress(secondaryAddress, bound.localPort))
             }
-        }.onSuccess { secondary ->
-            servers += secondary
+        }.onSuccess { secondaryServer ->
+            boundServers += secondaryServer
             listener.onDebug(
                 "AirPlay iAP tunnel secondary listener bound=" +
-                    "${secondary.localSocketAddress}",
+                    "${secondaryServer.localSocketAddress}",
             )
         }.onFailure { error ->
             safeClose(secondary)
@@ -69,12 +69,19 @@ class IapTunnel(
                     "$secondaryAddress port=${bound.localPort}: ${error.message}",
             )
         }
-        servers.forEach { server ->
-            threads += Thread({ accept(server) }, "airplay-iap-tunnel").apply {
-                isDaemon = true
-                start()
+        val spawned = synchronized(stateLock) {
+            if (closed.get()) {
+                boundServers.forEach(::safeClose)
+                return bound.localPort
+            }
+            servers.addAll(boundServers)
+            boundServers.map { server ->
+                Thread({ accept(server) }, "airplay-iap-tunnel").apply {
+                    isDaemon = true
+                }.also { threads.add(it) }
             }
         }
+        spawned.forEach(Thread::start)
         return bound.localPort
     }
 
@@ -86,11 +93,20 @@ class IapTunnel(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        safeClose(socket)
-        servers.toList().forEach(::safeClose)
-        servers.clear()
-        threads.toList().forEach(Thread::interrupt)
-        threads.clear()
+        val socketsToClose: List<Socket>
+        val serversToClose: List<ServerSocket>
+        val threadsToInterrupt: List<Thread>
+        synchronized(stateLock) {
+            socketsToClose = activeSockets.toList()
+            activeSockets.clear()
+            serversToClose = servers.toList()
+            servers.clear()
+            threadsToInterrupt = threads.toList()
+            threads.clear()
+        }
+        socketsToClose.forEach(::safeClose)
+        serversToClose.forEach(::safeClose)
+        threadsToInterrupt.forEach(Thread::interrupt)
         peerConnected.countDown()
     }
 
@@ -109,32 +125,59 @@ class IapTunnel(
         listener.onDebug(
             "AirPlay iAP tunnel accepting local=${bound.localSocketAddress}",
         )
-        while (!closed.get()) {
-            val accepted = try {
+        val accepted = acceptPeer(bound) ?: return
+        listener.onOpen(accepted.remoteSocketAddress?.toString())
+        run(accepted)
+    }
+
+    private fun acceptPeer(bound: ServerSocket): Socket? {
+        while (!closed.get() && !peerAccepted.get()) {
+            val candidate = try {
                 bound.accept()
             } catch (error: Exception) {
-                if (!closed.get()) listener.onClosed(error)
-                return
+                if (!closed.get() && !peerAccepted.get()) listener.onClosed(error)
+                return null
             }
             if (closed.get()) {
-                safeClose(accepted)
-                return
+                safeClose(candidate)
+                return null
             }
-            if (accepted.inetAddress != expectedPeer) {
-                safeClose(accepted)
+            if (candidate.inetAddress != expectedPeer) {
+                safeClose(candidate)
                 listener.onDebug("AirPlay iAP tunnel rejected sender outside the control session")
                 continue
             }
-            accepted.setSoLinger(true, 0)
-            socket = accepted
-            readCounter.set(0)
+            if (!peerAccepted.compareAndSet(false, true)) {
+                safeClose(candidate)
+                listener.onDebug("AirPlay iAP tunnel rejected extra connection after peer accepted")
+                return null
+            }
+            val serversToClose: List<ServerSocket>
+            val alreadyClosed = synchronized(stateLock) {
+                if (closed.get()) {
+                    serversToClose = emptyList()
+                    true
+                } else {
+                    activeSockets.add(candidate)
+                    serversToClose = servers.toList()
+                    servers.clear()
+                    false
+                }
+            }
+            if (alreadyClosed) {
+                safeClose(candidate)
+                return null
+            }
+            serversToClose.forEach(::safeClose)
+            runCatching { candidate.setSoLinger(true, 0) }
             peerConnected.countDown()
-            listener.onOpen(accepted.remoteSocketAddress?.toString())
-            run(accepted)
+            return candidate
         }
+        return null
     }
 
     private fun run(sock: Socket) {
+        var readCounter = 0L
         var ciphertext = ByteArray(0)
         var plaintext = ByteArray(0)
         var failure: Throwable? = null
@@ -153,23 +196,31 @@ class IapTunnel(
                     listener.onDebug("AirPlay iAP tunnel received data")
                 }
                 ciphertext += buffer.copyOf(read)
-                val decrypted = decryptFrames(ciphertext)
-                plaintext += decrypted.first
-                ciphertext = decrypted.second
+                val decrypted = decryptFrames(ciphertext, readCounter)
+                plaintext += decrypted.plaintext
+                ciphertext = decrypted.rest
+                readCounter = decrypted.nextCounter
                 plaintext = parsePackages(plaintext)
             }
         } catch (error: Exception) {
             failure = error
         } finally {
-            if (socket === sock) socket = null
+            synchronized(stateLock) { activeSockets.remove(sock) }
             safeClose(sock)
             if (!closed.get() && failure != null) listener.onClosed(failure)
         }
     }
 
-    private fun decryptFrames(buffer: ByteArray): Pair<ByteArray, ByteArray> {
+    private class DecryptedFrames(
+        val plaintext: ByteArray,
+        val rest: ByteArray,
+        val nextCounter: Long,
+    )
+
+    private fun decryptFrames(buffer: ByteArray, initialCounter: Long): DecryptedFrames {
         val output = ArrayList<ByteArray>()
         var offset = 0
+        var counter = initialCounter
         while (buffer.size - offset >= FRAME_HEADER_LEN) {
             val length = readU16Le(buffer, offset)
             val frameLength = FRAME_HEADER_LEN + length + TAG_SIZE
@@ -177,13 +228,17 @@ class IapTunnel(
             val aad = buffer.copyOfRange(offset, offset + FRAME_HEADER_LEN)
             val sealed = buffer.copyOfRange(offset + FRAME_HEADER_LEN, offset + frameLength)
             val plain = AirPlayCrypto.chachaOpen(
-                readKey, AirPlayCrypto.nonce64(readCounter.get()), sealed, aad,
+                readKey, AirPlayCrypto.nonce64(counter), sealed, aad,
             )
-            readCounter.incrementAndGet()
+            counter++
             output.add(plain)
             offset += frameLength
         }
-        return concatBytes(*output.toTypedArray()) to buffer.copyOfRange(offset, buffer.size)
+        return DecryptedFrames(
+            plaintext = concatBytes(*output.toTypedArray()),
+            rest = buffer.copyOfRange(offset, buffer.size),
+            nextCounter = counter,
+        )
     }
 
     private fun parsePackages(buffer: ByteArray): ByteArray {
