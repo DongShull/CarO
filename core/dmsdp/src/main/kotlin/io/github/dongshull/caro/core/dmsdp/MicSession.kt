@@ -92,7 +92,7 @@ internal class MicSession(
             return@using
         }
         stream.serverPort = port
-        stream.state = State.LISTENING
+        stream.state = if (stream.connected) State.STREAMING else State.LISTENING
         sendText(setupReply(stream, port), out)
         emit(MicEvent.SetupAnswered(stream.parameters, port))
     }
@@ -109,8 +109,12 @@ internal class MicSession(
             note(null, "没有麦克风会话时手机连上了麦克风数据端口，忽略")
             return@using
         }
-        if (stream.state != State.LISTENING) note(stream.parameters, "手机在回 200 之前就连上了麦克风数据端口")
-        stream.state = State.STREAMING
+        if (stream.state == State.LISTENING) {
+            stream.state = State.STREAMING
+        } else if (stream.state != State.STREAMING) {
+            // 提前连上时，仍按原进度等待 SETUP 或监听端口。
+            note(stream.parameters, "手机在回 200 之前就连上了麦克风数据端口")
+        }
         stream.connected = true
         // 时间戳尽量落在手机的时钟上（与发送方的做法一致）；手机还没做时间同步时用本机时钟。
         val startUs = phoneClockUs(nowMillis) ?: (nowMillis * 1000)

@@ -207,6 +207,31 @@ class MicSessionTest {
     }
 
     @Test
+    fun connectionBeforeListenerReadyKeepsTheTransportAndAnswersSetup() {
+        val session = session()
+        session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS"), now)
+        assertEquals(listOf(DmsdpAction.OpenMicListener), session.feed(DmsdpChannel.CONTROL, setup(), now))
+        session.onConnected(DmsdpChannel.MIC, now)
+
+        val ready = session.micListenerReady(41000)
+        assertTrue(ready.none { it is DmsdpAction.CloseMicTransport })
+        assertTrue("CSeq: 8\r\n" in texts(ready).single())
+        assertTrue("server_port=41000--1" in texts(ready).single())
+    }
+
+    @Test
+    fun connectionBeforeSetupStillOpensAListenerAndAnswersWithItsPort() {
+        val session = session()
+        session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS"), now)
+        session.onConnected(DmsdpChannel.MIC, now)
+
+        assertEquals(listOf(DmsdpAction.OpenMicListener), session.feed(DmsdpChannel.CONTROL, setup(), now))
+        val ready = session.micListenerReady(41000)
+        assertTrue(ready.none { it is DmsdpAction.CloseMicTransport })
+        assertTrue("server_port=41000--1" in texts(ready).single())
+    }
+
+    @Test
     fun setupForAnotherSessionOrWithoutPortIsNotAnswered() {
         val recorder = MicRecorder()
         val session = session(recorder)
