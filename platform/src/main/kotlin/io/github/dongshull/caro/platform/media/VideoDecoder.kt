@@ -217,10 +217,13 @@ class VideoDecoder @JvmOverloads constructor(
     private var flushing = false
 
     /** 正在解码线程上异步创建/配置 MediaCodec（不阻塞送帧线程，到达的帧先在 cache 排队）。 */
-    private var configuring = false
+    private var configuringGeneration: Int? = null
     private var configGeneration = 0
     private var configuringSps: H264Sps? = null
     private var configuringSurface: Surface? = null
+    // 已进入 MediaCodec 的任务可能早于最新排队的配置。
+    private var activeConfigGeneration: Int? = null
+    private var activeConfigSurface: Surface? = null
 
     private var codecSps: H264Sps? = null
     private var codecDecodeOrder = false
@@ -371,18 +374,21 @@ class VideoDecoder @JvmOverloads constructor(
     fun setSurface(surface: Surface?) {
         var detached: MediaCodec? = null
         lock.withLock {
-            if (closed) return
             val target = surface?.takeIf { it.isValid }
+            if (closed) {
+                if (target == null) awaitConfigIdleLocked(SURFACE_DESTROY_WAIT_MS)
+                return
+            }
             val previous = viewSurface
             if (target === previous) return
             viewSurface = target
             surfaceGeneration++
             // 排在下面的重放前面：重放出来的最后一帧按新 Surface 重新起拍。
             handler.post(pacerReset)
-            if (target == null && configuring && previous != null && configuringSurface === previous) {
-                // 视图 Surface 即将销毁而解码线程恰好在用它配置：作废这次配置并短暂等它撤出对旧 Surface 的引用。
-                configGeneration++
-                awaitConfigIdleLocked(SURFACE_DESTROY_WAIT_MS)
+            if (target == null && previous != null) {
+                // 未开始的配置可以直接作废，已开始用这个 Surface 的配置要等它退出。
+                if (configuringSurface === previous) configGeneration++
+                if (activeConfigSurface === previous) awaitConfigIdleLocked(SURFACE_DESTROY_WAIT_MS, activeConfigGeneration)
             }
             val c = codec ?: return@withLock
             if (target != null) {
@@ -473,10 +479,10 @@ class VideoDecoder @JvmOverloads constructor(
             val c = teardownLocked(null, asyncRelease = false)
             cache.release()
             viewSurface = null
+            awaitConfigIdleLocked(SURFACE_DESTROY_WAIT_MS)
             c
         }
         detached?.let { releaseQuietly(it) }
-        handler.removeCallbacksAndMessages(null)
         // 刷新回调登记在解码线程的 Choreographer 上，也在那个线程上撤掉（退出前会执行已经到时的消息）。
         handler.post { choreographer?.removeFrameCallback(vsyncCallback) }
         thread.quitSafely()
@@ -504,9 +510,9 @@ class VideoDecoder @JvmOverloads constructor(
         if (scan.sliceCount == 0 && !scan.isParameterSetsOnly) return false
 
         val current = codec
-        val known = codecSps ?: configuringSps
+        val known = codecSps ?: configuringSps.takeIf { configuringGeneration == configGeneration }
         val latest = params.sps
-        if ((current != null || configuring) && known != null && latest != null) {
+        if (known != null && latest != null) {
             val formatChanged = needsNewDecoder(known, latest)
             // 按解码顺序立即输出遇上要重排的 B 帧，显示顺序会乱，得换成正常输出的配置。
             // SPS 已经声明不需要重排时，B 条带也是按显示顺序来的，不用换。
@@ -529,7 +535,7 @@ class VideoDecoder @JvmOverloads constructor(
             // 等关键帧期间单独发来的参数集已经记下了，不算丢帧。
             return if (scan.isParameterSetsOnly) false else drop(null)
         }
-        if (codec == null && !configuring) {
+        if (codec == null && configuringGeneration != configGeneration) {
             val sps = params.sps
             if (sps == null || !params.isComplete) {
                 Log.w(TAG, "关键帧之前没收到完整的 SPS/PPS，继续等")
@@ -911,9 +917,10 @@ class VideoDecoder @JvmOverloads constructor(
 
     // ---------------------------------------------------------------- 解码器生命周期
 
-    private fun awaitConfigIdleLocked(timeoutMs: Long) {
+    private fun awaitConfigIdleLocked(timeoutMs: Long, generation: Int? = configuringGeneration) {
+        if (Thread.currentThread() === thread || generation == null) return
         var remaining = timeoutMs * 1_000_000L
-        while (configuring && remaining > 0L) {
+        while ((configuringGeneration == generation || activeConfigGeneration == generation) && remaining > 0L) {
             remaining = try {
                 configDone.awaitNanos(remaining)
             } catch (e: InterruptedException) {
@@ -939,7 +946,7 @@ class VideoDecoder @JvmOverloads constructor(
         val inputSize = maxOf(maxInputSize, sps.codedWidth * sps.codedHeight, MIN_INPUT_SIZE)
         val fpsHint = hintFps
         val gen = ++configGeneration
-        configuring = true
+        configuringGeneration = gen
         configuringSps = sps
         configuringSurface = surface
         handler.post {
@@ -963,7 +970,11 @@ class VideoDecoder @JvmOverloads constructor(
         var startedCodec: MediaCodec? = null
         var startedTier = TIER_BARE
         try {
-            if (lock.withLock { closed || configGeneration != gen }) return
+            lock.withLock {
+                if (closed || configGeneration != gen) return
+                activeConfigGeneration = gen
+                activeConfigSurface = surface
+            }
             val candidates: List<DecoderCatalog.Candidate?> =
                 DecoderCatalog.candidates(sps.width, sps.height).ifEmpty { listOf(null) }
             val tierParams = io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareParams()
@@ -1028,12 +1039,16 @@ class VideoDecoder @JvmOverloads constructor(
             toRelease?.let { releaseQuietly(it) }
         } finally {
             lock.withLock {
-                if (configGeneration == gen || configuringSurface === surface) {
-                    configuring = false
+                if (activeConfigGeneration == gen) {
+                    activeConfigGeneration = null
+                    activeConfigSurface = null
+                }
+                if (configuringGeneration == gen) {
+                    configuringGeneration = null
                     configuringSps = null
                     configuringSurface = null
-                    configDone.signalAll()
                 }
+                configDone.signalAll()
             }
         }
     }
@@ -1136,7 +1151,7 @@ class VideoDecoder @JvmOverloads constructor(
         )
         val width = sps.width
         val height = sps.height
-        handler.post { updateVideoSize(width, height) }
+        handler.post { if (!closed) updateVideoSize(width, height) }
     }
 
     /** 拆下当前解码器（没有就什么都不做），缓存作废，之后丢帧等关键帧；[asyncRelease] 为 true 时交由解码线程释放，绝不阻塞持锁方。 */
@@ -1163,10 +1178,6 @@ class VideoDecoder @JvmOverloads constructor(
         retiringCodec = null
         flushing = false
         configGeneration++
-        configuring = false
-        configuringSps = null
-        configuringSurface = null
-        configDone.signalAll()
         freeInputs.clear()
         closePlaceholderLocked()
         outputOnPlaceholder = false
@@ -1267,6 +1278,15 @@ class VideoDecoder @JvmOverloads constructor(
     private fun closePlaceholderLocked() {
         val reader = placeholder ?: return
         placeholder = null
+        if (activeConfigSurface === reader.surface) {
+            // 配置任务仍可能使用这个 Surface，排在任务后面关闭。
+            handler.post { closePlaceholder(reader) }
+        } else {
+            closePlaceholder(reader)
+        }
+    }
+
+    private fun closePlaceholder(reader: ImageReader) {
         try {
             reader.close()
         } catch (e: RuntimeException) {
@@ -1448,6 +1468,7 @@ class VideoDecoder @JvmOverloads constructor(
     /** 回调统一排到解码线程上，并接住回调里的异常，免得打断解码线程。 */
     private inline fun notifyListener(crossinline call: Listener.() -> Unit) {
         handler.post {
+            if (closed) return@post
             try {
                 listener.call()
             } catch (e: RuntimeException) {
