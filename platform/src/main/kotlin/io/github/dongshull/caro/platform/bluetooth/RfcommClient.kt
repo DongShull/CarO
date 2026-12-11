@@ -8,7 +8,7 @@ import android.os.SystemClock
 import java.io.Closeable
 import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.LinkedBlockingQueue
+import io.github.dongshull.caro.platform.log.Log
 
 /**
  * 经典蓝牙 RFCOMM 客户端：主动连手机的 RFCOMM 服务（默认不加密、不要求认证），用于车机主动回连，和 [RfcommServer] 相对。
@@ -64,7 +64,7 @@ class RfcommClient(
     private var connecting: BluetoothSocket? = null
     private var closed = false
 
-    private val writes = LinkedBlockingQueue<Any>()
+    private val writes = RfcommWriteQueue()
     private val writeDone = java.util.concurrent.CountDownLatch(1)
 
     @Volatile
@@ -81,8 +81,7 @@ class RfcommClient(
 
     /** 把 [bytes] 按顺序写到连接上；已关闭时丢掉，还没连上时排队等连上再写。 */
     override fun write(bytes: ByteArray) {
-        if (isClosed()) return
-        writes.add(bytes)
+        if (!writes.offer(bytes)) Log.w("CarO-Rfcomm", "写队列已满，丢弃 ${bytes.size} 字节")
     }
 
     /** 客户端没有监听，什么都不做。 */
@@ -95,15 +94,14 @@ class RfcommClient(
         val (client, pending) = synchronized(lock) {
             if (closed) return
             closed = true
+            writes.close(drain = socket != null)
             socket to connecting
         }
         if (client == null) {
             // 还在连：关掉它，connect 会抛异常退出（关闭后不再上报失败）。
-            writes.clear()
             pending?.let { closeQuietly(it) }
             return
         }
-        writes.add(CLOSE)
         if (writeDone.count > 0) {
             daemon("$threadName-close") {
                 try {
@@ -211,7 +209,7 @@ class RfcommClient(
             if (isClosed()) return
             if (e.message?.contains(PEER_CLOSED_TEXT) == true) events.onClosed() else events.onConnectionError("读失败：${describe(e)}")
         } finally {
-            writes.add(CLOSE)
+            close()
         }
     }
 
@@ -219,9 +217,8 @@ class RfcommClient(
         try {
             val output = client.outputStream
             while (true) {
-                val item = writes.take()
-                if (item === CLOSE) break
-                output.write(item as ByteArray)
+                val bytes = writes.take() ?: break
+                output.write(bytes)
                 output.flush()
                 lastWriteAt = SystemClock.elapsedRealtime()
             }
@@ -232,13 +229,19 @@ class RfcommClient(
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         } finally {
+            writes.close(drain = false)
             closeQuietly(client)
             writeDone.countDown()
         }
     }
 
     private fun failConnect(message: String) {
-        if (!isClosed()) events.onConnectFailed(message)
+        synchronized(lock) {
+            writes.close(drain = false)
+            connecting = null
+            if (closed) return
+        }
+        events.onConnectFailed(message)
     }
 
     private fun note(message: String) {
@@ -248,7 +251,6 @@ class RfcommClient(
     private fun isClosed() = synchronized(lock) { closed }
 
     private companion object {
-        val CLOSE = Any()
         const val FLUSH_LIMIT_MS = 1_500L
         const val LINGER_MS = 200L
         const val READ_BUFFER_BYTES = 4096
