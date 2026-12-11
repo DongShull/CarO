@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.wifi.MacText
 
@@ -214,6 +215,8 @@ object CarBluetoothMusicDrop {
     /** 会话结束 20 秒后再恢复，避免无线瞬断重连时旧蓝牙链路先一步抢走焦点。 */
     private const val RESTORE_DELAY_MILLIS = 20_000L
     private const val PROXY_TIMEOUT_MILLIS = 5_000L
+    private const val PROXY_RETRY_DELAY_MILLIS = 2_000L
+    private const val MAX_PROXY_RETRIES = 2
     private const val MAX_DROPS_PER_WINDOW = 5
     private const val DROP_WINDOW_MILLIS = 60_000L
 
@@ -248,20 +251,40 @@ object CarBluetoothMusicDrop {
     /** 应用冷启动时调用一次：补恢复上次进程意外结束前尚未恢复的车机蓝牙音乐/通话链路。 */
     fun restoreIfNeeded(context: Context) {
         val app = context.applicationContext
-        synchronized(lock) {
+        val epoch = synchronized(lock) {
             if (activeOwner != null) return
+            sessionEpoch
         }
         for (profile in CarBtProfile.entries) {
-            val journal = prefsJournal(app, profile)
-            if (journal.dropped().isNullOrBlank()) continue
-            withProfileProxy(app, profile, { Log.i(TAG, it) }) { link ->
-                if (synchronized(lock) { activeOwner != null }) return@withProfileProxy
-                CarBluetoothMusicGuard(journal, profile.label).restore(link)?.let {
-                    synchronized(lock) {
-                        runtimes.getValue(profile).lastRestoreCompletedAt = SystemClock.elapsedRealtime()
-                    }
-                    Log.i(TAG, "$it（触发原因=冷启动兜底恢复）")
+            restoreProfile(app, profile, epoch, {}, "冷启动兜底恢复")
+        }
+    }
+
+    private fun restoreProfile(
+        app: Context,
+        profile: CarBtProfile,
+        epoch: Long,
+        log: (String) -> Unit,
+        reason: String,
+        retriesLeft: Int = MAX_PROXY_RETRIES,
+    ) {
+        fun isCurrent() = synchronized(lock) { activeOwner == null && sessionEpoch == epoch }
+        if (!isCurrent()) return
+        val journal = prefsJournal(app, profile)
+        if (journal.dropped().isNullOrBlank()) return
+        withProfileProxy(app, profile, log, onFailure = {
+            if (retriesLeft > 0 && isCurrent()) {
+                main.postDelayed({
+                    restoreProfile(app, profile, epoch, log, reason, retriesLeft - 1)
+                }, PROXY_RETRY_DELAY_MILLIS)
+            }
+        }) { link ->
+            if (!isCurrent()) return@withProfileProxy
+            CarBluetoothMusicGuard(journal, profile.label).restore(link)?.let {
+                synchronized(lock) {
+                    runtimes.getValue(profile).lastRestoreCompletedAt = SystemClock.elapsedRealtime()
                 }
+                emit(log, "$it（触发原因=$reason）")
             }
         }
     }
@@ -344,24 +367,14 @@ object CarBluetoothMusicDrop {
         unregisterReceiverLocked()
         appContext = null
         if (CarBtProfile.entries.none { !prefsJournal(app, it).dropped().isNullOrBlank() }) return
+        val epoch = sessionEpoch
         val task = Runnable {
             synchronized(lock) {
-                if (activeOwner != null) return@Runnable
+                if (activeOwner != null || sessionEpoch != epoch) return@Runnable
                 pendingRestore = null
             }
             for (profile in CarBtProfile.entries) {
-                val journal = prefsJournal(app, profile)
-                if (journal.dropped().isNullOrBlank()) continue
-                withProfileProxy(app, profile, log) { link ->
-                    // 异步绑定 proxy 期间若有新投屏会话启动，立即放弃恢复，防止刚恢复就被新会话踢断形成乒乓。
-                    if (synchronized(lock) { activeOwner != null }) return@withProfileProxy
-                    CarBluetoothMusicGuard(journal, profile.label).restore(link)?.let {
-                        synchronized(lock) {
-                            runtimes.getValue(profile).lastRestoreCompletedAt = SystemClock.elapsedRealtime()
-                        }
-                        emit(log, "$it（触发原因=投屏结束恢复；随后锁定 10 秒防抖）")
-                    }
-                }
+                restoreProfile(app, profile, epoch, log, "投屏结束恢复")
             }
         }
         cancelPendingRestoreLocked()
@@ -377,9 +390,11 @@ object CarBluetoothMusicDrop {
         profile: CarBtProfile,
         delayMillis: Long,
         reason: String,
+        retriesLeft: Int = MAX_PROXY_RETRIES,
     ) {
         val rt = runtimes.getValue(profile)
         val effectiveDelay = synchronized(lock) {
+            if (sessionEpoch != epoch || activeOwner !== owner) return
             val now = SystemClock.elapsedRealtime()
             val lockRemain = CarBluetoothMusicGuard.remainingRestoreLockMillis(now, rt.lastRestoreCompletedAt)
             val cooldownRemain = if (rt.lastDropAt > 0L) {
@@ -395,10 +410,10 @@ object CarBluetoothMusicDrop {
         }
         val task = Runnable {
             val (ok, log) = synchronized(lock) {
-                rt.pendingDrop = null
                 if (sessionEpoch != epoch || activeOwner !== owner || profile !in activeProfiles || rt.refusedForSession || !activeCheck()) {
                     return@Runnable
                 }
+                rt.pendingDrop = null
                 val now = SystemClock.elapsedRealtime()
                 if (now - rt.dropWindowStart > DROP_WINDOW_MILLIS) {
                     rt.dropWindowStart = now
@@ -412,7 +427,15 @@ object CarBluetoothMusicDrop {
                 true to activeLog
             }
             if (!ok) return@Runnable
-            withProfileProxy(app, profile, log) { link ->
+            withProfileProxy(app, profile, log, onFailure = {
+                if (retriesLeft > 0) {
+                    synchronized(lock) {
+                        if (rt.pendingDrop == null) {
+                            scheduleDrop(app, owner, epoch, address, profile, PROXY_RETRY_DELAY_MILLIS, reason, retriesLeft - 1)
+                        }
+                    }
+                }
+            }) { link ->
                 // 异步绑定 proxy 完成后再次核验会话代次与活跃状态，彻底杜绝 stop() 后残留滞后断开。
                 val stillValid = synchronized(lock) {
                     sessionEpoch == epoch && activeOwner === owner && profile in activeProfiles && !rt.refusedForSession && activeCheck()
@@ -523,39 +546,54 @@ object CarBluetoothMusicDrop {
         app: Context,
         profile: CarBtProfile,
         log: (String) -> Unit,
+        onFailure: () -> Unit,
         action: (CarMusicLink) -> Unit,
     ) {
         val adapter = BluetoothStatus.adapter(app)
-        if (adapter == null || !adapter.isEnabled) {
-            emit(log, "蓝牙未开启，跳过车机${profile.label}操作")
+        if (adapter == null || !runCatching { adapter.isEnabled }.getOrDefault(false)) {
+            emit(log, "蓝牙不可用，跳过车机${profile.label}操作")
             return
         }
-        var done = false
+        val done = AtomicBoolean()
+        val disconnected = AtomicBoolean()
+        fun reportFailure(reason: String) {
+            emit(log, "获取车机${profile.label}配置文件失败：$reason")
+            onFailure()
+        }
+        val timeout = Runnable {
+            if (done.compareAndSet(false, true)) reportFailure("等待代理超时")
+        }
         val listener = object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profileId: Int, proxy: BluetoothProfile) {
-                if (done) {
-                    ioWorker.execute { runCatching { adapter.closeProfileProxy(profileId, proxy) } }
-                    return
-                }
-                done = true
-                // 蓝牙 Binder IPC、反射 disconnect 及 SharedPreferences.commit() 全部移到后台线程，绝不阻塞 UI 线程。
+                val accepted = done.compareAndSet(false, true)
+                main.removeCallbacks(timeout)
+                // 蓝牙 Binder IPC、反射 disconnect 及 SharedPreferences.commit() 全部移到后台线程。
                 ioWorker.execute {
                     try {
-                        action(AndroidProfileLink(adapter, proxy))
+                        if (accepted) {
+                            if (disconnected.get()) reportFailure("代理在操作前断开")
+                            else action(AndroidProfileLink(adapter, proxy))
+                        }
                     } finally {
                         runCatching { adapter.closeProfileProxy(profileId, proxy) }
                     }
                 }
             }
 
-            override fun onServiceDisconnected(profileId: Int) = Unit
+            override fun onServiceDisconnected(profileId: Int) {
+                disconnected.set(true)
+                if (done.compareAndSet(false, true)) {
+                    main.removeCallbacks(timeout)
+                    reportFailure("代理在连接前断开")
+                }
+            }
         }
+        main.postDelayed(timeout, PROXY_TIMEOUT_MILLIS)
         val requested = runCatching { adapter.getProfileProxy(app, listener, profile.profileId) }.getOrDefault(false)
-        if (!requested) {
+        if (!requested && done.compareAndSet(false, true)) {
+            main.removeCallbacks(timeout)
             emit(log, "车机不支持读取${profile.label}配置文件（profile ${profile.profileId}），已自动跳过")
-            return
         }
-        main.postDelayed({ done = true }, PROXY_TIMEOUT_MILLIS)
     }
 
     @SuppressLint("MissingPermission")
