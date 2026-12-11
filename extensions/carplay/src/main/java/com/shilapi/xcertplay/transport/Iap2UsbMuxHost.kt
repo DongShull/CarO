@@ -12,6 +12,19 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 internal const val MAX_RECEIVED_BYTES = 8 * 1024 * 1024
 
+internal interface UsbMuxTcpTransport {
+    fun sendTcp(
+        sourcePort: Int,
+        destinationPort: Int,
+        sequence: Int,
+        acknowledgement: Int,
+        flags: Int,
+        payload: ByteArray,
+    )
+
+    fun removeConnection(connection: Iap2UsbMuxTcpConnection)
+}
+
 /**
  * USBMUX version-2 host over an already claimed iPhone bulk pipe.
  *
@@ -23,7 +36,7 @@ class Iap2UsbMuxHost private constructor(
     private val pipe: Iap2UsbSession,
     private val readTimeoutMillis: Long,
     private val onDiagnostic: (String) -> Unit,
-) : Closeable {
+) : Closeable, UsbMuxTcpTransport {
     private val stateLock = Any()
     private val writeLock = Any()
     private val connections = mutableMapOf<Int, Iap2UsbMuxTcpConnection>()
@@ -86,7 +99,7 @@ class Iap2UsbMuxHost private constructor(
         }
     }
 
-    internal fun sendTcp(
+    override fun sendTcp(
         sourcePort: Int,
         destinationPort: Int,
         sequence: Int,
@@ -107,7 +120,7 @@ class Iap2UsbMuxHost private constructor(
         sendFrame(PROTOCOL_TCP, tcp)
     }
 
-    internal fun removeConnection(connection: Iap2UsbMuxTcpConnection) {
+    override fun removeConnection(connection: Iap2UsbMuxTcpConnection) {
         synchronized(stateLock) {
             if (connections[connection.sourcePort] === connection) {
                 connections.remove(connection.sourcePort)
@@ -340,14 +353,20 @@ class Iap2UsbMuxHost private constructor(
 
 /** A blocking TCP byte stream carried by [Iap2UsbMuxHost]. */
 class Iap2UsbMuxTcpConnection internal constructor(
-    private val host: Iap2UsbMuxHost,
+    private val host: UsbMuxTcpTransport,
     internal val sourcePort: Int,
     private val destinationPort: Int,
 ) : BlockingDuplexByteStream {
+    private class OutOfOrderSegment(val sequence: Int, val payload: ByteArray)
+
     private val stateLock = Object()
     private val writeLock = Any()
     private val received = ArrayDeque<ByteArray>()
     private var receivedBytes = 0
+    private val outOfOrder = ArrayList<OutOfOrderSegment>()
+    private var outOfOrderBytes = 0
+    private var synAckReceived = false
+    private var pendingFinSequence: Int? = null
     private var nextSequence = 0
     private var nextAcknowledgement = 0
     private var connected = false
@@ -420,6 +439,9 @@ class Iap2UsbMuxTcpConnection internal constructor(
         val shouldSendFin = synchronized(stateLock) {
             if (closed) return
             closed = true
+            outOfOrder.clear()
+            outOfOrderBytes = 0
+            pendingFinSequence = null
             stateLock.notifyAll()
             connected
         }
@@ -469,6 +491,9 @@ class Iap2UsbMuxTcpConnection internal constructor(
         val shouldSendReset = synchronized(stateLock) {
             if (closed) return
             closed = true
+            outOfOrder.clear()
+            outOfOrderBytes = 0
+            pendingFinSequence = null
             stateLock.notifyAll()
             true
         }
@@ -486,6 +511,9 @@ class Iap2UsbMuxTcpConnection internal constructor(
         if (closed) return@synchronized
         failure = error ?: failure
         closed = true
+        outOfOrder.clear()
+        outOfOrderBytes = 0
+        pendingFinSequence = null
         stateLock.notifyAll()
     }
 
@@ -494,73 +522,215 @@ class Iap2UsbMuxTcpConnection internal constructor(
             synchronized(stateLock) {
                 failure = IphoneUsbException.DeviceUnavailable("USBMUX TCP connection was reset by the peer")
                 closed = true
+                outOfOrder.clear()
+                outOfOrderBytes = 0
+                pendingFinSequence = null
                 stateLock.notifyAll()
             }
             host.removeConnection(this)
             return
         }
-        if ((flags and TCP_SYN) != 0 && (flags and TCP_ACK) != 0) {
-            synchronized(stateLock) {
-                if (closed) return
-                nextSequence += 1
-                nextAcknowledgement = sequence + 1
+
+        val isSynAck = (flags and TCP_SYN) != 0 && (flags and TCP_ACK) != 0
+        val hasFin = (flags and TCP_FIN) != 0
+
+        var shouldAck = false
+        var markConnectedAfterAck = false
+        var finCompleted = false
+        var protocolOverflow = false
+
+        synchronized(stateLock) {
+            if (closed) return
+
+            if (isSynAck) {
+                if (!synAckReceived) {
+                    synAckReceived = true
+                    nextSequence += 1
+                    nextAcknowledgement = sequence + 1
+                    shouldAck = true
+                    markConnectedAfterAck = true
+                } else {
+                    // Duplicate SYN-ACK: leave sequence numbers untouched, re-ACK our current
+                    // progress, and fall through so any piggybacked payload is still validated.
+                    shouldAck = true
+                }
+            } else if (!synAckReceived) {
+                // Ignore non-RST segments before SYN-ACK establishes initial sequence numbers.
+                return
             }
+
+            val payloadSequence = if (isSynAck) sequence + 1 else sequence
+            if (payload.isNotEmpty()) {
+                val diff = (payloadSequence - nextAcknowledgement).toLong()
+                if (diff <= 0L) {
+                    shouldAck = true
+                    val overlap = -diff
+                    if (overlap < payload.size.toLong()) {
+                        val fresh = if (overlap == 0L) {
+                            payload
+                        } else {
+                            payload.copyOfRange(overlap.toInt(), payload.size)
+                        }
+                        if (fresh.size > MAX_RECEIVED_BYTES - receivedBytes - outOfOrderBytes) {
+                            protocolOverflow = true
+                        } else {
+                            received.addLast(fresh)
+                            receivedBytes += fresh.size
+                            nextAcknowledgement += fresh.size
+                            drainOutOfOrderLocked()
+                            stateLock.notifyAll()
+                        }
+                    }
+                } else {
+                    // Out-of-order segment beyond expected sequence: buffer within strict bounds
+                    // and send a duplicate ACK, or reset the connection if the gap/buffer overflows.
+                    if (diff > MAX_RECEIVED_BYTES.toLong()) {
+                        protocolOverflow = true
+                    } else {
+                        shouldAck = true
+                        if (!bufferOutOfOrderLocked(payloadSequence, payload)) {
+                            protocolOverflow = true
+                        }
+                    }
+                }
+            }
+
+            if (protocolOverflow) {
+                // TCP is a reliable ordered stream: silently dropping queued data or accepting
+                // unbounded out-of-order gaps would corrupt the stream. Fail loudly and send RST.
+                failure = IphoneUsbException.Protocol(
+                    "USBMUX TCP receive buffer for port $destinationPort exceeded $MAX_RECEIVED_BYTES bytes or gap limit",
+                )
+                closed = true
+                received.clear()
+                receivedBytes = 0
+                outOfOrder.clear()
+                outOfOrderBytes = 0
+                pendingFinSequence = null
+                stateLock.notifyAll()
+            } else {
+                if (hasFin) {
+                    val finSeq = payloadSequence + payload.size
+                    val finDiff = (finSeq - nextAcknowledgement).toLong()
+                    when {
+                        finDiff == 0L -> {
+                            nextAcknowledgement += 1
+                            pendingFinSequence = null
+                            finCompleted = true
+                            shouldAck = true
+                        }
+                        finDiff > 0L && finDiff <= MAX_RECEIVED_BYTES.toLong() -> {
+                            pendingFinSequence = finSeq
+                            shouldAck = true
+                        }
+                        finDiff < 0L -> {
+                            shouldAck = true
+                        }
+                        else -> {
+                            protocolOverflow = true
+                            failure = IphoneUsbException.Protocol(
+                                "USBMUX TCP FIN sequence for port $destinationPort exceeded receive window",
+                            )
+                            closed = true
+                            received.clear()
+                            receivedBytes = 0
+                            outOfOrder.clear()
+                            outOfOrderBytes = 0
+                            pendingFinSequence = null
+                            stateLock.notifyAll()
+                        }
+                    }
+                }
+                if (!protocolOverflow && !finCompleted) {
+                    val pendingFin = pendingFinSequence
+                    if (pendingFin != null && nextAcknowledgement == pendingFin) {
+                        nextAcknowledgement += 1
+                        pendingFinSequence = null
+                        finCompleted = true
+                        shouldAck = true
+                    }
+                }
+            }
+        }
+
+        if (protocolOverflow) {
+            // Leave the phone a reset before dropping the connection, as abort() does, so its
+            // service is not left half-open until its own timeout. Best effort: the pipe may be gone.
+            try {
+                sendControl(TCP_RST or TCP_ACK)
+            } catch (_: IphoneUsbException) {
+                // A failed reset cannot make the local connection usable again.
+            }
+            host.removeConnection(this)
+            return
+        }
+
+        if (shouldAck) {
             sendControl(TCP_ACK)
+        }
+
+        if (markConnectedAfterAck) {
             synchronized(stateLock) {
                 if (!closed) {
                     connected = true
                     stateLock.notifyAll()
                 }
             }
-            return
         }
-        if (payload.isNotEmpty()) {
-            var overflow = false
-            synchronized(stateLock) {
-                if (closed) return
-                if (receivedBytes + payload.size > MAX_RECEIVED_BYTES) {
-                    // TCP is a reliable ordered stream: silently dropping the oldest payload would
-                    // corrupt the stream and then ACK bytes we never delivered. Fail the connection
-                    // loudly instead, matching the other bounded receive queues in this module.
-                    failure = IphoneUsbException.Protocol(
-                        "USBMUX TCP receive buffer for port $destinationPort exceeded $MAX_RECEIVED_BYTES bytes",
-                    )
-                    closed = true
-                    received.clear()
-                    receivedBytes = 0
-                    stateLock.notifyAll()
-                    overflow = true
-                } else {
-                    nextAcknowledgement += payload.size
-                    received.addLast(payload)
-                    receivedBytes += payload.size
-                    stateLock.notifyAll()
-                }
-            }
-            if (overflow) {
-                // Leave the phone a reset before dropping the connection, as abort() does, so its
-                // service is not left half-open until its own timeout. Best effort: the pipe may be gone.
-                try {
-                    sendControl(TCP_RST or TCP_ACK)
-                } catch (_: IphoneUsbException) {
-                    // A failed reset cannot make the local connection usable again.
-                }
-                host.removeConnection(this)
-                return
-            }
-            sendControl(TCP_ACK)
-        }
-        if ((flags and TCP_FIN) != 0) {
-            synchronized(stateLock) {
-                if (closed) return
-                nextAcknowledgement += 1
-            }
-            sendControl(TCP_ACK)
+
+        if (finCompleted) {
             synchronized(stateLock) {
                 closed = true
+                outOfOrder.clear()
+                outOfOrderBytes = 0
                 stateLock.notifyAll()
             }
             host.removeConnection(this)
+        }
+    }
+
+    private fun bufferOutOfOrderLocked(sequence: Int, payload: ByteArray): Boolean {
+        val existingIndex = outOfOrder.indexOfFirst { it.sequence == sequence }
+        if (existingIndex >= 0) {
+            val existing = outOfOrder[existingIndex]
+            if (payload.size <= existing.payload.size) return true
+            val delta = payload.size - existing.payload.size
+            if (delta > MAX_RECEIVED_BYTES - receivedBytes - outOfOrderBytes) return false
+            outOfOrder[existingIndex] = OutOfOrderSegment(sequence, payload)
+            outOfOrderBytes += delta
+            return true
+        }
+        if (outOfOrder.size >= MAX_OUT_OF_ORDER_SEGMENTS) return false
+        if (payload.size > MAX_RECEIVED_BYTES - receivedBytes - outOfOrderBytes) return false
+        outOfOrder.add(OutOfOrderSegment(sequence, payload))
+        outOfOrderBytes += payload.size
+        return true
+    }
+
+    private fun drainOutOfOrderLocked() {
+        var progressed = true
+        while (progressed && outOfOrder.isNotEmpty()) {
+            progressed = false
+            val iterator = outOfOrder.iterator()
+            while (iterator.hasNext()) {
+                val segment = iterator.next()
+                val segDiff = (segment.sequence - nextAcknowledgement).toLong()
+                if (segDiff > 0L) continue
+                iterator.remove()
+                outOfOrderBytes -= segment.payload.size
+                val overlap = -segDiff
+                if (overlap < segment.payload.size.toLong()) {
+                    val fresh = if (overlap == 0L) {
+                        segment.payload
+                    } else {
+                        segment.payload.copyOfRange(overlap.toInt(), segment.payload.size)
+                    }
+                    received.addLast(fresh)
+                    receivedBytes += fresh.size
+                    nextAcknowledgement += fresh.size
+                    progressed = true
+                }
+            }
         }
     }
 
@@ -581,12 +751,13 @@ class Iap2UsbMuxTcpConnection internal constructor(
         if (!connected || closed) throw IphoneUsbException.DeviceUnavailable("USBMUX TCP connection is not open")
     }
 
-    private companion object {
+    internal companion object {
         const val TCP_FIN = 0x01
         const val TCP_SYN = 0x02
         const val TCP_RST = 0x04
         const val TCP_ACK = 0x10
         const val MAX_SEND_PAYLOAD_BYTES = 16 * 1024
+        const val MAX_OUT_OF_ORDER_SEGMENTS = 64
         const val NANOS_PER_MILLISECOND = 1_000_000L
     }
 }
