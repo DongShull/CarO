@@ -548,7 +548,9 @@ class WirelessController(
     /** 用户手动从桌面打开 CarO：立即取消尚未开始的蓝牙静默待拨与静默重拨，交由前台交互路径接管。 */
     fun onManualForegroundOpen() = post {
         cancelPendingBluetoothDial("用户手动打开 CarO，取消待执行的蓝牙静默拨号")
+        val hadPendingRetry = autoRetryPending
         cancelAutoRetry()
+        if (hadPendingRetry) refreshIdleStatus("用户手动打开 CarO")
     }
 
     /**
@@ -1084,7 +1086,9 @@ class WirelessController(
         val key = address.trim().uppercase()
         if (silentRetriedAddress.equals(key, ignoreCase = true)) {
             silentRetriedAddress = null
+            val hadPendingRetry = autoRetryPending
             cancelAutoRetry()
+            if (hadPendingRetry) refreshIdleStatus("静默重拨目标手机蓝牙已断开")
         }
         if (pendingBluetoothDial?.address.equals(key, ignoreCase = true)) {
             cancelPendingBluetoothDial("手机蓝牙在稳定等待期内断开（${MacText.mask(key)}），取消待拨，不占冷却")
@@ -1983,8 +1987,9 @@ class WirelessController(
             !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()
         ) {
             val retryAddr = current.phoneAddress!!
-            silentRetriedAddress = retryAddr
-            scheduleSilentRetry(retryAddr)
+            if (scheduleSilentRetry(retryAddr)) {
+                silentRetriedAddress = retryAddr
+            }
         }
         refreshIdleStatus("上一次连接结束")
     }
@@ -2050,12 +2055,23 @@ class WirelessController(
     }
 
     /** 蓝牙触发静默连接首次失败后（非用户停止），遵守全局冷却 65 秒后执行单次后台自动重拨。 */
-    private fun scheduleSilentRetry(address: String) {
+    private fun scheduleSilentRetry(address: String): Boolean {
         cancelAutoRetry()
+        if (!requestForeground()) {
+            Log.w(TAG, "蓝牙触发静默运行无法保持前台服务，放弃单次自动重拨（${MacText.mask(address)}）")
+            setAutoHold(AutoHold.FOREGROUND_UNAVAILABLE)
+            return false
+        }
+        autoRetryPending = true
         Log.i(TAG, "蓝牙触发静默运行首拨未成，${SILENT_RETRY_DELAY_MS / 1000} 秒后执行单次自动重拨（${MacText.mask(address)}）")
         val retry = Runnable {
             autoRetry = null
-            if (attempt != null || wiredActive() || otherProtocolActive() || phoneOnCable()) return@Runnable
+            autoRetryPending = false
+            if (attempt != null || wiredActive() || otherProtocolActive() || phoneOnCable()) {
+                refreshIdleStatus("蓝牙静默自动重拨跳过")
+                notifyHost()
+                return@Runnable
+            }
             val decision = BluetoothSilentPolicy.evaluateTrigger(
                 silentEnabled = wirelessPrefs.bluetoothSilentMode,
                 bootStartEnabled = BootStart.isEnabled(app),
@@ -2065,17 +2081,28 @@ class WirelessController(
             )
             if (decision != BluetoothSilentPolicy.TriggerDecision.RUN_SILENT) {
                 Log.i(TAG, "蓝牙静默自动重拨取消：当前条件变为 $decision")
+                refreshIdleStatus("蓝牙静默自动重拨取消")
+                notifyHost()
                 return@Runnable
             }
             val connected = BluetoothStatus.adapter(app)?.let { phoneConnected(it, address) }
             if (connected == false) {
                 Log.i(TAG, "蓝牙静默自动重拨取消：手机蓝牙已断开（${MacText.mask(address)}）")
+                refreshIdleStatus("蓝牙静默自动重拨取消")
+                notifyHost()
                 return@Runnable
             }
             beginReconnect(address, "蓝牙静默失败后单次自动重拨", preemptWired = true, silentBackground = true)
+            if (attempt == null) {
+                refreshIdleStatus("蓝牙静默自动重拨未启动")
+            }
+            syncHotspotStandby()
+            notifyHost()
         }
         autoRetry = retry
         handler.postDelayed(retry, SILENT_RETRY_DELAY_MS)
+        notifyHost()
+        return true
     }
 
     // ---------------------------------------------------------------- 前台服务
