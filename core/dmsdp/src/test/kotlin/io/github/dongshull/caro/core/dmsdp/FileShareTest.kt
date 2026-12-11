@@ -235,6 +235,22 @@ class FileShareTest {
     }
 
     @Test
+    fun lateStartFromCancelledOfferDoesNotConsumeTheNextOffersStart() {
+        val session = connected()
+        val first = session.offered("first.txt" to 1)
+        session.acceptFileOffer(first, 0)
+        session.cancelFileOffer(first)
+
+        val second = session.offered("second.txt" to 1)
+        session.acceptFileOffer(second, 1)
+        assertTrue(session.feed(DmsdpChannel.FILE_CONTROL, frame(106), 2).isEmpty())
+        assertTrue(session.feed(DmsdpChannel.FILE_CONTROL, frame(106), 3).isEmpty())
+
+        val extra = session.feed(DmsdpChannel.FILE_CONTROL, frame(106), 4)
+        assertEquals(second, assertIs<DmsdpEvent.FileShareFailed>(extra.last()).offerId)
+    }
+
+    @Test
     fun peerEndsRequest() {
         val reasons = mapOf(
             105 to DmsdpEvent.FileOfferEnded.Reason.PEER_TIMEOUT,

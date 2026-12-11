@@ -63,10 +63,10 @@ internal class IncomingFileTransfer(
     private var offer: Offer? = null
 
     /**
-     * 接受请求后等手机的一次 106。两条 TCP 没有先后，106 可能晚于全部数据、甚至晚于请求结束才到，
-     * 所以这个标记不随请求结束清掉，只在收到 106 时消费。
+     * 每次接受请求都等手机的一次 106。两条 TCP 没有先后，106 可能晚于请求结束才到，
+     * 所以控制连接仍有效时，结束请求也保留未收到的通知数。
      */
-    private var expectStart = false
+    private var expectedStarts = 0
 
     val nextDeadlineMillis: Long?
         get() {
@@ -216,8 +216,8 @@ internal class IncomingFileTransfer(
                     onOffer(content, nowMillis, out)
                 }
                 CMD_PEER_STARTED -> {
-                    if (!expectStart) throw MalformedMessageException("文件分享开始通知来得不对")
-                    expectStart = false
+                    if (expectedStarts == 0) throw MalformedMessageException("文件分享开始通知来得不对")
+                    expectedStarts--
                     offer?.takeIf { it.stage == Stage.RECEIVING }?.lastActivity = nowMillis
                 }
                 CMD_PEER_TIMEOUT -> offer?.let { endOffer(DmsdpEvent.FileOfferEnded.Reason.PEER_TIMEOUT, out) }
@@ -314,7 +314,7 @@ internal class IncomingFileTransfer(
         sendControl(CMD_ACCEPT, out)
         current.stage = Stage.RECEIVING
         current.lastActivity = nowMillis
-        expectStart = true
+        expectedStarts++
     }
 
     fun reject(offerId: Long, insufficientSpace: Boolean, out: DmsdpSession.Outputs) {
@@ -377,6 +377,7 @@ internal class IncomingFileTransfer(
     private fun channelError(reason: String, out: DmsdpSession.Outputs) {
         val id = offer?.id
         offer = null
+        expectedStarts = 0
         controlBuffer.clear()
         dataBuffer.clear()
         if (controlLink != Link.NONE) {
