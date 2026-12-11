@@ -124,6 +124,9 @@ class WifiDirectGroupOwner(
     /** 建好的组：盯组时读不到组信息，就按它的网卡和地址确认组还在不在。 */
     private var built: DirectGroup? = null
 
+    /** 系统已经收下建组申请，或读到了组；有可能需要拆组。 */
+    private var groupMayExist = false
+
     /** 「读不到组信息、按网卡地址确认」已经记过一笔。 */
     private var hiddenInfoNoted = false
 
@@ -325,6 +328,7 @@ class WifiDirectGroupOwner(
 
     private fun onCreateAccepted() {
         if (stopped || stage != Stage.CREATING) return
+        groupMayExist = true
         log("按 ${label(requested)} 申请建组：系统收下了，等组建好")
         stage = Stage.WAITING_GROUP
         deadline = now() + GROUP_WAIT_MS
@@ -519,9 +523,12 @@ class WifiDirectGroupOwner(
         handler.removeCallbacks(watch)
         releaseCellular()
         log("直连组没建成：$message")
-        if (!stopped) events.onFailed(message)
-        stopped = true
-        cleanupGroup(removeActiveGroup = false)
+        try {
+            if (!stopped) events.onFailed(message)
+        } finally {
+            stopped = true
+            cleanupGroup(removeActiveGroup = groupMayExist)
+        }
     }
 
     private fun lose(message: String) {
@@ -530,9 +537,12 @@ class WifiDirectGroupOwner(
         handler.removeCallbacks(watch)
         releaseCellular()
         log(message)
-        if (!stopped) events.onLost(message)
-        stopped = true
-        cleanupGroup(removeActiveGroup = false)
+        try {
+            if (!stopped) events.onLost(message)
+        } finally {
+            stopped = true
+            cleanupGroup(removeActiveGroup = groupMayExist)
+        }
     }
 
     // ---------------------------------------------------------------- 系统调用的小包装
@@ -541,7 +551,11 @@ class WifiDirectGroupOwner(
         val m = manager ?: return then(null)
         val ch = channel ?: return then(null)
         try {
-            m.requestGroupInfo(ch) { group -> then(group) }
+            m.requestGroupInfo(ch) { group ->
+                if (stopped || stage == Stage.ENDED) return@requestGroupInfo
+                if (group != null) groupMayExist = true
+                then(group)
+            }
         } catch (e: SecurityException) {
             fail("没有读直连组信息的权限：${describe(e)}")
         } catch (e: RuntimeException) {
@@ -556,7 +570,10 @@ class WifiDirectGroupOwner(
             m.removeGroup(
                 ch,
                 object : WifiP2pManager.ActionListener {
-                    override fun onSuccess() = then()
+                    override fun onSuccess() {
+                        groupMayExist = false
+                        then()
+                    }
 
                     override fun onFailure(reason: Int) = then()
                 },
