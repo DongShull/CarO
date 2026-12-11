@@ -91,7 +91,7 @@ class AirPlaySession(
     private val listener: AirPlaySessionListener,
     private val media: AirPlayMediaHandler,
 ) : Closeable {
-    internal val pairSetup = PairSetup(identity, pairings)
+    internal val pairSetup = PairSetup(identity, pairings, socket.inetAddress)
     internal val pairVerify = PairVerify(identity, pairings)
     internal var cipher: ControlCipher? = null
     private var authSetupComplete = false

@@ -1,6 +1,7 @@
 package com.shilapi.xcertplay.airplay
 
 import com.shilapi.xcertplay.mfi.MfiAuthenticator
+import java.net.InetAddress
 import java.net.Socket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -80,7 +81,9 @@ class AirPlaySessionAuthTest {
     }
 
     private fun session(mfi: MfiAuthenticator? = null) = AirPlaySession(
-        Socket(),
+        object : Socket() {
+            override fun getInetAddress(): InetAddress = InetAddress.getLoopbackAddress()
+        },
         AirPlayConfig("Test", "00:00:00:00:00:01", "00:00:00:00:00:02", "1", AirPlayDisplayConfig(800, 480),
             mainBufferedAudio = true),
         AirPlayIdentity.generate(),

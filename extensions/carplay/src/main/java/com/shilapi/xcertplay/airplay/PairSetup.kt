@@ -1,5 +1,8 @@
 package com.shilapi.xcertplay.airplay
 
+import android.util.Log
+import java.net.InetAddress
+
 /**
  * CarPlay pair-setup responder (accessory/server side).
  *
@@ -10,6 +13,7 @@ package com.shilapi.xcertplay.airplay
 class PairSetup(
     private val identity: AirPlayIdentity,
     private val pairings: PairingStore,
+    private val peer: InetAddress?,
 ) {
     private var srp: Srp6aSession? = null
     private var sessionKey: ByteArray? = null
@@ -19,6 +23,11 @@ class PairSetup(
     fun handle(body: ByteArray): ByteArray {
         val tlv = Tlv8Codec.decode(body)
         val state = tlv[TYPE_STATE]?.firstOrNull()?.toInt()?.and(0xff)
+        if (!pairings.isEmpty()) {
+            srp = null
+            sessionKey = null
+            return reject((state ?: 0) + 1, "pairing store is already populated")
+        }
         return try {
             when (state) {
                 1 -> m2()
@@ -32,6 +41,11 @@ class PairSetup(
     }
 
     private fun m2(): ByteArray {
+        srp = null
+        sessionKey = null
+        if (peer == null || !pairings.allowSetupAttempt(peer)) {
+            return reject(2, "peer unavailable or attempt limit reached")
+        }
         val session = Srp6a.start(SETUP_USERNAME, SETUP_CODE)
         srp = session
         return Tlv8Codec.encode(
@@ -47,7 +61,10 @@ class PairSetup(
         val publicKeyA = tlv[TYPE_PUBLIC_KEY]
         val proof = tlv[TYPE_PROOF]
         val session = srp
-        if (session == null || publicKeyA == null || proof == null) return err(4)
+        srp = null
+        if (session == null || publicKeyA == null || publicKeyA.size !in 1..384 || proof?.size != 64) {
+            return err(4)
+        }
         val result = session.verify(publicKeyA, proof)
         if (!result.ok || result.sessionKey == null || result.serverProof == null) return err(4)
         sessionKey = result.sessionKey
@@ -62,6 +79,7 @@ class PairSetup(
     private fun m6(tlv: Map<Int, ByteArray>): ByteArray {
         val encrypted = tlv[TYPE_ENCRYPTED_DATA]
         val key = sessionKey
+        sessionKey = null
         if (key == null || encrypted == null) return err(6)
 
         val encryptionKey = AirPlayCrypto.hkdfSha512(key, ENCRYPT_SALT.asciiBytes(), ENCRYPT_INFO.asciiBytes())
@@ -78,7 +96,6 @@ class PairSetup(
         )
         val controllerSignData = concatBytes(controllerSignKey, controllerId, controllerLtpk)
         if (!AirPlayCrypto.ed25519Verify(controllerLtpk, controllerSignData, controllerSignature)) return err(6)
-        pairings.save(controllerId.toString(Charsets.UTF_8), controllerLtpk)
 
         val accessoryId = identity.pairingId.toByteArray(Charsets.UTF_8)
         val accessorySignKey = AirPlayCrypto.hkdfSha512(
@@ -96,6 +113,10 @@ class PairSetup(
             ),
         )
         val sealed = AirPlayCrypto.chachaSeal(encryptionKey, AirPlayCrypto.nonceLabel(MSG06), subResponse)
+        // Another session may have completed setup while this exchange was in flight.
+        if (!pairings.saveFirstPairing(controllerId.toString(Charsets.UTF_8), controllerLtpk)) {
+            return reject(6, "another pairing completed first")
+        }
         complete = true
         return Tlv8Codec.encode(
             listOf(
@@ -103,6 +124,11 @@ class PairSetup(
                 Tlv8Item(TYPE_ENCRYPTED_DATA, sealed),
             ),
         )
+    }
+
+    private fun reject(state: Int, reason: String): ByteArray {
+        Log.w("PairSetup", "CarPlay pair-setup rejected for ${peer?.hostAddress}: $reason")
+        return err(state)
     }
 
     private fun err(state: Int): ByteArray = Tlv8Codec.encode(
