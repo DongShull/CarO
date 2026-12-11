@@ -29,7 +29,7 @@ import kotlin.math.abs
  *
  * ## 线程
  * - **送帧线程**（调用 [onAccessUnit] / [queueAccessUnit] 的线程，一般是会话的协议线程，它还要处理控制消息、保活和触摸）：
- *   拆 NAL、判断能不能送、必要时当场建解码器（首个关键帧、尺寸变化、出错后的下一个关键帧），把整帧复制进缓存，
+ *   拆 NAL、判断能不能送、必要时安排创建解码器（首个关键帧、尺寸变化、出错后的下一个关键帧），把整帧复制进缓存，
  *   有空闲输入缓冲就当场送进去。**不等输入缓冲**：一时没有空闲缓冲的帧留在缓存里，解码线程拿到缓冲时按顺序补送。
  *   帧数据只在回调期间有效，所以复制在回调里同步做完。送帧必须串行（同一时间只有一个线程送）。
  * - **解码线程**（本类自己的 HandlerThread）：收 MediaCodec 的异步回调。拿到空闲输入缓冲就从缓存补送；出帧按节拍
@@ -37,9 +37,8 @@ import kotlin.math.abs
  *   按 [Options.statsIntervalMs] 做统计和卡死检查。所有 [Listener] 回调都在这个线程上。
  * - **界面线程**：[setSurface]（在 Surface 创建、销毁的回调里同步切换输出）。
  *
- * 解码器的创建、配置、切换输出、flush、释放，以及缓存和送帧，都在同一把锁里做。出帧回调不拿锁：按「是不是当前解码器」
- * 过滤，碰上别的线程正好释放解码器，只会收到 IllegalStateException，接住即可。不在解码器自己的回调里释放它：
- * 要换掉时先标记、不再往里送，释放（或重建）排到回调返回之后。
+ * 创建、配置与释放 MediaCodec 在解码线程上执行。切换输出、拆下解码器、flush 和操作缓存由同一把锁协调。
+ * 出帧回调按当前解码器实例过滤。拆下的解码器排队释放，避免在调用方或 MediaCodec 回调内执行 stop/release。
  *
  * ## 缓存
  * 从最近一个能开始解码的帧（含 IDR，或者全是帧内条带，见 [AccessUnitScan.isSyncPoint]）起，送进解码器的每个访问单元
@@ -366,13 +365,12 @@ class VideoDecoder @JvmOverloads constructor(
     }
 
     /**
-     * 设置输出 Surface（界面线程，在 SurfaceHolder 的回调里调用）。null 表示 Surface 没了：返回时保证解码器已经
-     * 不再往原来的 Surface 上画（切到了占位 Surface，或者解码器已释放）。同一个 Surface 对象销毁后重建，中间要先传过 null。
+     * 设置输出 Surface（界面线程，在 SurfaceHolder 的回调里调用）。传 null 后返回时，当前解码器已切到
+     * 占位 Surface 或已拆下，释放在解码线程上异步执行。同一个 Surface 对象销毁后重建，中间要先传过 null。
      * 换到新的视图 Surface 后，在解码线程上重放缓存，把最后一帧画出来（见类注释）。
-     * 正在配置解码器时会等配置完成（通常一两百毫秒以内）。
+     * 销毁配置中的视图 Surface 时，会最多等 500ms 让配置任务退出。
      */
     fun setSurface(surface: Surface?) {
-        var detached: MediaCodec? = null
         lock.withLock {
             val target = surface?.takeIf { it.isValid }
             if (closed) {
@@ -398,10 +396,11 @@ class VideoDecoder @JvmOverloads constructor(
                     Log.i(TAG, "输出切回视图 Surface")
                     scheduleReplayLocked(c)
                 } else {
-                    detached = teardownLocked(ResyncReason.SURFACE_LOST, asyncRelease = false)
+                    teardownLocked(ResyncReason.SURFACE_LOST)
                 }
                 return@withLock
             }
+            if (outputOnPlaceholder) return@withLock
             val sps = codecSps
             if (options.decodeWithoutSurface && sps != null) {
                 val placeholderSurface = placeholderLocked(sps.width, sps.height)
@@ -414,9 +413,8 @@ class VideoDecoder @JvmOverloads constructor(
                     }
                 }
             }
-            detached = teardownLocked(ResyncReason.SURFACE_LOST, asyncRelease = false)
+            teardownLocked(ResyncReason.SURFACE_LOST)
         }
-        detached?.let { releaseQuietly(it) }
     }
 
     /** HiSight 视频回调：在调用 feedVideo 的线程上同步执行，帧数据只在回调期间有效。 */
@@ -458,31 +456,27 @@ class VideoDecoder @JvmOverloads constructor(
         }
     }
 
-    /** 换一路新码流（例如重新协商之后）：释放解码器，忘掉记下的参数集，等下一个关键帧。 */
+    /** 换一路新码流：拆下解码器并异步释放，忘掉参数集，等下一个关键帧。 */
     fun reset() {
-        val detached = lock.withLock {
+        lock.withLock {
             if (closed) return
-            val c = teardownLocked(null, asyncRelease = false)
+            teardownLocked(null)
             params.clear()
             sawBSlice = false
             maxInputSize = 0
-            c
         }
-        detached?.let { releaseQuietly(it) }
     }
 
-    /** 释放解码器和线程。可在任意线程重复调用；之后送来的帧直接丢弃。 */
+    /** 拆下解码器，解码线程清理后退出。可在任意线程重复调用；之后送来的帧直接丢弃。 */
     override fun close() {
-        val detached = lock.withLock {
+        lock.withLock {
             if (closed) return
             closed = true
-            val c = teardownLocked(null, asyncRelease = false)
+            teardownLocked(null)
             cache.release()
             viewSurface = null
             awaitConfigIdleLocked(SURFACE_DESTROY_WAIT_MS)
-            c
         }
-        detached?.let { releaseQuietly(it) }
         // 刷新回调登记在解码线程的 Choreographer 上，也在那个线程上撤掉（退出前会执行已经到时的消息）。
         handler.post { choreographer?.removeFrameCallback(vsyncCallback) }
         thread.quitSafely()
@@ -1157,15 +1151,14 @@ class VideoDecoder @JvmOverloads constructor(
     /** 拆下当前解码器（没有就什么都不做），缓存作废，之后丢帧等关键帧；[asyncRelease] 为 true 时交由解码线程释放，绝不阻塞持锁方。 */
     private fun teardownLocked(reason: ResyncReason?, asyncRelease: Boolean = true): MediaCodec? {
         val released = detachCodecLocked()
-        if (released != null) Log.i(TAG, "解码器已释放" + (reason?.let { "（$it）" } ?: ""))
+        if (released != null) {
+            Log.i(TAG, "解码器已拆下" + (reason?.let { "（$it）" } ?: ""))
+            if (asyncRelease) handler.post { releaseQuietly(released) }
+        }
         val lost = cache.clear()
         if (lost > 0) stats.onDropped(lost)
         requireSyncLocked(reason)
-        if (released != null && asyncRelease) {
-            handler.post { releaseQuietly(released) }
-            return null
-        }
-        return released
+        return if (asyncRelease) null else released
     }
 
     /** 只拆下解码器本身（没有就什么都不做），缓存不动。返回拆下的解码器供锁外释放。 */
