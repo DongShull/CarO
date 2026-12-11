@@ -178,8 +178,8 @@ class IapTunnel(
 
     private fun run(sock: Socket) {
         var readCounter = 0L
-        var ciphertext = ByteArray(0)
-        var plaintext = ByteArray(0)
+        val ciphertext = GrowableByteBuffer(READ_CHUNK_BYTES)
+        val plaintext = GrowableByteBuffer(READ_CHUNK_BYTES)
         var failure: Throwable? = null
         var announcedData = false
         try {
@@ -195,12 +195,11 @@ class IapTunnel(
                     announcedData = true
                     listener.onDebug("AirPlay iAP tunnel received data")
                 }
-                ciphertext += buffer.copyOf(read)
-                val decrypted = decryptFrames(ciphertext, readCounter)
-                plaintext += decrypted.plaintext
-                ciphertext = decrypted.rest
-                readCounter = decrypted.nextCounter
-                plaintext = parsePackages(plaintext)
+                ciphertext.append(buffer, 0, read)
+                readCounter = decryptChaChaFrames(readKey, readCounter, ciphertext) { plain ->
+                    plaintext.append(plain)
+                    parsePackages(plaintext)
+                }
             }
         } catch (error: Exception) {
             failure = error
@@ -211,70 +210,28 @@ class IapTunnel(
         }
     }
 
-    private class DecryptedFrames(
-        val plaintext: ByteArray,
-        val rest: ByteArray,
-        val nextCounter: Long,
-    )
-
-    private fun decryptFrames(buffer: ByteArray, initialCounter: Long): DecryptedFrames {
-        val output = ArrayList<ByteArray>()
-        var offset = 0
-        var counter = initialCounter
-        while (buffer.size - offset >= FRAME_HEADER_LEN) {
-            val length = readU16Le(buffer, offset)
-            val frameLength = FRAME_HEADER_LEN + length + TAG_SIZE
-            if (buffer.size - offset < frameLength) break
-            val aad = buffer.copyOfRange(offset, offset + FRAME_HEADER_LEN)
-            val sealed = buffer.copyOfRange(offset + FRAME_HEADER_LEN, offset + frameLength)
-            val plain = AirPlayCrypto.chachaOpen(
-                readKey, AirPlayCrypto.nonce64(counter), sealed, aad,
-            )
-            counter++
-            output.add(plain)
-            offset += frameLength
-        }
-        return DecryptedFrames(
-            plaintext = concatBytes(*output.toTypedArray()),
-            rest = buffer.copyOfRange(offset, buffer.size),
-            nextCounter = counter,
-        )
-    }
-
-    private fun parsePackages(buffer: ByteArray): ByteArray {
-        var offset = 0
-        while (buffer.size - offset >= PACKAGE_HEADER_LEN) {
-            val size = readU32Be(buffer, offset)
+    private fun parsePackages(plaintext: GrowableByteBuffer) {
+        while (plaintext.size >= PACKAGE_HEADER_LEN) {
+            val size = plaintext.readU32Be(0)
             if (size < PACKAGE_HEADER_LEN || size > MAX_PACKAGE) throw IllegalStateException("bad package size $size")
-            if (buffer.size - offset < size) break
-            val messageType = readU32Be(buffer, offset + MESSAGE_TYPE_OFFSET)
+            if (plaintext.size < size) break
+            val messageType = plaintext.readU32Be(MESSAGE_TYPE_OFFSET)
             if (messageType == MSG_TYPE_COMM) {
                 listener.onDebug(
                     "AirPlay iAP tunnel package type=comm body=${size - PACKAGE_HEADER_LEN}",
                 )
-                listener.onIap(buffer.copyOfRange(offset + PACKAGE_HEADER_LEN, offset + size))
+                listener.onIap(plaintext.copyRange(PACKAGE_HEADER_LEN, size - PACKAGE_HEADER_LEN))
             }
-            offset += size
+            plaintext.consume(size)
         }
-        return buffer.copyOfRange(offset, buffer.size)
     }
 
-    private fun readU16Le(source: ByteArray, offset: Int): Int =
-        (source[offset].toInt() and 0xff) or ((source[offset + 1].toInt() and 0xff) shl 8)
-
-    private fun readU32Be(source: ByteArray, offset: Int): Int =
-        ((source[offset].toInt() and 0xff) shl 24) or
-            ((source[offset + 1].toInt() and 0xff) shl 16) or
-            ((source[offset + 2].toInt() and 0xff) shl 8) or
-            (source[offset + 3].toInt() and 0xff)
-
-    private companion object {
-        const val FRAME_HEADER_LEN = 2
-        const val TAG_SIZE = 16
+    internal companion object {
         const val PACKAGE_HEADER_LEN = 32
         const val MESSAGE_TYPE_OFFSET = 16
         const val MSG_TYPE_COMM = 0x636f6d6d
-        const val MAX_PACKAGE = 4 * 1024 * 1024
+        // Bounded to AirPlayIapTunnelStream.MAX_PENDING_BYTES (1 MiB); iAP2 frames are <= 64 KiB.
+        const val MAX_PACKAGE = 1 * 1024 * 1024
         const val READ_CHUNK_BYTES = 16 * 1024
     }
 }

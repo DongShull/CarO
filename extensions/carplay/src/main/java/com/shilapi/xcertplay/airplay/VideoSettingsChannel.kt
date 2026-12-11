@@ -54,39 +54,50 @@ class VideoSettingsChannel(
     private fun run(sock: Socket) {
         val input = sock.getInputStream()
         val output = sock.getOutputStream()
-        val buffer = ByteArray(16 * 1024)
-        var ciphertext = ByteArray(0)
-        var plaintext = ByteArray(0)
+        val buffer = ByteArray(READ_CHUNK_BYTES)
+        val ciphertext = GrowableByteBuffer(READ_CHUNK_BYTES)
+        val plaintext = GrowableByteBuffer(READ_CHUNK_BYTES)
+        var pendingBodyRemaining = 0
+        var pendingReplySeq: ByteArray? = null
         while (!closed.get()) {
             val read = input.read(buffer)
             if (read < 0) return
-            ciphertext += buffer.copyOf(read)
-            var offset = 0
-            while (ciphertext.size - offset >= 2) {
-                val length = (ciphertext[offset].toInt() and 0xff) or ((ciphertext[offset + 1].toInt() and 0xff) shl 8)
-                val frame = 2 + length + TAG
-                if (ciphertext.size - offset < frame) break
-                val aad = ciphertext.copyOfRange(offset, offset + 2)
-                plaintext += AirPlayCrypto.chachaOpen(
-                    readKey, AirPlayCrypto.nonce64(readCounter++), ciphertext.copyOfRange(offset + 2, offset + frame), aad,
-                )
-                offset += frame
+            ciphertext.append(buffer, 0, read)
+            readCounter = decryptChaChaFrames(readKey, readCounter, ciphertext) { plain ->
+                plaintext.append(plain)
+                while (true) {
+                    if (pendingBodyRemaining > 0) {
+                        val skip = minOf(pendingBodyRemaining, plaintext.size)
+                        if (skip == 0) break
+                        plaintext.consume(skip)
+                        pendingBodyRemaining -= skip
+                        if (pendingBodyRemaining == 0) {
+                            pendingReplySeq?.let { seq ->
+                                pendingReplySeq = null
+                                reply(output, seq)
+                            }
+                        }
+                        continue
+                    }
+                    if (plaintext.size < HEADER) break
+                    val size = plaintext.readU32Be(0)
+                    if (size < HEADER || size > MAX_PACKAGE) throw IllegalStateException("bad package size $size")
+                    val replySeq = if (plaintext.asciiTrimEndZero(4, 12) == "sync") {
+                        plaintext.copyRange(20, 8)
+                    } else {
+                        null
+                    }
+                    plaintext.consume(HEADER)
+                    val bodySize = size - HEADER
+                    if (bodySize == 0) {
+                        if (replySeq != null) reply(output, replySeq)
+                    } else {
+                        pendingBodyRemaining = bodySize
+                        pendingReplySeq = replySeq
+                    }
+                }
             }
-            ciphertext = ciphertext.copyOfRange(offset, ciphertext.size)
-            plaintext = handlePackages(plaintext, output)
         }
-    }
-
-    private fun handlePackages(buffer: ByteArray, output: OutputStream): ByteArray {
-        var offset = 0
-        while (buffer.size - offset >= HEADER) {
-            val size = u32(buffer, offset)
-            if (size < HEADER || size > MAX_PACKAGE) throw IllegalStateException("bad package size $size")
-            if (buffer.size - offset < size) break
-            if (ascii(buffer, offset + 4, 12) == "sync") reply(output, buffer.copyOfRange(offset + 20, offset + 28))
-            offset += size
-        }
-        return buffer.copyOfRange(offset, buffer.size)
     }
 
     private fun reply(output: OutputStream, seq: ByteArray) {
@@ -106,16 +117,9 @@ class VideoSettingsChannel(
         runCatching { server?.close() }
     }
 
-    private fun u32(b: ByteArray, o: Int) =
-        ((b[o].toInt() and 0xff) shl 24) or ((b[o + 1].toInt() and 0xff) shl 16) or
-            ((b[o + 2].toInt() and 0xff) shl 8) or (b[o + 3].toInt() and 0xff)
-
-    private fun ascii(b: ByteArray, o: Int, n: Int) =
-        String(b.copyOfRange(o, o + n), Charsets.US_ASCII).trimEnd('\u0000')
-
-    private companion object {
+    internal companion object {
         const val HEADER = 32
-        const val TAG = 16
-        const val MAX_PACKAGE = 8 * 1024 * 1024
+        const val MAX_PACKAGE = 1 * 1024 * 1024
+        const val READ_CHUNK_BYTES = 16 * 1024
     }
 }

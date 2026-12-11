@@ -29,6 +29,11 @@ class ControlCipher(private val readKey: ByteArray, private val writeKey: ByteAr
         return Decrypted(concatBytes(*output.toTypedArray()), buffer.copyOfRange(offset, buffer.size))
     }
 
+    /** Decrypts all complete frames from [encrypted] in place without copying unconsumed tails. */
+    internal fun decryptBuffered(encrypted: GrowableByteBuffer, onPlaintext: (ByteArray) -> Unit) {
+        readCounter = decryptChaChaFrames(readKey, readCounter, encrypted, onPlaintext)
+    }
+
     fun encrypt(plaintext: ByteArray): ByteArray {
         val output = ArrayList<ByteArray>()
         var offset = 0
@@ -53,3 +58,27 @@ class ControlCipher(private val readKey: ByteArray, private val writeKey: ByteAr
         const val MAX_PAYLOAD = 0x4000
     }
 }
+
+internal fun decryptChaChaFrames(
+    readKey: ByteArray,
+    initialCounter: Long,
+    encrypted: GrowableByteBuffer,
+    onPlaintext: (ByteArray) -> Unit,
+): Long {
+    var counter = initialCounter
+    while (encrypted.size >= CHACHA_FRAME_HEADER_SIZE) {
+        val length = encrypted.readU16Le(0)
+        val frameLength = CHACHA_FRAME_HEADER_SIZE + length + CHACHA_FRAME_TAG_SIZE
+        if (encrypted.size < frameLength) break
+        val aad = encrypted.copyRange(0, CHACHA_FRAME_HEADER_SIZE)
+        val ciphertextAndTag = encrypted.copyRange(CHACHA_FRAME_HEADER_SIZE, length + CHACHA_FRAME_TAG_SIZE)
+        val plain = AirPlayCrypto.chachaOpen(readKey, AirPlayCrypto.nonce64(counter), ciphertextAndTag, aad)
+        counter++
+        encrypted.consume(frameLength)
+        onPlaintext(plain)
+    }
+    return counter
+}
+
+private const val CHACHA_FRAME_HEADER_SIZE = 2
+private const val CHACHA_FRAME_TAG_SIZE = 16

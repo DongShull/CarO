@@ -97,7 +97,6 @@ class AirPlaySession(
     private var authSetupComplete = false
     private var sessionSetupComplete = false
     private var pairSetupRequests = 0
-    internal var encBuf = ByteArray(0)
     internal var deviceBtMac = ""
     internal val activeStreams = linkedSetOf<Int>()
 
@@ -494,6 +493,7 @@ class AirPlaySession(
         val input = BufferedInputStream(socket.getInputStream())
         val output = BufferedOutputStream(socket.getOutputStream())
         var frames = ControlFrameBuffer(READ_CHUNK_BYTES)
+        val encrypted = GrowableByteBuffer(READ_CHUNK_BYTES)
         val buffer = ByteArray(READ_CHUNK_BYTES)
         var closeReason = "session closed"
         try {
@@ -503,21 +503,21 @@ class AirPlaySession(
                     closeReason = "peer EOF"
                     break
                 }
-                var plaintext = buffer.copyOf(count)
                 val activeCipher = cipher
                 if (activeCipher != null) {
-                    encBuf += plaintext
-                    val decrypted = try {
-                        activeCipher.decrypt(encBuf)
+                    encrypted.append(buffer, 0, count)
+                    try {
+                        activeCipher.decryptBuffered(encrypted) { plain ->
+                            frames.append(plain)
+                        }
                     } catch (error: Exception) {
                         closeReason = "control decrypt failed: ${error.message ?: error.javaClass.simpleName}"
-                        Log.e(TAG, "airplay $closeReason encrypted=${encBuf.size}", error)
+                        Log.e(TAG, "airplay $closeReason encrypted=${encrypted.size}", error)
                         break
                     }
-                    encBuf = decrypted.rest
-                    plaintext = decrypted.data
+                } else {
+                    frames.append(buffer, count)
                 }
-                frames.append(plaintext)
                 for (request in frames.drain()) {
                     val cseq = request.headers["cseq"] ?: "-"
                     val path = request.path.lowercase()
@@ -562,6 +562,7 @@ class AirPlaySession(
                         cipher = ControlCipher(keys.readKey, keys.writeKey)
                         // A partial plaintext frame cannot carry over into the encrypted channel.
                         frames = ControlFrameBuffer(READ_CHUNK_BYTES)
+                        encrypted.clear()
                         debugLog("airplay control encryption enabled")
                     }
                 }
@@ -1010,21 +1011,21 @@ class AirPlaySession(
         try {
             val input = BufferedInputStream(socket.getInputStream())
             val output = BufferedOutputStream(socket.getOutputStream())
-            var encrypted = ByteArray(0)
-            var frames = ControlFrameBuffer(READ_CHUNK_BYTES)
+            val encrypted = GrowableByteBuffer(READ_CHUNK_BYTES)
+            val frames = ControlFrameBuffer(READ_CHUNK_BYTES)
             val buffer = ByteArray(READ_CHUNK_BYTES)
             while (!closed.get()) {
                 val count = input.read(buffer)
                 if (count < 0) break
-                encrypted += buffer.copyOf(count)
-                val decrypted = try {
-                    cipher.decrypt(encrypted)
+                encrypted.append(buffer, 0, count)
+                try {
+                    cipher.decryptBuffered(encrypted) { plain ->
+                        frames.append(plain)
+                    }
                 } catch (error: Exception) {
                     Log.e(TAG, "airplay event decrypt failed encrypted=${encrypted.size}", error)
                     break
                 }
-                encrypted = decrypted.rest
-                frames.append(decrypted.data)
                 for (message in frames.drain()) {
                     if (message.method.startsWith("RTSP/") || message.method.startsWith("HTTP/")) continue
                     debugLog(
