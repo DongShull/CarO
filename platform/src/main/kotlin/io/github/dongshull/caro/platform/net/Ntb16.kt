@@ -40,6 +40,9 @@ object Ntb16 {
     /** 一块 NTB 里最多跟几个 NDP16。实际只见过 1 个；上限只是为了防止 wNextNdpIndex 成环。 */
     const val MAX_NDP_COUNT = 16
 
+    const val MAX_IN_DATAGRAMS = 64
+    private const val MAX_ETHERNET_FRAME = 1500 + MIN_ETHERNET_FRAME
+
     /** 拆帧时逐个交出数据报；`offset`/`length` 指向传入缓冲里的以太网帧。 */
     fun interface DatagramSink {
         fun onDatagram(buffer: ByteArray, offset: Int, length: Int)
@@ -179,14 +182,12 @@ object Ntb16 {
      * 拆一块收到的 NTB16（一次 bulk 传输的内容），按顺序把每个数据报交给 [sink]，返回数据报个数。
      *
      * 先完整校验整块再交出数据报：格式不对时抛 [MalformedMessageException]，此时一个数据报也不会交出。
-     * 只检查会影响解读的字段（签名、长度、偏移是否越界）；出向对齐这类只对发送端有约束的字段不检查。
+     * 校验数据报数量、以太帧长度和区间重叠；出向对齐要求不用于接收。
      */
     fun parse(block: ByteArray, offset: Int, length: Int, sink: DatagramSink): Int {
         require(offset >= 0 && length >= 0 && offset + length <= block.size) { "范围非法" }
         val limit = checkedBlockLimit(block, offset, length)
-        val count = walk(block, offset, limit, null)
-        walk(block, offset, limit, sink)
-        return count
+        return parseDatagrams(block, offset, limit, sink)
     }
 
     /** 校验 NTH16，返回这块 NTB 的有效长度（相对 [offset]）。 */
@@ -205,8 +206,22 @@ object Ntb16 {
         return blockLength
     }
 
-    /** 沿 NDP16 链走一遍。sink 为 null 时只校验并计数。偏移都相对 NTB 起点 [base]，不超过 [limit]。 */
-    private fun walk(block: ByteArray, base: Int, limit: Int, sink: DatagramSink?): Int {
+    private fun parseDatagrams(block: ByteArray, base: Int, limit: Int, sink: DatagramSink): Int {
+        val starts = IntArray(MAX_NDP_COUNT + MAX_IN_DATAGRAMS)
+        val ends = IntArray(starts.size)
+        val frames = IntArray(MAX_IN_DATAGRAMS)
+        var ranges = 0
+        fun addRange(start: Int, end: Int): Int {
+            for (i in 0 until ranges) {
+                if (start < ends[i] && starts[i] < end) {
+                    throw MalformedMessageException("NTB 区间重叠: $start..<$end")
+                }
+            }
+            starts[ranges] = start
+            ends[ranges] = end
+            return ranges++
+        }
+
         var ndp = block.u16le(base + 10)
         var ndpCount = 0
         var datagrams = 0
@@ -222,6 +237,7 @@ object Ntb16 {
             if (ndpLength < SINGLE_NDP16_LENGTH || ndp + ndpLength > limit) {
                 throw MalformedMessageException("NDP16 长度非法: $ndpLength（偏移 $ndp，块长 $limit）")
             }
+            addRange(ndp, ndp + ndpLength)
             val next = block.u16le(base + ndp + 6)
             var entry = ndp + NDP16_HEADER_LENGTH
             val entriesEnd = ndp + ndpLength
@@ -230,20 +246,26 @@ object Ntb16 {
                 val length = block.u16le(base + entry + 2)
                 // 终止项是 {0,0}；任一为 0 都按列表结束处理（偏移 0 落在 NTH16 里，长度 0 没有内容）。
                 if (index == 0 || length == 0) break
-                if (length < MIN_ETHERNET_FRAME) {
-                    throw MalformedMessageException("数据报短于以太网头: $length 字节（偏移 $index）")
+                if (length !in MIN_ETHERNET_FRAME..MAX_ETHERNET_FRAME) {
+                    throw MalformedMessageException("以太帧长度非法: $length 字节（偏移 $index）")
                 }
                 if (index < NTH16_LENGTH || index + length > limit) {
                     throw MalformedMessageException("数据报越界: 偏移 $index 长度 $length（块长 $limit）")
                 }
-                sink?.onDatagram(block, base + index, length)
-                datagrams++
+                if (datagrams == MAX_IN_DATAGRAMS) {
+                    throw MalformedMessageException("数据报超过 $MAX_IN_DATAGRAMS 个")
+                }
+                frames[datagrams++] = addRange(index, index + length)
                 entry += NDP16_ENTRY_LENGTH
             }
-            if (next == 0) return datagrams
-            if (next == ndp) throw MalformedMessageException("NDP16 链指向自己（偏移 $ndp）")
+            if (next == 0) break
             ndp = next
         }
+        for (i in 0 until datagrams) {
+            val range = frames[i]
+            sink.onDatagram(block, base + starts[range], ends[range] - starts[range])
+        }
+        return datagrams
     }
 }
 
