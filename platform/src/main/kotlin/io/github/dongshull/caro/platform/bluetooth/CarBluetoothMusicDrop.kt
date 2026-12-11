@@ -281,6 +281,9 @@ object CarBluetoothMusicDrop {
         val app = context.applicationContext
         val reason = CarBluetoothMusicGuard.skipReason(enabled, audioMutedToCar, address, allowSingleConnectedFallback)
         if (reason != null) {
+            synchronized(lock) {
+                if (activeOwner != null) endSessionLocked(app, log)
+            }
             emit(log, "未启用车机蓝牙防冲突隔离：$reason")
             return
         }
@@ -321,21 +324,26 @@ object CarBluetoothMusicDrop {
     /** 投屏会话结束或停止时调用；延迟 20 秒自动重连恢复已断开的原车蓝牙音乐与通话链路。 */
     fun stop(context: Context, owner: Any, log: (String) -> Unit = {}) {
         val app = context.applicationContext
-        val hasDropped = synchronized(lock) {
+        synchronized(lock) {
             if (activeOwner !== owner) return
-            sessionEpoch++
-            activeOwner = null
-            activeAddress = null
-            activeProfiles = emptySet()
-            activeCheck = { false }
-            for (rt in runtimes.values) {
-                rt.pendingDrop?.let { main.removeCallbacks(it) }
-                rt.pendingDrop = null
-            }
-            unregisterReceiverLocked()
-            CarBtProfile.entries.any { !prefsJournal(app, it).dropped().isNullOrBlank() }
+            endSessionLocked(app, log)
         }
-        if (!hasDropped) return
+    }
+
+    private fun endSessionLocked(app: Context, log: (String) -> Unit) {
+        sessionEpoch++
+        activeOwner = null
+        activeAddress = null
+        activeProfiles = emptySet()
+        activeCheck = { false }
+        activeLog = {}
+        for (rt in runtimes.values) {
+            rt.pendingDrop?.let { main.removeCallbacks(it) }
+            rt.pendingDrop = null
+        }
+        unregisterReceiverLocked()
+        appContext = null
+        if (CarBtProfile.entries.none { !prefsJournal(app, it).dropped().isNullOrBlank() }) return
         val task = Runnable {
             synchronized(lock) {
                 if (activeOwner != null) return@Runnable
@@ -356,11 +364,9 @@ object CarBluetoothMusicDrop {
                 }
             }
         }
-        synchronized(lock) {
-            cancelPendingRestoreLocked()
-            pendingRestore = task
-            main.postDelayed(task, RESTORE_DELAY_MILLIS)
-        }
+        cancelPendingRestoreLocked()
+        pendingRestore = task
+        main.postDelayed(task, RESTORE_DELAY_MILLIS)
     }
 
     private fun scheduleDrop(
