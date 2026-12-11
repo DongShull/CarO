@@ -60,7 +60,7 @@ sealed class HotspotEffect {
  * - **热点被关不等手机离开**：关热点、热点被系统收回都只看系统回调，不依赖「手机已离开热点」之类的通知，
  *   关完马上回到空闲，下一次连接照常申请。
  * - 申请发出后 [answerTimeoutMillis] 还没回话，告诉主人失败（申请本身还留着，规则同上）；
- *   留了超过 [staleRequestMillis] 的申请当作已经作废，新主人来了重新申请。
+ *   没有主人的申请到 [staleRequestMillis] 仍没回话就作废；要留热点时重新申请。
  * - **先开好留着**（[hold]）：无线开着时不等连接要，先把热点开好；没有主人时也不关，下一次连接来了直接接手，
  *   几次连接之间不再关了又开（刚关就开系统会卡住），直到 [unhold]。车机在手机认证之后才开热点时，
  *   正赶上手机关掉自己的热点、车机 WiFi 刚断，实测系统一直不回话；先开好就避开了这个时刻。
@@ -100,7 +100,6 @@ class HotspotRequestMachine(
     private var gapEndsAt = 0L
     private var requestedAt = 0L
     private var answerDeadline = 0L
-    private var answerOverdue = false
     private var lastReleasedAt: Long? = null
 
     /** 正留着热点（[hold] 之后、[unhold] 之前）。 */
@@ -114,7 +113,7 @@ class HotspotRequestMachine(
     val nextWakeAt: Long?
         get() = when {
             phase == Phase.GAP -> gapEndsAt
-            phase == Phase.REQUESTED && owner != null && !answerOverdue -> answerDeadline
+            phase == Phase.REQUESTED -> if (owner != null) answerDeadline else requestedAt + staleRequestMillis
             else -> null
         }
 
@@ -137,7 +136,6 @@ class HotspotRequestMachine(
                 // 上一个主人走了、申请还在：接手，回话时直接交给新主人。
                 owner = id
                 answerDeadline = now + answerTimeoutMillis
-                answerOverdue = false
                 listOf(HotspotEffect.WakeAt(answerDeadline))
             }
             // 不会出现（主人走时热点就关了），按接手处理。
@@ -204,12 +202,17 @@ class HotspotRequestMachine(
         }
         Phase.REQUESTED -> {
             val current = owner
-            if (current != null && !answerOverdue && now >= answerDeadline) {
-                answerOverdue = true
-                owner = null
-                listOf(HotspotEffect.Failed(current, HotspotFailure.NO_ANSWER))
-            } else {
-                emptyList()
+            when {
+                current != null && now >= answerDeadline -> {
+                    owner = null
+                    listOf(HotspotEffect.Failed(current, HotspotFailure.NO_ANSWER))
+                }
+                current == null && now - requestedAt >= staleRequestMillis -> {
+                    phase = Phase.IDLE
+                    lastReleasedAt = now
+                    if (held) request(now) else emptyList()
+                }
+                else -> emptyList()
             }
         }
         else -> emptyList()
@@ -267,8 +270,7 @@ class HotspotRequestMachine(
         phase = Phase.REQUESTED
         requestedAt = now
         answerDeadline = now + answerTimeoutMillis
-        answerOverdue = false
-        return listOf(HotspotEffect.Request, HotspotEffect.WakeAt(answerDeadline))
+        return listOf(HotspotEffect.Request, HotspotEffect.WakeAt(checkNotNull(nextWakeAt)))
     }
 
     private fun giveUp(now: Long): List<HotspotEffect> {

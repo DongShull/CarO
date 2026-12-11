@@ -18,6 +18,7 @@ class LocalHotspotRulesTest {
 
     private val gap = HotspotRequestMachine.MIN_GAP_MILLIS
     private val answer = HotspotRequestMachine.ANSWER_TIMEOUT_MILLIS
+    private val stale = HotspotRequestMachine.STALE_REQUEST_MILLIS
 
     // ---------------------------------------------------------------- 申请的状态机
 
@@ -80,7 +81,7 @@ class LocalHotspotRulesTest {
         assertEquals(emptyList(), m.stop(1, 300))
         assertNull(m.owner)
         assertTrue(m.busy)
-        assertNull(m.nextWakeAt)
+        assertEquals(stale, m.nextWakeAt)
         // 回话说开好了：马上关掉，并从这时起算间隔。
         assertEquals(listOf<HotspotEffect>(Release), m.onStarted(1_200))
         assertFalse(m.busy)
@@ -137,7 +138,7 @@ class LocalHotspotRulesTest {
         assertEquals(listOf(Failed(1, HotspotFailure.NO_ANSWER)), m.onTick(answer))
         assertNull(m.owner)
         assertTrue(m.busy, "申请还没了结")
-        assertNull(m.nextWakeAt)
+        assertEquals(stale, m.nextWakeAt)
         assertEquals(emptyList(), m.onTick(answer + 1_000))
         assertEquals(listOf<HotspotEffect>(Release), m.onStarted(30_000))
     }
@@ -147,9 +148,37 @@ class LocalHotspotRulesTest {
         val m = HotspotRequestMachine()
         m.start(1, 0)
         m.stop(1, 100)
-        val stale = HotspotRequestMachine.STALE_REQUEST_MILLIS
         assertEquals(listOf(Request, WakeAt(stale + answer)), m.start(2, stale))
         assertEquals(2, m.owner)
+    }
+
+    @Test
+    fun anUnansweredRequestWithoutAnOwnerStopsBeingBusyWhenItExpires() {
+        val m = HotspotRequestMachine()
+        m.start(1, 0)
+        m.onTick(answer)
+        assertEquals(stale, m.nextWakeAt)
+        assertEquals(emptyList(), m.onTick(stale - 1))
+        assertTrue(m.busy)
+        assertEquals(emptyList(), m.onTick(stale))
+        assertEquals(HotspotRequestMachine.Phase.IDLE, m.phase)
+        assertFalse(m.busy)
+        assertNull(m.nextWakeAt)
+        assertEquals(listOf(Deferred(2, gap - 100), WakeAt(stale + gap)), m.start(2, stale + 100))
+    }
+
+    @Test
+    fun aHeldUnansweredRequestRetriesUntilStandbyIsDisabled() {
+        val m = HotspotRequestMachine()
+        assertEquals(listOf(Request, WakeAt(stale)), m.hold(0))
+        assertEquals(emptyList(), m.onTick(stale - 1))
+        assertEquals(listOf(Request, WakeAt(2 * stale)), m.onTick(stale))
+        assertEquals(HotspotRequestMachine.Phase.REQUESTED, m.phase)
+        assertNull(m.owner)
+        m.unhold(stale + 1)
+        assertEquals(emptyList(), m.onTick(2 * stale))
+        assertFalse(m.busy)
+        assertNull(m.nextWakeAt)
     }
 
     @Test
@@ -181,10 +210,10 @@ class LocalHotspotRulesTest {
     @Test
     fun aHeldHotspotIsOpenedAheadAndKeptBetweenConnections() {
         val m = HotspotRequestMachine()
-        // 无线开始：没有连接要用也先申请；没有主人时不替谁计时。
-        assertEquals(listOf(Request, WakeAt(1_000 + answer)), m.hold(1_000))
+        // 无线开始：没有连接要用也先申请；没有主人时只等申请过期。
+        assertEquals(listOf(Request, WakeAt(1_000 + stale)), m.hold(1_000))
         assertTrue(m.busy)
-        assertNull(m.nextWakeAt)
+        assertEquals(1_000 + stale, m.nextWakeAt)
         assertEquals(emptyList(), m.onStarted(2_000))
         assertEquals(HotspotRequestMachine.Phase.ACTIVE, m.phase)
         assertTrue(m.busy)
@@ -241,7 +270,7 @@ class LocalHotspotRulesTest {
         m.stop(1, 10_000)
         assertEquals(listOf<HotspotEffect>(WakeAt(10_000 + gap)), m.hold(11_000))
         assertEquals(10_000 + gap, m.nextWakeAt)
-        assertEquals(listOf(Request, WakeAt(10_000 + gap + answer)), m.onTick(10_000 + gap))
+        assertEquals(listOf(Request, WakeAt(10_000 + gap + stale)), m.onTick(10_000 + gap))
         // 还没回话就不留了：回话说开好了时关掉。
         assertEquals(emptyList(), m.unhold(14_000))
         assertEquals(listOf<HotspotEffect>(Release), m.onStarted(15_000))
