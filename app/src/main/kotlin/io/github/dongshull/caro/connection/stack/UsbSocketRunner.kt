@@ -199,6 +199,9 @@ class UsbSocketRunner(
     /** 交给会话的 UDP 数据报数（声音走 UDP 时能看出有没有到）。 */
     private val datagramCount = AtomicLong()
 
+    /** 找不到对应 UDP 绑定而被丢弃的数据报计数（用于限频日志）。 */
+    private val unboundUdpDatagrams = AtomicLong()
+
     /** NTB 发送序号；与 [sendLock] 一起保证按实际发送顺序递增。 */
     private val sequence = AtomicInteger(0)
     private val sendLock = Any()
@@ -609,11 +612,18 @@ class UsbSocketRunner(
         for (datagram in datagrams) {
             val id = findUdpIdByPort(datagram.destinationPort)
             if (id == null) {
-                options.log("收到 UDP 数据报但找不到对应绑定（端口 ${datagram.destinationPort}），丢弃")
+                onUnboundDatagram(datagram.destinationPort)
                 continue
             }
             datagramCount.incrementAndGet()
             execute(session.onDatagram(id, datagram.payload, 0, datagram.payload.size, nowMillis))
+        }
+    }
+
+    internal fun onUnboundDatagram(destinationPort: Int) {
+        val count = unboundUdpDatagrams.incrementAndGet()
+        if (count == 1L || count % UNBOUND_UDP_LOG_EVERY == 0L) {
+            options.log("收到 UDP 数据报但找不到对应绑定（端口 $destinationPort），已丢弃（累计 $count 包）")
         }
     }
 
@@ -816,7 +826,7 @@ class UsbSocketRunner(
         when (resource) {
             is Resource.Listen -> stack.stopListening(resource.port)
             is Resource.Tcp -> stack.closeTcp(resource.tuple, now())
-            is Resource.Udp -> Unit
+            is Resource.Udp -> if (findUdpIdByPort(resource.port) == null) stack.unbindUdp(resource.port)
         }
         synchronized(lock) { pendingConnects.remove(id) }
         remoteUdpTargets.remove(id)
@@ -855,6 +865,9 @@ class UsbSocketRunner(
 
         /** 入站帧丢弃日志限频：首帧必打，之后每满这么多帧打一条。 */
         private const val INBOUND_DROP_LOG_EVERY = 100L
+
+        /** 未知 UDP 端口数据报丢弃日志限频：首包必打，之后每满这么多包打一条。 */
+        private const val UNBOUND_UDP_LOG_EVERY = 500L
 
         /** 发一块 NTB 的超时（毫秒）。 */
         private const val SEND_TIMEOUT_MILLIS = 1_000

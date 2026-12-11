@@ -434,4 +434,112 @@ class UsbSocketRunnerLifecycleTest {
             runner.close()
         }
     }
+
+    @Test
+    fun closingUdpResourceUnbindsPortAndStopsResidualDatagramLogSpam() {
+        val port = ScriptedNtbPort()
+        val logs = CopyOnWriteArrayList<String>()
+        val listening = CountDownLatch(1)
+        val firstDatagram = CountDownLatch(1)
+        val datagramCount = AtomicInteger()
+
+        val session = object : SessionLogic {
+            override val nextTickAtMillis: Long? = null
+            override var isEnded: Boolean = false
+            override fun start(nowMillis: Long): List<SessionOutput> =
+                listOf(SessionAction.BindUdp(1, SessionChannel.CONTROL, "192.168.66.150", 9010))
+            override fun onListening(id: Int, port: Int, nowMillis: Long): List<SessionOutput> {
+                listening.countDown()
+                return emptyList()
+            }
+            override fun onAccepted(id: Int, remoteHost: String, nowMillis: Long): List<SessionOutput> = emptyList()
+            override fun onConnected(id: Int, nowMillis: Long): List<SessionOutput> = emptyList()
+            override fun onData(id: Int, data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<SessionOutput> = emptyList()
+            override fun onDatagram(id: Int, data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<SessionOutput> {
+                datagramCount.incrementAndGet()
+                firstDatagram.countDown()
+                return emptyList()
+            }
+            override fun onClosed(id: Int, nowMillis: Long): List<SessionOutput> = emptyList()
+            override fun onIoError(id: Int, message: String, nowMillis: Long): List<SessionOutput> = emptyList()
+            override fun onTick(nowMillis: Long): List<SessionOutput> = emptyList()
+            override fun stop(nowMillis: Long): List<SessionOutput> {
+                isEnded = true
+                return emptyList()
+            }
+        }
+
+        val runner = UsbSocketRunner(
+            session = session,
+            events = {},
+            link = port,
+            carAddress = carIp,
+            options = UsbSocketRunner.Options(
+                stopGraceMillis = 1_000,
+                usbReadTimeoutMillis = 20,
+                log = { logs.add(it) },
+            ),
+        )
+        try {
+            runner.start()
+            assertTrue(listening.await(2_000, TimeUnit.MILLISECONDS))
+
+            // 关闭前发送一包应正常投递。
+            port.enqueue(udpNtbBlock(9010, byteArrayOf(42), sequence = 1))
+            assertTrue(firstDatagram.await(2_000, TimeUnit.MILLISECONDS))
+            assertEquals(1, datagramCount.get())
+
+            // 关闭该 UDP 资源，协议栈应同步解绑端口 9010。
+            val closedLatch = CountDownLatch(1)
+            runner.submit {
+                closedLatch.countDown()
+                listOf(SessionAction.Close(1))
+            }
+            assertTrue(closedLatch.await(2_000, TimeUnit.MILLISECONDS))
+            // 再插一个栅栏任务确保 Close(1) 已执行完。
+            val closeDone = CountDownLatch(1)
+            runner.submit {
+                closeDone.countDown()
+                emptyList()
+            }
+            assertTrue(closeDone.await(2_000, TimeUnit.MILLISECONDS))
+
+            // 模拟挂断后手机继续向旧 UDP 端口发 100 个残留包。
+            for (i in 0 until 100) {
+                port.enqueue(udpNtbBlock(9010, byteArrayOf(i.toByte()), sequence = i + 2))
+            }
+            assertTrue(port.awaitParsedCount(101))
+
+            // 等待协议线程处理完这批残留帧（提交一个在帧后才确认的短等待，确保全部消化）。
+            Thread.sleep(50)
+            assertEquals(1, datagramCount.get(), "UDP 解绑后残留包不应再投递给会话")
+            assertEquals(
+                0,
+                logs.count { it.contains("找不到对应绑定") },
+                "UDP 解绑后残留包应在协议栈直接丢弃，不应逐包打日志",
+            )
+        } finally {
+            runner.close()
+        }
+    }
+
+    @Test
+    fun unboundUdpDatagramLoggingIsRateLimited() {
+        val logs = CopyOnWriteArrayList<String>()
+        val runner = UsbSocketRunner(
+            session = FakeSession(),
+            events = {},
+            link = IdleNtbPort(),
+            carAddress = carIp,
+            options = UsbSocketRunner.Options(log = { logs.add(it) }),
+        )
+        repeat(1_200) {
+            runner.onUnboundDatagram(9999)
+        }
+        // 第 1、500、1000 包各记一条，共 3 条，防止刷爆协议线程。
+        assertEquals(3, logs.size)
+        assertTrue(logs[0].contains("累计 1 包"))
+        assertTrue(logs[1].contains("累计 500 包"))
+        assertTrue(logs[2].contains("累计 1000 包"))
+    }
 }

@@ -135,6 +135,12 @@ class UserSpaceStack(
         return actual
     }
 
+    /** 解除一个 UDP 端口绑定：丢弃已暂存的该端口数据报，后续包不再入队，临时端口可回收复用。 */
+    fun unbindUdp(port: Int) {
+        udpBindings.remove(port)
+        inboundDatagrams.removeAll { it.destinationPort == port }
+    }
+
     /** 实际绑上的 UDP 端口（`bindUdp(0)` 时由本栈分配）。 */
     fun boundUdpPort(): Int = udpBindings.keys.lastOrNull() ?: 0
 
