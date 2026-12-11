@@ -216,6 +216,7 @@ internal class MicSession(
             note(null, "手机要求非 simple 的麦克风流程（Simple=${simple?.take(8)}），没有实现，没有应答")
             return
         }
+        val parameters = parse(sessionId, message.header(PARA_AUDIO)) ?: return
         reply(sessionId, cseq)
         val active = current
         if (active != null && active.parameters.dataSessionId == sessionId) {
@@ -228,7 +229,6 @@ internal class MicSession(
             return
         }
         if (active != null) end(active, MicEndReason.REPLACED)
-        val parameters = parse(sessionId, message.header(PARA_AUDIO)) ?: return
         val stream = Stream(parameters)
         current = stream
         emit(MicEvent.Requested(parameters))
