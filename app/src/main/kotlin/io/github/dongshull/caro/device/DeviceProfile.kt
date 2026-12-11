@@ -172,37 +172,59 @@ internal object DeviceProfile {
 
     /** 启动预热后台线程调用：优先命中 30 天持久缓存（校验 schema 版本与系统指纹），否则后台全量采样并落盘。 */
     fun warmUpOnBackgroundThread(context: Context) {
-        if (!warmed.compareAndSet(false, true)) return
-        val app = context.applicationContext ?: context
-        val cached = loadCachedSample(app)
-        val fromCache = cached != null
-        val baseSample = cached ?: sampleHardwareOnBackground(app).also { saveCachedSample(app, it) }
-        val calibration = loadRuntimeCalibration(app)
-        val sample = baseSample.copy(runtimeCalibration = calibration)
-        val manualOverride = AppSettings(app).performanceTierOverride
+        runWarmUpOnce {
+            val app = context.applicationContext ?: context
+            val cached = loadCachedSample(app)
+            val fromCache = cached != null
+            val baseSample = cached ?: sampleHardwareOnBackground(app).also { saveCachedSample(app, it) }
+            val calibration = loadRuntimeCalibration(app)
+            val sample = baseSample.copy(runtimeCalibration = calibration)
+            val manualOverride = AppSettings(app).performanceTierOverride
 
-        applyClassificationLocked(
-            sample = sample,
-            manualOverride = manualOverride,
-            fromCache = fromCache,
-            sampled = true,
-        )
+            applyClassificationLocked(
+                sample = sample,
+                manualOverride = manualOverride,
+                fromCache = fromCache,
+                sampled = true,
+            )
 
-        val snap = _snapshot.value
-        val fpsCapNote = if (sample.hardware1080pMaxFps > 0) "，上限=${sample.hardware1080pMaxFps}fps" else ""
-        Log.i(
-            TAG,
-            "车机性能画像就绪（${if (fromCache) "30天缓存" else "首次采样"}）：" +
-                "档位=${snap.hardwareTier.label}（来源=${snap.source.label}，评分=${snap.score}，允许60fps=${snap.allow60Fps}），" +
-                "SoC=${snap.socDisplayNameWithGpu}，CPU=${sample.cpuCores}核" +
-                "（大核=${sample.bigCoreCount}，最高=${sample.maxCpuFreqKhz / 1000L}MHz），" +
-                "内存=${DeviceProfilePolicy.formatMemoryGb(sample.totalMemBytes)}，" +
-                "GPU=${sample.gpuRenderer.ifBlank { "未知" }}（弱GPU=${snap.disableHeavyGpuEffects}），" +
-                "1080p硬解=${sample.hasHardware1080pAvc}（1080p@60=${sample.hasHardware1080p60Avc}$fpsCapNote），" +
-                "实测校准=${sample.runtimeCalibration.label}，" +
-                "屏幕=${sample.screenWidthPx}x${sample.screenHeightPx}@${sample.refreshRateHz.toInt()}Hz；" +
-                "判档依据：${snap.reason}",
-        )
+            val snap = _snapshot.value
+            val fpsCapNote = if (sample.hardware1080pMaxFps > 0) "，上限=${sample.hardware1080pMaxFps}fps" else ""
+            Log.i(
+                TAG,
+                "车机性能画像就绪（${if (fromCache) "30天缓存" else "首次采样"}）：" +
+                    "档位=${snap.hardwareTier.label}（来源=${snap.source.label}，评分=${snap.score}，允许60fps=${snap.allow60Fps}），" +
+                    "SoC=${snap.socDisplayNameWithGpu}，CPU=${sample.cpuCores}核" +
+                    "（大核=${sample.bigCoreCount}，最高=${sample.maxCpuFreqKhz / 1000L}MHz），" +
+                    "内存=${DeviceProfilePolicy.formatMemoryGb(sample.totalMemBytes)}，" +
+                    "GPU=${sample.gpuRenderer.ifBlank { "未知" }}（弱GPU=${snap.disableHeavyGpuEffects}），" +
+                    "1080p硬解=${sample.hasHardware1080pAvc}（1080p@60=${sample.hasHardware1080p60Avc}$fpsCapNote），" +
+                    "实测校准=${sample.runtimeCalibration.label}，" +
+                    "屏幕=${sample.screenWidthPx}x${sample.screenHeightPx}@${sample.refreshRateHz.toInt()}Hz；" +
+                    "判档依据：${snap.reason}",
+            )
+        }
+    }
+
+    /**
+     * 单次预热门控：若采样或初始化过程中抛出异常，复位 [flag] 以允许后续重试，避免画像永久停留在未采样态。
+     */
+    internal fun runWarmUpOnce(
+        flag: AtomicBoolean = warmed,
+        onError: (Throwable) -> Unit = { t ->
+            Log.w(TAG, "车机硬件画像采样失败，已复位标记允许重试：${t.javaClass.simpleName}：${t.message}")
+        },
+        block: () -> Unit,
+    ): Boolean {
+        if (!flag.compareAndSet(false, true)) return false
+        return try {
+            block()
+            true
+        } catch (t: Throwable) {
+            flag.set(false)
+            onError(t)
+            false
+        }
     }
 
     /** 设置页切换「投屏画质档位」覆盖时即时生效（动效/首页徽章立刻更新，画布上限下次连接生效）。 */
@@ -430,9 +452,14 @@ internal object DeviceProfile {
         }.getOrDefault(0L)
     }
 
-    /** 在后台线程创建极小 1x1 离屏 EGL14 Pbuffer 上下文安全读取 `GL_RENDERER`，用完立即销毁零泄漏。 */
+    /**
+     * 在后台线程创建极小 1x1 离屏 EGL14 Pbuffer 上下文安全读取 `GL_RENDERER`。
+     * 仅销毁本线程创建的 surface/context 并释放当前线程 EGL 状态，绝不对进程级共享的
+     * `EGL_DEFAULT_DISPLAY` 调用 `eglTerminate`，以免破坏 HWUI/Compose RenderThread 的首帧渲染资源。
+     */
     private fun readGlRendererOffscreen(): String {
         var display = EGL14.EGL_NO_DISPLAY
+        var initialized = false
         var surface = EGL14.EGL_NO_SURFACE
         var context = EGL14.EGL_NO_CONTEXT
         return try {
@@ -440,6 +467,7 @@ internal object DeviceProfile {
             if (display == EGL14.EGL_NO_DISPLAY) return ""
             val version = IntArray(2)
             if (!EGL14.eglInitialize(display, version, 0, version, 1)) return ""
+            initialized = true
             val configAttribs = intArrayOf(
                 EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
                 EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
@@ -468,10 +496,12 @@ internal object DeviceProfile {
             ""
         } finally {
             if (display != EGL14.EGL_NO_DISPLAY) {
-                runCatching { EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT) }
+                if (initialized) {
+                    runCatching { EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT) }
+                }
                 if (surface != null && surface != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(display, surface) }
                 if (context != null && context != EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(display, context) }
-                runCatching { EGL14.eglTerminate(display) }
+                runCatching { EGL14.eglReleaseThread() }
             }
         }
     }
