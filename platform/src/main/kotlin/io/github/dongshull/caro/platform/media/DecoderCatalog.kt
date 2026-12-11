@@ -4,10 +4,12 @@ import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
+import android.util.Log
 import java.util.Locale
 
 /** 系统里的 H.264 解码器，按优先顺序排好，配置失败时依次换下一个。 */
 internal object DecoderCatalog {
+    private const val TAG = "CarO-DecoderCatalog"
     const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
 
     class Candidate(
@@ -31,17 +33,17 @@ internal object DecoderCatalog {
             emptyList()
         }
         infos.mapNotNull { info ->
-            if (info.isEncoder) return@mapNotNull null
-            if (info.supportedTypes.none { it.equals(MIME, ignoreCase = true) }) return@mapNotNull null
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && info.isAlias) return@mapNotNull null
-            // 加密内容专用的解码器要配 MediaCrypto，用不上。
-            if (info.name.lowercase(Locale.ROOT).endsWith(".secure")) return@mapNotNull null
-            val capabilities = try {
-                info.getCapabilitiesForType(MIME)
-            } catch (e: IllegalArgumentException) {
-                return@mapNotNull null
+            try {
+                if (info.isEncoder) return@mapNotNull null
+                if (info.supportedTypes.none { it.equals(MIME, ignoreCase = true) }) return@mapNotNull null
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && info.isAlias) return@mapNotNull null
+                // 加密内容专用的解码器要配 MediaCrypto，用不上。
+                if (info.name.lowercase(Locale.ROOT).endsWith(".secure")) return@mapNotNull null
+                Entry(info, info.getCapabilitiesForType(MIME))
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "跳过读取能力失败的解码器", e)
+                null
             }
-            Entry(info, capabilities)
         }
     }
 
@@ -50,25 +52,30 @@ internal object DecoderCatalog {
      * 清单查不到任何 H.264 解码器时返回空列表，调用方再按类型让系统挑。
      */
     fun candidates(width: Int, height: Int): List<Candidate> = decoders
-        .map { entry ->
-            val sizeSupported = try {
-                entry.capabilities.videoCapabilities?.isSizeSupported(width, height) ?: false
+        .mapNotNull { entry ->
+            try {
+                val sizeSupported = try {
+                    entry.capabilities.videoCapabilities?.isSizeSupported(width, height) ?: false
+                } catch (e: RuntimeException) {
+                    false
+                }
+                val maxOperatingRate = try {
+                    entry.capabilities.videoCapabilities?.supportedFrameRates?.upper ?: 0
+                } catch (e: RuntimeException) {
+                    0
+                }
+                Candidate(
+                    name = entry.info.name,
+                    hardware = isHardware(entry.info),
+                    sizeSupported = sizeSupported,
+                    lowLatency = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                        entry.capabilities.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency),
+                    maxOperatingRate = maxOperatingRate,
+                )
             } catch (e: RuntimeException) {
-                false
+                Log.w(TAG, "跳过读取特性失败的解码器", e)
+                null
             }
-            val maxOperatingRate = try {
-                entry.capabilities.videoCapabilities?.supportedFrameRates?.upper ?: 0
-            } catch (e: RuntimeException) {
-                0
-            }
-            Candidate(
-                name = entry.info.name,
-                hardware = isHardware(entry.info),
-                sizeSupported = sizeSupported,
-                lowLatency = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                    entry.capabilities.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency),
-                maxOperatingRate = maxOperatingRate,
-            )
         }
         .sortedWith(compareByDescending<Candidate> { it.sizeSupported }.thenByDescending { it.hardware })
 

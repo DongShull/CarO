@@ -7,6 +7,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.KeyEvent
 import java.io.Closeable
 
@@ -58,7 +59,13 @@ class MediaKeySession(context: Context, tag: String, private val listener: Liste
         override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
             if (closed) return false
             val event = keyEventOf(mediaButtonIntent) ?: return super.onMediaButtonEvent(mediaButtonIntent)
-            return listener.onMediaKey(event) || super.onMediaButtonEvent(mediaButtonIntent)
+            val handled = try {
+                listener.onMediaKey(event)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "媒体按键回调出错", e)
+                false
+            }
+            return handled || super.onMediaButtonEvent(mediaButtonIntent)
         }
 
         override fun onPlay() = command(MediaKeyForwarder.Command.PLAY)
@@ -72,11 +79,17 @@ class MediaKeySession(context: Context, tag: String, private val listener: Liste
         override fun onStop() = command(MediaKeyForwarder.Command.STOP)
 
         private fun command(command: MediaKeyForwarder.Command) {
-            if (!closed) listener.onCommand(command)
+            if (closed) return
+            try {
+                listener.onCommand(command)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "媒体控制回调出错", e)
+            }
         }
     }
 
     private companion object {
+        const val TAG = "CarO-MediaKeySession"
         const val ACTIONS = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
             PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_STOP
 

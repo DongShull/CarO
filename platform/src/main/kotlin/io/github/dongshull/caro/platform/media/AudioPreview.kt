@@ -2,6 +2,7 @@ package io.github.dongshull.caro.platform.media
 
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.util.Log
 
 /**
  * 设置页的「试听」：用正式播放同一个建音轨函数（[PcmTrack.build]）放一段提示音（[PreviewTone]），
@@ -22,7 +23,18 @@ object AudioPreview {
     )
 
     fun play(usage: AudioUsage, stream: Int, lowLatency: Boolean, onDone: (Result) -> Unit) {
-        Thread({ onDone(run(usage, stream, lowLatency)) }, "CarO-AudioPreview").start()
+        Thread({
+            val result = try {
+                run(usage, stream, lowLatency)
+            } catch (e: RuntimeException) {
+                Result(stream, false, "", "${e.javaClass.simpleName}：${e.message}")
+            }
+            try {
+                onDone(result)
+            } catch (e: RuntimeException) {
+                Log.w("CarO-AudioPreview", "试听结果回调出错", e)
+            }
+        }, "CarO-AudioPreview").start()
     }
 
     private fun run(usage: AudioUsage, stream: Int, lowLatency: Boolean): Result {

@@ -981,31 +981,24 @@ class VideoDecoder @JvmOverloads constructor(
                 val tiers = if (vendorKeys.isEmpty()) TIERS_WITHOUT_VENDOR else TIERS
                 for (tier in tiers) {
                     if (lock.withLock { closed || configGeneration != gen }) return
-                    val c = createCodec(candidate) ?: break
                     val format = buildFormat(candidate, tier, sps, csd0, csd1, inputSize, fpsHint, vendorKeys, tierParams)
-                    if (startCodec(c, format, surface, tier)) {
-                        startedCodec = c
-                        startedTier = tier
-                        break@loop
+                    val c = createCodec(candidate) ?: break
+                    try {
+                        if (startCodec(c, format, surface, tier)) {
+                            startedCodec = c
+                            startedTier = tier
+                            break@loop
+                        }
+                    } finally {
+                        if (startedCodec !== c) releaseQuietly(c)
                     }
-                    releaseQuietly(c)
                 }
             }
-            var toRelease: MediaCodec? = null
             lock.withLock {
-                if (closed || configGeneration != gen) {
-                    toRelease = startedCodec
-                    return@withLock
-                }
+                if (closed || configGeneration != gen) return@withLock
                 val c = startedCodec
                 if (c == null) {
-                    Log.e(TAG, "没有能用的 H.264 解码器（${sps.width}x${sps.height}）")
-                    if (placeholder?.surface === surface) closePlaceholderLocked()
-                    val lost = cache.clear()
-                    if (lost > 0) stats.onDropped(lost)
-                    val detail = "${sps.width}x${sps.height}"
-                    notifyListener { onDecoderUnavailable(detail) }
-                    requireSyncLocked(ResyncReason.DECODER_ERROR)
+                    configurationFailedLocked(sps, surface)
                     return@withLock
                 }
                 var actualSurface = surface
@@ -1014,13 +1007,13 @@ class VideoDecoder @JvmOverloads constructor(
                     if (switchOutputLocked(c, currentView)) {
                         actualSurface = currentView
                     } else {
-                        toRelease = c
                         val lost = cache.clear()
                         if (lost > 0) stats.onDropped(lost)
                         requireSyncLocked(ResyncReason.SURFACE_LOST)
                         return@withLock
                     }
                 }
+                startedCodec = null // installLocked 首先接管 codec。
                 installLocked(c, sps, decodeOrder, actualSurface, startedTier)
                 if (rewindOnInstall) {
                     val frames = cache.rewind(now())
@@ -1030,8 +1023,15 @@ class VideoDecoder @JvmOverloads constructor(
                 }
                 pumpLocked()
             }
-            toRelease?.let { releaseQuietly(it) }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "配置 H.264 解码器出错", e)
+            lock.withLock {
+                if (closed || configGeneration != gen) return@withLock
+                if (codec != null) startedCodec = detachCodecLocked()
+                configurationFailedLocked(sps, surface)
+            }
         } finally {
+            startedCodec?.let { releaseQuietly(it) }
             lock.withLock {
                 if (activeConfigGeneration == gen) {
                     activeConfigGeneration = null
@@ -1045,6 +1045,16 @@ class VideoDecoder @JvmOverloads constructor(
                 configDone.signalAll()
             }
         }
+    }
+
+    private fun configurationFailedLocked(sps: H264Sps, surface: Surface) {
+        val detail = "${sps.width}x${sps.height}"
+        Log.e(TAG, "没有能用的 H.264 解码器（$detail）")
+        if (placeholder?.surface === surface) closePlaceholderLocked()
+        val lost = cache.clear()
+        if (lost > 0) stats.onDropped(lost)
+        notifyListener { onDecoderUnavailable(detail) }
+        requireSyncLocked(ResyncReason.DECODER_ERROR)
     }
 
     private fun createCodec(candidate: DecoderCatalog.Candidate?): MediaCodec? = try {
