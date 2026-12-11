@@ -170,9 +170,10 @@ class AudioPlayer(
 
     // ---------------- 以下只在播放线程上访问 ----------------
     private var track: AudioTrack? = null
-    private var trackRate = 0
-    private var trackChannels = 0
-    private var trackFrameBytes = 4
+    private var trackRate = format.sampleRate
+    private var trackChannels = format.channels
+    private var trackFrameBytes = format.frameBytes
+    private val trackBuildRetry = TrackBuildRetry()
     private var framesWritten = 0L
     private var playing = false
     private var started = false
@@ -343,25 +344,27 @@ class AudioPlayer(
         val current = track
         if (current != null && trackRate == sampleRate && trackChannels == channels) return current
         releaseTrack()
+        trackRate = sampleRate
+        trackChannels = channels
+        trackFrameBytes = 2 * channels
+        if (dead || !trackBuildRetry.canAttempt(System.nanoTime())) return null
         val mask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
         val frameBytes = 2 * channels
         val minimum = AudioTrack.getMinBufferSize(sampleRate, mask, AudioFormat.ENCODING_PCM_16BIT)
         if (minimum <= 0) {
-            fatal("系统不支持 ${sampleRate}Hz/$channels 声道的 16 位 PCM（getMinBufferSize=$minimum）")
+            trackBuildFailed("系统不支持 ${sampleRate}Hz/$channels 声道的 16 位 PCM（getMinBufferSize=$minimum）")
             return null
         }
         val requested = tuning.trackBytes(sampleRate, frameBytes, minimum)
         val built = try {
             PcmTrack.build(usage, tuning.streamFor(usage), sampleRate, mask, requested, tuning.lowLatency)
         } catch (e: Exception) {
-            fatal("建不起 AudioTrack：${e.javaClass.simpleName}：${e.message}")
+            trackBuildFailed("建不起 AudioTrack：${e.javaClass.simpleName}：${e.message}")
             return null
         }
         val created = built.track
         track = created
-        trackRate = sampleRate
-        trackChannels = channels
-        trackFrameBytes = frameBytes
+        trackBuildRetry.onSuccess()
         framesWritten = 0
         playing = false
         catchUp = 1.0
@@ -386,6 +389,14 @@ class AudioPlayer(
             ),
         )
         return created
+    }
+
+    private fun trackBuildFailed(detail: String) {
+        if (trackBuildRetry.onFailure(System.nanoTime())) {
+            fatal(detail)
+        } else {
+            emit(Event.Failed(detail, fatal = false))
+        }
     }
 
     /**
@@ -421,7 +432,7 @@ class AudioPlayer(
 
     /** 写一段 16 位小端 PCM；没在放就先尽量预填再开始放（数据已经攒够了才会到这里）。遇到音轨失效（如车机开门切音频路由）自动重建。 */
     private fun writePcm(data: ByteArray, offset: Int, length: Int, allowExtraPrefill: Boolean = true) {
-        var t = track ?: return
+        var t = track ?: ensureTrack(trackRate, trackChannels) ?: return
         var source = data
         var sourceOffset = offset
         if (gain != 1f && length > 0) {
@@ -552,10 +563,8 @@ class AudioPlayer(
         }
         trackRebuilds++
         emit(Event.Failed("$reason，正在重建音轨（第 $trackRebuilds 次）", fatal = false))
-        val rate = if (trackRate > 0) trackRate else format.sampleRate
-        val ch = if (trackChannels > 0) trackChannels else format.channels
         releaseTrack()
-        return ensureTrack(rate, ch)
+        return ensureTrack(trackRate, trackChannels)
     }
 
     /** 调用方要的音量变了（或刚建好音轨，[force]）就设到音轨上。 */
@@ -910,5 +919,24 @@ class AudioPlayer(
         private const val ERROR_DEAD_OBJECT = -6
         private const val PCM_SCRATCH = 16 * 1024
         private const val UINT32 = 0xFFFF_FFFFL
+    }
+}
+
+/** 建轨失败后由下一块 PCM 触发重试，退避期间不阻塞播放线程。 */
+internal class TrackBuildRetry {
+    private var failures = 0
+    private var retryAt = 0L
+
+    fun canAttempt(now: Long): Boolean = failures == 0 || now - retryAt >= 0
+
+    /** 返回是否已达连续失败上限。 */
+    fun onFailure(now: Long): Boolean {
+        failures++
+        retryAt = now + (100_000_000L shl (failures - 1))
+        return failures >= 5
+    }
+
+    fun onSuccess() {
+        failures = 0
     }
 }
