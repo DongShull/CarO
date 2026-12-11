@@ -285,6 +285,12 @@ internal fun AdbAuthAndSentinelSettingsSection() {
                 },
             )
             ActionButton(
+                text = stringResource(R.string.adb_sentinel_action_disable),
+                kind = ActionKind.NORMAL,
+                enabled = !sentinel.busy,
+                onClick = { app.localAdbManager.disableSentinel() },
+            )
+            ActionButton(
                 text = stringResource(R.string.adb_sentinel_action_refresh),
                 kind = ActionKind.NORMAL,
                 enabled = !sentinel.busy,
