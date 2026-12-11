@@ -426,6 +426,7 @@ class WirelessReceiverSession internal constructor(
                 dialEndpoint = null
                 if (retried) {
                     dialSecureRetried = true
+                    dialDeadline = nowMillis + config.timeouts.dialConnectMillis
                     diag(SessionLayer.SESSION, "车机拨手机不加密链路失败（$message），改用加密链路再拨一次", out)
                     val next = newEndpoint(WirelessChannel.BLUETOOTH_CONTROL, listener = false)
                     dialEndpoint = next
@@ -700,6 +701,9 @@ class WirelessReceiverSession internal constructor(
         if (secureRetried) return false
         val ep = control ?: return false
         secureRetried = true
+        dialDeadline = nowMillis + config.timeouts.dialConnectMillis
+        reconnectDeadline = null
+        awaitingPhone = false
         diag(SessionLayer.SESSION, "蓝牙控制通道不加密链路上失败（$why），改用加密链路再连一次", out)
         close(ep, out)
         val next = newEndpoint(WirelessChannel.BLUETOOTH_CONTROL, listener = false)

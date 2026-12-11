@@ -1100,6 +1100,38 @@ class WirelessReceiverSessionTest {
     }
 
     @Test
+    fun secureRetryGetsFullConnectTimeout() {
+        for (withScan in listOf(false, true)) {
+            val d = Driver()
+            if (withScan) d.startWithDial() else d.startReconnect()
+            val timeout = d.config.timeouts.dialConnectMillis
+            d.now += timeout - 1
+            d.btConnectError(WirelessChannel.BLUETOOTH_CONTROL)
+            assertTrue(d.rfcommConnects.getValue(WirelessChannel.BLUETOOTH_CONTROL).secure)
+            assertEquals(d.now + timeout, d.session.nextTickAtMillis)
+            assertTrue(d.tick(d.now + 1).isEmpty())
+            d.tick(d.now + timeout)
+            assertEquals(!withScan, d.session.isEnded)
+        }
+    }
+
+    @Test
+    fun controlErrorWhileAwaitingAuthReplacesOldDeadline() {
+        val d = Driver()
+        d.startReconnect()
+        d.btConnected(WirelessChannel.BLUETOOTH_CONTROL)
+        d.btData(WirelessChannel.BLUETOOTH_CONTROL, "hs")
+        val oldDeadline = d.now + d.config.timeouts.reconnectAnswerMillis
+        d.now = oldDeadline - 1
+        d.btError(WirelessChannel.BLUETOOTH_CONTROL)
+        val retryDeadline = d.now + d.config.timeouts.dialConnectMillis
+        assertEquals(retryDeadline, d.session.nextTickAtMillis)
+        assertTrue(d.tick(oldDeadline).isEmpty())
+        d.tick(retryDeadline)
+        assertIs<WirelessEndReason.ReconnectFailed>(d.ended())
+    }
+
+    @Test
     fun reconnectTimesOutWhenBluetoothConnectHangs() {
         val d = Driver()
         d.startReconnect()
