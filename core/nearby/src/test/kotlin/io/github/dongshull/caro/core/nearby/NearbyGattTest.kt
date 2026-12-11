@@ -8,6 +8,7 @@ import io.github.dongshull.caro.core.nearby.NearbyGattResponder.Companion.STATUS
 import io.github.dongshull.caro.core.nearby.NearbyGattResponder.Companion.STATUS_WRITE_NOT_PERMITTED
 import java.util.UUID
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -88,6 +89,7 @@ class NearbyGattTest {
     @Test
     fun plainWriteSucceedsAndIsHandedOver() {
         val r = NearbyGattResponder()
+        r.connected(phone)
         val frame = byteArrayOf(0x7F, 0x00, 0x01, 0x02)
         val w = r.writeCharacteristic(phone, NearbyGatt.EXCHANGE, prepared = false, offset = 0, value = frame)
         assertEquals(STATUS_SUCCESS, w.reply.status)
@@ -120,6 +122,7 @@ class NearbyGattTest {
     @Test
     fun cancelledOrOversizedPreparedWritesAreDropped() {
         val r = NearbyGattResponder(maxPreparedBytes = 4)
+        r.connected(phone)
         r.writeCharacteristic(phone, NearbyGatt.EXCHANGE, true, 0, byteArrayOf(1, 2))
         assertNull(r.executeWrite(phone, execute = false).received)
         r.writeCharacteristic(phone, NearbyGatt.EXCHANGE, true, 0, byteArrayOf(1, 2, 3))
@@ -147,6 +150,25 @@ class NearbyGattTest {
         r.disconnected(phone)
         assertFalse(r.notificationsEnabled(phone, NearbyGatt.SYNERGY_NOTIFY), "断开后回到初值")
         assertEquals(1, r.connectedCount)
+    }
+
+    @Test
+    fun clientStateIsBoundedAndRequestsCannotRecreateIt() {
+        val r = NearbyGattResponder()
+        r.connected(phone)
+        r.writeCharacteristic(phone, NearbyGatt.EXCHANGE, true, 0, byteArrayOf(1))
+        repeat(8) { r.connected("client-$it") }
+        assertEquals(8, r.connectedCount)
+        assertEquals(STATUS_READ_NOT_PERMITTED, r.readCharacteristic(phone, NearbyGatt.LEGACY_EXCHANGE, 0).status)
+        assertEquals(STATUS_WRITE_NOT_PERMITTED, r.writeCharacteristic(phone, NearbyGatt.EXCHANGE, true, 0, byteArrayOf(1)).reply.status)
+        assertEquals(STATUS_WRITE_NOT_PERMITTED, r.writeDescriptor(phone, NearbyGatt.NOTIFICATION, NearbyGatt.CLIENT_CONFIG, 0, byteArrayOf(0, 0)).status)
+        assertEquals(8, r.connectedCount)
+        r.connected(phone)
+        assertNull(r.executeWrite(phone, true).received)
+        assertEquals(8, r.connectedCount)
+
+        assertFailsWith<IllegalArgumentException> { NearbyGattResponder(-1) }
+        assertFailsWith<IllegalArgumentException> { NearbyGattResponder(65537) }
     }
 
     @Test

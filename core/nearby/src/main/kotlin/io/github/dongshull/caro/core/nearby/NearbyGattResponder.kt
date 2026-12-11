@@ -13,13 +13,17 @@ import java.util.UUID
  * | 写不认识的特征 | 「不允许写」 |
  * | 读、写 `2A01` / `2A03` 的 CCCD | 读回当前值；写只收偏移 0 的 2 字节，记下来（`2A01` 初值开、`2A03` 初值关） |
  *
- * 状态按客户端（地址文本）分开记，客户端断开就丢掉。收到的完整写入经 [Write.received] 交给调用方记日志。
+ * 状态按客户端（地址文本）分开记，断开时丢掉；达到容量时淘汰最早登记的客户端。收到的完整写入经 [Write.received] 交给调用方记日志。
  * 线程安全：方法都加锁（安卓的 GATT 回调在不同的线程上）。
  */
 class NearbyGattResponder(
     /** 一次分段写最多攒多少字节，超出就拒绝（防止对端无限攒）。 */
     private val maxPreparedBytes: Int = DEFAULT_MAX_PREPARED_BYTES,
 ) {
+    init {
+        require(maxPreparedBytes in 1..65536) { "分段写上限必须在 1..65536 字节之间" }
+    }
+
     /** 回给客户端的状态码和值。 */
     class Reply(val status: Int, value: ByteArray?) {
         private val bytes = value?.copyOf()
@@ -40,11 +44,13 @@ class NearbyGattResponder(
         var prepared = java.io.ByteArrayOutputStream()
     }
 
-    private val clients = HashMap<String, Client>()
+    private val clients = LinkedHashMap<String, Client>()
 
     @Synchronized
     fun connected(client: String) {
-        clients.getOrPut(client) { Client() }
+        if (client in clients) return
+        if (clients.size == MAX_CLIENTS) clients.remove(clients.keys.first())
+        clients[client] = Client()
     }
 
     @Synchronized
@@ -60,7 +66,7 @@ class NearbyGattResponder(
         if (characteristic != NearbyGatt.LEGACY_EXCHANGE) return Reply(STATUS_READ_NOT_PERMITTED, null)
         val value = NearbyGatt.LEGACY_BUSY
         if (offset < 0 || offset > value.size) return Reply(STATUS_INVALID_OFFSET, null)
-        clients.getOrPut(client) { Client() }
+        if (client !in clients) return Reply(STATUS_READ_NOT_PERMITTED, null)
         return Reply(STATUS_SUCCESS, value.copyOfRange(offset, value.size))
     }
 
@@ -68,15 +74,15 @@ class NearbyGattResponder(
     fun writeCharacteristic(client: String, characteristic: UUID, prepared: Boolean, offset: Int, value: ByteArray?): Write {
         val known = NearbyGatt.characteristic(characteristic)
         if (known == null || !known.writable) return Write(Reply(STATUS_WRITE_NOT_PERMITTED, null), characteristic, null)
+        val state = clients[client] ?: return Write(Reply(STATUS_WRITE_NOT_PERMITTED, null), characteristic, null)
         val data = value ?: ByteArray(0)
         if (!prepared) {
             if (offset != 0) return Write(Reply(STATUS_INVALID_OFFSET, null), characteristic, null)
             return Write(Reply(STATUS_SUCCESS, data), characteristic, data)
         }
-        val state = clients.getOrPut(client) { Client() }
         if (state.preparedFor != null && state.preparedFor != characteristic) state.reset()
         if (offset != state.prepared.size()) return Write(Reply(STATUS_INVALID_OFFSET, null), characteristic, null)
-        if (state.prepared.size() + data.size > maxPreparedBytes) {
+        if (data.size > maxPreparedBytes - state.prepared.size()) {
             state.reset()
             return Write(Reply(STATUS_PREPARE_QUEUE_FULL, null), characteristic, null)
         }
@@ -88,7 +94,7 @@ class NearbyGattResponder(
     /** 执行（[execute] 为 true）或取消分段写。 */
     @Synchronized
     fun executeWrite(client: String, execute: Boolean): Write {
-        val state = clients[client] ?: return Write(Reply(STATUS_SUCCESS, null), null, null)
+        val state = clients[client] ?: return Write(Reply(STATUS_WRITE_NOT_PERMITTED, null), null, null)
         val characteristic = state.preparedFor
         val data = state.prepared.toByteArray()
         state.reset()
@@ -103,7 +109,8 @@ class NearbyGattResponder(
     fun readDescriptor(client: String, characteristic: UUID, descriptor: UUID, offset: Int): Reply {
         val initial = clientConfigInitial(characteristic, descriptor) ?: return Reply(STATUS_READ_NOT_PERMITTED, null)
         if (offset != 0) return Reply(STATUS_INVALID_OFFSET, null)
-        val current = clients[client]?.clientConfig?.get(characteristic) ?: initial
+        val state = clients[client] ?: return Reply(STATUS_READ_NOT_PERMITTED, null)
+        val current = state.clientConfig[characteristic] ?: initial
         return Reply(STATUS_SUCCESS, current)
     }
 
@@ -112,7 +119,8 @@ class NearbyGattResponder(
         clientConfigInitial(characteristic, descriptor) ?: return Reply(STATUS_WRITE_NOT_PERMITTED, null)
         if (offset != 0) return Reply(STATUS_INVALID_OFFSET, null)
         if (value == null || value.size != CLIENT_CONFIG_LENGTH) return Reply(STATUS_INVALID_ATTRIBUTE_LENGTH, null)
-        clients.getOrPut(client) { Client() }.clientConfig[characteristic] = value.copyOf()
+        val state = clients[client] ?: return Reply(STATUS_WRITE_NOT_PERMITTED, null)
+        state.clientConfig[characteristic] = value.copyOf()
         return Reply(STATUS_SUCCESS, value)
     }
 
@@ -144,6 +152,7 @@ class NearbyGattResponder(
         const val STATUS_INVALID_ATTRIBUTE_LENGTH = 0x0D
 
         const val DEFAULT_MAX_PREPARED_BYTES = 4096
+        private const val MAX_CLIENTS = 8
         private const val CLIENT_CONFIG_LENGTH = 2
 
         /** 控制帧的帧头字节。 */
