@@ -41,7 +41,7 @@ class SessionLogArchiverTest {
         )
         assertTrue(infoTimeout.isAnomaly)
         assertEquals(DiagnosticsReport.LineKind.WARN, infoTimeout.kind)
-        assertTrue(infoTimeout.archivedLine(true).startsWith("【异常】"))
+        assertTrue(infoTimeout.archivedLine().startsWith("【异常】"))
 
         val fatal = DiagnosticsLogPipeline.parseLine(
             "12-04 16:00:03.003  1000  1001 E AndroidRuntime: FATAL EXCEPTION: main",
@@ -49,13 +49,25 @@ class SessionLogArchiverTest {
         )
         assertTrue(fatal.isAnomaly)
         assertEquals(DiagnosticsLogPipeline.AnomalyLevel.ERROR, fatal.anomaly)
-        assertTrue(fatal.archivedLine(true).startsWith("【严重异常】"))
+        assertTrue(fatal.archivedLine().startsWith("【严重异常】"))
 
         val benignSummary = DiagnosticsLogPipeline.parseLine(
             "12-04 16:00:04.004  1000  1001 I CarO-App: 本时间段未发现异常 error=0",
             profiles,
         )
         assertFalse(benignSummary.isAnomaly)
+    }
+
+    @Test
+    fun archiveAnomalyStaysRedactedWhenRawDisplayIsRequested() {
+        val address = "A1:B2:C3:D4:E5:F6"
+        val parsed = DiagnosticsLogPipeline.parseLine(
+            "12-04 16:00:04.004  1000  1001 E CarO-App: 蓝牙连接失败 $address",
+            profiles,
+        )
+        assertTrue(parsed.formatted(redact = false).contains(address))
+        assertFalse(parsed.archivedLine().contains(address))
+        assertTrue(parsed.archivedLine().startsWith("【严重异常】"))
     }
 
     @Test
@@ -70,7 +82,6 @@ class SessionLogArchiverTest {
             anomalyCount = 1,
             errorCount = 1,
             anomalies = listOf("【严重异常】12-04 16:05:00.000 E [CarPlay] 解码器异常"),
-            redacted = true,
             envNoiseCount = 5,
         )
         assertTrue(header.contains("运行时间段："))
