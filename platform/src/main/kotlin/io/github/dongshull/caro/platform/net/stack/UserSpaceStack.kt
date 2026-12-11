@@ -277,7 +277,7 @@ class UserSpaceStack(
             sendReset(tuple, header, now)
             return
         }
-        if (listener.pending.size >= listener.backlog) return // 积压满了，丢弃（对方会重试）。
+        if (connections.size >= options.maxConnections || listener.pending.size >= listener.backlog) return
 
         // 新连接：建状态机，喂这个 SYN。
         val connection = TcpConnection(tuple, random.nextInt(), connectionOptions())

@@ -377,6 +377,19 @@ class UserSpaceStackTest {
     }
 
     @Test
+    fun `不同监听端口的半开连接共享总上限`() {
+        val stack = UserSpaceStack(carIp, UserSpaceStack.Options(maxConnections = 2))
+        for (port in 8000..8002) {
+            stack.listenTcp(port)
+            val syn = tcpPacket(50000, port, 1000, 0, TcpHeader.FLAG_SYN)
+            stack.onIpv4Packet(syn, 0, syn.size, 0)
+        }
+        assertEquals(2, stack.connectionCount())
+        assertEquals(2, stack.takeOutboundPackets().size)
+        assertNull(stack.connectTcp(phoneIp, 9999, 1))
+    }
+
+    @Test
     fun `连接数上限生效`() {
         val stack = UserSpaceStack(carIp, UserSpaceStack.Options(maxConnections = 2))
         stack.listenTcp(8000)
