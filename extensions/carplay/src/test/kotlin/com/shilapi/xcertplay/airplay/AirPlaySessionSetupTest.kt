@@ -91,7 +91,42 @@ class AirPlaySessionSetupTest {
         }
     }
 
-    private fun newVerifiedSession(pairings: PairingStore): AirPlaySession {
+    @Test fun rejectsSetupWithTooManyStreamEntries() {
+        val pairings = PairingStore()
+        var audioCallbacks = 0
+        val media = object : AirPlayMediaHandler {
+            override fun onAudio(session: AirPlaySession, type: Int, stream: Map<String, Any?>): Map<String, Any?>? {
+                audioCallbacks++
+                return null
+            }
+        }
+        val session = newVerifiedSession(pairings, media)
+        try {
+            val oversized = List(17) { index ->
+                mapOf(
+                    "type" to 100L,
+                    "audioType" to "default",
+                    "streamConnectionID" to (index + 1L),
+                )
+            }
+            val response = request(
+                session,
+                "SETUP",
+                "/stream",
+                BplistCodec.encode(mapOf("streams" to oversized)),
+                encrypted = true,
+            )
+            assertEquals(400, response.status)
+            assertEquals(0, audioCallbacks)
+        } finally {
+            session.close()
+        }
+    }
+
+    private fun newVerifiedSession(
+        pairings: PairingStore,
+        media: AirPlayMediaHandler = object : AirPlayMediaHandler {},
+    ): AirPlaySession {
         val loopback = InetAddress.getLoopbackAddress()
         val session = AirPlaySession(
             object : Socket() {
@@ -110,7 +145,7 @@ class AirPlaySessionSetupTest {
             pairings,
             null,
             object : AirPlaySessionListener {},
-            object : AirPlayMediaHandler {},
+            media,
         )
         val id = "controller".asciiBytes()
         val controller = AirPlayCrypto.ed25519Generate()

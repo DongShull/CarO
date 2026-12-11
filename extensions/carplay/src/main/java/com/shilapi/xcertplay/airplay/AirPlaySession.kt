@@ -715,6 +715,10 @@ class AirPlaySession(
         debugLog("airplay SETUP keys=${dict.keys.sorted()}")
         val streams = dict["streams"] as? List<*>
         if (streams != null) {
+            if (streams.size > MAX_SETUP_STREAMS) {
+                Log.w(TAG, "airplay SETUP rejected: too many streams (${streams.size} > $MAX_SETUP_STREAMS)")
+                return RtspMessage.Response(status = 400)
+            }
             val responseStreams = handleStreams(streams)
             debugLog("airplay SETUP response streams=$responseStreams")
             val body = BplistCodec.encode(linkedMapOf("streams" to responseStreams))
@@ -1080,6 +1084,7 @@ class AirPlaySession(
         private val BUFFERED_AUDIO_METHODS = setOf("SETRATE", "SETRATEANCHORTIME", "GETANCHOR", "FLUSHBUFFERED")
 
         const val READ_CHUNK_BYTES = 16 * 1024
+        const val MAX_SETUP_STREAMS = 16
         const val ZOOM_DIRECTION_IN = 0
         const val ZOOM_DIRECTION_OUT = 1
         const val EVENT_READY_POLL_MILLIS = 25L
