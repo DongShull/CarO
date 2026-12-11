@@ -73,8 +73,8 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
             }
             remainingSec = (remainingSec - 1).coerceAtLeast(0)
             if (remainingSec <= 0) {
-                Log.i(TAG, "多手机降级：#${currentIndex + 1} ${target.displayName} 超时未连上，准备降级下一设备")
-                advanceToNext("${target.displayName} 连接超时")
+                Log.i(TAG, "多手机降级：#${currentIndex + 1} 超时未连上，准备降级下一设备")
+                advanceToNext("连接超时")
                 return
             }
             publishTryingState()
@@ -238,13 +238,13 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
             }
             // 0.3.54 改进 1：车主手动停止后一律抑制自动重连，直至手动连接或冷启动重启 App。
             if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app)) {
-                io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "蓝牙 ACL 连上 ${deviceName ?: rawAddress}")
+                io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "蓝牙 ACL 连上 ${mac?.let(MultiDeviceLogic::maskMac) ?: "未知地址"}")
                 runCatching { pendingResult?.finish() }
                 return@post
             }
             // 双向零踢出闭环：只要任意协议正在投屏，绝不打断当前投屏中的手机！
             if (app.hasAnyProjectionActive()) {
-                Log.i(TAG, "当前已有手机正在投屏，忽略新连上的蓝牙设备 ${deviceName ?: rawAddress}，绝不踢出")
+                Log.i(TAG, "当前已有手机正在投屏，忽略新连上的蓝牙设备 ${mac?.let(MultiDeviceLogic::maskMac) ?: "未知地址"}，绝不踢出")
                 runCatching { pendingResult?.finish() }
                 return@post
             }
@@ -259,21 +259,21 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
                 if (currentTarget != null) {
                     val curIdx = prefs.profiles.filter { it.enabled }.indexOfFirst { it.id == currentTarget?.id }
                     if (priorityIdx in 0 until curIdx) {
-                        Log.i(TAG, "更高优先级手机 ${matched.displayName} 蓝牙上线，终止低优先级等待并抢先尝试")
-                        startPrioritySequenceLocked("高优先级蓝牙上线：${matched.displayName}")
+                        Log.i(TAG, "更高优先级手机蓝牙上线，终止低优先级等待并抢先尝试")
+                        startPrioritySequenceLocked("高优先级蓝牙上线")
                     }
                     return@post
                 }
                 if (priorityIdx <= 0) {
-                    Log.i(TAG, "首选手机 ${matched.displayName}（${matched.protocolId}）蓝牙已连上，立即启动连接")
+                    Log.i(TAG, "首选手机（${matched.protocolId}）蓝牙已连上，立即启动连接")
                     startPrioritySequenceLocked("首选手机蓝牙上线")
                 } else {
                     cancelGraceLocked()
-                    Log.i(TAG, "备选手机 #${priorityIdx + 1} ${matched.displayName} 蓝牙上线，等待 3 秒看首选手机是否在车内")
+                    Log.i(TAG, "备选手机 #${priorityIdx + 1} 蓝牙上线，等待 3 秒看首选手机是否在车内")
                     val runnable = Runnable {
                         graceRunnable = null
                         if (!app.hasAnyProjectionActive() && currentTarget == null) {
-                            startPrioritySequenceLocked("备选手机蓝牙上线：${matched.displayName}")
+                            startPrioritySequenceLocked("备选手机蓝牙上线")
                         } else {
                             releaseHeldBroadcast()
                         }
@@ -299,7 +299,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
                 fallbackProtocolId = settings.defaultProtocolId,
             )
             if (targetProto == MultiDeviceLogic.PROTOCOL_CARPLAY && MultiDeviceLogic.PROTOCOL_CARPLAY in available) {
-                Log.i(TAG, "蓝牙自动路由至 CarPlay（设备=${deviceName ?: rawAddress}，iAP2=$hasIap2，策略=${settings.protocolMode}）")
+                Log.i(TAG, "蓝牙自动路由至 CarPlay（设备=${mac?.let(MultiDeviceLogic::maskMac) ?: "未知地址"}，iAP2=$hasIap2，策略=${settings.protocolMode}）")
                 holdBroadcastResult(pendingResult)
                 val failReason = startSingleProtocolWithMac(
                     protocolId = MultiDeviceLogic.PROTOCOL_CARPLAY,
@@ -327,12 +327,12 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
     /** 用户手动点选某一台已配置手机进行直连（若当前正在投屏且 forceSwitch=false 则不打断）。 */
     fun connectSpecificProfile(profileId: String, forceSwitch: Boolean = false) = handler.post {
         if (!forceSwitch && app.hasAnyProjectionActive()) {
-            Log.i(TAG, "已有手机正在投屏，未允许强制切换，忽略直连 $profileId")
+            Log.i(TAG, "已有手机正在投屏，未允许强制切换，忽略直连请求")
             return@post
         }
         val target = prefs.profiles.firstOrNull { it.id == profileId } ?: return@post
         if (target.protocolId !in availableProtocolIds()) return@post
-        cancelLocked("切换为手动直连 ${target.displayName}")
+        cancelLocked("切换为手动直连")
         if (forceSwitch) {
             stopAllProtocols(includeProjecting = true)
         } else if (isAnyProtocolBusyOrStopping()) {
@@ -346,9 +346,9 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
 
     /** 尝试中用户点击「立即降级下一台」，跳过当前剩余倒计时直接试下一顺位设备。 */
     fun skipToNext() = handler.post {
-        val target = currentTarget ?: return@post
-        Log.i(TAG, "用户手动跳过 ${target.displayName}，立即降级尝试下一台设备")
-        advanceToNext("已跳过 ${target.displayName}")
+        if (currentTarget == null) return@post
+        Log.i(TAG, "用户手动跳过当前手机，立即降级尝试下一台设备")
+        advanceToNext("用户已跳过")
     }
 
     /** 取消正在进行的多手机轮询与降级（同时停止当前正在尝试但未连上的协议）。 */
@@ -388,7 +388,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         }
         Log.i(
             TAG,
-            "启动多手机优先级连接（$reason），候选顺序：${candidates.mapIndexed { i, p -> "#${i + 1} ${p.displayName}(${p.protocolId})" }.joinToString(" → ")}",
+            "启动多手机优先级连接（$reason），候选顺序：${candidates.mapIndexed { i, p -> "#${i + 1} (${p.protocolId})" }.joinToString(" → ")}",
         )
         queue = candidates
         currentIndex = 0
@@ -421,7 +421,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         publishTryingState()
         Log.i(
             TAG,
-            "多手机调度：开始尝试第 ${currentIndex + 1}/${queue.size} 台「${target.displayName}」（${target.protocolId}，超时 ${remainingSec}s）",
+            "多手机调度：开始尝试第 ${currentIndex + 1}/${queue.size} 台（${target.protocolId}，超时 ${remainingSec}s）",
         )
         val immediateFailure = startSingleProtocolWithMac(
             protocolId = target.protocolId,
@@ -431,7 +431,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         )
         releaseHeldBroadcast()
         if (immediateFailure != null) {
-            Log.w(TAG, "多手机调度：${target.displayName} 无法立即启动（$immediateFailure），快速降级")
+            Log.w(TAG, "多手机调度：当前候选无法立即启动（$immediateFailure），快速降级")
             advanceToNext(immediateFailure)
             return
         }
@@ -507,7 +507,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         } else {
             reason
         }
-        Log.i(TAG, downgradeNote ?: reason)
+        Log.i(TAG, "候选手机未连上（$reason），已自动降级尝试下一台设备")
         currentIndex = nextIdx
         beginWaitingForIdleThenLaunch()
     }

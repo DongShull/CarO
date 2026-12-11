@@ -333,7 +333,7 @@ class WirelessController(
         val resolvedName = displayName?.takeIf { it.isNotBlank() }
             ?: adapter?.let { phoneName(it, address) }
             ?: "华为手机"
-        Log.i(TAG, "多手机优先级调度：主动拨号华为 HiCar（${MacText.mask(address)} / $resolvedName）")
+        Log.i(TAG, "多手机优先级调度：主动拨号华为 HiCar（${MacText.mask(address)}）")
         begin(Kind.RECONNECT, reconnect = ReconnectTarget(address, resolvedName))
     }
 
