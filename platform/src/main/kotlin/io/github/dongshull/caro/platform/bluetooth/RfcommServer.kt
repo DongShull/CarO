@@ -15,7 +15,7 @@ import io.github.dongshull.caro.platform.log.Log
  * 只接受一条连接。无线连接的蓝牙控制通道、认证子通道各用一个。
  *
  * 线程：[start] 之后一个线程依次「开监听 → 读通道号（[RfcommChannel]）→ onListening → accept → onAccepted → 读」，
- * 回调都在这个线程上按顺序发生；写在另一个线程上排队按顺序做，[write] 不阻塞。
+ * 回调都在这个线程上按顺序发生；接受连接时即关闭监听。写在另一个线程上排队按顺序做，[write] 不等待对端。
  *
  * 关闭：关监听只撤掉服务记录、不再接受连接，已接受的连接不受影响；关连接先把排着的写发完（最多等 [FLUSH_LIMIT_MS]），
  * 刚写过就再稍等一下让数据发出去，然后关掉。本机关掉的监听和连接不再回调。
@@ -59,7 +59,7 @@ class RfcommServer(
         val s = synchronized(lock) {
             if (listenerClosed) return
             listenerClosed = true
-            server
+            server.also { server = null }
         }
         // 关掉就撤掉了服务记录；正卡在 accept 上的线程随之出错退出，不再上报。
         s?.let { closeQuietly(it) }
@@ -105,16 +105,25 @@ class RfcommServer(
             if (!listenerClosed) server = opened
             !listenerClosed
         }
-        if (!keep) return closeQuietly(opened)
-        val channel = RfcommChannel.read(opened)
-        if (!isListenerClosed()) events.onListening(channel)
-
+        if (!keep) {
+            writes.close(drain = false)
+            return closeQuietly(opened)
+        }
         val client = try {
-            opened.accept()
-        } catch (e: IOException) {
-            closeQuietly(opened)
-            failListen("等连接时出错：${describe(e)}")
-            return
+            val channel = RfcommChannel.read(opened)
+            if (!isListenerClosed()) events.onListening(channel)
+
+            try {
+                opened.accept()
+            } catch (e: IOException) {
+                val notify = !isListenerClosed()
+                closeListener()
+                writes.close(drain = false)
+                if (notify) events.onListenFailed("等连接时出错：${describe(e)}")
+                return
+            }
+        } finally {
+            closeListener()
         }
         val accepted = synchronized(lock) {
             if (!connectionClosed) socket = client
