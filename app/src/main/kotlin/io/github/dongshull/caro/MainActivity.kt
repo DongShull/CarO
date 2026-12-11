@@ -878,6 +878,7 @@ private fun AppRoot(
     }
     val openSettings = remember(context, settings) {
         {
+            pendingSwitchTargetId = null
             settingsOnEntry = pendingSettingsSnapshot(context, settings)
             screen = Screen.SETTINGS
         }
@@ -967,6 +968,7 @@ private fun AppRoot(
     }
     // 设置可能改了：空闲时照回到前台一样看要不要自动连接；正在进行的连接（含还在等手机的）不重开，改动要重新连接才生效，提醒一下。
     val closeSettings = {
+        pendingSwitchTargetId = null
         val before = settingsOnEntry
         settingsOnEntry = null
         if (before != null) {
@@ -1067,37 +1069,6 @@ private fun AppRoot(
             selectedProtocolId = selectedProtocolId,
             protocolMode = protocolMode,
             switchingProtocolMessage = switchingProtocolMessage,
-            onSelectProtocol = { next ->
-                val actualRunningProtocolId = enabledExtensions.firstOrNull { it.state.isActive }?.protocol?.id
-                    ?: if (state.phase != Phase.IDLE || wState.phase != WirelessPhase.IDLE) HiCarProjectionBackend.PROTOCOL.id else selectedProtocolId
-                val action = ProtocolSwitchPolicy.decideSwitch(
-                    currentProtocolId = actualRunningProtocolId,
-                    targetProtocolId = next,
-                    outgoingProjecting = anyProjecting,
-                    outgoingWaitingOrConnecting = state.phase != Phase.IDLE || wState.phase != WirelessPhase.IDLE || enabledExtensions.any { it.state.isActive },
-                )
-                when (action) {
-                    ProtocolSwitchPolicy.SwitchAction.NO_OP -> {
-                        selectedProtocolId = next
-                        protocolMode = next
-                        settings.protocolMode = next
-                        settings.defaultProtocolId = next
-                    }
-                    ProtocolSwitchPolicy.SwitchAction.IMMEDIATE_SWITCH -> {
-                        Log.i("CarO-App", "首页一键切换投屏协议：$actualRunningProtocolId -> $next")
-                        executeProtocolSwitch(next)
-                    }
-                    ProtocolSwitchPolicy.SwitchAction.CONFIRM_ACTIVE_SESSION -> {
-                        pendingSwitchTargetId = next
-                    }
-                }
-            },
-            onSelectAutoMode = {
-                protocolMode = AppSettings.PROTOCOL_MODE_AUTO
-                settings.protocolMode = AppSettings.PROTOCOL_MODE_AUTO
-                Log.i("CarO-App", "已切换为自动选协议模式（iPhone 自动 CarPlay，华为/荣耀自动 HiCar）")
-                Toast.makeText(context, context.getString(R.string.protocol_auto_enabled_toast), Toast.LENGTH_SHORT).show()
-            },
             extensionActions = extensionActions,
         )
         Screen.SETTINGS -> {
@@ -1107,7 +1078,40 @@ private fun AppRoot(
             }
             val liveBluetooth by DeviceInfo.bluetoothAddressFlow.collectAsState()
             val systemBluetooth = liveBluetooth ?: remember(context) { DeviceInfo.systemBluetoothAddress(context) }
-            SettingsScreen(settings, screenSpec, systemBluetooth, onBack = closeSettings)
+            SettingsScreen(
+                settings,
+                screenSpec,
+                systemBluetooth,
+                onBack = closeSettings,
+                protocolMode = protocolMode,
+                protocolSwitchMessage = switchingProtocolMessage,
+                onProtocolModeChange = { next ->
+                    if (next == AppSettings.PROTOCOL_MODE_AUTO) {
+                        protocolMode = next
+                        settings.protocolMode = next
+                    } else {
+                        val hiCarActive = state.phase != Phase.IDLE || wState.phase != WirelessPhase.IDLE
+                        val activeExtension = enabledExtensions.firstOrNull { it.state.isActive }
+                        val actualProtocol = activeExtension?.protocol?.id
+                            ?: if (hiCarActive) HiCarProjectionBackend.PROTOCOL.id else selectedProtocolId
+                        when (ProtocolSwitchPolicy.decideSwitch(
+                            currentProtocolId = actualProtocol,
+                            targetProtocolId = next,
+                            outgoingProjecting = anyProjecting,
+                            outgoingWaitingOrConnecting = hiCarActive || activeExtension != null,
+                        )) {
+                            ProtocolSwitchPolicy.SwitchAction.NO_OP -> {
+                                selectedProtocolId = next
+                                protocolMode = next
+                                settings.protocolMode = next
+                                settings.defaultProtocolId = next
+                            }
+                            ProtocolSwitchPolicy.SwitchAction.IMMEDIATE_SWITCH -> executeProtocolSwitch(next)
+                            ProtocolSwitchPolicy.SwitchAction.CONFIRM_ACTIVE_SESSION -> pendingSwitchTargetId = next
+                        }
+                    }
+                },
+            )
         }
         Screen.PROJECTION -> if (projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id) {
             val extSnapshot = enabledExtensions.firstOrNull { it.protocol.id == projectionProtocolId }
@@ -1176,7 +1180,7 @@ private fun AppRoot(
         )
     }
     val switchTarget = pendingSwitchTargetId
-    if (switchTarget != null && screen == Screen.HOME) {
+    if (switchTarget != null && screen == Screen.SETTINGS) {
         val targetName = if (switchTarget == HiCarProjectionBackend.PROTOCOL.id) {
             "华为 HiCar"
         } else {

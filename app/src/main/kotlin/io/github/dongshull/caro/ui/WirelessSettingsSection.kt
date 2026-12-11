@@ -3,13 +3,17 @@ package io.github.dongshull.caro.ui
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +38,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -265,55 +271,66 @@ internal fun BluetoothSilentSettingDetails(state: WirelessSettingsState) {
     }
 }
 
-/**
- * HiCar / CarPlay 协议平权策略（改进 9）：默认「自动」（按手机硬件识别：iPhone 进 CarPlay，华为/荣耀进 HiCar），
- * 支持随时手动指定华为 HiCar 或苹果 CarPlay 作为显式覆盖。若 CarPlay 模块未编入或被熔断关闭则自动隐藏。
- */
+/** 主连接设置中的协议选择，与首页和后台路由共用同一份策略。 */
 @Composable
-internal fun UnifiedProtocolModeSetting(settings: AppSettings) {
-    val context = LocalContext.current
-    val app = context.applicationContext as? io.github.dongshull.caro.CaroApp ?: return
+internal fun UnifiedProtocolModeSetting(
+    mode: String,
+    switchingMessage: String?,
+    onModeChange: (String) -> Unit,
+) {
+    val app = LocalContext.current.applicationContext as? CaroApp ?: return
     val extensions by app.projectionRegistry.extensions.collectAsState()
-    val hasCarPlay = remember(extensions) {
-        extensions.any { it.enabled && it.protocol.id == "carplay" }
-    }
-    if (!hasCarPlay) return
-    var mode by remember(settings) { mutableStateOf(settings.protocolMode) }
-    val selectedIdx = when (mode) {
-        AppSettings.DEFAULT_PROTOCOL_HICAR -> 1
-        AppSettings.PROTOCOL_MODE_CARPLAY -> 2
-        else -> 0
-    }
-    CardChoiceRow(
-        title = stringResource(R.string.settings_protocol_mode_title),
-        summary = stringResource(R.string.settings_protocol_mode_summary),
-        options = listOf(
-            CardOption(
-                stringResource(R.string.settings_protocol_mode_auto),
-                stringResource(R.string.settings_protocol_mode_auto_desc),
-            ),
-            CardOption(
-                stringResource(R.string.settings_protocol_mode_hicar),
-                stringResource(R.string.settings_protocol_mode_hicar_desc),
-            ),
-            CardOption(
-                stringResource(R.string.settings_protocol_mode_carplay),
-                stringResource(R.string.settings_protocol_mode_carplay_desc),
-            ),
-        ),
-        selected = selectedIdx,
-        description = stringResource(R.string.settings_protocol_mode_hint),
-    ) { idx ->
-        val next = when (idx) {
-            1 -> AppSettings.DEFAULT_PROTOCOL_HICAR
-            2 -> AppSettings.PROTOCOL_MODE_CARPLAY
-            else -> AppSettings.PROTOCOL_MODE_AUTO
+    if (extensions.none { it.enabled && it.protocol.id == AppSettings.PROTOCOL_MODE_CARPLAY }) return
+
+    val title = stringResource(R.string.settings_protocol_mode_title)
+    val auto = stringResource(R.string.settings_protocol_mode_auto)
+    val hiCar = stringResource(R.string.settings_protocol_mode_hicar)
+    val carPlay = stringResource(R.string.settings_protocol_mode_carplay)
+    if (!settingsMatch(title, auto, hiCar, carPlay, "切换 协议")) return
+
+    val options = listOf(
+        AppSettings.PROTOCOL_MODE_AUTO to auto,
+        AppSettings.DEFAULT_PROTOCOL_HICAR to hiCar,
+        AppSettings.PROTOCOL_MODE_CARPLAY to carPlay,
+    )
+    val current = options.firstOrNull { it.first == mode }?.second ?: auto
+    var expanded by remember { mutableStateOf(false) }
+    GroupRow(spacing = 8.dp) {
+        RowHeader(
+            title = title,
+            help = stringResource(R.string.settings_protocol_mode_hint),
+            summary = stringResource(R.string.settings_protocol_mode_summary),
+        )
+        Box {
+            ActionButton(
+                text = "$current ▾",
+                enabled = switchingMessage == null,
+                onClick = { expanded = true },
+            )
+            DropdownMenu(
+                expanded = expanded && switchingMessage == null,
+                onDismissRequest = { expanded = false },
+                containerColor = Palette.Raised,
+            ) {
+                for ((id, label) in options) {
+                    DropdownMenuItem(
+                        modifier = Modifier.heightIn(min = 48.dp).semantics { selected = id == mode },
+                        text = {
+                            Text(
+                                if (id == mode) "$label ✓" else label,
+                                style = UiType.rowTitle(LocalCompact.current),
+                                color = if (id == mode) Palette.Accent else Palette.Text,
+                            )
+                        },
+                        onClick = {
+                            expanded = false
+                            onModeChange(id)
+                        },
+                    )
+                }
+            }
         }
-        mode = next
-        settings.protocolMode = next
-        if (next != AppSettings.PROTOCOL_MODE_AUTO) {
-            settings.defaultProtocolId = next
-        }
+        switchingMessage?.let { RowNote(it, warn = false) }
     }
 }
 

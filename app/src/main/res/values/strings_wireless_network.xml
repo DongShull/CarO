@@ -18,14 +18,14 @@
     <string name="settings_projection_wifi_band_5_desc">高带宽低延迟（苹果 CarPlay 规范推荐）；若车机芯片不支持仍自动回退 2.4 GHz</string>
     <string name="settings_projection_wifi_band_hint">对华为 HiCar 与苹果 CarPlay 同时生效。5 GHz 是否可用取决于车机 Wi-Fi 芯片、固件与手机支持情况；若 5 GHz 建链失败或链路严重抖动，将自动回退 2.4 GHz 并在诊断日志说明原因。</string>
     <string name="settings_protocol_mode_title">投屏协议策略</string>
-    <string name="settings_protocol_mode_summary">控制车机默认等待与蓝牙自动路由的协议</string>
+    <string name="settings_protocol_mode_summary">自动识别 iPhone 和华为／荣耀，也可手动指定协议</string>
     <string name="settings_protocol_mode_auto">自动识别（推荐）</string>
     <string name="settings_protocol_mode_auto_desc">iPhone 自动拉起 CarPlay，华为/荣耀自动拉起 HiCar</string>
     <string name="settings_protocol_mode_hicar">华为 HiCar</string>
     <string name="settings_protocol_mode_hicar_desc">始终优先等待并连接华为 HiCar</string>
     <string name="settings_protocol_mode_carplay">苹果 CarPlay</string>
     <string name="settings_protocol_mode_carplay_desc">始终优先等待并连接苹果 CarPlay</string>
-    <string name="settings_protocol_mode_hint">提示：切换协议仅控制车机等待哪条协议；手机侧协议由手机硬件决定（iPhone 无法运行 HiCar，华为无法运行 CarPlay）。</string>
+    <string name="settings_protocol_mode_hint">指定另一协议会切换车机的等待通道，投屏中会先询问。手机支持的协议由手机型号决定。</string>
     <string name="settings_wireless_mode_hotspot">车机开热点</string>
     <string name="settings_wireless_mode_direct">5 GHz 直连</string>
     <string name="settings_wireless_mode_car">车机自带热点</string>

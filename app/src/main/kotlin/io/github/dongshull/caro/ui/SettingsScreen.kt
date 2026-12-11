@@ -102,6 +102,9 @@ internal fun SettingsScreen(
     screen: ScreenSpec,
     systemBluetoothAddress: String?,
     onBack: () -> Unit,
+    protocolMode: String = settings.protocolMode,
+    protocolSwitchMessage: String? = null,
+    onProtocolModeChange: (String) -> Unit = {},
 ) {
     val wireless = rememberWirelessSettingsState()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -175,10 +178,13 @@ internal fun SettingsScreen(
                 }
             }
         }
+        val protocolSetting: @Composable () -> Unit = {
+            UnifiedProtocolModeSetting(protocolMode, protocolSwitchMessage, onProtocolModeChange)
+        }
         val content: @Composable (SettingsCategory) -> Unit = { category ->
             CompositionLocalProvider(LocalSettingsQuery provides query.trim()) {
                 if (query.isBlank()) {
-                    CategoryContent(category, settings, screen, systemBluetoothAddress, wireless, hasExtensions, showBydCategory)
+                    CategoryContent(category, settings, screen, systemBluetoothAddress, wireless, hasExtensions, showBydCategory, protocolSetting)
                 } else {
                     SettingsSearchBlock(title = stringResource(R.string.settings_search_empty), showTitleWhenEmpty = true) {
                         for (resultCategory in visibleCategories) {
@@ -199,7 +205,7 @@ internal fun SettingsScreen(
                                                 })
                                             }
                                         }
-                                        else -> CategoryContent(resultCategory, settings, screen, systemBluetoothAddress, wireless, hasExtensions, showBydCategory)
+                                        else -> CategoryContent(resultCategory, settings, screen, systemBluetoothAddress, wireless, hasExtensions, showBydCategory, protocolSetting)
                                     }
                                 }
                             }
@@ -576,6 +582,7 @@ private fun CategoryContent(
     wireless: WirelessSettingsState,
     hasExtensions: Boolean,
     showBydCategory: Boolean,
+    protocolSetting: @Composable () -> Unit,
 ) {
     Column(verticalArrangement = if (LocalSettingsQuery.current.isBlank()) Arrangement.spacedBy(8.dp) else Arrangement.Top) {
         when (category) {
@@ -586,6 +593,7 @@ private fun CategoryContent(
             }
             SettingsCategory.CONNECTION -> {
                 SettingsGroup(stringResource(R.string.settings_group_connection)) {
+                    protocolSetting()
                     ConnectOnBluetoothSetting(wireless)
                     ProjectionRecoverySetting(wireless)
                     WiredOnlySetting(wireless)
@@ -594,7 +602,6 @@ private fun CategoryContent(
                             BluetoothAddressSection(settings, systemBluetoothAddress ?: settings.autoBluetoothAddress)
                         }
                         WirelessModeSetting(wireless)
-                        UnifiedProtocolModeSetting(settings)
                         UnifiedWifiBandSetting(settings)
                         WiredModeSetting()
                     }

@@ -7,9 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -60,16 +60,15 @@ internal class HomeActions(
     val phonePlugged: () -> Boolean,
 )
 
-/** 宽屏双栏与顶栏居中协议滑块的最小宽度阈值（U5：920dp 起再居中排协议条，避免 740–840dp 挤扁）。 */
+/** 首页卡片与双栏布局的宽度阈值。 */
 private val WIDE_CARD_MIN = 640.dp
 private val DUAL_PANE_MIN = 780.dp
-private val INLINE_SWITCHER_MIN = 920.dp
 private val TOP_BADGE_MIN = 560.dp
 private val NARROW_TOPBAR_MAX = 520.dp
 
 /**
  * 首页：横竖屏统一的旗舰极简新能源车机座舱布局（主舞台见 [HomeCockpitCards.kt]，快捷控制坞见 [HomeControlDock.kt]）。
- * - 顶栏：左侧品牌徽标 + 应用名 + 实时状态胶囊，中间（启用扩展协议时）协议切换滑块，右侧宿主机网络徽章 + 日夜切换 + 「设置」；
+ * - 顶栏：品牌与实时状态、快捷操作；连接提醒排在顶栏下方。
  * - 横屏宽屏：左侧「连接手机」主舞台卡片（华为 HiCar / 苹果 CarPlay 共用，扫码二维码与配对码也留在卡片内不割裂），右侧「座舱快捷控制坞」；
  * - 竖屏 / 窄屏：完全保留同一套共用座舱主卡与快捷控制坞，由左右双栏自动转为上下单列平滑滚动。
  */
@@ -86,8 +85,6 @@ internal fun HomeScreen(
     selectedProtocolId: String = HiCarProjectionBackend.PROTOCOL.id,
     protocolMode: String = AppSettings.PROTOCOL_MODE_AUTO,
     switchingProtocolMessage: String? = null,
-    onSelectProtocol: (String) -> Unit = {},
-    onSelectAutoMode: (() -> Unit)? = null,
     extensionActions: ExtensionHomeActions = ExtensionHomeActions(),
 ) {
     val context = LocalContext.current
@@ -120,11 +117,12 @@ internal fun HomeScreen(
         }.getOrDefault(false)
     }
     var bootOn by remember(context, wiredState.phase, wireless.phase) { mutableStateOf(BootStart.isEnabled(context)) }
-    val activeExt = enabledExtensions.firstOrNull { it.protocol.id == selectedProtocolId }
-    val effectiveProtocolId = activeExt?.protocol?.id ?: HiCarProjectionBackend.PROTOCOL.id
-    val isSessionActive = wiredState.phase != Phase.IDLE ||
-        wireless.phase != WirelessPhase.IDLE ||
-        enabledExtensions.any { it.state.isActive }
+    val hiCarActive = wiredState.phase != Phase.IDLE || wireless.phase != WirelessPhase.IDLE
+    val runningExtension = enabledExtensions.firstOrNull { it.state.isActive }
+    val activeExt = runningExtension ?: enabledExtensions.firstOrNull {
+        !hiCarActive && it.protocol.id == selectedProtocolId
+    }
+    val isSessionActive = hiCarActive || runningExtension != null
     val isAnyProjecting = wiredState.phase == Phase.PROJECTING ||
         wireless.phase == WirelessPhase.PROJECTING ||
         enabledExtensions.any { it.state.isProjecting }
@@ -145,7 +143,6 @@ internal fun HomeScreen(
         val dualPane = fill && contentWidth >= DUAL_PANE_MIN
         val gap = if (compact) 12.dp else 18.dp
         val showTopBadge = contentWidth >= TOP_BADGE_MIN
-        val inlineSwitcher = enabledExtensions.isNotEmpty() && contentWidth >= INLINE_SWITCHER_MIN
         val autoProtocolActive = enabledExtensions.isNotEmpty() && protocolMode == AppSettings.PROTOCOL_MODE_AUTO
 
         CompositionLocalProvider(LocalCompact provides compact) {
@@ -159,12 +156,6 @@ internal fun HomeScreen(
                     wireless = wireless,
                     wiredOnly = wiredOnly,
                     activeExt = activeExt,
-                    enabledExtensions = enabledExtensions,
-                    selectedProtocolId = effectiveProtocolId,
-                    protocolMode = protocolMode,
-                    onSelectProtocol = onSelectProtocol,
-                    onSelectAutoMode = onSelectAutoMode,
-                    inlineSwitcher = inlineSwitcher,
                     showBadge = showTopBadge,
                     compactActions = narrowBar,
                     isSessionActive = isAnyProjecting,
@@ -172,97 +163,25 @@ internal fun HomeScreen(
                     modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
                 )
 
-                if (enabledExtensions.isNotEmpty() && !inlineSwitcher) {
-                    ProtocolSwitcherBar(
-                        enabledExtensions = enabledExtensions,
-                        selectedProtocolId = effectiveProtocolId,
-                        protocolMode = protocolMode,
-                        onSelectProtocol = onSelectProtocol,
-                        onSelectAutoMode = onSelectAutoMode,
-                        modifier = Modifier
-                            .widthIn(max = 340.dp)
-                            .fillMaxWidth()
-                            .padding(top = if (compact) 8.dp else 10.dp),
-                    )
-                }
-
-                if (!switchingProtocolMessage.isNullOrBlank()) {
-                    WarnBanner(
-                        text = switchingProtocolMessage,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-
                 val onToggleBoot: () -> Unit = {
                     BootStart.setEnabled(context, !bootOn)
                     bootOn = BootStart.isEnabled(context)
                 }
 
-                if (dualPane) {
-                    AdbAuthWaitingBanner(modifier = Modifier.padding(top = gap))
-                    HomeMultiDeviceBar(
-                        isAnyProjectionActive = isAnyProjecting,
-                        modifier = Modifier.padding(top = gap),
-                    )
-                    if (activeExt != null) {
-                        ExtensionHomeBanners(activeExt, onOpenSettings, Modifier.padding(top = gap))
-                    } else {
-                        IdentityHomeNotice(identity, Modifier.padding(top = gap))
-                        WifiRestoreCard(Modifier.padding(top = gap))
-                        HomeBanners(wiredState, wireless, wiredOnly, bootOn, wirelessActions, Modifier.padding(top = gap))
-                    }
-                    Row(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(top = gap, bottom = if (compact) 12.dp else 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 20.dp),
-                    ) {
-                        PrimaryCockpitCard(
-                            wired = wiredState,
-                            wireless = wireless,
-                            identityLoaded = identityLoaded,
-                            wiredOnly = wiredOnly,
-                            plugged = plugged,
-                            actions = actions,
-                            wirelessActions = wirelessActions,
-                            onShowProjection = onShowProjection,
-                            fillHeight = true,
-                            wide = wide,
-                            activeExt = activeExt,
-                            extensionActions = extensionActions,
-                            applePlugged = applePlugged,
-                            autoProtocolActive = autoProtocolActive,
-                            modifier = Modifier
-                                .weight(1.6f)
-                                .fillMaxHeight(),
-                        )
-                        CockpitControlDock(
-                            appSettings = appSettings,
-                            audioPrefs = audioPrefs,
-                            bootOn = bootOn,
-                            onToggleBoot = onToggleBoot,
-                            isSessionActive = isSessionActive,
-                            onOpenSettings = onOpenSettings,
-                            fillHeight = true,
-                            narrowStrip = false,
-                            usbTick = usbTick,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                        )
-                    }
-                } else {
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val bottomPad = if (compact) 12.dp else 20.dp
+                    // Keep the wide cards bounded without subtracting the height of the banners above them.
+                    val paneHeight = (maxHeight - gap - bottomPad).coerceAtLeast(0.dp)
                     Column(
                         Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
+                            .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(top = gap, bottom = if (compact) 14.dp else 20.dp),
+                            .padding(top = gap, bottom = bottomPad),
                         verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
-                        AdbAuthWaitingBanner()
-                        HomeMultiDeviceBar(isAnyProjectionActive = isAnyProjecting)
+                        if (!switchingProtocolMessage.isNullOrBlank()) {
+                            WarnBanner(switchingProtocolMessage)
+                        }
                         if (activeExt != null) {
                             ExtensionHomeBanners(activeExt, onOpenSettings)
                         } else {
@@ -270,35 +189,54 @@ internal fun HomeScreen(
                             WifiRestoreCard()
                             HomeBanners(wiredState, wireless, wiredOnly, bootOn, wirelessActions, Modifier)
                         }
-                        PrimaryCockpitCard(
-                            wired = wiredState,
-                            wireless = wireless,
-                            identityLoaded = identityLoaded,
-                            wiredOnly = wiredOnly,
-                            plugged = plugged,
-                            actions = actions,
-                            wirelessActions = wirelessActions,
-                            onShowProjection = onShowProjection,
-                            fillHeight = false,
-                            wide = wide,
-                            activeExt = activeExt,
-                            extensionActions = extensionActions,
-                            applePlugged = applePlugged,
-                            autoProtocolActive = autoProtocolActive,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        CockpitControlDock(
-                            appSettings = appSettings,
-                            audioPrefs = audioPrefs,
-                            bootOn = bootOn,
-                            onToggleBoot = onToggleBoot,
-                            isSessionActive = isSessionActive,
-                            onOpenSettings = onOpenSettings,
-                            fillHeight = false,
-                            narrowStrip = narrowBar,
-                            usbTick = usbTick,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        AdbAuthWaitingBanner()
+                        HomeMultiDeviceBar(isAnyProjectionActive = isAnyProjecting)
+
+                        val primaryCard: @Composable (Modifier) -> Unit = { cardModifier ->
+                            PrimaryCockpitCard(
+                                wired = wiredState,
+                                wireless = wireless,
+                                identityLoaded = identityLoaded,
+                                wiredOnly = wiredOnly,
+                                plugged = plugged,
+                                actions = actions,
+                                wirelessActions = wirelessActions,
+                                onShowProjection = onShowProjection,
+                                fillHeight = dualPane,
+                                wide = wide,
+                                activeExt = activeExt,
+                                extensionActions = extensionActions,
+                                applePlugged = applePlugged,
+                                autoProtocolActive = autoProtocolActive,
+                                modifier = cardModifier,
+                            )
+                        }
+                        val controlDock: @Composable (Modifier) -> Unit = { dockModifier ->
+                            CockpitControlDock(
+                                appSettings = appSettings,
+                                audioPrefs = audioPrefs,
+                                bootOn = bootOn,
+                                onToggleBoot = onToggleBoot,
+                                isSessionActive = isSessionActive,
+                                onOpenSettings = onOpenSettings,
+                                fillHeight = dualPane,
+                                narrowStrip = !dualPane && narrowBar,
+                                usbTick = usbTick,
+                                modifier = dockModifier,
+                            )
+                        }
+                        if (dualPane) {
+                            Row(
+                                Modifier.fillMaxWidth().height(paneHeight),
+                                horizontalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 20.dp),
+                            ) {
+                                primaryCard(Modifier.weight(1.6f).fillMaxHeight())
+                                controlDock(Modifier.weight(1f).fillMaxHeight())
+                            }
+                        } else {
+                            primaryCard(Modifier.fillMaxWidth())
+                            controlDock(Modifier.fillMaxWidth())
+                        }
                     }
                 }
             }
@@ -306,19 +244,13 @@ internal fun HomeScreen(
     }
 }
 
-/** 顶栏：左侧品牌徽标 + 名称 + 实时状态胶囊，中间（横屏时）协议切换滑块，右侧多手机动态按钮 + 网络徽章 + 深浅色切换 + 「设置」。 */
+/** 首页顶栏：品牌与状态、常用操作和设置入口。 */
 @Composable
 private fun HomeTopBar(
     wired: ConnectionUiState,
     wireless: WirelessUiState,
     wiredOnly: Boolean,
     activeExt: ExtensionUiSnapshot?,
-    enabledExtensions: List<ExtensionUiSnapshot>,
-    selectedProtocolId: String,
-    protocolMode: String,
-    onSelectProtocol: (String) -> Unit,
-    onSelectAutoMode: (() -> Unit)?,
-    inlineSwitcher: Boolean,
     showBadge: Boolean,
     compactActions: Boolean,
     isSessionActive: Boolean,
@@ -349,22 +281,6 @@ private fun HomeTopBar(
             if (showBadge) {
                 StatusBadge(badgeText, badgeTone)
             }
-        },
-        center = if (inlineSwitcher) {
-            {
-                ProtocolSwitcherBar(
-                    enabledExtensions = enabledExtensions,
-                    selectedProtocolId = selectedProtocolId,
-                    protocolMode = protocolMode,
-                    onSelectProtocol = onSelectProtocol,
-                    onSelectAutoMode = onSelectAutoMode,
-                    modifier = Modifier
-                        .widthIn(max = 300.dp)
-                        .fillMaxWidth(),
-                )
-            }
-        } else {
-            null
         },
         end = {
             MultiDeviceTopBarButton(
