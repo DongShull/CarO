@@ -198,6 +198,10 @@ internal class WirelessPlatformExecutor(
             return
         }
         endpoint.start()
+        if (isClosed()) {
+            endpoint.closeListener()
+            endpoint.closeConnection()
+        }
     }
 
     private fun dial(action: WirelessAction.ConnectRfcomm) {
@@ -239,6 +243,9 @@ internal class WirelessPlatformExecutor(
             return
         }
         endpoint.start()
+        if (isClosed()) {
+            endpoint.closeConnection()
+        }
     }
 
     private fun write(action: WirelessAction.RfcommWrite) {
@@ -292,6 +299,7 @@ internal class WirelessPlatformExecutor(
         if (isClosed()) return handle.stop()
         log("开始开热点（手机已经认证通过）")
         handle.start()
+        if (isClosed()) handle.stop()
     }
 
     private fun stopHotspot(id: Int) {
@@ -324,6 +332,7 @@ internal class WirelessPlatformExecutor(
         if (isClosed()) return handle.stop()
         log("开始建直连组（手机已经认证通过）")
         handle.start()
+        if (isClosed()) handle.stop()
     }
 
     // ---------------------------------------------------------------- 工具
