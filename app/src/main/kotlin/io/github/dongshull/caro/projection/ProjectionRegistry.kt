@@ -45,13 +45,11 @@ internal data class ExtensionUiSnapshot(
 internal class ProjectionRegistry(private val app: CaroApp) {
     private val hiCarBackend = HiCarProjectionBackend(app)
     val coordinator = ProjectionCoordinator()
-    private val _extensions = MutableStateFlow<List<ExtensionUiSnapshot>>(emptyList())
+    private val snapshotRefresher = ExtensionSnapshotRefresher()
     private val extensionKeyTargets = LinkedHashMap<String, MediaKeys.Target>()
-    @Volatile
-    private var lastExtensionActive = false
 
     /** 全部已编入的扩展协议实时快照（供首页切换栏、扩展控制卡与设置页熔断开关订阅）。 */
-    val extensions: StateFlow<List<ExtensionUiSnapshot>> = _extensions.asStateFlow()
+    val extensions: StateFlow<List<ExtensionUiSnapshot>> = snapshotRefresher.extensions
 
     init {
         coordinator.register(hiCarBackend)
@@ -80,7 +78,7 @@ internal class ProjectionRegistry(private val app: CaroApp) {
     fun activeExtensionProtocol(): ProjectionProtocol? =
         coordinator.extensionProtocols()
             .mapNotNull { coordinator.backend(it.id) }
-            .firstOrNull { it.state.isActive }
+            .firstOrNull { ext -> runCatching { ext.state.isActive }.getOrDefault(false) }
             ?.protocol
 
     /** 是否有任意扩展协议（如 CarPlay）正在工作。 */
@@ -117,7 +115,10 @@ internal class ProjectionRegistry(private val app: CaroApp) {
     fun stopAllExtensions() {
         for (protocol in coordinator.extensionProtocols()) {
             val ext = coordinator.backend(protocol.id) ?: continue
-            if (ext.state.isActive) {
+            val isActive = runCatching { ext.state.isActive }.onFailure {
+                Log.w(TAG, "读取扩展协议 ${protocol.id} 状态异常：${it.message}")
+            }.getOrDefault(false)
+            if (isActive) {
                 Log.i(TAG, "华为 HiCar 活跃，自动停止扩展协议 ${protocol.id} 以让出车机资源")
                 runCatching { ext.stop() }
                     .onFailure { Log.w(TAG, "停止扩展协议 ${protocol.id} 异常：${it.message}") }
@@ -188,37 +189,30 @@ internal class ProjectionRegistry(private val app: CaroApp) {
     }
 
     private fun refreshSnapshots() {
-        val list = coordinator.extensionProtocols().mapNotNull { proto ->
-            val ext = coordinator.backend(proto.id) ?: return@mapNotNull null
-            syncExtensionMediaKeys(proto, ext)
-            ExtensionUiSnapshot(
-                protocol = proto,
-                enabled = ext.enabled,
-                credentialsReady = ext.credentialsReady,
-                credentialsSummary = ext.credentialsSummary,
-                selectedModeId = ext.selectedModeId,
-                state = ext.state,
-                modes = ext.availableModes(),
-                toggles = runCatching { ext.featureToggles() }.getOrDefault(emptyList()),
-            )
-        }
-        _extensions.value = list
-        io.github.dongshull.caro.widget.CaroWidgetUpdater.updateAll(app)
-        val extActive = list.any { it.state.isActive }
-        if (extActive != lastExtensionActive) {
-            lastExtensionActive = extActive
-            if (extActive) {
-                ExtensionSessionService.start(app)
-            } else {
-                ExtensionSessionService.stop(app)
-            }
-            app.wirelessIfCreated?.onOtherProtocolChanged()
-        }
+        snapshotRefresher.refresh(
+            coordinator = coordinator,
+            onSyncExtension = { proto, ext, state -> syncExtensionMediaKeys(proto, ext, state) },
+            onSnapshotUpdated = { io.github.dongshull.caro.widget.CaroWidgetUpdater.updateAll(app) },
+            onActiveChanged = { extActive ->
+                if (extActive) {
+                    ExtensionSessionService.start(app)
+                } else {
+                    ExtensionSessionService.stop(app)
+                }
+                app.wirelessIfCreated?.onOtherProtocolChanged()
+            },
+            onExtensionError = { proto, err ->
+                Log.w(TAG, "刷新扩展协议 ${proto.id} 快照异常，已隔离跳过：${err.javaClass.simpleName}：${err.message}")
+            },
+        )
     }
 
     /** 扩展协议（如 CarPlay）进入/离开投屏态时自动接入/退出进程级统一 [MediaKeys]，并联动车机高德避让与还原。 */
-    private fun syncExtensionMediaKeys(proto: ProjectionProtocol, ext: ProjectionBackend) {
-        val state = ext.state
+    private fun syncExtensionMediaKeys(
+        proto: ProjectionProtocol,
+        ext: ProjectionBackend,
+        state: ProjectionBackendState,
+    ) {
         var enteredProjection = false
         var leftProjection = false
         synchronized(extensionKeyTargets) {
@@ -249,39 +243,125 @@ internal class ProjectionRegistry(private val app: CaroApp) {
     private fun discoverExtensions(app: CaroApp) {
         val loaded = mutableListOf<String>()
         val loader = ServiceLoader.load(ProjectionExtensionProvider::class.java, app.classLoader)
-        val iterator = loader.iterator()
-        while (true) {
-            val hasNext = try {
-                iterator.hasNext()
-            } catch (e: Throwable) {
-                Log.w(TAG, "枚举扩展协议列表异常，停止继续发现：${e.javaClass.simpleName}：${e.message}")
-                break
-            }
-            if (!hasNext) break
-            val provider = try {
-                iterator.next()
-            } catch (e: Throwable) {
-                Log.w(TAG, "发现扩展协议失败，已跳过：${e.javaClass.simpleName}：${e.message}")
-                continue
-            }
-            val protocol = provider.protocol
-            if (protocol.builtIn || protocol.id == HiCarProjectionBackend.PROTOCOL.id) {
-                Log.w(TAG, "忽略非法扩展协议注册（不能冒充内置协议）：${protocol.id}")
-                continue
-            }
-            try {
+        loadExtensionProviders(
+            iterator = loader.iterator(),
+            builtInProtocolId = HiCarProjectionBackend.PROTOCOL.id,
+            registerProvider = { provider, protocol ->
                 val backend = provider.createBackend(app)
                 coordinator.register(backend)
                 loaded += "${protocol.displayName}(${protocol.id})"
-            } catch (e: Throwable) {
-                Log.w(TAG, "加载扩展协议 ${protocol.id} 失败，已隔离跳过：${e.javaClass.simpleName}：${e.message}")
-            }
-        }
+            },
+            onEnumerationError = { e ->
+                Log.w(TAG, "枚举扩展协议列表异常，停止继续发现：${e.javaClass.simpleName}：${e.message}")
+            },
+            onProviderError = { e ->
+                Log.w(TAG, "发现扩展协议失败，已跳过：${e.javaClass.simpleName}：${e.message}")
+            },
+            onBuiltInIgnored = { protocol ->
+                Log.w(TAG, "忽略非法扩展协议注册（不能冒充内置协议）：${protocol.id}")
+            },
+            onLoadError = { protocolId, e ->
+                val label = protocolId ?: "未知"
+                Log.w(TAG, "加载扩展协议 $label 失败，已隔离跳过：${e.javaClass.simpleName}：${e.message}")
+            },
+        )
         val extSummary = if (loaded.isEmpty()) "无（纯净 HiCar 核心）" else loaded.joinToString("、")
         Log.i(TAG, "投屏协议已就绪：核心=${HiCarProjectionBackend.PROTOCOL.displayName}；扩展=$extSummary")
     }
 
     private companion object {
         const val TAG = "CarO-Projection"
+    }
+}
+
+/**
+ * 线程安全且异常隔离的扩展快照刷新器：
+ * - 用专用锁串行化多线程并发刷新，保证 `_extensions` 快照不被旧值覆盖、`lastExtensionActive` 前台服务启停不竞态；
+ * - 每个扩展的属性读取与状态同步均包在 `runCatching` 中，单个坏扩展抛异常只跳过该扩展，不影响核心与其他扩展。
+ */
+internal class ExtensionSnapshotRefresher {
+    private val refreshLock = Any()
+    private val _extensions = MutableStateFlow<List<ExtensionUiSnapshot>>(emptyList())
+    private var lastExtensionActive = false
+
+    val extensions: StateFlow<List<ExtensionUiSnapshot>> = _extensions.asStateFlow()
+
+    fun refresh(
+        coordinator: ProjectionCoordinator,
+        onSyncExtension: (ProjectionProtocol, ProjectionBackend, ProjectionBackendState) -> Unit = { _, _, _ -> },
+        onSnapshotUpdated: () -> Unit = {},
+        onActiveChanged: (Boolean) -> Unit = {},
+        onExtensionError: (ProjectionProtocol, Throwable) -> Unit = { _, _ -> },
+    ) {
+        synchronized(refreshLock) {
+            val list = coordinator.extensionProtocols().mapNotNull { proto ->
+                val ext = coordinator.backend(proto.id) ?: return@mapNotNull null
+                runCatching {
+                    val state = ext.state
+                    onSyncExtension(proto, ext, state)
+                    ExtensionUiSnapshot(
+                        protocol = proto,
+                        enabled = ext.enabled,
+                        credentialsReady = ext.credentialsReady,
+                        credentialsSummary = ext.credentialsSummary,
+                        selectedModeId = ext.selectedModeId,
+                        state = state,
+                        modes = ext.availableModes(),
+                        toggles = runCatching { ext.featureToggles() }.getOrDefault(emptyList()),
+                    )
+                }.onFailure { err ->
+                    onExtensionError(proto, err)
+                }.getOrNull()
+            }
+            _extensions.value = list
+            runCatching { onSnapshotUpdated() }
+            val extActive = list.any { it.state.isActive }
+            if (extActive != lastExtensionActive) {
+                lastExtensionActive = extActive
+                runCatching { onActiveChanged(extActive) }
+            }
+        }
+    }
+}
+
+/**
+ * 隔离加载通过 [ServiceLoader] 发现的扩展提供者：包括 `hasNext()`、`next()`、`provider.protocol` 与 `createBackend()`
+ * 任一环节抛异常都只跳过故障扩展，绝不打崩启动线程。
+ */
+internal fun loadExtensionProviders(
+    iterator: Iterator<ProjectionExtensionProvider>,
+    builtInProtocolId: String,
+    registerProvider: (ProjectionExtensionProvider, ProjectionProtocol) -> Unit,
+    onEnumerationError: (Throwable) -> Unit = {},
+    onProviderError: (Throwable) -> Unit = {},
+    onBuiltInIgnored: (ProjectionProtocol) -> Unit = {},
+    onLoadError: (protocolId: String?, Throwable) -> Unit = { _, _ -> },
+) {
+    while (true) {
+        val hasNext = try {
+            iterator.hasNext()
+        } catch (e: Throwable) {
+            onEnumerationError(e)
+            break
+        }
+        if (!hasNext) break
+        val provider = try {
+            iterator.next()
+        } catch (e: Throwable) {
+            onProviderError(e)
+            continue
+        }
+        var protocolId: String? = null
+        try {
+            val protocol = provider.protocol
+            protocolId = protocol.id
+            if (protocol.builtIn || protocol.id == builtInProtocolId) {
+                onBuiltInIgnored(protocol)
+                continue
+            }
+            registerProvider(provider, protocol)
+        } catch (e: Throwable) {
+            onLoadError(protocolId, e)
+        }
     }
 }
