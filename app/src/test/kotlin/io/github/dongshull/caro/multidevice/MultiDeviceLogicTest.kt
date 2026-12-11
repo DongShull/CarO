@@ -1,7 +1,10 @@
 package io.github.dongshull.caro.multidevice
 
+import io.github.dongshull.caro.projection.api.ProjectionPhase
+import io.github.dongshull.caro.wireless.WirelessPhase
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -126,5 +129,79 @@ class MultiDeviceLogicTest {
         val appended = MultiDeviceLogic.upsertLearnedPhone(list, "hicar", workPhone.bluetoothAddress, "荣耀手机", 1000L)
         assertEquals(3, appended.size)
         assertTrue(appended.last().bluetoothAddress == workPhone.bluetoothAddress)
+    }
+
+    @Test
+    fun idleWaitNeverLaunchesWhilePreviousProtocolIsStillBusyOrStopping() {
+        assertEquals(15_000L, MultiDeviceLogic.MAX_IDLE_WAIT_RETRIES * MultiDeviceLogic.IDLE_POLL_INTERVAL_MS)
+        assertEquals(
+            MultiDeviceLogic.IdleWaitDecision.KEEP_WAITING,
+            MultiDeviceLogic.evaluateIdleWait(anyProtocolBusyOrStopping = true, retriesSoFar = 0),
+        )
+        assertEquals(
+            MultiDeviceLogic.IdleWaitDecision.KEEP_WAITING,
+            MultiDeviceLogic.evaluateIdleWait(anyProtocolBusyOrStopping = true, retriesSoFar = MultiDeviceLogic.MAX_IDLE_WAIT_RETRIES - 1),
+        )
+        assertEquals(
+            MultiDeviceLogic.IdleWaitDecision.EXHAUST_BUSY_TIMEOUT,
+            MultiDeviceLogic.evaluateIdleWait(anyProtocolBusyOrStopping = true, retriesSoFar = MultiDeviceLogic.MAX_IDLE_WAIT_RETRIES),
+        )
+        assertEquals(
+            MultiDeviceLogic.IdleWaitDecision.LAUNCH,
+            MultiDeviceLogic.evaluateIdleWait(anyProtocolBusyOrStopping = false, retriesSoFar = MultiDeviceLogic.MAX_IDLE_WAIT_RETRIES),
+        )
+    }
+
+    @Test
+    fun wirelessTrackerIgnoresOldAttemptStatesAndTracksOnlyNewAttempt() {
+        val tracker = CandidateAttemptTracker(
+            launchGeneration = 1L,
+            protocolId = MultiDeviceLogic.PROTOCOL_HICAR,
+            baselineAttempt = 5,
+        )
+        // 旧尝试 #5 的活跃、收尾、空闲转换必须全部忽略，不能误判新候选失败烧穿队列。
+        assertEquals(CandidateAttemptTracker.Outcome.IGNORE, tracker.onWirelessState(WirelessPhase.CONNECTING, active = true, attempt = 5))
+        assertEquals(CandidateAttemptTracker.Outcome.IGNORE, tracker.onWirelessState(WirelessPhase.STOPPING, active = true, attempt = 5))
+        assertEquals(CandidateAttemptTracker.Outcome.IGNORE, tracker.onWirelessState(WirelessPhase.IDLE, active = false, attempt = 5))
+        assertFalse(tracker.becameActive)
+
+        // 新尝试 #6 真正启动并失败回 IDLE，才触发降级。
+        assertEquals(CandidateAttemptTracker.Outcome.ACTIVE, tracker.onWirelessState(WirelessPhase.PREPARING, active = true, attempt = 6))
+        assertTrue(tracker.becameActive)
+        assertEquals(CandidateAttemptTracker.Outcome.IGNORE, tracker.onWirelessState(WirelessPhase.STOPPING, active = true, attempt = 6))
+        assertEquals(CandidateAttemptTracker.Outcome.ENDED, tracker.onWirelessState(WirelessPhase.IDLE, active = false, attempt = 6))
+    }
+
+    @Test
+    fun wirelessTrackerHandlesConflatedImmediateEndAndProjectionForNewAttempt() {
+        val conflated = CandidateAttemptTracker(2L, MultiDeviceLogic.PROTOCOL_HICAR, baselineAttempt = 5)
+        assertEquals(CandidateAttemptTracker.Outcome.ENDED, conflated.onWirelessState(WirelessPhase.IDLE, active = false, attempt = 6))
+
+        val projecting = CandidateAttemptTracker(3L, MultiDeviceLogic.PROTOCOL_HICAR, baselineAttempt = 6)
+        assertEquals(CandidateAttemptTracker.Outcome.IGNORE, projecting.onWirelessState(WirelessPhase.PROJECTING, active = true, attempt = 6))
+        assertEquals(CandidateAttemptTracker.Outcome.PROJECTING, projecting.onWirelessState(WirelessPhase.PROJECTING, active = true, attempt = 7))
+        assertTrue(projecting.becameActive)
+    }
+
+    @Test
+    fun extensionTrackerIgnoresStaleStoppingAndTracksNewLaunchOrPresenceWait() {
+        val tracker = CandidateAttemptTracker(
+            launchGeneration = 4L,
+            protocolId = MultiDeviceLogic.PROTOCOL_CARPLAY,
+            baselineAttempt = 2,
+        )
+        // 旧会话 STOPPING → IDLE 不应置位 becameActive，也不能提前降级。
+        assertEquals(CandidateAttemptTracker.Outcome.IGNORE, tracker.onExtensionState(ProjectionPhase.STOPPING, attempt = 2))
+        assertFalse(tracker.becameActive)
+        assertEquals(CandidateAttemptTracker.Outcome.IGNORE, tracker.onExtensionState(ProjectionPhase.IDLE, attempt = 2))
+
+        // CarPlay 蓝牙在场门控等待（不递增 attempt）进入 WAITING 后回到 IDLE 应正常判定结束。
+        assertEquals(CandidateAttemptTracker.Outcome.ACTIVE, tracker.onExtensionState(ProjectionPhase.WAITING, attempt = 2))
+        assertTrue(tracker.becameActive)
+        assertEquals(CandidateAttemptTracker.Outcome.ENDED, tracker.onExtensionState(ProjectionPhase.IDLE, attempt = 2))
+
+        // 新 attempt 直接被 StateFlow 合并到 IDLE 也能识别结束。
+        val conflated = CandidateAttemptTracker(5L, MultiDeviceLogic.PROTOCOL_CARPLAY, baselineAttempt = 2)
+        assertEquals(CandidateAttemptTracker.Outcome.ENDED, conflated.onExtensionState(ProjectionPhase.IDLE, attempt = 3))
     }
 }

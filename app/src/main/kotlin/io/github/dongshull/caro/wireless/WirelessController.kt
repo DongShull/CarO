@@ -352,7 +352,12 @@ class WirelessController(
             releaseForeground()
             return@post
         }
-        if (state.value.phase == WirelessPhase.PROJECTING || current.tearingDown) return@post
+        if (state.value.phase == WirelessPhase.PROJECTING) return@post
+        if (current.tearingDown) {
+            // 正在异步收尾时标为让出，防止收尾完成后 afterAttempt 自动续开扫码/恢复重拨。
+            if (current.stopReason == null) current.stopReason = StopReason.YIELD
+            return@post
+        }
         Log.i(TAG, "$why，终止第 ${current.id} 次未投屏无线尝试（${current.kind}）")
         current.stopReason = StopReason.YIELD
         current.causes.onUserStop()
