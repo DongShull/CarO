@@ -201,16 +201,16 @@ class NcmDataPath(
         repeat(RX_POOL_SIZE) { rxFree.add(RxSlot(ByteArray(port.receiveSize))) }
         deliverer = Thread({ deliverLoop() }, "CarO-NcmDeliver").apply {
             isDaemon = true
-            start()
         }
+        deliverer?.start()
         receiver = Thread({ receiveLoop() }, "CarO-NcmRx").apply {
             isDaemon = true
-            start()
         }
+        receiver?.start()
         transmitter = Thread({ transmitLoop() }, "CarO-NcmTx").apply {
             isDaemon = true
-            start()
         }
+        transmitter?.start()
     }
 
     /**

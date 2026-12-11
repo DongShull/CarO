@@ -10,6 +10,7 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Message
 import android.os.SystemClock
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.net.EthernetEndpoint
@@ -43,7 +44,7 @@ class WiredSession(
 ) {
 
     interface Callback {
-        /** 状态变化。在会话工作线程上依次调用，不要做耗时操作；更新界面请自己切到主线程。 */
+        /** 状态变化。通常在会话工作线程上调用；线程无法启动时由 start 的调用线程通知。 */
         fun onStateChanged(state: WiredState)
 
         /**
@@ -109,11 +110,26 @@ class WiredSession(
     @Synchronized
     fun start() {
         check(started.compareAndSet(false, true)) { "会话只能启动一次" }
-        val worker = HandlerThread("CarO-Wired").also { it.start() }
-        thread = worker
-        val h = Handler(worker.looper)
-        handler = h
-        h.post { begin() }
+        try {
+            val worker = HandlerThread("CarO-Wired")
+            thread = worker
+            worker.start()
+            val h = object : Handler(checkNotNull(worker.looper)) {
+                override fun dispatchMessage(msg: Message) {
+                    try {
+                        super.dispatchMessage(msg)
+                    } catch (e: Exception) {
+                        failSession(e)
+                    }
+                }
+            }
+            handler = h
+            check(h.post { begin() }) { "会话线程已退出" }
+        } catch (e: Exception) {
+            failSession(e)
+        } catch (e: OutOfMemoryError) {
+            failSession(e)
+        }
     }
 
     /** 结束会话，立即返回；收尾完成后状态变为 [WiredState.Ended]。可在任意线程、重复调用。 */
@@ -326,7 +342,11 @@ class WiredSession(
             return end(WiredEndReason.ERROR, "onNetworkReady 出错: ${e.javaClass.simpleName}: ${e.message}")
         }
         if (stopRequested) return end(WiredEndReason.STOPPED)
-        path.start()
+        try {
+            path.start()
+        } catch (e: OutOfMemoryError) {
+            return failSession(e)
+        }
         enterPhase(Phase.CONNECTED)
         log("开始收发")
         setState(WiredState.Connected(network))
@@ -486,6 +506,11 @@ class WiredSession(
     }
 
     // ---------------------------------------------------------------- 收尾
+
+    private fun failSession(error: Throwable) {
+        Log.e(TAG, "有线会话出错", error)
+        end(WiredEndReason.ERROR, "${error.javaClass.simpleName}: ${error.message}")
+    }
 
     private fun end(reason: WiredEndReason, detail: String? = null) {
         if (phase == Phase.ENDED) return
