@@ -36,6 +36,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,7 +62,7 @@ import io.github.dongshull.caro.update.UpdateState
 import java.util.Locale
 
 /**
- * 设置页侧边栏「诊断」下方的版本与更新卡片：
+ * 设置侧边栏与窄屏「版本更新」页共用的卡片：
  * 实时展示当前版本、GitHub 检查状态、下载进度，点击展开详情弹窗支持直连优先 + ghfast.top 代理回退下载与覆盖安装。
  */
 @Composable
@@ -74,7 +75,7 @@ internal fun VersionUpdateCard(
         return
     }
     val state by AppUpdater.state.collectAsState()
-    var showDialog by remember { mutableStateOf(false) }
+    var showDialog by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         if (HostNetworkMonitor.state.value.isConnected) {
@@ -105,11 +106,10 @@ internal fun VersionUpdateCard(
     Column(
         modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .pressScale(interactionSource, pressedScale = 0.975f)
             .clip(shape)
-            .background(bg)
-            .topEdgeSheen(Dimens.SubCardRadius)
-            .border(1.dp, border, shape)
+            .cockpitGlass(shape, bg, border)
             .dpadFocusRing(shape)
             .clickable(
                 interactionSource = interactionSource,
@@ -120,41 +120,31 @@ internal fun VersionUpdateCard(
             .padding(horizontal = 13.dp, vertical = if (compact) 10.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        Text(
+            text = stringResource(R.string.settings_update_tab),
+            style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
+            color = Palette.Text,
+        )
+        Text(
+            text = stringResource(R.string.update_card_version, BuildConfig.VERSION_NAME),
+            style = UiType.rowSummary(compact),
+            color = Palette.Text2,
+        )
         Row(
-            Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.weight(1f, fill = false),
-            ) {
-                Text(
-                    text = stringResource(R.string.update_card_version, BuildConfig.VERSION_NAME),
-                    style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
-                    color = Palette.Text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.width(6.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = badgeText,
-                    style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
-                    color = badgeFg,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(badgeBg)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-                HostNetworkBadge(showOffline = true, compactBadge = true)
-            }
+            Text(
+                text = badgeText,
+                style = UiType.rowSummary(compact).copy(fontWeight = FontWeight.SemiBold),
+                color = badgeFg,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clip(CircleShape)
+                    .background(badgeBg)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+            HostNetworkBadge(showOffline = true, compactBadge = true)
         }
         Row(
             Modifier.fillMaxWidth(),
@@ -165,8 +155,6 @@ internal fun VersionUpdateCard(
                 text = subtitleText,
                 style = UiType.footer(true),
                 color = if (highlighted || positive) Palette.Text2 else Palette.Muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             Icon(
@@ -749,40 +737,24 @@ private fun OfflineVersionCard(
         modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Palette.CardElevated)
-            .topEdgeSheen(Dimens.SubCardRadius)
-            .border(1.dp, Palette.CardBorder, shape)
+            .cockpitGlass(shape, Palette.CardElevated, Palette.CardBorder)
             .padding(horizontal = 13.dp, vertical = if (compact) 10.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = stringResource(R.string.update_card_version, BuildConfig.VERSION_NAME),
-                style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
-                color = Palette.Text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = stringResource(R.string.update_badge_offline_build),
-                style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
-                color = Palette.Muted,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Palette.SegmentBackground)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-        }
+        Text(
+            text = stringResource(R.string.update_card_version, BuildConfig.VERSION_NAME),
+            style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
+            color = Palette.Text,
+        )
+        Text(
+            text = stringResource(R.string.update_badge_offline_build),
+            style = UiType.rowSummary(compact),
+            color = Palette.Text2,
+        )
         Text(
             text = stringResource(R.string.update_sub_offline_build),
             style = UiType.footer(compact),
             color = Palette.Muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }

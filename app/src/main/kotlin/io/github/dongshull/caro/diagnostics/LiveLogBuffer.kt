@@ -28,6 +28,7 @@ internal class LiveLogBuffer(
         val channelBadge: String = DiagnosticsLogPipeline.BADGE_APP,
         val redactedFormatted: String = text,
         val rawFormatted: String = text,
+        val level: Char? = null,
     ) {
         val isWarn: Boolean get() = kind == DiagnosticsReport.LineKind.WARN
 
@@ -105,6 +106,7 @@ internal class LiveLogBuffer(
                         channelBadge = parsed.channelBadge,
                         redactedFormatted = parsed.redactedFormatted,
                         rawFormatted = parsed.rawFormatted,
+                        level = parsed.level,
                     ),
                 )
             }

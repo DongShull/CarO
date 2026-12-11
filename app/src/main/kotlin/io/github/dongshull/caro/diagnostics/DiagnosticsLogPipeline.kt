@@ -38,6 +38,7 @@ internal object DiagnosticsLogPipeline {
         val rawFormatted: String,
         val anomaly: AnomalyLevel = AnomalyLevel.NONE,
         val anomalyCategory: AnomalyCategory = if (anomaly != AnomalyLevel.NONE) AnomalyCategory.APP else AnomalyCategory.NONE,
+        val level: Char? = null,
     ) {
         val isConnectionLog: Boolean get() = channelId != CHANNEL_APP
         val isAnomaly: Boolean get() = anomaly != AnomalyLevel.NONE && anomalyCategory == AnomalyCategory.APP
@@ -151,6 +152,7 @@ internal object DiagnosticsLogPipeline {
             rawFormatted = rawFormatted,
             anomaly = anomaly,
             anomalyCategory = category,
+            level = parts.level,
         )
     }
 

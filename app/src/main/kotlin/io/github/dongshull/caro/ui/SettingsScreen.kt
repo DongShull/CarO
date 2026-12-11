@@ -123,7 +123,10 @@ internal fun SettingsScreen(
         val rail = maxWidth >= RAIL_MIN
         val narrowBack = maxWidth < 460.dp
         var selected by rememberSaveable { mutableStateOf(SettingsCategory.COMMON) }
-        val visibleCategories = SettingsCategory.entries
+        val visibleCategories = remember(rail) {
+            if (rail) SettingsCategory.entries.filterNot { it == SettingsCategory.UPDATE } else SettingsCategory.entries
+        }
+        val activeCategory = if (rail && selected == SettingsCategory.UPDATE) SettingsCategory.TOOLS else selected
         var query by rememberSaveable { mutableStateOf("") }
         var searchOpen by rememberSaveable { mutableStateOf(false) }
         val searching = query.isNotBlank()
@@ -181,7 +184,23 @@ internal fun SettingsScreen(
                         for (resultCategory in visibleCategories) {
                             androidx.compose.runtime.key(resultCategory) {
                                 SettingsSearchBlock(title = stringResource(resultCategory.label)) {
-                                    CategoryContent(resultCategory, settings, screen, systemBluetoothAddress, wireless, hasExtensions, showBydCategory)
+                                    when (resultCategory) {
+                                        SettingsCategory.LOGS, SettingsCategory.UPDATE -> {
+                                            val keywords = if (resultCategory == SettingsCategory.LOGS) {
+                                                "诊断 日志 脱敏 导出 清屏 上报 log"
+                                            } else {
+                                                "检查更新 版本 下载 update"
+                                            }
+                                            val title = stringResource(resultCategory.label)
+                                            if (settingsMatch(title, keywords)) {
+                                                ActionButton(title, onClick = {
+                                                    closeSearch()
+                                                    selected = resultCategory
+                                                })
+                                            }
+                                        }
+                                        else -> CategoryContent(resultCategory, settings, screen, systemBluetoothAddress, wireless, hasExtensions, showBydCategory)
+                                    }
                                 }
                             }
                         }
@@ -193,7 +212,7 @@ internal fun SettingsScreen(
             if (rail) {
                 Row(Modifier.fillMaxSize()) {
                     SettingsSidebar(
-                        selected = selected,
+                        selected = activeCategory,
                         onSelect = { closeSearch(); selected = it },
                         onBack = { if (searchOpen) closeSearch() else onBack() },
                         compact = compact,
@@ -221,7 +240,7 @@ internal fun SettingsScreen(
                                     .widthIn(max = DETAIL_CONTENT_MAX)
                                     .fillMaxWidth(),
                             ) {
-                                DetailHeader(selected, compact)
+                                DetailHeader(activeCategory, compact)
                             }
                         }
                         BoxWithConstraints(
@@ -233,11 +252,19 @@ internal fun SettingsScreen(
                             val bottomPad = if (compact) 20.dp else 28.dp
                             // U11：每个分类在 AnimatedContent 内部持有独立 scrollState，避免切页淡出期间跳回顶部闪烁。
                             AnimatedContent(
-                                targetState = selected,
+                                targetState = activeCategory,
                                 modifier = Modifier.fillMaxSize(),
                                 transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
                                 label = "settings_category",
                             ) { category ->
+                                if (category == SettingsCategory.LOGS && !searchOpen) {
+                                    LiveLogPage(
+                                        Modifier.widthIn(max = DETAIL_CONTENT_MAX)
+                                            .fillMaxSize()
+                                            .padding(start = hPad, end = hPad, bottom = if (compact) 8.dp else 16.dp),
+                                    )
+                                    return@AnimatedContent
+                                }
                                 val categoryScroll = rememberScrollState()
                                 val searchScroll = remember(query) { ScrollState(0) }
                                 Column(
@@ -321,6 +348,10 @@ internal fun SettingsScreen(
                         transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
                         label = "settings_category_narrow",
                     ) { category ->
+                        if (category == SettingsCategory.LOGS && !searchOpen) {
+                            LiveLogPage(Modifier.fillMaxSize().padding(vertical = 8.dp))
+                            return@AnimatedContent
+                        }
                         val categoryScroll = rememberScrollState()
                         val searchScroll = remember(query) { ScrollState(0) }
                         Column(
@@ -334,10 +365,9 @@ internal fun SettingsScreen(
                                 wireless = wireless,
                                 onJumpAutomation = { selected = SettingsCategory.COMMON },
                             )
-                            val subtitleText = if (category == SettingsCategory.TOOLS) {
-                                stringResource(category.subtitle)
-                            } else {
-                                stringResource(category.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
+                            val subtitleText = when (category) {
+                                SettingsCategory.TOOLS, SettingsCategory.LOGS, SettingsCategory.UPDATE -> stringResource(category.subtitle)
+                                else -> stringResource(category.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
                             }
                             Text(
                                 text = subtitleText,
@@ -422,15 +452,19 @@ private fun SettingsSidebar(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .selectableGroup(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .verticalScroll(rememberScrollState()),
         ) {
-            for (category in categories) {
-                NavItem(category, category == selected) { onSelect(category) }
+            Column(
+                Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (category in categories) {
+                    NavItem(category, category == selected) { onSelect(category) }
+                }
             }
+            Spacer(Modifier.height(12.dp))
+            VersionUpdateCard(compact = true)
         }
-
     }
 }
 
@@ -456,7 +490,7 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitleText = if (current == SettingsCategory.TOOLS) {
+                val subtitleText = if (current == SettingsCategory.TOOLS || current == SettingsCategory.LOGS) {
                     stringResource(current.subtitle)
                 } else {
                     stringResource(current.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
@@ -511,6 +545,8 @@ private enum class SettingsCategory(val label: Int, val subtitle: Int) {
     CONNECTION(R.string.settings_group_connection, R.string.settings_tab_connection_summary),
     CAR(R.string.settings_tab_car, R.string.settings_tab_car_summary),
     TOOLS(R.string.settings_tab_maintenance, R.string.settings_tab_maintenance_summary),
+    LOGS(R.string.settings_diag_live, R.string.settings_log_summary),
+    UPDATE(R.string.settings_update_tab, R.string.settings_update_summary),
 }
 
 private fun SettingsCategory.glyph(): ImageVector = when (this) {
@@ -518,6 +554,8 @@ private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.CONNECTION -> Glyphs.Wifi
     SettingsCategory.CAR -> Glyphs.Wheel
     SettingsCategory.TOOLS -> Glyphs.Document
+    SettingsCategory.LOGS -> Glyphs.Document
+    SettingsCategory.UPDATE -> Glyphs.Chevron
 }
 
 @Composable
@@ -583,10 +621,11 @@ private fun CategoryContent(
                     }
                 }
             }
+            SettingsCategory.LOGS -> Unit
+            SettingsCategory.UPDATE -> VersionUpdateCard(compact = true)
             SettingsCategory.TOOLS -> {
-                if (settingsMatch("检查更新 版本 关于 下载")) VersionUpdateCard(compact = LocalCompact.current)
                 SettingsFold(stringResource(R.string.settings_fold_diagnostics)) {
-                    if (settingsMatch("诊断 运行日志 一键上报 允许诊断上报 脱敏 AAC 上次开机结果 下载 导出")) DiagnosticsSettingsSection()
+                    if (settingsMatch("诊断 AAC 上次开机结果")) DiagnosticsSettingsSection()
                 }
                 SettingsFold(stringResource(R.string.settings_fold_repair)) {
                     SettingsGroup(stringResource(R.string.adb_settings_group_title)) {

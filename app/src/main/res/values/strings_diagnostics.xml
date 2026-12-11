@@ -47,4 +47,11 @@
     <string name="settings_diag_archive_sync_now">立即落盘</string>
     <string name="settings_diag_archive_syncing">写入中…</string>
     <string name="settings_diag_archive_synced">最新运行日志已同步落盘，可直接打开文件管理查看</string>
+    <string name="settings_log_summary">查看、筛选和导出 CarO 运行记录</string>
+    <string name="settings_log_actions">日志操作 ▾</string>
+    <string name="settings_log_copy">复制筛选结果</string>
+    <string name="settings_log_copied">已复制日志</string>
+    <string name="settings_log_copy_failed">复制失败，可尝试导出文件</string>
+    <string name="settings_log_cleared">已清屏，归档文件仍保留</string>
+    <string name="settings_log_details">归档与隐私</string>
 </resources>
