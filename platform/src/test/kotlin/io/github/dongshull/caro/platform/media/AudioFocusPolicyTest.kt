@@ -148,6 +148,46 @@ class AudioFocusPolicyTest {
     }
 
     @Test
+    fun aNewNavigationRequestGetsAFullWaitAfterThePreviousPrompt() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.soundStarted(nav, 0), 0)
+        policy.soundStopped(nav, 100)
+        assertEquals(listOf(Command.Abandon(nav)), policy.onTick(600))
+
+        val request = policy.phoneRequested(nav, 1_000)
+        assertEquals(listOf(Command.Request(nav, Gain.TRANSIENT_MAY_DUCK)), request)
+        policy.granted(request, 1_000)
+        assertEquals(6_000L, policy.nextDeadlineMillis)
+        assertEquals(emptyList(), policy.soundStarted(nav, 1_700))
+        assertNull(policy.nextDeadlineMillis)
+    }
+
+    @Test
+    fun lateNavigationSoundGetsFocusAfterThePreviousAbandon() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(nav, 0), 0)
+        policy.phoneAbandoned(nav, 100)
+        assertEquals(listOf(Command.Abandon(nav)), policy.onTick(500))
+
+        val request = policy.soundStarted(nav, 4_000)
+        assertEquals(listOf(Command.Request(nav, Gain.TRANSIENT_MAY_DUCK)), request)
+        policy.granted(request, 4_000)
+        assertNull(policy.nextDeadlineMillis)
+        assertTrue(policy.holds(nav))
+    }
+
+    @Test
+    fun lateNavigationSoundCanArriveBeforeTheOverdueReleaseTick() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(nav, 0), 0)
+        policy.phoneAbandoned(nav, 100)
+
+        assertEquals(emptyList(), policy.soundStarted(nav, 4_000))
+        assertNull(policy.nextDeadlineMillis)
+        assertTrue(policy.holds(nav))
+    }
+
+    @Test
     fun transientFocusIsReleasedAfterSoundStopsEvenIfThePhoneNeverAbandons() {
         val policy = AudioFocusPolicy(systemDucks = true)
         policy.granted(policy.phoneRequested(AudioUsage.ASSISTANT, 0), 0)

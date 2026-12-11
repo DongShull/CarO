@@ -225,6 +225,12 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     /** 这个用途的一个播放器开始（或放空后重新）出声。 */
     fun soundStarted(usage: AudioUsage, nowMillis: Long): List<Command> {
         val slot = slot(usage)
+        // 上一段已到释放时间时，迟到的新声音可能比释放定时先处理。
+        if (usage != AudioUsage.MEDIA && slot.sounding == 0 && slot.phoneAbandonedAt != null &&
+            releaseAt(slot)?.let { nowMillis >= it } == true
+        ) {
+            slot.phoneAbandonedAt = null
+        }
         slot.sounding++
         slot.soundStoppedAt = null
         val out = ArrayList<Command>(2)
@@ -402,6 +408,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         slot.requestedAt = nowMillis
         // 之前（例如手机「全部放弃」时这一路还空着）留下的放弃时间不算这次申请的。
         slot.phoneAbandonedAt = null
+        slot.soundStoppedAt = null
         out += Command.Request(slot.usage, gain)
     }
 
@@ -442,9 +449,11 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
             if (phoneEverSent) return null
             return slot.soundStoppedAt?.let { it + MEDIA_IDLE_MILLIS }
         }
-        if (slot.sounding > 0) return slot.phoneAbandonedAt?.let { it + TRANSIENT_FORCE_MILLIS }
+        if (slot.sounding > 0) {
+            return slot.phoneAbandonedAt?.takeIf { it > slot.requestedAt }?.let { it + TRANSIENT_FORCE_MILLIS }
+        }
         // 声音停了就按 HOLD 放，不管手机发没发「放弃」：有的手机放完不发放弃，以前会一直占着导航/语音焦点。
-        val quietSince = slot.soundStoppedAt ?: slot.requestedAt
+        val quietSince = maxOf(slot.soundStoppedAt ?: slot.requestedAt, slot.requestedAt)
         return quietSince + if (slot.phoneWants && slot.soundStoppedAt == null) TRANSIENT_WAIT_MILLIS else TRANSIENT_HOLD_MILLIS
     }
 
