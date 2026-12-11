@@ -27,6 +27,33 @@ class MultiDeviceLogicTest {
     )
 
     @Test
+    fun bluetoothAclHonorsWiredOnlyAndUnavailableOrDisabledProfiles() {
+        val ignore = MultiDeviceLogic.BluetoothAclRoute.IGNORE
+        val available = setOf("hicar", "carplay")
+        assertEquals(ignore, MultiDeviceLogic.bluetoothAclRoute(true, true, iphone, available, true))
+        assertEquals(ignore, MultiDeviceLogic.bluetoothAclRoute(true, false, null, available, true))
+        assertEquals(ignore, MultiDeviceLogic.bluetoothAclRoute(false, true, iphone.copy(enabled = false), available, true))
+        assertEquals(ignore, MultiDeviceLogic.bluetoothAclRoute(false, false, iphone, setOf("hicar"), true))
+    }
+
+    @Test
+    fun bluetoothAclRequiresGeneralTriggerUnlessAnOptedInProfileMatches() {
+        val available = setOf("hicar", "carplay")
+        assertEquals(
+            MultiDeviceLogic.BluetoothAclRoute.IGNORE,
+            MultiDeviceLogic.bluetoothAclRoute(false, true, null, available, false),
+        )
+        assertEquals(
+            MultiDeviceLogic.BluetoothAclRoute.PRIORITY,
+            MultiDeviceLogic.bluetoothAclRoute(false, true, iphone, available, false),
+        )
+        assertEquals(
+            MultiDeviceLogic.BluetoothAclRoute.FALLBACK,
+            MultiDeviceLogic.bluetoothAclRoute(false, false, null, available, true),
+        )
+    }
+
+    @Test
     fun buildsStrictPriorityOrderWhenPreferConnectedIsOff() {
         val queue = MultiDeviceLogic.buildCandidateQueue(
             profiles = listOf(huawei, iphone, workPhone),

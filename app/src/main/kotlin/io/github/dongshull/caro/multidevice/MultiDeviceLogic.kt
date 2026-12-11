@@ -83,6 +83,22 @@ internal object MultiDeviceLogic {
         return cleaned.takeIf { MAC_REGEX.matches(it) }
     }
 
+    enum class BluetoothAclRoute { IGNORE, PRIORITY, FALLBACK }
+
+    fun bluetoothAclRoute(
+        wiredOnly: Boolean,
+        multiDeviceEnabled: Boolean,
+        profile: SavedPhoneProfile?,
+        availableProtocols: Set<String>,
+        bluetoothTriggerEnabled: Boolean,
+    ): BluetoothAclRoute = when {
+        wiredOnly -> BluetoothAclRoute.IGNORE
+        profile != null && (!profile.enabled || profile.protocolId !in availableProtocols) -> BluetoothAclRoute.IGNORE
+        multiDeviceEnabled && profile != null -> BluetoothAclRoute.PRIORITY
+        bluetoothTriggerEnabled -> BluetoothAclRoute.FALLBACK
+        else -> BluetoothAclRoute.IGNORE
+    }
+
     fun maskMac(mac: String): String {
         val norm = normalizeMac(mac) ?: return mac
         return "${norm.take(5)}:**:**:${norm.takeLast(5)}"
