@@ -1720,9 +1720,9 @@ class WirelessController(
     }
 
     private fun prepareDecoder(current: Attempt, video: VideoParameters) {
-        val decoder = synchronized(current.decoderLock) {
+        synchronized(current.decoderLock) {
             if (current.tearingDown) return
-            current.videoDecoder ?: VideoDecoder(
+            val decoder = current.videoDecoder ?: VideoDecoder(
                 DecoderListener(current.id),
                 current.videoOptions,
             ).also {
@@ -1730,9 +1730,9 @@ class WirelessController(
                 current.sink.target = it
                 mutableDecoder.value = it
             }
+            decoder.prepare(video.width, video.height, video.fps)
         }
-        current.audio.onVideoActive(true)
-        decoder.prepare(video.width, video.height, video.fps)
+        if (!current.tearingDown) current.audio.onVideoActive(true)
     }
 
     private inner class DecoderListener(private val attemptId: Int) : VideoDecoder.Listener {
@@ -1840,17 +1840,17 @@ class WirelessController(
 
     /** 按顺序收尾，见类注释。可重复调用。 */
     private fun teardown(current: Attempt) {
-        if (current.tearingDown) return
-        current.tearingDown = true
-        current.inputReady = false
-        MediaKeys.gone(current.keys)
-        // 0. 先停广播并立即解绑并行关闭解码器，避免干等协议收尾才释放解码器拖慢重连首帧。
-        current.beacon?.stop("连接收尾")
         val decoder = synchronized(current.decoderLock) {
+            if (current.tearingDown) return
+            current.tearingDown = true
             current.sink.target = null
             mutableDecoder.value = null
             current.videoDecoder.also { current.videoDecoder = null }
         }
+        current.inputReady = false
+        MediaKeys.gone(current.keys)
+        // 0. 先停广播并立即解绑并行关闭解码器，避免干等协议收尾才释放解码器拖慢重连首帧。
+        current.beacon?.stop("连接收尾")
         val decoderCloseThread = decoder?.let { d ->
             Thread({ runCatching { d.close() } }, "CarO-WDecoderClose-${current.id}").apply {
                 isDaemon = true
