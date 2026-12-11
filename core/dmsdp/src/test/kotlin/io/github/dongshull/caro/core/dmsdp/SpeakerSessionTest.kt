@@ -41,6 +41,7 @@ class SpeakerSessionTest {
         val packets = ArrayList<ByteArray>()
         val routes = ArrayList<Pair<Int, AudioRoute>>()
         val sessions = ArrayList<String>()
+        val formats = ArrayList<Pair<Int, Int>>()
         var throwOnEvent = false
 
         override fun onAudioEvent(event: AudioEvent) {
@@ -56,6 +57,7 @@ class SpeakerSessionTest {
             packets += packet.copyPayload()
             routes += packet.bus to packet.route
             sessions += packet.stream.dataSessionId
+            formats += packet.stream.sampleRate to packet.stream.channels
         }
 
         inline fun <reified T : AudioEvent> only(): T = events.filterIsInstance<T>().single()
@@ -84,11 +86,18 @@ class SpeakerSessionTest {
     ): DmsdpSession = encryptedSession(config = Synthetic.config(speaker = speaker, phoneVersion = phoneVersion), audio = audio).first
 
     /** 手机的数据会话触发：头部名是小写，正文是触发字段。 */
-    private fun trigger(method: String, sessionId: String = "77", cseq: String = "5", simple: String = "1", extraHeaders: String = ""): ByteArray {
+    private fun trigger(
+        method: String,
+        sessionId: String = "77",
+        cseq: String = "5",
+        simple: String = "1",
+        extraHeaders: String = "",
+        paraAudio: String = "SampleRate=48000;Format=16;ChannelNum=2;Codec=0",
+    ): ByteArray {
         val body = "msdp_trigger_method: $method\r\n"
         return phone.encryptedText(
             "SET_PARAMETER * DMSDP/1.0\r\ncseq: $cseq\r\nserviceid: speaker1\r\nservicetype: 3\r\n" +
-                "datasessionid: $sessionId\r\nsimple: $simple\r\nparaaudio: SampleRate=48000;Format=16;ChannelNum=2;Codec=0\r\n" +
+                "datasessionid: $sessionId\r\nsimple: $simple\r\nparaaudio: $paraAudio\r\n" +
                 extraHeaders + "content-length: ${body.length}\r\n\r\n" + body,
         )
     }
@@ -322,6 +331,32 @@ class SpeakerSessionTest {
         }
         assertEquals(2, audio.sessions.size)
         assertEquals(1, audio.sessions.toSet().size, audio.sessions.toString())
+    }
+
+    @Test
+    fun controlChannelAudioRefreshesTheFormatAndRoutingForAnExistingStream() {
+        val audio = AudioRecorder()
+        val session = speakerSession(audio = audio)
+        val f = ControlAudioFrames
+        fun sendGroup(sequence: Long) {
+            for (frag in f.fragments(sequence, f.group(f.pcm(1024, 1)), 3)) {
+                session.feed(DmsdpChannel.CONTROL, phone.encryptedFrame(frag), 2_000)
+            }
+        }
+
+        sendGroup(1)
+        session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", paraAudio = "SampleRate=16000;ChannelNum=1"), 2_000)
+        sendGroup(2)
+        session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", sessionId = "78", cseq = "6",
+            paraAudio = "SampleRate=32000;ChannelNum=1"), 2_000)
+        sendGroup(3)
+        session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", sessionId = "79", cseq = "7",
+            paraAudio = "SampleRate=32000;ChannelNum=1"), 2_000)
+        sendGroup(4)
+
+        assertEquals(listOf(48000 to 2, 16000 to 1, 32000 to 1, 32000 to 1), audio.formats)
+        assertEquals(3, audio.events.filterIsInstance<AudioEvent.StreamRouted>().size)
+        assertEquals(1, audio.sessions.toSet().size)
     }
 
     /** 车机最近发出的那条 SETUP 的原文。 */

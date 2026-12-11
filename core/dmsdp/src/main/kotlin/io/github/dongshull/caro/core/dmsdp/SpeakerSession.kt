@@ -90,6 +90,7 @@ internal class SpeakerSession(
 
     /** 控制连接上的声音在播放端的会话信息，所有流号共用。 */
     private var controlInfo: AudioStreamInfo? = null
+    private var latestDataInfo: AudioStreamInfo? = null
 
     private inner class Stream(val info: AudioStreamInfo) {
         /** 数据端口；0 表示还没开好（SETUP 还没发）。 */
@@ -314,19 +315,24 @@ internal class SpeakerSession(
      * 要接着用同一个播放器；同时放的几路（导航、音乐）靠组头里的路号拼出不同的 SSRC，在播放端各用各的播放器。
      */
     private fun controlStreamFor(stream: Long): ControlStream {
-        controlStreams[stream]?.let { return it }
-        if (controlStreams.size >= ControlChannelAudio.MAX_STREAMS) controlStreams.remove(controlStreams.keys.first())
-        val info = controlInfo ?: run {
-            // 采样参数按手机最近一次声音请求（ParaAudio）；还没请求过时按实机的 48 kHz 双声道 16 位。
-            val basis = current?.info
+        // 采样参数按手机最近一次声音请求（ParaAudio）；还没请求过时按实机的 48 kHz 双声道 16 位。
+        val sampleRate = latestDataInfo?.sampleRate ?: CONTROL_SAMPLE_RATE
+        val channels = latestDataInfo?.channels ?: CONTROL_CHANNELS
+        val previous = controlInfo
+        val info = if (previous?.sampleRate == sampleRate && previous.channels == channels) {
+            previous
+        } else {
+            controlStreams.clear()
             AudioStreamInfo(
-                CONTROL_SESSION_ID, basis?.sampleRate ?: CONTROL_SAMPLE_RATE, basis?.channels ?: CONTROL_CHANNELS, PCM_BITS,
+                CONTROL_SESSION_ID, sampleRate, channels, PCM_BITS,
                 null, AudioCodec.PCM, AudioTransport.TCP, "经控制连接",
             ).also {
                 controlInfo = it
                 note(it, "手机经控制连接送声音（没走音频数据连接），按 ${it.sampleRate}Hz / ${it.channels} 声道 / 16 位小端 PCM 放")
             }
         }
+        controlStreams[stream]?.let { return it }
+        if (controlStreams.size >= ControlChannelAudio.MAX_STREAMS) controlStreams.remove(controlStreams.keys.first())
         return ControlStream(info, AudioPacket(info)).also { controlStreams[stream] = it }
     }
 
@@ -377,6 +383,9 @@ internal class SpeakerSession(
     /** 整个设备会话结束：当前的数据会话随之结束（资源由调用方统一关闭），PCM 有没有出声在这时下最后的结论。 */
     fun close(nowMillis: Long, out: DmsdpSession.Outputs) = using(out) {
         current?.let { end(it, AudioEndReason.SESSION_CLOSED, nowMillis) }
+        controlStreams.clear()
+        controlInfo = null
+        latestDataInfo = null
         check?.onClose(nowMillis)?.let { verdict(it) }
     }
 
@@ -418,6 +427,7 @@ internal class SpeakerSession(
         if (active != null) end(active, AudioEndReason.REPLACED, nowMillis)
         val stream = Stream(streamInfo(sessionId, message.header(PARA_AUDIO) ?: "", transport(), codec))
         current = stream
+        latestDataInfo = stream.info
         emit(AudioEvent.Requested(stream.info))
         out?.add(DmsdpAction.OpenAudioListeners(stream.info.transport))
     }

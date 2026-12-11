@@ -304,14 +304,14 @@ internal class AudioOutput(
             val expectedEncoding = encodingOf(packet.codec)
             var stream = matchFastStream(info.dataSessionId, packet.lane)
             if (stream != null) {
-                val sameEncoding = stream.player.format.encoding == expectedEncoding
+                val sameFormat = stream.player.format.matches(info, expectedEncoding)
                 val stickyRoute = LaneRouteStickiness.route(
                     currentRoute = stream.key.route,
                     packetRoute = packet.route,
                     usage = packet.usage,
                     ageMillis = now - stream.bornAt,
                 )
-                if (!sameEncoding || stickyRoute != stream.key.route) {
+                if (!sameFormat || stickyRoute != stream.key.route) {
                     streams.remove(StreamKey(info.dataSessionId, packet.lane))
                     clearFastStream(stream)
                     (stale ?: ArrayList<Stream>(1).also { stale = it }).add(stream)
@@ -533,6 +533,9 @@ internal class AudioOutput(
      * 这一路的播放器：没有就建（格式取自数据会话，编码按载荷判断）。放不了的数据会话返回 null。
      * 编码或真实声道变了的旧播放器从表里拿掉并经 [onReplaced] 交给调用方在锁外关闭。
      */
+    private fun AudioPlayer.Format.matches(info: AudioStreamInfo, encoding: AudioPlayer.Encoding): Boolean =
+        this.encoding == encoding && sampleRate == info.sampleRate && channels == info.channels
+
     private inline fun streamFor(
         packet: AudioPacket,
         encoding: AudioPlayer.Encoding,
@@ -542,14 +545,14 @@ internal class AudioOutput(
         val info = packet.stream
         val laneKey = StreamKey(info.dataSessionId, packet.lane)
         streams[laneKey]?.let { existing ->
-            val sameEncoding = existing.player.format.encoding == encoding
+            val sameFormat = existing.player.format.matches(info, encoding)
             val stickyRoute = LaneRouteStickiness.route(
                 currentRoute = existing.key.route,
                 packetRoute = packet.route,
                 usage = packet.usage,
                 ageMillis = nowMillis - existing.bornAt,
             )
-            if (sameEncoding && stickyRoute == existing.key.route) {
+            if (sameFormat && stickyRoute == existing.key.route) {
                 promoteFastStream(existing)
                 return existing
             }
@@ -557,7 +560,7 @@ internal class AudioOutput(
             clearFastStream(existing)
             onReplaced(existing)
         }
-        if (info.dataSessionId in unsupportedSessions) return null
+        if (unsupportedKey(info) in unsupportedSessions) return null
         if (encoding == AudioPlayer.Encoding.PCM_16 && info.bitsPerSample != 16) {
             return unsupported(info, "只支持 16 位 PCM，手机给的是 ${info.bitsPerSample} 位")
         }
@@ -591,8 +594,11 @@ internal class AudioOutput(
         return stream
     }
 
+    private fun unsupportedKey(info: AudioStreamInfo): String =
+        if (info.dataSessionId == AudioStreamInfo.CONTROL_SESSION_ID) "${info.dataSessionId}:${info.channels}" else info.dataSessionId
+
     private fun unsupported(stream: AudioStreamInfo, why: String): Stream? {
-        unsupportedSessions += stream.dataSessionId
+        unsupportedSessions += unsupportedKey(stream)
         Log.w(TAG, "[$attemptId] 放不了这次的声音：$why")
         return null
     }
