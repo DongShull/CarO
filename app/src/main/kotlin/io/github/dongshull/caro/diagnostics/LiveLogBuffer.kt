@@ -15,7 +15,13 @@ import java.util.ArrayList
 internal class LiveLogBuffer(
     private val profiles: List<ProjectionLogProfile> = listOf(HiCarProjectionBackend.LOG_PROFILE),
     private val customTranslator: ((channelId: String, tag: String, message: String) -> String?)? = null,
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val maxPendingRaw: Int = DEFAULT_MAX_PENDING_RAW,
 ) {
+    init {
+        require(maxEntries >= 1) { "maxEntries 必须至少为 1: $maxEntries" }
+        require(maxPendingRaw >= 1) { "maxPendingRaw 必须至少为 1: $maxPendingRaw" }
+    }
 
     class Entry(
         val id: Long,
@@ -34,28 +40,29 @@ internal class LiveLogBuffer(
     }
 
     private val lock = Any()
-    private val pendingRaw = ArrayList<String>()
-    private val entries = ArrayList<Entry>()
+    private val pendingRaw = ArrayDeque<String>()
+    private var droppedPending = 0L
+    private val entries = ArrayDeque<Entry>()
     private var cachedSnapshot: List<Entry> = emptyList()
     private var nextId = 1L
     private var clearEpoch = 0L
     private var notified = false
 
-    /** 挂载瞬间回填保留的历史日志（调用前队列为空）。 */
+    /** 挂载瞬间回填保留的历史日志（受 [maxPendingRaw] 约束，超限时丢最老行并记录丢弃标记）。 */
     fun enqueueInitial(lines: List<String>) {
         if (lines.isEmpty()) return
         synchronized(lock) {
-            pendingRaw.addAll(lines)
+            for (line in lines) appendPendingLocked(line)
         }
     }
 
     /**
      * 追加一行实时日志。返回 `true` 表示距离上次界面取数后首次有新日志到达，调用方只需在这时唤醒节流协程，
-     * 避免短时间刷出几百行时重复发唤醒信号。
+     * 避免短时间刷出几百行时重复发唤醒信号。队列满时丢弃最老待处理行，避免暂停刷新期间 OOM。
      */
     fun enqueueRaw(line: String): Boolean {
         synchronized(lock) {
-            pendingRaw.add(line)
+            appendPendingLocked(line)
             val shouldWake = !notified
             notified = true
             return shouldWake
@@ -74,23 +81,33 @@ internal class LiveLogBuffer(
         val epochBefore: Long
         synchronized(lock) {
             notified = false
-            if (pendingRaw.isEmpty()) return cachedSnapshot
-            batch = ArrayList(pendingRaw)
-            pendingRaw.clear()
+            if (pendingRaw.isEmpty() && droppedPending == 0L) return cachedSnapshot
+            val list = ArrayList<String>(pendingRaw.size + if (droppedPending > 0L) 1 else 0)
+            if (droppedPending > 0L) {
+                list.add("===== 实时日志待处理队列满（上限 $maxPendingRaw 行），已丢弃最老 $droppedPending 行 =====")
+                droppedPending = 0L
+            }
+            while (pendingRaw.isNotEmpty()) {
+                list.add(pendingRaw.removeFirst())
+            }
+            batch = list
             epochBefore = clearEpoch
         }
         val processed = ArrayList<Pair<String, DiagnosticsLogPipeline.ParsedLine>>(batch.size)
         for (raw in batch) {
-            val redactedCompat = DiagnosticsReport.redact(raw)
-            val parsed = DiagnosticsLogPipeline.parseLine(raw, profiles, customTranslator)
-            processed.add(redactedCompat to parsed)
+            val item = runCatching {
+                val redactedCompat = DiagnosticsReport.redact(raw)
+                val parsed = DiagnosticsLogPipeline.parseLine(raw, profiles, customTranslator)
+                redactedCompat to parsed
+            }.getOrNull() ?: continue
+            processed.add(item)
         }
         synchronized(lock) {
             if (clearEpoch != epochBefore) {
                 return cachedSnapshot
             }
             for ((compatText, parsed) in processed) {
-                entries.add(
+                entries.addLast(
                     Entry(
                         id = nextId++,
                         text = compatText,
@@ -103,6 +120,9 @@ internal class LiveLogBuffer(
                     ),
                 )
             }
+            while (entries.size > maxEntries) {
+                entries.removeFirst()
+            }
             val snapshot = ArrayList(entries)
             cachedSnapshot = snapshot
             return snapshot
@@ -114,22 +134,43 @@ internal class LiveLogBuffer(
         synchronized(lock) {
             clearEpoch++
             pendingRaw.clear()
+            droppedPending = 0L
             entries.clear()
             cachedSnapshot = emptyList()
             notified = false
         }
     }
 
+    private fun appendPendingLocked(line: String) {
+        while (pendingRaw.size >= maxPendingRaw) {
+            pendingRaw.removeFirst()
+            droppedPending++
+        }
+        pendingRaw.addLast(line)
+    }
+
     companion object {
-        /** 按时间顺序回填轮转文件和当前文件中的所有行。调用方持有写入锁。 */
-        fun readHistory(files: List<File>): List<String> = buildList {
+        /** 实时日志页面内存保留的展示条目上限，防长时间打开实时日志页 OOM。 */
+        const val DEFAULT_MAX_ENTRIES = 8_000
+
+        /** 实时日志待解析队列上限，防暂停刷新或突发洪水期间 OOM。 */
+        const val DEFAULT_MAX_PENDING_RAW = 8_000
+
+        /** 按时间顺序回填轮转文件和当前文件中的最新 [maxLines] 行。调用方持有写入锁。 */
+        fun readHistory(files: List<File>, maxLines: Int = DEFAULT_MAX_ENTRIES): List<String> {
+            val cap = maxLines.coerceAtLeast(1)
+            val window = ArrayDeque<String>()
             for (file in files) {
                 try {
-                    file.forEachLine { add(it) }
+                    file.forEachLine { line ->
+                        while (window.size >= cap) window.removeFirst()
+                        window.addLast(line)
+                    }
                 } catch (_: IOException) {
                     // 一个文件不可读时仍继续读取其余文件。
                 }
             }
+            return ArrayList(window)
         }
     }
 }
