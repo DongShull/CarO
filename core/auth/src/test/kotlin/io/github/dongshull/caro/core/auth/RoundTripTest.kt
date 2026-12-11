@@ -67,6 +67,21 @@ class RoundTripTest {
     }
 
     @Test
+    fun exchangeAuthIdMustMatchHandshakeDeviceId() {
+        val store = InMemoryTrustStore()
+        pair(store).carKey()
+        val before = TrustStoreCodec.encode(store.snapshot())
+        val car = KotlinAccessoryAuthenticator(carConfig(Synthetic.PIN, peer = Synthetic.CAR_ID), store, random)
+        val phone = TestPhone(Synthetic.SERVICE, Synthetic.PHONE_ID, Synthetic.CAR_ID, Synthetic.PIN, random)
+
+        val outcome = converse(car, phone, phone.startPake())
+
+        assertEquals(HcError.VERIFY_EXCHANGE_FAILED, outcome.localError())
+        assertTrue(outcome.car.none { it is AccessoryAction.Succeeded })
+        assertContentEquals(before, TrustStoreCodec.encode(store.snapshot()))
+    }
+
+    @Test
     fun wrongPinFailsOnBothSidesWithoutTouchingStore() {
         val store = InMemoryTrustStore()
         val outcome = pair(store, carPin = "000001", phonePin = "000002")
