@@ -515,7 +515,7 @@ class TcpConnection(
         if (header.ackFlag) {
             out.add(OutgoingSegment(header.ack, 0, FLAG_RST, EMPTY, 0))
         } else {
-            out.add(OutgoingSegment(0, header.seq + payloadLength, FLAG_RST or FLAG_ACK, EMPTY, 0))
+            out.add(OutgoingSegment(0, header.seq + payloadLength + header.sequenceLength, FLAG_RST or FLAG_ACK, EMPTY, 0))
         }
         end("发出 RST", now)
     }
