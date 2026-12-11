@@ -1562,6 +1562,7 @@ class WirelessController(
         var tearingDown = false
         @Volatile
         var finished = false
+        var teardownWatchdog: Runnable? = null
 
         /** 手机经蓝牙连上过。 */
         var phoneSeen = false
@@ -1838,7 +1839,7 @@ class WirelessController(
         }
     }
 
-    /** 按顺序收尾，见类注释。可重复调用。 */
+    /** 按顺序收尾，见类注释。可重复调用；调度线程上绝不阻塞等待协议线程退出，超时由看门狗强制兜底。 */
     private fun teardown(current: Attempt) {
         val decoder = synchronized(current.decoderLock) {
             if (current.tearingDown) return
@@ -1849,34 +1850,55 @@ class WirelessController(
         }
         current.inputReady = false
         MediaKeys.gone(current.keys)
-        // 0. 先停广播并立即解绑并行关闭解码器，避免干等协议收尾才释放解码器拖慢重连首帧。
+        // 0. 同步只做非阻塞收尾（停广播、摘解码器并异步释放），避免阻塞 CarO-Wireless 调度线程饿死广播与多设备切换。
         current.beacon?.stop("连接收尾")
-        val decoderCloseThread = decoder?.let { d ->
+        decoder?.let { d ->
             Thread({ runCatching { d.close() } }, "CarO-WDecoderClose-${current.id}").apply {
                 isDaemon = true
                 start()
             }
         }
-        // 1. 协议层：会话按顺序收尾（TEARDOWN、关蓝牙、拆 WiFi 网络）；已经结束时立即返回，否则最多阻塞几秒。
-        current.runner.close()
-        // 2. 声音、麦克风与兜底解码器关闭。
-        current.audio.close()
-        current.mic.close()
+        // 1. 非阻塞通知协议线程按协议收尾（TEARDOWN、关蓝牙、拆 WiFi 网络）；结束回调 onRunnerTerminated 再完成资源释放。
+        current.runner.stop()
+        if (!current.runner.isTerminated && current.teardownWatchdog == null) {
+            val watchdog = Runnable {
+                if (current.finished) return@Runnable
+                Log.w(TAG, "第 ${current.id} 次无线连接收尾超过 ${TEARDOWN_WATCHDOG_MS / 1000} 秒未结束，强制清理平台资源并收尾")
+                current.causes.onFailure("连接收尾超时")
+                Thread({ runCatching { current.runner.close() } }, "CarO-WRunnerForceClose-${current.id}").apply {
+                    isDaemon = true
+                    start()
+                }
+                maybeFinish(current, force = true)
+                syncHotspotStandby()
+            }
+            current.teardownWatchdog = watchdog
+            handler.postDelayed(watchdog, TEARDOWN_WATCHDOG_MS)
+        }
+        maybeFinish(current)
+    }
+
+    private fun maybeFinish(current: Attempt, force: Boolean = false) {
+        if (current.finished || !current.tearingDown) return
+        if (!force && !current.runner.isTerminated) return
+        current.finished = true
+        current.teardownWatchdog?.let(handler::removeCallbacks)
+        current.teardownWatchdog = null
+        // 2. 执行器已终止（或看门狗强退）后关闭音频、麦克风、兜底解码器与平台资源。
         val lateDecoder = synchronized(current.decoderLock) {
             current.sink.target = null
             mutableDecoder.value = null
             current.videoDecoder.also { current.videoDecoder = null }
         }
-        lateDecoder?.close()
-        decoderCloseThread?.let { runCatching { it.join(1_500L) } }
-        // 3. 平台资源兜底：正常收尾时会话已经逐个关过，这里什么都不剩；执行器意外退出时靠这一步撤掉服务记录、拆 WiFi 网络。
-        current.executor.closeAll()
-        maybeFinish(current)
-    }
-
-    private fun maybeFinish(current: Attempt) {
-        if (current.finished || !current.tearingDown || !current.runner.isTerminated) return
-        current.finished = true
+        lateDecoder?.let { d ->
+            Thread({ runCatching { d.close() } }, "CarO-WDecoderCloseLate-${current.id}").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        runCatching { current.audio.close() }.onFailure { Log.w(TAG, "[${current.id}] 关闭音频失败：${it.message}") }
+        runCatching { current.mic.close() }.onFailure { Log.w(TAG, "[${current.id}] 关闭麦克风失败：${it.message}") }
+        runCatching { current.executor.closeAll() }.onFailure { Log.w(TAG, "[${current.id}] 兜底关闭平台资源失败：${it.message}") }
         CarBluetoothMusicDrop.stop(app, owner = current)
         caroApp?.bydClusterSongIfCreated?.clear()
         caroApp?.scanPauseIfCreated?.sessionEnded(current.id)
@@ -2147,6 +2169,9 @@ class WirelessController(
 
         /** ACL_CONNECTED 广播 goAsync() 句柄的最长持有上限（严守系统 10 秒 BroadcastReceiver ANR 边界）。 */
         const val BROADCAST_HOLD_LIMIT_MS = 7_500L
+
+        /** 异步收尾看门狗上限：协议线程超时未退出时强制释放平台资源并收尾 attempt，避免久占前台服务与锁。 */
+        const val TEARDOWN_WATCHDOG_MS = 8_000L
 
         /** 蓝牙静默冷启动等待系统绑定无障碍服务的轮询步长与最大次数（16 × 500ms = 8 秒）。 */
         const val SILENT_A11Y_WAIT_POLL_MS = 500L
