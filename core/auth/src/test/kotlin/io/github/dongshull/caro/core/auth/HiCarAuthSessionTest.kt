@@ -88,6 +88,15 @@ class HiCarAuthSessionTest {
     }
 
     @Test
+    fun pinPairingRejectsStsEvenForTrustedPhone() {
+        val s = session(pairedStore(), Vectors.string(Vectors.scenario("sts"), "carSeed"))
+        s.feed(bytes(handshake(true)))
+        val actions = s.feed(bytes(phoneEnvelope(3, Vectors.phoneMessages("sts").first())))
+        val failure = assertIs<HiCarAuthAction.Failed>(actions.last()).failure
+        assertEquals(HcError.SERVICE_CONFIRM_ERROR, assertIs<AuthFailure.Local>(failure).error)
+    }
+
+    @Test
     fun trustedReconnectThroughEnvelopes() {
         val store = pairedStore()
         val s = session(store, Vectors.string(Vectors.scenario("sts"), "carSeed"), pin = null)

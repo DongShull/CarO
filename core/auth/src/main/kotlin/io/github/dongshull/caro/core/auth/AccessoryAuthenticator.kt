@@ -41,6 +41,8 @@ class AccessoryAuthConfig(
     val peerAuthId: String,
     /** 本次首次配对用的连接码；为 null 表示不允许 PIN 配对（只接受免码回连）。 */
     pin: String?,
+    val allowBind: Boolean = pin != null,
+    val allowAuthenticate: Boolean = true,
 ) {
     private val pinBytes: ByteArray? = pin?.toByteArray(Charsets.US_ASCII)
 

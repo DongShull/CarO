@@ -132,7 +132,9 @@ class HiCarAuthSession(
             return listOfNotNull(repeat, HiCarAuthAction.Note("手机握手：$flags"), HiCarAuthAction.Failed(AuthFailure.UnsupportedConnection))
         }
         val pin = if (hasPin) config.pin ?: (generatedPin ?: PinCodes.random(random).also { generatedPin = it }) else null
-        val auth = authenticators.create(AccessoryAuthConfig(config.service, config.selfAuthId, deviceId, pin))
+        val auth = authenticators.create(
+            AccessoryAuthConfig(config.service, config.selfAuthId, deviceId, pin, allowBind = hasPin, allowAuthenticate = !hasPin)
+        )
         val note = HiCarAuthAction.Note("手机握手：$flags；本机有这台手机的配对记录=${auth.peerTrusted}")
         if (!hasPin && !auth.peerTrusted) {
             // 手机要求免码回连，但本机没有它的信任记录：不回应答，由上层断开。

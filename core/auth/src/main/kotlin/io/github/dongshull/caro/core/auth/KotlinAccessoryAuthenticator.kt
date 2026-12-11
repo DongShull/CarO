@@ -56,7 +56,7 @@ import java.security.SecureRandom
  * [HcError.SAVE_LTPK_FAILED] 处理。失败的会话不改动存储。非线程安全：同一实例只能在一个线程里喂消息。
  */
 class KotlinAccessoryAuthenticator(
-    config: AccessoryAuthConfig,
+    private val config: AccessoryAuthConfig,
     private val trustStore: TrustStore,
     private val random: SecureRandom,
 ) : AccessoryAuthenticator {
@@ -251,8 +251,8 @@ class KotlinAccessoryAuthenticator(
 
     /** 放行规则（见类说明）。 */
     private fun confirm(op: Int): Boolean = when (op) {
-        HcOperation.BIND -> pin != null
-        HcOperation.AUTHENTICATE -> peerTrusted
+        HcOperation.BIND -> config.allowBind && pin != null
+        HcOperation.AUTHENTICATE -> config.allowAuthenticate && peerTrusted
         else -> false
     }
 
