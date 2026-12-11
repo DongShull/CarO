@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.os.Build
 import android.os.PersistableBundle
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +16,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -27,14 +27,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -61,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -69,10 +71,10 @@ import androidx.compose.ui.unit.sp
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.SystemIntents
-import io.github.dongshull.caro.diagnostics.DiagnosticsReporter
 import io.github.dongshull.caro.diagnostics.DiagnosticsExport
 import io.github.dongshull.caro.diagnostics.DiagnosticsLogPipeline
 import io.github.dongshull.caro.diagnostics.DiagnosticsReport
+import io.github.dongshull.caro.diagnostics.DiagnosticsReporter
 import io.github.dongshull.caro.diagnostics.LiveLogBuffer
 import io.github.dongshull.caro.diagnostics.LogRecorder
 import io.github.dongshull.caro.diagnostics.SessionLogArchiver
@@ -118,8 +120,6 @@ internal fun DiagnosticsLogPage(modifier: Modifier = Modifier) {
     var redactLogs by remember(appSettings) { mutableStateOf(appSettings.redactLogs) }
     var following by remember { mutableStateOf(true) }
     var clearGeneration by remember { mutableIntStateOf(0) }
-    var showDetails by rememberSaveable { mutableStateOf(false) }
-    var actionsOpen by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var allowReporting by remember(appSettings) { mutableStateOf(appSettings.diagnosticsReportingEnabled) }
     var reporting by remember { mutableStateOf(false) }
@@ -247,104 +247,184 @@ internal fun DiagnosticsLogPage(modifier: Modifier = Modifier) {
         }
     }
 
-    Column(
-        modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            LogFilterDropdown(
-                channelTabs = channelTabs,
-                channelCounts = channelCounts,
-                selectedChannelId = selectedChannelId,
-                selectedChannelBadge = selectedChannelBadge,
-                warnOnly = warnOnly,
-                visibleCount = visibleEntries.size,
-                onSelectChannel = {
-                    selectedChannelId = it
-                    following = true
-                },
-                onToggleWarnOnly = {
-                    warnOnly = !warnOnly
-                    following = true
-                },
-            )
-            Box {
-                ActionButton(
-                    text = stringResource(R.string.settings_log_actions),
-                    onClick = { actionsOpen = true },
-                )
-                DropdownMenu(
-                    expanded = actionsOpen,
-                    onDismissRequest = { actionsOpen = false },
-                    containerColor = Palette.Raised,
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Keep a log viewport when the controls wrap on short screens.
+            val controlsMaxHeight = maxHeight - minOf(96.dp, maxHeight / 3)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = controlsMaxHeight)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (compact && !following && visibleEntries.isNotEmpty()) {
-                        LogAction(R.string.settings_diag_live_to_bottom) {
-                            actionsOpen = false
-                            following = true
-                        }
+                    for (tab in channelTabs) {
+                        val isSelected = selectedChannelId == tab.id
+                        ActionButton(
+                            text = stringResource(R.string.settings_diag_channel_count, tab.badge, channelCounts[tab.id] ?: 0),
+                            modifier = Modifier.widthIn(min = 48.dp).semantics { selected = isSelected },
+                            kind = if (isSelected) ActionKind.ACTIVE else ActionKind.NORMAL,
+                            onClick = {
+                                selectedChannelId = tab.id
+                                following = true
+                            },
+                        )
                     }
-                    LogAction(R.string.settings_log_copy, enabled = visibleEntries.isNotEmpty()) {
-                        actionsOpen = false
-                        val snapshot = visibleEntries
-                        val redact = redactLogs
-                        scope.launch {
-                            val copied = withContext(Dispatchers.Default) {
-                                snapshot.joinToString("\n") { it.displayText(redact) }
+                    ActionButton(
+                        text = stringResource(R.string.settings_diag_live_warn_only),
+                        modifier = Modifier.semantics { selected = warnOnly },
+                        kind = if (warnOnly) ActionKind.ACTIVE else ActionKind.NORMAL,
+                        onClick = {
+                            warnOnly = !warnOnly
+                            following = true
+                        },
+                    )
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ActionButton(
+                        text = stringResource(R.string.settings_diag_live_to_bottom),
+                        kind = ActionKind.PRIMARY,
+                        enabled = !following && visibleEntries.isNotEmpty(),
+                        onClick = { following = true },
+                    )
+                    ActionButton(
+                        text = stringResource(R.string.settings_log_copy),
+                        enabled = visibleEntries.isNotEmpty(),
+                        onClick = {
+                            val snapshot = visibleEntries
+                            val redact = redactLogs
+                            scope.launch {
+                                val copied = withContext(Dispatchers.Default) {
+                                    snapshot.joinToString("\n") { it.displayText(redact) }
+                                }
+                                val success = runCatching {
+                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                        ?: return@runCatching false
+                                    val clip = ClipData.newPlainText(context.getString(R.string.settings_diag_live), copied)
+                                    if (Build.VERSION.SDK_INT >= 33) {
+                                        clip.description.extras = PersistableBundle().apply {
+                                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                        }
+                                    }
+                                    clipboard.setPrimaryClip(clip)
+                                    true
+                                }.getOrDefault(false)
+                                val message = if (success) R.string.settings_log_copied else R.string.settings_log_copy_failed
+                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                             }
-                            val success = runCatching {
-                                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                    ?: return@runCatching false
-                                val clip = ClipData.newPlainText(context.getString(R.string.settings_diag_live), copied)
-                                if (Build.VERSION.SDK_INT >= 33) {
-                                    clip.description.extras = PersistableBundle().apply {
-                                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                        },
+                    )
+                    ActionButton(
+                        text = stringResource(R.string.settings_diag_export_button),
+                        enabled = !exporting,
+                        onClick = export,
+                    )
+                    ActionButton(stringResource(R.string.settings_diag_open_files), onClick = openFiles)
+                    ActionButton(
+                        text = stringResource(R.string.settings_diag_live_clear),
+                        enabled = loaded,
+                        onClick = {
+                            clearGeneration++
+                            buffer.clear()
+                            entries = emptyList()
+                            following = true
+                            wake.trySend(Unit)
+                            Toast.makeText(context, R.string.settings_log_cleared, Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                    RedactEyeToggleButton(
+                        redacted = redactLogs,
+                        onToggle = {
+                            redactLogs = !redactLogs
+                            appSettings.redactLogs = redactLogs
+                            Log.i(
+                                "CarO-App",
+                                "诊断日志脱敏开关：${if (redactLogs) "已开启（隐藏关键信息）" else "已关闭（显示原始日志）"}",
+                            )
+                        },
+                    )
+                    if (DiagnosticsReporter.enabled) {
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .alpha(if (reporting) DISABLED_ALPHA else 1f)
+                                .dpadFocusRing()
+                                .toggleable(
+                                    value = allowReporting,
+                                    enabled = !reporting,
+                                    role = Role.Switch,
+                                    onValueChange = {
+                                        allowReporting = it
+                                        appSettings.diagnosticsReportingEnabled = it
+                                    },
+                                )
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("允许诊断上报", style = UiType.action(compact), color = Palette.Text)
+                            PillSwitch(allowReporting)
+                        }
+                        ActionButton(
+                            text = if (reporting) "正在上报…" else "一键上报",
+                            kind = ActionKind.PRIMARY,
+                            enabled = allowReporting && !reporting,
+                            onClick = {
+                                reporting = true
+                                scope.launch {
+                                    try {
+                                        reportResult = withContext(Dispatchers.IO) { DiagnosticsReporter.send(context) }
+                                    } finally {
+                                        reporting = false
                                     }
                                 }
-                                clipboard.setPrimaryClip(clip)
-                                true
-                            }.getOrDefault(false)
-                            val message = if (success) R.string.settings_log_copied else R.string.settings_log_copy_failed
-                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    LogAction(R.string.settings_diag_export_button, enabled = !exporting) {
-                        actionsOpen = false
-                        export()
-                    }
-                    LogAction(R.string.settings_diag_open_files) {
-                        actionsOpen = false
-                        openFiles()
-                    }
-                    LogAction(R.string.settings_diag_live_clear, enabled = loaded) {
-                        actionsOpen = false
-                        clearGeneration++
-                        buffer.clear()
-                        entries = emptyList()
-                        following = true
-                        wake.trySend(Unit)
-                        Toast.makeText(context, R.string.settings_log_cleared, Toast.LENGTH_SHORT).show()
-                    }
-                    LogAction(R.string.settings_log_details) {
-                        actionsOpen = false
-                        showDetails = true
+                            },
+                        )
                     }
                 }
-            }
-            if (!compact && !following && visibleEntries.isNotEmpty()) {
-                ActionButton(
-                    text = stringResource(R.string.settings_diag_live_to_bottom),
-                    kind = ActionKind.PRIMARY,
-                    onClick = { following = true },
+                RowDescription(summary, color = Palette.Text2)
+                RowDescription(
+                    stringResource(
+                        R.string.settings_diag_archive_path,
+                        archive.directoryLabel,
+                        archive.currentFileName.ifEmpty { stringResource(R.string.settings_diag_fallback_filename) },
+                    ),
                 )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (archive.anomalyCount > 0) {
+                        StatusBadge(stringResource(R.string.settings_diag_archive_badge_anomaly, archive.anomalyCount), BadgeTone.WARN)
+                    } else {
+                        StatusBadge(stringResource(R.string.settings_diag_archive_badge_ok), BadgeTone.POSITIVE)
+                    }
+                    if (archive.envNoiseCount > 0) {
+                        StatusBadge(stringResource(R.string.settings_diag_archive_badge_env_noise, archive.envNoiseCount), BadgeTone.NEUTRAL)
+                    }
+                }
+                if (DiagnosticsReporter.enabled) {
+                    RowDescription("上报只在点击按钮后发生，发送当前运行段的脱敏日志，包含车型、版本和运行记录。")
+                    reportResult?.let { result ->
+                        RowNote(result.message, warn = !result.success)
+                        result.localCopy?.let { location ->
+                            RowDescription(stringResource(R.string.diagnostics_local_copy_saved, location))
+                        }
+                    }
+                }
+                if (exporting) RowNote(stringResource(R.string.settings_diag_exporting), warn = false)
+                exportNote?.let { RowNote(it.text, it.warn) }
             }
         }
-
-        if (!compact) RowDescription(summary, color = Palette.Text2)
 
         val boxShape = RoundedCornerShape(12.dp)
         val lineStyle = remember(compact) {
@@ -430,180 +510,6 @@ internal fun DiagnosticsLogPage(modifier: Modifier = Modifier) {
                     }
                 }
             }
-        }
-    }
-
-    if (showDetails) {
-        DialogCard(
-            title = stringResource(R.string.settings_log_details),
-            onDismiss = { showDetails = false },
-            buttons = {
-                ActionButton(stringResource(R.string.action_close), onClick = { showDetails = false })
-            },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                RowDescription(summary)
-                RowDescription(
-                    stringResource(
-                        R.string.settings_diag_archive_path,
-                        archive.directoryLabel,
-                        archive.currentFileName.ifEmpty { stringResource(R.string.settings_diag_fallback_filename) },
-                    ),
-                )
-                if (archive.anomalyCount > 0) {
-                    StatusBadge(stringResource(R.string.settings_diag_archive_badge_anomaly, archive.anomalyCount), BadgeTone.WARN)
-                } else {
-                    StatusBadge(stringResource(R.string.settings_diag_archive_badge_ok), BadgeTone.POSITIVE)
-                }
-                if (archive.envNoiseCount > 0) {
-                    StatusBadge(stringResource(R.string.settings_diag_archive_badge_env_noise, archive.envNoiseCount), BadgeTone.NEUTRAL)
-                }
-                RedactEyeToggleButton(
-                    redacted = redactLogs,
-                    onToggle = {
-                        redactLogs = !redactLogs
-                        appSettings.redactLogs = redactLogs
-                        Log.i(
-                            "CarO-App",
-                            "诊断日志脱敏开关：${if (redactLogs) "已开启（隐藏关键信息）" else "已关闭（显示原始日志）"}",
-                        )
-                    },
-                )
-                if (DiagnosticsReporter.enabled) {
-                    SwitchRow(
-                        title = "允许诊断上报",
-                        description = "上报只在点击按钮后发生，发送当前运行段的脱敏日志，包含车型、版本和运行记录。",
-                        checked = allowReporting,
-                        enabled = !reporting,
-                    ) {
-                        allowReporting = it
-                        appSettings.diagnosticsReportingEnabled = it
-                    }
-                    if (allowReporting) {
-                        ActionButton(
-                            text = if (reporting) "正在上报…" else "一键上报",
-                            kind = ActionKind.PRIMARY,
-                            enabled = !reporting,
-                            onClick = {
-                                reporting = true
-                                scope.launch {
-                                    try {
-                                        reportResult = withContext(Dispatchers.IO) { DiagnosticsReporter.send(context) }
-                                    } finally {
-                                        reporting = false
-                                    }
-                                }
-                            },
-                        )
-                    }
-                    reportResult?.let { result ->
-                        RowNote(result.message, warn = !result.success)
-                        result.localCopy?.let { location ->
-                            RowDescription(stringResource(R.string.diagnostics_local_copy_saved, location))
-                            ActionButton(stringResource(R.string.settings_diag_open_files), onClick = openFiles)
-                        }
-                    }
-                }
-                if (exporting) RowNote(stringResource(R.string.settings_diag_exporting), warn = false)
-                exportNote?.let { RowNote(it.text, it.warn) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LogAction(label: Int, enabled: Boolean = true, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(stringResource(label), style = UiType.rowTitle(LocalCompact.current)) },
-        enabled = enabled,
-        onClick = onClick,
-    )
-}
-
-/** 通道与异常统一筛选下拉菜单：将分通道标签与「仅看异常」收进一个紧凑下拉按钮。 */
-@Composable
-private fun LogFilterDropdown(
-    channelTabs: List<DiagnosticsLogPipeline.ChannelTab>,
-    channelCounts: Map<String, Int>,
-    selectedChannelId: String,
-    selectedChannelBadge: String,
-    warnOnly: Boolean,
-    visibleCount: Int,
-    onSelectChannel: (String) -> Unit,
-    onToggleWarnOnly: () -> Unit,
-) {
-    val compact = LocalCompact.current
-    var expanded by remember { mutableStateOf(false) }
-    val filtered = selectedChannelId != DiagnosticsLogPipeline.CHANNEL_ALL || warnOnly
-    val label = if (warnOnly) {
-        stringResource(R.string.settings_diag_filter_warn_label, selectedChannelBadge, visibleCount)
-    } else {
-        stringResource(R.string.settings_diag_filter_label, selectedChannelBadge, visibleCount)
-    }
-    Box {
-        ActionButton(
-            text = "$label ▾",
-            kind = if (filtered) ActionKind.ACTIVE else ActionKind.NORMAL,
-            onClick = { expanded = true },
-        )
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            shape = RoundedCornerShape(12.dp),
-            containerColor = Palette.Raised,
-            border = BorderStroke(1.dp, Palette.CardBorder),
-        ) {
-            for (tab in channelTabs) {
-                val count = channelCounts[tab.id] ?: 0
-                val selected = selectedChannelId == tab.id
-                DropdownMenuItem(
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_diag_channel_count, tab.badge, count),
-                                style = UiType.option(compact).copy(
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                ),
-                                color = if (selected) Palette.Accent else Palette.Text,
-                            )
-                            if (selected) {
-                                Text("✓", style = UiType.option(compact), color = Palette.Accent)
-                            }
-                        }
-                    },
-                    onClick = {
-                        onSelectChannel(tab.id)
-                        expanded = false
-                    },
-                )
-            }
-            HorizontalDivider(color = Palette.Divider)
-            DropdownMenuItem(
-                text = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_diag_live_warn_only),
-                            style = UiType.option(compact).copy(
-                                fontWeight = if (warnOnly) FontWeight.SemiBold else FontWeight.Normal,
-                            ),
-                            color = if (warnOnly) Palette.Warn else Palette.Text,
-                        )
-                        if (warnOnly) {
-                            Text("✓", style = UiType.option(compact), color = Palette.Warn)
-                        }
-                    }
-                },
-                onClick = {
-                    onToggleWarnOnly()
-                    expanded = false
-                },
-            )
         }
     }
 }
