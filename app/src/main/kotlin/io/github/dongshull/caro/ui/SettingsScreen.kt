@@ -187,22 +187,26 @@ internal fun SettingsScreen(
                     CategoryContent(category, settings, screen, systemBluetoothAddress, wireless, hasExtensions, showBydCategory, protocolSetting)
                 } else {
                     SettingsSearchBlock(title = stringResource(R.string.settings_search_empty), showTitleWhenEmpty = true) {
-                        for (resultCategory in visibleCategories) {
+                        for (resultCategory in SettingsCategory.entries) {
                             androidx.compose.runtime.key(resultCategory) {
                                 SettingsSearchBlock(title = stringResource(resultCategory.label)) {
                                     when (resultCategory) {
                                         SettingsCategory.LOGS, SettingsCategory.UPDATE -> {
                                             val keywords = if (resultCategory == SettingsCategory.LOGS) {
-                                                "诊断 日志 脱敏 导出 清屏 上报 log"
+                                                "诊断 日志 脱敏 导出 清屏 上报 文件 下载 log"
                                             } else {
-                                                "检查更新 版本 下载 update"
+                                                "检查更新 版本 关于 下载 update"
                                             }
                                             val title = stringResource(resultCategory.label)
                                             if (settingsMatch(title, keywords)) {
-                                                ActionButton(title, onClick = {
-                                                    closeSearch()
-                                                    selected = resultCategory
-                                                })
+                                                if (rail && resultCategory == SettingsCategory.UPDATE) {
+                                                    VersionUpdateCard(compact = true)
+                                                } else {
+                                                    ActionButton(title, onClick = {
+                                                        closeSearch()
+                                                        selected = resultCategory
+                                                    })
+                                                }
                                             }
                                         }
                                         else -> CategoryContent(resultCategory, settings, screen, systemBluetoothAddress, wireless, hasExtensions, showBydCategory, protocolSetting)
@@ -263,8 +267,8 @@ internal fun SettingsScreen(
                                 transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
                                 label = "settings_category",
                             ) { category ->
-                                if (category == SettingsCategory.LOGS && !searchOpen) {
-                                    LiveLogPage(
+                                if (category == SettingsCategory.LOGS && !searching) {
+                                    DiagnosticsLogPage(
                                         Modifier.widthIn(max = DETAIL_CONTENT_MAX)
                                             .fillMaxSize()
                                             .padding(start = hPad, end = hPad, bottom = if (compact) 8.dp else 16.dp),
@@ -354,8 +358,8 @@ internal fun SettingsScreen(
                         transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
                         label = "settings_category_narrow",
                     ) { category ->
-                        if (category == SettingsCategory.LOGS && !searchOpen) {
-                            LiveLogPage(Modifier.fillMaxSize().padding(vertical = 8.dp))
+                        if (category == SettingsCategory.LOGS && !searching) {
+                            DiagnosticsLogPage(Modifier.fillMaxSize().padding(vertical = 8.dp))
                             return@AnimatedContent
                         }
                         val categoryScroll = rememberScrollState()
@@ -458,19 +462,15 @@ private fun SettingsSidebar(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column(
-                Modifier.selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                for (category in categories) {
-                    NavItem(category, category == selected) { onSelect(category) }
-                }
+            for (category in categories) {
+                NavItem(category, category == selected) { onSelect(category) }
             }
-            Spacer(Modifier.height(12.dp))
-            VersionUpdateCard(compact = true)
         }
+        VersionUpdateCard(compact = true, modifier = Modifier.padding(top = 12.dp))
     }
 }
 

@@ -343,6 +343,7 @@ private fun CockpitIdleHero(wiredOnly: Boolean, plugged: Boolean) {
     CockpitLinkTotem(
         mode = if (plugged) TotemMode.PLUGGED_READY else TotemMode.IDLE,
         wired = wiredOnly || plugged,
+        glyph = Glyphs.CarAndPhone,
     )
     Text(
         stringResource(R.string.home_connect_title),

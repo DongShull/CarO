@@ -76,6 +76,7 @@ import io.github.dongshull.caro.diagnostics.DiagnosticsReport
 import io.github.dongshull.caro.diagnostics.LiveLogBuffer
 import io.github.dongshull.caro.diagnostics.LogRecorder
 import io.github.dongshull.caro.diagnostics.SessionLogArchiver
+import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.projection.HiCarProjectionBackend
 import io.github.dongshull.caro.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
@@ -93,7 +94,7 @@ private data class ExportNotice(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun LiveLogPage(modifier: Modifier = Modifier) {
+internal fun DiagnosticsLogPage(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val compact = LocalCompact.current
     val appSettings = remember(context) { AppSettings(context) }
@@ -451,6 +452,8 @@ internal fun LiveLogPage(modifier: Modifier = Modifier) {
                 )
                 if (archive.anomalyCount > 0) {
                     StatusBadge(stringResource(R.string.settings_diag_archive_badge_anomaly, archive.anomalyCount), BadgeTone.WARN)
+                } else {
+                    StatusBadge(stringResource(R.string.settings_diag_archive_badge_ok), BadgeTone.POSITIVE)
                 }
                 if (archive.envNoiseCount > 0) {
                     StatusBadge(stringResource(R.string.settings_diag_archive_badge_env_noise, archive.envNoiseCount), BadgeTone.NEUTRAL)
@@ -460,6 +463,10 @@ internal fun LiveLogPage(modifier: Modifier = Modifier) {
                     onToggle = {
                         redactLogs = !redactLogs
                         appSettings.redactLogs = redactLogs
+                        Log.i(
+                            "CarO-App",
+                            "诊断日志脱敏开关：${if (redactLogs) "已开启（隐藏关键信息）" else "已关闭（显示原始日志）"}",
+                        )
                     },
                 )
                 if (DiagnosticsReporter.enabled) {
