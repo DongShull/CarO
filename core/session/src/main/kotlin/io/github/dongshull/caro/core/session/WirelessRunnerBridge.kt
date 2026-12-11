@@ -36,15 +36,21 @@ class WirelessRunnerBridge(
     /** 还没交出的输出，按会话给出的顺序。 */
     private val backlog = ArrayDeque<WirelessOutput>()
     private var drainScheduled = false
+    private var awaitPendingWrites: () -> Unit = {}
 
     /** 接上执行器，在 `runner.start()` 之前调用。 */
     fun attach(runner: SocketRunner) {
         submit = { task -> runner.submit(task) }
+        awaitPendingWrites = { runner.awaitPendingWrites() }
     }
 
     /** 测试用：自己提供「排到协议线程上稍后执行」的办法。 */
-    internal fun attach(submit: ((Long) -> List<SessionOutput>) -> Unit) {
+    internal fun attach(
+        awaitPendingWrites: () -> Unit = {},
+        submit: ((Long) -> List<SessionOutput>) -> Unit,
+    ) {
         this.submit = submit
+        this.awaitPendingWrites = awaitPendingWrites
     }
 
     override val nextTickAtMillis: Long? get() = session.nextTickAtMillis
@@ -136,6 +142,7 @@ class WirelessRunnerBridge(
         if (backlog.isNotEmpty()) {
             drainScheduled = true
             submit {
+                if (common.any { it is SessionAction.Close }) awaitPendingWrites()
                 drainScheduled = false
                 drain()
             }

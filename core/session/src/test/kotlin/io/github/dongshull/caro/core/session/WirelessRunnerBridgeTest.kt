@@ -31,7 +31,7 @@ class WirelessRunnerBridgeTest {
         }
 
         init {
-            bridge.attach { task -> tasks.addLast(task) }
+            bridge.attach(awaitPendingWrites = { trace += "tcp drain" }) { task -> tasks.addLast(task) }
         }
 
         fun run(outputs: List<SessionOutput>) {
@@ -93,7 +93,7 @@ class WirelessRunnerBridgeTest {
         x.run(first)
         assertEquals(
             listOf(
-                "tcp Close", "tcp Close",
+                "tcp Close", "tcp Close", "tcp drain",
                 "platform RfcommClose", "platform RfcommClose", "platform StopWifiNetwork", "platform Ended",
             ),
             x.trace,

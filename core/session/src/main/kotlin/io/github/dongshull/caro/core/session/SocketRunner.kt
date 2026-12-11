@@ -12,6 +12,8 @@ import java.net.Socket
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
@@ -202,32 +204,48 @@ class SocketRunner(
         size: Int,
     ) : Resource(id) {
         val pool = BufferPool(buffers, size)
-        private val writeQueue = ArrayBlockingQueue<WriteItem>(writeQueueCapacityFor(channel))
-        private val writerStarted = AtomicBoolean(false)
+        // 给关闭标记留一个位置，让满队列也有机会在宽限期内写完。
+        private val writeQueue = ArrayBlockingQueue<WriteItem>(writeQueueCapacityFor(channel) + 1)
+        private var writer: Thread? = null // 仅由协议线程启动和读取。
+        private var closeDeadline: ScheduledFuture<*>? = null // 由 runner 的 lock 保护。
 
         fun enqueueWrite(bytes: ByteArray): Boolean {
             if (closed.get()) return true
-            if (writerStarted.compareAndSet(false, true)) {
-                val writer = newThread(channel, id) { writeLoop() }
+            if (writer == null) {
+                val thread = newThread(channel, id) { writeLoop() }
                 val keep = synchronized(lock) {
                     val ok = !closingAll && !closed.get()
-                    if (ok) threads += writer
+                    if (ok) threads += thread
                     ok
                 }
-                if (keep) writer.start() else return true
+                if (!keep) return true
+                writer = thread
+                thread.start()
             }
-            return writeQueue.offer(WriteItem.Bytes(bytes))
+            return writeQueue.remainingCapacity() > 1 && writeQueue.offer(WriteItem.Bytes(bytes))
         }
 
         override fun close() {
-            if (abandoned || !writerStarted.get()) {
-                forceClose()
-                return
+            val thread = writer
+            if (!abandoned && thread != null) {
+                synchronized(lock) {
+                    if (closed.get() || closeDeadline != null) return
+                    if (writeQueue.offer(WriteItem.End)) {
+                        pendingWrites[this] = thread
+                        closeDeadline = closeScheduler.schedule({ forceClose() }, options.stopGraceMillis, TimeUnit.MILLISECONDS)
+                        return
+                    }
+                }
             }
-            if (!writeQueue.offer(WriteItem.End)) forceClose()
+            forceClose()
         }
 
         override fun onForceClose() {
+            synchronized(lock) {
+                closeDeadline?.cancel(false)
+                closeDeadline = null
+                pendingWrites.remove(this)
+            }
             pool.close()
             writeQueue.clear()
             writeQueue.offer(WriteItem.End)
@@ -307,6 +325,10 @@ class SocketRunner(
 
     private val lock = Any()
     private val resources = ConcurrentHashMap<Int, Resource>()
+    private val pendingWrites = LinkedHashMap<ConnectionResource, Thread>()
+    private val closeScheduler = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "${options.threadName}-close").apply { isDaemon = true }
+    }
     private val allResources = LinkedHashSet<Resource>()
     private val threads = LinkedHashSet<Thread>()
     private var closingAll = false
@@ -366,6 +388,7 @@ class SocketRunner(
             }
         }
         if (unstarted) {
+            closeScheduler.shutdownNow()
             terminated.countDown()
             notifyTerminated()
             return
@@ -425,6 +448,7 @@ class SocketRunner(
             closeEverything()
             joinThreads()
             forceCloseAll()
+            closeScheduler.shutdownNow()
             terminated.countDown()
             notifyTerminated()
         }
@@ -487,6 +511,10 @@ class SocketRunner(
                 is SessionAction.OpenUdp -> openUdp(output)
                 is SessionAction.BindUdp -> bindUdp(output)
                 is SessionAction.SendDatagram -> sendDatagram(output)
+                is SessionEvent.Ended -> {
+                    awaitPendingWrites()
+                    deliver(output)
+                }
                 is SessionEvent -> deliver(output)
             }
         }
@@ -642,6 +670,24 @@ class SocketRunner(
             if (!udp.closed.get()) {
                 val message = "发 UDP 数据报失败：${describe(e)}"
                 immediate.add { session.onIoError(action.id, message, now()) }
+            }
+        }
+    }
+
+    /** 协议线程等待已申请优雅关闭的 TCP 连接，所有写线程共用一个等待时限。 */
+    internal fun awaitPendingWrites(timeoutMillis: Long = options.stopGraceMillis) {
+        val pending = synchronized(lock) { pendingWrites.toMap() }
+        val deadline = now() + timeoutMillis
+        try {
+            for ((_, writer) in pending) {
+                val left = deadline - now()
+                if (left > 0) writer.join(left)
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            for ((connection, writer) in pending) {
+                if (writer.isAlive) connection.forceClose()
             }
         }
     }
