@@ -87,6 +87,7 @@ class NearbySession(
     private var authAnswered = false
     private var wifiPeerAddressPending = false
     private var wifiDisconnectPending = false
+    private val pendingSockets = mutableMapOf<Int, NearbyEvent.SocketRequested>()
 
     /** 本机 deviceId 的 64 位大写十六进制文本，与 [Companion.deviceId] 相同。 */
     val deviceId: String get() = identity.deviceIdHex
@@ -155,14 +156,14 @@ class NearbySession(
         check(!closed) { "控制通道已作废" }
         require(port in 1..65535) { "端口必须在 1～65535 之间，实际 $port" }
         return respond(request.outerType, SocketMessages.STATUS_ACCEPTED, port, request.channel,
-            request.businessId, request.rawTag, SocketMessages.PROTOCOL_TCP)
+            request.businessId, request.rawTag, SocketMessages.PROTOCOL_TCP).also { if (pendingSockets[request.businessId] === request) pendingSockets.remove(request.businessId) }
     }
 
     /** 拒绝建 socket 请求：回状态 1、端口 0、协议 0。 */
     fun rejectSocket(request: NearbyEvent.SocketRequested): List<NearbyAction> {
         check(!closed) { "控制通道已作废" }
         return respond(request.outerType, SocketMessages.STATUS_REJECTED, 0, request.channel,
-            request.businessId, request.rawTag, 0)
+            request.businessId, request.rawTag, 0).also { if (pendingSockets[request.businessId] === request) pendingSockets.remove(request.businessId) }
     }
 
     /**
@@ -175,7 +176,7 @@ class NearbySession(
         check(link == NearbyLink.BLUETOOTH) { "只有蓝牙控制通道上才开 RFCOMM 子通道" }
         require(rfcommChannel in 1..MAX_RFCOMM_CHANNEL) { "RFCOMM 通道号必须在 1～$MAX_RFCOMM_CHANNEL 之间，实际 $rfcommChannel" }
         return respond(request.outerType, SocketMessages.STATUS_ACCEPTED, rfcommChannel, request.channel,
-            request.businessId, request.rawTag, request.protocol, uuidBytes(rfcommServiceUuid(request)))
+            request.businessId, request.rawTag, request.protocol, uuidBytes(rfcommServiceUuid(request))).also { if (pendingSockets[request.businessId] === request) pendingSockets.remove(request.businessId) }
     }
 
     /**
@@ -421,7 +422,10 @@ class NearbySession(
             else -> null
         }
         if (refusal == null) {
-            out.add(NearbyEvent.SocketRequested(outerType, channel, req.businessId, req.tag, req.protocol, req.uuid))
+            if (req.businessId in pendingSockets || pendingSockets.size >= MAX_PENDING_SOCKETS) return
+            val request = NearbyEvent.SocketRequested(outerType, channel, req.businessId, req.tag, req.protocol, req.uuid)
+            pendingSockets[req.businessId] = request
+            out.add(request)
         } else {
             out.addAll(respond(outerType, SocketMessages.STATUS_REJECTED, 0, channel, req.businessId, req.tag, 0))
             val tagText = String(req.tag, Charsets.UTF_8)
@@ -464,6 +468,8 @@ class NearbySession(
     private fun handleUnknownLayer(outerType: Int, payload: ByteArray, out: MutableList<NearbyAction>) {
         val items = try {
             Tlv.parseAll(payload)
+        } catch (e: Tlv.TooManyItems) {
+            throw e
         } catch (e: MalformedMessageException) {
             null
         }
@@ -505,6 +511,7 @@ class NearbySession(
         "NearbySession(${link.name}, 握手完成=$handshakeComplete, 加密=$encrypted, 已作废=$closed)"
 
     companion object {
+        private const val MAX_PENDING_SOCKETS = 32
         /** carInfo 控制传输的 bmRequestType：主机到设备、厂商请求、目标为设备。 */
         const val CAR_INFO_REQUEST_TYPE = 0x40
 

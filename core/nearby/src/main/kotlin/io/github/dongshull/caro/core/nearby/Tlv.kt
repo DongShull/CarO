@@ -9,6 +9,8 @@ import io.github.dongshull.caro.core.common.MalformedMessageException
  * 通道管理、资源层、消息层的载荷，以及帧的标志段，都用这一种 TLV。
  */
 internal class Tlv(val tag: Int, value: ByteArray) {
+    class TooManyItems(maxItems: Int) : MalformedMessageException("TLV 条目超过 $maxItems 条")
+
     private val bytes = value.copyOf()
 
     val value: ByteArray get() = bytes.copyOf()
@@ -21,13 +23,15 @@ internal class Tlv(val tag: Int, value: ByteArray) {
 
     companion object {
         /** 把整段字节拆成 TLV 列表，保持原顺序、允许重复 tag。结构不完整抛 [MalformedMessageException]。 */
-        fun parseAll(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): List<Tlv> {
-            if (offset < 0 || length < 0 || offset + length > data.size) {
+        fun parseAll(data: ByteArray, offset: Int = 0, length: Int = data.size - offset, maxItems: Int = 64): List<Tlv> {
+            require(maxItems >= 0)
+            if (offset < 0 || length < 0 || length > data.size - offset) {
                 throw MalformedMessageException("TLV 范围越界: offset=$offset length=$length size=${data.size}")
             }
             val reader = ByteReader(data, offset, offset + length)
             val out = ArrayList<Tlv>()
             while (reader.remaining > 0) {
+                if (out.size == maxItems) throw TooManyItems(maxItems)
                 val tag = reader.ea()
                 val len = reader.ea()
                 if (len > reader.remaining) {

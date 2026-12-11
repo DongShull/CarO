@@ -49,7 +49,7 @@ sealed class NearbyEvent : NearbyAction {
      * 对端请求车机为某项业务新开一条 TCP。调用方决定接受还是拒绝：
      * 接受时先开好监听，再用 [NearbySession.acceptSocket] 把端口回给手机；
      * 拒绝用 [NearbySession.rejectSocket]。可以晚一些再回，例如等认证完成后再回 DMSDP 的请求。
-     * 手机可能为同一业务重复发请求：每个事件都要回，回同一个已在监听的端口，不要拒绝或回 0。
+     * 手机可能为同一业务重复发请求：等待应答时合并为一个事件；监听仍开着时，后续事件回同一个端口。
      *
      * 只有能用 TCP、而且握手已完成的请求才会走到这里；其余的会话自己回拒绝，见 [SocketRequestRejected]。
      * 蓝牙控制通道上协议 0 的请求（要车机开 RFCOMM 子通道）也会走到这里，用 [NearbySession.acceptRfcommSocket] 回应。

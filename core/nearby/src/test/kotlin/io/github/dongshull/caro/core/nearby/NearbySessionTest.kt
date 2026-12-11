@@ -308,6 +308,22 @@ class NearbySessionTest {
     }
 
     @Test
+    fun oversizedTlvFramesAreDroppedAndPendingSocketDuplicatesAreCoalesced() {
+        val s = handshaken(FixedSecureRandom(connectIdBytes, Vectors.SEED_A, Vectors.SEED_B, Vectors.SEED_C))
+        val request = socketRequest(19, "hicarAuth", 1)
+        val oversized = ByteWriter()
+        repeat(65) { oversized.tlv(99) }
+        for (layer in listOf(0, 1, 2, 4)) {
+            assertIs<NearbyEvent.InputDiscarded>(s.feed(phoneEncrypted(layer, request + oversized.toByteArray(), Vectors.SEED_D)).single())
+        }
+
+        val pending = assertIs<NearbyEvent.SocketRequested>(s.feed(phoneEncrypted(4, request + request, Vectors.SEED_E)).single())
+        assertTrue(s.feed(phoneEncrypted(2, request, Vectors.SEED_F)).isEmpty())
+        s.acceptSocket(pending, 40001)
+        assertIs<NearbyEvent.SocketRequested>(s.feed(phoneEncrypted(4, request, Vectors.SEED_G)).single())
+    }
+
+    @Test
     fun malformedSocketLayerFrameHasNoPartialEffect() {
         val s = handshaken(FixedSecureRandom(connectIdBytes, Vectors.SEED_A, Vectors.SEED_B))
         val good = socketRequest(19, "hicarAuth", 1)
@@ -321,7 +337,7 @@ class NearbySessionTest {
         val s = handshaken(FixedSecureRandom(connectIdBytes, Vectors.SEED_A, Vectors.SEED_B, Vectors.SEED_C))
         // 资源层：数据通道协商（命令 1）不处理，建 socket 请求照常。
         val negotiation = encodeTlv(1, byteArrayOf(9, 8))
-        val mixed = s.feed(phoneEncrypted(4, negotiation + socketRequest(19, "hicarAuth", 1), Vectors.SEED_D))
+        val mixed = s.feed(phoneEncrypted(4, negotiation + socketRequest(20, "DMSDP", 1), Vectors.SEED_D))
         assertEquals(listOf("Unhandled", "SocketRequested"), kinds(mixed))
         val cmd1 = mixed[0] as NearbyEvent.Unhandled
         assertEquals(listOf(4, 1), listOf(cmd1.outerType, cmd1.tag))
