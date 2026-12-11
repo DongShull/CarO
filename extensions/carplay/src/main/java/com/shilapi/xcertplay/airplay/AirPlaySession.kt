@@ -489,7 +489,7 @@ class AirPlaySession(
         com.shilapi.xcertplay.network.TcpLiveness.configure(socket) { debugLog(it) }
         val input = BufferedInputStream(socket.getInputStream())
         val output = BufferedOutputStream(socket.getOutputStream())
-        val frames = ControlFrameBuffer(READ_CHUNK_BYTES)
+        var frames = ControlFrameBuffer(READ_CHUNK_BYTES)
         val buffer = ByteArray(READ_CHUNK_BYTES)
         var closeReason = "session closed"
         try {
@@ -533,7 +533,7 @@ class AirPlaySession(
                             "bodyHex=${request.body.toHex()}"
                     }
                     val response = try {
-                        handle(request)
+                        handle(request, encrypted = activeCipher != null)
                     } catch (error: Exception) {
                         Log.e(
                             TAG,
@@ -556,6 +556,8 @@ class AirPlaySession(
                     if (cipher == null && pairVerify.controlKeys != null) {
                         val keys = pairVerify.controlKeys!!
                         cipher = ControlCipher(keys.readKey, keys.writeKey)
+                        // A partial plaintext frame cannot carry over into the encrypted channel.
+                        frames = ControlFrameBuffer(READ_CHUNK_BYTES)
                         debugLog("airplay control encryption enabled")
                     }
                 }
@@ -571,14 +573,15 @@ class AirPlaySession(
         }
     }
 
-    private fun handle(request: RtspMessage.Request): RtspMessage.Response {
+    internal fun handle(request: RtspMessage.Request, encrypted: Boolean): RtspMessage.Response {
         val path = request.path.lowercase()
-        val isPreAuthRequest = path.endsWith("/info") ||
-            path.endsWith("/pair-setup") ||
-            path.endsWith("/pair-verify") ||
-            path.endsWith("/auth-setup") ||
+        val isInfo = request.method == "GET" && path.endsWith("/info")
+        val isPairSetup = request.method == "POST" && path.endsWith("/pair-setup")
+        val isPairVerify = request.method == "POST" && path.endsWith("/pair-verify")
+        val isAuthSetup = request.method == "POST" && path.endsWith("/auth-setup")
+        val isPreAuthRequest = isInfo || isPairSetup || isPairVerify || isAuthSetup ||
             request.method == "OPTIONS"
-        if (!isPreAuthRequest && (!pairVerify.isVerified || cipher == null)) {
+        if (!isPreAuthRequest && (!encrypted || !pairVerify.isVerified || cipher == null)) {
             Log.w(TAG, "airplay rejected unauthenticated ${request.method} ${request.path}")
             return RtspMessage.Response(status = 403)
         }
@@ -614,20 +617,20 @@ class AirPlaySession(
         }
 
         return when {
-            path.endsWith("/pair-setup") -> RtspMessage.Response(
+            isPairSetup -> RtspMessage.Response(
                 headers = mapOf("Content-Type" to PAIRING_CONTENT_TYPE),
                 body = pairSetup.handle(request.body),
             )
-            path.endsWith("/pair-verify") -> RtspMessage.Response(
+            isPairVerify -> RtspMessage.Response(
                 headers = mapOf("Content-Type" to PAIRING_CONTENT_TYPE),
                 body = pairVerify.handle(request.body),
             )
-            path.endsWith("/auth-setup") -> {
+            isAuthSetup -> {
                 val body = mfi?.let { MfiSapAuthSetup.handle(request.body, it) }
                 if (body == null) RtspMessage.Response(status = 400)
                 else RtspMessage.Response(headers = mapOf("Content-Type" to OCTET_CONTENT_TYPE), body = body)
             }
-            path.endsWith("/info") -> {
+            isInfo -> {
                 val info = AirPlayInfoPlist.build(config)
                 if (request.body.isNotEmpty()) {
                     val requestInfo = try {
@@ -974,7 +977,7 @@ class AirPlaySession(
             val input = BufferedInputStream(socket.getInputStream())
             val output = BufferedOutputStream(socket.getOutputStream())
             var encrypted = ByteArray(0)
-            val frames = ControlFrameBuffer(READ_CHUNK_BYTES)
+            var frames = ControlFrameBuffer(READ_CHUNK_BYTES)
             val buffer = ByteArray(READ_CHUNK_BYTES)
             while (!closed.get()) {
                 val count = input.read(buffer)
