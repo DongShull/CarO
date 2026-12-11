@@ -157,7 +157,8 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
                     .setAudioAttributes(usage.attributes())
                     .setAcceptsDelayedFocusGain(usage == AudioUsage.MEDIA)
                     .setWillPauseWhenDucked(false)
-                    .setOnAudioFocusChangeListener(listenerFor(usage), handler)
+                    // 在系统默认回调线程接收，再转入焦点线程，避免排队时间影响回调时间戳。
+                    .setOnAudioFocusChangeListener(listenerFor(usage))
                     .build()
                 requests[usage] = request
                 manager.requestAudioFocus(request)
@@ -193,10 +194,11 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
     /** 每个用途一个回调对象：系统按它区分是谁的焦点。回调转到自己的线程上交给决策。 */
     private fun listenerFor(usage: AudioUsage): AudioManager.OnAudioFocusChangeListener = listeners.getOrPut(usage) {
         AudioManager.OnAudioFocusChangeListener { change ->
+            val callbackMillis = now()
             handler.post {
                 val mapped = changeOf(change)
                 notifyListener { onLog("音频焦点：系统通知${usage.label} ${describe(change)}") }
-                if (mapped != null) step { policy.focusChanged(usage, mapped, now()) }
+                if (mapped != null) step { policy.focusChanged(usage, mapped, now(), callbackMillis) }
             }
         }
     }

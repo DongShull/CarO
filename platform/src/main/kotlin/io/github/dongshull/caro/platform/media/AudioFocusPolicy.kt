@@ -276,10 +276,15 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     }
 
     /** 系统通知这个用途的焦点变了。没在申请的用途收到的（过时的回调）、我们自己的申请引起的，都不理会。 */
-    fun focusChanged(usage: AudioUsage, change: Change, nowMillis: Long): List<Command> {
+    fun focusChanged(
+        usage: AudioUsage,
+        change: Change,
+        nowMillis: Long,
+        callbackMillis: Long = nowMillis,
+    ): List<Command> {
         val slot = slot(usage)
         val out = ArrayList<Command>(3)
-        if (!slot.state.active || consumeSelfChange(slot, change, nowMillis)) return out
+        if (!slot.state.active || consumeSelfChange(slot, change, callbackMillis)) return out
         val media = usage == AudioUsage.MEDIA
         when (change) {
             Change.GAIN -> {

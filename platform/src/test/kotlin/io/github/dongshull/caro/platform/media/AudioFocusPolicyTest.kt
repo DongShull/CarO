@@ -444,6 +444,30 @@ class AudioFocusPolicyTest {
         assertEquals(listOf<Command>(Command.Volume(nav, Level.MUTED)), policy.focusChanged(nav, Change.LOSS_TRANSIENT, 200))
     }
 
+    @Test
+    fun queuedSelfLossIsMatchedUsingCallbackTime() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.soundStarted(nav, 0), 0)
+        policy.granted(policy.phoneRequested(media, 100), 100)
+
+        assertEquals(emptyList(), policy.focusChanged(nav, Change.LOSS, 1_500, callbackMillis = 101))
+        assertTrue(policy.holds(nav))
+        assertEquals(
+            listOf(Command.Volume(nav, Level.MUTED), Command.Abandon(nav)),
+            policy.focusChanged(nav, Change.LOSS, 1_501, callbackMillis = 1_500),
+        )
+    }
+
+    @Test
+    fun lateSelfDuckDoesNotNotifyThePhone() {
+        val policy = AudioFocusPolicy(systemDucks = false)
+        policy.granted(policy.phoneRequested(media, 0), 0)
+        policy.granted(policy.soundStarted(nav, 100), 100)
+
+        assertEquals(emptyList(), policy.focusChanged(media, Change.LOSS_TRANSIENT_CAN_DUCK, 1_500, callbackMillis = 101))
+        assertTrue(policy.holds(media))
+    }
+
     /** 申请被拒绝时，记下的「自己引起的变化」要撤掉，不然之后别人真拿走焦点会被当成自己的。 */
     @Test
     fun aRefusedRequestDoesNotLeaveExpectedChangesBehind() {
