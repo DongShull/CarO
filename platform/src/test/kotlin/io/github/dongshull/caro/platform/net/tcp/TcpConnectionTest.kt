@@ -451,6 +451,31 @@ class TcpConnectionTest {
     }
 
     @Test
+    fun `窗口外的载荷和 FIN 不影响接收进度`() {
+        val connection = established()
+        val (far, farLength) = segment(1_005_001, 1001, TcpHeader.FLAG_ACK or TcpHeader.FLAG_FIN, ByteArray(8192))
+        assertTrue(connection.onSegment(far, 0, farLength, 1))
+        assertEquals(5001, single(connection).ack)
+        assertEquals(TcpState.ESTABLISHED, connection.state)
+        val (data, length) = segment(5000, 1001, TcpHeader.FLAG_ACK, byteArrayOf(9, 1, 2))
+        connection.onSegment(data, 0, length, 2)
+        assertEquals(5003, single(connection).ack)
+        assertTrue(connection.takeInbound().single().contentEquals(byteArrayOf(1, 2)))
+    }
+
+    @Test
+    fun `窗口内非精确 RST 回 challenge ACK 而窗口外静默忽略`() {
+        val connection = established()
+        val (far, farLength) = segment(1_005_001, 0, TcpHeader.FLAG_RST)
+        assertTrue(connection.onSegment(far, 0, farLength, 1))
+        assertTrue(connection.takeOutgoing().isEmpty())
+        val (near, nearLength) = segment(5002, 0, TcpHeader.FLAG_RST)
+        assertTrue(connection.onSegment(near, 0, nearLength, 2))
+        assertEquals(5001, single(connection).ack)
+        assertEquals(TcpState.ESTABLISHED, connection.state)
+    }
+
+    @Test
     fun `RST 直接结束连接`() {
         val connection = established()
         val (rst, len) = segment(5001, 1001, TcpHeader.FLAG_RST)

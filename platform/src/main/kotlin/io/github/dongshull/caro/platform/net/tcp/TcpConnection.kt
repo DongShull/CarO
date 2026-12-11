@@ -153,7 +153,9 @@ class TcpConnection(
     /** 接收缓冲里已收到但还没被取走的字节数，用于计算通告窗口。 */
     fun bufferedForWindow(): Int = inboundBytes + receiveBuffer.bufferedBytes()
 
-    internal fun receiveWindow(): Int = (options.receiveBufferBytes - bufferedForWindow()).coerceIn(0, 65535)
+    // 乱序数据已经占据窗口内对应的序号，不能再从窗口右边界扣一次。
+    internal fun receiveWindow(): Int = (options.receiveBufferBytes - inboundBytes -
+        Seq.minus(receiveBuffer.rcvNxt, receiveBuffer.delivered)).coerceIn(0, 65535)
 
     /** 对端是否已发来 FIN。 */
     val peerFinReceived: Boolean get() = state == TcpState.CLOSE_WAIT || state == TcpState.LAST_ACK ||
@@ -265,9 +267,19 @@ class TcpConnection(
         val payloadOffset = offset + header.headerLength
         val payloadLength = length - header.headerLength
 
-        if (header.rst) {
-            end("收到 RST", nowMillis)
-            return false
+        if (header.rst) return onReset(header, nowMillis)
+        if (state != TcpState.LISTEN && state != TcpState.SYN_SENT) {
+            val known = receiveBuffer.rcvNxt
+            if (state == TcpState.SYN_RECEIVED && header.syn && !header.ackFlag && header.seq == known - 1) {
+                out.add(OutgoingSegment(iss, known, FLAG_SYN or FLAG_ACK, EMPTY, 0))
+                return true
+            }
+            if (header.syn || !isAcceptable(header.seq, payloadLength + header.sequenceLength)) {
+                emitAck()
+                return true
+            }
+            if (!header.ackFlag) return true
+            receiveBuffer.expireOutOfOrder(nowMillis)
         }
 
         return when (state) {
@@ -276,6 +288,28 @@ class TcpConnection(
             TcpState.SYN_RECEIVED -> onSynReceived(header, segment, payloadOffset, payloadLength, nowMillis)
             else -> onEstablished(header, segment, payloadOffset, payloadLength, nowMillis)
         }
+    }
+
+    private fun onReset(header: TcpHeader, now: Long): Boolean {
+        val known = receiveBuffer.rcvNxt
+        val accepted = when (state) {
+            TcpState.LISTEN -> false
+            TcpState.SYN_SENT -> header.ackFlag && header.ack == sendBuffer.nxt
+            else -> {
+                if (header.seq != known && Seq.inRange(header.seq, known, receiveWindow())) emitAck()
+                header.seq == known
+            }
+        }
+        if (accepted) end("收到 RST", now)
+        return !accepted
+    }
+
+    private fun isAcceptable(seq: Int, length: Int): Boolean {
+        val start = Seq.minus(seq, receiveBuffer.rcvNxt)
+        val window = receiveWindow()
+        if (window == 0) return length == 0 && start == 0
+        if (length == 0) return start in 0 until window
+        return start < window && start.toLong() + length > 0
     }
 
     /** LISTEN：只接受不带 ACK 的 SYN。 */
@@ -328,16 +362,10 @@ class TcpConnection(
     private fun onSynReceived(
         header: TcpHeader, segment: ByteArray, payloadOffset: Int, payloadLength: Int, now: Long,
     ): Boolean {
-        if (!header.ackFlag || header.ack != sendBuffer.nxt) {
-            // 可能是重传的 SYN：再回一次 SYN+ACK（不重复占序号）。
-            if (header.syn && !header.ackFlag) {
-                out.add(OutgoingSegment(iss, receiveBuffer.rcvNxt, FLAG_SYN or FLAG_ACK, EMPTY, 0))
-            }
-            return true
-        }
+        if (header.ack != sendBuffer.nxt) return true
         sendBuffer.acknowledge(header.ack)
         enterEstablished(now)
-        if (payloadLength > 0) handleData(header, segment, payloadOffset, payloadLength, now)
+        handlePayload(header, segment, payloadOffset, payloadLength, now)
         if (closeRequested) sendFin(now)
         return true
     }
@@ -346,27 +374,30 @@ class TcpConnection(
     private fun onEstablished(
         header: TcpHeader, segment: ByteArray, payloadOffset: Int, payloadLength: Int, now: Long,
     ): Boolean {
-        if (header.ackFlag) handleAck(header, now)
-
-        // 先收数据，再处理 FIN（FIN 之前的数据不能丢）。
-        if (payloadLength > 0) handleData(header, segment, payloadOffset, payloadLength, now)
-
-        if (header.fin) handleFin(header, payloadLength, now)
-
+        handleAck(header, now)
+        if (finished) return false
+        handlePayload(header, segment, payloadOffset, payloadLength, now)
         flushData(now)
         return !finished
     }
 
-    /** 处理数据段。 */
-    private fun handleData(
+    private fun handlePayload(
         header: TcpHeader, segment: ByteArray, payloadOffset: Int, payloadLength: Int, now: Long,
     ) {
-        val skip = Seq.minus(receiveBuffer.rcvNxt, header.seq).coerceIn(0, payloadLength)
-        val length = minOf(payloadLength - skip, receiveWindow() - Seq.minus(header.seq + skip, receiveBuffer.rcvNxt))
-        val advanced = receiveBuffer.receive(header.seq + skip, segment, payloadOffset + skip, length)
-        if (advanced > 0) deliverToApp()
-        // 无论有没有新数据都要回 ACK：乱序段要让对方知道我们期望的序号，重复段也要回应。
-        emitAck()
+        val known = receiveBuffer.rcvNxt
+        val window = receiveWindow()
+        val finInWindow = header.fin && Seq.inRange(header.seq + payloadLength, known, window)
+        if (payloadLength > 0 && !peerFinArrived) {
+            val skip = Seq.minus(known, header.seq).coerceIn(0, payloadLength)
+            val length = minOf(payloadLength - skip, window - Seq.minus(header.seq + skip, known))
+            val advanced = receiveBuffer.receive(header.seq + skip, segment, payloadOffset + skip, length, now)
+            if (advanced > 0) deliverToApp()
+        }
+        if (finInWindow && !peerFinArrived) {
+            handleFin(header, payloadLength, now)
+        } else if (header.fin || payloadLength > 0) {
+            emitAck()
+        }
     }
 
     /** 把接收缓冲里的连续数据取出来，放进等上层读取的队列。 */
@@ -543,6 +574,7 @@ class TcpConnection(
     /** 定时推进：超时重传、TIME_WAIT 到期。返回是否继续保留。 */
     fun onTimeout(nowMillis: Long): Boolean {
         if (finished) return false
+        receiveBuffer.expireOutOfOrder(nowMillis)
 
         if (state == TcpState.TIME_WAIT && nowMillis >= timeWaitUntilMillis) {
             end("TIME_WAIT 到期", nowMillis)
