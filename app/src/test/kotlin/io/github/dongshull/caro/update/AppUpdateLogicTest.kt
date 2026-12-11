@@ -41,13 +41,11 @@ class AppUpdateLogicTest {
         assertEquals(candidates[1].second, AppUpdateLogic.proxiedUrl(candidates[1].second))
 
         val check = AppUpdateLogic.checkCandidates()
-        assertEquals(5, check.size)
+        assertEquals(3, check.size)
         assertEquals(DownloadRoute.DIRECT, check[0].route)
         assertEquals(DownloadRoute.DIRECT, check[1].route)
-        assertEquals(DownloadRoute.PROXY, check[2].route)
-        assertEquals(DownloadRoute.PROXY, check[3].route)
-        assertEquals(DownloadRoute.GITEE, check[4].route)
-        assertTrue(check[4].url.endsWith("/raw/main/latest.json"))
+        assertEquals(DownloadRoute.GITEE, check[2].route)
+        assertTrue(check[2].url.endsWith("/raw/main/latest.json"))
     }
 
     @Test
@@ -232,7 +230,8 @@ class AppUpdateLogicTest {
         assertEquals("https://mirror.example.com", custom.proxyBase)
         assertEquals("https://gitee.com/MyGitee/my-releases/raw/main/latest.json", custom.giteeManifestUrl)
         val candidates = AppUpdateLogic.checkCandidates(custom)
-        assertTrue(candidates.any { it.url == "https://mirror.example.com/https://github.com/MyOrg/MyCarO/releases.atom" })
+        assertTrue(candidates.any { it.url == "https://github.com/MyOrg/MyCarO/releases.atom" })
+        assertTrue(candidates.none { it.route == DownloadRoute.PROXY })
 
         val fallback = AppUpdateLogic.parseChannelConfig(
             repo = "invalid-repo",

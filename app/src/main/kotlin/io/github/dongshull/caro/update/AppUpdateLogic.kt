@@ -174,26 +174,19 @@ internal object AppUpdateLogic {
     }
 
     /**
-     * 检查更新三级候选链路：
-     * 1. GitHub 原始 API / Atom；
-     * 2. https://ghfast.top 代理（优先 Atom，其次 API）；
-     * 3. Gitee 国内纯安装包镜像 `latest.json` 兜底。
+     * 检查更新走 GitHub API / Atom 直连，Gitee 镜像的 `latest.json` 兜底。
      */
     fun checkCandidates(
-        proxyBase: String = PROXY_BASE,
         giteeManifestUrl: String = GITEE_MANIFEST_URL,
         releasesApiUrl: String = RELEASES_API_URL,
         releasesAtomUrl: String = RELEASES_ATOM_URL,
     ): List<CheckCandidate> = listOf(
         CheckCandidate(DownloadRoute.DIRECT, releasesApiUrl, CheckFormat.JSON_API),
         CheckCandidate(DownloadRoute.DIRECT, releasesAtomUrl, CheckFormat.ATOM_FEED),
-        CheckCandidate(DownloadRoute.PROXY, proxiedUrl(releasesAtomUrl, proxyBase), CheckFormat.ATOM_FEED),
-        CheckCandidate(DownloadRoute.PROXY, proxiedUrl(releasesApiUrl, proxyBase), CheckFormat.JSON_API),
         CheckCandidate(DownloadRoute.GITEE, giteeManifestUrl, CheckFormat.GITEE_MANIFEST),
     )
 
     fun checkCandidates(config: ChannelConfig): List<CheckCandidate> = checkCandidates(
-        proxyBase = config.proxyBase,
         giteeManifestUrl = config.giteeManifestUrl,
         releasesApiUrl = config.releasesApiUrl,
         releasesAtomUrl = config.releasesAtomUrl,
@@ -306,7 +299,7 @@ internal object AppUpdateLogic {
     }
 
     /**
-     * 解析 GitHub `releases.atom` XML（当 api.github.com 直连不可达且经代理回退时使用）。
+     * 解析 GitHub `releases.atom` XML（当 api.github.com 直连不可达时使用）。
      * 按仓库固定发布规范拼接正式签名包 `CarO-<version>.apk` 与 `checksums.txt` 下载地址，并提取更新日志。
      */
     fun parseLatestReleaseAtom(atomXml: String, config: ChannelConfig = ChannelConfig()): ReleaseInfo? {
