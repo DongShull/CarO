@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.core.session
 
+import io.github.dongshull.caro.core.dmsdp.audio.CarAudioFocus
 import io.github.dongshull.caro.core.auth.PinPairingBudget
 import io.github.dongshull.caro.core.hisight.AccessUnitSink
 import io.github.dongshull.caro.core.hisight.HiSightInput
@@ -674,6 +675,24 @@ class WirelessReceiverSessionTest {
         ok.toWifiConnected()
         ok.layers.wifi.nearby.nextTickAtMillis = 6_000
         assertEquals(6_000L, ok.session.nextTickAtMillis)
+    }
+
+    @Test
+    fun directAudioFocusFailureClosesWirelessSession() {
+        val d = Driver()
+        d.toWifiConnected()
+        d.data(SessionChannel.CONTROL, "dmsdp?")
+        d.listening(SessionChannel.DMSDP_SESSION, 40101)
+        d.accepted(SessionChannel.DMSDP_SESSION)
+        d.layers.wifi.dmsdp.audioFocusFailure = IllegalStateException("焦点发送失败")
+
+        val outputs = d.session.sendAudioFocus(CarAudioFocus.LOST_TRANSIENT)
+        d.record(outputs)
+        assertTrue(d.session.isEnded)
+        assertIs<WirelessEndReason.Wired>(d.ended())
+        assertTrue(outputs.any { it is WirelessAction.RfcommClose })
+        assertIs<WirelessAction.StopWifiNetwork>(outputs[outputs.lastIndex - 1])
+        assertTrue(outputs.none { it is WirelessOutput.Common && it.output is SessionEvent.Ended })
     }
 
     @Test

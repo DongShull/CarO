@@ -553,53 +553,32 @@ class WirelessReceiverSession internal constructor(
     }
 
     /** 把车机的音频焦点变化告诉手机，规则同 [ReceiverSession.sendAudioFocus]；WiFi 阶段之前返回空列表。 */
-    fun sendAudioFocus(change: CarAudioFocus): List<WirelessOutput> {
-        if (ended) return emptyList()
-        val w = wired ?: return emptyList()
-        return w.sendAudioFocus(change).map { WirelessOutput.Common(it) }
-    }
+    fun sendAudioFocus(change: CarAudioFocus): List<WirelessOutput> =
+        routeWired(0) { it.sendAudioFocus(change) }
 
     /** 送一块车机麦克风声音，规则同 [ReceiverSession.sendMicAudio]；麦克风会话还没建立时返回空列表。 */
-    fun sendMicAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<WirelessOutput> {
-        if (ended) return emptyList()
-        val w = wired ?: return emptyList()
-        return w.sendMicAudio(data, offset, length, nowMillis).map { WirelessOutput.Common(it) }
-    }
+    fun sendMicAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<WirelessOutput> =
+        routeWired(nowMillis) { it.sendMicAudio(data, offset, length, nowMillis) }
 
     /** 把车机昼夜模式同步给 HiCar 手机，规则同 [ReceiverSession.sendDayNightMode]；WiFi 阶段之前返回空列表。 */
-    fun sendDayNightMode(night: Boolean): List<WirelessOutput> {
-        if (ended) return emptyList()
-        val w = wired ?: return emptyList()
-        return w.sendDayNightMode(night).map { WirelessOutput.Common(it) }
-    }
+    fun sendDayNightMode(night: Boolean): List<WirelessOutput> =
+        routeWired(0) { it.sendDayNightMode(night) }
 
     /** 向 HiCar 手机发送专用语音唤醒指令，规则同 [ReceiverSession.sendVoiceWakeup]；WiFi 阶段之前返回空列表。 */
-    fun sendVoiceWakeup(start: Boolean = true): List<WirelessOutput> {
-        if (ended) return emptyList()
-        val w = wired ?: return emptyList()
-        return w.sendVoiceWakeup(start).map { WirelessOutput.Common(it) }
-    }
+    fun sendVoiceWakeup(start: Boolean = true): List<WirelessOutput> =
+        routeWired(0) { it.sendVoiceWakeup(start) }
 
     /** 发送通用设备控制数据（如 HiCar 融合桌面通道）。 */
-    fun sendDeviceData(module: Long, type: Int, data: ByteArray): List<WirelessOutput> {
-        if (ended) return emptyList()
-        val w = wired ?: return emptyList()
-        return w.sendDeviceData(module, type, data).map { WirelessOutput.Common(it) }
-    }
+    fun sendDeviceData(module: Long, type: Int, data: ByteArray): List<WirelessOutput> =
+        routeWired(0) { it.sendDeviceData(module, type, data) }
 
     /** 请求 HiSight 投屏通道发送关键帧刷新与续流提示，规则同 [ReceiverSession.requestVideoRecovery]。 */
-    fun requestVideoRecovery(nowMillis: Long): List<WirelessOutput> {
-        if (ended) return emptyList()
-        val w = wired ?: return emptyList()
-        return w.requestVideoRecovery(nowMillis).map { WirelessOutput.Common(it) }
-    }
+    fun requestVideoRecovery(nowMillis: Long): List<WirelessOutput> =
+        routeWired(nowMillis) { it.requestVideoRecovery(nowMillis) }
 
     /** 拥塞/全景共存时的纯码率提示（bit/s，绝不改变分辨率），规则同 [ReceiverSession.requestVideoBitrate]。 */
-    fun requestVideoBitrate(bitrateBps: Int): List<WirelessOutput> {
-        if (ended) return emptyList()
-        val w = wired ?: return emptyList()
-        return w.requestVideoBitrate(bitrateBps).map { WirelessOutput.Common(it) }
-    }
+    fun requestVideoBitrate(bitrateBps: Int): List<WirelessOutput> =
+        routeWired(0) { it.requestVideoBitrate(bitrateBps) }
 
     // ---------------- 蓝牙控制通道 ----------------
 
@@ -965,6 +944,13 @@ class WirelessReceiverSession internal constructor(
     }
 
     // ---------------- WiFi 阶段（内嵌的有线编排器） ----------------
+
+    private inline fun routeWired(nowMillis: Long, block: (ReceiverSession) -> List<SessionOutput>): List<WirelessOutput> {
+        if (ended || wired == null) return emptyList()
+        val out = Out()
+        routeWired(nowMillis, out, block)
+        return out.list
+    }
 
     /**
      * 调内嵌的有线编排器，把它的输出转出去：控制监听开好（[SessionEvent.ControlListening]）不往外交，改为向手机要 MAC；
