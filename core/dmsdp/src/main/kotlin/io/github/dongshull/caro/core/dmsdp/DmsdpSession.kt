@@ -438,7 +438,7 @@ class DmsdpSession(
             throw MalformedMessageException("手机选择了不支持的加密方式")
         }
         val cseq = message.header(CSEQ)
-        if (cseq == null || !isAsciiDecimal(cseq)) throw MalformedMessageException("加密选择请求缺少有效 CSeq")
+        if (cseq == null || !isReplyCSeq(cseq)) throw MalformedMessageException("加密选择请求缺少有效 CSeq")
         val mode = when (message.header("UdpKA")) {
             null, "0" -> KeepAliveMode.TCP
             "1" -> KeepAliveMode.UDP
@@ -547,8 +547,10 @@ class DmsdpSession(
             return false
         }
         val cseq = message.header(CSEQ) ?: return false
-        return isAsciiDecimal(cseq) && message.contentLengthMatches() && !message.hasDuplicateHeaders()
+        return isReplyCSeq(cseq) && message.contentLengthMatches() && !message.hasDuplicateHeaders()
     }
+
+    private fun isReplyCSeq(cseq: String): Boolean = cseq.length in 1..9 && isAsciiDecimal(cseq)
 
     private fun onDeviceRecord(record: DeviceRecord, nowMillis: Long, out: Outputs) {
         val deviceData = record.type == DeviceMessageHandler.TYPE_DEVICE_DATA
