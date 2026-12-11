@@ -118,7 +118,7 @@ internal fun SettingsScreen(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .cockpitBackground()
+            .cockpitBackdrop()
             .systemBarsPadding()
             .imePadding(),
     ) {

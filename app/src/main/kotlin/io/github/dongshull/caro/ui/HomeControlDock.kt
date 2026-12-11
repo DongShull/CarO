@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -234,16 +235,16 @@ private fun QuickControlTile(
     val shape = RoundedCornerShape(Dimens.SubCardRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val targetBg = when {
-        !enabled -> Palette.Card
+        !enabled -> Color.Transparent
         active && positiveTone -> Palette.TilePositive
         active -> Palette.TileActive
-        else -> Palette.Card
+        else -> Color.Transparent
     }
     val targetBorder = when {
-        !enabled -> Palette.CardBorder
+        !enabled -> Color.Transparent
         active && positiveTone -> Palette.TilePositiveBorder
         active -> Palette.TileActiveBorder
-        else -> Palette.CardBorder
+        else -> Color.Transparent
     }
     val targetIconBg = when {
         !enabled -> Palette.CardElevated

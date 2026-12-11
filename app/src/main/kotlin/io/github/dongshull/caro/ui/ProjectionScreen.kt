@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -31,7 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -98,7 +96,7 @@ internal fun ProjectionScreen(
             Column(
                 modifier = Modifier
                     .widthIn(max = 440.dp)
-                    .cockpitGlass(pillShape, Color(0xFF192330), Color(0x406E9DBE), overlay = true)
+                    .cockpitGlass(pillShape, projection = true)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -120,7 +118,6 @@ internal fun ProjectionScreen(
                         },
                         wired = false,
                         diameter = 36.dp,
-                        accent = if (failed) Color(0xFFFFC879) else Color(0xFF91DCFF),
                     )
                     Text(
                         stringResource(
@@ -132,7 +129,7 @@ internal fun ProjectionScreen(
                             },
                         ),
                         style = UiType.topButton,
-                        color = Color(0xFFF3F4F6),
+                        color = Palette.Text,
                         modifier = Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
@@ -179,9 +176,7 @@ internal fun ProjectionScreen(
                     .align(Alignment.TopStart)
                     .safeDrawingPadding()
                     .padding(16.dp)
-                    .clip(warnShape)
-                    .background(Color(0xE6181B22))
-                    .border(1.dp, Color(0x66FFB340), warnShape)
+                    .cockpitGlass(warnShape, stateRim = Palette.WarnBorder, projection = true)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -191,11 +186,11 @@ internal fun ProjectionScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(Glyphs.Alert, contentDescription = null, tint = Color(0xFFFFB340), modifier = Modifier.size(18.dp))
+                Icon(Glyphs.Alert, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(18.dp))
                 Text(
                     stringResource(R.string.projection_decoder_problem, problem),
                     style = UiType.hint,
-                    color = Color(0xFFF3F4F6),
+                    color = Palette.Text,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 ActionButton(

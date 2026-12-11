@@ -70,6 +70,8 @@ internal object Palette {
     /** 页面底色：深邃碳黑石墨 / 柔和陶瓷浅灰。 */
     val Background get() = pick(0xFF0E1219, 0xFFEAF0F5)
 
+    val Glass get() = if (dark) DarkGlass else LightGlass
+
     /** 设置页全高左侧导航栏底色。 */
     val RailBackground get() = pick(0xFF101319, 0xFFF8F9FC)
 
@@ -94,10 +96,10 @@ internal object Palette {
     val Text get() = pick(0xFFF3F4F6, 0xFF111318)
 
     /** 比正文淡一档、仍清晰可读的说明文字。 */
-    val Text2 get() = pick(0xFFA1A7B3, 0xFF4F5665)
+    val Text2 get() = pick(0xFFB1BACB, 0xFF4F5665)
 
     /** 次要文字：摘要、提示、页脚（U6：满足 WCAG AA ≥4.5:1 车机日间可读对比度）。 */
-    val Muted get() = pick(0xFF8E96A6, 0xFF5C6473)
+    val Muted get() = pick(0xFFAEB8CA, 0xFF5C6473)
 
     /** 品牌强调蓝（克制使用：主操作、开关开启、当前图标高亮）。 */
     val Accent get() = pick(0xFF91DCFF, 0xFF005E91)
@@ -107,12 +109,12 @@ internal object Palette {
     val TintBorder get() = if (dark) Color(0x5091DCFF) else Color(0x33005E91)
 
     /** 要用户注意的：缺东西、出错、需要重开才生效。 */
-    val Warn get() = pick(0xFFFFC879, 0xFF8A4C00)
+    val Warn get() = pick(0xFFFFC879, 0xFF804500)
     val WarnBackground get() = if (dark) Color(0x18FFB340) else Color(0xFFFFF7E6)
     val WarnBorder get() = if (dark) Color(0x45FFB340) else Color(0x45D9820B)
 
     /** 好的状态（开着、已连上、投屏中；U6：浅色加深满足 WCAG AA）。 */
-    val Positive get() = pick(0xFF30D158, 0xFF0F7D3E)
+    val Positive get() = pick(0xFF30D158, 0xFF0C6C35)
     val OnPositive get() = pick(0xFF0B0D11, 0xFFFFFFFF)
     val PositiveBackground get() = if (dark) Color(0x1C30D158) else Color(0x160F7D3E)
     val PositiveBorder get() = if (dark) Color(0x3830D158) else Color(0x330F7D3E)
@@ -161,6 +163,59 @@ internal object Palette {
     /** 遥控器 / 方向键焦点高光框（触屏模式下不触发，仅非触屏焦点导航时显示）。 */
     val FocusRing get() = if (dark) Color(0xFFF8FAFC) else Color(0xFF007AFF)
 }
+
+/** The glass colors carry their opacity so each layer composites over the one below it. */
+internal data class CockpitGlassColors(
+    val ambient: Color,
+    val body: Color,
+    val projectionBody: Color,
+    val depth: List<Pair<Float, Color>>,
+    val reflection: List<Pair<Float, Color>>,
+    val rim: List<Pair<Float, Color>>,
+    val stateTintAlpha: Float = 0.32f,
+)
+
+private val DarkGlass = CockpitGlassColors(
+    ambient = Color(0xFF24354C),
+    body = Color(0xAA101B2A),
+    projectionBody = Color(0xF0101B2A),
+    depth = listOf(
+        0f to Color(0x187592B2),
+        0.42f to Color(0x007592B2),
+        1f to Color(0x40050811),
+    ),
+    reflection = listOf(
+        0f to Color(0x1CFFFFFF),
+        0.36f to Color(0x09E0EDFF),
+        1f to Color(0x00E0EDFF),
+    ),
+    rim = listOf(
+        0f to Color(0x55EDF7FF),
+        0.48f to Color(0x1EABD0FF),
+        1f to Color(0x32AEC8EB),
+    ),
+)
+
+private val LightGlass = CockpitGlassColors(
+    ambient = Color(0xFFCDDEF2),
+    body = Color(0xCCF8FCFF),
+    projectionBody = Color(0xF4F8FCFF),
+    depth = listOf(
+        0f to Color(0x40FFFFFF),
+        0.46f to Color(0x00FFFFFF),
+        1f to Color(0x186789B5),
+    ),
+    reflection = listOf(
+        0f to Color(0xA6FFFFFF),
+        0.36f to Color(0x36FFFFFF),
+        1f to Color(0x00FFFFFF),
+    ),
+    rim = listOf(
+        0f to Color(0xFFFFFFFF),
+        0.48f to Color(0x50738EAF),
+        1f to Color(0x48738EAF),
+    ),
+)
 
 /** 干净的哑光座舱底色，不做花哨渐变。 */
 internal fun Modifier.cockpitBackground(): Modifier = background(Palette.Background)
@@ -229,7 +284,7 @@ private val DarkColorScheme = darkColorScheme(
     surface = Color(0xFF1A222E),
     onSurface = Color(0xFFF3F4F6),
     surfaceVariant = Color(0xFF232732),
-    onSurfaceVariant = Color(0xFFA1A7B3),
+    onSurfaceVariant = Color(0xFFB1BACB),
     surfaceContainerLowest = Color(0xFF0B0D11),
     surfaceContainerLow = Color(0xFF101319),
     surfaceContainer = Color(0xFF161922),

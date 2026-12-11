@@ -304,7 +304,7 @@ internal fun CardBox(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(radius)
-    val styled = if (glass) modifier.cockpitGlass(shape, color, border) else {
+    val styled = if (glass) modifier.cockpitGlass(shape) else {
         modifier.clip(shape).background(color).topEdgeSheen(radius).border(1.dp, border, shape)
     }
     Column(

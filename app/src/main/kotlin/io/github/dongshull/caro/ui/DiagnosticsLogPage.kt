@@ -437,9 +437,7 @@ internal fun DiagnosticsLogPage(modifier: Modifier = Modifier) {
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .clip(boxShape)
-                .background(Palette.SegmentBackground)
-                .border(1.dp, Palette.Divider, boxShape)
+                .cockpitGlass(boxShape)
                 .dpadFocusRing(boxShape)
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown || visibleEntries.isEmpty()) return@onPreviewKeyEvent false

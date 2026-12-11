@@ -91,12 +91,12 @@ internal fun VersionUpdateCard(
     val targetBg = when {
         positive -> Palette.TilePositive
         highlighted -> Palette.TileActive
-        else -> Palette.CardElevated
+        else -> Color.Transparent
     }
     val targetBorder = when {
         positive -> Palette.TilePositiveBorder
         highlighted -> Palette.TileActiveBorder
-        else -> Palette.CardBorder
+        else -> Color.Transparent
     }
     val bg by animateColorAsState(targetBg, tween(160), label = "ver_card_bg")
     val border by animateColorAsState(targetBorder, tween(160), label = "ver_card_border")
@@ -108,7 +108,6 @@ internal fun VersionUpdateCard(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .pressScale(interactionSource, pressedScale = 0.975f)
-            .clip(shape)
             .cockpitGlass(shape, bg, border)
             .dpadFocusRing(shape)
             .clickable(
@@ -736,8 +735,7 @@ private fun OfflineVersionCard(
     Column(
         modifier
             .fillMaxWidth()
-            .clip(shape)
-            .cockpitGlass(shape, Palette.CardElevated, Palette.CardBorder)
+            .cockpitGlass(shape)
             .padding(horizontal = 13.dp, vertical = if (compact) 10.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {

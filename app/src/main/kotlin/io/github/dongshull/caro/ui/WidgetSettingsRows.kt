@@ -157,10 +157,7 @@ internal fun SettingsGroup(title: String, modifier: Modifier = Modifier, content
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(Dimens.CardRadius))
-                .background(Palette.Card)
-                .topEdgeSheen(Dimens.CardRadius)
-                .border(1.dp, Palette.CardBorder, RoundedCornerShape(Dimens.CardRadius))
+                .cockpitGlass(RoundedCornerShape(Dimens.CardRadius))
                 .hideFirstDivider(),
             content = content,
         )
