@@ -75,16 +75,35 @@ class LocalAdb(
     fun shell(command: String, readTimeoutMillis: Int, stdin: ByteArray?): String? {
         require(readTimeoutMillis in 1..MAX_COMMAND_TIMEOUT_MS)
         if (cancelled.get()) return null
-        if (socket?.isClosed != false && connect(mayAsk = false) != Access.READY) return null
-        val activeSocket = socket ?: return null
+        val reusedSocket = socket?.isClosed == false
+        if (!reusedSocket && connect(mayAsk = false) != Access.READY) return null
+        val firstAttempt = executeShell(command, readTimeoutMillis, stdin, allowStaleRetry = reusedSocket)
+        if (!firstAttempt.retryStale) return firstAttempt.output
+        if (cancelled.get() || connect(mayAsk = false) != Access.READY) return null
+        return executeShell(command, readTimeoutMillis, stdin, allowStaleRetry = false).output
+    }
+
+    private class ShellAttempt(val output: String?, val retryStale: Boolean)
+
+    private fun executeShell(
+        command: String,
+        readTimeoutMillis: Int,
+        stdin: ByteArray?,
+        allowStaleRetry: Boolean,
+    ): ShellAttempt {
+        val activeSocket = socket ?: return ShellAttempt(null, retryStale = false)
         val done = AtomicBoolean(false)
+        val deadlineTriggered = AtomicBoolean(false)
         val deadlineNanos = System.nanoTime() + readTimeoutMillis * 1_000_000L
         // Socket read timeout alone resets on every packet; an independent deadline also bounds slow drips.
         val deadlineTask = shellDeadlines.schedule({
             if (done.compareAndSet(false, true)) {
+                deadlineTriggered.set(true)
                 runCatching { activeSocket.close() }
             }
         }, readTimeoutMillis.toLong(), TimeUnit.MILLISECONDS)
+        var streamAccepted = false
+        var limitExceeded = false
         return try {
             activeSocket.soTimeout = readTimeoutMillis
             val local = nextStreamId++
@@ -95,13 +114,17 @@ class LocalAdb(
             var packets = 0
             val outputBytes = ByteArrayOutputStream()
             while (!finished) {
-                if (++packets > MAX_SHELL_PACKETS) throw IOException("ADB shell packet limit exceeded")
+                if (++packets > MAX_SHELL_PACKETS) {
+                    limitExceeded = true
+                    throw IOException("ADB shell packet limit exceeded")
+                }
                 val remainingMillis = (deadlineNanos - System.nanoTime()) / 1_000_000L
                 if (remainingMillis <= 0L) throw SocketTimeoutException("ADB shell deadline")
                 activeSocket.soTimeout = remainingMillis.toInt().coerceAtLeast(1)
                 val packet = receive()
                 when {
                     packet.command == AdbPacket.OKAY && packet.arg1 == local -> {
+                        streamAccepted = true
                         remote = packet.arg0
                         if (stdin != null && !stdinSent) {
                             stdinSent = true
@@ -109,13 +132,16 @@ class LocalAdb(
                         }
                     }
                     packet.command == AdbPacket.WRTE && packet.arg1 == local -> {
+                        streamAccepted = true
                         if (packet.payload.size > MAX_SHELL_OUTPUT_BYTES - outputBytes.size()) {
+                            limitExceeded = true
                             throw IOException("ADB shell output exceeded $MAX_SHELL_OUTPUT_BYTES bytes")
                         }
                         outputBytes.write(packet.payload)
                         send(AdbPacket(AdbPacket.OKAY, local, packet.arg0, ByteArray(0)))
                     }
                     packet.command == AdbPacket.CLSE && packet.arg1 == local -> {
+                        streamAccepted = true
                         if (remote != 0) send(AdbPacket(AdbPacket.CLSE, local, remote, ByteArray(0)))
                         finished = true
                     }
@@ -125,10 +151,15 @@ class LocalAdb(
                 }
             }
             done.set(true)
-            outputBytes.toString("UTF-8").trim().also { activeSocket.soTimeout = READ_TIMEOUT_MS }
-        } catch (_: IOException) {
+            val text = outputBytes.toString("UTF-8").trim().also { activeSocket.soTimeout = READ_TIMEOUT_MS }
+            ShellAttempt(text, retryStale = false)
+        } catch (error: IOException) {
             closeQuietly()
-            null
+            // Reconnect and retry once only when a reused socket failed before OPEN was accepted
+            // (e.g. adbd restarted or closed an idle connection); never re-run a started command.
+            val timedOut = error is SocketTimeoutException || deadlineTriggered.get()
+            val retry = allowStaleRetry && !streamAccepted && !timedOut && !limitExceeded && !cancelled.get()
+            ShellAttempt(null, retryStale = retry)
         } finally {
             done.set(true)
             deadlineTask.cancel(false)
@@ -139,17 +170,38 @@ class LocalAdb(
     @Synchronized
     fun openShell(command: String): InteractiveShell? {
         if (cancelled.get()) return null
-        if (socket?.isClosed != false && connect(mayAsk = false) != Access.READY) return null
+        val reusedSocket = socket?.isClosed == false
+        if (!reusedSocket && connect(mayAsk = false) != Access.READY) return null
+        val firstAttempt = executeOpenShell(command, allowStaleRetry = reusedSocket)
+        if (!firstAttempt.retryStale) return firstAttempt.shell
+        if (cancelled.get() || connect(mayAsk = false) != Access.READY) return null
+        return executeOpenShell(command, allowStaleRetry = false).shell
+    }
+
+    private class OpenShellAttempt(val shell: InteractiveShell?, val retryStale: Boolean)
+
+    private fun executeOpenShell(command: String, allowStaleRetry: Boolean): OpenShellAttempt {
         return try {
             val local = nextStreamId++
             send(AdbPacket(AdbPacket.OPEN, local, 0, "shell:$command\u0000".toByteArray()))
             val reply = receive()
-            if (reply.command != AdbPacket.OKAY || reply.arg1 != local) throw IOException("interactive open rejected")
-            InteractiveShell(local, reply.arg0, ::send, ::receive,
-                { timeout -> socket?.soTimeout = timeout }, ::closeQuietly)
-        } catch (_: IOException) {
+            if (reply.command != AdbPacket.OKAY || reply.arg1 != local) {
+                closeQuietly()
+                return OpenShellAttempt(null, retryStale = false)
+            }
+            val interactive = InteractiveShell(
+                local,
+                reply.arg0,
+                ::send,
+                ::receive,
+                { timeout -> socket?.soTimeout = timeout },
+                ::closeQuietly,
+            )
+            OpenShellAttempt(interactive, retryStale = false)
+        } catch (error: IOException) {
             closeQuietly()
-            null
+            val retry = allowStaleRetry && error !is SocketTimeoutException && !cancelled.get()
+            OpenShellAttempt(null, retryStale = retry)
         }
     }
 
