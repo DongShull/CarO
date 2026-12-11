@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -1289,7 +1290,7 @@ private fun SuspensionBridgeCanvas(
                     color = labelBackdrop,
                     topLeft = Offset(labelX - padH, labelY - padV),
                     size = Size(labelLayout.size.width + padH * 2f, labelLayout.size.height + padV * 2f),
-                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                    cornerRadius = CornerRadius(Dimens.RadiusXs.toPx(), Dimens.RadiusXs.toPx()),
                 )
                 drawText(
                     textLayoutResult = labelLayout,
@@ -1365,13 +1366,7 @@ private fun DrawScope.drawTowerLamp(
         TowerLampMode.ACTIVE_ACCENT -> Triple(accentColor, accentColor, 0.55f)
         TowerLampMode.DONE_POSITIVE -> Triple(positiveColor, positiveColor, 0.50f)
         TowerLampMode.BLINK_ACCENT -> {
-            val blended = Color(
-                red = faintColor.red + (accentColor.red - faintColor.red) * blink,
-                green = faintColor.green + (accentColor.green - faintColor.green) * blink,
-                blue = faintColor.blue + (accentColor.blue - faintColor.blue) * blink,
-                alpha = 1f,
-            )
-            Triple(blended, accentColor, 0.62f * blink)
+            Triple(lerp(faintColor, accentColor, blink), accentColor, 0.62f * blink)
         }
         TowerLampMode.WARN_AMBER_BLINK -> {
             val intensity = 0.35f + 0.65f * blink
