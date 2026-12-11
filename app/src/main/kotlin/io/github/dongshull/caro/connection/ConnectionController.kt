@@ -139,6 +139,7 @@ class ConnectionController(context: Context) {
 
     /** 用户要求连接（从开始到停止，含等拔线重插）。 */
     private var connectionWanted = false
+    private var usbPairingArmed = false
 
     /** 用户在手机插着时点了「停止」：界面回到前台时不再自动开始（见 [startIfPlugged]）。只在 [handler] 线程上读写。 */
     private var stoppedWhilePlugged = false
@@ -163,7 +164,7 @@ class ConnectionController(context: Context) {
             return@post
         }
         stoppedWhilePlugged = false
-        onStartRequest(StartTrigger.BUTTON)
+        onStartRequest(StartTrigger.BUTTON, armPairing = userInitiated)
     }
 
     /** 应用被「设备接入」拉起（插线）。手机重新枚举也会走到这里，按 [StartPolicy] 忽略。 */
@@ -211,6 +212,7 @@ class ConnectionController(context: Context) {
     fun retryNow() = post {
         ManualStopGuard.clearUserStopped(app, "手动重试有线连接")
         if (attempt != null) return@post
+        usbPairingArmed = true
         gate.disarm()
         connectionWanted = true
         beginAttempt()
@@ -218,6 +220,7 @@ class ConnectionController(context: Context) {
 
     /** 首页「停止」：本次连接按顺序收尾。[userInitiated]=true 时置位持久化手动停止抑制。 */
     fun stop(userInitiated: Boolean = true) = post {
+        usbPairingArmed = false
         connectionWanted = false
         // 手机还插着时用户点了停止：这次插入不再自动开始，拔下重插（或点开始）再说。
         stoppedWhilePlugged = phonePresent()
@@ -251,6 +254,7 @@ class ConnectionController(context: Context) {
             block(Notice.TrustStoreUnavailable(e.message ?: e.javaClass.simpleName))
             return@post
         }
+        usbPairingArmed = true
         gate.disarm()
         connectionWanted = true
         beginAttempt()
@@ -345,9 +349,10 @@ class ConnectionController(context: Context) {
 
     // ---------------------------------------------------------------- 开始
 
-    private fun onStartRequest(trigger: StartTrigger) {
+    private fun onStartRequest(trigger: StartTrigger, armPairing: Boolean = false) {
         val decision = StartPolicy.decide(trigger, connectionWanted || attempt != null, gateOpen())
         Log.i(TAG, "开始请求（$trigger）：$decision")
+        if (decision != StartDecision.IGNORE) usbPairingArmed = armPairing
         when (decision) {
             StartDecision.IGNORE -> Unit
             StartDecision.START -> {
@@ -369,6 +374,8 @@ class ConnectionController(context: Context) {
 
     private fun beginAttempt() {
         if (attempt != null) return
+        val armPairing = usbPairingArmed
+        usbPairingArmed = false
         val identity = when (val loaded = IdentityLoader.load(app)) {
             is IdentityLoader.Result.Loaded -> loaded.assets
             IdentityLoader.Result.Missing -> return block(Notice.IdentityMissing)
@@ -430,6 +437,7 @@ class ConnectionController(context: Context) {
                 mediaKeyInput = MediaKeyPreferences(app).anyEnabled,
                 audio = audio,
                 mic = mic,
+                usbPairingArmed = armPairing,
             )
         } catch (e: IllegalArgumentException) {
             return block(Notice.StartFailed("配置不合法：${e.message}"))

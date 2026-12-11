@@ -276,7 +276,7 @@ class RealLayersFlowTest {
 
     @Test
     fun realAuthLayerAnswersWithIdentityFromAssets() {
-        val config = Synthetic.config()
+        val config = Synthetic.config(usbPairingArmed = true)
         val auth = ProductionLayers(config).auth()
         val handshake = """{"version":"X","oper_type":1,"data":"{\"deviceId\":\"${"F".repeat(64)}\",\"has_pin\":true,\"usb_connection\":true}"}"""
         val out = auth.feed(handshake.bytes(), 0, handshake.bytes().size)

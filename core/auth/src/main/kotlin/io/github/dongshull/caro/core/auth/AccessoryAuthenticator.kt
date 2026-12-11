@@ -43,6 +43,7 @@ class AccessoryAuthConfig(
     pin: String?,
     val allowBind: Boolean = pin != null,
     val allowAuthenticate: Boolean = true,
+    internal val pinBudget: PinPairingBudget? = null,
 ) {
     private val pinBytes: ByteArray? = pin?.toByteArray(Charsets.US_ASCII)
 
@@ -122,6 +123,11 @@ sealed class AuthFailure {
     /** 手机要求免码回连，但本机没有它的长期信任记录。 */
     object NotTrusted : AuthFailure() {
         override fun toString(): String = "NotTrusted"
+    }
+
+    /** 配对码已过期或尝试次数用尽，调用方需要提供新码。 */
+    object PairingPinUnavailable : AuthFailure() {
+        override fun toString(): String = "PairingPinUnavailable"
     }
 
     /** 握手声明的连接方式（`usb_connection`）和本会话的配置不一致：有线会话收到无线握手，或反过来。 */

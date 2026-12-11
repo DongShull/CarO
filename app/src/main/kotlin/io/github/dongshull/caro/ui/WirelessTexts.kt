@@ -130,6 +130,7 @@ private fun wirelessEndText(reason: WirelessEndReason, direct: Boolean): String 
     is WirelessEndReason.Wired -> reason.toString()
     is WirelessEndReason.AuthFailed -> when (reason.failure) {
         is AuthFailure.ConnectionClosed -> stringResource(R.string.wireless_end_auth_closed)
+        AuthFailure.PairingPinUnavailable -> stringResource(R.string.end_pairing_pin_unavailable)
         AuthFailure.NotTrusted -> stringResource(R.string.wireless_end_not_trusted)
         else -> stringResource(R.string.wireless_end_auth_failed, reason.failure.toString())
     }

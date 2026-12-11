@@ -137,6 +137,7 @@ internal class DesktopApp(private val options: DesktopOptions, private val out: 
                 trustStore = trustStore,
                 controlBindHost = options.bindIp,
                 controlLocalFilter = options.localFilter,
+                usbPairingArmed = options.usbPairingArmed,
             )
         } catch (e: IllegalArgumentException) {
             throw StartupFailure("配置不合法：${e.message}")

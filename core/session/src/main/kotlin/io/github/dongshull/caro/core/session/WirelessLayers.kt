@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.core.session
 
+import io.github.dongshull.caro.core.auth.PinPairingBudget
 import io.github.dongshull.caro.core.auth.AccessoryAuthenticatorFactory
 import io.github.dongshull.caro.core.auth.HiCarAuthSession
 import io.github.dongshull.caro.core.auth.KotlinAccessoryAuthenticator
@@ -24,7 +25,7 @@ internal interface WirelessLayers {
     fun bluetoothNearby(initiator: Boolean): BluetoothNearbyLayer
 
     /** 手机连上认证子通道时创建；[pinCode] 是二维码和屏幕上的连接码。 */
-    fun auth(pinCode: String): AuthLayer
+    fun auth(pinCode: String, pinBudget: PinPairingBudget): AuthLayer
 
     /** WiFi 阶段内嵌的有线编排器用的各层；[config] 是按车机 WiFi 地址建的配置。 */
     fun wifiPhase(config: ReceiverConfig): Layers
@@ -92,10 +93,10 @@ internal class ProductionWirelessLayers(
         ),
     )
 
-    override fun auth(pinCode: String): AuthLayer {
+    override fun auth(pinCode: String, pinBudget: PinPairingBudget): AuthLayer {
         val factory = AccessoryAuthenticatorFactory { KotlinAccessoryAuthenticator(it, config.trustStore, config.random) }
         val info = config.authDeviceInfo()
-        val session = HiCarAuthSession(config.authConfig(pinCode), factory, config.random) { info }
+        val session = HiCarAuthSession(config.authConfig(pinCode, pinBudget), factory, config.random) { info }
         return object : AuthLayer {
             override fun feed(data: ByteArray, offset: Int, length: Int) = session.feed(data, offset, length)
             override fun onConnectionClosed() = session.onConnectionClosed()

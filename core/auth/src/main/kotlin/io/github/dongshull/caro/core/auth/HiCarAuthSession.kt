@@ -20,7 +20,7 @@ import java.security.SecureRandom
  * 消息格式：
  * - 手机 → 车机 `oper_type=1` 设备握手：`data` 是 JSON 字符串，内含 `deviceId`、`has_pin`、`usb_connection` 等；
  * - 车机 → 手机 `oper_type=1` 应答：`version, discover_type, oper_type, data` + `usb_connection`；
- *   有线首次配对再加 `pin_code`（6 位数字字符串），无线不带（手机从二维码或用户输入拿到连接码）；
+ *   用户主动开启的有线首次配对再加 `pin_code`（6 位数字字符串），无线不带（手机从二维码或用户输入拿到连接码）；
  *   `data` 是车机信息（值全是字符串）的 JSON 文本；
  * - 双向 `oper_type=3`：`data` 是一条认证库消息（HiChain JSON）的文本，交给 [AccessoryAuthenticator]。
  *
@@ -52,9 +52,6 @@ class HiCarAuthSession(
 
     /** 这条连接上收到的设备握手次数（含重发）。 */
     private var handshakes = 0
-
-    /** 配置没给连接码时第一次生成的连接码：重发握手时沿用，免得屏幕上显示的码变了。 */
-    private var generatedPin: String? = null
 
     var isFinished: Boolean = false
         private set
@@ -131,9 +128,13 @@ class HiCarAuthSession(
             isFinished = true
             return listOfNotNull(repeat, HiCarAuthAction.Note("手机握手：$flags"), HiCarAuthAction.Failed(AuthFailure.UnsupportedConnection))
         }
-        val pin = if (hasPin) config.pin ?: (generatedPin ?: PinCodes.random(random).also { generatedPin = it }) else null
+        val pin = if (hasPin) config.pinBudget.pin(random) else null
+        if (hasPin && pin == null) return listOfNotNull(repeat, pinUnavailable())
         val auth = authenticators.create(
-            AccessoryAuthConfig(config.service, config.selfAuthId, deviceId, pin, allowBind = hasPin, allowAuthenticate = !hasPin)
+            AccessoryAuthConfig(
+                config.service, config.selfAuthId, deviceId, pin,
+                allowBind = hasPin, allowAuthenticate = !hasPin, pinBudget = config.pinBudget,
+            )
         )
         val note = HiCarAuthAction.Note("手机握手：$flags；本机有这台手机的配对记录=${auth.peerTrusted}")
         if (!hasPin && !auth.peerTrusted) {
@@ -148,7 +149,7 @@ class HiCarAuthSession(
         val response = StringBuilder(envelopeHead(OPER_HANDSHAKE, info))
             .append(",\"usb_connection\":").append(config.usbConnection)
         // 无线时手机已经从二维码或用户输入拿到连接码，车机不下发。
-        if (pin != null && config.usbConnection) response.append(",\"pin_code\":").append(CompactJson.quote(pin))
+        if (pin != null && config.usbConnection && config.usbPairingArmed) response.append(",\"pin_code\":").append(CompactJson.quote(pin))
         response.append('}')
         return listOfNotNull(
             repeat,
@@ -161,6 +162,8 @@ class HiCarAuthSession(
     private fun onHiChain(data: String): List<HiCarAuthAction> {
         val auth = authenticator ?: throw MalformedMessageException("设备握手之前收到认证数据")
         hiChainSeen = true
+        val pairing = mode == AuthMode.PIN_PAIRING
+        if (pairing && !config.pinBudget.isAvailable()) return listOf(pinUnavailable())
         val received = messageCode(data)
         val replies = ArrayList<String>(1)
         val actions = ArrayList<HiCarAuthAction>()
@@ -180,13 +183,19 @@ class HiCarAuthSession(
                 }
                 is AccessoryAction.Failed -> {
                     isFinished = true
-                    actions += HiCarAuthAction.Failed(action.failure)
+                    actions += if (pairing && !config.pinBudget.isAvailable()) pinUnavailable()
+                        else HiCarAuthAction.Failed(action.failure)
                 }
             }
         }
         val answer = if (replies.isEmpty()) "不回" else "回 ${replies.joinToString("、")}"
         actions.add(0, HiCarAuthAction.Note("认证库消息：收到 $received，$answer"))
         return actions
+    }
+
+    private fun pinUnavailable(): HiCarAuthAction.Failed {
+        isFinished = true
+        return HiCarAuthAction.Failed(AuthFailure.PairingPinUnavailable)
     }
 
     /** 认证库消息的消息码（诊断用）；解析不了不在这里报错，交给认证器按原样处理。 */
@@ -231,7 +240,7 @@ class HiCarAuthConfig(
     /** 车机应答外层 `version` 字段的取值。协议常量，不在本模块写死，由调用方提供。 */
     val envelopeVersion: String,
     /**
-     * 首次配对用的 6 位连接码；为 null 时会话在需要时自己随机生成（只限有线：车机在握手应答里把它发给手机）。
+     * 首次配对用的 6 位连接码；为 null 时会话在需要时自己随机生成（只限有线）。
      * 无线时必须给出：就是二维码里、屏幕上显示的那一个。
      */
     val pin: String? = null,
@@ -240,6 +249,10 @@ class HiCarAuthConfig(
      * 应答里 `usb_connection` 为 false、不带 `pin_code`，手机的握手也必须声明 `usb_connection=false`。
      */
     val usbConnection: Boolean = true,
+    /** 只有用户主动开启有线配对时才允许把连接码发给手机。 */
+    val usbPairingArmed: Boolean = false,
+    /** 同一个连接码跨连接使用时，调用方必须传同一个预算。 */
+    val pinBudget: PinPairingBudget = PinPairingBudget(pin),
 ) {
     init {
         AccessoryAuthConfig.requireAuthId(selfAuthId, "selfAuthId")

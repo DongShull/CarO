@@ -291,7 +291,14 @@ class KotlinAccessoryAuthenticator(
 
     private fun process(parsed: Parsed): String = when (parsed) {
         is Parsed.PakeStart -> pake!!.startResponse(parsed.request)
-        is Parsed.PakeEnd -> pake!!.endResponse(parsed.request).also { sessionKey = pake!!.serviceKey.copyOf() }
+        is Parsed.PakeEnd -> {
+            val server = pake!!
+            val budget = config.pinBudget
+            val response = if (budget == null) server.endResponse(parsed.request)
+                else budget.verify { server.endResponse(parsed.request) }
+            sessionKey = server.serviceKey.copyOf()
+            response
+        }
         is Parsed.Exchange -> exchange(parsed.request)
         is Parsed.StsStart -> sts!!.startResponse(parsed.request)
         is Parsed.StsEnd -> sts!!.endResponse(parsed.request).also { sessionKey = sts!!.serviceKey.copyOf() }

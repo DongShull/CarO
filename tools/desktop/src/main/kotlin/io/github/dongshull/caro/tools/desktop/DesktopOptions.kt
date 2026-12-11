@@ -17,6 +17,7 @@ internal class DesktopOptions(
     val port: Int,
     val bindIp: String,
     val localFilter: Boolean,
+    val usbPairingArmed: Boolean,
     val bluetooth: String,
     val width: Int,
     val height: Int,
@@ -52,13 +53,14 @@ internal class DesktopOptions(
             |  --bitrate <bit/s>        声明目标码率，默认不声明
             |  --bind-ip <IPv4>         控制监听绑定的地址，默认 0.0.0.0（只接受连到 --ip 的连接）
             |  --local-filter on|off    通配监听时是否只接受连到 --ip 的连接，默认 on；筛选误判时可以关掉
+            |  --usb-pairing on|off    用户允许本次有线首次配对并向手机发送连接码，默认 off
             |  --duration <秒>          运行这么久后自动结束，默认一直运行到会话结束或 Ctrl-C
             |  -h, --help               显示本说明
             """.trimMargin()
 
         private val FLAGS = setOf(
             "identity", "trust-dir", "ip", "port", "bt", "video-out", "carinfo-out",
-            "width", "height", "fps", "dpi", "density", "gop", "bitrate", "bind-ip", "local-filter", "duration",
+            "width", "height", "fps", "dpi", "density", "gop", "bitrate", "bind-ip", "local-filter", "usb-pairing", "duration",
         )
 
         /** 支持 `--名字 值` 和 `--名字=值` 两种写法。 */
@@ -108,6 +110,11 @@ internal class DesktopOptions(
                 "off" -> false
                 else -> throw UsageException("--local-filter 只能是 on 或 off：$raw")
             }
+            val usbPairingArmed = when (val raw = values["usb-pairing"] ?: "off") {
+                "on" -> true
+                "off" -> false
+                else -> throw UsageException("--usb-pairing 只能是 on 或 off：$raw")
+            }
             val duration = values["duration"]?.let { raw ->
                 raw.toLongOrNull()?.takeIf { it > 0 } ?: throw UsageException("--duration 必须是正整数秒：$raw")
             }
@@ -118,6 +125,7 @@ internal class DesktopOptions(
                 port = int("port", null, 1..65535)!!,
                 bindIp = values["bind-ip"] ?: "0.0.0.0",
                 localFilter = localFilter,
+                usbPairingArmed = usbPairingArmed,
                 bluetooth = text("bt"),
                 width = int("width", 1280, 1..8192)!!,
                 height = int("height", 720, 1..8192)!!,

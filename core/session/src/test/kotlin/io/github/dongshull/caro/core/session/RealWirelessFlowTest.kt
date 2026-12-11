@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.core.session
 
+import io.github.dongshull.caro.core.auth.PinPairingBudget
 import io.github.dongshull.caro.core.common.hexToBytes
 
 import io.github.dongshull.caro.core.common.ByteReader
@@ -90,7 +91,7 @@ class RealWirelessFlowTest {
         val fake = FakeWirelessLayers()
 
         override fun bluetoothNearby(initiator: Boolean) = real.bluetoothNearby(initiator)
-        override fun auth(pinCode: String) = fake.auth(pinCode)
+        override fun auth(pinCode: String, pinBudget: PinPairingBudget) = fake.auth(pinCode, pinBudget)
         override fun wifiPhase(config: ReceiverConfig): Layers = object : Layers by fake.wifi {
             override fun nearby() = WifiPhaseLayers(config).nearby()
         }

@@ -136,6 +136,7 @@ private fun sessionEndText(reason: EndReason): String = when (reason) {
     EndReason.ControlHandshakeTimeout -> stringResource(R.string.end_session_handshake_timeout)
     is EndReason.AuthFailed -> when (reason.failure) {
         is AuthFailure.ConnectionClosed -> stringResource(R.string.end_session_auth_closed)
+        AuthFailure.PairingPinUnavailable -> stringResource(R.string.end_pairing_pin_unavailable)
         AuthFailure.NotTrusted -> stringResource(R.string.end_session_not_trusted)
         else -> stringResource(R.string.end_session_auth_failed, reason.failure.toString())
     }

@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.core.session
 
 import io.github.dongshull.caro.core.auth.HiCarAuthConfig
+import io.github.dongshull.caro.core.auth.PinPairingBudget
 import io.github.dongshull.caro.core.auth.TrustStore
 import io.github.dongshull.caro.core.common.identity.IdentityAssets
 import io.github.dongshull.caro.core.dmsdp.DmsdpConfig
@@ -76,12 +77,15 @@ class ReceiverConfig(
      * 声明了手机录音时就改用车机麦克风，车机采不到时对方听不到，所以默认关，由应用按设置和录音权限打开。
      */
     val mic: MicSettings? = null,
+    val usbPairingArmed: Boolean = false,
 ) {
     /** 本机 deviceId（64 位大写十六进制）：认证里的本机身份、设备会话里的本机标识都用它。 */
     val deviceId: String = NearbySession.deviceId(identity.host, bluetoothAddress)
 
     /** 设备会话里报给手机的蓝牙地址文本：大写、冒号分隔；取不到时与 nearby 层一样用 `02:00:00:00:00:00`。 */
     val bluetoothText: String = normalizeBluetooth(bluetoothAddress)
+
+    private val pinBudget = PinPairingBudget(pin)
 
     init {
         require(controlPort in 1..65535) { "控制端口必须在 1～65535 之间，实际 $controlPort" }
@@ -101,7 +105,7 @@ class ReceiverConfig(
     fun carInfo(): ByteArray = NearbySession.carInfo(identity.host, bluetoothAddress, localIp, controlPort)
 
     internal fun authConfig(): HiCarAuthConfig =
-        HiCarAuthConfig(identity.authService, deviceId, authEnvelopeVersion, pin)
+        HiCarAuthConfig(identity.authService, deviceId, authEnvelopeVersion, pin, usbPairingArmed = usbPairingArmed, pinBudget = pinBudget)
 
     internal fun dmsdpConfig(phoneIp: String, phoneVersion: String? = null): DmsdpConfig = DmsdpConfig(
         host = identity.host,
