@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 
 class AppUpdaterTest {
     private val dir = Files.createTempDirectory("caro-update").toFile()
-    private val release = checkNotNull(AppUpdateLogic.parseGiteeManifestJson("""{"versionName":"1.2.3"}"""))
+    private val release = checkNotNull(AppUpdateLogic.parseGiteeManifestJson("""{"versionName":"1.2.0"}"""))
     private val part = File(dir, "${release.apkName}.part")
     private val target = File(dir, release.apkName)
     private val sha256 = "ab".repeat(32)

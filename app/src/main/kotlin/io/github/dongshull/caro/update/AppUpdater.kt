@@ -589,19 +589,21 @@ internal object AppUpdater {
     // ---------------------------------------------------------------- 网络执行
 
     private fun performCheck() {
+        val includePrereleases = BuildConfig.BETA_COEXIST
         var lastError = "无法连接 GitHub"
+        var lastFilteredRoute: DownloadRoute? = null
         for (candidate in AppUpdateLogic.checkCandidates(channelConfig)) {
             try {
                 val (connectMs, readMs) = timeoutsFor(candidate.route)
                 val body = fetchText(candidate.url, connectMs, readMs, trustedHostsOnly = true)
                 val release = when (candidate.format) {
-                    CheckFormat.JSON_API -> AppUpdateLogic.parseLatestReleaseJson(body, channelConfig)
-                    CheckFormat.ATOM_FEED -> AppUpdateLogic.parseLatestReleaseAtom(body, channelConfig)
-                    CheckFormat.GITEE_MANIFEST -> AppUpdateLogic.parseGiteeManifestJson(body, channelConfig)
+                    CheckFormat.JSON_API -> AppUpdateLogic.parseLatestReleaseJson(body, channelConfig, includePrereleases)
+                    CheckFormat.ATOM_FEED -> AppUpdateLogic.parseLatestReleaseAtom(body, channelConfig, includePrereleases)
+                    CheckFormat.GITEE_MANIFEST -> AppUpdateLogic.parseGiteeManifestJson(body, channelConfig, includePrereleases)
                 }
                 if (release != null) {
                     val current = BuildConfig.VERSION_NAME
-                    val newer = AppUpdateLogic.isUpdateAvailable(current, release)
+                    val newer = AppUpdateLogic.isUpdateAvailable(current, release, includePrereleases)
                     Log.i(TAG, "版本检查完成（${candidate.route}）：当前 $current，最新 ${release.versionName}，有更新=$newer")
                     mutableState.value = if (newer) {
                         UpdateState.Available(release, candidate.route)
@@ -610,12 +612,28 @@ internal object AppUpdater {
                     }
                     return
                 }
+                if (!includePrereleases) {
+                    val filteredPrerelease = when (candidate.format) {
+                        CheckFormat.JSON_API -> AppUpdateLogic.parseLatestReleaseJson(body, channelConfig, includePrereleases = true)
+                        CheckFormat.ATOM_FEED -> AppUpdateLogic.parseLatestReleaseAtom(body, channelConfig, includePrereleases = true)
+                        CheckFormat.GITEE_MANIFEST -> AppUpdateLogic.parseGiteeManifestJson(body, channelConfig, includePrereleases = true)
+                    }
+                    if (filteredPrerelease != null) {
+                        lastFilteredRoute = candidate.route
+                    }
+                }
             } catch (e: Exception) {
                 lastError = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                 Log.w(TAG, "检查更新尝试失败（${candidate.route} ${candidate.format}）：$lastError")
             }
         }
-        mutableState.value = UpdateState.Failed("检查更新失败：$lastError")
+        if (lastFilteredRoute != null) {
+            val current = BuildConfig.VERSION_NAME
+            Log.i(TAG, "版本检查完成（$lastFilteredRoute）：当前 $current，暂无正式版更新（已忽略预发布测试版）")
+            mutableState.value = UpdateState.UpToDate(current, current, System.currentTimeMillis(), lastFilteredRoute)
+        } else {
+            mutableState.value = UpdateState.Failed("检查更新失败：$lastError")
+        }
     }
 
     private fun performDownload(app: Context, release: ReleaseInfo, cancel: AtomicBoolean) {
