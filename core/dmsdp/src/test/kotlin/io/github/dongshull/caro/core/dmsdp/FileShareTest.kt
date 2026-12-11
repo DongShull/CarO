@@ -348,7 +348,6 @@ class FileShareTest {
         val cases = listOf(
             named("other.txt", "abc".toByteArray()),
             named("a.txt", "abc".toByteArray()) + named("a.txt", "abc".toByteArray()),
-            named("a.txt", "abc".toByteArray()) + named("b.txt", "d".toByteArray()) + hex("00"),
             le32(0),
             le32(256) + ByteArray(256),
             le32(2) + hex("ffff"),
@@ -360,10 +359,36 @@ class FileShareTest {
             val out = session.feed(DmsdpChannel.FILE_DATA, case)
             assertEquals(id, (out.last() as DmsdpEvent.FileShareFailed).offerId, case.toHex())
         }
-        // 用户接受之前就来数据。
-        val early = connected()
-        early.offered("a.txt" to 3)
-        assertIs<DmsdpEvent.FileShareFailed>(early.feed(DmsdpChannel.FILE_DATA, named("a.txt")).last())
+    }
+
+    @Test
+    fun dataBeforeAcceptIsDiscardedWithoutEndingTheOffer() {
+        val session = connected()
+        val id = session.offered("a.txt" to 3)
+        val file = named("a.txt", "abc".toByteArray())
+        assertTrue(session.feed(DmsdpChannel.FILE_DATA, file).isEmpty())
+        assertContentEquals(frame(102), session.acceptFileOffer(id, 0).sends(DmsdpChannel.FILE_CONTROL).single())
+
+        val out = session.feed(DmsdpChannel.FILE_DATA, file)
+        assertEquals(id, out.filterIsInstance<DmsdpEvent.FileOfferReceived>().single().offerId)
+        assertContentEquals(frame(111), session.confirmFileOfferSaved(id).sends(DmsdpChannel.FILE_CONTROL).single())
+    }
+
+    @Test
+    fun trailingDataInTheSameOrLaterFeedStillAllowsConfirmingSaved() {
+        for (sameFeed in listOf(true, false)) {
+            val session = connected()
+            val id = session.offered("a.txt" to 3)
+            session.acceptFileOffer(id, 0)
+            val file = named("a.txt", "abc".toByteArray())
+            val tail = hex("0000")
+            val received = session.feed(DmsdpChannel.FILE_DATA, if (sameFeed) file + tail else file)
+            assertEquals(id, received.filterIsInstance<DmsdpEvent.FileOfferReceived>().single().offerId)
+            val diagnostic = if (sameFeed) received.last() else session.feed(DmsdpChannel.FILE_DATA, tail).single()
+            assertEquals(id, assertIs<DmsdpEvent.FileShareNote>(diagnostic).offerId)
+            assertTrue(session.onClosed(DmsdpChannel.FILE_DATA, 0).isEmpty())
+            assertContentEquals(frame(111), session.confirmFileOfferSaved(id).sends(DmsdpChannel.FILE_CONTROL).single())
+        }
     }
 
     @Test

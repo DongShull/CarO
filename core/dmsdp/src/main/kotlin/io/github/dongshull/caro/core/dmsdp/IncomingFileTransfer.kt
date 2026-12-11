@@ -48,6 +48,7 @@ internal class IncomingFileTransfer(
         val finished = HashSet<String>()
         var current: String? = null
         var remaining = 0L
+        var trailingDataNoted = false
     }
 
     private var capabilityAnnounced = false
@@ -186,8 +187,15 @@ internal class IncomingFileTransfer(
                 controlBuffer.append(data, offset, length)
                 readControl(nowMillis, out)
             } else {
-                dataBuffer.append(data, offset, length)
-                readData(nowMillis, out)
+                val current = offer ?: throw MalformedMessageException("没有文件请求时收到数据")
+                when (current.stage) {
+                    Stage.OFFERED -> Unit // 接受前的数据不属于已授权的接收，直接丢弃。
+                    Stage.RECEIVING -> {
+                        dataBuffer.append(data, offset, length)
+                        readData(current, nowMillis, out)
+                    }
+                    Stage.COMPLETING -> if (length > 0) noteTrailingData(current, out)
+                }
             }
         } catch (e: MalformedMessageException) {
             channelError(e.message ?: "文件分享数据格式不对", out)
@@ -263,11 +271,7 @@ internal class IncomingFileTransfer(
 
     // ---------------- 文件数据 TCP ----------------
 
-    private fun readData(nowMillis: Long, out: DmsdpSession.Outputs) {
-        val current = offer
-        if (current == null || current.stage != Stage.RECEIVING) {
-            throw MalformedMessageException("用户接受之前或收齐之后又收到文件数据")
-        }
+    private fun readData(current: Offer, nowMillis: Long, out: DmsdpSession.Outputs) {
         while (dataBuffer.size > 0 || (current.current != null && current.remaining == 0L)) {
             var name = current.current
             if (name == null) {
@@ -299,12 +303,21 @@ internal class IncomingFileTransfer(
             current.current = null
             out.event(DmsdpEvent.FileFinished(current.id, name))
             if (current.finished.size == current.files.size) {
-                if (dataBuffer.size > 0) throw MalformedMessageException("清单里的文件都收齐了，后面还有多余数据")
                 current.stage = Stage.COMPLETING
                 out.event(DmsdpEvent.FileOfferReceived(current.id))
+                if (dataBuffer.size > 0) {
+                    dataBuffer.clear()
+                    noteTrailingData(current, out)
+                }
                 return
             }
         }
+    }
+
+    private fun noteTrailingData(current: Offer, out: DmsdpSession.Outputs) {
+        if (current.trailingDataNoted) return
+        current.trailingDataNoted = true
+        out.event(DmsdpEvent.FileShareNote(current.id, "清单里的文件都收齐了，已丢弃尾随数据"))
     }
 
     // ---------------- 用户操作 ----------------
