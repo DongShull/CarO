@@ -33,8 +33,10 @@ data class AudioFormat(
  */
 class AudioStream(
     private val key: ByteArray,
+    private val expectedPeer: InetAddress,
     private val streamType: Int = -1,
     private val onDiagnostic: (String) -> Unit = {},
+    private val nanoTime: () -> Long = System::nanoTime,
 ) : Closeable {
     interface Listener {
         fun onStarted(firstSample: Int) {}
@@ -51,6 +53,8 @@ class AudioStream(
     private val receivedPackets = AtomicInteger()
     private val decryptedPackets = AtomicInteger()
     private val authenticationFailures = AtomicInteger()
+    private val rejectedPeers = AtomicInteger()
+    private val replayRejections = AtomicInteger()
     private var dataSocket: DatagramSocket? = null
     private var controlSocket: DatagramSocket? = null
     private var dataThread: Thread? = null
@@ -92,6 +96,22 @@ class AudioStream(
         // When the head unit opens its 360° camera, default-priority audio threads wait behind it (#737).
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) }
         val stats = StreamReceiveStats("audio type=$streamType", onDiagnostic)
+        val replayWindow = AudioReplayWindow()
+        var failureCallbackCount = 0
+        var lastFailureCallbackNs = 0L
+        fun allowFailureCallback(nowNs: Long): Boolean {
+            if (failureCallbackCount < FAILURE_CALLBACK_BURST) {
+                failureCallbackCount++
+                lastFailureCallbackNs = nowNs
+                return true
+            }
+            if (nowNs - lastFailureCallbackNs >= FAILURE_CALLBACK_INTERVAL_NS) {
+                lastFailureCallbackNs = nowNs
+                return true
+            }
+            return false
+        }
+
         val buffer = ByteArray(DATAGRAM_BYTES)
         try {
             while (!closed.get()) {
@@ -101,6 +121,12 @@ class AudioStream(
                     socket.receive(packet)
                 } catch (_: Exception) {
                     if (closed.get()) return else continue
+                }
+                if (packet.address != expectedPeer) {
+                    if (rejectedPeers.incrementAndGet() == 1) {
+                        onDiagnostic("Audio: rejected sender outside the control session type=$streamType")
+                    }
+                    continue
                 }
                 stats.received(
                     size = packet.length,
@@ -118,12 +144,14 @@ class AudioStream(
                             "audio stream type=$streamType short packet bytes=${wire.size}",
                         )
                     }
-                    listener.onPacket(
-                        wire,
-                        null,
-                        null,
-                        IOException("audio packet shorter than RTP header plus tail"),
-                    )
+                    if (allowFailureCallback(nanoTime())) {
+                        listener.onPacket(
+                            wire,
+                            null,
+                            null,
+                            IOException("audio packet shorter than RTP header plus tail"),
+                        )
+                    }
                     stats.processed()
                     continue
                 }
@@ -132,8 +160,28 @@ class AudioStream(
                 val sealedEnd = wire.size - NONCE_LEN
                 val sealed = wire.copyOfRange(RTP_HEADER_LEN, sealedEnd)
                 val shortNonce = wire.copyOfRange(sealedEnd, wire.size)
+                val nonceValue = readU64Le(wire, sealedEnd)
                 val nonce = ByteArray(12).also { shortNonce.copyInto(it, 4) }
                 val sample = readU32Be(wire, 4)
+
+                if (!replayWindow.isAcceptable(nonceValue)) {
+                    if (replayRejections.incrementAndGet() == 1) {
+                        android.util.Log.w(
+                            TAG,
+                            "audio stream type=$streamType rejected replayed or stale packet",
+                        )
+                    }
+                    if (allowFailureCallback(nanoTime())) {
+                        listener.onPacket(
+                            wire,
+                            null,
+                            sample,
+                            IOException("replayed or stale audio nonce"),
+                        )
+                    }
+                    stats.processed()
+                    continue
+                }
 
                 val payload = try {
                     AirPlayCrypto.chachaOpen(key, nonce, sealed, aad)
@@ -147,10 +195,13 @@ class AudioStream(
                             error,
                         )
                     }
-                    listener.onPacket(wire, null, sample, error)
+                    if (allowFailureCallback(nanoTime())) {
+                        listener.onPacket(wire, null, sample, error)
+                    }
                     stats.processed()
                     continue
                 }
+                replayWindow.record(nonceValue)
                 val rtp = wire.copyOf(RTP_HEADER_LEN) + payload
                 val decryptedNumber = decryptedPackets.incrementAndGet()
                 if (decryptedNumber <= FIRST_PACKET_LOG_COUNT) {
@@ -202,6 +253,14 @@ class AudioStream(
             ((source[offset + 2].toInt() and 0xff) shl 8) or
             (source[offset + 3].toInt() and 0xff)
 
+    private fun readU64Le(source: ByteArray, offset: Int): Long {
+        var value = 0L
+        for (index in 7 downTo 0) {
+            value = (value shl 8) or (source[offset + index].toLong() and 0xffL)
+        }
+        return value
+    }
+
     private fun ByteArray.toHexString(): String =
         joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
 
@@ -215,6 +274,87 @@ class AudioStream(
         const val TAIL_LEN = TAG_LEN + NONCE_LEN
         const val FIRST_PACKET_LOG_COUNT = 3
         const val PACKET_LOG_INTERVAL = 100
+        const val FAILURE_CALLBACK_BURST = 4
+        const val FAILURE_CALLBACK_INTERVAL_NS = 1_000_000_000L
+    }
+}
+
+/**
+ * Sliding replay window over the 64-bit monotonic audio datagram nonce.
+ *
+ * Call [isAcceptable] before AEAD decryption and [record] only after authentication succeeds so
+ * spoofed garbage cannot advance the window.
+ */
+internal class AudioReplayWindow {
+    private var initialized = false
+    private var highestNonce = 0L
+    private val words = LongArray(WORD_COUNT)
+
+    fun isAcceptable(nonce: Long): Boolean {
+        if (!initialized) return true
+        val delta = nonce - highestNonce
+        if (delta > 0L) return true
+        if (delta == Long.MIN_VALUE) return false
+        val behind = -delta
+        if (behind >= WINDOW_SIZE) return false
+        return !isBitSet(behind.toInt())
+    }
+
+    fun record(nonce: Long) {
+        if (!initialized) {
+            initialized = true
+            highestNonce = nonce
+            words.fill(0L)
+            setBit(0)
+            return
+        }
+        val delta = nonce - highestNonce
+        if (delta > 0L) {
+            if (delta >= WINDOW_SIZE) {
+                words.fill(0L)
+            } else {
+                shiftLeft(delta.toInt())
+            }
+            highestNonce = nonce
+            setBit(0)
+        } else if (delta != Long.MIN_VALUE) {
+            val behind = -delta
+            if (behind < WINDOW_SIZE) {
+                setBit(behind.toInt())
+            }
+        }
+    }
+
+    private fun isBitSet(index: Int): Boolean =
+        (words[index ushr 6] and (1L shl (index and 63))) != 0L
+
+    private fun setBit(index: Int) {
+        val word = index ushr 6
+        words[word] = words[word] or (1L shl (index and 63))
+    }
+
+    private fun shiftLeft(shift: Int) {
+        val wordShift = shift ushr 6
+        val bitShift = shift and 63
+        for (i in WORD_COUNT - 1 downTo 0) {
+            words[i] = when {
+                i < wordShift -> 0L
+                bitShift == 0 -> words[i - wordShift]
+                else -> {
+                    val low = if (i - wordShift - 1 >= 0) {
+                        words[i - wordShift - 1] ushr (64 - bitShift)
+                    } else {
+                        0L
+                    }
+                    (words[i - wordShift] shl bitShift) or low
+                }
+            }
+        }
+    }
+
+    internal companion object {
+        const val WORD_COUNT = 16
+        const val WINDOW_SIZE = WORD_COUNT * 64
     }
 }
 
