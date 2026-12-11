@@ -209,7 +209,12 @@ internal class IncomingFileTransfer(
             val content = (message["cmdContent"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             if (code == null || content == null) throw MalformedMessageException("文件控制消息缺少 cmdType 或 cmdContent")
             when (code.toInt()) {
-                CMD_OFFER -> onOffer(content, nowMillis, out)
+                CMD_OFFER -> {
+                    if (content.toByteArray(Charsets.UTF_8).size > MAX_MANIFEST_BYTES) {
+                        throw MalformedMessageException("文件清单过长")
+                    }
+                    onOffer(content, nowMillis, out)
+                }
                 CMD_PEER_STARTED -> {
                     if (!expectStart) throw MalformedMessageException("文件分享开始通知来得不对")
                     expectStart = false
@@ -227,7 +232,7 @@ internal class IncomingFileTransfer(
 
     private fun onOffer(content: String, nowMillis: Long, out: DmsdpSession.Outputs) {
         if (offer != null) throw MalformedMessageException("上一个文件请求还没结束")
-        val list = JsonCodec.parse(content, "文件清单") as? JsonArray ?: throw MalformedMessageException("文件清单不是数组")
+        val list = JsonCodec.parse(content, "文件清单", maxNodes = 4096) as? JsonArray ?: throw MalformedMessageException("文件清单不是数组")
         if (list.size !in 1..MAX_FILES) throw MalformedMessageException("文件清单要有 1～$MAX_FILES 个文件")
         val files = LinkedHashMap<String, Long>()
         val folded = HashSet<String>()
@@ -414,7 +419,10 @@ internal class IncomingFileTransfer(
         private val KNOWN_COMMANDS = setOf("1", "2", "7", "8", "9")
 
         /** 本机限制（不是协议规定）：控制消息长度、单个文件名、清单文件数、总长度。 */
-        const val MAX_CONTROL_BYTES = 5_242_879L
+        // 清单最多 20 个文件，文件名最多 255 UTF-8 字节。32 KiB 容纳所有文件名按
+        // 每字节 6 字符转义的清单及字段，64 KiB 再为外层 JSON 字符串的转义留余量。
+        const val MAX_CONTROL_BYTES = 64 * 1024L
+        const val MAX_MANIFEST_BYTES = 32 * 1024
         const val MAX_NAME_BYTES = 255L
         const val MAX_FILES = 20
         const val MAX_TOTAL_BYTES = 10L * 1024 * 1024 * 1024

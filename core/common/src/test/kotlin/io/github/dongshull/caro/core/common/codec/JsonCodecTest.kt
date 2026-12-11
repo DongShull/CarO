@@ -24,6 +24,30 @@ class JsonCodecTest {
     }
 
     @Test
+    fun boundsNestingBeforeParsing() {
+        val deep = "{\"a\":" + "[".repeat(5000) + "0" + "]".repeat(5000) + "}"
+        assertFailsWith<MalformedMessageException> { JsonCodec.parse(deep, "测试消息") }
+        assertIs<JsonArray>(JsonCodec.parse("[".repeat(64) + "]".repeat(64), "测试消息"))
+        assertFailsWith<MalformedMessageException> {
+            JsonCodec.parse("[".repeat(65) + "]".repeat(65), "测试消息")
+        }
+    }
+
+    @Test
+    fun ignoresBracketsAndEscapesInsideStrings() {
+        val value = "[{\\\"}]".repeat(5000)
+        val json = buildJsonObject { put("a", value) }
+        assertEquals(json, JsonCodec.parse(JsonCodec.encodeToUtf8(json).decodeToString(), "测试消息"))
+    }
+
+    @Test
+    fun boundsNodesIncludingScalarValues() {
+        val text = List(1024) { "0" }.joinToString(",", "[", "]")
+        assertFailsWith<MalformedMessageException> { JsonCodec.parse(text, "测试消息") }
+        assertEquals(1024, assertIs<JsonArray>(JsonCodec.parse(text, "文件清单", maxNodes = 4096)).size)
+    }
+
+    @Test
     fun malformedTextIsReportedWithoutOriginal() {
         for (text in listOf("{\"secret\":", "", "{} {}", "{'a':1}", "[1,]")) {
             val e = assertFailsWith<MalformedMessageException>(text) { JsonCodec.parse(text, "测试消息") }
