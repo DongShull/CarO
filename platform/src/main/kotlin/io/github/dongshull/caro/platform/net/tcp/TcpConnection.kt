@@ -144,6 +144,9 @@ class TcpConnection(
     var listenedPassively: Boolean = false
         private set
 
+    /** 此被动连接是否曾进入 accept 队列。 */
+    internal var queuedForAccept = false
+
     /** 接收缓冲里已收到但还没被取走的字节数，用于计算通告窗口。 */
     fun bufferedForWindow(): Int = receiveBuffer.bufferedBytes()
 

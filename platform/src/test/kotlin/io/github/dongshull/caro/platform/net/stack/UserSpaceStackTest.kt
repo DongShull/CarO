@@ -163,6 +163,36 @@ class UserSpaceStackTest {
         assertEquals(1, stack.connectionCount())
     }
 
+    @Test
+    fun `半开连接占用积压名额且 accept 后释放名额`() {
+        val stack = UserSpaceStack(carIp, UserSpaceStack.Options(maxBacklog = 1))
+        stack.listenTcp(8000)
+
+        val firstSyn = tcpPacket(50000, 8000, 1000, 0, TcpHeader.FLAG_SYN)
+        val secondSyn = tcpPacket(50001, 8000, 2000, 0, TcpHeader.FLAG_SYN)
+        stack.onIpv4Packet(firstSyn, 0, firstSyn.size, 0)
+        val firstSynAck = parse(stack.takeOutboundPackets().single()).header
+        stack.onIpv4Packet(secondSyn, 0, secondSyn.size, 1)
+        assertTrue(stack.takeOutboundPackets().isEmpty(), "半开连接应占用积压名额")
+
+        val ack = tcpPacket(50000, 8000, 1001, firstSynAck.seq + 1, TcpHeader.FLAG_ACK)
+        stack.onIpv4Packet(ack, 0, ack.size, 2)
+        stack.onIpv4Packet(secondSyn, 0, secondSyn.size, 3)
+        assertTrue(stack.takeOutboundPackets().isEmpty(), "已握手但未 accept 的连接应占用积压名额")
+        assertEquals(50000, assertNotNull(stack.acceptTcp()).tuple.remotePort)
+
+        val data = tcpPacket(50000, 8000, 1001, firstSynAck.seq + 1, TcpHeader.FLAG_ACK, byteArrayOf(1))
+        stack.onIpv4Packet(data, 0, data.size, 4)
+        stack.takeOutboundPackets()
+        assertNull(stack.acceptTcp(), "已 accept 的连接收到数据后不能再次入队")
+
+        stack.onIpv4Packet(secondSyn, 0, secondSyn.size, 5)
+        val secondSynAck = parse(stack.takeOutboundPackets().single()).header
+        val secondAck = tcpPacket(50001, 8000, 2001, secondSynAck.seq + 1, TcpHeader.FLAG_ACK)
+        stack.onIpv4Packet(secondAck, 0, secondAck.size, 6)
+        assertEquals(50001, assertNotNull(stack.acceptTcp()).tuple.remotePort)
+    }
+
     // ---------------------------------------------------------------- 数据收发
 
     /** 把栈推进到有一条已建立的连接，返回它。 */

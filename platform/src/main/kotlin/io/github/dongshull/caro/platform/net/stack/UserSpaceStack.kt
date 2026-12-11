@@ -59,7 +59,7 @@ class UserSpaceStack(
 
     /** 监听中的端口。 */
     private class Listener(val port: Int, val backlog: Int) {
-        /** 已经完成握手、等上层接走的连接。 */
+        /** 半开连接及已经完成握手、等上层接走的连接。 */
         val pending = ArrayDeque<TcpConnection>()
     }
 
@@ -175,7 +175,12 @@ class UserSpaceStack(
     }
 
     /** 取走一个已经完成握手的入向连接（没有时返回 null）。 */
-    fun acceptTcp(): TcpConnection? = if (acceptQueue.isEmpty()) null else acceptQueue.removeAt(0)
+    fun acceptTcp(): TcpConnection? {
+        if (acceptQueue.isEmpty()) return null
+        val connection = acceptQueue.removeAt(0)
+        listeners[connection.tuple.localPort]?.pending?.remove(connection)
+        return connection
+    }
 
     /** 取走收到的 UDP 数据报。 */
     fun takeDatagrams(): List<Datagram> {
@@ -254,9 +259,7 @@ class UserSpaceStack(
         val existing = connections[tuple]
         if (existing != null) {
             if (!existing.onSegment(packet, segmentOffset, segmentLength, now)) {
-                connections.remove(tuple)
-                closedTuples.add(tuple)
-                closeReasons[tuple] = existing.endReason
+                removeConnection(existing)
             }
             flushConnection(existing, now)
             return
@@ -281,11 +284,10 @@ class UserSpaceStack(
         connection.listen()
         connections[tuple] = connection
         if (!connection.onSegment(packet, segmentOffset, segmentLength, now)) {
-            connections.remove(tuple)
-            closedTuples.add(tuple)
-            closeReasons[tuple] = connection.endReason
+            removeConnection(connection)
             return
         }
+        listener.pending.add(connection)
         flushConnection(connection, now)
     }
 
@@ -333,12 +335,12 @@ class UserSpaceStack(
     /** 连接刚完成握手就交给上层的 accept 队列。 */
     private fun maybeAccept(connection: TcpConnection) {
         if (connection.state != TcpState.ESTABLISHED) return
-        if (acceptQueue.contains(connection)) return
+        if (connection.queuedForAccept) return
         // 只把被动打开（监听侧）的连接交给 accept；主动连接的由调用方自己持有。
-        val listener = listeners[connection.tuple.localPort] ?: return
+        if (connection.tuple.localPort !in listeners) return
         if (!connection.listenedPassively) return
+        connection.queuedForAccept = true
         acceptQueue.add(connection)
-        listener.pending.add(connection)
     }
 
     /** 构造一个完整的 IPv4+TCP 包。 */
@@ -439,19 +441,24 @@ class UserSpaceStack(
     /** 定时推进：超时重传、TIME_WAIT 到期。 */
     fun onTick(nowMillis: Long) {
         if (connections.isEmpty()) return
-        val dead = ArrayList<TcpTuple>()
-        for ((tuple, connection) in connections) {
+        val dead = ArrayList<TcpConnection>()
+        for (connection in connections.values) {
             if (!connection.onTimeout(nowMillis)) {
-                dead.add(tuple)
-                closeReasons[tuple] = connection.endReason
+                dead.add(connection)
             } else {
                 flushConnection(connection, nowMillis)
             }
         }
-        for (tuple in dead) {
-            connections.remove(tuple)
-            closedTuples.add(tuple)
-        }
+        for (connection in dead) removeConnection(connection)
+    }
+
+    private fun removeConnection(connection: TcpConnection) {
+        val tuple = connection.tuple
+        connections.remove(tuple)
+        listeners[tuple.localPort]?.pending?.remove(connection)
+        acceptQueue.remove(connection)
+        closedTuples.add(tuple)
+        closeReasons[tuple] = connection.endReason
     }
 
     // ------------------------------------------------------------------ 工具
