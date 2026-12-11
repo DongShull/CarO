@@ -294,14 +294,15 @@ class UserSpaceStackTest {
         val connection = established(stack)
 
         stack.closeTcp(connection.tuple, 20)
-        stack.takeOutboundPackets()
+        val localFin = parse(stack.takeOutboundPackets().single()).header
+        val finAck = localFin.seq + 1
 
         // 手机确认 FIN。
-        val ack = tcpPacket(50000, 8000, 1001, 1002, TcpHeader.FLAG_ACK)
+        val ack = tcpPacket(50000, 8000, 1001, finAck, TcpHeader.FLAG_ACK)
         stack.onIpv4Packet(ack, 0, ack.size, 30)
 
         // 手机也发 FIN。
-        val fin = tcpPacket(50000, 8000, 1001, 1002, TcpHeader.FLAG_FIN or TcpHeader.FLAG_ACK)
+        val fin = tcpPacket(50000, 8000, 1001, finAck, TcpHeader.FLAG_FIN or TcpHeader.FLAG_ACK)
         stack.onIpv4Packet(fin, 0, fin.size, 40)
 
         // TIME_WAIT 到期后连接被回收。

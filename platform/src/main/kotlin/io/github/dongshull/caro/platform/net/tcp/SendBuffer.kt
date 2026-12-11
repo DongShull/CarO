@@ -9,7 +9,7 @@ package io.github.dongshull.caro.platform.net.tcp
  * nxt（send next）            ← 下一个要发的字节
  * end                         ← 已写入缓冲区的末尾
  * ```
- * `[una, nxt)` 已发出待确认，`[nxt, end)` 已排队待发送，`[una, end)` 都要留着。
+ * `[una, nxt)` 已发出待确认，`[nxt, end)` 已排队待发送。末尾为 SYN/FIN 预留的序号不占数组空间。
  *
  * 缓冲是环形的：确认推进后 `[una, ...)` 的空间可以复用。为简化实现，**不做环形复用**，
  * 而是用一块定长数组加"已确认就整体前移"的策略——投屏场景下窗口很小（几十 KB），前移开销可忽略，
@@ -33,17 +33,23 @@ class SendBuffer(private val capacity: Int) {
     var end: Int = 0
         private set
 
-    /** 还没被确认的字节数。 */
+    private var reserved = 0
+
+    /** 还没被确认的序号数（包括待发数据和 SYN/FIN）。 */
     val outstanding: Int get() = Seq.minus(end, una)
 
+    /** 已发出但还没被确认的序号数。 */
+    val inFlight: Int get() = Seq.minus(nxt, una)
+
     /** 还能再写多少字节。 */
-    val writable: Int get() = capacity - outstanding
+    val writable: Int get() = if (reserved == 0) capacity - outstanding else 0
 
     /** 初始化起始序号（建连接时用）。 */
     fun reset(startSeq: Int) {
         una = startSeq
         nxt = startSeq
         end = startSeq
+        reserved = 0
     }
 
     /**
@@ -67,7 +73,7 @@ class SendBuffer(private val capacity: Int) {
     }
 
     /** 待发送的那一段（`[nxt, end)`）。 */
-    fun pendingLength(): Int = Seq.minus(end, nxt)
+    fun pendingLength(): Int = maxOf(0, Seq.minus(end - reserved, nxt))
 
     /**
      * 把待发送的一段复制到 [out]，最多 [maxLength] 字节。返回复制长度（0 表示没有待发送数据）。
@@ -75,12 +81,16 @@ class SendBuffer(private val capacity: Int) {
      * 复制后**不推进 [nxt]**：推进由 [advanceSent] 在真正发出去之后做。
      */
     fun peekPending(out: ByteArray, outOffset: Int, maxLength: Int): Int {
-        val available = pendingLength()
-        if (available <= 0) return 0
-        val count = minOf(available, maxLength)
-        val from = Seq.minus(nxt, una)
-        System.arraycopy(data, from, out, outOffset, count)
+        val count = minOf(pendingLength(), maxLength)
+        if (count <= 0) return 0
+        System.arraycopy(data, Seq.minus(nxt, una), out, outOffset, count)
         return count
+    }
+
+    /** 复制最老的已发送载荷，保留 [nxt] 以便继续接收累计 ACK。 */
+    fun peekUnacknowledged(maxLength: Int): ByteArray {
+        val count = minOf(maxLength, inFlight, outstanding - reserved)
+        return data.copyOf(count)
     }
 
     /** 已把 [count] 字节发出去，推进 [nxt]。 */
@@ -100,10 +110,11 @@ class SendBuffer(private val capacity: Int) {
         if (Seq.after(ack, nxt)) return false
         val acked = Seq.minus(ack, una)
         // 整体前移：把未确认的部分挪到数组开头，腾出尾部空间。
-        val remaining = outstanding - acked
+        val remaining = outstanding - reserved - acked
         if (remaining > 0) {
             System.arraycopy(data, acked, data, 0, remaining)
         }
+        if (remaining < 0) reserved += remaining
         una = ack
         // nxt 不会早于 una。
         if (Seq.before(nxt, una)) nxt = una
@@ -130,9 +141,7 @@ class SendBuffer(private val capacity: Int) {
 
     /** 清空（连接复位时用）。 */
     fun clear() {
-        una = 0
-        nxt = 0
-        end = 0
+        reset(0)
     }
 
     /**
@@ -143,6 +152,8 @@ class SendBuffer(private val capacity: Int) {
      */
     fun reserveSequence(count: Int) {
         if (count <= 0) return
+        check(nxt == end)
+        reserved += count
         nxt += count
         end += count
     }
