@@ -24,6 +24,7 @@ class NtpClock : Closeable {
     private var socket: DatagramSocket? = null
     private var receiver: Thread? = null
     private var sender: Thread? = null
+    private var closed = false // guarded by socketLock
     // Written by the session thread, read by the receive thread.
     @Volatile private var peer: InetSocketAddress? = null
 
@@ -36,20 +37,38 @@ class NtpClock : Closeable {
     private var pendingT1: BigInteger? = null
     private var synced = false
 
+    /** Idempotent: a second call returns the port already bound instead of throwing. */
     fun listen(): Int {
-        check(!running.getAndSet(true)) { "NtpClock is already running" }
-        val bound = DatagramSocket(null)
-        bound.reuseAddress = true
-        bound.bind(InetSocketAddress(InetAddress.getByName("::"), 0))
-        synchronized(socketLock) { socket = bound }
-        receiver = Thread(::runReceiver, "airplay-ntp-rx").apply { isDaemon = true; start() }
-        return bound.localPort
+        synchronized(socketLock) {
+            check(!closed) { "NtpClock is closed" }
+            socket?.let { existing ->
+                if (!existing.isClosed) return existing.localPort
+            }
+            val bound = DatagramSocket(null)
+            try {
+                bound.reuseAddress = true
+                bound.bind(InetSocketAddress(InetAddress.getByName("::"), 0))
+            } catch (error: Exception) {
+                safeClose(bound)
+                throw error
+            }
+            socket = bound
+            running.set(true)
+            receiver = Thread(::runReceiver, "airplay-ntp-rx").apply { isDaemon = true; start() }
+            return bound.localPort
+        }
     }
 
+    /** Idempotent: a second call only moves the peer, it does not start another sender thread. */
     fun start(peerAddress: InetAddress, port: Int) {
-        require(port > 0) { "timing port must be positive" }
-        peer = InetSocketAddress(peerAddress, port)
-        sender = Thread(::runSender, "airplay-ntp-tx").apply { isDaemon = true; start() }
+        require(port in 1..MAX_PORT) { "timing port must be in 1..$MAX_PORT" }
+        synchronized(socketLock) {
+            if (closed || !running.get()) return
+            peer = InetSocketAddress(peerAddress, port)
+            if (sender == null) {
+                sender = Thread(::runSender, "airplay-ntp-tx").apply { isDaemon = true; start() }
+            }
+        }
     }
 
     /** Now in the phone's synchronized clock domain, as an unsigned NTP64 value. */
@@ -59,12 +78,19 @@ class NtpClock : Closeable {
 
     override fun close() {
         running.set(false)
+        val senderToInterrupt: Thread?
+        val receiverToInterrupt: Thread?
         synchronized(socketLock) {
-            socket?.close()
+            closed = true
+            safeClose(socket)
             socket = null
+            senderToInterrupt = sender
+            receiverToInterrupt = receiver
+            sender = null
+            receiver = null
         }
-        sender?.interrupt()
-        receiver?.interrupt()
+        senderToInterrupt?.interrupt()
+        receiverToInterrupt?.interrupt()
     }
 
     private fun runSender() {
@@ -104,7 +130,7 @@ class NtpClock : Closeable {
             try {
                 sock.receive(packet)
             } catch (_: Exception) {
-                if (running.get()) continue else return
+                if (running.get() && !sock.isClosed) continue else return
             }
             val message = packet.data.copyOf(packet.length)
             val address = packet.address
@@ -195,6 +221,7 @@ class NtpClock : Closeable {
         const val DELAY_WINDOW = 8
         const val PICK_COUNT = 2
         const val TWO32_DOUBLE = 0x1_0000_0000L.toDouble()
+        const val MAX_PORT = 65_535
     }
 }
 

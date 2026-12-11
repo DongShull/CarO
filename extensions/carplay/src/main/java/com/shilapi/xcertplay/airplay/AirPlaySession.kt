@@ -95,6 +95,7 @@ class AirPlaySession(
     internal val pairVerify = PairVerify(identity, pairings)
     internal var cipher: ControlCipher? = null
     private var authSetupComplete = false
+    private var sessionSetupComplete = false
     internal var encBuf = ByteArray(0)
     internal var deviceBtMac = ""
     internal val activeStreams = linkedSetOf<Int>()
@@ -120,6 +121,7 @@ class AirPlaySession(
     private val closed = AtomicBoolean(false)
     internal val isClosed: Boolean get() = closed.get()
     private val notified = AtomicBoolean(false)
+    private val eventAccepted = AtomicBoolean(false)
     @Volatile
     private var eventServer: ServerSocket? = null
     @Volatile
@@ -720,6 +722,11 @@ class AirPlaySession(
             return RtspMessage.Response(headers = mapOf("Content-Type" to PLIST_CONTENT_TYPE), body = body)
         }
 
+        if (sessionSetupComplete) {
+            Log.w(TAG, "airplay rejected duplicate session SETUP")
+            return RtspMessage.Response(status = 403)
+        }
+
         val name = string(dict["name"])
         val deviceId = string(dict["deviceID"])
         val wifiMac = string(dict["macAddress"]).lowercase()
@@ -731,7 +738,7 @@ class AirPlaySession(
             listener.onDeviceInfo(this, AirPlayDeviceInfo(name, deviceId, wifiMac, model))
         }
 
-        val peerTimingPort = long(dict["timingPort"])?.toInt() ?: 0
+        val peerTimingPort = long(dict["timingPort"])
         val response = linkedMapOf<String, Any?>(
             "timingPort" to openTiming(peerTimingPort),
             "eventPort" to openEvent(),
@@ -739,6 +746,7 @@ class AirPlaySession(
         if (dict["keepAliveLowPower"] == true || dict["keepAliveLowPower"] == 1L) {
             response["keepAlivePort"] = openKeepAlive()
         }
+        sessionSetupComplete = true
         val features = setupEnabledFeatures(config, dict["features"] as? List<*>)
         val videoPlaybackEnabled = VideoInCar.FEATURE in features
         val videoDelivery = videoPlaybackAvailability.setFeatureEnabled(videoPlaybackEnabled)
@@ -869,9 +877,13 @@ class AirPlaySession(
         listener.onCornerMask(this, png.copyOf(), config.main.widthPixels)
     }
 
-    private fun openTiming(peerPort: Int): Int {
+    private fun openTiming(peerPort: Long?): Int {
         val port = ntp.listen()
-        if (peerPort > 0) peerAddress?.let { ntp.start(it, peerPort) }
+        if (peerPort != null && peerPort in 1L..65535L) {
+            peerAddress?.let { ntp.start(it, peerPort.toInt()) }
+        } else if (peerPort != null && peerPort != 0L) {
+            Log.w(TAG, "airplay SETUP ignored invalid timingPort=$peerPort")
+        }
         return port
     }
 
@@ -890,11 +902,11 @@ class AirPlaySession(
 
     private fun runKeepAlive(socket: DatagramSocket) {
         val buffer = ByteArray(512)
-        while (!closed.get()) {
+        while (!closed.get() && !socket.isClosed && keepAliveSocket === socket) {
             try {
                 socket.receive(DatagramPacket(buffer, buffer.size))
             } catch (_: Exception) {
-                if (closed.get()) return
+                if (closed.get() || socket.isClosed || keepAliveSocket !== socket) return
             }
         }
     }
@@ -925,9 +937,17 @@ class AirPlaySession(
     }
 
     private fun acceptEvent(server: ServerSocket) {
+        var accepted = false
         try {
             val expected = peerAddress ?: throw IOException("control peer unknown")
             val socket = server.acceptFrom(expected) { debugLog("airplay event rejected sender outside the control session") }
+            accepted = true
+            safeClose(server)
+            if (eventServer === server) eventServer = null
+            if (!eventAccepted.compareAndSet(false, true)) {
+                safeClose(socket)
+                return
+            }
             socket.setSoLinger(true, 0)
             // Avoid Nagle coalescing on this interactive event connection: small HID/event writes
             // need not wait for earlier unacknowledged data.
@@ -966,16 +986,16 @@ class AirPlaySession(
             val videoDelivery = videoPlaybackAvailability.setEventReady(true)
             debugLog("airplay video event ready availability=$videoDelivery")
             reapplyClusterContent()
-            runEventRead(socket)
+            runEventRead(socket, nextCipher)
         } catch (error: Exception) {
-            if (!closed.get()) {
+            if (!closed.get() && (accepted || eventServer === server)) {
                 Log.e(TAG, "airplay event accept failed", error)
                 close()
             }
         }
     }
 
-    private fun runEventRead(socket: Socket) {
+    private fun runEventRead(socket: Socket, cipher: ControlCipher) {
         try {
             val input = BufferedInputStream(socket.getInputStream())
             val output = BufferedOutputStream(socket.getOutputStream())
@@ -985,7 +1005,6 @@ class AirPlaySession(
             while (!closed.get()) {
                 val count = input.read(buffer)
                 if (count < 0) break
-                val cipher = eventCipher ?: break
                 encrypted += buffer.copyOf(count)
                 val decrypted = try {
                     cipher.decrypt(encrypted)
@@ -1006,21 +1025,36 @@ class AirPlaySession(
                             "bodyHex=${message.body.toHex()}"
                     }
                     trace { "airplay event tx wireHex=${response.toHex()}" }
-                    synchronized(eventWriteLock) {
-                        output.write(cipher.encrypt(response))
-                        output.flush()
+                    val wrote = synchronized(eventWriteLock) {
+                        if (eventSocket !== socket) {
+                            false
+                        } else {
+                            output.write(cipher.encrypt(response))
+                            output.flush()
+                            true
+                        }
                     }
+                    if (!wrote) return
                 }
             }
         } catch (error: Exception) {
-            if (!closed.get()) Log.e(TAG, "airplay event read failed", error)
+            if (!closed.get() && eventSocket === socket) Log.e(TAG, "airplay event read failed", error)
         } finally {
             debugLog("airplay event connection closed")
-            videoPlaybackAvailability.setEventReady(false)
-            if (eventSocket === socket) eventSocket = null
-            eventCipher = null
+            val isCurrent = synchronized(eventWriteLock) {
+                if (eventSocket === socket) {
+                    eventSocket = null
+                    eventCipher = null
+                    true
+                } else {
+                    false
+                }
+            }
             safeClose(socket)
-            if (!closed.get()) close()
+            if (isCurrent) {
+                videoPlaybackAvailability.setEventReady(false)
+                if (!closed.get()) close()
+            }
         }
     }
 
