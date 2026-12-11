@@ -4,8 +4,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -183,18 +187,17 @@ internal fun PageTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 首页左上角的应用标记：紧裁左右透明留白，与旁侧应用名保持协调比例（日间炫彩蓝 / 夜间亮霓虹蓝）。 */
+/** 首页左上角无背景品牌标记（双弧 C + 中心点，直接复用 drawable/ic_launcher_symbol.xml，不加底框），按屏宽等比缩放。 */
 @Composable
 internal fun AppMark(modifier: Modifier = Modifier) {
-    val compact = LocalCompact.current
+    val scale = LocalUiScale.current
     val logoRes = if (Palette.dark) R.drawable.ic_launcher_symbol_dark else R.drawable.ic_launcher_symbol
+    val h = scale.dp(40f, minDp = 28f, maxDp = 50f)
+    val w = h * (244f / 280f)
     Image(
         painter = painterResource(logoRes),
         contentDescription = null,
-        modifier = modifier.size(
-            width = if (compact) 28.dp else 33.dp,
-            height = if (compact) 32.dp else 38.dp,
-        ),
+        modifier = modifier.size(width = w, height = h),
     )
 }
 
@@ -315,27 +318,47 @@ internal fun CardBox(
 
 internal enum class BadgeTone { POSITIVE, ACCENT, WARN, NEUTRAL }
 
-/** 状态小胶囊：圆点 + 短文案，无框柔色底，用于顶栏与概览卡片快速识别状态。 */
+/** 状态小胶囊：圆点 + 短文案，柔色底，用于顶栏与桥梁状态头部快速识别状态。 */
 @Composable
-internal fun StatusBadge(text: String, tone: BadgeTone, modifier: Modifier = Modifier) {
+internal fun StatusBadge(
+    text: String,
+    tone: BadgeTone,
+    modifier: Modifier = Modifier,
+    pulsing: Boolean = false,
+) {
     val (bg, dot, fg) = when (tone) {
         BadgeTone.POSITIVE -> Triple(Palette.PositiveBackground, Palette.Positive, Palette.Positive)
         BadgeTone.ACCENT -> Triple(Palette.Tint, Palette.AccentBright, Palette.AccentBright)
         BadgeTone.WARN -> Triple(Palette.WarnBackground, Palette.Warn, Palette.Warn)
         BadgeTone.NEUTRAL -> Triple(Palette.Button, Palette.Muted, Palette.Text2)
     }
+    val animationsEnabled = io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations
+    val dotAlpha = if (pulsing && animationsEnabled) {
+        val transition = rememberInfiniteTransition(label = "badge_pulse")
+        val a by transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.28f,
+            animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
+            label = "badge_dot_alpha",
+        )
+        a
+    } else {
+        1f
+    }
     val shape = CircleShape
     Row(
         modifier
             .clip(shape)
             .background(bg)
+            .border(0.75.dp, Palette.CardBorder, shape)
             .padding(horizontal = 11.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             Modifier
-                .size(6.dp)
+                .size(7.dp)
+                .alpha(dotAlpha)
                 .clip(CircleShape)
                 .background(dot),
         )

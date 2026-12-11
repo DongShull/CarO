@@ -3,20 +3,18 @@ package io.github.dongshull.caro.ui
 import android.content.ActivityNotFoundException
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -32,7 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.connection.ConnectionUiState
@@ -40,6 +38,7 @@ import io.github.dongshull.caro.connection.ManualStopGuard
 import io.github.dongshull.caro.connection.Notice
 import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.connection.Step
+import io.github.dongshull.caro.connection.UsbAutoConnect
 import io.github.dongshull.caro.projection.ExtensionUiSnapshot
 import io.github.dongshull.caro.projection.api.ProjectionPhase
 import io.github.dongshull.caro.projection.api.ProjectionTransport
@@ -52,8 +51,11 @@ import io.github.dongshull.caro.wireless.WirelessRecoveryStatus
 import io.github.dongshull.caro.wireless.WirelessStep
 import io.github.dongshull.caro.wireless.WirelessUiState
 
+/** 投屏态右上角实时指标项（仅展示真实视频参数，不伪造延迟或计时）。 */
+private data class BridgeMetric(val value: String, val label: String)
+
 /**
- * 主控卡片：「车机 × 手机互联视觉主舞台」与核心操作按钮，横竖屏统一使用同一套座舱主视觉；扫码时全宽展示。
+ * 首页主控卡片：以「桥梁」[BridgeHero] 为视觉主体，接入空闲、等待扫码、连接中（四站推进）、投屏中四核心态及全部既有分支。
  */
 @Composable
 internal fun PrimaryCockpitCard(
@@ -73,125 +75,323 @@ internal fun PrimaryCockpitCard(
     applePlugged: Boolean = false,
     autoProtocolActive: Boolean = false,
 ) {
-    CardBox(modifier, glass = true) {
+    val scale = LocalUiScale.current
+    CardBox(modifier = modifier, glass = true, contentPadding = Dimens.cardPadding(scale)) {
         when {
-            activeExt != null -> ExtensionPrimaryContent(activeExt, extensionActions, fillHeight, applePlugged, autoProtocolActive)
-            wired.phase != Phase.IDLE -> {
-                val warning = wired.phase == Phase.USB_DEBUGGING_ON || wired.phase == Phase.REPLUG_REQUIRED ||
-                    wired.step == Step.PHONE_SWITCH_SLOW
-                val projecting = wired.phase == Phase.PROJECTING
-                val mode = when {
-                    warning -> TotemMode.WARNING
-                    projecting -> TotemMode.PROJECTING
-                    wired.phase == Phase.STOPPING -> TotemMode.IDLE
-                    else -> TotemMode.CONNECTING
-                }
-                val stepIndex = wiredStepIndex(wired)
-                Hero(
-                    fillHeight,
-                    top = {
-                        StatusHead(
-                            mode = mode,
-                            wired = true,
-                            title = phaseTitle(wired.phase),
-                            titleColor = if (warning) Palette.Warn else Palette.Text,
-                            stepIndex = stepIndex,
-                        )
-                    },
-                    body = { WiredBody(wired, warning) },
-                    buttons = { WiredButtons(wired, actions, onShowProjection) },
-                )
-            }
+            activeExt != null -> ExtensionPrimaryContent(
+                snapshot = activeExt,
+                actions = extensionActions,
+                fillHeight = fillHeight,
+                applePlugged = applePlugged,
+                autoProtocolActive = autoProtocolActive,
+            )
+
+            wired.phase != Phase.IDLE -> WiredPrimaryContent(
+                wired = wired,
+                actions = actions,
+                onShowProjection = onShowProjection,
+                fillHeight = fillHeight,
+            )
+
             wireless.recoveryStatus == WirelessRecoveryStatus.RECOVERING &&
                 wireless.phase == WirelessPhase.IDLE -> {
-                Hero(
-                    fillHeight,
-                    top = {
-                        StatusHead(
-                            mode = TotemMode.CONNECTING,
-                            wired = false,
-                            title = stringResource(R.string.home_badge_recovering),
-                            titleColor = Palette.Text,
-                            stepIndex = -1,
+                BridgeCardScaffold(
+                    fillHeight = fillHeight,
+                    statusLabel = stringResource(R.string.bridge_status_recovering),
+                    statusTone = BadgeTone.WARN,
+                    statusPulsing = true,
+                    title = stringResource(R.string.home_badge_recovering),
+                    subtitle = stringResource(R.string.projection_recovering),
+                    spec = BridgeHeroSpec.forScene(BridgeScene.RECOVERING),
+                    buttons = {
+                        PillButton(
+                            stringResource(R.string.action_cancel_recovery),
+                            wirelessActions.onStop,
+                            primary = false,
                         )
                     },
-                    body = { BodyText(stringResource(R.string.projection_recovering)) },
-                    buttons = {
-                        PillButton(stringResource(R.string.action_cancel_recovery), wirelessActions.onStop, primary = false)
-                    },
                 )
             }
-            wireless.phase != WirelessPhase.IDLE -> {
-                val qr = wireless.qrCode.takeIf { wireless.phase == WirelessPhase.WAITING_FOR_SCAN }
-                if (qr != null) {
-                    WirelessScanContent(wireless, qr, wirelessActions, fillHeight, wide)
-                } else {
-                    val projecting = wireless.phase == WirelessPhase.PROJECTING
-                    val mode = when {
-                        projecting -> TotemMode.PROJECTING
-                        wireless.phase == WirelessPhase.STOPPING -> TotemMode.IDLE
-                        else -> TotemMode.CONNECTING
-                    }
-                    val stepIndex = wirelessStepIndex(wireless)
-                    Hero(
-                        fillHeight,
-                        top = {
-                            StatusHead(
-                                mode = mode,
-                                wired = false,
-                                title = wirelessPhaseTitle(wireless),
-                                titleColor = Palette.Text,
-                                stepIndex = stepIndex,
-                            )
-                        },
-                        body = { WirelessStatusBody(wireless) },
-                        buttons = { WirelessActiveButtons(wireless, wirelessActions) },
-                    )
-                }
-            }
-            else -> {
-                val context = LocalContext.current
-                val manualStop by ManualStopGuard.state.collectAsState()
-                val suppressed = remember(context, manualStop.suppressed) {
-                    ManualStopGuard.ensureLoaded(context).suppressed
-                }
-                val primaryFocus = remember { FocusRequester() }
-                val view = LocalView.current
-                LaunchedEffect(wiredOnly, plugged, identityLoaded) {
-                    if (!view.isInTouchMode) {
-                        runCatching { primaryFocus.requestFocus() }
-                    }
-                }
-                Hero(
-                    fillHeight,
-                    top = {
-                        CockpitIdleHero(wiredOnly, plugged)
-                    },
-                    body = {
-                        if (suppressed) {
-                            Line(stringResource(R.string.home_manual_stopped_subtitle), Palette.Warn)
-                        }
-                        if (autoProtocolActive) {
-                            Line(stringResource(R.string.protocol_mode_auto_banner), Palette.Accent)
-                        }
-                        if (!wiredOnly && wireless.autoHold != AutoHold.READY) {
-                            WirelessIdleLines(wireless)
-                        }
-                        if (!wiredOnly && !plugged && wireless.shouldSuggestWiredFallback()) {
-                            Line(stringResource(R.string.home_connect_wired_fallback_hint), Palette.Warn)
-                        }
-                    },
-                    buttons = {
-                        IdleButtons(wired, wireless, identityLoaded, wiredOnly, plugged, actions, wirelessActions, primaryFocus)
-                    },
-                    buttonsFirst = true,
-                )
-            }
+
+            wireless.phase != WirelessPhase.IDLE -> WirelessPrimaryContent(
+                wireless = wireless,
+                wirelessActions = wirelessActions,
+                fillHeight = fillHeight,
+            )
+
+            else -> IdlePrimaryContent(
+                wired = wired,
+                wireless = wireless,
+                identityLoaded = identityLoaded,
+                wiredOnly = wiredOnly,
+                plugged = plugged,
+                actions = actions,
+                wirelessActions = wirelessActions,
+                fillHeight = fillHeight,
+                autoProtocolActive = autoProtocolActive,
+            )
         }
     }
 }
 
-/** 共用主控卡片的扩展协议态：复用同款动态图腾、三段进度条、主按钮与排版，不再单独堆叠第二张卡片。 */
+// ------------------------------------------------------------------ 四核心态与全分支内容
+
+@Composable
+private fun ColumnScope.IdlePrimaryContent(
+    wired: ConnectionUiState,
+    wireless: WirelessUiState,
+    identityLoaded: Boolean,
+    wiredOnly: Boolean,
+    plugged: Boolean,
+    actions: HomeActions,
+    wirelessActions: WirelessActions,
+    fillHeight: Boolean,
+    autoProtocolActive: Boolean,
+) {
+    val context = LocalContext.current
+    val manualStop by ManualStopGuard.state.collectAsState()
+    val suppressed = remember(context, manualStop.suppressed) {
+        ManualStopGuard.ensureLoaded(context).suppressed
+    }
+    val primaryFocus = remember { FocusRequester() }
+    val view = LocalView.current
+    LaunchedEffect(wiredOnly, plugged, identityLoaded) {
+        if (!view.isInTouchMode) {
+            runCatching { primaryFocus.requestFocus() }
+        }
+    }
+
+    val scene = if (wiredOnly && !plugged) BridgeScene.WAIT_PLUG else BridgeScene.IDLE
+    val subtitle = stringResource(if (wiredOnly) R.string.home_hero_subtitle_wired else R.string.home_hero_subtitle_both)
+
+    BridgeCardScaffold(
+        fillHeight = fillHeight,
+        statusLabel = stringResource(R.string.bridge_status_waiting),
+        statusTone = if (plugged) BadgeTone.ACCENT else BadgeTone.NEUTRAL,
+        title = stringResource(R.string.home_connect_title),
+        subtitle = subtitle,
+        spec = BridgeHeroSpec.forScene(scene),
+        buttons = {
+            IdleButtons(wired, wireless, identityLoaded, wiredOnly, plugged, actions, wirelessActions, primaryFocus)
+        },
+        auxContent = {
+            if (suppressed) {
+                Line(stringResource(R.string.home_manual_stopped_subtitle), Palette.Warn)
+            }
+            if (autoProtocolActive) {
+                Line(stringResource(R.string.protocol_mode_auto_banner), Palette.AccentBright)
+            }
+            if (!wiredOnly && wireless.autoHold != AutoHold.READY) {
+                WirelessIdleLines(wireless)
+            }
+            if (!wiredOnly && !plugged && wireless.shouldSuggestWiredFallback()) {
+                Line(stringResource(R.string.home_connect_wired_fallback_hint), Palette.Warn)
+            }
+        },
+    )
+}
+
+@Composable
+private fun ColumnScope.WirelessPrimaryContent(
+    wireless: WirelessUiState,
+    wirelessActions: WirelessActions,
+    fillHeight: Boolean,
+) {
+    val qr = wireless.qrCode.takeIf { wireless.phase == WirelessPhase.WAITING_FOR_SCAN }
+    if (qr != null) {
+        val stopFocus = remember { FocusRequester() }
+        val view = LocalView.current
+        LaunchedEffect(Unit) {
+            if (!view.isInTouchMode) {
+                runCatching { stopFocus.requestFocus() }
+            }
+        }
+        BridgeCardScaffold(
+            fillHeight = fillHeight,
+            statusLabel = stringResource(R.string.bridge_status_scan),
+            statusTone = BadgeTone.WARN,
+            title = wirelessPhaseTitle(wireless),
+            subtitle = wirelessHint(wireless),
+            spec = BridgeHeroSpec.forScene(BridgeScene.WAITING_FOR_SCAN),
+            centerOverlay = {
+                BridgeScanOverlay(state = wireless, qr = qr)
+            },
+            auxContent = {
+                ScanMetaLines(wireless)
+            },
+            buttons = {
+                StopButton(wireless, wirelessActions, Modifier.focusRequester(stopFocus))
+            },
+        )
+        return
+    }
+
+    val spec = wirelessBridgeSpec(wireless)
+    val projecting = wireless.phase == WirelessPhase.PROJECTING
+    val stopping = wireless.phase == WirelessPhase.STOPPING
+    val preparing = wireless.phase == WirelessPhase.PREPARING
+    val statusLabel = stringResource(
+        when {
+            projecting -> R.string.bridge_status_projecting
+            stopping -> R.string.bridge_status_stopping
+            preparing -> R.string.bridge_status_preparing
+            else -> R.string.bridge_status_connecting
+        },
+    )
+    val statusTone = when {
+        projecting -> BadgeTone.POSITIVE
+        stopping -> BadgeTone.NEUTRAL
+        else -> BadgeTone.ACCENT
+    }
+    val video = wireless.projection.video
+    val metrics = if (projecting && video != null && video.width > 0 && video.height > 0) {
+        listOf(
+            BridgeMetric("${video.height}p", stringResource(R.string.bridge_stat_video)),
+            BridgeMetric("${video.fps} fps", stringResource(R.string.bridge_stat_fps)),
+        )
+    } else {
+        emptyList()
+    }
+    val subtitle = if (projecting) {
+        "${stringResource(R.string.bridge_sub_projecting)} · ${wirelessHint(wireless)}"
+    } else {
+        wirelessHint(wireless)
+    }
+    val pin = wireless.pinCode?.takeIf { wireless.phase == WirelessPhase.CONNECTING }
+
+    BridgeCardScaffold(
+        fillHeight = fillHeight,
+        statusLabel = statusLabel,
+        statusTone = statusTone,
+        statusPulsing = wireless.phase == WirelessPhase.CONNECTING || preparing,
+        title = wirelessPhaseTitle(wireless),
+        subtitle = subtitle,
+        metrics = metrics,
+        spec = spec,
+        centerOverlay = if (pin != null) {
+            {
+                BridgePinOverlay(
+                    pin = pin,
+                    title = stringResource(R.string.bridge_pairing_card_title),
+                    subtitle = wirelessHint(wireless),
+                )
+            }
+        } else {
+            null
+        },
+        auxContent = {
+            Line(wirelessNetworkText(wireless), Palette.Muted)
+            if (wireless.addressMismatch) {
+                Line(stringResource(R.string.wireless_warning_manual_address), Palette.Warn)
+            }
+            wireless.notice?.let { Line(wirelessNoticeText(it), Palette.Warn) }
+            wireless.beacon?.let { wirelessBeaconText(it) }?.let { Line(it, Palette.Muted) }
+        },
+        buttons = {
+            WirelessActiveButtons(wireless, wirelessActions)
+        },
+    )
+}
+
+@Composable
+private fun ColumnScope.WiredPrimaryContent(
+    wired: ConnectionUiState,
+    actions: HomeActions,
+    onShowProjection: () -> Unit,
+    fillHeight: Boolean,
+) {
+    val warning = wired.phase == Phase.USB_DEBUGGING_ON ||
+        wired.phase == Phase.REPLUG_REQUIRED ||
+        wired.step == Step.PHONE_SWITCH_SLOW
+    val projecting = wired.phase == Phase.PROJECTING
+    val stopping = wired.phase == Phase.STOPPING
+    val spec = wiredBridgeSpec(wired)
+    val statusLabel = stringResource(
+        when {
+            warning -> R.string.bridge_status_attention
+            projecting -> R.string.bridge_status_projecting_wired
+            stopping -> R.string.bridge_status_stopping
+            wired.phase == Phase.WAITING_FOR_PHONE -> R.string.bridge_status_waiting
+            wired.phase == Phase.PREPARING -> R.string.bridge_status_preparing
+            else -> R.string.bridge_status_connecting
+        },
+    )
+    val statusTone = when {
+        warning -> BadgeTone.WARN
+        projecting -> BadgeTone.POSITIVE
+        stopping || wired.phase == Phase.WAITING_FOR_PHONE -> BadgeTone.NEUTRAL
+        wired.phase == Phase.WAITING_USB_PERMISSION ||
+            wired.phase == Phase.CONFIRM_ON_PHONE ||
+            wired.phase == Phase.PAIRING -> BadgeTone.WARN
+        else -> BadgeTone.ACCENT
+    }
+    val video = wired.video
+    val metrics = if (projecting && video != null && video.width > 0 && video.height > 0) {
+        listOf(
+            BridgeMetric("${video.height}p", stringResource(R.string.bridge_stat_video)),
+            BridgeMetric("${video.fps} fps", stringResource(R.string.bridge_stat_fps)),
+        )
+    } else {
+        emptyList()
+    }
+    val pin = wired.pinCode?.takeIf { wired.phase == Phase.PAIRING }
+    val subtitle = if (projecting) {
+        "${stringResource(R.string.bridge_sub_projecting)} · ${phaseHint(wired)}"
+    } else {
+        phaseHint(wired)
+    }
+
+    BridgeCardScaffold(
+        fillHeight = fillHeight,
+        statusLabel = statusLabel,
+        statusTone = statusTone,
+        statusPulsing = wired.phase == Phase.CONNECTING || wired.phase == Phase.PREPARING,
+        title = phaseTitle(wired.phase),
+        titleColor = if (warning) Palette.Warn else Palette.Text,
+        subtitle = subtitle,
+        subtitleColor = if (warning) Palette.Warn else Palette.Text2,
+        metrics = metrics,
+        spec = spec,
+        centerOverlay = if (pin != null) {
+            {
+                BridgePinOverlay(
+                    pin = pin,
+                    title = stringResource(R.string.bridge_pairing_card_title),
+                    subtitle = phaseHint(wired),
+                )
+            }
+        } else {
+            null
+        },
+        auxContent = {
+            if (wired.phase == Phase.WAITING_USB_PERMISSION) {
+                val context = LocalContext.current
+                val changes by UsbAutoConnect.changes.collectAsState()
+                val rememberUsb = remember(context, changes) { UsbAutoConnect.isEnabled(context) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Checkbox(
+                        checked = rememberUsb,
+                        onCheckedChange = { UsbAutoConnect.setEnabled(context, it) },
+                    )
+                    Text(
+                        text = stringResource(R.string.home_usb_remember_checkbox),
+                        style = UiType.aux(LocalUiScale.current),
+                        color = Palette.Text2,
+                    )
+                }
+            }
+            wired.notice?.let { Line(noticeText(it), Palette.Warn) }
+        },
+        buttons = {
+            WiredButtons(wired, actions, onShowProjection)
+        },
+    )
+}
+
+/** 共用主控卡片的扩展协议态（如 CarPlay）：与无线/有线同构，共用桥梁主视觉与状态语言。 */
 @Composable
 private fun ColumnScope.ExtensionPrimaryContent(
     snapshot: ExtensionUiSnapshot,
@@ -200,7 +400,6 @@ private fun ColumnScope.ExtensionPrimaryContent(
     applePlugged: Boolean = false,
     autoProtocolActive: Boolean = false,
 ) {
-    val compact = LocalCompact.current
     val state = snapshot.state
     val protocolId = snapshot.protocol.id
     val isWired = snapshot.isWiredMode
@@ -211,30 +410,45 @@ private fun ColumnScope.ExtensionPrimaryContent(
 
     if (state.isActive) {
         val warning = state.errorMessage != null
-        val mode = when {
-            warning -> TotemMode.WARNING
-            state.isProjecting -> TotemMode.PROJECTING
-            state.phase == ProjectionPhase.STOPPING -> TotemMode.IDLE
-            else -> TotemMode.CONNECTING
+        val spec = when {
+            warning -> BridgeHeroSpec.forScene(BridgeScene.WARN_REPLUG)
+            state.isProjecting -> BridgeHeroSpec.forScene(if (isWired) BridgeScene.WIRED_PROJECTING else BridgeScene.PROJECTING)
+            state.phase == ProjectionPhase.STOPPING -> BridgeHeroSpec.forScene(BridgeScene.STOPPING)
+            state.phase == ProjectionPhase.PREPARING -> BridgeHeroSpec.forScene(BridgeScene.PREPARING)
+            else -> BridgeHeroSpec.forScene(BridgeScene.CONNECTING, activeStage = extensionStepIndex(state.phase).coerceAtLeast(0))
         }
-        Hero(
-            fillHeight,
-            top = {
-                StatusHead(
-                    mode = mode,
-                    wired = isWired,
-                    title = extensionPhaseTitle(state.phase),
-                    titleColor = if (warning) Palette.Warn else Palette.Text,
-                    stepIndex = extensionStepIndex(state.phase),
-                )
+        val statusLabel = stringResource(
+            when {
+                warning -> R.string.bridge_status_attention
+                state.isProjecting -> if (isWired) R.string.bridge_status_projecting_wired else R.string.bridge_status_projecting
+                state.phase == ProjectionPhase.STOPPING -> R.string.bridge_status_stopping
+                else -> R.string.bridge_status_connecting
             },
-            body = {
-                BodyText(state.statusDetail ?: snapshot.protocol.summary)
+        )
+        val statusTone = when {
+            warning -> BadgeTone.WARN
+            state.isProjecting -> BadgeTone.POSITIVE
+            state.phase == ProjectionPhase.STOPPING -> BadgeTone.NEUTRAL
+            else -> BadgeTone.ACCENT
+        }
+        val metrics = if (state.isProjecting && state.view.videoWidth > 0 && state.view.videoHeight > 0) {
+            listOf(BridgeMetric("${state.view.videoWidth}×${state.view.videoHeight}", stringResource(R.string.bridge_stat_video)))
+        } else {
+            emptyList()
+        }
+        BridgeCardScaffold(
+            fillHeight = fillHeight,
+            statusLabel = statusLabel,
+            statusTone = statusTone,
+            statusPulsing = !state.isProjecting && state.phase != ProjectionPhase.STOPPING && !warning,
+            title = extensionPhaseTitle(state.phase),
+            titleColor = if (warning) Palette.Warn else Palette.Text,
+            subtitle = state.statusDetail ?: snapshot.protocol.summary,
+            metrics = metrics,
+            spec = spec,
+            auxContent = {
                 state.deviceName?.let { name ->
                     Line(stringResource(R.string.extensions_connected_device, name), Palette.Text2)
-                }
-                if (state.isProjecting && state.view.videoWidth > 0 && state.view.videoHeight > 0) {
-                    Line("${state.view.videoWidth}×${state.view.videoHeight}", Palette.Muted)
                 }
                 state.errorMessage?.let { Line(it, Palette.Warn) }
             },
@@ -262,51 +476,21 @@ private fun ColumnScope.ExtensionPrimaryContent(
                 runCatching { primaryFocus.requestFocus() }
             }
         }
-        Hero(
-            fillHeight,
-            top = {
-                CockpitLinkTotem(
-                    mode = if (snapshot.credentialsReady) TotemMode.IDLE else TotemMode.WARNING,
-                    wired = isWired,
-                )
-                Text(
-                    snapshot.protocol.displayName,
-                    style = UiType.cardTitle(compact),
-                    color = Palette.Text,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
-                )
-                Text(
-                    snapshot.selectedMode?.description?.takeIf { it.isNotBlank() } ?: snapshot.protocol.summary,
-                    style = UiType.cardText(compact),
-                    color = Palette.Text2,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .widthIn(max = 380.dp)
-                        .padding(top = 6.dp),
-                )
-            },
-            body = {
-                val ctx = LocalContext.current
-                val manualStop by ManualStopGuard.state.collectAsState()
-                val suppressed = remember(ctx, manualStop.suppressed) {
-                    ManualStopGuard.ensureLoaded(ctx).suppressed
-                }
-                if (suppressed) {
-                    Line(stringResource(R.string.home_manual_stopped_subtitle), Palette.Warn)
-                }
-                if (autoProtocolActive) {
-                    Line(stringResource(R.string.protocol_mode_auto_banner), Palette.Accent)
-                }
-                val hint = state.statusDetail?.takeIf { it.isNotBlank() }
-                    ?: snapshot.credentialsSummary?.takeIf { snapshot.credentialsReady }
-                if (hint != null) {
-                    Line(hint, Palette.Muted)
-                }
-                if (state.suggestWiredFallback && wiredMode != null) {
-                    Line(stringResource(R.string.home_connect_wired_fallback_hint), Palette.Warn)
-                }
-            },
+        val ctx = LocalContext.current
+        val manualStop by ManualStopGuard.state.collectAsState()
+        val suppressed = remember(ctx, manualStop.suppressed) { ManualStopGuard.ensureLoaded(ctx).suppressed }
+        val spec = BridgeHeroSpec.forScene(
+            if (!snapshot.credentialsReady) BridgeScene.WARN_REPLUG
+            else if (isWired && !applePlugged) BridgeScene.WAIT_PLUG
+            else BridgeScene.IDLE,
+        )
+        BridgeCardScaffold(
+            fillHeight = fillHeight,
+            statusLabel = stringResource(if (snapshot.credentialsReady) R.string.bridge_status_waiting else R.string.bridge_status_attention),
+            statusTone = if (snapshot.credentialsReady) BadgeTone.NEUTRAL else BadgeTone.WARN,
+            title = snapshot.protocol.displayName,
+            subtitle = snapshot.selectedMode?.description?.takeIf { it.isNotBlank() } ?: snapshot.protocol.summary,
+            spec = spec,
             buttons = {
                 PillButton(
                     stringResource(R.string.home_connect_start),
@@ -331,42 +515,180 @@ private fun ColumnScope.ExtensionPrimaryContent(
                     )
                 }
             },
-            buttonsFirst = true,
+            auxContent = {
+                if (suppressed) {
+                    Line(stringResource(R.string.home_manual_stopped_subtitle), Palette.Warn)
+                }
+                if (autoProtocolActive) {
+                    Line(stringResource(R.string.protocol_mode_auto_banner), Palette.AccentBright)
+                }
+                val hint = state.statusDetail?.takeIf { it.isNotBlank() }
+                    ?: snapshot.credentialsSummary?.takeIf { snapshot.credentialsReady }
+                if (hint != null) {
+                    Line(hint, Palette.Muted)
+                }
+                if (state.suggestWiredFallback && wiredMode != null) {
+                    Line(stringResource(R.string.home_connect_wired_fallback_hint), Palette.Warn)
+                }
+            },
         )
     }
 }
 
-/** 待连接卡使用 CarO 连接环、标题和连接方式提示。 */
+// ------------------------------------------------------------------ 主卡骨架（状态行 + 桥梁主舞台 + 底部操作区）
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CockpitIdleHero(wiredOnly: Boolean, plugged: Boolean) {
-    val compact = LocalCompact.current
-    CockpitLinkTotem(
-        mode = if (plugged) TotemMode.PLUGGED_READY else TotemMode.IDLE,
-        wired = wiredOnly || plugged,
-    ) { iconModifier, accent ->
-        IdleConnectionGlyph(wired = wiredOnly || plugged, plugged = plugged, accent = accent, modifier = iconModifier)
+private fun ColumnScope.BridgeCardScaffold(
+    fillHeight: Boolean,
+    statusLabel: String,
+    statusTone: BadgeTone,
+    title: String,
+    subtitle: String,
+    spec: BridgeHeroSpec,
+    buttons: @Composable () -> Unit,
+    statusPulsing: Boolean = false,
+    titleColor: Color = Palette.Text,
+    subtitleColor: Color = Palette.Text2,
+    metrics: List<BridgeMetric> = emptyList(),
+    centerOverlay: (@Composable BoxScope.() -> Unit)? = null,
+    auxContent: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    val scale = LocalUiScale.current
+    val ultraShort = scale.tier == ScreenTier.ULTRA_WIDE_SHORT
+    val gap = when (scale.tier) {
+        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
+        ScreenTier.COMPACT_CAR -> Dimens.SpaceSm
+        ScreenTier.STANDARD -> Dimens.SpaceMd
+        ScreenTier.LARGE_TABLET -> Dimens.SpaceLg
     }
-    Text(
-        stringResource(R.string.home_connect_title),
-        style = UiType.cardTitle(compact),
-        color = Palette.Text,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
+
+    // 1. 顶部状态栏（对照原型 .statusline：状态胶囊 + 3 倍字阶大标题 + 副文案 + 可选投屏指标）
+    if (ultraShort) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd),
+        ) {
+            StatusBadge(text = statusLabel, tone = statusTone, pulsing = statusPulsing)
+            Text(
+                text = title,
+                style = UiType.heroTitle(scale),
+                color = titleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = UiType.heroBody(scale),
+                color = subtitleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (metrics.isNotEmpty()) {
+                MetricsStrip(metrics, scale)
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceLg),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(if (scale.tier == ScreenTier.COMPACT_CAR) 4.dp else 6.dp),
+            ) {
+                StatusBadge(text = statusLabel, tone = statusTone, pulsing = statusPulsing)
+                Text(
+                    text = title,
+                    style = UiType.heroTitle(scale),
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = UiType.heroBody(scale),
+                    color = subtitleColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 520.dp),
+                )
+            }
+            if (metrics.isNotEmpty()) {
+                MetricsStrip(metrics, scale)
+            }
+        }
+    }
+
+    Spacer(Modifier.height(gap))
+
+    // 2. 中央桥梁主视觉（fillHeight 时占据卡片全部弹性高度，自动随屏宽等比缩放）
+    BridgeHero(
+        spec = spec,
+        modifier = if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
+        statusAccessibilityLabel = "$title · $statusLabel",
+        centerOverlay = centerOverlay,
     )
-    Text(
-        stringResource(if (wiredOnly) R.string.home_hero_subtitle_wired else R.string.home_hero_subtitle_both),
-        style = UiType.cardText(compact),
-        color = Palette.Text2,
-        textAlign = TextAlign.Center,
-        modifier = Modifier
-            .widthIn(max = 380.dp)
-            .padding(top = 6.dp),
-    )
+
+    Spacer(Modifier.height(gap))
+
+    // 3. 底部核心操作按钮与辅助提示（所有状态零滚动可见）
+    CompositionLocalProvider(LocalCenteredText provides true) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Dimens.SpaceXs),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(Dimens.SpaceSm),
+            ) {
+                buttons()
+            }
+            if (auxContent != null) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    content = auxContent,
+                )
+            }
+        }
+    }
 }
 
-/** 无线连接当前所处的三段进度（-1 表示不显示进度条）。 */
-private fun wirelessStepIndex(state: WirelessUiState): Int = when (state.phase) {
-    WirelessPhase.PREPARING -> 0
+@Composable
+private fun MetricsStrip(metrics: List<BridgeMetric>, scale: UiScale) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(scale.dp(24f, minDp = 14f, maxDp = 32f)),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        metrics.forEach { item ->
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = item.value,
+                    style = UiType.statValue(scale),
+                    color = Palette.Text,
+                    maxLines = 1,
+                )
+                Text(
+                    text = item.label,
+                    style = UiType.statLabel(scale),
+                    color = Palette.Faint,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ 状态机 → 桥梁四站纯映射（供 JVM 单测验证）
+
+/** 无线连接状态映射到桥面四站索引（0=蓝牙握手·认证，1=组建网络，2=投屏协商，3=开始投屏，-1=不显示）。 */
+internal fun wirelessBridgeStageIndex(state: WirelessUiState): Int = when (state.phase) {
     WirelessPhase.CONNECTING -> when (state.step) {
         WirelessStep.BLUETOOTH_HANDSHAKE,
         WirelessStep.WAITING_AUTH,
@@ -375,119 +697,89 @@ private fun wirelessStepIndex(state: WirelessUiState): Int = when (state.phase) 
         WirelessStep.AUTH_TRUSTED,
         null,
         -> 0
+
         WirelessStep.NEGOTIATING_WIFI,
         WirelessStep.SENDING_NETWORK,
         WirelessStep.WAITING_PHONE_JOIN,
         WirelessStep.WIFI_HANDSHAKE,
         WirelessStep.DEVICE_SESSION,
         -> 1
+
         WirelessStep.WAITING_PROJECTION,
         WirelessStep.NEGOTIATING_PROJECTION,
-        WirelessStep.WAITING_FIRST_FRAME,
         -> 2
+
+        WirelessStep.WAITING_FIRST_FRAME -> 3
     }
+
+    WirelessPhase.PROJECTING -> if (state.projection.firstFrame) -1 else 3
     else -> -1
 }
 
-/** 有线连接当前所处的三段进度（-1 表示不显示进度条）。 */
-private fun wiredStepIndex(state: ConnectionUiState): Int = when (state.phase) {
-    Phase.PREPARING, Phase.WAITING_USB_PERMISSION, Phase.CONFIRM_ON_PHONE, Phase.PAIRING -> 0
+/** 有线连接状态映射到桥面四站索引（0..3，-1=不显示）。 */
+internal fun wiredBridgeStageIndex(state: ConnectionUiState): Int = when (state.phase) {
     Phase.CONNECTING -> when (state.step) {
-        Step.OPENING_NETWORK, Step.WAITING_PHONE_LINK, Step.HANDSHAKE, Step.WAITING_AUTH, Step.AUTHENTICATING, null -> 1
-        Step.DEVICE_SESSION, Step.WAITING_PROJECTION, Step.NEGOTIATING -> 2
+        Step.HANDSHAKE,
+        Step.WAITING_AUTH,
+        Step.AUTHENTICATING,
+        Step.SENDING_CAR_INFO,
+        Step.PHONE_SWITCH,
+        Step.PHONE_SWITCH_SLOW,
+        Step.USB_PERMISSION_PHONE,
+        Step.USB_PERMISSION_NETWORK,
+        -> 0
+
+        Step.OPENING_NETWORK,
+        Step.WAITING_PHONE_LINK,
+        Step.DEVICE_SESSION,
+        null,
+        -> 1
+
+        Step.WAITING_PROJECTION,
+        Step.NEGOTIATING,
+        -> 2
+
         else -> 0
     }
+
+    Phase.PROJECTING -> if (state.firstFrame) -1 else 3
     else -> -1
 }
 
-/**
- * 居中的一屏：[top]（互联图腾和状态，或两种连法），[body]（说明），[buttons]。[buttonsFirst] 时按钮紧跟在 [top] 下面、
- * 说明放最后（空闲时「开始连接」要显眼）。[fillHeight] 时在卡片里上下居中，内容多了能滚动。
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ColumnScope.Hero(
-    fillHeight: Boolean,
-    top: @Composable ColumnScope.() -> Unit,
-    body: @Composable ColumnScope.() -> Unit,
-    buttons: @Composable () -> Unit,
-    buttonsFirst: Boolean = false,
-) {
-    val compact = LocalCompact.current
-    val gap = if (compact) 14.dp else 22.dp
-    val buttonRow: @Composable () -> Unit = {
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) { buttons() }
-    }
-    val content: @Composable ColumnScope.() -> Unit = {
-        top()
-        Spacer(Modifier.height(gap))
-        CompositionLocalProvider(LocalCenteredText provides true) {
-            if (buttonsFirst) {
-                buttonRow()
-                Spacer(Modifier.height(gap / 2))
-                body()
-            } else {
-                body()
-                Spacer(Modifier.height(gap))
-                buttonRow()
-            }
-        }
-    }
-    if (fillHeight) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .heightIn(min = maxHeight),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                content = content,
-            )
-        }
-    } else {
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            content = content,
-        )
-    }
+/** 无线状态机 → [BridgeHeroSpec]。 */
+internal fun wirelessBridgeSpec(state: WirelessUiState): BridgeHeroSpec = when (state.phase) {
+    WirelessPhase.IDLE -> BridgeHeroSpec.forScene(BridgeScene.IDLE)
+    WirelessPhase.PREPARING -> BridgeHeroSpec.forScene(BridgeScene.PREPARING)
+    WirelessPhase.WAITING_FOR_SCAN -> BridgeHeroSpec.forScene(BridgeScene.WAITING_FOR_SCAN)
+    WirelessPhase.CONNECTING -> BridgeHeroSpec.forScene(
+        scene = BridgeScene.CONNECTING,
+        activeStage = wirelessBridgeStageIndex(state).coerceAtLeast(0),
+    )
+
+    WirelessPhase.PROJECTING -> BridgeHeroSpec.forScene(BridgeScene.PROJECTING)
+    WirelessPhase.STOPPING -> BridgeHeroSpec.forScene(BridgeScene.STOPPING)
 }
 
-/** 进行中的状态：动态车机×手机互联图腾、标题、可选三步连接进度条。 */
-@Composable
-private fun StatusHead(
-    mode: TotemMode,
-    wired: Boolean,
-    title: String,
-    titleColor: Color,
-    stepIndex: Int,
-) {
-    val compact = LocalCompact.current
-    CockpitLinkTotem(mode = mode, wired = wired)
-    Text(
-        title,
-        style = UiType.cardTitle(compact),
-        color = titleColor,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.padding(top = if (compact) 10.dp else 14.dp),
+/** 有线状态机 → [BridgeHeroSpec]。 */
+internal fun wiredBridgeSpec(state: ConnectionUiState): BridgeHeroSpec = when {
+    state.phase == Phase.USB_DEBUGGING_ON -> BridgeHeroSpec.forScene(BridgeScene.WARN_USB_DEBUG)
+    state.phase == Phase.REPLUG_REQUIRED || state.step == Step.PHONE_SWITCH_SLOW ->
+        BridgeHeroSpec.forScene(BridgeScene.WARN_REPLUG)
+    state.phase == Phase.WAITING_FOR_PHONE -> BridgeHeroSpec.forScene(BridgeScene.WAIT_PLUG)
+    state.phase == Phase.WAITING_USB_PERMISSION -> BridgeHeroSpec.forScene(BridgeScene.USB_PERMISSION)
+    state.phase == Phase.CONFIRM_ON_PHONE -> BridgeHeroSpec.forScene(BridgeScene.CONFIRM_ON_PHONE)
+    state.phase == Phase.PAIRING -> BridgeHeroSpec.forScene(BridgeScene.PAIRING)
+    state.phase == Phase.PREPARING -> BridgeHeroSpec.forScene(BridgeScene.PREPARING)
+    state.phase == Phase.CONNECTING -> BridgeHeroSpec.forScene(
+        scene = BridgeScene.CONNECTING,
+        activeStage = wiredBridgeStageIndex(state).coerceAtLeast(0),
     )
-    if (stepIndex in 0..2) {
-        ConnectionStepBar(
-            steps = listOf(
-                stringResource(R.string.home_step_handshake),
-                stringResource(R.string.home_step_channel),
-                stringResource(R.string.home_step_projection),
-            ),
-            activeStep = stepIndex,
-            modifier = Modifier.padding(top = if (compact) 12.dp else 18.dp),
-        )
-    }
+    state.phase == Phase.PROJECTING -> BridgeHeroSpec.forScene(BridgeScene.WIRED_PROJECTING)
+    state.phase == Phase.STOPPING -> BridgeHeroSpec.forScene(BridgeScene.STOPPING)
+    else -> BridgeHeroSpec.forScene(BridgeScene.IDLE)
 }
+
+// ------------------------------------------------------------------ 首页顶部提示横幅与操作按钮（保持原有业务行为不变）
 
 /**
  * 空闲时要车主注意的事，放在卡片上方的琥珀色提示条里：上次连接为什么结束、为什么开始不了、自动连接缺什么、
@@ -520,7 +812,7 @@ internal fun HomeBanners(
         null
     }
     if (wiredNotice == null && wirelessNotice == null && holdText == null && bootMissingNotice == null) return
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Dimens.SpaceSm)) {
         wiredNotice?.let { WarnBanner(it) }
         wirelessNotice?.let { WarnBanner(it) }
         if (bootMissingNotice != null && bydAutostart != null) {
@@ -572,7 +864,6 @@ private fun IdleButtons(
         wired.notice is Notice.TrustStoreCorrupt ->
             PillButton(stringResource(R.string.action_reset_trust), actions.onResetTrustStore, modifier = primaryModifier, wide = true)
         else -> {
-            // 仅在检测到真实插线，或无线 Wi-Fi 建连失败引导用户尝试 USB 时才显示有线连接入口，平时保持清爽不误弹。
             val suggestWired = !wiredOnly && !plugged && wireless.shouldSuggestWiredFallback()
             if (plugged) {
                 PillButton(
@@ -584,7 +875,6 @@ private fun IdleButtons(
                     glyph = Glyphs.Plug,
                 )
             } else if (wiredOnly) {
-                // U13：仅走有线但系统未即时枚举到手机 USB 时保留手动等待按钮，避免空白死胡同。
                 PillButton(
                     stringResource(R.string.home_wired_wait_start),
                     actions.onStart,
@@ -604,44 +894,6 @@ private fun IdleButtons(
             if (!wiredOnly) WirelessIdleButtons(wireless, identityLoaded, wirelessActions, primaryModifier)
         }
     }
-}
-
-/** 有线连接中的正文：现在在做什么，配对时一排连接码，要注意的事。 */
-@Composable
-private fun WiredBody(state: ConnectionUiState, warning: Boolean) {
-    val compact = LocalCompact.current
-    BodyText(phaseHint(state), if (warning) Palette.Warn else Palette.Text2)
-    if (state.phase == Phase.WAITING_USB_PERMISSION) {
-        val context = LocalContext.current
-        val changes by io.github.dongshull.caro.connection.UsbAutoConnect.changes.collectAsState()
-        val rememberUsb = remember(context, changes) {
-            io.github.dongshull.caro.connection.UsbAutoConnect.isEnabled(context)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material3.Checkbox(
-                checked = rememberUsb,
-                onCheckedChange = { io.github.dongshull.caro.connection.UsbAutoConnect.setEnabled(context, it) },
-            )
-            BodyText("插线时不再询问（系统授权框中请选择始终用 CarO 打开）", Palette.Text2)
-        }
-    }
-    val pin = state.pinCode
-    if (state.phase == Phase.PAIRING && pin != null) {
-        BoxWithConstraints(
-            Modifier
-                .widthIn(max = 720.dp)
-                .fillMaxWidth()
-                .padding(top = 14.dp),
-        ) {
-            val (box, gap) = QrPinLayout.pinRow(
-                maxWidth.value,
-                pin.length,
-                if (compact) QrPinLayout.PIN_BOX_COMPACT else QrPinLayout.PIN_BOX,
-            )
-            PinBoxes(pin, box.dp, gap.dp, Modifier.fillMaxWidth(), description = stringResource(R.string.home_pin_description, pin))
-        }
-    }
-    state.notice?.let { Line(noticeText(it), Palette.Warn) }
 }
 
 @Composable

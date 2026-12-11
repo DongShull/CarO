@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,8 +78,250 @@ internal class WirelessActions(
 )
 
 /**
- * 等扫码：[wide] 时二维码和连接码在左（精致白卡 + 观景框四角线 + 粗体连接码）、时间轴分步引导在右；
- * 否则二维码在上、引导在下；底下「停止」。[fillHeight] 为假时（整页滚动）不占满高度。
+ * 等待扫码浮层（对照原型 v15 `.qr-panel`）：升起在悬索桥中央的半透明玻璃面板，
+ * 左侧为白色二维码卡（复用 [QrCodeImage] / [QrCodes]），右侧为标题、三步走引导与六位连接码（复用 [QrPinLayout] / [PinBoxes]）。
+ * 窄屏（<420dp）自动切换纵向堆叠，保证 1024×600 / 1280×720 / 1920×1200 / 844×390 全档完整显示不裁切。
+ */
+@Composable
+internal fun BridgeScanOverlay(
+    state: WirelessUiState,
+    qr: String,
+    modifier: Modifier = Modifier,
+) {
+    val scale = LocalUiScale.current
+    val compact = LocalCompact.current
+    val pin = state.pinCode
+    val panelShape = RoundedCornerShape(Dimens.CardRadius)
+    val panelPadH = when (scale.tier) {
+        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceMd
+        ScreenTier.COMPACT_CAR -> Dimens.SpaceLg
+        ScreenTier.STANDARD -> Dimens.SpaceXl
+        ScreenTier.LARGE_TABLET -> Dimens.Space2Xl
+    }
+    val panelPadV = when (scale.tier) {
+        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceSm
+        ScreenTier.COMPACT_CAR -> Dimens.SpaceMd
+        ScreenTier.STANDARD -> Dimens.SpaceLg
+        ScreenTier.LARGE_TABLET -> Dimens.SpaceXl
+    }
+
+    BoxWithConstraints(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val availW = maxWidth.value
+        val availH = if (constraints.hasBoundedHeight) maxHeight.value else 260f
+        val horizontal = availW >= 420f
+        val maxPanelW = when (scale.tier) {
+            ScreenTier.LARGE_TABLET -> minOf(availW * 0.84f, 760f)
+            ScreenTier.STANDARD -> minOf(availW * 0.90f, 640f)
+            ScreenTier.ULTRA_WIDE_SHORT -> minOf(availW * 0.82f, 580f)
+            ScreenTier.COMPACT_CAR -> minOf(availW * 0.94f, 560f)
+        }.coerceAtLeast(240f)
+
+        Box(
+            modifier = Modifier
+                .widthIn(max = maxPanelW.dp)
+                .clip(panelShape)
+                .background(Palette.BridgeScrim)
+                .topEdgeSheen(Dimens.CardRadius)
+                .border(1.dp, Palette.CardBorder, panelShape)
+                .padding(horizontal = panelPadH, vertical = panelPadV),
+        ) {
+            if (horizontal) {
+                val innerW = (maxPanelW - panelPadH.value * 2f).coerceAtLeast(200f)
+                val innerH = (availH - panelPadV.value * 2f - 8f).coerceAtLeast(110f)
+                val gapDp = when (scale.tier) {
+                    ScreenTier.ULTRA_WIDE_SHORT -> 12f
+                    ScreenTier.COMPACT_CAR -> 14f
+                    else -> 18f
+                }
+                val qrMaxByHeight = (innerH * 0.92f).coerceIn(QrPinLayout.FLOOR_QR, QrPinLayout.MAX_QR)
+                val qrMaxByWidth = (innerW * 0.34f).coerceIn(QrPinLayout.FLOOR_QR, QrPinLayout.MAX_QR)
+                val qrSize = minOf(qrMaxByHeight, qrMaxByWidth)
+                val sideW = (innerW - qrSize - gapDp).coerceAtLeast(140f)
+                val showStepDesc = innerH >= 198f && scale.tier != ScreenTier.ULTRA_WIDE_SHORT
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(gapDp.dp),
+                ) {
+                    QrCodeCard(qr = qr, qrSizeDp = qrSize)
+                    Column(
+                        modifier = Modifier.widthIn(max = sideW.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compact || scale.tier == ScreenTier.ULTRA_WIDE_SHORT) 5.dp else 8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.bridge_scan_card_title),
+                            style = UiType.rowTitle(compact).copy(
+                                fontSize = scale.sp(1.55f, minSp = 14f, maxSp = 22f),
+                                fontWeight = FontWeight.ExtraBold,
+                            ),
+                            color = Palette.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        CompactScanSteps(showDesc = showStepDesc)
+                        if (pin != null) {
+                            val maxPinBox = when (scale.tier) {
+                                ScreenTier.ULTRA_WIDE_SHORT -> 38f
+                                ScreenTier.COMPACT_CAR -> 44f
+                                ScreenTier.STANDARD -> 52f
+                                ScreenTier.LARGE_TABLET -> 62f
+                            }
+                            val (pinBox, pinGap) = QrPinLayout.pinRow(
+                                width = sideW,
+                                digits = pin.length,
+                                maxBox = maxPinBox,
+                            )
+                            if (pinBox >= QrPinLayout.MIN_PIN * 0.85f) {
+                                PinBoxes(
+                                    pin = pin,
+                                    box = pinBox.dp,
+                                    gap = pinGap.dp,
+                                    description = stringResource(R.string.home_pin_description, pin),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                val innerW = (maxPanelW - panelPadH.value * 2f).coerceAtLeast(160f)
+                val innerH = (availH - panelPadV.value * 2f - 8f).coerceAtLeast(120f)
+                val planned = QrPinLayout.plan(innerW, innerH, pin?.length ?: 0, compact = true)
+                QrAndPin(qr = qr, pin = pin, size = planned)
+            }
+        }
+    }
+}
+
+/** 有线配对 / 无线认证期间的桥中央六位连接码浮层（复用 [QrPinLayout.pinRow] 与 [PinBoxes]）。 */
+@Composable
+internal fun BridgePinOverlay(
+    pin: String,
+    title: String,
+    subtitle: String? = null,
+    modifier: Modifier = Modifier,
+) {
+    val scale = LocalUiScale.current
+    val compact = LocalCompact.current
+    val panelShape = RoundedCornerShape(Dimens.CardRadius)
+    BoxWithConstraints(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val maxPanelW = minOf(maxWidth.value * 0.88f, 540f).coerceAtLeast(220f)
+        val innerW = (maxPanelW - 36f).coerceAtLeast(180f)
+        val maxPinBox = when (scale.tier) {
+            ScreenTier.ULTRA_WIDE_SHORT -> 44f
+            ScreenTier.COMPACT_CAR -> 52f
+            ScreenTier.STANDARD -> 62f
+            ScreenTier.LARGE_TABLET -> 72f
+        }
+        val (box, gap) = QrPinLayout.pinRow(innerW, pin.length, maxPinBox)
+        Column(
+            modifier = Modifier
+                .widthIn(max = maxPanelW.dp)
+                .clip(panelShape)
+                .background(Palette.BridgeScrim)
+                .topEdgeSheen(Dimens.CardRadius)
+                .border(1.dp, Palette.CardBorder, panelShape)
+                .padding(horizontal = Dimens.SpaceXl, vertical = Dimens.SpaceLg),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Dimens.SpaceSm),
+        ) {
+            Text(
+                text = title,
+                style = UiType.rowTitle(compact).copy(
+                    fontSize = scale.sp(1.55f, minSp = 14f, maxSp = 22f),
+                    fontWeight = FontWeight.ExtraBold,
+                ),
+                color = Palette.Text,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = UiType.aux(scale),
+                    color = Palette.Muted,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            PinBoxes(
+                pin = pin,
+                box = box.dp,
+                gap = gap.dp,
+                description = stringResource(R.string.home_pin_description, pin),
+            )
+        }
+    }
+}
+
+/** 扫码浮层右侧三步走（内容对齐现有 home_scan_step1~3）。 */
+@Composable
+private fun CompactScanSteps(showDesc: Boolean) {
+    val scale = LocalUiScale.current
+    val stepTitleStyle = UiType.aux(scale).copy(
+        fontSize = scale.sp(1.08f, minSp = 11.5f, maxSp = 15f),
+        fontWeight = FontWeight.SemiBold,
+    )
+    val stepDescStyle = UiType.aux(scale).copy(
+        fontSize = scale.sp(0.95f, minSp = 10.5f, maxSp = 13f),
+    )
+    val steps = listOf(
+        Triple("1", stringResource(R.string.home_scan_step1_title), stringResource(R.string.home_scan_step1_desc)),
+        Triple("2", stringResource(R.string.home_scan_step2_title), stringResource(R.string.home_scan_step2_desc)),
+        Triple("3", stringResource(R.string.home_scan_step3_title), stringResource(R.string.home_scan_step3_desc)),
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(if (showDesc) 5.dp else 3.dp)) {
+        steps.forEach { (num, title, desc) ->
+            Row(
+                verticalAlignment = if (showDesc) Alignment.Top else Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm),
+            ) {
+                Box(
+                    Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(Palette.Tint),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = num,
+                        style = UiType.footer(true).copy(fontWeight = FontWeight.Bold),
+                        color = Palette.AccentBright,
+                        maxLines = 1,
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = stepTitleStyle,
+                        color = Palette.Text2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (showDesc) {
+                        Text(
+                            text = desc,
+                            style = stepDescStyle,
+                            color = Palette.Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 等扫码旧签名兼容入口：内部仍保留供需要整卡扫码态直接渲染时复用。
  */
 @Composable
 internal fun ColumnScope.WirelessScanContent(
@@ -96,216 +339,27 @@ internal fun ColumnScope.WirelessScanContent(
             runCatching { stopFocus.requestFocus() }
         }
     }
-
-    BoxWithConstraints(
-        if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
-    ) {
-        // 0.3.52 改进 1：宽屏卡片采用「上排左右双栏（左二维码白卡 | 右三步走）+ 下排连接码独占全宽一行」。
-        val cardWide = wide && fillHeight && maxWidth >= 540.dp
-        if (cardWide) {
-            val pin = state.pinCode
-            val cardWidthDp = maxWidth.value
-            val gapDp = if (compact) 12f else 18f
-            val qrColWidthDp = ((cardWidthDp - gapDp) * (0.84f / 2.0f)).coerceAtLeast(1f)
-            val splitSize = QrPinLayout.planWideSplit(
-                cardWidth = cardWidthDp,
-                qrColumnWidth = qrColWidthDp,
-                totalHeight = maxHeight.value,
-                digits = pin?.length ?: 0,
-                compact = compact,
-            )
-            Column(Modifier.fillMaxHeight().fillMaxWidth()) {
-                Row(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier
-                            .weight(0.84f)
-                            .fillMaxHeight(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        QrCodeCard(qr = qr, qrSizeDp = splitSize.qr)
-                    }
-                    Spacer(Modifier.width(gapDp.dp))
-                    Column(
-                        Modifier
-                            .weight(1.16f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            CockpitLinkTotem(mode = TotemMode.CONNECTING, wired = false, diameter = 30.dp)
-                            Text(
-                                wirelessPhaseTitle(state),
-                                style = UiType.cardTitle(compact),
-                                color = Palette.Text,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                        }
-                        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
-                        ScanStepGuide()
-                        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
-                        ScanMetaLines(state)
-                        Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
-                        StopButton(state, actions, Modifier.focusRequester(stopFocus))
-                    }
-                }
-                if (pin != null && splitSize.pinBox > 0f) {
-                    Spacer(Modifier.height(splitSize.pinTop.dp))
-                    PinBoxes(
-                        pin = pin,
-                        box = splitSize.pinBox.dp,
-                        gap = splitSize.pinGap.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                        description = stringResource(R.string.home_pin_description, pin),
-                    )
-                    Spacer(Modifier.height(QrPinLayout.QR_MARGIN.dp))
-                }
-            }
-        } else {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CockpitLinkTotem(mode = TotemMode.CONNECTING, wired = false, diameter = 30.dp)
-                    Text(
-                        wirelessPhaseTitle(state),
-                        style = UiType.cardTitle(compact),
-                        color = Palette.Text,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-                BoxWithConstraints(
-                    (if (fillHeight) Modifier.weight(1f) else Modifier)
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val pin = state.pinCode
-                    val height = if (constraints.hasBoundedHeight) maxHeight.value else Float.POSITIVE_INFINITY
-                    QrAndPin(qr, pin, QrPinLayout.plan(maxWidth.value, height, pin?.length ?: 0, compact))
-                }
-                CompositionLocalProvider(LocalCenteredText provides true) {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        BodyText(wirelessHint(state))
-                        ScanMetaLines(state)
-                        Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
-                        StopButton(state, actions, Modifier.focusRequester(stopFocus))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScanStepGuide() {
-    val compact = LocalCompact.current
-    val shape = RoundedCornerShape(Dimens.SubCardRadius)
     Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Palette.CardElevated)
-            .topEdgeSheen(Dimens.SubCardRadius)
-            .border(1.dp, Palette.CardBorder, shape)
-            .padding(horizontal = 14.dp, vertical = if (compact) 10.dp else 12.dp),
+        modifier = if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(if (compact) Dimens.SpaceSm else Dimens.SpaceMd),
     ) {
-        ScanStepRow(
-            number = "1",
-            title = stringResource(R.string.home_scan_step1_title),
-            desc = stringResource(R.string.home_scan_step1_desc),
-            showConnector = true,
-        )
-        ScanStepRow(
-            number = "2",
-            title = stringResource(R.string.home_scan_step2_title),
-            desc = stringResource(R.string.home_scan_step2_desc),
-            showConnector = true,
-        )
-        ScanStepRow(
-            number = "3",
-            title = stringResource(R.string.home_scan_step3_title),
-            desc = stringResource(R.string.home_scan_step3_desc),
-            showConnector = false,
-        )
-    }
-}
-
-@Composable
-private fun ScanStepRow(number: String, title: String, desc: String, showConnector: Boolean) {
-    val compact = LocalCompact.current
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                Modifier
-                    .size(if (compact) 18.dp else 20.dp)
-                    .clip(CircleShape)
-                    .background(Palette.Tint),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    number,
-                    style = UiType.footer(compact).copy(fontWeight = FontWeight.Bold),
-                    color = Palette.Accent,
-                    maxLines = 1,
-                )
-            }
-            if (showConnector) {
-                Box(
-                    Modifier
-                        .padding(vertical = 2.dp)
-                        .width(1.dp)
-                        .height(if (compact) 10.dp else 14.dp)
-                        .background(Palette.Divider),
-                )
-            }
-        }
-        Column(
-            Modifier
-                .weight(1f)
-                .padding(bottom = if (showConnector) (if (compact) 4.dp else 6.dp) else 0.dp),
+        BridgeHero(
+            spec = BridgeHeroSpec.forScene(BridgeScene.WAITING_FOR_SCAN),
+            modifier = if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
+            statusAccessibilityLabel = wirelessPhaseTitle(state),
         ) {
-            Text(
-                title,
-                style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
-                color = Palette.Text,
-                maxLines = 1,
-            )
-            Text(
-                desc,
-                style = UiType.footer(compact),
-                color = Palette.Muted,
-                modifier = Modifier.padding(top = 2.dp),
-            )
+            BridgeScanOverlay(state = state, qr = qr)
         }
+        CompositionLocalProvider(LocalCenteredText provides true) {
+            ScanMetaLines(state)
+        }
+        StopButton(state, actions, Modifier.focusRequester(stopFocus))
     }
 }
 
 @Composable
-private fun StopButton(state: WirelessUiState, actions: WirelessActions, modifier: Modifier = Modifier) {
+internal fun StopButton(state: WirelessUiState, actions: WirelessActions, modifier: Modifier = Modifier) {
     PillButton(
         stringResource(R.string.action_stop_scan),
         actions.onStop,
@@ -388,7 +442,7 @@ private fun QrAndPin(qr: String, pin: String?, size: QrPinSize) {
 /** 等扫码时的网络与 BLE 广播胶囊行及告警信息。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ScanMetaLines(state: WirelessUiState) {
+internal fun ScanMetaLines(state: WirelessUiState) {
     val compact = LocalCompact.current
     // U13：多行换行时使用固定次级圆角，避免胶囊圆角裁切折行文字。
     val pillShape = RoundedCornerShape(Dimens.SubCardRadius)

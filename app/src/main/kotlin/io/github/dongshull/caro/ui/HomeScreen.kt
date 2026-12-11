@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -31,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.IdentityLoader
 import io.github.dongshull.caro.R
@@ -133,19 +135,28 @@ internal fun HomeScreen(
             .cockpitBackdrop()
             .systemBarsPadding(),
     ) {
-        val compact = maxHeight < Dimens.CompactHeight
-        val side = if (maxWidth >= Dimens.WIDE_PAGE_MIN) Dimens.PageSide else Dimens.PageSideNarrow
+        val uiScale = UiScale.from(maxWidth.value, maxHeight.value)
+        val compact = uiScale.compact
+        val side = Dimens.pageSide(uiScale)
         val contentWidth = maxWidth - side * 2
         val wide = contentWidth >= WIDE_CARD_MIN
         val narrowBar = contentWidth < NARROW_TOPBAR_MAX
-        // U5：矮屏（<500dp）回落单列可滚动布局，避免双栏顶部叠加多条横幅时把主卡与控制坞压死。
+        // U5：矮屏（<500dp，含手机横屏 844×390）回落单列布局，保证桥梁主卡与主按钮完整展示不裁切。
         val fill = maxHeight >= 500.dp && wide
         val dualPane = fill && contentWidth >= DUAL_PANE_MIN
-        val gap = if (compact) 12.dp else 18.dp
+        val gap = when (uiScale.tier) {
+            ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceSm
+            ScreenTier.COMPACT_CAR -> Dimens.SpaceMd
+            ScreenTier.STANDARD -> Dimens.SpaceLg
+            ScreenTier.LARGE_TABLET -> Dimens.SpaceXl
+        }
         val showTopBadge = contentWidth >= TOP_BADGE_MIN
         val autoProtocolActive = enabledExtensions.isNotEmpty() && protocolMode == AppSettings.PROTOCOL_MODE_AUTO
 
-        CompositionLocalProvider(LocalCompact provides compact) {
+        CompositionLocalProvider(
+            LocalCompact provides compact,
+            LocalUiScale provides uiScale,
+        ) {
             Column(
                 Modifier
                     .fillMaxSize()
@@ -160,7 +171,7 @@ internal fun HomeScreen(
                     compactActions = narrowBar,
                     isSessionActive = isAnyProjecting,
                     onOpenSettings = onOpenSettings,
-                    modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
+                    modifier = Modifier.padding(top = if (compact) Dimens.SpaceSm else Dimens.SpaceLg),
                 )
 
                 val onToggleBoot: () -> Unit = {
@@ -169,7 +180,12 @@ internal fun HomeScreen(
                 }
 
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val bottomPad = if (compact) 12.dp else 20.dp
+                    val bottomPad = when (uiScale.tier) {
+                        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceSm
+                        ScreenTier.COMPACT_CAR -> Dimens.SpaceMd
+                        ScreenTier.STANDARD -> Dimens.SpaceXl
+                        ScreenTier.LARGE_TABLET -> Dimens.Space2Xl
+                    }
                     // Keep the wide cards bounded without subtracting the height of the banners above them.
                     val paneHeight = (maxHeight - gap - bottomPad).coerceAtLeast(0.dp)
                     Column(
@@ -228,9 +244,9 @@ internal fun HomeScreen(
                         if (dualPane) {
                             Row(
                                 Modifier.fillMaxWidth().height(paneHeight),
-                                horizontalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(gap),
                             ) {
-                                primaryCard(Modifier.weight(1.6f).fillMaxHeight())
+                                primaryCard(Modifier.weight(1.72f).fillMaxHeight())
                                 controlDock(Modifier.weight(1f).fillMaxHeight())
                             }
                         } else {
@@ -269,14 +285,32 @@ private fun HomeTopBar(
     } else {
         topStatusBadge(wired, wireless, wiredOnly)
     }
+    val scale = LocalUiScale.current
     TopBar(
         start = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm),
             ) {
                 AppMark()
-                PageTitle(stringResource(R.string.app_name))
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = UiType.brandTitle(scale),
+                        color = Palette.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!compactActions && scale.tier != ScreenTier.ULTRA_WIDE_SHORT) {
+                        Text(
+                            text = stringResource(R.string.home_brand_subtitle),
+                            style = UiType.aux(scale).copy(fontSize = scale.sp(0.92f, minSp = 10.5f, maxSp = 13.5f)),
+                            color = Palette.Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
             if (showBadge) {
                 StatusBadge(badgeText, badgeTone)
