@@ -322,4 +322,31 @@
     <string name="settings_auth_banner_a11y_awaiting_manual">方向盘服务尚未连接。请在系统无障碍设置中开启 CarO，已开启时请关闭后再重新开启。</string>
     <string name="settings_picture_audio">画面与声音</string>
     <string name="settings_car_tools">车机工具</string>
+
+    <!-- 桥梁主视觉与状态语言（对照原型 v15） -->
+    <string name="home_brand_subtitle">手机与车机之间的桥</string>
+    <string name="bridge_shore_phone">手机</string>
+    <string name="bridge_shore_car">车机</string>
+    <string name="bridge_lane_up">画面 · 音频 →</string>
+    <string name="bridge_lane_down">← 触控 · 车辆信息</string>
+    <string name="bridge_stage_1">蓝牙握手 · 认证</string>
+    <string name="bridge_stage_2">组建网络</string>
+    <string name="bridge_stage_3">投屏协商</string>
+    <string name="bridge_stage_4">开始投屏</string>
+    <string name="bridge_status_waiting">等待上桥</string>
+    <string name="bridge_status_preparing">正在准备 · 准备架桥</string>
+    <string name="bridge_status_scan">等待扫码 · 等待上桥</string>
+    <string name="bridge_status_connecting">正在架桥</string>
+    <string name="bridge_status_projecting">投屏中 · 桥上通行</string>
+    <string name="bridge_status_projecting_wired">投屏中 · 有线通行</string>
+    <string name="bridge_status_stopping">正在断开 · 桥面关闭</string>
+    <string name="bridge_status_recovering">正在恢复 · 加速重连</string>
+    <string name="bridge_status_attention">需要处理</string>
+    <string name="bridge_sub_projecting">手机的内容，正在过桥到车机</string>
+    <string name="bridge_stat_video">画面</string>
+    <string name="bridge_stat_fps">帧率</string>
+    <string name="bridge_scan_card_title">手机扫码连接</string>
+    <string name="bridge_pairing_card_title">在手机上输入连接码</string>
+    <string name="bridge_cd_stage">手机与车机互联桥梁，当前状态：%1$s</string>
+    <string name="home_usb_remember_checkbox">插线时不再询问（系统授权框中请选择始终用 CarO 打开）</string>
 </resources>
