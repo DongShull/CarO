@@ -6,6 +6,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -30,6 +31,7 @@ class IapTunnel(
 
     private val closed = AtomicBoolean(false)
     private val peerAccepted = AtomicBoolean(false)
+    private val peerSocketAccepted = AtomicBoolean(false)
     private val stateLock = Any()
     private val bindAddress =
         if (bindAddress is Inet4Address) InetAddress.getByName("0.0.0.0") else bindAddress
@@ -38,6 +40,8 @@ class IapTunnel(
     private val threads = mutableListOf<Thread>()
     private val peerConnected = CountDownLatch(1)
     @Volatile private var listener: Listener = object : Listener {}
+    internal var acceptTimeoutMillis: Long = DEFAULT_ACCEPT_TIMEOUT_MS
+    internal var maxRejectedAccepts: Int = DEFAULT_MAX_REJECTED_ACCEPTS
 
     fun listen(listener: Listener): Int {
         check(!closed.get()) { "IapTunnel is closed" }
@@ -114,11 +118,25 @@ class IapTunnel(
     fun awaitPeerConnection(timeoutMillis: Long): Boolean {
         require(timeoutMillis >= 0) { "timeoutMillis must not be negative" }
         return try {
-            peerConnected.await(timeoutMillis, TimeUnit.MILLISECONDS)
+            peerConnected.await(timeoutMillis, TimeUnit.MILLISECONDS) && peerSocketAccepted.get()
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
         }
+    }
+
+    private fun closeListeners() {
+        val serversToClose = synchronized(stateLock) {
+            servers.toList().also { servers.clear() }
+        }
+        serversToClose.forEach(::safeClose)
+    }
+
+    private fun failAccept(error: Exception) {
+        if (!peerAccepted.compareAndSet(false, true)) return
+        closeListeners()
+        peerConnected.countDown()
+        if (!closed.get()) listener.onClosed(error)
     }
 
     private fun accept(bound: ServerSocket) {
@@ -131,11 +149,25 @@ class IapTunnel(
     }
 
     private fun acceptPeer(bound: ServerSocket): Socket? {
+        val deadlineNanos = System.nanoTime() + acceptTimeoutMillis * NANOS_PER_MILLISECOND
+        var rejected = 0
         while (!closed.get() && !peerAccepted.get()) {
+            val remainingNanos = deadlineNanos - System.nanoTime()
+            if (remainingNanos <= 0) {
+                failAccept(SocketTimeoutException("AirPlay iAP tunnel accept timed out"))
+                return null
+            }
+            val remainingMillis = ((remainingNanos + NANOS_PER_MILLISECOND - 1) / NANOS_PER_MILLISECOND)
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
+                .coerceAtLeast(1)
             val candidate = try {
+                bound.soTimeout = remainingMillis
                 bound.accept()
+            } catch (_: SocketTimeoutException) {
+                continue
             } catch (error: Exception) {
-                if (!closed.get() && !peerAccepted.get()) listener.onClosed(error)
+                if (!closed.get() && !peerAccepted.get()) failAccept(error)
                 return null
             }
             if (closed.get()) {
@@ -145,6 +177,10 @@ class IapTunnel(
             if (candidate.inetAddress != expectedPeer) {
                 safeClose(candidate)
                 listener.onDebug("AirPlay iAP tunnel rejected sender outside the control session")
+                if (++rejected >= maxRejectedAccepts) {
+                    failAccept(SocketTimeoutException("AirPlay iAP tunnel accept rejected $rejected connections outside the control session"))
+                    return null
+                }
                 continue
             }
             if (!peerAccepted.compareAndSet(false, true)) {
@@ -170,6 +206,8 @@ class IapTunnel(
             }
             serversToClose.forEach(::safeClose)
             runCatching { candidate.setSoLinger(true, 0) }
+            runCatching { com.shilapi.xcertplay.network.TcpLiveness.configure(candidate) { listener.onDebug(it) } }
+            peerSocketAccepted.set(true)
             peerConnected.countDown()
             return candidate
         }
@@ -233,5 +271,6 @@ class IapTunnel(
         // Bounded to AirPlayIapTunnelStream.MAX_PENDING_BYTES (1 MiB); iAP2 frames are <= 64 KiB.
         const val MAX_PACKAGE = 1 * 1024 * 1024
         const val READ_CHUNK_BYTES = 16 * 1024
+        const val NANOS_PER_MILLISECOND = 1_000_000L
     }
 }

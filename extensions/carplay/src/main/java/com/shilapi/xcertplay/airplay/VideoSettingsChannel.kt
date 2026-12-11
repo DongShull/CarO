@@ -27,6 +27,7 @@ class VideoSettingsChannel(
     private var socket: Socket? = null
     private var readCounter = 0L
     private var writeCounter = 0L
+    internal var acceptTimeoutMillis: Long = DEFAULT_ACCEPT_TIMEOUT_MS
 
     fun listen(bindAddress: InetAddress): Int {
         val bound = ServerSocket().apply {
@@ -40,8 +41,18 @@ class VideoSettingsChannel(
 
     private fun accept(bound: ServerSocket) {
         try {
-            val accepted = bound.acceptFrom(expectedPeer) { log("video settings channel rejected sender outside the control session") }
+            val accepted = bound.acceptFrom(
+                expectedPeer,
+                timeoutMillis = acceptTimeoutMillis,
+                isCancelled = closed::get,
+            ) { log("video settings channel rejected sender outside the control session") }
+            runCatching { bound.close() }
+            if (closed.get()) {
+                runCatching { accepted.close() }
+                return
+            }
             socket = accepted
+            runCatching { com.shilapi.xcertplay.network.TcpLiveness.configure(accepted, log) }
             log("video settings channel connected")
             run(accepted)
         } catch (error: Exception) {

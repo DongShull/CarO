@@ -14,7 +14,11 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class AirPlayDeviceInfo(
@@ -128,6 +132,11 @@ class AirPlaySession(
     private var eventSocket: Socket? = null
     @Volatile
     private var eventCipher: ControlCipher? = null
+    @Volatile
+    private var eventWriter: EventWriter? = null
+    internal var preAuthTimeoutMillis: Long = DEFAULT_PRE_AUTH_TIMEOUT_MS
+    internal var acceptTimeoutMillis: Long = DEFAULT_ACCEPT_TIMEOUT_MS
+    internal var eventWriteTimeoutMillis: Long = DEFAULT_EVENT_WRITE_TIMEOUT_MS
     private var eventCseq = 0
     private var pendingNightMode: Boolean? = null
     private val firstTouchSendLogged = AtomicBoolean(false)
@@ -358,8 +367,8 @@ class AirPlaySession(
         videoPlaybackAvailability.setDesired(allowed)
 
     private fun sendCommandLocked(command: Map<String, Any?>, extraHeaders: String = ""): Boolean {
-        val socket = eventSocket ?: return false
-        val cipher = eventCipher ?: return false
+        val writer = eventWriter ?: return false
+        if (eventSocket == null || closed.get()) return false
         eventCseq++
         val body = BplistCodec.encode(command)
         val head = "POST /command RTSP/1.0\r\n" + extraHeaders +
@@ -367,17 +376,12 @@ class AirPlaySession(
             "Content-Length: ${body.size}\r\n" +
             "CSeq: $eventCseq\r\n\r\n"
         trace { "airplay event tx headers=$head bodyHex=${body.toHex()}" }
-        return try {
-            val bytes = cipher.encrypt(head.toByteArray(Charsets.US_ASCII) + body)
-            val output = socket.getOutputStream()
-            output.write(bytes)
-            output.flush()
-            true
-        } catch (error: Exception) {
-            Log.w(TAG, "airplay event command failed type=${command["type"]}", error)
-            close()
-            false
+        val wire = head.toByteArray(Charsets.US_ASCII) + body
+        val queued = writer.enqueue(wire)
+        if (!queued) {
+            Log.w(TAG, "airplay event command dropped (queue full or closed) type=${command["type"]}")
         }
+        return queued
     }
 
     /** [contacts] carry Android pointer ids; an empty list releases every finger. */
@@ -441,7 +445,7 @@ class AirPlaySession(
         val deadlineNanos = System.nanoTime() + timeoutMillis * NANOS_PER_MILLISECOND
         while (true) {
             val sent = synchronized(eventWriteLock) {
-                if (eventSocket == null || eventCipher == null) {
+                if (eventSocket == null || eventWriter == null) {
                     null
                 } else {
                     sendCommandLocked(command)
@@ -495,9 +499,27 @@ class AirPlaySession(
         var frames = ControlFrameBuffer(READ_CHUNK_BYTES)
         val encrypted = GrowableByteBuffer(READ_CHUNK_BYTES)
         val buffer = ByteArray(READ_CHUNK_BYTES)
+        val preAuthDeadlineNanos = System.nanoTime() + preAuthTimeoutMillis * NANOS_PER_MILLISECOND
+        var preAuthTimeoutCleared = cipher != null
         var closeReason = "session closed"
         try {
             while (!closed.get()) {
+                if (cipher == null) {
+                    val remainingNanos = preAuthDeadlineNanos - System.nanoTime()
+                    if (remainingNanos <= 0) {
+                        closeReason = "pre-auth timeout"
+                        Log.w(TAG, "airplay closing idle/slow unauthenticated control connection from $host")
+                        break
+                    }
+                    val remainingMillis = ((remainingNanos + NANOS_PER_MILLISECOND - 1) / NANOS_PER_MILLISECOND)
+                        .coerceAtMost(Int.MAX_VALUE.toLong())
+                        .toInt()
+                        .coerceAtLeast(1)
+                    socket.soTimeout = remainingMillis
+                } else if (!preAuthTimeoutCleared) {
+                    socket.soTimeout = 0
+                    preAuthTimeoutCleared = true
+                }
                 val count = input.read(buffer)
                 if (count < 0) {
                     closeReason = "peer EOF"
@@ -569,6 +591,9 @@ class AirPlaySession(
                 output.flush()
                 notifySetupResponseSent()
             }
+        } catch (_: SocketTimeoutException) {
+            closeReason = if (cipher == null) "pre-auth timeout" else "control read timeout"
+            if (!closed.get()) Log.w(TAG, "airplay $closeReason host=$host")
         } catch (error: Exception) {
             closeReason = "control I/O failed: ${error.message ?: error.javaClass.simpleName}"
             if (!closed.get()) Log.e(TAG, "airplay $closeReason", error)
@@ -941,9 +966,17 @@ class AirPlaySession(
         keepAliveThread = null
         safeClose(eventServer)
         eventServer = null
-        safeClose(eventSocket)
-        eventSocket = null
-        eventCipher = null
+        val oldWriter: EventWriter?
+        val oldSocket: Socket?
+        synchronized(eventWriteLock) {
+            oldWriter = eventWriter
+            oldSocket = eventSocket
+            eventWriter = null
+            eventSocket = null
+            eventCipher = null
+        }
+        oldWriter?.stop()
+        safeClose(oldSocket)
         eventThreads.forEach { it.interrupt() }
         eventThreads.clear()
     }
@@ -952,7 +985,11 @@ class AirPlaySession(
         var accepted = false
         try {
             val expected = peerAddress ?: throw IOException("control peer unknown")
-            val socket = server.acceptFrom(expected) { debugLog("airplay event rejected sender outside the control session") }
+            val socket = server.acceptFrom(
+                expected,
+                timeoutMillis = acceptTimeoutMillis,
+                isCancelled = closed::get,
+            ) { debugLog("airplay event rejected sender outside the control session") }
             accepted = true
             safeClose(server)
             if (eventServer === server) eventServer = null
@@ -964,6 +1001,7 @@ class AirPlaySession(
             // Avoid Nagle coalescing on this interactive event connection: small HID/event writes
             // need not wait for earlier unacknowledged data.
             socket.tcpNoDelay = true
+            runCatching { com.shilapi.xcertplay.network.TcpLiveness.configure(socket) { debugLog(it) } }
             debugLog("airplay event connection accepted from ${socket.remoteSocketAddress} noDelay=${socket.tcpNoDelay}")
             val shared = pairVerify.shared
             if (shared == null) {
@@ -985,32 +1023,38 @@ class AirPlaySession(
                 32,
             )
             val nextCipher = ControlCipher(readKey, writeKey)
+            val nextWriter = EventWriter(socket, nextCipher)
             synchronized(eventWriteLock) {
                 if (closed.get()) {
                     safeClose(socket)
                     return
                 }
+                eventWriter?.stop()
                 safeClose(eventSocket)
                 eventSocket = socket
                 eventCipher = nextCipher
+                eventWriter = nextWriter
+                nextWriter.start()
                 sendPendingNightModeLocked()
             }
             val videoDelivery = videoPlaybackAvailability.setEventReady(true)
             debugLog("airplay video event ready availability=$videoDelivery")
             reapplyClusterContent()
-            runEventRead(socket, nextCipher)
+            runEventRead(socket, nextCipher, nextWriter)
         } catch (error: Exception) {
             if (!closed.get() && (accepted || eventServer === server)) {
                 Log.e(TAG, "airplay event accept failed", error)
                 close()
             }
+        } finally {
+            safeClose(server)
+            if (eventServer === server) eventServer = null
         }
     }
 
-    private fun runEventRead(socket: Socket, cipher: ControlCipher) {
+    private fun runEventRead(socket: Socket, cipher: ControlCipher, writer: EventWriter) {
         try {
             val input = BufferedInputStream(socket.getInputStream())
-            val output = BufferedOutputStream(socket.getOutputStream())
             val encrypted = GrowableByteBuffer(READ_CHUNK_BYTES)
             val frames = ControlFrameBuffer(READ_CHUNK_BYTES)
             val buffer = ByteArray(READ_CHUNK_BYTES)
@@ -1038,12 +1082,10 @@ class AirPlaySession(
                     }
                     trace { "airplay event tx wireHex=${response.toHex()}" }
                     val wrote = synchronized(eventWriteLock) {
-                        if (eventSocket !== socket) {
+                        if (eventSocket !== socket || eventWriter !== writer) {
                             false
                         } else {
-                            output.write(cipher.encrypt(response))
-                            output.flush()
-                            true
+                            writer.enqueue(response)
                         }
                     }
                     if (!wrote) return
@@ -1057,15 +1099,104 @@ class AirPlaySession(
                 if (eventSocket === socket) {
                     eventSocket = null
                     eventCipher = null
+                    eventWriter = null
                     true
                 } else {
                     false
                 }
             }
+            writer.stop()
             safeClose(socket)
             if (isCurrent) {
                 videoPlaybackAvailability.setEventReady(false)
                 if (!closed.get()) close()
+            }
+        }
+    }
+
+    /**
+     * Bounded asynchronous writer for the encrypted event channel.
+     *
+     * Decouples interactive callers (touch, HID, commands) from blocking TCP writes and bounds
+     * stalled writes with a watchdog so a peer that stops reading cannot hang callers or leak threads.
+     */
+    private inner class EventWriter(
+        private val socket: Socket,
+        private val cipher: ControlCipher,
+    ) {
+        private val output = BufferedOutputStream(socket.getOutputStream())
+        private val queueLock = Object()
+        private val queue = ArrayDeque<ByteArray>()
+        private var queuedBytes = 0
+        private var stopped = false
+
+        fun start() {
+            spawnEvent("airplay-event-write") { runLoop() }
+        }
+
+        fun enqueue(plaintextWire: ByteArray): Boolean = synchronized(queueLock) {
+            if (stopped || closed.get()) return false
+            if (queue.size >= MAX_EVENT_QUEUE_ITEMS || queuedBytes > MAX_EVENT_QUEUE_BYTES - plaintextWire.size) {
+                return false
+            }
+            queue.addLast(plaintextWire)
+            queuedBytes += plaintextWire.size
+            queueLock.notifyAll()
+            true
+        }
+
+        fun stop() = synchronized(queueLock) {
+            if (stopped) return
+            stopped = true
+            queue.clear()
+            queuedBytes = 0
+            queueLock.notifyAll()
+        }
+
+        private fun runLoop() {
+            var failed = false
+            try {
+                while (!closed.get()) {
+                    val next = synchronized(queueLock) {
+                        while (queue.isEmpty() && !stopped && !closed.get()) {
+                            try {
+                                queueLock.wait()
+                            } catch (_: InterruptedException) {
+                                Thread.currentThread().interrupt()
+                                return
+                            }
+                        }
+                        if (stopped || closed.get()) return
+                        queue.removeFirst().also { queuedBytes -= it.size }
+                    }
+                    val encrypted = cipher.encrypt(next)
+                    writeWithTimeout(encrypted)
+                }
+            } catch (error: Exception) {
+                if (!stopped && !closed.get()) {
+                    failed = true
+                    Log.w(TAG, "airplay event write failed: ${error.message ?: error.javaClass.simpleName}", error)
+                }
+            } finally {
+                stop()
+                if (failed && !closed.get()) close()
+            }
+        }
+
+        private fun writeWithTimeout(encrypted: ByteArray) {
+            val done = AtomicBoolean(false)
+            val timeoutTask = eventWriteWatchdog.schedule({
+                if (done.compareAndSet(false, true)) {
+                    Log.w(TAG, "airplay event write timed out after ${eventWriteTimeoutMillis}ms")
+                    safeClose(socket)
+                }
+            }, eventWriteTimeoutMillis, TimeUnit.MILLISECONDS)
+            try {
+                output.write(encrypted)
+                output.flush()
+            } finally {
+                done.set(true)
+                timeoutTask.cancel(false)
             }
         }
     }
@@ -1076,7 +1207,7 @@ class AirPlaySession(
         thread.start()
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "xcertplay-usb"
         const val PLIST_CONTENT_TYPE = "application/x-apple-binary-plist"
         const val PAIRING_CONTENT_TYPE = "application/pairing+tlv8"
@@ -1094,10 +1225,25 @@ class AirPlaySession(
         const val READ_CHUNK_BYTES = 16 * 1024
         const val MAX_SETUP_STREAMS = 16
         const val MAX_PAIR_SETUP_REQUESTS = 4
+        const val DEFAULT_PRE_AUTH_TIMEOUT_MS = 30_000L
+        const val DEFAULT_EVENT_WRITE_TIMEOUT_MS = 5_000L
+        const val MAX_EVENT_QUEUE_ITEMS = 64
+        const val MAX_EVENT_QUEUE_BYTES = 1024 * 1024
+        const val EVENT_WATCHDOG_IDLE_SECONDS = 5L
         const val ZOOM_DIRECTION_IN = 0
         const val ZOOM_DIRECTION_OUT = 1
         const val EVENT_READY_POLL_MILLIS = 25L
         const val NANOS_PER_MILLISECOND = 1_000_000L
+
+        private val eventWriteWatchdog by lazy {
+            ScheduledThreadPoolExecutor(1) { task ->
+                Thread(task, "airplay-event-write-timeout").apply { isDaemon = true }
+            }.apply {
+                removeOnCancelPolicy = true
+                setKeepAliveTime(EVENT_WATCHDOG_IDLE_SECONDS, TimeUnit.SECONDS)
+                allowCoreThreadTimeOut(true)
+            }
+        }
     }
 }
 
