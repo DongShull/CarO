@@ -16,7 +16,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.device.LocalDeviceProfile
@@ -31,7 +30,7 @@ internal fun CockpitLinkTotem(
     modifier: Modifier = Modifier,
     diameter: Dp = if (LocalCompact.current) 88.dp else 112.dp,
     accent: Color = if (mode == TotemMode.WARNING) Palette.Warn else Palette.Accent,
-    glyph: ImageVector? = null,
+    centerContent: (@Composable (Modifier, Color) -> Unit)? = null,
 ) {
     val animationsEnabled = LocalDeviceProfile.current.enableUiAnimations
     val targetGap = when (mode) {
@@ -65,12 +64,17 @@ internal fun CockpitLinkTotem(
                     style = Stroke(stroke, cap = StrokeCap.Round))
             }
         }
-        val centerGlyph = glyph ?: when {
-            mode == TotemMode.WARNING -> Glyphs.Alert
-            mode == TotemMode.PROJECTING -> Glyphs.Check
-            wired -> Glyphs.Plug
-            else -> Glyphs.CarLink
+        val glyphModifier = Modifier.size(diameter * 0.35f)
+        if (centerContent != null) {
+            centerContent(glyphModifier, accent)
+        } else {
+            val centerGlyph = when {
+                mode == TotemMode.WARNING -> Glyphs.Alert
+                mode == TotemMode.PROJECTING -> Glyphs.Check
+                wired -> Glyphs.Plug
+                else -> Glyphs.CarLink
+            }
+            Icon(centerGlyph, contentDescription = null, tint = accent, modifier = glyphModifier)
         }
-        Icon(centerGlyph, contentDescription = null, tint = accent, modifier = Modifier.size(diameter * 0.35f))
     }
 }

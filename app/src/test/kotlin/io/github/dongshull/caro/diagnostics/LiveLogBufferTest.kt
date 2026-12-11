@@ -2,7 +2,6 @@ package io.github.dongshull.caro.diagnostics
 
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
-import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -14,8 +13,8 @@ class LiveLogBufferTest {
     val temp = TemporaryFolder()
 
     @Test
-    fun bufferRedactsClassifiesCapsAndPreservesStableIds() {
-        val buf = LiveLogBuffer(maxLines = 3)
+    fun bufferRedactsClassifiesAndPreservesStableIds() {
+        val buf = LiveLogBuffer()
         buf.enqueueInitial(
             listOf(
                 "01-02 03:04:05.001  1000  1001 I CarO: connect 11:22:33:44:55:66",
@@ -36,12 +35,13 @@ class LiveLogBufferTest {
         assertTrue(buf.enqueueRaw("===== 01-02 03:04:05.005 CarO 诊断记录：进程 1000 开始记录 ====="))
 
         val second = buf.drainAndSnapshot()
-        assertEquals(3, second.size)
-        assertEquals("01-02 03:04:05.003  1000  1001 D CarO: step 3", second[0].text)
-        assertEquals("01-02 03:04:05.004  1000  1001 E CarO: boom aa:**:**:**:ee:ff", second[1].text)
-        assertTrue(second[1].isWarn)
-        assertEquals(DiagnosticsReport.LineKind.MARKER, second[2].kind)
-        assertTrue(second[0].id > retryId)
+        assertEquals(5, second.size)
+        assertEquals(retryId, second[1].id)
+        assertEquals("01-02 03:04:05.003  1000  1001 D CarO: step 3", second[2].text)
+        assertEquals("01-02 03:04:05.004  1000  1001 E CarO: boom aa:**:**:**:ee:ff", second[3].text)
+        assertTrue(second[3].isWarn)
+        assertEquals(DiagnosticsReport.LineKind.MARKER, second[4].kind)
+        assertTrue(second[2].id > retryId)
 
         buf.clear()
         assertEquals(0, buf.pendingCount())
@@ -49,35 +49,20 @@ class LiveLogBufferTest {
     }
 
     @Test
-    fun readTailRawMergesRotatedFilesAndSkipsBrokenUtf8Prefix() {
+    fun retainedFilesAndLiveBurstAreShownInFull() {
         val prev = temp.newFile("log.1.txt")
         val curr = temp.newFile("log.txt")
-        prev.writeText(
-            (1..5).joinToString("\n", postfix = "\n") { "旧文件第 $it 行中文测试" },
-            Charsets.UTF_8,
-        )
-        curr.writeText(
-            "新文件第 1 行中文\n新文件第 2 行中文\n",
-            Charsets.UTF_8,
-        )
+        val older = (1..900).map { "旧文件第 $it 行中文测试" }
+        val newer = (1..900).map { "新文件第 $it 行中文测试" }
+        val live = (1..2_100).map { "实时日志第 $it 行" }
+        prev.writeText(older.joinToString("\n", postfix = "\n"))
+        curr.writeText(newer.joinToString("\n", postfix = "\n"))
 
-        val merged = LiveLogBuffer.readTailRaw(listOf(prev, curr), maxLines = 4)
-        assertEquals(
-            listOf("旧文件第 4 行中文测试", "旧文件第 5 行中文测试", "新文件第 1 行中文", "新文件第 2 行中文"),
-            merged,
-        )
+        val buffer = LiveLogBuffer()
+        buffer.enqueueInitial(LiveLogBuffer.readHistory(listOf(prev, curr)))
+        assertEquals(older + newer, buffer.drainAndSnapshot().map { it.text })
 
-        // 限制读取字节数，强制从多字节中文字符中间截断，验证自动跳过半行且无乱码。
-        val longFile = File(temp.root, "big.txt")
-        val content = (1..20).joinToString("\n", postfix = "\n") { "第${it.toString().padStart(2, '0')}行：比亚迪车机实时日志滚动测试内容" }
-        longFile.writeText(content, Charsets.UTF_8)
-        val tail = LiveLogBuffer.readTailRaw(listOf(longFile), maxLines = 5, maxBytesPerFile = 220)
-        assertTrue(tail.isNotEmpty())
-        assertTrue(tail.size <= 5)
-        assertEquals("第20行：比亚迪车机实时日志滚动测试内容", tail.last())
-        for (line in tail) {
-            assertFalse('\uFFFD' in line, "不应出现 UTF-8 截断乱码：$line")
-            assertTrue(line.startsWith("第"), "不应出现半截残行：$line")
-        }
+        live.forEach(buffer::enqueueRaw)
+        assertEquals(older + newer + live, buffer.drainAndSnapshot().map { it.text })
     }
 }

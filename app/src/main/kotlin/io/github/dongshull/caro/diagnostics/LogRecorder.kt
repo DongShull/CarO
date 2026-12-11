@@ -24,8 +24,7 @@ import kotlin.concurrent.withLock
  * 事后再读早就被冲掉了，所以要边跑边记。
  *
  * - CarO 自己的日志（走 [Log]）在打的时候就交过来，由写文件线程直接写进 [CURRENT]，不经过 `logcat`：
- *   有的车机系统不让应用读到自己的日志，有的读一阵就断。打日志的线程只把行放进队列，不碰文件；
- *   队列满了（写文件跟不上）就丢，丢了多少行会记一笔。
+ *   有的车机系统不让应用读到自己的日志，有的读一阵就断。打日志的线程只把行放进队列，不碰文件。
  * - 另起一个 `logcat` 子进程，补记系统在本进程里打的日志（蓝牙套接字、崩溃堆栈、权限拒绝等）：
  *   普通应用本来就只读得到自己的日志，安卓 7.0 起再按本进程号过滤一遍；CarO 自己的标签已经直接记了，跳过
  *   （[DiagnosticsReport.writtenDirectly]）。`logcat` 子进程意外退出时隔几秒重启，最多 [MAX_RESTARTS] 次。
@@ -43,10 +42,6 @@ internal object LogRecorder {
     const val PREVIOUS = "log.1.txt"
     const val CRASH = "crash.txt"
     const val MAX_FILE_BYTES = 2L * 1024 * 1024
-    private const val MAX_CRASH_BYTES = 256 * 1024
-
-    /** 还没写进文件的自己的日志最多攒这么多行。 */
-    private const val MAX_QUEUED_LINES = 2_000
 
     private val fileLock = Any()
     private val queueLock = ReentrantLock()
@@ -65,7 +60,6 @@ internal object LogRecorder {
 
     // 以下由 queueLock 保护。
     private var queued = ArrayList<String>()
-    private var dropped = 0
 
     private val pid = Process.myPid()
 
@@ -76,7 +70,7 @@ internal object LogRecorder {
     private val liveListeners = CopyOnWriteArrayList<LiveListener>()
 
     /**
-     * 挂载设置页「实时日志」缓冲：先把排队日志落盘并回填最近 [LiveLogBuffer.maxLines] 行，再把后续每一行实时送入 [buffer]。
+     * 挂载设置页「实时日志」缓冲：先把排队日志落盘并回填保留的全部历史日志，再把后续每一行实时送入 [buffer]。
      * 返回解绑函数，离开诊断页时调，日常投屏和首页期间零额外开销。
      */
     fun attachLive(buffer: LiveLogBuffer, onWake: () -> Unit): () -> Unit {
@@ -87,7 +81,7 @@ internal object LogRecorder {
             ensureWriterLocked()
             writeQueued()
             flushQuietly()
-            buffer.enqueueInitial(LiveLogBuffer.readTailRaw(logFiles(), buffer.maxLines))
+            buffer.enqueueInitial(LiveLogBuffer.readHistory(logFiles()))
             liveListeners.add(listener)
         }
         onWake()
@@ -152,11 +146,7 @@ internal object LogRecorder {
 
     private fun enqueueLines(lines: List<String>) {
         queueLock.withLock {
-            if (queued.size + lines.size > MAX_QUEUED_LINES) {
-                dropped += lines.size
-            } else {
-                queued.addAll(lines)
-            }
+            queued.addAll(lines)
             queueNotEmpty.signal()
         }
     }
@@ -166,7 +156,7 @@ internal object LogRecorder {
         while (true) {
             try {
                 queueLock.withLock {
-                    while (queued.isEmpty() && dropped == 0) queueNotEmpty.await()
+                    while (queued.isEmpty()) queueNotEmpty.await()
                 }
             } catch (e: InterruptedException) {
                 return
@@ -181,14 +171,10 @@ internal object LogRecorder {
     /** 调用时持有 [fileLock]：把队列里的行整批取出来写掉，保证先排队的先写。 */
     private fun writeQueued() {
         val batch: List<String>
-        val lost: Int
         queueLock.withLock {
             batch = queued
-            lost = dropped
             queued = ArrayList()
-            dropped = 0
         }
-        if (lost > 0) writeLine(markLine("写文件跟不上，丢了 $lost 行日志"))
         for (line in batch) writeLine(line)
     }
 
@@ -415,7 +401,7 @@ internal object LogRecorder {
         }
     }
 
-    /** 系统崩溃缓冲里本应用的记录（普通应用只读得到自己的）存进 [CRASH]，有上限。 */
+    /** 系统崩溃缓冲里本应用的记录（普通应用只读得到自己的）存进 [CRASH]。 */
     private fun saveCrashBuffer() {
         val d = ensureDir() ?: return
         val out = StringBuilder()
@@ -423,7 +409,7 @@ internal object LogRecorder {
             val process = ProcessBuilder("logcat", "-d", "-b", "crash", "-v", "threadtime").redirectErrorStream(true).start()
             try {
                 BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8)).use { reader ->
-                    while (out.length < MAX_CRASH_BYTES) {
+                    while (true) {
                         val line = reader.readLine() ?: break
                         out.append(line).append('\n')
                     }

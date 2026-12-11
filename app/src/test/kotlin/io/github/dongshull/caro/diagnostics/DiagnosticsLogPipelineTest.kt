@@ -149,7 +149,7 @@ class DiagnosticsLogPipelineTest {
 
     @Test
     fun liveLogBufferExposesDualFormattedDisplayAndChannels() {
-        val buf = LiveLogBuffer(maxLines = 5, profiles = allProfiles)
+        val buf = LiveLogBuffer(profiles = allProfiles)
         buf.enqueueInitial(
             listOf(
                 "11-30 09:03:00.001  1200  1201 I CarO-App: 主界面创建 ip=10.20.30.40",
