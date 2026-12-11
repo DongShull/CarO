@@ -58,19 +58,27 @@ class MicAacEncoder(
 
     /** 送一块 16 位小端交错 PCM（`pcm[0, length)`），顺带取出已经编好的帧。 */
     fun encode(pcm: ByteArray, length: Int) {
+        require(length in 0..pcm.size) { "PCM 长度超出缓冲范围" }
+        if (length == 0) return
         synchronized(lock) {
             if (closed) return
             val index = codec.dequeueInputBuffer(INPUT_TIMEOUT_US)
             if (index >= 0) {
-                val buffer = codec.getInputBuffer(index)
-                if (buffer == null) {
+                var size = 0
+                try {
+                    val buffer = codec.getInputBuffer(index)
+                    buffer?.clear()
+                    if (buffer != null && length <= buffer.remaining()) {
+                        buffer.put(pcm, 0, length)
+                        size = length
+                    }
+                } finally {
+                    codec.queueInputBuffer(index, 0, size, presentationUs, 0)
+                }
+                if (size == 0) {
                     dropped++
                 } else {
-                    buffer.clear()
-                    val n = minOf(length, buffer.remaining())
-                    buffer.put(pcm, 0, n)
-                    codec.queueInputBuffer(index, 0, n, presentationUs, 0)
-                    presentationUs += n.toLong() / (channels * 2) * 1_000_000L / sampleRate
+                    presentationUs += size.toLong() / (channels * 2) * 1_000_000L / sampleRate
                     chunks++
                 }
             } else {
@@ -86,17 +94,21 @@ class MicAacEncoder(
             if (index == MediaCodec.INFO_TRY_AGAIN_LATER) return
             // 输出格式变化等通知：不带数据，接着取。
             if (index < 0) continue
-            val buffer = codec.getOutputBuffer(index)
-            val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
-            if (buffer != null && !isConfig && info.size > 0 && info.size + AdtsWriter.HEADER_BYTES <= AdtsWriter.MAX_FRAME_BYTES) {
-                val frame = ByteArray(AdtsWriter.HEADER_BYTES + info.size)
-                AdtsWriter.write(frame, 0, sampleRate, channels, info.size)
-                buffer.position(info.offset)
-                buffer.get(frame, AdtsWriter.HEADER_BYTES, info.size)
-                frames++
-                sink.onFrame(frame)
+            val frame = try {
+                val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                if (isConfig || info.size !in 1..(AdtsWriter.MAX_FRAME_BYTES - AdtsWriter.HEADER_BYTES)) continue
+                val buffer = codec.getOutputBuffer(index) ?: continue
+                if (info.offset < 0 || info.offset > buffer.limit() - info.size) continue
+                ByteArray(AdtsWriter.HEADER_BYTES + info.size).also {
+                    AdtsWriter.write(it, 0, sampleRate, channels, info.size)
+                    buffer.position(info.offset)
+                    buffer.get(it, AdtsWriter.HEADER_BYTES, info.size)
+                }
+            } finally {
+                codec.releaseOutputBuffer(index, false)
             }
-            codec.releaseOutputBuffer(index, false)
+            frames++
+            sink.onFrame(frame)
         }
     }
 

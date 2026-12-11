@@ -66,6 +66,10 @@ class MicCapture(
             override fun toString() = "麦克风开不了：$reason"
         }
 
+        class SinkFailed(val consecutiveErrors: Int, val reason: String) : Event() {
+            override fun toString() = "麦克风下游连续出错 $consecutiveErrors 次，停止采集：$reason"
+        }
+
         class ReadFailed(val code: Int) : Event() {
             override fun toString() = "读麦克风出错（$code）"
         }
@@ -260,6 +264,7 @@ class MicCapture(
         var readErrors = 0L
         var consecutiveReadErrors = 0
         var sinkErrors = 0L
+        var consecutiveSinkErrors = 0
         var peak = 0
         var silent = 0L
         var windowChunks = 0L
@@ -277,7 +282,7 @@ class MicCapture(
             var pendingFrames = 0
             val out = ByteArray(format.chunkBytes)
             if (!closed) emit(opened)
-            while (running && !closed) {
+            capture@ while (running && !closed) {
                 val n = rec.read(input, 0, inputFrames)
                 if (n < 0) {
                     readErrors++
@@ -309,8 +314,14 @@ class MicCapture(
                     PcmResampler.toLittleEndian(pending, chunkFrames, format.channels, out, 0)
                     try {
                         sink.onPcm(out, format.chunkBytes)
+                        consecutiveSinkErrors = 0
                     } catch (e: RuntimeException) {
                         sinkErrors++
+                        consecutiveSinkErrors++
+                        if (consecutiveSinkErrors >= MAX_CONSECUTIVE_SINK_ERRORS) {
+                            emit(Event.SinkFailed(consecutiveSinkErrors, "${e.javaClass.simpleName}：${e.message}"))
+                            break@capture
+                        }
                     }
                     System.arraycopy(pending, chunkFrames, pending, 0, pendingFrames - chunkFrames)
                     pendingFrames -= chunkFrames
@@ -363,6 +374,7 @@ class MicCapture(
         /** AudioRecord 缓冲至少放得下这么多块（20ms 一块）。 */
         private const val BUFFER_CHUNKS = 4
         private const val TAG = "CarO-MicCapture"
+        private const val MAX_CONSECUTIVE_SINK_ERRORS = 5
         private const val MAX_CONSECUTIVE_READ_ERRORS = 50
         private const val EMPTY_READ_PAUSE_MILLIS = 5L
         private const val MAX_READ_ERROR_EVENTS = 3

@@ -186,6 +186,7 @@ class AudioPlayer(
     private var gainBuffer = ByteArray(0)
     private val info = MediaCodec.BufferInfo()
     private var reportedDropped = 0L
+    private var decoderInputDrops = 0L
     private var appliedVolume = 1f
     private val timestamp = AudioTimestamp()
     private var latencyAt = 0L
@@ -692,10 +693,25 @@ class AudioPlayer(
                 if (closed || dead) return
                 val index = codec.dequeueInputBuffer(INPUT_TIMEOUT_US)
                 if (index >= 0) {
-                    val input: ByteBuffer = codec.getInputBuffer(index) ?: return
-                    input.clear()
-                    input.put(unit, from, to - from)
-                    codec.queueInputBuffer(index, 0, to - from, presentationUs, 0)
+                    var size = 0
+                    try {
+                        val input = codec.getInputBuffer(index)
+                        input?.clear()
+                        val length = to - from
+                        if (input != null && length <= input.remaining()) {
+                            input.put(unit, from, length)
+                            size = length
+                        }
+                    } finally {
+                        codec.queueInputBuffer(index, 0, size, presentationUs, 0)
+                    }
+                    if (size == 0) {
+                        decoderInputDrops++
+                        if (decoderInputDrops == 1L) {
+                            emit(Event.Failed("AAC 输入缓冲不可用或容量不足，丢弃当前帧", fatal = false))
+                        }
+                        return
+                    }
                     val stepRate = if (decoderRate > 0) decoderRate else format.sampleRate
                     presentationUs += AacConfig.SAMPLES_PER_FRAME * 1_000_000L / stepRate
                     decoderInFrames += AacConfig.SAMPLES_PER_FRAME
@@ -742,6 +758,7 @@ class AudioPlayer(
 
     private fun configureAacCodec(rate: Int, channels: Int, csd: ByteArray, realtime: Boolean): MediaCodec? {
         val mediaFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, channels)
+        mediaFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8192)
         mediaFormat.setByteBuffer("csd-0", ByteBuffer.wrap(csd))
         if (realtime) mediaFormat.setInteger(MediaFormat.KEY_PRIORITY, 0)
         val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
@@ -765,18 +782,21 @@ class AudioPlayer(
                     wait = 0L
                     val size = info.size
                     var copied = false
-                    if (size > 0) {
-                        val output = codec.getOutputBuffer(index)
-                        if (output != null) {
-                            if (pcm.size < size) pcm = ByteArray(size)
-                            output.position(info.offset)
-                            output.get(pcm, 0, size)
-                            decoderOutFrames += size / trackFrameBytes
-                            copied = true
+                    try {
+                        if (size > 0) {
+                            val output = codec.getOutputBuffer(index)
+                            if (output != null) {
+                                if (pcm.size < size) pcm = ByteArray(size)
+                                output.position(info.offset)
+                                output.get(pcm, 0, size)
+                                decoderOutFrames += size / trackFrameBytes
+                                copied = true
+                            }
                         }
+                    } finally {
+                        // 写 AudioTrack 可能阻塞，先归还解码器输出缓冲。
+                        codec.releaseOutputBuffer(index, false)
                     }
-                    // 拷贝完 PCM 立刻归还解码器输出缓冲，避免阻塞写 AudioTrack 期间占着解码器池。
-                    codec.releaseOutputBuffer(index, false)
                     if (copied) writePcm(pcm, 0, size)
                 }
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
