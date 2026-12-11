@@ -109,6 +109,27 @@ class WirelessSessionTest {
     }
 
     @Test
+    fun bluetoothServicesStayIdleBeforeHandshake() {
+        val s = session(NearbyLink.BLUETOOTH)
+        s.start(0)
+        val request = encodeTlv(1, DataChannelMessages.requestValue(3, byteArrayOf()))
+        val result = encodeTlv(7, hex("837f81"))
+        assertTrue(s.feed(NearbyFrame.plain(4, request + result).encode()).isEmpty())
+        assertTrue(s.feed(NearbyFrame.plain(2, encodeTlv(1)).encode()).isEmpty())
+        assertTrue(s.feed(NearbyFrame.plain(33, encodeTlv(2, "busy".toByteArray()) + encodeTlv(5)).encode()).isEmpty())
+        val event = NearbyEvent.DataChannelRequested(3, DataChannelMessages.parseCapability(byteArrayOf()))
+        assertFailsWith<IllegalStateException> { s.acceptDataChannel(event, 5745) }
+        assertFailsWith<IllegalStateException> { s.rejectDataChannel(event, DataChannelRefusal.BUSY) }
+    }
+
+    @Test
+    fun socketRequestWithWrongChannelIsRejected() {
+        val s = bluetoothHandshaken(Vectors.SEED_B)
+        val actions = s.feed(phoneEncrypted(2, authSubchannelRequest(channel = 3), Vectors.SEED_D))
+        assertIs<NearbyEvent.SocketRequestRejected>(actions.last())
+    }
+
+    @Test
     fun messageLayerProbeIsAnswered() {
         val s = bluetoothHandshaken(Vectors.SEED_B)
         val out = s.feed(phoneEncrypted(2, encodeTlv(1), Vectors.SEED_D))
@@ -157,7 +178,9 @@ class WirelessSessionTest {
 
     @Test
     fun wifiLinkMessagesOnBluetooth() {
-        val s = bluetoothHandshaken(Vectors.SEED_B, Vectors.SEED_C)
+        val s = bluetoothHandshaken(Vectors.SEED_B, Vectors.SEED_C, Vectors.SEED_D, Vectors.SEED_E)
+        assertTrue(s.feed(phoneEncrypted(33, encodeTlv(2, "busy".toByteArray()), Vectors.SEED_D)).isEmpty())
+        assertTrue(s.feed(phoneEncrypted(33, encodeTlv(5) + encodeTlv(6), Vectors.SEED_D)).isEmpty())
         val (outer, encrypted, ask) = open(sends(s.requestWifiPeerAddress()).single())
         assertEquals(33, outer)
         assertTrue(encrypted)
@@ -168,8 +191,10 @@ class WirelessSessionTest {
         )
         assertEquals("0a:1b:2c:3d:4e:5f", mac.address)
         assertFalse(mac.toString().contains("4e:5f", ignoreCase = true))
+        s.requestWifiPeerAddress()
         assertEquals(NearbyEvent.WifiPeerBusy, s.feed(phoneEncrypted(33, encodeTlv(2, "busy".toByteArray()), Vectors.SEED_E)).single())
         // MAC 格式不对：整帧丢掉。
+        s.requestWifiPeerAddress()
         assertIs<NearbyEvent.InputDiscarded>(s.feed(phoneEncrypted(33, encodeTlv(2, "nope".toByteArray()), Vectors.SEED_F)).single())
 
         val info = WifiConnectionInfo(WifiMode.DIRECT, "192.168.49.2", "DIRECT-HC-ABCD", "02:11:22:33:44:55", "abcdefgh2345", 5745, 41000, "192.168.49.1")

@@ -13,7 +13,7 @@ package io.github.dongshull.caro.core.nearby
  * WiFi 通道是车机在数据通道协商之后主动建立的，所以车机在这条通道上要多当一次握手发起方。
  *
  * 只有 [BLUETOOTH] 上处理数据通道协商（资源层命令 1、7）、消息层的探活（命令 1）和 WiFi 组网层的 MAC 交换；
- * WiFi 组网层的断开请求在 [BLUETOOTH] 和 [WIFI] 上都处理。[USB] 上这些条目照旧作为未处理事件交出。
+ * WiFi 组网层的断开请求只在 [WIFI] 上处理。[USB] 上这些条目照旧作为未处理事件交出。
  */
 enum class NearbyLink(
     /** 握手、建 socket 请求里用的通道号。 */

@@ -4,6 +4,7 @@ import io.github.dongshull.caro.core.common.ByteWriter
 import io.github.dongshull.caro.core.common.toHex
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -55,10 +56,11 @@ class BluetoothInitiatorTest {
         return s
     }
 
-    private fun cmd4(status: Int, port: Int, tag: ByteArray = this.tag, businessId: Int = NearbySession.BUSINESS_AUTH, uuid: ByteArray? = fe36) =
+    private fun cmd4(status: Int, port: Int, tag: ByteArray = this.tag, businessId: Int = NearbySession.BUSINESS_AUTH, uuid: ByteArray? = fe36,
+                     channel: Int = NearbyLink.BLUETOOTH.channel, protocol: Int = 0) =
         phoneEncrypted(
             SocketMessages.OUTER_TYPE_MESSAGE,
-            SocketMessages.responsePayload(status, port, NearbyLink.BLUETOOTH.channel, businessId, tag, 0, uuid),
+            SocketMessages.responsePayload(status, port, channel, businessId, tag, protocol, uuid),
             Vectors.SEED_D,
         )
 
@@ -150,6 +152,8 @@ class BluetoothInitiatorTest {
         assertEquals(SocketMessages.CMD_CREATE_RESPONSE, wrongTag.filterIsInstance<NearbyEvent.Unhandled>().single().tag)
         val wrongBusiness = s.feed(cmd4(SocketMessages.STATUS_ACCEPTED, 8, businessId = NearbySession.BUSINESS_DMSDP))
         assertTrue(wrongBusiness.single() is NearbyEvent.Unhandled)
+        assertIs<NearbyEvent.Unhandled>(s.feed(cmd4(SocketMessages.STATUS_ACCEPTED, 8, channel = 3)).single())
+        assertIs<NearbyEvent.Unhandled>(s.feed(cmd4(SocketMessages.STATUS_ACCEPTED, 8, protocol = 1)).single())
 
         assertEquals(8, s.feed(cmd4(SocketMessages.STATUS_ACCEPTED, 8)).filterIsInstance<NearbyEvent.AuthChannelReady>().single().port)
         // 只认第一条应答。
