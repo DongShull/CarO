@@ -6,14 +6,21 @@ import io.github.dongshull.caro.core.common.adb.AdbAuth
 import io.github.dongshull.caro.core.common.adb.AdbClient
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.nio.ByteBuffer
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.SecureRandom
+import java.security.Signature
+import java.security.interfaces.RSAPrivateCrtKey
+import java.security.interfaces.RSAPrivateKey
+import java.security.interfaces.RSAPublicKey
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -118,35 +125,98 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
         const val COMMAND_TIMEOUT_MS = io.github.dongshull.caro.common.CaroTimings.Timeouts.ADB_COMMAND_MS
         const val KEY_DIR = "adb"
         const val KEY_COMMENT = "CarO"
+        private const val BUNDLE_FILE = "keypair"
+        private const val PRIVATE_FILE = "key"
+        private const val PUBLIC_FILE = "key.pub"
+        private const val MAX_KEY_BYTES = 64 * 1024
+        private val BUNDLE_MAGIC = byteArrayOf(0x43, 0x4B, 0x50, 0x31) // "CKP1"
         val keyLock = Any()
 
-        /** 读本应用的 ADB 钥匙，没有就生成一把（原子落盘，与 CarPlay 扩展共享同一路径，避免并发半写）。 */
-        internal fun loadKeys(app: Context): KeyPair = synchronized(keyLock) {
-            val dir = File(app.noBackupFilesDir, KEY_DIR)
-            val private = File(dir, "key")
-            val public = File(dir, "key.pub")
-            val factory = KeyFactory.getInstance("RSA")
-            if (private.isFile && public.isFile) {
-                try {
-                    return KeyPair(
-                        factory.generatePublic(X509EncodedKeySpec(public.readBytes())),
-                        factory.generatePrivate(PKCS8EncodedKeySpec(private.readBytes())),
-                    )
-                } catch (e: GeneralSecurityException) {
-                    Log.w("CarO-Adb", "本地 ADB 钥匙损坏，准备重新生成：${e.javaClass.simpleName}")
-                } catch (e: IOException) {
-                    Log.w("CarO-Adb", "本地 ADB 钥匙读取异常，准备重新生成：${e.javaClass.simpleName}")
-                }
-            }
-            return generateAndPersistLocked(dir, private, public, reason = "首次生成")
-        }
+        /** 读本应用的 ADB 钥匙，没有或公私钥不匹配就重新生成（单文件原子落盘并校验配对，兼容 CarPlay 扩展旧路径）。 */
+        internal fun loadKeys(app: Context): KeyPair =
+            loadKeysFromDir(File(app.noBackupFilesDir, KEY_DIR))
 
         /** 重新生成一对 2048 位 RSA ADB 钥匙并原子替换本地文件（供钥匙重配/换包名失效恢复使用）。 */
-        internal fun regenerateKeys(app: Context, reason: String = "钥匙重配"): KeyPair = synchronized(keyLock) {
-            val dir = File(app.noBackupFilesDir, KEY_DIR)
-            val private = File(dir, "key")
-            val public = File(dir, "key.pub")
-            generateAndPersistLocked(dir, private, public, reason = reason)
+        internal fun regenerateKeys(app: Context, reason: String = "钥匙重配"): KeyPair =
+            regenerateKeysInDir(File(app.noBackupFilesDir, KEY_DIR), reason)
+
+        /** 纯 JVM 可测的目录级加载入口：优先读原子单文件 `keypair`，回退校验旧 `key`/`key.pub`，不匹配则自愈重配。 */
+        internal fun loadKeysFromDir(
+            dir: File,
+            onInfo: (String) -> Unit = { Log.i("CarO-Adb", it) },
+            onWarn: (String) -> Unit = { Log.w("CarO-Adb", it) },
+        ): KeyPair = synchronized(keyLock) {
+            val factory = KeyFactory.getInstance("RSA")
+            val bundle = File(dir, BUNDLE_FILE)
+            if (bundle.isFile) {
+                try {
+                    val pair = decodeBundle(bundle.readBytes(), factory)
+                    if (pair != null) {
+                        runCatching { syncLegacyFilesIfNeeded(dir, pair) }
+                            .onFailure { onWarn("同步兼容钥匙文件失败（不影响当前钥匙使用）：${it.javaClass.simpleName}") }
+                        return pair
+                    }
+                    onWarn("本地 ADB 原子钥匙包损坏或不匹配，尝试回退校验旧钥匙文件")
+                } catch (e: GeneralSecurityException) {
+                    onWarn("本地 ADB 原子钥匙包解析失败，尝试回退校验旧钥匙文件：${e.javaClass.simpleName}")
+                } catch (e: IOException) {
+                    onWarn("本地 ADB 原子钥匙包读取异常，尝试回退校验旧钥匙文件：${e.javaClass.simpleName}")
+                }
+            }
+
+            val privateFile = File(dir, PRIVATE_FILE)
+            val publicFile = File(dir, PUBLIC_FILE)
+            if (privateFile.isFile && publicFile.isFile) {
+                try {
+                    val pair = KeyPair(
+                        factory.generatePublic(X509EncodedKeySpec(publicFile.readBytes())),
+                        factory.generatePrivate(PKCS8EncodedKeySpec(privateFile.readBytes())),
+                    )
+                    if (isMatchingKeyPair(pair)) {
+                        runCatching { writeAtomically(dir, bundle, encodeBundle(pair)) }
+                            .onFailure { onWarn("回填原子钥匙包失败（不影响当前钥匙使用）：${it.javaClass.simpleName}") }
+                        return pair
+                    }
+                    onWarn("检测到本地 ADB 公私钥不匹配（可能上次重配中途断电），准备重新生成配对钥匙")
+                } catch (e: GeneralSecurityException) {
+                    onWarn("本地 ADB 钥匙损坏，准备重新生成：${e.javaClass.simpleName}")
+                } catch (e: IOException) {
+                    onWarn("本地 ADB 钥匙读取异常，准备重新生成：${e.javaClass.simpleName}")
+                }
+            }
+            return generateAndPersistLocked(dir, reason = "首次生成", onInfo = onInfo)
+        }
+
+        /** 纯 JVM 可测的目录级重配入口。 */
+        internal fun regenerateKeysInDir(
+            dir: File,
+            reason: String = "钥匙重配",
+            onInfo: (String) -> Unit = { Log.i("CarO-Adb", it) },
+        ): KeyPair = synchronized(keyLock) {
+            generateAndPersistLocked(dir, reason = reason, onInfo = onInfo)
+        }
+
+        /** 校验 RSA 公私钥是否成对匹配（核对模数/指数并用随机 nonce 实测签名验签）。 */
+        internal fun isMatchingKeyPair(pair: KeyPair): Boolean {
+            val pub = pair.public as? RSAPublicKey ?: return false
+            val priv = pair.private as? RSAPrivateKey ?: return false
+            if (pub.modulus != priv.modulus) return false
+            if (priv is RSAPrivateCrtKey && pub.publicExponent != priv.publicExponent) return false
+            return try {
+                val nonce = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                val sig = Signature.getInstance("SHA256withRSA").run {
+                    initSign(priv)
+                    update(nonce)
+                    sign()
+                }
+                Signature.getInstance("SHA256withRSA").run {
+                    initVerify(pub)
+                    update(nonce)
+                    verify(sig)
+                }
+            } catch (_: GeneralSecurityException) {
+                false
+            }
         }
 
         /** 计算当前公钥短指纹（SHA-256 前 12 位十六进制），用于日志与重装校验。 */
@@ -155,28 +225,76 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
             return digest.take(6).joinToString("") { "%02x".format(it) }
         }
 
-        private fun generateAndPersistLocked(dir: File, private: File, public: File, reason: String): KeyPair {
+        private fun generateAndPersistLocked(dir: File, reason: String, onInfo: (String) -> Unit): KeyPair {
             if (!dir.isDirectory && !dir.mkdirs()) throw IOException("建不了钥匙目录")
             val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(AdbAuth.KEY_BITS) }.generateKeyPair()
-            val privTmp = File(dir, "key.tmp.${System.nanoTime()}")
-            val pubTmp = File(dir, "key.pub.tmp.${System.nanoTime()}")
+            // 先单文件原子落盘 keypair 作为权威提交点：任何时机断电都不会留下无法自愈的跨代公私钥。
+            writeAtomically(dir, File(dir, BUNDLE_FILE), encodeBundle(pair))
+            // 再同步镜像到旧路径 key / key.pub，供 CarPlay 扩展共用同一把钥匙；若中途断电，下次 loadKeys 会由 keypair 自动修复。
+            writeAtomically(dir, File(dir, PRIVATE_FILE), pair.private.encoded)
+            writeAtomically(dir, File(dir, PUBLIC_FILE), pair.public.encoded)
+            onInfo("已生成本应用 ADB 钥匙（$reason，指纹=${keyFingerprint(pair)}）")
+            return pair
+        }
+
+        private fun syncLegacyFilesIfNeeded(dir: File, pair: KeyPair) {
+            val privateFile = File(dir, PRIVATE_FILE)
+            val publicFile = File(dir, PUBLIC_FILE)
+            val expectedPriv = pair.private.encoded
+            val expectedPub = pair.public.encoded
+            if (!privateFile.isFile || !privateFile.readBytes().contentEquals(expectedPriv)) {
+                writeAtomically(dir, privateFile, expectedPriv)
+            }
+            if (!publicFile.isFile || !publicFile.readBytes().contentEquals(expectedPub)) {
+                writeAtomically(dir, publicFile, expectedPub)
+            }
+        }
+
+        private fun writeAtomically(dir: File, target: File, bytes: ByteArray) {
+            val tmp = File(dir, "${target.name}.tmp.${System.nanoTime()}")
             try {
-                privTmp.writeBytes(pair.private.encoded)
-                pubTmp.writeBytes(pair.public.encoded)
-                if (!privTmp.renameTo(private)) {
-                    private.writeBytes(pair.private.encoded)
-                    privTmp.delete()
+                FileOutputStream(tmp).use { out ->
+                    out.write(bytes)
+                    out.flush()
+                    out.fd.sync()
                 }
-                if (!pubTmp.renameTo(public)) {
-                    public.writeBytes(pair.public.encoded)
-                    pubTmp.delete()
+                if (!tmp.renameTo(target)) {
+                    throw IOException("原子替换 ${target.name} 失败")
                 }
             } finally {
-                if (privTmp.exists()) privTmp.delete()
-                if (pubTmp.exists()) pubTmp.delete()
+                if (tmp.exists()) tmp.delete()
             }
-            Log.i("CarO-Adb", "已生成本应用 ADB 钥匙（$reason，指纹=${keyFingerprint(pair)}）")
-            return pair
+        }
+
+        private fun encodeBundle(pair: KeyPair): ByteArray {
+            val priv = pair.private.encoded
+            val pub = pair.public.encoded
+            return ByteBuffer.allocate(BUNDLE_MAGIC.size + 4 + priv.size + 4 + pub.size)
+                .put(BUNDLE_MAGIC)
+                .putInt(priv.size)
+                .put(priv)
+                .putInt(pub.size)
+                .put(pub)
+                .array()
+        }
+
+        private fun decodeBundle(bytes: ByteArray, factory: KeyFactory): KeyPair? {
+            if (bytes.size < BUNDLE_MAGIC.size + 8) return null
+            for (i in BUNDLE_MAGIC.indices) {
+                if (bytes[i] != BUNDLE_MAGIC[i]) return null
+            }
+            val buf = ByteBuffer.wrap(bytes, BUNDLE_MAGIC.size, bytes.size - BUNDLE_MAGIC.size)
+            val privLen = buf.int
+            if (privLen <= 0 || privLen > MAX_KEY_BYTES || privLen > buf.remaining() - 4) return null
+            val privBytes = ByteArray(privLen).also { buf.get(it) }
+            val pubLen = buf.int
+            if (pubLen <= 0 || pubLen > MAX_KEY_BYTES || pubLen != buf.remaining()) return null
+            val pubBytes = ByteArray(pubLen).also { buf.get(it) }
+            val pair = KeyPair(
+                factory.generatePublic(X509EncodedKeySpec(pubBytes)),
+                factory.generatePrivate(PKCS8EncodedKeySpec(privBytes)),
+            )
+            return pair.takeIf { isMatchingKeyPair(it) }
         }
     }
 }
