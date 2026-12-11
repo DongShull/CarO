@@ -141,6 +141,7 @@ class UsbSocketRunner(
     private val running = AtomicBoolean(true)
     private val terminated = CountDownLatch(1)
     private var started = false
+    private var closed = false
     private var receiveThread: Thread? = null
 
     @Volatile
@@ -189,29 +190,31 @@ class UsbSocketRunner(
 
     // ------------------------------------------------------------------ 生命周期
 
-    /** 启动接收线程和协议线程。只能调用一次。 */
+    /** 启动接收线程和协议线程。只能调用一次；若启动前已 [close] 则直接返回不抛异常。 */
     fun start() {
         synchronized(lock) {
+            if (closed) return
             check(!started) { "start 只能调用一次" }
             started = true
+            val receiver = Thread({ receiveLoop() }, "${options.threadName}-usb").apply {
+                isDaemon = true
+                priority = Thread.MAX_PRIORITY
+            }
+            val protocol = Thread({ runLoop() }, options.threadName).apply {
+                isDaemon = true
+                priority = Thread.MAX_PRIORITY
+            }
+            val sender = Thread({ sendLoop() }, "${options.threadName}-send").apply {
+                isDaemon = true
+                priority = Thread.MAX_PRIORITY
+            }
+            receiveThread = receiver
+            loopThread = protocol
+            sendThread = sender
+            receiver.start()
+            protocol.start()
+            sender.start()
         }
-        val receiver = Thread({ receiveLoop() }, "${options.threadName}-usb")
-        receiver.isDaemon = true
-        receiver.priority = Thread.MAX_PRIORITY
-        receiveThread = receiver
-        receiver.start()
-
-        val protocol = Thread({ runLoop() }, options.threadName)
-        protocol.isDaemon = true
-        protocol.priority = Thread.MAX_PRIORITY
-        loopThread = protocol
-        protocol.start()
-
-        val sender = Thread({ sendLoop() }, "${options.threadName}-send")
-        sender.isDaemon = true
-        sender.priority = Thread.MAX_PRIORITY
-        sendThread = sender
-        sender.start()
     }
 
     /** 请求结束会话（非阻塞）：向协议线程与发送线程同时投递停止毒丸，零轮询立刻唤醒退出。 */
@@ -233,17 +236,22 @@ class UsbSocketRunner(
     fun awaitTermination(timeoutMillis: Long): Boolean = terminated.await(timeoutMillis, TimeUnit.MILLISECONDS)
 
     override fun close() {
+        val receiver: Thread?
+        val sender: Thread?
         synchronized(lock) {
+            closed = true
             if (!started) {
-                started = true
+                running.set(false)
                 terminated.countDown()
                 return
             }
+            receiver = receiveThread
+            sender = sendThread
         }
         stop()
         if (Thread.currentThread() === loopThread) return
         if (!awaitTermination(options.stopGraceMillis)) options.log("协议线程没有按时结束")
-        receiveThread?.let { thread ->
+        receiver?.let { thread ->
             try {
                 thread.join(options.stopGraceMillis)
             } catch (e: InterruptedException) {
@@ -251,7 +259,7 @@ class UsbSocketRunner(
             }
         }
         // 发送线程阻塞等待队列并由停止毒丸立即唤醒退出（零空闲轮询）。
-        sendThread?.let { thread ->
+        sender?.let { thread ->
             try {
                 thread.join(options.stopGraceMillis)
             } catch (e: InterruptedException) {
@@ -352,7 +360,7 @@ class UsbSocketRunner(
     private fun runLoop() {
         runCatching { options.onThreadStart(Thread.currentThread().name) }
         try {
-            execute(session.start(now()))
+            if (running.get()) execute(session.start(now()))
             while (!session.isEnded && running.get()) {
                 val frame = inboundFrames.poll(waitMillis(), TimeUnit.MILLISECONDS)
                 if (!running.get() && (frame == null || (frame.length == 0 && frame.task == null))) break
