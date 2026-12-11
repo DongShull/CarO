@@ -11,6 +11,7 @@ import io.github.dongshull.caro.core.common.MalformedMessageException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.lang.ref.WeakReference
 
 /** 信任库文件内容损坏或版本不认识。不当成空库：里面有本机长期身份，悄悄换掉会让所有已配对的手机都要重新配对。 */
 class TrustStoreCorruptException(message: String) : IOException(message)
@@ -29,6 +30,7 @@ class FileTrustStore private constructor(
     initial: TrustStoreSnapshot,
 ) : TrustStore {
     private var memory = InMemoryTrustStore(initial)
+    private var cleared = false
 
     /** 已配对的手机数（日志用）。 */
     val peerCount: Int
@@ -39,15 +41,22 @@ class FileTrustStore private constructor(
         memory.findLocalIdentity(serviceId, authId)
 
     @Synchronized
+    override fun getOrCreateLocalIdentity(serviceId: ServiceId, authId: ByteArray, generate: () -> LocalIdentity) =
+        memory.getOrCreateLocalIdentity(serviceId, authId, generate)
+
+    @Synchronized
     override fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer? = memory.findPeer(serviceId, authId)
 
     @Synchronized
     override fun commitPairing(identity: LocalIdentity, peer: TrustedPeer) {
+        if (cleared) throw IOException("信任库已重置")
         // 先算出新内容、写盘成功后再换内存：写不进去时内存保持原样。
+        val reserved = memory.getOrCreateLocalIdentity(identity.serviceId, identity.authId) { identity }
+        if (!reserved.publicKey.contentEquals(identity.publicKey)) throw IOException("本机长期身份已变化")
         val next = InMemoryTrustStore(memory.snapshot())
         next.commitPairing(identity, peer)
         writeAtomically(file, TrustStoreCodec.encode(next.snapshot()))
-        memory = next
+        memory.commitPairing(identity, peer)
     }
 
     override fun toString() = "FileTrustStore(${file.name}, ${peerCount} 台手机)"
@@ -56,6 +65,17 @@ class FileTrustStore private constructor(
         const val FILE_NAME = "trust-store.bin"
         private const val TEMP_NAME = ".$FILE_NAME.tmp"
         private const val SET_ASIDE_PREFIX = "$FILE_NAME.bad-"
+        private val sharedStores = mutableMapOf<File, WeakReference<FileTrustStore>>()
+
+        /** 有线和无线共用同一份内存状态，避免各自保留身份或读到过期的信任记录。 */
+        @Synchronized
+        fun openShared(dir: File): FileTrustStore {
+            val canonicalDir = dir.canonicalFile
+            sharedStores.entries.removeAll { it.value.get() == null }
+            return sharedStores[canonicalDir]?.get() ?: open(canonicalDir).also {
+                sharedStores[canonicalDir] = WeakReference(it)
+            }
+        }
 
         /**
          * 打开 [dir] 里的信任库；目录不存在就新建，文件不存在就当空库。上次写到一半留下的临时文件直接删掉
@@ -83,8 +103,21 @@ class FileTrustStore private constructor(
          * 用户确认清除时：把损坏的信任库文件改名留存（`trust-store.bin.bad-时间`，排查用），之后 [open] 得到空库。
          * 没有文件时返回 null。
          */
+        @Synchronized
         @Throws(IOException::class)
         fun setAside(dir: File, wallClockMillis: Long): File? {
+            val canonicalDir = dir.canonicalFile
+            val shared = sharedStores[canonicalDir]?.get() ?: return moveAside(canonicalDir, wallClockMillis)
+            return synchronized(shared) {
+                val moved = moveAside(canonicalDir, wallClockMillis)
+                shared.memory = InMemoryTrustStore()
+                shared.cleared = true
+                sharedStores.remove(canonicalDir)
+                moved
+            }
+        }
+
+        private fun moveAside(dir: File, wallClockMillis: Long): File? {
             val file = File(dir, FILE_NAME)
             if (!file.exists()) return null
             var target = File(dir, SET_ASIDE_PREFIX + wallClockMillis)

@@ -102,6 +102,34 @@ class CVectorsTest {
     }
 
     @Test
+    fun stsRechecksRevocationAtStartAndAtConfirmation() {
+        for (revokeBeforeStart in listOf(true, false)) {
+            val store = pairedStore()
+            val peer = store.snapshot().peers.single()
+            val auth = KotlinAccessoryAuthenticator(carConfig(null), store, SequenceRandom(seed("sts")))
+            assertTrue(auth.peerTrusted)
+            val (start, end) = Vectors.phoneMessages("sts")
+            if (!revokeBeforeStart) assertEquals(listOf(Vectors.carMessages("sts").first()), auth.onMessage(start).sent())
+            assertTrue(store.removePeer(peer.serviceId, peer.authId))
+            val failed = assertIs<AccessoryAction.Failed>(auth.onMessage(if (revokeBeforeStart) start else end).last())
+            assertEquals(if (revokeBeforeStart) HcError.SERVICE_CONFIRM_ERROR else HcError.VERIFY_PROOF_FAILED,
+                assertIs<AuthFailure.Local>(failed.failure).error)
+        }
+    }
+
+    @Test
+    fun overlappingPairingsReserveTheSameLocalIdentity() {
+        val store = InMemoryTrustStore()
+        val first = SequenceRandom(seed("pair"))
+        val second = SequenceRandom(seed("pair"))
+        KotlinAccessoryAuthenticator(carConfig(Synthetic.PIN), store, first)
+        KotlinAccessoryAuthenticator(carConfig(Synthetic.PIN), store, second)
+        assertEquals(32, first.drawn)
+        assertEquals(0, second.drawn)
+        assertTrue(store.snapshot().identities.isEmpty())
+    }
+
+    @Test
     fun wrongPinMatchesC() {
         val store = InMemoryTrustStore()
         val auth = KotlinAccessoryAuthenticator(carConfig(Synthetic.PIN), store, SequenceRandom(seed("wrongPin")))

@@ -136,6 +136,7 @@ class RoundTripTest {
     fun storeFailureDuringExchangeIsReportedAndNothingSucceeds() {
         val failing = object : TrustStore {
             override fun findLocalIdentity(serviceId: ServiceId, authId: ByteArray): LocalIdentity? = null
+            override fun getOrCreateLocalIdentity(serviceId: ServiceId, authId: ByteArray, generate: () -> LocalIdentity) = generate()
             override fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer? = null
             override fun commitPairing(identity: LocalIdentity, peer: TrustedPeer) = throw IOException("磁盘满")
         }

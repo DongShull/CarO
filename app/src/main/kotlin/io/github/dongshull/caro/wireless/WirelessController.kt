@@ -763,7 +763,7 @@ class WirelessController(
             return blocked(kind, WirelessNotice.PermissionsDenied(missing, permanently = false), AutoHold.PERMISSIONS_MISSING)
         }
         val trustStore = try {
-            FileTrustStore.open(trustDir)
+            FileTrustStore.openShared(trustDir)
         } catch (e: TrustStoreCorruptException) {
             return blocked(kind, WirelessNotice.TrustStoreCorrupt(e.message ?: ""), AutoHold.START_FAILED)
         } catch (e: IOException) {

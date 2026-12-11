@@ -66,7 +66,6 @@ class KotlinAccessoryAuthenticator(
     private val peerId = config.peerAuthId.toByteArray(Charsets.US_ASCII)
     private val pin: ByteArray? = config.pin
     private val identity: LocalIdentity
-    private val initialPeer: TrustedPeer?
     override val peerTrusted: Boolean
 
     private var state = State.INIT
@@ -82,10 +81,10 @@ class KotlinAccessoryAuthenticator(
         private set
 
     init {
-        identity = trustStore.findLocalIdentity(serviceId, selfId)
-            ?: LocalIdentity(serviceId, selfId, random.draw(Ed25519Keys.KEY_LENGTH))
-        initialPeer = trustStore.findPeer(serviceId, peerId)
-        peerTrusted = initialPeer != null
+        identity = trustStore.getOrCreateLocalIdentity(serviceId, selfId) {
+            LocalIdentity(serviceId, selfId, random.draw(Ed25519Keys.KEY_LENGTH))
+        }
+        peerTrusted = trustStore.findPeer(serviceId, peerId) != null
     }
 
     @Throws(MalformedMessageException::class)
@@ -252,7 +251,7 @@ class KotlinAccessoryAuthenticator(
     /** 放行规则（见类说明）。 */
     private fun confirm(op: Int): Boolean = when (op) {
         HcOperation.BIND -> config.allowBind && pin != null
-        HcOperation.AUTHENTICATE -> config.allowAuthenticate && peerTrusted
+        HcOperation.AUTHENTICATE -> config.allowAuthenticate && trustStore.findPeer(serviceId, peerId) != null
         else -> false
     }
 
@@ -279,7 +278,7 @@ class KotlinAccessoryAuthenticator(
                 if (sts == null) {
                     if (pake != null || pakeClientBuilt) throw HcFailure(HcError.REPEATED_REFERENCE)
                     sts = StsServer(selfId, peerId, SESSION_KEY_LENGTH, identity, random) {
-                        (initialPeer ?: trustStore.findPeer(serviceId, peerId))?.publicKey
+                        trustStore.findPeer(serviceId, peerId)?.publicKey
                     }
                 }
             } else {

@@ -23,7 +23,7 @@ internal class FileTrustStore private constructor(
     val file: Path,
     initial: TrustStoreSnapshot,
 ) : TrustStore {
-    private var memory = InMemoryTrustStore(initial)
+    private val memory = InMemoryTrustStore(initial)
 
     /** 已配对的手机数（日志用）。 */
     val peerCount: Int
@@ -34,14 +34,20 @@ internal class FileTrustStore private constructor(
         memory.findLocalIdentity(serviceId, authId)
 
     @Synchronized
+    override fun getOrCreateLocalIdentity(serviceId: ServiceId, authId: ByteArray, generate: () -> LocalIdentity) =
+        memory.getOrCreateLocalIdentity(serviceId, authId, generate)
+
+    @Synchronized
     override fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer? = memory.findPeer(serviceId, authId)
 
     @Synchronized
     override fun commitPairing(identity: LocalIdentity, peer: TrustedPeer) {
+        val reserved = memory.getOrCreateLocalIdentity(identity.serviceId, identity.authId) { identity }
+        if (!reserved.publicKey.contentEquals(identity.publicKey)) throw IOException("本机长期身份已变化")
         val next = InMemoryTrustStore(memory.snapshot())
         next.commitPairing(identity, peer)
         PrivateFiles.writeAtomically(file, TrustStoreCodec.encode(next.snapshot()))
-        memory = next
+        memory.commitPairing(identity, peer)
     }
 
     override fun toString() = "FileTrustStore($file)"

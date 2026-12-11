@@ -390,7 +390,7 @@ class ConnectionController(context: Context) {
             }
         }
         val trustStore = try {
-            FileTrustStore.open(trustDir)
+            FileTrustStore.openShared(trustDir)
         } catch (e: TrustStoreCorruptException) {
             return block(Notice.TrustStoreCorrupt(e.message ?: ""))
         } catch (e: IOException) {

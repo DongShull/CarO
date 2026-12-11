@@ -206,10 +206,11 @@ class HiCarAuthSessionTest {
     fun handshakeRepeatedBeforeAuthDataIsAnsweredAgain() {
         val store = InMemoryTrustStore()
         val seed = Vectors.string(Vectors.scenario("pair"), "carSeed")
-        // 每个认证器都从同一个种子取随机数（重发握手会新建认证器），向量才对得上。
+        // 重发握手的新认证器复用第一轮保留的身份，随机源继续取向量中的后续字节。
+        val random = SequenceRandom(seed)
         val s = HiCarAuthSession(
             HiCarAuthConfig(Synthetic.SERVICE, Synthetic.CAR_ID, env["version"]!!.jsonPrimitive.content, Synthetic.PIN),
-            AccessoryAuthenticatorFactory { config -> KotlinAccessoryAuthenticator.factory(store, SequenceRandom(seed)).create(config) },
+            KotlinAccessoryAuthenticator.factory(store, random),
             SecureRandom(),
         ) { carInfo }
         val first = s.feed(bytes(handshake(true)))
