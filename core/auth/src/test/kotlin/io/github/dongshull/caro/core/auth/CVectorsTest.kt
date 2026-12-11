@@ -41,6 +41,24 @@ class CVectorsTest {
     private fun seed(scenario: String) = Vectors.string(Vectors.scenario(scenario), "carSeed")
 
     @Test
+    fun pakeReplaysPreserveConfirmedKeysAndRespectMessageLimit() {
+        val (start, confirm, exchange) = Vectors.phoneMessages("pair")
+        val auth = KotlinAccessoryAuthenticator(carConfig(Synthetic.PIN), InMemoryTrustStore(), SequenceRandom(seed("pair")))
+        val reply = auth.onMessage(start).sent()
+        assertEquals(reply, auth.onMessage(start).sent())
+        val confirmation = auth.onMessage(confirm).sent()
+        assertEquals(reply, auth.onMessage(start).sent())
+        assertEquals(confirmation, auth.onMessage(confirm).sent())
+        assertTrue(auth.onMessage("""{"message":2,"payload":{}}""").isEmpty())
+        assertIs<AccessoryAction.Succeeded>(auth.onMessage(exchange).last())
+
+        val limited = KotlinAccessoryAuthenticator(carConfig(Synthetic.PIN), InMemoryTrustStore(), SequenceRandom(seed("pair")))
+        repeat(16) { assertEquals(reply, limited.onMessage(start).sent()) }
+        assertIs<AccessoryAction.Failed>(limited.onMessage(start).single())
+        assertTrue(limited.isFinished)
+    }
+
+    @Test
     fun pinPairingMatchesCByteForByte() {
         val store = InMemoryTrustStore()
         val random = SequenceRandom(seed("pair"))

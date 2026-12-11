@@ -71,6 +71,7 @@ class KotlinAccessoryAuthenticator(
 
     private var state = State.INIT
     private var lastState = State.INIT
+    private var messages = 0
     private var operationCode = HcOperation.NO_OPERATION
     private var pake: PakeServer? = null
     private var sts: StsServer? = null
@@ -90,6 +91,10 @@ class KotlinAccessoryAuthenticator(
     @Throws(MalformedMessageException::class)
     override fun onMessage(message: String): List<AccessoryAction> {
         if (isFinished) return emptyList()
+        if (++messages > MAX_MESSAGES) {
+            finish()
+            return listOf(AccessoryAction.Failed(AuthFailure.Local(HcError.PROTOCOL_STATE_ERROR)))
+        }
         val root: JsonObject
         val code: Int
         try {
@@ -118,6 +123,9 @@ class KotlinAccessoryAuthenticator(
         try {
             // 认证库按不区分大小写的字段名重新读 message（与入口处的区分大小写检查各自独立）。
             val code = root.field("message").numberAsInt() ?: -1
+            if (state == State.OPERATION && code == HiChainCode.PAKE_CLIENT_CONFIRM) {
+                return replayPakeConfirmation(root)
+            }
             val parsed = deserialize(code, root)
             receivedCode = code
             val nav = navigate(code)
@@ -141,6 +149,17 @@ class KotlinAccessoryAuthenticator(
         actions += AccessoryAction.Send(reply!!)
         setResult(receivedCode, actions)
         return actions
+    }
+
+    /** 原样补发已确认的应答；改过的载荷不能影响等待交换的配对。 */
+    private fun replayPakeConfirmation(root: JsonObject): List<AccessoryAction> {
+        val parsed = try {
+            deserialize(HiChainCode.PAKE_CLIENT_CONFIRM, root) as Parsed.PakeEnd
+        } catch (failure: HcFailure) {
+            return emptyList()
+        }
+        val response = pake?.replayEndResponse(parsed.request) ?: return emptyList()
+        return listOf(AccessoryAction.Send(response), AccessoryAction.Progress(HcResult.KEY_AGREEMENT_END))
     }
 
     // ---------------------------------------------------------------- 解析与分发
@@ -304,6 +323,7 @@ class KotlinAccessoryAuthenticator(
     }
 
     private fun setResult(receivedCode: Int, actions: MutableList<AccessoryAction>) {
+        if (state == State.OPERATION && receivedCode == HiChainCode.PAKE_REQUEST) return
         val (mapped, target) = when (receivedCode) {
             HiChainCode.PAKE_REQUEST, HiChainCode.AUTH_START_REQUEST -> HcResult.KEY_AGREEMENT_PROCESSING to State.KEY_AGREEMENT
             HiChainCode.PAKE_CLIENT_CONFIRM, HiChainCode.AUTH_ACK_REQUEST -> HcResult.KEY_AGREEMENT_END to State.OPERATION
@@ -356,6 +376,7 @@ class KotlinAccessoryAuthenticator(
         /** 会话密钥长度（字节）。 */
         const val SESSION_KEY_LENGTH = 16
 
+        private const val MAX_MESSAGES = 16
         private const val INVALID_OPERATION = -1
         private val STS_OPERATIONS = setOf(
             HcOperation.AUTHENTICATE, HcOperation.ADD_AUTHINFO, HcOperation.REMOVE_AUTHINFO,
