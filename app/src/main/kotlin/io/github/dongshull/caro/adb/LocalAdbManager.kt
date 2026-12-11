@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.BufferedInputStream
+import java.io.Closeable
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -25,6 +26,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * 进程级本机网络 ADB（127.0.0.1:5555）统一管理中心，聚合三大核心能力：
@@ -58,12 +60,7 @@ internal class LocalAdbManager(context: Context) {
     )
     val sentinelStatus: StateFlow<AdbBluetoothSentinelPolicy.SentinelStatus> = _sentinelStatus.asStateFlow()
 
-    private val authGeneration = AtomicInteger(0)
-    private val authLock = Any()
-    @Volatile
-    private var activePromptSocket: Socket? = null
-    @Volatile
-    private var activeAuthThread: Thread? = null
+    private val authCancellation = AuthPromptCancellation()
     private val pendingOnApproved = ConcurrentHashMap<String, () -> Unit>()
 
     private val worker = Executors.newSingleThreadScheduledExecutor { r ->
@@ -192,14 +189,14 @@ internal class LocalAdbManager(context: Context) {
         onComplete: (AdbSwitchResult, String) -> Unit = { _, _ -> },
     ) {
         // 若已有旧等待轮询在进行（如用户点击首页倒计时条「重新弹窗」或「重配钥匙」），立即取消旧连接与旧等待，重新发新弹窗。
-        val myGen = authGeneration.incrementAndGet()
-        cancelActiveAuthPrompt()
+        val myGen = authCancellation.nextGenerationAndCancel()
         authWorker.execute {
-            if (authGeneration.get() != myGen) {
+            // 防御性清除复用单线程上可能残留的中断标志，避免后续轮询等待立即失败并误触发自动重配钥匙。
+            Thread.interrupted()
+            if (!authCancellation.isCurrent(myGen)) {
                 onComplete(AdbSwitchResult.FAILED, "授权请求已被新操作替换")
                 return@execute
             }
-            synchronized(authLock) { activeAuthThread = Thread.currentThread() }
             var completed = false
             try {
                 if (rekeyFirst || _authSnapshot.value.state == AdbAuthState.KEY_STALE) {
@@ -207,9 +204,9 @@ internal class LocalAdbManager(context: Context) {
                 }
                 var finalResult = AdbSwitchResult.NOT_APPROVED
                 var finalMessage = "等待车机授权超时"
-                while (authGeneration.get() == myGen) {
+                while (authCancellation.isCurrent(myGen)) {
                     finalResult = runInteractiveApprovalOnce(reason, myGen)
-                    if (authGeneration.get() != myGen) return@execute
+                    if (!authCancellation.isCurrent(myGen)) return@execute
                     if (finalResult == AdbSwitchResult.DONE) {
                         finalMessage = "本机网络 ADB 授权已通过"
                         break
@@ -240,7 +237,7 @@ internal class LocalAdbManager(context: Context) {
                         }
                     }
                 }
-                if (authGeneration.get() != myGen) return@execute
+                if (!authCancellation.isCurrent(myGen)) return@execute
                 if (finalResult != AdbSwitchResult.DONE) {
                     synchronized(stateLock) {
                         if (finalResult == AdbSwitchResult.ADB_OFF) {
@@ -254,21 +251,10 @@ internal class LocalAdbManager(context: Context) {
                 completed = true
                 onComplete(finalResult, finalMessage)
             } finally {
-                synchronized(authLock) {
-                    if (activeAuthThread === Thread.currentThread()) activeAuthThread = null
-                }
                 if (!completed) {
                     onComplete(AdbSwitchResult.FAILED, "授权请求已被新操作替换")
                 }
             }
-        }
-    }
-
-    private fun cancelActiveAuthPrompt() {
-        synchronized(authLock) {
-            runCatching { activePromptSocket?.close() }
-            activePromptSocket = null
-            activeAuthThread?.interrupt()
         }
     }
 
@@ -435,7 +421,9 @@ internal class LocalAdbManager(context: Context) {
             return AdbSwitchResult.FAILED
         }
         val promptSocket = openLocalSocket() ?: return AdbSwitchResult.ADB_OFF
-        synchronized(authLock) { activePromptSocket = promptSocket }
+        if (!authCancellation.attachSocketIfCurrent(myGen, promptSocket)) {
+            return AdbSwitchResult.FAILED
+        }
         var tickFuture: ScheduledFuture<*>? = null
         try {
             synchronized(stateLock) {
@@ -447,7 +435,7 @@ internal class LocalAdbManager(context: Context) {
             publishAuthSnapshot()
 
             val first = executeOnSocket(promptSocket, keys, "echo approved", mayAsk = true, handshakeMs = LocalAdbRunner.OFFER_WAIT_MS)
-            if (authGeneration.get() != myGen) return AdbSwitchResult.FAILED
+            if (!authCancellation.isCurrent(myGen)) return AdbSwitchResult.FAILED
             if (first.first == AdbSwitchResult.DONE) {
                 reportExternalResult(AdbSwitchResult.DONE, reason)
                 return AdbSwitchResult.DONE
@@ -460,7 +448,7 @@ internal class LocalAdbManager(context: Context) {
             val deadline = System.currentTimeMillis() + LocalAdbRunner.APPROVAL_TIMEOUT_MS
             tickFuture = ticker.scheduleAtFixedRate(
                 {
-                    if (authGeneration.get() != myGen) return@scheduleAtFixedRate
+                    if (!authCancellation.isCurrent(myGen)) return@scheduleAtFixedRate
                     val rem = ((deadline - System.currentTimeMillis()).coerceAtLeast(0L) / 1000L).toInt()
                     synchronized(stateLock) { machine.onWaitingTick(rem) }
                     publishAuthSnapshot()
@@ -470,13 +458,12 @@ internal class LocalAdbManager(context: Context) {
                 TimeUnit.SECONDS,
             )
 
-            while (System.currentTimeMillis() < deadline && authGeneration.get() == myGen) {
-                try {
-                    Thread.sleep(LocalAdbRunner.APPROVAL_POLL_MS)
-                } catch (_: InterruptedException) {
+            while (System.currentTimeMillis() < deadline && authCancellation.isCurrent(myGen)) {
+                // 不用 Thread.sleep + interrupt：可中断的等待靠条件变量唤醒，复用线程上不会残留中断标志。
+                if (!authCancellation.awaitPollInterval(myGen, LocalAdbRunner.APPROVAL_POLL_MS)) {
                     return AdbSwitchResult.FAILED
                 }
-                if (authGeneration.get() != myGen) return AdbSwitchResult.FAILED
+                if (!authCancellation.isCurrent(myGen)) return AdbSwitchResult.FAILED
                 val (pollResult, _) = runShellSilentWithKeys(keys, "echo approved", "等待授权轮询")
                 if (pollResult == AdbSwitchResult.DONE) {
                     reportExternalResult(AdbSwitchResult.DONE, reason)
@@ -489,9 +476,7 @@ internal class LocalAdbManager(context: Context) {
             return AdbSwitchResult.NOT_APPROVED
         } finally {
             tickFuture?.cancel(false)
-            synchronized(authLock) {
-                if (activePromptSocket === promptSocket) activePromptSocket = null
-            }
+            authCancellation.detachSocket(promptSocket)
             runCatching { promptSocket.close() }
         }
     }
@@ -528,8 +513,7 @@ internal class LocalAdbManager(context: Context) {
         val checkCmd = AdbBluetoothSentinelPolicy.buildStatusCheckCommand(pkg)
         var (checkRes, checkOut) = runShellSilent(checkCmd, "蓝牙哨兵/$reason")
         if (checkRes == AdbSwitchResult.NOT_APPROVED && ask) {
-            val myGen = authGeneration.incrementAndGet()
-            cancelActiveAuthPrompt()
+            val myGen = authCancellation.nextGenerationAndCancel()
             val approved = runInteractiveApprovalOnce("注入蓝牙哨兵/$reason", myGen)
             if (approved == AdbSwitchResult.DONE) {
                 val recheck = runShellSilent(checkCmd, "蓝牙哨兵授权后/$reason")
@@ -828,5 +812,83 @@ internal class LocalAdbManager(context: Context) {
         private const val KEY_STALE_SESSION_CACHE = "__stale_cache__"
         private const val SHELL_TIMEOUT_MS = 8_000
         private const val KEEPALIVE_POLL_HOURS = 6L
+    }
+}
+
+/**
+ * 交互式 ADB 授权弹窗的代次取消协调器：
+ * 通过递增代次、关闭当前弹窗 socket 并唤醒条件等待来取消旧尝试，
+ * 绝不对复用单线程工作池调用 [Thread.interrupt]，避免残留中断标志毒化下一次授权轮询。
+ */
+internal class AuthPromptCancellation {
+    private val generation = AtomicInteger(0)
+    private val lock = ReentrantLock()
+    private val cancelled = lock.newCondition()
+    private var activePromptSocket: Closeable? = null
+
+    fun nextGenerationAndCancel(): Int {
+        val next = generation.incrementAndGet()
+        val socketToClose: Closeable?
+        lock.lock()
+        try {
+            socketToClose = activePromptSocket
+            activePromptSocket = null
+            cancelled.signalAll()
+        } finally {
+            lock.unlock()
+        }
+        runCatching { socketToClose?.close() }
+        return next
+    }
+
+    fun isCurrent(gen: Int): Boolean = generation.get() == gen
+
+    fun attachSocketIfCurrent(gen: Int, socket: Closeable): Boolean {
+        lock.lock()
+        val attached = try {
+            if (generation.get() != gen) {
+                false
+            } else {
+                activePromptSocket = socket
+                true
+            }
+        } finally {
+            lock.unlock()
+        }
+        if (!attached) {
+            runCatching { socket.close() }
+        }
+        return attached
+    }
+
+    fun detachSocket(socket: Closeable) {
+        lock.lock()
+        try {
+            if (activePromptSocket === socket) activePromptSocket = null
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /**
+     * 在 [gen] 仍为当前代次的前提下等待 [waitMs] 毫秒；
+     * 若期间被新代次取消则立即唤醒并返回 false，不依赖也不会残留线程中断标志。
+     */
+    fun awaitPollInterval(gen: Int, waitMs: Long): Boolean {
+        if (waitMs <= 0L) return isCurrent(gen)
+        var remainingNs = TimeUnit.MILLISECONDS.toNanos(waitMs)
+        lock.lock()
+        try {
+            while (generation.get() == gen && remainingNs > 0L) {
+                remainingNs = try {
+                    cancelled.awaitNanos(remainingNs)
+                } catch (_: InterruptedException) {
+                    return false
+                }
+            }
+            return generation.get() == gen
+        } finally {
+            lock.unlock()
+        }
     }
 }
