@@ -46,6 +46,39 @@ class AirPlaySessionAuthTest {
         assertEquals(emptyList<Any>(), (BplistCodec.decode(response.body) as Map<*, *>)["streams"])
     }
 
+    @Test fun authSetupRequiresEncryptionAndSucceedsOnlyOnce() {
+        var certificateReads = 0
+        var signatures = 0
+        val mfi = object : MfiAuthenticator {
+            override fun protocolMajor() = 3
+            override fun readCertificate(maximumOutputLength: Int): ByteArray {
+                certificateReads++
+                return byteArrayOf(1)
+            }
+            override fun signChallenge(challenge: ByteArray): ByteArray {
+                signatures++
+                return byteArrayOf(2)
+            }
+        }
+        val session = session(mfi)
+        val body = byteArrayOf(1) + AirPlayCrypto.x25519Generate().publicKey
+        assertEquals(403, request(session, "POST", "/auth-setup", body).status)
+        assertEquals(0, certificateReads)
+        assertEquals(0, signatures)
+
+        verify(session)
+        assertEquals(403, request(session, "POST", "/auth-setup", body).status)
+        assertEquals(0, certificateReads)
+        assertEquals(0, signatures)
+        assertEquals(400, request(session, "POST", "/auth-setup", encrypted = true).status)
+        val first = request(session, "POST", "/auth-setup", body, encrypted = true)
+        assertEquals("application/octet-stream", first.headers["Content-Type"])
+        assertTrue(first.body.isNotEmpty())
+        assertEquals(403, request(session, "POST", "/auth-setup", body, encrypted = true).status)
+        assertEquals(1, certificateReads)
+        assertEquals(1, signatures)
+    }
+
     private fun session(mfi: MfiAuthenticator? = null) = AirPlaySession(
         Socket(),
         AirPlayConfig("Test", "00:00:00:00:00:01", "00:00:00:00:00:02", "1", AirPlayDisplayConfig(800, 480),

@@ -94,6 +94,7 @@ class AirPlaySession(
     internal val pairSetup = PairSetup(identity, pairings)
     internal val pairVerify = PairVerify(identity, pairings)
     internal var cipher: ControlCipher? = null
+    private var authSetupComplete = false
     internal var encBuf = ByteArray(0)
     internal var deviceBtMac = ""
     internal val activeStreams = linkedSetOf<Int>()
@@ -579,7 +580,7 @@ class AirPlaySession(
         val isPairSetup = request.method == "POST" && path.endsWith("/pair-setup")
         val isPairVerify = request.method == "POST" && path.endsWith("/pair-verify")
         val isAuthSetup = request.method == "POST" && path.endsWith("/auth-setup")
-        val isPreAuthRequest = isInfo || isPairSetup || isPairVerify || isAuthSetup ||
+        val isPreAuthRequest = isInfo || isPairSetup || isPairVerify ||
             request.method == "OPTIONS"
         if (!isPreAuthRequest && (!encrypted || !pairVerify.isVerified || cipher == null)) {
             Log.w(TAG, "airplay rejected unauthenticated ${request.method} ${request.path}")
@@ -626,9 +627,11 @@ class AirPlaySession(
                 body = pairVerify.handle(request.body),
             )
             isAuthSetup -> {
+                if (authSetupComplete) return RtspMessage.Response(status = 403)
                 val body = mfi?.let { MfiSapAuthSetup.handle(request.body, it) }
-                if (body == null) RtspMessage.Response(status = 400)
-                else RtspMessage.Response(headers = mapOf("Content-Type" to OCTET_CONTENT_TYPE), body = body)
+                    ?: return RtspMessage.Response(status = 400)
+                authSetupComplete = true
+                RtspMessage.Response(headers = mapOf("Content-Type" to OCTET_CONTENT_TYPE), body = body)
             }
             isInfo -> {
                 val info = AirPlayInfoPlist.build(config)
