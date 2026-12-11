@@ -1,6 +1,7 @@
 package com.shilapi.xcertplay.adb
 
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -9,6 +10,8 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.KeyPair
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -70,18 +73,32 @@ class LocalAdb(
     /** Same as [shell], pushing [stdin] to the command right after the stream opens; no EOF is implied. */
     @Synchronized
     fun shell(command: String, readTimeoutMillis: Int, stdin: ByteArray?): String? {
+        require(readTimeoutMillis in 1..MAX_COMMAND_TIMEOUT_MS)
         if (cancelled.get()) return null
         if (socket?.isClosed != false && connect(mayAsk = false) != Access.READY) return null
+        val activeSocket = socket ?: return null
+        val done = AtomicBoolean(false)
+        val deadlineNanos = System.nanoTime() + readTimeoutMillis * 1_000_000L
+        // Socket read timeout alone resets on every packet; an independent deadline also bounds slow drips.
+        val deadlineTask = shellDeadlines.schedule({
+            if (done.compareAndSet(false, true)) {
+                runCatching { activeSocket.close() }
+            }
+        }, readTimeoutMillis.toLong(), TimeUnit.MILLISECONDS)
         return try {
-            require(readTimeoutMillis in 1..MAX_COMMAND_TIMEOUT_MS)
-            socket?.soTimeout = readTimeoutMillis
+            activeSocket.soTimeout = readTimeoutMillis
             val local = nextStreamId++
             send(AdbPacket(AdbPacket.OPEN, local, 0, "shell:$command\u0000".toByteArray()))
             var remote = 0
             var stdinSent = false
             var finished = false
-            val text = StringBuilder()
+            var packets = 0
+            val outputBytes = ByteArrayOutputStream()
             while (!finished) {
+                if (++packets > MAX_SHELL_PACKETS) throw IOException("ADB shell packet limit exceeded")
+                val remainingMillis = (deadlineNanos - System.nanoTime()) / 1_000_000L
+                if (remainingMillis <= 0L) throw SocketTimeoutException("ADB shell deadline")
+                activeSocket.soTimeout = remainingMillis.toInt().coerceAtLeast(1)
                 val packet = receive()
                 when {
                     packet.command == AdbPacket.OKAY && packet.arg1 == local -> {
@@ -92,7 +109,10 @@ class LocalAdb(
                         }
                     }
                     packet.command == AdbPacket.WRTE && packet.arg1 == local -> {
-                        text.append(String(packet.payload, Charsets.UTF_8))
+                        if (packet.payload.size > MAX_SHELL_OUTPUT_BYTES - outputBytes.size()) {
+                            throw IOException("ADB shell output exceeded $MAX_SHELL_OUTPUT_BYTES bytes")
+                        }
+                        outputBytes.write(packet.payload)
                         send(AdbPacket(AdbPacket.OKAY, local, packet.arg0, ByteArray(0)))
                     }
                     packet.command == AdbPacket.CLSE && packet.arg1 == local -> {
@@ -104,10 +124,14 @@ class LocalAdb(
                         send(AdbPacket(AdbPacket.CLSE, packet.arg1, packet.arg0, ByteArray(0)))
                 }
             }
-            text.toString().trim().also { socket?.soTimeout = READ_TIMEOUT_MS }
+            done.set(true)
+            outputBytes.toString("UTF-8").trim().also { activeSocket.soTimeout = READ_TIMEOUT_MS }
         } catch (_: IOException) {
             closeQuietly()
             null
+        } finally {
+            done.set(true)
+            deadlineTask.cancel(false)
         }
     }
 
@@ -266,6 +290,18 @@ class LocalAdb(
         const val APPROVAL_TIMEOUT_MS = 60_000
         const val APPROVAL_RECHECK_MS = 1_000
         const val MAX_COMMAND_TIMEOUT_MS = 30_000
+        const val MAX_SHELL_OUTPUT_BYTES = 1024 * 1024
+        const val MAX_SHELL_PACKETS = 65_536
+
+        private val shellDeadlines by lazy {
+            ScheduledThreadPoolExecutor(1) { runnable ->
+                Thread(runnable, "diplay-adb-shell-deadline").apply { isDaemon = true }
+            }.apply {
+                removeOnCancelPolicy = true
+                setKeepAliveTime(5L, TimeUnit.SECONDS)
+                allowCoreThreadTimeOut(true)
+            }
+        }
     }
 }
 
