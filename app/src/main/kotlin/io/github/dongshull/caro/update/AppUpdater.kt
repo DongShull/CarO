@@ -99,6 +99,8 @@ internal object AppUpdater {
     private const val MAX_REDIRECTS = 6
     private const val PROGRESS_INTERVAL_MS = 120L
     private const val MAX_META_BYTES = 512 * 1024
+    internal const val MAX_APK_DOWNLOAD_BYTES = 300L * 1024L * 1024L
+    internal const val MAX_DOWNLOAD_DURATION_MS = 5L * 60L * 1000L
 
     private val trustedUpdateHosts = setOf(
         "api.github.com", "github.com", "release-assets.githubusercontent.com",
@@ -645,7 +647,14 @@ internal object AppUpdater {
             )
             try {
                 val (connectMs, readMs) = timeoutsFor(route)
-                val sha256 = streamToFile(url, partFile, connectMs, readMs, cancel) { downloaded, total ->
+                val sha256 = streamToFile(
+                    url = url,
+                    dest = partFile,
+                    connectTimeoutMs = connectMs,
+                    readTimeoutMs = readMs,
+                    cancel = cancel,
+                    expectedSizeBytes = release.apkSizeBytes,
+                ) { downloaded, total ->
                     val effectiveTotal = if (total > 0L) total else release.apkSizeBytes
                     mutableState.value = UpdateState.Downloading(
                         release = release,
@@ -771,30 +780,60 @@ internal object AppUpdater {
         }
     }
 
+    /** 计算单次安装包下载字节上限：已知预期体积时放宽 +5%，否则采用硬上限 [MAX_APK_DOWNLOAD_BYTES]（两者均封顶）。 */
+    internal fun maxDownloadBytes(expectedSizeBytes: Long): Long {
+        if (expectedSizeBytes <= 0L) return MAX_APK_DOWNLOAD_BYTES
+        if (expectedSizeBytes >= MAX_APK_DOWNLOAD_BYTES) return MAX_APK_DOWNLOAD_BYTES
+        val slack = (expectedSizeBytes / 20L).coerceAtLeast(1L)
+        return minOf(expectedSizeBytes + slack, MAX_APK_DOWNLOAD_BYTES)
+    }
+
     @Throws(IOException::class)
-    private fun streamToFile(
+    internal fun streamToFile(
         url: String,
         dest: File,
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
         cancel: AtomicBoolean,
+        expectedSizeBytes: Long = 0L,
+        maxDurationMs: Long = MAX_DOWNLOAD_DURATION_MS,
+        openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+        clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
         onProgress: (Long, Long) -> Unit,
     ): String {
-        val conn = openWithRedirects(url, connectTimeoutMs, readTimeoutMs, accept = "application/vnd.android.package-archive, application/octet-stream, */*")
+        val maxBytes = maxDownloadBytes(expectedSizeBytes)
+        val startedAtMs = clockMs()
+        val conn = openWithRedirects(
+            url,
+            connectTimeoutMs,
+            readTimeoutMs,
+            accept = "application/vnd.android.package-archive, application/octet-stream, */*",
+            openConnection = openConnection,
+        )
+        var succeeded = false
         return try {
             val code = conn.responseCode
             if (code !in 200..299) throw IOException("HTTP $code")
             val total = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: conn.contentLength.toLong()
+            if (total > maxBytes) {
+                throw IOException("安装包体积超出上限（$total > $maxBytes 字节）")
+            }
             val digest = MessageDigest.getInstance("SHA-256")
             var downloaded = 0L
-            var lastReport = 0L
+            var lastReport = startedAtMs - PROGRESS_INTERVAL_MS
             BufferedInputStream(conn.inputStream, 32 * 1024).use { input ->
                 FileOutputStream(dest).use { output ->
                     val buf = ByteArray(32 * 1024)
                     var verifiedApkMagic = false
                     while (true) {
                         if (cancel.get()) throw IOException("已取消")
+                        if (clockMs() - startedAtMs > maxDurationMs) {
+                            throw IOException("安装包下载超时")
+                        }
                         val n = input.read(buf)
+                        if (clockMs() - startedAtMs > maxDurationMs) {
+                            throw IOException("安装包下载超时")
+                        }
                         if (n < 0) break
                         if (n == 0) continue
                         if (!verifiedApkMagic) {
@@ -804,10 +843,13 @@ internal object AppUpdater {
                             }
                             verifiedApkMagic = true
                         }
+                        if (downloaded + n > maxBytes) {
+                            throw IOException("安装包下载体积超出上限（>$maxBytes 字节）")
+                        }
                         output.write(buf, 0, n)
                         digest.update(buf, 0, n)
                         downloaded += n
-                        val now = System.currentTimeMillis()
+                        val now = clockMs()
                         if (now - lastReport >= PROGRESS_INTERVAL_MS) {
                             lastReport = now
                             onProgress(downloaded, total)
@@ -818,8 +860,10 @@ internal object AppUpdater {
             }
             if (downloaded <= 0L) throw IOException("下载内容为空")
             onProgress(downloaded, if (total > 0L) total else downloaded)
+            succeeded = true
             digest.digest().joinToString("") { "%02x".format(it) }
         } finally {
+            if (!succeeded && dest.exists()) dest.delete()
             conn.disconnect()
         }
     }
