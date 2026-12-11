@@ -38,6 +38,7 @@ internal class CallVolumeManager(
 
     private var scheduler: ScheduledExecutorService? = null
     private var activeRamp: ScheduledFuture<*>? = null
+    private var activeStreamRamp: ActiveStreamRamp? = null
     private var rampGeneration = 0L
     private var activeLearnTask: ScheduledFuture<*>? = null
     private var pendingVolumeStream: Int? = null
@@ -152,8 +153,14 @@ internal class CallVolumeManager(
                     val nextVol = streamSteps[stepIdx - 1]
                     if (nextVol != actual && safeSetStreamVolume(am, AudioManager.STREAM_VOICE_CALL, nextVol)) {
                         lastWrittenCall = nextVol
+                        activeStreamRamp = ActiveStreamRamp(
+                            stream = AudioManager.STREAM_VOICE_CALL,
+                            targetVolume = callTarget,
+                            lastWrittenVolume = lastWrittenCall,
+                        )
                     } else {
                         lastWrittenCall = actual
+                        activeStreamRamp = activeStreamRamp?.withLastWritten(lastWrittenCall)
                     }
                 }
                 if (stepIdx >= stepsCount) {
@@ -189,6 +196,13 @@ internal class CallVolumeManager(
                 val beforeMusic = safeStreamVolume(am, AudioManager.STREAM_MUSIC)
                 safeSetStreamVolume(am, AudioManager.STREAM_MUSIC, lowStart)
                 lastWrittenMusic = safeStreamVolume(am, AudioManager.STREAM_MUSIC)
+                if (lastWrittenMusic < musicTarget) {
+                    activeStreamRamp = ActiveStreamRamp(
+                        stream = AudioManager.STREAM_MUSIC,
+                        targetVolume = musicTarget,
+                        lastWrittenVolume = lastWrittenMusic,
+                    )
+                }
                 Log.i(
                     TAG,
                     "[$attemptId] 层3挂断防音爆启动（$reason）：STREAM_MUSIC $beforeMusic -> 低起点 $lowStart，" +
@@ -230,6 +244,7 @@ internal class CallVolumeManager(
                     } else {
                         lastWrittenMusic = actual
                     }
+                    activeStreamRamp = activeStreamRamp?.withLastWritten(lastWrittenMusic)
                 }
                 if (stepIdx >= stepsCount) {
                     applyPlayerRampGain(AudioUsage.MEDIA, 1.0f)
@@ -302,10 +317,25 @@ internal class CallVolumeManager(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         synchronized(lock) {
+            val pendingRamp = activeStreamRamp
+            val wasRamping = ramping
             cancelRampLocked()
             activeLearnTask?.cancel(false)
             activeLearnTask = null
             pendingVolumeStream = null
+            if (wasRamping && pendingRamp != null) {
+                val am = audioManager
+                if (am != null) {
+                    val actual = safeStreamVolume(am, pendingRamp.stream)
+                    val restoreTo = pendingRamp.restoreVolumeIfUnmodified(actual)
+                    if (restoreTo != null && safeSetStreamVolume(am, pendingRamp.stream, restoreTo)) {
+                        Log.i(
+                            TAG,
+                            "[$attemptId] 会话关闭时中止未完成的音量爬升，恢复 ${streamLabel(pendingRamp.stream)} 音量 $actual -> $restoreTo",
+                        )
+                    }
+                }
+            }
             scheduler?.shutdownNow()
             scheduler = null
         }
@@ -336,7 +366,14 @@ internal class CallVolumeManager(
         rampGeneration++
         activeRamp?.cancel(false)
         activeRamp = null
+        activeStreamRamp = null
         ramping = false
+    }
+
+    private fun streamLabel(stream: Int): String = when (stream) {
+        AudioManager.STREAM_MUSIC -> "STREAM_MUSIC"
+        AudioManager.STREAM_VOICE_CALL -> "STREAM_VOICE_CALL"
+        else -> "stream#$stream"
     }
 
     private fun ensureSchedulerLocked(): ScheduledExecutorService =
@@ -359,5 +396,24 @@ internal class CallVolumeManager(
     private companion object {
         const val TAG = "CarO-Audio"
         const val LEARN_DEBOUNCE_MS = 650L
+    }
+}
+
+/**
+ * 正在进行中的系统流音量爬升记录：保存流类型、目标基线与最后一次写入的系统音量值。
+ * 若在爬升中途断连（[CallVolumeManager.close]），只要用户未手动改过音量（当前值等于最后写入值），
+ * 就把该流恢复回目标基线，防止车机音量被永久留在低起点或中间值。
+ */
+internal data class ActiveStreamRamp(
+    val stream: Int,
+    val targetVolume: Int,
+    val lastWrittenVolume: Int,
+) {
+    fun withLastWritten(volume: Int): ActiveStreamRamp = copy(lastWrittenVolume = volume)
+
+    fun restoreVolumeIfUnmodified(actualVolume: Int): Int? {
+        if (CallVolumePolicy.isManualIntervention(actualVolume, lastWrittenVolume)) return null
+        if (actualVolume == targetVolume) return null
+        return targetVolume
     }
 }
