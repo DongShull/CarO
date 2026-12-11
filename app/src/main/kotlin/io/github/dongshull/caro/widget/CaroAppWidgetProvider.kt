@@ -24,6 +24,7 @@ import io.github.dongshull.caro.settings.WiredNetworkMode
 import io.github.dongshull.caro.settings.WiredNetworkPreferences
 import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.startup.BootStart
+import io.github.dongshull.caro.startup.ConnectionLaunchToken
 import io.github.dongshull.caro.wireless.WirelessPhase
 import java.util.concurrent.atomic.AtomicLong
 
@@ -273,7 +274,11 @@ class CaroBarWidgetProvider : CaroBaseWidgetProvider()
 
 
 private fun widgetConnectIntent(context: Context): Intent =
-    Intent(context, MainActivity::class.java).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-        putExtra(ManualStopPolicy.EXTRA_WIDGET_CONNECT, true)
-    }
+    ConnectionLaunchToken.attach(
+        context,
+        Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            .putExtra(ManualStopPolicy.EXTRA_WIDGET_CONNECT, true),
+        ManualStopPolicy.EXTRA_WIDGET_CONNECT,
+        reusePending = true,
+    )

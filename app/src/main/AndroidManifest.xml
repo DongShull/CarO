@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <permission
+        android:name="${applicationId}.permission.CONTROL_WIDGET"
+        android:protectionLevel="signature" />
+
     <!-- 和手机之间的 TCP/UDP（经 USB 网卡）。 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 仅用于感知宿主机自身联网状态（Wi-Fi / 4G / 5G / 以太网，跳过本应用 VPN 通道），以便有网时静默检查更新并展示网络徽章。 -->
@@ -300,12 +304,10 @@
         <receiver
             android:name=".widget.CaroControlWidgetProvider"
             android:exported="true"
+            android:permission="${applicationId}.permission.CONTROL_WIDGET"
             android:label="@string/widget_control_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="io.github.dongshull.caro.widget.CONNECT" />
-                <action android:name="io.github.dongshull.caro.widget.STOP" />
-                <action android:name="io.github.dongshull.caro.widget.REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -316,13 +318,10 @@
         <receiver
             android:name=".widget.CaroBarWidgetProvider"
             android:exported="true"
+            android:permission="${applicationId}.permission.CONTROL_WIDGET"
             android:label="@string/widget_bar_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="io.github.dongshull.caro.widget.CONNECT" />
-                <action android:name="io.github.dongshull.caro.widget.STOP" />
-                <action android:name="io.github.dongshull.caro.widget.SWITCH_PROTOCOL" />
-                <action android:name="io.github.dongshull.caro.widget.REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
