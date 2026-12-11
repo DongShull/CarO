@@ -287,17 +287,23 @@ class LocalHotspotOwner private constructor(context: Context) {
 
         fun fail(message: String) {
             if (stage == Stage.ENDED) return
-            stage = Stage.ENDED
-            handler.removeCallbacks(poll)
+            finish()
             log("热点没开成：$message")
             if (!stopped) events.onFailed(message)
         }
 
         fun lose(message: String) {
             if (stage != Stage.READY) return fail(message)
-            stage = Stage.ENDED
+            finish()
             log(message)
             if (!stopped) events.onLost(message)
+        }
+
+        private fun finish() {
+            stage = Stage.ENDED
+            handler.removeCallbacks(poll)
+            runs.remove(id)
+            if (machine.owner == id) drive { machine.stop(id, now()) }
         }
     }
 

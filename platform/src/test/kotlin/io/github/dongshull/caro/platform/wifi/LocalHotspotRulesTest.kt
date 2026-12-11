@@ -201,6 +201,27 @@ class LocalHotspotRulesTest {
     }
 
     @Test
+    fun droppingAnOwnerAfterLocalValidationFailsLetsTheNextConnectionStart() {
+        val m = HotspotRequestMachine()
+        m.start(1, 0)
+        assertEquals(listOf<HotspotEffect>(Started(1)), m.onStarted(500))
+        assertEquals(listOf<HotspotEffect>(Release), m.stop(1, 600))
+        assertFalse(m.busy)
+        assertEquals(listOf(Deferred(2, gap - 1_000), WakeAt(600 + gap)), m.start(2, 1_600))
+    }
+
+    @Test
+    fun droppingAnOwnerAfterLocalValidationFailsPreservesAHotspotHeldForStandby() {
+        val m = HotspotRequestMachine()
+        m.hold(0)
+        m.start(1, 200)
+        assertEquals(listOf<HotspotEffect>(Started(1)), m.onStarted(500))
+        assertEquals(emptyList(), m.stop(1, 600))
+        assertNull(m.owner)
+        assertEquals(listOf<HotspotEffect>(Started(2)), m.start(2, 700))
+    }
+
+    @Test
     fun unholdingWhileAConnectionUsesTheHotspotClosesItWhenTheConnectionEnds() {
         val m = HotspotRequestMachine()
         m.hold(0)
