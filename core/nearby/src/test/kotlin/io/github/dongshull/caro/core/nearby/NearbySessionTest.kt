@@ -286,6 +286,28 @@ class NearbySessionTest {
     }
 
     @Test
+    fun encryptedSessionDiscardsPlainSocketRequests() {
+        val s = handshaken(FixedSecureRandom(connectIdBytes, Vectors.SEED_A, Vectors.SEED_B))
+        val request = socketRequest(20, "dmsdp", 1)
+        assertIs<NearbyEvent.InputDiscarded>(s.feed(phonePlain(4, request)).single())
+        assertIs<NearbyEvent.SocketRequested>(s.feed(phoneEncrypted(4, request, Vectors.SEED_D)).single())
+    }
+
+    @Test
+    fun completedEncryptedHandshakeCannotBeDowngraded() {
+        val s = handshaken(FixedSecureRandom(connectIdBytes, Vectors.SEED_A, Vectors.SEED_B, Vectors.SEED_C))
+        val disable = encodeTlv(5, byteArrayOf(0))
+        assertIs<NearbyEvent.InputDiscarded>(s.feed(phonePlain(0, disable)).single())
+        assertTrue(s.feed(phoneEncrypted(0, disable, Vectors.SEED_D)).isEmpty())
+
+        val request = assertIs<NearbyEvent.SocketRequested>(
+            s.feed(phoneEncrypted(4, socketRequest(20, "dmsdp", 1), Vectors.SEED_E)).single(),
+        )
+        val reply = assertIs<NearbyAction.Send>(s.acceptSocket(request, 40001).single())
+        assertTrue(open(reply.frame).first.isEncrypted)
+    }
+
+    @Test
     fun malformedSocketLayerFrameHasNoPartialEffect() {
         val s = handshaken(FixedSecureRandom(connectIdBytes, Vectors.SEED_A, Vectors.SEED_B))
         val good = socketRequest(19, "hicarAuth", 1)
@@ -305,14 +327,14 @@ class NearbySessionTest {
         assertEquals(listOf(4, 1), listOf(cmd1.outerType, cmd1.tag))
         assertContentEquals(byteArrayOf(9, 8), cmd1.value)
         // 外层类型 1：能拆成 TLV 就逐条交出，拆不开就整段交出。
-        val type1 = s.feed(phonePlain(1, encodeTlv(2, byteArrayOf(1))))
+        val type1 = s.feed(phoneEncrypted(1, encodeTlv(2, byteArrayOf(1)), Vectors.SEED_E))
         assertEquals(2, assertIs<NearbyEvent.Unhandled>(type1.single()).tag)
-        val raw = assertIs<NearbyEvent.Unhandled>(s.feed(phonePlain(1, byteArrayOf(0x81.toByte()))).single())
+        val raw = assertIs<NearbyEvent.Unhandled>(s.feed(phoneEncrypted(1, byteArrayOf(0x81.toByte()), Vectors.SEED_F)).single())
         assertNull(raw.tag)
         assertContentEquals(byteArrayOf(0x81.toByte()), raw.value)
         // 消息层（外层类型 2）的建 socket 请求同样处理，应答回到消息层。
         val viaMessage = assertIs<NearbyEvent.SocketRequested>(
-            s.feed(phonePlain(2, socketRequest(19, "hicarAuth", 1))).single(),
+            s.feed(phoneEncrypted(2, socketRequest(19, "hicarAuth", 1), Vectors.SEED_G)).single(),
         )
         val (frame, _) = open((s.acceptSocket(viaMessage, 40001).single() as NearbyAction.Send).frame)
         assertEquals(2, frame.outerType)
@@ -322,7 +344,7 @@ class NearbySessionTest {
     fun uuidIsExposed() {
         val s = handshaken(FixedSecureRandom(connectIdBytes, Vectors.SEED_A, Vectors.SEED_B))
         val req = SocketMessages.Request(6, 19, "hicarAuth".toByteArray(), 1, byteArrayOf(1, 2, 3))
-        val out = s.feed(phonePlain(4, encodeTlv(3, SocketMessages.encodeRequest(req))))
+        val out = s.feed(phoneEncrypted(4, encodeTlv(3, SocketMessages.encodeRequest(req)), Vectors.SEED_D))
         assertContentEquals(byteArrayOf(1, 2, 3), assertIs<NearbyEvent.SocketRequested>(out.single()).uuid)
     }
 

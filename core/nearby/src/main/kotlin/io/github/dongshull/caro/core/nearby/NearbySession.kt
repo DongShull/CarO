@@ -239,6 +239,14 @@ class NearbySession(
     private fun handleFrame(frame: NearbyFrame, out: MutableList<NearbyAction>) {
         try {
             val payload = cipher.open(frame)
+            if (encrypted && !frame.isEncrypted) {
+                // 真机在加密协商后仍可能明文回报蓝牙地址（TLV8）。
+                val items = if (frame.outerType == ChannelManagement.OUTER_TYPE) Tlv.parseAll(payload) else emptyList()
+                if (items.isEmpty() || items.any { it.tag != ChannelManagement.TAG_BLUETOOTH_RESPONSE }) {
+                    out.add(NearbyEvent.InputDiscarded("外层类型 ${frame.outerType}：加密开启后收到明文帧", payload.size))
+                    return
+                }
+            }
             when (frame.outerType) {
                 ChannelManagement.OUTER_TYPE -> handleChannelManagement(payload, out)
                 SocketMessages.OUTER_TYPE_MESSAGE, SocketMessages.OUTER_TYPE_RESOURCE ->
@@ -255,7 +263,7 @@ class NearbySession(
 
     /**
      * 车机作为服务端的处理：逐条处理请求，应答按请求顺序拼成一帧发回。
-     * 加密开关一收到就生效，所以同一帧里的应答已经按新状态发。
+     * 握手时加密开关立即生效，同一帧里的应答按新状态发送。握手完成后已开启的加密不能关闭。
      * 有线时，加密开启、对端已知（收到过摘要）但还不知道对端蓝牙地址时，先单独发一帧 tag 7
      * 报本机蓝牙地址（手机会回 tag 8），再发应答；这一帧只发一次。蓝牙和 WiFi 通道上对端地址已知，不发。
      */
@@ -279,6 +287,7 @@ class NearbySession(
                     }
                 }
                 is ChannelManagement.Item.Encryption -> {
+                    if (handshakeComplete && encrypted && !item.enabled) continue
                     encrypted = item.enabled
                     seen = seen or SEEN_ENCRYPTION
                     val value = byteArrayOf(if (item.enabled) 1 else 0)
