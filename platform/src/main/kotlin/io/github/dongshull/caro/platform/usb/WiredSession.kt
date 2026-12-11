@@ -106,6 +106,7 @@ class WiredSession(
     private var dataPath: NcmDataPath? = null
 
     /** 开始会话，立即返回。只能调一次。 */
+    @Synchronized
     fun start() {
         check(started.compareAndSet(false, true)) { "会话只能启动一次" }
         val worker = HandlerThread("CarO-Wired").also { it.start() }
@@ -116,6 +117,7 @@ class WiredSession(
     }
 
     /** 结束会话，立即返回；收尾完成后状态变为 [WiredState.Ended]。可在任意线程、重复调用。 */
+    @Synchronized
     fun stop() {
         stopRequested = true
         handler?.post { end(WiredEndReason.STOPPED) }
@@ -124,6 +126,7 @@ class WiredSession(
     // ---------------------------------------------------------------- 阶段推进
 
     private fun begin() {
+        if (phase != Phase.IDLE) return
         if (!ACTIVE.compareAndSet(null, this)) return end(WiredEndReason.BUSY)
         if (stopRequested) return end(WiredEndReason.STOPPED)
         val usb = app.getSystemService(Context.USB_SERVICE) as? UsbManager
