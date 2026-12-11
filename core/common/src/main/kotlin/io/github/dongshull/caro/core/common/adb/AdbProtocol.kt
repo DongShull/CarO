@@ -58,7 +58,7 @@ class AdbMessage(val command: Int, val arg0: Int, val arg1: Int, val payload: By
 
         /** 解析 24 字节头；命令和取反对不上、长度不合理时抛 [MalformedMessageException]。 */
         fun parseHeader(bytes: ByteArray, offset: Int = 0): Header {
-            if (bytes.size - offset < HEADER) throw MalformedMessageException("ADB 消息头不足 $HEADER 字节")
+            if (offset !in 0..(bytes.size - HEADER)) throw MalformedMessageException("ADB 消息头不足 $HEADER 字节")
             val command = getLe(bytes, offset)
             if (getLe(bytes, offset + 20) != command.inv()) throw MalformedMessageException("ADB 消息头的校验字段不对")
             val length = getLe(bytes, offset + 12)
