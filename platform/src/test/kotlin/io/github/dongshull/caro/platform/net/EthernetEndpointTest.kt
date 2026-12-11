@@ -137,6 +137,48 @@ class EthernetEndpointTest {
     }
 
     @Test
+    fun rejectsFramesThatCouldPoisonExistingPeerLearning() {
+        assertEquals(Inbound.ARP_REPLIED, handle(TestFrames.arpRequest(PHONE_MAC, PHONE_IP, CAR_IP)))
+        val arp = TestFrames.arpRequest(OTHER_MAC, OTHER_IP, CAR_IP)
+        assertEquals(Inbound.NOT_FOR_US, handle(arp.copyOf().also { OTHER_MAC.copyInto(it) }))
+        assertEquals(Inbound.MALFORMED, handle(arp.copyOf().also { PHONE_MAC.copyInto(it, 6) }))
+        for (mac in listOf(ByteArray(6), carMac, TestFrames.BROADCAST_MAC, byteArrayOf(1, 0, 0, 0, 0, 1))) {
+            assertEquals(Inbound.MALFORMED, handle(TestFrames.arpRequest(mac, OTHER_IP, CAR_IP)))
+            val ip = TestFrames.udp(OTHER_IP, CAR_IP, 50000, 9000, ByteArray(1))
+            assertEquals(Inbound.MALFORMED, handle(TestFrames.ethernet(carMac, mac, Ethernet.TYPE_IPV4, ip)))
+        }
+        for (source in listOf(CAR_IP, ByteArray(4), TestFrames.ip(192, 168, 66, 255),
+            TestFrames.ip(224, 0, 0, 1), TestFrames.ip(192, 168, 67, 1))
+        ) {
+            val ip = TestFrames.udp(source, CAR_IP, 50000, 9000, ByteArray(1))
+            assertEquals(Inbound.MALFORMED, handle(TestFrames.ethernet(carMac, OTHER_MAC, Ethernet.TYPE_IPV4, ip)))
+        }
+        val ip = TestFrames.udp(OTHER_IP, CAR_IP, 50000, 9000, ByteArray(1))
+        assertEquals(Inbound.NOT_FOR_US, handle(TestFrames.ethernet(OTHER_MAC, OTHER_MAC, Ethernet.TYPE_IPV4, ip)))
+        for (fragmentBits in listOf(0x2000, 1)) {
+            ip.putU16be(6, fragmentBits)
+            Ipv4.writeHeaderChecksum(ip, 0)
+            assertEquals(Inbound.MALFORMED, handle(TestFrames.ethernet(carMac, OTHER_MAC, Ethernet.TYPE_IPV4, ip)))
+        }
+        assertContentEquals(PHONE_IP, endpoint.phoneAddress)
+        assertEquals(1, out.toPhone.size)
+        assertTrue(out.toTunnel.isEmpty())
+        val outbound = TestFrames.ethernet(carMac, carMac, Ethernet.TYPE_IPV4,
+            TestFrames.udp(CAR_IP, PHONE_IP, 9000, 50000, ByteArray(1)))
+        assertEquals(Outbound.WRAPPED, endpoint.wrapForPhone(outbound, 14, outbound.size - 14))
+        assertContentEquals(PHONE_MAC, outbound.copyOfRange(0, 6))
+    }
+
+    @Test
+    fun acceptsArpFromConfiguredSubnet() {
+        val wide = EthernetEndpoint(CAR_IP, prefixLength = 16)
+        val peer = TestFrames.ip(192, 168, 67, 1)
+        val arp = TestFrames.arpRequest(PHONE_MAC, peer, CAR_IP)
+        assertEquals(Inbound.ARP_REPLIED, wide.handleFromPhone(arp, 0, arp.size, out))
+        assertContentEquals(peer, wide.phoneAddress)
+    }
+
+    @Test
     fun rejectsBadConfiguration() {
         assertFailsWith<IllegalArgumentException> { EthernetEndpoint(ByteArray(16)) }
         assertFailsWith<IllegalArgumentException> { EthernetEndpoint(CAR_IP, byteArrayOf(0x01, 0, 0, 0, 0, 1)) }

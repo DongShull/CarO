@@ -310,7 +310,7 @@ class WiredSession(
         if (tunnel == null) {
             return openUserStack(link)
         }
-        val endpoint = EthernetEndpoint(config.carAddress.address, config.carMac)
+        val endpoint = EthernetEndpoint(config.carAddress.address, config.carMac, config.prefixLength)
         val path = NcmDataPath(link, tunnel.tunnel, endpoint, dataPathListener)
         dataPath = path
         val network = WiredNetwork(config.carAddress, config.prefixLength, { endpoint.phoneAddress }, { path.stats() })
@@ -329,7 +329,7 @@ class WiredSession(
 
     /** 用户态协议栈模式：不建 TUN、不碰内核网络栈，将 USB NCM 链路直接交由上层运行 TCP。 */
     private fun openUserStack(link: NtbPort) {
-        val endpoint = EthernetEndpoint(config.carAddress.address, config.carMac)
+        val endpoint = EthernetEndpoint(config.carAddress.address, config.carMac, config.prefixLength)
         val network = WiredNetwork(
             config.carAddress,
             config.prefixLength,

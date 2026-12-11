@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.platform.net.stack
 
+import io.github.dongshull.caro.core.common.MalformedMessageException
 import io.github.dongshull.caro.platform.net.InternetChecksum
 import io.github.dongshull.caro.platform.net.Ipv4
 import io.github.dongshull.caro.platform.net.putU16be
@@ -8,7 +9,6 @@ import io.github.dongshull.caro.platform.net.tcp.TcpHeader
 import io.github.dongshull.caro.platform.net.tcp.TcpState
 import io.github.dongshull.caro.platform.net.tcp.TcpTuple
 import io.github.dongshull.caro.platform.net.u16be
-import io.github.dongshull.caro.platform.net.u8
 import java.util.Random
 
 /**
@@ -42,6 +42,7 @@ class UserSpaceStack(
     /** 车机的 IPv4 地址（4 字节），例如 192.168.66.150。 */
     carAddress: ByteArray,
     private val options: Options = Options(),
+    prefixLength: Int = Ipv4.DEFAULT_WIRED_PREFIX_LENGTH,
 ) {
 
     class Options(
@@ -74,8 +75,8 @@ class UserSpaceStack(
         val payload: ByteArray,
     )
 
-    private val carAddressInt = TcpTuple.bytesToInt(carAddress, 0)
-    private val carAddressBytes = carAddress.copyOf()
+    private val carAddressInt = Ipv4.addressValue(carAddress, 0)
+    private val subnet = Ipv4.WiredSubnet(carAddressInt, prefixLength)
 
     /** 所有 TCP 连接，键是四元组。 */
     private val connections = LinkedHashMap<TcpTuple, TcpConnection>()
@@ -232,20 +233,30 @@ class UserSpaceStack(
     /**
      * 处理一个从手机收到的 IPv4 包。`packet[offset, offset+length)` 是完整的 IPv4 包。
      *
-     * 调用方（[EthernetEndpoint]）已经确认目的地址是本机、包完整、校验和正确。
+     * 直接调用时也检查包边界、分片和链路地址。
      */
     fun onIpv4Packet(packet: ByteArray, offset: Int, length: Int, nowMillis: Long) {
+        if (offset < 0 || length < Ipv4.MIN_HEADER_LENGTH || offset > packet.size - length) return
+        val totalLength = try {
+            Ipv4.checkedTotalLength(packet, offset, length)
+        } catch (e: MalformedMessageException) {
+            return
+        }
+        if (Ipv4.isFragment(packet, offset) || Ipv4.addressValue(packet, Ipv4.destinationAt(offset)) != carAddressInt) return
+        val sourceAddress = Ipv4.addressValue(packet, Ipv4.sourceAt(offset))
+        if (!subnet.containsPeer(sourceAddress)) return
+
         when (Ipv4.protocol(packet, offset)) {
-            Ipv4.PROTOCOL_TCP -> onTcpSegment(packet, offset, length, nowMillis)
-            Ipv4.PROTOCOL_UDP -> onUdpDatagram(packet, offset, length)
+            Ipv4.PROTOCOL_TCP -> onTcpSegment(packet, offset, totalLength, sourceAddress, nowMillis)
+            Ipv4.PROTOCOL_UDP -> onUdpDatagram(packet, offset, totalLength, sourceAddress)
             else -> Unit // ICMP 等不需要处理。
         }
     }
 
-    private fun onTcpSegment(packet: ByteArray, ipOffset: Int, ipLength: Int, now: Long) {
+    private fun onTcpSegment(packet: ByteArray, ipOffset: Int, ipLength: Int, sourceAddress: Int, now: Long) {
         val headerLength = Ipv4.headerLength(packet, ipOffset)
         val segmentOffset = ipOffset + headerLength
-        val segmentLength = Ipv4.totalLength(packet, ipOffset) - headerLength
+        val segmentLength = ipLength - headerLength
         if (segmentLength < TcpHeader.MIN_HEADER_LENGTH) return
 
         // 校验和不对的段直接丢（可能被篡改或传输损坏）。
@@ -253,9 +264,8 @@ class UserSpaceStack(
         if (!tcpChecksumValid(packet, ipOffset, segmentOffset, segmentLength)) return
 
         val header = TcpHeader.parse(packet, segmentOffset, segmentLength) ?: return
-        val sourceAddress = TcpTuple.bytesToInt(packet, Ipv4.sourceAt(ipOffset))
-        val destinationAddress = TcpTuple.bytesToInt(packet, Ipv4.destinationAt(ipOffset))
-        val tuple = TcpTuple(destinationAddress, header.destinationPort, sourceAddress, header.sourcePort)
+        if (header.sourcePort == 0 || header.destinationPort == 0) return
+        val tuple = TcpTuple(carAddressInt, header.destinationPort, sourceAddress, header.sourcePort)
 
         val existing = connections[tuple]
         if (existing != null) {
@@ -295,15 +305,16 @@ class UserSpaceStack(
         flushConnection(connection, now)
     }
 
-    private fun onUdpDatagram(packet: ByteArray, ipOffset: Int, ipLength: Int) {
+    private fun onUdpDatagram(packet: ByteArray, ipOffset: Int, ipLength: Int, sourceAddress: Int) {
         val headerLength = Ipv4.headerLength(packet, ipOffset)
         val offset = ipOffset + headerLength
-        val total = Ipv4.totalLength(packet, ipOffset) - headerLength
+        val total = ipLength - headerLength
         if (total < 8) return
         if (!udpChecksumValid(packet, ipOffset, offset, total)) return
 
         val sourcePort = packet.u16be(offset)
         val destinationPort = packet.u16be(offset + 2)
+        if (sourcePort == 0 || destinationPort == 0) return
         val udpLength = packet.u16be(offset + 4)
         if (udpLength < 8 || udpLength > total) return
         if (!udpBindings.containsKey(destinationPort)) return
@@ -317,7 +328,7 @@ class UserSpaceStack(
         System.arraycopy(packet, offset + 8, payload, 0, payload.size)
         inboundDatagrams.add(
             Datagram(
-                sourceAddress = TcpTuple.bytesToInt(packet, Ipv4.sourceAt(ipOffset)),
+                sourceAddress = sourceAddress,
                 sourcePort = sourcePort,
                 destinationPort = destinationPort,
                 payload = payload,

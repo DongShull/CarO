@@ -15,7 +15,11 @@ import io.github.dongshull.caro.core.common.MalformedMessageException
  * 线程：[handleFromPhone] 只在收方向的线程上调，[wrapForPhone] 只在发方向的线程上调，
  * 两者只共享 volatile 的手机地址。
  */
-class EthernetEndpoint(carAddress: ByteArray, carMac: ByteArray = DEFAULT_CAR_MAC) {
+class EthernetEndpoint(
+    carAddress: ByteArray,
+    carMac: ByteArray = DEFAULT_CAR_MAC,
+    prefixLength: Int = Ipv4.DEFAULT_WIRED_PREFIX_LENGTH,
+) {
 
     /** 处理一个手机发来的帧的结果。 */
     enum class Inbound {
@@ -64,6 +68,7 @@ class EthernetEndpoint(carAddress: ByteArray, carMac: ByteArray = DEFAULT_CAR_MA
 
     private val carAddress = carAddress.copyOf()
     private val carMac = carMac.copyOf()
+    private val subnet: Ipv4.WiredSubnet
     private val arpReply = ByteArray(Ethernet.HEADER_LENGTH + Arp.LENGTH)
 
     @Volatile
@@ -75,6 +80,7 @@ class EthernetEndpoint(carAddress: ByteArray, carMac: ByteArray = DEFAULT_CAR_MA
     init {
         require(carAddress.size == Ipv4.ADDRESS_LENGTH) { "车机地址必须是 4 字节 IPv4 地址" }
         require(carMac.size == Ethernet.MAC_LENGTH && Ethernet.isUnicast(carMac)) { "车机 MAC 必须是 6 字节单播地址" }
+        subnet = Ipv4.WiredSubnet(Ipv4.addressValue(this.carAddress, 0), prefixLength)
     }
 
     /** 学到的手机 IPv4 地址（副本），还没学到时为 null。手机连不上时会自己换地址重试。 */
@@ -85,7 +91,7 @@ class EthernetEndpoint(carAddress: ByteArray, carMac: ByteArray = DEFAULT_CAR_MA
 
     /** 处理手机发来的一个以太网帧 `frame[offset, offset + length)`。 */
     fun handleFromPhone(frame: ByteArray, offset: Int, length: Int, output: Output): Inbound {
-        if (length < Ethernet.HEADER_LENGTH) return Inbound.MALFORMED
+        if (offset < 0 || length < Ethernet.HEADER_LENGTH || offset > frame.size - length) return Inbound.MALFORMED
         return when (Ethernet.etherType(frame, offset)) {
             Ethernet.TYPE_ARP -> handleArp(frame, offset, length, output)
             Ethernet.TYPE_IPV4 -> handleIpv4(frame, offset, length, output)
@@ -123,6 +129,9 @@ class EthernetEndpoint(carAddress: ByteArray, carMac: ByteArray = DEFAULT_CAR_MA
         ) {
             return Inbound.MALFORMED
         }
+        if (!regionEquals(frame, offset, carMac, 0, Ethernet.MAC_LENGTH) && !Ethernet.isBroadcast(frame, offset)) {
+            return Inbound.NOT_FOR_US
+        }
         val senderMacOffset = arp + 8
         val senderIpOffset = arp + 14
         val targetIpOffset = arp + 24
@@ -132,7 +141,10 @@ class EthernetEndpoint(carAddress: ByteArray, carMac: ByteArray = DEFAULT_CAR_MA
         ) {
             return Inbound.ARP_IGNORED
         }
-        if (!Ethernet.isUnicast(frame, senderMacOffset)) return Inbound.MALFORMED
+        if (!isPeerMac(frame, senderMacOffset) ||
+            !regionEquals(frame, offset + Ethernet.MAC_LENGTH, frame, senderMacOffset, Ethernet.MAC_LENGTH) ||
+            !subnet.containsPeer(Ipv4.addressValue(frame, senderIpOffset))
+        ) return Inbound.MALFORMED
         if (!regionEquals(frame, targetIpOffset, carAddress, 0, Ipv4.ADDRESS_LENGTH)) return Inbound.ARP_FOR_OTHER_ADDRESS
         learnPhone(frame, senderMacOffset, frame, senderIpOffset)
         System.arraycopy(frame, senderMacOffset, arpReply, 0, Ethernet.MAC_LENGTH)
@@ -159,13 +171,21 @@ class EthernetEndpoint(carAddress: ByteArray, carMac: ByteArray = DEFAULT_CAR_MA
         } catch (e: MalformedMessageException) {
             return Inbound.MALFORMED
         }
-        if (!regionEquals(frame, Ipv4.destinationAt(ip), carAddress, 0, Ipv4.ADDRESS_LENGTH)) return Inbound.NOT_FOR_US
-        if (Ethernet.isUnicast(frame, offset + Ethernet.MAC_LENGTH)) {
-            learnPhone(frame, offset + Ethernet.MAC_LENGTH, frame, Ipv4.sourceAt(ip))
-        }
+        if (!regionEquals(frame, offset, carMac, 0, Ethernet.MAC_LENGTH) ||
+            !regionEquals(frame, Ipv4.destinationAt(ip), carAddress, 0, Ipv4.ADDRESS_LENGTH)
+        ) return Inbound.NOT_FOR_US
+        val sourceMacOffset = offset + Ethernet.MAC_LENGTH
+        val sourceIpOffset = Ipv4.sourceAt(ip)
+        if (Ipv4.isFragment(frame, ip) || !isPeerMac(frame, sourceMacOffset) ||
+            !subnet.containsPeer(Ipv4.addressValue(frame, sourceIpOffset))
+        ) return Inbound.MALFORMED
+        learnPhone(frame, sourceMacOffset, frame, sourceIpOffset)
         output.deliverToTunnel(frame, ip, total)
         return Inbound.DELIVERED
     }
+
+    private fun isPeerMac(frame: ByteArray, macOffset: Int): Boolean =
+        Ethernet.isUnicast(frame, macOffset) && !regionEquals(frame, macOffset, carMac, 0, Ethernet.MAC_LENGTH)
 
     /** 记下手机的 MAC 和 IPv4 地址；没变时不分配新数组。 */
     private fun learnPhone(mac: ByteArray, macOffset: Int, ip: ByteArray, ipOffset: Int) {

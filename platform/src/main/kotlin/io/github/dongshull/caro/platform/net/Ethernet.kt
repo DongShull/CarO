@@ -21,7 +21,11 @@ object Ethernet {
     }
 
     /** 最低位为 0 的是单播地址；组播、广播地址不能当作某台设备的地址记下来。 */
-    fun isUnicast(mac: ByteArray, offset: Int = 0): Boolean = (mac[offset].toInt() and 0x01) == 0
+    fun isUnicast(mac: ByteArray, offset: Int = 0): Boolean =
+        (mac[offset].toInt() and 0x01) == 0 && !isAllZero(mac, offset, MAC_LENGTH)
+
+    internal fun isBroadcast(mac: ByteArray, offset: Int): Boolean =
+        (offset until offset + MAC_LENGTH).all { mac.u8(it) == 0xFF }
 
     /** 日志用：只显示末两段，避免完整设备标识进日志。 */
     fun maskedMac(mac: ByteArray, offset: Int = 0): String =

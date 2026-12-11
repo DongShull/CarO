@@ -13,6 +13,7 @@ import io.github.dongshull.caro.core.common.MalformedMessageException
 object Ipv4 {
     const val MIN_HEADER_LENGTH = 20
     const val ADDRESS_LENGTH = 4
+    const val DEFAULT_WIRED_PREFIX_LENGTH = 24
 
     const val PROTOCOL_ICMP = 1
     const val PROTOCOL_TCP = 6
@@ -29,6 +30,30 @@ object Ipv4 {
     fun sourceAt(offset: Int): Int = offset + 12
 
     fun destinationAt(offset: Int): Int = offset + 16
+
+    internal fun isFragment(packet: ByteArray, offset: Int): Boolean =
+        packet.u16be(offset + 6) and 0x3FFF != 0
+
+    internal fun addressValue(packet: ByteArray, offset: Int): Int =
+        (packet.u16be(offset) shl 16) or packet.u16be(offset + 2)
+
+    /** USB 链路只接受同一子网内另一个可用的单播主机地址。 */
+    internal class WiredSubnet(private val localAddress: Int, prefixLength: Int) {
+        private val hostMask: Int
+
+        init {
+            require(prefixLength in 8..30) { "前缀长度非法: $prefixLength" }
+            hostMask = -1 ushr prefixLength
+        }
+
+        fun containsPeer(address: Int): Boolean {
+            val firstOctet = address ushr 24
+            val host = address and hostMask
+            return firstOctet in 1..223 && firstOctet != 127 && address != localAddress &&
+                (address and hostMask.inv()) == (localAddress and hostMask.inv()) &&
+                host != 0 && host != hostMask
+        }
+    }
 
     /**
      * 检查 `packet[offset, offset + available)` 开头是一个完整的 IPv4 包，返回它的总长。

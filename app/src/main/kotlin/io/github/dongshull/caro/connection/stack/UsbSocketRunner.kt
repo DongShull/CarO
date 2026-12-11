@@ -8,6 +8,7 @@ import io.github.dongshull.caro.core.session.SessionLogic
 import io.github.dongshull.caro.core.session.SessionOutput
 import io.github.dongshull.caro.platform.net.Ethernet
 import io.github.dongshull.caro.platform.net.EthernetEndpoint
+import io.github.dongshull.caro.platform.net.Ipv4
 import io.github.dongshull.caro.platform.net.Ntb16
 import io.github.dongshull.caro.platform.net.stack.UserSpaceStack
 import io.github.dongshull.caro.platform.net.tcp.TcpState
@@ -63,6 +64,7 @@ class UsbSocketRunner(
     private val link: NtbPort,
     private val carAddress: ByteArray,
     private val options: Options = Options(),
+    prefixLength: Int = Ipv4.DEFAULT_WIRED_PREFIX_LENGTH,
 ) : Closeable {
 
     class Options(
@@ -125,8 +127,8 @@ class UsbSocketRunner(
     /** 主动连接，等协议栈把它推进到 ESTABLISHED。 */
     private class PendingConnect(val id: Int, val tuple: TcpTuple, val startedAt: Long)
 
-    private val endpoint = EthernetEndpoint(carAddress, options.carMac)
-    private val stack = UserSpaceStack(carAddress)
+    private val endpoint = EthernetEndpoint(carAddress, options.carMac, prefixLength)
+    private val stack = UserSpaceStack(carAddress, prefixLength = prefixLength)
 
     private val lock = Any()
     private val resources = LinkedHashMap<Int, Resource>()

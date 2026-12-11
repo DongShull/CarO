@@ -2,6 +2,7 @@ package io.github.dongshull.caro.platform.net.stack
 
 import io.github.dongshull.caro.platform.net.InternetChecksum
 import io.github.dongshull.caro.platform.net.Ipv4
+import io.github.dongshull.caro.platform.net.TestFrames
 import io.github.dongshull.caro.platform.net.putU16be
 import io.github.dongshull.caro.platform.net.u16be
 import io.github.dongshull.caro.platform.net.tcp.TcpConnection
@@ -441,6 +442,46 @@ class UserSpaceStackTest {
     }
 
     // ---------------------------------------------------------------- 异常
+
+    @Test
+    fun `栈拒绝分片伪造地址和零端口并使用配置的网段`() {
+        val stack = UserSpaceStack(carIp, prefixLength = 16)
+        stack.listenTcp(8000)
+        stack.bindUdp(9000)
+        fun input(packet: ByteArray) = stack.onIpv4Packet(packet, 0, packet.size, 0)
+
+        for (fragmentBits in listOf(0x2000, 1)) {
+            val syn = TestFrames.tcpSyn(phoneIpBytes, carIp, 50000, 8000)
+            syn.putU16be(6, fragmentBits)
+            Ipv4.writeHeaderChecksum(syn, 0)
+            input(syn)
+            val udp = TestFrames.udp(phoneIpBytes, carIp, 50000, 9000, ByteArray(1))
+            udp.putU16be(6, fragmentBits)
+            Ipv4.writeHeaderChecksum(udp, 0)
+            input(udp)
+        }
+        for (source in listOf(carIp, ByteArray(4), TestFrames.ip(224, 0, 0, 1),
+            TestFrames.ip(255, 255, 255, 255), TestFrames.ip(192, 168, 255, 255),
+            TestFrames.ip(192, 169, 66, 1))
+        ) {
+            input(TestFrames.tcpSyn(source, carIp, 50000, 8000))
+            input(TestFrames.udp(source, carIp, 50000, 9000, ByteArray(1)))
+        }
+        input(TestFrames.tcpSyn(phoneIpBytes, phoneIpBytes, 50000, 8000))
+        input(TestFrames.udp(phoneIpBytes, phoneIpBytes, 50000, 9000, ByteArray(1)))
+        input(TestFrames.tcpSyn(phoneIpBytes, carIp, 0, 8000))
+        input(TestFrames.tcpSyn(phoneIpBytes, carIp, 50000, 0))
+        input(TestFrames.udp(phoneIpBytes, carIp, 0, 9000, ByteArray(1)))
+        assertEquals(0, stack.connectionCount())
+        assertTrue(stack.takeOutboundPackets().isEmpty())
+        assertTrue(stack.takeDatagrams().isEmpty())
+
+        val peer = TestFrames.ip(192, 168, 67, 1)
+        input(TestFrames.tcpSyn(peer, carIp, 50000, 8000))
+        input(TestFrames.udp(peer, carIp, 50000, 9000, ByteArray(1)))
+        assertEquals(1, stack.connectionCount())
+        assertEquals(1, stack.takeDatagrams().size)
+    }
 
     @Test
     fun `校验和错误的包被丢弃`() {
