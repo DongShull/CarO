@@ -542,4 +542,43 @@ class UsbSocketRunnerLifecycleTest {
         assertTrue(logs[1].contains("累计 500 包"))
         assertTrue(logs[2].contains("累计 1000 包"))
     }
+
+    @Test
+    fun partialStartFailureCleansStartedThreadsAndMarksTerminated() {
+        // 模拟第 2 条（协议线程）启动失败：第 1 条接收线程应被中断停止，且 terminated 立即就绪。
+        val secondFailRunner = UsbSocketRunner(
+            session = FakeSession(),
+            events = {},
+            link = IdleNtbPort(),
+            carAddress = carIp,
+            options = UsbSocketRunner.Options(stopGraceMillis = 500, usbReadTimeoutMillis = 20),
+        )
+        var calls = 0
+        secondFailRunner.threadStarter = { t ->
+            calls++
+            if (calls == 2) throw RuntimeException("模拟协议线程启动失败")
+            t.start()
+        }
+        assertFailsWith<RuntimeException> { secondFailRunner.start() }
+        assertTrue(secondFailRunner.isTerminated, "协议线程未启动时应立即释放 terminated 避免上层永久卡死")
+        secondFailRunner.close()
+
+        // 模拟第 3 条（发送线程）启动失败：已启动的接收与协议线程应迅速退出。
+        val thirdFailRunner = UsbSocketRunner(
+            session = FakeSession(),
+            events = {},
+            link = IdleNtbPort(),
+            carAddress = carIp,
+            options = UsbSocketRunner.Options(stopGraceMillis = 1_000, usbReadTimeoutMillis = 20),
+        )
+        var calls3 = 0
+        thirdFailRunner.threadStarter = { t ->
+            calls3++
+            if (calls3 == 3) throw RuntimeException("模拟发送线程启动失败")
+            t.start()
+        }
+        assertFailsWith<RuntimeException> { thirdFailRunner.start() }
+        assertTrue(thirdFailRunner.awaitTermination(2_000), "发送线程启动失败后已起协议线程应尽快终止")
+        thirdFailRunner.close()
+    }
 }

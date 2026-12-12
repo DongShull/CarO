@@ -829,6 +829,7 @@ class ConnectionController(context: Context) {
                         Log.i(TAG, "连接已在收尾，跳过启动用户态协议栈")
                         return
                     }
+                    if (current.usbRunner != null) return
                     val usbRunner = UsbSocketRunner(
                         current.session,
                         { event -> onProtocolEvent(current, event) },
@@ -843,7 +844,11 @@ class ConnectionController(context: Context) {
                         prefixLength = network.prefixLength,
                     )
                     current.usbRunner = usbRunner
-                    usbRunner.start()
+                    try {
+                        usbRunner.start()
+                    } catch (e: OutOfMemoryError) {
+                        throw IllegalStateException("用户态协议栈启动失败", e)
+                    }
                 }
                 Log.i(TAG, "用户态协议栈已启动（免 VPN 授权），开始处理手机连接")
             }

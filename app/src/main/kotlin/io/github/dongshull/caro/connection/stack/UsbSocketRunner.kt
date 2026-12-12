@@ -239,30 +239,55 @@ class UsbSocketRunner(
 
     // ------------------------------------------------------------------ 生命周期
 
-    /** 启动接收线程和协议线程。只能调用一次；若启动前已 [close] 则直接返回不抛异常。 */
+    internal var threadStarter: (Thread) -> Unit = Thread::start
+
+    /** 启动接收、协议和发送线程。只能调用一次；若启动前已 [close] 则直接返回。 */
     fun start() {
-        synchronized(lock) {
-            if (closed) return
-            check(!started) { "start 只能调用一次" }
-            started = true
-            val receiver = Thread({ receiveLoop() }, "${options.threadName}-usb").apply {
-                isDaemon = true
-                priority = Thread.MAX_PRIORITY
+        var starting = false
+        try {
+            synchronized(lock) {
+                if (closed) return
+                check(!started) { "start 只能调用一次" }
+                started = true
+                starting = true
+                val receiver = Thread({ receiveLoop() }, "${options.threadName}-usb").apply {
+                    isDaemon = true
+                    priority = Thread.MAX_PRIORITY
+                }
+                val protocol = Thread({ runLoop() }, options.threadName).apply {
+                    isDaemon = true
+                    priority = Thread.MAX_PRIORITY
+                }
+                val sender = Thread({ sendLoop() }, "${options.threadName}-send").apply {
+                    isDaemon = true
+                    priority = Thread.MAX_PRIORITY
+                }
+                receiveThread = receiver
+                loopThread = protocol
+                sendThread = sender
+                threadStarter(receiver)
+                threadStarter(protocol)
+                threadStarter(sender)
             }
-            val protocol = Thread({ runLoop() }, options.threadName).apply {
-                isDaemon = true
-                priority = Thread.MAX_PRIORITY
+        } catch (t: Throwable) {
+            if (starting) {
+                failure = t
+                inboundLock.withLock {
+                    running.set(false)
+                    inboundFrames.clear()
+                    pendingTasks.clear()
+                    inboundReady.signalAll()
+                }
+                if (loopThread == null || loopThread?.state == Thread.State.NEW) {
+                    terminated.countDown()
+                }
+                try {
+                    close()
+                } catch (cleanup: Exception) {
+                    t.addSuppressed(cleanup)
+                }
             }
-            val sender = Thread({ sendLoop() }, "${options.threadName}-send").apply {
-                isDaemon = true
-                priority = Thread.MAX_PRIORITY
-            }
-            receiveThread = receiver
-            loopThread = protocol
-            sendThread = sender
-            receiver.start()
-            protocol.start()
-            sender.start()
+            throw t
         }
     }
 
