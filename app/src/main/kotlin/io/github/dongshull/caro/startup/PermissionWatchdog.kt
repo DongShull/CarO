@@ -38,6 +38,7 @@ internal class PermissionWatchdog(private val app: CaroApp) {
         Thread(r, "CarO-AuthWatchdog").apply { isDaemon = true }
     }
     private val started = AtomicBoolean(false)
+    private val sweepQueued = AtomicBoolean(false)
     private var periodicFuture: ScheduledFuture<*>? = null
     private val consecutiveA11yFailures = AtomicInteger(0)
     private val lastAdbHealAtMs = AtomicLong(0L)
@@ -61,7 +62,9 @@ internal class PermissionWatchdog(private val app: CaroApp) {
 
     /** 加急触发一次巡检（开机、亮屏、投屏开始、ADB 授权通过、首次向导完成）。 */
     fun triggerNow(reason: String) {
+        if (!sweepQueued.compareAndSet(false, true)) return
         worker.execute {
+            sweepQueued.set(false)
             runCatching { runSweep(reason) }
                 .onFailure { Log.w(TAG, "看门狗巡检异常（$reason）：${it.javaClass.simpleName}: ${it.message}") }
         }
