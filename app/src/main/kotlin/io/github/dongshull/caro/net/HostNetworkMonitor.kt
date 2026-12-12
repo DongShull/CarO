@@ -8,6 +8,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.telephony.TelephonyManager
 import io.github.dongshull.caro.net.HostNetworkLogic.NetworkSnapshot
 import io.github.dongshull.caro.BuildConfig
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 宿主机网络状态实时监听器：
@@ -31,18 +34,31 @@ internal object HostNetworkMonitor {
     val state: StateFlow<HostNetworkKind> = mutableState.asStateFlow()
 
     private val started = AtomicBoolean(false)
+    private val registerRetries = AtomicInteger(0)
+    private val retryPending = AtomicBoolean(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private const val MAX_REGISTER_RETRIES = 3
+    private const val REGISTER_RETRY_DELAY_MS = 10_000L
 
     @Volatile
     private var appContext: Context? = null
 
-    /** 在应用启动或前台恢复时初始化监听；幂等可重复调用。 */
+    /** 在应用启动或前台恢复时初始化监听；幂等可重复调用，首次注册失败时支持自动与前后台触发重试。 */
     fun start(context: Context) {
         val app = context.applicationContext ?: context
         appContext = app
         refresh(app, triggerUpdateIfOnline = true)
+    }
+
+    private fun ensureRegistered(app: Context) {
         if (!started.compareAndSet(false, true)) return
 
-        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm == null) {
+            started.set(false)
+            scheduleRegisterRetry(app)
+            return
+        }
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
@@ -66,15 +82,37 @@ internal object HostNetworkMonitor {
         }
         try {
             cm.registerNetworkCallback(request, callback)
+            registerRetries.set(0)
         } catch (e: Exception) {
             started.set(false)
             Log.w(TAG, "注册宿主机网络回调失败：${e.message}")
+            scheduleRegisterRetry(app)
         }
     }
 
-    /** 立即重新采集宿主机当前外部网络状态；在线且尚未检查过更新时可顺带触发静默检查。 */
+    private fun scheduleRegisterRetry(app: Context) {
+        if (registerRetries.get() >= MAX_REGISTER_RETRIES) return
+        if (!retryPending.compareAndSet(false, true)) return
+        val attempt = registerRetries.incrementAndGet()
+        mainHandler.postDelayed(
+            {
+                retryPending.set(false)
+                if (!started.get()) {
+                    Log.i(TAG, "重试注册宿主机网络回调（第 $attempt/$MAX_REGISTER_RETRIES 次）")
+                    refresh(app, triggerUpdateIfOnline = true)
+                }
+            },
+            REGISTER_RETRY_DELAY_MS * attempt,
+        )
+    }
+
+    /** 立即重新采集宿主机当前外部网络状态；在线且尚未检查过更新时可顺带触发静默检查。若回调尚未注册成功则顺带重试。 */
     fun refresh(context: Context? = appContext, triggerUpdateIfOnline: Boolean = false): HostNetworkKind {
         val app = context?.applicationContext ?: context ?: return mutableState.value
+        appContext = app
+        if (!started.get()) {
+            ensureRegistered(app)
+        }
         val kind = queryCurrentKind(app)
         val prev = mutableState.value
         if (prev != kind) {
