@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.wireless
 
 import io.github.dongshull.caro.core.nearby.NearbySession
+import io.github.dongshull.caro.net.ProjectionWifiQuality
 import io.github.dongshull.caro.root.RootOptions
 import android.Manifest
 import android.annotation.SuppressLint
@@ -1488,6 +1489,9 @@ class WirelessController(
     ) {
         /** 投屏开始过。 */
         var projected = false
+
+        @Volatile
+        var wifiLocalAddress: String? = null
         val bandFallbackNotified = java.util.concurrent.atomic.AtomicBoolean()
 
         /** 这次连的手机的蓝牙地址：主动回连时是拨的那台，扫码时手机经蓝牙连上来才知道；投屏开始后记进「连成功过的手机」。 */
@@ -1681,6 +1685,7 @@ class WirelessController(
                     current.phoneAddress = event.address
                     current.beacon?.stop("手机经蓝牙连上了")
                 }
+                is WirelessEvent.WifiNetworkReady -> current.wifiLocalAddress = event.localIp
                 is WirelessEvent.ReconnectChannelLearned ->
                     reconnectChannels.edit().putInt(event.address, event.channel).apply()
                 is WirelessEvent.ReconnectChannelStale -> {
@@ -1819,6 +1824,7 @@ class WirelessController(
                 decodedFps = stats.decodedFps,
                 suspended = current.videoDecoder?.isDecodingSuspended != false,
                 waitingForKeyFrame = stats.waitingForKeyFrame,
+                wirelessSignalWeak = automatic && ProjectionWifiQuality.isWeak(current.wifiLocalAddress),
             )
             io.github.dongshull.caro.device.DeviceProfile.updateProjectionTelemetry(
                 fps = stats.decodedFps.toInt().takeIf { it > 0 } ?: stats.inputFps.toInt(),

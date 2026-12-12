@@ -497,7 +497,7 @@ class WirelessReceiverSession internal constructor(
                 return@session
             }
             networkInfo = network
-            out.add(WirelessEvent.WifiNetworkReady(network.frequencyMhz))
+            out.add(WirelessEvent.WifiNetworkReady(network.frequencyMhz, network.localIp))
             pendingDataChannel?.let {
                 pendingDataChannel = null
                 answerWithHotspot(it, nowMillis, out)

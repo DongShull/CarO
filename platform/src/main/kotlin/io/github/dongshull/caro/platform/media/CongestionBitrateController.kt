@@ -42,6 +42,7 @@ class CongestionBitrateController(
      * @param maxArrivalJitterMs 本窗口最大到达抖动（ms，未知为 -1）。
      * @param panoramaActive 车机 360 AVM 全景当前是否激活。
      * @param nowMillis 当前单调时钟毫秒。
+     * @param wirelessSignalWeak 投屏对应的 Wi-Fi 网络信号较弱。
      * @param suspended 解码因没有视图而主动暂停。
      */
     fun onStats(
@@ -55,6 +56,7 @@ class CongestionBitrateController(
         tierParams: io.github.dongshull.caro.platform.device.DeviceTierParams = io.github.dongshull.caro.platform.device.ActiveDeviceTier.effectiveParams(),
         suspended: Boolean = false,
         waitingForKeyFrame: Boolean = false,
+        wirelessSignalWeak: Boolean = false,
     ): Decision {
         if (suspended || waitingForKeyFrame || inputFps <= 0f || maxArrivalJitterMs < 0f) {
             healthySinceMs = -1L
@@ -84,7 +86,7 @@ class CongestionBitrateController(
         val sustainedDropPressure = consecutiveHighDrop >= tierParams.dropRateSustainSeconds
 
         val sustainedLowInput = consecutiveLowInput >= LOW_INPUT_WINDOWS
-        val pressure = waitingForInput >= 4 || maxArrivalJitterMs >= 150f ||
+        val pressure = wirelessSignalWeak || waitingForInput >= 4 || maxArrivalJitterMs >= 150f ||
             (panoramaActive && (waitingForInput >= 2 || maxArrivalJitterMs >= 80f))
         consecutivePressure = if (pressure) minOf(consecutivePressure + 1, 2) else 0
         val congested = sustainedLowInput || consecutivePressure >= 2 || sustainedDropPressure
@@ -109,6 +111,7 @@ class CongestionBitrateController(
             val cause = when {
                 panoramaActive -> "AVM 全景并发高负载"
                 sustainedDropPressure -> "解码连续 ${highDropWindows}s 丢帧率过高（${"%.0f".format(java.util.Locale.ROOT, dropRate * 100f)}%）"
+                wirelessSignalWeak -> "投屏 Wi-Fi 信号较弱"
                 else -> "视频链路拥塞/抖动"
             }
             return Decision(

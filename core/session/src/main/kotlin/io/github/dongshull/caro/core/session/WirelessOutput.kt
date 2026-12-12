@@ -148,7 +148,7 @@ sealed class WirelessEvent : WirelessOutput {
     }
 
     /** 车机的热点已开好（常在手机发协商请求之前）。 */
-    class WifiNetworkReady(val frequencyMhz: Int) : WirelessEvent() {
+    class WifiNetworkReady(val frequencyMhz: Int, val localIp: String? = null) : WirelessEvent() {
         override fun toString() = "WifiNetworkReady($frequencyMhz MHz)"
     }
 
