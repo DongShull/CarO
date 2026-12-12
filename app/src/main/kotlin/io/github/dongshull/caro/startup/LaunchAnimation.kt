@@ -22,6 +22,12 @@ import io.github.dongshull.caro.R
 import io.github.dongshull.caro.device.DeviceProfile
 import kotlin.math.cos
 import kotlin.math.exp
+import io.github.dongshull.caro.root.RootAccess
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /** 系统启动屏退出后，在已经开始初始化的界面上播放双弧动画。 */
 internal class LaunchAnimation(context: Context, dark: Boolean) : View(context) {
@@ -29,6 +35,7 @@ internal class LaunchAnimation(context: Context, dark: Boolean) : View(context) 
     private val titleColor = (if (dark) "#F3F4F6" else "#111318").toColorInt()
     private val subtitleColor = (if (dark) "#AEB8CA" else "#4F5665").toColorInt()
     private val blue = "#4D6BFE".toColorInt()
+    private val rootGreen = "#30D158".toColorInt()
     private val innerBlue = "#2E54D4".toColorInt()
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = RadialGradient(
@@ -56,6 +63,7 @@ internal class LaunchAnimation(context: Context, dark: Boolean) : View(context) 
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled())
     private var timeMs = if (reducedMotion) 1220f else 0f
     private var animator: ValueAnimator? = null
+    private var rootDetection: Job? = null
     private val finish = Runnable { (parent as? ViewGroup)?.removeView(this) }
 
     init {
@@ -65,6 +73,12 @@ internal class LaunchAnimation(context: Context, dark: Boolean) : View(context) 
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (RootAccess.available.value == null) {
+            rootDetection = CoroutineScope(Dispatchers.Main.immediate).launch {
+                RootAccess.available.first { it != null }
+                invalidate()
+            }
+        }
         if (reducedMotion) {
             postDelayed(finish, 320L)
             return
@@ -87,6 +101,8 @@ internal class LaunchAnimation(context: Context, dark: Boolean) : View(context) 
     }
 
     override fun onDetachedFromWindow() {
+        rootDetection?.cancel()
+        rootDetection = null
         removeCallbacks(finish)
         animator?.removeAllListeners()
         animator?.cancel()
@@ -108,7 +124,8 @@ internal class LaunchAnimation(context: Context, dark: Boolean) : View(context) 
         canvas.save()
         canvas.scale(logoScale, logoScale)
         drawArc(canvas, outer, 36f, blue, progress(100f, 680f))
-        drawArc(canvas, inner, 26f, innerBlue, progress(280f, 580f))
+        val middleColor = if (RootAccess.available.value == true) rootGreen else innerBlue
+        drawArc(canvas, inner, 26f, middleColor, progress(280f, 580f))
 
         val sweep = progress(720f, 550f)
         if (!reducedMotion && sweep > 0f && sweep < 1f) {

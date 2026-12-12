@@ -9,60 +9,45 @@ import io.github.dongshull.caro.settings.AppSettings
 
 /**
  * 车机桌面图标随昼夜主题自动切换器：
- * - 通过清单中指向 [MainActivity] 的 `.LauncherLight` / `.LauncherDark` 两个 `<activity-alias>` 实现；
+ * - 通过清单中指向 [MainActivity] 的浅色、深色及对应 Root 桌面别名实现；
  * - 严格采用「先启用目标别名、再停用旧别名」顺序并携带 `DONT_KILL_APP`，杜绝任一瞬间桌面无图标；
  * - 仅在退回桌面（`onStop` 且未在投屏中）或开机广播时应用变更，避免部分车机桌面在应用前台切换别名时误杀界面。
  */
 internal object LauncherIconController {
     private const val TAG = "CarO-Icon"
-    private const val ALIAS_LIGHT = ".LauncherLight"
-    private const val ALIAS_DARK = ".LauncherDark"
-
+    @Synchronized
     fun syncForTheme(context: Context, isDark: Boolean) {
         val app = context.applicationContext ?: context
-        val settings = AppSettings(app)
-        val wantDark = settings.dynamicLauncherIcon && isDark
-        applyAlias(app, wantDark)
-    }
-
-    private fun applyAlias(context: Context, wantDark: Boolean) {
-        val pm = context.packageManager
+        val wantDark = AppSettings(app).dynamicLauncherIcon && isDark
+        val pm = app.packageManager
         val basePkg = MainActivity::class.java.name.substringBeforeLast('.')
-        val lightComp = ComponentName(context.packageName, basePkg + ALIAS_LIGHT)
-        val darkComp = ComponentName(context.packageName, basePkg + ALIAS_DARK)
-
-        val enableTarget = if (wantDark) darkComp else lightComp
-        val disableTarget = if (wantDark) lightComp else darkComp
-
-        val enableState = runCatching { pm.getComponentEnabledSetting(enableTarget) }.getOrNull() ?: return
-        val disableState = runCatching { pm.getComponentEnabledSetting(disableTarget) }.getOrNull() ?: return
-
-        val alreadyEnabled = enableState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
-            (!wantDark && enableState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-        val alreadyDisabled = disableState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
-            (!wantDark && disableState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-
-        if (alreadyEnabled && alreadyDisabled) return
+        val aliases = listOf(".LauncherLight", ".LauncherDark", ".LauncherRootLight", ".LauncherRootDark")
+            .map { ComponentName(app.packageName, basePkg + it) }
 
         runCatching {
-            // 先启用新图标别名，再禁用旧图标别名，确保系统桌面任何时刻都至少存在一个入口图标。
-            if (!alreadyEnabled) {
+            fun enabled(index: Int): Boolean = when (pm.getComponentEnabledSetting(aliases[index])) {
+                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> index == 0
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+                else -> false
+            }
+
+            val root = io.github.dongshull.caro.root.RootAccess.available.value
+                ?: (enabled(2) || enabled(3))
+            val target = (if (root) 2 else 0) + (if (wantDark) 1 else 0)
+            if (!enabled(target)) {
                 pm.setComponentEnabledSetting(
-                    enableTarget,
-                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                    PackageManager.DONT_KILL_APP,
+                    aliases[target], PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP,
                 )
             }
-            if (!alreadyDisabled) {
-                pm.setComponentEnabledSetting(
-                    disableTarget,
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    PackageManager.DONT_KILL_APP,
-                )
+            for (index in aliases.indices) {
+                if (index != target && enabled(index)) {
+                    pm.setComponentEnabledSetting(
+                        aliases[index], PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP,
+                    )
+                }
             }
-            Log.i(TAG, "桌面图标已切换为：${if (wantDark) "深色夜行图标" else "浅色标准图标"}")
         }.onFailure { e ->
-            Log.w(TAG, "切换桌面图标失败（车机桌面可能不支持动态别名，已忽略）：${e.message}")
+            Log.w(TAG, "切换桌面图标失败：${e.message}")
         }
     }
 }

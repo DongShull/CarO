@@ -60,6 +60,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -227,7 +228,7 @@ internal fun PageTitle(text: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun AppMark(modifier: Modifier = Modifier) {
     val scale = LocalUiScale.current
-    val logoRes = if (Palette.dark) R.drawable.ic_launcher_symbol_dark else R.drawable.ic_launcher_symbol
+    val logoRes = brandLogoResource()
     val h = scale.dp(40f, minDp = 28f, maxDp = 50f)
     val w = h * (244f / 280f)
     Image(
@@ -598,3 +599,14 @@ internal fun WarnBanner(
     }
 }
 
+
+@Composable
+internal fun brandLogoResource(): Int {
+    val root by io.github.dongshull.caro.root.RootAccess.available.collectAsState()
+    return when {
+        root == true && Palette.dark -> R.drawable.ic_launcher_symbol_root_dark
+        root == true -> R.drawable.ic_launcher_symbol_root
+        Palette.dark -> R.drawable.ic_launcher_symbol_dark
+        else -> R.drawable.ic_launcher_symbol
+    }
+}
