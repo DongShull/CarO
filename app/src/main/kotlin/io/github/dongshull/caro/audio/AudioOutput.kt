@@ -94,6 +94,9 @@ internal class AudioOutput(
     private val streams = LinkedHashMap<StreamKey, Stream>()
     private var fastStream0: Stream? = null
     private var fastStream1: Stream? = null
+    private data class CallPlayerRetry(val failures: Int, val retryAt: Long)
+
+    private val callPlayerRetries = LinkedHashMap<StreamKey, CallPlayerRetry>()
     private val unsupportedSessions = BoundedSessionSet(MAX_UNSUPPORTED_SESSIONS)
 
     /** 焦点决定的各用途音量（新建的播放器也照这个设）。 */
@@ -223,6 +226,7 @@ internal class AudioOutput(
     }
 
     private fun removeCallStreamsLocked(): List<Stream> {
+        callPlayerRetries.clear()
         val matched = streams.entries.filter { it.value.usage == AudioUsage.CALL || it.value.usage == AudioUsage.RINGTONE }
         for ((key, stream) in matched) {
             streams.remove(key)
@@ -295,7 +299,20 @@ internal class AudioOutput(
             synchronized(lock) {
                 // 播放线程可能在构造完成前就报错。等注册结束，只摘除仍指向自己的条目。
                 val laneKey = StreamKey(key.dataSessionId, key.lane)
-                if (streams[laneKey] === this) streams.remove(laneKey)
+                if (streams[laneKey] === this) {
+                    streams.remove(laneKey)
+                    if (!closed && usage == AudioUsage.CALL) {
+                        val now = SystemClock.elapsedRealtime()
+                        val failures = if (now - bornAt >= 5_000L) 1 else (callPlayerRetries[laneKey]?.failures ?: 0) + 1
+                        val delay = 100L shl (failures - 1).coerceAtMost(4)
+                        callPlayerRetries.remove(laneKey)
+                        callPlayerRetries[laneKey] = CallPlayerRetry(failures, now + delay)
+                        if (callPlayerRetries.size > MAX_ACTIVE_STREAMS) {
+                            callPlayerRetries.remove(callPlayerRetries.keys.first())
+                        }
+                        Log.w(TAG, "[$attemptId] ${label()}播放器致命错误，${delay}ms 后有新包即重建（连续失败 $failures 次）")
+                    }
+                }
                 clearFastStream(this)
             }
             finish()
@@ -501,6 +518,7 @@ internal class AudioOutput(
             fastStream0 = null
             fastStream1 = null
             unsupportedSessions.clear()
+            callPlayerRetries.clear()
             streams.values.toList().also { streams.clear() }
         }
         callVolumeManager.close()
@@ -725,6 +743,7 @@ internal class AudioOutput(
             clearFastStream(existing)
             onReplaced(existing)
         }
+        if (route == AudioRoute.CALL && callPlayerRetries[laneKey]?.let { nowMillis < it.retryAt } == true) return null
         if (unsupportedKey(info) in unsupportedSessions) return null
         if (encoding == AudioPlayer.Encoding.PCM_16 && info.bitsPerSample != 16) {
             return unsupported(info, "只支持 16 位 PCM，手机给的是 ${info.bitsPerSample} 位")
@@ -786,6 +805,7 @@ internal class AudioOutput(
             } else {
                 unsupportedSessions.remove(dataSessionId)
             }
+            callPlayerRetries.keys.removeAll { it.dataSessionId == dataSessionId }
             val gone = streams.entries.filter { it.value.key.dataSessionId == dataSessionId }
             for ((k, stream) in gone) {
                 streams.remove(k)

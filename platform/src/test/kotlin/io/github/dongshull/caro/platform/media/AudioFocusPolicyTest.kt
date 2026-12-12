@@ -25,6 +25,21 @@ class AudioFocusPolicyTest {
     }
 
     @Test
+    fun callFocusRetriesDenialAndCancelsOnHangup() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.callStateChanged(AudioFocusPolicy.CallPhase.ACTIVE, 0)
+        policy.requestResult(AudioUsage.CALL, Result.FAILED, 0)
+        assertEquals(250L, policy.nextDeadlineMillis)
+        assertEquals(emptyList(), policy.onTick(249))
+        assertEquals(listOf(Command.Request(AudioUsage.CALL, AudioFocusPolicy.Gain.TRANSIENT)), policy.onTick(250))
+        policy.requestResult(AudioUsage.CALL, Result.FAILED, 250)
+        assertEquals(750L, policy.nextDeadlineMillis)
+        policy.callStateChanged(AudioFocusPolicy.CallPhase.IDLE, 300)
+        assertEquals(null, policy.nextDeadlineMillis)
+        assertEquals(emptyList(), policy.onTick(750))
+    }
+
+    @Test
     fun mediaIsRequestedWhenThePhoneAsksAndReleasedAfterItGivesUp() {
         val policy = AudioFocusPolicy(systemDucks = true)
         assertEquals(listOf(Command.Request(media, Gain.GAIN)), policy.phoneRequested(media, 0))
