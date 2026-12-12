@@ -919,7 +919,7 @@ internal fun extensionBridgeSpec(
         state.phase == ProjectionPhase.WAITING -> BridgeHeroSpec.forScene(if (isWired) BridgeScene.WAIT_PLUG else BridgeScene.WAITING_FOR_SCAN)
         else -> BridgeHeroSpec.forScene(
             scene = BridgeScene.CONNECTING,
-            activeStage = extensionStepIndex(state.phase).coerceAtLeast(0),
+            activeStage = state.connectionStage?.ordinal ?: extensionStepIndex(state.phase).coerceAtLeast(0),
         )
     }
 }
