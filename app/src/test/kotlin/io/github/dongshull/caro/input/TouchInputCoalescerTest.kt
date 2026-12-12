@@ -78,4 +78,47 @@ class TouchInputCoalescerTest {
         // drain 完成后再入队会再次返回 true 请求调度。
         assertTrue(coalescer.offer(move(0 to 60)))
     }
+
+    @Test
+    fun queueBoundedPreservesDownAndUp() {
+        val coalescer = TouchInputCoalescer(maxPending = 4)
+        val down = HiSightInput.Touch(
+            HiSightInput.Touch.Action.DOWN,
+            listOf(HiSightInput.Point(0, 10, 10)),
+            1920,
+            1080,
+        )
+        val up = HiSightInput.Touch(
+            HiSightInput.Touch.Action.UP,
+            listOf(HiSightInput.Point(0, 90, 90)),
+            1920,
+            1080,
+        )
+        assertTrue(coalescer.offer(down))
+        // 用不同触点集合的 MOVE 填满队列，再塞入 UP：应优先丢弃最老 MOVE，保留 DOWN 与 UP。
+        coalescer.offer(move(0 to 20))
+        coalescer.offer(move(0 to 25, 1 to 25))
+        coalescer.offer(move(0 to 30))
+        coalescer.offer(up)
+
+        val drained = mutableListOf<HiSightInput>()
+        coalescer.drain { drained += it }
+
+        assertEquals(4, drained.size)
+        assertEquals(down, drained.first())
+        assertEquals(up, drained.last())
+    }
+
+    @Test
+    fun drainExceptionResetsScheduled() {
+        val coalescer = TouchInputCoalescer()
+        assertTrue(coalescer.offer(move(0 to 10)))
+        try {
+            coalescer.drain { throw IllegalStateException("boom") }
+        } catch (_: IllegalStateException) {
+            // 预期异常
+        }
+        // 异常退出后 scheduled 必须复位，下一次 offer 能重新触发调度。
+        assertTrue(coalescer.offer(move(0 to 20)))
+    }
 }
