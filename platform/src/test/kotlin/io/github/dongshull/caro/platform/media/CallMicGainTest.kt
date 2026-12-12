@@ -23,6 +23,15 @@ class CallMicGainTest {
     }
 
     @Test
+    fun aecUnavailableStillGetsBoundedSoftwareGain() {
+        val noAec = CallMicGain(agcEnabled = false, aecEnabled = false)
+        assertEquals(1.6, noAec.maxGain)
+        repeat(80) { noAec.apply(ShortArray(960) { 800 }, 960) }
+        assertTrue(noAec.gain > 1.5, "AEC 不可用也应有限补偿，实际=${noAec.gain}")
+        assertEquals(1.0, CallMicGain(agcEnabled = true, aecEnabled = true).maxGain, "HAL AGC 已开时只限幅")
+    }
+
+    @Test
     fun gainFallsGraduallySoSpeechOnsetsAreNotSwallowed() {
         val gain = CallMicGain(agcEnabled = false, aecEnabled = true)
         // 安静人声连续多块，增益爬到上限。

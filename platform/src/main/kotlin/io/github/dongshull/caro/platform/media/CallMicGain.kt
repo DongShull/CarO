@@ -4,7 +4,12 @@ import kotlin.math.roundToInt
 
 /** 通话 PCM 的软件电平控制。HAL AGC 已开启时只保留峰值保护。 */
 internal class CallMicGain(agcEnabled: Boolean, aecEnabled: Boolean) {
-    private val maxGain = if (!agcEnabled && aecEnabled) 2.5 else 1.0
+    // AEC 不可用时仍允许有限软件增益（1.6x），配合噪声门与峰值限幅；完全不给增益会让对方听不清。
+    internal val maxGain = when {
+        agcEnabled -> 1.0
+        aecEnabled -> 2.5
+        else -> 1.6
+    }
     private val levels = MicPcmLevels()
     private var currentGain = 1.0
 
