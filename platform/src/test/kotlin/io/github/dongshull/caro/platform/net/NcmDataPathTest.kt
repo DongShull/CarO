@@ -320,6 +320,49 @@ class NcmDataPathTest {
     }
 
     @Test
+    fun repeatedStopWhileUsbReadAndDeliveryAreInFlightLetsBothThreadsExit() {
+        val enteredRead = CountDownLatch(1)
+        val enteredDelivery = CountDownLatch(1)
+        val releaseRead = CountDownLatch(1)
+        val releaseDelivery = CountDownLatch(1)
+        val block = ntbOf(TestFrames.arpRequest(PHONE_MAC, PHONE_IP, CAR_IP))
+        val blockingPort = object : NtbPort by port {
+            private var reads = 0
+            override fun receive(buffer: ByteArray, timeoutMs: Int): Int {
+                if (reads++ > 0) {
+                    enteredRead.countDown()
+                    releaseRead.await()
+                }
+                block.copyInto(buffer)
+                return block.size
+            }
+        }
+        val listener = object : NcmDataPath.Listener {
+            override fun onLinkDown(reason: NcmDataPath.LinkDown) = events.onLinkDown(reason)
+
+            override fun onMilestone(milestone: NcmDataPath.Milestone, detail: String) {
+                if (milestone == NcmDataPath.Milestone.FIRST_NTB_FROM_PHONE) {
+                    enteredDelivery.countDown()
+                    releaseDelivery.await()
+                }
+            }
+        }
+        path = NcmDataPath(blockingPort, tunnel, EthernetEndpoint(CAR_IP), listener,
+            NcmDataPath.Timing(joinTimeoutMs = 20))
+        path.start()
+        try {
+            assertTrue(enteredRead.await(2, TimeUnit.SECONDS))
+            assertTrue(enteredDelivery.await(2, TimeUnit.SECONDS))
+            repeat(6) { assertFalse(path.stop()) }
+        } finally {
+            releaseRead.countDown()
+            releaseDelivery.countDown()
+        }
+        waitUntil { path.stop() }
+        assertNull(events.linkDown.poll())
+    }
+
+    @Test
     fun linkDownListenerMayCallStop() {
         val selfStopping = object : NcmDataPath.Listener {
             lateinit var target: NcmDataPath

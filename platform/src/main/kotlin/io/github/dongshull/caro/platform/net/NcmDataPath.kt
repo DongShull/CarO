@@ -2,6 +2,7 @@ package io.github.dongshull.caro.platform.net
 
 import io.github.dongshull.caro.core.common.MalformedMessageException
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -218,10 +219,11 @@ class NcmDataPath(
      * 在搬运线程上调时不等它自己。返回全部线程是否都已退出。
      */
     fun stop(): Boolean {
-        running.set(false)
-        runCatching { tunnel.wakeup() }
-        rxPending.offer(rxEndSentinel)
-        rxFree.offer(rxEndSentinel)
+        if (running.getAndSet(false)) {
+            runCatching { tunnel.wakeup() }
+            rxPending.offer(rxEndSentinel)
+            rxFree.offer(rxEndSentinel)
+        }
         val deadline = System.nanoTime() + timing.joinTimeoutMs * 1_000_000
         var allStopped = true
         for (thread in listOf(receiver, deliverer, transmitter)) {
@@ -277,6 +279,10 @@ class NcmDataPath(
                     return
                 }
                 val n = port.receive(slot.buffer, timing.receiveTimeoutMs)
+                if (!running.get()) {
+                    rxFree.offer(slot)
+                    return
+                }
                 if (n < 0) {
                     rxFree.offer(slot)
                     if (usbReceiveErrors.incrementAndGet() == 1L) {
@@ -302,7 +308,9 @@ class NcmDataPath(
                     continue
                 }
                 slot.length = n
-                rxPending.put(slot)
+                while (running.get()) {
+                    if (rxPending.offer(slot, RX_HANDOFF_WAIT_MS, TimeUnit.MILLISECONDS)) break
+                }
             }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -586,6 +594,7 @@ class NcmDataPath(
         private const val MAX_REPLY_FRAME = Ethernet.HEADER_LENGTH + Arp.LENGTH
         private const val MAX_RECLAIM_ATTEMPTS = 3
         private const val RX_POOL_SIZE = 4
+        private const val RX_HANDOFF_WAIT_MS = 20L
         private const val MAX_TX_BATCH = 8
         private const val MIN_BATCH_BLOCK_BYTES = 2048
         private const val MIN_COALESCE_PACKET_ROOM = 1500
