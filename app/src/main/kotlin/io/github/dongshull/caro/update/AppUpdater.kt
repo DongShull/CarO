@@ -122,30 +122,41 @@ internal object AppUpdater {
 
     @Synchronized
     fun loadChannel(context: Context) {
-        if (mutableState.value != UpdateState.Idle || checking.get()) return
+        // 持久化渠道只读一次：首次检查可能先于本方法触发，不能因此永久丢掉测试渠道偏好。
+        if (!channelLoaded.compareAndSet(false, true)) return
         mutableTestingChannel.value = context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
             .getBoolean("testing_channel", BuildConfig.BETA_COEXIST)
     }
 
     @Synchronized
     fun selectChannel(context: Context, testing: Boolean) {
-        if (!BuildConfig.INCLUDE_UPDATER || checking.get() || downloading.get() ||
+        if (!BuildConfig.INCLUDE_UPDATER || downloading.get() ||
             (mutableState.value as? UpdateState.ReadyToInstall)?.installingViaSession == true || testing == testingChannel.value
         ) return
+        channelLoaded.set(true)
         context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
             .edit().putBoolean("testing_channel", testing).apply()
         mutableTestingChannel.value = testing
         nextCheckAtMs = 0L
         checkBackoffMs = 0L
+        // 让正在跑的旧渠道检查结果作废，并立即用新渠道重查，退避期不再静默吞掉切换。
+        checkGeneration.incrementAndGet()
+        checking.set(false)
         mutableState.value = UpdateState.Idle
-        checkNow()
+        checkNowInternal(manual = true)
     }
 
     // checking 覆盖等待期与执行期，保证多次点击只排一轮检查。
     private val checking = AtomicBoolean(false)
     private val checkHandler by lazy { Handler(Looper.getMainLooper()) }
+    @Volatile
     private var checkBackoffMs = 0L
+
+    @Volatile
     private var nextCheckAtMs = 0L
+
+    private val channelLoaded = AtomicBoolean(false)
+    private val checkGeneration = java.util.concurrent.atomic.AtomicInteger()
     private val downloading = AtomicBoolean(false)
     private val sessionInstalling = AtomicBoolean(false)
 
@@ -160,15 +171,17 @@ internal object AppUpdater {
         checkNow()
     }
 
-    /** 主动检查 Gitee 渠道的最新版本。 */
+    /** 主动检查 Gitee 渠道的最新版本；手动点击立即执行，不再被退避期静默拖延。 */
+    fun checkNow() = checkNowInternal(manual = true)
+
     @Synchronized
-    fun checkNow() {
+    private fun checkNowInternal(manual: Boolean) {
         if (!BuildConfig.INCLUDE_UPDATER) return
         if (downloading.get()) return
         if (!checking.compareAndSet(false, true)) return
-        val delayMs = nextCheckAtMs - SystemClock.elapsedRealtime()
+        val delayMs = if (manual) 0L else nextCheckAtMs - SystemClock.elapsedRealtime()
         if (delayMs > 0L) {
-            Log.i(TAG, "更新检查将在 ${delayMs}ms 后重试")
+            Log.i(TAG, "更新检查将在 ${delayMs}ms 后自动重试")
             if (!checkHandler.postDelayed({ startCheck() }, delayMs)) checking.set(false)
         } else {
             startCheck()
@@ -180,15 +193,20 @@ internal object AppUpdater {
             checking.set(false)
             return
         }
+        val generation = checkGeneration.incrementAndGet()
         mutableState.value = UpdateState.Checking
         Thread({
             try {
-                if (performCheck()) {
+                val ok = performCheck(generation)
+                if (generation != checkGeneration.get()) return@Thread
+                if (ok) {
                     checkBackoffMs = 0L
                     nextCheckAtMs = 0L
                 } else {
                     checkBackoffMs = (checkBackoffMs * 2).coerceIn(CHECK_BACKOFF_INITIAL_MS, CHECK_BACKOFF_MAX_MS)
                     nextCheckAtMs = SystemClock.elapsedRealtime() + checkBackoffMs
+                    // 失败后自己排下一次自动重试；不必等用户再次进入/点击才恢复。
+                    scheduleAutomaticRetry(checkBackoffMs)
                 }
             } finally {
                 checking.set(false)
@@ -197,6 +215,14 @@ internal object AppUpdater {
             isDaemon = true
             start()
         }
+    }
+
+    private fun scheduleAutomaticRetry(delayMs: Long) {
+        checkHandler.postDelayed({
+            synchronized(this) {
+                if (nextCheckAtMs > 0L && !downloading.get()) checkNowInternal(manual = false)
+            }
+        }, delayMs)
     }
 
     /** 下载 Gitee 镜像中的指定版本。 */
@@ -636,7 +662,8 @@ internal object AppUpdater {
 
     // ---------------------------------------------------------------- 网络执行
 
-    private fun performCheck(): Boolean {
+    private fun performCheck(generation: Int): Boolean {
+        if (generation != checkGeneration.get()) return false
         val testing = testingChannel.value
         val channel = when {
             !testing -> MirrorChannel.STABLE
@@ -660,6 +687,7 @@ internal object AppUpdater {
                 giteeApkUrl = AppUpdateLogic.giteeRawUrl(parsed.apkName, apkBase),
                 checksumUrl = "$apkBase/checksums.txt",
             )
+            if (generation != checkGeneration.get()) return false
             mutableState.value = if (AppUpdateLogic.isUpdateAvailable(current, release, testing)) {
                 UpdateState.Available(release, route)
             } else {
@@ -667,7 +695,9 @@ internal object AppUpdater {
             }
             true
         } catch (e: Exception) {
-            mutableState.value = UpdateState.Failed("Gitee 检查更新失败：${e.message ?: e.javaClass.simpleName}")
+            if (generation == checkGeneration.get()) {
+                mutableState.value = UpdateState.Failed("Gitee 检查更新失败：${e.message ?: e.javaClass.simpleName}")
+            }
             false
         }
     }

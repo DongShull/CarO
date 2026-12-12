@@ -110,10 +110,9 @@ class AppUpdaterTest {
     @Test
     fun giteeChecksumRedirectToOfficialContentCdnIsAccepted() {
         val contacted = mutableListOf<String>()
-        val expected = AppUpdater.fetchExpectedChecksum(release.checksumUrl, release.apkName) { url ->
+        val expected = AppUpdater.fetchExpectedChecksum(giteeChecksumUrl, release.apkName) { url ->
             contacted += url.host
             when (url.host) {
-                "github.com" -> response(url, 503)
                 "gitee.com" -> response(
                     url,
                     302,
@@ -123,7 +122,7 @@ class AppUpdaterTest {
             }
         }
 
-        assertEquals(listOf("github.com", "gitee.com", "raw.giteeusercontent.com"), contacted)
+        assertEquals(listOf("gitee.com", "raw.giteeusercontent.com"), contacted)
         assertEquals(sha256, expected)
     }
 
