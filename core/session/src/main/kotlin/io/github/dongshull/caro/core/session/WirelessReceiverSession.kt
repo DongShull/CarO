@@ -358,7 +358,7 @@ class WirelessReceiverSession internal constructor(
             when (ep) {
                 control -> {
                     val layer = checkNotNull(nearby)
-                    handleBluetooth(call(WirelessStep.BLUETOOTH) { layer.feed(data, offset, length) }, nowMillis, out)
+                    handleBluetooth(call(WirelessStep.BLUETOOTH) { layer.feed(data, offset, length, nowMillis) }, nowMillis, out)
                 }
                 authConn -> {
                     val layer = checkNotNull(auth)

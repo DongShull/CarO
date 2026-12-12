@@ -72,6 +72,7 @@ class NearbySession(
     private var closed = false
     private var handshakeComplete = false
     private var deadline: Long? = null
+    private var lastNowMillis = 0L
 
     /** 本端发出的帧是否加密，由对端的加密开关（tag 5 / 6）决定。 */
     private var encrypted = false
@@ -87,13 +88,55 @@ class NearbySession(
     private var authAnswered = false
     private var wifiPeerAddressPending = false
     private var wifiDisconnectPending = false
-    private val pendingSockets = mutableMapOf<Int, NearbyEvent.SocketRequested>()
+
+    private class PendingSocketKey(
+        val channel: Int,
+        val businessId: Int,
+        val rawTag: ByteArray,
+        val protocol: Int,
+        val rawUuid: ByteArray?,
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is PendingSocketKey) return false
+            return channel == other.channel &&
+                businessId == other.businessId &&
+                protocol == other.protocol &&
+                rawTag.contentEquals(other.rawTag) &&
+                (rawUuid == null && other.rawUuid == null ||
+                    rawUuid != null && other.rawUuid != null && rawUuid.contentEquals(other.rawUuid))
+        }
+
+        override fun hashCode(): Int {
+            var result = channel
+            result = 31 * result + businessId
+            result = 31 * result + rawTag.contentHashCode()
+            result = 31 * result + protocol
+            result = 31 * result + (rawUuid?.contentHashCode() ?: 0)
+            return result
+        }
+    }
+
+    private class PendingSocket(
+        val request: NearbyEvent.SocketRequested,
+        val expiresAtMillis: Long,
+    )
+
+    private val pendingSockets = LinkedHashMap<PendingSocketKey, PendingSocket>()
 
     /** 本机 deviceId 的 64 位大写十六进制文本，与 [Companion.deviceId] 相同。 */
     val deviceId: String get() = identity.deviceIdHex
 
     /** 下次希望 [onTick] 被调用的时间（单调时钟毫秒）；没有待到期的定时时为 null。 */
-    val nextTickAtMillis: Long? get() = deadline
+    val nextTickAtMillis: Long?
+        get() {
+            if (closed) return null
+            var due = deadline
+            for (entry in pendingSockets.values) {
+                due = if (due == null) entry.expiresAtMillis else minOf(due, entry.expiresAtMillis)
+            }
+            return due
+        }
 
     /**
      * 控制连接建立后立刻调用：发明文的 connectId（tag 15），并开始握手计时。
@@ -104,6 +147,7 @@ class NearbySession(
     fun start(nowMillis: Long): List<NearbyAction> {
         check(!started) { "start 只能调用一次" }
         started = true
+        lastNowMillis = nowMillis
         deadline = nowMillis + HANDSHAKE_TIMEOUT_MILLIS
         val out = ArrayList<NearbyAction>(2)
         val payload = encodeTlv(ChannelManagement.TAG_CONNECT_ID, ChannelManagement.connectIdValue(nextConnectId()))
@@ -119,12 +163,19 @@ class NearbySession(
         return out
     }
 
-    /** 喂入从控制通道读到的字节（可以是半帧，也可以是好几帧）。 */
-    fun feed(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): List<NearbyAction> {
+    /** 喂入从控制通道读到的字节（可以是半帧，也可以是好几帧）。[nowMillis] 为当前单调时钟毫秒。 */
+    fun feed(
+        data: ByteArray,
+        offset: Int = 0,
+        length: Int = data.size - offset,
+        nowMillis: Long = lastNowMillis,
+    ): List<NearbyAction> {
         check(started) { "先调用 start" }
         if (closed) return emptyList()
+        if (nowMillis > lastNowMillis) lastNowMillis = nowMillis
         decoder.feed(data, offset, length)
         val out = ArrayList<NearbyAction>()
+        expirePendingSockets(lastNowMillis, out)
         while (true) {
             val pending = decoder.buffered
             val frame = try {
@@ -138,45 +189,55 @@ class NearbySession(
         return out
     }
 
-    /** 到 [nextTickAtMillis] 时调用；握手超时会返回 [NearbyEvent.HandshakeTimedOut]。 */
+    /** 到 [nextTickAtMillis] 时调用；握手超时返回 [NearbyEvent.HandshakeTimedOut]，超期未应答的建 socket 请求自动拒绝。 */
     fun onTick(nowMillis: Long): List<NearbyAction> {
-        val due = deadline ?: return emptyList()
-        if (nowMillis < due) return emptyList()
-        deadline = null
-        closed = true
-        decoder.clear()
-        return listOf(NearbyEvent.HandshakeTimedOut)
+        if (closed) return emptyList()
+        if (nowMillis > lastNowMillis) lastNowMillis = nowMillis
+        val due = deadline
+        if (due != null && nowMillis >= due) {
+            deadline = null
+            closed = true
+            pendingSockets.clear()
+            decoder.clear()
+            return listOf(NearbyEvent.HandshakeTimedOut)
+        }
+        val out = ArrayList<NearbyAction>()
+        expirePendingSockets(nowMillis, out)
+        return out
     }
 
     /**
      * 接受建 socket 请求：调用方已经在 [port] 上开好 TCP 监听。
-     * 应答走请求所在的那一层，按当前加密状态发出。
+     * 应答走请求所在的那一层，按当前加密状态发出。每条待应答请求只应答一次，已应答或已过期时返回空列表。
      */
     fun acceptSocket(request: NearbyEvent.SocketRequested, port: Int): List<NearbyAction> {
         check(!closed) { "控制通道已作废" }
         require(port in 1..65535) { "端口必须在 1～65535 之间，实际 $port" }
+        if (!consumePending(request)) return emptyList()
         return respond(request.outerType, SocketMessages.STATUS_ACCEPTED, port, request.channel,
-            request.businessId, request.rawTag, SocketMessages.PROTOCOL_TCP).also { if (pendingSockets[request.businessId] === request) pendingSockets.remove(request.businessId) }
+            request.businessId, request.rawTag, SocketMessages.PROTOCOL_TCP)
     }
 
-    /** 拒绝建 socket 请求：回状态 1、端口 0、协议 0。 */
+    /** 拒绝建 socket 请求：回状态 1、端口 0、协议 0。已应答或已过期时返回空列表。 */
     fun rejectSocket(request: NearbyEvent.SocketRequested): List<NearbyAction> {
         check(!closed) { "控制通道已作废" }
+        if (!consumePending(request)) return emptyList()
         return respond(request.outerType, SocketMessages.STATUS_REJECTED, 0, request.channel,
-            request.businessId, request.rawTag, 0).also { if (pendingSockets[request.businessId] === request) pendingSockets.remove(request.businessId) }
+            request.businessId, request.rawTag, 0)
     }
 
     /**
      * 接受蓝牙控制通道上的 RFCOMM 子通道请求：调用方已经用 [rfcommServiceUuid] 开好 RFCOMM 监听（不加密），
      * [rfcommChannel] 是系统分配给它的通道号。应答：状态 0、端口位填通道号，通道、业务号、标签、协议照抄请求，
-     * 末尾带 16 字节 UUID。手机按通道号直接连过来（不查 SDP）。
+     * 末尾带 16 字节 UUID。手机按通道号直接连过来（不查 SDP）。每条待应答请求只应答一次，已应答或已过期时返回空列表。
      */
     fun acceptRfcommSocket(request: NearbyEvent.SocketRequested, rfcommChannel: Int): List<NearbyAction> {
         check(!closed) { "控制通道已作废" }
         check(link == NearbyLink.BLUETOOTH) { "只有蓝牙控制通道上才开 RFCOMM 子通道" }
         require(rfcommChannel in 1..MAX_RFCOMM_CHANNEL) { "RFCOMM 通道号必须在 1～$MAX_RFCOMM_CHANNEL 之间，实际 $rfcommChannel" }
+        if (!consumePending(request)) return emptyList()
         return respond(request.outerType, SocketMessages.STATUS_ACCEPTED, rfcommChannel, request.channel,
-            request.businessId, request.rawTag, request.protocol, uuidBytes(rfcommServiceUuid(request))).also { if (pendingSockets[request.businessId] === request) pendingSockets.remove(request.businessId) }
+            request.businessId, request.rawTag, request.protocol, uuidBytes(rfcommServiceUuid(request)))
     }
 
     /**
@@ -422,14 +483,42 @@ class NearbySession(
             else -> null
         }
         if (refusal == null) {
-            if (req.businessId in pendingSockets || pendingSockets.size >= MAX_PENDING_SOCKETS) return
+            val key = PendingSocketKey(channel, req.businessId, req.tag, req.protocol, req.uuid)
+            if (key in pendingSockets) return
+            if (pendingSockets.size >= MAX_PENDING_SOCKETS) {
+                out.addAll(respond(outerType, SocketMessages.STATUS_REJECTED, 0, channel, req.businessId, req.tag, 0))
+                val tagText = String(req.tag, Charsets.UTF_8)
+                out.add(NearbyEvent.SocketRequestRejected(channel, req.businessId, tagText, "待应答的建 socket 请求过多"))
+                return
+            }
             val request = NearbyEvent.SocketRequested(outerType, channel, req.businessId, req.tag, req.protocol, req.uuid)
-            pendingSockets[req.businessId] = request
+            pendingSockets[key] = PendingSocket(request, lastNowMillis + PENDING_SOCKET_TIMEOUT_MILLIS)
             out.add(request)
         } else {
             out.addAll(respond(outerType, SocketMessages.STATUS_REJECTED, 0, channel, req.businessId, req.tag, 0))
             val tagText = String(req.tag, Charsets.UTF_8)
             out.add(NearbyEvent.SocketRequestRejected(channel, req.businessId, tagText, refusal))
+        }
+    }
+
+    private fun consumePending(request: NearbyEvent.SocketRequested): Boolean {
+        val key = PendingSocketKey(request.channel, request.businessId, request.rawTag, request.protocol, request.rawUuid)
+        val pending = pendingSockets[key] ?: return false
+        if (pending.request !== request) return false
+        pendingSockets.remove(key)
+        return true
+    }
+
+    private fun expirePendingSockets(nowMillis: Long, out: MutableList<NearbyAction>) {
+        if (pendingSockets.isEmpty()) return
+        val iterator = pendingSockets.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next().value
+            if (nowMillis < entry.expiresAtMillis) continue
+            iterator.remove()
+            val req = entry.request
+            out.addAll(respond(req.outerType, SocketMessages.STATUS_REJECTED, 0, req.channel, req.businessId, req.rawTag, 0))
+            out.add(NearbyEvent.SocketRequestRejected(req.channel, req.businessId, req.tag, "等待应答超时"))
         }
     }
 
@@ -511,7 +600,10 @@ class NearbySession(
         "NearbySession(${link.name}, 握手完成=$handshakeComplete, 加密=$encrypted, 已作废=$closed)"
 
     companion object {
-        private const val MAX_PENDING_SOCKETS = 32
+        internal const val MAX_PENDING_SOCKETS = 32
+
+        /** 未应答的建 socket 请求超时自动拒绝时间（覆盖首次配对输入连接码等待 DMSDP 的窗口）。 */
+        const val PENDING_SOCKET_TIMEOUT_MILLIS = 120_000L
         /** carInfo 控制传输的 bmRequestType：主机到设备、厂商请求、目标为设备。 */
         const val CAR_INFO_REQUEST_TYPE = 0x40
 

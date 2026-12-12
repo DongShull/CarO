@@ -75,6 +75,8 @@ class WirelessSessionTest {
         assertTrue(encrypted)
         // 状态 0、端口位填通道号 4、通道 2、业务 19、标签、协议 0（照抄请求）、16 字节 UUID。
         assertEquals("84a0808482938968696361724175746880900000fe3600001000800000805f9b34fb", payload.toHex())
+        // 同一 RFCOMM 请求重复 accept 不会发出第二个通道号。
+        assertTrue(s.acceptRfcommSocket(request, 5).isEmpty())
     }
 
     @Test
@@ -106,6 +108,23 @@ class WirelessSessionTest {
         // 蓝牙通道上要 TCP 的请求照常交出去，由调用方决定（编排器会拒绝）。
         val tcp = encodeTlv(3, SocketMessages.encodeRequest(SocketMessages.Request(2, 20, "DMSDP".toByteArray(), 1, null)))
         assertIs<NearbyEvent.SocketRequested>(bluetoothHandshaken().feed(phoneEncrypted(4, tcp, Vectors.SEED_D)).single())
+
+        // 同 businessId=19 下不同 uuid / 不同 protocol 的请求互不覆盖。
+        val multi = bluetoothHandshaken(Vectors.SEED_B, Vectors.SEED_C)
+        val rfcommReq = assertIs<NearbyEvent.SocketRequested>(
+            multi.feed(phoneEncrypted(2, authSubchannelRequest(uuid = incrementing(0x10, 16)), Vectors.SEED_D)).single(),
+        )
+        val otherUuidReq = assertIs<NearbyEvent.SocketRequested>(
+            multi.feed(phoneEncrypted(2, authSubchannelRequest(uuid = incrementing(0x30, 16)), Vectors.SEED_E)).single(),
+        )
+        val tcpSameBiz = encodeTlv(3, SocketMessages.encodeRequest(SocketMessages.Request(2, 19, "hicarAuth".toByteArray(), 1, null)))
+        val tcpReq = assertIs<NearbyEvent.SocketRequested>(
+            multi.feed(phoneEncrypted(4, tcpSameBiz, Vectors.SEED_F)).single(),
+        )
+        assertEquals(1, sends(multi.acceptRfcommSocket(rfcommReq, 4)).size)
+        assertEquals(1, sends(multi.rejectSocket(otherUuidReq)).size)
+        assertEquals(0, rfcommReq.protocol)
+        assertEquals(1, tcpReq.protocol)
     }
 
     @Test

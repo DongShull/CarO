@@ -303,7 +303,7 @@ class ReceiverSession internal constructor(
             when (ep) {
                 control -> {
                     val layer = checkNotNull(nearby)
-                    handleNearby(call(SessionLayer.NEARBY) { layer.feed(data, offset, length) }, out)
+                    handleNearby(call(SessionLayer.NEARBY) { layer.feed(data, offset, length, nowMillis) }, out)
                 }
                 authConn -> {
                     val layer = checkNotNull(auth)

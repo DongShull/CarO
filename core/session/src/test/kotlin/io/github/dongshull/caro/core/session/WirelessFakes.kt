@@ -104,7 +104,7 @@ internal class FakeBluetoothNearby(private val calls: MutableList<String>) : Blu
         return listOf(BluetoothOutput.Send("bt-connect-id".bytes()))
     }
 
-    override fun feed(data: ByteArray, offset: Int, length: Int): List<BluetoothOutput> {
+    override fun feed(data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<BluetoothOutput> {
         val text = data.text(offset, length)
         calls += "bt.feed($text)"
         return onFeed(text)

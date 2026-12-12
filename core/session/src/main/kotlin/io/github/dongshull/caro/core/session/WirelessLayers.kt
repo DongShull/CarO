@@ -64,7 +64,7 @@ internal sealed class BluetoothOutput {
 internal interface BluetoothNearbyLayer {
     val nextTickAtMillis: Long?
     fun start(nowMillis: Long): List<BluetoothOutput>
-    fun feed(data: ByteArray, offset: Int, length: Int): List<BluetoothOutput>
+    fun feed(data: ByteArray, offset: Int, length: Int, nowMillis: Long = 0L): List<BluetoothOutput>
     fun onTick(nowMillis: Long): List<BluetoothOutput>
 
     /** 车机主动回连：握手完成后请手机开认证子通道，[tag] 是业务标签（手机设备名的 UTF-8）。 */
@@ -122,7 +122,8 @@ internal class BluetoothNearbyAdapter(private val session: NearbySession) : Blue
 
     override fun start(nowMillis: Long) = convert(session.start(nowMillis))
 
-    override fun feed(data: ByteArray, offset: Int, length: Int) = convert(session.feed(data, offset, length))
+    override fun feed(data: ByteArray, offset: Int, length: Int, nowMillis: Long) =
+        convert(session.feed(data, offset, length, nowMillis))
 
     override fun onTick(nowMillis: Long) = convert(session.onTick(nowMillis))
 

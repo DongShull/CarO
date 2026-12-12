@@ -123,7 +123,7 @@ internal class FakeNearby(private val calls: MutableList<String>) : NearbyLayer 
         return listOf(NearbyOutput.Send("connect-id".bytes()))
     }
 
-    override fun feed(data: ByteArray, offset: Int, length: Int): List<NearbyOutput> {
+    override fun feed(data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<NearbyOutput> {
         val text = data.text(offset, length)
         calls += "nearby.feed($text)"
         return onFeed(text)

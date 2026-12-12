@@ -324,6 +324,101 @@ class NearbySessionTest {
     }
 
     @Test
+    fun pendingSocketsDistinguishTagAndProtocolWithinSameBusinessId() {
+        val s = handshaken(FixedSecureRandom(connectIdBytes, Vectors.SEED_A, Vectors.SEED_B, Vectors.SEED_C, Vectors.SEED_F))
+        val first = assertIs<NearbyEvent.SocketRequested>(
+            s.feed(phoneEncrypted(4, socketRequest(20, "DMSDP", 1), Vectors.SEED_D)).single(),
+        )
+        // 同 businessId、不同标签与不同协议掩码不会被静默吞掉，各自独立上抛并应答。
+        val diffTag = assertIs<NearbyEvent.SocketRequested>(
+            s.feed(phoneEncrypted(4, socketRequest(20, "DMSDP_AUX", 1), Vectors.SEED_E)).single(),
+        )
+        val diffProtocol = assertIs<NearbyEvent.SocketRequested>(
+            s.feed(phoneEncrypted(4, socketRequest(20, "DMSDP", 3), Vectors.SEED_G)).single(),
+        )
+        assertEquals("DMSDP", first.tag)
+        assertEquals("DMSDP_AUX", diffTag.tag)
+        assertEquals(3, diffProtocol.protocol)
+
+        assertEquals(1, sends(s.acceptSocket(first, 40001)).size)
+        assertEquals(1, sends(s.rejectSocket(diffTag)).size)
+    }
+
+    @Test
+    fun pendingSocketCanOnlyBeAnsweredOnceAndUnknownRequestIsIgnored() {
+        val s = handshaken(FixedSecureRandom(connectIdBytes, Vectors.SEED_A, Vectors.SEED_B, Vectors.SEED_C, Vectors.SEED_F))
+        val pending = assertIs<NearbyEvent.SocketRequested>(
+            s.feed(phoneEncrypted(4, socketRequest(19, "hicarAuth", 1), Vectors.SEED_D)).single(),
+        )
+        assertEquals(1, sends(s.acceptSocket(pending, 40001)).size)
+        // 同一请求重复 accept / reject 绝不发第二条端口应答。
+        assertTrue(s.acceptSocket(pending, 40002).isEmpty())
+        assertTrue(s.rejectSocket(pending).isEmpty())
+
+        // 未登记的伪造请求也不发出应答。
+        val forged = NearbyEvent.SocketRequested(4, 6, 20, "DMSDP".toByteArray(), 1, null)
+        assertTrue(s.acceptSocket(forged, 40003).isEmpty())
+        assertTrue(s.rejectSocket(forged).isEmpty())
+
+        // reject 之后同样不能再 accept。
+        val second = assertIs<NearbyEvent.SocketRequested>(
+            s.feed(phoneEncrypted(4, socketRequest(20, "DMSDP", 1), Vectors.SEED_E)).single(),
+        )
+        assertEquals(1, sends(s.rejectSocket(second)).size)
+        assertTrue(s.acceptSocket(second, 40004).isEmpty())
+    }
+
+    @Test
+    fun pendingSocketExpiresAndRejectsPeerWithoutBlockingFutureRequests() {
+        val s = handshaken(FixedSecureRandom(connectIdBytes, Vectors.SEED_A, Vectors.SEED_B, Vectors.SEED_C))
+        val reqBytes = socketRequest(20, "DMSDP", 1)
+        val pending = assertIs<NearbyEvent.SocketRequested>(
+            s.feed(phoneEncrypted(4, reqBytes, Vectors.SEED_D), nowMillis = 1_000).single(),
+        )
+        val expectedDue = 1_000L + NearbySession.PENDING_SOCKET_TIMEOUT_MILLIS
+        assertEquals(expectedDue, s.nextTickAtMillis)
+
+        // 重复重传被合并且不续命过期时间。
+        assertTrue(s.feed(phoneEncrypted(4, reqBytes, Vectors.SEED_E), nowMillis = 50_000).isEmpty())
+        assertEquals(expectedDue, s.nextTickAtMillis)
+
+        // 未到期前 onTick 不触发。
+        assertTrue(s.onTick(expectedDue - 1).isEmpty())
+
+        // 到期后自动回拒绝并释放 pending 占位。
+        val expired = s.onTick(expectedDue)
+        assertEquals(listOf("Send", "SocketRequestRejected"), kinds(expired))
+        val (_, payload) = open((expired[0] as NearbyAction.Send).frame)
+        val resp = SocketMessages.parseResponse(Tlv.parseAll(payload).single().value)
+        assertEquals(listOf(1, 0, 6, 20, 0), listOf(resp.status, resp.port, resp.channel, resp.businessId, resp.protocol))
+        assertNull(s.nextTickAtMillis)
+
+        // 已过期请求的迟到 accept 不发包；新到同请求可以正常接收。
+        assertTrue(s.acceptSocket(pending, 40002).isEmpty())
+        val retry = assertIs<NearbyEvent.SocketRequested>(
+            s.feed(phoneEncrypted(4, reqBytes, Vectors.SEED_F), nowMillis = expectedDue + 1).single(),
+        )
+        assertEquals(expectedDue + 1 + NearbySession.PENDING_SOCKET_TIMEOUT_MILLIS, s.nextTickAtMillis)
+        assertEquals(20, retry.businessId)
+    }
+
+    @Test
+    fun fullPendingSocketQueueRejectsOverflowRequestExplicitly() {
+        val random = FixedSecureRandom(connectIdBytes, Vectors.SEED_A, Vectors.SEED_B, Vectors.SEED_C)
+        val s = handshaken(random)
+        for (i in 0 until NearbySession.MAX_PENDING_SOCKETS) {
+            val out = s.feed(phoneEncrypted(4, socketRequest(100 + i, "svc-$i", 1), Vectors.SEED_D), nowMillis = 100)
+            assertIs<NearbyEvent.SocketRequested>(out.single())
+        }
+        val overflow = s.feed(phoneEncrypted(4, socketRequest(999, "overflow", 1), Vectors.SEED_E), nowMillis = 100)
+        assertEquals(listOf("Send", "SocketRequestRejected"), kinds(overflow))
+        val (_, payload) = open((overflow[0] as NearbyAction.Send).frame)
+        val resp = SocketMessages.parseResponse(Tlv.parseAll(payload).single().value)
+        assertEquals(listOf(1, 0, 999), listOf(resp.status, resp.port, resp.businessId))
+        assertEquals("overflow", String(resp.tag))
+    }
+
+    @Test
     fun malformedSocketLayerFrameHasNoPartialEffect() {
         val s = handshaken(FixedSecureRandom(connectIdBytes, Vectors.SEED_A, Vectors.SEED_B))
         val good = socketRequest(19, "hicarAuth", 1)

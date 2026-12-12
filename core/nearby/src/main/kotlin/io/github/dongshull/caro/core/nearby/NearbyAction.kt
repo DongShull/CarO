@@ -49,7 +49,8 @@ sealed class NearbyEvent : NearbyAction {
      * 对端请求车机为某项业务新开一条 TCP。调用方决定接受还是拒绝：
      * 接受时先开好监听，再用 [NearbySession.acceptSocket] 把端口回给手机；
      * 拒绝用 [NearbySession.rejectSocket]。可以晚一些再回，例如等认证完成后再回 DMSDP 的请求。
-     * 手机可能为同一业务重复发请求：等待应答时合并为一个事件；监听仍开着时，后续事件回同一个端口。
+     * 手机可能为同一请求（通道、业务号、标签、协议、UUID 均相同）重复发请求：等待应答时合并为一个事件；
+     * 每条待应答请求只允许应答一次，超期未应答由会话自动拒绝并释放；监听仍开着时，后续新事件回同一个端口。
      *
      * 只有能用 TCP、而且握手已完成的请求才会走到这里；其余的会话自己回拒绝，见 [SocketRequestRejected]。
      * 蓝牙控制通道上协议 0 的请求（要车机开 RFCOMM 子通道）也会走到这里，用 [NearbySession.acceptRfcommSocket] 回应。
@@ -66,19 +67,19 @@ sealed class NearbyEvent : NearbyAction {
         val protocol: Int,
         uuid: ByteArray?,
     ) : NearbyEvent() {
-        private val uuidBytes = uuid?.copyOf()
+        internal val rawUuid = uuid?.copyOf()
 
         /** 业务标签，例如认证是 `hicarAuth`。 */
         val tag: String = String(rawTag, Charsets.UTF_8)
 
         /** 请求末尾可选的 uuid；没有时为 null。 */
-        val uuid: ByteArray? get() = uuidBytes?.copyOf()
+        val uuid: ByteArray? get() = rawUuid?.copyOf()
 
         override fun toString(): String =
             "SocketRequested(外层类型=$outerType, 通道=$channel, 业务=$businessId, 标签=$tag, 协议=$protocol)"
     }
 
-    /** 会话按协议规则自动回了拒绝的建 socket 请求（握手还没完成，对端要的协议里没有 TCP，或 RFCOMM 请求的 uuid 不对）。 */
+    /** 会话按协议规则自动回了拒绝的建 socket 请求（握手还没完成、参数不合法、待应答队列满或等待应答超时）。 */
     class SocketRequestRejected internal constructor(
         val channel: Int,
         val businessId: Int,

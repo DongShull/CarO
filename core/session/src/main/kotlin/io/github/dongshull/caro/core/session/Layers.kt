@@ -57,7 +57,7 @@ internal sealed class NearbyOutput {
 internal interface NearbyLayer {
     val nextTickAtMillis: Long?
     fun start(nowMillis: Long): List<NearbyOutput>
-    fun feed(data: ByteArray, offset: Int, length: Int): List<NearbyOutput>
+    fun feed(data: ByteArray, offset: Int, length: Int, nowMillis: Long = 0L): List<NearbyOutput>
     fun onTick(nowMillis: Long): List<NearbyOutput>
     fun accept(request: NearbyOutput.SocketRequest, port: Int): List<NearbyOutput>
     fun reject(request: NearbyOutput.SocketRequest): List<NearbyOutput>
@@ -200,7 +200,8 @@ internal class NearbyAdapter(private val session: NearbySession) : NearbyLayer {
 
     override fun start(nowMillis: Long) = convert(session.start(nowMillis))
 
-    override fun feed(data: ByteArray, offset: Int, length: Int) = convert(session.feed(data, offset, length))
+    override fun feed(data: ByteArray, offset: Int, length: Int, nowMillis: Long) =
+        convert(session.feed(data, offset, length, nowMillis))
 
     override fun onTick(nowMillis: Long) = convert(session.onTick(nowMillis))
 
