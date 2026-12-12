@@ -10,6 +10,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -19,6 +20,7 @@ import io.github.dongshull.caro.AppIntents
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.platform.log.Log
+import java.util.concurrent.Executors
 
 /**
  * 无线投屏的前台服务：有连接期间（等扫码、连接、投屏）留在前台，切到后台也不断。连接本身由 [WirelessController] 调度，
@@ -34,6 +36,8 @@ class WirelessService : Service() {
     private var lastStartId = 0
     private var leaving = false
     private var lastNotification: Content? = null
+    // 生命周期和通知状态由主线程维护，锁的获取、释放和停止请求按入队顺序在后台执行。
+    private val serviceWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "CarO-WirelessService") }
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -52,7 +56,11 @@ class WirelessService : Service() {
         leaving = false
         // 用 startForegroundService 起的服务必须尽快进前台，哪怕马上就要退出。
         if (!enterForeground()) return START_NOT_STICKY
-        if (!controller.wantsForeground) leave()
+        if (controller.wantsForeground) {
+            serviceWorker.execute { acquireLocks() }
+        } else {
+            leave()
+        }
         return START_NOT_STICKY
     }
 
@@ -64,8 +72,9 @@ class WirelessService : Service() {
     }
 
     override fun onDestroy() {
-        releaseLocks()
         controller.removeHostListener(listener)
+        serviceWorker.execute { releaseLocks() }
+        serviceWorker.shutdown()
         if (inForeground) controller.serviceInForeground = false
         if (!leaving) controller.onServiceDestroyed()
         (application as? CaroApp)?.restoreBydYieldOnExit("无线投屏服务销毁")
@@ -79,13 +88,11 @@ class WirelessService : Service() {
             inForeground = true
             controller.serviceInForeground = true
             lastNotification = content
-            acquireLocks()
             true
         } catch (e: RuntimeException) {
             Log.e(TAG, "进不了前台", e)
             controller.onServiceStartFailed("${e.javaClass.simpleName}：${e.message}")
-            leaving = true
-            stopSelf(lastStartId)
+            leave()
             false
         }
     }
@@ -111,15 +118,16 @@ class WirelessService : Service() {
     }
 
     private fun leave() {
-        if (leaving) return
+        if (leaving || lastStartId == 0) return
         leaving = true
-        releaseLocks()
-        if (inForeground) {
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            inForeground = false
-            controller.serviceInForeground = false
+        inForeground = false
+        controller.serviceInForeground = false
+        val startId = lastStartId
+        serviceWorker.execute {
+            releaseLocks()
+            // 系统只会停止匹配最新 startId 的服务，并在停止时一并移除前台通知。
+            measureCleanup("stopSelf") { stopSelf(startId) }
         }
-        stopSelf(lastStartId)
     }
 
     @Suppress("DEPRECATION")
@@ -157,15 +165,23 @@ class WirelessService : Service() {
     }
 
     private fun releaseLocks() {
-        try {
+        measureCleanup("WifiLock.release") {
             if (wifiLock?.isHeld == true) wifiLock?.release()
-        } catch (e: RuntimeException) {
-            // 忽略。
         }
-        try {
+        measureCleanup("WakeLock.release") {
             if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+    }
+
+    private inline fun measureCleanup(operation: String, block: () -> Unit) {
+        val start = SystemClock.elapsedRealtime()
+        try {
+            block()
         } catch (e: RuntimeException) {
-            // 忽略。
+            Log.w(TAG, "无线服务收尾 $operation 失败：${e.message}")
+        } finally {
+            val elapsed = SystemClock.elapsedRealtime() - start
+            if (elapsed >= 50) Log.w(TAG, "无线服务收尾 $operation 耗时 ${elapsed}ms")
         }
     }
 
