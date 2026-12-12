@@ -182,7 +182,7 @@ internal object LogRecorder {
     }
 
     private fun logcatLoop() {
-        runCatching { saveCrashBuffer() }
+        appContext?.packageName?.let { packageName -> runCatching { saveCrashBuffer(packageName) } }
         val backoff = LogcatBackoff()
         var tailOnly = false
         var lastLogcatLine: String? = null
@@ -422,11 +422,13 @@ internal object LogRecorder {
     }
 
     /** 系统崩溃缓冲里本应用的记录（普通应用只读得到自己的）存进 [CRASH]。 */
-    private fun saveCrashBuffer() {
+    private fun saveCrashBuffer(packageName: String) {
         val d = ensureDir() ?: return
         val out = StringBuilder()
         try {
-            val process = ProcessBuilder("logcat", "-d", "-b", "crash", "-v", "threadtime").redirectErrorStream(true).start()
+            val process = ProcessBuilder(
+                "logcat", "-d", "-t", "1200", "-b", "crash", "-v", "threadtime",
+            ).redirectErrorStream(true).start()
             try {
                 BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8)).use { reader ->
                     while (true) {
@@ -440,7 +442,17 @@ internal object LogRecorder {
         } catch (e: IOException) {
             return
         }
-        val text = out.toString().trim()
+        val lines = out.lineSequence().toList()
+        val processLine = Regex("""^Process: ([^,]+), PID: (\d+)""")
+        val crashLine = Regex("""^\d{2}-\d{2}\s+\S+\s+(\d+)\s+\d+\s+[A-Z]\s+AndroidRuntime\s*:\s?(.*)$""")
+        val appPids = lines.mapNotNull { line ->
+            val message = crashLine.matchEntire(line)?.groupValues?.get(2) ?: return@mapNotNull null
+            val match = processLine.find(message) ?: return@mapNotNull null
+            val name = match.groupValues[1]
+            match.groupValues[2].takeIf { name == packageName || name.startsWith("$packageName:") }
+        }.toSet()
+        val text = lines.filter { line -> crashLine.matchEntire(line)?.groupValues?.get(1) in appPids }
+            .joinToString("\n", transform = DiagnosticsLogPipeline::redactSensitive)
         val file = File(d, CRASH)
         if (text.isEmpty() || text.startsWith("logcat:")) {
             file.delete()
