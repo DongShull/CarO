@@ -122,12 +122,26 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         }
         val availableProtocols = availableProtocolIds()
         val paired = runCatching { adapter.bondedDevices.orEmpty() }.getOrDefault(emptySet())
-        val refreshedOnline = LinkedHashSet<String>()
+        val pairedMacs = HashSet<String>(paired.size)
+        var anyKnown = false
         val result = paired.mapNotNull { device ->
             val mac = MultiDeviceLogic.normalizeMac(device.address) ?: return@mapNotNull null
+            pairedMacs += mac
             val name = runCatching { device.name }.getOrNull()?.trim().orEmpty().ifEmpty { mac }
-            val connected = isBluetoothDeviceConnected(device)
-            if (connected) refreshedOnline += mac
+            val queried = queryBluetoothDeviceConnected(device)
+            val connected = when (queried) {
+                true -> {
+                    anyKnown = true
+                    connectedBtSet += mac
+                    true
+                }
+                false -> {
+                    anyKnown = true
+                    connectedBtSet -= mac
+                    false
+                }
+                null -> mac in connectedBtSet
+            }
             PairedBluetoothCandidate(
                 address = mac,
                 name = name,
@@ -135,8 +149,9 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
                 suggestedProtocolId = MultiDeviceLogic.guessProtocolId(name, availableProtocols),
             )
         }.sortedWith(compareByDescending<PairedBluetoothCandidate> { it.connected }.thenBy { it.name })
-        connectedBtSet.clear()
-        connectedBtSet.addAll(refreshedOnline)
+        if (anyKnown) {
+            connectedBtSet.retainAll(pairedMacs)
+        }
         syncState()
         return result
     }
@@ -842,10 +857,10 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         val paired = runCatching { adapter.bondedDevices.orEmpty() }.getOrDefault(emptySet())
         for (dev in paired) {
             val mac = MultiDeviceLogic.normalizeMac(dev.address) ?: continue
-            if (isBluetoothDeviceConnected(dev)) {
-                connectedBtSet += mac
-            } else {
-                connectedBtSet -= mac
+            when (queryBluetoothDeviceConnected(dev)) {
+                true -> connectedBtSet += mac
+                false -> connectedBtSet -= mac
+                null -> Unit // 隐藏接口不可用时未知状态不误当断开，保留 ACL 广播维护的在线记录
             }
         }
     }
@@ -861,10 +876,15 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         return runCatching { adapter.getRemoteDevice(mac)?.name }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
     }
 
-    private fun isBluetoothDeviceConnected(device: BluetoothDevice): Boolean = runCatching {
+    /** 三态查询经典蓝牙连接状态：true=已连、false=未连、null=隐藏 API 不可用/未知。 */
+    private fun queryBluetoothDeviceConnected(device: BluetoothDevice): Boolean? = try {
         val method = device.javaClass.getMethod("isConnected")
-        method.invoke(device) as? Boolean ?: false
-    }.getOrDefault(false)
+        method.invoke(device) as? Boolean
+    } catch (_: ReflectiveOperationException) {
+        null
+    } catch (_: RuntimeException) {
+        null
+    }
 
     private fun publishTryingState() {
         val target = currentTarget ?: return
