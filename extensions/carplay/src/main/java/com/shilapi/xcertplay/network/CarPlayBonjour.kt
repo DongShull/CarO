@@ -13,14 +13,13 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
-import java.io.InputStream
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -150,10 +149,10 @@ class CarPlayBonjour(
             .getSystemService(Context.NSD_SERVICE) as? NsdManager
             ?: throw IOException("Android NSD service is unavailable")
     }
-    private val services = LinkedBlockingQueue<NsdServiceInfo>()
-    private val interfaceServices = LinkedBlockingQueue<Pair<CarPlayBonjourEndpoint, InetAddress>>()
-    private val discoveryEvents = LinkedBlockingQueue<CarPlayBonjourEvent.Discovery>(32)
-    private val seenServices = ConcurrentHashMap.newKeySet<String>()
+    private val services = LinkedBlockingQueue<NsdServiceInfo>(SERVICE_QUEUE_CAPACITY)
+    private val interfaceServices = LinkedBlockingQueue<Pair<CarPlayBonjourEndpoint, InetAddress>>(SERVICE_QUEUE_CAPACITY)
+    private val discoveryEvents = LinkedBlockingQueue<CarPlayBonjourEvent.Discovery>(DISCOVERY_EVENT_CAPACITY)
+    private val seenServices = LinkedHashSet<String>()
     private val lifecycleLock = Any()
     private val localAdvertisedAddress = advertisedHostAddress()
     private val advertisedAddresses = (listOfNotNull(localAdvertisedAddress) + additionalAddresses).distinct()
@@ -186,6 +185,21 @@ class CarPlayBonjour(
     private var activeSocket: Socket? = null
     private val interfaceMdns = mutableListOf<JmDNS>()
 
+    private fun enqueueService(key: String, offer: () -> Boolean) = synchronized(seenServices) {
+        if (closed || key in seenServices || !offer()) return@synchronized
+        if (seenServices.size == SEEN_SERVICE_CAPACITY) {
+            val oldest = seenServices.iterator()
+            oldest.next()
+            oldest.remove()
+        }
+        seenServices.add(key)
+        Unit
+    }
+
+    private fun forgetService(key: String) {
+        synchronized(seenServices) { seenServices.remove(key) }
+    }
+
     private val interfaceListener = object : ServiceListener {
         override fun serviceAdded(event: ServiceEvent) {
             if (!closed) {
@@ -195,7 +209,7 @@ class CarPlayBonjour(
         }
 
         override fun serviceRemoved(event: ServiceEvent) {
-            seenServices.remove("${event.name}|${event.dns.inetAddress is Inet4Address}")
+            forgetService("${event.name}|${event.dns.inetAddress is Inet4Address}")
         }
 
         override fun serviceResolved(event: ServiceEvent) {
@@ -215,12 +229,11 @@ class CarPlayBonjour(
                 return
             }
             // A failed probe on one family must not suppress the other family's endpoint.
-            if (!seenServices.add("${event.name}|${address is Inet4Address}")) return
             val endpoint = CarPlayBonjourEndpoint(
                 event.name, address.hostAddress ?: return, info.port,
                 info.getPropertyString("id"),
             )
-            interfaceServices.offer(endpoint to address)
+            enqueueService("${event.name}|${address is Inet4Address}") { interfaceServices.offer(endpoint to address) }
         }
     }
 
@@ -256,14 +269,13 @@ class CarPlayBonjour(
             val name = serviceInfo.serviceName ?: return
             val type = serviceInfo.serviceType ?: CARPLAY_CONTROL_SERVICE_TYPE
             val key = "$type|$name"
-            if (!seenServices.add(key)) return
-            services.offer(serviceInfo)
+            enqueueService(key) { services.offer(serviceInfo) }
         }
 
         override fun onServiceLost(serviceInfo: NsdServiceInfo) {
             val name = serviceInfo.serviceName ?: return
             val type = serviceInfo.serviceType ?: CARPLAY_CONTROL_SERVICE_TYPE
-            seenServices.remove("$type|$name")
+            forgetService("$type|$name")
         }
     }
 
@@ -350,8 +362,11 @@ class CarPlayBonjour(
             }
             activeSocket?.let { socket -> runCatching { socket.close() } }
             activeSocket = null
-            services.clear()
-            interfaceServices.clear()
+            synchronized(seenServices) {
+                services.clear()
+                interfaceServices.clear()
+                seenServices.clear()
+            }
             discoveryEvents.clear()
             dnsToClose = interfaceMdns.toList()
             interfaceMdns.clear()
@@ -403,7 +418,7 @@ class CarPlayBonjour(
         while (!closed) {
             if (useInterfaceMdns) {
                 try {
-                    while (true) emit(discoveryEvents.poll() ?: break)
+                    for (index in 0 until DISCOVERY_EVENT_CAPACITY) emit(discoveryEvents.poll() ?: break)
                     val (endpoint, address) = interfaceServices.poll(
                         WORKER_POLL_MILLIS, TimeUnit.MILLISECONDS,
                     ) ?: continue
@@ -565,6 +580,7 @@ class CarPlayBonjour(
     }
 
     private fun probeOnce(address: InetAddress, port: Int, attempt: Int): String {
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PROBE_TIMEOUT_MILLIS)
         val socket = Socket()
         var stage = CarPlayBonjourEvent.ProbeProgress.Stage.CONNECTING
         synchronized(lifecycleLock) {
@@ -574,10 +590,12 @@ class CarPlayBonjour(
         try {
             emit(CarPlayBonjourEvent.ProbeProgress(CarPlayBonjourEvent.ProbeProgress.Stage.CONNECTING, attempt, address is Inet6Address))
             sourceAddressFor(address)?.let { socket.bind(InetSocketAddress(it, 0)) }
-            socket.connect(InetSocketAddress(address, port), CONNECT_TIMEOUT_MILLIS)
+            socket.connect(
+                InetSocketAddress(address, port),
+                minOf(CONNECT_TIMEOUT_MILLIS, remainingProbeMillis(deadlineNanos)),
+            )
             stage = CarPlayBonjourEvent.ProbeProgress.Stage.TCP_CONNECTED
             emit(CarPlayBonjourEvent.ProbeProgress(CarPlayBonjourEvent.ProbeProgress.Stage.TCP_CONNECTED, attempt, address is Inet6Address))
-            socket.soTimeout = READ_TIMEOUT_MILLIS
             val host = address.hostAddress
                 ?: throw IOException("AirPlay control service has no host address")
             val request = CarPlayBonjourProtocol.connectProbeRequest(
@@ -591,7 +609,7 @@ class CarPlayBonjour(
             output.flush()
             stage = CarPlayBonjourEvent.ProbeProgress.Stage.REQUEST_SENT
             emit(CarPlayBonjourEvent.ProbeProgress(CarPlayBonjourEvent.ProbeProgress.Stage.REQUEST_SENT, attempt, address is Inet6Address))
-            return readStatusLine(socket.getInputStream())
+            return readBonjourStatusLine(socket, deadlineNanos)
                 ?: throw IOException("AirPlay control probe returned no status line")
         } catch (error: IOException) {
             if (!closed) emit(CarPlayBonjourEvent.ProbeFailed(stage, attempt, error))
@@ -602,20 +620,6 @@ class CarPlayBonjour(
             }
             runCatching { socket.close() }
         }
-    }
-
-    /** Reads up to the first newline. Fails when the host sends more than [MAX_STATUS_LINE_BYTES] without one. */
-    private fun readStatusLine(input: InputStream): String? {
-        val line = ByteArrayOutputStream()
-        val buffered = BufferedInputStream(input)
-        while (true) {
-            val next = buffered.read()
-            if (next < 0) return if (line.size() == 0) null else line.toString(StandardCharsets.US_ASCII.name())
-            if (next == '\n'.code) break
-            if (line.size() >= MAX_STATUS_LINE_BYTES) throw IOException("AirPlay control probe status line over $MAX_STATUS_LINE_BYTES bytes")
-            line.write(next)
-        }
-        return line.toString(StandardCharsets.US_ASCII.name()).removeSuffix("\r")
     }
 
     private fun sourceAddressFor(target: InetAddress): InetAddress? =
@@ -672,9 +676,45 @@ class CarPlayBonjour(
         const val MAX_PROBE_ATTEMPTS = 7
         const val PROBE_RETRY_DELAY_MILLIS = 1_500L
         const val CONNECT_TIMEOUT_MILLIS = 3_000
-        const val READ_TIMEOUT_MILLIS = 3_000
-        const val MAX_STATUS_LINE_BYTES = 8 * 1024
+        const val PROBE_TIMEOUT_MILLIS = 6_000L
+        const val SERVICE_QUEUE_CAPACITY = 16
+        const val DISCOVERY_EVENT_CAPACITY = 32
+        const val SEEN_SERVICE_CAPACITY = 64
         const val JOIN_TIMEOUT_MILLIS = 2_000L
         const val FAILURE_NONE = -1
     }
+}
+
+private const val MAX_STATUS_LINE_BYTES = 8 * 1024
+private const val PROBE_READ_TIMEOUT_MILLIS = 3_000
+
+private fun remainingProbeMillis(deadlineNanos: Long, nowNanos: Long = System.nanoTime()): Int {
+    val remainingNanos = deadlineNanos - nowNanos
+    if (remainingNanos <= 0) throw SocketTimeoutException("AirPlay control probe deadline exceeded")
+    return (TimeUnit.NANOSECONDS.toMillis(remainingNanos) + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+}
+
+internal fun readBonjourStatusLine(
+    socket: Socket,
+    deadlineNanos: Long,
+    nanoTime: () -> Long = System::nanoTime,
+): String? {
+    val line = ByteArrayOutputStream()
+    val buffered = BufferedInputStream(socket.getInputStream())
+    var readTimeoutMillis = 0
+    while (true) {
+        val timeoutMillis = minOf(PROBE_READ_TIMEOUT_MILLIS, remainingProbeMillis(deadlineNanos, nanoTime()))
+        if (timeoutMillis != readTimeoutMillis) {
+            socket.soTimeout = timeoutMillis
+            readTimeoutMillis = timeoutMillis
+        }
+        val next = buffered.read()
+        if (next < 0) return if (line.size() == 0) null else line.toString(StandardCharsets.US_ASCII.name())
+        if (next == '\n'.code) break
+        if (line.size() >= MAX_STATUS_LINE_BYTES) {
+            throw IOException("AirPlay control probe status line over $MAX_STATUS_LINE_BYTES bytes")
+        }
+        line.write(next)
+    }
+    return line.toString(StandardCharsets.US_ASCII.name()).removeSuffix("\r")
 }
