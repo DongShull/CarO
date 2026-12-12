@@ -23,6 +23,17 @@ class CallMicGainTest {
     }
 
     @Test
+    fun gainFallsGraduallySoSpeechOnsetsAreNotSwallowed() {
+        val gain = CallMicGain(agcEnabled = false, aecEnabled = true)
+        // 安静人声连续多块，增益爬到上限。
+        repeat(80) { gain.apply(ShortArray(960) { 800 }, 960) }
+        assertEquals(2.5, gain.gain, 0.001)
+        // 句间停顿：只降一小步，而不是瞬间掉回 1。
+        gain.apply(ShortArray(960), 960)
+        assertTrue(gain.gain > 2.4, "停顿一块后增益=${gain.gain}，不应瞬间归 1")
+    }
+
+    @Test
     fun measurementsDistinguishNegativeRailFromBipolarClipping() {
         val levels = MicPcmLevels()
         levels.add(shortArrayOf(Short.MIN_VALUE, Short.MIN_VALUE), 2)

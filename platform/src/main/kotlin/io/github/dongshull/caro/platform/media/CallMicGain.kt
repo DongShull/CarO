@@ -8,12 +8,19 @@ internal class CallMicGain(agcEnabled: Boolean, aecEnabled: Boolean) {
     private val levels = MicPcmLevels()
     private var currentGain = 1.0
 
+    internal val gain: Double get() = currentGain
+
     fun apply(samples: ShortArray, frames: Int) {
         levels.reset()
         if (!levels.add(samples, frames)) return
         val desired = gainFor(levels.peak, levels.rms, maxGain)
-        // 增益下降立即执行，恢复与补偿在多个 20ms 块上逐步完成。
-        currentGain = minOf(desired, currentGain + 0.04)
+        // 上升与下降都限速：下降若瞬时归 1，句间停顿后下一句首字会被吞、听感忽大忽小；
+        // 真正的瞬态峰值由下方 coerceIn(-PEAK_LIMIT, PEAK_LIMIT) 兜底。
+        currentGain = if (desired < currentGain) {
+            maxOf(desired, currentGain - GAIN_FALL_STEP)
+        } else {
+            minOf(desired, currentGain + GAIN_RISE_STEP)
+        }
         for (index in 0 until frames) {
             samples[index] = (samples[index] * currentGain).roundToInt()
                 .coerceIn(-PEAK_LIMIT, PEAK_LIMIT).toShort()
@@ -24,6 +31,8 @@ internal class CallMicGain(agcEnabled: Boolean, aecEnabled: Boolean) {
         private const val PEAK_LIMIT = 23_170 // 约 -3 dBFS
         private const val TARGET_RMS = 3_277.0 // 约 -20 dBFS
         private const val NOISE_FLOOR = 165.0 // 约 -46 dBFS
+        private const val GAIN_RISE_STEP = 0.04
+        private const val GAIN_FALL_STEP = 0.02
 
         internal fun gainFor(peak: Int, rms: Double, maxGain: Double): Double {
             if (peak == 0) return 1.0
