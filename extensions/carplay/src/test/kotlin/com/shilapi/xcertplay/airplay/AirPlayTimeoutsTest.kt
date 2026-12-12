@@ -6,6 +6,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -217,7 +218,7 @@ class AirPlayTimeoutsTest {
         val ended = CountDownLatch(1)
         val (ctrlClient, ctrlServer) = loopbackSocketPair()
         val session = newVerifiedSession(ctrlServer, onEnded = { ended.countDown() }).apply {
-            eventWriteTimeoutMillis = 250L
+            eventWriteTimeoutMillis = 10_000L
         }
         try {
             val setupBody = BplistCodec.encode(mapOf("deviceID" to "AA:BB:CC:DD:EE:FF"))
@@ -265,26 +266,18 @@ class AirPlayTimeoutsTest {
                 val decoded = BplistCodec.decode(receivedRequest.body) as Map<*, *>
                 assertEquals("ping", decoded["type"])
 
-                // Stop reading from eventClient and flood large commands; caller must NEVER block.
-                val bigPayload = ByteArray(128 * 1024) { 0x33 }
-                var dropped = false
-                val callStart = System.nanoTime()
-                for (i in 0 until 80) {
-                    val singleStart = System.nanoTime()
-                    val ok = session.sendCommand(mapOf("type" to "flood", "data" to bigPayload))
-                    val singleMillis = (System.nanoTime() - singleStart) / 1_000_000L
-                    assertTrue("sendCommand must stay non-blocking, took ${singleMillis}ms", singleMillis < 500L)
-                    if (!ok) {
-                        dropped = true
-                        break
-                    }
+                // Leave the peer unread. The caller must finish before the write watchdog can
+                // release a stalled TCP write. Give CI time to serialize and enqueue the flood.
+                val flood = FutureTask {
+                    val command = mapOf("type" to "flood", "data" to ByteArray(128 * 1024) { 0x33 })
+                    (0 until 80).any { !session.sendCommand(command) }
                 }
-                val totalCallMillis = (System.nanoTime() - callStart) / 1_000_000L
-                assertTrue("flood enqueue loop must return quickly, took ${totalCallMillis}ms", totalCallMillis < 2_000L)
-                assertTrue("bounded queue should shed load when peer stops reading", dropped)
+                Thread(flood, "event-command-caller").apply { isDaemon = true; start() }
+                assertTrue("bounded queue should shed load when peer stops reading", flood.get(5, TimeUnit.SECONDS))
+                assertFalse("caller must finish while the stalled event channel is still open", session.isClosed)
 
-                // Watchdog must close the stalled event socket and end the session cleanly.
-                assertTrue("stalled event write should time out and end session", ended.await(5, TimeUnit.SECONDS))
+                // The peer stays unread until the watchdog closes the socket and ends the session.
+                assertTrue("stalled event write should time out and end session", ended.await(15, TimeUnit.SECONDS))
                 assertTrue(session.isClosed)
             }
         } finally {

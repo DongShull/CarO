@@ -1,13 +1,17 @@
 package com.shilapi.xcertplay.adb
 
 import java.io.Closeable
+import java.io.EOFException
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -45,7 +49,7 @@ class LocalAdbTest {
     }
 
     @Test fun shellRejectsOutputExceedingLimitAndClosesSocket() {
-        val peerClosed = AtomicBoolean(false)
+        val peerClosed = CountDownLatch(1)
         FakeAdbd { socket ->
             acceptCnxn(socket)
             val open = AdbPacket.read(socket.getInputStream())
@@ -53,25 +57,44 @@ class LocalAdbTest {
             val remote = 88
             writePacket(socket, AdbPacket(AdbPacket.OKAY, remote, local, ByteArray(0)))
             val chunk = ByteArray(64 * 1024) { 'A'.code.toByte() }
-            try {
-                // 17 * 64 KiB > 1 MiB (MAX_SHELL_OUTPUT_BYTES).
-                repeat(17) {
-                    writePacket(socket, AdbPacket(AdbPacket.WRTE, remote, local, chunk))
-                    AdbPacket.read(socket.getInputStream())
-                }
-            } catch (_: Exception) {
-                peerClosed.set(true)
+            val packet = AdbPacket(AdbPacket.WRTE, remote, local, chunk)
+            repeat(16) {
+                writePacket(socket, packet)
+                assertEquals(AdbPacket.OKAY, AdbPacket.read(socket.getInputStream()).command)
+            }
+
+            // The client must accept exactly 1 MiB, then close on the next chunk.
+            writePacket(socket, packet)
+            val reply = try {
+                AdbPacket.read(socket.getInputStream())
+            } catch (_: EOFException) {
+                null
+            } catch (_: SocketException) {
+                null // TCP may report the close as a reset.
+            }
+            if (reply == null) {
+                peerClosed.countDown()
+            } else {
+                // An ACK means the limit was missed. Complete the command so a later
+                // shell timeout cannot be mistaken for rejection of oversized output.
+                assertEquals(AdbPacket.OKAY, reply.command)
+                writePacket(socket, AdbPacket(AdbPacket.CLSE, remote, local, ByteArray(0)))
+                assertEquals(AdbPacket.CLSE, AdbPacket.read(socket.getInputStream()).command)
             }
         }.use { server ->
             LocalAdb(keyPair, "127.0.0.1", server.port).use { adb ->
                 assertEquals(LocalAdb.Access.READY, adb.connect(mayAsk = false))
-                assertNull(adb.shell("cat /dev/zero", 3_000))
+                // The output limit must stop the command before the shell deadline can close it.
+                val command = FutureTask { adb.shell("cat /dev/zero", 30_000) }
+                Thread(command, "oversized-adb-shell").apply { isDaemon = true; start() }
+                assertNull(command.get(5, TimeUnit.SECONDS))
+                assertTrue("oversized shell output should close the ADB socket", peerClosed.await(5, TimeUnit.SECONDS))
             }
         }
-        assertTrue("oversized shell output should close the ADB socket", peerClosed.get())
     }
 
     @Test fun shellEnforcesTotalDeadlineAgainstContinuousDrip() {
+        val firstChunkAcknowledged = CountDownLatch(1)
         FakeAdbd { socket ->
             acceptCnxn(socket)
             val open = AdbPacket.read(socket.getInputStream())
@@ -79,22 +102,24 @@ class LocalAdbTest {
             val remote = 99
             writePacket(socket, AdbPacket(AdbPacket.OKAY, remote, local, ByteArray(0)))
             try {
-                repeat(100) {
+                // Each gap is comfortably inside the read timeout, but finishing the
+                // whole stream takes over three seconds. A per-read timeout alone
+                // would let the command complete successfully.
+                repeat(80) {
                     writePacket(socket, AdbPacket(AdbPacket.WRTE, remote, local, byteArrayOf('x'.code.toByte())))
-                    AdbPacket.read(socket.getInputStream())
+                    assertEquals(AdbPacket.OKAY, AdbPacket.read(socket.getInputStream()).command)
+                    firstChunkAcknowledged.countDown()
                     Thread.sleep(40)
                 }
-            } catch (_: Exception) {
-                // expected when client closes on total deadline
+                writePacket(socket, AdbPacket(AdbPacket.CLSE, remote, local, ByteArray(0)))
+            } catch (_: IOException) {
+                // Expected when the client closes on the total deadline.
             }
         }.use { server ->
             LocalAdb(keyPair, "127.0.0.1", server.port).use { adb ->
                 assertEquals(LocalAdb.Access.READY, adb.connect(mayAsk = false))
-                val startedNs = System.nanoTime()
-                val result = adb.shell("drip", readTimeoutMillis = 250)
-                val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
-                assertNull("dripping shell command should abort at total deadline", result)
-                assertTrue("shell should terminate near 250ms deadline, took ${elapsedMs}ms", elapsedMs < 1_500L)
+                assertNull("dripping shell command should abort before peer completion", adb.shell("drip", 1_000))
+                assertTrue("shell must have consumed output before timing out", firstChunkAcknowledged.await(5, TimeUnit.SECONDS))
             }
         }
     }

@@ -1,5 +1,7 @@
 package io.github.dongshull.caro.platform.media
 
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -80,15 +82,21 @@ class AudioPlaybackLogicTest {
         producer.start()
         assertNotNull(queue.take(5_000), "等到了生产者的数据")
         producer.join()
-        val closer = Thread {
-            Thread.sleep(50)
+        val take = FutureTask { queue.take(30_000) }
+        val consumer = Thread(take, "test-audio-consumer").apply { isDaemon = true; start() }
+        try {
+            val readyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (consumer.state != Thread.State.TIMED_WAITING && consumer.isAlive && System.nanoTime() < readyDeadline) {
+                Thread.sleep(5)
+            }
+            assertEquals(Thread.State.TIMED_WAITING, consumer.state, "关闭前应有消费者正在等待")
             queue.close()
+            // 等待上限远短于 take 自身的超时，漏发唤醒信号会导致测试失败。
+            assertNull(take.get(5, TimeUnit.SECONDS), "关闭会唤醒等待")
+        } finally {
+            take.cancel(true)
+            consumer.join(1_000)
         }
-        closer.start()
-        val started = System.nanoTime()
-        assertNull(queue.take(5_000))
-        assertTrue(System.nanoTime() - started < 4_000_000_000L, "关闭会唤醒等待")
-        closer.join()
         assertEquals(0, queue.offer(chunk(1), 1), "关闭后不再收")
         assertEquals(0, queue.bufferedFrames)
     }

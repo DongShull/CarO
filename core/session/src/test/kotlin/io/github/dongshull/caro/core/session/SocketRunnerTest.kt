@@ -10,6 +10,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
@@ -389,10 +390,11 @@ class SocketRunnerTest {
         session.onStop = { emptyList() }
         val runner = runner(session, SocketRunner.Options(threadName = prefix, stopGraceMillis = 300))
         Socket("127.0.0.1", port.get()).use { client ->
-            val began = System.nanoTime()
-            runner.close()
+            val close = FutureTask { runner.close() }
+            Thread(close, "test-runner-close").apply { isDaemon = true; start() }
+            // The session never ends on its own. Close must return while the peer stays connected.
+            close.get(5, TimeUnit.SECONDS)
             assertTrue(runner.isTerminated)
-            assertTrue(System.nanoTime() - began < TimeUnit.SECONDS.toNanos(3))
             client.soTimeout = 5_000
             val read = try {
                 client.getInputStream().read()

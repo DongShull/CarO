@@ -100,14 +100,12 @@ class AuthPromptCancellationTest {
     fun cancellingDuringPollWaitWakesUpImmediatelyWithoutInterruptingThread() {
         val cancellation = AuthPromptCancellation()
         val gen1 = cancellation.nextGenerationAndCancel()
-        val waitingStarted = CountDownLatch(1)
         val waitResult = AtomicBoolean(true)
         val threadInterruptedAfterWait = AtomicBoolean(true)
         val done = CountDownLatch(1)
 
         val worker = Thread {
-            waitingStarted.countDown()
-            waitResult.set(cancellation.awaitPollInterval(gen1, 10_000L))
+            waitResult.set(cancellation.awaitPollInterval(gen1, 30_000L))
             threadInterruptedAfterWait.set(Thread.currentThread().isInterrupted)
             done.countDown()
         }.apply {
@@ -115,18 +113,22 @@ class AuthPromptCancellationTest {
             start()
         }
 
-        assertTrue(waitingStarted.await(2, TimeUnit.SECONDS))
-        // 留短暂时间让工作线程进入条件等待，然后发起新代次取消
-        Thread.sleep(30L)
-        val startNs = System.nanoTime()
-        cancellation.nextGenerationAndCancel()
+        try {
+            val readyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (worker.state != Thread.State.TIMED_WAITING && worker.isAlive && System.nanoTime() < readyDeadline) {
+                Thread.sleep(5)
+            }
+            assertTrue(worker.state == Thread.State.TIMED_WAITING, "取消前工作线程应已进入轮询等待")
+            cancellation.nextGenerationAndCancel()
 
-        assertTrue(done.await(2, TimeUnit.SECONDS), "取消应立即唤醒轮询等待")
-        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
-        assertTrue(elapsedMs < 1_500L, "唤醒应远快于 10 秒轮询间隔，实际耗时 ${elapsedMs}ms")
-        assertFalse(waitResult.get(), "被新代次取消的等待应返回 false")
-        assertFalse(threadInterruptedAfterWait.get(), "取消不应依赖或残留线程中断标志")
-        worker.join(1_000L)
+            // 轮询本身还要等 30 秒。五秒仅用于检测取消有没有唤醒等待。
+            assertTrue(done.await(5, TimeUnit.SECONDS), "取消应在轮询到期前唤醒等待")
+            assertFalse(waitResult.get(), "被新代次取消的等待应返回 false")
+            assertFalse(threadInterruptedAfterWait.get(), "取消不应依赖或残留线程中断标志")
+        } finally {
+            if (done.count != 0L) worker.interrupt()
+            worker.join(1_000L)
+        }
     }
 
     @Test

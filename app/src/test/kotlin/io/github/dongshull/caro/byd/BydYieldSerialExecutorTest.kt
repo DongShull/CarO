@@ -2,6 +2,7 @@ package io.github.dongshull.caro.byd
 
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -57,41 +58,45 @@ class BydYieldSerialExecutorTest {
         // 先用一个在途任务占住唯一工作线程。
         executor.executeNormal {
             blockerEntered.countDown()
-            releaseBlocker.await(3_000, TimeUnit.MILLISECONDS)
+            releaseBlocker.await()
             events.add("blocker-done")
         }
-        assertTrue(blockerEntered.await(2_000, TimeUnit.MILLISECONDS))
+        try {
+            assertTrue(blockerEntered.await(2_000, TimeUnit.MILLISECONDS))
 
-        // 投屏认证入队一个停用任务（记录旧 epoch）。
-        val capturedEpoch = executor.disableEpoch
-        executor.executeNormal {
-            if (executor.disableEpoch != capturedEpoch) {
-                events.add("stale-disable-cancelled")
-            } else {
-                disabled.add("com.autonavi.amapauto")
-                events.add("stale-disable-ran")
+            // 投屏认证入队一个停用任务（记录旧 epoch）。
+            val capturedEpoch = executor.disableEpoch
+            executor.executeNormal {
+                if (executor.disableEpoch != capturedEpoch) {
+                    events.add("stale-disable-cancelled")
+                } else {
+                    disabled.add("com.autonavi.amapauto")
+                    events.add("stale-disable-ran")
+                }
+                allDone.countDown()
             }
-            allDone.countDown()
-        }
 
-        // 紧接着应用退出：递增 epoch 并提交高优先级退出恢复（必须非阻塞立刻返回）。
-        val startNs = System.nanoTime()
-        executor.invalidatePendingDisables()
-        executor.executePriority {
-            disabled.remove("com.autonavi.amapauto")
-            events.add("exit-restore")
-            allDone.countDown()
-        }
-        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
-        assertTrue(elapsedMs < 100L, "退出恢复必须 fire-and-forget，不能阻塞调用线程（实际 ${elapsedMs}ms）")
+            // 退出恢复的提交必须在唯一工作线程仍被占用时返回。
+            val submitExit = FutureTask {
+                executor.invalidatePendingDisables()
+                executor.executePriority {
+                    disabled.remove("com.autonavi.amapauto")
+                    events.add("exit-restore")
+                    allDone.countDown()
+                }
+            }
+            Thread(submitExit, "test-byd-submit-exit").apply { isDaemon = true; start() }
+            submitExit.get(5, TimeUnit.SECONDS)
 
-        // 提交一个尾部标记任务确保前面全部执行完。
-        executor.executeNormal {
-            events.add("tail")
-            allDone.countDown()
-        }
+            // 提交一个尾部标记任务确保前面全部执行完。
+            executor.executeNormal {
+                events.add("tail")
+                allDone.countDown()
+            }
 
-        releaseBlocker.countDown()
+        } finally {
+            releaseBlocker.countDown()
+        }
         assertTrue(allDone.await(3_000, TimeUnit.MILLISECONDS))
 
         assertEquals(
