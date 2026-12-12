@@ -523,7 +523,7 @@ class HiSightReceiverTest {
         assertEquals(listOf(HiSightOutput.PlayAccepted), s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 4\r\n\r\n")))
 
         repeat(19) { index ->
-            phone.read(s.requestBitrate(5_000_000 + index * 100_000, 2000L + index))
+            phone.read(s.requestBitrate(5_000_000 + index * 100_000, 2000L + index * 250L))
         }
         for (cseq in 8..23) {
             assertTrue(s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: $cseq\r\n\r\n")).isEmpty())
