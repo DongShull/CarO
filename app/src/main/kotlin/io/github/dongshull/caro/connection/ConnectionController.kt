@@ -738,7 +738,7 @@ class ConnectionController(context: Context) {
                 calibration == io.github.dongshull.caro.platform.device.DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS -> 30
                 else -> current.bitrateController.fpsCap
             }
-            val reduceResolution = profile.manualTierOverride == null && current.bitrateController.reduceResolution
+            val reduceResolution = automatic && current.bitrateController.reduceResolution
             val formatTarget = current.videoBenchmarkPlan.targetFormat
             if (formatTarget != null) {
                 val fps = minOf(formatTarget.fps, fpsCap ?: formatTarget.fps)
