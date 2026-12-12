@@ -285,10 +285,17 @@ class MainActivity : ComponentActivity() {
             if (down && volumeDirection != null && isAnyProjectionActive()) {
                 val route = AudioOutput.activeSoundingRoute
                 AudioOutput.notifyUserVolumeKey(route)
-                if (route == AudioRoute.CALL || AudioOutput.isCallActiveForVolumeKey()) {
+                val callActive = AudioOutput.isCallActiveForVolumeKey()
+                if (route == AudioRoute.CALL || route == AudioRoute.RINGTONE || callActive) {
+                    // 铃声态调到 STREAM_RING；已接通/通话音频调到 STREAM_VOICE_CALL。
+                    val stream = if (route == AudioRoute.RINGTONE && !callActive) {
+                        AudioManager.STREAM_RING
+                    } else {
+                        AudioManager.STREAM_VOICE_CALL
+                    }
                     val audio = getSystemService(AudioManager::class.java)
                     if (audio != null && runCatching {
-                            audio.adjustStreamVolume(AudioManager.STREAM_VOICE_CALL, volumeDirection, AudioManager.FLAG_SHOW_UI)
+                            audio.adjustStreamVolume(stream, volumeDirection, AudioManager.FLAG_SHOW_UI)
                         }.isSuccess
                     ) {
                         handledCallVolumeKeys += event.keyCode
