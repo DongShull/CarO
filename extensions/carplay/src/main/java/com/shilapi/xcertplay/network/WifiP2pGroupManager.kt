@@ -119,6 +119,8 @@ class WifiP2pGroupManager(
             check(startAttempt == null && !created) {
                 "A Wi-Fi P2P group is already starting or active"
             }
+            observedCreatedName = null
+            requestedName = null
             startAttempt = attempt
         }
 
@@ -229,26 +231,32 @@ class WifiP2pGroupManager(
                     if (config != null && !ownership.edit().putString("owned_ssid", credentials.ssid).commit()) {
                         throw IOException("Could not record Wi-Fi P2P group ownership")
                     }
-                    val request = CreateRequest()
-                    // Keep the requested SSID from the value we supplied. Some Android 10
-                    // vendor frameworks omit WifiP2pConfig.getNetworkName(), even though they
-                    // support the API 29 Builder methods used above. Reading config.networkName
-                    // therefore throws NoSuchMethodError on those devices.
-                    requestedName = if (config == null) null else credentials.ssid
-                    synchronized(stateLock) {
-                        ensureStartActiveLocked(attempt)
-                        attempt.request = request
-                    }
                     diagnostic("Wi-Fi P2P create mode=${selection.mode} frequencyMHz=${selection.frequencyMHz ?: "auto"}")
                     // The API 29 overload with null config uses system-generated credentials
                     // without requesting a persistent group, unlike the older two-argument API.
                     val usingRemembered = preferred?.request == selection
                     if (usingRemembered) synchronized(stateLock) { rememberedAttempt = preferred }
                     try {
-                        if (legacyChannels) {
-                            p2pManager.createGroup(p2pChannel, createActionListener(attempt, request))
-                        } else {
-                            p2pManager.createGroup(p2pChannel, config, createActionListener(attempt, request))
+                        val request = CreateRequest()
+                        // Keep the requested SSID from the value we supplied. Some Android 10
+                        // vendor frameworks omit WifiP2pConfig.getNetworkName(), even though they
+                        // support the API 29 Builder methods used above. Reading config.networkName
+                        // therefore throws NoSuchMethodError on those devices.
+                        requestedName = if (config == null) null else credentials.ssid
+                        synchronized(stateLock) {
+                            ensureStartActiveLocked(attempt)
+                            attempt.request = request
+                        }
+                        try {
+                            val listener = createActionListener(attempt, request)
+                            if (legacyChannels) {
+                                p2pManager.createGroup(p2pChannel, listener)
+                            } else {
+                                p2pManager.createGroup(p2pChannel, config, listener)
+                            }
+                        } catch (failure: Throwable) {
+                            synchronized(stateLock) { request.completed = true }
+                            throw failure
                         }
                         awaitGroupCreated(attempt, request, deadlineNanos, timeoutMillis)
                     } catch (failure: P2pCreateRejected) {
@@ -297,14 +305,14 @@ class WifiP2pGroupManager(
             }
             synchronized(stateLock) {
                 ensureStartActiveLocked(attempt)
-                created = true
-                startAttempt = null
                 // Manual experiments must not replace the proven automatic configuration.
                 pendingSuccess = if (!legacyChannels && preferredChannel == WifiP2pChannels.AUTO) {
                     {
                         configurationMemory.remember(creation, requireNotNull(group.frequencyMHz), stationFrequency)
                     }
                 } else null
+                created = true
+                startAttempt = null
             }
             return group
         } catch (failure: Throwable) {
@@ -325,36 +333,29 @@ class WifiP2pGroupManager(
     }
 
     override fun close() {
-        val attempt: StartAttempt?
         val activeChannel: WifiP2pManager.Channel?
         val activeThread: HandlerThread?
-        val removeGroup: Boolean
         synchronized(stateLock) {
             if (closed) return
             closed = true
-            if (!carPlayConfirmed) rememberedAttempt?.let {
-                if (configurationMemory.forget(it)) diagnostic("Wi-Fi P2P remembered cleared=session_unconfirmed")
-            }
-            pendingSuccess = null
-            attempt = startAttempt
+            val attempt = startAttempt
             attempt?.stopped = true
             stateLock.notifyAll()
-            activeChannel = channel ?: attempt?.channel
-            activeThread = callbackThread ?: attempt?.thread
-            removeGroup = created || attempt?.createSucceeded == true
+            if (!carPlayConfirmed) rememberedAttempt?.let {
+                runCatching {
+                    if (configurationMemory.forget(it)) diagnostic("Wi-Fi P2P remembered cleared=session_unconfirmed")
+                }
+            }
+            pendingSuccess = null
+            // The startup thread still owns any resources it is acquiring. It either tears
+            // them down or hands cleanup to the callback for an outstanding create request.
+            if (attempt != null) return
+            activeChannel = channel
+            activeThread = callbackThread
             channel = null
             callbackThread = null
-            startAttempt = null
         }
-
-        if (removeGroup && activeChannel != null) {
-            removeGroupBlocking(activeChannel)
-        }
-        synchronized(legacyChannelLock) {
-            if (activeChannel != null) releaseLegacyChannelRestriction(activeChannel)
-            activeChannel?.closeCompat()
-        }
-        activeThread?.quitSafely()
+        disposeGroupResources(activeChannel, activeThread, removeCreatedGroup = true)
     }
 
     private fun createChannelListener(
@@ -362,6 +363,9 @@ class WifiP2pGroupManager(
     ): WifiP2pManager.ChannelListener = object : WifiP2pManager.ChannelListener {
         override fun onChannelDisconnected() {
             failAttempt(attempt, IOException("Wi-Fi P2P channel disconnected"))
+            synchronized(stateLock) { attempt.request }?.let { request ->
+                completeCreate(attempt, request, succeeded = false)
+            }
         }
     }
 
@@ -370,32 +374,38 @@ class WifiP2pGroupManager(
         request: CreateRequest,
     ): WifiP2pManager.ActionListener = object : WifiP2pManager.ActionListener {
         override fun onSuccess() {
-            val activeChannel = attempt.channel
-            val removeDetachedGroup = synchronized(stateLock) {
-                if (request.completed) return
-                request.completed = true
-                attempt.createSucceeded = true
-                if (startAttempt === attempt && attempt.request === request && !attempt.stopped && !closed) {
-                    created = true
-                    stateLock.notifyAll()
-                    false
-                } else true
-            }
-            if (removeDetachedGroup && activeChannel != null) {
-                removeGroup(activeChannel, waitForCallback = false)
-            }
+            completeCreate(attempt, request, succeeded = true)
         }
 
         override fun onFailure(reason: Int) {
             val replyMillis = (System.nanoTime() - request.createdNanos) / NANOS_PER_MILLISECOND
-            synchronized(stateLock) {
-                if (request.completed || attempt.request !== request) return
-                request.completed = true
-                request.failure = P2pCreateRejected(reason,
-                    "Wi-Fi P2P createGroup failed: ${failureReason(reason)} (code=$reason)", replyMillis)
-                stateLock.notifyAll()
-            }
+            val failure = P2pCreateRejected(reason,
+                "Wi-Fi P2P createGroup failed: ${failureReason(reason)} (code=$reason)", replyMillis)
+            completeCreate(attempt, request, succeeded = false, failure = failure)
             diagnostic("Wi-Fi P2P create rejected code=$reason reason=${failureReason(reason)} replyMs=$replyMillis")
+        }
+    }
+
+    private fun completeCreate(
+        attempt: StartAttempt,
+        request: CreateRequest,
+        succeeded: Boolean,
+        failure: P2pCreateRejected? = null,
+    ) {
+        val finishDeferredCleanup = synchronized(stateLock) {
+            if (request.completed || attempt.request !== request) return
+            request.completed = true
+            request.failure = failure
+            attempt.createSucceeded = succeeded
+            stateLock.notifyAll()
+            attempt.cleanupDeferred
+        }
+        if (finishDeferredCleanup) {
+            // Removal and legacy channel compensation wait for callbacks on attempt.thread.
+            Thread({
+                runCatching { finishFailedStart(attempt) }
+                    .onFailure { Log.w(TAG, "Wi-Fi P2P deferred cleanup failed", it) }
+            }, "xcertplay-p2p-cleanup").start()
         }
     }
 
@@ -868,81 +878,116 @@ class WifiP2pGroupManager(
     }
 
     private fun cleanupFailedStart(attempt: StartAttempt) {
-        val failedChannel: WifiP2pManager.Channel?
-        val failedThread: HandlerThread?
-        val removeGroup: Boolean
         synchronized(stateLock) {
-            if (startAttempt === attempt) startAttempt = null
             attempt.stopped = true
             stateLock.notifyAll()
-            failedChannel = attempt.channel
-            failedThread = attempt.thread
-            removeGroup = attempt.createSucceeded
-            created = false
-            if (channel === failedChannel) channel = null
-            if (callbackThread === failedThread) callbackThread = null
+            if (attempt.request?.completed == false) {
+                attempt.cleanupDeferred = true
+                return
+            }
         }
+        finishFailedStart(attempt)
+    }
+
+    private fun finishFailedStart(attempt: StartAttempt) {
         try {
-            if (removeGroup && failedChannel != null) {
-                removeGroupBlocking(failedChannel)
+            disposeGroupResources(attempt.channel, attempt.thread, attempt.createSucceeded)
+        } finally {
+            synchronized(stateLock) {
+                if (startAttempt === attempt) {
+                    created = false
+                    channel = null
+                    callbackThread = null
+                    startAttempt = null
+                }
+            }
+        }
+    }
+
+    private fun disposeGroupResources(
+        channel: WifiP2pManager.Channel?,
+        thread: HandlerThread?,
+        removeCreatedGroup: Boolean,
+    ) {
+        // Cancellation often interrupts the startup worker. Keep the callback channel
+        // alive until the bounded removal and legacy compensation have completed.
+        val wasInterrupted = Thread.interrupted()
+        try {
+            if (removeCreatedGroup && channel != null) {
+                removeGroupBlocking(channel, allowUnobserved = true)
             }
         } finally {
             try {
                 synchronized(legacyChannelLock) {
                     try {
-                        if (failedChannel != null) releaseLegacyChannelRestriction(failedChannel)
+                        if (channel != null) releaseLegacyChannelRestriction(channel)
                     } finally {
-                        failedChannel?.closeCompat()
+                        channel?.closeCompat()
                     }
                 }
             } finally {
-                failedThread?.quitSafely()
+                try {
+                    thread?.quitSafely()
+                } finally {
+                    if (wasInterrupted) Thread.currentThread().interrupt()
+                }
             }
         }
     }
 
-    private fun removeGroupBlocking(channel: WifiP2pManager.Channel, expectedName: String? = observedCreatedName ?: requestedName) {
-        removeGroup(channel, waitForCallback = true, expectedName = expectedName)
-    }
-
-    private fun removeGroup(channel: WifiP2pManager.Channel, waitForCallback: Boolean,
-        expectedName: String? = observedCreatedName ?: requestedName) {
-        val latch = CountDownLatch(1)
+    private fun removeGroupBlocking(
+        channel: WifiP2pManager.Channel,
+        expectedName: String? = observedCreatedName ?: requestedName,
+        allowUnobserved: Boolean = false,
+    ) {
+        val deadline = deadlineAfter(REMOVE_GROUP_TIMEOUT_MILLIS)
         try {
-            p2pManager.requestGroupInfo(channel) { current ->
-                if (current == null) {
-                    latch.countDown()
-                    return@requestGroupInfo
+            do {
+                val reply = CountDownLatch(1)
+                val group = AtomicReference<WifiP2pGroup?>()
+                p2pManager.requestGroupInfo(channel) { current ->
+                    group.set(current)
+                    reply.countDown()
                 }
-                // Cleanup needs this attempt's exact identity. The reinstall namespace used at
-                // startup is broader and could also match a newer DiPlay session.
-                val ours = current.isGroupOwner && !expectedName.isNullOrBlank() &&
-                    current.networkName == expectedName
-                if (!ours) {
-                    diagnostic("Wi-Fi P2P cleanup skipped=another_app_owns_group")
-                    latch.countDown()
-                    return@requestGroupInfo
+                if (!await(reply, remainingNanos(deadline))) {
+                    Log.w(TAG, "Wi-Fi P2P cleanup group information timed out")
+                    return
                 }
-                p2pManager.removeGroup(channel, object : WifiP2pManager.ActionListener {
-                    override fun onSuccess() {
-                        latch.countDown()
+                val current = group.get()
+                if (current != null) {
+                    val name = current.networkName
+                    val expected = expectedName ?: observedCreatedName
+                    // Only successful create requests may discover a system-assigned identity
+                    // during cleanup. Reclaim and named groups still require an exact match.
+                    if (!P2pOwnership.canRemoveCreatedGroup(current.isGroupOwner, name, expected, allowUnobserved)) {
+                        diagnostic("Wi-Fi P2P cleanup skipped=another_app_owns_group")
+                        return
                     }
+                    if (expected == null) observedCreatedName = name
+                    val removed = CountDownLatch(1)
+                    p2pManager.removeGroup(channel, object : WifiP2pManager.ActionListener {
+                        override fun onSuccess() {
+                            removed.countDown()
+                        }
 
-                    override fun onFailure(reason: Int) {
-                        diagnostic("Wi-Fi P2P remove rejected code=$reason reason=${failureReason(reason)}")
-                        latch.countDown()
+                        override fun onFailure(reason: Int) {
+                            removed.countDown()
+                            diagnostic("Wi-Fi P2P remove rejected code=$reason reason=${failureReason(reason)}")
+                        }
+                    })
+                    if (!await(removed, TimeUnit.MILLISECONDS.toNanos(REMOVE_GROUP_TIMEOUT_MILLIS))) {
+                        Log.w(TAG, "Wi-Fi P2P removeGroup callback timed out")
                     }
-                })
-            }
-        } catch (failure: RuntimeException) {
-            Log.w(TAG, "Wi-Fi P2P removeGroup could not be issued", failure)
-            latch.countDown()
-        }
-        if (!waitForCallback) return
-        try {
-            latch.await(REMOVE_GROUP_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                    return
+                }
+                if (!allowUnobserved || remainingNanos(deadline) == 0L) return
+                // A successful create may be acknowledged before the group becomes visible.
+                TimeUnit.NANOSECONDS.sleep(minOf(remainingNanos(deadline), CLEANUP_POLL_NANOS))
+            } while (remainingNanos(deadline) > 0)
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
+        } catch (failure: Exception) {
+            Log.w(TAG, "Wi-Fi P2P removeGroup could not be completed", failure)
         }
     }
 
@@ -980,6 +1025,7 @@ class WifiP2pGroupManager(
         var channel: WifiP2pManager.Channel? = null
         var thread: HandlerThread? = null
         var createSucceeded = false
+        var cleanupDeferred = false
         var request: CreateRequest? = null
         var failure: IOException? = null
         var stopped = false
@@ -1000,6 +1046,7 @@ class WifiP2pGroupManager(
         const val TAG = "xcertplay-usb"
         const val NANOS_PER_MILLISECOND = 1_000_000L
         const val REMOVE_GROUP_TIMEOUT_MILLIS = 2_000L
+        val CLEANUP_POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(100)
         const val WIFI_RECOVERY_WAIT_MILLIS = 5_000L
         const val WIFI_RECOVERY_POLL_MILLIS = 250L
         const val UNKNOWN_CHANNEL = 0
