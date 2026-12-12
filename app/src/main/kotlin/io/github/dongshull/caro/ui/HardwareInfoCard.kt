@@ -43,9 +43,11 @@ private data class HardwareReadings(
     val memory: String? = null,
     val storage: String? = null,
     val wifi5G: Boolean? = null,
+    val wifiFrequencyMhz: Int? = null,
     val ip: String? = null,
     val mac: String? = null,
     val bluetooth: Boolean? = null,
+    val bluetoothName: String? = null,
 )
 
 @Composable
@@ -92,14 +94,20 @@ internal fun HardwareInfoCard(wired: ConnectionUiState, wireless: WirelessUiStat
         HardwareField(stringResource(R.string.hw_caro_storage), readings.storage)
         HardwareField(stringResource(R.string.hw_card_k_screen), screen)
         HardwareField(stringResource(R.string.hw_caro_projection), projection)
-        HardwareField("5 GHz", readings.wifi5G?.let {
+        val wifi = readings.wifiFrequencyMhz?.let { "$it MHz" }
+        val wifi5G = readings.wifi5G?.let {
             stringResource(if (it) R.string.hw_card_v_supported else R.string.hw_card_v_unsupported)
-        })
+        }
+        HardwareField("5 GHz", listOfNotNull(wifi5G, wifi).takeIf { it.isNotEmpty() }?.joinToString(" · "))
         HardwareField("IP", readings.ip)
-        HardwareField("MAC", readings.mac)
-        HardwareField(stringResource(R.string.hw_card_group_bt), readings.bluetooth?.let {
+        HardwareField("Wi-Fi MAC", readings.mac)
+        val bluetoothStatus = readings.bluetooth?.let {
             stringResource(if (it) R.string.hw_card_v_on else R.string.hw_card_v_off)
-        })
+        }
+        HardwareField(
+            stringResource(R.string.hw_card_group_bt),
+            listOfNotNull(bluetoothStatus, readings.bluetoothName).takeIf { it.isNotEmpty() }?.joinToString(" · "),
+        )
     }
 }
 
@@ -123,6 +131,8 @@ private fun readHardware(context: Context): HardwareReadings {
     }.getOrNull()
     val storage = runCatching { StatFs(Environment.getDataDirectory().absolutePath) }.getOrNull()
     val wifi = context.getSystemService(WifiManager::class.java)
+    val wifiInfo = runCatching { wifi?.connectionInfo }.getOrNull()
+    val bluetooth = runCatching { BluetoothStatus.adapter(context) }.getOrNull()
     val connectivity = context.getSystemService(ConnectivityManager::class.java)
     val ip = runCatching {
         if (connectivity == null) return@runCatching null
@@ -140,10 +150,12 @@ private fun readHardware(context: Context): HardwareReadings {
         memory = memory?.takeIf { it.totalMem > 0 }?.let { capacity(it.availMem, it.totalMem) },
         storage = storage?.let { capacity(it.availableBytes, it.totalBytes) },
         wifi5G = runCatching { wifi?.is5GHzBandSupported }.getOrNull(),
+        wifiFrequencyMhz = wifiInfo?.frequency?.takeIf { it > 0 },
         ip = ip,
-        mac = runCatching { wifi?.connectionInfo?.macAddress }.getOrNull()
+        mac = wifiInfo?.macAddress
             ?.takeUnless { it.isBlank() || it == "02:00:00:00:00:00" || it == "00:00:00:00:00:00" },
-        bluetooth = runCatching { BluetoothStatus.adapter(context)?.isEnabled }.getOrNull(),
+        bluetooth = runCatching { bluetooth?.isEnabled }.getOrNull(),
+        bluetoothName = runCatching { bluetooth?.name }.getOrNull()?.takeIf { it.isNotBlank() },
     )
 }
 
