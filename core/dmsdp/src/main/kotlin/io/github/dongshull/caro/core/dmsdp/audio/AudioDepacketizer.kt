@@ -153,6 +153,7 @@ internal class AudioDepacketizer(
             for (stats in lanes.values) {
                 stats.byteOrder = ByteOrderDetector(updated.channels)
                 stats.oddPcmNoted = false
+                stats.pcmTailLength = 0
             }
         }
     }
@@ -657,15 +658,45 @@ internal class AudioDepacketizer(
                 note("${AudioBus.laneLabel(lane)} ADTS 核心率 ${coreRate}Hz 与 ParaAudio ${stream.sampleRate}Hz 不同，以解码器输出格式播放")
             }
         }
+        if (stats != null && laneCodec == AudioCodec.PCM && stream.bitsPerSample == PCM_BITS) {
+            val frameBytes = stream.frameBytes
+            val prefix = if (stats.pcmPayloadType == rtp.payloadType &&
+                isNextSequence(stats.pcmSequence, rtp.sequence)
+            ) stats.pcmTailLength else 0
+            stats.pcmPayloadType = rtp.payloadType
+            stats.pcmSequence = rtp.sequence
+            val remainder = (prefix + length) % frameBytes
+            if (prefix > 0) {
+                val total = prefix + length
+                if (stats.pcmJoined.size < total) stats.pcmJoined = ByteArray(total)
+                stats.pcmTail.copyInto(stats.pcmJoined, endIndex = prefix)
+                payload.copyInto(stats.pcmJoined, prefix, from, from + length)
+                payload = stats.pcmJoined
+                from = 0
+                length = total
+            }
+            if (remainder > 0) {
+                if (stats.pcmTail.size < frameBytes - 1) stats.pcmTail = ByteArray(frameBytes - 1)
+                payload.copyInto(stats.pcmTail, startIndex = from + length - remainder, endIndex = from + length)
+                if (!stats.oddPcmNoted) {
+                    stats.oddPcmNoted = true
+                    note("${AudioBus.laneLabel(lane)} PCM 载荷不是整帧（${frameBytes} 字节）的倍数，保留 ${remainder} 字节等下一连续包")
+                }
+            }
+            stats.pcmTailLength = remainder
+            length -= remainder
+            if (length == 0) return
+        } else if (stats != null) {
+            stats.pcmTailLength = 0
+            if (laneCodec == AudioCodec.PCM && length % stream.frameBytes != 0 && !stats.oddPcmNoted) {
+                stats.oddPcmNoted = true
+                note("${AudioBus.laneLabel(lane)} PCM 载荷不是整帧（${stream.frameBytes} 字节）的倍数")
+            }
+        }
         val laneOrder = if (laneCodec == AudioCodec.PCM) {
             if (stats != null) {
                 if (stream.bitsPerSample == PCM_BITS && stats.byteOrder.offer(payload, from, length)) {
                     note("${AudioBus.laneLabel(lane)} PCM 字节序判断为${stats.byteOrder.order.label}")
-                }
-                val frameBytes = stream.frameBytes
-                if (length % frameBytes != 0 && !stats.oddPcmNoted) {
-                    stats.oddPcmNoted = true
-                    note("${AudioBus.laneLabel(lane)} PCM 载荷 $length 字节不是整帧（$frameBytes 字节）的倍数：播放时每包的尾巴会被丢掉，可能错位成噪声")
                 }
                 stats.byteOrder.order
             } else {
@@ -727,6 +758,7 @@ internal class AudioDepacketizer(
             if (updated.codec != previous.codec) {
                 stats.byteOrder = ByteOrderDetector(stream.channels)
                 stats.oddPcmNoted = false
+                stats.pcmTailLength = 0
             }
             stats.codec = updated.codec
             stats.payloadEncrypted = updated.payloadEncrypted
@@ -917,6 +949,11 @@ internal class AudioDepacketizer(
         var packets = 1L
         var keyChangeNoted = false
         var oddPcmNoted = false
+        var pcmTailLength = 0
+        var pcmSequence = -1
+        var pcmPayloadType = -1
+        var pcmTail = ByteArray(0)
+        var pcmJoined = ByteArray(0)
         var byteOrder = ByteOrderDetector(channels)
         var sampleCount = 0
         var adtsRateMismatchNoted = false
