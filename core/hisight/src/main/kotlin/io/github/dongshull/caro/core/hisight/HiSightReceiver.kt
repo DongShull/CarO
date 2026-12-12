@@ -70,6 +70,12 @@ class HiSightReceiver(
     private var advisoryEvictedUpTo = 0
     private val carryOver = ArrayList<HiSightOutput>()
     private var started = false
+    private var negotiationRevision = 0
+    private var capabilitiesQueried = false
+
+    /** 只随协商推进递增，保活与重复请求不刷新协商期限。 */
+    val negotiationProgress: Int get() = synchronized(controlLock) { negotiationRevision }
+
     private var cryptoReady = false
     private var optionsReceived = false
     private var contentTypeNoted = false
@@ -356,6 +362,7 @@ class HiSightReceiver(
             throw MalformedMessageException("手机应答不是空正文的 200")
         }
         when (pending.remove(message.cseq) ?: throw MalformedMessageException("手机应答的 CSeq 对不上待应答的请求")) {
+            ANNOUNCE, OPTIONS -> negotiationRevision++
             SETUP -> handleSetupResponse(message, out)
             PLAY -> {
                 playAccepted = true
@@ -402,6 +409,7 @@ class HiSightReceiver(
         if (!standard) out += HiSightOutput.Note("手机的加密选择不是标准的一行格式，已按宽松规则接受：${visible(text)}")
         out += sendControl(RtspTemplates.ok(message.cseq, date(wallClockMillis)))
         cryptoReady = true
+        negotiationRevision++
     }
 
     private fun handleOptions(message: RtspMessage, out: MutableList<HiSightOutput>, wallClockMillis: Long) {
@@ -418,12 +426,17 @@ class HiSightReceiver(
         out += sendControl(RtspTemplates.options(cseq, date))
         pending[cseq] = OPTIONS
         optionsReceived = true
+        negotiationRevision++
     }
 
     /** 能力查询；空正文的 GET 是手机的保活，同样回 200。 */
     private fun handleGetParameter(message: RtspMessage, out: MutableList<HiSightOutput>) {
         requireNegotiationReady(message, out)
         val body = capabilities.responseBody(message.body)
+        if (message.body.isNotEmpty() && !capabilitiesQueried) {
+            capabilitiesQueried = true
+            negotiationRevision++
+        }
         out += sendControl(RtspTemplates.getParameterOk(message.cseq, body))
     }
 
@@ -462,6 +475,7 @@ class HiSightReceiver(
             }
             // 能力选择的原文写进诊断日志：各家手机选法不一样，出错时要靠它对症（只有能力描述，长串照样隐去）。
             out += HiSightOutput.Note("手机的能力选择：${visible(String(message.body, Charsets.UTF_8), SELECTION_NOTE_MAX_CHARS)}")
+            if (capabilities.selection == null) negotiationRevision++
             for (note in capabilities.select(fields)) out += HiSightOutput.Note(note)
             out += sendControl(RtspTemplates.ok(message.cseq, date(wallClockMillis)))
             return
@@ -482,6 +496,7 @@ class HiSightReceiver(
         val cseq = nextCseq()
         out += sendControl(RtspTemplates.setup(cseq))
         pending[cseq] = SETUP
+        negotiationRevision++
     }
 
     private fun handleSetupResponse(message: RtspMessage, out: MutableList<HiSightOutput>) {

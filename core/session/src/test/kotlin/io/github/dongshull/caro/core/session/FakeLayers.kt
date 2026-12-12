@@ -268,6 +268,7 @@ internal class FakeDmsdp(private val calls: MutableList<String>) : DmsdpLayer {
  * `play-ok` 表示手机接受 PLAY；视频连接上收到的每段数据交出一帧 [unit]。
  */
 internal class FakeHiSight(private val calls: MutableList<String>) : HiSightLayer {
+    override var negotiationProgress = 0
     lateinit var sink: AccessUnitSink
     val unit: AccessUnit = Synthetic.accessUnit()
     private var videoConnected = false
@@ -353,6 +354,16 @@ internal class FakeHiSight(private val calls: MutableList<String>) : HiSightLaye
     override fun sendInput(input: HiSightInput): List<HiSightOutput> {
         calls += "hisight.sendInput"
         return listOf(HiSightOutput.Send(HiSightChannel.REMOTE_CONTROL, "input".bytes()))
+    }
+
+    override fun keepAlive(wallClockMillis: Long): List<HiSightOutput> {
+        calls += "hisight.keepAlive"
+        return listOf(HiSightOutput.Send(HiSightChannel.CONTROL, "KEEPALIVE".bytes()))
+    }
+
+    override fun requestRecovery(wallClockMillis: Long): List<HiSightOutput> {
+        calls += "hisight.requestRecovery"
+        return listOf(HiSightOutput.Send(HiSightChannel.CONTROL, "RECOVER".bytes()))
     }
 
     override fun shutdown(): List<HiSightOutput> {

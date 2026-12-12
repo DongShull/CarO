@@ -27,4 +27,13 @@ class ProjectionRecoveryTest {
         assertNull(ProjectionRecovery.delayAfter(true, 0, WirelessEndReason.LocalStop))
         assertNull(ProjectionRecovery.delayAfter(false, 1, WirelessEndReason.ReconnectFailed("配对", needsPairing = true)))
     }
+
+    @Test
+    fun recoversFromProjectionTimeoutBeforeFirstFrameAndCapsAtThreeAttempts() {
+        val timeout = WirelessEndReason.Wired(EndReason.ProjectionTimeout("等待首帧"))
+        assertEquals(2_000L, ProjectionRecovery.delayAfter(false, 0, timeout))
+        assertEquals(5_000L, ProjectionRecovery.delayAfter(false, 1, timeout))
+        assertEquals(10_000L, ProjectionRecovery.delayAfter(false, 2, timeout))
+        assertNull(ProjectionRecovery.delayAfter(false, 3, timeout))
+    }
 }

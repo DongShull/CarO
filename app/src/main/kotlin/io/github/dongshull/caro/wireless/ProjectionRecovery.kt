@@ -8,11 +8,12 @@ internal object ProjectionRecovery {
     private val delays = listOf(2_000L, 5_000L, 10_000L)
 
     fun delayAfter(projected: Boolean, recoveryAttempt: Int, reason: WirelessEndReason?): Long? {
-        if (!projected && recoveryAttempt == 0) return null
+        val projectionTimeout = (reason as? WirelessEndReason.Wired)?.reason is EndReason.ProjectionTimeout
+        if (!projected && recoveryAttempt == 0 && !projectionTimeout) return null
         val retryable = when (reason) {
             is WirelessEndReason.Wired -> when (val end = reason.reason) {
                 is EndReason.NetworkError, is EndReason.PeerClosed, is EndReason.KeepAliveTimeout,
-                EndReason.ControlHandshakeTimeout -> true
+                EndReason.ControlHandshakeTimeout, is EndReason.ProjectionTimeout -> true
                 is EndReason.ProjectionEnded -> end.reason == HiSightEndReason.VIDEO_CLOSED ||
                     end.reason == HiSightEndReason.CONTROL_CLOSED ||
                     end.reason == HiSightEndReason.REMOTE_CONTROL_CLOSED

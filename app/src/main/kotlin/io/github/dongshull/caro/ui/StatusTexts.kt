@@ -149,6 +149,6 @@ private fun sessionEndText(reason: EndReason): String = when (reason) {
         HiSightEndReason.REMOTE_CONTROL_CLOSED -> stringResource(R.string.end_projection_remote_closed)
     }
     is EndReason.ProtocolError, is EndReason.PeerClosed, is EndReason.NetworkError,
-    is EndReason.VideoSinkFailed, is EndReason.InternalError,
+    is EndReason.ProjectionTimeout, is EndReason.VideoSinkFailed, is EndReason.InternalError,
     -> reason.toString()
 }

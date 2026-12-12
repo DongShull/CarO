@@ -266,6 +266,11 @@ sealed class EndReason {
         override fun toString() = "设备会话保活超时（$mode）"
     }
 
+    /** 投屏协商某一步或首帧超时（对端停止推进或 PLAY 后未出首帧），触发上层恢复。 */
+    class ProjectionTimeout(val stage: String) : EndReason() {
+        override fun toString() = "投屏启动超时（$stage）"
+    }
+
     /** 投屏层结束了会话（手机要求结束、视频或回控连接被关等），整个连接随之结束。 */
     class ProjectionEnded(val reason: HiSightEndReason) : EndReason() {
         override fun toString() = "投屏结束（$reason）"

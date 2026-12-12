@@ -18,6 +18,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -695,5 +696,103 @@ class ReceiverSessionTest {
         }
         d.data(SessionChannel.HISIGHT_CONTROL, "x")
         assertTrue("hisight.shutdown" !in d.layers.calls)
+    }
+
+    @Test
+    fun hiSightNegotiationStepsAndTotalCapHaveTimeouts() {
+        // 1. HISIGHT_CONTROL 建连挂住：10 秒后超时收尾。
+        val connectHang = Driver()
+        connectHang.toDeviceReady()
+        connectHang.data(SessionChannel.DMSDP_CONTROL, "display")
+        assertEquals(connectHang.now + 10_000L, connectHang.session.nextTickAtMillis)
+        assertEquals(emptyList(), connectHang.tick(connectHang.now + 9_999L))
+        val connectOut = connectHang.tick(connectHang.now + 10_000L)
+        assertEquals("event Ended(投屏启动超时（连接投屏控制通道）)", connectOut.endReason())
+
+        // 2. 控制协商持续回包但迟迟不完成 SETUP/PLAY：受 30 秒总超时上限兜底。
+        val negoLoop = Driver()
+        negoLoop.toProjection()
+        negoLoop.layers.hisight.onFeedControl = {
+            if (it.startsWith("step")) negoLoop.layers.hisight.negotiationProgress++
+            listOf(HiSightOutput.Send(HiSightChannel.CONTROL, "ok".bytes()))
+        }
+        val startAt = negoLoop.now
+        assertEquals(startAt + 10_000L, negoLoop.session.nextTickAtMillis)
+        negoLoop.now = startAt + 5_000L
+        negoLoop.data(SessionChannel.HISIGHT_CONTROL, "keepalive")
+        assertEquals(startAt + 10_000L, negoLoop.session.nextTickAtMillis)
+        negoLoop.now = startAt + 9_000L
+        negoLoop.data(SessionChannel.HISIGHT_CONTROL, "step1")
+        assertEquals(startAt + 19_000L, negoLoop.session.nextTickAtMillis)
+        negoLoop.now = startAt + 18_000L
+        negoLoop.data(SessionChannel.HISIGHT_CONTROL, "step2")
+        assertEquals(startAt + 28_000L, negoLoop.session.nextTickAtMillis)
+        negoLoop.now = startAt + 25_000L
+        negoLoop.data(SessionChannel.HISIGHT_CONTROL, "step3")
+        // 单步 +10s 会到 35s，应被总超时 30s 截断。
+        assertEquals(startAt + 30_000L, negoLoop.session.nextTickAtMillis)
+        assertEquals(emptyList(), negoLoop.tick(startAt + 29_999L))
+        assertEquals("event Ended(投屏启动超时（投屏控制协商）)", negoLoop.tick(startAt + 30_000L).endReason())
+
+        // 3. VIDEO 建连超时。
+        val videoHang = Driver()
+        videoHang.toProjection()
+        videoHang.data(SessionChannel.HISIGHT_CONTROL, "setup")
+        assertEquals(videoHang.now + 10_000L, videoHang.session.nextTickAtMillis)
+        assertEquals("event Ended(投屏启动超时（连接视频通道）)", videoHang.tick(videoHang.now + 10_000L).endReason())
+
+        // 4. REMOTE_CONTROL 建连超时。
+        val remoteHang = Driver()
+        remoteHang.toProjection()
+        remoteHang.data(SessionChannel.HISIGHT_CONTROL, "setup")
+        remoteHang.connected(SessionChannel.VIDEO)
+        assertEquals(remoteHang.now + 10_000L, remoteHang.session.nextTickAtMillis)
+        assertEquals("event Ended(投屏启动超时（连接回控通道）)", remoteHang.tick(remoteHang.now + 10_000L).endReason())
+
+        // 5. PLAY 发出后无 200 OK 应答超时。
+        val playHang = Driver()
+        playHang.toProjection()
+        playHang.data(SessionChannel.HISIGHT_CONTROL, "setup")
+        playHang.connected(SessionChannel.VIDEO)
+        playHang.connected(SessionChannel.REMOTE_CONTROL)
+        assertEquals(playHang.now + 10_000L, playHang.session.nextTickAtMillis)
+        assertEquals("event Ended(投屏启动超时（等待投屏 PLAY 应答）)", playHang.tick(playHang.now + 10_000L).endReason())
+    }
+
+    @Test
+    fun hiSightFirstFrameRunsRecoveryThenTimesOutWhenNoFrameArrives() {
+        val d = Driver()
+        d.toPlaying()
+        val playAt = d.now
+        // PLAY 后先在 3.5s / 7.0s / 10.5s 主动发 3 次关键帧恢复，12s 仍未出首帧则超时结束并走上层恢复。
+        assertEquals(playAt + 3_500L, d.session.nextTickAtMillis)
+        assertEquals(listOf("write HISIGHT_CONTROL RECOVER"), d.tick(playAt + 3_500L))
+        assertEquals(playAt + 7_000L, d.session.nextTickAtMillis)
+        assertEquals(listOf("write HISIGHT_CONTROL RECOVER"), d.tick(playAt + 7_000L))
+        assertEquals(playAt + 10_500L, d.session.nextTickAtMillis)
+        assertEquals(listOf("write HISIGHT_CONTROL RECOVER"), d.tick(playAt + 10_500L))
+        assertEquals(playAt + 12_000L, d.session.nextTickAtMillis)
+        assertEquals(emptyList(), d.tick(playAt + 11_999L))
+        val out = d.tick(playAt + 12_000L)
+        assertEquals("write HISIGHT_CONTROL TEARDOWN", out.first())
+        assertEquals("event Ended(投屏启动超时（等待首帧）)", out.endReason())
+        assertEquals(3, d.layers.calls.count { it == "hisight.requestRecovery" })
+    }
+
+    @Test
+    fun firstFrameArrivalClearsFirstFrameDeadlineAndPreservesSilentKeepAlive() {
+        val d = Driver()
+        d.toPlaying()
+        val playAt = d.now
+        d.now = playAt + 4_000L
+        assertEquals(listOf("event VideoStarted(1280x720@30)"), d.data(SessionChannel.VIDEO, "frame"))
+        // 首帧到达后，不再触发 12s 首帧超时；长时间静默仍走 3 次恢复 + 15s 低频保活（兼容静止画面）。
+        val frameAt = d.now
+        assertEquals(listOf("write HISIGHT_CONTROL RECOVER"), d.tick(frameAt + 3_500L))
+        assertEquals(listOf("write HISIGHT_CONTROL RECOVER"), d.tick(frameAt + 7_000L))
+        assertEquals(listOf("write HISIGHT_CONTROL RECOVER"), d.tick(frameAt + 10_500L))
+        assertEquals(emptyList(), d.tick(frameAt + 12_000L))
+        assertEquals(listOf("write HISIGHT_CONTROL KEEPALIVE"), d.tick(frameAt + 25_500L))
+        assertFalse(d.session.isEnded)
     }
 }

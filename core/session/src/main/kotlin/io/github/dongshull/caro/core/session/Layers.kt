@@ -107,6 +107,7 @@ internal interface DmsdpLayer {
 }
 
 internal interface HiSightLayer {
+    val negotiationProgress: Int get() = 0
     fun start(): List<HiSightOutput>
     fun feedControl(data: ByteArray, offset: Int, length: Int, wallClockMillis: Long): List<HiSightOutput>
     fun onControlClosed(): List<HiSightOutput>
@@ -173,6 +174,7 @@ internal class ProductionLayers(
     override fun hisight(sessionKey: ByteArray, sink: AccessUnitSink): HiSightLayer {
         val receiver = HiSightReceiver(sessionKey, config.hisightConfig(), config.random, sink, config.timeZone)
         return object : HiSightLayer {
+            override val negotiationProgress: Int get() = receiver.negotiationProgress
             override fun start() = receiver.start()
             override fun feedControl(data: ByteArray, offset: Int, length: Int, wallClockMillis: Long) =
                 receiver.feedControl(data, offset, length, wallClockMillis)
