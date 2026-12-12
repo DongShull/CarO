@@ -12,8 +12,9 @@ import kotlinx.serialization.json.longOrNull
 
 /**
  * 版本检查与下载纯逻辑（JVM 可单测）：
- * - 三级兜底链路：GitHub 原始直连 → https://ghfast.top 代理加速 → Gitee 国内纯安装包镜像兜底；
- * - 支持 GitHub Releases JSON / Atom 与 Gitee `latest.json` 清单解析，以及 SHA-256 完整性校验。
+ * - 线上主链路只查 Gitee `latest.json`，稳定/测试双渠道按分支区分；
+ * - GitHub Releases JSON / Atom 与 ghfast 代理解析为历史兼容代码，仅供旧单测/迁移参考，主链路不再调用；
+ * - 支持 Gitee 清单字段解析与 SHA-256 完整性校验。
  */
 internal object AppUpdateLogic {
     const val REPO_OWNER = "DongShull"

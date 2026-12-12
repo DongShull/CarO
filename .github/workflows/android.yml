@@ -327,7 +327,7 @@ jobs:
               :app:lintDebug
             )
             if [[ ",$ENABLED_EXTENSIONS," == *",carplay,"* ]]; then
-              TASKS+=(:extensions:carplay:testDebugUnitTest)
+              TASKS+=(:extensions:carplay:testDebugUnitTest :extensions:carplay:lintDebug)
             fi
           fi
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
