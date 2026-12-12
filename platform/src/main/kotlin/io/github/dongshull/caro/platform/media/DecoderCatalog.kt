@@ -21,7 +21,7 @@ internal object DecoderCatalog {
         val maxOperatingRate: Int = 0,
     )
 
-    private class Entry(val info: MediaCodecInfo, val capabilities: MediaCodecInfo.CodecCapabilities)
+    private class Entry(val info: MediaCodecInfo, val capabilities: MediaCodecInfo.CodecCapabilities?)
 
     /** 解码器清单第一次查要几十毫秒，查一次缓存起来（运行中不会变）。 */
     private val decoders: List<Entry> by lazy {
@@ -38,8 +38,9 @@ internal object DecoderCatalog {
             if (info.name.lowercase(Locale.ROOT).endsWith(".secure")) return@mapNotNull null
             val capabilities = try {
                 info.getCapabilitiesForType(MIME)
-            } catch (e: IllegalArgumentException) {
-                return@mapNotNull null
+            } catch (e: RuntimeException) {
+                // 有些 ROM 声明 AVC 却无法返回能力表。保留候选，靠实际配置结果判断。
+                null
             }
             Entry(info, capabilities)
         }
@@ -52,12 +53,12 @@ internal object DecoderCatalog {
     fun candidates(width: Int, height: Int): List<Candidate> = decoders
         .map { entry ->
             val sizeSupported = try {
-                entry.capabilities.videoCapabilities?.isSizeSupported(width, height) ?: false
+                entry.capabilities?.videoCapabilities?.isSizeSupported(width, height) ?: false
             } catch (e: RuntimeException) {
                 false
             }
             val maxOperatingRate = try {
-                entry.capabilities.videoCapabilities?.supportedFrameRates?.upper ?: 0
+                entry.capabilities?.videoCapabilities?.supportedFrameRates?.upper ?: 0
             } catch (e: RuntimeException) {
                 0
             }
@@ -65,8 +66,9 @@ internal object DecoderCatalog {
                 name = entry.info.name,
                 hardware = isHardware(entry.info),
                 sizeSupported = sizeSupported,
-                lowLatency = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                    entry.capabilities.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency),
+                lowLatency = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && runCatching {
+                    entry.capabilities?.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency) == true
+                }.getOrDefault(false),
                 maxOperatingRate = maxOperatingRate,
             )
         }
