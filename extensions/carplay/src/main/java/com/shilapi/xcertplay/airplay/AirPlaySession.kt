@@ -493,16 +493,16 @@ class AirPlaySession(
         )
 
     private fun runControl() {
-        com.shilapi.xcertplay.network.TcpLiveness.configure(socket) { debugLog(it) }
-        val input = BufferedInputStream(socket.getInputStream())
-        val output = BufferedOutputStream(socket.getOutputStream())
-        var frames = ControlFrameBuffer(READ_CHUNK_BYTES)
-        val encrypted = GrowableByteBuffer(READ_CHUNK_BYTES)
-        val buffer = ByteArray(READ_CHUNK_BYTES)
-        val preAuthDeadlineNanos = System.nanoTime() + preAuthTimeoutMillis * NANOS_PER_MILLISECOND
-        var preAuthTimeoutCleared = cipher != null
         var closeReason = "session closed"
         try {
+            com.shilapi.xcertplay.network.TcpLiveness.configure(socket) { debugLog(it) }
+            val input = BufferedInputStream(socket.getInputStream())
+            val output = BufferedOutputStream(socket.getOutputStream())
+            var frames = ControlFrameBuffer(READ_CHUNK_BYTES)
+            val encrypted = GrowableByteBuffer(READ_CHUNK_BYTES)
+            val buffer = ByteArray(READ_CHUNK_BYTES)
+            val preAuthDeadlineNanos = System.nanoTime() + preAuthTimeoutMillis * NANOS_PER_MILLISECOND
+            var preAuthTimeoutCleared = cipher != null
             while (!closed.get()) {
                 if (cipher == null) {
                     val remainingNanos = preAuthDeadlineNanos - System.nanoTime()

@@ -23,7 +23,6 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
-import java.net.Socket
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -282,15 +281,26 @@ class CarPlayVpnService : VpnService() {
         generation: Int,
         server: ServerSocket,
     ) {
-        try {
-            while (active.get()) {
-                val socket: Socket = server.accept()
+        while (active.get()) {
+            val socket = try {
+                server.accept()
+            } catch (error: IOException) {
+                val listener = synchronized(this) {
+                    attachment?.listener?.takeIf {
+                        active.get() && !server.isClosed && generation == attachGeneration
+                    }
+                }
+                listener?.let { onTransportError(generation, it, error) }
+                return
+            }
+            var session: AirPlaySession? = null
+            try {
                 val acceptedAtNanos = System.nanoTime()
                 Log.i(TAG, "airplay connection accepted from ${socket.remoteSocketAddress}")
                 socket.tcpNoDelay = true
                 socket.keepAlive = true
                 socket.setSoLinger(true, 0)
-                val session = synchronized(this) {
+                session = synchronized(this) {
                     if (!active.get() || generation != attachGeneration ||
                         (serverSocket !== server && additionalServers.none { it === server })) {
                         socket.close()
@@ -342,10 +352,13 @@ class CarPlayVpnService : VpnService() {
                     ).also(::addSession)
                 }
                 session.start()
-            }
-        } catch (error: IOException) {
-            if (active.get()) {
-                attachment?.listener?.let { onTransportError(generation, it, error) }
+            } catch (error: Exception) {
+                runCatching { socket.close() }
+                session?.let {
+                    runCatching { it.close() }
+                    removeSession(it)
+                }
+                Log.w(TAG, "AirPlay connection setup failed", error)
             }
         }
     }
