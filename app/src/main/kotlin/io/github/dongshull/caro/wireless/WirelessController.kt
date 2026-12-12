@@ -382,6 +382,7 @@ class WirelessController(
 
     /** 「停止」：按顺序收尾。[userInitiated]=true 时置位持久化手动停止抑制，直至手动连接或重启 App 才恢复自动重连。 */
     fun stop(userInitiated: Boolean = true) = post {
+        pendingAfterWired = null
         cancelPendingSurfaceDial()
         cancelPendingBluetoothDial()
         cancelAutoRetry()
@@ -484,9 +485,13 @@ class WirelessController(
             val pending = pendingAfterWired
             if (pending != null) {
                 pendingAfterWired = null
-                Log.i(TAG, "有线已经停下，接着拨手机（${pending.why}）")
-                beginReconnect(pending.address, pending.why, preemptWired = false, resumeWiredAfter = true)
-                return@post
+                if (SystemClock.elapsedRealtime() - pending.createdAtMs <= PENDING_AFTER_WIRED_TTL_MS) {
+                    Log.i(TAG, "有线已经停下，接着拨手机（${pending.why}）")
+                    beginReconnect(pending.address, pending.why, preemptWired = false, resumeWiredAfter = true)
+                    return@post
+                }
+                finishHeldBroadcast()
+                Log.i(TAG, "等待有线让出的无线拨号已过期")
             }
             refreshIdleStatus("有线连接结束了")
         }
@@ -513,6 +518,7 @@ class WirelessController(
 
     /** 设置里切了「只用数据线连接」：开 → 手机还没连上的无线（等扫码、在拨）立刻停，之后不做无线；关 → 刷新空闲说明。 */
     fun onWiredOnlyChanged() = post {
+        pendingAfterWired = null
         syncBluetoothReceiver()
         cancelAutoRetry()
         cancelPendingSurfaceDial()
@@ -1163,7 +1169,7 @@ class WirelessController(
         if (wiredActive()) {
             if (preemptWired && wiredWaitingForPhone()) {
                 Log.i(TAG, "有线在等插线：请它先停下，改为车机主动拨手机（$why）")
-                pendingAfterWired = PendingReconnect(address, why)
+                pendingAfterWired = PendingReconnect(address, why, SystemClock.elapsedRealtime())
                 stopWiredWaiting()
             } else {
                 Log.i(TAG, "有线连接在进行，不拨手机（$why）")
@@ -1436,7 +1442,7 @@ class WirelessController(
     private class ReconnectTarget(val address: String, val name: String)
 
     /** 有线在等插线时来了要拨的手机：等有线停好后再拨。 */
-    private class PendingReconnect(val address: String, val why: String)
+    private class PendingReconnect(val address: String, val why: String, val createdAtMs: Long)
 
     /** 本机为什么停掉这次连接（会话自己结束的为 null）。决定之后自动回连多久再来。 */
     private enum class StopReason {
@@ -2208,6 +2214,7 @@ class WirelessController(
 
         /** ACL_CONNECTED 广播 goAsync() 句柄的最长持有上限（严守系统 10 秒 BroadcastReceiver ANR 边界）。 */
         const val BROADCAST_HOLD_LIMIT_MS = 7_500L
+        private const val PENDING_AFTER_WIRED_TTL_MS = 15_000L
 
         /** 异步收尾看门狗上限：协议线程超时未退出时强制释放平台资源并收尾 attempt，避免久占前台服务与锁。 */
         const val TEARDOWN_WATCHDOG_MS = 8_000L
