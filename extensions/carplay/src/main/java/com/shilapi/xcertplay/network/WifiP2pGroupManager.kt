@@ -122,12 +122,13 @@ class WifiP2pGroupManager(
             startAttempt = attempt
         }
 
-        val thread = HandlerThread("xcertplay-wifi-p2p").apply { start() }
-        attempt.thread = thread
-        val deadlineNanos = deadlineAfter(timeoutMillis)
-        val credentials = randomCredentials()
-
         try {
+            val thread = HandlerThread("xcertplay-wifi-p2p")
+            attempt.thread = thread
+            thread.start()
+            val deadlineNanos = deadlineAfter(timeoutMillis)
+            val credentials = randomCredentials()
+
             val station = readStation()
             val stationFrequency = station.alignmentFrequency
             val fiveGhz = checkPrerequisites(station)
@@ -306,9 +307,10 @@ class WifiP2pGroupManager(
                 } else null
             }
             return group
-        } catch (failure: Exception) {
-            diagnostic("Wi-Fi P2P startup stopped type=${failure.javaClass.simpleName}")
-            cleanupFailedStart(attempt)
+        } catch (failure: Throwable) {
+            runCatching { cleanupFailedStart(attempt) }.exceptionOrNull()?.let(failure::addSuppressed)
+            runCatching { diagnostic("Wi-Fi P2P startup stopped type=${failure.javaClass.simpleName}") }
+            if (failure is LinkageError) throw IOException("Wi-Fi P2P framework startup failed", failure)
             throw failure
         }
     }
@@ -880,14 +882,23 @@ class WifiP2pGroupManager(
             if (channel === failedChannel) channel = null
             if (callbackThread === failedThread) callbackThread = null
         }
-        if (removeGroup && failedChannel != null) {
-            removeGroupBlocking(failedChannel)
+        try {
+            if (removeGroup && failedChannel != null) {
+                removeGroupBlocking(failedChannel)
+            }
+        } finally {
+            try {
+                synchronized(legacyChannelLock) {
+                    try {
+                        if (failedChannel != null) releaseLegacyChannelRestriction(failedChannel)
+                    } finally {
+                        failedChannel?.closeCompat()
+                    }
+                }
+            } finally {
+                failedThread?.quitSafely()
+            }
         }
-        synchronized(legacyChannelLock) {
-            if (failedChannel != null) releaseLegacyChannelRestriction(failedChannel)
-            failedChannel?.closeCompat()
-        }
-        failedThread?.quitSafely()
     }
 
     private fun removeGroupBlocking(channel: WifiP2pManager.Channel, expectedName: String? = observedCreatedName ?: requestedName) {

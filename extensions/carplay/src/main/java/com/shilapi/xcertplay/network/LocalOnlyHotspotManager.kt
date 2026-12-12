@@ -63,13 +63,13 @@ class LocalOnlyHotspotManager(context: Context, private val onDiagnostic: (Strin
         }
 
         var acquiredMulticastLock: WifiManager.MulticastLock? = null
-        val radioInfo = LocalOnlyHotspotRadioInfo(wifiManager)
-        var observerAdopted = false
-        val deadlineNanos = deadlineAfter(timeoutMillis)
-        val previousAddresses = activeInterfaces().flatMap { it.siteLocalIpv4Addresses() }.toSet()
-        val previousUpstreams = upstreamInterfaceNames()
-
+        var observer: LocalOnlyHotspotRadioInfo? = null
         try {
+            val radioInfo = LocalOnlyHotspotRadioInfo(wifiManager).also { observer = it }
+            val deadlineNanos = deadlineAfter(timeoutMillis)
+            val previousAddresses = activeInterfaces().flatMap { it.siteLocalIpv4Addresses() }.toSet()
+            val previousUpstreams = upstreamInterfaceNames()
+
             ensureStartActive(attempt)
             onDiagnostic("LocalOnlyHotspot starting with Wi-Fi client enabled=${wifiManager.isWifiEnabled}")
             disconnectTwoPointFourStation()
@@ -92,16 +92,6 @@ class LocalOnlyHotspotManager(context: Context, private val onDiagnostic: (Strin
                 throw IOException("This firmware did not provide the requested 5 GHz local hotspot; choose Wi-Fi Direct or Car hotspot")
             }
 
-            synchronized(stateLock) {
-                ensureStartActiveLocked(attempt)
-                reservation = activeReservation
-                multicastLock = acquiredMulticastLock
-                radioObserver = radioInfo
-                observerAdopted = true
-                startAttempt = null
-                stopped = false
-                acquiredMulticastLock = null
-            }
             radioInfo.watch(apInterface.bssid ?: configuration.bssid, onDiagnostic)
 
             // With a live radio reading the channel is measured; Android 11/12 BYD units
@@ -119,7 +109,7 @@ class LocalOnlyHotspotManager(context: Context, private val onDiagnostic: (Strin
                 onDiagnostic("LocalOnlyHotspot: advertising channel $advertisedChannel (band ${configuration.bandLabel}) without live verification")
             }
 
-            return WirelessHotspotInfo(
+            val info = WirelessHotspotInfo(
                 ssid = configuration.ssid,
                 passphrase = configuration.passphrase,
                 security = configuration.security,
@@ -136,11 +126,21 @@ class LocalOnlyHotspotManager(context: Context, private val onDiagnostic: (Strin
                 },
                 backend = WirelessHotspotBackend.LOCAL_ONLY_HOTSPOT,
             )
-        } catch (failure: Exception) {
-            cleanupFailedStart(attempt, acquiredMulticastLock)
+            synchronized(stateLock) {
+                ensureStartActiveLocked(attempt)
+                reservation = activeReservation
+                multicastLock = acquiredMulticastLock
+                radioObserver = radioInfo
+                startAttempt = null
+                stopped = false
+            }
+            return info
+        } catch (failure: Throwable) {
+            runCatching { observer?.close() }.exceptionOrNull()?.let(failure::addSuppressed)
+            runCatching { cleanupFailedStart(attempt, acquiredMulticastLock) }
+                .exceptionOrNull()?.let(failure::addSuppressed)
+            if (failure is LinkageError) throw IOException("LocalOnlyHotspot framework startup failed", failure)
             throw failure
-        } finally {
-            if (!observerAdopted) radioInfo.close()
         }
     }
 
@@ -644,8 +644,11 @@ class LocalOnlyHotspotManager(context: Context, private val onDiagnostic: (Strin
             stateLock.notifyAll()
             failedReservation = attempt.reservation
         }
-        releaseMulticastLock(multicastLock)
-        failedReservation?.close()
+        try {
+            releaseMulticastLock(multicastLock)
+        } finally {
+            failedReservation?.close()
+        }
     }
 
     private fun waitNanos(nanos: Long) {
