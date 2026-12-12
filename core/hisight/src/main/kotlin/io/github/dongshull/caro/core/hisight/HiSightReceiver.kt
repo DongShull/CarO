@@ -94,7 +94,9 @@ class HiSightReceiver(
 
     // 视频连接（videoLock）
     private val videoLock = Any()
-    private val video = VideoDepacketizer(key, videoSink)
+    private val video = VideoDepacketizer(key) { unit ->
+        if (!ended) videoSink.onAccessUnit(unit)
+    }
 
     // 回控连接（inputLock；加锁顺序只能是 controlLock → inputLock）
     private val inputLock = Any()
@@ -198,14 +200,15 @@ class HiSightReceiver(
 
     /** 视频连接被对端关闭：检查没有残帧后正常结束会话（释放按下的输入、发 TEARDOWN）。 */
     fun onVideoClosed(): List<HiSightOutput> {
+        synchronized(videoLock) {
+            if (ended) return emptyList()
+            video.finish()
+        }
         synchronized(controlLock) {
             if (ended) return emptyList()
-            synchronized(videoLock) {
-                video.finish()
-                val out = takeCarryOver()
-                terminate(HiSightEndReason.VIDEO_CLOSED, out, sendTeardown = true, releaseInputs = true)
-                return out
-            }
+            val out = takeCarryOver()
+            terminate(HiSightEndReason.VIDEO_CLOSED, out, sendTeardown = true, releaseInputs = true)
+            return out
         }
     }
 
@@ -544,7 +547,6 @@ class HiSightReceiver(
     ) {
         if (ended) return
         ended = true
-        synchronized(videoLock) { /* 等正在同步投递的帧返回。 */ }
         synchronized(inputLock) {
             val enc = encoder
             if (enc != null && releaseInputs && remoteOpen) {

@@ -210,7 +210,7 @@ class HiSightReceiverTest {
     }
 
     @Test
-    fun shutdownWaitsForInFlightVideoCallback() {
+    fun shutdownCompletesDuringInFlightVideoCallback() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val shuttingDown = CountDownLatch(1)
@@ -235,7 +235,7 @@ class HiSightReceiverTest {
         }
         try {
             assertTrue(shuttingDown.await(5, TimeUnit.SECONDS))
-            assertTrue(!ended.await(100, TimeUnit.MILLISECONDS))
+            assertTrue(ended.await(5, TimeUnit.SECONDS))
         } finally {
             release.countDown()
             feeder.join(5000)
