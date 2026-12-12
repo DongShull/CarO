@@ -30,10 +30,9 @@ internal object DecodeBenchmark {
 
     fun run(context: Context): PerformanceTier {
         val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-            .filter { !it.isEncoder && it.isHardwareDecoder() }
-        val avc = measureTier(context, decoders, "video/avc", "avc") ?: PerformanceTier.LOW
-        val hevc = measureTier(context, decoders, "video/hevc", "hevc")
-        return if (hevc != null && hevc.rank < avc.rank) hevc else avc
+            .filter { !it.isEncoder && it.isHardwareDecoder() && !it.name.contains(".secure", ignoreCase = true) }
+        // HiCar 播放只用 AVC；HEVC 弱不代表 HiCar 档位应被压。CarPlay 扩展另有自己的解码路径。
+        return measureTier(context, decoders, "video/avc", "avc") ?: PerformanceTier.LOW
     }
 
     private fun measureTier(
@@ -142,11 +141,35 @@ internal object DecodeBenchmark {
         }
         latenciesUs.sort()
         val p95Us = latenciesUs.getOrNull((latenciesUs.size - 1).coerceAtLeast(0) * 95 / 100)
-        val budgetUs = if (sample.fps == 60) 13_000 else 28_000
+        val budgetUs = if (sample.fps == 60) 13_000L else 28_000L
         val dropped = sample.frames - outputCount
-        Log.i(TAG, "${codec.name} ${sample.name} ${sample.fps}fps：解码 $outputCount/${sample.frames}，丢帧 $dropped，P95 ${p95Us}µs")
-        return eosReceived && submitted == sample.frames && dropped == 0 && p95Us != null && p95Us <= budgetUs
+        val accepted = accepts(
+            created = true, eosReceived = eosReceived, submitted = submitted, expected = sample.frames,
+            outputCount = outputCount, dropped = dropped, p95Us = p95Us, budgetUs = budgetUs,
+        )
+        Log.i(
+            TAG,
+            "${codec.name} ${sample.name} ${sample.fps}fps：解码 $outputCount/${sample.frames}，丢帧 $dropped，P95 ${p95Us}µs" +
+                if (accepted && p95Us != null && p95Us > budgetUs) "（合成基准含流水线深度，容差内放行）" else "",
+        )
+        return accepted
     }
+
+    /**
+     * 合成基准的 PASS 口径：在容差（1.5x P95）内、且所有帧都解码出来，不因解码器流水线深度把整档误杀。
+     * 真机播放的帧预算仍由 FramePacer/运行时校准把关，基准只负责“不把能用的设备压到 LOW”。
+     */
+    internal fun accepts(
+        created: Boolean,
+        eosReceived: Boolean,
+        submitted: Int,
+        expected: Int,
+        outputCount: Int,
+        dropped: Int,
+        p95Us: Long?,
+        budgetUs: Long,
+    ): Boolean = created && eosReceived && submitted == expected && dropped == 0 &&
+        p95Us != null && p95Us <= budgetUs * 3 / 2
 
     private fun MediaCodecInfo.isHardwareDecoder(): Boolean =
         if (Build.VERSION.SDK_INT >= 29) isHardwareAccelerated && !isAlias
