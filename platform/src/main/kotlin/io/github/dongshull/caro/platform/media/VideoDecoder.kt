@@ -411,6 +411,15 @@ class VideoDecoder @JvmOverloads constructor(
                     // 清掉参考帧和待送队列。恢复时从新关键帧开始，避免追解隐藏期间的画面。
                     teardownLocked(null)
                 } else {
+                    // 视图 Surface A→B（旋转/分屏/视图重建）优先无缝切换；切不了才拆解码器等关键帧。
+                    val c = codec
+                    if (previous != null && c != null && switchOutputLocked(c, target)) {
+                        outputOnPlaceholder = false
+                        closePlaceholderLocked()
+                        scheduleReplayLocked(c)
+                        Log.i(TAG, "视图 Surface 直接切换，保持解码不中断")
+                        return@withLock
+                    }
                     if (previous != null) teardownLocked(null)
                     waitNotified = false
                     requireSyncLocked(ResyncReason.SURFACE_LOST)
