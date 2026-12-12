@@ -191,6 +191,7 @@ object CarHotspotStartMain {
         return result.await()
     }
 
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
     private fun startWithTetheringManager(): String {
         val connector = service("tethering") ?: return "unsupported"
         val managerType = Class.forName("android.net.TetheringManager")

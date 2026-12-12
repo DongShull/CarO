@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- CarPlay 扩展模块专属清单：仅当启用 :extensions:carplay 时才并入最终 APK；切割本模块后下列权限与服务自动消失。 -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <permission
         android:name="${applicationId}.USB_PERMISSION_RESULT"
@@ -40,7 +41,9 @@
         <service
             android:name="com.shilapi.xcertplay.telecom.PhoneAudioConnectionService"
             android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE"
-            android:exported="true">
+            android:enabled="@bool/carplay_phone_audio_service_enabled"
+            android:exported="true"
+            tools:targetApi="26">
             <intent-filter>
                 <action android:name="android.telecom.ConnectionService" />
             </intent-filter>

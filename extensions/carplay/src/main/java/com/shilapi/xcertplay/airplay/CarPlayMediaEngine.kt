@@ -10,6 +10,7 @@ import java.net.InetAddress
 import java.math.BigInteger
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -96,7 +97,7 @@ class CarPlayMediaEngine(
     private val streams = ConcurrentHashMap<StreamKey, Closeable>()
     private val audioStreamLock = Any()
     private val audioMeta = ConcurrentHashMap<StreamKey, AudioMeta>()
-    private val pendingMicrophone = ConcurrentHashMap<StreamKey, MicrophoneConfig>()
+    private val pendingMicrophone = Collections.synchronizedMap(mutableMapOf<StreamKey, MicrophoneConfig>())
     private val audioCaptures = ConcurrentHashMap<StreamKey, AudioPacketCapture>()
     private val pendingIapTunnels = ConcurrentHashMap<AirPlaySession, PendingIapTunnel>()
     private val videoSettingsChannels = ConcurrentHashMap<AirPlaySession, VideoSettingsChannel>()
@@ -323,10 +324,8 @@ class CarPlayMediaEngine(
         if (microphoneStart != null && MicrophoneStart.startsWithoutDownlink(audioType)) {
             microphoneStart.scheduleSilentStart(microphoneScheduler, MicrophoneStart.SILENT_START_MILLIS) { startNow ->
                 // Atomic with TEARDOWN, which removes the pending entry before it stops the microphone.
-                var started = false
-                pendingMicrophone.computeIfPresent(streamKey) { _, pending ->
-                    if (pending === microphone) started = startNow()
-                    pending
+                val started = synchronized(pendingMicrophone) {
+                    pendingMicrophone[streamKey] === microphone && startNow()
                 }
                 if (started) {
                     session.logDebug(
@@ -661,7 +660,8 @@ class CarPlayMediaEngine(
             if (key.type in setOf(100, 101, 102)) sink.onAudioStopped(streamId)
             streams.remove(key)?.close()
         }
-        pendingMicrophone.keys.filter { it.session === session }.forEach { key ->
+        val pendingKeys = synchronized(pendingMicrophone) { pendingMicrophone.keys.filter { it.session === session } }
+        pendingKeys.forEach { key ->
             if (pendingMicrophone.remove(key) != null) {
                 sink.onMicrophoneStopped(AudioStreamId(key.type, key.audioType))
             }

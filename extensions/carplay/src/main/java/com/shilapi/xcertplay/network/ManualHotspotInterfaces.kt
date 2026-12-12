@@ -49,7 +49,7 @@ internal class ManualHotspotInterfaces(
             }
         }.getOrDefault(emptyList())
         val apEnabled = CarHotspotStatus.isEnabled(context)
-        val observed = publicTethering?.interfaces ?: legacyApInterfaces()
+        val observed = (if (Build.VERSION.SDK_INT >= 36) publicTethering?.interfaces else null) ?: legacyApInterfaces()
         val ap = apInterfaces(
             observed = observed,
             interfaces = interfaces,
@@ -144,7 +144,9 @@ internal class ManualHotspotInterfaces(
         ap
     }.getOrNull()
 
-    override fun close() { publicTethering?.close() }
+    override fun close() {
+        if (Build.VERSION.SDK_INT >= 36) publicTethering?.close()
+    }
 
     companion object {
         /** Interface that carried the car hotspot on the reference QUALCOMM CS11 unit (#573). */

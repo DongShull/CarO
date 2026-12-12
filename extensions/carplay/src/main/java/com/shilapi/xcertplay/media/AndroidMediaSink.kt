@@ -282,7 +282,7 @@ class AndroidMediaSink(
     private val videoReleasedListeners = ArrayList<() -> Unit>()
     // Closed decoders whose workers may still hold a codec on a surface until they exit; a surface
     // detach also waits for them.
-    private val closingVideoDecoders = ConcurrentHashMap.newKeySet<VideoDecoder>()
+    private val closingVideoDecoders = mutableSetOf<VideoDecoder>()
     // How long a surface detach waits for decoders to confirm, and then for an unconfirmed one to exit
     // after it is closed. Variables so tests can shorten them.
     internal var detachTimeoutNanos = 2_000_000_000L
@@ -459,7 +459,7 @@ class AndroidMediaSink(
     private fun onVideoDecoderExit(decoder: VideoDecoder) {
         val listeners = synchronized(videoOwnershipLock) {
             closingVideoDecoders -= decoder
-            videoDecoders.entries.removeIf { it.value === decoder }
+            videoDecoders.entries.removeAll { it.value === decoder }
             if (videoClosed && videoDecoders.isEmpty() && closingVideoDecoders.isEmpty()) {
                 videoReleasedListeners.toList().also { videoReleasedListeners.clear() }
             } else emptyList()
@@ -618,7 +618,7 @@ class AndroidMediaSink(
         try {
             val speakerphoneCall = config.audioType == "telephony" && callPlaysAsMedia()
             if (config.audioType == "telephony" && !speakerphoneCall) enterCommunicationMode(id)
-            val uplink = microphoneUplinks.computeIfAbsent(id) {
+            val uplink = microphoneUplinks.getOrPut(id) {
                 MicrophoneUplink(config, onAudioDiagnostic,
                     speakerphoneCall = speakerphoneCall,
                     echoReference = if (config.audioType == TELEPHONY_AUDIO_TYPE) callEchoReferences[id] else null,
@@ -1860,6 +1860,9 @@ private fun MediaFormat.intOrNull(key: String): Int? =
     }
 
 /** Decodes AAC-LC/Opus to PCM and plays it, or plays wired LPCM directly. */
+private val AudioTrack.reportedUnderruns: Int
+    get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) underrunCount else 0
+
 private class AudioRenderer(
     val format: AudioFormat,
     private val advancedAudioChannelMapping: Boolean,
@@ -1998,7 +2001,13 @@ private class AudioRenderer(
         if (started) {
             packetsReceived.incrementAndGet()
             val previous = lastArrivalNs.getAndSet(now)
-            if (previous != 0L) maxArrivalGapMs.accumulateAndGet((now - previous) / 1_000_000L, ::maxOf)
+            if (previous != 0L) {
+                val gapMs = (now - previous) / 1_000_000L
+                var observed: Long
+                do {
+                    observed = maxArrivalGapMs.get()
+                } while (gapMs > observed && !maxArrivalGapMs.compareAndSet(observed, gapMs))
+            }
             newestRtpSample = sample
             trackStall?.packetArrived(nanoTime(), ::interruptBlockedWrite)
             // Hold short Wi-Fi bursts intact. If compressed audio remains >1.5s behind for
@@ -2230,7 +2239,7 @@ private class AudioRenderer(
             "AudioTrack was not initialized"
         }
         track = built
-        if (mappedChannel == AudioChannel.PHONE) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && mappedChannel == AudioChannel.PHONE) {
             val listener = AudioRouting.OnRoutingChangedListener { routing -> checkCallRoute(routing.routedDevice) }
             if (runCatching { built.addOnRoutingChangedListener(listener, Handler(Looper.getMainLooper())) }.isSuccess) {
                 routingListener = listener
@@ -2614,7 +2623,7 @@ private class AudioRenderer(
                         val fill = lostMusicFill?.silenceBefore(info.presentationTimeUs, size / frameBytes, fillLimitFrames()) ?: 0
                         if (fill > 0) writeSilence(fill)
                         writePcm(pcm, 0, size)
-                        if (lostMusicFill != null) underrunsAfterLastWrite = track?.underrunCount ?: 0
+                        if (lostMusicFill != null) underrunsAfterLastWrite = track?.reportedUnderruns ?: 0
                     }
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
                 }
@@ -2626,7 +2635,7 @@ private class AudioRenderer(
     /** The start level while the track still plays what it held before this buffer's hole, else 0. */
     private fun fillLimitFrames(): Int {
         val track = track ?: return 0
-        if (!playbackStarted || track.underrunCount != underrunsAfterLastWrite) return 0
+        if (!playbackStarted || track.reportedUnderruns != underrunsAfterLastWrite) return 0
         return startThresholdBytes / frameBytes
     }
 
@@ -2723,7 +2732,7 @@ private class AudioRenderer(
 
     private fun startPlayback(track: AudioTrack) {
         diagnosticStage = "track-play"
-        underrunsAtPlaybackStart = track.underrunCount
+        underrunsAtPlaybackStart = track.reportedUnderruns
         headAtPlaybackStart = track.playbackHeadPosition
         clockTrim?.measureAgain()
         track.play()
@@ -2803,7 +2812,7 @@ private class AudioRenderer(
             audioFocusCoordinator.replace(old, rebuilt!!)
             runCatching { old.release() }
         } else {
-            statsLastUnderruns = runCatching { old.underrunCount }.getOrDefault(0)
+            statsLastUnderruns = runCatching { old.reportedUnderruns }.getOrDefault(0)
         }
         awaitingRebuiltTrack = true
         runCatching { report(MediaAudioLines.rebuilt(recreated)) }
@@ -2905,7 +2914,7 @@ private class AudioRenderer(
     private fun maintainPlaybackBuffer() {
         val track = track ?: return
         if (bufferProgress.shouldRebuffer(streamChannel() == AudioChannel.MEDIA, playbackStarted,
-                track.underrunCount > underrunsAtPlaybackStart, queue.isEmpty(), track.playbackHeadPosition,
+                track.reportedUnderruns > underrunsAtPlaybackStart, queue.isEmpty(), track.playbackHeadPosition,
                 startThresholdBytes / 2L)) {
             // The hardware buffer has starved below the recovery floor. Pause without flushing
             // or discarding PCM, then use the configured start threshold again when music resumes.
@@ -2935,7 +2944,7 @@ private class AudioRenderer(
         val now = System.nanoTime()
         if (statsWindowStartNs == 0L) statsWindowStartNs = now
         if (!force && now - statsWindowStartNs < STATS_WINDOW_NS) return
-        val underruns = track?.underrunCount ?: 0
+        val underruns = track?.reportedUnderruns ?: 0
         val lastRx = lastArrivalNs.get()
         val currentTrack = track
         val playbackHeadFrames = currentTrack?.playbackHeadPosition
@@ -3039,7 +3048,9 @@ private class AudioRenderer(
         val track = track
         this.track = null
         if (track != null) {
-            routingListener?.let { listener -> runCatching { track.removeOnRoutingChangedListener(listener) } }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                routingListener?.let { listener -> runCatching { track.removeOnRoutingChangedListener(listener) } }
+            }
             routingListener = null
             try {
                 track.pause()

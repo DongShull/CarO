@@ -756,6 +756,9 @@ internal class MicrophoneUplink(
      * Other apps' recordings carry no package name for a normal app, only their source.
      */
     private fun silenceDetail(manager: AudioManager, ownSession: Int): String {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) {
+            return "audioMode=${manager.mode} otherRecordings=unavailable"
+        }
         val others = manager.activeRecordingConfigurations
             .filter { it.clientAudioSessionId != ownSession }
             .map { MicrophoneCaptureStats.sourceName(it.clientAudioSource) }
