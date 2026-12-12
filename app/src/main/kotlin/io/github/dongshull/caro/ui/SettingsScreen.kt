@@ -1109,6 +1109,7 @@ private fun CategoryContent(
             }
             SettingsCategory.TOOLS -> {
                 DiagnosticsSettingsSection()
+                RootSettingsSection()
                 SettingsGroup(stringResource(R.string.settings_group_repair)) {
                     AdbAuthAndSentinelSettingsSection()
                     CompositionLocalProvider(LocalAdvancedSettings provides true) {
