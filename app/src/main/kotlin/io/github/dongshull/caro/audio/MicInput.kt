@@ -54,6 +54,10 @@ internal class MicInput(
     private var current: MicParameters? = null
     private var recovery: ScheduledFuture<*>? = null
     private var recoveryAttempts = 0
+    private var lastRecoveryAt = 0L
+    private var nextRecoveryAt = 0L
+    // 持续全零时轮换音源（VOICE_COMMUNICATION / MIC），避免被系统静音的源重建多少次都全零。
+    private var sourceRotation = 0
     private var captureStartedAt = 0L
     private var capturingCall = false
 
@@ -159,10 +163,20 @@ internal class MicInput(
     }
 
     private fun checkCapture() {
+        // 看门狗自身绝不能因一次异常永久停摆：否则长通话中途 mic 死透就再没人拉起来。
+        try {
+            checkCaptureInner()
+        } catch (e: Throwable) {
+            Log.w(TAG, "[$attemptId] 麦克风看门狗本轮检查异常（${e.javaClass.simpleName}：${e.message}），下一轮继续")
+        }
+    }
+
+    private fun checkCaptureInner() {
         val parameters = current ?: return
         if (closed || activeRequest != requestGeneration || !MicPermission.granted(app)) return
         if (capturingCall != (parameters.callAudio || callActive())) {
             recoveryAttempts = 0
+            nextRecoveryAt = 0L
             start(parameters)
             return
         }
@@ -173,13 +187,25 @@ internal class MicInput(
             now - capture.lastReadAtMillis >= WATCHDOG_TIMEOUT_MILLIS -> "录音无数据超时"
             now - capture.lastSignalAtMillis >= WATCHDOG_TIMEOUT_MILLIS -> "录音持续全零"
             else -> {
-                if (capture.lastSignalAtMillis - captureStartedAt >= WATCHDOG_TIMEOUT_MILLIS) recoveryAttempts = 0
+                if (capture.lastSignalAtMillis - captureStartedAt >= WATCHDOG_TIMEOUT_MILLIS) {
+                    recoveryAttempts = 0
+                    nextRecoveryAt = 0L
+                }
                 return
             }
         }
+        // 成功采集一段时间后重新给满重试额度；封顶只限制“同一故障连续重试”，不能让一次长通话永久放弃。
+        if (lastRecoveryAt > 0L && now - lastRecoveryAt > RECOVERY_RESET_MILLIS) recoveryAttempts = 0
+        if (now < nextRecoveryAt) return
         if (recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) return
         recoveryAttempts++
-        Log.w(TAG, "[$attemptId] $reason，重建本地麦克风采集 $recoveryAttempts/$MAX_RECOVERY_ATTEMPTS")
+        lastRecoveryAt = now
+        nextRecoveryAt = now + MicWatchdogPolicy.recoveryBackoffMillis(recoveryAttempts)
+        if (reason == "录音持续全零") sourceRotation = MicWatchdogPolicy.nextSourceRotation(sourceRotation)
+        Log.w(
+            TAG,
+            "[$attemptId] $reason，重建本地麦克风采集 $recoveryAttempts/$MAX_RECOVERY_ATTEMPTS（音源轮换=$sourceRotation，下次最早 ${nextRecoveryAt - now}ms 后）",
+        )
         start(parameters)
     }
 
@@ -216,7 +242,9 @@ internal class MicInput(
                 } else {
                     MicCapture.Sink { data, length -> if (isCurrent()) send(data.copyOf(length), isCurrent) }
                 }
-                MicCapture(format, sink, callCapture = capturingCall) { event -> Log.i(TAG, "[$attemptId] $event") }
+                MicCapture(format, sink, callCapture = capturingCall, sourceRotation = sourceRotation) { event ->
+                    Log.i(TAG, "[$attemptId] $event")
+                }
             },
             startCapture = { it.start() },
             onError = { stage, e ->
@@ -274,6 +302,10 @@ internal class MicInput(
         const val WATCHDOG_TIMEOUT_MILLIS = 2_500L
         const val WATCHDOG_INTERVAL_MILLIS = 500L
         const val MAX_RECOVERY_ATTEMPTS = 3
+        const val RECOVERY_BACKOFF_BASE_MILLIS = 500L
+        const val RECOVERY_BACKOFF_MAX_MILLIS = 8_000L
+        const val RECOVERY_RESET_MILLIS = 30_000L
+
         const val CLOSE_WAIT_MILLIS = 2_000L
     }
 }
@@ -346,4 +378,14 @@ internal class MicCapturePipeline<C : Closeable, E : Closeable> {
         }
         if (runningCapture != null) afterStopCapture()
     }
+}
+
+/** 麦克风看门狗可单测的纯策略（退避与音源轮换）。 */
+internal object MicWatchdogPolicy {
+    /** 第 attempt 次重建前的退避（500ms 起翻倍，封顶 8s）。 */
+    fun recoveryBackoffMillis(attempt: Int): Long =
+        if (attempt <= 0) 0L else (500L shl (attempt - 1)).coerceAtMost(8_000L)
+
+    /** 两个候选音源之间轮换。 */
+    fun nextSourceRotation(current: Int): Int = (current + 1) % 2
 }

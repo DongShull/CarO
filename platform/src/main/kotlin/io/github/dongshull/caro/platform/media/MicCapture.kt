@@ -31,8 +31,12 @@ class MicCapture(
     val format: Format,
     private val sink: Sink,
     private val callCapture: Boolean = false,
+    sourceRotation: Int = 0,
     private val listener: Listener = Listener { },
 ) : Closeable {
+    // 音源轮换：持续全零时优先换到下一个候选源，而不是在同一条被系统静音的源上反复重建。
+    private val sources: List<Pair<Int, String>> =
+        if (SOURCES.isEmpty()) SOURCES else SOURCES.drop(sourceRotation % SOURCES.size) + SOURCES.take(sourceRotation % SOURCES.size)
 
     /** 交出的格式：采样率和声道（16 位）。 */
     class Format(val sampleRate: Int, val channels: Int) {
@@ -259,7 +263,7 @@ class MicCapture(
     // 权限由调用方事先检查；没有权限时构造或开始录音会抛异常，下面按开不了处理。
     @SuppressLint("MissingPermission")
     private fun open(failures: MutableList<String>): Opened? {
-        for ((source, sourceName) in SOURCES) {
+        for ((source, sourceName) in sources) {
             for (rate in (listOf(format.sampleRate) + CAPTURE_RATES).distinct()) {
                 if (closed) return null
                 val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
