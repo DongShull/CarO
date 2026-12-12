@@ -19,6 +19,8 @@ import java.io.Closeable
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.ArrayDeque
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.math.abs
@@ -37,7 +39,8 @@ import kotlin.math.abs
  *   按 [Options.statsIntervalMs] 做统计和卡死检查。所有 [Listener] 回调都在这个线程上。
  * - **界面线程**：[setSurface]（在 Surface 创建、销毁的回调里同步切换输出）。
  *
- * 创建、配置与释放 MediaCodec 在解码线程上执行。切换输出、拆下解码器、flush 和操作缓存由同一把锁协调。
+ * MediaCodec 的启动由独立线程执行，解码线程只限时等待结果，再接管成功启动的实例。
+ * 切换输出、拆下解码器、flush 和操作缓存由同一把锁协调。
  * 出帧回调按当前解码器实例过滤。拆下的解码器排队释放，避免在调用方或 MediaCodec 回调内执行 stop/release。
  *
  * ## 缓存
@@ -69,7 +72,7 @@ import kotlin.math.abs
  * - Surface 没了（切后台、视图销毁）：默认把输出切到一个看不见的占位 Surface（setOutputSurface），解码不停、
  *   参考帧不断，Surface 回来时切回去并重放；切不过去才释放解码器、等关键帧。
  *
- * 释放解码器一律 stop + release，异常都接住；[close] 之后不再持有任何 MediaCodec。
+ * 释放解码器一律 stop + release。启动超时的实例由启动线程在系统调用返回后清理。
  *
  * ## 上屏节拍
  * 合成器每次刷新前取一次帧，两次取帧之间送来的帧只显示最后一帧，前面的被挤掉（系统文档对 releaseOutputBuffer
@@ -223,6 +226,8 @@ class VideoDecoder @JvmOverloads constructor(
     // 已进入 MediaCodec 的任务可能早于最新排队的配置。
     private var activeConfigGeneration: Int? = null
     private var activeConfigSurface: Surface? = null
+    // 仅在解码线程上访问。超时的组件在此解码器生命周期内不再尝试。
+    private val timedOutCandidates = HashSet<String>()
 
     private var codecSps: H264Sps? = null
     private var codecDecodeOrder = false
@@ -925,8 +930,7 @@ class VideoDecoder @JvmOverloads constructor(
     }
 
     /**
-     * 在持锁状态下准备不可变配置参数，并把耗时的 MediaCodec 创建/配置/启动交到解码线程无锁执行，
-     * 避免首帧启动、分辨率切换或故障恢复时阻塞协议线程（音频、触摸与保活）。
+     * 持锁准备不可变参数，由解码线程安排和接管启动任务，协议线程继续接收数据。
      */
     private fun startAsyncConfigureLocked(sps: H264Sps, rewindOnInstall: Boolean): Boolean {
         val surface = outputSurfaceLocked(sps)
@@ -949,7 +953,7 @@ class VideoDecoder @JvmOverloads constructor(
         return true
     }
 
-    /** 解码线程无锁创建、配置并启动 MediaCodec，只在最终装入或回滚时短暂拿锁。 */
+    /** 解码线程限时等待每次启动，装入成功的实例后才处理该实例的异步回调。 */
     private fun configureOnDecoderThread(
         gen: Int,
         sps: H264Sps,
@@ -973,6 +977,8 @@ class VideoDecoder @JvmOverloads constructor(
                 DecoderCatalog.candidates(sps.width, sps.height).ifEmpty { listOf(null) }
             val tierParams = io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareParams()
             loop@ for (candidate in candidates) {
+                val candidateName = candidate?.name ?: DecoderCatalog.MIME
+                if (candidateName in timedOutCandidates) continue
                 val vendorKeys = if (options.vendorLowLatency && tierParams.allowVendorLowLatencyCodec && candidate != null) {
                     VendorLowLatency.keys(candidate.name, decodeOrder)
                 } else {
@@ -982,16 +988,22 @@ class VideoDecoder @JvmOverloads constructor(
                 for (tier in tiers) {
                     if (lock.withLock { closed || configGeneration != gen }) return
                     val format = buildFormat(candidate, tier, sps, csd0, csd1, inputSize, fpsHint, vendorKeys, tierParams)
-                    val c = createCodec(candidate) ?: break
-                    try {
-                        if (startCodec(c, format, surface, tier)) {
-                            startedCodec = c
-                            startedTier = tier
-                            break@loop
-                        }
-                    } finally {
-                        if (startedCodec !== c) releaseQuietly(c)
+                    val result = awaitCodecStartup(
+                        CODEC_START_TIMEOUT_MS,
+                        start = { tryStartCodec(candidate, format, surface, tier) },
+                        discard = { it.codec?.let(::releaseQuietly) },
+                    )
+                    if (result == null) {
+                        timedOutCandidates.add(candidateName)
+                        Log.w(TAG, "解码器 $candidateName 启动超时（档位 $tier），跳过该组件")
+                        break
                     }
+                    if (result.codec != null) {
+                        startedCodec = result.codec
+                        startedTier = tier
+                        break@loop
+                    }
+                    if (!result.created) break
                 }
             }
             lock.withLock {
@@ -1055,6 +1067,24 @@ class VideoDecoder @JvmOverloads constructor(
         if (lost > 0) stats.onDropped(lost)
         notifyListener { onDecoderUnavailable(detail) }
         requireSyncLocked(ResyncReason.DECODER_ERROR)
+    }
+
+    private class CodecStartupResult(val created: Boolean, val codec: MediaCodec? = null)
+
+    private fun tryStartCodec(
+        candidate: DecoderCatalog.Candidate?,
+        format: MediaFormat,
+        surface: Surface,
+        tier: Int,
+    ): CodecStartupResult {
+        val c = createCodec(candidate) ?: return CodecStartupResult(created = false)
+        var started = false
+        try {
+            started = startCodec(c, format, surface, tier)
+            return CodecStartupResult(created = true, codec = c.takeIf { started })
+        } finally {
+            if (!started) releaseQuietly(c)
+        }
     }
 
     private fun createCodec(candidate: DecoderCatalog.Candidate?): MediaCodec? = try {
@@ -1499,6 +1529,7 @@ class VideoDecoder @JvmOverloads constructor(
         const val PLACEHOLDER_IMAGES = 2
         const val MIN_OPERATING_RATE_FPS = 60
         const val SURFACE_DESTROY_WAIT_MS = 500L
+        const val CODEC_START_TIMEOUT_MS = 2_000L
 
         /** 每个新解码器头几帧打一行「到达后等了多久才送进去」。 */
         const val LOG_FIRST_FEEDS = 3
@@ -1520,5 +1551,41 @@ class VideoDecoder @JvmOverloads constructor(
         const val KEY_CROP_RIGHT = "crop-right"
         const val KEY_CROP_TOP = "crop-top"
         const val KEY_CROP_BOTTOM = "crop-bottom"
+    }
+}
+
+
+/**
+ * 系统编解码调用可能不响应中断。等待方作废启动任务后，迟到的结果仍由启动线程负责释放。
+ */
+internal fun <T : Any> awaitCodecStartup(
+    timeoutMs: Long,
+    start: () -> T,
+    discard: (T) -> Unit,
+): T? {
+    val ready = CountDownLatch(1)
+    val handoff = Any()
+    var waiting = true
+    var result: Result<T>? = null
+    Thread({
+        val outcome = runCatching(start)
+        val abandoned = synchronized(handoff) {
+            if (waiting) result = outcome
+            !waiting
+        }
+        ready.countDown()
+        if (abandoned) outcome.getOrNull()?.let(discard)
+    }, "CarO-VideoCodecStart").also { worker ->
+        worker.isDaemon = true
+        worker.start()
+    }
+    try {
+        ready.await(timeoutMs, TimeUnit.MILLISECONDS)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+    }
+    return synchronized(handoff) {
+        waiting = false
+        result?.getOrThrow()
     }
 }
