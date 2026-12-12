@@ -8,6 +8,7 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.AutomaticGainControl
+import android.os.SystemClock
 import io.github.dongshull.caro.platform.log.Log
 import java.io.Closeable
 
@@ -81,9 +82,18 @@ class MicCapture(
          * 一段时间里的电平：最大的采样绝对值（0～32767）和全零的块数。开头 1 秒报一次，之后每 10 秒一次。
          * 一直是全零多半是被系统静音（例如应用不在前台）或麦克风被别的应用占着。
          */
-        class Level(val chunks: Long, val peak: Int, val silentChunks: Long) : Event() {
+        class Level(
+            val chunks: Long,
+            val peak: Int,
+            val silentChunks: Long,
+            val rms: Double,
+            val min: Int,
+            val max: Int,
+            val dc: Double,
+        ) : Event() {
             override fun toString() = "麦克风电平：最近 ${chunks * 1000 / CHUNKS_PER_SECOND}ms 峰值 ${describePeak(peak)}，" +
-                "全零的块 $silentChunks/$chunks"
+                "全零的块 $silentChunks/$chunks，" +
+                String.format(java.util.Locale.ROOT, "RMS=%.1f min=%d max=%d DC=%+.1f", rms, min, max, dc)
         }
 
         class Stopped(
@@ -117,6 +127,16 @@ class MicCapture(
 
     @Volatile
     private var running = false
+    val isRunning: Boolean get() = running
+
+    @Volatile
+    var lastReadAtMillis = 0L
+        private set
+
+    @Volatile
+    var lastSignalAtMillis = 0L
+        private set
+
     private var record: AudioRecord? = null
     private var echo: AudioEffect? = null
     private var noise: AudioEffect? = null
@@ -155,6 +175,9 @@ class MicCapture(
                     if (requestAgc) readEffect("AGC", agc, rec.audioSessionId) else null,
                 )
                 val worker = Thread({ loop(rec, opened.rate, event) }, "CarO-MicCapture")
+                val now = SystemClock.elapsedRealtime()
+                lastReadAtMillis = now
+                lastSignalAtMillis = now
                 running = true
                 worker.start()
                 thread = worker
@@ -297,7 +320,7 @@ class MicCapture(
         var peak = 0
         var silent = 0L
         var windowChunks = 0L
-        var windowPeak = 0
+        val window = MicPcmLevels()
         var windowSilent = 0L
         try {
             ThreadBoost.boostSecondaryTier("CarO-MicCapture")
@@ -328,6 +351,9 @@ class MicCapture(
                     continue
                 }
                 consecutiveReadErrors = 0
+                val now = SystemClock.elapsedRealtime()
+                lastReadAtMillis = now
+                if (window.add(input, n)) lastSignalAtMillis = now
                 val produced = resampler?.process(input, n, converted) ?: n
                 System.arraycopy(if (resampler != null) converted else input, 0, pending, pendingFrames, produced)
                 pendingFrames += produced
@@ -338,7 +364,6 @@ class MicCapture(
                         windowSilent++
                     }
                     if (chunkPeak > peak) peak = chunkPeak
-                    if (chunkPeak > windowPeak) windowPeak = chunkPeak
                     windowChunks++
                     PcmResampler.toLittleEndian(pending, chunkFrames, format.channels, out, 0)
                     try {
@@ -357,9 +382,9 @@ class MicCapture(
                     chunks++
                     // 开头 1 秒报一次电平，之后每 10 秒一次：分得清「采到的是静音」和「送出去了对方没收」。
                     if (chunks == LEVEL_FIRST_CHUNKS || windowChunks >= LEVEL_EVERY_CHUNKS) {
-                        emit(Event.Level(windowChunks, windowPeak, windowSilent))
+                        emit(Event.Level(windowChunks, window.peak, windowSilent, window.rms, window.min, window.max, window.dc))
                         windowChunks = 0
-                        windowPeak = 0
+                        window.reset()
                         windowSilent = 0
                     }
                 }
