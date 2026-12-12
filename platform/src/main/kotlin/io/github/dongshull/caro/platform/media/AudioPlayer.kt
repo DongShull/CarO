@@ -8,6 +8,7 @@ import android.media.MediaFormat
 import android.media.PlaybackParams
 import android.os.Build
 import android.os.Process
+import io.github.dongshull.caro.platform.log.Log
 import java.io.Closeable
 import java.nio.ByteBuffer
 
@@ -427,15 +428,31 @@ class AudioPlayer(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && usage in RESIZABLE_USAGES) {
             val initialFrames = (requested + frameBytes - 1) / frameBytes
             val capacity = initialFrames + AudioTuning.framesFor(sampleRate, 80)
-            val reserved = runCatching { build(capacity * frameBytes) }.getOrNull()
+            val reserved = try {
+                build(capacity * frameBytes)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "音轨扩容预留建轨失败（${capacity * frameBytes}B），回退常规建轨：${e.javaClass.simpleName}: ${e.message}")
+                null
+            }
             if (reserved != null) {
                 val t = reserved.track
-                val actual = runCatching { t.setBufferSizeInFrames(initialFrames) }.getOrDefault(-1)
-                if (actual in 1..initialFrames) {
-                    val limit = runCatching { t.bufferCapacityInFrames }.getOrDefault(actual)
+                val actual = try {
+                    t.setBufferSizeInFrames(initialFrames)
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "预留音轨收缩缓冲失败（target=${initialFrames}帧）：${e.javaClass.simpleName}: ${e.message}")
+                    -1
+                }
+                if (AudioTrackBufferGrowth.acceptsReservedInitial(actual, capacity)) {
+                    val limit = try {
+                        t.bufferCapacityInFrames
+                    } catch (e: RuntimeException) {
+                        Log.w(TAG, "读取音轨缓冲容量失败：${e.javaClass.simpleName}: ${e.message}")
+                        actual
+                    }
                     bufferGrowth = AudioTrackBufferGrowth(actual, minOf(capacity, limit), AudioTuning.framesFor(sampleRate, 20))
                     return reserved
                 }
+                Log.w(TAG, "预留音轨未能缩回初始缓冲（actual=$actual, initial=$initialFrames, capacity=$capacity），释放并回退常规建轨")
                 t.release()
             }
         }
@@ -465,11 +482,21 @@ class AudioPlayer(
             nowNanos = System.nanoTime(),
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            val underruns = runCatching { t.underrunCount }.getOrNull() ?: return
+            val underruns = try {
+                t.underrunCount
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "读取音轨欠载计数失败：${e.javaClass.simpleName}: ${e.message}")
+                return
+            }
             trackUnderruns = underruns
             val growth = bufferGrowth ?: return
             val desired = growth.onUnderruns(underruns) ?: return
-            val actual = runCatching { t.setBufferSizeInFrames(desired) }.getOrDefault(-1)
+            val actual = try {
+                t.setBufferSizeInFrames(desired)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "动态扩容音轨缓冲失败（desired=${desired}帧）：${e.javaClass.simpleName}: ${e.message}")
+                -1
+            }
             growth.onResize(actual)
         }
     }
@@ -958,6 +985,7 @@ class AudioPlayer(
     }
 
     internal companion object {
+        private const val TAG = "CarO-AudioPlayer"
         private const val POLL_MILLIS = 10L
         private const val LOW_WATER_POLL_MILLIS = 3L
         private const val IDLE_POLL_MILLIS = 250L

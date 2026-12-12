@@ -2,7 +2,9 @@ package io.github.dongshull.caro.platform.media
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class AudioTrackBufferGrowthTest {
     @Test
@@ -27,5 +29,16 @@ class AudioTrackBufferGrowthTest {
             growth.onResize(actual)
             assertNull(growth.onUnderruns(2))
         }
+    }
+
+    @Test
+    fun reservedInitialAcceptsHalRoundUpBelowCapacityWithoutRebuilding() {
+        val capacity = 4_800 + 3_840
+        assertTrue(AudioTrackBufferGrowth.acceptsReservedInitial(actualFrames = 4_800, capacityFrames = capacity))
+        // HAL 向上对齐到硬件周期后略高于 initialFrames，只要仍小于预留容量就应直接复用。
+        assertTrue(AudioTrackBufferGrowth.acceptsReservedInitial(actualFrames = 5_120, capacityFrames = capacity))
+        assertFalse(AudioTrackBufferGrowth.acceptsReservedInitial(actualFrames = 0, capacityFrames = capacity))
+        assertFalse(AudioTrackBufferGrowth.acceptsReservedInitial(actualFrames = -1, capacityFrames = capacity))
+        assertFalse(AudioTrackBufferGrowth.acceptsReservedInitial(actualFrames = capacity, capacityFrames = capacity))
     }
 }
