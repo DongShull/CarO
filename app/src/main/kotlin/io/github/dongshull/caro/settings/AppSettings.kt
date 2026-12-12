@@ -218,9 +218,9 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_REDACT_LOGS, true)
         set(value) = prefs.edit { putBoolean(KEY_REDACT_LOGS, value) }
 
-    /** 桌面图标随应用日夜主题自动切换（默认开；在退回桌面且未投屏时生效，避免影响前台画面）。 */
+    /** 桌面图标随应用日夜主题自动切换（默认关；在退回桌面且未投屏时生效，避免影响前台画面）。 */
     var dynamicLauncherIcon: Boolean
-        get() = prefs.getBoolean(KEY_DYNAMIC_LAUNCHER_ICON, true)
+        get() = prefs.getBoolean(KEY_DYNAMIC_LAUNCHER_ICON, false)
         set(value) = prefs.edit { putBoolean(KEY_DYNAMIC_LAUNCHER_ICON, value) }
 
     /** 投屏前台屏蔽比亚迪原生来电浮窗（可选，需车机网络 ADB 授权，默认关）。 */
