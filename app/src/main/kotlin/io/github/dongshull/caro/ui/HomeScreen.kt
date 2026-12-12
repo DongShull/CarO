@@ -142,9 +142,10 @@ internal fun HomeScreen(
         val wide = contentWidth >= WIDE_CARD_MIN
         val narrowBar = contentWidth < NARROW_TOPBAR_MAX
         // 常规桌面/车机屏（高度 ≥ 500dp）且车机信息卡折叠时，主舞台弹性撑满剩余高度实现一屏零滚动全览。
-        val canPinFullScreen = maxHeight >= 500.dp && wide
+        val canPinFullScreen = wide && (maxHeight >= 500.dp ||
+            (maxHeight >= 380.dp && uiScale.tier == ScreenTier.ULTRA_WIDE_SHORT))
         val gap = when (uiScale.tier) {
-            ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceSm
+            ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
             ScreenTier.COMPACT_CAR -> 8.dp
             ScreenTier.STANDARD -> Dimens.SpaceMd
             ScreenTier.LARGE_TABLET -> Dimens.SpaceXl
@@ -197,7 +198,7 @@ internal fun HomeScreen(
 
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val bottomPad = when (uiScale.tier) {
-                        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceSm
+                        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
                         ScreenTier.COMPACT_CAR -> 8.dp
                         ScreenTier.STANDARD -> 14.dp
                         ScreenTier.LARGE_TABLET -> Dimens.Space2Xl

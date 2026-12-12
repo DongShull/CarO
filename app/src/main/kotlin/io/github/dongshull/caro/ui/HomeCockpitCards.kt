@@ -715,8 +715,28 @@ private fun ColumnScope.BridgeCardScaffold(
 
     Spacer(Modifier.height(gap))
 
-    // 3. 底部核心操作按钮与辅助提示（所有状态零滚动可见）
+    // 3. 超矮横屏将辅助信息与操作并排，为桥面和控制坞保留高度。
     CompositionLocalProvider(LocalCenteredText provides true) {
+        if (ultraShort && auxContent != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd),
+            ) {
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm, Alignment.CenterHorizontally),
+                ) {
+                    buttons()
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    content = auxContent,
+                )
+            }
+            return@CompositionLocalProvider
+        }
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,

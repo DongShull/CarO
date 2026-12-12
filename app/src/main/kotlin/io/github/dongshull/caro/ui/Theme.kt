@@ -545,7 +545,7 @@ internal object Dimens {
 
     /** 按当前 [UiScale] 取等比缩放的主卡片内边距。 */
     fun cardPadding(scale: UiScale): Dp = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> 14.dp
+        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceSm
         ScreenTier.COMPACT_CAR -> 16.dp
         ScreenTier.STANDARD -> 22.dp
         ScreenTier.LARGE_TABLET -> scale.dp(26f, minDp = 22f, maxDp = 34f)

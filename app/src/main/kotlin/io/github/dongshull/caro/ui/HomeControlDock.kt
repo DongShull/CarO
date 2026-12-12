@@ -106,13 +106,13 @@ internal fun CockpitControlDock(
     }
 
     val tileGap = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceSm
+        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
         ScreenTier.COMPACT_CAR -> 8.dp
         ScreenTier.STANDARD -> Dimens.SpaceMd
         ScreenTier.LARGE_TABLET -> Dimens.SpaceLg
     }
     val sectionGap = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceSm
+        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
         ScreenTier.COMPACT_CAR -> 6.dp
         ScreenTier.STANDARD -> 10.dp
         ScreenTier.LARGE_TABLET -> Dimens.SpaceMd
@@ -365,7 +365,7 @@ private fun QuickControlTile(
     val border by animateColorAsState(targetValue = targetBorder, animationSpec = tween(animMs), label = "tile_border")
 
     val minHeight = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> 52.dp
+        ScreenTier.ULTRA_WIDE_SHORT -> 48.dp
         ScreenTier.COMPACT_CAR -> 52.dp
         ScreenTier.STANDARD -> 70.dp
         ScreenTier.LARGE_TABLET -> scale.dp(84f, minDp = 78f, maxDp = 96f)

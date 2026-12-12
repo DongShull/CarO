@@ -441,9 +441,9 @@ internal fun BridgeHero(
             .then(if (cdText != null) Modifier.semantics { contentDescription = cdText } else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        val boundedHeight = if (constraints.hasBoundedHeight && maxHeight > 0.dp) maxHeight else defaultHeight
+        val boundedHeight = if (constraints.hasBoundedHeight) maxHeight else defaultHeight
         val stageW = maxWidth
-        val stageH = boundedHeight.coerceAtLeast(120.dp)
+        val stageH = boundedHeight
 
         // 按容器宽高等比推导左右岸设备尺寸，保证中央桥跨度始终 ≥ 56%，任何屏幕不裁切。
         val captionGap = if (scale.tier == ScreenTier.ULTRA_WIDE_SHORT) 4.dp else 6.dp
@@ -458,13 +458,13 @@ internal fun BridgeHero(
         val phoneMaxW = stageW * 0.14f
         val phoneHByH = availDeviceH * phoneHeightRatio
         val phoneWByH = phoneHByH * (120f / 244f)
-        val phoneW = minOf(phoneWByH, phoneMaxW).coerceAtLeast(36.dp)
+        val phoneW = minOf(phoneWByH, phoneMaxW).coerceAtLeast(24.dp)
         val phoneH = phoneW * (244f / 120f)
 
         val carMaxW = stageW * 0.24f
         val carMaxH = availDeviceH * 0.76f
         val carWByH = carMaxH * (300f / 196f)
-        val carW = minOf(carWByH, carMaxW).coerceAtLeast(68.dp)
+        val carW = minOf(carWByH, carMaxW).coerceAtLeast(52.dp)
         val carH = carW * (196f / 300f)
 
         val shoreCaptionStyle = UiType.aux(scale).copy(

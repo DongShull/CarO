@@ -206,7 +206,7 @@ internal fun HardwareInfoCard(
         ScreenTier.LARGE_TABLET -> 18.dp
     }
     val padV = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> 5.dp
+        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
         ScreenTier.COMPACT_CAR -> 4.dp
         ScreenTier.STANDARD -> 7.dp
         ScreenTier.LARGE_TABLET -> 10.dp
