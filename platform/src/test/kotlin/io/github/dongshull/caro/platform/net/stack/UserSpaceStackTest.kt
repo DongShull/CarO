@@ -350,6 +350,25 @@ class UserSpaceStackTest {
         assertTrue(payload.contentEquals(datagrams[0].payload))
     }
 
+    @Test
+    fun `UDP 校验忽略 IPv4 载荷中的尾填充`() {
+        val stack = newStack()
+        stack.bindUdp(9000)
+        val payload = byteArrayOf(1, 2, 3)
+        val udp = udpPacket(payload)
+        val padded = udp + byteArrayOf(0x55, 0x66)
+        padded.putU16be(2, padded.size)
+        padded.putU16be(10, 0)
+        padded.putU16be(10, InternetChecksum.compute(padded, 0, Ipv4.MIN_HEADER_LENGTH))
+
+        stack.onIpv4Packet(padded, 0, padded.size, 0)
+        assertTrue(payload.contentEquals(stack.takeDatagrams().single().payload))
+
+        padded[Ipv4.MIN_HEADER_LENGTH + 8] = 0x44
+        stack.onIpv4Packet(padded, 0, padded.size, 1)
+        assertTrue(stack.takeDatagrams().isEmpty())
+    }
+
     private fun udpPacket(payload: ByteArray, sourcePort: Int = 55000): ByteArray {
         val udpLength = 8 + payload.size
         val packet = ByteArray(Ipv4.MIN_HEADER_LENGTH + udpLength)

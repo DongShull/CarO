@@ -316,13 +316,13 @@ class UserSpaceStack(
         val offset = ipOffset + headerLength
         val total = ipLength - headerLength
         if (total < 8) return
-        if (!udpChecksumValid(packet, ipOffset, offset, total)) return
 
         val sourcePort = packet.u16be(offset)
         val destinationPort = packet.u16be(offset + 2)
         if (sourcePort == 0 || destinationPort == 0) return
         val udpLength = packet.u16be(offset + 4)
         if (udpLength < 8 || udpLength > total) return
+        if (!udpChecksumValid(packet, ipOffset, offset)) return
         if (!udpBindings.containsKey(destinationPort)) return
 
         val payloadLength = udpLength - 8
@@ -457,7 +457,8 @@ class UserSpaceStack(
         packet.putU16be(offset + 4, total)
         packet.putU16be(offset + 6, 0)
         System.arraycopy(payload, 0, packet, offset + 8, payload.size)
-        packet.putU16be(offset + 6, InternetChecksum.transport(packet, 0))
+        val checksum = InternetChecksum.transport(packet, 0)
+        packet.putU16be(offset + 6, if (checksum == 0) 0xFFFF else checksum)
         queuePacket(packet)
     }
 
@@ -527,15 +528,11 @@ class UserSpaceStack(
     }
 
     /** 校验 UDP 校验和（同样带伪首部）。校验和为 0 表示发送方没算，按 RFC 768 视为不校验。 */
-    private fun udpChecksumValid(packet: ByteArray, ipOffset: Int, offset: Int, total: Int): Boolean {
-        val checksumAt = offset + 6
-        if (checksumAt + 2 > offset + total) return false
-        val received = packet.u16be(checksumAt)
+    private fun udpChecksumValid(packet: ByteArray, ipOffset: Int, offset: Int): Boolean {
+        val received = packet.u16be(offset + 6)
         if (received == 0) return true
-        packet.putU16be(checksumAt, 0)
         val computed = InternetChecksum.transport(packet, ipOffset)
-        packet.putU16be(checksumAt, received)
-        return received == computed
+        return received == (if (computed == 0) 0xFFFF else computed)
     }
 
     private fun connectionOptions(): TcpConnection.Options = TcpConnection.Options(
