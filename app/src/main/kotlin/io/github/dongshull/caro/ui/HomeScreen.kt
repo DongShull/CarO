@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -196,7 +197,7 @@ internal fun HomeScreen(
                             wireless.autoHold?.takeIf { !wiredOnly && it.needsAction() && it != AutoHold.IDENTITY_MISSING } != null
                         ))
 
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
                     val bottomPad = when (uiScale.tier) {
                         ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
                         ScreenTier.COMPACT_CAR -> 8.dp
