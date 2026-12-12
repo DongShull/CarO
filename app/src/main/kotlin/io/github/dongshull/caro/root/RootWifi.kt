@@ -52,6 +52,10 @@ internal object RootWifi {
             if (enabled && power == "Power save: on") {
                 if (prefs.edit().putString(OWNED_INTERFACE, name).commit()) {
                     RootAccess.run("iw dev $name set power_save off")
+                    // 读回验证：命令被拒绝/接口不支持时回滚标记，避免开关显示开而实际没关。
+                    if (RootAccess.run("iw dev $name get power_save")?.contains("Power save: off") != true) {
+                        prefs.edit().remove(OWNED_INTERFACE).apply()
+                    }
                 }
             } else if (!enabled && owned != null) {
                 if (power == "Power save: off") RootAccess.run("iw dev $name set power_save on")

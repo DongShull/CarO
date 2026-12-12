@@ -24,6 +24,10 @@ internal object RootBattery {
         if (RootOptions.enabled(app, OPTION)) {
             if (!listed && prefs.edit().putBoolean(OWNED, true).commit()) {
                 RootAccess.run("cmd deviceidle whitelist +$packageName")
+                // 添加后读回验证；命令被 ROM 拒绝时回滚所有权标记，下次启动/拨开关会重试。
+                if (runCatching { power.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false).not()) {
+                    prefs.edit().remove(OWNED).apply()
+                }
             }
         } else if (owned) {
             if (listed) RootAccess.run("cmd deviceidle whitelist -$packageName")
