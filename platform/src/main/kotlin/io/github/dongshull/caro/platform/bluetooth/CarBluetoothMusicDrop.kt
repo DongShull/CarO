@@ -619,17 +619,17 @@ object CarBluetoothMusicDrop {
         onFailure: () -> Unit,
         action: (CarMusicLink) -> Unit,
     ) {
-        val adapter = BluetoothStatus.adapter(app)
-        if (adapter == null || !runCatching { adapter.isEnabled }.getOrDefault(false)) {
-            emit(log, "蓝牙不可用，跳过车机${profile.label}操作")
-            return
-        }
-        val done = AtomicBoolean()
-        val disconnected = AtomicBoolean()
         fun reportFailure(reason: String) {
             emit(log, "获取车机${profile.label}配置文件失败：$reason")
             onFailure()
         }
+        val adapter = BluetoothStatus.adapter(app)
+        if (adapter == null || !runCatching { adapter.isEnabled }.getOrDefault(false)) {
+            reportFailure("蓝牙不可用")
+            return
+        }
+        val done = AtomicBoolean()
+        val disconnected = AtomicBoolean()
         val timeout = Runnable {
             if (done.compareAndSet(false, true)) reportFailure("等待代理超时")
         }
