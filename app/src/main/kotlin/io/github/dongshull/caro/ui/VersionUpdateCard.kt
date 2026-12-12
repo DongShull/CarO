@@ -49,7 +49,6 @@ import io.github.dongshull.caro.R
 import io.github.dongshull.caro.SystemIntents
 import io.github.dongshull.caro.net.HostNetworkMonitor
 import io.github.dongshull.caro.update.AppUpdateLogic
-import io.github.dongshull.caro.update.AppUpdateLogic.DownloadRoute
 import io.github.dongshull.caro.update.AppUpdater
 import io.github.dongshull.caro.update.UpdateState
 import java.util.Locale
@@ -345,13 +344,7 @@ internal fun VersionUpdatePage(
                             trackColor = Palette.SegmentBackground,
                         )
                     }
-                    val routeLabel = stringResource(
-                        when (state.route) {
-                            DownloadRoute.DIRECT -> R.string.update_dialog_route_direct
-                            DownloadRoute.PROXY -> R.string.update_dialog_route_proxy
-                            DownloadRoute.GITEE -> R.string.update_dialog_route_gitee
-                        },
-                    )
+                    val routeLabel = stringResource(R.string.update_dialog_route_gitee)
                     val progressText = if (state.totalBytes > 0L) {
                         val pct = ((state.downloadedBytes * 100L) / state.totalBytes).toInt().coerceIn(0, 100)
                         "${formatMb(state.downloadedBytes)} / ${formatMb(state.totalBytes)}（$pct%）· $routeLabel"
@@ -502,17 +495,7 @@ internal fun VersionUpdatePage(
                     )
                 }
                 if (BuildConfig.INCLUDE_UPDATER) {
-                    val routeLine = when (state) {
-                        is UpdateState.Downloading -> stringResource(routeLabelRes(state.route))
-                        is UpdateState.ReadyToInstall -> stringResource(routeLabelRes(state.route))
-                        is UpdateState.UpToDate -> stringResource(routeLabelRes(state.route))
-                        is UpdateState.Available -> if (state.route == DownloadRoute.GITEE) {
-                            stringResource(R.string.update_dialog_route_gitee)
-                        } else {
-                            stringResource(R.string.update_dialog_route_hint)
-                        }
-                        else -> stringResource(R.string.update_dialog_route_hint)
-                    }
+                    val routeLine = stringResource(R.string.update_dialog_route_hint)
                     Row(
                         Modifier.fillMaxWidth().padding(top = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -551,12 +534,6 @@ internal fun VersionUpdatePage(
             modifier = Modifier.padding(horizontal = 6.dp),
         )
     }
-}
-
-private fun routeLabelRes(route: DownloadRoute): Int = when (route) {
-    DownloadRoute.DIRECT -> R.string.update_dialog_route_direct
-    DownloadRoute.PROXY -> R.string.update_dialog_route_proxy
-    DownloadRoute.GITEE -> R.string.update_dialog_route_gitee
 }
 
 private fun formatMb(bytes: Long): String = String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))

@@ -76,13 +76,11 @@ internal object AppUpdateLogic {
 
     enum class DownloadRoute { DIRECT, PROXY, GITEE }
 
-    enum class CheckFormat { JSON_API, ATOM_FEED, GITEE_MANIFEST }
-
-    data class CheckCandidate(
-        val route: DownloadRoute,
-        val url: String,
-        val format: CheckFormat,
-    )
+    enum class MirrorChannel(val branch: String) {
+        STABLE("main"),
+        TESTING("beta"),
+        BETA_COEXIST("beta-coexist"),
+    }
 
     data class SemanticVersion(
         val major: Int,
@@ -179,24 +177,8 @@ internal object AppUpdateLogic {
         return list
     }
 
-    /**
-     * 检查更新走 GitHub API / Atom 直连，Gitee 镜像的 `latest.json` 兜底。
-     */
-    fun checkCandidates(
-        giteeManifestUrl: String = GITEE_MANIFEST_URL,
-        releasesApiUrl: String = RELEASES_API_URL,
-        releasesAtomUrl: String = RELEASES_ATOM_URL,
-    ): List<CheckCandidate> = listOf(
-        CheckCandidate(DownloadRoute.DIRECT, releasesApiUrl, CheckFormat.JSON_API),
-        CheckCandidate(DownloadRoute.DIRECT, releasesAtomUrl, CheckFormat.ATOM_FEED),
-        CheckCandidate(DownloadRoute.GITEE, giteeManifestUrl, CheckFormat.GITEE_MANIFEST),
-    )
-
-    fun checkCandidates(config: ChannelConfig): List<CheckCandidate> = checkCandidates(
-        giteeManifestUrl = config.giteeManifestUrl,
-        releasesApiUrl = config.releasesApiUrl,
-        releasesAtomUrl = config.releasesAtomUrl,
-    )
+    fun manifestUrl(config: ChannelConfig, channel: MirrorChannel): String =
+        "${config.giteePageUrl}/raw/${channel.branch}/latest.json"
 
     /** 解析 Gitee 镜像仓库 `latest.json` 清单，默认跳过预发布测试版，补齐 GitHub 直链、Gitee 兜底直链与内嵌 SHA-256。 */
     fun parseGiteeManifestJson(

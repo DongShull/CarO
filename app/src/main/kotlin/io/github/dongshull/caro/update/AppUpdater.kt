@@ -24,6 +24,7 @@ import io.github.dongshull.caro.BuildConfig
 import io.github.dongshull.caro.SystemIntents
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.update.AppUpdateLogic.DownloadRoute
+import io.github.dongshull.caro.update.AppUpdateLogic.MirrorChannel
 import io.github.dongshull.caro.update.AppUpdateLogic.ReleaseInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -92,10 +93,6 @@ internal object AppUpdater {
     private const val UPDATES_DIR = "updates"
     private const val PUBLIC_DOWNLOAD_SUBDIR = "CarO"
     private const val APK_MIME = "application/vnd.android.package-archive"
-    private const val DIRECT_CONNECT_TIMEOUT_MS = 4_500
-    private const val DIRECT_READ_TIMEOUT_MS = 10_000
-    private const val PROXY_CONNECT_TIMEOUT_MS = 6_000
-    private const val PROXY_READ_TIMEOUT_MS = 15_000
     private const val GITEE_CONNECT_TIMEOUT_MS = 8_000
     private const val GITEE_READ_TIMEOUT_MS = 15_000
     private const val MAX_REDIRECTS = 6
@@ -121,12 +118,14 @@ internal object AppUpdater {
     private val mutableTestingChannel = MutableStateFlow(BuildConfig.BETA_COEXIST)
     val testingChannel: StateFlow<Boolean> = mutableTestingChannel.asStateFlow()
 
+    @Synchronized
     fun loadChannel(context: Context) {
         if (mutableState.value != UpdateState.Idle || checking.get()) return
         mutableTestingChannel.value = context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
             .getBoolean("testing_channel", BuildConfig.BETA_COEXIST)
     }
 
+    @Synchronized
     fun selectChannel(context: Context, testing: Boolean) {
         if (!BuildConfig.INCLUDE_UPDATER || checking.get() || downloading.get() ||
             (mutableState.value as? UpdateState.ReadyToInstall)?.installingViaSession == true || testing == testingChannel.value
@@ -159,6 +158,7 @@ internal object AppUpdater {
     }
 
     /** 主动检查 Gitee 渠道的最新版本。 */
+    @Synchronized
     fun checkNow() {
         if (!BuildConfig.INCLUDE_UPDATER) return
         if (downloading.get()) return
@@ -197,6 +197,7 @@ internal object AppUpdater {
     }
 
     /** 下载 Gitee 镜像中的指定版本。 */
+    @Synchronized
     fun download(context: Context, release: ReleaseInfo) {
         if (!BuildConfig.INCLUDE_UPDATER) return
         if (!downloading.compareAndSet(false, true)) return
@@ -417,8 +418,8 @@ internal object AppUpdater {
     }
 
     /** 用系统浏览器打开 Gitee Releases 页面；无浏览器车机返回 false。 */
-    fun openReleasesPage(context: Context, url: String = channelConfig.giteePageUrl): Boolean =
-        SystemIntents.openUrl(context, url)
+    fun openReleasesPage(context: Context): Boolean =
+        SystemIntents.openUrl(context, channelConfig.giteePageUrl)
 
     private fun tryStartInstallerIntent(context: Context, intent: Intent, label: String): Boolean {
         val pm = context.packageManager
@@ -629,12 +630,12 @@ internal object AppUpdater {
 
     private fun performCheck(): Boolean {
         val testing = testingChannel.value
-        val branch = when {
-            !testing -> "main"
-            BuildConfig.BETA_COEXIST -> "beta-coexist"
-            else -> "beta"
+        val channel = when {
+            !testing -> MirrorChannel.STABLE
+            BuildConfig.BETA_COEXIST -> MirrorChannel.BETA_COEXIST
+            else -> MirrorChannel.TESTING
         }
-        val manifest = "${channelConfig.giteeRawBase.substringBeforeLast('/')}/$branch/latest.json"
+        val manifest = AppUpdateLogic.manifestUrl(channelConfig, channel)
         val route = DownloadRoute.GITEE
         return try {
             val body = fetchText(manifest, GITEE_CONNECT_TIMEOUT_MS, GITEE_READ_TIMEOUT_MS, trustedHostsOnly = true)
@@ -667,66 +668,47 @@ internal object AppUpdater {
         val dir = File(app.cacheDir, UPDATES_DIR).apply { mkdirs() }
         val partFile = File(dir, "${release.apkName}.part")
         val targetFile = File(dir, release.apkName)
-        var lastError = "下载失败"
         val route = DownloadRoute.GITEE
-        val url = release.giteeApkUrl ?: release.apkUrl
-        run {
+        try {
+            val sha256 = streamToFile(
+                url = release.giteeApkUrl ?: release.apkUrl,
+                dest = partFile,
+                connectTimeoutMs = GITEE_CONNECT_TIMEOUT_MS,
+                readTimeoutMs = GITEE_READ_TIMEOUT_MS,
+                cancel = cancel,
+                expectedSizeBytes = release.apkSizeBytes,
+                trustedHostsOnly = true,
+            ) { downloaded, total ->
+                mutableState.value = UpdateState.Downloading(
+                    release = release,
+                    downloadedBytes = downloaded,
+                    totalBytes = if (total > 0L) total else release.apkSizeBytes,
+                    route = route,
+                    switchedToProxy = false,
+                )
+            }
+            val expectedSha = if (cancel.get()) null else fetchExpectedChecksum(release.checksumUrl, release.apkName)
             if (cancel.get()) {
                 partFile.delete()
                 mutableState.value = UpdateState.Available(release, route)
                 return
             }
-            mutableState.value = UpdateState.Downloading(
-                release = release,
-                downloadedBytes = 0L,
-                totalBytes = release.apkSizeBytes,
-                route = route,
-                switchedToProxy = false,
-            )
-            try {
-                val (connectMs, readMs) = timeoutsFor(route)
-                val sha256 = streamToFile(
-                    url = url,
-                    dest = partFile,
-                    connectTimeoutMs = connectMs,
-                    readTimeoutMs = readMs,
-                    cancel = cancel,
-                    expectedSizeBytes = release.apkSizeBytes,
-                    trustedHostsOnly = true,
-                ) { downloaded, total ->
-                    val effectiveTotal = if (total > 0L) total else release.apkSizeBytes
-                    mutableState.value = UpdateState.Downloading(
-                        release = release,
-                        downloadedBytes = downloaded,
-                        totalBytes = effectiveTotal,
-                        route = route,
-                        switchedToProxy = false,
-                    )
-                }
-                if (cancel.get()) {
-                    partFile.delete()
-                    mutableState.value = UpdateState.Available(release, route)
-                    return
-                }
-                val expectedSha = release.expectedSha256 ?: fetchExpectedChecksum(release.checksumUrl, release.apkName)
-                val result = completeDownload(release, route, partFile, targetFile, sha256, expectedSha)
-                if (result is UpdateState.ReadyToInstall) {
-                    cleanupOldApks(dir, keepName = targetFile.name)
-                    Log.i(TAG, "安装包下载完成（$route，${targetFile.length()} 字节，SHA-256 校验通过）")
-                }
-                mutableState.value = result
-                return
-            } catch (e: Exception) {
-                partFile.delete()
-                if (cancel.get()) {
-                    mutableState.value = UpdateState.Available(release, route)
-                    return
-                }
-                lastError = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-                Log.w(TAG, "下载尝试失败（$route）：$lastError")
+            val result = completeDownload(release, route, partFile, targetFile, sha256, expectedSha)
+            if (result is UpdateState.ReadyToInstall) {
+                cleanupOldApks(dir, keepName = targetFile.name)
+                Log.i(TAG, "Gitee 安装包下载完成（${targetFile.length()} 字节，SHA-256 校验通过）")
+            }
+            mutableState.value = result
+        } catch (e: Exception) {
+            partFile.delete()
+            mutableState.value = if (cancel.get()) {
+                UpdateState.Available(release, route)
+            } else {
+                val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                Log.w(TAG, "Gitee 下载失败：$reason")
+                UpdateState.Failed("Gitee 下载失败：$reason", release)
             }
         }
-        mutableState.value = UpdateState.Failed("下载失败（Gitee）：$lastError", release)
     }
 
     internal fun completeDownload(
@@ -741,7 +723,9 @@ internal object AppUpdater {
             partFile.delete()
             return UpdateState.Failed("无法从 Gitee 直连获取安装包 SHA-256 校验和。", release)
         }
-        if (!expectedSha.equals(sha256, ignoreCase = true)) {
+        if (!expectedSha.equals(sha256, ignoreCase = true) ||
+            release.expectedSha256?.equals(sha256, ignoreCase = true) == false
+        ) {
             throw IOException("安装包 SHA-256 校验不一致")
         }
         if (targetFile.exists()) targetFile.delete()
@@ -757,19 +741,18 @@ internal object AppUpdater {
         apkName: String,
         openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
     ): String? {
-        val candidates = listOf(DownloadRoute.GITEE to (checksumUrl ?: channelConfig.giteeChecksumUrl))
-        for ((route, url) in candidates) {
-            if (url.isNullOrBlank()) continue
-            try {
-                val (connectMs, readMs) = timeoutsFor(route)
-                val text = fetchText(url, connectMs, readMs, trustedHostsOnly = true, openConnection = openConnection)
-                val parsed = AppUpdateLogic.parseChecksumFor(text, apkName)
-                if (parsed != null) return parsed
-            } catch (_: Exception) {
-                // 尝试另一个直连来源。
-            }
+        return try {
+            val text = fetchText(
+                checksumUrl ?: channelConfig.giteeChecksumUrl,
+                GITEE_CONNECT_TIMEOUT_MS,
+                GITEE_READ_TIMEOUT_MS,
+                trustedHostsOnly = true,
+                openConnection = openConnection,
+            )
+            AppUpdateLogic.parseChecksumFor(text, apkName)
+        } catch (_: Exception) {
+            null
         }
-        return null
     }
 
     private fun cleanupOldApks(dir: File, keepName: String) {
@@ -779,13 +762,6 @@ internal object AppUpdater {
         }
     }
 
-    private fun timeoutsFor(route: DownloadRoute): Pair<Int, Int> = when (route) {
-        DownloadRoute.DIRECT -> DIRECT_CONNECT_TIMEOUT_MS to DIRECT_READ_TIMEOUT_MS
-        DownloadRoute.PROXY -> PROXY_CONNECT_TIMEOUT_MS to PROXY_READ_TIMEOUT_MS
-        DownloadRoute.GITEE -> GITEE_CONNECT_TIMEOUT_MS to GITEE_READ_TIMEOUT_MS
-    }
-
-    @Throws(IOException::class)
     private fun fetchText(
         url: String,
         connectTimeoutMs: Int,
@@ -906,7 +882,7 @@ internal object AppUpdater {
         }
     }
 
-    /** 手动跟随 301/302/303/307/308 跨主机重定向（github.com → release-assets.githubusercontent.com）。 */
+    /** 手动跟随 301/302/303/307/308 跨主机重定向，每一跳都检查 HTTPS 与来源。 */
     @Throws(IOException::class)
     internal fun openWithRedirects(
         startUrl: String,
