@@ -77,7 +77,7 @@ internal fun VersionUpdatePage(
     var canInstall by remember(context) { mutableStateOf(AppUpdater.canInstallPackages(context)) }
     val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
 
-    LaunchedEffect(stateOverride) {
+    LaunchedEffect(stateOverride, network.isConnected) {
         if (stateOverride == null && BuildConfig.INCLUDE_UPDATER && network.isConnected) {
             AppUpdater.checkIfNeeded()
         }
