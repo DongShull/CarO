@@ -253,7 +253,7 @@ class VideoDecoder @JvmOverloads constructor(
     private var firstInputSeen = false
     private var freshFedByCodec = 0
 
-    // ---------------------------------------------------------------- 送帧线程独占
+    // ---------------------------------------------------------------- 送帧状态
 
     private val scan = AccessUnitScan()
 
@@ -445,19 +445,22 @@ class VideoDecoder @JvmOverloads constructor(
      */
     @JvmOverloads
     fun queueAccessUnit(data: ByteArray, offset: Int, length: Int, streamPtsUs: Long = -1, afterGap: Boolean = false): Boolean {
-        require(offset >= 0 && length >= 0 && offset + length <= data.size) { "范围非法" }
+        require(offset >= 0 && length >= 0 && offset <= data.size - length) { "范围非法" }
         if (closed) return false
         lastArrivalMs = now()
         stats.onInput()
-        scan.scan(data, offset, length)
-        if (scan.sliceCount > 0) stats.onArrival(System.nanoTime(), streamPtsUs)
-        return try {
-            lock.withLock { !closed && feedLocked(data, offset, length, streamPtsUs, afterGap) }
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "送帧时出现意外异常，释放解码器", e)
-            lock.withLock { if (!closed) teardownLocked(ResyncReason.DECODER_ERROR) }
-            stats.onDropped()
-            false
+        return lock.withLock {
+            if (closed) return false
+            scan.scan(data, offset, length)
+            if (scan.sliceCount > 0) stats.onArrival(System.nanoTime(), streamPtsUs)
+            try {
+                feedLocked(data, offset, length, streamPtsUs, afterGap)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "送帧时出现意外异常，释放解码器", e)
+                teardownLocked(ResyncReason.DECODER_ERROR)
+                stats.onDropped()
+                false
+            }
         }
     }
 
