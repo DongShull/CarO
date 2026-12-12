@@ -1,7 +1,9 @@
 package io.github.dongshull.caro.audio
 
 import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -132,6 +134,8 @@ internal class AudioOutput(
         private set
     private val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var previousAudioMode: Int? = null
+    private var previousSpeakerphoneOn: Boolean? = null
+    private var selectedCommunicationDevice: AudioDeviceInfo? = null
 
     // 只在 lock 下变更模式，系统电话占用模式时不发起新的通信模式请求。
     private fun updateCallModeLocked(active: Boolean) {
@@ -173,14 +177,62 @@ internal class AudioOutput(
                 manager.mode = AudioManager.MODE_IN_COMMUNICATION
                 val actual = manager.mode
                 Log.i(TAG, "[$attemptId] 申请通话模式：原 mode=$previous，当前 mode=$actual")
+                selectCallSpeakerLocked(manager)
             } else {
+                releaseCallSpeakerLocked(manager)
                 val previous = previousAudioMode ?: return
+                // 只在自己仍持有通信模式时恢复；通话期间系统/原车电话切到 MODE_IN_CALL 时不能踩回去。
+                if (manager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                    Log.i(TAG, "[$attemptId] 系统已接管音频模式（当前 mode=${manager.mode}），不恢复旧 mode=$previous")
+                    previousAudioMode = null
+                    return
+                }
                 manager.mode = previous
                 previousAudioMode = null
                 Log.i(TAG, "[$attemptId] 释放通话模式，当前 mode=${manager.mode}")
             }
         } catch (e: RuntimeException) {
             Log.w(TAG, "[$attemptId] 切换通话模式失败：${e.message}")
+        }
+    }
+
+    /**
+     * 通话音频固定走车机扬声器（通信设备）。API 31+ 用 setCommunicationDevice，
+     * 老系统回退 isSpeakerphoneOn；退出通话时恢复系统原选择，避免影响原车电话。
+     */
+    private fun selectCallSpeakerLocked(manager: AudioManager) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (selectedCommunicationDevice != null) return
+                val speaker = manager.availableCommunicationDevices
+                    .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    ?: return
+                if (manager.setCommunicationDevice(speaker)) {
+                    selectedCommunicationDevice = speaker
+                    Log.i(TAG, "[$attemptId] 通话音频输出切到车机扬声器（通信设备）")
+                }
+            } else {
+                if (previousSpeakerphoneOn == null) previousSpeakerphoneOn = manager.isSpeakerphoneOn
+                if (!manager.isSpeakerphoneOn) manager.isSpeakerphoneOn = true
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "[$attemptId] 选择通话扬声器失败：${e.message}")
+        }
+    }
+
+    private fun releaseCallSpeakerLocked(manager: AudioManager) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (selectedCommunicationDevice != null) {
+                    manager.clearCommunicationDevice()
+                    selectedCommunicationDevice = null
+                }
+            } else {
+                previousSpeakerphoneOn?.let { manager.isSpeakerphoneOn = it }
+                previousSpeakerphoneOn = null
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "[$attemptId] 恢复通话音频设备失败：${e.message}")
         }
     }
 
