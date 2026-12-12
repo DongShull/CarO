@@ -405,15 +405,9 @@ class TcpConnection(
 
     /** 把接收缓冲里的连续数据取出来，放进等上层读取的队列。 */
     private fun deliverToApp() {
-        // 注意用接收缓冲自己的可用量，不能用 availableToRead（那是含队列的总量）。
-        val available = Seq.minus(receiveBuffer.rcvNxt, receiveBuffer.delivered)
-        if (available <= 0) return
-        val chunk = ByteArray(available)
-        val count = receiveBuffer.drain(chunk, 0, chunk.size)
-        if (count > 0) {
-            inbound.addLast(if (count == chunk.size) chunk else chunk.copyOf(count))
-            inboundBytes += count
-        }
+        val chunk = receiveBuffer.takeContiguous() ?: return
+        inbound.addLast(chunk)
+        inboundBytes += chunk.size
     }
 
     /** 处理 FIN。 */
