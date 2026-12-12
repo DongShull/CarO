@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.connection.DisplayArea
@@ -56,6 +57,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
     private var currentIndex: Int = -1
     private var currentTarget: SavedPhoneProfile? = null
     private var remainingSec: Int = 0
+    private var candidateDeadlineMs = 0L
     private var downgradeNote: String? = null
     private var waitingForIdleBeforeNext: Boolean = false
     private var launchGeneration: Long = 0L
@@ -74,14 +76,15 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
                 onTargetConnected(target)
                 return
             }
-            remainingSec = (remainingSec - 1).coerceAtLeast(0)
+            val remainingMs = (candidateDeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0)
+            remainingSec = ((remainingMs + 999L) / 1_000L).toInt()
             if (remainingSec <= 0) {
                 Log.i(TAG, "多手机降级：#${currentIndex + 1} 超时未连上，准备降级下一设备")
                 advanceToNext("连接超时")
                 return
             }
             publishTryingState()
-            handler.postDelayed(this, 1_000L)
+            handler.postDelayed(this, minOf(remainingMs, 1_000L))
         }
     }
 
@@ -465,6 +468,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         currentTarget = target
         activeLaunch = CandidateAttemptTracker(myLaunchGen, target.protocolId, baselineAttempt)
         remainingSec = prefs.failoverTimeoutSec
+        candidateDeadlineMs = SystemClock.elapsedRealtime() + remainingSec * 1_000L
         publishTryingState()
         Log.i(
             TAG,
