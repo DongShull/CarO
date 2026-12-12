@@ -122,7 +122,13 @@ class AudioFocusMessagesTest {
     @Test
     fun laneIsTheSourceKeyOrTheTrailerBus() {
         assertEquals(1003L, AudioBus.lane(0x0000_03EBL, -1))
-        assertEquals(1003L, AudioBus.lane(0x0001_43EBL, -1), "用途、标志位变了还是同一路")
+        assertEquals(1003L, AudioBus.lane(0x0001_43EBL, -1), "媒体与无显式用途共用基础路号")
+        val media = AudioBus.lane(0x0001_03EBL, -1)
+        val call = AudioBus.lane(0x0002_43EBL, -1)
+        val ringtone = AudioBus.lane(0x0006_03EBL, -1)
+        assertEquals(3, setOf(media, call, ringtone).size)
+        assertEquals(3, AudioBus.ofLane(call))
+        assertEquals(call, AudioBus.lane(0x0002_03EBL, -1))
         assertEquals(1008L, AudioBus.lane(0x0001_43EBL, 8), "带包尾路号时按包尾，SSRC 不参与")
         assertEquals(AudioBus.lane(1003, 8), AudioBus.lane(1032, 8), "包尾路号相同就是同一路")
         assertTrue(AudioBus.lane(1003, 8) != AudioBus.lane(1003, 0), "同一个 SSRC、包尾路号不同是两路")
