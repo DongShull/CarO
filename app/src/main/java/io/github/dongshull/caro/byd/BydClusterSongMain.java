@@ -22,6 +22,9 @@ public final class BydClusterSongMain {
 
     public static void main(String[] args) {
         try {
+            if (android.os.Process.myUid() != 2000) {
+                throw new SecurityException("Instrument writer requires shell UID");
+            }
             write(args);
         } catch (Throwable error) {
             Throwable cause = error.getCause() != null ? error.getCause() : error;
