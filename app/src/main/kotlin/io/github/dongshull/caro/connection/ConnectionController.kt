@@ -292,10 +292,8 @@ class ConnectionController(context: Context) {
         if (!current.inputReady) return
         if (!current.touchCoalescer.offer(input)) return
         current.post {
-            var batch: MutableList<SessionOutput>? = null
-            var single: List<SessionOutput>? = null
-            current.touchCoalescer.drain { item ->
-                val outputs = try {
+            current.touchCoalescer.drainOutputs { item ->
+                try {
                     current.session.sendInput(item)
                 } catch (e: IllegalStateException) {
                     // 两边的按下状态对不上（例如回控就绪前的按下没发出去）：清本地状态，下一次按下重新开始。
@@ -306,21 +304,7 @@ class ConnectionController(context: Context) {
                     Log.w(TAG, "触摸不合法，丢弃：${e.message}")
                     emptyList()
                 }
-                if (outputs.isNotEmpty()) {
-                    if (batch != null) {
-                        batch!!.addAll(outputs)
-                    } else if (single == null) {
-                        single = outputs
-                    } else {
-                        batch = ArrayList<SessionOutput>(single!!.size + outputs.size).apply {
-                            addAll(single!!)
-                            addAll(outputs)
-                        }
-                        single = null
-                    }
-                }
             }
-            batch ?: single ?: emptyList()
         }
     }
 

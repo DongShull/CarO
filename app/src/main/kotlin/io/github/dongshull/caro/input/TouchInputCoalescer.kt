@@ -52,9 +52,28 @@ internal class TouchInputCoalescer(
         return true
     }
 
-    /**
-     * 在协议线程上取出当前已合并的全部待发事件并逐条交给 [consume]。
-     */
+    /** 批量收集待发事件的输出；只有一组输出时直接复用。 */
+    fun <T> drainOutputs(send: (HiSightInput) -> List<T>): List<T> {
+        var single: List<T>? = null
+        var batch: MutableList<T>? = null
+        drain { input ->
+            val outputs = send(input)
+            if (outputs.isEmpty()) return@drain
+            val accumulated = batch
+            val first = single
+            when {
+                accumulated != null -> accumulated.addAll(outputs)
+                first == null -> single = outputs
+                else -> batch = ArrayList<T>(first.size + outputs.size).apply {
+                    addAll(first)
+                    addAll(outputs)
+                }
+            }
+        }
+        return batch ?: single.orEmpty()
+    }
+
+    /** 在协议线程上取出待发事件并逐条交给 [consume]。 */
     fun drain(consume: (HiSightInput) -> Unit) {
         try {
             while (true) {

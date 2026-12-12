@@ -37,7 +37,6 @@ import io.github.dongshull.caro.core.hisight.AccessUnitSink
 import io.github.dongshull.caro.core.hisight.HiSightInput
 import io.github.dongshull.caro.core.nearby.BleAdvertisement
 import io.github.dongshull.caro.core.session.SessionEvent
-import io.github.dongshull.caro.core.session.SessionOutput
 import io.github.dongshull.caro.core.session.SocketRunner
 import io.github.dongshull.caro.core.session.VideoParameters
 import io.github.dongshull.caro.core.session.WirelessEndReason
@@ -642,10 +641,8 @@ class WirelessController(
         if (!current.inputReady) return
         if (!current.touchCoalescer.offer(input)) return
         current.runner.submit {
-            var batch: MutableList<SessionOutput>? = null
-            var single: List<SessionOutput>? = null
-            current.touchCoalescer.drain { item ->
-                val outputs = try {
+            current.touchCoalescer.drainOutputs { item ->
+                try {
                     current.bridge.sendInput(item)
                 } catch (e: IllegalStateException) {
                     Log.d(TAG, "触摸状态对不上，清掉重来：${e.message}")
@@ -655,21 +652,7 @@ class WirelessController(
                     Log.w(TAG, "触摸不合法，丢弃：${e.message}")
                     emptyList()
                 }
-                if (outputs.isNotEmpty()) {
-                    if (batch != null) {
-                        batch!!.addAll(outputs)
-                    } else if (single == null) {
-                        single = outputs
-                    } else {
-                        batch = ArrayList<SessionOutput>(single!!.size + outputs.size).apply {
-                            addAll(single!!)
-                            addAll(outputs)
-                        }
-                        single = null
-                    }
-                }
             }
-            batch ?: single ?: emptyList()
         }
     }
 
