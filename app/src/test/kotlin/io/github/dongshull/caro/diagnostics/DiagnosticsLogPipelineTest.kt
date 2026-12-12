@@ -166,6 +166,24 @@ class DiagnosticsLogPipelineTest {
     }
 
     @Test
+    fun demotesVendorTrackSessionNoticesButKeepsActualErrors() {
+        for (operation in listOf("start", "pause", "stop")) {
+            val line = DiagnosticsLogPipeline.parseLine(
+                "12-11 20:36:29.698  3210  3250 E AudioTrack: $operation():  notifyTrackSessionId 209",
+                allProfiles,
+            )
+            assertEquals('D', line.level)
+            assertTrue(line.isEnvNoise)
+        }
+        val failed = DiagnosticsLogPipeline.parseLine(
+            "12-11 20:36:29.698  3210  3250 E AudioTrack: start(): notifyTrackSessionId failed",
+            allProfiles,
+        )
+        assertEquals('E', failed.level)
+        assertTrue(failed.isAnomaly)
+    }
+
+    @Test
     fun classifiesLogcatEofAndAudioFrameworkRoutineNoticesAsEnvNoise() {
         val eofMarker = DiagnosticsLogPipeline.parseLine(
             "===== 12-06 18:30:00.000 CarO 诊断记录：读系统日志的 logcat 退出了（系统日志管道中断（EOF）），5 秒后重连 =====",

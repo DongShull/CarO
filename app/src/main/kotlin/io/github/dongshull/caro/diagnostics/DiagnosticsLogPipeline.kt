@@ -122,7 +122,8 @@ internal object DiagnosticsLogPipeline {
         val cleanMsg = stripDuplicateBadge(parts.message, channelBadge)
         val customZh = customTranslator?.invoke(channelId, parts.tag, cleanMsg)?.takeIf { it.isNotBlank() }
         val localizedMsg = customZh ?: translateMessage(parts.tag, cleanMsg)
-        val envNoise = isSystemEnvNoise(tag = parts.tag, rawLine = rawLine, message = "$cleanMsg $localizedMsg")
+        val envNoise = isSystemEnvNoise(tag = parts.tag, rawLine = rawLine, message = cleanMsg) ||
+            isSystemEnvNoise(tag = parts.tag, rawLine = rawLine, message = localizedMsg)
         val anomaly = if (envNoise) AnomalyLevel.NONE else detectAnomaly(level = parts.level, rawLine = rawLine, message = "$cleanMsg $localizedMsg")
         val category = when {
             envNoise -> AnomalyCategory.ENV_NOISE
@@ -142,7 +143,8 @@ internal object DiagnosticsLogPipeline {
         } else {
             "${parts.tag}: "
         }
-        val rawFormatted = "${parts.time} ${parts.level} [$channelBadge] $tagNote$localizedMsg"
+        val level = if (isTrackSessionNotice(parts.tag, cleanMsg)) 'D' else parts.level
+        val rawFormatted = "${parts.time} ${level} [$channelBadge] $tagNote$localizedMsg"
         val redactedFormatted = redactSensitive(rawFormatted)
         return ParsedLine(
             channelId = channelId,
@@ -152,7 +154,7 @@ internal object DiagnosticsLogPipeline {
             rawFormatted = rawFormatted,
             anomaly = anomaly,
             anomalyCategory = category,
-            level = parts.level,
+            level = level,
         )
     }
 
@@ -523,6 +525,9 @@ internal object DiagnosticsLogPipeline {
         return null
     }
 
+    private fun isTrackSessionNotice(tag: String, message: String): Boolean =
+        tag.equals("AudioTrack", ignoreCase = true) && TRACK_SESSION_NOTICE.matches(message.trim())
+
     /**
      * 识别车机环境噪声（不计入「应用异常」，避免稀释真正的问题）：
      * 1. BYD `aplog` 轮转导致的单次 `logcat` EOF 重连（未升级为连续空产出异常）；
@@ -534,6 +539,7 @@ internal object DiagnosticsLogPipeline {
         if ("系统日志管道重连" in rawLine || ("系统日志管道中断（EOF）" in rawLine && "无日志产出" !in rawLine)) {
             return true
         }
+        if (isTrackSessionNotice(tag, message)) return true
         if (AUDIO_FRAMEWORK_NOISE_TAGS.any { tag.equals(it, ignoreCase = true) }) {
             if (AUDIO_FRAMEWORK_ROUTINE_PATTERNS.any { message.contains(it, ignoreCase = true) }) {
                 return true
@@ -642,6 +648,9 @@ internal object DiagnosticsLogPipeline {
     private val IPV6 = Regex("""(?<![0-9A-Fa-f:])(?:fe80|fc[0-9a-fA-F]{2}|fd[0-9a-fA-F]{2}|2[0-9a-fA-F]{3})::[0-9A-Fa-f:]+(?![0-9A-Fa-f:])""", RegexOption.IGNORE_CASE)
     private val GEO_COORD = Regex("""((?:lat|lon|latitude|longitude|纬度|经度)\s*[:=：]\s*)-?\d{1,3}\.\d{3,}""", RegexOption.IGNORE_CASE)
     private val CN_MOBILE = Regex("""(?<!\d)1[3-9]\d{9}(?!\d)""")
+    private val TRACK_SESSION_NOTICE = Regex(
+        """(?:(?:start|pause|stop)\(\):\s*notifyTrackSessionId\s+\d+|notifyTrackSessionId:\s*sessionId=\d+)""",
+    )
     private val AUDIO_FRAMEWORK_NOISE_TAGS = listOf(
         "AudioTrack",
         "AudioRecord",
@@ -651,7 +660,6 @@ internal object DiagnosticsLogPipeline {
         "audio_hw_primary",
     )
     private val AUDIO_FRAMEWORK_ROUTINE_PATTERNS = listOf(
-        "notifyTrackSessionId",
         "createRecord_l",
         "isKaraokeUsbMicDisable",
         "setClientName",
