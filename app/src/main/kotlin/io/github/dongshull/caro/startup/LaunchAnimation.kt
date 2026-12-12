@@ -166,6 +166,8 @@ internal class LaunchAnimation(context: Context, dark: Boolean) : View(context) 
         measure.getSegment(0f, measure.length * fraction, segment, true)
         paint.style = Paint.Style.STROKE
         paint.color = color
+        // 每帧重置 alpha：上一帧流光/涟漪设置过半透明，不能串到下一帧双弧。
+        paint.alpha = 255
         paint.strokeWidth = width
         canvas.drawPath(segment, paint)
     }
