@@ -1,7 +1,6 @@
 package io.github.dongshull.caro.ui
 
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -22,8 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -416,52 +415,17 @@ internal fun BridgeHero(
     val effectsEnabled = LocalDeviceProfile.current.enableUiEffects
     val runAnimation = animationsEnabled && spec.needsAnimation
 
-    // 仅在需要动画时创建无线循环时钟；空闲/静态态零帧开销。
-    val flowPhase: Float
-    val pulsePhase: Float
-    val packetPhase: Float
-    if (runAnimation) {
-        val transition = rememberInfiniteTransition(label = "bridge_hero")
-        val flowDurationMs = if (spec.flowSpeed > 0f) {
-            (2400f / spec.flowSpeed).roundToInt().coerceIn(700, 4800)
-        } else {
-            2400
-        }
-        val f by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = flowDurationMs, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "bridge_flow",
-        )
-        val p by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "bridge_pulse",
-        )
-        val pkt by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1350, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "bridge_packet",
-        )
-        flowPhase = f
-        pulsePhase = p
-        packetPhase = pkt
-    } else {
-        flowPhase = 0.25f
-        pulsePhase = 0.5f
-        packetPhase = 0.65f
-    }
+    val transition = if (runAnimation) rememberInfiniteTransition(label = "bridge_hero") else null
+    val flow = if (spec.flowActive) {
+        val duration = (2400f / spec.flowSpeed.coerceAtLeast(0.5f)).roundToInt().coerceIn(700, 4800)
+        transition?.animateFloat(0f, 1f, infiniteRepeatable(tween(duration, easing = LinearEasing)), label = "bridge_flow")
+    } else null
+    val pulse = transition?.animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "bridge_pulse",
+    )
+    val packet = if (spec.activeStageIndex in 0 until BridgeGeometry.STAGE_COUNT) {
+        transition?.animateFloat(0f, 1f, infiniteRepeatable(tween(1350, easing = LinearEasing)), label = "bridge_packet")
+    } else null
 
     val cdText = statusAccessibilityLabel?.let { stringResource(R.string.bridge_cd_stage, it) }
     val defaultHeight = when (scale.tier) {
@@ -552,7 +516,7 @@ internal fun BridgeHero(
                     height = phoneH,
                     dimmed = spec.phoneDimmed,
                     pulseWarn = spec.phonePulseWarn,
-                    pulsePhase = pulsePhase,
+                    pulse = pulse,
                     captionGap = captionGap,
                     captionStyle = shoreCaptionStyle,
                 )
@@ -560,9 +524,9 @@ internal fun BridgeHero(
                 // 中央：悬索桥（双塔、塔灯、主缆、吊索、桥面、双向闭环光流、四站、水面倒影）
                 SuspensionBridgeCanvas(
                     spec = spec,
-                    flowPhase = flowPhase,
-                    pulsePhase = pulsePhase,
-                    packetPhase = packetPhase,
+                    flow = flow,
+                    pulse = pulse,
+                    packet = packet,
                     animationsEnabled = animationsEnabled,
                     modifier = Modifier
                         .weight(1f)
@@ -574,7 +538,7 @@ internal fun BridgeHero(
                     width = carW,
                     height = carH,
                     pulseWarn = spec.carPulseWarn,
-                    pulsePhase = pulsePhase,
+                    pulse = pulse,
                     captionGap = captionGap,
                     captionStyle = shoreCaptionStyle,
                 )
@@ -601,7 +565,7 @@ private fun PhoneShore(
     height: Dp,
     dimmed: Boolean,
     pulseWarn: Boolean,
-    pulsePhase: Float,
+    pulse: State<Float>?,
     captionGap: Dp,
     captionStyle: TextStyle,
 ) {
@@ -630,10 +594,10 @@ private fun PhoneShore(
             val oy = (size.height - 244f * s) * 0.5f
 
             if (pulseWarn) {
-                val breath = (0.5f - 0.5f * cos(pulsePhase * 2.0 * PI)).toFloat()
+                val breath = (0.5f - 0.5f * cos((pulse?.value ?: 0.5f) * 2.0 * PI)).toFloat()
                 val ringAlpha = 0.42f + 0.58f * breath
                 val pad = 5.dp.toPx()
-                val cr = CornerRadius(28f * s + pad, 28f * s + pad)
+                val cr = CornerRadius(BridgeViewportRadii.PhoneGlow * s + pad)
                 val ringTopLeft = Offset(-pad, -pad)
                 val ringSize = Size(size.width + pad * 2f, size.height + pad * 2f)
                 // 外层柔和琥珀光晕，确保呼吸圈在深浅双模式下都醒目
@@ -662,13 +626,13 @@ private fun PhoneShore(
                     color = bodyFill,
                     topLeft = Offset(6f, 4f),
                     size = Size(108f, 236f),
-                    cornerRadius = CornerRadius(26f, 26f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.PhoneShell),
                 )
                 drawRoundRect(
                     color = strokeColor,
                     topLeft = Offset(6f, 4f),
                     size = Size(108f, 236f),
-                    cornerRadius = CornerRadius(26f, 26f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.PhoneShell),
                     style = Stroke(width = 2.6f),
                 )
                 // 顶部听筒胶囊
@@ -676,7 +640,7 @@ private fun PhoneShore(
                     color = strokeColor,
                     topLeft = Offset(42f, 16f),
                     size = Size(36f, 9f),
-                    cornerRadius = CornerRadius(4.5f, 4.5f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.PhoneSpeaker),
                 )
                 // 3×3 极简小方块
                 val xs = floatArrayOf(22f, 50f, 78f)
@@ -687,13 +651,13 @@ private fun PhoneShore(
                             color = cardFill,
                             topLeft = Offset(rx, ry),
                             size = Size(20f, 20f),
-                            cornerRadius = CornerRadius(6f, 6f),
+                            cornerRadius = CornerRadius(BridgeViewportRadii.PhoneTile),
                         )
                         drawRoundRect(
                             color = lineColor,
                             topLeft = Offset(rx, ry),
                             size = Size(20f, 20f),
-                            cornerRadius = CornerRadius(6f, 6f),
+                            cornerRadius = CornerRadius(BridgeViewportRadii.PhoneTile),
                             style = Stroke(width = 1.6f),
                         )
                     }
@@ -703,13 +667,13 @@ private fun PhoneShore(
                     color = cardFill,
                     topLeft = Offset(22f, 142f),
                     size = Size(76f, 44f),
-                    cornerRadius = CornerRadius(10f, 10f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.PhonePanel),
                 )
                 drawRoundRect(
                     color = lineColor,
                     topLeft = Offset(22f, 142f),
                     size = Size(76f, 44f),
-                    cornerRadius = CornerRadius(10f, 10f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.PhonePanel),
                     style = Stroke(width = 1.6f),
                 )
                 routePath.rewind()
@@ -728,20 +692,20 @@ private fun PhoneShore(
                     color = cardFill,
                     topLeft = Offset(22f, 200f),
                     size = Size(76f, 22f),
-                    cornerRadius = CornerRadius(8f, 8f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.PhoneRoute),
                 )
                 drawRoundRect(
                     color = lineColor,
                     topLeft = Offset(22f, 200f),
                     size = Size(76f, 22f),
-                    cornerRadius = CornerRadius(8f, 8f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.PhoneRoute),
                     style = Stroke(width = 1.6f),
                 )
                 drawRoundRect(
                     color = strokeColor,
                     topLeft = Offset(42f, 228f),
                     size = Size(36f, 4.5f),
-                    cornerRadius = CornerRadius(2.25f, 2.25f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.PhoneIndicator),
                 )
             }
         }
@@ -761,7 +725,7 @@ private fun CarScreenShore(
     width: Dp,
     height: Dp,
     pulseWarn: Boolean,
-    pulsePhase: Float,
+    pulse: State<Float>?,
     captionGap: Dp,
     captionStyle: TextStyle,
 ) {
@@ -788,10 +752,10 @@ private fun CarScreenShore(
             val oy = (size.height - 196f * s) * 0.5f
 
             if (pulseWarn) {
-                val breath = (0.5f - 0.5f * cos(pulsePhase * 2.0 * PI)).toFloat()
+                val breath = (0.5f - 0.5f * cos((pulse?.value ?: 0.5f) * 2.0 * PI)).toFloat()
                 val ringAlpha = 0.42f + 0.58f * breath
                 val pad = 5.dp.toPx()
-                val cr = CornerRadius(22f * s + pad, 22f * s + pad)
+                val cr = CornerRadius(BridgeViewportRadii.CarGlow * s + pad)
                 val ringTopLeft = Offset(-pad, -pad)
                 val ringSize = Size(size.width + pad * 2f, size.height + pad * 2f)
                 drawRoundRect(
@@ -819,13 +783,13 @@ private fun CarScreenShore(
                     color = bodyFill,
                     topLeft = Offset(6f, 6f),
                     size = Size(288f, 164f),
-                    cornerRadius = CornerRadius(20f, 20f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarShell),
                 )
                 drawRoundRect(
                     color = strokeColor,
                     topLeft = Offset(6f, 6f),
                     size = Size(288f, 164f),
-                    cornerRadius = CornerRadius(20f, 20f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarShell),
                     style = Stroke(width = 2.6f),
                 )
                 // 左主卡片 + 极简曲线与箭头
@@ -833,13 +797,13 @@ private fun CarScreenShore(
                     color = cardFill,
                     topLeft = Offset(24f, 24f),
                     size = Size(158f, 128f),
-                    cornerRadius = CornerRadius(12f, 12f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarDisplay),
                 )
                 drawRoundRect(
                     color = lineColor,
                     topLeft = Offset(24f, 24f),
                     size = Size(158f, 128f),
-                    cornerRadius = CornerRadius(12f, 12f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarDisplay),
                     style = Stroke(width = 1.6f),
                 )
                 routePath.rewind()
@@ -867,26 +831,26 @@ private fun CarScreenShore(
                     color = cardFill,
                     topLeft = Offset(196f, 24f),
                     size = Size(80f, 60f),
-                    cornerRadius = CornerRadius(12f, 12f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarDisplay),
                 )
                 drawRoundRect(
                     color = lineColor,
                     topLeft = Offset(196f, 24f),
                     size = Size(80f, 60f),
-                    cornerRadius = CornerRadius(12f, 12f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarDisplay),
                     style = Stroke(width = 1.6f),
                 )
                 drawRoundRect(
                     color = strokeColor,
                     topLeft = Offset(210f, 40f),
                     size = Size(34f, 10f),
-                    cornerRadius = CornerRadius(5f, 5f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarTile),
                 )
                 drawRoundRect(
                     color = strokeColor.copy(alpha = 0.45f),
                     topLeft = Offset(210f, 58f),
                     size = Size(52f, 8f),
-                    cornerRadius = CornerRadius(4f, 4f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarIndicator),
                 )
 
                 // 右下卡片 + 小方块 + 两条短条
@@ -894,39 +858,39 @@ private fun CarScreenShore(
                     color = cardFill,
                     topLeft = Offset(196f, 96f),
                     size = Size(80f, 56f),
-                    cornerRadius = CornerRadius(12f, 12f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarDisplay),
                 )
                 drawRoundRect(
                     color = lineColor,
                     topLeft = Offset(196f, 96f),
                     size = Size(80f, 56f),
-                    cornerRadius = CornerRadius(12f, 12f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarDisplay),
                     style = Stroke(width = 1.6f),
                 )
                 drawRoundRect(
                     color = cardFill,
                     topLeft = Offset(208f, 108f),
                     size = Size(32f, 32f),
-                    cornerRadius = CornerRadius(9f, 9f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarRoute),
                 )
                 drawRoundRect(
                     color = lineColor,
                     topLeft = Offset(208f, 108f),
                     size = Size(32f, 32f),
-                    cornerRadius = CornerRadius(9f, 9f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarRoute),
                     style = Stroke(width = 1.6f),
                 )
                 drawRoundRect(
                     color = strokeColor,
                     topLeft = Offset(250f, 112f),
                     size = Size(18f, 8f),
-                    cornerRadius = CornerRadius(4f, 4f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarIndicator),
                 )
                 drawRoundRect(
                     color = strokeColor.copy(alpha = 0.45f),
                     topLeft = Offset(250f, 126f),
                     size = Size(14f, 7f),
-                    cornerRadius = CornerRadius(3.5f, 3.5f),
+                    cornerRadius = CornerRadius(BridgeViewportRadii.CarButton),
                 )
 
                 // 梯形底座支架
@@ -954,9 +918,9 @@ private fun CarScreenShore(
 @Composable
 private fun SuspensionBridgeCanvas(
     spec: BridgeHeroSpec,
-    flowPhase: Float,
-    pulsePhase: Float,
-    packetPhase: Float,
+    flow: State<Float>?,
+    pulse: State<Float>?,
+    packet: State<Float>?,
     animationsEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -1046,6 +1010,9 @@ private fun SuspensionBridgeCanvas(
     }
 
     Canvas(modifier) {
+        val flowPhase = flow?.value ?: 0.25f
+        val pulsePhase = pulse?.value ?: 0.5f
+        val packetPhase = packet?.value ?: 0.65f
         if (size.width <= 1f || size.height <= 1f) return@Canvas
         val sx = size.width / BridgeGeometry.VIEW_WIDTH
         val sy = size.height / BridgeGeometry.VIEW_HEIGHT

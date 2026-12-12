@@ -308,7 +308,6 @@ internal fun GradientIconBadge(
     Box(
         modifier = modifier
             .size(size)
-            .alpha(if (active) 1f else 0.70f)
             .clip(shape)
             .background(
                 Brush.linearGradient(
@@ -324,7 +323,7 @@ internal fun GradientIconBadge(
             imageVector = glyph,
             contentDescription = null,
             tint = iconTint,
-            modifier = Modifier.size(size * 0.52f),
+            modifier = Modifier.size(size * 0.56f),
         )
     }
 }

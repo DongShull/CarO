@@ -653,15 +653,15 @@ private fun SettingsSearchField(
         Icon(
             imageVector = Glyphs.Search,
             contentDescription = null,
-            tint = Palette.Faint,
-            modifier = Modifier.size(if (scale.tier == ScreenTier.ULTRA_WIDE_SHORT) 14.dp else 16.dp),
+            tint = Palette.Muted,
+            modifier = Modifier.size(scale.dp(20f, minDp = 14f)),
         )
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (query.isEmpty()) {
                 Text(
                     text = stringResource(R.string.settings_search),
                     style = textStyle,
-                    color = Palette.Faint,
+                    color = Palette.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -680,7 +680,7 @@ private fun SettingsSearchField(
         if (query.isNotEmpty()) {
             Box(
                 Modifier
-                    .size(24.dp)
+                    .size(scale.dp(30f, minDp = 24f))
                     .clip(CircleShape)
                     .background(Palette.Button)
                     .dpadFocusRing(CircleShape)
@@ -691,7 +691,7 @@ private fun SettingsSearchField(
                     imageVector = Glyphs.Close,
                     contentDescription = stringResource(R.string.settings_search_clear),
                     tint = Palette.Muted,
-                    modifier = Modifier.size(12.dp),
+                    modifier = Modifier.size(scale.dp(16f, minDp = 12f)),
                 )
             }
         }

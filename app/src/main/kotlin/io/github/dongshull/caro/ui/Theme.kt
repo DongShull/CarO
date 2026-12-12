@@ -482,6 +482,24 @@ internal data class UiScale(
 }
 
 /** 公共尺寸 Token（统一圆角与间距阶梯，禁止在 ui/ 业务文件里散落硬编码圆角）。 */
+/** Corner radii in the v15 phone (120×244) and car screen (300×196) drawing viewports. */
+internal object BridgeViewportRadii {
+    const val PhoneGlow = 28f
+    const val PhoneShell = 26f
+    const val PhoneSpeaker = 4.5f
+    const val PhoneTile = 6f
+    const val PhonePanel = 10f
+    const val PhoneRoute = 8f
+    const val PhoneIndicator = 2.25f
+    const val CarGlow = 22f
+    const val CarShell = 20f
+    const val CarDisplay = 12f
+    const val CarTile = 5f
+    const val CarIndicator = 4f
+    const val CarRoute = 9f
+    const val CarButton = 3.5f
+}
+
 internal object Dimens {
     /** 页面左右留白；窄屏（宽不到 [WIDE_PAGE_MIN]）收成 [PageSideNarrow]。 */
     val PageSide = 28.dp
