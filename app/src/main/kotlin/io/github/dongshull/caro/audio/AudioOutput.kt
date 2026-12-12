@@ -136,6 +136,7 @@ internal class AudioOutput(
     private val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var previousAudioMode: Int? = null
     private var previousSpeakerphoneOn: Boolean? = null
+    private var lastModeLogAt = 0L
     private var selectedCommunicationDevice: AudioDeviceInfo? = null
 
     // 只在 lock 下变更模式，系统电话占用模式时不发起新的通信模式请求。
@@ -177,7 +178,12 @@ internal class AudioOutput(
                 if (previousAudioMode == null) previousAudioMode = previous
                 manager.mode = AudioManager.MODE_IN_COMMUNICATION
                 val actual = manager.mode
-                Log.i(TAG, "[$attemptId] 申请通话模式：原 mode=$previous，当前 mode=$actual")
+                // HAL 拒绝时每秒刷新都会走到这里；日志限频 10s，避免整通电话刷屏，但模式仍每秒重试。
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastModeLogAt >= 10_000L) {
+                    lastModeLogAt = now
+                    Log.i(TAG, "[$attemptId] 申请通话模式：原 mode=$previous，当前 mode=$actual")
+                }
                 selectCallSpeakerLocked(manager)
             } else {
                 releaseCallSpeakerLocked(manager)
@@ -1094,10 +1100,8 @@ internal class AudioOutput(
         private const val AUDIO_ONLY_CATCH_UP_TOLERANCE_MILLIS = 2_200
 
         /** 纯听歌深缓冲快放追赶上限（1.10x）。 */
-        private const val AUDIO_ONLY_MAX_CATCH_UP = 1.10
 
         /** 视频同步模式快放追赶上限（1.08x，兼顾同步与音高自然）。 */
-        private const val VIDEO_SYNC_MAX_CATCH_UP = 1.08
 
         /** 无线时额外增加的硬上限突发裕量（不超过 AudioTuning.MAX_EXTRA_DELAY_MILLIS = 1000ms）。 */
         private const val WIRELESS_EXTRA_HEADROOM_MILLIS = 900
