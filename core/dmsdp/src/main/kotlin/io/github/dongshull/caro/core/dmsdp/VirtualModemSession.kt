@@ -79,6 +79,9 @@ internal class VirtualModemSession(
     private var playbackId = 0L
     private var callAudioReady = false
 
+    @Volatile
+    private var portMismatchLogged = false
+
     val micActive: Boolean get() = streams[ModemDirection.MIC]?.packetizer != null
     val nextDeadline: Long? get() = streams.values.mapNotNull { it.deadline }.minOrNull()
 
@@ -93,6 +96,8 @@ internal class VirtualModemSession(
             if (message.statusCode != 200) {
                 stop(stream.direction, out)
             } else if (stream.direction == ModemDirection.SPEAKER) {
+                // 从 200 OK 的 Transport 里记住手机下行源端口；之后 feed 只接受这个端口。
+                MicSession.clientPorts(message.header("Transport"))?.first?.let { stream.peerPort = it }
                 stream.deadline = null
             }
             return
@@ -141,6 +146,11 @@ internal class VirtualModemSession(
 
     fun portReady(direction: ModemDirection, port: Int, out: DmsdpSession.Outputs) {
         val stream = streams[direction] ?: return
+        if (port !in 1..0xFFFF) {
+            // 本地 UDP 端口还没绑好时不发 OPTIONS/SETUP，避免手机按无效端口建流后等超时。
+            listener.onAudioEvent(AudioEvent.Note(null, "虚拟 Modem 本地端口未就绪，暂不协商"))
+            return
+        }
         stream.port = port
         val cseq = nextCSeq().toString()
         stream.requestCSeq = cseq
@@ -159,9 +169,16 @@ internal class VirtualModemSession(
         sendText(DmsdpMessage.encode("$method * ${DmsdpMessage.VERSION}", common(direction, stream.id, cseq) + headers + transport), out)
     }
 
-    fun feed(data: ByteArray, offset: Int, length: Int) {
+    fun feed(data: ByteArray, offset: Int, length: Int, sourcePort: Int = -1) {
         val stream = streams[ModemDirection.SPEAKER]?.takeIf { it.port != 0 } ?: return
         if (length == 0) return
+        if (sourcePort > 0 && stream.peerPort > 0 && sourcePort != stream.peerPort) {
+            if (!portMismatchLogged) {
+                portMismatchLogged = true
+                listener.onAudioEvent(AudioEvent.Note(null, "丢弃非协商端口的 Modem 下行（只记录一次）"))
+            }
+            return
+        }
         stream.deadline = null
         val downlink = stream.downlink ?: openDownlink(stream.parameters).also { stream.downlink = it }
         downlink.bytes += length

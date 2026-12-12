@@ -1,5 +1,17 @@
 package io.github.dongshull.caro.core.session
 
+/** 可在数据报回调里带上来源端口；不实现该接口的会话（含测试假件）继续走原 [SessionLogic.onDatagram]。 */
+interface DatagramSourcePortAware {
+    fun onDatagram(
+        id: Int,
+        data: ByteArray,
+        offset: Int,
+        length: Int,
+        sourcePort: Int,
+        nowMillis: Long,
+    ): List<SessionOutput>
+}
+
 /**
  * 不做 I/O 的会话逻辑：收到 I/O 结果就调对应方法，按返回的 [SessionOutput] 依次执行动作。
  * [ReceiverSession] 是正式实现；[SocketRunner] 只认这个接口，方便单独测试执行器。

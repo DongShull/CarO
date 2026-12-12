@@ -330,9 +330,12 @@ class DmsdpSession(
         modem?.stop(if (uplink) ModemDirection.MIC else ModemDirection.SPEAKER, it)
     }
 
-    fun feedModemSpeaker(data: ByteArray, offset: Int, length: Int): List<DmsdpOutput> = modemOutput {
+    fun feedModemSpeaker(data: ByteArray, offset: Int, length: Int): List<DmsdpOutput> =
+        feedModemSpeaker(data, offset, length, sourcePort = -1)
+
+    fun feedModemSpeaker(data: ByteArray, offset: Int, length: Int, sourcePort: Int): List<DmsdpOutput> = modemOutput {
         checkRange(data, offset, length)
-        modem?.feed(data, offset, length)
+        modem?.feed(data, offset, length, sourcePort)
     }
 
     private inline fun modemOutput(block: (Outputs) -> Unit): List<DmsdpOutput> {

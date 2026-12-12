@@ -84,7 +84,7 @@ class SocketRunner(
         class Data(val id: Int, val buffer: ByteArray, val length: Int, val pool: BufferPool) : Input()
         class Datagram(
             val id: Int, val buffer: ByteArray, val length: Int, val pool: BufferPool,
-            val enqueuedAt: Long, val audio: Boolean,
+            val enqueuedAt: Long, val audio: Boolean, val sourcePort: Int = -1,
         ) : Input()
         class Closed(val id: Int) : Input()
         class Failed(val id: Int, val message: String) : Input()
@@ -639,7 +639,11 @@ class SocketRunner(
                 val outputs = try {
                     val receivedAt = now()
                     if (input.audio && receivedAt - input.enqueuedAt > MAX_AUDIO_DATAGRAM_AGE_MS) return
-                    session.onDatagram(input.id, input.buffer, 0, input.length, receivedAt)
+                    if (session is DatagramSourcePortAware) {
+                        session.onDatagram(input.id, input.buffer, 0, input.length, input.sourcePort, receivedAt)
+                    } else {
+                        session.onDatagram(input.id, input.buffer, 0, input.length, receivedAt)
+                    }
                 } finally {
                     input.pool.give(input.buffer)
                 }
@@ -1020,7 +1024,7 @@ class SocketRunner(
                 continue
             }
             val audio = udp.channel == SessionChannel.AUDIO || udp.channel == SessionChannel.MODEM_SPEAKER
-            post(Input.Datagram(udp.id, buffer, packet.length, udp.pool, now(), audio), udp.channel)
+            post(Input.Datagram(udp.id, buffer, packet.length, udp.pool, now(), audio, packet.port), udp.channel)
         }
     }
 

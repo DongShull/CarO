@@ -95,6 +95,10 @@ internal interface DmsdpLayer {
     fun modemPortClosed(uplink: Boolean): List<DmsdpOutput> = emptyList()
     fun feedModemSpeaker(data: ByteArray, offset: Int, length: Int): List<DmsdpOutput> = emptyList()
 
+    /** 带来源端口的 Modem 下行；默认退回不校验端口的旧实现，保持测试假件兼容。 */
+    fun feedModemSpeaker(data: ByteArray, offset: Int, length: Int, sourcePort: Int): List<DmsdpOutput> =
+        feedModemSpeaker(data, offset, length)
+
     /** 送一块车机麦克风的声音。 */
     fun sendMicAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<DmsdpOutput> = emptyList()
 
@@ -176,6 +180,9 @@ internal class ProductionLayers(
             override fun modemPortClosed(uplink: Boolean) = session.modemPortClosed(uplink)
             override fun feedModemSpeaker(data: ByteArray, offset: Int, length: Int) =
                 session.feedModemSpeaker(data, offset, length)
+
+            override fun feedModemSpeaker(data: ByteArray, offset: Int, length: Int, sourcePort: Int) =
+                session.feedModemSpeaker(data, offset, length, sourcePort)
             override fun sendMicAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long) =
                 session.sendMicAudio(data, offset, length, nowMillis)
             override fun sendAudioFocus(change: CarAudioFocus) = session.sendAudioFocus(change)

@@ -55,7 +55,7 @@ class ReceiverSession internal constructor(
     private val layers: Layers,
     private val link: ControlLink = ControlLink.wired(config),
     private val ids: IdSource = IdSource(),
-) : SessionLogic {
+): SessionLogic, DatagramSourcePortAware {
 
     /**
      * @param audio 音频数据会话的出口（[ReceiverConfig.audio] 打开时才用得到），在协议线程上同步回调，
@@ -365,12 +365,31 @@ class ReceiverSession internal constructor(
      * UDP 保活数据报。格式不对时直接结束会话：保活 socket 已 connect 到手机，只会收到手机的包，格式不对说明两端对不上。
      */
     override fun onDatagram(id: Int, data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<SessionOutput> =
+        handleDatagram(id, data, offset, length, sourcePort = -1, nowMillis = nowMillis)
+
+    override fun onDatagram(
+        id: Int,
+        data: ByteArray,
+        offset: Int,
+        length: Int,
+        sourcePort: Int,
+        nowMillis: Long,
+    ): List<SessionOutput> = handleDatagram(id, data, offset, length, sourcePort, nowMillis)
+
+    private fun handleDatagram(
+        id: Int,
+        data: ByteArray,
+        offset: Int,
+        length: Int,
+        sourcePort: Int,
+        nowMillis: Long,
+    ): List<SessionOutput> =
         session { out ->
             val ep = endpoints[id] ?: return@session
             if (ep.state != State.OPEN) return@session
             val layer = checkNotNull(dmsdp)
             when {
-                ep === modemSpeaker -> handleDmsdp(layer.feedModemSpeaker(data, offset, length), out, nowMillis)
+                ep === modemSpeaker -> handleDmsdp(layer.feedModemSpeaker(data, offset, length, sourcePort), out, nowMillis)
                 ep === keepAlive -> handleDmsdp(call(SessionLayer.DMSDP) { layer.onDatagram(data, offset, length, nowMillis) }, out, nowMillis)
                 ep === audioListener && ep.kind == Kind.UDP -> {
                     // UDP 没有「连上」：第一个数据报到达就当手机开始发了，之后每个数据报是完整的一帧，按到达顺序喂。
