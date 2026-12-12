@@ -8,16 +8,13 @@ import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothSocket
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import com.shilapi.xcertplay.BluetoothDiagnosticSnapshot
@@ -349,8 +346,15 @@ class CarPlayController(
     )
     @Volatile private var wirelessRuntimeIdentification: Iap2IdentificationConfig? = null
     @Volatile private var wirelessAirPlayEndpoint: Iap2WirelessCarPlayEndpoint? = null
-    @Volatile private var vpnService: CarPlayVpnService? = null
-    @Volatile private var vpnBound = false
+    private val vpnBinding = CarPlayVpnBinding(
+        bind = { connection ->
+            val intent = Intent(appContext, CarPlayVpnService::class.java)
+            appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        },
+        unbind = { appContext.unbindService(it) },
+        onDisconnected = { fail(IphoneUsbException.DeviceUnavailable("CarPlay VPN service disconnected")) },
+    )
+    private val vpnService: CarPlayVpnService? get() = vpnBinding.service
     private val wirelessHandoffRequested = AtomicBoolean(false)
     private val wirelessTunnelReady = AtomicBoolean(false)
     private val wirelessActiveReported = AtomicBoolean(false)
@@ -372,21 +376,8 @@ class CarPlayController(
     private var lastCh341Listing: String? = null
     private var lastIphoneListing: String? = null
     private var iphoneWaitStartedAt: Long? = null
-    private var vpnLatch = CountDownLatch(1)
     private val teardownComplete = CountDownLatch(1)
     internal var wiredCloseTimeoutMillis = WIRED_EXECUTOR_CLOSE_TIMEOUT_MILLIS
-
-    private val serviceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            vpnService = (binder as CarPlayVpnService.LocalBinder).service
-            vpnLatch.countDown()
-        }
-
-        override fun onServiceDisconnected(name: ComponentName) {
-            vpnService = null
-            fail(IphoneUsbException.DeviceUnavailable("CarPlay VPN service disconnected"))
-        }
-    }
 
     private data class SessionCornerMask(val session: AirPlaySession, val png: ByteArray, val width: Int)
     @Volatile private var currentCornerMask: SessionCornerMask? = null
@@ -858,8 +849,8 @@ class CarPlayController(
         permissionPollGeneration += 1
         closeSetupStep("touch executor") { touchExecutor.shutdownNow() }
         closeSetupStep("tunnel executor") { tunnelExecutor.shutdownNow() }
-        val service = vpnService
-        closeSetupStep("VPN binding") { unbindVpn() }
+        var service: CarPlayVpnService? = null
+        closeSetupStep("VPN binding") { service = vpnBinding.close() }
         Thread(
             {
                 try {
@@ -3459,42 +3450,8 @@ class CarPlayController(
     private fun ByteArray.macString(): String =
         joinToString(":") { byte -> "%02x".format(byte.toInt() and 0xff) }
 
-    private fun awaitVpnService(): CarPlayVpnService? {
-        vpnService?.let { return it }
-        bindVpn()
-        return try {
-            if (vpnLatch.await(VPN_CONNECT_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) vpnService else null
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            null
-        }
-    }
-
-    private fun bindVpn() {
-        if (vpnBound) return
-        vpnBound = true
-        try {
-            val intent = Intent(appContext, CarPlayVpnService::class.java)
-            if (!appContext.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)) {
-                vpnBound = false
-                vpnLatch.countDown()
-            }
-        } catch (_: Throwable) {
-            vpnBound = false
-            vpnLatch.countDown()
-        }
-    }
-
-    private fun unbindVpn() {
-        if (!vpnBound) return
-        vpnBound = false
-        try {
-            appContext.unbindService(serviceConnection)
-        } catch (_: Exception) {
-            // The service may have already been unbound.
-        }
-        vpnService = null
-    }
+    private fun awaitVpnService(): CarPlayVpnService? =
+        if (closed) null else vpnBinding.await(VPN_CONNECT_TIMEOUT_MILLIS)
 
     private fun closeReceivers() {
         listOfNotNull(permissionCloseable, attachCloseable, detachCloseable, ch341PermissionCloseable).forEach {
