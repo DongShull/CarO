@@ -255,6 +255,14 @@ android {
         buildConfig = true
     }
 
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = false
+        warningsAsErrors = false
+        textReport = true
+        baseline = file("lint-baseline.xml")
+    }
+
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false

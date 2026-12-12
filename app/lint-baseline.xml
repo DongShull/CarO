@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" by="lint 8.11.1" type="baseline">
+    <issue id="ApplySharedPref" message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background" errorLine1="            editor.commit()" errorLine2="                   ~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/CaroApp.kt" />
+    </issue>
+    <issue id="ApplySharedPref" message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background" errorLine1="        marker.edit().putBoolean(&quot;migrated_openhc_prefs_v1&quot;, true).commit()" errorLine2="                                                                   ~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/CaroApp.kt" />
+    </issue>
+    <issue id="PrivateApi" message="Accessing internal APIs via reflection is not supported and may not work on all devices or in the future" errorLine1="        Class.forName(&quot;android.os.SystemProperties&quot;).getMethod(&quot;get&quot;, String::class.java).invoke(null, key) as? String ?: &quot;&quot;" errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/debug/kotlin/io/github/dongshull/caro/wireless/DebugOverrides.kt" />
+    </issue>
+    <issue id="PrivateApi" message="Accessing internal APIs via reflection is not supported and may not work on all devices or in the future" errorLine1="        Object binder = Class.forName(&quot;android.os.ServiceManager&quot;).getMethod(&quot;getService&quot;, String.class).invoke(null, name);" errorLine2="                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/java/io/github/dongshull/caro/adb/DeviceAdbReadMain.java" />
+    </issue>
+    <issue id="PrivateApi" message="Accessing internal APIs via reflection is not supported and may not work on all devices or in the future" errorLine1="        Object binder = Class.forName(&quot;android.os.ServiceManager&quot;).getMethod(&quot;getService&quot;, String.class).invoke(null, name);" errorLine2="                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/java/io/github/dongshull/caro/wifi/HotspotSwitchMain.java" />
+    </issue>
+    <issue id="PrivateApi" message="Accessing internal APIs via reflection is not supported and may not work on all devices or in the future" errorLine1="        Object binder = Class.forName(&quot;android.os.ServiceManager&quot;)" errorLine2="                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/java/io/github/dongshull/caro/wifi/ScanSwitchMain.java" />
+    </issue>
+    <issue id="PrivateApi" message="Accessing internal APIs via reflection is not supported and may not work on all devices or in the future" errorLine1="        return Class.forName(&quot;android.net.wifi.IWifiManager$Stub&quot;)" errorLine2="               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/java/io/github/dongshull/caro/wifi/ScanSwitchMain.java" />
+    </issue>
+    <issue id="WifiManagerPotentialLeak" message="The WIFI_SERVICE must be looked up on the Application context or memory will leak on devices &lt; Android N. Try changing `context` to `context.getApplicationContext()`" errorLine1="            val info = (context.getSystemService(Context.WIFI_SERVICE) as WifiManager).connectionInfo" errorLine2="                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/debug/kotlin/io/github/dongshull/caro/demo/DebugWifiWait.kt" />
+    </issue>
+    <issue id="VectorRaster" message="Limit vector icons sizes to 200×200 to keep icon drawing fast; see https://developer.android.com/studio/write/vector-asset-studio#when for more" errorLine1="    android:width=&quot;320dp&quot;" errorLine2="                   ~~~~~">
+        <location file="src/main/res/drawable/tv_banner.xml" />
+    </issue>
+    <issue id="ModifierParameter" message="Modifier parameter should be the first optional parameter" errorLine1="    modifier: Modifier = Modifier," errorLine2="    ~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/ui/HardwareInfoCard.kt" />
+    </issue>
+    <issue id="ModifierParameter" message="Modifier parameter should be the first optional parameter" errorLine1="    modifier: Modifier = Modifier," errorLine2="    ~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/ui/HomeControlDock.kt" />
+    </issue>
+    <issue id="ModifierParameter" message="Modifier parameter should be the first optional parameter" errorLine1="    modifier: Modifier = Modifier," errorLine2="    ~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/ui/WirelessScreen.kt" />
+    </issue>
+    <issue id="ModifierParameter" message="Modifier parameter should be named modifier" errorLine1="    primaryModifier: Modifier = Modifier," errorLine2="    ~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/ui/WirelessScreen.kt" />
+    </issue>
+    <issue id="DiscouragedApi" message="Fixed screen orientations will be ignored in most cases, starting from Android 16. Android is moving toward a model where apps are expected to adapt to various orientations, display sizes, and aspect ratios." errorLine1="            android:screenOrientation=&quot;landscape&quot; /&gt;" errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/debug/AndroidManifest.xml" />
+    </issue>
+    <issue id="DiscouragedApi" message="Use of `scheduleAtFixedRate` is strongly discouraged because it can lead to unexpected behavior when Android processes become cached (tasks may unexpectedly execute hundreds or thousands of times in quick succession when a process changes from cached to uncached); prefer using `scheduleWithFixedDelay`" errorLine1="        activeRamp = ensureSchedulerLocked().scheduleAtFixedRate(" errorLine2="                     ^">
+        <location file="src/main/kotlin/io/github/dongshull/caro/audio/CallVolumeManager.kt" />
+    </issue>
+    <issue id="DiscouragedApi" message="Use of `scheduleAtFixedRate` is strongly discouraged because it can lead to unexpected behavior when Android processes become cached (tasks may unexpectedly execute hundreds or thousands of times in quick succession when a process changes from cached to uncached); prefer using `scheduleWithFixedDelay`" errorLine1="            tickFuture = ticker.scheduleAtFixedRate(" errorLine2="                         ^">
+        <location file="src/main/kotlin/io/github/dongshull/caro/adb/LocalAdbManager.kt" />
+    </issue>
+    <issue id="UseRequiresApi" message="Use `@RequiresApi(Build.VERSION_CODES.Q) instead of `@TargetApi` to propagate the requirement to callers of `exportViaMediaStoreDownloads`" errorLine1="    @TargetApi(Build.VERSION_CODES.Q)" errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/update/AppUpdater.kt" />
+    </issue>
+    <issue id="UseRequiresApi" message="Use `@RequiresApi(Build.VERSION_CODES.Q) instead of `@TargetApi` to propagate the requirement to callers of `report`" errorLine1="    @TargetApi(Build.VERSION_CODES.Q)" errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/java/io/github/dongshull/caro/byd/BydCallPopupTool.java" />
+    </issue>
+    <issue id="UseRequiresApi" message="Use `@RequiresApi(Build.VERSION_CODES.Q) instead of `@TargetApi` to propagate the requirement to callers of `createPackageOps`" errorLine1="    @TargetApi(Build.VERSION_CODES.Q)" errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/java/io/github/dongshull/caro/byd/BydCallPopupTool.java" />
+    </issue>
+    <issue id="UseRequiresApi" message="Use `@RequiresApi(Build.VERSION_CODES.Q) instead of `@TargetApi` to propagate the requirement to callers of `run`" errorLine1="    @TargetApi(Build.VERSION_CODES.Q)" errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/java/io/github/dongshull/caro/byd/BydCallPopupTool.java" />
+    </issue>
+    <issue id="UseRequiresApi" message="Use `@RequiresApi(Build.VERSION_CODES.Q) instead of `@TargetApi` to propagate the requirement to callers of `saveToDownloads`" errorLine1="    @TargetApi(Build.VERSION_CODES.Q)" errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/diagnostics/DiagnosticsExport.kt" />
+    </issue>
+    <issue id="UseRequiresApi" message="Use `@RequiresApi(Build.VERSION_CODES.Q) instead of `@TargetApi` to propagate the requirement to callers of `writeToDownloadsQ`" errorLine1="    @TargetApi(Build.VERSION_CODES.Q)" errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/diagnostics/SessionLogArchiver.kt" />
+    </issue>
+    <issue id="UseRequiresApi" message="Use `@RequiresApi(Build.VERSION_CODES.Q) instead of `@TargetApi` to propagate the requirement to callers of `pruneDownloadsQ`" errorLine1="    @TargetApi(Build.VERSION_CODES.Q)" errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/diagnostics/SessionLogArchiver.kt" />
+    </issue>
+    <issue id="WakelockTimeout" message="Provide a timeout when requesting a wakelock with `PowerManager.Wakelock.acquire(long timeout)`. This will ensure the OS will cleanup any wakelocks that last longer than you intend, and will save your user's battery." errorLine1="                if (wakeLock?.isHeld == false) wakeLock?.acquire()" errorLine2="                                               ~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/connection/ConnectionService.kt" />
+    </issue>
+    <issue id="WakelockTimeout" message="Provide a timeout when requesting a wakelock with `PowerManager.Wakelock.acquire(long timeout)`. This will ensure the OS will cleanup any wakelocks that last longer than you intend, and will save your user's battery." errorLine1="            if (wakeLock?.isHeld == false) wakeLock?.acquire()" errorLine2="                                           ~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/wireless/WirelessService.kt" />
+    </issue>
+    <issue id="ObsoleteSdkInt" message="Unnecessary; `SDK_INT` is always &gt;= 23" errorLine1="        if (Build.VERSION.SDK_INT &gt;= Build.VERSION_CODES.M) {" errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/widget/CaroAppWidgetProvider.kt" />
+    </issue>
+    <issue id="ObsoleteSdkInt" message="Unnecessary; `SDK_INT` is always &gt;= 23" errorLine1="            if (Build.VERSION.SDK_INT &gt;= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0" errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/projection/ExtensionSessionService.kt" />
+    </issue>
+    <issue id="StaticFieldLeak" message="Do not place Android context classes in static fields (static reference to `AudioOutput` which has field `app` pointing to `Context`); this is a memory leak" errorLine1="        @Volatile" errorLine2="        ^">
+        <location file="src/main/kotlin/io/github/dongshull/caro/audio/AudioOutput.kt" />
+    </issue>
+    <issue id="AutoboxingStateCreation" message="Prefer `mutableFloatStateOf` instead of `mutableStateOf`" errorLine1="    private var densityOverride by mutableStateOf(0f)" errorLine2="                                   ~~~~~~~~~~~~~~">
+        <location file="src/debug/kotlin/io/github/dongshull/caro/demo/CockpitThemeDemoActivity.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="        prefs(context).edit().putBoolean(KEY_EVER_BOUND, true).apply()" errorLine2="        ~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/input/AccessibilityRecoveryPolicy.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="        prefs(context).edit().putLong(KEY_LAST_PROMPTED_BOOT, currentBootCycle(context)).apply()" errorLine2="        ~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/input/AccessibilityRecoveryPolicy.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="        prefs(context).edit().putLong(KEY_LAST_DISMISSED_BOOT, currentBootCycle(context)).apply()" errorLine2="        ~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/input/AccessibilityRecoveryPolicy.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="            val editor = newPrefs.edit()" errorLine2="                         ~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/CaroApp.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="        marker.edit().putBoolean(&quot;migrated_openhc_prefs_v1&quot;, true).commit()" errorLine2="        ~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/CaroApp.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="            prefs.edit().putString(source, it).apply()" errorLine2="            ~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/startup/ConnectionLaunchToken.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="        return prefs.edit().remove(source).commit()" errorLine2="               ~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/startup/ConnectionLaunchToken.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `String.toUri` instead?" errorLine1="        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {" errorLine2="                                                ~~~~~~~~~~~~~~">
+        <location file="src/creditsEnabled/kotlin/io/github/dongshull/caro/ui/CreditsSettingsSection.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="        app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()" errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/device/DeviceProfile.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="        app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()" errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/device/DeviceProfile.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="            prefs.edit().putString(KEY_INSTALL_STAMP, currentStamp).apply()" errorLine2="            ~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/adb/LocalAdbManager.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="            prefs.edit().putBoolean(KEY_SENTINEL_ENABLED, true).apply()" errorLine2="            ~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/adb/LocalAdbManager.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="            prefs.edit().putBoolean(KEY_SENTINEL_ENABLED, false).apply()" errorLine2="            ~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/adb/LocalAdbManager.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="                prefs.edit()" errorLine2="                ~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/adb/LocalAdbManager.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="            prefs.edit().putLong(KEY_SENTINEL_INJECTED_AT, now).apply()" errorLine2="            ~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/adb/LocalAdbManager.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `SharedPreferences.edit` instead?" errorLine1="        prefs.edit()" errorLine2="        ~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/adb/LocalAdbManager.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `String.toUri` instead?" errorLine1="                    Uri.parse(&quot;content://com.android.externalstorage.documents/document/primary%3ADownload&quot;)," errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/SystemIntents.kt" />
+    </issue>
+    <issue id="UseKtx" message="Use the KTX extension function `String.toUri` instead?" errorLine1="        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)" errorLine2="                                                ~~~~~~~~~~~~~~">
+        <location file="src/main/kotlin/io/github/dongshull/caro/SystemIntents.kt" />
+    </issue>
+</issues>

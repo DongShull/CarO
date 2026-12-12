@@ -1,16 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- 首页：左栏无线、右栏有线、左下页脚 -->
-    <string name="home_connect_title">连接手机</string>
     <string name="home_connect_status_idle">未连接</string>
-    <string name="home_connect_status_wired">有线 · %1$s</string>
-    <string name="home_connect_status_wireless">无线 · %1$s</string>
     <string name="home_connect_start">连接手机</string>
     <string name="home_connect_plugged">连接插着的手机</string>
     <string name="home_connect_wired_fallback_hint">无线 Wi-Fi 未连上？可插入数据线改用有线连接</string>
     <string name="home_connect_wired_fallback_btn">改用有线连接</string>
     <string name="home_tile_scale_title">界面缩放</string>
-    <string name="home_tile_scale_sub">点击循环切换投屏字号与图标比例</string>
     <string name="home_tile_audio_car">车机扬声器播放</string>
     <string name="home_tile_audio_phone">手机端出声</string>
     <string name="home_banner_open_settings">去设置</string>
@@ -18,20 +14,7 @@
 
     <!-- 设置页：分组名与分段选择里的短选项 -->
     <string name="settings_group_picture">画面</string>
-    <string name="settings_group_connection">连接</string>
-    <string name="settings_group_automation">自动化</string>
-    <string name="settings_group_byd">比亚迪功能</string>
-    <string name="settings_group_audio_debug">声音调试</string>
     <string name="settings_choice_auto">自动</string>
-    <string name="settings_audio_codec_pcm_short">PCM</string>
-    <string name="settings_audio_codec_aac_short">AAC</string>
-    <string name="settings_audio_transport_tcp_short">TCP</string>
-    <string name="settings_audio_transport_udp_short">UDP</string>
-    <string name="settings_mic_profile_pcm_short">声明 PCM</string>
-    <string name="settings_mic_profile_none_short">不声明</string>
-    <string name="settings_clarity_standard_short">标准</string>
-    <string name="settings_clarity_high_short">高</string>
-    <string name="settings_clarity_highest_short">最高</string>
     <string name="settings_bt_value_missing">未取到</string>
     <string name="settings_bt_open_system">去系统设置查看地址</string>
     <string name="settings_bt_no_system_settings">无法打开系统关于本机/蓝牙页，请在车机「设置 → 关于本机 → 状态信息」中查看蓝牙地址</string>
@@ -46,33 +29,12 @@
     <string name="home_badge_idle">待连接</string>
     <string name="home_hero_subtitle_both">点击开始无线连接，或直接接入数据线投屏</string>
     <string name="home_hero_subtitle_wired">当前为仅数据线模式，接入 USB 即可投屏</string>
-    <string name="home_mode_short_hotspot">车机开热点</string>
-    <string name="home_mode_short_direct">5 GHz 直连</string>
-    <string name="home_mode_short_car">车机自带热点</string>
-    <string name="home_mode_short_car_auto">车机自带热点 · 自动开启</string>
-    <string name="home_dock_connection_title">无线 · %1$s</string>
-    <string name="home_dock_wired_only_title">仅数据线模式</string>
-    <string name="home_dock_wired_ready_inline">有线：插线即连</string>
-    <string name="home_dock_wired_plugged_action">已检测到手机 · 点击有线连接</string>
-    <string name="home_tile_auto_reconnect">自动回连</string>
-    <string name="home_tile_auto_on">上车自动连</string>
-    <string name="home_tile_auto_off">手动连接</string>
-    <string name="home_tile_auto_disabled">仅数据线模式</string>
     <string name="home_tile_audio">车机声音</string>
-    <string name="home_tile_audio_on">车机播放 · %1$s</string>
-    <string name="home_tile_audio_off">手机播放</string>
-    <string name="home_tile_clarity">画质档位</string>
-    <string name="home_tile_clarity_standard">标准 · 省电流畅</string>
-    <string name="home_tile_clarity_high">高 · %1$d Mbps</string>
-    <string name="home_tile_clarity_highest">最高 · %1$d Mbps</string>
     <string name="home_tile_boot">开机自启</string>
-    <string name="home_tile_boot_on">已开启</string>
-    <string name="home_tile_boot_off">已关闭</string>
     <string name="home_tile_state_on">开</string>
     <string name="home_tile_state_off">关</string>
     <string name="home_tile_next_connect_toast">已保存，下次连接生效</string>
     <string name="home_dock_more_settings">更多设置</string>
-    <string name="home_dock_more_hint">帧率 · 缩放 · 蓝牙 · 诊断</string>
     <string name="home_scan_pin_label">配对连接码</string>
     <string name="home_scan_step1_title">手机扫码或点弹窗</string>
     <string name="home_scan_step1_desc">打开华为「智慧出行 / HiCar」扫描左侧二维码</string>
@@ -80,28 +42,12 @@
     <string name="home_scan_step2_desc">首次配对请在手机端确认，核对屏幕上的连接码</string>
     <string name="home_scan_step3_title">随时支持插线直连</string>
     <string name="home_scan_step3_desc">插入 USB 数据线将自动优先切换为有线投屏</string>
-    <string name="home_card_badge_auto_on">自动回连</string>
-    <string name="home_card_badge_auto_off">手动连接</string>
-    <string name="home_card_known_phones">已记住 %1$d 台常用手机</string>
-    <string name="home_card_no_known_phones">首次扫码连成功后支持自动回连</string>
-    <string name="home_chip_scale">缩放 %1$d%%</string>
-    <string name="home_step_handshake">握手认证</string>
-    <string name="home_step_channel">建立通道</string>
-    <string name="home_step_projection">准备投屏</string>
-    <string name="settings_subtitle_picture">清晰度、帧率、全屏显示与投屏界面缩放</string>
-    <string name="settings_subtitle_connection">无线网络方式、蓝牙地址与数据线优先策略</string>
-    <string name="settings_subtitle_startup">车机开机自启、后台放行与自动回连设置</string>
-    <string name="settings_subtitle_automation">蓝牙自动连手机、静默运行、开机自启与后台放行</string>
-    <string name="settings_subtitle_byd">原车仪表歌名、投屏停用高德、来电浮窗屏蔽等车机深度增强</string>
     <string name="settings_auth_banner_title">存在待完成的系统授权</string>
     <string name="settings_auth_banner_a11y_disabled">方向盘无障碍服务未开启，按键转发与蓝牙静默将不可用</string>
     <string name="settings_auth_banner_a11y_stale">系统开关已开启，方向盘服务尚未连接。请在无障碍设置中关闭 CarO 后重新开启。</string>
     <string name="settings_auth_banner_overlay_missing">缺少悬浮窗权限，开机自启与蓝牙自动连接无法把投屏拉起到前台</string>
     <string name="settings_auth_banner_bt_missing">缺少蓝牙/附近设备权限，无线自动回连暂不可用</string>
     <string name="settings_auth_banner_go_fix">前往处理</string>
-    <string name="settings_subtitle_audio">车机扬声器传输编码、声道分流与麦克风</string>
-    <string name="settings_subtitle_keys">方向盘按键与媒体控制映射</string>
-    <string name="settings_subtitle_diagnostics">导出诊断报告与查看车机实时运行日志</string>
     <string name="settings_footer_brand">CarO · 开源车载投屏接收端</string>
     <string name="settings_footer_license">GPL-3.0 开源</string>
     <string name="settings_footer_disclaimer">基于 GGBondLab/OpenHC 社区衍生 · 仅限个人学习与车机使用，与华为、比亚迪等品牌无关</string>
@@ -133,7 +79,6 @@
     <string name="settings_dynamic_icon_hint">在返回车机桌面（且未处于投屏画面）时自动同步桌面图标，不影响当前界面与投屏。</string>
 
     <!-- 侧边栏版本与 GitHub 更新卡片 -->
-    <string name="settings_update_summary">查看当前版本，检查更新和下载进度</string>
     <string name="update_badge_available">有更新</string>
     <string name="update_badge_downloading_indet">下载中</string>
     <string name="update_badge_ready">可安装</string>
@@ -155,7 +100,6 @@
     <string name="update_action_check">检查更新</string>
     <string name="update_action_install">安装更新</string>
     <string name="update_action_installing">正在调起安装…</string>
-    <string name="update_action_grant_install">去允许安装</string>
     <string name="update_action_export_downloads">存到下载目录</string>
     <string name="update_action_open_file_manager">打开文件管理</string>
     <string name="update_action_cancel">取消下载</string>
@@ -167,12 +111,6 @@
     <string name="update_dialog_exported_path">已导出到：%1$s</string>
     <string name="settings_advanced_expand">展开高级选项</string>
     <string name="settings_advanced_collapse">收起高级选项</string>
-    <string name="settings_picture_advanced_title">更多画面选项</string>
-    <string name="settings_picture_advanced_summary">帧率 %1$s · 桌面图标%2$s</string>
-    <string name="settings_picture_icon_auto">随昼夜切换</string>
-    <string name="settings_picture_icon_fixed">保持固定</string>
-    <string name="settings_connection_advanced_title">高级连接选项</string>
-    <string name="settings_connection_advanced_summary">车机蓝牙地址、退出恢复 Wi-Fi 与车机适配</string>
     <string name="settings_boot_permissions_title">系统权限与自启动</string>
     <string name="settings_boot_permissions_ready">悬浮窗等必需权限均已就绪，点击可展开查看或调整</string>
     <string name="settings_boot_permissions_badge_ready">已就绪</string>
@@ -225,8 +163,6 @@
     <string name="protocol_switch_confirm">断开并切换</string>
     <string name="protocol_switching_msg">正在切换到 %1$s…</string>
     <string name="protocol_switch_failed_toast">切换到 %1$s 失败，已回退原协议</string>
-    <string name="protocol_auto_enabled_toast">已开启自动选协议：连 iPhone 进 CarPlay，连华为/荣耀进 HiCar</string>
-    <string name="protocol_mode_auto_short">自动</string>
     <string name="protocol_mode_auto_banner">自动识别协议 · 连 iPhone 自动 CarPlay，连华为/荣耀自动 HiCar</string>
     <string name="home_wired_wait_start">开始等待插线</string>
     <string name="qr_encode_failed">二维码生成失败，请停止后重试</string>
@@ -297,8 +233,6 @@
     <string name="settings_manual_stopped_banner">当前处于「已手动停止」状态，所有自动重连已暂停（跨熄火保持，点击恢复或重启 CarO 后生效）。</string>
     <string name="settings_manual_stopped_resume">恢复自动连接</string>
     <string name="settings_auth_banner_a11y_awaiting_manual">方向盘服务尚未连接。请在系统无障碍设置中开启 CarO，已开启时请关闭后再重新开启。</string>
-    <string name="settings_picture_audio">画面与声音</string>
-    <string name="settings_car_tools">车机工具</string>
 
     <!-- 桥梁主视觉与状态语言（对照原型 v15） -->
     <string name="home_brand_subtitle">手机与车机之间的桥</string>
@@ -410,7 +344,6 @@
     <string name="settings_wheel_voice_preset_double">双击</string>
     <string name="settings_wheel_voice_preset_long">长按</string>
     <string name="settings_wheel_voice_preset_double_long">双击长按键</string>
-    <string name="settings_value_modify">修改</string>
     <string name="settings_row_expanded">已展开</string>
     <string name="settings_row_collapsed">已收起</string>
 

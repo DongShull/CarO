@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- 无线连接（扫码 → 蓝牙 → 车机开热点 → 投屏） -->
-    <string name="wireless_tagline">车机蓝牙要开着。</string>
     <string name="wireless_action_grant">授权</string>
     <string name="wireless_action_app_settings">去系统设置</string>
     <string name="wireless_action_enable_bt">打开蓝牙</string>

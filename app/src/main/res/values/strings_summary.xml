@@ -3,7 +3,6 @@
     <!-- 设置页每一项名称下面一直显示的一句话：说清这项是干什么的、什么时候动它。更长的说明收在「?」里。 -->
     <string name="settings_fps_summary">画面一跳一跳时换一档</string>
     <string name="settings_ui_scale_summary">手机的图标、文字显得太大时调小</string>
-    <string name="settings_clarity_summary">越高越清楚，手机越容易发烫</string>
     <string name="settings_full_screen_summary">画面底部被车机的悬浮栏挡住时关掉</string>
     <string name="settings_media_keys_summary">用方向盘切歌、暂停手机音乐</string>
 
@@ -16,10 +15,7 @@
     <string name="settings_scan_pause_summary">画面、音乐卡顿时可以打开</string>
     <string name="settings_car_hotspot_band_summary">按车机热点设置里选的填</string>
     <string name="settings_bt_summary">一般不用改</string>
-    <string name="settings_usb_auto_summary">插上手机直接连，不用每次点「确定」</string>
     <string name="settings_wireless_restore_summary">连接结束后把车机 WiFi 打开</string>
-
-    <string name="settings_boot_summary">车机开机或点火时自动打开 CarO（与蓝牙静默运行互斥，开启此项将自动关闭蓝牙静默）</string>
     <string name="settings_wireless_connect_on_bt_summary">上车后自动连上用过的手机</string>
     <string name="settings_boot_silent_summary">开机不显示首页，连上手机才出画面</string>
 

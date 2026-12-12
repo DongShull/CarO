@@ -20,11 +20,8 @@
     <string name="settings_protocol_mode_title">投屏协议策略</string>
     <string name="settings_protocol_mode_summary">自动识别 iPhone 和华为／荣耀，也可手动指定协议</string>
     <string name="settings_protocol_mode_auto">自动识别（推荐）</string>
-    <string name="settings_protocol_mode_auto_desc">iPhone 自动拉起 CarPlay，华为/荣耀自动拉起 HiCar</string>
     <string name="settings_protocol_mode_hicar">华为 HiCar</string>
-    <string name="settings_protocol_mode_hicar_desc">始终优先等待并连接华为 HiCar</string>
     <string name="settings_protocol_mode_carplay">苹果 CarPlay</string>
-    <string name="settings_protocol_mode_carplay_desc">始终优先等待并连接苹果 CarPlay</string>
     <string name="settings_protocol_mode_hint">指定另一协议会切换车机的等待通道，投屏中会先询问。手机支持的协议由手机型号决定。</string>
     <string name="settings_wireless_mode_hotspot">车机开热点</string>
     <string name="settings_wireless_mode_direct">5 GHz 直连</string>

@@ -33,7 +33,6 @@
     <string name="auth_summary_missing">核心已授权 %1$d / %2$d 项 · 还有 %3$d 项未授权</string>
     <string name="auth_summary_desc_ready">无线连接、通话语音、GPS 转发、方向盘按键与后台弹出均已就绪；一次人工授权后由看门狗自动守护。</string>
     <string name="auth_summary_desc_missing">全部核心项授权后可获得完整车机体验；Android 安全边界下需首次人工确认一次，完成后由看门狗持续自动守护。</string>
-    <string name="auth_chain_ready_toast">WRITE_SECURE_SETTINGS 与方向盘无障碍已连通，授权链路全部就绪</string>
     <string name="auth_adb_not_ready_toast">本机 ADB 服务未就绪</string>
     <string name="auth_adb_pair_started_toast">已发起本机 ADB 配对，请在车机弹窗勾选「一律允许」</string>
     <string name="auth_copy_cmd_toast">已复制命令，在电脑终端执行一次即可永久生效</string>
@@ -51,7 +50,6 @@
     <string name="auth_setting_row_check">立即检测授权</string>
 
     <!-- 本机网络 ADB 授权横幅与设置分组 -->
-    <string name="adb_settings_group_title">本机 ADB 保活与蓝牙唤醒哨兵</string>
     <string name="adb_banner_approved_toast">本机网络 ADB 授权已通过，高德避让、权限看门狗与蓝牙哨兵已就绪</string>
     <string name="adb_banner_waiting_title">车机屏幕正在等待 ADB 授权确认（剩余 %1$d 秒）</string>
     <string name="adb_banner_stale_title">检测到应用重装或包名变更，旧 ADB 钥匙已失效</string>
