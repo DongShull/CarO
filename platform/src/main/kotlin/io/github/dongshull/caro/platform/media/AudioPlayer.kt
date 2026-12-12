@@ -261,6 +261,7 @@ class AudioPlayer(
      * 播放线程随即或下一块数据前设到音轨上（音轨重建后也沿用）。
      */
     fun setVolume(volume: Float) {
+        if (!volume.isFinite()) return
         val clamped = volume.coerceIn(0f, 1f)
         if (clamped != requestedVolume) {
             requestedVolume = clamped
