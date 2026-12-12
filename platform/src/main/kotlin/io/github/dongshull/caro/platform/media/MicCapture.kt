@@ -26,7 +26,7 @@ import java.io.Closeable
 class MicCapture(
     val format: Format,
     private val sink: Sink,
-    private val useAutomaticGain: () -> Boolean = { false },
+    private val callCapture: Boolean = false,
     private val listener: Listener = Listener { },
 ) : Closeable {
 
@@ -160,13 +160,14 @@ class MicCapture(
                 if (closed) return false
                 echo = createEffect("AEC", AcousticEchoCanceler.isAvailable(), rec.audioSessionId, AcousticEchoCanceler::create)
                 noise = createEffect("NS", NoiseSuppressor.isAvailable(), rec.audioSessionId, NoiseSuppressor::create)
-                val requestAgc = useAutomaticGain()
-                if (requestAgc) {
-                    agc = createEffect("AGC", AutomaticGainControl.isAvailable(), rec.audioSessionId, AutomaticGainControl::create)
-                }
                 rec.startRecording()
                 check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                     "开始录音后状态不对（多半被别的应用占着）"
+                }
+                // 避免在没有 AEC 的路径上由 HAL 自动放大回声。
+                val requestAgc = callCapture && readEffect("AEC", echo, rec.audioSessionId, report = false)
+                if (requestAgc) {
+                    agc = createEffect("AGC", AutomaticGainControl.isAvailable(), rec.audioSessionId, AutomaticGainControl::create)
                 }
                 val event = Event.Opened(
                     opened.source, opened.rate, opened.bufferBytes,
@@ -270,15 +271,17 @@ class MicCapture(
         return effect
     }
 
-    private fun readEffect(name: String, effect: AudioEffect?, session: Int): Boolean {
+    private fun readEffect(name: String, effect: AudioEffect?, session: Int, report: Boolean = true): Boolean {
         val enabled = try {
             effect?.enabled == true
         } catch (e: RuntimeException) {
             Log.w(TAG, "$name 读取启用状态失败，session=$session", e)
             false
         }
-        if (enabled) Log.i(TAG, "$name getEnabled=true，session=$session")
-        else Log.w(TAG, "$name 未生效，session=$session")
+        if (report) {
+            if (enabled) Log.i(TAG, "$name getEnabled=true，session=$session")
+            else Log.w(TAG, "$name 未生效，session=$session")
+        }
         return enabled
     }
 
@@ -333,6 +336,7 @@ class MicCapture(
             val pending = ShortArray(chunkFrames + converted.size)
             var pendingFrames = 0
             val out = ByteArray(format.chunkBytes)
+            val gain = if (callCapture) CallMicGain(opened.automaticGain == true, opened.echoCanceler == true) else null
             if (!closed) emit(opened)
             capture@ while (running && !closed) {
                 val n = rec.read(input, 0, inputFrames)
@@ -365,6 +369,7 @@ class MicCapture(
                     }
                     if (chunkPeak > peak) peak = chunkPeak
                     windowChunks++
+                    gain?.apply(pending, chunkFrames)
                     PcmResampler.toLittleEndian(pending, chunkFrames, format.channels, out, 0)
                     try {
                         sink.onPcm(out, format.chunkBytes)

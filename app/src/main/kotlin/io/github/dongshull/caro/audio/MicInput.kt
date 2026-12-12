@@ -55,6 +55,7 @@ internal class MicInput(
     private var recovery: ScheduledFuture<*>? = null
     private var recoveryAttempts = 0
     private var captureStartedAt = 0L
+    private var capturingCall = false
 
     @Volatile
     private var captureGeneration = 0L
@@ -142,6 +143,11 @@ internal class MicInput(
     private fun checkCapture() {
         val parameters = current ?: return
         if (closed || !MicPermission.granted(app)) return
+        if (capturingCall != callActive()) {
+            recoveryAttempts = 0
+            start(parameters)
+            return
+        }
         val capture = pipeline.capture
         val now = SystemClock.elapsedRealtime()
         val reason = when {
@@ -163,6 +169,7 @@ internal class MicInput(
         val generation = ++captureGeneration
         pipeline.stop()
         captureStartedAt = SystemClock.elapsedRealtime()
+        capturingCall = callActive()
         if (closed) return
         if (!MicPermission.granted(app)) {
             Log.w(TAG, "[$attemptId] 没有录音权限，车机麦克风不开（手机那头会听不到）")
@@ -189,7 +196,7 @@ internal class MicInput(
                 } else {
                     MicCapture.Sink { data, length -> if (generation == captureGeneration && !closed) send(data.copyOf(length)) }
                 }
-                MicCapture(format, sink) { event -> Log.i(TAG, "[$attemptId] $event") }
+                MicCapture(format, sink, callCapture = capturingCall) { event -> Log.i(TAG, "[$attemptId] $event") }
             },
             startCapture = { it.start() },
             onError = { stage, e ->
