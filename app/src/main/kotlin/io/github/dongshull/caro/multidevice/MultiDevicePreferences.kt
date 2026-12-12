@@ -26,8 +26,19 @@ internal class MultiDevicePreferences(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_LEARN, true)
         set(value) = prefs.edit { putBoolean(KEY_AUTO_LEARN, value) }
 
+    private data class ProfileCache(val json: String?, val profiles: List<SavedPhoneProfile>)
+
+    @Volatile
+    private var profileCache: ProfileCache? = null
+
     var profiles: List<SavedPhoneProfile>
-        get() = MultiDeviceLogic.decodeProfilesJson(prefs.getString(KEY_PROFILES_JSON, null))
+        get() {
+            val json = prefs.getString(KEY_PROFILES_JSON, null)
+            profileCache?.let { if (it.json == json) return it.profiles }
+            return MultiDeviceLogic.decodeProfilesJson(json).let { profiles ->
+                java.util.Collections.unmodifiableList(profiles).also { profileCache = ProfileCache(json, it) }
+            }
+        }
         set(value) = prefs.edit { putString(KEY_PROFILES_JSON, MultiDeviceLogic.encodeProfilesJson(value)) }
 
     companion object {
