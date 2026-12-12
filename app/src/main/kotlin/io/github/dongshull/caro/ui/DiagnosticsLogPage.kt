@@ -97,6 +97,8 @@ import kotlinx.coroutines.withContext
 
 private const val LIVE_THROTTLE_MS = 350L
 
+private enum class LogLevel { ALL, WARNINGS, MARKERS }
+
 private data class ExportNotice(
     val text: String,
     val warn: Boolean,
@@ -136,7 +138,7 @@ internal fun DiagnosticsLogPage(
     var loaded by remember { mutableStateOf(previewLines != null) }
     var paused by rememberSaveable { mutableStateOf(false) }
     var pausedPendingCount by remember { mutableIntStateOf(0) }
-    var warnOnly by rememberSaveable { mutableStateOf(false) }
+    var level by rememberSaveable { mutableStateOf(LogLevel.ALL) }
     var selectedChannelId by rememberSaveable { mutableStateOf(DiagnosticsLogPipeline.CHANNEL_ALL) }
     var redactLogs by remember(appSettings) { mutableStateOf(appSettings.redactLogs) }
     var following by remember { mutableStateOf(true) }
@@ -220,15 +222,19 @@ internal fun DiagnosticsLogPage(
             entries.filter { it.channelId == selectedChannelId }
         }
     }
-    val visibleEntries = remember(channelFiltered, warnOnly) {
-        if (warnOnly) channelFiltered.filter { it.isWarn } else channelFiltered
+    val visibleEntries = remember(channelFiltered, level) {
+        when (level) {
+            LogLevel.ALL -> channelFiltered
+            LogLevel.WARNINGS -> channelFiltered.filter { it.isWarn }
+            LogLevel.MARKERS -> channelFiltered.filter { it.kind == DiagnosticsReport.LineKind.MARKER }
+        }
     }
     val selectedChannelBadge = remember(channelTabs, selectedChannelId) {
         channelTabs.firstOrNull { it.id == selectedChannelId }?.badge ?: DiagnosticsLogPipeline.BADGE_APP
     }
     val lastVisibleId = visibleEntries.lastOrNull()?.id ?: -1L
 
-    LaunchedEffect(lastVisibleId, warnOnly, selectedChannelId, following, paused) {
+    LaunchedEffect(lastVisibleId, level, selectedChannelId, following, paused) {
         if (!paused && visibleEntries.isNotEmpty() && following) {
             listState.scrollToItem(visibleEntries.lastIndex)
             val layout = listState.layoutInfo
@@ -248,8 +254,8 @@ internal fun DiagnosticsLogPage(
         paused -> stringResource(R.string.settings_diag_live_paused, visibleEntries.size)
         entries.isEmpty() -> stringResource(R.string.settings_diag_live_empty_summary)
         !following -> stringResource(R.string.settings_diag_live_scrolled_up, visibleEntries.size)
-        warnOnly -> stringResource(R.string.settings_diag_live_following_warn, visibleEntries.size, channelFiltered.size)
-        selectedChannelId != DiagnosticsLogPipeline.CHANNEL_ALL ->
+        level == LogLevel.WARNINGS -> stringResource(R.string.settings_diag_live_following_warn, visibleEntries.size, channelFiltered.size)
+        level != LogLevel.ALL || selectedChannelId != DiagnosticsLogPipeline.CHANNEL_ALL ->
             stringResource(R.string.settings_diag_live_following_filtered, selectedChannelBadge, visibleEntries.size, entries.size)
         else -> stringResource(R.string.settings_diag_live_following, entries.size)
     }
@@ -423,15 +429,17 @@ internal fun DiagnosticsLogPage(
                         }
                     }
                     LogMenu(stringResource(R.string.log_filter), Glyphs.Search) { close ->
-                        LogMenuItem(stringResource(R.string.log_filter_all), selected = !warnOnly) {
-                            warnOnly = false
-                            following = !paused
-                            close()
-                        }
-                        LogMenuItem(stringResource(R.string.settings_diag_live_warn_only), selected = warnOnly) {
-                            warnOnly = true
-                            following = !paused
-                            close()
+                        val levels = listOf(
+                            LogLevel.ALL to R.string.log_filter_all,
+                            LogLevel.WARNINGS to R.string.settings_diag_live_warn_only,
+                            LogLevel.MARKERS to R.string.log_filter_markers,
+                        )
+                        levels.forEach { (option, label) ->
+                            LogMenuItem(stringResource(label), selected = level == option) {
+                                level = option
+                                following = !paused
+                                close()
+                            }
                         }
                         LogMenuItem(
                             stringResource(R.string.settings_log_terminal_redact_on),
@@ -486,7 +494,7 @@ internal fun DiagnosticsLogPage(
                         )
                         TerminalActionChip(
                             label = "",
-                            glyph = Glyphs.Upload,
+                            glyph = Glyphs.UploadCloud,
                             contentDesc = label,
                             tint = Palette.TerminalAccent,
                             enabled = allowReporting && !reporting,

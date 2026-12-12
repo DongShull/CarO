@@ -47,5 +47,6 @@
     <string name="log_source">日志来源</string>
     <string name="log_filter">筛选日志</string>
     <string name="log_filter_all">全部级别</string>
+    <string name="log_filter_markers">只看标记</string>
     <string name="log_tools">日志工具</string>
 </resources>
