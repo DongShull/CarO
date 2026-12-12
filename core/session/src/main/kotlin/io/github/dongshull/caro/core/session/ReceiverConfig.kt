@@ -124,6 +124,8 @@ class ReceiverConfig(
         ),
         speaker = audio?.let { DmsdpConfig.Speaker(it.transport, it.codec, it.multiBus, it.aacPhones, it.udpPhones) },
         mic = mic?.let { DmsdpConfig.Mic(it.profile) },
+        // 文件分享仅在 core:dmsdp 协议层保留状态机实现，core:session 与应用层尚未接通，固定关闭（管理消息走 UnhandledDeviceData）。
+        fileShare = null,
         phoneVersion = phoneVersion,
     )
 

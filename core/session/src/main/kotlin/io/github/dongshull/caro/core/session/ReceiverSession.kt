@@ -694,7 +694,8 @@ class ReceiverSession internal constructor(
                     dmsdpControl = opened.accept
                 }
                 is DmsdpAction.OpenKeepAliveSocket -> openKeepAlive(o.remotePort, out)
-                is DmsdpAction.Connect -> diag(SessionLayer.DMSDP, "文件分享没有启用，忽略连接请求（${o.channel}）", out)
+                // 文件分享仅在 core:dmsdp 协议层保留，ReceiverConfig 固定 fileShare = null，生产路径不可达；此处仅作防御性忽略。
+                is DmsdpAction.Connect -> diag(SessionLayer.DMSDP, "文件分享未在 session 层接通，忽略意外连接请求（${o.channel}）", out)
                 is DmsdpAction.Close -> close(dmsdpEndpoint(o.channel), out)
                 is DmsdpAction.OpenAudioListeners -> openAudioListeners(o.transport == AudioTransport.UDP, out)
                 DmsdpAction.CloseAudioTransport -> closeAudio(out)
@@ -732,7 +733,7 @@ class ReceiverSession internal constructor(
     private fun dmsdpEndpoint(channel: DmsdpChannel): Endpoint? = when (channel) {
         DmsdpChannel.SESSION -> dmsdpConn
         DmsdpChannel.CONTROL -> dmsdpControl
-        // 文件分享没有启用，不会有这两条连接。
+        // 文件分享未在 session 层接通（ReceiverConfig 固定 fileShare = null），不会建立这两条连接。
         DmsdpChannel.FILE_CONTROL, DmsdpChannel.FILE_DATA -> null
         DmsdpChannel.AUDIO -> audioListener?.accept
         DmsdpChannel.MIC -> micListener?.accept

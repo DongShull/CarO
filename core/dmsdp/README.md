@@ -13,12 +13,13 @@
 | `SESSION`：业务 20 的 TCP | 手机连车机（端口由 nearby 层的资源应答给出） | `0x7F` 帧；只有首轮 16 字节协商，换回控制监听的端口 |
 | `CONTROL`：控制 TCP | 手机连车机另开的控制监听 | 三字节头帧；明文选择加密后全程 AES-128-CTR |
 | UDP 保活（`onDatagram`） | 车机连手机给的端口 | 加密的 16 字节保活包，手机选了 UDP 时才有 |
-| `FILE_CONTROL` / `FILE_DATA` | 车机连手机给的端口 | 文件分享，不加密 |
+| `FILE_CONTROL` / `FILE_DATA` | 车机连手机给的端口 | 文件分享，不加密（**仅 `core:dmsdp` 协议层保留，未接入 `core:session` 与应用层，运行时不可达**） |
 | `AUDIO`：音频数据 TCP | 手机连车机在 SETUP 里给的端口 P（`client_port=P--1`，第二个口是 RTCP，写 -1 表示不建） | 手机的声音，一条连接上可能有几路（见下文） |
 | `MIC`：麦克风数据 TCP | 手机连车机在麦克风 SETUP 的 200 里给的 `server_port` | 车机麦克风的声音，车机发、手机收（见下文） |
 
-还没有实现：时间同步的 UDP 时间服务、设备消息的分片重组、扬声器和麦克风以外的数据会话
-（这类请求以 `DmsdpEvent.UnhandledControlMessage` 原样交出）。
+还没有实现或未接入应用：时间同步的 UDP 时间服务、设备消息的分片重组、扬声器和麦克风以外的数据会话
+（这类请求以 `DmsdpEvent.UnhandledControlMessage` 原样交出）；文件分享（`IncomingFileTransfer` / `DmsdpConfig.fileShare`）
+仅在本协议模块内有完整状态机与对照向量测试，但**未接入 `core:session`（`ReceiverConfig` 固定关闭）与应用层**，车机运行时不可达。
 
 ## 扬声器（实验）
 

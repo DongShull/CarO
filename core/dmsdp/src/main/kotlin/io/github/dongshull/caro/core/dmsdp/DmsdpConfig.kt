@@ -40,7 +40,10 @@ class DmsdpConfig(
      * 有交集就回这条 102，按「显示在前、这里的顺序在后」逐条回。
      */
     val additionalServices: List<Service> = emptyList(),
-    /** 文件分享；null（默认）表示不处理，管理消息原样以 [DmsdpEvent.UnhandledDeviceData] 交出。 */
+    /**
+     * 文件分享（**仅 `core:dmsdp` 协议层保留，当前未接入 `core:session` 与应用层，运行时不可达**）。
+     * `null`（默认，也是 `ReceiverConfig` 固定值）表示关闭，管理消息原样以 [DmsdpEvent.UnhandledDeviceData] 交出。
+     */
     val fileShare: FileShare? = null,
     /** OPTIONS 里是否声明支持 UDP 保活（`UdpKA: 1`）。最终用哪种由手机选。 */
     val advertiseUdpKeepAlive: Boolean = true,
@@ -183,7 +186,12 @@ class DmsdpConfig(
         override fun toString() = "Mic(${profile ?: "不声明能力"})"
     }
 
-    /** 文件分享的本机时限（不是手机协议规定的时间）。 */
+    /**
+     * 文件分享的本机时限（不是手机协议规定的时间）。
+     *
+     * **注意**：当前仅在 `core:dmsdp` 协议层保留状态机与单测，`core:session`（`ReceiverConfig` / `ReceiverSession`）
+     * 与应用层尚未接通文件分享连接、确认弹窗和落盘链路，因此在应用运行时不可达。
+     */
     class FileShare(
         /** 收到文件请求后等用户确认的时间，超时回拒绝。 */
         val offerTimeoutMillis: Long = 30_000,

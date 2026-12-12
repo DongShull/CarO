@@ -347,7 +347,7 @@ class DmsdpSession(
         return out.list
     }
 
-    // ---------------- 文件分享（需要配置 [DmsdpConfig.fileShare]）----------------
+    // ---------------- 文件分享（仅 core:dmsdp 协议层保留，当前未接入 core:session 与应用层，需配置 [DmsdpConfig.fileShare]）----------------
 
     /** 接受 [DmsdpEvent.FileOffered]：回手机 102，之后文件内容以事件交出。过期或已处理的请求忽略。 */
     fun acceptFileOffer(offerId: Long, nowMillis: Long): List<DmsdpOutput> = fileAction { requireFiles().accept(offerId, nowMillis, it) }

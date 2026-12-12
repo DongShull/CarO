@@ -674,12 +674,16 @@ class ReceiverSessionTest {
 
     @Test
     fun fileShareRequestsAreIgnoredBecauseItIsDisabled() {
-        val d = Driver()
+        val config = Synthetic.config()
+        assertNull(config.dmsdpConfig(phoneIp = "192.168.66.101").fileShare, "session 层未接通文件分享，dmsdpConfig 必须固定关闭")
+        val d = Driver(config)
         d.toDeviceReady()
         d.layers.dmsdp.onFeed = { _, _ ->
             listOf(DmsdpAction.Connect(DmsdpChannel.FILE_CONTROL, 9000), DmsdpAction.Close(DmsdpChannel.FILE_DATA))
         }
-        assertEquals(listOf("diag"), d.data(SessionChannel.DMSDP_CONTROL, "x"))
+        val raw = d.session.onData(d.idOf(SessionChannel.DMSDP_CONTROL), "x".bytes(), 0, 1, d.now)
+        val diag = assertIs<SessionEvent.Diagnostic>(raw.single())
+        assertTrue("未在 session 层接通" in diag.message, diag.message)
     }
 
     @Test
