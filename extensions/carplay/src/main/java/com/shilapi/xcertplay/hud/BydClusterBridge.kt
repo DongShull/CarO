@@ -224,6 +224,8 @@ internal object BydClusterBridge {
         false
     }
 
+    // The head unit's receiver requires the platform-only background broadcast flag.
+    @android.annotation.SuppressLint("WrongConstant")
     private fun baseIntent(keyType: Int) = Intent(AMAP_ACTION).apply {
         setPackage(adapter?.packageName ?: BydAmapAdapter.BYD.packageName)
         addFlags(FLAG_RECEIVER_INCLUDE_BACKGROUND)

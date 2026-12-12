@@ -941,6 +941,8 @@ internal fun interface MicrophoneRecorderFactory {
 }
 
 internal object PlatformMicrophoneRecorders : MicrophoneRecorderFactory {
+    // The capture owner handles denied recordings in createRecorder and records the failure stage.
+    @android.annotation.SuppressLint("MissingPermission")
     override fun create(source: Int, sampleRate: Int, channelMask: Int, bufferSize: Int): MicrophoneRecorder =
         PlatformMicrophoneRecorder(
             AudioRecord.Builder()

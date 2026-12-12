@@ -608,6 +608,8 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
     }
 
     @SuppressLint("MissingPermission")
+    // The framework's state annotation is also applied to the hidden sink profile argument by lint.
+    @android.annotation.SuppressLint("WrongConstant")
     private fun queryConnectedSinkMacsFast(adapter: BluetoothAdapter): Set<String> {
         val result = HashSet<String>()
         for (profile in intArrayOf(PROFILE_A2DP_SINK, PROFILE_HEADSET_CLIENT)) {

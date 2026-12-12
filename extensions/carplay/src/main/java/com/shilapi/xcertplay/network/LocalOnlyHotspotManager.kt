@@ -222,7 +222,11 @@ class LocalOnlyHotspotManager(context: Context, private val onDiagnostic: (Strin
             }
         }
         // Main-loop callback delivery survives cancellation to close late reservations.
-        wifiManager.startLocalOnlyHotspot(callback, main)
+        try {
+            wifiManager.startLocalOnlyHotspot(callback, main)
+        } catch (failure: SecurityException) {
+            throw IOException("LocalOnlyHotspot requires Wi-Fi permissions", failure)
+        }
         return null
     }
 

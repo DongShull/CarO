@@ -95,6 +95,8 @@ class WifiP2pGroupManager(
                     "sameGroup=${group.networkName == observedCreatedName} " +
                     "reportedP2pClients=${group.clientList.size} association=unknown legacyClients=not_exposed"
             }
+        } catch (_: SecurityException) {
+            "p2pGroup=unavailable failureClass=SecurityException association=unknown"
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
             "p2pGroup=interrupted association=unknown"
@@ -254,6 +256,9 @@ class WifiP2pGroupManager(
                             } else {
                                 p2pManager.createGroup(p2pChannel, config, listener)
                             }
+                        } catch (failure: SecurityException) {
+                            synchronized(stateLock) { request.completed = true }
+                            throw IOException("Wi-Fi P2P group creation requires nearby-device permission", failure)
                         } catch (failure: Throwable) {
                             synchronized(stateLock) { request.completed = true }
                             throw failure
@@ -479,6 +484,8 @@ class WifiP2pGroupManager(
                 return
             }
             clearLegacyChannelRestriction(channel)
+        } catch (_: SecurityException) {
+            diagnostic("Wi-Fi P2P legacy channel cleanup skipped=permission_denied")
         } catch (failure: Exception) {
             diagnostic("Wi-Fi P2P legacy channel cleanup failed failureClass=${failure.javaClass.simpleName}")
         } finally {
@@ -669,6 +676,8 @@ class WifiP2pGroupManager(
     private fun legacyGroupInterface(group: WifiP2pGroup): String? =
         runCatching { group.getInterface()?.takeIf { it.isNotBlank() } }.getOrNull()
 
+    // Startup handles denied group queries and rolls back the pending attempt.
+    @android.annotation.SuppressLint("MissingPermission")
     private fun requestGroupInfo(
         attempt: StartAttempt,
         channel: WifiP2pManager.Channel,
@@ -986,6 +995,8 @@ class WifiP2pGroupManager(
             } while (remainingNanos(deadline) > 0)
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
+        } catch (failure: SecurityException) {
+            Log.w(TAG, "Wi-Fi P2P cleanup permission denied", failure)
         } catch (failure: Exception) {
             Log.w(TAG, "Wi-Fi P2P removeGroup could not be completed", failure)
         }
