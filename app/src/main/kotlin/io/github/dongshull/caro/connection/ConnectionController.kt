@@ -1,7 +1,9 @@
 package io.github.dongshull.caro.connection
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.usb.UsbManager
 import android.os.Handler
 import android.os.HandlerThread
@@ -148,6 +150,17 @@ class ConnectionController(context: Context) {
     private var attemptCounter = 0
     private val gate = ReplugGate(REPLUG_ABSENT_MS)
     private var gatePolling = false
+    private var gateReceiverRegistered = false
+    private val gateUsbReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            post {
+                if (!gate.isArmed) return@post
+                handler.removeCallbacks(gatePoll)
+                gatePolling = false
+                gatePoll.run()
+            }
+        }
+    }
 
     /** 发触摸用，主线程读。 */
     @Volatile
@@ -213,7 +226,7 @@ class ConnectionController(context: Context) {
         ManualStopGuard.clearUserStopped(app, "手动重试有线连接")
         if (attempt != null) return@post
         usbPairingArmed = true
-        gate.disarm()
+        disarmGate()
         connectionWanted = true
         beginAttempt()
     }
@@ -255,7 +268,7 @@ class ConnectionController(context: Context) {
             return@post
         }
         usbPairingArmed = true
-        gate.disarm()
+        disarmGate()
         connectionWanted = true
         beginAttempt()
     }
@@ -356,7 +369,7 @@ class ConnectionController(context: Context) {
         when (decision) {
             StartDecision.IGNORE -> Unit
             StartDecision.START -> {
-                gate.disarm()
+                disarmGate()
                 connectionWanted = true
                 beginAttempt()
             }
@@ -1013,9 +1026,42 @@ class ConnectionController(context: Context) {
         return gate.isOpen(now)
     }
 
-    /** 闸门关着时每半秒查一次手机在不在：用户没在连接时也查，好判断下一次插线是不是拔够了时间。 */
+    private fun disarmGate() {
+        gate.disarm()
+        handler.removeCallbacks(gatePoll)
+        gatePolling = false
+        unregisterGateReceiver()
+    }
+
+    private fun registerGateReceiver() {
+        if (gateReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+        }
+        try {
+            ContextCompat.registerReceiver(app, gateUsbReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            gateReceiverRegistered = true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "注册 USB 拔插广播失败：${e.message}")
+        }
+    }
+
+    private fun unregisterGateReceiver() {
+        if (!gateReceiverRegistered) return
+        gateReceiverRegistered = false
+        try {
+            app.unregisterReceiver(gateUsbReceiver)
+        } catch (e: RuntimeException) {
+            // 忽略。
+        }
+    }
+
+    /** 闸门关着时靠 USB 拔插广播唤醒；仅在手机已拔下、等待满 [REPLUG_ABSENT_MS] 时短间隔确认。 */
     private fun ensureGatePolling() {
-        if (gatePolling || !gate.isArmed) return
+        if (!gate.isArmed) return
+        registerGateReceiver()
+        if (gatePolling) return
         gatePolling = true
         handler.post(gatePoll)
     }
@@ -1023,19 +1069,25 @@ class ConnectionController(context: Context) {
     private val gatePoll = object : Runnable {
         override fun run() {
             gatePolling = false
-            if (!gate.isArmed) return
+            if (!gate.isArmed) {
+                unregisterGateReceiver()
+                return
+            }
             val now = SystemClock.elapsedRealtime()
             val present = phonePresent()
             gate.onPresence(present, now)
             if (gate.isOpen(now)) {
-                gate.disarm()
+                disarmGate()
                 Log.i(TAG, "手机已拔下 ${REPLUG_ABSENT_MS / 1000} 秒以上，可以重新连接")
                 if (connectionWanted && attempt == null) beginAttempt()
                 return
             }
             if (connectionWanted && attempt == null) apply(ConnectionSignal.ReplugWaiting(unplugged = !present))
-            gatePolling = true
-            handler.postDelayed(this, GATE_POLL_MS)
+            // 手机仍插着且广播已注册时无需轮询，等 USB 拔线广播唤醒；仅拔下后倒计时确认拔下时长，或广播注册失败时兜底轮询。
+            if (!present || !gateReceiverRegistered) {
+                gatePolling = true
+                handler.postDelayed(this, GATE_POLL_MS)
+            }
         }
     }
 
