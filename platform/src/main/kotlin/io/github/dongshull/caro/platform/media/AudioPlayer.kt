@@ -142,10 +142,10 @@ class AudioPlayer(
         // 连续媒体启用突发溢出静默收敛：遇到数秒断流后 TCP 集中补包时，一次性对齐到最新实时位置，杜绝 10 倍速快进听感。
         burstSettleMillis = if (usage == AudioUsage.MEDIA) BURST_SETTLE_MILLIS else 0L,
         burstMaxHoldMillis = if (usage == AudioUsage.MEDIA) BURST_MAX_HOLD_MILLIS else 0L,
-        // 正常高水位不再靠丢块削峰，改由 AudioTrack 微速快放平滑追赶，彻底消除跳秒/咔哒听感；
-        // 媒体流同步启用超限惩罚软化，避免单次突发洪峰整段丢弃数十秒音频。
+        // 常规高水位用快放追赶；音画同步时允许持续异常高水位小步削峰。
         steadyTrimEnabled = false,
         softOverflowDrop = (usage == AudioUsage.MEDIA),
+        excessTrimFrames = tuning.excessTrimMillis?.let { AudioTuning.framesFor(format.sampleRate, it) },
     )
 
     /** 运行时平滑更新缓冲与追赶参数（例如纯听歌 9000ms 深缓冲 ↔ 视频同步 2000ms 之间自动切换）。 */
@@ -156,6 +156,7 @@ class AudioPlayer(
             start = newTuning.startFramesFor(usage, format.sampleRate),
             target = newTuning.targetFramesFor(usage, format.sampleRate),
             max = newTuning.maxFrames(format.sampleRate),
+            excessTrim = newTuning.excessTrimMillis?.let { AudioTuning.framesFor(format.sampleRate, it) },
         )
     }
 

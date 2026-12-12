@@ -46,6 +46,8 @@ class AudioJitterQueue(
      * 其余积压交由快放追赶自然消化，禁止一次整段砍回 [targetFrames] 造成数十秒丢音。
      */
     val softOverflowDrop: Boolean = false,
+    /** 持续积压的额外水位。为空时由 steadyTrimEnabled 决定是否启用常规削峰。 */
+    private var excessTrimFrames: Int? = null,
     private val clockNanos: () -> Long = System::nanoTime,
 ) {
     @Volatile
@@ -71,6 +73,8 @@ class AudioJitterQueue(
 
     @Volatile
     private var buffered = 0L
+    // 切换到较低上限时，暂时保留切换时已有的水位，播放后逐步收紧。
+    private var overflowLimit = maxFrames
     private var releasing = false
     private var closed = false
     private var waiters = 0
@@ -120,13 +124,16 @@ class AudioJitterQueue(
      * 运行时平滑切换缓冲阈值（如纯听歌深缓冲 9000ms ↔ 播视频同步 2000ms）：
      * 仅更新阈值，绝不立刻丢弃队列内既有音频，让既有水位随正常播放/微速追赶自然过渡，无听感跳变。
      */
-    fun updateThresholds(start: Int, target: Int, max: Int) {
+    fun updateThresholds(start: Int, target: Int, max: Int, excessTrim: Int? = excessTrimFrames) {
         require(start > 0) { "起播门槛必须为正" }
         require(start <= target && target <= max) { "要求 起播门槛 ≤ 目标 ≤ 上限" }
         lock.withLock {
             startFrames = start
             targetFrames = target
             maxFrames = max
+            overflowLimit = if (softOverflowDrop) maxOf(max, buffered.toInt()) else max
+            excessTrimFrames = excessTrim
+            aboveSince = null
             if (!releasing && buffered >= startFrames) {
                 releasing = true
                 releasedAt = clockNanos()
@@ -231,7 +238,6 @@ class AudioJitterQueue(
             now - lastOfferAt >= TimeUnit.MILLISECONDS.toNanos(staleDiscardMillis)
         ) {
             droppedNow += buffered
-            dropped += buffered
             while (chunks.isNotEmpty()) returnBufferLocked(chunks.removeFirst())
             buffered = 0
         }
@@ -240,22 +246,22 @@ class AudioJitterQueue(
         chunks.addLast(chunk)
         val frames = chunk.frames
         buffered += frames
-        if (buffered > maxFrames) {
+        if (buffered > overflowLimit) {
             // 软化模式仅丢弃压回 maxFrames 以内所需的最小必要量，其余交由快放追赶平滑排空；
             // 默认模式仍丢到不超过 targetFrames（保持既有协议/语音行为兼容）。
-            val dropTarget = if (softOverflowDrop) maxFrames else targetFrames
+            val dropTarget = if (softOverflowDrop) overflowLimit else targetFrames
             while (buffered > dropTarget && chunks.size > 1) {
                 val old = chunks.removeFirst()
                 buffered -= old.frames
                 droppedNow += old.frames
                 returnBufferLocked(old)
             }
-            dropped += droppedNow
-            if (burstSettleMillis > 0 && droppedNow > 0) {
+            if (overflowLimit == maxFrames && burstSettleMillis > 0 && droppedNow > 0) {
                 if (burstFirstOverflowAt == null) burstFirstOverflowAt = now
                 burstLastOverflowAt = now
             }
         }
+        dropped += droppedNow
         if (!releasing && buffered >= startFrames) {
             releasing = true
             releasedAt = now
@@ -292,7 +298,7 @@ class AudioJitterQueue(
                             burstLastOverflowAt = null
                             // 收敛窗口期间新到达的尾包可能已把队列再次垫高：软化模式仅压回 maxFrames 以内，
                             // 禁止整段丢回 targetFrames；默认模式对齐回 targetFrames。
-                            val settleTarget = if (softOverflowDrop) maxFrames else targetFrames
+                            val settleTarget = if (softOverflowDrop) overflowLimit else targetFrames
                             while (chunks.size > 1 && buffered - chunks.first.frames >= settleTarget) {
                                 val old = chunks.removeFirst()
                                 buffered -= old.frames
@@ -306,7 +312,12 @@ class AudioJitterQueue(
                         if (steadyTrimEnabled) trimStartBurst()
                         val chunk = chunks.removeFirst()
                         buffered -= chunk.frames
-                        if (steadyTrimEnabled) trimIfStuckHigh()
+                        val beforeTrim = trimmed
+                        if (steadyTrimEnabled || excessTrimFrames != null) trimIfStuckHigh()
+                        if (overflowLimit > maxFrames) {
+                            overflowLimit = if (buffered <= maxFrames) maxFrames
+                            else maxOf(maxFrames, overflowLimit - (trimmed - beforeTrim).toInt())
+                        }
                         return chunk
                     }
                     if (waitNanos <= 0) return null
@@ -388,7 +399,8 @@ class AudioJitterQueue(
 
     /** 取走一块之后：长期高于目标就从最旧的丢起，每次最多约 [trimStepFrames]（至少留一块）。只在持锁时调用。 */
     private fun trimIfStuckHigh() {
-        if (buffered <= targetFrames) {
+        val trimWatermark = targetFrames.toLong() + (excessTrimFrames ?: 0)
+        if (buffered <= trimWatermark) {
             aboveSince = null
             return
         }
@@ -400,7 +412,7 @@ class AudioJitterQueue(
         if (chunks.size <= 1) return
         var droppedNow = 0L
         // 至少丢一块；之后再丢会超过每次的上限就停。
-        while (chunks.size > 1 && buffered > targetFrames &&
+        while (chunks.size > 1 && buffered > trimWatermark &&
             (droppedNow == 0L || droppedNow + chunks.first.frames <= trimStepFrames)
         ) {
             val oldest = chunks.removeFirst()
