@@ -528,18 +528,21 @@ internal class MicSession(
         /**
          * `SampleRate=..;Format=..;ChannelNum=..;Codec=..`（分号或逗号分隔、名字不分大小写）。缺采样率按 48000、
          * 缺声道按 2、缺位深按 16；缺编码号时照手机的规则推断（比特率不超过 520000 用 PCM，否则 AAC）。
-         * 只支持 16 位、1～2 声道、8000～48000Hz，其他返回 null。
+         * 出现但非法或超出支持范围（16 位、1～2 声道、8000～48000Hz）时返回 null，不静默回退默认值。
          */
         fun parseParameters(sessionId: String, text: String): MicParameters? {
             val values = HashMap<String, String>()
             for (part in text.split(';', ',')) {
-                val eq = part.indexOf('=')
-                if (eq > 0) values[part.substring(0, eq).trim().lowercase()] = part.substring(eq + 1).trim()
+                val trimmed = part.trim()
+                if (trimmed.isEmpty()) continue
+                val eq = trimmed.indexOf('=')
+                if (eq <= 0) return null
+                values[trimmed.substring(0, eq).trim().lowercase()] = trimmed.substring(eq + 1).trim()
             }
             fun number(name: String): Int? = values[name]?.takeIf { it.length in 1..6 && isAsciiDecimal(it) }?.toInt()
-            val sampleRate = number("samplerate") ?: DEFAULT_SAMPLE_RATE
-            val channels = number("channelnum") ?: DEFAULT_CHANNELS
-            val bits = number("format") ?: DEFAULT_BITS
+            val sampleRate = if ("samplerate" in values) number("samplerate") ?: return null else DEFAULT_SAMPLE_RATE
+            val channels = if ("channelnum" in values) number("channelnum") ?: return null else DEFAULT_CHANNELS
+            val bits = if ("format" in values) number("format") ?: return null else DEFAULT_BITS
             if (sampleRate !in 8_000..48_000 || channels !in 1..2 || bits != DEFAULT_BITS) return null
             val codec = if (values.containsKey("codec")) {
                 MicCodec.fromPara(number("codec") ?: return null) ?: return null

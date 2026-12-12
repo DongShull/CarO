@@ -608,6 +608,48 @@ class SpeakerSessionTest {
     }
 
     @Test
+    fun invalidOrUnsupportedParaAudioIsRejectedWithDiagnosticNote() {
+        val audio = AudioRecorder()
+        val session = speakerSession(audio = audio)
+        val badValues = listOf(
+            "SampleRate=44.1kHz;Format=16;ChannelNum=2",
+            "SampleRate=0;Format=16;ChannelNum=2",
+            "SampleRate=384000;Format=16;ChannelNum=2",
+            "SampleRate=48000;Format=24;ChannelNum=2",
+            "SampleRate=48000;Format=8;ChannelNum=2",
+            "SampleRate=48000;Format=16;ChannelNum=6",
+            "SampleRate=48000;Format=16;ChannelNum=stereo",
+            "SampleRate=48000;Format=16;ChannelNum=2;Codec=aac",
+            "44.1kHz",
+        )
+        badValues.forEachIndexed { index, para ->
+            val out = session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", sessionId = "${70 + index}", cseq = "${10 + index}", paraAudio = para), 0)
+            assertTrue(out.isEmpty(), "非法参数不应回 200 或开端口：$para")
+        }
+        assertTrue(audio.events.none { it is AudioEvent.Requested })
+        val notes = audio.events.filterIsInstance<AudioEvent.Note>().map { it.message }
+        assertEquals(badValues.size, notes.size)
+        assertTrue(notes[0].contains("44.1kHz"), notes[0])
+        assertTrue(notes[3].contains("Format=24"), notes[3])
+        assertTrue(notes[5].contains("ChannelNum=6"), notes[5])
+
+        // 缺失字段（而非非法值）仍按默认 48kHz / 2 声道 / 16 位正常开启。
+        val missing = session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", sessionId = "90", cseq = "30", paraAudio = ""), 100)
+        assertEquals(2, missing.size)
+        val started = audio.only<AudioEvent.Requested>().stream
+        assertEquals(listOf(48_000, 2, 16), listOf(started.sampleRate, started.channels, started.bitsPerSample))
+
+        // 已有活跃会话时，非法新触发不破坏当前会话。
+        val rejectedReplacement = session.feed(
+            DmsdpChannel.CONTROL,
+            trigger("OPTIONS", sessionId = "91", cseq = "31", paraAudio = "SampleRate=44.1kHz"),
+            200,
+        )
+        assertTrue(rejectedReplacement.isEmpty())
+        assertTrue(audio.events.none { it is AudioEvent.Ended })
+    }
+
+    @Test
     fun audioParameterUpdateIsAcknowledged() {
         val session = speakerSession()
         val update = session.feed(

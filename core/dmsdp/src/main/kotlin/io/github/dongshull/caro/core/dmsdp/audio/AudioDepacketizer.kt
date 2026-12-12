@@ -236,13 +236,19 @@ internal class AudioDepacketizer(
         val allDecrypted = if (decrypted.all { it != null }) decrypted.filterNotNull() else null
         fun majority(list: List<ByteArray>, test: (ByteArray) -> Boolean) = list.count(test) * 2 > list.size
         val adts = { p: ByteArray -> Adts.looksLike(p, 0, p.size) || PayloadHeader.adtsLength(p, 0, p.size) >= 0 }
-        val pcm ={ p: ByteArray -> PcmProbe.looksLikePcm(p, 0, p.size, stream.channels) }
-        val judgeable = { list: List<ByteArray> -> list.any { PcmProbe.canJudge(it.size, stream.channels) } }
+        val pcm = { p: ByteArray -> stream.bitsPerSample == PCM_BITS && PcmProbe.looksLikePcm(p, 0, p.size, stream.channels) }
+        val judgeable = { list: List<ByteArray> ->
+            stream.bitsPerSample == PCM_BITS && list.any { PcmProbe.canJudge(it.size, stream.channels) }
+        }
         when {
             majority(payloads, adts) -> payloadCodec = AudioCodec.AAC
             allDecrypted != null && majority(allDecrypted, adts) -> {
                 payloadCodec = AudioCodec.AAC
                 payloadEncrypted = true
+            }
+            stream.bitsPerSample != PCM_BITS && stream.codec == AudioCodec.PCM -> {
+                note("PCM 位深为 ${stream.bitsPerSample} 位，只支持 $PCM_BITS 位，静音不放")
+                playable = false
             }
             judgeable(payloads) && majority(payloads, pcm) -> payloadCodec = AudioCodec.PCM
             allDecrypted != null && judgeable(allDecrypted) && majority(allDecrypted, pcm) -> {
@@ -373,8 +379,10 @@ internal class AudioDepacketizer(
             }
         }
         if (payloadCodec == AudioCodec.PCM) {
-            if (byteOrder.offer(payload, from, length)) note("PCM 字节序判断为${byteOrder.order.label}")
-            val frameBytes = 2 * stream.channels.coerceAtLeast(1)
+            if (stream.bitsPerSample == PCM_BITS && byteOrder.offer(payload, from, length)) {
+                note("PCM 字节序判断为${byteOrder.order.label}")
+            }
+            val frameBytes = stream.frameBytes
             if (length % frameBytes != 0 && !oddPcmNoted) {
                 oddPcmNoted = true
                 note("PCM 载荷 $length 字节不是整帧（$frameBytes 字节）的倍数：播放时每包的尾巴会被丢掉，可能错位成噪声")
@@ -632,6 +640,8 @@ internal class AudioDepacketizer(
 
         /** 识别窗口（本机限制）：攒到这么多字节还认不出就放弃。 */
         const val DETECT_LIMIT = 256 * 1024
+
+        private const val PCM_BITS = 16
 
         const val HEAD_BYTES = 32
         private const val MAX_NOTES = 20

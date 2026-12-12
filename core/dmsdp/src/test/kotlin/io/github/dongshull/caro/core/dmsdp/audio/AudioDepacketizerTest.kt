@@ -459,6 +459,33 @@ class AudioDepacketizerTest {
         assertEquals(1, recorder.notes.count { "不是整帧" in it })
     }
 
+    @Test
+    fun nonSixteenBitPcmStreamIsMarkedUnplayableAndUsesConsistentFrameBytes() {
+        val stream24 = AudioStreamInfo(
+            dataSessionId = "77",
+            sampleRate = 48_000,
+            channels = 2,
+            bitsPerSample = 24,
+            requestedCodec = 0,
+            codec = AudioCodec.PCM,
+            transport = AudioTransport.TCP,
+            parameters = "SampleRate=48000;Format=24;ChannelNum=2;Codec=0",
+        )
+        assertEquals(6, stream24.frameBytes)
+        var bytes = ByteArray(0)
+        repeat(4) { i ->
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(i, AudioSynthetic.pcm(i * 1024).copyOf(4094)))
+        }
+        val recorder = Recorder()
+        val dep = depacketizer(recorder, stream24)
+        dep.feedInPieces(bytes)
+        assertEquals(false, recorder.framing?.playable)
+        assertTrue(recorder.playable.none { it })
+        assertEquals(PcmByteOrder.UNDECIDED, dep.pcmByteOrder)
+        assertTrue(recorder.notes.any { "24 位" in it && "只支持 16 位" in it }, recorder.notes.toString())
+        assertTrue(recorder.notes.any { "整帧（6 字节）" in it }, recorder.notes.toString())
+    }
+
     /** PCM 载荷前的 12 字节头：第 10～11 字节等于其后的数据长度就去掉；规则只记一次，头部记前 3 包。 */
     @Test
     fun pcmHeaderIsStrippedWhenItsLengthFieldMatches() {

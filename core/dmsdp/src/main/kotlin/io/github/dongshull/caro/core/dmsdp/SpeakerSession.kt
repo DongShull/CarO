@@ -415,6 +415,18 @@ internal class SpeakerSession(
             note(null, "手机要求非 simple 流程（Simple=${simple?.take(8)}），没有实现，没有应答")
             return
         }
+        val rawPara = message.header(PARA_AUDIO) ?: ""
+        val parsed = when (val result = parseParaAudio(rawPara)) {
+            is ParaAudioResult.Ok -> result.value
+            is ParaAudioResult.Invalid -> {
+                note(
+                    current?.info,
+                    "手机要的扬声器参数非法或不支持（${result.reason}；ParaAudio=${rawPara.take(MAX_PARAMETER_CHARS)}），" +
+                        "只支持 ${MIN_SAMPLE_RATE}..${MAX_SAMPLE_RATE}Hz / ${PCM_BITS} 位 / ${MIN_CHANNELS}..${MAX_CHANNELS} 声道，没有应答",
+                )
+                return
+            }
+        }
         reply(sessionId, cseq)
         val codec = plan().codec
         check?.onTrigger()
@@ -425,7 +437,7 @@ internal class SpeakerSession(
             return
         }
         if (active != null) end(active, AudioEndReason.REPLACED, nowMillis)
-        val stream = Stream(streamInfo(sessionId, message.header(PARA_AUDIO) ?: "", transport(), codec))
+        val stream = Stream(parsed.toStreamInfo(sessionId, transport(), codec))
         current = stream
         latestDataInfo = stream.info
         emit(AudioEvent.Requested(stream.info))
@@ -733,27 +745,84 @@ internal class SpeakerSession(
             return message.header(TRIGGER_FIELD)
         }
 
-        /** ParaAudio 是 `名=值` 用分号隔开（也接受逗号）；缺的或不合理的按 48kHz、双声道、16 位。 */
-        fun streamInfo(sessionId: String, parameters: String, transport: AudioTransport, codec: AudioCodec): AudioStreamInfo {
+        /** 解析后的音频格式参数（纯值，不含传输/声明副作用）。 */
+        internal data class ParsedParaAudio(
+            val sampleRate: Int,
+            val channels: Int,
+            val bitsPerSample: Int,
+            val requestedCodec: Int?,
+            val parameters: String,
+        ) {
+            fun toStreamInfo(sessionId: String, transport: AudioTransport, codec: AudioCodec): AudioStreamInfo =
+                AudioStreamInfo(sessionId, sampleRate, channels, bitsPerSample, requestedCodec, codec, transport, parameters)
+        }
+
+        /** ParaAudio / AudioParameter 解析结果：区分缺失（按默认值）与非法/不支持（拒绝并附原因）。 */
+        internal sealed class ParaAudioResult {
+            class Ok(val value: ParsedParaAudio) : ParaAudioResult()
+            class Invalid(val reason: String) : ParaAudioResult()
+        }
+
+        /**
+         * ParaAudio / AudioParameter 是 `名=值` 用分号隔开（也接受逗号）：
+         * - 缺失的键沿用 [base]（没有时默认 48kHz、双声道、16 位）；
+         * - 出现但无法解析或超出支持范围的值直接拒绝（只支持 8000..192000Hz、1..2 声道、16 位，与拆包及播放端一致），
+         *   不静默回退到 48kHz。
+         */
+        fun parseParaAudio(parameters: String, base: AudioStreamInfo? = null): ParaAudioResult {
             val values = HashMap<String, String>()
             for (part in parameters.split(';', ',')) {
-                val eq = part.indexOf('=')
-                if (eq > 0) values[part.substring(0, eq).trim().lowercase()] = part.substring(eq + 1).trim()
+                val trimmed = part.trim()
+                if (trimmed.isEmpty()) continue
+                val eq = trimmed.indexOf('=')
+                if (eq <= 0) return ParaAudioResult.Invalid("无法识别的参数片段「${trimmed.take(32)}」")
+                val key = trimmed.substring(0, eq).trim().lowercase()
+                val value = trimmed.substring(eq + 1).trim()
+                values[key] = value
             }
-            fun number(name: String, range: IntRange): Int? =
-                values[name]?.takeIf { it.length in 1..6 && isAsciiDecimal(it) }?.toInt()?.takeIf { it in range }
-            return AudioStreamInfo(
-                dataSessionId = sessionId,
-                sampleRate = number("samplerate", 8_000..192_000) ?: DEFAULT_SAMPLE_RATE,
-                channels = number("channelnum", 1..8) ?: DEFAULT_CHANNELS,
-                bitsPerSample = number("format", 8..32) ?: DEFAULT_BITS,
-                requestedCodec = number("codec", 0..99),
-                codec = codec,
-                transport = transport,
-                parameters = parameters.take(MAX_PARAMETER_CHARS),
+            fun parseIntField(name: String, defaultValue: Int, range: IntRange, label: String): Pair<Int?, String?> {
+                val raw = values[name] ?: return defaultValue to null
+                val parsed = raw.takeIf { it.length in 1..6 && isAsciiDecimal(it) }?.toInt()
+                    ?: return null to "$label=${raw.take(24)} 不是有效整数"
+                if (parsed !in range) return null to "$label=$parsed 超出支持范围（${range.first}..${range.last}）"
+                return parsed to null
+            }
+            val (sampleRate, srError) = parseIntField(
+                "samplerate", base?.sampleRate ?: DEFAULT_SAMPLE_RATE, MIN_SAMPLE_RATE..MAX_SAMPLE_RATE, "SampleRate",
+            )
+            if (srError != null) return ParaAudioResult.Invalid(srError)
+            val (channels, chError) = parseIntField(
+                "channelnum", base?.channels ?: DEFAULT_CHANNELS, MIN_CHANNELS..MAX_CHANNELS, "ChannelNum",
+            )
+            if (chError != null) return ParaAudioResult.Invalid(chError)
+            val (bits, bitsError) = parseIntField(
+                "format", base?.bitsPerSample ?: DEFAULT_BITS, PCM_BITS..PCM_BITS, "Format",
+            )
+            if (bitsError != null) return ParaAudioResult.Invalid(bitsError)
+            val requestedCodec = if ("codec" in values) {
+                val raw = values.getValue("codec")
+                val parsed = raw.takeIf { it.length in 1..6 && isAsciiDecimal(it) }?.toInt()
+                    ?: return ParaAudioResult.Invalid("Codec=${raw.take(24)} 不是有效整数")
+                if (parsed !in 0..99) return ParaAudioResult.Invalid("Codec=$parsed 超出支持范围（0..99）")
+                parsed
+            } else {
+                base?.requestedCodec
+            }
+            return ParaAudioResult.Ok(
+                ParsedParaAudio(
+                    sampleRate = sampleRate!!,
+                    channels = channels!!,
+                    bitsPerSample = bits!!,
+                    requestedCodec = requestedCodec,
+                    parameters = parameters.take(MAX_PARAMETER_CHARS),
+                ),
             )
         }
 
+        private const val MIN_SAMPLE_RATE = 8_000
+        private const val MAX_SAMPLE_RATE = 192_000
+        private const val MIN_CHANNELS = 1
+        private const val MAX_CHANNELS = 2
         private const val DEFAULT_SAMPLE_RATE = 48_000
         private const val DEFAULT_CHANNELS = 2
         private const val DEFAULT_BITS = 16

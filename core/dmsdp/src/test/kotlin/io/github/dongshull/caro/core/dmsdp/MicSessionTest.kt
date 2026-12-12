@@ -497,5 +497,9 @@ class MicSessionTest {
         assertNull(MicSession.parseParameters("1", "SampleRate=96000;Format=16;ChannelNum=1;Codec=1"))
         assertNull(MicSession.parseParameters("1", "SampleRate=16000;Format=16;ChannelNum=6;Codec=1"))
         assertNull(MicSession.parseParameters("1", "SampleRate=16000;Format=16;ChannelNum=1;Codec=x"))
+        assertNull(MicSession.parseParameters("1", "SampleRate=44.1kHz;Format=16;ChannelNum=1"))
+        assertNull(MicSession.parseParameters("1", "SampleRate=16000;Format=pcm16;ChannelNum=1"))
+        assertNull(MicSession.parseParameters("1", "SampleRate=16000;Format=16;ChannelNum=mono"))
+        assertNull(MicSession.parseParameters("1", "44.1kHz"))
     }
 }

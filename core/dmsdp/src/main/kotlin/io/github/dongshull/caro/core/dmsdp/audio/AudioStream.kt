@@ -44,6 +44,9 @@ class AudioStreamInfo(
     /** `ParaAudio` 原文（只有采样参数，不含标识）。 */
     val parameters: String,
 ) {
+    /** 一个 PCM 采样帧（所有声道）的字节数。 */
+    val frameBytes: Int get() = channels.coerceAtLeast(1) * (bitsPerSample / 8).coerceAtLeast(1)
+
     companion object {
         /** 控制连接上的声音（不走音频数据连接）在播放端用的「数据会话」号（第二路起加后缀）；真正的数据会话号是数字，不会撞。 */
         const val CONTROL_SESSION_ID = "control"
