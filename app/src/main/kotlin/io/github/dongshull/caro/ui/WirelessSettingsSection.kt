@@ -386,22 +386,19 @@ internal fun UnifiedWifiBandSetting(settings: AppSettings) {
 @Composable
 internal fun WirelessModeSetting(state: WirelessSettingsState) {
     if (!WirelessPreferences.wifiDirectSupported) return
-    val detailSearchResources = buildList {
-        if (state.wifiDirect || state.carHotspot) {
-            add(R.string.settings_scan_pause)
-            add(R.string.settings_scan_pause_summary)
-            add(R.string.settings_scan_pause_hint)
-        }
-        if (state.carHotspot) {
-            add(R.string.settings_car_hotspot_name)
-            add(R.string.settings_car_hotspot_password)
-            add(R.string.settings_car_hotspot_band)
-            add(R.string.settings_car_hotspot_band_summary)
-            add(R.string.settings_car_hotspot_auto)
-            add(R.string.settings_car_hotspot_auto_summary)
-            add(R.string.settings_car_hotspot_auto_hint)
-        }
-    }
+    // 搜索词与当前无线模式解耦：切在任意模式时，搜「车机热点」「热点密码」「暂停扫描」等子项都能命中本卡片。
+    val detailSearchResources = listOf(
+        R.string.settings_scan_pause,
+        R.string.settings_scan_pause_summary,
+        R.string.settings_scan_pause_hint,
+        R.string.settings_car_hotspot_name,
+        R.string.settings_car_hotspot_password,
+        R.string.settings_car_hotspot_band,
+        R.string.settings_car_hotspot_band_summary,
+        R.string.settings_car_hotspot_auto,
+        R.string.settings_car_hotspot_auto_summary,
+        R.string.settings_car_hotspot_auto_hint,
+    )
     val detailSearchTerms = detailSearchResources.map { stringResource(it) }
     CardChoiceRow(
         title = stringResource(R.string.settings_wireless_mode),
