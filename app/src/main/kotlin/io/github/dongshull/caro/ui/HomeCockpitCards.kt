@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -219,6 +220,7 @@ private fun ColumnScope.WirelessPrimaryContent(
             title = wirelessPhaseTitle(wireless),
             subtitle = wirelessHint(wireless),
             spec = BridgeHeroSpec.forScene(BridgeScene.WAITING_FOR_SCAN),
+            compactScan = true,
             centerOverlay = {
                 BridgeScanOverlay(state = wireless, qr = qr)
             },
@@ -579,6 +581,7 @@ private fun ColumnScope.BridgeCardScaffold(
     spec: BridgeHeroSpec,
     buttons: @Composable () -> Unit,
     statusPulsing: Boolean = false,
+    compactScan: Boolean = false,
     titleColor: Color = Palette.Text,
     subtitleColor: Color = Palette.Text2,
     metrics: List<BridgeMetric> = emptyList(),
@@ -704,6 +707,31 @@ private fun ColumnScope.BridgeCardScaffold(
     }
 
     Spacer(Modifier.height(gap))
+
+    if (ultraShort && compactScan && fillHeight) {
+        Row(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceXs),
+        ) {
+            BridgeHero(
+                spec = spec,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                statusAccessibilityLabel = "$title · $statusLabel",
+                centerOverlay = centerOverlay,
+            )
+            buttons()
+        }
+        CompositionLocalProvider(LocalCenteredText provides true) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                auxContent?.invoke(this)
+            }
+        }
+        return
+    }
 
     // 2. 中央桥梁主视觉（fillHeight 时占据卡片全部弹性高度，自动随屏宽等比缩放）
     BridgeHero(

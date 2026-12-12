@@ -118,7 +118,26 @@ internal fun BridgeScanOverlay(
                 .border(1.dp, Palette.CardBorder, panelShape)
                 .padding(horizontal = panelPadH, vertical = panelPadV),
         ) {
-            if (horizontal) {
+            if (horizontal && scale.tier == ScreenTier.ULTRA_WIDE_SHORT && availH < 116f) {
+                val qrSize = (availH - panelPadV.value * 2f).coerceIn(1f, 92f)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm),
+                ) {
+                    QrCodeCard(qr = qr, qrSizeDp = qrSize)
+                    Column(Modifier.weight(1f)) {
+                        CompactScanSteps(showDesc = false, tight = true)
+                    }
+                    if (pin != null) {
+                        val (box, gap) = QrPinLayout.pinRow(
+                            width = (maxPanelW - qrSize - 172f).coerceAtLeast(150f),
+                            digits = pin.length,
+                            maxBox = 28f,
+                        )
+                        PinBoxes(pin, box.dp, gap.dp, description = stringResource(R.string.home_pin_description, pin))
+                    }
+                }
+            } else if (horizontal) {
                 val innerW = (maxPanelW - panelPadH.value * 2f).coerceAtLeast(200f)
                 val innerH = (availH - panelPadV.value * 2f - 4f).coerceAtLeast(100f)
                 val tightHeight = innerH < 146f
