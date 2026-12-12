@@ -69,12 +69,12 @@ private object ThemeTokens {
     val QrInk = Color(0xFF111111)
 
     // 深色石墨阶梯
-    val DarkBg = Color(0xFF0E1219)
+    val DarkBg = Color(0xFF0B0D11)
     val DarkLowest = Color(0xFF0B0D11)
     val DarkRail = Color(0xFF101319)
     val DarkSegmentBg = Color(0xFF101218)
     val DarkContainer = Color(0xFF161922)
-    val DarkCard = Color(0xFF1A222E)
+    val DarkCard = Color(0xFF161922)
     val DarkRaised = Color(0xFF1B1E26)
     val DarkCardElevated = Color(0xFF1E222D)
     val DarkPinBox = Color(0xFF20242D)
@@ -93,7 +93,7 @@ private object ThemeTokens {
     val DarkTilePositive = Color(0xFF12241C)
 
     // 浅色陶瓷阶梯
-    val LightBg = Color(0xFFEAF0F5)
+    val LightBg = Color(0xFFEFF1F6)
     val LightRail = Color(0xFFF8F9FC)
     val LightCardElevated = Color(0xFFF4F6FA)
     val LightPinBox = Color(0xFFF3F5F8)
@@ -194,8 +194,6 @@ internal object Palette {
 
     /** 页面底色：深邃碳黑石墨 / 柔和陶瓷浅灰。 */
     val Background get() = pick(ThemeTokens.DarkBg, ThemeTokens.LightBg)
-
-    val Glass get() = if (dark) DarkGlass else LightGlass
 
     /** 设置页全高左侧导航栏底色。 */
     val RailBackground get() = pick(ThemeTokens.DarkRail, ThemeTokens.LightRail)
@@ -347,58 +345,6 @@ internal object Palette {
 internal data class TileGradient(val start: Color, val end: Color)
 
 /** The glass colors carry their opacity so each layer composites over the one below it. */
-internal data class CockpitGlassColors(
-    val ambient: Color,
-    val body: Color,
-    val projectionBody: Color,
-    val depth: List<Pair<Float, Color>>,
-    val reflection: List<Pair<Float, Color>>,
-    val rim: List<Pair<Float, Color>>,
-    val stateTintAlpha: Float = 0.32f,
-)
-
-private val DarkGlass = CockpitGlassColors(
-    ambient = ThemeTokens.BrandBlueInner.copy(alpha = 0.32f),
-    body = ThemeTokens.DarkCard.copy(alpha = 0.72f),
-    projectionBody = ThemeTokens.DarkCard.copy(alpha = 0.94f),
-    depth = listOf(
-        0f to ThemeTokens.BrandBlueStart.copy(alpha = 0.08f),
-        0.42f to ThemeTokens.BrandBlueStart.copy(alpha = 0f),
-        1f to ThemeTokens.DarkLowest.copy(alpha = 0.28f),
-    ),
-    reflection = listOf(
-        0f to ThemeTokens.PureWhite.copy(alpha = 0.10f),
-        0.36f to ThemeTokens.BrandBlueStart.copy(alpha = 0.04f),
-        1f to ThemeTokens.BrandBlueStart.copy(alpha = 0f),
-    ),
-    rim = listOf(
-        0f to ThemeTokens.PureWhite.copy(alpha = 0.26f),
-        0.48f to ThemeTokens.BrandBlueStart.copy(alpha = 0.12f),
-        1f to ThemeTokens.BrandBlueStart.copy(alpha = 0.18f),
-    ),
-)
-
-private val LightGlass = CockpitGlassColors(
-    ambient = ThemeTokens.LightPrimaryContainer,
-    body = ThemeTokens.PureWhite.copy(alpha = 0.80f),
-    projectionBody = ThemeTokens.PureWhite.copy(alpha = 0.96f),
-    depth = listOf(
-        0f to ThemeTokens.PureWhite.copy(alpha = 0.25f),
-        0.46f to ThemeTokens.PureWhite.copy(alpha = 0f),
-        1f to ThemeTokens.LightBridgeDeck.copy(alpha = 0.10f),
-    ),
-    reflection = listOf(
-        0f to ThemeTokens.PureWhite.copy(alpha = 0.65f),
-        0.36f to ThemeTokens.PureWhite.copy(alpha = 0.20f),
-        1f to ThemeTokens.PureWhite.copy(alpha = 0f),
-    ),
-    rim = listOf(
-        0f to ThemeTokens.PureWhite,
-        0.48f to ThemeTokens.LightBridgeDeck.copy(alpha = 0.28f),
-        1f to ThemeTokens.LightBridgeDeck.copy(alpha = 0.24f),
-    ),
-)
-
 /** 干净的哑光座舱底色，不做花哨渐变。 */
 internal fun Modifier.cockpitBackground(): Modifier = background(Palette.Background)
 

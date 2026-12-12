@@ -926,7 +926,7 @@ private fun CrossCategorySearchResults(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .cockpitGlass(RoundedCornerShape(Dimens.CardRadius))
+                    .cockpitPanel(RoundedCornerShape(Dimens.CardRadius))
                     .padding(horizontal = 24.dp, vertical = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),

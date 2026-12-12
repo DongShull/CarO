@@ -187,7 +187,7 @@ internal fun SettingsGroup(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .cockpitGlass(RoundedCornerShape(cardRadius))
+                    .cockpitPanel(RoundedCornerShape(cardRadius))
                     .hideFirstDivider(),
                 content = content,
             )

@@ -227,7 +227,7 @@ internal fun VersionUpdatePage(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .cockpitGlass(
+                .cockpitPanel(
                     shape = cardShape,
                     stateTint = when (state) {
                         is UpdateState.ReadyToInstall -> Palette.TilePositive

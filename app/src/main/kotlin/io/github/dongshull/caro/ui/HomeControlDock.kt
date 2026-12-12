@@ -29,8 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -146,10 +144,7 @@ private fun DockSwitch(
     )
 }
 
-/**
- * 彩色渐变圆角图标方块（对照原型 v15 `.tile .ic` / `.r-ic`）：
- * 激活态呈 150° 饱和渐变 + 顶部微光边 + 纯白线图标；关闭态柔化去饱和保留色系辨识。
- */
+/** 用色调区分功能，深浅主题下保持图标对比度。 */
 @Composable
 internal fun GradientIconBadge(
     glyph: ImageVector,
@@ -159,44 +154,14 @@ internal fun GradientIconBadge(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = Dimens.RadiusMd,
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
-    val animationsEnabled = LocalDeviceProfile.current.enableUiAnimations
-    val animMs = if (animationsEnabled) 180 else 0
-    val startColor by animateColorAsState(
-        targetValue = if (active) gradient.start else lerp(gradient.start, Palette.CardElevated, 0.72f),
-        animationSpec = tween(animMs),
-        label = "badge_grad_start",
-    )
-    val endColor by animateColorAsState(
-        targetValue = if (active) gradient.end else lerp(gradient.end, Palette.CardElevated, 0.72f),
-        animationSpec = tween(animMs),
-        label = "badge_grad_end",
-    )
-    val iconTint by animateColorAsState(
-        targetValue = if (active) Palette.OnAccent else Palette.Muted,
-        animationSpec = tween(animMs),
-        label = "badge_icon_tint",
-    )
+    val color = if (Palette.dark) gradient.start else gradient.end
+    val background = lerp(Palette.CardElevated, color, if (active) 0.16f else 0.08f)
+    val foreground = lerp(color, Palette.Text, if (active) 0.35f else 0.55f)
     Box(
-        modifier = modifier
-            .size(size)
-            .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(startColor, endColor),
-                    start = Offset.Zero,
-                    end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
-                ),
-            )
-            .then(if (active) Modifier.topEdgeSheen(cornerRadius) else Modifier),
+        modifier.size(size).clip(RoundedCornerShape(cornerRadius)).background(background),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = glyph,
-            contentDescription = null,
-            tint = iconTint,
-            modifier = Modifier.size(size * 0.56f),
-        )
+        Icon(glyph, contentDescription = null, tint = foreground, modifier = Modifier.size(size * 0.56f))
     }
 }
 
@@ -221,13 +186,13 @@ private fun QuickControlTile(
     val shape = RoundedCornerShape(tileRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val targetBg = when {
-        !enabled -> Color.Transparent
+        !enabled -> Palette.Card
         highlightCard && positiveTone -> Palette.TilePositive
         highlightCard -> Palette.TileActive
         else -> Color.Transparent
     }
     val targetBorder = when {
-        !enabled -> Color.Transparent
+        !enabled -> Palette.Card
         highlightCard && positiveTone -> Palette.TilePositiveBorder
         highlightCard -> Palette.TileActiveBorder
         else -> Color.Transparent
@@ -277,7 +242,7 @@ private fun QuickControlTile(
             .heightIn(min = minHeight)
             .alpha(if (enabled) 1f else 0.45f)
             .pressScale(interactionSource, enabled = enabled, pressedScale = 0.97f)
-            .cockpitGlass(shape, bg, border)
+            .cockpitPanel(shape, bg, border)
             .dpadFocusRing(shape)
             .then(interactionModifier)
             .padding(horizontal = padH, vertical = padV),
