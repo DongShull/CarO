@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,6 +29,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import io.github.dongshull.caro.connection.ConnectionUiState
+import io.github.dongshull.caro.connection.ScreenSpec
 import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.connection.Step
 import io.github.dongshull.caro.connection.VideoInfo
@@ -37,6 +40,11 @@ import io.github.dongshull.caro.ui.CaroTheme
 import io.github.dongshull.caro.ui.HomePreview
 import io.github.dongshull.caro.ui.Palette
 import io.github.dongshull.caro.ui.ProjectionScreen
+import io.github.dongshull.caro.ui.SettingsCategory
+import io.github.dongshull.caro.ui.SettingsScreen
+import io.github.dongshull.caro.settings.AppSettings
+import io.github.dongshull.caro.update.AppUpdateLogic
+import io.github.dongshull.caro.update.UpdateState
 import io.github.dongshull.caro.ui.cockpitBackground
 import io.github.dongshull.caro.wireless.WirelessPhase
 import io.github.dongshull.caro.wireless.WirelessRecoveryStatus
@@ -49,6 +57,8 @@ import io.github.dongshull.caro.wireless.WirelessUiState
  * - `stage`: idle / preparing / scan / connecting / projecting / disconnecting / recovering /
  *            wired_wait / wired_perm / wired_trust / wired_pin / wired_proj / warn_adb / warn_replug /
  *            wait / recover / failed
+ * - `settings`: common / conn / car / tools / logs / update（直接打开设置分类）
+ * - `updateAvailable`: true（用调试发布数据演示新版本状态）
  * - `step`: 0..3（连接中四站阶段）
  * - `dark`: true / false
  * - `chrome`: true / false（关闭调试控制条并隐藏系统栏，用于直出验收截图）
@@ -139,6 +149,27 @@ class CockpitThemeDemoActivity : ComponentActivity() {
         initialDarkSnapshot = Palette.dark
         applyIntentParams(intent)
 
+        val settingsCategory = intent.getStringExtra("settings")
+        val previewUpdate = if (intent.getBooleanExtra("updateAvailable", false)) {
+            UpdateState.Available(
+                release = AppUpdateLogic.ReleaseInfo(
+                    version = AppUpdateLogic.SemanticVersion(99, 0, 0),
+                    versionName = "99.0.0",
+                    tagName = "v99.0.0",
+                    title = "CarO 99.0.0",
+                    notes = "",
+                    htmlUrl = "",
+                    apkName = "",
+                    apkUrl = "",
+                    apkSizeBytes = 0L,
+                    checksumUrl = null,
+                    prerelease = false,
+                ),
+                route = AppUpdateLogic.DownloadRoute.DIRECT,
+            )
+        } else {
+            null
+        }
         setContent {
             DisposableEffect(Unit) {
                 onDispose {
@@ -153,6 +184,25 @@ class CockpitThemeDemoActivity : ComponentActivity() {
             }
             CompositionLocalProvider(LocalDensity provides effectiveDensity) {
                 CaroTheme {
+                    if (settingsCategory != null) {
+                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                            SettingsScreen(
+                                settings = remember { AppSettings(this@CockpitThemeDemoActivity) },
+                                screen = ScreenSpec(
+                                    width = with(effectiveDensity) { maxWidth.roundToPx() },
+                                    height = with(effectiveDensity) { maxHeight.roundToPx() },
+                                    densityDpi = resources.displayMetrics.densityDpi,
+                                    autoFps = 60,
+                                ),
+                                systemBluetoothAddress = null,
+                                onBack = ::finish,
+                                initialCategory = SettingsCategory.fromKey(settingsCategory),
+                                updateStateOverride = previewUpdate,
+                                forceShowBydForPreview = intent.getBooleanExtra("showByd", false),
+                            )
+                        }
+                        return@CaroTheme
+                    }
                     Column(
                         Modifier
                             .fillMaxSize()
