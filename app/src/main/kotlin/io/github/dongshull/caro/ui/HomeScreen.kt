@@ -284,7 +284,7 @@ private fun HomeTopBar(
                 }
             }
             ThemeToggle(compactSingleButton = true)
-            TopBarButton(stringResource(R.string.action_settings), onOpenSettings, glyph = Glyphs.SettingsMenu, iconOnly = true)
+            TopBarButton(stringResource(R.string.action_settings), onOpenSettings, glyph = Glyphs.SettingsMenu, iconOnly = narrow)
         }
         if (narrow) StatusBadge(badgeText, if (autoReconnect && !manualStopped) BadgeTone.POSITIVE else BadgeTone.NEUTRAL)
     }
