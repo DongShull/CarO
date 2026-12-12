@@ -48,11 +48,27 @@ class AudioPlaybackLogicTest {
     }
 
     @Test
-    fun oversizedChunkIsKeptEvenAboveTheLimit() {
+    fun oversizedChunkWithoutPcmLayoutIsDiscarded() {
         val queue = AudioJitterQueue(startFrames = 10, targetFrames = 20, maxFrames = 30)
-        assertEquals(0, queue.offer(chunk(50), 50), "只有一块时不丢")
-        assertEquals(50, queue.offer(chunk(5), 5))
-        assertEquals(5, queue.bufferedFrames)
+        assertEquals(50L, queue.offer(chunk(50), 50))
+        assertEquals(0L, queue.bufferedFrames)
+        assertNull(queue.take(0))
+
+        queue.offer(chunk(30), 30)
+        queue.updateThresholds(start = 5, target = 10, max = 15)
+        assertEquals(0L, queue.bufferedFrames)
+        assertEquals(80L, queue.droppedFrames)
+    }
+
+    @Test
+    fun oversizedPcmKeepsNewestWholeFramesAndCountsTheRest() {
+        val queue = AudioJitterQueue(startFrames = 1, targetFrames = 2, maxFrames = 3)
+        queue.offer(chunk(1), 1)
+        val pcm = byteArrayOf(99, 0, 1, 0, 2, 0, 3, 0, 4, 88)
+        assertEquals(3L, queue.offerPcm(pcm, 1, 9, frameBytes = 2, bigEndian = true))
+        assertEquals(2L, queue.bufferedFrames)
+        val result = assertNotNull(queue.take(0))
+        assertContentEquals(byteArrayOf(3, 0, 4, 0), result.data.copyOf(result.length))
     }
 
     @Test

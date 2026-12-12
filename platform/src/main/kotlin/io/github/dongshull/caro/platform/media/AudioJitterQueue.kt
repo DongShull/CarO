@@ -127,8 +127,12 @@ class AudioJitterQueue(
         lock.withLock {
             startFrames = start
             targetFrames = target
-            if (max < maxFrames) dropped += dropOldestToLocked(max)
+            val previousMax = maxFrames
             maxFrames = max
+            if (max < previousMax) {
+                dropped += dropOldestToLocked(max)
+                if (chunks.isEmpty() && !closed) releasing = false
+            }
             excessTrimFrames = excessTrim
             aboveSince = null
             if (!releasing && buffered >= startFrames) {
@@ -180,9 +184,21 @@ class AudioJitterQueue(
         require(frameBytes > 0 && frameBytes % 2 == 0) { "帧长必须是正的偶数" }
         val usable = length - length % frameBytes
         if (usable <= 0) return 0L
-        val buf = borrowBuffer(usable)
-        PcmBytes.copyLittleEndianInto(data, offset, usable, bigEndian, buf)
-        return offerPooled(buf, usable, usable / frameBytes)
+        return lock.withLock {
+            if (closed) return 0L
+            val frames = usable / frameBytes
+            val kept = if (frames > maxFrames) {
+                if (softOverflowDrop) maxFrames else targetFrames
+            } else frames
+            val keptBytes = kept * frameBytes
+            val buf = borrowBuffer(keptBytes)
+            PcmBytes.copyLittleEndianInto(data, offset + (usable - keptBytes), keptBytes, bigEndian, buf)
+            val chunk = Chunk(buf, kept).also {
+                it.length = keptBytes
+                it.pooled = true
+            }
+            add(chunk, (frames - kept).toLong())
+        }
     }
 
     /** 播放线程用完一块后归还池化缓冲。 */
@@ -228,9 +244,9 @@ class AudioJitterQueue(
         }
     }
 
-    private fun add(chunk: Chunk): Long {
+    private fun add(chunk: Chunk, truncatedFrames: Long = 0): Long {
         val now = clockNanos()
-        var droppedNow = 0L
+        var droppedNow = truncatedFrames
         if (!releasing && chunks.isNotEmpty() && staleDiscardMillis > 0 &&
             now - lastOfferAt >= TimeUnit.MILLISECONDS.toNanos(staleDiscardMillis)
         ) {
@@ -243,7 +259,7 @@ class AudioJitterQueue(
         chunks.addLast(chunk)
         val frames = chunk.frames
         buffered += frames
-        if (buffered > maxFrames) {
+        if (buffered > maxFrames || truncatedFrames > 0) {
             // 软化模式仅丢弃压回 maxFrames 以内所需的最小必要量，其余交由快放追赶平滑排空；
             // 默认模式仍丢到不超过 targetFrames（保持既有协议/语音行为兼容）。
             val dropTarget = if (softOverflowDrop) maxFrames else targetFrames
@@ -265,7 +281,7 @@ class AudioJitterQueue(
 
     private fun dropOldestToLocked(limit: Int): Long {
         val before = buffered
-        while (buffered > limit && chunks.size > 1) {
+        while (buffered > limit && (chunks.size > 1 || buffered > maxFrames)) {
             val oldest = chunks.removeFirst()
             buffered -= oldest.frames
             returnBufferLocked(oldest)
