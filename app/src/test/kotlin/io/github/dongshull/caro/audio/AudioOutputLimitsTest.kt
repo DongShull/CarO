@@ -12,7 +12,8 @@ class AudioOutputLimitsTest {
 
     @Test
     fun lowRateMonoAndVoiceFocusRouteVoipWithoutReclassifyingMusicOrNavigation() {
-        assertEquals(AudioRoute.CALL, AudioOutput.callPlaybackRoute(AudioRoute.MEDIA, 16_000, 1))
+        assertEquals(AudioRoute.MEDIA, AudioOutput.callPlaybackRoute(AudioRoute.MEDIA, 16_000, 1), "16k 单声道媒体不推断通话")
+        assertEquals(AudioRoute.CALL, AudioOutput.callPlaybackRoute(AudioRoute.MEDIA, 16_000, 1, voiceFocus = true))
         assertEquals(AudioRoute.CALL, AudioOutput.callPlaybackRoute(AudioRoute.MEDIA, 32_000, 1, voiceFocus = true))
         assertEquals(AudioRoute.MEDIA, AudioOutput.callPlaybackRoute(AudioRoute.MEDIA, 48_000, 2, voiceFocus = true))
         assertEquals(AudioRoute.MEDIA, AudioOutput.callPlaybackRoute(AudioRoute.MEDIA, 32_000, 1))

@@ -189,7 +189,12 @@ internal class AudioOutput(
     private var lastCallEvidenceAt = Long.MIN_VALUE / 2
     private var voiceFocusRequested = false
     private var suppressCallTail = false
+    // 抑制窗从“挂断/放弃焦点”那一刻起算，绝不被持续到达的迟到包刷新，否则整通新通话会被静默吞掉。
+    private var suppressCallTailAt = 0L
     private val inferredCallTimeout = Runnable { checkInferredCallTimeout() }
+
+    private fun callTailSuppressed(now: Long): Boolean =
+        suppressCallTail && now - suppressCallTailAt < VOIP_TIMEOUT_MILLIS
 
     private fun noteCallEvidenceLocked(now: Long, reason: String) {
         lastCallEvidenceAt = now
@@ -518,13 +523,10 @@ internal class AudioOutput(
                 callPlaybackRoute(packet.route, info.sampleRate, info.channels, voiceFocusRequested)
             }
             if (route == AudioRoute.CALL) {
-                if (suppressCallTail && now - lastCallEvidenceAt < VOIP_TIMEOUT_MILLIS) {
-                    lastCallEvidenceAt = now
-                    return DELIVER_DONE_EMPTY
-                }
+                if (callTailSuppressed(now)) return DELIVER_DONE_EMPTY
                 suppressCallTail = false
                 noteCallEvidenceLocked(now, "音频包 ${info.sampleRate}Hz/${info.channels}ch")
-            } else if (route == AudioRoute.RINGTONE && suppressCallTail) {
+            } else if (route == AudioRoute.RINGTONE && callTailSuppressed(now)) {
                 return DELIVER_DONE_EMPTY
             }
             if (creatingStream) return DELIVER_DONE_EMPTY
@@ -599,7 +601,9 @@ internal class AudioOutput(
     private fun createAndDeliver(packet: AudioPacket, plan: DeliverResult.NeedCreate): DeliverResult.Done {
         synchronized(lock) {
             if (closed || plan.generation != sessionGeneration) return DELIVER_DONE_EMPTY
-            if ((plan.route == AudioRoute.CALL || plan.route == AudioRoute.RINGTONE) && suppressCallTail) {
+            if ((plan.route == AudioRoute.CALL || plan.route == AudioRoute.RINGTONE) &&
+                callTailSuppressed(SystemClock.elapsedRealtime())
+            ) {
                 return DELIVER_DONE_EMPTY
             }
             val info = packet.stream
@@ -773,7 +777,7 @@ internal class AudioOutput(
                     voiceFocusRequested = false
                     if (inferredCall) {
                         suppressCallTail = true
-                        lastCallEvidenceAt = SystemClock.elapsedRealtime()
+                        suppressCallTailAt = SystemClock.elapsedRealtime()
                     }
                     endInferredCallLocked("手机放弃音频焦点")
                 }
@@ -831,7 +835,7 @@ internal class AudioOutput(
             inferredCall = false
             callHandler.removeCallbacks(inferredCallTimeout)
             suppressCallTail = phase == PhoneCallPhase.IDLE && wasActive
-            if (suppressCallTail) lastCallEvidenceAt = SystemClock.elapsedRealtime()
+            if (suppressCallTail) suppressCallTailAt = SystemClock.elapsedRealtime()
             updateCallModeLocked(phase == PhoneCallPhase.ACTIVE)
             focusController()?.callStateChanged(focusPhase(phase))
             if (phase == PhoneCallPhase.IDLE) removeCallStreamsLocked() else emptyList()
@@ -984,8 +988,10 @@ internal class AudioOutput(
             channels: Int,
             voiceFocus: Boolean = false,
         ): AudioRoute {
+            // 8 kHz 单声道几乎只可能是通话；16 kHz 单声道也可能是微信语音条/播客/录音回放，
+            // 只有手机明确申请了语音通信焦点时才按通话处理，避免把媒体误切到通话路由与通话音量。
             val speechFormat = channels == 1 &&
-                (sampleRate == 8_000 || sampleRate == 16_000 || (voiceFocus && sampleRate <= 32_000))
+                (sampleRate == 8_000 || (voiceFocus && sampleRate <= 32_000))
             return if (route == AudioRoute.MEDIA && speechFormat) AudioRoute.CALL else route
         }
 
