@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.audio
 
 import android.content.Context
+import android.media.AudioManager
 import android.os.SystemClock
 import io.github.dongshull.caro.core.dmsdp.audio.AudioBus
 import io.github.dongshull.caro.core.dmsdp.audio.AudioCodec
@@ -116,6 +117,40 @@ internal class AudioOutput(
 
     /** 手机当前通话状态；挂断后关掉通话/铃声播放器并忽略延迟残留包，防止车机持续被当成通话中静音。 */
     private var callPhase = PhoneCallPhase.IDLE
+    @Volatile
+    internal var callActive = false
+        private set
+    private val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var previousAudioMode: Int? = null
+
+    // 只在 lock 下变更模式。若原车通话接管了模式，保留系统当前状态。
+    private fun updateCallModeLocked(active: Boolean) {
+        callActive = active
+        val manager = audioManager ?: return
+        try {
+            if (active) {
+                if (previousAudioMode != null) return
+                val previous = manager.mode
+                if (previous == AudioManager.MODE_IN_CALL) {
+                    Log.w(TAG, "[$attemptId] 系统电话占用通话模式，当前 mode=$previous")
+                    return
+                }
+                if (previous == AudioManager.MODE_IN_COMMUNICATION) return
+                previousAudioMode = previous
+                manager.mode = AudioManager.MODE_IN_COMMUNICATION
+                val actual = manager.mode
+                Log.i(TAG, "[$attemptId] 申请通话模式：原 mode=$previous，当前 mode=$actual")
+            } else {
+                val previous = previousAudioMode ?: return
+                if (manager.mode == AudioManager.MODE_IN_COMMUNICATION) manager.mode = previous
+                previousAudioMode = null
+                Log.i(TAG, "[$attemptId] 释放通话模式，当前 mode=${manager.mode}")
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "[$attemptId] 切换通话模式失败：${e.message}")
+        }
+    }
+
     private var droppedCallPackets = 0L
 
     /** 当前是否正在投屏视频画面（无线/有线视频就绪时置 true，让音乐改走中等厚度 [videoTuning] 保证音画同步）。 */
@@ -376,15 +411,16 @@ internal class AudioOutput(
             activeInstance = null
             activeSoundingRoute = null
         }
-        callVolumeManager.close()
         val all = synchronized(lock) {
             if (closed) return
             closed = true
+            updateCallModeLocked(false)
             fastStream0 = null
             fastStream1 = null
             unsupportedSessions.clear()
             streams.values.toList().also { streams.clear() }
         }
+        callVolumeManager.close()
         for (stream in all) {
             if (stream.usage == AudioUsage.MEDIA) {
                 recordHealthSummary(stream.player, videoActive)
@@ -492,7 +528,9 @@ internal class AudioOutput(
     /** 挂断时关掉通话/铃声播放器，避免残留 voice communication 音轨导致车机一直处于通话静音状态。 */
     private fun handleCallPhase(phase: PhoneCallPhase?) {
         val stale = synchronized(lock) {
+            if (closed) return
             callPhase = phase ?: callPhase
+            updateCallModeLocked(callPhase == PhoneCallPhase.ACTIVE)
             if (phase != PhoneCallPhase.IDLE) {
                 droppedCallPackets = 0L
                 null
