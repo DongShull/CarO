@@ -35,8 +35,9 @@ class WirelessService : Service() {
     private var inForeground = false
     private var lastStartId = 0
     private var leaving = false
+    private var locksRequested = false
     private var lastNotification: Content? = null
-    // 生命周期和通知状态由主线程维护，锁的获取、释放和停止请求按入队顺序在后台执行。
+    // 生命周期和通知状态由主线程维护，锁的获取与释放按入队顺序在后台执行。
     private val serviceWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "CarO-WirelessService") }
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -57,7 +58,10 @@ class WirelessService : Service() {
         // 用 startForegroundService 起的服务必须尽快进前台，哪怕马上就要退出。
         if (!enterForeground()) return START_NOT_STICKY
         if (controller.wantsForeground) {
-            serviceWorker.execute { acquireLocks() }
+            if (!locksRequested && !serviceWorker.isShutdown) {
+                locksRequested = true
+                serviceWorker.execute { acquireLocks() }
+            }
         } else {
             leave()
         }
@@ -73,8 +77,11 @@ class WirelessService : Service() {
 
     override fun onDestroy() {
         controller.removeHostListener(listener)
-        serviceWorker.execute { releaseLocks() }
-        serviceWorker.shutdown()
+        locksRequested = false
+        if (!serviceWorker.isShutdown) {
+            serviceWorker.execute { releaseLocks() }
+            serviceWorker.shutdown()
+        }
         if (inForeground) controller.serviceInForeground = false
         if (!leaving) controller.onServiceDestroyed()
         (application as? CaroApp)?.restoreBydYieldOnExit("无线投屏服务销毁")
@@ -121,13 +128,15 @@ class WirelessService : Service() {
         if (leaving || lastStartId == 0) return
         leaving = true
         inForeground = false
+        locksRequested = false
         controller.serviceInForeground = false
         val startId = lastStartId
-        serviceWorker.execute {
-            releaseLocks()
-            // 系统只会停止匹配最新 startId 的服务，并在停止时一并移除前台通知。
-            measureCleanup("stopSelf") { stopSelf(startId) }
+        // 先异步释放锁，stopSelf 不等待 binder release，避免 release 卡住拖死退出或错过 FGS 5s 窗口。
+        if (!serviceWorker.isShutdown) {
+            serviceWorker.execute { releaseLocks() }
         }
+        // 系统只会停止匹配最新 startId 的服务，并在停止时一并移除前台通知。
+        measureCleanup("stopSelf") { stopSelf(startId) }
     }
 
     @Suppress("DEPRECATION")
@@ -158,7 +167,7 @@ class WirelessService : Service() {
             Log.w(TAG, "申请 WifiLock 失败：${e.message}")
         }
         try {
-            if (wakeLock?.isHeld == false) wakeLock?.acquire()
+            if (wakeLock?.isHeld == false) wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
         } catch (e: RuntimeException) {
             Log.w(TAG, "申请 WakeLock 失败：${e.message}")
         }
@@ -233,5 +242,8 @@ class WirelessService : Service() {
         /** 与有线共用一个通知渠道（同一类通知）。 */
         const val CHANNEL_ID = "connection"
         const val NOTIFICATION_ID = 2
+
+        /** WakeLock 兜底超时（4 小时），防止后台 release 卡死导致熄火常持。 */
+        const val WAKELOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L
     }
 }
