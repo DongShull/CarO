@@ -51,6 +51,7 @@ internal class AudioOutput(
     /** 我们是不是在替手机拿着媒体焦点，变化时在焦点线程上回调（媒体按钮会话跟着它建和关）。 */
     private val mediaFocusChanged: (Boolean) -> Unit = {},
     /** 把车机的焦点变化告诉手机（实现方投到协议线程上发）。 */
+    private val callActiveChanged: (Boolean) -> Unit = {},
     private val tellPhone: (CarAudioFocus) -> Unit,
 ) : AudioStreamListener, Closeable {
     private val app: Context = context.applicationContext ?: context
@@ -125,26 +126,49 @@ internal class AudioOutput(
     private val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var previousAudioMode: Int? = null
 
-    // 只在 lock 下变更模式。若原车通话接管了模式，保留系统当前状态。
+    // 只在 lock 下变更模式，系统电话占用模式时不发起新的通信模式请求。
     private fun updateCallModeLocked(active: Boolean) {
-        callActive = active
+        setCallAudioModeLocked(active)
+        if (callActive != active) {
+            callActive = active
+            // 蓝牙隔离使用自己的锁与工作线程，避免在音频锁里调用它。
+            callHandler.post { callActiveChanged(active) }
+            if (active) {
+                callHandler.postDelayed(checkCommunicationMode, MODE_CHECK_MILLIS)
+            } else {
+                callHandler.removeCallbacks(checkCommunicationMode)
+            }
+        }
+    }
+
+    // HFP 可能在入通话时仍持有系统模式，等它释放后补申请通信模式。
+    private val checkCommunicationMode = Runnable { refreshCommunicationMode() }
+
+    private fun refreshCommunicationMode() {
+        synchronized(lock) {
+            if (closed || !callActive) return
+            setCallAudioModeLocked(true, reportSystemCall = false)
+            callHandler.postDelayed(checkCommunicationMode, MODE_CHECK_MILLIS)
+        }
+    }
+
+    private fun setCallAudioModeLocked(active: Boolean, reportSystemCall: Boolean = true) {
         val manager = audioManager ?: return
         try {
             if (active) {
-                if (previousAudioMode != null) return
                 val previous = manager.mode
                 if (previous == AudioManager.MODE_IN_CALL) {
-                    Log.w(TAG, "[$attemptId] 系统电话占用通话模式，当前 mode=$previous")
+                    if (reportSystemCall) Log.w(TAG, "[$attemptId] 系统电话占用通话模式，当前 mode=$previous")
                     return
                 }
                 if (previous == AudioManager.MODE_IN_COMMUNICATION) return
-                previousAudioMode = previous
+                if (previousAudioMode == null) previousAudioMode = previous
                 manager.mode = AudioManager.MODE_IN_COMMUNICATION
                 val actual = manager.mode
                 Log.i(TAG, "[$attemptId] 申请通话模式：原 mode=$previous，当前 mode=$actual")
             } else {
                 val previous = previousAudioMode ?: return
-                if (manager.mode == AudioManager.MODE_IN_COMMUNICATION) manager.mode = previous
+                manager.mode = previous
                 previousAudioMode = null
                 Log.i(TAG, "[$attemptId] 释放通话模式，当前 mode=${manager.mode}")
             }
@@ -820,6 +844,7 @@ internal class AudioOutput(
 
     companion object {
         private const val TAG = "CarO-Audio"
+        private const val MODE_CHECK_MILLIS = 1_000L
         private const val VOIP_TIMEOUT_MILLIS = 2_000L
         private const val VOIP_FOCUS_TIMEOUT_MILLIS = 15_000L
         internal val CALL_TUNING = AudioTuning(

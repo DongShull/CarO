@@ -1510,6 +1510,7 @@ class WirelessController(
             app, AUDIO_ID_BASE + id,
             wireless = true,
             mediaFocusChanged = { held -> MediaKeys.mediaFocus(keys, held) },
+            callActiveChanged = { active -> CarBluetoothMusicDrop.callStateChanged(this, active) },
         ) { change -> runner.submit { bridge.sendAudioFocus(change) } }
         /** 车机麦克风入口：无线投屏时与有线一样采集并经协议线程回传给手机，支持免提通话与语音助手。 */
         val mic: MicInput = MicInput(app, AUDIO_ID_BASE + id) { audio.callActive }
@@ -1698,6 +1699,7 @@ class WirelessController(
                     address = current.phoneAddress,
                     stillActive = { attempt === current && !current.finished && !current.tearingDown },
                     dropCallLink = dropCall,
+                    callActive = current.audio.callActive,
                 )
                 current.phoneAddress?.let { address ->
                     if (wirelessPrefs.rememberPhone(address)) Log.i(TAG, "记下连成功的手机（${MacText.mask(address)}），之后会自动连它")

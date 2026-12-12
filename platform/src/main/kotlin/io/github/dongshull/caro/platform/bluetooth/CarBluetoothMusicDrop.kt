@@ -218,6 +218,7 @@ object CarBluetoothMusicDrop {
     private const val TAG = "CarO-BtMusicDrop"
     private const val PREFS = "caro_bt_music_drop"
     private const val INITIAL_DROP_DELAY_MILLIS = 1_500L
+    private const val HFP_VERIFY_MILLIS = 1_500L
     private const val DEBOUNCE_MILLIS = 500L
 
     /** 会话结束 20 秒后再恢复，避免无线瞬断重连时旧蓝牙链路先一步抢走焦点。 */
@@ -250,6 +251,7 @@ object CarBluetoothMusicDrop {
     private var sessionEpoch = 0L
     private var activeOwner: Any? = null
     private var activeAddress: String? = null
+    private var activeCall = false
     private var activeProfiles: Set<CarBtProfile> = emptySet()
     private var activeCheck: () -> Boolean = { false }
     private var activeLog: (String) -> Unit = {}
@@ -317,6 +319,7 @@ object CarBluetoothMusicDrop {
         stillActive: () -> Boolean,
         dropCallLink: Boolean = false,
         allowSingleConnectedFallback: Boolean = false,
+        callActive: Boolean = false,
         log: (String) -> Unit = {},
     ) {
         val app = context.applicationContext
@@ -340,6 +343,7 @@ object CarBluetoothMusicDrop {
             sessionEpoch++
             activeOwner = owner
             activeAddress = normalized
+            activeCall = callActive
             activeProfiles = profiles
             activeCheck = stillActive
             activeLog = log
@@ -362,6 +366,21 @@ object CarBluetoothMusicDrop {
         }
     }
 
+    /** 入通话时补查 HFP，覆盖车机漏发回连广播的情况。设置和隔离熔断仍然生效。 */
+    fun callStateChanged(owner: Any, active: Boolean) {
+        synchronized(lock) {
+            if (activeOwner !== owner || activeCall == active) return
+            activeCall = active
+            if (!active || CarBtProfile.HEADSET_CLIENT !in activeProfiles) return
+            val app = appContext ?: return
+            if (runtimes.getValue(CarBtProfile.HEADSET_CLIENT).refusedForSession) {
+                emit(activeLog, "通话开始，但本次投屏的 HFP 隔离已失效，请检查原车蓝牙通话是否抢占")
+                return
+            }
+            scheduleDrop(app, owner, sessionEpoch, activeAddress, CarBtProfile.HEADSET_CLIENT, 0L, "通话开始补查 HFP")
+        }
+    }
+
     /** 投屏会话结束或停止时调用；延迟 20 秒自动重连恢复已断开的原车蓝牙音乐与通话链路。 */
     fun stop(context: Context, owner: Any, log: (String) -> Unit = {}) {
         val app = context.applicationContext
@@ -375,6 +394,7 @@ object CarBluetoothMusicDrop {
         sessionEpoch++
         activeOwner = null
         activeAddress = null
+        activeCall = false
         activeProfiles = emptySet()
         activeCheck = { false }
         activeLog = {}
@@ -464,6 +484,11 @@ object CarBluetoothMusicDrop {
                 val guard = CarBluetoothMusicGuard(journal, profile.label)
                 val line = guard.drop(link, address)
                 emit(log, "$line（触发原因=$reason）")
+                if (profile == CarBtProfile.HEADSET_CLIENT && guard.dropped) {
+                    journal.dropped()?.let { target -> verifyHfpDrop(app, owner, epoch, target, log) }
+                } else if (profile == CarBtProfile.HEADSET_CLIENT && line.contains("读不到")) {
+                    emit(log, "HFP 隔离状态未知，车机无法读取通话配置文件")
+                }
                 val restoreEpoch = synchronized(lock) {
                     if (sessionEpoch == epoch && activeOwner === owner) {
                         if (guard.dropped) {
@@ -499,6 +524,31 @@ object CarBluetoothMusicDrop {
             rt.pendingDrop = task
             if (effectiveDelay <= 0L) main.post(task) else main.postDelayed(task, effectiveDelay)
         }
+    }
+
+    private fun verifyHfpDrop(app: Context, owner: Any, epoch: Long, target: String, log: (String) -> Unit) {
+        val profile = CarBtProfile.HEADSET_CLIENT
+        fun current() = synchronized(lock) { activeOwner === owner && sessionEpoch == epoch && activeCheck() }
+        main.postDelayed({
+            if (!current()) return@postDelayed
+            withProfileProxy(app, profile, log, onFailure = {
+                if (current()) emit(log, "HFP 断开结果未确认")
+            }) { link ->
+                if (!current()) return@withProfileProxy
+                val connected = link.connected()
+                when {
+                    connected == null -> emit(log, "HFP 断开结果未确认")
+                    connected.none { it.equals(target, ignoreCase = true) } -> emit(log, "已确认 HFP 隔离")
+                    else -> synchronized(lock) {
+                        if (!current()) return@synchronized
+                        emit(log, "HFP 隔离失效：断开请求后目标仍在线，通话中=$activeCall")
+                        if (activeCall && runtimes.getValue(profile).pendingDrop == null) {
+                            scheduleDrop(app, owner, epoch, target, profile, 0L, "通话中 HFP 仍在线")
+                        }
+                    }
+                }
+            }
+        }, HFP_VERIFY_MILLIS)
     }
 
     @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag")

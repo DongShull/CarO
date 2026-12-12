@@ -533,7 +533,11 @@ class ConnectionController(context: Context) {
          * 声音出口：音频回调在协议线程上，收尾时在执行器停下之后关。车机这边的焦点变化
          * 投到当前活跃执行器上发给手机；媒体焦点拿着与否报给 [MediaKeys]。
          */
-        val audio: AudioOutput = AudioOutput(app, id, mediaFocusChanged = { held -> MediaKeys.mediaFocus(keys, held) }) { change ->
+        val audio: AudioOutput = AudioOutput(
+            app, id,
+            mediaFocusChanged = { held -> MediaKeys.mediaFocus(keys, held) },
+            callActiveChanged = { active -> CarBluetoothMusicDrop.callStateChanged(this, active) },
+        ) { change ->
             post { session.sendAudioFocus(change) }
         }
 
@@ -750,6 +754,7 @@ class ConnectionController(context: Context) {
                     address = null,
                     stillActive = { attempt === current && !current.finished && !current.tearingDown },
                     dropCallLink = dropCall,
+                    callActive = current.audio.callActive,
                     allowSingleConnectedFallback = true,
                 )
             }
