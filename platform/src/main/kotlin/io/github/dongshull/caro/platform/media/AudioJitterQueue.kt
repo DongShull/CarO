@@ -222,13 +222,20 @@ class AudioJitterQueue(
 
     private fun borrowBuffer(minSize: Int): ByteArray {
         val pooled = lock.withLock {
-            if (closed) null else bytePool.pollLast()
+            if (closed) return@withLock null
+            val candidates = bytePool.descendingIterator()
+            while (candidates.hasNext()) {
+                val buffer = candidates.next()
+                if (buffer.size >= minSize) {
+                    candidates.remove()
+                    return@withLock buffer
+                }
+            }
+            // 池满且全是小块时腾出一个位置，让本次分配的缓冲之后可以归还。
+            if (bytePool.size == MAX_POOL_SIZE) bytePool.removeFirst()
+            null
         }
-        return if (pooled != null && pooled.size >= minSize) {
-            pooled
-        } else {
-            ByteArray(maxOf(minSize, MIN_POOLED_BYTES))
-        }
+        return pooled ?: ByteArray(maxOf(minSize, MIN_POOLED_BYTES))
     }
 
     private fun offerPooled(buf: ByteArray, length: Int, frames: Int): Long {
