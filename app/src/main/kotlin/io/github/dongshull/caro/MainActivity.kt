@@ -367,6 +367,7 @@ class MainActivity : ComponentActivity() {
                 DisplayPlan.resolve(screenSpec, ResolutionChoice.Auto, settings.fps, settings.uiScalePercent),
                 ActiveDeviceTier.hardwareTier,
                 ActiveDeviceTier.allow60Fps,
+                manualFps = settings.fps.takeIf { it > 0 },
             )
         } catch (_: IllegalArgumentException) {
             null

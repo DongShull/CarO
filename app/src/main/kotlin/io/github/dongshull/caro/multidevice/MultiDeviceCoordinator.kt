@@ -807,6 +807,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
                 raw,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
+                manualFps = settings.fps.takeIf { it > 0 },
             )
         } catch (_: IllegalArgumentException) {
             null

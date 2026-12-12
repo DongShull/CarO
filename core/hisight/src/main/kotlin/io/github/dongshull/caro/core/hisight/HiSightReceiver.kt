@@ -69,6 +69,7 @@ class HiSightReceiver(
     private val advisoryPending = LinkedHashMap<Int, String>()
     private val evictedAdvisory = LinkedHashSet<Int>()
     private var lastBitrateHint: Int? = null
+    private var lastFpsHint: Int? = null
     private var lastBitrateHintAt = 0L
     private val carryOver = ArrayList<HiSightOutput>()
     private var started = false
@@ -297,23 +298,24 @@ class HiSightReceiver(
     }
 
     /**
-     * 拥塞或 AVM 全景共存时的**纯码率提示**（严禁改变已协商的分辨率与帧率）。
-     * 通过 `SET_PARAMETER his_video_formats` 携带原分辨率/帧率与新 `bitrate`（bit/s），
+     * 运行期视频参数提示。
+     * 通过 `SET_PARAMETER his_video_formats` 携带分辨率、目标帧率与新 `bitrate`（bit/s），
      * 属于建议性请求：即便手机不支持运行期调码率或返回非 200，也只记日志、不影响当前投屏。
      */
-    fun requestBitrate(bitrateBps: Int, wallClockMillis: Long): List<HiSightOutput> {
+    fun requestBitrate(bitrateBps: Int, wallClockMillis: Long, fpsCap: Int? = null): List<HiSightOutput> {
         require(bitrateBps > 0) { "bitrateBps 必须是正整数" }
         synchronized(controlLock) {
             if (!isStreamingReadyLocked()) return emptyList()
             val sel = setup?.selection ?: return emptyList()
             val previous = lastBitrateHint
-            if (previous != null && (bitrateBps == previous ||
+            if (fpsCap == lastFpsHint && previous != null && (bitrateBps == previous ||
                     (bitrateBps > previous && wallClockMillis - lastBitrateHintAt in 0 until BITRATE_HINT_COOLDOWN_MS))
             ) return emptyList()
             val items = ArrayList<String>(9)
             items += "codecs 1"
-            items += "fps ${sel.fps}"
-            config.gop?.let { items += "gop $it" }
+            val fps = minOf(sel.fps, fpsCap ?: sel.fps)
+            items += "fps $fps"
+            config.gop?.let { items += "gop ${maxOf(1, it * fps / sel.fps)}" }
             items += "bitrate $bitrateBps"
             items += "dpi ${config.dpi}"
             items += "scr-w ${config.screenWidth}"
@@ -323,6 +325,7 @@ class HiSightReceiver(
             val body = "his_video_formats: ${items.joinToString(";")}\r\n"
             val cseq = nextCseq()
             recordAdvisoryLocked(cseq, BITRATE_HINT)
+            lastFpsHint = fpsCap
             lastBitrateHint = bitrateBps
             lastBitrateHintAt = wallClockMillis
             return listOf(sendControl(RtspTemplates.setParameter(cseq, date(wallClockMillis), body)))

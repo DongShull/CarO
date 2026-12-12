@@ -120,7 +120,7 @@ internal interface HiSightLayer {
     fun sendInput(input: HiSightInput): List<HiSightOutput>
     fun keepAlive(wallClockMillis: Long): List<HiSightOutput> = emptyList()
     fun requestRecovery(wallClockMillis: Long): List<HiSightOutput> = emptyList()
-    fun requestBitrate(bitrateBps: Int, wallClockMillis: Long): List<HiSightOutput> = emptyList()
+    fun requestBitrate(bitrateBps: Int, wallClockMillis: Long, fpsCap: Int? = null): List<HiSightOutput> = emptyList()
     fun shutdown(): List<HiSightOutput>
 }
 
@@ -189,8 +189,8 @@ internal class ProductionLayers(
             override fun sendInput(input: HiSightInput) = receiver.sendInput(input)
             override fun keepAlive(wallClockMillis: Long) = receiver.keepAlive(wallClockMillis)
             override fun requestRecovery(wallClockMillis: Long) = receiver.requestRecovery(wallClockMillis)
-            override fun requestBitrate(bitrateBps: Int, wallClockMillis: Long) =
-                receiver.requestBitrate(bitrateBps, wallClockMillis)
+            override fun requestBitrate(bitrateBps: Int, wallClockMillis: Long, fpsCap: Int?) =
+                receiver.requestBitrate(bitrateBps, wallClockMillis, fpsCap)
             override fun shutdown() = receiver.shutdown()
         }
     }

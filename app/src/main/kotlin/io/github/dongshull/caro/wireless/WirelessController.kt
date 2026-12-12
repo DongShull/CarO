@@ -769,6 +769,7 @@ class WirelessController(
                 raw,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
+                manualFps = settings.fps.takeIf { it > 0 },
             )
         } catch (e: IllegalArgumentException) {
             return blocked(kind, WirelessNotice.StartFailed("屏幕参数不对：${e.message}"), AutoHold.START_FAILED)
@@ -1495,6 +1496,7 @@ class WirelessController(
                 if (!tearingDown) runner.submit { MediaKeys.sendVoiceWakeupNow("无线 #$id") { bridge.sendVoiceWakeup(true) } }
             },
         )
+        val targetFps = config.display.fps
         val mediaKeysDeclared = config.mediaKeyInput
 
         /**
@@ -1791,25 +1793,26 @@ class WirelessController(
                 },
             )
             io.github.dongshull.caro.widget.CaroWidgetUpdater.updateTelemetryThrottled(app)
-            current.performanceCalibrator.onStats(
-                width = stats.width,
-                height = stats.height,
-                inputFps = stats.inputFps,
-                decodedFps = stats.decodedFps,
-                droppedInWindow = stats.dropped,
-                avgDecodeLatencyMs = stats.avgDecodeLatencyMs,
-                maxDecodeLatencyMs = stats.maxDecodeLatencyMs,
-                waitingForInput = stats.waitingForInput,
-                maxArrivalJitterMs = stats.maxArrivalJitterMs,
+            val manualFps = AppSettings(app).fps
+            val profile = io.github.dongshull.caro.device.DeviceProfile.snapshot.value
+            val automatic = manualFps == 0 && profile.manualTierOverride == null
+            val verdict = current.performanceCalibrator.onStats(
+                stats = stats,
+                targetFps = current.targetFps,
                 panoramaActive = panoActive,
-            )?.let { verdict ->
-                io.github.dongshull.caro.device.DeviceProfile.recordRuntimeCalibration(
-                    app,
-                    verdict.calibration,
-                    verdict.reason,
-                )
+                automatic = automatic && current.videoDecoder?.isDecodingSuspended == false,
+                nowMs = SystemClock.elapsedRealtime(),
+                previous = profile.sample.runtimeCalibration,
+            )
+            if (verdict != null) {
+                io.github.dongshull.caro.device.DeviceProfile.recordRuntimeCalibration(app, verdict.calibration, verdict.reason)
             }
-            val targetBitrate = decision.targetBitrateBps ?: return
+            if (decision.targetBitrateBps == null && verdict == null) return
+            val targetBitrate = current.bitrateController.currentBitrateBps
+            val calibration = verdict?.calibration ?: profile.sample.runtimeCalibration
+            val fpsCap = 30.takeIf {
+                automatic && calibration == io.github.dongshull.caro.platform.device.DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS
+            }
             Log.i(TAG, "[$attemptId] ${decision.reason}")
             if (targetBitrate <= current.bitrateController.floorBitrateBps &&
                 stats.maxArrivalJitterMs >= 350f &&
@@ -1830,7 +1833,7 @@ class WirelessController(
                 }
             }
             current.runner.submit {
-                runCatching { current.bridge.requestVideoBitrate(targetBitrate) }.getOrElse { emptyList() }
+                runCatching { current.bridge.requestVideoBitrate(targetBitrate, fpsCap) }.getOrElse { emptyList() }
             }
         }
 

@@ -125,6 +125,7 @@ object DisplayPlan {
         display: DisplaySettings,
         tier: io.github.dongshull.caro.platform.device.PerformanceTier,
         allow60Fps: Boolean = true,
+        manualFps: Int? = null,
     ): DisplaySettings {
         val params = io.github.dongshull.caro.platform.device.DeviceTierParams.forTier(tier)
         val landscape = display.width >= display.height
@@ -135,7 +136,7 @@ object DisplayPlan {
         val height = if (scale < 1.0) even((display.height * scale).roundToInt()) else display.height
         val dpi = if (scale < 1.0) max(MIN_DPI, (display.dpi * scale).roundToInt()) else display.dpi
         val maxAllowedFps = if (allow60Fps) params.maxFps else minOf(params.maxFps, 30)
-        val fps = minOf(display.fps, maxAllowedFps)
+        val fps = manualFps ?: minOf(display.fps, maxAllowedFps)
         val existingBitrate = display.bitrate
         val cappedBitrate = when {
             existingBitrate != null -> minOf(existingBitrate, params.maxBitrateBps)

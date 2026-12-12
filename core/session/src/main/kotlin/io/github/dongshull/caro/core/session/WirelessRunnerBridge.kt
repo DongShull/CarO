@@ -112,9 +112,9 @@ class WirelessRunnerBridge(
     fun requestVideoRecovery(nowMillis: Long): List<SessionOutput> =
         route(session.requestVideoRecovery(nowMillis))
 
-    /** 拥塞/全景共存时的纯码率提示（bit/s，绝不改变分辨率）；在协议线程上调用。 */
-    fun requestVideoBitrate(bitrateBps: Int): List<SessionOutput> =
-        route(session.requestVideoBitrate(bitrateBps))
+    /** 拥塞/全景共存时的视频码率和可选帧率提示；在协议线程上调用。 */
+    fun requestVideoBitrate(bitrateBps: Int, fpsCap: Int? = null): List<SessionOutput> =
+        route(session.requestVideoBitrate(bitrateBps, fpsCap))
 
     private fun route(outputs: List<WirelessOutput>): List<SessionOutput> {
         if (outputs.isEmpty() && backlog.isEmpty()) return emptyList()
