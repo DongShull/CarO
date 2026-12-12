@@ -349,6 +349,11 @@ sealed class AudioEvent {
         override fun toString() = "手机通话状态：${phase?.label ?: "不认识的取值"}（callState $state，module $module）"
     }
 
+    /** 虚拟调制解调器已收到通话下行音频，且上行麦克风已就绪。 */
+    object ModemCallAudioReady : AudioEvent() {
+        override fun toString() = "虚拟调制解调器双向通话音频已就绪"
+    }
+
     /** 手机的语音助手状态（type 505 的 voiceState，0 是空闲、别的值当在用）。[module] 是这条消息实际走的 module。 */
     class PhoneVoiceState(val state: Int, val module: Long) : AudioEvent() {
         val active: Boolean get() = state != 0
