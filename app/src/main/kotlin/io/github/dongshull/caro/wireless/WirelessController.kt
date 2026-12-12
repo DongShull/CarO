@@ -238,8 +238,7 @@ class WirelessController(
     )
 
     private var pendingBluetoothDial: PendingBluetoothDial? = null
-    private var pendingBroadcast: BroadcastReceiver.PendingResult? = null
-    private var pendingBroadcastTimeout: Runnable? = null
+    private val bluetoothBroadcast = BluetoothBroadcastHold(handler)
     private var autoRetry: Runnable? = null
     private var recoveryHotspotExpiresAt = 0L
     /** 记录本次蓝牙连接周期内已经执行过单次静默自动重拨的手机地址，防无限循环重拨。 */
@@ -490,7 +489,7 @@ class WirelessController(
                     beginReconnect(pending.address, pending.why, preemptWired = false, resumeWiredAfter = true)
                     return@post
                 }
-                finishHeldBroadcast()
+                bluetoothBroadcast.finish()
                 Log.i(TAG, "等待有线让出的无线拨号已过期")
             }
             refreshIdleStatus("有线连接结束了")
@@ -579,30 +578,12 @@ class WirelessController(
             return@post
         }
         if (connected) {
-            holdBroadcastResult(pendingResult)
+            bluetoothBroadcast.hold(pendingResult)
             onPhoneBluetoothConnected(address)
         } else {
             runCatching { pendingResult?.finish() }
             onPhoneBluetoothDisconnected(address)
         }
-    }
-
-    /** 握住 ACL_CONNECTED 的 PendingResult 最多 [BROADCAST_HOLD_LIMIT_MS] 毫秒（严守 10s 广播 ANR 上限）。 */
-    private fun holdBroadcastResult(result: BroadcastReceiver.PendingResult?) {
-        if (result == null) return
-        finishHeldBroadcast()
-        pendingBroadcast = result
-        val timeout = Runnable { finishHeldBroadcast() }
-        pendingBroadcastTimeout = timeout
-        handler.postDelayed(timeout, BROADCAST_HOLD_LIMIT_MS)
-    }
-
-    private fun finishHeldBroadcast() {
-        pendingBroadcastTimeout?.let(handler::removeCallbacks)
-        pendingBroadcastTimeout = null
-        val held = pendingBroadcast ?: return
-        pendingBroadcast = null
-        runCatching { held.finish() }
     }
 
     /** 界面那边就开始不了（例如权限被拒）。 */
@@ -847,7 +828,7 @@ class WirelessController(
             carHotspot, carHotspotAutoOpen, dial, silentBackground, recoveryAttempt,
         )
         // 已开始连接（并已申请前台服务），可以安全释放 ACL_CONNECTED 广播保活句柄。
-        finishHeldBroadcast()
+        bluetoothBroadcast.finish()
         attempt = current
         // 点「开始」顺带拨的也记进拨号规则：自动拨号不再叠着拨这台手机。
         (reconnect ?: dial)?.let { triggers.commitDial(it.address, SystemClock.elapsedRealtime()) }
@@ -966,17 +947,17 @@ class WirelessController(
         val key = address.trim().uppercase()
         if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app)) {
             io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "手机蓝牙连上 ${MacText.mask(address)}")
-            finishHeldBroadcast()
+            bluetoothBroadcast.finish()
             return
         }
         if (otherProtocolActive()) {
             Log.i(TAG, "其他投屏协议正在运行，忽略 HiCar 蓝牙自动回连（${MacText.mask(address)}）")
-            finishHeldBroadcast()
+            bluetoothBroadcast.finish()
             return
         }
         if (wirelessPrefs.knownPhones.none { it.trim().equals(key, ignoreCase = true) }) {
             Log.i(TAG, "手机蓝牙连上了车机（${MacText.mask(address)}），不是用无线连成功过的手机，不拨")
-            finishHeldBroadcast()
+            bluetoothBroadcast.finish()
             return
         }
         cancelPendingBluetoothDial()
@@ -997,24 +978,24 @@ class WirelessController(
                 pendingBluetoothDial = null
                 if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app)) {
                     io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "蓝牙稳定等待结束 ${MacText.mask(key)}")
-                    finishHeldBroadcast()
+                    bluetoothBroadcast.finish()
                     syncHotspotStandby()
                     return
                 }
                 if (otherProtocolActive()) {
                     Log.i(TAG, "稳定等待结束后其他投屏协议正在运行，取消 HiCar 自动回连（${MacText.mask(key)}）")
-                    finishHeldBroadcast()
+                    bluetoothBroadcast.finish()
                     syncHotspotStandby()
                     return
                 }
                 if (!BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly, wirelessPrefs.bluetoothSilentMode)) {
-                    finishHeldBroadcast()
+                    bluetoothBroadcast.finish()
                     return
                 }
                 val connected = BluetoothStatus.adapter(app)?.let { phoneConnected(it, key) }
                 if (connected == false) {
                     Log.i(TAG, "稳定等待结束后检测到手机蓝牙已断开（${MacText.mask(key)}），取消待拨，不占冷却")
-                    finishHeldBroadcast()
+                    bluetoothBroadcast.finish()
                     syncHotspotStandby()
                     return
                 }
@@ -1040,7 +1021,7 @@ class WirelessController(
                             "蓝牙触发静默运行已拦截：方向盘按键无障碍服务未真实绑定（状态=$bindState，已等待 ${a11yWaitStep * SILENT_A11Y_WAIT_POLL_MS}ms），请先打开无障碍开关并重开 CarO 无障碍服务",
                         )
                         notifySilentAccessibilityUnbound(bindState)
-                        finishHeldBroadcast()
+                        bluetoothBroadcast.finish()
                         syncHotspotStandby()
                         return
                     }
@@ -1050,7 +1031,7 @@ class WirelessController(
                                 beginReconnect(decision.address, "蓝牙触发静默运行（手机蓝牙已稳定连上）", preemptWired = true, silentBackground = true)
                             is ReconnectTriggers.Decision.Skip -> {
                                 Log.i(TAG, "蓝牙触发静默运行跳过：${decision.reason}")
-                                finishHeldBroadcast()
+                                bluetoothBroadcast.finish()
                             }
                         }
                         syncHotspotStandby()
@@ -1059,7 +1040,7 @@ class WirelessController(
                     BluetoothSilentPolicy.TriggerDecision.INHIBITED_BY_BOOT_START -> {
                         Log.i(TAG, "开机自启已开启，蓝牙静默运行互斥让出")
                         if (!wirelessPrefs.connectOnBluetooth) {
-                            finishHeldBroadcast()
+                            bluetoothBroadcast.finish()
                             syncHotspotStandby()
                             return
                         }
@@ -1067,14 +1048,14 @@ class WirelessController(
                     BluetoothSilentPolicy.TriggerDecision.INHIBITED_BY_FOREGROUND -> {
                         Log.i(TAG, "应用已在前台，蓝牙静默运行自动让出给前台自动连接流程")
                         if (!wirelessPrefs.connectOnBluetooth) {
-                            finishHeldBroadcast()
+                            bluetoothBroadcast.finish()
                             syncHotspotStandby()
                             return
                         }
                     }
                     BluetoothSilentPolicy.TriggerDecision.DISABLED -> {
                         if (!wirelessPrefs.connectOnBluetooth) {
-                            finishHeldBroadcast()
+                            bluetoothBroadcast.finish()
                             syncHotspotStandby()
                             return
                         }
@@ -1084,7 +1065,7 @@ class WirelessController(
                     is ReconnectTriggers.Decision.Dial -> beginReconnect(decision.address, "手机蓝牙已稳定连上", preemptWired = true)
                     is ReconnectTriggers.Decision.Skip -> {
                         Log.i(TAG, "手机蓝牙已稳定连上，不拨：${decision.reason}")
-                        finishHeldBroadcast()
+                        bluetoothBroadcast.finish()
                     }
                 }
                 syncHotspotStandby()
@@ -1147,7 +1128,7 @@ class WirelessController(
         silentBackground: Boolean = false,
     ) {
         fun giveUp() {
-            finishHeldBroadcast()
+            bluetoothBroadcast.finish()
             if (resumeWiredAfter) {
                 Log.i(TAG, "这次没拨成，让有线回到等插线")
                 resumeWiredWaiting()
@@ -1155,13 +1136,13 @@ class WirelessController(
         }
         if (attempt != null || waitingForUi) {
             Log.i(TAG, "已经有连接在进行或在等界面，不拨手机（$why）")
-            finishHeldBroadcast()
+            bluetoothBroadcast.finish()
             return
         }
         if (otherProtocolActive()) {
             Log.i(TAG, "其他投屏协议正在运行，不拨手机（$why）")
             setAutoHold(AutoHold.OTHER_PROTOCOL_ACTIVE)
-            finishHeldBroadcast()
+            bluetoothBroadcast.finish()
             return
         }
         val hold = ReconnectPolicy.hold(reconnectConditions(forDial = true)).takeUnless { it == AutoHold.READY }
@@ -1214,7 +1195,7 @@ class WirelessController(
                 when {
                     attempt != null -> {
                         Log.i(TAG, "等界面时已经有连接在进行，不拨了")
-                        finishHeldBroadcast()
+                        bluetoothBroadcast.finish()
                     }
                     !uiVisible() -> {
                         Log.i(TAG, "界面没能打开（多半缺悬浮窗权限或被系统拦了），这次不拨：开不了热点")
@@ -1237,14 +1218,14 @@ class WirelessController(
         val pending = pendingSurfaceDial ?: return
         pendingSurfaceDial = null
         handler.removeCallbacks(pending.timeout)
-        finishHeldBroadcast()
+        bluetoothBroadcast.finish()
     }
 
     private fun cancelPendingBluetoothDial(logReason: String? = null) {
         val pending = pendingBluetoothDial ?: return
         pendingBluetoothDial = null
         handler.removeCallbacks(pending.runnable)
-        finishHeldBroadcast()
+        bluetoothBroadcast.finish()
         if (logReason != null) Log.i(TAG, logReason)
     }
 
@@ -2230,7 +2211,7 @@ class WirelessController(
         const val BLUETOOTH_SETTLE_MS = 2_500L
 
         /** ACL_CONNECTED 广播 goAsync() 句柄的最长持有上限（严守系统 10 秒 BroadcastReceiver ANR 边界）。 */
-        const val BROADCAST_HOLD_LIMIT_MS = 7_500L
+        const val BROADCAST_HOLD_LIMIT_MS = BluetoothBroadcastHold.LIMIT_MS
         private const val PENDING_AFTER_WIRED_TTL_MS = 15_000L
 
         /** 异步收尾看门狗上限：协议线程超时未退出时强制释放平台资源并收尾 attempt，避免久占前台服务与锁。 */
