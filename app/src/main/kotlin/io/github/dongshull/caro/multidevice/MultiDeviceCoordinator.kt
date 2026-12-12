@@ -293,15 +293,18 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
             if (route == MultiDeviceLogic.BluetoothAclRoute.PRIORITY && profile != null) {
                 val matched = profile
                 val priorityIdx = prefs.profiles.filter { it.enabled }.indexOfFirst { it.id == matched.id }
-                holdBroadcastResult(pendingResult)
                 if (currentTarget != null) {
                     val curIdx = prefs.profiles.filter { it.enabled }.indexOfFirst { it.id == currentTarget?.id }
                     if (priorityIdx in 0 until curIdx) {
+                        holdBroadcastResult(pendingResult)
                         Log.i(TAG, "更高优先级手机蓝牙上线，终止低优先级等待并抢先尝试")
                         startPrioritySequenceLocked("高优先级蓝牙上线")
+                    } else {
+                        runCatching { pendingResult?.finish() }
                     }
                     return@post
                 }
+                holdBroadcastResult(pendingResult)
                 if (priorityIdx <= 0) {
                     Log.i(TAG, "首选手机（${matched.protocolId}）蓝牙已连上，立即启动连接")
                     startPrioritySequenceLocked("首选手机蓝牙上线")
