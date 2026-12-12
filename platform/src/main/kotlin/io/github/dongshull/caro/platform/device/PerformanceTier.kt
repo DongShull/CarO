@@ -130,7 +130,7 @@ data class DeviceTierParams(
             enableUiAnimations = true,
             enableUiEffects = true,
             videoAudioStartMs = 280,
-            videoAudioTargetMs = 420,
+            videoAudioTargetMs = 380,
             videoAudioMaxMs = 2_000,
             videoAudioCatchUpRate = 1.12,
             audioOnlyStartMs = 480,

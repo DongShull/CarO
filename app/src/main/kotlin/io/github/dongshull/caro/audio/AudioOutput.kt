@@ -46,7 +46,7 @@ import java.util.EnumMap
 internal class AudioOutput(
     context: Context,
     private val attemptId: Int,
-    /** 无线连接：音乐和导航多垫 [WIRELESS_CUSHION_MILLIS]（[AudioTuning.withCushion]），电话、提示与语音、铃声不垫。 */
+    /** 无线连接为导航保留突发补包容量。 */
     private val wireless: Boolean = false,
     /** 我们是不是在替手机拿着媒体焦点，变化时在焦点线程上回调（媒体按钮会话跟着它建和关）。 */
     private val mediaFocusChanged: (Boolean) -> Unit = {},
@@ -602,7 +602,7 @@ internal class AudioOutput(
             val effectiveTuning = when {
                 usage == AudioUsage.MEDIA -> mediaTuningFor(videoActive)
                 usage == AudioUsage.CALL -> CALL_TUNING
-                cushioned -> tuning.withCushion(WIRELESS_CUSHION_MILLIS, WIRELESS_EXTRA_HEADROOM_MILLIS)
+                cushioned -> tuning.withCushion(0, WIRELESS_EXTRA_HEADROOM_MILLIS)
                 else -> tuning
             }
             stream.player = AudioPlayer(plan.format, stream, effectiveTuning, usage, effectiveTuning.gainFor(usage))
@@ -1024,9 +1024,6 @@ internal class AudioOutput(
 
         /** 视频同步模式快放追赶上限（1.08x，兼顾同步与音高自然）。 */
         private const val VIDEO_SYNC_MAX_CATCH_UP = 1.08
-
-        /** 无线时导航多攒的毫秒数：吸收车机扫描 WiFi 与全景/高负载瞬时抖动。 */
-        private const val WIRELESS_CUSHION_MILLIS = 350
 
         /** 无线时额外增加的硬上限突发裕量（不超过 AudioTuning.MAX_EXTRA_DELAY_MILLIS = 1000ms）。 */
         private const val WIRELESS_EXTRA_HEADROOM_MILLIS = 900

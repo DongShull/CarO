@@ -35,7 +35,7 @@ internal class VideoPlayoutClock {
     }
 
     companion object {
-        // 音画模式音频目标为 420ms 或以上，给解码、合成留出至少 80ms。
+        // AudioTuning 按该上限为音画模式保留解码和合成余量。
         const val BASE_DELAY_MS = 310L
         const val MAX_DELAY_MS = 340L
     }
