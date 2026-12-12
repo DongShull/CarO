@@ -27,7 +27,7 @@ class ReceiveBuffer(
 ) {
 
     /** 一段数据。[seq] 是它第一个字节的序号。 */
-    private class Segment(val seq: Int, val data: ByteArray) {
+    private class Segment(val seq: Int, val data: ByteArray, val receivedAt: Long) {
         val end: Int get() = seq + data.size
         val length: Int get() = data.size
     }
@@ -49,14 +49,7 @@ class ReceiveBuffer(
      * 从表派生：表里从 `delivered` 起连续的那一串的末尾；没有连续数据时就是 `delivered`。
      */
     val rcvNxt: Int
-        get() {
-            var cursor = delivered
-            for (segment in segments) {
-                if (Seq.after(segment.seq, cursor)) break
-                if (Seq.after(segment.end, cursor)) cursor = segment.end
-            }
-            return cursor
-        }
+        get() = segments.firstOrNull()?.takeIf { it.seq == delivered }?.end ?: delivered
 
     fun reset(startSeq: Int) {
         delivered = startSeq
@@ -72,31 +65,73 @@ class ReceiveBuffer(
      *
      * 返回**新变连续的字节数**，调用方据此决定是否立刻发 ACK。
      */
-    fun receive(seq: Int, data: ByteArray, offset: Int, length: Int): Int {
+    fun receive(seq: Int, data: ByteArray, offset: Int, length: Int, now: Long = 0): Int {
         if (length <= 0) return 0
-        val end = seq + length
-
-        // 整段都收过了：重复段或过期段，丢掉。
         val known = rcvNxt
-        if (Seq.atOrBefore(end, known)) return 0
-
-        // 剪掉已经收过的前缀。
-        val skip = if (Seq.before(seq, known)) Seq.minus(known, seq) else 0
-        if (skip >= length) return 0
-        val fresh = length - skip
-        val freshSeq = seq + skip
-
-        // 缓存不够就先丢掉这一段，让对端重传（比让缓冲无限增长安全）。
-        if (bufferedBytes() + fresh > capacity) {
+        val start = Seq.minus(seq, delivered)
+        val end = start.toLong() + length
+        if (end <= Seq.minus(known, delivered)) return 0
+        if (end > capacity) {
             overflowed = true
             return 0
         }
 
-        val copy = ByteArray(fresh)
-        System.arraycopy(data, offset + skip, copy, 0, fresh)
-        insert(Segment(freshSeq, copy))
-        // 推进量 = 新的 rcvNxt 减旧的。
+        val freshStart = maxOf(start, Seq.minus(known, delivered))
+        val freshEnd = end.toInt()
+        val freshSeq = delivered + freshStart
+        val endSeq = delivered + freshEnd
+
+        // 只取与新段相交或相邻的区间。计算新增字节时扣掉全部重叠。
+        var first = 0
+        while (first < segments.size && Seq.before(segments[first].end, freshSeq)) first++
+        var last = first
+        var added = freshEnd - freshStart
+        var receivedAt = now
+        while (last < segments.size && Seq.atOrBefore(segments[last].seq, endSeq)) {
+            val existing = segments[last++]
+            val overlap = Seq.minus(Seq.min(endSeq, existing.end), Seq.max(freshSeq, existing.seq))
+            added -= maxOf(0, overlap)
+            receivedAt = minOf(receivedAt, existing.receivedAt)
+        }
+        if (added == 0) return 0
+
+        val contiguous = Seq.minus(known, delivered)
+        val outOfOrderCount = segments.size - if (contiguous > 0) 1 else 0
+        if (freshSeq != known &&
+            (outOfOrderCount - (last - first) + 1 > MAX_OUT_OF_ORDER_SEGMENTS ||
+                bufferedBytes() - contiguous + added > capacity / 2)
+        ) {
+            overflowed = true
+            return 0
+        }
+
+        val mergedStart = if (first < last) Seq.min(freshSeq, segments[first].seq) else freshSeq
+        val mergedEnd = if (first < last) Seq.max(endSeq, segments[last - 1].end) else endSeq
+        val merged = ByteArray(Seq.minus(mergedEnd, mergedStart))
+        var cursor = freshSeq
+        for (index in first until last) {
+            val existing = segments[index]
+            val gapEnd = Seq.min(existing.seq, endSeq)
+            if (Seq.before(cursor, gapEnd)) {
+                System.arraycopy(data, offset + Seq.minus(cursor, seq), merged,
+                    Seq.minus(cursor, mergedStart), Seq.minus(gapEnd, cursor))
+            }
+            System.arraycopy(existing.data, 0, merged, Seq.minus(existing.seq, mergedStart), existing.length)
+            cursor = Seq.max(cursor, existing.end)
+        }
+        if (Seq.before(cursor, endSeq)) {
+            System.arraycopy(data, offset + Seq.minus(cursor, seq), merged,
+                Seq.minus(cursor, mergedStart), Seq.minus(endSeq, cursor))
+        }
+        segments.subList(first, last).clear()
+        segments.add(first, Segment(mergedStart, merged, receivedAt))
         return Seq.minus(rcvNxt, known)
+    }
+
+    /** 只淘汰尚未累计确认的乱序数据。 */
+    fun expireOutOfOrder(now: Long) {
+        val known = rcvNxt
+        segments.removeAll { Seq.after(it.seq, known) && now - it.receivedAt >= OUT_OF_ORDER_TIMEOUT_MILLIS }
     }
 
     /**
@@ -127,44 +162,10 @@ class ReceiveBuffer(
                 // 只取走一部分：把剩下的裁成新段放回表头。
                 val rest = ByteArray(available - count)
                 System.arraycopy(first.data, skip + count, rest, 0, rest.size)
-                segments[0] = Segment(delivered, rest)
+                segments[0] = Segment(delivered, rest, first.receivedAt)
             }
         }
         return written
-    }
-
-    /** 插入一段，保持排序且互不重叠（先到先得，后到的重叠部分被裁掉）。 */
-    private fun insert(segment: Segment) {
-        var index = 0
-        while (index < segments.size && Seq.before(segments[index].seq, segment.seq)) index++
-        segments.add(index, segment)
-        normalize()
-    }
-
-    /** 裁掉重叠：保留序号靠前的那一段，后面的只留不重叠的尾巴。 */
-    private fun normalize() {
-        if (segments.size <= 1) return
-        // sortWith 要求「a 排在 b 前面时返回负数」。Seq.diff(a, b) = b - a，正数表示 b 更晚，
-        // 所以要让 a 排前面（a 更早）时它返回的正是负数——直接用 diff(a, b) 是对的。
-        segments.sortWith { a, b -> Seq.diff(b.seq, a.seq) }
-        var i = 0
-        while (i < segments.size - 1) {
-            val current = segments[i]
-            val next = segments[i + 1]
-            when {
-                // 后一段完全被前一段覆盖。
-                !Seq.after(next.end, current.end) -> segments.removeAt(i + 1)
-                // 后一段和前一段有重叠：裁掉重叠的前缀。
-                Seq.before(next.seq, current.end) -> {
-                    val skip = Seq.minus(current.end, next.seq)
-                    val rest = ByteArray(next.length - skip)
-                    System.arraycopy(next.data, skip, rest, 0, rest.size)
-                    segments[i + 1] = Segment(current.end, rest)
-                    i++
-                }
-                else -> i++
-            }
-        }
     }
 
     /** 清空。 */
@@ -178,6 +179,9 @@ class ReceiveBuffer(
             "${segments.size} 段 ${bufferedBytes()} 字节)"
 
     companion object {
+        private const val MAX_OUT_OF_ORDER_SEGMENTS = 64
+        private const val OUT_OF_ORDER_TIMEOUT_MILLIS = 30_000L
+
         /** 默认缓存上限：64KB，够覆盖常见的乱序深度。 */
         const val DEFAULT_CAPACITY = 64 * 1024
     }

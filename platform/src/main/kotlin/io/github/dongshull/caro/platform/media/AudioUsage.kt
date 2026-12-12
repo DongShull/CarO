@@ -28,7 +28,10 @@ enum class AudioUsage(val label: String) {
 const val CAR_NAVIGATION_CONTENT_TYPE = 6
 
 /** 播放器音轨用的属性，以及给日志看的说明（普通情况为空）。 */
-class TrackAttributes(val attributes: AudioAttributes, val note: String)
+class TrackAttributes(val attributes: AudioAttributes, val note: String) {
+    internal val usesCarNavigation: Boolean
+        get() = attributes.usage == AudioAttributes.USAGE_MEDIA && attributes.contentType == CAR_NAVIGATION_CONTENT_TYPE
+}
 
 /**
  * 播放器音轨用的属性。导航那一路先试车机扩展的导航属性（用途媒体 + 内容类型 [CAR_NAVIGATION_CONTENT_TYPE]），

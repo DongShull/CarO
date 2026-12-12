@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.platform.net.stack
 
+import io.github.dongshull.caro.core.common.MalformedMessageException
 import io.github.dongshull.caro.platform.net.InternetChecksum
 import io.github.dongshull.caro.platform.net.Ipv4
 import io.github.dongshull.caro.platform.net.putU16be
@@ -8,7 +9,6 @@ import io.github.dongshull.caro.platform.net.tcp.TcpHeader
 import io.github.dongshull.caro.platform.net.tcp.TcpState
 import io.github.dongshull.caro.platform.net.tcp.TcpTuple
 import io.github.dongshull.caro.platform.net.u16be
-import io.github.dongshull.caro.platform.net.u8
 import java.util.Random
 
 /**
@@ -42,6 +42,7 @@ class UserSpaceStack(
     /** 车机的 IPv4 地址（4 字节），例如 192.168.66.150。 */
     carAddress: ByteArray,
     private val options: Options = Options(),
+    prefixLength: Int = Ipv4.DEFAULT_WIRED_PREFIX_LENGTH,
 ) {
 
     class Options(
@@ -59,7 +60,7 @@ class UserSpaceStack(
 
     /** 监听中的端口。 */
     private class Listener(val port: Int, val backlog: Int) {
-        /** 已经完成握手、等上层接走的连接。 */
+        /** 半开连接及已经完成握手、等上层接走的连接。 */
         val pending = ArrayDeque<TcpConnection>()
     }
 
@@ -74,8 +75,8 @@ class UserSpaceStack(
         val payload: ByteArray,
     )
 
-    private val carAddressInt = TcpTuple.bytesToInt(carAddress, 0)
-    private val carAddressBytes = carAddress.copyOf()
+    private val carAddressInt = Ipv4.addressValue(carAddress, 0)
+    private val subnet = Ipv4.WiredSubnet(carAddressInt, prefixLength)
 
     /** 所有 TCP 连接，键是四元组。 */
     private val connections = LinkedHashMap<TcpTuple, TcpConnection>()
@@ -88,9 +89,11 @@ class UserSpaceStack(
 
     /** 收到但还没被上层取走的 UDP 数据报。 */
     private val inboundDatagrams = ArrayList<Datagram>()
+    private var inboundDatagramBytes = 0
 
     /** 待发出的 IPv4 包（已含 IP 头，还没加以太网头）。 */
     private val outboundPackets = ArrayList<ByteArray>()
+    private var outboundPacketBytes = 0
 
     /** 已经建立、等上层接走的连接（服务端被动打开完成的）。 */
     private val acceptQueue = ArrayList<TcpConnection>()
@@ -98,11 +101,11 @@ class UserSpaceStack(
     /** 随机数发生器，用来产生初始序号（ISS）。 */
     private val random = Random()
 
-    /** 上一条连接被关闭时，上层需要知道的四元组。 */
-    private val closedTuples = ArrayList<TcpTuple>()
+    /** 同一四元组只保留最近一次关闭通知。 */
+    private val closeReasons = LinkedHashMap<TcpTuple, String>()
 
-    /** 已关闭连接的原因，和 [closedTuples] 一一对应；[takeClosedConnections] 取走后清掉。 */
-    private val closeReasons = HashMap<TcpTuple, String>()
+    private var resetBudgetStartedAt = 0L
+    private var resetsInBudget = 0
 
     /** 自动分配临时端口的游标。 */
     private var ephemeralPort = 49152
@@ -175,13 +178,19 @@ class UserSpaceStack(
     }
 
     /** 取走一个已经完成握手的入向连接（没有时返回 null）。 */
-    fun acceptTcp(): TcpConnection? = if (acceptQueue.isEmpty()) null else acceptQueue.removeAt(0)
+    fun acceptTcp(): TcpConnection? {
+        if (acceptQueue.isEmpty()) return null
+        val connection = acceptQueue.removeAt(0)
+        listeners[connection.tuple.localPort]?.pending?.remove(connection)
+        return connection
+    }
 
     /** 取走收到的 UDP 数据报。 */
     fun takeDatagrams(): List<Datagram> {
         if (inboundDatagrams.isEmpty()) return emptyList()
         val copy = ArrayList(inboundDatagrams)
         inboundDatagrams.clear()
+        inboundDatagramBytes = 0
         return copy
     }
 
@@ -190,6 +199,7 @@ class UserSpaceStack(
         if (outboundPackets.isEmpty()) return emptyList()
         val copy = ArrayList(outboundPackets)
         outboundPackets.clear()
+        outboundPacketBytes = 0
         return copy
     }
 
@@ -203,12 +213,9 @@ class UserSpaceStack(
      * 只记「关了一条」等于没记。
      */
     fun takeClosedConnections(): List<ClosedConnection> {
-        if (closedTuples.isEmpty()) return emptyList()
-        val copy = ArrayList<ClosedConnection>(closedTuples.size)
-        for (tuple in closedTuples) {
-            copy.add(ClosedConnection(tuple, closeReasons.remove(tuple) ?: "原因未知"))
-        }
-        closedTuples.clear()
+        if (closeReasons.isEmpty()) return emptyList()
+        val copy = closeReasons.map { (tuple, reason) -> ClosedConnection(tuple, reason) }
+        closeReasons.clear()
         return copy
     }
 
@@ -226,20 +233,30 @@ class UserSpaceStack(
     /**
      * 处理一个从手机收到的 IPv4 包。`packet[offset, offset+length)` 是完整的 IPv4 包。
      *
-     * 调用方（[EthernetEndpoint]）已经确认目的地址是本机、包完整、校验和正确。
+     * 直接调用时也检查包边界、分片和链路地址。
      */
     fun onIpv4Packet(packet: ByteArray, offset: Int, length: Int, nowMillis: Long) {
+        if (offset < 0 || length < Ipv4.MIN_HEADER_LENGTH || offset > packet.size - length) return
+        val totalLength = try {
+            Ipv4.checkedTotalLength(packet, offset, length)
+        } catch (e: MalformedMessageException) {
+            return
+        }
+        if (Ipv4.isFragment(packet, offset) || Ipv4.addressValue(packet, Ipv4.destinationAt(offset)) != carAddressInt) return
+        val sourceAddress = Ipv4.addressValue(packet, Ipv4.sourceAt(offset))
+        if (!subnet.containsPeer(sourceAddress)) return
+
         when (Ipv4.protocol(packet, offset)) {
-            Ipv4.PROTOCOL_TCP -> onTcpSegment(packet, offset, length, nowMillis)
-            Ipv4.PROTOCOL_UDP -> onUdpDatagram(packet, offset, length)
+            Ipv4.PROTOCOL_TCP -> onTcpSegment(packet, offset, totalLength, sourceAddress, nowMillis)
+            Ipv4.PROTOCOL_UDP -> onUdpDatagram(packet, offset, totalLength, sourceAddress)
             else -> Unit // ICMP 等不需要处理。
         }
     }
 
-    private fun onTcpSegment(packet: ByteArray, ipOffset: Int, ipLength: Int, now: Long) {
+    private fun onTcpSegment(packet: ByteArray, ipOffset: Int, ipLength: Int, sourceAddress: Int, now: Long) {
         val headerLength = Ipv4.headerLength(packet, ipOffset)
         val segmentOffset = ipOffset + headerLength
-        val segmentLength = Ipv4.totalLength(packet, ipOffset) - headerLength
+        val segmentLength = ipLength - headerLength
         if (segmentLength < TcpHeader.MIN_HEADER_LENGTH) return
 
         // 校验和不对的段直接丢（可能被篡改或传输损坏）。
@@ -247,66 +264,71 @@ class UserSpaceStack(
         if (!tcpChecksumValid(packet, ipOffset, segmentOffset, segmentLength)) return
 
         val header = TcpHeader.parse(packet, segmentOffset, segmentLength) ?: return
-        val sourceAddress = TcpTuple.bytesToInt(packet, Ipv4.sourceAt(ipOffset))
-        val destinationAddress = TcpTuple.bytesToInt(packet, Ipv4.destinationAt(ipOffset))
-        val tuple = TcpTuple(destinationAddress, header.destinationPort, sourceAddress, header.sourcePort)
+        if (header.sourcePort == 0 || header.destinationPort == 0) return
+        val tuple = TcpTuple(carAddressInt, header.destinationPort, sourceAddress, header.sourcePort)
 
         val existing = connections[tuple]
         if (existing != null) {
             if (!existing.onSegment(packet, segmentOffset, segmentLength, now)) {
-                connections.remove(tuple)
-                closedTuples.add(tuple)
-                closeReasons[tuple] = existing.endReason
+                removeConnection(existing)
             }
             flushConnection(existing, now)
             return
         }
 
+        if (header.rst) return
+        val payloadLength = segmentLength - header.headerLength
+
         // 没有这条连接：可能是新连接（SYN），也可能是对已关闭连接的重传。
         val listener = listeners[header.destinationPort]
         if (listener == null) {
             // 没有监听：回 RST 让对面别再等。
-            sendReset(tuple, header, now)
+            sendReset(tuple, header, payloadLength, now)
             return
         }
         if (!header.syn || header.ackFlag) {
             // 不是 SYN：没有对应连接，回 RST。
-            sendReset(tuple, header, now)
+            sendReset(tuple, header, payloadLength, now)
             return
         }
-        if (listener.pending.size >= listener.backlog) return // 积压满了，丢弃（对方会重试）。
+        if (connections.size >= options.maxConnections || listener.pending.size >= listener.backlog) return
 
         // 新连接：建状态机，喂这个 SYN。
         val connection = TcpConnection(tuple, random.nextInt(), connectionOptions())
         connection.listen()
         connections[tuple] = connection
         if (!connection.onSegment(packet, segmentOffset, segmentLength, now)) {
-            connections.remove(tuple)
-            closedTuples.add(tuple)
-            closeReasons[tuple] = connection.endReason
+            removeConnection(connection)
             return
         }
+        listener.pending.add(connection)
         flushConnection(connection, now)
     }
 
-    private fun onUdpDatagram(packet: ByteArray, ipOffset: Int, ipLength: Int) {
+    private fun onUdpDatagram(packet: ByteArray, ipOffset: Int, ipLength: Int, sourceAddress: Int) {
         val headerLength = Ipv4.headerLength(packet, ipOffset)
         val offset = ipOffset + headerLength
-        val total = Ipv4.totalLength(packet, ipOffset) - headerLength
+        val total = ipLength - headerLength
         if (total < 8) return
         if (!udpChecksumValid(packet, ipOffset, offset, total)) return
 
         val sourcePort = packet.u16be(offset)
         val destinationPort = packet.u16be(offset + 2)
+        if (sourcePort == 0 || destinationPort == 0) return
         val udpLength = packet.u16be(offset + 4)
         if (udpLength < 8 || udpLength > total) return
         if (!udpBindings.containsKey(destinationPort)) return
 
-        val payload = ByteArray(udpLength - 8)
+        val payloadLength = udpLength - 8
+        if (inboundDatagrams.size >= MAX_INBOUND_DATAGRAMS ||
+            payloadLength > MAX_INBOUND_DATAGRAM_BYTES - inboundDatagramBytes
+        ) return
+        val payload = ByteArray(payloadLength)
+        inboundDatagramBytes += payloadLength
         System.arraycopy(packet, offset + 8, payload, 0, payload.size)
         inboundDatagrams.add(
             Datagram(
-                sourceAddress = TcpTuple.bytesToInt(packet, Ipv4.sourceAt(ipOffset)),
+                sourceAddress = sourceAddress,
                 sourcePort = sourcePort,
                 destinationPort = destinationPort,
                 payload = payload,
@@ -324,8 +346,8 @@ class UserSpaceStack(
             return
         }
         for (segment in segments) {
-            val packet = buildTcpPacket(connection.tuple, segment)
-            if (packet != null) outboundPackets.add(packet)
+            if (segment.flags and TcpHeader.FLAG_RST != 0 && !allowReset(now)) continue
+            enqueueTcpPacket(connection.tuple, segment)
         }
         maybeAccept(connection)
     }
@@ -333,19 +355,30 @@ class UserSpaceStack(
     /** 连接刚完成握手就交给上层的 accept 队列。 */
     private fun maybeAccept(connection: TcpConnection) {
         if (connection.state != TcpState.ESTABLISHED) return
-        if (acceptQueue.contains(connection)) return
+        if (connection.queuedForAccept) return
         // 只把被动打开（监听侧）的连接交给 accept；主动连接的由调用方自己持有。
-        val listener = listeners[connection.tuple.localPort] ?: return
+        if (connection.tuple.localPort !in listeners) return
         if (!connection.listenedPassively) return
+        connection.queuedForAccept = true
         acceptQueue.add(connection)
-        listener.pending.add(connection)
     }
 
-    /** 构造一个完整的 IPv4+TCP 包。 */
-    private fun buildTcpPacket(tuple: TcpTuple, segment: TcpConnection.OutgoingSegment): ByteArray? {
+    /** 超出预算时丢弃新包，TCP 未确认数据由发送缓冲负责重传。 */
+    private fun canQueuePacket(length: Int): Boolean =
+        outboundPackets.size < MAX_OUTBOUND_PACKETS && length <= MAX_OUTBOUND_PACKET_BYTES - outboundPacketBytes
+
+    private fun queuePacket(packet: ByteArray) {
+        outboundPackets.add(packet)
+        outboundPacketBytes += packet.size
+    }
+
+    /** 构造并排队一个完整的 IPv4+TCP 包。 */
+    private fun enqueueTcpPacket(tuple: TcpTuple, segment: TcpConnection.OutgoingSegment) {
         val headerLength = if (segment.flags and TcpHeader.FLAG_SYN != 0) 28 else 20
         val totalLength = headerLength + segment.payloadLength
-        val packet = ByteArray(Ipv4.MIN_HEADER_LENGTH + totalLength)
+        val packetLength = Ipv4.MIN_HEADER_LENGTH + totalLength
+        if (!canQueuePacket(packetLength)) return
+        val packet = ByteArray(packetLength)
         // IPv4 的总长度字段是「头 + 载荷」，不是只有载荷。
         writeIpv4Header(
             packet, 0, Ipv4.MIN_HEADER_LENGTH + totalLength,
@@ -369,40 +402,48 @@ class UserSpaceStack(
         }
         // 算 TCP 校验和。
         packet.putU16be(tcpOffset + 16, InternetChecksum.transport(packet, 0))
-        return packet
+        queuePacket(packet)
     }
 
     /** 这条连接该通告的接收窗口。 */
     private fun receiveWindowFor(tuple: TcpTuple): Int {
-        val connection = connections[tuple] ?: return options.receiveBufferBytes
-        // 通告剩余空间：缓冲总大小减去已收到未取走的数据。
-        val used = connection.bufferedForWindow()
-        return (options.receiveBufferBytes - used).coerceIn(0, 65535)
+        return connections[tuple]?.receiveWindow() ?: options.receiveBufferBytes.coerceIn(0, 65535)
+    }
+
+    private fun allowReset(now: Long): Boolean {
+        if (resetsInBudget == 0 || now - resetBudgetStartedAt >= RESET_BUDGET_MILLIS) {
+            resetBudgetStartedAt = now
+            resetsInBudget = 0
+        }
+        if (resetsInBudget >= MAX_RESETS_PER_BUDGET) return false
+        resetsInBudget++
+        return true
     }
 
     /** 发一个 RST。 */
-    private fun sendReset(tuple: TcpTuple, header: TcpHeader, now: Long) {
-        val packet = if (header.ackFlag) {
-            buildTcpPacket(tuple, TcpConnection.OutgoingSegment(header.ack, 0, TcpHeader.FLAG_RST, EMPTY, 0))
+    private fun sendReset(tuple: TcpTuple, header: TcpHeader, payloadLength: Int, now: Long) {
+        if (header.rst || !allowReset(now)) return
+        val segment = if (header.ackFlag) {
+            TcpConnection.OutgoingSegment(header.ack, 0, TcpHeader.FLAG_RST, EMPTY, 0)
         } else {
-            buildTcpPacket(
-                tuple,
-                TcpConnection.OutgoingSegment(
-                    0,
-                    header.seq + header.payloadLengthForReset(),
-                    TcpHeader.FLAG_RST or TcpHeader.FLAG_ACK,
-                    EMPTY,
-                    0,
-                ),
+            TcpConnection.OutgoingSegment(
+                0,
+                header.seq + payloadLength + header.sequenceLength,
+                TcpHeader.FLAG_RST or TcpHeader.FLAG_ACK,
+                EMPTY,
+                0,
             )
         }
-        if (packet != null) outboundPackets.add(packet)
+        enqueueTcpPacket(tuple, segment)
     }
 
     /** 经一条已绑定的 UDP 端口发数据报。 */
     fun sendUdp(destinationAddress: Int, destinationPort: Int, sourcePort: Int, payload: ByteArray) {
+        if (payload.size > 65535 - Ipv4.MIN_HEADER_LENGTH - 8) return
         val total = 8 + payload.size
-        val packet = ByteArray(Ipv4.MIN_HEADER_LENGTH + total)
+        val packetLength = Ipv4.MIN_HEADER_LENGTH + total
+        if (!canQueuePacket(packetLength)) return
+        val packet = ByteArray(packetLength)
         writeIpv4Header(packet, 0, Ipv4.MIN_HEADER_LENGTH + total, Ipv4.PROTOCOL_UDP, carAddressInt, destinationAddress)
         val offset = Ipv4.MIN_HEADER_LENGTH
         packet.putU16be(offset, sourcePort)
@@ -411,7 +452,7 @@ class UserSpaceStack(
         packet.putU16be(offset + 6, 0)
         System.arraycopy(payload, 0, packet, offset + 8, payload.size)
         packet.putU16be(offset + 6, InternetChecksum.transport(packet, 0))
-        outboundPackets.add(packet)
+        queuePacket(packet)
     }
 
     /** 写 IPv4 头（20 字节，无选项）并算头校验和。 */
@@ -439,19 +480,25 @@ class UserSpaceStack(
     /** 定时推进：超时重传、TIME_WAIT 到期。 */
     fun onTick(nowMillis: Long) {
         if (connections.isEmpty()) return
-        val dead = ArrayList<TcpTuple>()
-        for ((tuple, connection) in connections) {
+        val dead = ArrayList<TcpConnection>()
+        for (connection in connections.values) {
             if (!connection.onTimeout(nowMillis)) {
-                dead.add(tuple)
-                closeReasons[tuple] = connection.endReason
+                dead.add(connection)
             } else {
                 flushConnection(connection, nowMillis)
             }
         }
-        for (tuple in dead) {
-            connections.remove(tuple)
-            closedTuples.add(tuple)
-        }
+        for (connection in dead) removeConnection(connection)
+    }
+
+    private fun removeConnection(connection: TcpConnection) {
+        val tuple = connection.tuple
+        connections.remove(tuple)
+        listeners[tuple.localPort]?.pending?.remove(connection)
+        acceptQueue.remove(connection)
+        closeReasons.remove(tuple)
+        if (closeReasons.size >= MAX_CLOSED_NOTIFICATIONS) closeReasons.remove(closeReasons.keys.first())
+        closeReasons[tuple] = connection.endReason
     }
 
     // ------------------------------------------------------------------ 工具
@@ -514,9 +561,13 @@ class UserSpaceStack(
     }
 
     companion object {
+        private const val MAX_INBOUND_DATAGRAMS = 256
+        private const val MAX_INBOUND_DATAGRAM_BYTES = 512 * 1024
+        private const val MAX_OUTBOUND_PACKETS = 1024
+        private const val MAX_OUTBOUND_PACKET_BYTES = 2 * 1024 * 1024
+        private const val MAX_CLOSED_NOTIFICATIONS = 256
+        private const val MAX_RESETS_PER_BUDGET = 32
+        private const val RESET_BUDGET_MILLIS = 1_000L
         private val EMPTY = ByteArray(0)
     }
 }
-
-/** RST 时用的 payload 长度（这里恒为 0，保留以便表达意图）。 */
-private fun TcpHeader.payloadLengthForReset(): Int = 0

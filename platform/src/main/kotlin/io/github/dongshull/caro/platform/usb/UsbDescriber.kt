@@ -29,26 +29,10 @@ object UsbDescriber {
         return UsbDeviceDescription(device.vendorId, device.productId, device.deviceClass, interfaces)
     }
 
-    /** 这台设备从有线投屏的角度看处于哪种状态，给界面显示用。不分配接口/端点描述列表。 */
-    fun phoneMode(device: UsbDevice): PhoneUsbMode {
-        if (!HuaweiPhone.isHuaweiVendor(device.vendorId)) return PhoneUsbMode.NOT_A_PHONE
-        var hasNcmControl = false
-        var hasCdcData = false
-        for (i in 0 until device.interfaceCount) {
-            val iface = device.getInterface(i)
-            val cls = iface.interfaceClass
-            if (cls == HuaweiPhone.CLASS_COMM && iface.interfaceSubclass == HuaweiPhone.SUBCLASS_NCM) {
-                hasNcmControl = true
-            } else if (cls == HuaweiPhone.CLASS_CDC_DATA) {
-                hasCdcData = true
-            }
-            if (hasNcmControl && hasCdcData) return PhoneUsbMode.NCM
-        }
-        val productId = device.productId
-        if (productId in HuaweiPhone.NORMAL_PRODUCT_IDS) return PhoneUsbMode.NORMAL
-        if (productId == HuaweiPhone.PRODUCT_USB_DEBUGGING) return PhoneUsbMode.USB_DEBUGGING
-        return PhoneUsbMode.UNSUPPORTED
-    }
+    /** 这台设备从有线投屏的角度看处于哪种状态。 */
+    fun phoneMode(device: UsbDevice): PhoneUsbMode = phoneMode(describe(device))
+
+    internal fun phoneMode(device: UsbDeviceDescription): PhoneUsbMode = HuaweiPhone.classify(device)
 
     /** 日志用的简短描述：厂商号、产品号、接口类别。不含序列号等设备标识。 */
     fun summary(device: UsbDevice): String {

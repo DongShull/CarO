@@ -5,6 +5,7 @@ import io.github.dongshull.caro.platform.net.TestFrames.PHONE_IP
 import io.github.dongshull.caro.platform.net.TestFrames.PHONE_MAC
 import org.junit.After
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertContentEquals
@@ -180,6 +181,22 @@ class NcmDataPathTest {
     }
 
     @Test
+    fun receiveWatchdogIgnoresMalformedBlocksAndRefreshesOnValidTraffic() {
+        val beforeStart = System.nanoTime()
+        path.start()
+        val afterStart = System.nanoTime()
+        port.incoming.add(ByteArray(64) { 0x5A })
+        waitUntil { path.stats().malformedNtb == 1L }
+        val timeoutNs = TimeUnit.MILLISECONDS.toNanos(timing.receiveIdleTimeoutMs)
+        assertFalse(path.isReceiveStalled(beforeStart + timeoutNs - 1))
+        assertTrue(path.isReceiveStalled(afterStart + timeoutNs))
+
+        port.incoming.add(ntbOf(TestFrames.arpRequest(PHONE_MAC, PHONE_IP, CAR_IP)))
+        port.sent.next()
+        waitUntil { !path.isReceiveStalled(afterStart + timeoutNs) }
+    }
+
+    @Test
     fun reportsWhenPhoneAsksForAnotherAddress() {
         path.start()
         port.incoming.add(ntbOf(TestFrames.arpRequest(PHONE_MAC, PHONE_IP, TestFrames.OTHER_IP)))
@@ -219,6 +236,43 @@ class NcmDataPathTest {
     }
 
     @Test
+    fun reclaimRecoversUsbReads() {
+        port.broken = true
+        val recoverable = object : NtbPort by port, NtbPortError {
+            override val lastError = "USB 接口被占用"
+
+            override fun reclaim(): Boolean {
+                port.broken = false
+                return true
+            }
+        }
+        path = NcmDataPath(recoverable, tunnel, EthernetEndpoint(CAR_IP), events, timing)
+        path.start()
+        port.incoming.add(ntbOf(TestFrames.arpRequest(PHONE_MAC, PHONE_IP, CAR_IP)))
+        port.sent.next()
+        assertTrue(events.milestones.contains(NcmDataPath.Milestone.USB_INTERFACE_RECLAIMED))
+        assertNull(events.linkDown.poll())
+    }
+
+    @Test
+    fun repeatedReadFailuresExhaustReclaimBudgetEvenAfterSuccessfulClaims() {
+        port.broken = true
+        var attempts = 0
+        val recoverable = object : NtbPort by port, NtbPortError {
+            override val lastError = "USB 读失败"
+
+            override fun reclaim(): Boolean {
+                attempts++
+                return true
+            }
+        }
+        path = NcmDataPath(recoverable, tunnel, EthernetEndpoint(CAR_IP), events, timing)
+        path.start()
+        assertEquals(NcmDataPath.LinkDown.USB_LINK_LOST, events.linkDown.next())
+        assertEquals(3, attempts)
+    }
+
+    @Test
     fun closedTunnelBringsTheLinkDown() {
         path.start()
         tunnel.closedByPeer = true
@@ -242,6 +296,30 @@ class NcmDataPathTest {
     }
 
     @Test
+    fun stopCanBeRetriedAfterUsbReadUnblocks() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val blockingPort = object : NtbPort by port {
+            override fun receive(buffer: ByteArray, timeoutMs: Int): Int {
+                entered.countDown()
+                release.await()
+                return 0
+            }
+        }
+        path = NcmDataPath(blockingPort, tunnel, EthernetEndpoint(CAR_IP), events,
+            NcmDataPath.Timing(joinTimeoutMs = 50))
+        path.start()
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertFalse(path.stop())
+        } finally {
+            release.countDown()
+        }
+        waitUntil { path.stop() }
+        assertNull(events.linkDown.poll())
+    }
+
+    @Test
     fun linkDownListenerMayCallStop() {
         val selfStopping = object : NcmDataPath.Listener {
             lateinit var target: NcmDataPath
@@ -255,7 +333,8 @@ class NcmDataPathTest {
         path.start()
         port.broken = true
         // 在搬运线程上调 stop：不等自己，只等另一个线程。
-        assertTrue(selfStopping.stopped.next())
+        assertFalse(selfStopping.stopped.next())
+        assertTrue(path.stop())
     }
 
     @Test

@@ -10,6 +10,7 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Message
 import android.os.SystemClock
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.net.EthernetEndpoint
@@ -43,7 +44,7 @@ class WiredSession(
 ) {
 
     interface Callback {
-        /** 状态变化。在会话工作线程上依次调用，不要做耗时操作；更新界面请自己切到主线程。 */
+        /** 状态变化。通常在会话工作线程上调用；线程无法启动时由 start 的调用线程通知。 */
         fun onStateChanged(state: WiredState)
 
         /**
@@ -98,24 +99,40 @@ class WiredSession(
     private var onGranted: ((UsbDevice) -> Unit)? = null
     private var carInfoSent = false
 
-    /** 发 carInfo 时已经存在的 USB 网卡设备，不是这次切过来的，不去碰。 */
-    private var staleNcm: Set<String> = emptySet()
+    private var ncmSwitch: NcmSwitch? = null
     private var receiverRegistered = false
     private var vpnTunnel: VpnTunnel? = null
     private var usbLink: NcmUsbLink? = null
     private var dataPath: NcmDataPath? = null
 
     /** 开始会话，立即返回。只能调一次。 */
+    @Synchronized
     fun start() {
         check(started.compareAndSet(false, true)) { "会话只能启动一次" }
-        val worker = HandlerThread("CarO-Wired").also { it.start() }
-        thread = worker
-        val h = Handler(worker.looper)
-        handler = h
-        h.post { begin() }
+        try {
+            val worker = HandlerThread("CarO-Wired")
+            thread = worker
+            worker.start()
+            val h = object : Handler(checkNotNull(worker.looper)) {
+                override fun dispatchMessage(msg: Message) {
+                    try {
+                        super.dispatchMessage(msg)
+                    } catch (e: Exception) {
+                        failSession(e)
+                    }
+                }
+            }
+            handler = h
+            check(h.post { begin() }) { "会话线程已退出" }
+        } catch (e: Exception) {
+            failSession(e)
+        } catch (e: OutOfMemoryError) {
+            failSession(e)
+        }
     }
 
     /** 结束会话，立即返回；收尾完成后状态变为 [WiredState.Ended]。可在任意线程、重复调用。 */
+    @Synchronized
     fun stop() {
         stopRequested = true
         handler?.post { end(WiredEndReason.STOPPED) }
@@ -124,6 +141,7 @@ class WiredSession(
     // ---------------------------------------------------------------- 阶段推进
 
     private fun begin() {
+        if (phase != Phase.IDLE) return
         if (!ACTIVE.compareAndSet(null, this)) return end(WiredEndReason.BUSY)
         if (stopRequested) return end(WiredEndReason.STOPPED)
         val usb = app.getSystemService(Context.USB_SERVICE) as? UsbManager
@@ -158,6 +176,9 @@ class WiredSession(
      * 按当前设备列表推进。插拔广播之外每秒也查一次：有的车机系统不发插入广播，或者广播在注册之前就发过了。
      */
     private fun scanDevices() {
+        if (phase == Phase.CONNECTED && dataPath?.isReceiveStalled() == true) {
+            return end(WiredEndReason.LINK_LOST, "长时间未收到有效 NTB")
+        }
         val usb = usbManager ?: return
         val deviceMap = try {
             usb.deviceList
@@ -190,20 +211,21 @@ class WiredSession(
                     }
                 }
             }
-            Phase.PERMISSION_PHONE ->
-                if (target == null || !deviceMap.containsKey(target)) backToWaitPhone("授权前手机被拔掉")
-            Phase.WAIT_NCM -> {
-                var found: UsbDevice? = null
-                for (device in deviceMap.values) {
-                    if (device.deviceName !in staleNcm && UsbDescriber.phoneMode(device) == PhoneUsbMode.NCM) {
-                        found = device
-                        break
-                    }
-                }
-                if (found != null) onNcmDevice(found)
+            Phase.PERMISSION_PHONE -> {
+                val device = deviceMap[target]
+                if (device == null) backToWaitPhone("授权前手机被拔掉")
+                else pollPermission(usb, device)
             }
-            Phase.PERMISSION_NCM, Phase.CONNECTED ->
-                if (target == null || !deviceMap.containsKey(target)) end(WiredEndReason.PHONE_UNPLUGGED)
+            Phase.WAIT_NCM -> {
+                val path = ncmSwitch?.candidate(deviceMap.mapValues { UsbDescriber.describe(it.value) },
+                    SystemClock.uptimeMillis()) ?: return
+                deviceMap[path]?.let { onNcmDevice(it) }
+            }
+            Phase.PERMISSION_NCM, Phase.CONNECTED -> {
+                val device = deviceMap[target]
+                if (device == null) end(WiredEndReason.PHONE_UNPLUGGED)
+                else if (phase == Phase.PERMISSION_NCM) pollPermission(usb, device)
+            }
             Phase.IDLE, Phase.ENDED -> Unit
         }
     }
@@ -227,7 +249,12 @@ class WiredSession(
     private fun sendCarInfo(device: UsbDevice) {
         val usb = usbManager ?: return
         setState(WiredState.SendingCarInfo)
-        staleNcm = ncmDeviceNames(usb)
+        ncmSwitch = NcmSwitch(
+            device.deviceName,
+            UsbDescriber.describe(device),
+            usb.deviceList.mapValues { UsbDescriber.describe(it.value) },
+            FAST_POLL_INTERVAL_MS,
+        )
         val expected = config.carInfo.size
         var result = 0
         for (attempt in 1..CAR_INFO_ATTEMPTS) {
@@ -304,7 +331,7 @@ class WiredSession(
         if (tunnel == null) {
             return openUserStack(link)
         }
-        val endpoint = EthernetEndpoint(config.carAddress.address, config.carMac)
+        val endpoint = EthernetEndpoint(config.carAddress.address, config.carMac, config.prefixLength)
         val path = NcmDataPath(link, tunnel.tunnel, endpoint, dataPathListener)
         dataPath = path
         val network = WiredNetwork(config.carAddress, config.prefixLength, { endpoint.phoneAddress }, { path.stats() })
@@ -314,7 +341,11 @@ class WiredSession(
             return end(WiredEndReason.ERROR, "onNetworkReady 出错: ${e.javaClass.simpleName}: ${e.message}")
         }
         if (stopRequested) return end(WiredEndReason.STOPPED)
-        path.start()
+        try {
+            path.start()
+        } catch (e: OutOfMemoryError) {
+            return failSession(e)
+        }
         enterPhase(Phase.CONNECTED)
         log("开始收发")
         setState(WiredState.Connected(network))
@@ -323,7 +354,7 @@ class WiredSession(
 
     /** 用户态协议栈模式：不建 TUN、不碰内核网络栈，将 USB NCM 链路直接交由上层运行 TCP。 */
     private fun openUserStack(link: NtbPort) {
-        val endpoint = EthernetEndpoint(config.carAddress.address, config.carMac)
+        val endpoint = EthernetEndpoint(config.carAddress.address, config.carMac, config.prefixLength)
         val network = WiredNetwork(
             config.carAddress,
             config.prefixLength,
@@ -390,10 +421,17 @@ class WiredSession(
     private fun onPermissionResult(device: UsbDevice, granted: Boolean) {
         if (onGranted == null || device.deviceName != target) return
         val usb = usbManager ?: return
-        // 以系统记录的授权为准：安卓 13 以前动态注册的接收器对别的应用开放，广播里的「已授权」可能是伪造的。
-        when {
-            hasPermission(usb, device) -> permissionGranted(device)
-            !granted -> end(WiredEndReason.USB_PERMISSION_DENIED)
+        when (UsbCompat.permissionResult(Build.VERSION.SDK_INT, hasPermission(usb, device), granted)) {
+            UsbCompat.PermissionResult.GRANTED -> permissionGranted(device)
+            UsbCompat.PermissionResult.DENIED -> end(WiredEndReason.USB_PERMISSION_DENIED)
+            UsbCompat.PermissionResult.WAIT -> Unit
+        }
+    }
+
+    private fun pollPermission(usb: UsbManager, device: UsbDevice) {
+        // 安卓 13 前的授权广播可能来自其他应用。轮询系统授权，拒绝则由原有超时收尾。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && onGranted != null && hasPermission(usb, device)) {
+            permissionGranted(device)
         }
     }
 
@@ -413,23 +451,28 @@ class WiredSession(
             when (intent.action) {
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> scanDevices()
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> onDetached(device)
-                permissionAction ->
-                    onPermissionResult(device, intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
+                permissionAction -> {
+                    val granted = UsbCompat.permissionGrantedExtra(intent) ?: return
+                    onPermissionResult(device, granted)
+                }
             }
         }
     }
 
     private fun onDetached(device: UsbDevice) {
+        if (phase == Phase.WAIT_NCM) {
+            ncmSwitch?.detached(device.deviceName, UsbDescriber.describe(device))
+            scanDevices()
+            return
+        }
         if (device.deviceName != target) {
             if (phase == Phase.WAIT_PHONE) scanDevices()
             return
         }
         when (phase) {
             Phase.PERMISSION_PHONE -> backToWaitPhone("授权前手机被拔掉")
-            // 手机切成 USB 网卡时，普通状态的设备会先断开、约 1.5 秒后网卡设备出现（实测），这是预期的。
-            Phase.WAIT_NCM -> log("普通状态的手机已断开，等 USB 网卡出现")
             Phase.PERMISSION_NCM, Phase.CONNECTED -> end(WiredEndReason.PHONE_UNPLUGGED)
-            Phase.IDLE, Phase.WAIT_PHONE, Phase.ENDED -> Unit
+            Phase.IDLE, Phase.WAIT_PHONE, Phase.WAIT_NCM, Phase.ENDED -> Unit
         }
     }
 
@@ -458,32 +501,52 @@ class WiredSession(
             scanDevices()
             if (phase == Phase.ENDED) return
             val delay = if (phase == Phase.WAIT_NCM) FAST_POLL_INTERVAL_MS else POLL_INTERVAL_MS
+            // scanDevices 可能在轮询获得权限后进入 WAIT_NCM，并已排下一次轮询。
+            handler?.removeCallbacks(this)
             handler?.postDelayed(this, delay)
         }
     }
 
     // ---------------------------------------------------------------- 收尾
 
+    private fun failSession(error: Throwable) {
+        Log.e(TAG, "有线会话出错", error)
+        end(WiredEndReason.ERROR, "${error.javaClass.simpleName}: ${error.message}")
+    }
+
     private fun end(reason: WiredEndReason, detail: String? = null) {
         if (phase == Phase.ENDED) return
         enterPhase(Phase.ENDED)
         onGranted = null
         handler?.removeCallbacksAndMessages(null)
-        unregisterReceiver()
-        // 顺序要紧：先等搬运线程或用户态栈退出，再关 USB 连接和 TUN，最后解除 VPN 服务绑定。
-        dataPath?.let { if (!it.stop()) log("搬运线程没有按时退出") }
-        dataPath = null
-        if (config.networkMode == WiredSessionConfig.NetworkMode.USER_STACK) {
-            runCatching { callback.onUsbLinkClosing() }
+        runCatching { unregisterReceiver() }.onFailure { Log.e(TAG, "注销 USB 广播失败", it) }
+        finishEnd(reason, detail)
+    }
+
+    private fun finishEnd(reason: WiredEndReason, detail: String?) {
+        // 搬运线程可能还卡在 OEM 的 USB 调用里。保留资源和 ACTIVE，等退出后再关。
+        if (dataPath?.stop() == false) {
+            handler?.postDelayed({ finishEnd(reason, detail) }, CLEANUP_RETRY_MS)
+            return
         }
-        usbLink?.close()
-        usbLink = null
-        vpnTunnel?.close()
-        vpnTunnel = null
-        ACTIVE.compareAndSet(this, null)
-        log("会话结束：$reason${detail?.let { "（$it）" } ?: ""}")
-        setState(WiredState.Ended(reason, replugRequired = carInfoSent, detail = detail))
-        thread?.quitSafely()
+        dataPath = null
+        try {
+            if (config.networkMode == WiredSessionConfig.NetworkMode.USER_STACK && usbLink != null) {
+                runCatching { callback.onUsbLinkClosing() }.onFailure { Log.e(TAG, "停止用户态协议栈失败", it) }
+            }
+            runCatching { usbLink?.close() }.onFailure { Log.e(TAG, "关闭 USB 网卡失败", it) }
+            runCatching { vpnTunnel?.close() }.onFailure { Log.e(TAG, "关闭 VPN 隧道失败", it) }
+        } finally {
+            usbLink = null
+            vpnTunnel = null
+            ACTIVE.compareAndSet(this, null)
+            try {
+                log("会话结束：$reason${detail?.let { "（$it）" } ?: ""}")
+                setState(WiredState.Ended(reason, replugRequired = carInfoSent, detail = detail))
+            } finally {
+                thread?.quitSafely()
+            }
+        }
     }
 
     // ---------------------------------------------------------------- 工具
@@ -554,12 +617,6 @@ class WiredSession(
         false
     }
 
-    private fun ncmDeviceNames(usb: UsbManager): Set<String> = try {
-        usb.deviceList.values.filter { UsbDescriber.phoneMode(it) == PhoneUsbMode.NCM }.map { it.deviceName }.toSet()
-    } catch (e: RuntimeException) {
-        emptySet()
-    }
-
     private fun log(message: String) {
         Log.i(TAG, message)
     }
@@ -571,6 +628,7 @@ class WiredSession(
         const val GRACE_POLL_MS = 50L
         const val CAR_INFO_ATTEMPTS = 3
         const val CAR_INFO_RETRY_DELAY_MS = 300L
+        const val CLEANUP_RETRY_MS = 500L
         const val STATS_INTERVAL_MS = 10_000L
         const val TUN_MTU = 1500
 

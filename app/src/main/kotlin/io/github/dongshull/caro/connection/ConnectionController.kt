@@ -792,13 +792,14 @@ class ConnectionController(context: Context) {
                         current.session,
                         { event -> onProtocolEvent(current, event) },
                         link,
-                        CAR_ADDRESS.address,
+                        network.carAddress.address,
                         UsbSocketRunner.Options(
                             threadName = "CarO-UsbStack-${current.id}",
                             log = { Log.i(TAG_SESSION, "[${current.id}] 用户态栈: $it") },
                             onThreadStart = { ThreadBoost.boostNetworkThread(it) },
                             onTerminated = { post { onRunnerTerminated(current) } },
                         ),
+                        prefixLength = network.prefixLength,
                     ).also { current.usbRunner = it }
                 }
                 usbRunner.start()

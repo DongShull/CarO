@@ -258,6 +258,32 @@ class ReceiveBufferTest {
     }
 
     @Test
+    fun `重叠和相邻的乱序区间合并且旧字节优先`() {
+        val buffer = ReceiveBuffer(32)
+        buffer.reset(-3)
+        buffer.receive(-1, bytes(3, 4), 0, 2)
+        buffer.receive(-1, bytes(9, 9, 5), 0, 3)
+        buffer.receive(-2, bytes(2, 9), 0, 2)
+        assertEquals(5, buffer.receive(-3, bytes(1), 0, 1))
+        val out = ByteArray(5)
+        assertEquals(5, buffer.drain(out, 0, out.size))
+        assertTrue(out.contentEquals(bytes(1, 2, 3, 4, 5)))
+    }
+
+    @Test
+    fun `乱序段数和字节受限且过期区间可回收`() {
+        val buffer = ReceiveBuffer(512)
+        repeat(65) { buffer.receive(it * 2 + 1, bytes(1), 0, 1) }
+        assertEquals(64, buffer.bufferedBytes())
+        assertTrue(buffer.overflowed)
+        buffer.receive(0, bytes(2), 0, 1)
+        buffer.expireOutOfOrder(30_000)
+        assertEquals(2, buffer.bufferedBytes(), "保留已累计确认的数据")
+        buffer.receive(3, ByteArray(257), 0, 257)
+        assertEquals(2, buffer.bufferedBytes(), "乱序字节最多占容量的一半")
+    }
+
+    @Test
     fun `输出缓冲不足时剩余留在原地`() {
         val buffer = ReceiveBuffer(1024)
         buffer.reset(0)

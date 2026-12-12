@@ -8,13 +8,13 @@ import android.os.SystemClock
 import java.io.Closeable
 import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.LinkedBlockingQueue
+import io.github.dongshull.caro.platform.log.Log
 
 /**
- * 经典蓝牙 RFCOMM 客户端：主动连手机的 RFCOMM 服务（不加密、不要求认证），用于车机主动回连，和 [RfcommServer] 相对。
+ * 经典蓝牙 RFCOMM 客户端：主动连手机的 RFCOMM 服务（默认不加密、不要求认证），用于车机主动回连，和 [RfcommServer] 相对。
  *
- * 怎么连：[channel] 为 null 时按 [uuid] 查手机的 SDP 记录再连（例如手机的蓝牙控制服务 FE35）。
- * 不为 null 时先按这个通道号直连（手机在应答里给的认证子通道；原厂也这么连，用的是系统的隐藏接口），
+ * 怎么连：[secure] 为 true 或 [channel] 为 null 时按 [uuid] 查手机的 SDP 记录再连（例如手机的蓝牙控制服务 FE35）。
+ * 非加密且指定通道号时先按这个通道号直连（手机在应答里给的认证子通道；原厂也这么连，用的是系统的隐藏接口），
  * 拿不到这个接口时退回按 [uuid] 查 SDP（手机给这个通道也登记了 SDP 记录）。走的是哪条路经 [Events.onNote] 报出来。
  * 连之前先停掉本机的蓝牙扫描（扫描会拖慢连接）。
  *
@@ -64,7 +64,7 @@ class RfcommClient(
     private var connecting: BluetoothSocket? = null
     private var closed = false
 
-    private val writes = LinkedBlockingQueue<Any>()
+    private val writes = RfcommWriteQueue()
     private val writeDone = java.util.concurrent.CountDownLatch(1)
 
     @Volatile
@@ -81,8 +81,7 @@ class RfcommClient(
 
     /** 把 [bytes] 按顺序写到连接上；已关闭时丢掉，还没连上时排队等连上再写。 */
     override fun write(bytes: ByteArray) {
-        if (isClosed()) return
-        writes.add(bytes)
+        if (!writes.offer(bytes)) Log.w("CarO-Rfcomm", "写队列已满，丢弃 ${bytes.size} 字节")
     }
 
     /** 客户端没有监听，什么都不做。 */
@@ -95,15 +94,14 @@ class RfcommClient(
         val (client, pending) = synchronized(lock) {
             if (closed) return
             closed = true
+            writes.close(drain = socket != null)
             socket to connecting
         }
         if (client == null) {
             // 还在连：关掉它，connect 会抛异常退出（关闭后不再上报失败）。
-            writes.clear()
             pending?.let { closeQuietly(it) }
             return
         }
-        writes.add(CLOSE)
         if (writeDone.count > 0) {
             daemon("$threadName-close") {
                 try {
@@ -165,8 +163,9 @@ class RfcommClient(
         readLoop(client)
     }
 
-    /** 按 [channel] 直连用的 socket；没给通道号或拿不到系统接口时返回 null（改按 SDP）。 */
+    /** 按 [channel] 直连用的 socket；要求加密、没给通道号或拿不到系统接口时返回 null（改按 SDP）。 */
     private fun openByChannel(device: BluetoothDevice): BluetoothSocket? {
+        if (secure) return null
         val ch = channel ?: return null
         val method = insecureRfcommMethod
         if (method == null) {
@@ -210,7 +209,7 @@ class RfcommClient(
             if (isClosed()) return
             if (e.message?.contains(PEER_CLOSED_TEXT) == true) events.onClosed() else events.onConnectionError("读失败：${describe(e)}")
         } finally {
-            writes.add(CLOSE)
+            close()
         }
     }
 
@@ -218,9 +217,8 @@ class RfcommClient(
         try {
             val output = client.outputStream
             while (true) {
-                val item = writes.take()
-                if (item === CLOSE) break
-                output.write(item as ByteArray)
+                val bytes = writes.take() ?: break
+                output.write(bytes)
                 output.flush()
                 lastWriteAt = SystemClock.elapsedRealtime()
             }
@@ -231,13 +229,19 @@ class RfcommClient(
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         } finally {
+            writes.close(drain = false)
             closeQuietly(client)
             writeDone.countDown()
         }
     }
 
     private fun failConnect(message: String) {
-        if (!isClosed()) events.onConnectFailed(message)
+        synchronized(lock) {
+            writes.close(drain = false)
+            connecting = null
+            if (closed) return
+        }
+        events.onConnectFailed(message)
     }
 
     private fun note(message: String) {
@@ -247,7 +251,6 @@ class RfcommClient(
     private fun isClosed() = synchronized(lock) { closed }
 
     private companion object {
-        val CLOSE = Any()
         const val FLUSH_LIMIT_MS = 1_500L
         const val LINGER_MS = 200L
         const val READ_BUFFER_BYTES = 4096

@@ -1,7 +1,9 @@
 package io.github.dongshull.caro.platform.usb
 
 import android.app.PendingIntent
+import io.github.dongshull.caro.platform.net.Ethernet
 import io.github.dongshull.caro.platform.net.EthernetEndpoint
+import io.github.dongshull.caro.platform.net.Ipv4
 import java.net.Inet4Address
 
 /**
@@ -21,7 +23,7 @@ class WiredSessionConfig(
     val carAddress: Inet4Address,
     /** 有线网络实现方式：默认 TUN 虚拟网卡，也可走免 VPN 用户态协议栈。 */
     val networkMode: NetworkMode = NetworkMode.VPN_TUN,
-    val prefixLength: Int = DEFAULT_PREFIX_LENGTH,
+    val prefixLength: Int = Ipv4.DEFAULT_WIRED_PREFIX_LENGTH,
     val carInfoRequest: UsbControlRequest = UsbControlRequest.CAR_INFO,
     val timeouts: WiredTimeouts = WiredTimeouts(),
     val vpnSessionName: String = DEFAULT_VPN_SESSION_NAME,
@@ -42,7 +44,7 @@ class WiredSessionConfig(
         val host = hostPart(carAddress, prefixLength)
         val allOnes = (1L shl (32 - prefixLength)) - 1
         require(host != 0L && host != allOnes) { "车机地址不能是网络地址或广播地址: ${carAddress.hostAddress}/$prefixLength" }
-        require(this.carMac.size == 6 && (this.carMac[0].toInt() and 0x01) == 0) { "车机 MAC 必须是 6 字节单播地址" }
+        require(this.carMac.size == Ethernet.MAC_LENGTH && Ethernet.isUnicast(this.carMac)) { "车机 MAC 必须是 6 字节单播地址" }
     }
 
     /** 网络地址（主机部分清零），TUN 路由用。 */
@@ -65,7 +67,6 @@ class WiredSessionConfig(
     }
 
     private companion object {
-        const val DEFAULT_PREFIX_LENGTH = 24
         const val DEFAULT_VPN_SESSION_NAME = "CarO"
         const val MAX_CAR_INFO_LENGTH = 4096
 

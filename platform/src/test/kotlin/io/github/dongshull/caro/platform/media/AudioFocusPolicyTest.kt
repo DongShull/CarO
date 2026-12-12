@@ -148,6 +148,46 @@ class AudioFocusPolicyTest {
     }
 
     @Test
+    fun aNewNavigationRequestGetsAFullWaitAfterThePreviousPrompt() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.soundStarted(nav, 0), 0)
+        policy.soundStopped(nav, 100)
+        assertEquals(listOf(Command.Abandon(nav)), policy.onTick(600))
+
+        val request = policy.phoneRequested(nav, 1_000)
+        assertEquals(listOf(Command.Request(nav, Gain.TRANSIENT_MAY_DUCK)), request)
+        policy.granted(request, 1_000)
+        assertEquals(6_000L, policy.nextDeadlineMillis)
+        assertEquals(emptyList(), policy.soundStarted(nav, 1_700))
+        assertNull(policy.nextDeadlineMillis)
+    }
+
+    @Test
+    fun lateNavigationSoundGetsFocusAfterThePreviousAbandon() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(nav, 0), 0)
+        policy.phoneAbandoned(nav, 100)
+        assertEquals(listOf(Command.Abandon(nav)), policy.onTick(500))
+
+        val request = policy.soundStarted(nav, 4_000)
+        assertEquals(listOf(Command.Request(nav, Gain.TRANSIENT_MAY_DUCK)), request)
+        policy.granted(request, 4_000)
+        assertNull(policy.nextDeadlineMillis)
+        assertTrue(policy.holds(nav))
+    }
+
+    @Test
+    fun lateNavigationSoundCanArriveBeforeTheOverdueReleaseTick() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(nav, 0), 0)
+        policy.phoneAbandoned(nav, 100)
+
+        assertEquals(emptyList(), policy.soundStarted(nav, 4_000))
+        assertNull(policy.nextDeadlineMillis)
+        assertTrue(policy.holds(nav))
+    }
+
+    @Test
     fun transientFocusIsReleasedAfterSoundStopsEvenIfThePhoneNeverAbandons() {
         val policy = AudioFocusPolicy(systemDucks = true)
         policy.granted(policy.phoneRequested(AudioUsage.ASSISTANT, 0), 0)
@@ -402,6 +442,30 @@ class AudioFocusPolicyTest {
         assertEquals(emptyList(), policy.focusChanged(nav, Change.LOSS, 101))
         // 别的应用真的拿走导航的焦点时照常静音。
         assertEquals(listOf<Command>(Command.Volume(nav, Level.MUTED)), policy.focusChanged(nav, Change.LOSS_TRANSIENT, 200))
+    }
+
+    @Test
+    fun queuedSelfLossIsMatchedUsingCallbackTime() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.soundStarted(nav, 0), 0)
+        policy.granted(policy.phoneRequested(media, 100), 100)
+
+        assertEquals(emptyList(), policy.focusChanged(nav, Change.LOSS, 1_500, callbackMillis = 101))
+        assertTrue(policy.holds(nav))
+        assertEquals(
+            listOf(Command.Volume(nav, Level.MUTED), Command.Abandon(nav)),
+            policy.focusChanged(nav, Change.LOSS, 1_501, callbackMillis = 1_500),
+        )
+    }
+
+    @Test
+    fun lateSelfDuckDoesNotNotifyThePhone() {
+        val policy = AudioFocusPolicy(systemDucks = false)
+        policy.granted(policy.phoneRequested(media, 0), 0)
+        policy.granted(policy.soundStarted(nav, 100), 100)
+
+        assertEquals(emptyList(), policy.focusChanged(media, Change.LOSS_TRANSIENT_CAN_DUCK, 1_500, callbackMillis = 101))
+        assertTrue(policy.holds(media))
     }
 
     /** 申请被拒绝时，记下的「自己引起的变化」要撤掉，不然之后别人真拿走焦点会被当成自己的。 */

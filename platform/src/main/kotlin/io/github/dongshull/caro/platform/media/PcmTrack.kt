@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.platform.media
 
+import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Build
@@ -48,8 +49,54 @@ object PcmTrack {
             rejection = "声道 $choice 号被系统拒绝（${why?.javaClass?.simpleName}：${why?.message}），改按用途建"
         }
         val attrs = usage.trackAttributes()
+        val (track, mode) = buildWithFallback(
+            lowLatency && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O,
+            attrs.usesCarNavigation,
+        ) { mode ->
+            val attributes = if (mode == Mode.STANDARD) usage.attributes() else attrs.attributes
+            byUsage(attributes, sampleRate, channelMask, bufferBytes, mode == Mode.LOW_LATENCY)
+        }
+        val note = if (mode == Mode.STANDARD) "扩展属性建轨失败，改用标准导航用途" else attrs.note
+        val fallback = if (lowLatency && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mode != Mode.LOW_LATENCY) {
+            "低延迟建轨失败，改用默认性能模式"
+        } else {
+            null
+        }
+        val route = listOfNotNull(rejection, fallback, note.ifEmpty { null }).joinToString("；")
+        return Built(track, route, mode == Mode.LOW_LATENCY, streamRejected = rejection != null)
+    }
+
+    internal enum class Mode { LOW_LATENCY, DEFAULT, STANDARD }
+
+    internal fun <T> buildWithFallback(
+        lowLatency: Boolean,
+        extended: Boolean,
+        build: (Mode) -> T,
+    ): Pair<T, Mode> {
+        val modes = listOfNotNull(
+            Mode.LOW_LATENCY.takeIf { lowLatency },
+            Mode.DEFAULT,
+            Mode.STANDARD.takeIf { extended },
+        )
+        for (mode in modes) {
+            try {
+                return build(mode) to mode
+            } catch (e: RuntimeException) {
+                if (mode == modes.last()) throw e
+            }
+        }
+        error("没有可用的建轨模式")
+    }
+
+    private fun byUsage(
+        attributes: AudioAttributes,
+        sampleRate: Int,
+        channelMask: Int,
+        bufferBytes: Int,
+        lowLatency: Boolean,
+    ): AudioTrack {
         val builder = AudioTrack.Builder()
-            .setAudioAttributes(attrs.attributes)
+            .setAudioAttributes(attributes)
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setSampleRate(sampleRate)
@@ -59,19 +106,15 @@ object PcmTrack {
             )
             .setBufferSizeInBytes(bufferBytes)
             .setTransferMode(AudioTrack.MODE_STREAM)
-        var lowLatencyRequested = false
-        // 安卓 8.0 以下没有性能模式，照常建（走系统默认的输出路径）。
         if (lowLatency && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-            lowLatencyRequested = true
         }
         val track = builder.build()
         if (track.state != AudioTrack.STATE_INITIALIZED) {
             track.release()
             throw IllegalStateException("AudioTrack 没有初始化成功")
         }
-        val route = listOfNotNull(rejection, attrs.note.ifEmpty { null }).joinToString("；")
-        return Built(track, route, lowLatencyRequested, streamRejected = rejection != null)
+        return track
     }
 
     /** 按声道号建：抛异常或没初始化成功都算被拒（没初始化成功的当场释放）。 */

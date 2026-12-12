@@ -23,7 +23,11 @@ object DisplayRefreshRate {
             Float.NaN
         }
         if (fromMode.isFinite() && fromMode > 0f) return fromMode
-        val legacy = display.refreshRate
+        val legacy = try {
+            display.refreshRate
+        } catch (e: RuntimeException) {
+            return null
+        }
         return if (legacy.isFinite() && legacy > 0f) legacy else null
     }
 

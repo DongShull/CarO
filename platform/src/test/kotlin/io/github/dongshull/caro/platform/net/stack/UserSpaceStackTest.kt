@@ -2,6 +2,7 @@ package io.github.dongshull.caro.platform.net.stack
 
 import io.github.dongshull.caro.platform.net.InternetChecksum
 import io.github.dongshull.caro.platform.net.Ipv4
+import io.github.dongshull.caro.platform.net.TestFrames
 import io.github.dongshull.caro.platform.net.putU16be
 import io.github.dongshull.caro.platform.net.u16be
 import io.github.dongshull.caro.platform.net.tcp.TcpConnection
@@ -163,6 +164,36 @@ class UserSpaceStackTest {
         assertEquals(1, stack.connectionCount())
     }
 
+    @Test
+    fun `半开连接占用积压名额且 accept 后释放名额`() {
+        val stack = UserSpaceStack(carIp, UserSpaceStack.Options(maxBacklog = 1))
+        stack.listenTcp(8000)
+
+        val firstSyn = tcpPacket(50000, 8000, 1000, 0, TcpHeader.FLAG_SYN)
+        val secondSyn = tcpPacket(50001, 8000, 2000, 0, TcpHeader.FLAG_SYN)
+        stack.onIpv4Packet(firstSyn, 0, firstSyn.size, 0)
+        val firstSynAck = parse(stack.takeOutboundPackets().single()).header
+        stack.onIpv4Packet(secondSyn, 0, secondSyn.size, 1)
+        assertTrue(stack.takeOutboundPackets().isEmpty(), "半开连接应占用积压名额")
+
+        val ack = tcpPacket(50000, 8000, 1001, firstSynAck.seq + 1, TcpHeader.FLAG_ACK)
+        stack.onIpv4Packet(ack, 0, ack.size, 2)
+        stack.onIpv4Packet(secondSyn, 0, secondSyn.size, 3)
+        assertTrue(stack.takeOutboundPackets().isEmpty(), "已握手但未 accept 的连接应占用积压名额")
+        assertEquals(50000, assertNotNull(stack.acceptTcp()).tuple.remotePort)
+
+        val data = tcpPacket(50000, 8000, 1001, firstSynAck.seq + 1, TcpHeader.FLAG_ACK, byteArrayOf(1))
+        stack.onIpv4Packet(data, 0, data.size, 4)
+        stack.takeOutboundPackets()
+        assertNull(stack.acceptTcp(), "已 accept 的连接收到数据后不能再次入队")
+
+        stack.onIpv4Packet(secondSyn, 0, secondSyn.size, 5)
+        val secondSynAck = parse(stack.takeOutboundPackets().single()).header
+        val secondAck = tcpPacket(50001, 8000, 2001, secondSynAck.seq + 1, TcpHeader.FLAG_ACK)
+        stack.onIpv4Packet(secondAck, 0, secondAck.size, 6)
+        assertEquals(50001, assertNotNull(stack.acceptTcp()).tuple.remotePort)
+    }
+
     // ---------------------------------------------------------------- 数据收发
 
     /** 把栈推进到有一条已建立的连接，返回它。 */
@@ -189,6 +220,26 @@ class UserSpaceStackTest {
         assertEquals(4, connection.read(buffer))
         assertEquals(11, buffer[0].toInt())
         assertEquals(44, buffer[3].toInt())
+    }
+
+    @Test
+    fun `上层读满队列后通告窗口重新打开`() {
+        val stack = UserSpaceStack(carIp, UserSpaceStack.Options(receiveBufferBytes = 4))
+        val connection = established(stack)
+        val data = tcpPacket(50000, 8000, 1001, 0, TcpHeader.FLAG_ACK, ByteArray(8))
+        stack.onIpv4Packet(data, 0, data.size, 20)
+        assertEquals(4, connection.availableToRead())
+        val ack = parse(stack.takeOutboundPackets().single()).header
+        assertEquals(0, ack.window)
+        assertEquals(1005, ack.ack)
+
+        assertEquals(2, connection.read(ByteArray(2)))
+        assertEquals(20L, stack.nextTimeoutMillis())
+        stack.onTick(21)
+        assertEquals(2, parse(stack.takeOutboundPackets().single()).header.window)
+        assertEquals(2, connection.takeInbound().single().size)
+        stack.onTick(22)
+        assertEquals(4, parse(stack.takeOutboundPackets().single()).header.window)
     }
 
     @Test
@@ -264,14 +315,15 @@ class UserSpaceStackTest {
         val connection = established(stack)
 
         stack.closeTcp(connection.tuple, 20)
-        stack.takeOutboundPackets()
+        val localFin = parse(stack.takeOutboundPackets().single()).header
+        val finAck = localFin.seq + 1
 
         // 手机确认 FIN。
-        val ack = tcpPacket(50000, 8000, 1001, 1002, TcpHeader.FLAG_ACK)
+        val ack = tcpPacket(50000, 8000, 1001, finAck, TcpHeader.FLAG_ACK)
         stack.onIpv4Packet(ack, 0, ack.size, 30)
 
         // 手机也发 FIN。
-        val fin = tcpPacket(50000, 8000, 1001, 1002, TcpHeader.FLAG_FIN or TcpHeader.FLAG_ACK)
+        val fin = tcpPacket(50000, 8000, 1001, finAck, TcpHeader.FLAG_FIN or TcpHeader.FLAG_ACK)
         stack.onIpv4Packet(fin, 0, fin.size, 40)
 
         // TIME_WAIT 到期后连接被回收。
@@ -287,8 +339,18 @@ class UserSpaceStackTest {
         stack.bindUdp(9000)
         assertEquals(9000, stack.boundUdpPort())
 
-        // 构造手机发来的 UDP 包。
         val payload = byteArrayOf(7, 8, 9)
+        val packet = udpPacket(payload)
+        stack.onIpv4Packet(packet, 0, packet.size, 0)
+
+        val datagrams = stack.takeDatagrams()
+        assertEquals(1, datagrams.size)
+        assertEquals(55000, datagrams[0].sourcePort)
+        assertEquals(9000, datagrams[0].destinationPort)
+        assertTrue(payload.contentEquals(datagrams[0].payload))
+    }
+
+    private fun udpPacket(payload: ByteArray, sourcePort: Int = 55000): ByteArray {
         val udpLength = 8 + payload.size
         val packet = ByteArray(Ipv4.MIN_HEADER_LENGTH + udpLength)
         packet[0] = 0x45
@@ -300,19 +362,68 @@ class UserSpaceStackTest {
         packet.putU16be(10, InternetChecksum.compute(packet, 0, 20))
 
         val udpOffset = Ipv4.MIN_HEADER_LENGTH
-        packet.putU16be(udpOffset, 55000)
+        packet.putU16be(udpOffset, sourcePort)
         packet.putU16be(udpOffset + 2, 9000)
         packet.putU16be(udpOffset + 4, udpLength)
         System.arraycopy(payload, 0, packet, udpOffset + 8, payload.size)
         packet.putU16be(udpOffset + 6, InternetChecksum.transport(packet, 0))
 
-        stack.onIpv4Packet(packet, 0, packet.size, 0)
+        return packet
+    }
 
-        val datagrams = stack.takeDatagrams()
-        assertEquals(1, datagrams.size)
-        assertEquals(55000, datagrams[0].sourcePort)
-        assertEquals(9000, datagrams[0].destinationPort)
-        assertTrue(payload.contentEquals(datagrams[0].payload))
+    @Test
+    fun `收发队列限制包数和字节且取走后释放预算`() {
+        val stack = newStack()
+        stack.bindUdp(9000)
+        val empty = udpPacket(ByteArray(0))
+        repeat(300) { stack.onIpv4Packet(empty, 0, empty.size, 0) }
+        assertEquals(256, stack.takeDatagrams().size)
+        val large = udpPacket(ByteArray(60_000))
+        repeat(16) { stack.onIpv4Packet(large, 0, large.size, 0) }
+        assertEquals(8, stack.takeDatagrams().size)
+
+        repeat(1100) { stack.sendUdp(phoneIp, 55000, 9000, ByteArray(0)) }
+        assertEquals(1024, stack.takeOutboundPackets().size)
+        val payload = ByteArray(60_000)
+        repeat(40) { stack.sendUdp(phoneIp, 55000, 9000, payload) }
+        assertEquals(34, stack.takeOutboundPackets().size)
+    }
+
+    @Test
+    fun `关闭通知按四元组去重且满时丢弃最早通知`() {
+        val stack = newStack()
+        stack.listenTcp(8000)
+        fun closeHalfOpen(port: Int) {
+            val syn = tcpPacket(port, 8000, 1000, 0, TcpHeader.FLAG_SYN)
+            stack.onIpv4Packet(syn, 0, syn.size, 0)
+            val rst = tcpPacket(port, 8000, 1001, 0, TcpHeader.FLAG_RST)
+            stack.onIpv4Packet(rst, 0, rst.size, 1)
+        }
+        repeat(258) { closeHalfOpen(50000 + it) }
+        closeHalfOpen(50257)
+        val closed = stack.takeClosedConnections()
+        assertEquals((50002..50257).toList(), closed.map { it.tuple.remotePort })
+        assertTrue(stack.takeClosedConnections().isEmpty())
+    }
+
+    @Test
+    fun `RST 不回包且关闭端口回复按段序长度确认并限速`() {
+        val stack = newStack()
+        stack.listenTcp(8001)
+        for (port in 8000..8001) {
+            val rst = tcpPacket(50000, port, 1000, 0, TcpHeader.FLAG_RST or TcpHeader.FLAG_SYN)
+            stack.onIpv4Packet(rst, 0, rst.size, 0)
+        }
+        assertEquals(0, stack.connectionCount())
+        assertTrue(stack.takeOutboundPackets().isEmpty())
+
+        val data = tcpPacket(50000, 8000, -3, 0, TcpHeader.FLAG_SYN or TcpHeader.FLAG_FIN, ByteArray(4))
+        repeat(40) { stack.onIpv4Packet(data, 0, data.size, -1500) }
+        val replies = stack.takeOutboundPackets()
+        assertEquals(32, replies.size)
+        assertTrue(replies.map { parse(it).header }.all { it.rst && it.ackFlag && it.ack == 3 })
+        stack.onIpv4Packet(data, 0, data.size, -500)
+        assertEquals(1, stack.takeOutboundPackets().size)
     }
 
     @Test
@@ -333,6 +444,46 @@ class UserSpaceStackTest {
     // ---------------------------------------------------------------- 异常
 
     @Test
+    fun `栈拒绝分片伪造地址和零端口并使用配置的网段`() {
+        val stack = UserSpaceStack(carIp, prefixLength = 16)
+        stack.listenTcp(8000)
+        stack.bindUdp(9000)
+        fun input(packet: ByteArray) = stack.onIpv4Packet(packet, 0, packet.size, 0)
+
+        for (fragmentBits in listOf(0x2000, 1)) {
+            val syn = TestFrames.tcpSyn(phoneIpBytes, carIp, 50000, 8000)
+            syn.putU16be(6, fragmentBits)
+            Ipv4.writeHeaderChecksum(syn, 0)
+            input(syn)
+            val udp = TestFrames.udp(phoneIpBytes, carIp, 50000, 9000, ByteArray(1))
+            udp.putU16be(6, fragmentBits)
+            Ipv4.writeHeaderChecksum(udp, 0)
+            input(udp)
+        }
+        for (source in listOf(carIp, ByteArray(4), TestFrames.ip(224, 0, 0, 1),
+            TestFrames.ip(255, 255, 255, 255), TestFrames.ip(192, 168, 255, 255),
+            TestFrames.ip(192, 169, 66, 1))
+        ) {
+            input(TestFrames.tcpSyn(source, carIp, 50000, 8000))
+            input(TestFrames.udp(source, carIp, 50000, 9000, ByteArray(1)))
+        }
+        input(TestFrames.tcpSyn(phoneIpBytes, phoneIpBytes, 50000, 8000))
+        input(TestFrames.udp(phoneIpBytes, phoneIpBytes, 50000, 9000, ByteArray(1)))
+        input(TestFrames.tcpSyn(phoneIpBytes, carIp, 0, 8000))
+        input(TestFrames.tcpSyn(phoneIpBytes, carIp, 50000, 0))
+        input(TestFrames.udp(phoneIpBytes, carIp, 0, 9000, ByteArray(1)))
+        assertEquals(0, stack.connectionCount())
+        assertTrue(stack.takeOutboundPackets().isEmpty())
+        assertTrue(stack.takeDatagrams().isEmpty())
+
+        val peer = TestFrames.ip(192, 168, 67, 1)
+        input(TestFrames.tcpSyn(peer, carIp, 50000, 8000))
+        input(TestFrames.udp(peer, carIp, 50000, 9000, ByteArray(1)))
+        assertEquals(1, stack.connectionCount())
+        assertEquals(1, stack.takeDatagrams().size)
+    }
+
+    @Test
     fun `校验和错误的包被丢弃`() {
         val stack = newStack()
         stack.listenTcp(8000)
@@ -343,6 +494,19 @@ class UserSpaceStackTest {
         stack.onIpv4Packet(syn, 0, syn.size, 0)
 
         assertTrue(stack.takeOutboundPackets().isEmpty(), "校验和错的包不该有回应")
+    }
+
+    @Test
+    fun `不同监听端口的半开连接共享总上限`() {
+        val stack = UserSpaceStack(carIp, UserSpaceStack.Options(maxConnections = 2))
+        for (port in 8000..8002) {
+            stack.listenTcp(port)
+            val syn = tcpPacket(50000, port, 1000, 0, TcpHeader.FLAG_SYN)
+            stack.onIpv4Packet(syn, 0, syn.size, 0)
+        }
+        assertEquals(2, stack.connectionCount())
+        assertEquals(2, stack.takeOutboundPackets().size)
+        assertNull(stack.connectTcp(phoneIp, 9999, 1))
     }
 
     @Test

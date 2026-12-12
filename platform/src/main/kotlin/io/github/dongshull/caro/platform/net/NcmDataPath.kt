@@ -124,6 +124,8 @@ class NcmDataPath(
         val maxConsecutiveErrors: Int = 25,
         /** [stop] 等线程退出的最长时间。 */
         val joinTimeoutMs: Long = 3000,
+        /** 手机在找车机时实测每秒一次 ARP。留出重试及空闲流量间隔。 */
+        val receiveIdleTimeoutMs: Long = 60_000,
     )
 
     /** 计数快照。 */
@@ -149,6 +151,7 @@ class NcmDataPath(
 
     private val running = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
+    private val lastValidReceiveNs = AtomicLong()
     private val sequence = AtomicInteger(0)
     private val sendLock = Any()
     private val reported = AtomicInteger(0)
@@ -185,25 +188,29 @@ class NcmDataPath(
 
     val isRunning: Boolean get() = running.get()
 
+    internal fun isReceiveStalled(nowNs: Long = System.nanoTime()): Boolean =
+        running.get() && nowNs - lastValidReceiveNs.get() >= timing.receiveIdleTimeoutMs * 1_000_000
+
     /** 起收包、解包投递与发送三条流水线线程。只能调一次。 */
     fun start() {
         check(started.compareAndSet(false, true)) { "数据面只能启动一次" }
+        lastValidReceiveNs.set(System.nanoTime())
         running.set(true)
         rxFree.clear()
         rxPending.clear()
         repeat(RX_POOL_SIZE) { rxFree.add(RxSlot(ByteArray(port.receiveSize))) }
         deliverer = Thread({ deliverLoop() }, "CarO-NcmDeliver").apply {
             isDaemon = true
-            start()
         }
+        deliverer?.start()
         receiver = Thread({ receiveLoop() }, "CarO-NcmRx").apply {
             isDaemon = true
-            start()
         }
+        receiver?.start()
         transmitter = Thread({ transmitLoop() }, "CarO-NcmTx").apply {
             isDaemon = true
-            start()
         }
+        transmitter?.start()
     }
 
     /**
@@ -212,13 +219,17 @@ class NcmDataPath(
      */
     fun stop(): Boolean {
         running.set(false)
-        tunnel.wakeup()
+        runCatching { tunnel.wakeup() }
         rxPending.offer(rxEndSentinel)
         rxFree.offer(rxEndSentinel)
         val deadline = System.nanoTime() + timing.joinTimeoutMs * 1_000_000
         var allStopped = true
         for (thread in listOf(receiver, deliverer, transmitter)) {
-            if (thread == null || thread === Thread.currentThread()) continue
+            if (thread == null) continue
+            if (thread === Thread.currentThread()) {
+                allStopped = false
+                continue
+            }
             val remainingMs = (deadline - System.nanoTime()) / 1_000_000
             if (remainingMs > 0) {
                 try {
@@ -255,6 +266,8 @@ class NcmDataPath(
         } catch (_: Throwable) {
             // 单元测试或受限环境下拿不到优先级时照常运行。
         }
+        val recoverable = port as? NtbPortError
+        var reclaimAttempts = 0
         var consecutiveErrors = 0
         try {
             while (running.get()) {
@@ -266,15 +279,24 @@ class NcmDataPath(
                 val n = port.receive(slot.buffer, timing.receiveTimeoutMs)
                 if (n < 0) {
                     rxFree.offer(slot)
-                    usbReceiveErrors.incrementAndGet()
+                    if (usbReceiveErrors.incrementAndGet() == 1L) {
+                        milestone(Milestone.FIRST_USB_READ_ERROR, recoverable?.lastError.orEmpty())
+                    }
                     if (++consecutiveErrors >= timing.maxConsecutiveErrors) {
-                        linkDown(LinkDown.USB_LINK_LOST)
-                        return
+                        if (recoverable == null || reclaimAttempts >= MAX_RECLAIM_ATTEMPTS) {
+                            linkDown(LinkDown.USB_LINK_LOST)
+                            return
+                        }
+                        reclaimAttempts++
+                        val reclaimed = synchronized(sendLock) { running.get() && recoverable.reclaim() }
+                        if (reclaimed) milestone(Milestone.USB_INTERFACE_RECLAIMED, "第 $reclaimAttempts 次尝试")
+                        consecutiveErrors = 0
                     }
                     Thread.sleep(timing.errorBackoffMs)
                     continue
                 }
                 consecutiveErrors = 0
+                reclaimAttempts = 0
                 if (n == 0) {
                     rxFree.offer(slot)
                     continue
@@ -331,7 +353,9 @@ class NcmDataPath(
                 try {
                     if (ntbFromPhone.incrementAndGet() == 1L) milestone(Milestone.FIRST_NTB_FROM_PHONE, "$n 字节")
                     bytesFromPhone.addAndGet(n.toLong())
-                    Ntb16.parse(slot.buffer, 0, n, sink)
+                    if (Ntb16.parse(slot.buffer, 0, n, sink) > 0) {
+                        lastValidReceiveNs.set(System.nanoTime())
+                    }
                 } catch (e: MalformedMessageException) {
                     // 单块坏数据只丢这一块，线程必须活着，否则整条链路会静默失效。
                     if (malformedNtb.incrementAndGet() == 1L) {
@@ -560,6 +584,7 @@ class NcmDataPath(
 
         /** 收方向线程自己发出的帧（ARP 应答）的上限。 */
         private const val MAX_REPLY_FRAME = Ethernet.HEADER_LENGTH + Arp.LENGTH
+        private const val MAX_RECLAIM_ATTEMPTS = 3
         private const val RX_POOL_SIZE = 4
         private const val MAX_TX_BATCH = 8
         private const val MIN_BATCH_BLOCK_BYTES = 2048

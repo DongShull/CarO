@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.platform.net.tcp
 
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -186,6 +187,44 @@ class TcpConnectionTest {
     }
 
     @Test
+    fun `握手末 ACK 打开零窗口且过大缩放因子钳到十四`() {
+        val connection = newConnection()
+        connection.listen()
+        val syn = ByteArray(28)
+        TcpHeader.write(syn, 0, remotePort, localPort, 5000, 0, TcpHeader.FLAG_SYN, 0,
+            mss = 1460, windowScale = 255)
+        assertEquals(14, TcpHeader.parse(syn, 0, syn.size)?.windowScale)
+        connection.onSegment(syn, 0, syn.size, 0)
+        single(connection)
+        val (ack, length) = segment(5001, 1001, TcpHeader.FLAG_ACK, window = 1)
+        connection.onSegment(ack, 0, length, 1)
+        connection.write(ByteArray(2000), 0, 2000, 2)
+        assertEquals(2000, connection.takeOutgoing().sumOf { it.payloadLength })
+    }
+
+    @Test
+    fun `零窗口定时重复探测同一个字节直到窗口打开`() {
+        val connection = established()
+        val (zeroWindow, zeroLength) = segment(5001, 1001, TcpHeader.FLAG_ACK, window = 0)
+        connection.onSegment(zeroWindow, 0, zeroLength, 20)
+        connection.write(byteArrayOf(1, 2, 3), 0, 3, 30)
+        assertEquals(1030L, connection.nextTimeoutMillis())
+        assertTrue(connection.onTimeout(1030))
+        val probe = single(connection)
+        assertEquals(1001, probe.seq)
+        assertContentEquals(byteArrayOf(1), probe.payload)
+        assertEquals(3030L, connection.nextTimeoutMillis())
+        assertTrue(connection.onTimeout(3030))
+        assertEquals(probe.seq, single(connection).seq)
+
+        val (openWindow, openLength) = segment(5001, 1002, TcpHeader.FLAG_ACK, window = 2)
+        connection.onSegment(openWindow, 0, openLength, 3040)
+        val remaining = single(connection)
+        assertEquals(1002, remaining.seq)
+        assertContentEquals(byteArrayOf(2, 3), remaining.payload)
+    }
+
+    @Test
     fun `ACK 推进后可以继续发`() {
         val connection = established()
         connection.write(ByteArray(1000), 0, 1000, 40)
@@ -303,6 +342,70 @@ class TcpConnectionTest {
         assertEquals(TcpState.CLOSE_WAIT, connection.state)
     }
 
+    @Test
+    fun `零窗口关闭后等数据全部发出再发 FIN`() {
+        val connection = established()
+        val (zeroWindow, zeroLength) = segment(5001, 1001, TcpHeader.FLAG_ACK, window = 0)
+        connection.onSegment(zeroWindow, 0, zeroLength, 20)
+        val data = byteArrayOf(1, 2, 3)
+        assertEquals(data.size, connection.write(data, 0, data.size, 30))
+        connection.close(40)
+        assertTrue(connection.takeOutgoing().isEmpty())
+        assertEquals(0, connection.write(byteArrayOf(4), 0, 1, 41))
+
+        val (openWindow, openLength) = segment(5001, 1001, TcpHeader.FLAG_ACK, window = 2)
+        connection.onSegment(openWindow, 0, openLength, 50)
+        val first = single(connection)
+        assertContentEquals(byteArrayOf(1, 2), first.payload)
+        assertFalse(connection.finSent)
+
+        val (ack, ackLength) = segment(5001, 1003, TcpHeader.FLAG_ACK, window = 2)
+        connection.onSegment(ack, 0, ackLength, 60)
+        val (last, fin) = connection.takeOutgoing()
+        assertEquals(1003, last.seq)
+        assertContentEquals(byteArrayOf(3), last.payload)
+        assertEquals(1004, fin.seq)
+        assertEquals(TcpHeader.FLAG_ACK or TcpHeader.FLAG_FIN, fin.flags)
+        assertEquals(0, fin.payloadLength)
+    }
+
+    @Test
+    fun `重传只在末段带 FIN 且仅 FIN 未确认时无载荷`() {
+        val connection = established()
+        val data = ByteArray(8192) { it.toByte() }
+        assertEquals(data.size, connection.write(data, 0, data.size, 20))
+        val sent = connection.takeOutgoing()
+        connection.close(30)
+        val fin = single(connection)
+
+        assertTrue(connection.onTimeout(1020))
+        val firstRetry = single(connection)
+        assertContentEquals(sent.first().payload, firstRetry.payload)
+        assertEquals(0, firstRetry.flags and TcpHeader.FLAG_FIN)
+
+        // 重传最老一段后，仍要接受覆盖其他已发送段的累计 ACK。
+        val (partialAck, partialLength) = segment(5001, sent.last().seq, TcpHeader.FLAG_ACK)
+        connection.onSegment(partialAck, 0, partialLength, 1030)
+        assertTrue(connection.onTimeout(2030))
+        val lastRetry = single(connection)
+        assertContentEquals(sent.last().payload, lastRetry.payload)
+        assertTrue(lastRetry.flags and TcpHeader.FLAG_FIN != 0)
+
+        // 对方已收到全部数据并发来自己的 FIN，但我们的 FIN 丢了。
+        val (peerFin, peerFinLength) = segment(5001, fin.seq, TcpHeader.FLAG_ACK or TcpHeader.FLAG_FIN)
+        connection.onSegment(peerFin, 0, peerFinLength, 2040)
+        connection.takeOutgoing()
+        assertTrue(connection.onTimeout(3040))
+        val finRetry = single(connection)
+        assertEquals(fin.seq, finRetry.seq)
+        assertEquals(TcpHeader.FLAG_ACK or TcpHeader.FLAG_FIN, finRetry.flags)
+        assertEquals(0, finRetry.payloadLength)
+
+        val (finAck, finAckLength) = segment(5002, fin.seq + 1, TcpHeader.FLAG_ACK)
+        connection.onSegment(finAck, 0, finAckLength, 3050)
+        assertEquals(TcpState.TIME_WAIT, connection.state)
+    }
+
     // ---------------------------------------------------------------- 重传
 
     @Test
@@ -383,6 +486,31 @@ class TcpConnectionTest {
         assertEquals(TcpHeader.FLAG_ACK, ack.flags)
         assertEquals(1001, ack.seq)
         assertEquals(5001, ack.ack)
+    }
+
+    @Test
+    fun `窗口外的载荷和 FIN 不影响接收进度`() {
+        val connection = established()
+        val (far, farLength) = segment(1_005_001, 1001, TcpHeader.FLAG_ACK or TcpHeader.FLAG_FIN, ByteArray(8192))
+        assertTrue(connection.onSegment(far, 0, farLength, 1))
+        assertEquals(5001, single(connection).ack)
+        assertEquals(TcpState.ESTABLISHED, connection.state)
+        val (data, length) = segment(5000, 1001, TcpHeader.FLAG_ACK, byteArrayOf(9, 1, 2))
+        connection.onSegment(data, 0, length, 2)
+        assertEquals(5003, single(connection).ack)
+        assertTrue(connection.takeInbound().single().contentEquals(byteArrayOf(1, 2)))
+    }
+
+    @Test
+    fun `窗口内非精确 RST 回 challenge ACK 而窗口外静默忽略`() {
+        val connection = established()
+        val (far, farLength) = segment(1_005_001, 0, TcpHeader.FLAG_RST)
+        assertTrue(connection.onSegment(far, 0, farLength, 1))
+        assertTrue(connection.takeOutgoing().isEmpty())
+        val (near, nearLength) = segment(5002, 0, TcpHeader.FLAG_RST)
+        assertTrue(connection.onSegment(near, 0, nearLength, 2))
+        assertEquals(5001, single(connection).ack)
+        assertEquals(TcpState.ESTABLISHED, connection.state)
     }
 
     @Test

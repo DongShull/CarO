@@ -32,8 +32,11 @@ internal class VpnTunnel private constructor(
         if (closed) return
         closed = true
         if (service.revokeListener === onRevoked) service.revokeListener = null
-        tunnel.close()
-        unbindQuietly(context, connection)
+        try {
+            tunnel.close()
+        } finally {
+            unbindQuietly(context, connection)
+        }
     }
 
     companion object {
@@ -73,6 +76,7 @@ internal class VpnTunnel private constructor(
                 unbindQuietly(app, connection)
                 throw IOException("绑定 VPN 服务失败（清单里没有声明服务？）")
             }
+            var listeningService: WiredVpnService? = null
             try {
                 val deadline = System.nanoTime() + timeoutMs * 1_000_000
                 while (!connected.await(WAIT_SLICE_MS, TimeUnit.MILLISECONDS)) {
@@ -80,6 +84,8 @@ internal class VpnTunnel private constructor(
                     if (System.nanoTime() > deadline) throw IOException("等 VPN 服务超时（$timeoutMs 毫秒）")
                 }
                 val service = serviceRef.get() ?: throw IOException("绑定到的不是本模块的 VPN 服务")
+                if (cancelled()) throw IOException("已取消")
+                listeningService = service
                 service.revokeListener = onRevoked
                 val descriptor = try {
                     service.establishTun(spec)
@@ -90,28 +96,25 @@ internal class VpnTunnel private constructor(
                 } ?: throw IOException("系统拒绝建 TUN：没有 VPN 授权，或授权已被别的 VPN 应用取代")
                 val tun = try {
                     TunInterface(descriptor)
-                } catch (e: IOException) {
-                    descriptor.close()
+                } catch (e: Exception) {
+                    runCatching { descriptor.close() }
                     throw e
                 }
                 return VpnTunnel(app, connection, service, tun, onRevoked)
-            } catch (e: IOException) {
-                serviceRef.get()?.let { if (it.revokeListener === onRevoked) it.revokeListener = null }
+            } catch (e: Exception) {
+                listeningService?.let { if (it.revokeListener === onRevoked) it.revokeListener = null }
                 unbindQuietly(app, connection)
-                throw e
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-                serviceRef.get()?.let { if (it.revokeListener === onRevoked) it.revokeListener = null }
-                unbindQuietly(app, connection)
-                throw IOException("等 VPN 服务时被中断", e)
+                if (e is InterruptedException) Thread.currentThread().interrupt()
+                if (e is IOException) throw e
+                throw IOException("建立 VPN 隧道失败: ${e.javaClass.simpleName}: ${e.message}", e)
             }
         }
 
         private fun unbindQuietly(context: Context, connection: ServiceConnection) {
             try {
                 context.unbindService(connection)
-            } catch (e: IllegalArgumentException) {
-                // 没绑上或已经解绑过。
+            } catch (e: RuntimeException) {
+                // 没绑上、已经解绑或系统拒绝解绑。
             }
         }
 

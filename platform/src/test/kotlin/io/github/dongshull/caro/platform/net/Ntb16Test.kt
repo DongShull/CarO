@@ -216,15 +216,36 @@ class Ntb16Test {
     }
 
     @Test
+    fun rejectsOverlappingOversizeAndExcessDatagrams() {
+        val cases = listOf(
+            NtbBuilder(128).firstNdp(12).ndp(12, listOf(64 to 20, 64 to 20)).bytes,
+            NtbBuilder(128).firstNdp(12).ndp(12, listOf(64 to 20, 80 to 20)).bytes,
+            NtbBuilder(128).firstNdp(12).ndp(12, listOf(24 to 20)).bytes,
+            NtbBuilder(128).firstNdp(12).ndp(12, listOf(36 to 20), next = 40)
+                .ndp(40, listOf(80 to 20)).bytes,
+            NtbBuilder(1600).firstNdp(12).ndp(12, listOf(40 to 1515)).bytes,
+        )
+        val entries = List(Ntb16.MAX_IN_DATAGRAMS + 1) { 512 + it * 14 to 14 }
+        for (block in cases + listOf(NtbBuilder(2048).firstNdp(12).ndp(12, entries).bytes)) {
+            var delivered = 0
+            assertFailsWith<MalformedMessageException> { Ntb16.parse(block, 0, block.size) { _, _, _ -> delivered++ } }
+            assertEquals(0, delivered)
+        }
+        assertEquals(Ntb16.MAX_IN_DATAGRAMS, unpack(
+            NtbBuilder(2048).firstNdp(12).ndp(12, entries.dropLast(1)).bytes,
+        ).size)
+    }
+
+    @Test
     fun rejectsNdpCycle() {
-        // 两个各自合法的 NDP16 互相指向，构成环：靠个数上限拦下。
-        val ntb = NtbBuilder(64).firstNdp(12)
+        // 两个各自合法的 NDP16 互相指向，构成环，两个数据报各占独立区间。
+        val ntb = NtbBuilder(80).firstNdp(12)
             .ndp(12, listOf(44 to 14), next = 28)
-            .ndp(28, listOf(44 to 14), next = 12)
+            .ndp(28, listOf(58 to 14), next = 12)
             .bytes
         var delivered = 0
         val error = assertFailsWith<MalformedMessageException> { Ntb16.parse(ntb, 0, ntb.size) { _, _, _ -> delivered++ } }
-        assertTrue(error.message!!.contains("超过"), error.message)
+        assertTrue(error.message!!.contains("重叠"), error.message)
         assertEquals(0, delivered)
     }
 

@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import android.util.Log
 import java.io.Closeable
 import java.util.EnumMap
 
@@ -76,12 +77,15 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
 
     override fun close() {
         handler.post {
-            if (!closed) {
-                execute(policy.releaseAll())
-                reportMediaFocus()
+            try {
+                if (!closed) {
+                    execute(policy.releaseAll())
+                    reportMediaFocus()
+                }
+            } finally {
                 closed = true
+                thread.quitSafely()
             }
-            thread.quitSafely()
         }
     }
 
@@ -104,7 +108,7 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
         val held = policy.holds(AudioUsage.MEDIA)
         if (held == mediaHeld) return
         mediaHeld = held
-        listener.onMediaFocus(held)
+        notifyListener { onMediaFocus(held) }
     }
 
     private fun execute(commands: List<AudioFocusPolicy.Command>) {
@@ -112,22 +116,30 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
             when (command) {
                 is AudioFocusPolicy.Command.Request -> {
                     val result = request(command.usage, command.gain)
-                    listener.onLog("音频焦点：$command → ${result.label()}")
+                    notifyListener { onLog("音频焦点：$command → ${result.label()}") }
                     execute(policy.requestResult(command.usage, result, now()))
                 }
                 is AudioFocusPolicy.Command.Abandon -> {
                     abandon(command.usage)
-                    listener.onLog("音频焦点：$command")
+                    notifyListener { onLog("音频焦点：$command") }
                 }
                 is AudioFocusPolicy.Command.Volume -> {
-                    listener.onLog("音频焦点：$command")
-                    listener.onVolume(command.usage, command.level.volume)
+                    notifyListener { onLog("音频焦点：$command") }
+                    notifyListener { onVolume(command.usage, command.level.volume) }
                 }
                 is AudioFocusPolicy.Command.NotifyPhone -> {
-                    listener.onLog("音频焦点：$command")
-                    listener.onPhoneChange(command.change)
+                    notifyListener { onLog("音频焦点：$command") }
+                    notifyListener { onPhoneChange(command.change) }
                 }
             }
+        }
+    }
+
+    private inline fun notifyListener(call: Listener.() -> Unit) {
+        try {
+            listener.call()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "音频焦点回调出错", e)
         }
     }
 
@@ -145,7 +157,8 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
                     .setAudioAttributes(usage.attributes())
                     .setAcceptsDelayedFocusGain(usage == AudioUsage.MEDIA)
                     .setWillPauseWhenDucked(false)
-                    .setOnAudioFocusChangeListener(listenerFor(usage), handler)
+                    // 在系统默认回调线程接收，再转入焦点线程，避免排队时间影响回调时间戳。
+                    .setOnAudioFocusChangeListener(listenerFor(usage))
                     .build()
                 requests[usage] = request
                 manager.requestAudioFocus(request)
@@ -154,7 +167,7 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
                 manager.requestAudioFocus(listenerFor(usage), streamOf(usage), androidGain)
             }
         } catch (e: RuntimeException) {
-            listener.onLog("音频焦点：申请${usage.label}出错（${e.javaClass.simpleName}：${e.message}），按被拒绝处理")
+            notifyListener { onLog("音频焦点：申请${usage.label}出错（${e.javaClass.simpleName}：${e.message}），按被拒绝处理") }
             AudioManager.AUDIOFOCUS_REQUEST_FAILED
         }
         return when (code) {
@@ -174,17 +187,18 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
                 listeners[usage]?.let { manager.abandonAudioFocus(it) }
             }
         } catch (e: RuntimeException) {
-            listener.onLog("音频焦点：放弃${usage.label}出错（${e.javaClass.simpleName}：${e.message}）")
+            notifyListener { onLog("音频焦点：放弃${usage.label}出错（${e.javaClass.simpleName}：${e.message}）") }
         }
     }
 
     /** 每个用途一个回调对象：系统按它区分是谁的焦点。回调转到自己的线程上交给决策。 */
     private fun listenerFor(usage: AudioUsage): AudioManager.OnAudioFocusChangeListener = listeners.getOrPut(usage) {
         AudioManager.OnAudioFocusChangeListener { change ->
+            val callbackMillis = now()
             handler.post {
                 val mapped = changeOf(change)
-                listener.onLog("音频焦点：系统通知${usage.label} ${describe(change)}")
-                if (mapped != null) step { policy.focusChanged(usage, mapped, now()) }
+                notifyListener { onLog("音频焦点：系统通知${usage.label} ${describe(change)}") }
+                if (mapped != null) step { policy.focusChanged(usage, mapped, now(), callbackMillis) }
             }
         }
     }
@@ -192,6 +206,7 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
     private fun now(): Long = SystemClock.elapsedRealtime()
 
     private companion object {
+        const val TAG = "CarO-AudioFocus"
         fun streamOf(usage: AudioUsage): Int = when (usage) {
             AudioUsage.CALL -> AudioManager.STREAM_VOICE_CALL
             AudioUsage.RINGTONE -> AudioManager.STREAM_RING
