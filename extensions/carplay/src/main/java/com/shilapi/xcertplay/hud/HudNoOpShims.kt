@@ -302,16 +302,30 @@ internal class NavigationOutputWorker(name: String, private val clearOutput: () 
         if (accepting) return
         accepting = true
         executor.queue.clear()
-        executor.execute { runCatching { clearOutput(); initialize() } }
+        execute(Runnable { runCatching { clearOutput(); initialize() } })
     }
 
     @Synchronized
     fun submit(action: () -> Unit) {
         if (!accepting) return
+        execute(Frame(action))
+    }
+
+    private class Frame(private val action: () -> Unit) : Runnable {
+        override fun run() { runCatching(action) }
+    }
+
+    private fun execute(task: Runnable) {
         try {
-            executor.execute { runCatching(action) }
+            executor.execute(task)
         } catch (_: java.util.concurrent.RejectedExecutionException) {
-            clear()
+            // Keep initialization/clear ordered ahead of the frames for this session.
+            executor.queue.firstOrNull { it is Frame }?.let { executor.queue.remove(it) }
+            try {
+                executor.execute(task)
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                // The executor is unavailable.
+            }
         }
     }
 
@@ -319,6 +333,6 @@ internal class NavigationOutputWorker(name: String, private val clearOutput: () 
     fun clear() {
         accepting = false
         executor.queue.clear()
-        executor.execute { runCatching(clearOutput) }
+        execute(Runnable { runCatching(clearOutput) })
     }
 }
