@@ -22,7 +22,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbManager
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -299,7 +299,7 @@ private fun HomeTopBar(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val manualStopState by ManualStopGuard.state.collectAsState()
+    val manualStopState by ManualStopGuard.state.collectAsStateWithLifecycle()
     val manualStopped = remember(context, manualStopState.suppressed) {
         ManualStopGuard.ensureLoaded(context).suppressed
     }

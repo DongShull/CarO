@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,7 +38,7 @@ import java.util.Locale
 internal fun AdbAuthWaitingBanner(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
-    val snap by app.localAdbManager.authSnapshot.collectAsState()
+    val snap by app.localAdbManager.authSnapshot.collectAsStateWithLifecycle()
     var prevState by remember { mutableStateOf(snap.state) }
 
     LaunchedEffect(snap.state) {
@@ -121,8 +121,8 @@ internal fun AdbAuthAndSentinelSettingsSection() {
 
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
-    val auth by app.localAdbManager.authSnapshot.collectAsState()
-    val sentinel by app.localAdbManager.sentinelStatus.collectAsState()
+    val auth by app.localAdbManager.authSnapshot.collectAsStateWithLifecycle()
+    val sentinel by app.localAdbManager.sentinelStatus.collectAsStateWithLifecycle()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     if (LocalSettingsQuery.current.isBlank()) LaunchedEffect(Unit) {

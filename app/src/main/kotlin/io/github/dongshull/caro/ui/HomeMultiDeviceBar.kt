@@ -36,7 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,8 +78,8 @@ internal fun MultiDeviceTopBarButton(
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as? CaroApp } ?: return
     val coordinator = remember(app) { app.multiDevice }
-    val state by coordinator.state.collectAsState()
-    val extensions by app.projectionRegistry.extensions.collectAsState()
+    val state by coordinator.state.collectAsStateWithLifecycle()
+    val extensions by app.projectionRegistry.extensions.collectAsStateWithLifecycle()
     val hasCarPlay = remember(extensions) {
         extensions.any { it.protocol.id == MultiDeviceLogic.PROTOCOL_CARPLAY && it.enabled }
     }
@@ -542,7 +542,7 @@ internal fun HomeMultiDeviceBar(
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as? CaroApp } ?: return
     val coordinator = remember(app) { app.multiDevice }
-    val state by coordinator.state.collectAsState()
+    val state by coordinator.state.collectAsStateWithLifecycle()
     val showBanner = state.isTrying || (!state.downgradeNote.isNullOrBlank() && state.phase != MultiDevicePhase.IDLE)
     if (!showBanner) return
 

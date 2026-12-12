@@ -21,7 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -49,7 +49,7 @@ internal fun HostNetworkBadge(
     showOffline: Boolean = false,
     compactBadge: Boolean = false,
 ) {
-    val kind by HostNetworkMonitor.state.collectAsState()
+    val kind by HostNetworkMonitor.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val compact = LocalCompact.current
 

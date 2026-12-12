@@ -21,7 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +83,8 @@ import io.github.dongshull.caro.ui.HomeActions
 import io.github.dongshull.caro.ui.HomeScreen
 import io.github.dongshull.caro.ui.LauncherIconController
 import io.github.dongshull.caro.ui.CaroTheme
+import io.github.dongshull.caro.ui.LocalUpdateState
+import io.github.dongshull.caro.ui.currentUpdateState
 import io.github.dongshull.caro.ui.Palette
 import io.github.dongshull.caro.ui.ProjectionScreen
 import io.github.dongshull.caro.ui.ReconnectReminderDialog
@@ -447,11 +449,13 @@ class MainActivity : ComponentActivity() {
             phonePlugged = { controller.phonePlugged() },
         )
         setContent {
-            val deviceProfile by DeviceProfile.snapshot.collectAsState()
+            val deviceProfile by DeviceProfile.snapshot.collectAsStateWithLifecycle()
+            val updateState = currentUpdateState()
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                 val rootCompact = maxHeight < io.github.dongshull.caro.ui.Dimens.CompactHeight
                 CompositionLocalProvider(
                     LocalDeviceProfile provides deviceProfile,
+                    LocalUpdateState provides updateState,
                     io.github.dongshull.caro.ui.LocalCompact provides rootCompact,
                 ) {
                     CaroTheme {
@@ -799,9 +803,9 @@ private fun AppRoot(
     activityForeground: Boolean,
     isAnyProjectionActive: () -> Boolean,
 ) {
-    val state by controller.state.collectAsState()
-    val wState by wireless.state.collectAsState()
-    val allExtensions by registry.extensions.collectAsState()
+    val state by controller.state.collectAsStateWithLifecycle()
+    val wState by wireless.state.collectAsStateWithLifecycle()
+    val allExtensions by registry.extensions.collectAsStateWithLifecycle()
     val enabledExtensions = remember(allExtensions) { allExtensions.filter { it.enabled } }
     val wirelessProjecting = wState.phase == WirelessPhase.PROJECTING
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
@@ -1106,7 +1110,7 @@ private fun AppRoot(
             val screenSpec = remember(configuration, settings.fullScreen) {
                 io.github.dongshull.caro.connection.DisplayArea.screenFor(context, settings.fullScreen)
             }
-            val liveBluetooth by DeviceInfo.bluetoothAddressFlow.collectAsState()
+            val liveBluetooth by DeviceInfo.bluetoothAddressFlow.collectAsStateWithLifecycle()
             val systemBluetooth = liveBluetooth ?: remember(context) { DeviceInfo.systemBluetoothAddress(context) }
             SettingsScreen(
                 settings,
@@ -1166,8 +1170,8 @@ private fun AppRoot(
                 )
             }
         } else if (projectionWireless) {
-            val wDecoder by wireless.decoder.collectAsState()
-            val wTouchResets by wireless.touchResets.collectAsState()
+            val wDecoder by wireless.decoder.collectAsStateWithLifecycle()
+            val wTouchResets by wireless.touchResets.collectAsStateWithLifecycle()
             ProjectionScreen(
                 state = wState.projection.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
                 decoder = wDecoder,
@@ -1188,8 +1192,8 @@ private fun AppRoot(
                 } else null,
             )
         } else {
-            val decoder by controller.decoder.collectAsState()
-            val touchResets by controller.touchResets.collectAsState()
+            val decoder by controller.decoder.collectAsStateWithLifecycle()
+            val touchResets by controller.touchResets.collectAsStateWithLifecycle()
             ProjectionScreen(
                 state = state.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
                 decoder = decoder,

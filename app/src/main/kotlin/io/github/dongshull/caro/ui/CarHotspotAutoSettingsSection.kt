@@ -2,7 +2,7 @@ package io.github.dongshull.caro.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,7 +27,7 @@ internal fun CarHotspotAutoSetting() {
     val prefs = remember(context) { CarHotspotAutoPreferences(context) }
     var enabled by remember { mutableStateOf(prefs.enabled) }
     var confirming by remember { mutableStateOf(false) }
-    val status by app.carHotspotAuto.status.collectAsState()
+    val status by app.carHotspotAuto.status.collectAsStateWithLifecycle()
     LaunchedEffect(status.phase, status.last) {
         val last = status.last
         if (status.phase == CarHotspotAuto.Phase.IDLE &&

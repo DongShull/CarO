@@ -27,7 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,9 +70,8 @@ internal fun VersionUpdatePage(
     val context = LocalContext.current
     val scale = LocalUiScale.current
     val compact = LocalCompact.current
-    val liveState by AppUpdater.state.collectAsState()
-    val state = stateOverride ?: liveState
-    val network by HostNetworkMonitor.state.collectAsState()
+    val state = stateOverride ?: currentUpdateState()
+    val network by HostNetworkMonitor.state.collectAsStateWithLifecycle()
     var canInstall by remember(context) { mutableStateOf(AppUpdater.canInstallPackages(context)) }
     val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
 
@@ -560,3 +559,9 @@ private fun routeLabelRes(route: DownloadRoute): Int = when (route) {
 }
 
 private fun formatMb(bytes: Long): String = String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
+
+internal val LocalUpdateState = androidx.compose.runtime.compositionLocalOf<UpdateState?> { null }
+
+@Composable
+internal fun currentUpdateState(): UpdateState =
+    LocalUpdateState.current ?: AppUpdater.state.collectAsStateWithLifecycle().value

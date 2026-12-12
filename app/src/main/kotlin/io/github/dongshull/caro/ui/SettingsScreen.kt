@@ -51,7 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -124,8 +124,7 @@ internal fun SettingsScreen(
             AppUpdater.isBydHeadUnit(context) ||
             io.github.dongshull.caro.byd.BydCallPopupController.isDeviceCandidate(context)
     }
-    val liveUpdateState by AppUpdater.state.collectAsState()
-    val effectiveUpdateState = updateStateOverride ?: liveUpdateState
+    val effectiveUpdateState = updateStateOverride ?: currentUpdateState()
     val showUpdateDot = SettingsUpdateIndicator.hasUpdateDot(BuildConfig.INCLUDE_UPDATER, effectiveUpdateState)
     val updateRailSubRes = SettingsUpdateIndicator.railSubtitleRes(BuildConfig.INCLUDE_UPDATER, effectiveUpdateState)
 
@@ -205,6 +204,7 @@ internal fun SettingsScreen(
             LocalCompact provides compact,
             LocalUiScale provides uiScale,
             LocalAdvancedSettings provides false,
+            LocalUpdateState provides effectiveUpdateState,
         ) {
             if (rail) {
                 Row(Modifier.fillMaxSize()) {

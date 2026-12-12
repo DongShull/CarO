@@ -19,7 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,10 +49,10 @@ internal fun MultiDeviceSettingsSection() {
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as? CaroApp } ?: return
     val coordinator = remember(app) { app.multiDevice }
-    val state by coordinator.state.collectAsState()
-    val wiredState by app.connection.state.collectAsState()
-    val wirelessState by app.wireless.state.collectAsState()
-    val extensions by app.projectionRegistry.extensions.collectAsState()
+    val state by coordinator.state.collectAsStateWithLifecycle()
+    val wiredState by app.connection.state.collectAsStateWithLifecycle()
+    val wirelessState by app.wireless.state.collectAsStateWithLifecycle()
+    val extensions by app.projectionRegistry.extensions.collectAsStateWithLifecycle()
     val isAnyProjectionActive = wiredState.phase == io.github.dongshull.caro.connection.Phase.PROJECTING ||
         wirelessState.phase == io.github.dongshull.caro.wireless.WirelessPhase.PROJECTING ||
         extensions.any { it.enabled && it.state.isProjecting }

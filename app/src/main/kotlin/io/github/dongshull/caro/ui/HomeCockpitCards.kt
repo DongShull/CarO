@@ -21,7 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -152,7 +152,7 @@ private fun ColumnScope.IdlePrimaryContent(
     autoProtocolActive: Boolean,
 ) {
     val context = LocalContext.current
-    val manualStop by ManualStopGuard.state.collectAsState()
+    val manualStop by ManualStopGuard.state.collectAsStateWithLifecycle()
     val suppressed = remember(context, manualStop.suppressed) {
         ManualStopGuard.ensureLoaded(context).suppressed
     }
@@ -388,7 +388,7 @@ private fun ColumnScope.WiredPrimaryContent(
         auxContent = {
             if (wired.phase == Phase.WAITING_USB_PERMISSION) {
                 val context = LocalContext.current
-                val changes by UsbAutoConnect.changes.collectAsState()
+                val changes by UsbAutoConnect.changes.collectAsStateWithLifecycle()
                 val rememberUsb = remember(context, changes) { UsbAutoConnect.isEnabled(context) }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -507,7 +507,7 @@ private fun ColumnScope.ExtensionPrimaryContent(
             }
         }
         val ctx = LocalContext.current
-        val manualStop by ManualStopGuard.state.collectAsState()
+        val manualStop by ManualStopGuard.state.collectAsStateWithLifecycle()
         val suppressed = remember(ctx, manualStop.suppressed) { ManualStopGuard.ensureLoaded(ctx).suppressed }
         val spec = extensionBridgeSpec(snapshot, applePlugged)
         val statusLabel = stringResource(

@@ -1,7 +1,7 @@
 package io.github.dongshull.caro.ui
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,7 +23,7 @@ internal fun ExtensionsSettingsSection() {
     val context = LocalContext.current
     val appSettings = remember(context) { AppSettings(context) }
     val registry = (context.applicationContext as CaroApp).projectionRegistry
-    val snapshots by registry.extensions.collectAsState()
+    val snapshots by registry.extensions.collectAsStateWithLifecycle()
     val enabledList = remember(snapshots) { snapshots.filter { it.enabled } }
     var defaultProtocolId by remember(appSettings, enabledList) {
         val stored = appSettings.defaultProtocolId

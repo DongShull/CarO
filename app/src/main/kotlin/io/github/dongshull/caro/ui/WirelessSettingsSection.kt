@@ -20,7 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -221,7 +221,7 @@ internal fun ProjectionRecoverySetting(state: WirelessSettingsState) {
 internal fun BluetoothSilentSettingDetails(state: WirelessSettingsState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val a11yConnected by CaroWheelKeyService.connected.collectAsState()
+    val a11yConnected by CaroWheelKeyService.connected.collectAsStateWithLifecycle()
     var bindState by remember(context, a11yConnected) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
     if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
@@ -284,7 +284,7 @@ internal fun UnifiedProtocolModeSetting(
     onModeChange: (String) -> Unit,
 ) {
     val app = LocalContext.current.applicationContext as? CaroApp ?: return
-    val extensions by app.projectionRegistry.extensions.collectAsState()
+    val extensions by app.projectionRegistry.extensions.collectAsStateWithLifecycle()
     if (extensions.none { it.enabled && it.protocol.id == AppSettings.PROTOCOL_MODE_CARPLAY }) return
 
     val title = stringResource(R.string.settings_protocol_mode_title)
@@ -448,7 +448,7 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val syncTick by AdbDeviceAutoReader.hotspotSyncTick.collectAsState()
+    val syncTick by AdbDeviceAutoReader.hotspotSyncTick.collectAsStateWithLifecycle()
     var autoReading by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     val hasCredentials = state.carHotspotName.isNotEmpty() && state.carHotspotPassword.isNotEmpty()

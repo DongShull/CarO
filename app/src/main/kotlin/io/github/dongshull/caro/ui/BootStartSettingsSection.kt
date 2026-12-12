@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,7 +75,7 @@ internal fun BootStartSettingsSection(
     var canInstallUnknownApps by remember(context) { mutableStateOf(AppUpdater.canInstallPackages(context)) }
     // 自动连接手机在同一页里能切换：跟着 [autoConnect] 重算。
     val wirelessWanted = remember(context, autoConnect) { BootStart.wirelessWanted(context) }
-    val usbChanges by UsbAutoConnect.changes.collectAsState()
+    val usbChanges by UsbAutoConnect.changes.collectAsStateWithLifecycle()
     val usbAutoConnect = remember(context, usbChanges) { UsbAutoConnect.isEnabled(context) }
     // 从系统设置页回来时重查悬浮窗与安装未知应用权限。
     val settingsPage = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -403,7 +403,7 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
     var report by remember { mutableStateOf<BydBootRepairController.RepairReport?>(null) }
     val copiedTip = stringResource(R.string.settings_boot_adb_repair_copied)
     val noA11yPageTip = stringResource(R.string.settings_boot_a11y_manual_tip)
-    val serviceBound by CaroWheelKeyService.connected.collectAsState()
+    val serviceBound by CaroWheelKeyService.connected.collectAsStateWithLifecycle()
     var bindState by remember(context, serviceBound) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
     var returnedFromA11y by remember { mutableStateOf(false) }
 

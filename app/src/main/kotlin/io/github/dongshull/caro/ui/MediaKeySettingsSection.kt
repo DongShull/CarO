@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +61,7 @@ internal fun MediaKeySettingsSection() {
     var adbEnabling by remember { mutableStateOf(false) }
     var adbNote by remember { mutableStateOf<String?>(null) }
     var adbNoteWarn by remember { mutableStateOf(false) }
-    val serviceConnected by CaroWheelKeyService.connected.collectAsState()
+    val serviceConnected by CaroWheelKeyService.connected.collectAsStateWithLifecycle()
     var bindState by remember(context, serviceConnected) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
 
     val protectedToast = stringResource(R.string.settings_wheel_map_toast_protected)

@@ -21,7 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,14 +60,14 @@ internal fun SettingsAuthStatusBanner(
     val context = LocalContext.current
     val compact = LocalCompact.current
     val a11yState = rememberAccessibilityBindState()
-    val manualStop by ManualStopGuard.state.collectAsState()
+    val manualStop by ManualStopGuard.state.collectAsStateWithLifecycle()
     val manualSuppressed = remember(context, manualStop.suppressed) {
         ManualStopGuard.ensureLoaded(context).suppressed
     }
     val watchdogFlow = remember(context) {
         (context.applicationContext as? CaroApp)?.permissionWatchdog?.a11yState
     }
-    val watchdogA11yState = watchdogFlow?.collectAsState()?.value
+    val watchdogA11yState = watchdogFlow?.collectAsStateWithLifecycle()?.value
         ?: PermissionWatchdogPolicy.A11yWatchdogState.HEALTHY
     var refreshTick by remember { mutableIntStateOf(0) }
     var showAuthDialog by remember { mutableStateOf(false) }
@@ -252,7 +252,7 @@ private fun AuthIssueRow(
 @Composable
 internal fun rememberAccessibilityBindState(observeSettings: Boolean = true): CaroWheelKeyService.BindState {
     val context = LocalContext.current
-    val connected by CaroWheelKeyService.connected.collectAsState()
+    val connected by CaroWheelKeyService.connected.collectAsStateWithLifecycle()
     var refresh by remember(context) { mutableIntStateOf(0) }
     if (observeSettings) DisposableEffect(context) {
         val resolver = context.contentResolver

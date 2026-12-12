@@ -45,7 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -119,7 +119,7 @@ internal fun DiagnosticsLogPage(
     val compact = LocalCompact.current
     val scale = LocalUiScale.current
     val appSettings = remember(context) { AppSettings(context) }
-    val archive by SessionLogArchiver.status.collectAsState()
+    val archive by SessionLogArchiver.status.collectAsStateWithLifecycle()
     val registry = remember(context) { (context.applicationContext as? CaroApp)?.projectionRegistry }
     val logProfiles = remember(registry) {
         registry?.logProfiles() ?: listOf(HiCarProjectionBackend.LOG_PROFILE)

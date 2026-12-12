@@ -36,7 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,7 +70,6 @@ import io.github.dongshull.caro.platform.device.DeviceProfilePolicy
 import io.github.dongshull.caro.platform.device.PerformanceTier
 import io.github.dongshull.caro.projection.api.ProjectionWifiBand
 import io.github.dongshull.caro.settings.AppSettings
-import io.github.dongshull.caro.update.AppUpdater
 import io.github.dongshull.caro.update.UpdateState
 import io.github.dongshull.caro.wireless.WirelessPhase
 import kotlinx.coroutines.Dispatchers
@@ -115,15 +114,15 @@ internal fun HardwareInfoCard(
     val context = LocalContext.current
     val compact = LocalCompact.current
     val profile = LocalDeviceProfile.current
-    val telemetry by DeviceProfile.telemetry.collectAsState()
-    val updateState by AppUpdater.state.collectAsState()
-    val liveBtMac by DeviceInfo.bluetoothAddressFlow.collectAsState()
+    val telemetry by DeviceProfile.telemetry.collectAsStateWithLifecycle()
+    val updateState = currentUpdateState()
+    val liveBtMac by DeviceInfo.bluetoothAddressFlow.collectAsStateWithLifecycle()
     val app = context.applicationContext as? CaroApp
-    val adbAuth by (app?.localAdbManager?.authSnapshot?.collectAsState()
+    val adbAuth by (app?.localAdbManager?.authSnapshot?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(AdbAuthSnapshot()) })
-    val wirelessState by (app?.wirelessIfCreated?.state?.collectAsState()
+    val wirelessState by (app?.wirelessIfCreated?.state?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf<io.github.dongshull.caro.wireless.WirelessUiState?>(null) })
-    val a11yConnected by CaroWheelKeyService.connected.collectAsState()
+    val a11yConnected by CaroWheelKeyService.connected.collectAsStateWithLifecycle()
     val appSettings = remember(context) { AppSettings(context) }
 
     var internalExpanded by rememberSaveable(fillHeight) { mutableStateOf(fillHeight) }

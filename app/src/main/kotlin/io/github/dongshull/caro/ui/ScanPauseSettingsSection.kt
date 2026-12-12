@@ -1,7 +1,7 @@
 package io.github.dongshull.caro.ui
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,7 +25,7 @@ internal fun ScanPauseSetting() {
     val prefs = remember(context) { ScanPausePreferences(context) }
     var enabled by remember { mutableStateOf(prefs.enabled) }
     var confirming by remember { mutableStateOf(false) }
-    val status by app.scanPause.status.collectAsState()
+    val status by app.scanPause.status.collectAsStateWithLifecycle()
     val note = when (status.phase) {
         ScanPause.Phase.CHECKING -> R.string.settings_adb_checking
         ScanPause.Phase.PAUSING, ScanPause.Phase.PAUSED -> R.string.settings_scan_pause_paused
