@@ -216,11 +216,17 @@ internal object DiagnosticsLogPipeline {
      * 关键信息全面脱敏（眼睛关闭/脱敏开启时启用）：
      * - 完整 MAC / 蓝牙地址 → 首尾保留（沿用 DiagnosticsReport.redact 规则）；
      * - IPv4 地址（保留 127.0.0.1 / 0.0.0.0）→ 前两段保留，后两段打码（如 192.168.*.*）；
-     * - IPv6 地址 → 保留前缀并遮蔽主机段；
+     * - IPv6 地址 → 保留首段并遮蔽其余地址和作用域；
+     * - 邮箱地址 → 整体打码；
      * - Wi-Fi SSID / passphrase / password / token / publicKey / usbIdentifier / 经纬度 / 11 位手机号 → 自动打码。
      */
     fun redactSensitive(text: String): String {
-        var out = DiagnosticsReport.redact(text)
+        var out = IPV6_CANDIDATE.replace(text) { match ->
+            val address = match.value.substringBefore('%')
+            if (isIpv6(address)) "${address.substringBefore(':')}::****" else match.value
+        }
+        out = DiagnosticsReport.redact(out)
+        out = EMAIL.replace(out) { "${it.groupValues[1]}<已脱敏邮箱>" }
         out = PRIVATE_FIELD.replace(out) { match -> "${match.groupValues[1]}${match.groupValues[2]}<已脱敏>" }
         out = SHARE_TOKEN_URL.replace(out) { m -> "${m.groupValues[1]}<已脱敏>" }
         out = IPV4.replace(out) { m ->
@@ -232,17 +238,29 @@ internal object DiagnosticsLogPipeline {
                 "${p[0]}.${p[1]}.*.*"
             }
         }
-        out = IPV6.replace(out) { m ->
-            val raw = m.value
-            val prefix = raw.substringBefore(':').ifEmpty { "fe80" }
-            "$prefix::****"
-        }
         out = GEO_COORD.replace(out) { m -> "${m.groupValues[1]}<已脱敏>" }
         out = CN_MOBILE.replace(out) { m ->
             val num = m.value
             "${num.substring(0, 3)}****${num.substring(7)}"
         }
         return out
+    }
+
+    private fun isIpv6(address: String): Boolean {
+        val groups = address.split(':')
+        val compressed = "::" in address
+        if (":::" in address || (compressed && address.indexOf("::") != address.lastIndexOf("::"))) return false
+        if ((address.startsWith(':') && !address.startsWith("::")) ||
+            (address.endsWith(':') && !address.endsWith("::"))
+        ) return false
+
+        val nonEmpty = groups.filter { it.isNotEmpty() }
+        val ipv4Tail = nonEmpty.lastOrNull()?.contains('.') == true
+        if (ipv4Tail && !IPV4.matches(nonEmpty.last())) return false
+        val hextets = if (ipv4Tail) nonEmpty.dropLast(1) else nonEmpty
+        if (hextets.any { !IPV6_HEXTET.matches(it) }) return false
+        val groupCount = hextets.size + if (ipv4Tail) 2 else 0
+        return if (compressed) groupCount < 8 else groupCount == 8
     }
 
     /**
@@ -653,7 +671,11 @@ internal object DiagnosticsLogPipeline {
     )
     private val SHARE_TOKEN_URL = Regex("""(/d/)[0-9a-fA-F]{16,}""")
     private val IPV4 = Regex("""(?<![0-9.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![0-9.])""")
-    private val IPV6 = Regex("""(?<![0-9A-Fa-f:])(?:fe80|fc[0-9a-fA-F]{2}|fd[0-9a-fA-F]{2}|2[0-9a-fA-F]{3})::[0-9A-Fa-f:]+(?![0-9A-Fa-f:])""", RegexOption.IGNORE_CASE)
+    private val IPV6_CANDIDATE = Regex(
+        """(?<![\p{L}\p{N}_:])(?:[0-9A-Fa-f]{0,4}:){2,8}[0-9A-Fa-f]{0,4}(?:\.\d{1,3}){0,3}(?:%[\w.-]*[\w-])?(?![\p{L}\p{N}_:*]|\.\d)""",
+    )
+    private val IPV6_HEXTET = Regex("[0-9A-Fa-f]{1,4}")
+    private val EMAIL = Regex("""(?i)(\b(?:email|e-mail|mail)=|邮箱=)?[\p{L}\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+""")
     private val GEO_COORD = Regex("""((?:lat|lon|latitude|longitude|纬度|经度)\s*[:=：]\s*)-?\d{1,3}\.\d{3,}""", RegexOption.IGNORE_CASE)
     private val CN_MOBILE = Regex("""(?<!\d)1[3-9]\d{9}(?!\d)""")
     private val TRACK_SESSION_NOTICE = Regex(

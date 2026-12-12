@@ -137,6 +137,21 @@ class DiagnosticsLogPipelineTest {
     }
 
     @Test
+    fun redactionMasksIpv6HyphenatedMacAndEmail() {
+        val raw = "peer=[2001:0db8:85a3:12:34:8a2e:0370:7334]:8080 " +
+            "link=fe80:abcd::1234%wlan0 mapped=::ffff:192.168.1.42 " +
+            "mac=3C-4D-5E-6F-9A-0B email=driver+test@example.com"
+        val masked = "peer=[2001::****]:8080 link=fe80::**** mapped=::**** " +
+            "mac=3C-**-**-**-9A-0B email=<已脱敏邮箱>"
+        assertEquals(masked, DiagnosticsLogPipeline.redactSensitive(raw))
+        assertEquals(masked, DiagnosticsLogPipeline.redactSensitive(masked))
+        assertEquals(
+            "12:34:56 2026-12-12 00-00-00-00-00-00",
+            DiagnosticsLogPipeline.redactSensitive("12:34:56 2026-12-12 00-00-00-00-00-00"),
+        )
+    }
+
+    @Test
     fun redactionMasksQuotedCredentialsAndShortSerialNumbers() {
         val raw = """SSID="My Car Wi-Fi" password='contains spaces' serial=abc42 ip=192.168.1.45 {"access_token":"abc-def"}"""
         val masked = DiagnosticsLogPipeline.redactSensitive(raw)

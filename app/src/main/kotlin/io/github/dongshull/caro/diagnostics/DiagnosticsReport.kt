@@ -28,23 +28,26 @@ internal object DiagnosticsReport {
         if (!hasPotentialMac(line)) return line
         return MAC.replace(line) { m ->
             val mac = m.value
-            if (mac.lowercase(Locale.ROOT) in KEEP) mac else mac.substring(0, 2) + ":**:**:**:" + mac.substring(12)
+            val separator = mac[2]
+            if (mac.replace('-', ':').lowercase(Locale.ROOT) in KEEP) mac
+            else "${mac.take(2)}$separator**$separator**$separator**$separator${mac.substring(12)}"
         }
     }
 
-    /** 快速扫描是否存在 `XX:XX:XX:XX:XX:XX` 形态的冒号组，普通无地址日志直接跳过带双负向回顾的正则匹配。 */
+    /** 快速扫描是否存在 `XX:XX:XX:XX:XX:XX` 形态的冒号或连字符组，普通无地址日志直接跳过带双负向回顾的正则匹配。 */
     private fun hasPotentialMac(line: String): Boolean {
         val limit = line.length - 14
         var c = 2
         while (c < limit) {
-            val idx = line.indexOf(':', c)
-            if (idx < 0 || idx >= limit) return false
-            if (line[idx + 3] == ':' && line[idx + 6] == ':' && line[idx + 9] == ':' && line[idx + 12] == ':' &&
-                isHex(line[idx - 2]) && isHex(line[idx - 1]) && isHex(line[idx + 1])
+            val separator = line[c]
+            if ((separator == ':' || separator == '-') &&
+                line[c + 3] == separator && line[c + 6] == separator &&
+                line[c + 9] == separator && line[c + 12] == separator &&
+                isHex(line[c - 2]) && isHex(line[c - 1]) && isHex(line[c + 1])
             ) {
                 return true
             }
-            c = idx + 1
+            c++
         }
         return false
     }
@@ -180,7 +183,7 @@ internal object DiagnosticsReport {
     private val THREADTIME_PID = Regex("^\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\\.\\d+\\s+(\\d+)\\s+\\d+\\s")
 
     /** 冒号分隔的 6 段地址；前后紧挨着别的十六进制段的不算（例如更长的 IPv6 地址）。 */
-    private val MAC = Regex("(?<![0-9A-Fa-f])(?<![0-9A-Fa-f]:)[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}(?!:?[0-9A-Fa-f])")
+    private val MAC = Regex("""(?<![0-9A-Fa-f])(?<![0-9A-Fa-f][:-])[0-9A-Fa-f]{2}([:-])[0-9A-Fa-f]{2}(?:\1[0-9A-Fa-f]{2}){4}(?![0-9A-Fa-f]|[:-][0-9A-Fa-f])""")
 
     private val KEEP = setOf("00:00:00:00:00:00", "02:00:00:00:00:00", "ff:ff:ff:ff:ff:ff")
 }
