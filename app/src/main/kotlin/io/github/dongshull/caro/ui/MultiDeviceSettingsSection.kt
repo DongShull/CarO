@@ -71,6 +71,7 @@ internal fun MultiDeviceSettingsSection() {
             checked = state.enabled,
             note = state.statusMessage,
             noteWarn = false,
+            iconSpec = SettingsItemSpec.MULTIDEVICE_ENABLE,
         ) { checked ->
             Log.i("CarO-App", "设置变更：多手机优先级自动降级设为 ${if (checked) "开启" else "关闭"}")
             coordinator.setEnabled(checked)
@@ -84,6 +85,7 @@ internal fun MultiDeviceSettingsSection() {
                 summary = stringResource(R.string.multidevice_timeout_summary),
                 options = timeoutOptions.map { stringResource(R.string.multidevice_timeout_option, it) },
                 selected = selectedTimeoutIdx,
+                iconSpec = SettingsItemSpec.MULTIDEVICE_TIMEOUT,
             ) { idx ->
                 val sec = timeoutOptions[idx]
                 Log.i("CarO-App", "设置变更：多手机降级超时改为 ${sec}s")
@@ -95,6 +97,7 @@ internal fun MultiDeviceSettingsSection() {
                 summary = stringResource(R.string.multidevice_prefer_bt_summary),
                 description = stringResource(R.string.multidevice_prefer_bt_desc),
                 checked = state.preferConnectedBluetooth,
+                iconSpec = SettingsItemSpec.MULTIDEVICE_PREFER_BT,
             ) { checked ->
                 coordinator.setPreferConnectedBluetooth(checked)
             }
@@ -103,14 +106,14 @@ internal fun MultiDeviceSettingsSection() {
                 title = stringResource(R.string.multidevice_autolearn_title),
                 summary = stringResource(R.string.multidevice_autolearn_summary),
                 checked = state.autoLearnPhones,
+                iconSpec = SettingsItemSpec.MULTIDEVICE_AUTOLEARN,
             ) { checked ->
                 coordinator.setAutoLearnPhones(checked)
             }
-
         }
 
-        if (!settingsMatch("多手机 已保存的手机 优先级")) return@SettingsGroup
-        GroupRow(spacing = 10.dp) {
+        if (!settingsMatch("多手机 已保存的手机 优先级 已配对手机 信任设备")) return@SettingsGroup
+        IconGroupRow(iconSpec = SettingsItemSpec.MULTIDEVICE_LIST, spacing = 10.dp) {
             RowTitle(stringResource(R.string.multidevice_list_title))
             if (isAnyProjectionActive) {
                 DetailNote(stringResource(R.string.multidevice_projecting_guard), warn = false)

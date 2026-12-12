@@ -51,6 +51,7 @@ internal fun ScanPauseSetting() {
         description = stringResource(R.string.settings_scan_pause_hint),
         note = note?.let { stringResource(it) },
         noteWarn = warn,
+        iconSpec = SettingsItemSpec.SCAN_PAUSE,
     ) {
         if (it) {
             confirming = true

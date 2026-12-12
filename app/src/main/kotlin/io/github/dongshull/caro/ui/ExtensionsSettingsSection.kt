@@ -45,6 +45,7 @@ internal fun ExtensionsSettingsSection() {
                 summary = stringResource(R.string.extensions_default_protocol_summary),
                 options = protocolChoices.map { it.second },
                 selected = selectedIdx,
+                iconSpec = SettingsItemSpec.EXTENSION_DEFAULT_PROTOCOL,
             ) { idx ->
                 val chosen = protocolChoices.getOrNull(idx)?.first ?: return@ChoiceRow
                 defaultProtocolId = chosen
@@ -53,6 +54,20 @@ internal fun ExtensionsSettingsSection() {
             }
         }
     }
+
+    val dynamicToggleGlyphs = remember {
+        listOf(
+            Glyphs.Globe,
+            Glyphs.CarChip,
+            Glyphs.Compass,
+            Glyphs.Tune,
+            Glyphs.Sun,
+            Glyphs.Monitor,
+            Glyphs.Check,
+            Glyphs.Alert,
+        )
+    }
+    val dynamicTones = SettingIconTone.entries
 
     for (item in snapshots) {
         val backend = registry.backend(item.protocol.id)
@@ -71,6 +86,7 @@ internal fun ExtensionsSettingsSection() {
                     }
                 },
                 noteWarn = !item.credentialsReady,
+                iconSpec = SettingsItemSpec.EXTENSION_RUNTIME_SWITCH,
             ) { checked ->
                 Log.i("CarO-App", "设置变更：扩展协议 ${item.protocol.displayName} 开关设为 ${if (checked) "开启" else "关闭"}")
                 registry.setExtensionEnabled(item.protocol.id, checked)
@@ -87,6 +103,7 @@ internal fun ExtensionsSettingsSection() {
                     description = modes.getOrNull(selectedIdx)?.description?.takeIf { it.isNotEmpty() },
                     options = modes.map { it.label },
                     selected = selectedIdx,
+                    iconSpec = SettingsItemSpec.EXTENSION_CONNECTION_MODE,
                 ) { idx ->
                     modes.getOrNull(idx)?.let { mode ->
                         Log.i("CarO-App", "设置变更：${item.protocol.displayName} 连接方式改为 ${mode.label}（${mode.id}）")
@@ -103,7 +120,7 @@ internal fun ExtensionsSettingsSection() {
                         summary = stringResource(R.string.extensions_general_group_summary),
                         defaultExpanded = true,
                     ) {
-                        for (toggle in generalToggles) {
+                        generalToggles.forEachIndexed { idx, toggle ->
                             SwitchRow(
                                 title = toggle.title,
                                 summary = toggle.summary,
@@ -111,6 +128,8 @@ internal fun ExtensionsSettingsSection() {
                                 checked = toggle.checked,
                                 note = toggle.note,
                                 noteWarn = toggle.noteWarn,
+                                iconGlyph = dynamicToggleGlyphs[idx % dynamicToggleGlyphs.size],
+                                iconGradient = dynamicTones[idx % dynamicTones.size].gradient(),
                             ) { checked ->
                                 Log.i("CarO-App", "设置变更：${item.protocol.displayName} 功能「${toggle.title}」设为 ${if (checked) "开启" else "关闭"}")
                                 registry.setExtensionFeatureToggle(item.protocol.id, toggle.id, checked)
@@ -124,7 +143,8 @@ internal fun ExtensionsSettingsSection() {
                         summary = stringResource(R.string.extensions_byd_group_summary),
                         defaultExpanded = true,
                     ) {
-                        for (toggle in bydToggles) {
+                        bydToggles.forEachIndexed { idx, toggle ->
+                            val offset = generalToggles.size + idx
                             SwitchRow(
                                 title = toggle.title,
                                 summary = toggle.summary,
@@ -132,6 +152,8 @@ internal fun ExtensionsSettingsSection() {
                                 checked = toggle.checked,
                                 note = toggle.note,
                                 noteWarn = toggle.noteWarn,
+                                iconGlyph = dynamicToggleGlyphs[offset % dynamicToggleGlyphs.size],
+                                iconGradient = dynamicTones[offset % dynamicTones.size].gradient(),
                             ) { checked ->
                                 Log.i("CarO-App", "设置变更：${item.protocol.displayName} 功能「${toggle.title}」设为 ${if (checked) "开启" else "关闭"}")
                                 registry.setExtensionFeatureToggle(item.protocol.id, toggle.id, checked)
@@ -140,8 +162,10 @@ internal fun ExtensionsSettingsSection() {
                     }
                 }
             }
-            GroupRow {
-                RowNote(stringResource(R.string.extensions_shared_settings_note))
+            if (LocalSettingsQuery.current.isBlank()) {
+                GroupRow {
+                    RowNote(stringResource(R.string.extensions_shared_settings_note))
+                }
             }
         }
     }

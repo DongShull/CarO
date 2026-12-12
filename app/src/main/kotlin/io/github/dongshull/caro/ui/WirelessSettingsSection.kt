@@ -181,6 +181,7 @@ internal fun WiredOnlySetting(state: WirelessSettingsState) {
         description = stringResource(R.string.settings_wireless_wired_only_hint),
         note = if (state.wiredOnly) stringResource(R.string.settings_wireless_wired_only_note) else null,
         noteWarn = false,
+        iconSpec = SettingsItemSpec.WIRED_ONLY,
         onCheckedChange = state::changeWiredOnly,
     )
 }
@@ -193,6 +194,7 @@ internal fun ConnectOnBluetoothSetting(state: WirelessSettingsState) {
         summary = stringResource(R.string.settings_wireless_connect_on_bt_summary),
         checked = state.connectOnBluetooth,
         description = stringResource(R.string.settings_wireless_connect_on_bt_hint),
+        iconSpec = SettingsItemSpec.CONNECT_ON_BLUETOOTH,
         onCheckedChange = state::changeConnectOnBluetooth,
     )
 }
@@ -200,10 +202,12 @@ internal fun ConnectOnBluetoothSetting(state: WirelessSettingsState) {
 @Composable
 internal fun ProjectionRecoverySetting(state: WirelessSettingsState) {
     SwitchRow(
-        title = "无线 HiCar 断线恢复",
+        title = stringResource(R.string.settings_wireless_recovery_title),
+        summary = stringResource(R.string.settings_wireless_recovery_summary),
         checked = state.recoverInterruptedProjection,
-        description = "投屏意外断开时，按 2、5、10 秒退避间隔尝试恢复，最多三次。",
+        description = stringResource(R.string.settings_wireless_recovery_desc),
         enabled = !state.wiredOnly,
+        iconSpec = SettingsItemSpec.PROJECTION_RECOVERY,
         onCheckedChange = state::changeProjectionRecovery,
     )
 }
@@ -266,6 +270,7 @@ internal fun BluetoothSilentSettingDetails(state: WirelessSettingsState) {
             title = stringResource(R.string.settings_wireless_bt_silent_fullscreen_title),
             summary = stringResource(R.string.settings_wireless_bt_silent_fullscreen_summary),
             checked = state.bluetoothSilentAutoFullscreen,
+            iconSpec = SettingsItemSpec.BT_SILENT_AUTO_FULLSCREEN,
             onCheckedChange = state::changeBluetoothSilentAutoFullscreen,
         )
     }
@@ -295,7 +300,7 @@ internal fun UnifiedProtocolModeSetting(
     )
     val current = options.firstOrNull { it.first == mode }?.second ?: auto
     var expanded by remember { mutableStateOf(false) }
-    GroupRow(spacing = 8.dp) {
+    IconGroupRow(iconSpec = SettingsItemSpec.PROTOCOL_MODE, spacing = 8.dp) {
         RowHeader(
             title = title,
             help = stringResource(R.string.settings_protocol_mode_hint),
@@ -365,6 +370,7 @@ internal fun UnifiedWifiBandSetting(settings: AppSettings) {
         ),
         selected = selectedIdx,
         description = stringResource(R.string.settings_projection_wifi_band_hint),
+        iconSpec = SettingsItemSpec.PROJECTION_WIFI_BAND,
     ) { idx ->
         val next = when (idx) {
             1 -> io.github.dongshull.caro.projection.api.ProjectionWifiBand.BAND_2_4_GHZ
@@ -394,6 +400,7 @@ internal fun WirelessModeSetting(state: WirelessSettingsState) {
             else -> 0
         },
         description = stringResource(R.string.settings_wireless_mode_hint) + " 可编辑车机热点名称与密码。",
+        iconSpec = SettingsItemSpec.WIRELESS_MODE,
         // 选中的方式自己的设置放在卡片下面的面板里（见 CardChoiceRow）。
         detail = { mode ->
             when (mode) {
@@ -652,6 +659,7 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
         options = listOf("2.4 GHz", "5 GHz"),
         selected = if (state.carHotspotFiveGhz) 1 else 0,
         description = stringResource(R.string.settings_car_hotspot_band_hint),
+        iconSpec = SettingsItemSpec.CAR_HOTSPOT_BAND,
     ) { state.changeCarHotspotFiveGhz(it == 1) }
 }
 

@@ -63,6 +63,7 @@ internal fun CarHotspotAutoSetting() {
         description = stringResource(R.string.settings_car_hotspot_auto_hint),
         note = note?.let { stringResource(it) },
         noteWarn = warn,
+        iconSpec = SettingsItemSpec.CAR_HOTSPOT_AUTO,
     ) {
         if (it) {
             confirming = true

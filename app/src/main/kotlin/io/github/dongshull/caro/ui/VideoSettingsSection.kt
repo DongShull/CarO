@@ -17,28 +17,42 @@ import io.github.dongshull.caro.platform.device.PerformanceTier
 import io.github.dongshull.caro.settings.AppSettings
 
 /**
- * 设置页「画面」一组：帧率、界面大小、清晰度、全屏显示。分辨率不给选，一律按屏幕实际尺寸。改动在下次连接时生效。
- * 新的画面设置做成一行（[ChoiceRow] / [SwitchRow]）放进这一组。
+ * 设置页「通用 → 外观」一组：深浅色、全屏显示、界面大小、桌面图标随主题自动切换。
  */
 @Composable
-internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
-    var fps by remember { mutableIntStateOf(settings.fps) }
+internal fun AppearanceSettingsSection(settings: AppSettings) {
     var dynamicIcon by remember { mutableStateOf(settings.dynamicLauncherIcon) }
-    SettingsGroup(stringResource(R.string.settings_group_picture)) {
+    SettingsGroup(stringResource(R.string.settings_group_appearance)) {
+        ThemeModeSettingRow(settings)
         FullScreenSetting(settings)
         UiScaleSetting(settings)
-        SettingsFold(stringResource(R.string.settings_fold_picture)) {
-            PerformanceTierSetting(settings)
-            FpsSetting(screen, fps) {
-                fps = it
-                settings.fps = it
-            }
-            DynamicLauncherIconSetting(dynamicIcon) {
-                dynamicIcon = it
-                settings.dynamicLauncherIcon = it
-            }
+        DynamicLauncherIconSetting(dynamicIcon) {
+            dynamicIcon = it
+            settings.dynamicLauncherIcon = it
         }
     }
+}
+
+/**
+ * 设置页「车辆 → 画面」一组：投屏画质档位与画面流畅度（帧率）。分辨率按车机屏幕实际尺寸自动适配，改动在下次连接时生效。
+ */
+@Composable
+internal fun CarPictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
+    var fps by remember { mutableIntStateOf(settings.fps) }
+    SettingsGroup(stringResource(R.string.settings_group_picture)) {
+        PerformanceTierSetting(settings)
+        FpsSetting(screen, fps) {
+            fps = it
+            settings.fps = it
+        }
+    }
+}
+
+/** 兼容入口：保留原有画面全量组合供预览调用。 */
+@Composable
+internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
+    AppearanceSettingsSection(settings)
+    CarPictureSettingsSection(settings, screen)
 }
 
 /** 投屏画质档位：自动（硬件+投屏实测校准）或手动覆盖高/中/低档。 */
@@ -51,14 +65,14 @@ internal fun PerformanceTierSetting(settings: AppSettings) {
     }
     val values: List<PerformanceTier?> = listOf(null, PerformanceTier.HIGH, PerformanceTier.MID, PerformanceTier.LOW)
     val selectedOverride = overrideTier
-    val summary = if (selectedOverride == null) {
+    val baseSummary = if (selectedOverride == null) {
         stringResource(R.string.settings_perf_tier_summary_auto, profile.autoTier.label, profile.effectiveMaxFps)
     } else {
         stringResource(R.string.settings_perf_tier_summary_manual, selectedOverride.label, profile.effectiveMaxFps)
     }
     ChoiceRow(
         title = stringResource(R.string.settings_perf_tier_title),
-        summary = "$summary · 清晰度和码率随档位调整",
+        summary = stringResource(R.string.settings_perf_tier_summary_suffix, baseSummary),
         options = listOf(
             stringResource(R.string.settings_perf_tier_opt_auto),
             stringResource(R.string.settings_perf_tier_opt_high),
@@ -67,6 +81,7 @@ internal fun PerformanceTierSetting(settings: AppSettings) {
         ),
         selected = values.indexOf(overrideTier).coerceAtLeast(0),
         description = stringResource(R.string.settings_perf_tier_hint),
+        iconSpec = SettingsItemSpec.PERFORMANCE_TIER,
     ) { index ->
         val chosen = values[index]
         overrideTier = chosen
@@ -87,6 +102,7 @@ internal fun FpsSetting(screen: ScreenSpec, fps: Int, onChange: (Int) -> Unit) {
         selected = values.indexOf(fps),
         description = stringResource(R.string.settings_fps_auto, screen.autoFps) + "。" +
             stringResource(R.string.settings_fps_hint),
+        iconSpec = SettingsItemSpec.VIDEO_FPS,
     ) { index ->
         onChange(values[index])
     }
@@ -105,6 +121,7 @@ internal fun UiScaleSetting(settings: AppSettings) {
         },
         selected = values.indexOf(percent),
         description = stringResource(R.string.settings_ui_scale_hint),
+        iconSpec = SettingsItemSpec.UI_SCALE,
     ) { index ->
         percent = values[index]
         settings.uiScalePercent = values[index]
@@ -120,6 +137,7 @@ internal fun FullScreenSetting(settings: AppSettings) {
         summary = stringResource(R.string.settings_full_screen_summary),
         checked = on,
         description = stringResource(R.string.settings_full_screen_hint),
+        iconSpec = SettingsItemSpec.FULL_SCREEN,
     ) {
         on = it
         settings.fullScreen = it
@@ -134,6 +152,7 @@ internal fun DynamicLauncherIconSetting(checked: Boolean, onChange: (Boolean) ->
         summary = stringResource(R.string.settings_dynamic_icon_summary),
         checked = checked,
         description = stringResource(R.string.settings_dynamic_icon_hint),
+        iconSpec = SettingsItemSpec.DYNAMIC_LAUNCHER_ICON,
         onCheckedChange = onChange,
     )
 }

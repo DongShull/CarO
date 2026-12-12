@@ -148,64 +148,66 @@ internal fun AdbAuthAndSentinelSettingsSection() {
 
     var confirmApprovedRekey by remember { mutableStateOf(false) }
 
-    GroupRow(spacing = 8.dp) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            RowTitle(
-                text = stringResource(R.string.adb_section_title),
-                modifier = Modifier.weight(1f, fill = false),
+    if (settingsMatch(stringResource(R.string.adb_section_title), "ADB 授权 配对 重配钥匙 心跳 保活")) {
+        IconGroupRow(iconSpec = SettingsItemSpec.ADB_AUTH, spacing = 8.dp) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RowTitle(
+                    text = stringResource(R.string.adb_section_title),
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                StatusBadge(authBadgeText, authBadgeTone)
+            }
+            RowDescription(
+                text = auth.statusMessage.ifBlank { stringResource(R.string.adb_section_default_desc) },
+                color = Palette.Text2,
             )
-            StatusBadge(authBadgeText, authBadgeTone)
-        }
-        RowDescription(
-            text = auth.statusMessage.ifBlank { stringResource(R.string.adb_section_default_desc) },
-            color = Palette.Text2,
-        )
-        RowDescription(text = keepaliveDesc)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            ActionButton(
-                text = if (auth.isWaiting) {
-                    stringResource(R.string.adb_state_waiting, auth.waitingRemainingSec)
-                } else {
-                    stringResource(R.string.adb_action_authorize)
-                },
-                kind = ActionKind.PRIMARY,
-                enabled = !auth.isWaiting,
-                onClick = {
-                    app.localAdbManager.requestAuthorization(rekeyFirst = false, reason = "设置页一键授权") { _, msg ->
-                        mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
-                    }
-                },
-            )
-            ActionButton(
-                text = stringResource(R.string.auth_action_adb_rekey),
-                kind = ActionKind.NORMAL,
-                enabled = !auth.isWaiting,
-                onClick = {
-                    if (auth.state == AdbAuthState.APPROVED) {
-                        confirmApprovedRekey = true
+            RowDescription(text = keepaliveDesc)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ActionButton(
+                    text = if (auth.isWaiting) {
+                        stringResource(R.string.adb_state_waiting, auth.waitingRemainingSec)
                     } else {
-                        app.localAdbManager.rekeyAndRequestAuthorization(reason = "设置页重配钥匙") { _, msg ->
+                        stringResource(R.string.adb_action_authorize)
+                    },
+                    kind = ActionKind.PRIMARY,
+                    enabled = !auth.isWaiting,
+                    onClick = {
+                        app.localAdbManager.requestAuthorization(rekeyFirst = false, reason = "设置页一键授权") { _, msg ->
                             mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
                         }
-                    }
-                },
-            )
-            ActionButton(
-                text = stringResource(R.string.adb_action_keepalive_now),
-                kind = ActionKind.NORMAL,
-                onClick = {
-                    app.localAdbManager.runKeepaliveNow("设置页手动心跳") { _, msg ->
-                        mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
-                    }
-                },
-            )
+                    },
+                )
+                ActionButton(
+                    text = stringResource(R.string.auth_action_adb_rekey),
+                    kind = ActionKind.NORMAL,
+                    enabled = !auth.isWaiting,
+                    onClick = {
+                        if (auth.state == AdbAuthState.APPROVED) {
+                            confirmApprovedRekey = true
+                        } else {
+                            app.localAdbManager.rekeyAndRequestAuthorization(reason = "设置页重配钥匙") { _, msg ->
+                                mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                            }
+                        }
+                    },
+                )
+                ActionButton(
+                    text = stringResource(R.string.adb_action_keepalive_now),
+                    kind = ActionKind.NORMAL,
+                    onClick = {
+                        app.localAdbManager.runKeepaliveNow("设置页手动心跳") { _, msg ->
+                            mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
+                        }
+                    },
+                )
+            }
         }
     }
 
@@ -248,54 +250,56 @@ internal fun AdbAuthAndSentinelSettingsSection() {
         stringResource(R.string.adb_sentinel_not_injected)
     }
 
-    GroupRow(spacing = 8.dp) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            RowTitle(
-                text = stringResource(R.string.adb_sentinel_title),
-                modifier = Modifier.weight(1f, fill = false),
+    if (settingsMatch(stringResource(R.string.adb_sentinel_title), "哨兵 蓝牙 后台 保活 ADB")) {
+        IconGroupRow(iconSpec = SettingsItemSpec.ADB_SENTINEL, spacing = 8.dp) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RowTitle(
+                    text = stringResource(R.string.adb_sentinel_title),
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                StatusBadge(sentinelBadgeText, sentinelBadgeTone)
+            }
+            RowDescription(
+                text = sentinel.lastMessage.ifBlank { stringResource(R.string.adb_sentinel_default_desc) },
+                color = if (sentinel.lastWarn) Palette.Warn else Palette.Text2,
             )
-            StatusBadge(sentinelBadgeText, sentinelBadgeTone)
-        }
-        RowDescription(
-            text = sentinel.lastMessage.ifBlank { stringResource(R.string.adb_sentinel_default_desc) },
-            color = if (sentinel.lastWarn) Palette.Warn else Palette.Text2,
-        )
-        RowDescription(text = sentinelInjectedTime)
-        RowDescription(text = stringResource(R.string.adb_sentinel_boundary_desc))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            ActionButton(
-                text = stringResource(if (sentinel.busy) R.string.adb_sentinel_action_injecting else R.string.adb_sentinel_action_inject),
-                kind = ActionKind.NORMAL,
-                enabled = !sentinel.busy,
-                onClick = {
-                    app.localAdbManager.ensureSentinelInjected(
-                        reason = "设置页手动重新注入",
-                        ask = true,
-                        forceRestart = true,
-                    ) { _, msg ->
-                        mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
-                    }
-                },
-            )
-            ActionButton(
-                text = stringResource(R.string.adb_sentinel_action_disable),
-                kind = ActionKind.NORMAL,
-                enabled = !sentinel.busy,
-                onClick = { app.localAdbManager.disableSentinel() },
-            )
-            ActionButton(
-                text = stringResource(R.string.adb_sentinel_action_refresh),
-                kind = ActionKind.NORMAL,
-                enabled = !sentinel.busy,
-                onClick = { app.localAdbManager.refreshSentinelStatus() },
-            )
+            RowDescription(text = sentinelInjectedTime)
+            RowDescription(text = stringResource(R.string.adb_sentinel_boundary_desc))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ActionButton(
+                    text = stringResource(if (sentinel.busy) R.string.adb_sentinel_action_injecting else R.string.adb_sentinel_action_inject),
+                    kind = ActionKind.NORMAL,
+                    enabled = !sentinel.busy,
+                    onClick = {
+                        app.localAdbManager.ensureSentinelInjected(
+                            reason = "设置页手动重新注入",
+                            ask = true,
+                            forceRestart = true,
+                        ) { _, msg ->
+                            mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                        }
+                    },
+                )
+                ActionButton(
+                    text = stringResource(R.string.adb_sentinel_action_disable),
+                    kind = ActionKind.NORMAL,
+                    enabled = !sentinel.busy,
+                    onClick = { app.localAdbManager.disableSentinel() },
+                )
+                ActionButton(
+                    text = stringResource(R.string.adb_sentinel_action_refresh),
+                    kind = ActionKind.NORMAL,
+                    enabled = !sentinel.busy,
+                    onClick = { app.localAdbManager.refreshSentinelStatus() },
+                )
+            }
         }
     }
 }
