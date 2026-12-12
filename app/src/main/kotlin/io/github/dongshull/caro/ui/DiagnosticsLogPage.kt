@@ -446,8 +446,8 @@ internal fun DiagnosticsLogPage(
                             stringResource(R.string.settings_log_terminal_redact_on),
                             selected = redactLogs,
                         ) {
+                            // 不关菜单：用户可连续看到脱敏/级别状态变化，不必每次重开。
                             toggleRedact()
-                            close()
                         }
                     }
                     LogMenu(stringResource(R.string.log_tools), Glyphs.SettingsMenu, labelTools) { close ->
