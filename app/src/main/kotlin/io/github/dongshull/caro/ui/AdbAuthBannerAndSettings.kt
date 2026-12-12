@@ -148,7 +148,7 @@ internal fun AdbAuthAndSentinelSettingsSection() {
 
     var confirmApprovedRekey by remember { mutableStateOf(false) }
 
-    if (settingsMatch(stringResource(R.string.adb_section_title), "ADB 授权 配对 重配钥匙 心跳 保活")) {
+    if (settingsMatch(SettingsItemSpec.ADB_AUTH, stringResource(R.string.adb_section_title), "ADB 授权 配对 重配钥匙 心跳 保活")) {
         IconGroupRow(iconSpec = SettingsItemSpec.ADB_AUTH, spacing = 8.dp) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -250,7 +250,7 @@ internal fun AdbAuthAndSentinelSettingsSection() {
         stringResource(R.string.adb_sentinel_not_injected)
     }
 
-    if (settingsMatch(stringResource(R.string.adb_sentinel_title), "哨兵 蓝牙 后台 保活 ADB")) {
+    if (settingsMatch(SettingsItemSpec.ADB_SENTINEL, stringResource(R.string.adb_sentinel_title), "哨兵 蓝牙 后台 保活 ADB")) {
         IconGroupRow(iconSpec = SettingsItemSpec.ADB_SENTINEL, spacing = 8.dp) {
             Row(
                 Modifier.fillMaxWidth(),

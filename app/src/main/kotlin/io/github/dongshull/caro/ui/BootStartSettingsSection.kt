@@ -222,6 +222,7 @@ internal fun BootStartSettingsSection(
                 (!unknownSourcesNeeded || unknownStatus != AppUpdater.UnknownInstallStatus.MISSING)
             val permissionRows: @Composable () -> Unit = {
                 if (settingsMatch(
+                    SettingsItemSpec.OVERLAY_PERMISSION,
                     stringResource(R.string.settings_boot_overlay_title),
                     stringResource(R.string.settings_boot_overlay_granted),
                     stringResource(R.string.settings_boot_overlay_missing),
@@ -267,6 +268,7 @@ internal fun BootStartSettingsSection(
                     }
                 }
                 if (unknownSourcesNeeded && settingsMatch(
+                    SettingsItemSpec.INSTALL_UNKNOWN_PERMISSION,
                     stringResource(R.string.update_perm_title),
                     stringResource(R.string.update_perm_granted_hint),
                     stringResource(R.string.update_perm_byd_hint),
@@ -341,7 +343,7 @@ internal fun LastBootDiagnosticRow() {
     val context = LocalContext.current
     val record = remember(context) { BootStart.lastRecord(context) }
     val title = stringResource(R.string.settings_boot_last_title)
-    if (record != null && settingsMatch(title, "上次开机 开机诊断 启动记录")) {
+    if (record != null && settingsMatch(SettingsItemSpec.DIAG_LAST_BOOT, title, "上次开机 开机诊断 启动记录")) {
         IconGroupRow(iconSpec = SettingsItemSpec.DIAG_LAST_BOOT, spacing = 4.dp) {
             RowTitle(title)
             RowDescription(lastBootText(record))
@@ -391,6 +393,7 @@ private fun BydAutostartRow(onOpen: () -> Unit) {
 @Composable
 private fun BydAdbRepairRow(onRepaired: () -> Unit) {
     if (!settingsMatch(
+        SettingsItemSpec.BYD_ADB_REPAIR,
         stringResource(R.string.settings_boot_adb_repair_title),
         stringResource(R.string.settings_boot_adb_repair_summary),
     )) return

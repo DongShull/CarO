@@ -291,7 +291,7 @@ internal fun UnifiedProtocolModeSetting(
     val auto = stringResource(R.string.settings_protocol_mode_auto)
     val hiCar = stringResource(R.string.settings_protocol_mode_hicar)
     val carPlay = stringResource(R.string.settings_protocol_mode_carplay)
-    if (!settingsMatch(title, auto, hiCar, carPlay, "切换 协议")) return
+    if (!settingsMatch(SettingsItemSpec.PROTOCOL_MODE, title, auto, hiCar, carPlay, "切换 协议")) return
 
     val options = listOf(
         AppSettings.PROTOCOL_MODE_AUTO to auto,

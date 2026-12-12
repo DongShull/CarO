@@ -679,15 +679,8 @@ internal object SettingsSearch {
         }
     }
 
-    fun filterCatalog(
-        query: String,
-        items: List<SettingsItemSpec> = SettingsItemSpec.entries,
-    ): List<SettingsItemSpec> {
-        if (query.isBlank()) return items
-        return items.filter { spec ->
-            matches(query, *spec.searchTerms.toTypedArray())
-        }
-    }
+    fun matchesItem(query: String, item: SettingsItemSpec?, vararg terms: String?): Boolean =
+        matches(query, *terms, *item?.searchTerms.orEmpty().toTypedArray())
 }
 
 /** 复用既有 [AppUpdater.state] 推导左栏「更新」红点与副标题文案（不新造检查逻辑）。 */

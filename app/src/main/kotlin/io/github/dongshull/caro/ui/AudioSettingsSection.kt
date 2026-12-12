@@ -278,7 +278,7 @@ internal fun AacFallbackDiagnostics() {
     val prefs = remember(context) { AudioPreferences(context) }
     var fallbacks by remember(prefs) { mutableStateOf(prefs.pcmFallbacks().records.filter { it.useAac }) }
     val title = stringResource(R.string.settings_audio_fallback_title)
-    if (fallbacks.isNotEmpty() && settingsMatch(title, "AAC PCM 音频回退")) {
+    if (fallbacks.isNotEmpty() && settingsMatch(SettingsItemSpec.DIAG_AAC_FALLBACK, title, "AAC PCM 音频回退")) {
         IconGroupRow(iconSpec = SettingsItemSpec.DIAG_AAC_FALLBACK) {
             RowHeader(title, stringResource(R.string.settings_audio_fallback_help))
             for (record in fallbacks) {
@@ -330,7 +330,7 @@ private fun StreamRow(
     iconSpec: SettingsItemSpec,
     onSelect: (Int) -> Unit,
 ) {
-    if (!settingsMatch(title, summary, description)) return
+    if (!settingsMatch(iconSpec, title, summary, description)) return
     val appContext = LocalContext.current.applicationContext
     val main = remember { Handler(Looper.getMainLooper()) }
     var previewing by remember { mutableStateOf(false) }
@@ -380,7 +380,7 @@ private fun VolumeBaselineSliderRow(
     onValueChange: (Int) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
-    if (!settingsMatch(title, summary)) return
+    if (!settingsMatch(iconSpec, title, summary)) return
     val compact = LocalCompact.current
     val safeMax = max.coerceAtLeast(1)
     IconGroupRow(iconSpec = iconSpec) {
@@ -426,7 +426,7 @@ private fun GainRow(
     onValueChange: (Int) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
-    if (!settingsMatch(title, summary, description)) return
+    if (!settingsMatch(iconSpec, title, summary, description)) return
     val compact = LocalCompact.current
     val max = AudioTuning.MAX_NAVIGATION_GAIN_DB
     IconGroupRow(iconSpec = iconSpec) {

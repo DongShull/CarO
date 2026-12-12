@@ -99,6 +99,10 @@ internal fun settingsMatch(vararg terms: String?): Boolean =
     SettingsSearch.matches(LocalSettingsQuery.current, *terms)
 
 @Composable
+internal fun settingsMatch(item: SettingsItemSpec?, vararg terms: String?): Boolean =
+    SettingsSearch.matchesItem(LocalSettingsQuery.current, item, *terms)
+
+@Composable
 internal fun AdvancedSetting(content: @Composable () -> Unit) {
     if (LocalAdvancedSettings.current || LocalSettingsQuery.current.isNotBlank()) content()
 }
@@ -223,7 +227,7 @@ internal fun SwitchRow(
     iconGradient: TileGradient? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    if (!settingsMatch(title, summary, description)) return
+    if (!settingsMatch(iconSpec, title, summary, description)) return
     val scale = LocalUiScale.current
     val resolvedGlyph = iconGlyph ?: iconSpec?.glyph()
     val resolvedGradient = iconGradient ?: iconSpec?.gradient()
@@ -332,7 +336,7 @@ internal fun ChoiceRow(
     iconGradient: TileGradient? = null,
     onSelect: (Int) -> Unit,
 ) {
-    if (!settingsMatch(title, summary, description, *options.toTypedArray())) return
+    if (!settingsMatch(iconSpec, title, summary, description, *options.toTypedArray())) return
     val scale = LocalUiScale.current
     val resolvedGlyph = iconGlyph ?: iconSpec?.glyph()
     val resolvedGradient = iconGradient ?: iconSpec?.gradient()
@@ -489,7 +493,7 @@ internal fun CardChoiceRow(
     onSelect: (Int) -> Unit,
 ) {
     val searchableTerms = options.flatMap { listOf(it.title, it.text) } + detailSearchTerms
-    if (!settingsMatch(title, summary, description, *searchableTerms.toTypedArray())) {
+    if (!settingsMatch(iconSpec, title, summary, description, *searchableTerms.toTypedArray())) {
         return
     }
     val scale = LocalUiScale.current
@@ -813,7 +817,7 @@ internal fun ValueRow(
     iconGradient: TileGradient? = null,
     onClick: () -> Unit,
 ) {
-    if (!settingsMatch(title, summary, description, value)) return
+    if (!settingsMatch(iconSpec, title, summary, description, value)) return
     val scale = LocalUiScale.current
     val resolvedGlyph = iconGlyph ?: iconSpec?.glyph()
     val resolvedGradient = iconGradient ?: iconSpec?.gradient()
@@ -928,7 +932,7 @@ internal fun ActionSettingRow(
     extraSearchTerms: Array<String> = emptyArray(),
     onClick: () -> Unit,
 ) {
-    if (!settingsMatch(title, summary, actionText, *extraSearchTerms)) return
+    if (!settingsMatch(iconSpec, title, summary, actionText, *extraSearchTerms)) return
     val scale = LocalUiScale.current
     Column(Modifier.fillMaxWidth().groupDivider()) {
         Row(

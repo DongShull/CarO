@@ -171,8 +171,8 @@ internal fun MediaKeySettingsSection() {
 
         // 可选全局方向盘物理按键无障碍服务（U7：上下结构 + FlowRow 防止窄屏挤压按钮与徽章）。
         if (settingsMatch(
+            SettingsItemSpec.WHEEL_ACCESSIBILITY_SERVICE,
             stringResource(R.string.settings_wheel_service_title),
-            *SettingsItemSpec.WHEEL_ACCESSIBILITY_SERVICE.searchTerms.toTypedArray(),
         )) IconGroupRow(iconSpec = SettingsItemSpec.WHEEL_ACCESSIBILITY_SERVICE, spacing = 8.dp) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -252,6 +252,7 @@ internal fun MediaKeySettingsSection() {
         val customCount = bindings.size
         var confirmResetAll by remember { mutableStateOf(false) }
         if (settingsMatch(
+            SettingsItemSpec.WHEEL_KEY_MAPPING,
             stringResource(R.string.settings_wheel_map_title),
             stringResource(R.string.settings_wheel_map_summary),
             *WheelAction.entries.map { it.title }.toTypedArray(),

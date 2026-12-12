@@ -985,9 +985,8 @@ private fun CrossCategorySearchResults(
                                 val title = stringResource(resultCategory.labelRes)
                                 val sub = stringResource(resultCategory.paneSubtitleRes)
                                 if (settingsMatch(
-                                    title, sub,
+                                    SettingsItemSpec.LIVE_LOGS_PAGE, title, sub,
                                     stringResource(R.string.settings_log_privacy_note),
-                                    *SettingsItemSpec.LIVE_LOGS_PAGE.searchTerms.toTypedArray(),
                                 )) {
                                     SettingsGroup(title) {
                                         ActionSettingRow(
@@ -995,6 +994,7 @@ private fun CrossCategorySearchResults(
                                             summary = sub,
                                             actionText = stringResource(R.string.auth_setting_row_view),
                                             iconSpec = SettingsItemSpec.LIVE_LOGS_PAGE,
+                                            extraSearchTerms = arrayOf(stringResource(R.string.settings_log_privacy_note)),
                                             onClick = { onJumpCategory(SettingsCategory.LOGS) },
                                         )
                                     }
@@ -1004,9 +1004,8 @@ private fun CrossCategorySearchResults(
                                 val title = stringResource(resultCategory.labelRes)
                                 val sub = stringResource(resultCategory.paneSubtitleRes)
                                 if (settingsMatch(
-                                    title, sub,
+                                    SettingsItemSpec.VERSION_UPDATE_PAGE, title, sub,
                                     stringResource(R.string.update_channel_policy_release),
-                                    *SettingsItemSpec.VERSION_UPDATE_PAGE.searchTerms.toTypedArray(),
                                 )) {
                                     SettingsGroup(title) {
                                         ActionSettingRow(
@@ -1014,6 +1013,7 @@ private fun CrossCategorySearchResults(
                                             summary = sub,
                                             actionText = stringResource(R.string.auth_setting_row_view),
                                             iconSpec = SettingsItemSpec.VERSION_UPDATE_PAGE,
+                                            extraSearchTerms = arrayOf(stringResource(R.string.update_channel_policy_release)),
                                             onClick = { onJumpCategory(SettingsCategory.UPDATE) },
                                         )
                                     }
@@ -1097,7 +1097,7 @@ private fun CategoryContent(
                     ProjectionRecoverySetting(wireless)
                     WirelessModeSetting(wireless)
                     UnifiedWifiBandSetting(settings)
-                    if (settingsMatch(stringResource(R.string.settings_bt), "手动 蓝牙地址 MAC")) {
+                    if (settingsMatch(SettingsItemSpec.BLUETOOTH_ADDRESS, stringResource(R.string.settings_bt), "手动 蓝牙地址 MAC")) {
                         BluetoothAddressSection(settings, systemBluetoothAddress ?: settings.autoBluetoothAddress)
                     }
                 }
@@ -1134,7 +1134,7 @@ private fun CategoryContent(
                 if (hasExtensions) {
                     ExtensionsSettingsSection()
                 }
-                if (CreditsPageFeature.ENABLED && settingsMatch("关于 开源 致谢 GPL OpenHC DiPlay")) {
+                if (CreditsPageFeature.ENABLED && settingsMatch(SettingsItemSpec.CREDITS_ABOUT, "关于 开源 致谢 GPL OpenHC DiPlay")) {
                     SettingsGroup(stringResource(R.string.settings_group_about)) {
                         ExpandableAdvancedSection(
                             title = stringResource(R.string.settings_fold_about),

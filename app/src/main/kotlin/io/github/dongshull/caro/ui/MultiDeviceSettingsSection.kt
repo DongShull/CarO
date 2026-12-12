@@ -112,7 +112,7 @@ internal fun MultiDeviceSettingsSection() {
             }
         }
 
-        if (!settingsMatch("多手机 已保存的手机 优先级 已配对手机 信任设备")) return@SettingsGroup
+        if (!settingsMatch(SettingsItemSpec.MULTIDEVICE_LIST, "多手机 已保存的手机 优先级 已配对手机 信任设备")) return@SettingsGroup
         IconGroupRow(iconSpec = SettingsItemSpec.MULTIDEVICE_LIST, spacing = 10.dp) {
             RowTitle(stringResource(R.string.multidevice_list_title))
             if (isAnyProjectionActive) {
