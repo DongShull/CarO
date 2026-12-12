@@ -82,7 +82,9 @@ class RfcommClient(
 
     /** 把 [bytes] 按顺序写到连接上；已关闭时丢掉，还没连上时排队等连上再写。 */
     override fun write(bytes: ByteArray) {
-        if (!writes.offer(bytes)) Log.w("CarO-Rfcomm", "写队列已满，丢弃 ${bytes.size} 字节")
+        if (writes.offer(bytes) || isClosed()) return
+        close()
+        notifyListener(TAG) { events.onConnectionError("RFCOMM 无法排队写入 ${bytes.size} 字节") }
     }
 
     /** 客户端没有监听，什么都不做。 */

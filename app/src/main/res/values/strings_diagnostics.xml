@@ -7,15 +7,11 @@
     <string name="settings_diag_saved">已保存：%1$s</string>
     <string name="settings_diag_failed">没导出来：%1$s</string>
     <string name="settings_diag_open_files">打开文件管理</string>
-    <string name="settings_diag_share_button">分享</string>
-    <string name="settings_diag_sharing">打包中…</string>
 
 
     <string name="settings_diag_live">实时日志</string>
-    <string name="settings_diag_live_hint">自动分离 App 运行日志与各协议连接日志（[App] / [HiCar] / [CarPlay] 等，最多保留最近 %1$d 行），并将常见英文底层日志解析为中文；点「眼睛」按钮可随时切换关键信息脱敏或查看原始日志（同步生效于本地导出，上报始终脱敏）。</string>
     <string name="settings_diag_live_loading">正在读取最近日志…</string>
     <string name="settings_diag_live_connecting">正在连接日志缓冲…</string>
-    <string name="settings_diag_fallback_filename">CarO_运行日志.txt</string>
     <string name="settings_diag_live_empty_summary">当前还没有日志，操作连接后会实时滚动显示</string>
     <string name="settings_diag_live_following">共 %1$d 行 · 自动跟随最新</string>
     <string name="settings_diag_live_following_filtered">%1$s（%2$d / %3$d 行）· 自动跟随最新</string>
@@ -31,29 +27,16 @@
     <string name="settings_diag_live_empty">暂无日志记录</string>
     <string name="settings_diag_live_no_warn">当前筛选下共 %1$d 行运行正常，没有警告或错误</string>
     <string name="settings_diag_live_channel_empty">「%1$s」暂无日志记录</string>
-    <string name="settings_diag_redact_on">已脱敏</string>
-    <string name="settings_diag_redact_off">原始日志</string>
     <string name="settings_diag_redact_cd_on">日志脱敏已开启，点击切换为原始日志</string>
     <string name="settings_diag_redact_cd_off">当前显示原始日志，点击开启关键信息脱敏</string>
     <string name="settings_diag_channel_count">%1$s (%2$d)</string>
-    <string name="settings_diag_filter_label">筛选：%1$s (%2$d)</string>
-    <string name="settings_diag_filter_warn_label">筛选：%1$s · 仅异常 (%2$d)</string>
-    <string name="settings_diag_archive_title">自动按时间段落盘</string>
     <string name="settings_diag_archive_badge_ok">运行正常</string>
     <string name="settings_diag_archive_badge_anomaly">应用异常 %1$d 条</string>
-    <string name="settings_diag_archive_badge_env_noise">环境噪声 %1$d 条</string>
     <string name="settings_diag_archive_path">自动保存到：%1$s/%2$s</string>
-    <string name="settings_diag_archive_hint">从应用启动起全量收集 App / HiCar / CarPlay 日志并自动转中文、在顶部汇总识别到的异常，无需手动导出，直接打开文件管理即可拷贝。</string>
-    <string name="settings_diag_archive_sync_now">立即落盘</string>
-    <string name="settings_diag_archive_syncing">写入中…</string>
-    <string name="settings_diag_archive_synced">最新运行日志已同步落盘，可直接打开文件管理查看</string>
-    <string name="settings_log_summary">查看、筛选和导出 CarO 运行记录</string>
-    <string name="settings_log_actions">日志操作 ▾</string>
     <string name="settings_log_copy">复制筛选结果</string>
     <string name="settings_log_copied">已复制日志</string>
     <string name="settings_log_copy_failed">复制失败，可尝试导出文件</string>
     <string name="settings_log_cleared">已清屏，归档文件仍保留</string>
-    <string name="settings_log_details">归档与隐私</string>
     <string name="settings_log_terminal_redact_on">脱敏中</string>
     <string name="settings_log_terminal_redact_off">原始日志</string>
     <string name="settings_log_terminal_clear">清空</string>

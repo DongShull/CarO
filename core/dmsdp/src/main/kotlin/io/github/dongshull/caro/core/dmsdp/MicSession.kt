@@ -546,14 +546,7 @@ internal class MicSession(
          * 出现但非法或超出支持范围（16 位、1～2 声道、8000～48000Hz）时返回 null，不静默回退默认值。
          */
         fun parseParameters(sessionId: String, text: String): MicParameters? {
-            val values = HashMap<String, String>()
-            for (part in text.split(';', ',')) {
-                val trimmed = part.trim()
-                if (trimmed.isEmpty()) continue
-                val eq = trimmed.indexOf('=')
-                if (eq <= 0) return null
-                values[trimmed.substring(0, eq).trim().lowercase()] = trimmed.substring(eq + 1).trim()
-            }
+            val values = parseAudioParameterFields(text) { return null }
             fun number(name: String): Int? = values[name]?.takeIf { it.length in 1..6 && isAsciiDecimal(it) }?.toInt()
             val sampleRate = if ("samplerate" in values) number("samplerate") ?: return null else DEFAULT_SAMPLE_RATE
             val channels = if ("channelnum" in values) number("channelnum") ?: return null else DEFAULT_CHANNELS

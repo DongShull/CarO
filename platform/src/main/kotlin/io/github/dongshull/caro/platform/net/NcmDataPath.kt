@@ -352,6 +352,7 @@ class NcmDataPath(
                 }
             }
         }
+        val scratch = Ntb16.ParseScratch()
         val sink = Ntb16.DatagramSink { frame, offset, length -> handleFrame(frame, offset, length, output) }
         try {
             while (running.get()) {
@@ -364,7 +365,7 @@ class NcmDataPath(
                 try {
                     if (ntbFromPhone.incrementAndGet() == 1L) milestone(Milestone.FIRST_NTB_FROM_PHONE, "$n 字节")
                     bytesFromPhone.addAndGet(n.toLong())
-                    if (Ntb16.parse(slot.buffer, 0, n, sink) > 0) {
+                    if (Ntb16.parse(slot.buffer, 0, n, scratch, sink) > 0) {
                         lastValidReceiveNs.set(System.nanoTime())
                     }
                 } catch (e: MalformedMessageException) {

@@ -70,6 +70,7 @@ class AudioJitterQueue(
     private val ready = lock.newCondition()
     private val chunks = ArrayDeque<Chunk>()
     private val bytePool = ArrayDeque<ByteArray>(MAX_POOL_SIZE)
+    private var pooledBytes = 0
 
     @Volatile
     private var buffered = 0L
@@ -228,11 +229,12 @@ class AudioJitterQueue(
                 val buffer = candidates.next()
                 if (buffer.size >= minSize) {
                     candidates.remove()
+                    pooledBytes -= buffer.size
                     return@withLock buffer
                 }
             }
             // 池满且全是小块时腾出一个位置，让本次分配的缓冲之后可以归还。
-            if (bytePool.size == MAX_POOL_SIZE) bytePool.removeFirst()
+            if (bytePool.size == MAX_POOL_SIZE) pooledBytes -= bytePool.removeFirst().size
             null
         }
         return pooled ?: ByteArray(maxOf(minSize, MIN_POOLED_BYTES))
@@ -250,8 +252,11 @@ class AudioJitterQueue(
     }
 
     private fun returnBufferLocked(chunk: Chunk) {
-        if (chunk.pooled && !closed && bytePool.size < MAX_POOL_SIZE) {
+        if (chunk.pooled && !closed && bytePool.size < MAX_POOL_SIZE &&
+            chunk.data.size <= MAX_POOL_BYTES - pooledBytes
+        ) {
             bytePool.addLast(chunk.data)
+            pooledBytes += chunk.data.size
         }
     }
 
@@ -458,6 +463,7 @@ class AudioJitterQueue(
             closed = true
             chunks.clear()
             bytePool.clear()
+            pooledBytes = 0
             buffered = 0
             burstFirstOverflowAt = null
             burstLastOverflowAt = null
@@ -485,6 +491,7 @@ class AudioJitterQueue(
 
     private companion object {
         const val MAX_POOL_SIZE = 64
+        const val MAX_POOL_BYTES = 256 * 1024
         const val MIN_POOLED_BYTES = 2048
 
         /** 起播窗口内两次压回的最小冷却间隔，防止突发补包触发连续微切变成倍速快进。 */

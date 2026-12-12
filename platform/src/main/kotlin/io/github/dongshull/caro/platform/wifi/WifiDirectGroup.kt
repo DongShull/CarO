@@ -404,7 +404,20 @@ class WifiDirectGroupOwner(
         if (stopped || stage != Stage.READY) return
         groupInfo { group ->
             if (stopped || stage != Stage.READY) return@groupInfo
-            if (group != null || stillOnInterface()) handler.postDelayed(watch, WATCH_MS) else lose("直连组没了")
+            val current = built ?: return@groupInfo
+            val present = if (group == null) {
+                stillOnInterface()
+            } else {
+                group.isGroupOwner && group.`interface` == current.interfaceName &&
+                    (group.networkName.isNullOrEmpty() || group.networkName == current.networkName)
+            }
+            if (present) {
+                handler.postDelayed(watch, WATCH_MS)
+            } else {
+                // 系统已显示另一个组，清理时不能拆掉它。
+                if (group != null) groupMayExist = false
+                lose("直连组没了")
+            }
         }
     }
 

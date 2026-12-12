@@ -1,7 +1,7 @@
 package io.github.dongshull.caro.platform.media
 
 /**
- * 单声道 16 位 PCM 的流式重采样（线性插值，纯逻辑）。车机麦克风开不了手机要的采样率时，用能开的采样率采，
+ * 单声道 16 位 PCM 的流式重采样（降采样前低通，再线性插值）。车机麦克风开不了手机要的采样率时，用能开的采样率采，
  * 再换成要的；线性插值的音质够通话和语音识别。
  *
  * 跨块保持相位：位置用「输入帧 × 输出采样率」的整数记，不累积浮点误差；上一块最后一个采样留作下一块插值的起点。
@@ -17,6 +17,7 @@ class PcmResampler(val inputRate: Int, val outputRate: Int) {
     private var position = 0L
     private var previous: Short = 0
     private var hasPrevious = false
+    private val lowPass = if (inputRate > outputRate) LowPass(inputRate, outputRate) else null
 
     /** 输入 [frames] 帧最多会产出多少帧（给调用方准备缓冲）。 */
     fun maxOutputFrames(frames: Int): Int = ((frames.toLong() + 1) * outputRate / inputRate + 1).toInt()
@@ -34,6 +35,7 @@ class PcmResampler(val inputRate: Int, val outputRate: Int) {
             hasPrevious = true
             return frames
         }
+        val samples = lowPass?.filter(input, frames) ?: input
         val rate = outputRate.toLong()
         val limit = (frames - 1).toLong() * rate
         var written = 0
@@ -41,13 +43,13 @@ class PcmResampler(val inputRate: Int, val outputRate: Int) {
             // 位置不会小于 -outputRate（见 [position]），负数时一定落在上一块最后一帧和本块第一帧之间。
             val index = if (position >= 0) (position / rate).toInt() else -1
             val fraction = position - index * rate
-            val a = sample(input, index)
-            val b = if (fraction == 0L) a else sample(input, index + 1)
+            val a = sample(samples, index)
+            val b = if (fraction == 0L) a else sample(samples, index + 1)
             output[written++] = (a + (b - a) * fraction / rate).toInt().toShort()
             position += inputRate
         }
         position -= frames.toLong() * rate
-        previous = input[frames - 1]
+        previous = samples[frames - 1]
         hasPrevious = true
         return written
     }
@@ -56,6 +58,49 @@ class PcmResampler(val inputRate: Int, val outputRate: Int) {
         index >= 0 -> input[index].toLong()
         hasPrevious -> previous.toLong()
         else -> input[0].toLong()
+    }
+
+    private class LowPass(inputRate: Int, outputRate: Int) {
+        private val coefficients: DoubleArray
+        private val history = ShortArray(63)
+        private var cursor = 0
+        private var initialized = false
+        private var filtered = ShortArray(0)
+
+        init {
+            val cutoff = 0.42 * outputRate / inputRate
+            val middle = history.size / 2
+            coefficients = DoubleArray(history.size) { tap ->
+                val distance = tap - middle
+                val sinc = if (distance == 0) 2 * cutoff else {
+                    kotlin.math.sin(2 * Math.PI * cutoff * distance) / (Math.PI * distance)
+                }
+                val window = 0.54 - 0.46 * kotlin.math.cos(2 * Math.PI * tap / (history.size - 1))
+                sinc * window
+            }
+            val sum = coefficients.sum()
+            for (tap in coefficients.indices) coefficients[tap] /= sum
+        }
+
+        fun filter(input: ShortArray, frames: Int): ShortArray {
+            if (!initialized) {
+                history.fill(input[0])
+                initialized = true
+            }
+            if (filtered.size < frames) filtered = ShortArray(frames)
+            for (frame in 0 until frames) {
+                history[cursor] = input[frame]
+                var sampleIndex = cursor
+                var value = 0.0
+                for (coefficient in coefficients) {
+                    value += coefficient * history[sampleIndex]
+                    if (--sampleIndex < 0) sampleIndex = history.lastIndex
+                }
+                filtered[frame] = kotlin.math.round(value).toInt().coerceIn(-32768, 32767).toShort()
+                if (++cursor == history.size) cursor = 0
+            }
+            return filtered
+        }
     }
 
     companion object {

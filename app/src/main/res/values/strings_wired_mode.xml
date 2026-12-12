@@ -11,5 +11,4 @@
     <string name="settings_wired_mode_note_user_stack">不需要 VPN 授权，也不会和车机上的代理应用抢 VPN。性能不如 TUN。</string>
     <!-- 「总是 TUN」档下缺授权时的提示：授权是必须的，不给「也可以改用协议栈」的退路。 -->
     <string name="notice_vpn_required_tun_mode">设置里选了「总是 TUN」，这次连接需要 VPN 授权才能建虚拟网卡（只用来连手机，不影响车机自己上网）。点下面的按钮去授权；不想授权的话，把设置里的「有线连接方式」改成「自动」或「用户态协议栈」。</string>
-    <string name="action_grant_vpn_required">授权 VPN（必须）</string>
 </resources>

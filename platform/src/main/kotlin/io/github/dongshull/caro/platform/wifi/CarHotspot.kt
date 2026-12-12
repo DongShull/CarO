@@ -52,6 +52,7 @@ class CarHotspot(
     @Volatile
     private var stopped = false
     private var cleanedUp = false
+    private var started = false
     private var deadline = 0L
     private var ready: LocalHotspot? = null
 
@@ -65,7 +66,8 @@ class CarHotspot(
 
     override fun start() {
         handler.post {
-            if (stopped) return@post
+            if (stopped || started) return@post
+            started = true
             log("用车机自带热点（$settings）：${if (switch != null) "没开着就自动打开，再" else ""}找开着的热点网卡")
             switch?.let { open(it) }
             if (stopped) {
@@ -87,8 +89,13 @@ class CarHotspot(
         if (cleanedUp) return
         cleanedUp = true
         handler.removeCallbacksAndMessages(null)
-        switch?.close()
-        thread.quitSafely()
+        try {
+            switch?.close()
+        } catch (e: RuntimeException) {
+            log("关闭车机热点失败：${e.message}")
+        } finally {
+            thread.quitSafely()
+        }
     }
 
     private fun open(switch: CarHotspotSwitch) {

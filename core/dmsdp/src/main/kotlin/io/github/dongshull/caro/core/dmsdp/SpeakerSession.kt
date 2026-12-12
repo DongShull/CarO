@@ -941,15 +941,8 @@ internal class SpeakerSession(
          *   不静默回退到 48kHz。
          */
         fun parseParaAudio(parameters: String, base: AudioStreamInfo? = null): ParaAudioResult {
-            val values = HashMap<String, String>()
-            for (part in parameters.split(';', ',')) {
-                val trimmed = part.trim()
-                if (trimmed.isEmpty()) continue
-                val eq = trimmed.indexOf('=')
-                if (eq <= 0) return ParaAudioResult.Invalid("无法识别的参数片段「${trimmed.take(32)}」")
-                val key = trimmed.substring(0, eq).trim().lowercase()
-                val value = trimmed.substring(eq + 1).trim()
-                values[key] = value
+            val values = parseAudioParameterFields(parameters) {
+                return ParaAudioResult.Invalid("无法识别的参数片段「${it.take(32)}」")
             }
             fun parseIntField(name: String, defaultValue: Int, range: IntRange, label: String): Pair<Int?, String?> {
                 val raw = values[name] ?: return defaultValue to null

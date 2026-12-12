@@ -181,8 +181,8 @@ class NearbySession(
             val frame = try {
                 decoder.next()
             } catch (e: MalformedMessageException) {
-                out.add(NearbyEvent.InputDiscarded(e.message ?: "拆帧失败", pending))
-                null
+                out.add(NearbyEvent.InputDiscarded(e.message ?: "拆帧失败", pending - decoder.buffered))
+                continue
             } ?: break
             handleFrame(frame, out)
         }

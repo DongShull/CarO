@@ -67,7 +67,9 @@ class HiSightReceiver(
     private val pending = HashMap<Int, String>()
     /** 车机在投屏期间发出的可选/建议性请求（保活、关键帧恢复、纯码率提示）：对端返回非 200 或带正文时不判协议错误。 */
     private val advisoryPending = LinkedHashMap<Int, String>()
-    private var advisoryEvictedUpTo = 0
+    private val evictedAdvisory = LinkedHashSet<Int>()
+    private var lastBitrateHint: Int? = null
+    private var lastBitrateHintAt = 0L
     private val carryOver = ArrayList<HiSightOutput>()
     private var started = false
     private var negotiationRevision = 0
@@ -94,7 +96,9 @@ class HiSightReceiver(
 
     // 视频连接（videoLock）
     private val videoLock = Any()
-    private val video = VideoDepacketizer(key, videoSink)
+    private val video = VideoDepacketizer(key) { unit ->
+        if (!ended) videoSink.onAccessUnit(unit)
+    }
 
     // 回控连接（inputLock；加锁顺序只能是 controlLock → inputLock）
     private val inputLock = Any()
@@ -198,14 +202,15 @@ class HiSightReceiver(
 
     /** 视频连接被对端关闭：检查没有残帧后正常结束会话（释放按下的输入、发 TEARDOWN）。 */
     fun onVideoClosed(): List<HiSightOutput> {
+        synchronized(videoLock) {
+            if (ended) return emptyList()
+            video.finish()
+        }
         synchronized(controlLock) {
             if (ended) return emptyList()
-            synchronized(videoLock) {
-                video.finish()
-                val out = takeCarryOver()
-                terminate(HiSightEndReason.VIDEO_CLOSED, out, sendTeardown = true, releaseInputs = true)
-                return out
-            }
+            val out = takeCarryOver()
+            terminate(HiSightEndReason.VIDEO_CLOSED, out, sendTeardown = true, releaseInputs = true)
+            return out
         }
     }
 
@@ -236,7 +241,6 @@ class HiSightReceiver(
      * 两者都不改变已按下的状态。返回的包必须按顺序发出；发送失败时调用 [onRemoteControlClosed]。
      */
     fun sendInput(input: HiSightInput): List<HiSightOutput> {
-        check(config.touchInput || config.keyInput || config.mediaKeyInput || config.textInput) { "配置没有启用任何输入" }
         synchronized(inputLock) {
             val enc = encoder
             if (enc == null || !remoteOpen || ended) return emptyList()
@@ -302,6 +306,10 @@ class HiSightReceiver(
         synchronized(controlLock) {
             if (!isStreamingReadyLocked()) return emptyList()
             val sel = setup?.selection ?: return emptyList()
+            val previous = lastBitrateHint
+            if (previous != null && (bitrateBps == previous ||
+                    (bitrateBps > previous && wallClockMillis - lastBitrateHintAt in 0 until BITRATE_HINT_COOLDOWN_MS))
+            ) return emptyList()
             val items = ArrayList<String>(9)
             items += "codecs 1"
             items += "fps ${sel.fps}"
@@ -315,6 +323,8 @@ class HiSightReceiver(
             val body = "his_video_formats: ${items.joinToString(";")}\r\n"
             val cseq = nextCseq()
             recordAdvisoryLocked(cseq, BITRATE_HINT)
+            lastBitrateHint = bitrateBps
+            lastBitrateHintAt = wallClockMillis
             return listOf(sendControl(RtspTemplates.setParameter(cseq, date(wallClockMillis), body)))
         }
     }
@@ -544,7 +554,6 @@ class HiSightReceiver(
     ) {
         if (ended) return
         ended = true
-        synchronized(videoLock) { /* 等正在同步投递的帧返回。 */ }
         synchronized(inputLock) {
             val enc = encoder
             if (enc != null && releaseInputs && remoteOpen) {
@@ -629,14 +638,16 @@ class HiSightReceiver(
         cryptoReady && playAccepted && !ended && !failed && !controlEof
 
     private fun isEvictedAdvisory(cseq: Int): Boolean =
-        cseq > 0 && cseq <= advisoryEvictedUpTo && cseq !in pending
+        cseq in evictedAdvisory
 
     private fun recordAdvisoryLocked(cseq: Int, kind: String) {
         advisoryPending[cseq] = kind
         while (advisoryPending.size > MAX_ADVISORY_PENDING) {
-            val oldest = advisoryPending.keys.firstOrNull() ?: break
+            val oldest = advisoryPending.entries.firstOrNull { it.value == BITRATE_HINT }?.key
+                ?: advisoryPending.keys.first()
             advisoryPending.remove(oldest)
-            advisoryEvictedUpTo = maxOf(advisoryEvictedUpTo, oldest)
+            evictedAdvisory.add(oldest)
+            if (evictedAdvisory.size > MAX_ADVISORY_PENDING) evictedAdvisory.remove(evictedAdvisory.first())
         }
     }
 
@@ -688,6 +699,7 @@ class HiSightReceiver(
         const val RECOVER_IDR = "RECOVER_IDR"
         const val RECOVER_PLAY = "RECOVER_PLAY"
         const val BITRATE_HINT = "BITRATE_HINT"
+        const val BITRATE_HINT_COOLDOWN_MS = 250L
         const val MAX_ADVISORY_PENDING = 16
         const val NO_PORT = -1
     }

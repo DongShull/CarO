@@ -410,6 +410,8 @@ class AudioDepacketizerTest {
         val headed = AudioSynthetic.pcmHeader(timestamp = 7, dataLength = unit.size) + unit
         assertEquals(unit.size, PayloadHeader.adtsLength(headed, 0, headed.size))
         assertEquals(-1, PayloadHeader.pcmLength(headed, 0, headed.size), "PCM 的长度必须是偶数")
+        val multi = AudioSynthetic.pcmHeader(0, unit.size * 2) + unit + unit
+        assertEquals(unit.size * 2, PayloadHeader.adtsLength(multi, 0, multi.size))
         val tail = headed + ByteArray(PayloadHeader.MAX_TRAILER)
         assertEquals(unit.size, PayloadHeader.adtsLength(tail, 0, tail.size), "包尾多出上限以内的字节")
         val tooLong = tail + byteArrayOf(0)
@@ -450,13 +452,25 @@ class AudioDepacketizerTest {
     }
 
     @Test
-    fun pcmPayloadThatIsNotWholeFramesIsReportedOnce() {
+    fun pcmPayloadRejoinsIncompleteFramesAndDropsTailAcrossGap() {
+        val payload = AudioSynthetic.pcm(0, frames = 8192)
+        val portions = listOf(4094, 4094, 4094, 4094, 4094, 4096)
         var bytes = ByteArray(0)
-        repeat(5) { i -> bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(i, AudioSynthetic.pcm(i * 1024).copyOf(4094))) }
+        var at = 0
+        portions.forEachIndexed { index, size ->
+            val sequence = index + if (index == 5) 1 else 0
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32,
+                AudioSynthetic.rtp(sequence, payload.copyOfRange(at, at + size)))
+            at += size
+        }
         val recorder = Recorder()
         depacketizer(recorder).feedInPieces(bytes)
         assertEquals(AudioCodec.PCM, recorder.framing?.payloadCodec)
         assertEquals(1, recorder.notes.count { "不是整帧" in it })
+        val gapStart = portions.take(5).sum()
+        assertContentEquals(payload.copyOfRange(0, gapStart - 2),
+            recorder.payloads.dropLast(1).reduce(ByteArray::plus))
+        assertContentEquals(payload.copyOfRange(gapStart, at), recorder.payloads.last())
     }
 
     @Test

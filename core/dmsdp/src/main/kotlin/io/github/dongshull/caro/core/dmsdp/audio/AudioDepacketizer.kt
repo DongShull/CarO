@@ -153,6 +153,7 @@ internal class AudioDepacketizer(
             for (stats in lanes.values) {
                 stats.byteOrder = ByteOrderDetector(updated.channels)
                 stats.oddPcmNoted = false
+                stats.pcmTailLength = 0
             }
         }
     }
@@ -625,7 +626,7 @@ internal class AudioDepacketizer(
             from += PayloadHeader.SIZE
             length -= PayloadHeader.SIZE + PayloadHeader.TRAILER_BUS_BYTES
         } else if (laneCodec == AudioCodec.AAC) {
-            // 带头的只交出头后的那个 ADTS 帧（包尾多出的几个字节丢掉）；不带头的原样交出。
+            // 带头的只交出声明范围内的 ADTS 数据；不带头的原样交出。
             val declared = PayloadHeader.adtsLength(payload, from, length)
             if (declared >= 0) {
                 onAacHeader()
@@ -650,15 +651,52 @@ internal class AudioDepacketizer(
                 }
             }
         }
+        if (laneCodec == AudioCodec.AAC && stats != null && !stats.adtsRateMismatchNoted) {
+            val coreRate = Adts.sampleRate(payload, from, length)
+            if (coreRate > 0 && coreRate != stream.sampleRate) {
+                stats.adtsRateMismatchNoted = true
+                note("${AudioBus.laneLabel(lane)} ADTS 核心率 ${coreRate}Hz 与 ParaAudio ${stream.sampleRate}Hz 不同，以解码器输出格式播放")
+            }
+        }
+        if (stats != null && laneCodec == AudioCodec.PCM && stream.bitsPerSample == PCM_BITS) {
+            val frameBytes = stream.frameBytes
+            val prefix = if (stats.pcmPayloadType == rtp.payloadType &&
+                isNextSequence(stats.pcmSequence, rtp.sequence)
+            ) stats.pcmTailLength else 0
+            stats.pcmPayloadType = rtp.payloadType
+            stats.pcmSequence = rtp.sequence
+            val remainder = (prefix + length) % frameBytes
+            if (prefix > 0) {
+                val total = prefix + length
+                if (stats.pcmJoined.size < total) stats.pcmJoined = ByteArray(total)
+                stats.pcmTail.copyInto(stats.pcmJoined, endIndex = prefix)
+                payload.copyInto(stats.pcmJoined, prefix, from, from + length)
+                payload = stats.pcmJoined
+                from = 0
+                length = total
+            }
+            if (remainder > 0) {
+                if (stats.pcmTail.size < frameBytes - 1) stats.pcmTail = ByteArray(frameBytes - 1)
+                payload.copyInto(stats.pcmTail, startIndex = from + length - remainder, endIndex = from + length)
+                if (!stats.oddPcmNoted) {
+                    stats.oddPcmNoted = true
+                    note("${AudioBus.laneLabel(lane)} PCM 载荷不是整帧（${frameBytes} 字节）的倍数，保留 ${remainder} 字节等下一连续包")
+                }
+            }
+            stats.pcmTailLength = remainder
+            length -= remainder
+            if (length == 0) return
+        } else if (stats != null) {
+            stats.pcmTailLength = 0
+            if (laneCodec == AudioCodec.PCM && length % stream.frameBytes != 0 && !stats.oddPcmNoted) {
+                stats.oddPcmNoted = true
+                note("${AudioBus.laneLabel(lane)} PCM 载荷不是整帧（${stream.frameBytes} 字节）的倍数")
+            }
+        }
         val laneOrder = if (laneCodec == AudioCodec.PCM) {
             if (stats != null) {
                 if (stream.bitsPerSample == PCM_BITS && stats.byteOrder.offer(payload, from, length)) {
                     note("${AudioBus.laneLabel(lane)} PCM 字节序判断为${stats.byteOrder.order.label}")
-                }
-                val frameBytes = stream.frameBytes
-                if (length % frameBytes != 0 && !stats.oddPcmNoted) {
-                    stats.oddPcmNoted = true
-                    note("${AudioBus.laneLabel(lane)} PCM 载荷 $length 字节不是整帧（$frameBytes 字节）的倍数：播放时每包的尾巴会被丢掉，可能错位成噪声")
                 }
                 stats.byteOrder.order
             } else {
@@ -720,6 +758,7 @@ internal class AudioDepacketizer(
             if (updated.codec != previous.codec) {
                 stats.byteOrder = ByteOrderDetector(stream.channels)
                 stats.oddPcmNoted = false
+                stats.pcmTailLength = 0
             }
             stats.codec = updated.codec
             stats.payloadEncrypted = updated.payloadEncrypted
@@ -910,8 +949,14 @@ internal class AudioDepacketizer(
         var packets = 1L
         var keyChangeNoted = false
         var oddPcmNoted = false
+        var pcmTailLength = 0
+        var pcmSequence = -1
+        var pcmPayloadType = -1
+        var pcmTail = ByteArray(0)
+        var pcmJoined = ByteArray(0)
         var byteOrder = ByteOrderDetector(channels)
         var sampleCount = 0
+        var adtsRateMismatchNoted = false
         var adtsPlainVotes = 0
         var adtsEncryptedVotes = 0
         var pcmPlainVotes = 0
@@ -1123,13 +1168,20 @@ internal object PayloadHeader {
     }
 
     /**
-     * 带头的 AAC：头后是一个 ADTS 帧、且帧长正好等于头里声明的长度时返回这个长度，否则返回 -1。
-     * 要求两个长度相等，免得把凑巧以 `FF Fx` 接在头后的 PCM 当成 AAC。ADTS 帧长可以是奇数。
+     * 带头的 AAC：声明范围须恰好容纳一个或多个完整的 ADTS 帧。
+     * 逐帧校验，避免把头后偶然出现同步字的 PCM 当成 AAC。
      */
     fun adtsLength(data: ByteArray, offset: Int, length: Int): Int {
         val declared = declaredLength(data, offset, length)
         if (declared <= 0) return -1
-        return if (Adts.frameLength(data, offset + SIZE, declared) == declared) declared else -1
+        val body = offset + SIZE
+        var parsed = 0
+        while (parsed < declared) {
+            val frame = Adts.frameLength(data, body + parsed, declared - parsed)
+            if (frame < 0) return -1
+            parsed += frame
+        }
+        return declared
     }
 
     /** 包尾路号占的字节数。 */
@@ -1186,7 +1238,11 @@ internal object Adts {
 
     private const val HEADER = 7
     private const val HEADER_WITH_CRC = 9
-    private const val MAX_SAMPLE_RATE_INDEX = 12
+    private val SAMPLE_RATES = intArrayOf(96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
+    private val MAX_SAMPLE_RATE_INDEX = SAMPLE_RATES.lastIndex
+
+    fun sampleRate(data: ByteArray, offset: Int, length: Int): Int =
+        if (frameLength(data, offset, length) < 0) -1 else SAMPLE_RATES[(data[offset + 2].toInt() ushr 2) and 0x0F]
 }
 
 /** 按 RFC 3550 解析的 RTP 头；也认 RTCP（第二字节 200～204）。 */

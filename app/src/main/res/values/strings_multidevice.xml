@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_group_multidevice">多手机优先级</string>
-    <string name="settings_subtitle_multidevice">单车机配置多台华为/苹果手机，按优先级自动连接，连不上自动降级下一台</string>
     <string name="multidevice_enable_title">启用多手机优先级与自动降级</string>
     <string name="multidevice_enable_summary">按下方设备顺位依次连接，首选手机超时或未在车内时自动降级第二台（投屏中绝不互踢）</string>
     <string name="multidevice_enable_desc">适合主副驾双手机、工作/私人双机或华为 HiCar + 苹果 CarPlay 混用场景。只要当前已有手机正在投屏，其他手机连上蓝牙绝不会踢掉当前画面。</string>

@@ -7,8 +7,8 @@ import io.github.dongshull.caro.core.common.codec.ReceiveBuffer
  * 控制帧的流式拆帧器：TCP 一次读到的数据可能是半帧，也可能粘着好几帧。
  *
  * 用法：每读到一段数据就 [feed]，然后反复调 [next] 直到返回 null。
- * 出错时的处理与车机端一致：首字节不是 0x7F、CRC 不符、结构非法时，**清空整个缓冲**
- * 再抛 [MalformedMessageException]，连接不断，后面的新数据重新开始拆。
+ * CRC 不符但声明末尾恰好接着下一帧头时，只丢当前帧。其他结构错误清空缓冲，
+ * 避免把载荷中的 0x7F 当作帧头。两种情况都抛 [MalformedMessageException]。
  *
  * 另有两条 CarO 自定的防护：载荷长度超过 [maxPayload]、标志段的值超过
  * [MAX_FLAG_VALUE] 字节时当作非法，防止对端用一个巨大的长度让我们无限攒缓冲。
@@ -31,14 +31,15 @@ internal class NearbyFrameDecoder(private val maxPayload: Int = DEFAULT_MAX_PAYL
 
     /**
      * 取下一帧；数据还不够一帧时返回 null。
-     * 数据非法时清空缓冲并抛 [MalformedMessageException]。
+     * 数据非法时丢弃坏数据并抛 [MalformedMessageException]。
      */
     fun next(): NearbyFrame? {
         if (buffer.size == 0) return null
+        val before = buffer.size
         try {
             return parse()
         } catch (e: MalformedMessageException) {
-            clear()
+            if (buffer.size == before) clear()
             throw e
         }
     }
@@ -76,6 +77,10 @@ internal class NearbyFrameDecoder(private val maxPayload: Int = DEFAULT_MAX_PAYL
         val got = (buf[payloadEnd].toInt() and 0xFF) or ((buf[payloadEnd + 1].toInt() and 0xFF) shl 8)
         val want = Crc16Arc.compute(buf, p, payloadEnd - p)
         if (got != want) {
+            val next = payloadEnd + CRC_SIZE
+            if (next < end && (buf[next].toInt() and 0xFF) == NearbyFrame.HEAD) {
+                buffer.consume(next - p)
+            }
             throw MalformedMessageException("CRC 不符：帧内 %04x，算得 %04x".format(got, want))
         }
         val frame = NearbyFrame(outerType.value, flag.value, flagValue, buf.copyOfRange(off, payloadEnd))

@@ -65,7 +65,7 @@ class AudioStreamTest {
         val packets = AtomicInteger()
         val started = AtomicInteger()
         val rtpCount = AtomicInteger()
-        val diagnostics = CopyOnWriteArrayList<String>()
+        lateinit var receiver: Thread
         val rejectedLogged = CountDownLatch(1)
 
         val stream = AudioStream(
@@ -73,8 +73,10 @@ class AudioStreamTest {
             expectedPeer = otherPeer,
             streamType = 100,
             onDiagnostic = {
-                diagnostics.add(it)
-                if (it.contains("rejected sender")) rejectedLogged.countDown()
+                if (it.contains("rejected sender")) {
+                    receiver = Thread.currentThread()
+                    rejectedLogged.countDown()
+                }
             },
         )
         try {
@@ -97,12 +99,12 @@ class AudioStreamTest {
             val counters = MicrophoneCounters(sequence = 1, timestamp = 100, nonce = 0L)
             val validWire = MicrophonePacketizer.sealPacket(key, 100, counters, byteArrayOf(1, 2, 3, 4), 480)
             DatagramSocket().use { sender ->
-                repeat(5) {
-                    sender.send(DatagramPacket(validWire, validWire.size, loopback, dataPort))
-                }
+                sender.send(DatagramPacket(validWire, validWire.size, loopback, dataPort))
             }
             assertTrue("expected peer-rejection diagnostic", rejectedLogged.await(2, TimeUnit.SECONDS))
-            Thread.sleep(100)
+            stream.close()
+            receiver.join(2_000)
+            assertFalse("receiver should stop", receiver.isAlive)
             assertEquals(0, packets.get())
             assertEquals(0, started.get())
             assertEquals(0, rtpCount.get())
@@ -116,7 +118,8 @@ class AudioStreamTest {
         val started = AtomicInteger()
         val rtpSamples = CopyOnWriteArrayList<Int>()
         val failureCallbacks = AtomicInteger()
-        val expectedValid = CountDownLatch(3)
+        val firstBatchDone = CountDownLatch(1)
+        val secondBatchDone = CountDownLatch(1)
 
         val stream = AudioStream(
             key = key,
@@ -133,7 +136,8 @@ class AudioStreamTest {
 
                     override fun onRtp(rtp: ByteArray, sample: Int) {
                         rtpSamples.add(sample)
-                        expectedValid.countDown()
+                        if (sample == 2440) firstBatchDone.countDown()
+                        if (sample == 2920) secondBatchDone.countDown()
                     }
 
                     override fun onPacket(wire: ByteArray, rtp: ByteArray?, sample: Int?, error: Throwable?) {
@@ -146,6 +150,9 @@ class AudioStreamTest {
             val pkt10 = MicrophonePacketizer.sealPacket(key, 100, counters, byteArrayOf(10, 11), 480)
             val pkt11 = MicrophonePacketizer.sealPacket(key, 100, counters, byteArrayOf(12, 13), 480)
             val pkt12 = MicrophonePacketizer.sealPacket(key, 100, counters, byteArrayOf(14, 15), 480)
+
+            val pkt13 = MicrophonePacketizer.sealPacket(key, 100, counters, byteArrayOf(16, 17), 480)
+            val pkt14 = MicrophonePacketizer.sealPacket(key, 100, counters, byteArrayOf(18, 19), 480)
 
             // Forged bad-tag packet with huge nonce (must NOT advance replay window!).
             val forged = pkt12.copyOf().apply {
@@ -172,21 +179,19 @@ class AudioStreamTest {
                 send(pkt11)
                 send(pkt11)
 
-                assertTrue("expected 3 unique valid RTP packets", expectedValid.await(2, TimeUnit.SECONDS))
-                Thread.sleep(100)
+                // A fresh packet on the same socket marks the end of each batch.
+                send(pkt13)
+                assertTrue("first batch processed", firstBatchDone.await(2, TimeUnit.SECONDS))
                 assertEquals(1, started.get())
-                assertEquals(listOf(1000, 1960, 1480), rtpSamples.toList())
+                assertEquals(listOf(1000, 1960, 1480, 2440), rtpSamples.toList())
                 assertEquals("failure callbacks should be capped at initial burst", 4, failureCallbacks.get())
 
                 // Advance clock by 1 second and send another bad packet -> allows 1 more failure callback.
                 clockNs.addAndGet(1_000_000_000L)
                 send(forged)
                 send(forged)
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-                while (failureCallbacks.get() < 5 && System.nanoTime() < deadline) {
-                    Thread.sleep(20)
-                }
-                Thread.sleep(50)
+                send(pkt14)
+                assertTrue("second batch processed", secondBatchDone.await(2, TimeUnit.SECONDS))
                 assertEquals(5, failureCallbacks.get())
             }
         } finally {

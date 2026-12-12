@@ -82,7 +82,10 @@ class SocketRunner(
         class Accepted(val id: Int, val remoteHost: String) : Input()
         class Connected(val id: Int) : Input()
         class Data(val id: Int, val buffer: ByteArray, val length: Int, val pool: BufferPool) : Input()
-        class Datagram(val id: Int, val buffer: ByteArray, val length: Int, val pool: BufferPool) : Input()
+        class Datagram(
+            val id: Int, val buffer: ByteArray, val length: Int, val pool: BufferPool,
+            val enqueuedAt: Long, val audio: Boolean,
+        ) : Input()
         class Closed(val id: Int) : Input()
         class Failed(val id: Int, val message: String) : Input()
         class Task(val block: (Long) -> List<SessionOutput>) : Input()
@@ -95,6 +98,17 @@ class SocketRunner(
         private val notEmpty = lock.newCondition()
         private val high = java.util.ArrayDeque<Input>()
         private val normal = java.util.ArrayDeque<Input>()
+        private var highBurst = 0
+
+        private fun next(): Input? {
+            if (normal.isNotEmpty() && (high.isEmpty() || highBurst >= MAX_HIGH_BURST)) {
+                highBurst = 0
+                return normal.removeFirst()
+            }
+            val item = high.pollFirst() ?: return null
+            if (normal.isNotEmpty()) highBurst++ else highBurst = 0
+            return item
+        }
 
         fun add(input: Input, highPriority: Boolean) {
             lock.lock()
@@ -110,7 +124,7 @@ class SocketRunner(
         fun poll(): Input? {
             lock.lock()
             try {
-                return high.pollFirst() ?: normal.pollFirst()
+                return next()
             } finally {
                 lock.unlock()
             }
@@ -121,7 +135,7 @@ class SocketRunner(
             lock.lock()
             try {
                 while (true) {
-                    val next = high.pollFirst() ?: normal.pollFirst()
+                    val next = next()
                     if (next != null) return next
                     if (remaining <= 0L) return null
                     remaining = notEmpty.awaitNanos(remaining)
@@ -622,7 +636,9 @@ class SocketRunner(
             }
             is Input.Datagram -> {
                 val outputs = try {
-                    session.onDatagram(input.id, input.buffer, 0, input.length, now())
+                    val receivedAt = now()
+                    if (input.audio && receivedAt - input.enqueuedAt > MAX_AUDIO_DATAGRAM_AGE_MS) return
+                    session.onDatagram(input.id, input.buffer, 0, input.length, receivedAt)
                 } finally {
                     input.pool.give(input.buffer)
                 }
@@ -989,7 +1005,7 @@ class SocketRunner(
                 if (!udp.closed.get()) post(Input.Failed(udp.id, "收 UDP 失败：${describe(e)}"), udp.channel)
                 return
             }
-            post(Input.Datagram(udp.id, buffer, packet.length, udp.pool), udp.channel)
+            post(Input.Datagram(udp.id, buffer, packet.length, udp.pool, now(), udp.channel == SessionChannel.AUDIO), udp.channel)
         }
     }
 
@@ -1129,6 +1145,8 @@ class SocketRunner(
     }
 
     private companion object {
+        private const val MAX_HIGH_BURST = 32
+        private const val MAX_AUDIO_DATAGRAM_AGE_MS = 250L
         const val DEFAULT_READ_BUFFER_BYTES = 64 * 1024
         const val DEFAULT_BUFFERS_PER_CONN = 2
         const val VIDEO_SOCKET_RCVBUF_BYTES = 2 * 1024 * 1024

@@ -128,6 +128,15 @@ class ReceiveBuffer(
         return Seq.minus(rcvNxt, known)
     }
 
+    /** 将第一段连续数据的所有权交给应用队列。 */
+    internal fun takeContiguous(): ByteArray? {
+        val first = segments.firstOrNull() ?: return null
+        if (first.seq != delivered) return null
+        segments.removeAt(0)
+        delivered = first.end
+        return first.data
+    }
+
     /** 只淘汰尚未累计确认的乱序数据。 */
     fun expireOutOfOrder(now: Long) {
         val known = rcvNxt

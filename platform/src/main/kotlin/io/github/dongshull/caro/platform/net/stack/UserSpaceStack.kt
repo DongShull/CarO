@@ -56,6 +56,7 @@ class UserSpaceStack(
         val maxConnections: Int = 64,
         /** 监听积压上限。 */
         val maxBacklog: Int = 16,
+        val ackDelayMillis: Long = 0,
     )
 
     /** 监听中的端口。 */
@@ -346,7 +347,7 @@ class UserSpaceStack(
 
     /** 把一条连接产生的待发段全部包成 IP 包排进待发队列。 */
     private fun flushConnection(connection: TcpConnection, now: Long) {
-        val segments = connection.takeOutgoing()
+        val segments = connection.takeOutgoing(now)
         if (segments.isEmpty()) {
             maybeAccept(connection)
             return
@@ -539,6 +540,7 @@ class UserSpaceStack(
         sendBufferBytes = options.sendBufferBytes,
         receiveBufferBytes = options.receiveBufferBytes,
         mss = options.mss,
+        ackDelayMillis = options.ackDelayMillis,
     )
 
     private fun allocateEphemeralPort(): Int {

@@ -169,7 +169,7 @@ class ProjectionRegistryIsolationTest {
         val startGate = CountDownLatch(1)
         val workers = (0 until threadsCount).map { idx ->
             Thread {
-                startGate.await()
+                check(startGate.await(5, TimeUnit.SECONDS))
                 try {
                     repeat(iterationsPerThread) { step ->
                         val active = ((idx + step) and 1) == 0
