@@ -216,6 +216,42 @@ class DiagnosticsLogPipelineTest {
     }
 
     @Test
+    fun demotionRuleIsConsistentAcrossLevelsAndNonThreadtimeLines() {
+        // 蓝牙无回调通知无论 W 还是 E 均一致降为 D；TrackSession 原本 V 级不被错升为 D。
+        val btError = DiagnosticsLogPipeline.parseLine(
+            "12-11 19:58:10.874  3210  3250 E BluetoothAdapter: getBluetoothService() called with no BluetoothManagerCallback",
+            allProfiles,
+        )
+        assertEquals('D', btError.level)
+        assertTrue(btError.isEnvNoise)
+
+        val verboseTrack = DiagnosticsLogPipeline.parseLine(
+            "12-11 20:36:29.698  3210  3250 V AudioTrack: start(): notifyTrackSessionId 209",
+            allProfiles,
+        )
+        assertEquals('V', verboseTrack.level)
+        assertTrue(verboseTrack.isEnvNoise)
+
+        // 非 threadtime 简式日志同样遵循降级与噪声归类规则。
+        val briefTrack = DiagnosticsLogPipeline.parseLine(
+            "E/AudioTrack( 3210): start(): notifyTrackSessionId 209",
+            allProfiles,
+        )
+        assertEquals('D', briefTrack.level)
+        assertTrue(briefTrack.isEnvNoise)
+        assertFalse(briefTrack.isAnomaly)
+        assertTrue(briefTrack.formatted(true).contains("D/AudioTrack"))
+
+        val briefBt = DiagnosticsLogPipeline.parseLine(
+            "W/BluetoothAdapter: getBluetoothService() called with no BluetoothManagerCallback",
+            allProfiles,
+        )
+        assertEquals('D', briefBt.level)
+        assertTrue(briefBt.isEnvNoise)
+        assertFalse(briefBt.isAnomaly)
+    }
+
+    @Test
     fun classifiesLogcatEofAndAudioFrameworkRoutineNoticesAsEnvNoise() {
         val eofMarker = DiagnosticsLogPipeline.parseLine(
             "===== 12-06 18:30:00.000 CarO 诊断记录：读系统日志的 logcat 退出了（系统日志管道中断（EOF）），5 秒后重连 =====",

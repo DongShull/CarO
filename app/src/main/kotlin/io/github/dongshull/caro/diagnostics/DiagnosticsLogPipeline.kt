@@ -88,10 +88,26 @@ internal object DiagnosticsLogPipeline {
         val baseKind = DiagnosticsReport.classifyLine(rawLine)
         val parts = splitThreadtime(rawLine)
         if (parts == null) {
-            val translated = translateNonThreadtime(rawLine)
+            val brief = splitBriefLine(rawLine)
+            val briefNoiseNotice = brief != null && shouldDemoteNoiseNotice(brief.tag, brief.message)
+            val briefLevel = brief?.let { if (briefNoiseNotice && (it.level == 'W' || it.level == 'E')) 'D' else it.level }
+            val translatedBase = translateNonThreadtime(rawLine)
+            val translated = if (brief != null && briefLevel != null && briefLevel != brief.level && translatedBase === rawLine) {
+                "$briefLevel${rawLine.substring(1)}"
+            } else {
+                translatedBase
+            }
             val channel = detectExplicitChannel(rawLine, profiles)
-            val envNoise = isSystemEnvNoise(tag = "", rawLine = rawLine, message = translated)
-            val anomaly = if (envNoise) AnomalyLevel.NONE else detectAnomaly(level = null, rawLine = rawLine, message = translated)
+            val envNoise = briefNoiseNotice || isSystemEnvNoiseExcludingNotices(
+                tag = brief?.tag.orEmpty(),
+                rawLine = rawLine,
+                message = brief?.message ?: translated,
+            )
+            val anomaly = if (envNoise) {
+                AnomalyLevel.NONE
+            } else {
+                detectAnomalyCore(level = briefLevel, rawLine = rawLine, message = translated)
+            }
             val category = when {
                 envNoise -> AnomalyCategory.ENV_NOISE
                 anomaly != AnomalyLevel.NONE -> AnomalyCategory.APP
@@ -115,6 +131,7 @@ internal object DiagnosticsLogPipeline {
                 rawFormatted = tagged,
                 anomaly = anomaly,
                 anomalyCategory = category,
+                level = briefLevel,
             )
         }
 
@@ -122,9 +139,16 @@ internal object DiagnosticsLogPipeline {
         val cleanMsg = stripDuplicateBadge(parts.message, channelBadge)
         val customZh = customTranslator?.invoke(channelId, parts.tag, cleanMsg)?.takeIf { it.isNotBlank() }
         val localizedMsg = customZh ?: translateMessage(parts.tag, cleanMsg)
-        val envNoise = isSystemEnvNoise(tag = parts.tag, rawLine = rawLine, message = cleanMsg) ||
-            isSystemEnvNoise(tag = parts.tag, rawLine = rawLine, message = localizedMsg)
-        val anomaly = if (envNoise) AnomalyLevel.NONE else detectAnomaly(level = parts.level, rawLine = rawLine, message = "$cleanMsg $localizedMsg")
+        val noiseNotice = shouldDemoteNoiseNotice(parts.tag, cleanMsg)
+        val envNoise = noiseNotice ||
+            isSystemEnvNoiseExcludingNotices(tag = parts.tag, rawLine = rawLine, message = cleanMsg) ||
+            (localizedMsg !== cleanMsg && isSystemEnvNoiseExcludingNotices(tag = parts.tag, rawLine = rawLine, message = localizedMsg))
+        val anomaly = if (envNoise) {
+            AnomalyLevel.NONE
+        } else {
+            val scanMsg = if (localizedMsg === cleanMsg) cleanMsg else "$cleanMsg $localizedMsg"
+            detectAnomalyCore(level = parts.level, rawLine = rawLine, message = scanMsg)
+        }
         val category = when {
             envNoise -> AnomalyCategory.ENV_NOISE
             anomaly != AnomalyLevel.NONE -> AnomalyCategory.APP
@@ -143,11 +167,7 @@ internal object DiagnosticsLogPipeline {
         } else {
             "${parts.tag}: "
         }
-        val level = when {
-            isTrackSessionNotice(parts.tag, cleanMsg) -> 'D'
-            isBluetoothServiceNotice(parts.tag, cleanMsg) && parts.level == 'W' -> 'D'
-            else -> parts.level
-        }
+        val level = if (noiseNotice && (parts.level == 'W' || parts.level == 'E')) 'D' else parts.level
         val rawFormatted = "${parts.time} ${level} [$channelBadge] $tagNote$localizedMsg"
         val redactedFormatted = redactSensitive(rawFormatted)
         return ParsedLine(
@@ -554,18 +574,23 @@ internal object DiagnosticsLogPipeline {
         tag.equals("BluetoothAdapter", ignoreCase = true) &&
             message.trim() == "getBluetoothService() called with no BluetoothManagerCallback"
 
+    private fun shouldDemoteNoiseNotice(tag: String, message: String): Boolean =
+        isTrackSessionNotice(tag, message) || isBluetoothServiceNotice(tag, message)
+
     /**
      * 识别车机环境噪声（不计入「应用异常」，避免稀释真正的问题）：
      * 1. BYD `aplog` 轮转导致的单次 `logcat` EOF 重连（未升级为连续空产出异常）；
      * 2. Android / BYD 音频框架在通话开始/暂停时打出的 E 级常规通知
      *    （`AudioTrack`/`AudioRecord` 的 `notifyTrackSessionId`、`createRecord_l`、`isKaraokeUsbMicDisable` 等）。
      */
-    fun isSystemEnvNoise(tag: String, rawLine: String, message: String): Boolean {
+    fun isSystemEnvNoise(tag: String, rawLine: String, message: String): Boolean =
+        shouldDemoteNoiseNotice(tag, message) || isSystemEnvNoiseExcludingNotices(tag, rawLine, message)
+
+    private fun isSystemEnvNoiseExcludingNotices(tag: String, rawLine: String, message: String): Boolean {
         if (rawLine == "read: unexpected EOF!") return true
         if ("系统日志管道重连" in rawLine || ("系统日志管道中断（EOF）" in rawLine && "无日志产出" !in rawLine)) {
             return true
         }
-        if (isTrackSessionNotice(tag, message) || isBluetoothServiceNotice(tag, message)) return true
         if (AUDIO_FRAMEWORK_NOISE_TAGS.any { tag.equals(it, ignoreCase = true) }) {
             if (AUDIO_FRAMEWORK_ROUTINE_PATTERNS.any { message.contains(it, ignoreCase = true) }) {
                 return true
@@ -590,6 +615,10 @@ internal object DiagnosticsLogPipeline {
      */
     fun detectAnomaly(level: Char?, rawLine: String, message: String): AnomalyLevel {
         if (isSystemEnvNoise(tag = "", rawLine = rawLine, message = message)) return AnomalyLevel.NONE
+        return detectAnomalyCore(level, rawLine, message)
+    }
+
+    private fun detectAnomalyCore(level: Char?, rawLine: String, message: String): AnomalyLevel {
         if (rawLine.startsWith("===== ") && rawLine.endsWith(" =====")) {
             return if ("丢了" in rawLine || "退出了" in rawLine || "崩溃" in rawLine || "无日志产出" in rawLine) {
                 AnomalyLevel.WARN
@@ -605,6 +634,26 @@ internal object DiagnosticsLogPipeline {
         if (level == 'W') return AnomalyLevel.WARN
         if (WARN_ANOMALY_PATTERN.containsMatchIn(message)) return AnomalyLevel.WARN
         return AnomalyLevel.NONE
+    }
+
+    private data class BriefParts(
+        val level: Char,
+        val tag: String,
+        val message: String,
+    )
+
+    /** 解析 `E/AudioTrack( 3210): ...` / `W/BluetoothAdapter: ...` 等非 threadtime 简式 logcat 行。 */
+    private fun splitBriefLine(line: String): BriefParts? {
+        if (line.length < 4 || line[1] != '/' || "VDIWEFAS".indexOf(line[0]) < 0) return null
+        val colon = line.indexOf(':', 2)
+        if (colon <= 2) return null
+        val rawTag = line.substring(2, colon)
+        val paren = rawTag.indexOf('(')
+        val tag = (if (paren >= 0) rawTag.substring(0, paren) else rawTag).trim()
+        if (tag.isEmpty()) return null
+        val msgStart = if (colon + 1 < line.length && line[colon + 1] == ' ') colon + 2 else colon + 1
+        val message = if (msgStart <= line.length) line.substring(msgStart) else ""
+        return BriefParts(level = line[0], tag = tag, message = message)
     }
 
     private fun translateNonThreadtime(line: String): String = when {
