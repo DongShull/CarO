@@ -186,7 +186,13 @@ class BeaconGattServer(
             if (isClosed()) return
             val address = addressOf(device)
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                responder.connected(address)
+                if (device == null) return
+                if (!responder.connected(address)) {
+                    log("GATT：客户端已满，拒绝 ${MacText.mask(address)}")
+                    val activeServer = synchronized(lock) { server }
+                    runCatching { activeServer?.cancelConnection(device) }
+                    return
+                }
                 log("GATT：${MacText.mask(address)} 连上了（状态 $status）")
                 notifyListener(TAG) { events.onClientConnected(address) }
             } else {

@@ -47,10 +47,11 @@ class NearbyGattResponder(
     private val clients = LinkedHashMap<String, Client>()
 
     @Synchronized
-    fun connected(client: String) {
-        if (client in clients) return
-        if (clients.size == MAX_CLIENTS) clients.remove(clients.keys.first())
+    fun connected(client: String): Boolean {
+        if (client in clients) return true
+        if (clients.size == MAX_CLIENTS) return false
         clients[client] = Client()
+        return true
     }
 
     @Synchronized
