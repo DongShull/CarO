@@ -786,6 +786,7 @@ internal object AppUpdater {
                 GITEE_READ_TIMEOUT_MS,
                 trustedHostsOnly = true,
                 openConnection = openConnection,
+                purpose = "更新校验和",
             )
             AppUpdateLogic.parseChecksumFor(text, apkName)
         } catch (_: Exception) {
@@ -806,10 +807,11 @@ internal object AppUpdater {
         readTimeoutMs: Int,
         trustedHostsOnly: Boolean,
         openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+        purpose: String = "更新元数据",
     ): String {
         val conn = openWithRedirects(
             url, connectTimeoutMs, readTimeoutMs, "application/json, text/plain, */*",
-            trustedHostsOnly, openConnection,
+            trustedHostsOnly, purpose, openConnection,
         )
         return try {
             val code = conn.responseCode
@@ -861,6 +863,7 @@ internal object AppUpdater {
             accept = "application/vnd.android.package-archive, application/octet-stream, */*",
             trustedHostsOnly = trustedHostsOnly,
             openConnection = openConnection,
+            purpose = "更新安装包",
         )
         var succeeded = false
         return try {
@@ -928,13 +931,14 @@ internal object AppUpdater {
         readTimeoutMs: Int,
         accept: String,
         trustedHostsOnly: Boolean = false,
+        purpose: String = "更新元数据",
         openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
     ): HttpURLConnection {
         var current = URL(startUrl)
         for (hop in 0..MAX_REDIRECTS) {
             if (current.protocol != "https") throw IOException("更新请求仅允许 HTTPS")
             if (trustedHostsOnly && current.host.lowercase() !in trustedUpdateHosts) {
-                throw IOException("更新元数据来源不受信任：${current.host}")
+                throw IOException("${purpose}来源不受信任：${current.host}")
             }
             val conn = openConnection(current).apply {
                 instanceFollowRedirects = false
