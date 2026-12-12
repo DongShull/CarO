@@ -154,6 +154,7 @@ class VideoDecoder @JvmOverloads constructor(
          * 按屏幕刷新的节拍送显（类注释「上屏节拍」），false 是立即送显。运行中可以用 [VideoDecoder.framePacing] 切换。
          */
         val framePacing: Boolean = true,
+        val wirelessPlayoutBuffer: Boolean = false,
     ) {
         init {
             require(statsIntervalMs > 0) { "statsIntervalMs 必须是正数" }
@@ -388,6 +389,7 @@ class VideoDecoder @JvmOverloads constructor(
             }
             val previous = viewSurface
             if (target === previous) return
+            clearPlayoutLocked()
             viewSurface = target
             surfaceGeneration++
             // 排在下面的重放前面：重放出来的最后一帧按新 Surface 重新起拍。
@@ -437,6 +439,37 @@ class VideoDecoder @JvmOverloads constructor(
         }
     }
 
+    private data class BufferedUnit(val data: ByteArray, val ptsUs: Long, val dueMs: Long)
+    private val playoutClock = VideoPlayoutClock()
+    private val playoutQueue = java.util.ArrayDeque<BufferedUnit>()
+    private var playoutBytes = 0
+    private val drainPlayoutCallback: Runnable = Runnable { drainPlayoutLocked() }
+
+    private fun drainPlayoutLocked() {
+        lock.withLock {
+            if (closed) return@withLock
+            while (true) {
+                val head = playoutQueue.peekFirst() ?: break
+                val delay = head.dueMs - now()
+                if (delay > 0) {
+                    handler.postDelayed(drainPlayoutCallback, delay)
+                    break
+                }
+                playoutQueue.removeFirst()
+                playoutBytes -= head.data.size
+                scan.scan(head.data, 0, head.data.size)
+                feedSafelyLocked(head.data, 0, head.data.size, head.ptsUs, afterGap = false)
+            }
+        }
+    }
+
+    private fun clearPlayoutLocked() {
+        handler.removeCallbacks(drainPlayoutCallback)
+        playoutQueue.clear()
+        playoutBytes = 0
+        playoutClock.reset()
+    }
+
     /** HiSight 视频回调：在调用 feedVideo 的线程上同步执行，帧数据只在回调期间有效。 */
     override fun onAccessUnit(unit: AccessUnit) {
         queueAccessUnit(unit.data, unit.offset, unit.length, unit.presentationTimeUs, afterGap = unit.gapBefore != null)
@@ -468,21 +501,45 @@ class VideoDecoder @JvmOverloads constructor(
             if (closed) return false
             scan.scan(data, offset, length)
             if (scan.sliceCount > 0) stats.onArrival(System.nanoTime(), streamPtsUs)
-            try {
-                feedLocked(data, offset, length, streamPtsUs, afterGap)
-            } catch (e: RuntimeException) {
-                Log.w(TAG, "送帧时出现意外异常，释放解码器", e)
-                teardownLocked(ResyncReason.DECODER_ERROR)
-                stats.onDropped()
-                false
+            if (!options.wirelessPlayoutBuffer || (!options.decodeWithoutSurface && viewSurface?.isValid != true)) {
+                return@withLock feedSafelyLocked(data, offset, length, streamPtsUs, afterGap)
             }
+            if (afterGap || playoutQueue.size >= 96 || length > options.cacheMaxBytes - playoutBytes) {
+                val lost = playoutQueue.size
+                clearPlayoutLocked()
+                if (lost > 0) stats.onDropped(lost)
+                requireSyncLocked(if (afterGap) ResyncReason.STREAM_GAP else ResyncReason.INPUT_TIMEOUT)
+            }
+            if (length > options.cacheMaxBytes) return@withLock drop(ResyncReason.INPUT_TIMEOUT)
+            val nowMs = now()
+            val due = maxOf(playoutQueue.peekLast()?.dueMs ?: nowMs,
+                playoutClock.dueAt(nowMs, if (scan.sliceCount > 0) streamPtsUs else -1))
+            if (playoutQueue.isEmpty() && due <= nowMs) {
+                return@withLock feedSafelyLocked(data, offset, length, streamPtsUs, afterGap)
+            }
+            val first = playoutQueue.isEmpty()
+            playoutQueue.addLast(BufferedUnit(data.copyOfRange(offset, offset + length), streamPtsUs, due))
+            playoutBytes += length
+            if (first) handler.postDelayed(drainPlayoutCallback, due - nowMs)
+            true
         }
     }
+
+    private fun feedSafelyLocked(data: ByteArray, offset: Int, length: Int, ptsUs: Long, afterGap: Boolean): Boolean =
+        try {
+            feedLocked(data, offset, length, ptsUs, afterGap)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "送帧时出现意外异常，释放解码器", e)
+            teardownLocked(ResyncReason.DECODER_ERROR)
+            stats.onDropped()
+            false
+        }
 
     /** 换一路新码流：拆下解码器并异步释放，忘掉参数集，等下一个关键帧。 */
     fun reset() {
         lock.withLock {
             if (closed) return
+            clearPlayoutLocked()
             teardownLocked(null)
             params.clear()
             sawBSlice = false
@@ -495,6 +552,7 @@ class VideoDecoder @JvmOverloads constructor(
         lock.withLock {
             if (closed) return
             closed = true
+            clearPlayoutLocked()
             teardownLocked(null)
             cache.release()
             viewSurface = null

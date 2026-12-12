@@ -1563,7 +1563,7 @@ class WirelessController(
                 onTerminated = { post { onRunnerTerminated(this) } },
             ),
         )
-        val videoOptions: VideoDecoder.Options = io.github.dongshull.caro.settings.VideoPreferences(app).decoderOptions()
+        val videoOptions: VideoDecoder.Options = io.github.dongshull.caro.settings.VideoPreferences(app).decoderOptions(wirelessPlayoutBuffer = true)
         val bitrateController = CongestionBitrateController(
             config.display.bitrate ?: CongestionBitrateController.DEFAULT_FULL_BITRATE_BPS,
         )
