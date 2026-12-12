@@ -310,6 +310,8 @@ internal object LogRecorder {
 
     private fun markLine(text: String): String = "===== ${now()} CarO 诊断记录：$text ====="
 
+    private var nextWriterRetryAt = 0L
+
     private val timeFormat = object : ThreadLocal<SimpleDateFormat>() {
         override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
     }
@@ -330,6 +332,11 @@ internal object LogRecorder {
         ensureWriterLocked()
         liveListeners.dispatch(line)
         runCatching { SessionLogArchiver.onRawLine(line) }
+        if (writer == null) {
+            if (android.os.SystemClock.elapsedRealtime() < nextWriterRetryAt) return
+            nextWriterRetryAt = android.os.SystemClock.elapsedRealtime() + 5_000L
+            openWriter()
+        }
         val w = writer ?: return
         try {
             w.write(line)
@@ -400,8 +407,12 @@ internal object LogRecorder {
             // 关不掉也接着换。
         }
         writer = null
-        File(d, PREVIOUS).delete()
-        File(d, CURRENT).renameTo(File(d, PREVIOUS))
+        val current = File(d, CURRENT)
+        if (!current.renameTo(File(d, PREVIOUS))) {
+            // 保留当前与上一份日志。下一批重试轮转，失败期间暂停落盘。
+            android.util.Log.w(TAG, "诊断日志轮转失败，已保留现有文件")
+            return
+        }
         written = 0L
         writer = try {
             BufferedWriter(OutputStreamWriter(FileOutputStream(File(d, CURRENT), false), Charsets.UTF_8))
