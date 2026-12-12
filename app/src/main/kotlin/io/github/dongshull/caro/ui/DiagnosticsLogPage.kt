@@ -3,6 +3,7 @@ package io.github.dongshull.caro.ui
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
 import android.widget.Toast
@@ -361,18 +362,7 @@ internal fun DiagnosticsLogPage(
                             val copied = withContext(Dispatchers.Default) {
                                 snapshot.joinToString("\n") { it.displayText(redact) }
                             }
-                            val success = runCatching {
-                                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                    ?: return@runCatching false
-                                val clip = ClipData.newPlainText(context.getString(R.string.settings_diag_live), copied)
-                                if (Build.VERSION.SDK_INT >= 33) {
-                                    clip.description.extras = PersistableBundle().apply {
-                                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                                    }
-                                }
-                                clipboard.setPrimaryClip(clip)
-                                true
-                            }.getOrDefault(false)
+                            val success = copyVisibleDiagnostics(context, copied)
                             val message = if (success) R.string.settings_log_copied else R.string.settings_log_copy_failed
                             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                         }
@@ -710,6 +700,20 @@ internal fun DiagnosticsLogPage(
         }
     }
 }
+
+private fun copyVisibleDiagnostics(context: Context, text: String): Boolean =
+    runCatching {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+            ?: return@runCatching false
+        val clip = ClipData.newPlainText(context.getString(R.string.settings_diag_live), text)
+        if (Build.VERSION.SDK_INT >= 33) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        clipboard.setPrimaryClip(clip)
+        true
+    }.getOrDefault(false)
 
 /** 终端头部深色轻巧操作胶囊（脱敏 / 暂停 / 清空），高对比、热区清晰。 */
 @Composable
