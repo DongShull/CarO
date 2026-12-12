@@ -9,6 +9,7 @@ import java.io.Closeable
 import java.io.IOException
 import java.util.UUID
 import io.github.dongshull.caro.platform.log.Log
+import io.github.dongshull.caro.platform.log.notifyListener
 
 /**
  * 经典蓝牙 RFCOMM 客户端：主动连手机的 RFCOMM 服务（默认不加密、不要求认证），用于车机主动回连，和 [RfcommServer] 相对。
@@ -159,7 +160,7 @@ class RfcommClient(
         }
         if (!keep) return closeQuietly(client)
         daemon("$threadName-write") { writeLoop(client) }
-        if (!isClosed()) events.onConnected()
+        if (!isClosed()) notifyListener(TAG) { events.onConnected() }
         readLoop(client)
     }
 
@@ -200,14 +201,16 @@ class RfcommClient(
             while (true) {
                 val n = input.read(buffer)
                 if (n < 0) {
-                    if (!isClosed()) events.onClosed()
+                    if (!isClosed()) notifyListener(TAG) { events.onClosed() }
                     return
                 }
-                if (n > 0 && !isClosed()) events.onData(buffer.copyOf(n))
+                if (n > 0 && !isClosed()) notifyListener(TAG) { events.onData(buffer.copyOf(n)) }
             }
         } catch (e: IOException) {
             if (isClosed()) return
-            if (e.message?.contains(PEER_CLOSED_TEXT) == true) events.onClosed() else events.onConnectionError("读失败：${describe(e)}")
+            notifyListener(TAG) {
+                if (e.message?.contains(PEER_CLOSED_TEXT) == true) events.onClosed() else events.onConnectionError("读失败：${describe(e)}")
+            }
         } finally {
             close()
         }
@@ -225,7 +228,7 @@ class RfcommClient(
             val sinceWrite = SystemClock.elapsedRealtime() - lastWriteAt
             if (lastWriteAt != 0L && sinceWrite < LINGER_MS) sleepQuietly(LINGER_MS - sinceWrite)
         } catch (e: IOException) {
-            if (!isClosed()) events.onConnectionError("写失败：${describe(e)}")
+            if (!isClosed()) notifyListener(TAG) { events.onConnectionError("写失败：${describe(e)}") }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         } finally {
@@ -241,16 +244,17 @@ class RfcommClient(
             connecting = null
             if (closed) return
         }
-        events.onConnectFailed(message)
+        notifyListener(TAG) { events.onConnectFailed(message) }
     }
 
     private fun note(message: String) {
-        if (!isClosed()) events.onNote(message)
+        if (!isClosed()) notifyListener(TAG) { events.onNote(message) }
     }
 
     private fun isClosed() = synchronized(lock) { closed }
 
     private companion object {
+        private const val TAG = "CarO-RfcommClient"
         const val FLUSH_LIMIT_MS = 1_500L
         const val LINGER_MS = 200L
         const val READ_BUFFER_BYTES = 4096

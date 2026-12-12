@@ -5,6 +5,7 @@ import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import io.github.dongshull.caro.platform.log.notifyListener
 
 /** 车主在设置里填的车机自带热点：名称、密码、频段。toString 不含名称和密码。 */
 class CarHotspotSettings(val networkName: String, val passphrase: String, val band: WifiBand) {
@@ -106,7 +107,7 @@ class CarHotspot(
             }
             stopped = true
             val why = switchFailure?.let { "自动打开没成功（$it），" } ?: ""
-            events.onFailed("没找到车机自带热点：${why}请先在车机设置里打开热点，再连接（等了 ${FIND_WAIT_MS / 1000} 秒）")
+            notifyListener(TAG) { events.onFailed("没找到车机自带热点：${why}请先在车机设置里打开热点，再连接（等了 ${FIND_WAIT_MS / 1000} 秒）") }
             cleanup()
             return
         }
@@ -126,7 +127,7 @@ class CarHotspot(
         )
         ready = hotspot
         log("车机自带热点就绪：$hotspot；频率：${frequencySource.label}")
-        events.onReady(hotspot)
+        notifyListener(TAG) { events.onReady(hotspot) }
         handler.postDelayed(watch, WATCH_MS)
     }
 
@@ -136,7 +137,7 @@ class CarHotspot(
         val addresses = InterfaceAddresses.ipv4Snapshot()[current.interfaceName].orEmpty()
         if (current.localIp !in addresses) {
             stopped = true
-            events.onLost("车机自带热点关了（网卡 ${current.interfaceName} 上没有地址了）")
+            notifyListener(TAG) { events.onLost("车机自带热点关了（网卡 ${current.interfaceName} 上没有地址了）") }
             cleanup()
             return
         }
@@ -155,6 +156,7 @@ class CarHotspot(
     private fun now() = SystemClock.elapsedRealtime()
 
     private companion object {
+        private const val TAG = "CarO-CarHotspot"
         /** 车主刚打开热点时网卡可能还没地址，最多等这么久。 */
         const val FIND_WAIT_MS = 5_000L
         const val POLL_MS = 500L

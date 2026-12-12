@@ -7,6 +7,7 @@ import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.concurrent.Executor
+import io.github.dongshull.caro.platform.log.notifyListener
 
 /**
  * 读本地热点的真实频率和 BSSID：挂系统的「本地热点信息」回调（`WifiManager.registerLocalOnlyHotspotSoftApCallback`），
@@ -134,7 +135,7 @@ internal class HotspotInfoWatcher(
             "系统回报热点信息：频率 ${if (frequency > 0) "$frequency MHz" else "没给"}，" +
                 "BSSID ${if (reported != null) MacText.mask(MacText.normalize(reported) ?: reported) else "没给"}",
         )
-        if (frequency > 0 || reported != null) onUpdated()
+        if (frequency > 0 || reported != null) notifyListener(TAG) { onUpdated() }
     }
 
     private fun frequencyOf(info: Any?): Int = try {
@@ -154,6 +155,7 @@ internal class HotspotInfoWatcher(
     }
 
     private companion object {
+        private const val TAG = "CarO-HotspotInfoWatcher"
         const val CALLBACK_CLASS = "android.net.wifi.WifiManager\$SoftApCallback"
         const val REGISTER = "registerLocalOnlyHotspotSoftApCallback"
         const val UNREGISTER = "unregisterLocalOnlyHotspotSoftApCallback"

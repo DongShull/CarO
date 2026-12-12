@@ -17,6 +17,7 @@ import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
 import android.os.ParcelUuid
 import java.util.UUID
+import io.github.dongshull.caro.platform.log.notifyListener
 
 /**
  * 让手机和车机补一次 LE 配对的入口：一个读取要求加密的 GATT 特征，加一路带设备名的可连接广播。
@@ -205,7 +206,7 @@ class LePairingPeripheral(
             when (previous) {
                 AdvertiseState.STARTING -> {
                     log("LE 配对：广播已开始")
-                    events.onAdvertising()
+                    notifyListener(TAG) { events.onAdvertising() }
                 }
                 // 启动中被要求停：现在才真正停掉。
                 AdvertiseState.STOP_PENDING -> stopAdvertising()
@@ -253,7 +254,7 @@ class LePairingPeripheral(
 
         override fun onConnectionStateChange(device: BluetoothDevice?, status: Int, newState: Int) {
             if (isClosed()) return
-            events.onClientConnection(addressOf(device), newState == BluetoothProfile.STATE_CONNECTED)
+            notifyListener(TAG) { events.onClientConnection(addressOf(device), newState == BluetoothProfile.STATE_CONNECTED) }
         }
 
         override fun onCharacteristicReadRequest(
@@ -268,7 +269,7 @@ class LePairingPeripheral(
                 else -> BluetoothGatt.GATT_INVALID_OFFSET to null
             }
             respond(device, requestId, status, offset, value)
-            if (status == BluetoothGatt.GATT_SUCCESS) events.onEncryptedRead(addressOf(device))
+            if (status == BluetoothGatt.GATT_SUCCESS) notifyListener(TAG) { events.onEncryptedRead(addressOf(device)) }
         }
     }
 
@@ -289,12 +290,13 @@ class LePairingPeripheral(
         val report = !isClosed()
         log("LE 配对：$failure")
         close()
-        if (report) events.onFailed(failure)
+        if (report) notifyListener(TAG) { events.onFailed(failure) }
     }
 
     private fun isClosed() = synchronized(lock) { closed }
 
     companion object {
+        private const val TAG = "CarO-LePairingPeripheral"
         /** 蓝牙规范里的电池服务、电池电量特征（16 位 UUID 按蓝牙基础 UUID 展开）。 */
         val SERVICE_UUID: UUID = UUID.fromString("0000180F-0000-1000-8000-00805F9B34FB")
         val LEVEL_UUID: UUID = UUID.fromString("00002A19-0000-1000-8000-00805F9B34FB")
