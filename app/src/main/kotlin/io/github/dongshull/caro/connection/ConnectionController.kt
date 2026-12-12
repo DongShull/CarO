@@ -10,6 +10,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import io.github.dongshull.caro.wireless.ForegroundLease
 import io.github.dongshull.caro.AppIntents
 import io.github.dongshull.caro.IdentityLoader
 import io.github.dongshull.caro.audio.AudioOutput
@@ -125,15 +126,17 @@ class ConnectionController(context: Context) {
     /** 每次加一，投屏视图就清一次本地触摸状态（发送端报告状态对不上、或回控刚就绪时）。 */
     val touchResets: StateFlow<Int> = mutableTouchResets.asStateFlow()
 
-    /** 前台服务应该在前台：用户要求连接期间为 true。 */
-    @Volatile
-    var wantsForeground: Boolean = false
-        private set
+    private val foregroundLease = ForegroundLease()
 
-    /** 前台服务真的进了前台（服务自己报）。开机静默连接据此判断后台等待建立起来没有。 */
-    @Volatile
-    var serviceInForeground: Boolean = false
-        internal set
+    /** 前台服务应该在前台：用户要求连接期间为 true。 */
+    val wantsForeground: Boolean get() = foregroundLease.wantsForeground
+
+    /** 前台服务实际已进入前台，由服务回报。 */
+    var serviceInForeground: Boolean
+        get() = foregroundLease.serviceInForeground
+        internal set(value) {
+            foregroundLease.serviceInForeground = value
+        }
 
     private val hostListeners = CopyOnWriteArrayList<HostListener>()
 
@@ -317,30 +320,35 @@ class ConnectionController(context: Context) {
     }
 
     /** 前台服务起不来（例如安卓 14 起前台服务的前置条件不满足）。 */
-    fun onServiceStartFailed(message: String) = post {
-        wantsForeground = false
-        connectionWanted = false
-        val current = attempt
-        if (current == null) {
-            block(Notice.StartFailed(message))
-        } else {
-            current.causes.onFailure(message)
-            apply(ConnectionSignal.StopRequested)
-            teardown(current)
+    fun onServiceStartFailed(message: String) {
+        val generation = foregroundLease.onServiceLost() ?: return
+        post {
+            if (!foregroundLease.isCurrent(generation)) return@post
+            connectionWanted = false
+            val current = attempt
+            if (current == null) {
+                block(Notice.StartFailed(message))
+            } else {
+                current.causes.onFailure(message)
+                apply(ConnectionSignal.StopRequested)
+                teardown(current)
+            }
         }
     }
 
-    /** 前台服务不是自己要退出、却被销毁了：没有保活，停掉连接。 */
-    fun onServiceDestroyed() = post {
-        if (!wantsForeground) return@post
-        Log.w(TAG, "前台服务被系统结束，停止连接")
-        wantsForeground = false
-        connectionWanted = false
-        val current = attempt
-        apply(ConnectionSignal.StopRequested)
-        if (current != null) {
-            current.causes.onUserStop()
-            teardown(current)
+    /** 前台服务被系统销毁时，在同一租约代次内结束有线连接。 */
+    fun onServiceDestroyed() {
+        val generation = foregroundLease.onServiceLost() ?: return
+        post {
+            if (!foregroundLease.isCurrent(generation)) return@post
+            Log.w(TAG, "前台服务被系统结束，停止连接")
+            connectionWanted = false
+            val current = attempt
+            apply(ConnectionSignal.StopRequested)
+            if (current != null) {
+                current.causes.onUserStop()
+                teardown(current)
+            }
         }
     }
 
@@ -1121,24 +1129,20 @@ class ConnectionController(context: Context) {
     // ---------------------------------------------------------------- 前台服务
 
     private fun requestForeground(): Boolean {
-        if (wantsForeground) return true
-        // 先置位：服务起来时据此决定留在前台还是退出。
-        wantsForeground = true
+        val generation = foregroundLease.acquire() ?: return true
         return try {
             ContextCompat.startForegroundService(app, Intent(app, ConnectionService::class.java))
             true
         } catch (e: RuntimeException) {
             // 例如安卓 12 起应用在后台时不能起前台服务。
             Log.e(TAG, "起不了前台服务", e)
-            wantsForeground = false
+            foregroundLease.rollback(generation)
             false
         }
     }
 
     private fun releaseForeground() {
-        if (!wantsForeground) return
-        wantsForeground = false
-        notifyHost()
+        if (foregroundLease.release()) notifyHost()
     }
 
     private fun notifyHost() {
