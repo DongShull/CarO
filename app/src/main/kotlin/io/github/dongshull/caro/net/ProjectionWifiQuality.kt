@@ -8,7 +8,11 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiInfo
 import android.os.Build
+import io.github.dongshull.caro.root.RootAccess
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 只使用与投屏本地地址对应的 Wi-Fi 网络，避免用车机上网 Wi-Fi 误判热点链路。 */
 internal object ProjectionWifiQuality {
@@ -16,6 +20,10 @@ internal object ProjectionWifiQuality {
 
     private val started = AtomicBoolean()
     private val samples = HashMap<Network, Sample>()
+
+    /** 热点/直连（AP/P2P）模式下客户端不在 ConnectivityManager 的 Network 里，回退用 Root 读 station RSSI。 */
+    private val apWeak = AtomicBoolean(false)
+    private val apRssi = AtomicInteger(Int.MIN_VALUE)
 
     fun start(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
@@ -52,10 +60,51 @@ internal object ProjectionWifiQuality {
         if (manager == null || runCatching { manager.registerNetworkCallback(request, callback) }.isFailure) {
             started.set(false)
         }
+        startRootStationProbe()
     }
 
-    fun isWeak(localAddress: String?): Boolean = localAddress != null && synchronized(samples) {
-        val signals = samples.values.filter { localAddress in it.localAddresses }.mapNotNull { it.rssi }
-        signals.isNotEmpty() && signals.all { it <= -80 }
+    private fun startRootStationProbe() {
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "CarO-wifi-station").apply { isDaemon = true }
+        }.scheduleWithFixedDelay({ runCatching { probeRootStations() } }, 2, 10, TimeUnit.SECONDS)
+    }
+
+    /** AP/P2P 模式下 `iw dev <if> station dump` 的 signal 才是手机到车机的真实链路信号。 */
+    private fun probeRootStations() {
+        if (RootAccess.available.value != true) return
+        val interfaces = RootAccess.run("iw dev")?.lineSequence()
+            ?.mapNotNull { line -> line.trim().removePrefix("Interface ").takeIf { line.trim().startsWith("Interface ") } }
+            ?.filter { it.matches(Regex("[A-Za-z0-9_.-]{1,15}")) }
+            ?.distinct()?.toList().orEmpty()
+        if (interfaces.isEmpty()) {
+            apWeak.set(false)
+            apRssi.set(Int.MIN_VALUE)
+            return
+        }
+        val signals = interfaces.take(4).flatMap { name ->
+            RootAccess.run("iw dev $name station dump").orEmpty().lineSequence()
+                .mapNotNull { line -> Regex("""signal:\s*(-?\d+) dBm""").find(line)?.groupValues?.get(1)?.toIntOrNull() }
+                .toList()
+        }
+        if (signals.isEmpty()) {
+            apWeak.set(false)
+            apRssi.set(Int.MIN_VALUE)
+        } else {
+            apRssi.set(signals.max())
+            apWeak.set(signals.all { it <= -80 })
+        }
+    }
+
+    /** 所有已知样本都弱于 -80 dBm 才算弱信号；空列表不算。 */
+    internal fun isWeakSignal(signals: List<Int>): Boolean = signals.isNotEmpty() && signals.all { it <= -80 }
+
+    fun isWeak(localAddress: String?): Boolean {
+        if (localAddress == null) return false
+        val signals = synchronized(samples) {
+            samples.values.filter { localAddress in it.localAddresses }.mapNotNull { it.rssi }
+        }
+        if (signals.isNotEmpty()) return isWeakSignal(signals)
+        // 热点/直连模式：本地地址通常不在客户端 Network 的 LinkProperties 里，用 Root station dump 兜底。
+        return apWeak.get()
     }
 }

@@ -7,6 +7,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,10 +26,21 @@ import io.github.dongshull.caro.root.RootBattery
 import io.github.dongshull.caro.root.RootBluetooth
 import io.github.dongshull.caro.root.RootWifi
 import io.github.dongshull.caro.root.RootAccess
+import io.github.dongshull.caro.platform.wifi.WifiFiveGhzProbe
 
 @Composable
 internal fun RootSettingsSection() {
     val available by RootAccess.available.collectAsState()
+    val context = LocalContext.current
+    // 冷启动不主动探测（避免每次开机弹授权框）；用户进到 Root 设置区时再测一次。
+    LaunchedEffect(Unit) {
+        if (available == null) {
+            RootAccess.start {
+                RootBattery.reconcile(context)
+                RootWifi.reconcile(context)
+            }
+        }
+    }
     if (!settingsMatch("Root 增强", "Root 状态", "Wi-Fi 5 GHz", "电池白名单 保活", "关闭 Wi-Fi 省电", "Wi-Fi 链路统计", "蓝牙连接参数 RSSI", "系统日志")) return
     SettingsGroup("Root 增强") {
         Text(
@@ -38,10 +50,16 @@ internal fun RootSettingsSection() {
                 null -> "正在检测 Root"
             },
         )
+        if (available == false) {
+            TextButton(onClick = { RootAccess.retry { RootBattery.reconcile(context) } }) {
+                Text("重新检测 Root")
+            }
+        }
         if (available == true) {
-            RootOptionRow(RootOptions.WIFI_5_GHZ, "投屏优先 5 GHz", "下次建立投屏热点或直连时生效，设备不支持时自动回退")
-            val context = LocalContext.current
-            RootOptionRow(RootWifi.POWER_OPTION, "关闭 Wi-Fi 省电", "支持 iw 的车机可使用，关闭开关后恢复原设置") {
+            RootOptionRow(RootOptions.WIFI_5_GHZ, "投屏优先 5 GHz", "强制 5 GHz 并清除劣化回退；硬件不支持时仍回退 2.4 GHz") { enabled ->
+                if (enabled) WifiFiveGhzProbe.clearDegradation()
+            }
+            RootOptionRow(RootWifi.POWER_OPTION, "关闭 Wi-Fi 省电", "对 managed / AP / P2P 接口生效；多数 ROM 无 iw 时会明确提示未读到") {
                 RootWifi.reconcile(context)
             }
             RootDiagnosticRow("wifi_link_stats", "Wi-Fi 链路统计", "读取无线接口信号、速率及重传计数", RootWifi::linkStats)
@@ -80,8 +98,8 @@ private fun RootDiagnosticRow(key: String, title: String, summary: String, read:
     val enabled = RootOptionRow(key, title, summary)
     if (!enabled) return
     val scope = rememberCoroutineScope()
-    var running by remember { mutableStateOf(false) }
-    var snapshot by remember { mutableStateOf<String?>(null) }
+    var running by remember(key) { mutableStateOf(false) }
+    var snapshot by remember(key) { mutableStateOf<String?>(null) }
     ActionSettingRow(
         title = title,
         actionText = "读取",
@@ -93,6 +111,7 @@ private fun RootDiagnosticRow(key: String, title: String, summary: String, read:
                 try {
                     snapshot = withContext(Dispatchers.IO) {
                         read()?.take(12_000)?.let(DiagnosticsLogPipeline::redactSensitive)
+                            ?: "未读到数据：设备可能没有 iw / 系统未提供该信息 / 命令被拒绝或超时。"
                     }
                 } finally {
                     running = false

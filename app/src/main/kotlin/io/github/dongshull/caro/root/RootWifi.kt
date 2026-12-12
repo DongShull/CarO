@@ -16,6 +16,11 @@ internal object RootWifi {
             .filter { validInterface.matches(it) }.distinct().toList()
     }
 
+    /** 车机是否有 `iw`（多数 ROM toybox 不带）；供设置页提示“未读到”而不是静默无-op。 */
+    fun iwAvailable(): Boolean = RootAccess.run("iw dev") != null
+
+    internal fun validInterfaceName(name: String): Boolean = validInterface.matches(name)
+
     fun linkStats(): String? = interfaces().take(3).mapNotNull { name ->
         val stats = RootAccess.run("iw dev $name station dump")?.trim()
         stats?.takeIf { it.isNotEmpty() }?.let { "$name\n$it" }
@@ -32,11 +37,17 @@ internal object RootWifi {
             val owned = prefs.getString(OWNED_INTERFACE, null)
             val enabled = RootOptions.enabled(app, POWER_OPTION)
             if (owned == null && !enabled) return@execute
-            val managed = interfaces().filter { name ->
-                RootAccess.run("iw dev $name info")?.lineSequence()?.any { it.trim() == "type managed" } == true
+            val usable = interfaces().filter { name ->
+                val type = RootAccess.run("iw dev $name info")?.lineSequence()
+                    ?.firstOrNull { it.trim().startsWith("type ") }?.trim()?.removePrefix("type ")
+                // 投屏热点是 AP、Wi-Fi 直连是 P2P，不能只认 managed，否则恰恰投屏接口被排除。
+                type in setOf("managed", "AP", "P2P")
             }
-            val name = owned ?: managed.singleOrNull() ?: return@execute
-            if (name !in managed) return@execute
+            val name = owned?.takeIf { it in usable }
+                ?: usable.firstOrNull()
+                    { RootAccess.run("iw dev $it station dump")?.lineSequence()?.any { line -> line.trim().startsWith("Station ") } == true }
+                ?: usable.firstOrNull()
+                ?: return@execute
             val power = RootAccess.run("iw dev $name get power_save")?.trim() ?: return@execute
             if (enabled && power == "Power save: on") {
                 if (prefs.edit().putString(OWNED_INTERFACE, name).commit()) {

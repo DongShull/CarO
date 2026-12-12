@@ -14,6 +14,10 @@ internal object RootOptions {
     fun enabled(context: Context, key: String): Boolean =
         RootAccess.available.value == true && preferences(context).getBoolean(key, false)
 
+    /** 是否曾开过任一 Root 选项；只有这种情况才在冷启动主动探测，避免每次开机都弹 Magisk 授权框。 */
+    fun hasEnabledOption(context: Context): Boolean =
+        preferences(context).all.values.any { it == true }
+
     fun projectionWifiBand(context: Context, settings: AppSettings = AppSettings(context)): Int =
         if (enabled(context, WIFI_5_GHZ)) ProjectionWifiBand.BAND_5_GHZ else settings.projectionWifiBand
 }

@@ -24,16 +24,37 @@ internal object RootAccess {
                 .map { File(it, "su") }
             val androidCandidates = listOf("/sbin/su", "/system/bin/su", "/system/xbin/su", "/debug_ramdisk/su")
                 .map(::File)
-            val binary = (pathCandidates + androidCandidates)
-                .firstOrNull { runCatching { it.isFile && it.canExecute() }.getOrDefault(false) }?.path ?: "su"
-            val result = execute(binary, "id", 3_000L)
-            executable = binary.takeIf { result != null && uidZero.containsMatchIn(result) }
-            mutableAvailable.value = executable != null
-            if (executable != null) onDetected()
+            val candidates = (pathCandidates + androidCandidates)
+                .distinctBy { runCatching { it.absolutePath }.getOrDefault(it.path) }
+                .filter { runCatching { it.isFile && it.canExecute() }.getOrDefault(false) }
+            // 逐个候选尝试：第一个 su 可能是桩程序或被拒绝，不能因此误判整机没有 Root。
+            var found: String? = null
+            for (file in candidates) {
+                val result = execute(file.path, "id", 3_000L)
+                if (result != null && hasRootUid(result)) {
+                    found = file.path
+                    break
+                }
+            }
+            executable = found
+            mutableAvailable.value = found != null
+            if (found != null) onDetected()
         }
     }
 
+    /** 用户主动在设置页重新检测（例如刚在 Magisk 里授权）。 */
+    fun retry(onDetected: () -> Unit) {
+        started.set(false)
+        mutableAvailable.value = null
+        start(onDetected)
+    }
+
     private val uidZero = Regex("""(?:^|\s)uid=0(?:\(|\s|$)""")
+
+    private const val MAX_OUTPUT_BYTES = 64 * 1024
+
+    /** `su -c id` 输出里是否出现 uid=0；严格匹配避免 uid=1000 误判。 */
+    internal fun hasRootUid(output: String): Boolean = uidZero.containsMatchIn(output)
 
     /** 仅供后台线程执行应用内定义的固定命令。 */
     fun run(command: String): String? = executable?.let { execute(it, command, 2_000L) }
@@ -50,7 +71,10 @@ internal object RootAccess {
                     while (true) {
                         val size = input.read(buffer)
                         if (size < 0) break
-                        output.write(buffer, 0, minOf(size, 64 * 1024 - output.size()))
+                        // 超限后继续读并丢弃，保证子进程能排空管道退出；不能再 write 负数长度。
+                        if (output.size() < MAX_OUTPUT_BYTES) {
+                            output.write(buffer, 0, minOf(size, MAX_OUTPUT_BYTES - output.size()))
+                        }
                     }
                 }
             }
