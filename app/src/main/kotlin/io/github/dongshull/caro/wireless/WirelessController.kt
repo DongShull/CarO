@@ -1265,16 +1265,6 @@ class WirelessController(
 
     private fun overlayGranted(): Boolean = !BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT) || BootStart.canDrawOverlays(app)
 
-    /** 车机蓝牙记下的这台手机的名字（请手机开认证子通道时当业务标签；实车只验证过和手机蓝牙名一致的情况）。 */
-    @SuppressLint("MissingPermission")
-    private fun phoneName(adapter: BluetoothAdapter, address: String): String? = try {
-        adapter.getRemoteDevice(address).name?.takeIf { it.isNotBlank() }
-    } catch (e: IllegalArgumentException) {
-        null
-    } catch (e: SecurityException) {
-        null
-    }
-
     /**
      * 这台手机的经典蓝牙现在连没连着车机。用的是系统的隐藏接口（BluetoothDevice.isConnected），拿不到时返回 null（不知道）。
      */
@@ -1577,7 +1567,11 @@ class WirelessController(
                 }
                 start
             }
-                ?: dial?.let { target -> { now: Long -> session.startWithDial(target.address, target.name, now) } }
+                ?: dial?.let { target ->
+                    val direct = RfcommClient.supportsDirectChannel && !DebugOverrides.forceRfcommSdp
+                    val remembered = if (direct) reconnectChannels.getInt(target.address.uppercase(), 0) else null
+                    { now: Long -> session.startWithDial(target.address, target.name, now, remembered) }
+                }
                 ?: session::start,
         ) { output -> executor.execute(output) }
         val runner: SocketRunner = SocketRunner(
@@ -1691,7 +1685,9 @@ class WirelessController(
                 is WirelessEvent.ReconnectChannelLearned ->
                     reconnectChannels.edit().putInt(event.address, event.channel).apply()
                 is WirelessEvent.ReconnectChannelStale -> {
-                    if (reconnectChannels.getInt(event.address, 0) == event.channel) {
+                    // 蓝牙关闭/不在范围也会连不上；此时不能把记住的通道当成失效删掉。
+                    val bluetoothOn = BluetoothStatus.adapter(app)?.isEnabled == true
+                    if (bluetoothOn && reconnectChannels.getInt(event.address, 0) == event.channel) {
                         reconnectChannels.edit().remove(event.address).apply()
                     }
                 }

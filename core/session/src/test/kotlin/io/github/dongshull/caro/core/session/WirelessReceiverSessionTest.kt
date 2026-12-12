@@ -830,6 +830,17 @@ class WirelessReceiverSessionTest {
     }
 
     @Test
+    fun startWithDialUsesRememberedChannelBeforeSdpFallback() {
+        val d = Driver()
+        d.record(
+            d.session.startWithDial(
+                WirelessSynthetic.PHONE_BLUETOOTH, "Phone", d.now, rememberedChannel = 7,
+            ),
+        )
+        assertTrue(d.outputs.any { it.toString().contains("通道 7") }, d.outputs.toString())
+    }
+
+    @Test
     fun reconnectScanStopsAfterTotalBudget() {
         val d = Driver()
         d.session.startReconnect(WirelessSynthetic.PHONE_BLUETOOTH, "Phone", d.now, scanChannels = true)

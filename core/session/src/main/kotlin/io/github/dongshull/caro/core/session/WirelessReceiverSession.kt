@@ -252,10 +252,16 @@ class WirelessReceiverSession internal constructor(
      * 手机先连上来（扫码或手机自己回连）就关掉拨号，之后和 [start] 完全相同。拨不通只记一笔，接着等扫码。
      * 只能调用一次（和 [start]、[startReconnect] 三选一），参数要求同 [startReconnect]。
      */
-    fun startWithDial(phoneAddress: String, phoneName: String, nowMillis: Long): List<WirelessOutput> {
+    fun startWithDial(
+        phoneAddress: String,
+        phoneName: String,
+        nowMillis: Long,
+        rememberedChannel: Int? = null,
+    ): List<WirelessOutput> {
         check(!started) { "start 只能调用一次" }
         require(phoneName.isNotBlank()) { "手机名不能为空" }
         val address = BluetoothAddress.format(BluetoothAddress.parse(phoneAddress))
+        val direct = rememberedChannel?.takeIf { it in 1..NearbySession.MAX_RFCOMM_CHANNEL }
         started = true
         pendingDial = ReconnectTarget(address, phoneName.toByteArray(Charsets.UTF_8))
         return session(nowMillis) { out ->
@@ -266,7 +272,10 @@ class WirelessReceiverSession internal constructor(
             dialEndpoint = dial
             dialDeadline = nowMillis + config.timeouts.dialConnectMillis
             out.add(
-                WirelessAction.ConnectRfcomm(dial.id, WirelessChannel.BLUETOOTH_CONTROL, address, NearbySession.BLUETOOTH_SERVICE_UUID, null),
+                WirelessAction.ConnectRfcomm(
+                    dial.id, WirelessChannel.BLUETOOTH_CONTROL, address,
+                    NearbySession.BLUETOOTH_SERVICE_UUID, direct,
+                ),
             )
         }
     }
