@@ -74,7 +74,7 @@ class AdbAuthStateMachineTest {
         assertFalse("rm -rf" in script)
 
         val statusCmd = AdbBluetoothSentinelPolicy.buildStatusCheckCommand()
-        assertTrue("tr '\\0' ' '" in statusCmd)
+        assertTrue("tr '\\0' '\\n'" in statusCmd)
         assertFalse(script.contains("enabled_accessibility_services"))
         assertFalse(script.contains("android.intent.action.BYD_ACCESSIBILITY"))
         assertFalse(script.contains("pm grant"))

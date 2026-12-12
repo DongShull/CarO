@@ -124,9 +124,40 @@ internal fun AudioSettingsSection() {
             summary = stringResource(R.string.settings_audio_enabled_summary),
             checked = enabled,
             description = stringResource(R.string.settings_audio_hint),
+            iconSpec = SettingsItemSpec.AUDIO_ENABLED,
         ) {
             enabled = it
             prefs.enabled = it
+        }
+        SwitchRow(
+            title = stringResource(R.string.settings_audio_call_vol_manage),
+            summary = stringResource(R.string.settings_audio_call_vol_manage_summary),
+            checked = callVolManage,
+            description = stringResource(R.string.settings_audio_call_vol_manage_hint),
+            iconSpec = SettingsItemSpec.AUDIO_CALL_VOL_MANAGE,
+        ) {
+            callVolManage = it
+            prefs.callVolumeManageEnabled = it
+        }
+        if (callVolManage) {
+            VolumeBaselineSliderRow(
+                title = stringResource(R.string.settings_audio_music_baseline),
+                summary = stringResource(R.string.settings_audio_music_baseline_summary, musicStreamMax),
+                value = musicBaseline,
+                max = musicStreamMax,
+                iconSpec = SettingsItemSpec.AUDIO_MUSIC_BASELINE,
+                onValueChange = { musicBaseline = it },
+                onValueChangeFinished = { prefs.musicVolumeBaseline = musicBaseline },
+            )
+            VolumeBaselineSliderRow(
+                title = stringResource(R.string.settings_audio_call_baseline),
+                summary = stringResource(R.string.settings_audio_call_baseline_summary, callStreamMax),
+                value = callBaseline,
+                max = callStreamMax,
+                iconSpec = SettingsItemSpec.AUDIO_CALL_BASELINE,
+                onValueChange = { callBaseline = it },
+                onValueChangeFinished = { prefs.callVolumeBaseline = callBaseline },
+            )
         }
         SettingsFold(stringResource(R.string.settings_fold_audio)) {
             SwitchRow(
@@ -144,6 +175,7 @@ internal fun AudioSettingsSection() {
                 } else {
                     null
                 },
+                iconSpec = SettingsItemSpec.AUDIO_MIC_ENABLED,
             ) {
                 micEnabled = it
                 prefs.micEnabled = it
@@ -156,37 +188,10 @@ internal fun AudioSettingsSection() {
                 summary = stringResource(R.string.settings_audio_drop_bt_music_summary),
                 checked = dropBtMusic,
                 description = stringResource(R.string.settings_audio_drop_bt_music_hint),
+                iconSpec = SettingsItemSpec.AUDIO_DROP_BT_MUSIC,
             ) {
                 dropBtMusic = it
                 prefs.dropCarBluetoothMusic = it
-            }
-            SwitchRow(
-                title = stringResource(R.string.settings_audio_call_vol_manage),
-                summary = stringResource(R.string.settings_audio_call_vol_manage_summary),
-                checked = callVolManage,
-                description = stringResource(R.string.settings_audio_call_vol_manage_hint),
-            ) {
-                callVolManage = it
-                prefs.callVolumeManageEnabled = it
-            }
-            if (callVolManage) {
-                VolumeBaselineSliderRow(
-                    title = stringResource(R.string.settings_audio_music_baseline),
-                    summary = stringResource(R.string.settings_audio_music_baseline_summary, musicStreamMax),
-                    value = musicBaseline,
-                    max = musicStreamMax,
-                    onValueChange = { musicBaseline = it },
-                    onValueChangeFinished = { prefs.musicVolumeBaseline = musicBaseline },
-                )
-                VolumeBaselineSliderRow(
-                    title = stringResource(R.string.settings_audio_call_baseline),
-                    summary = stringResource(R.string.settings_audio_call_baseline_summary, callStreamMax),
-                    value = callBaseline,
-                    max = callStreamMax,
-                    onValueChange = { callBaseline = it },
-                    onValueChangeFinished = { prefs.callVolumeBaseline = callBaseline },
-                )
-
             }
             val delays = AudioPreferences.DELAY_CHOICES
             val autoLabel = stringResource(R.string.settings_audio_stream_auto)
@@ -203,6 +208,7 @@ internal fun AudioSettingsSection() {
                         summary = stringResource(R.string.settings_audio_drop_bt_call_summary),
                         checked = dropBtCall,
                         description = stringResource(R.string.settings_audio_drop_bt_call_hint),
+                        iconSpec = SettingsItemSpec.AUDIO_DROP_BT_CALL,
                     ) {
                         dropBtCall = it
                         prefs.dropCarBluetoothCall = it
@@ -222,6 +228,7 @@ internal fun AudioSettingsSection() {
                         },
                         selected = delays.indexOf(delay),
                         description = stringResource(R.string.settings_audio_delay_hint),
+                        iconSpec = SettingsItemSpec.AUDIO_DELAY,
                     ) { index ->
                         delay = delays[index]
                         prefs.delayMillis = delays[index]
@@ -233,6 +240,7 @@ internal fun AudioSettingsSection() {
                         usage = AudioUsage.NAVIGATION,
                         selected = navigationStream,
                         lowLatency = prefs.lowLatency,
+                        iconSpec = SettingsItemSpec.AUDIO_NAV_STREAM,
                     ) {
                         navigationStream = it
                         prefs.navigationStream = it
@@ -242,6 +250,7 @@ internal fun AudioSettingsSection() {
                         summary = stringResource(R.string.settings_audio_navigation_gain_summary),
                         description = stringResource(R.string.settings_audio_navigation_gain_hint),
                         value = navigationGain,
+                        iconSpec = SettingsItemSpec.AUDIO_NAV_GAIN,
                         onValueChange = { navigationGain = it },
                         onValueChangeFinished = { prefs.navigationGainDb = navigationGain },
                     )
@@ -252,6 +261,7 @@ internal fun AudioSettingsSection() {
                         usage = AudioUsage.MEDIA,
                         selected = mediaStream,
                         lowLatency = prefs.lowLatency,
+                        iconSpec = SettingsItemSpec.AUDIO_MEDIA_STREAM,
                     ) {
                         mediaStream = it
                         prefs.mediaStream = it
@@ -267,9 +277,10 @@ internal fun AacFallbackDiagnostics() {
     val context = LocalContext.current
     val prefs = remember(context) { AudioPreferences(context) }
     var fallbacks by remember(prefs) { mutableStateOf(prefs.pcmFallbacks().records.filter { it.useAac }) }
-    if (fallbacks.isNotEmpty()) {
-        GroupRow {
-            RowHeader(stringResource(R.string.settings_audio_fallback_title), stringResource(R.string.settings_audio_fallback_help))
+    val title = stringResource(R.string.settings_audio_fallback_title)
+    if (fallbacks.isNotEmpty() && settingsMatch(title, "AAC PCM 音频回退")) {
+        IconGroupRow(iconSpec = SettingsItemSpec.DIAG_AAC_FALLBACK) {
+            RowHeader(title, stringResource(R.string.settings_audio_fallback_help))
             for (record in fallbacks) {
                 FallbackRow(record) {
                     prefs.forgetPcmFallback(record.key)
@@ -316,14 +327,15 @@ private fun StreamRow(
     usage: AudioUsage,
     selected: Int,
     lowLatency: Boolean,
+    iconSpec: SettingsItemSpec,
     onSelect: (Int) -> Unit,
 ) {
-    if (!settingsMatch(title, summary)) return
+    if (!settingsMatch(title, summary, description)) return
     val appContext = LocalContext.current.applicationContext
     val main = remember { Handler(Looper.getMainLooper()) }
     var previewing by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<PreviewNote?>(null) }
-    GroupRow(spacing = if (LocalCompact.current) 8.dp else 10.dp) {
+    IconGroupRow(iconSpec = iconSpec, spacing = if (LocalCompact.current) 8.dp else 10.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 RowHeader(title, description, summary = summary)
@@ -364,13 +376,14 @@ private fun VolumeBaselineSliderRow(
     summary: String,
     value: Int,
     max: Int,
+    iconSpec: SettingsItemSpec,
     onValueChange: (Int) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
     if (!settingsMatch(title, summary)) return
     val compact = LocalCompact.current
     val safeMax = max.coerceAtLeast(1)
-    GroupRow {
+    IconGroupRow(iconSpec = iconSpec) {
         RowHeader(title, help = null, summary = summary)
         Row(
             Modifier
@@ -409,13 +422,14 @@ private fun GainRow(
     summary: String,
     description: String,
     value: Int,
+    iconSpec: SettingsItemSpec,
     onValueChange: (Int) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
-    if (!settingsMatch(title, summary)) return
+    if (!settingsMatch(title, summary, description)) return
     val compact = LocalCompact.current
     val max = AudioTuning.MAX_NAVIGATION_GAIN_DB
-    GroupRow {
+    IconGroupRow(iconSpec = iconSpec) {
         RowHeader(title, description, summary = summary)
         Row(
             Modifier
@@ -469,7 +483,7 @@ private fun StreamChips(selected: Int, onSelect: (Int) -> Unit) {
         state = state,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(Dimens.RadiusSm))
             .background(Palette.SegmentBackground)
             .padding(3.dp)
             .selectableGroup(),
@@ -477,7 +491,7 @@ private fun StreamChips(selected: Int, onSelect: (Int) -> Unit) {
     ) {
         items(choices, key = { it }) { value ->
             val on = value == selected
-            val chipShape = RoundedCornerShape(7.dp)
+            val chipShape = RoundedCornerShape(Dimens.RadiusXs)
             val interactionSource = remember { MutableInteractionSource() }
             val chipBg by animateColorAsState(
                 targetValue = if (on) Palette.SegmentSelected else Color.Transparent,

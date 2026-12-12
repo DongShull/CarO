@@ -64,6 +64,7 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
         note = note?.let { stringResource(it) },
         noteWarn = warn,
         onNoteClick = if (enabled && warn) { { app.bydCallPopup.check() } } else null,
+        iconSpec = SettingsItemSpec.BYD_CALL_POPUP,
     ) { checked ->
         if (checked) {
             confirming = true
@@ -129,6 +130,7 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
         note = note?.let { stringResource(it) },
         noteWarn = warn,
         onNoteClick = if (enabled && warn) { { app.bydClusterSong.check() } } else null,
+        iconSpec = SettingsItemSpec.BYD_CLUSTER_SONG,
     ) { checked ->
         if (checked) {
             confirming = true
@@ -192,6 +194,7 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
         description = stringResource(R.string.settings_byd_amap_yield_hint),
         note = statusNote,
         noteWarn = status.lastWarn,
+        iconSpec = SettingsItemSpec.BYD_AMAP_YIELD,
     ) { checked ->
         if (checked) {
             confirmingYield = true
@@ -221,36 +224,31 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
         summary = stringResource(R.string.settings_byd_amap_restore_summary),
         checked = restoreEnabled,
         enabled = yieldEnabled || status.disabledByCaro.isNotEmpty(),
+        iconSpec = SettingsItemSpec.BYD_AMAP_RESTORE,
     ) { checked ->
         restoreEnabled = checked
         settings.bydRestoreAmapOnProjectionEnd = checked
     }
 
-    GroupRow {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            RowHeader(
-                title = stringResource(R.string.settings_byd_amap_manual_restore_title),
-                help = stringResource(R.string.settings_byd_amap_manual_restore_summary),
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(12.dp))
-            ActionButton(
-                text = if (status.busy) {
-                    stringResource(R.string.settings_byd_amap_manual_restoring)
-                } else {
-                    stringResource(R.string.settings_byd_amap_manual_restore_btn)
-                },
-                kind = ActionKind.NORMAL,
-                enabled = !status.busy,
-                onClick = {
-                    val main = android.os.Handler(android.os.Looper.getMainLooper())
-                    app.bydAppYield.restoreNow { _, msg ->
-                        main.post {
-                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
-                        }
-                    }
-                },
-            )
-        }
-    }
+    ActionSettingRow(
+        title = stringResource(R.string.settings_byd_amap_manual_restore_title),
+        summary = stringResource(R.string.settings_byd_amap_manual_restore_summary),
+        actionText = if (status.busy) {
+            stringResource(R.string.settings_byd_amap_manual_restoring)
+        } else {
+            stringResource(R.string.settings_byd_amap_manual_restore_btn)
+        },
+        iconSpec = SettingsItemSpec.BYD_AMAP_MANUAL_RESTORE,
+        actionKind = ActionKind.NORMAL,
+        enabled = !status.busy,
+        extraSearchTerms = arrayOf("高德", "恢复", "比亚迪"),
+        onClick = {
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            app.bydAppYield.restoreNow { _, msg ->
+                main.post {
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        },
+    )
 }

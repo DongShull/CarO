@@ -66,7 +66,7 @@ internal fun CreditsSettingsSection() {
                         tint = Palette.Accent,
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(Dimens.ChipRadius))
                             .background(Palette.Tint)
                             .padding(8.dp),
                     )
@@ -124,7 +124,7 @@ internal fun CreditsSettingsSection() {
                         tint = Palette.Accent,
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(Dimens.ChipRadius))
                             .background(Palette.Tint)
                             .padding(8.dp),
                     )
@@ -220,7 +220,7 @@ private fun CreditsBullet(
     body: String,
     compact: Boolean,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(Dimens.RadiusMd)
     Column(
         Modifier
             .fillMaxWidth()

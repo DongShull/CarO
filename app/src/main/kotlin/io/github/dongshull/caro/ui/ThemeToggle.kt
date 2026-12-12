@@ -41,6 +41,87 @@ import io.github.dongshull.caro.R
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.SolarThemeCalculator
 
+/** 统一切换深浅色档位并按日出日落/车机夜间模式生效（首页顶栏胶囊与设置页「外观 → 深浅色」共用）。 */
+internal fun applyThemeModeChoice(
+    context: android.content.Context,
+    uiMode: Int,
+    settings: AppSettings,
+    next: Int,
+) {
+    val switchedToAuto = next == AppSettings.THEME_AUTO
+    val window = context.findWindow()
+    settings.themeMode = next
+    Palette.themeMode = next
+    val dark = if (switchedToAuto) {
+        val systemNight = isSystemNight(uiMode)
+        val resolved = if (systemNight) true else settings.resolveSolar(context).isNight
+        val msg = if (systemNight) {
+            context.getString(R.string.theme_auto_toast_car_night)
+        } else {
+            val solar = settings.resolveSolar(context)
+            val sourceLabel = context.getString(
+                when (solar.source) {
+                    SolarThemeCalculator.GeoSource.LOCATION,
+                    SolarThemeCalculator.GeoSource.CACHED_LOCATION,
+                    -> R.string.theme_auto_source_location
+                    SolarThemeCalculator.GeoSource.TIMEZONE -> R.string.theme_auto_source_timezone
+                },
+            )
+            if (solar.sunriseMinutes != null && solar.sunsetMinutes != null) {
+                context.getString(
+                    R.string.theme_auto_toast_solar,
+                    SolarThemeCalculator.formatClockMinutes(solar.sunriseMinutes),
+                    SolarThemeCalculator.formatClockMinutes(solar.sunsetMinutes),
+                    sourceLabel,
+                )
+            } else {
+                context.getString(
+                    if (solar.isNight) R.string.theme_auto_toast_polar_night else R.string.theme_auto_toast_polar_day,
+                    sourceLabel,
+                )
+            }
+        }
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        resolved
+    } else {
+        settings.resolveDark(context)
+    }
+    applyDark(dark, window)
+    (context.applicationContext as? CaroApp)?.projectionRegistryIfCreated?.setNightMode(dark)
+}
+
+/** 设置页「通用 → 外观」深浅色分段选择行：自动（按日出日落切换）/ 浅色 / 深色。 */
+@Composable
+internal fun ThemeModeSettingRow(settings: AppSettings) {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val mode = Palette.themeMode
+    val selectedIdx = when (mode) {
+        AppSettings.THEME_LIGHT -> 1
+        AppSettings.THEME_DARK -> 2
+        else -> 0
+    }
+    ChoiceRow(
+        title = stringResource(R.string.settings_theme_title),
+        summary = stringResource(R.string.settings_theme_summary),
+        description = stringResource(R.string.settings_theme_hint),
+        options = listOf(
+            stringResource(R.string.theme_auto),
+            stringResource(R.string.theme_light),
+            stringResource(R.string.theme_dark),
+        ),
+        selected = selectedIdx,
+        iconSpec = SettingsItemSpec.THEME_MODE,
+    ) { index ->
+        val next = when (index) {
+            1 -> AppSettings.THEME_LIGHT
+            2 -> AppSettings.THEME_DARK
+            else -> AppSettings.THEME_AUTO
+        }
+        applyThemeModeChoice(context, configuration.uiMode, settings, next)
+    }
+}
+
 /** 丝滑平移胶囊深浅色切换：自动（按定位/时区太阳起落自动切换）、浅色、深色；窄屏可收为 48dp 单圆钮循环切换（U5）。 */
 @Composable
 internal fun ThemeToggle(
@@ -52,48 +133,7 @@ internal fun ThemeToggle(
     val settings = remember(context) { AppSettings(context) }
     val compact = LocalCompact.current
     val mode = Palette.themeMode
-    val pick = { next: Int ->
-        val switchedToAuto = next == AppSettings.THEME_AUTO
-        val window = context.findWindow()
-        settings.themeMode = next
-        Palette.themeMode = next
-        val dark = if (switchedToAuto) {
-            val systemNight = isSystemNight(configuration.uiMode)
-            val resolved = if (systemNight) true else settings.resolveSolar(context).isNight
-            val msg = if (systemNight) {
-                context.getString(R.string.theme_auto_toast_car_night)
-            } else {
-                val solar = settings.resolveSolar(context)
-                val sourceLabel = context.getString(
-                    when (solar.source) {
-                        SolarThemeCalculator.GeoSource.LOCATION,
-                        SolarThemeCalculator.GeoSource.CACHED_LOCATION,
-                        -> R.string.theme_auto_source_location
-                        SolarThemeCalculator.GeoSource.TIMEZONE -> R.string.theme_auto_source_timezone
-                    },
-                )
-                if (solar.sunriseMinutes != null && solar.sunsetMinutes != null) {
-                    context.getString(
-                        R.string.theme_auto_toast_solar,
-                        SolarThemeCalculator.formatClockMinutes(solar.sunriseMinutes),
-                        SolarThemeCalculator.formatClockMinutes(solar.sunsetMinutes),
-                        sourceLabel,
-                    )
-                } else {
-                    context.getString(
-                        if (solar.isNight) R.string.theme_auto_toast_polar_night else R.string.theme_auto_toast_polar_day,
-                        sourceLabel,
-                    )
-                }
-            }
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            resolved
-        } else {
-            settings.resolveDark(context)
-        }
-        applyDark(dark, window)
-        (context.applicationContext as? CaroApp)?.projectionRegistryIfCreated?.setNightMode(dark)
-    }
+    val pick = { next: Int -> applyThemeModeChoice(context, configuration.uiMode, settings, next) }
 
     if (compactSingleButton) {
         val nextMode = when (mode) {

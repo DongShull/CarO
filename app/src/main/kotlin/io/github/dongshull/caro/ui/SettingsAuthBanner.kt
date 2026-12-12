@@ -119,7 +119,7 @@ internal fun SettingsAuthStatusBanner(
     if (hasIssues) {
         val noPageTip = stringResource(R.string.settings_boot_no_settings_page)
         val noA11yTip = stringResource(R.string.settings_boot_a11y_manual_tip)
-        val shape = RoundedCornerShape(14.dp)
+        val shape = RoundedCornerShape(Dimens.BannerRadius)
 
         Column(
             modifier = modifier

@@ -44,8 +44,7 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
     private var closed = false
 
     // 以下只在 worker 线程上访问。
-    private var capture: MicCapture? = null
-    private var encoder: MicAacEncoder? = null
+    private val pipeline = MicCapturePipeline<MicCapture, MicAacEncoder>()
     private var current: MicParameters? = null
 
     private val inFlight = AtomicInteger()
@@ -61,7 +60,7 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
         Log.i(TAG, "[$attemptId] $event")
         when (event) {
             is MicEvent.Started -> post(createIfNeeded = true) { start(event.parameters) }
-            is MicEvent.ParametersChanged -> post(createIfNeeded = false) { if (capture != null) start(event.parameters) }
+            is MicEvent.ParametersChanged -> post(createIfNeeded = false) { if (pipeline.capture != null) start(event.parameters) }
             is MicEvent.Stopped -> post(createIfNeeded = false) { stop("麦克风会话结束（${event.reason.label}）") }
             else -> Unit
         }
@@ -124,45 +123,50 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
             Log.w(TAG, "[$attemptId] 手机要的麦克风格式开不了：${e.message}")
             return
         }
-        val sink: MicCapture.Sink = when (parameters.codec) {
-            MicCodec.PCM -> MicCapture.Sink { data, length -> send(data.copyOf(length)) }
-            MicCodec.AAC -> {
-                val created = try {
-                    MicAacEncoder(parameters.sampleRate, parameters.channels) { frame -> send(frame) }
-                } catch (e: Exception) {
-                    Log.w(TAG, "[$attemptId] 建不了 AAC 编码器（${e.javaClass.simpleName}：${e.message}），车机麦克风不开")
-                    return
+        val started = pipeline.start(
+            createEncoder = {
+                when (parameters.codec) {
+                    MicCodec.PCM -> null
+                    MicCodec.AAC -> MicAacEncoder(parameters.sampleRate, parameters.channels) { frame -> send(frame) }.also {
+                        Log.i(TAG, "[$attemptId] 手机要 AAC，建编码器：$it")
+                    }
                 }
-                encoder = created
-                Log.i(TAG, "[$attemptId] 手机要 AAC，建编码器：$created")
-                MicCapture.Sink { data, length -> created.encode(data, length) }
-            }
-        }
-        val created = MicCapture(format, sink) { event -> Log.i(TAG, "[$attemptId] $event") }
-        if (!created.start()) {
-            encoder?.close()
-            encoder = null
-            return
-        }
-        capture = created
+            },
+            createCapture = { enc ->
+                val sink: MicCapture.Sink = if (enc != null) {
+                    MicCapture.Sink { data, length -> enc.encode(data, length) }
+                } else {
+                    MicCapture.Sink { data, length -> send(data.copyOf(length)) }
+                }
+                MicCapture(format, sink) { event -> Log.i(TAG, "[$attemptId] $event") }
+            },
+            startCapture = { it.start() },
+            onError = { stage, e ->
+                when (stage) {
+                    "encoder" -> Log.w(TAG, "[$attemptId] 建不了 AAC 编码器（${e.javaClass.simpleName}：${e.message}），车机麦克风不开")
+                    "capture-create" -> Log.w(TAG, "[$attemptId] 建不了麦克风采集器（${e.javaClass.simpleName}：${e.message}），已释放编码器")
+                    else -> Log.w(TAG, "[$attemptId] 启动麦克风采集器出错（${e.javaClass.simpleName}：${e.message}），已释放资源")
+                }
+            },
+        )
+        if (!started) return
         current = parameters
         Log.i(TAG, "[$attemptId] 开始采集：$format，交 ${parameters.codec.label}")
     }
 
     private fun stop(why: String?) {
-        val running = capture ?: return
-        capture = null
-        // 先停采集（等采集线程退出），再关编码器：编码只在采集线程上调用。
-        running.close()
-        encoder?.let {
-            Log.i(TAG, "[$attemptId] AAC 编码：送入 ${it.chunks} 块、丢 ${it.dropped} 块、交出 ${it.frames} 帧")
-            it.close()
-        }
-        encoder = null
-        if (why != null) {
-            Log.i(TAG, "[$attemptId] 停止采集：$why；共交出 ${sent.get()} 块，协议线程忙丢掉 ${dropped.get()} 块（${current ?: ""}）")
-        }
+        val activeParams = current
         current = null
+        pipeline.stop(
+            beforeCloseEncoder = {
+                Log.i(TAG, "[$attemptId] AAC 编码：送入 ${it.chunks} 块、丢 ${it.dropped} 块、交出 ${it.frames} 帧")
+            },
+            afterStopCapture = {
+                if (why != null) {
+                    Log.i(TAG, "[$attemptId] 停止采集：$why；共交出 ${sent.get()} 块，协议线程忙丢掉 ${dropped.get()} 块（${activeParams ?: ""}）")
+                }
+            },
+        )
     }
 
     /** 采集线程上：投递到协议线程。在途太多就丢这一块。 */
@@ -188,5 +192,75 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
         /** 每这么多块记一行统计（PCM 约 10 秒）。 */
         const val STATS_EVERY = 500L
         const val CLOSE_WAIT_MILLIS = 2_000L
+    }
+}
+
+/**
+ * 麦克风采集器与可选 AAC 编码器的配对生命周期管理器：
+ * - 构造或启动采集器抛异常/返回 false 时立即关闭并清空已建编码器，防止 MediaCodec 与线程泄漏；
+ * - [stop] 在采集器为 null 时仍会关闭并清空编码器，并保证采集器先于编码器关闭。
+ */
+internal class MicCapturePipeline<C : Closeable, E : Closeable> {
+    var capture: C? = null
+        private set
+    var encoder: E? = null
+        private set
+
+    fun start(
+        createEncoder: () -> E?,
+        createCapture: (E?) -> C,
+        startCapture: (C) -> Boolean,
+        onError: (stage: String, Throwable) -> Unit = { _, _ -> },
+    ): Boolean {
+        stop()
+        val enc = try {
+            createEncoder()
+        } catch (e: Exception) {
+            onError("encoder", e)
+            return false
+        }
+        encoder = enc
+        val cap = try {
+            createCapture(enc)
+        } catch (e: Exception) {
+            onError("capture-create", e)
+            stop()
+            return false
+        }
+        val started = try {
+            startCapture(cap)
+        } catch (e: Exception) {
+            onError("capture-start", e)
+            runCatching { cap.close() }
+            stop()
+            return false
+        }
+        if (!started) {
+            runCatching { cap.close() }
+            stop()
+            return false
+        }
+        capture = cap
+        return true
+    }
+
+    fun stop(
+        beforeCloseEncoder: (E) -> Unit = {},
+        afterStopCapture: () -> Unit = {},
+    ) {
+        val runningCapture = capture
+        capture = null
+        val runningEncoder = encoder
+        encoder = null
+        if (runningCapture == null && runningEncoder == null) return
+        try {
+            runningCapture?.close()
+        } finally {
+            runningEncoder?.let { enc ->
+                runCatching { beforeCloseEncoder(enc) }
+                runCatching { enc.close() }
+            }
+        }
+        if (runningCapture != null) afterStopCapture()
     }
 }

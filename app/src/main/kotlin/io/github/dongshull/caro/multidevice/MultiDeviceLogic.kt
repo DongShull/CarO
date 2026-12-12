@@ -1,5 +1,7 @@
 package io.github.dongshull.caro.multidevice
 
+import io.github.dongshull.caro.projection.api.ProjectionPhase
+import io.github.dongshull.caro.wireless.WirelessPhase
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -68,7 +70,22 @@ internal object MultiDeviceLogic {
     const val PROTOCOL_HICAR = "hicar"
     const val PROTOCOL_CARPLAY = "carplay"
     const val GRACE_WAIT_FOR_HIGHER_PRIORITY_MS = 3_000L
+    const val IDLE_POLL_INTERVAL_MS = 250L
+    const val MAX_IDLE_WAIT_RETRIES = 60 // 最多等 15 秒旧协议彻底释放
     val ALLOWED_TIMEOUT_SECONDS = listOf(10, 15, 20, 30)
+
+    enum class IdleWaitDecision { KEEP_WAITING, LAUNCH, EXHAUST_BUSY_TIMEOUT }
+
+    /** 判定空闲等待轮询下一步：旧协议仍在忙碌/收尾时绝不强启新候选，超时后以错误耗尽队列。 */
+    fun evaluateIdleWait(
+        anyProtocolBusyOrStopping: Boolean,
+        retriesSoFar: Int,
+        maxRetries: Int = MAX_IDLE_WAIT_RETRIES,
+    ): IdleWaitDecision = when {
+        !anyProtocolBusyOrStopping -> IdleWaitDecision.LAUNCH
+        retriesSoFar < maxRetries -> IdleWaitDecision.KEEP_WAITING
+        else -> IdleWaitDecision.EXHAUST_BUSY_TIMEOUT
+    }
 
     private val MAC_REGEX = Regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
     private val json = Json { ignoreUnknownKeys = true }
@@ -81,6 +98,22 @@ internal object MultiDeviceLogic {
         val cleaned = raw?.trim()?.uppercase(Locale.US) ?: return null
         if (cleaned == "00:00:00:00:00:00" || cleaned == "02:00:00:00:00:00") return null
         return cleaned.takeIf { MAC_REGEX.matches(it) }
+    }
+
+    enum class BluetoothAclRoute { IGNORE, PRIORITY, FALLBACK }
+
+    fun bluetoothAclRoute(
+        wiredOnly: Boolean,
+        multiDeviceEnabled: Boolean,
+        profile: SavedPhoneProfile?,
+        availableProtocols: Set<String>,
+        bluetoothTriggerEnabled: Boolean,
+    ): BluetoothAclRoute = when {
+        wiredOnly -> BluetoothAclRoute.IGNORE
+        profile != null && (!profile.enabled || profile.protocolId !in availableProtocols) -> BluetoothAclRoute.IGNORE
+        multiDeviceEnabled && profile != null -> BluetoothAclRoute.PRIORITY
+        bluetoothTriggerEnabled -> BluetoothAclRoute.FALLBACK
+        else -> BluetoothAclRoute.IGNORE
     }
 
     fun maskMac(mac: String): String {
@@ -219,5 +252,57 @@ internal object MultiDeviceLogic {
                 )
             }.distinctBy { it.bluetoothAddress }
         }.getOrDefault(emptyList())
+    }
+}
+
+/**
+ * 单次多设备候选启动的代次追踪器（纯 JVM）：
+ * - 记录启动前的协议 attempt 基线（[baselineAttempt]），忽略来自旧尝试的活跃/收尾/空闲状态转换；
+ * - `targetEverBecameActive`（[becameActive]）仅在观察到属于当前启动且非 STOPPING 的活跃态后才置位；
+ * - 兼容 StateFlow 合并（conflation）：若直接观察到新 attempt（`attempt > baselineAttempt`）已落回 IDLE，也判定当前候选结束。
+ */
+internal class CandidateAttemptTracker(
+    val launchGeneration: Long,
+    val protocolId: String,
+    val baselineAttempt: Int,
+) {
+    enum class Outcome { IGNORE, ACTIVE, PROJECTING, ENDED }
+
+    var becameActive: Boolean = false
+        private set
+
+    fun onWirelessState(phase: WirelessPhase, active: Boolean, attempt: Int): Outcome {
+        if (protocolId != MultiDeviceLogic.PROTOCOL_HICAR) return Outcome.IGNORE
+        if (attempt <= baselineAttempt) return Outcome.IGNORE
+        return when {
+            phase == WirelessPhase.PROJECTING -> {
+                becameActive = true
+                Outcome.PROJECTING
+            }
+            active && phase != WirelessPhase.STOPPING -> {
+                becameActive = true
+                Outcome.ACTIVE
+            }
+            phase == WirelessPhase.IDLE -> Outcome.ENDED
+            else -> Outcome.IGNORE
+        }
+    }
+
+    fun onExtensionState(phase: ProjectionPhase, attempt: Int): Outcome {
+        if (protocolId == MultiDeviceLogic.PROTOCOL_HICAR) return Outcome.IGNORE
+        if (attempt < baselineAttempt) return Outcome.IGNORE
+        val isNewAttempt = attempt > baselineAttempt
+        return when {
+            phase == ProjectionPhase.PROJECTING -> {
+                becameActive = true
+                Outcome.PROJECTING
+            }
+            phase.isActive && phase != ProjectionPhase.STOPPING -> {
+                becameActive = true
+                Outcome.ACTIVE
+            }
+            phase == ProjectionPhase.IDLE && (becameActive || isNewAttempt) -> Outcome.ENDED
+            else -> Outcome.IGNORE
+        }
     }
 }

@@ -783,12 +783,12 @@ class ConnectionController(context: Context) {
             }
 
             override fun onUsbLinkReady(network: WiredNetwork, link: NtbPort) {
-                val usbRunner = synchronized(current.usbRunnerLock) {
+                synchronized(current.usbRunnerLock) {
                     if (current.tearingDown || current.finished) {
                         Log.i(TAG, "连接已在收尾，跳过启动用户态协议栈")
                         return
                     }
-                    UsbSocketRunner(
+                    val usbRunner = UsbSocketRunner(
                         current.session,
                         { event -> onProtocolEvent(current, event) },
                         link,
@@ -800,9 +800,10 @@ class ConnectionController(context: Context) {
                             onTerminated = { post { onRunnerTerminated(current) } },
                         ),
                         prefixLength = network.prefixLength,
-                    ).also { current.usbRunner = it }
+                    )
+                    current.usbRunner = usbRunner
+                    usbRunner.start()
                 }
-                usbRunner.start()
                 Log.i(TAG, "用户态协议栈已启动（免 VPN 授权），开始处理手机连接")
             }
 

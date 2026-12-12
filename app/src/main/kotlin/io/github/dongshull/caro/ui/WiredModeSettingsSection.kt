@@ -47,12 +47,14 @@ internal fun WiredModeSetting() {
     )
     CardChoiceRow(
         title = stringResource(R.string.settings_wired_mode),
+        summary = autoNote,
         currentValue = if (mode == WiredNetworkMode.AUTO) {
-            if (route.userStack) "自动 · 免 VPN" else "自动 · TUN"
+            stringResource(if (route.userStack) R.string.settings_wired_mode_auto_user_stack else R.string.settings_wired_mode_auto_tun)
         } else null,
         options = options,
         selected = modes.indexOf(mode).coerceAtLeast(0),
         description = stringResource(R.string.settings_wired_mode_hint),
+        iconSpec = SettingsItemSpec.WIRED_MODE,
     ) { index ->
         WiredNetworkPreferences(context).mode = modes[index]
         mode = modes[index]

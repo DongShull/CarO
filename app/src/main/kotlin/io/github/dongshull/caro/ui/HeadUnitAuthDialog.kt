@@ -256,7 +256,7 @@ internal fun HeadUnitAuthDialog(
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            val summaryShape = RoundedCornerShape(12.dp)
+            val summaryShape = RoundedCornerShape(Dimens.RadiusMd)
             val summaryBg = if (report.allRequiredGranted) Palette.PositiveBackground else Palette.WarnBackground
             val summaryBorder = if (report.allRequiredGranted) Palette.PositiveBorder else Palette.WarnBorder
             val summaryFg = if (report.allRequiredGranted) Palette.Positive else Palette.Warn
@@ -367,7 +367,7 @@ private fun AuthCheckItemCard(
     onAction: () -> Unit,
     onOpenAppDetails: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(Dimens.RadiusMd)
     val badgeBg = when {
         item.state == AuthItemState.GRANTED -> Palette.PositiveBackground
         item.state == AuthItemState.NEEDS_REBIND -> Palette.WarnBackground
@@ -497,7 +497,7 @@ private fun AuthCheckItemCard(
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(Dimens.RadiusXs))
                     .background(Palette.Button)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
@@ -530,41 +530,32 @@ internal fun HeadUnitAuthCheckSettingRow() {
         HeadUnitAuthChecker.inspect(context, adbStateOverride = adbAuth.state)
     }
 
-    GroupRow(spacing = 6.dp) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                RowTitle(stringResource(R.string.auth_setting_row_title))
-                Text(
-                    text = when {
-                        report.allGranted && report.unsupportedCount > 0 -> stringResource(
-                            R.string.auth_setting_row_supported_ok,
-                            report.grantedCount,
-                            report.unsupportedCount,
-                        )
-                        report.allGranted -> stringResource(R.string.auth_setting_row_all_ok, report.totalCount)
-                        report.allRequiredGranted -> stringResource(R.string.auth_setting_row_req_ok, report.requiredCount)
-                        else -> stringResource(
-                            R.string.auth_setting_row_missing,
-                            report.requiredGrantedCount,
-                            report.requiredCount,
-                            report.requiredMissingCount,
-                        )
-                    },
-                    style = UiType.rowSummary(compact),
-                    color = if (report.allRequiredGranted) Palette.Positive else Palette.Warn,
-                )
-            }
-            ActionButton(
-                text = stringResource(if (report.allRequiredGranted) R.string.auth_setting_row_view else R.string.auth_setting_row_check),
-                kind = if (report.allRequiredGranted) ActionKind.NORMAL else ActionKind.PRIMARY,
-                onClick = { showDialog = true },
-            )
-        }
+    val summaryText = when {
+        report.allGranted && report.unsupportedCount > 0 -> stringResource(
+            R.string.auth_setting_row_supported_ok,
+            report.grantedCount,
+            report.unsupportedCount,
+        )
+        report.allGranted -> stringResource(R.string.auth_setting_row_all_ok, report.totalCount)
+        report.allRequiredGranted -> stringResource(R.string.auth_setting_row_req_ok, report.requiredCount)
+        else -> stringResource(
+            R.string.auth_setting_row_missing,
+            report.requiredGrantedCount,
+            report.requiredCount,
+            report.requiredMissingCount,
+        )
     }
+
+    ActionSettingRow(
+        title = stringResource(R.string.auth_setting_row_title),
+        summary = summaryText,
+        summaryColor = if (report.allRequiredGranted) Palette.Positive else Palette.Warn,
+        actionText = stringResource(if (report.allRequiredGranted) R.string.auth_setting_row_view else R.string.auth_setting_row_check),
+        iconSpec = SettingsItemSpec.HEAD_UNIT_AUTH,
+        actionKind = if (report.allRequiredGranted) ActionKind.NORMAL else ActionKind.PRIMARY,
+        extraSearchTerms = arrayOf("授权", "车机", "权限", "无障碍"),
+        onClick = { showDialog = true },
+    )
 
     if (showDialog) {
         HeadUnitAuthDialog(

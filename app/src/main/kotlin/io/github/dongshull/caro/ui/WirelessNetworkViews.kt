@@ -33,7 +33,7 @@ import io.github.dongshull.caro.wireless.WirelessUiState
 // 无线连接里 WiFi 那一段（车机开热点）：设置页「连接方式」组里的「退出后恢复车机 WiFi」、
 // 首页卡片上的一行说明，以及首页顶上的提示卡片。
 
-/** 「连接方式」组里的一行：退出后恢复车机 WiFi（默认关）。连接结束时读。 */
+/** 「连接修复」组里的一行：退出后恢复车机 WiFi（默认关）。连接结束时读。 */
 @Composable
 internal fun RestoreWifiSetting() {
     val context = LocalContext.current
@@ -44,6 +44,7 @@ internal fun RestoreWifiSetting() {
         summary = stringResource(R.string.settings_wireless_restore_summary),
         checked = restore,
         description = stringResource(R.string.settings_wireless_restore_hint),
+        iconSpec = SettingsItemSpec.RESTORE_WIFI_ON_EXIT,
     ) {
         restore = it
         prefs.restoreWifiOnExit = it
@@ -53,9 +54,14 @@ internal fun RestoreWifiSetting() {
 @Composable
 internal fun RestoreWifiToolRow() {
     val context = LocalContext.current
-    GroupRow(spacing = 4.dp) {
-        ActionButton("恢复车机 Wi-Fi", onClick = { openWifi(context, panel = true) })
-    }
+    ActionSettingRow(
+        title = stringResource(R.string.settings_restore_wifi_tool_title),
+        summary = stringResource(R.string.settings_restore_wifi_tool_summary),
+        actionText = stringResource(R.string.settings_restore_wifi_tool_action),
+        iconSpec = SettingsItemSpec.RESTORE_WIFI_TOOL,
+        extraSearchTerms = arrayOf("WLAN", "网络", "WiFi"),
+        onClick = { openWifi(context, panel = true) },
+    )
     AdvancedSetting { RestoreWifiSetting() }
 }
 

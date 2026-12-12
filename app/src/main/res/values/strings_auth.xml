@@ -86,8 +86,9 @@
     <string name="adb_sentinel_last_injected">上次注入：%1$s · 白名单 %2$d 台手机</string>
     <string name="adb_sentinel_not_injected">尚未注入（授权通过或投屏成功后会自动注入）</string>
     <string name="adb_sentinel_default_desc">通过本机 ADB 注入轻量守护进程，即使 CarO 被从最近任务划掉，手机连上车机蓝牙也会自动拉起 CarO 并同步补授看门狗权限。</string>
-    <string name="adb_sentinel_boundary_desc">边界说明：哨兵随车机断电自动结束，重启后的唤醒由「开机自动打开」或蓝牙监听覆盖；若车机重启前曾手动划掉 CarO，重启后打开一次 CarO 即可重新注入哨兵。</string>
+    <string name="adb_sentinel_boundary_desc">哨兵仅监听已知手机，最多运行 24 小时。卸载应用或车机断电后会停止。关闭后，可通过手动重新注入再次启用。</string>
     <string name="adb_sentinel_action_inject">手动重新注入</string>
     <string name="adb_sentinel_action_injecting">注入中…</string>
+    <string name="adb_sentinel_action_disable">关闭哨兵</string>
     <string name="adb_sentinel_action_refresh">刷新状态</string>
 </resources>

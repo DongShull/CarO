@@ -65,6 +65,10 @@ import io.github.dongshull.caro.settings.PendingSetting
 import io.github.dongshull.caro.settings.ReconnectReminder
 import io.github.dongshull.caro.settings.WiredNetworkMode
 import io.github.dongshull.caro.settings.WiredNetworkPreferences
+import io.github.dongshull.caro.connection.ManualStopGuard
+import io.github.dongshull.caro.connection.ManualStopPolicy
+import io.github.dongshull.caro.startup.ConnectionLaunchToken
+import io.github.dongshull.caro.widget.CaroWidgetUpdater
 import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.startup.BootStartPolicy
 import io.github.dongshull.caro.startup.HeadUnitAuthChecker
@@ -422,7 +426,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = AppSettings(this)
-        io.github.dongshull.caro.connection.ManualStopGuard.onMainActivityLaunched(this, intent)
+        val launchSource = authorizeLaunch(intent)
         syncTheme()
         HostNetworkMonitor.start(this)
         val identity = IdentityLoader.load(this)
@@ -466,7 +470,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (savedInstanceState == null) handleLaunch(intent)
+        if (savedInstanceState == null) handleLaunch(intent, launchSource)
     }
 
     private var activityForeground by mutableStateOf(false)
@@ -563,18 +567,33 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        io.github.dongshull.caro.connection.ManualStopGuard.onMainActivityLaunched(this, intent)
-        handleLaunch(intent)
+        handleLaunch(intent, authorizeLaunch(intent))
     }
 
-    private fun handleLaunch(intent: Intent?) {
+    private fun authorizeLaunch(intent: Intent?): String? {
+        val source = when {
+            intent == null -> null
+            intent.hasExtra(ManualStopPolicy.EXTRA_WIDGET_CONNECT) -> ManualStopPolicy.EXTRA_WIDGET_CONNECT
+            intent.action == BootStartPolicy.ACTION_BOOT_LAUNCH -> BootStartPolicy.ACTION_BOOT_LAUNCH
+            else -> null
+        }
+        if (source != null && !ConnectionLaunchToken.consume(this, checkNotNull(intent), source)) return null
+        if (source == ManualStopPolicy.EXTRA_WIDGET_CONNECT) {
+            ManualStopGuard.clearUserStopped(this, "桌面小组件点击连接")
+            CaroWidgetUpdater.updateAll(this)
+        } else {
+            ManualStopGuard.onMainActivityLaunched(this, intent, bootLaunch = source != null)
+        }
+        return source
+    }
+
+    private fun handleLaunch(intent: Intent?, launchSource: String?) {
         val caroApp = application as CaroApp
-        if (intent?.getBooleanExtra(io.github.dongshull.caro.connection.ManualStopPolicy.EXTRA_WIDGET_CONNECT, false) == true) {
-            intent.removeExtra(io.github.dongshull.caro.connection.ManualStopPolicy.EXTRA_WIDGET_CONNECT)
+        if (launchSource == ManualStopPolicy.EXTRA_WIDGET_CONNECT) {
             handleWidgetConnectLaunch()
             return
         }
-        if (BootStart.isBootLaunch(intent)) {
+        if (launchSource == BootStartPolicy.ACTION_BOOT_LAUNCH) {
             if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(this)) {
                 io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "开机自动打开")
                 return

@@ -24,13 +24,17 @@ private val previewIdentity = IdentityLoader.Result.Loaded(
  * Kept free of @Preview so that each preview file renders exactly one page in the Preview panel.
  */
 @Composable
-internal fun HomePreview(wireless: WirelessUiState) {
+internal fun HomePreview(
+    wireless: WirelessUiState = WirelessUiState(),
+    wired: ConnectionUiState = ConnectionUiState(),
+    plugged: Boolean = false,
+) {
     CaroTheme {
         HomeScreen(
-            wired = ConnectionUiState(),
+            wired = wired,
             wireless = wireless,
             identity = previewIdentity,
-            actions = HomeActions({}, {}, {}, {}, {}, phonePlugged = { false }),
+            actions = HomeActions({}, {}, {}, {}, {}, phonePlugged = { plugged }),
             wirelessActions = WirelessActions({}, {}, {}, {}, {}, {}, {}),
             onShowProjection = {},
             onOpenSettings = {},

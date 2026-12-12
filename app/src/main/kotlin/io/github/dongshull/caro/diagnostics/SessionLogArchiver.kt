@@ -11,7 +11,6 @@ import io.github.dongshull.caro.BuildConfig
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.projection.HiCarProjectionBackend
 import io.github.dongshull.caro.projection.api.ProjectionLogProfile
-import io.github.dongshull.caro.settings.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -113,9 +112,8 @@ internal object SessionLogArchiver {
         val app = appContext ?: return
         val now = System.currentTimeMillis()
         val (profiles, translator) = resolveLogProfiles(app)
-        val redact = runCatching { AppSettings(app).redactLogs }.getOrDefault(true)
         val parsed = DiagnosticsLogPipeline.parseLine(rawLine, profiles, translator)
-        val archivedLine = parsed.archivedLine(redact)
+        val archivedLine = parsed.archivedLine()
 
         synchronized(lock) {
             if (!started) return
@@ -153,7 +151,7 @@ internal object SessionLogArchiver {
         val app = appContext ?: return
         val snap = synchronized(lock) {
             if (!started) return
-            prepareSyncSnapshotLocked(app)
+            prepareSyncSnapshotLocked()
         } ?: return
         performSyncOutsideLock(app, snap)
     }
@@ -168,7 +166,7 @@ internal object SessionLogArchiver {
         val app = appContext ?: return
         val snap = synchronized(lock) {
             if (!started || !dirty) return
-            prepareSyncSnapshotLocked(app)
+            prepareSyncSnapshotLocked()
         } ?: return
         performSyncOutsideLock(app, snap)
     }
@@ -181,11 +179,10 @@ internal object SessionLogArchiver {
         val directFile: File?,
     )
 
-    private fun prepareSyncSnapshotLocked(app: Context): SyncSnapshot? {
+    private fun prepareSyncSnapshotLocked(): SyncSnapshot? {
         runCatching { privateBodyWriter?.flush() }
         val bodyFile = privateBodyFile ?: return null
         if (!bodyFile.isFile) return null
-        val redact = runCatching { AppSettings(app).redactLogs }.getOrDefault(true)
         val header = buildArchiveHeader(
             startMillis = segmentStartMillis,
             endMillis = lastLineMillis.coerceAtLeast(segmentStartMillis),
@@ -197,7 +194,6 @@ internal object SessionLogArchiver {
             errorCount = errorCount,
             envNoiseCount = envNoiseCount,
             anomalies = recentAnomalies.toList(),
-            redacted = redact,
         )
         return SyncSnapshot(
             fileName = segmentFileName,
@@ -296,7 +292,7 @@ internal object SessionLogArchiver {
     }
 
     private fun flushAndSyncLocked(app: Context) {
-        val snap = prepareSyncSnapshotLocked(app) ?: return
+        val snap = prepareSyncSnapshotLocked() ?: return
         syncScheduler.execute { runCatching { performSyncOutsideLock(app, snap) } }
     }
 
@@ -448,7 +444,6 @@ internal object SessionLogArchiver {
         anomalyCount: Int,
         errorCount: Int,
         anomalies: List<String>,
-        redacted: Boolean,
         envNoiseCount: Int = 0,
     ): String {
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
@@ -467,7 +462,7 @@ internal object SessionLogArchiver {
             append("日志统计：共 ").append(totalLines).append(" 行（").append(channelText).append("）\n")
             append("异常识别：应用异常 ").append(anomalyCount).append(" 条（其中严重异常 ").append(errorCount)
                 .append(" 条），已过滤环境噪声 ").append(envNoiseCount).append(" 条\n")
-            append("隐私脱敏：").append(if (redacted) "已开启（MAC / IP / Wi-Fi / 密钥 / 手机号已打码）" else "已关闭（原始日志）").append("\n\n")
+            append("隐私脱敏：已开启（MAC / IP / Wi-Fi / 密钥 / 手机号已打码）\n\n")
             if (anomalies.isEmpty()) {
                 append("===== 自动识别异常汇总：本时间段运行正常，未发现异常 =====\n")
             } else {

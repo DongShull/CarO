@@ -25,11 +25,11 @@ internal class ExtensionHomeActions(
 @Composable
 internal fun extensionStatusBadge(snapshot: ExtensionUiSnapshot): Pair<String, BadgeTone> = when (snapshot.state.phase) {
     ProjectionPhase.PROJECTING -> stringResource(R.string.home_badge_projecting) to BadgeTone.POSITIVE
+    ProjectionPhase.PAIRING -> stringResource(R.string.phase_pairing) to BadgeTone.WARN
     ProjectionPhase.PREPARING,
     ProjectionPhase.CONNECTING,
-    ProjectionPhase.PAIRING,
     -> stringResource(R.string.home_badge_connecting) to BadgeTone.ACCENT
-    ProjectionPhase.WAITING -> stringResource(R.string.extensions_badge_waiting) to BadgeTone.ACCENT
+    ProjectionPhase.WAITING -> stringResource(R.string.extensions_badge_waiting) to BadgeTone.WARN
     ProjectionPhase.STOPPING,
     ProjectionPhase.IDLE,
     -> when {

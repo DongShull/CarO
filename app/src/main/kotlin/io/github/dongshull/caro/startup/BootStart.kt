@@ -65,12 +65,13 @@ internal object BootStart {
 
     /** 开机时打开界面的 Intent：界面已经在了就带到前台（singleTop，经 onNewIntent）。 */
     fun launchIntent(context: Context): Intent =
-        Intent(context, MainActivity::class.java)
-            .setAction(BootStartPolicy.ACTION_BOOT_LAUNCH)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-
-    fun isBootLaunch(intent: Intent?): Boolean = intent != null &&
-        BootStartPolicy.isBootLaunch(intent.action, intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0)
+        ConnectionLaunchToken.attach(
+            context,
+            Intent(context, MainActivity::class.java)
+                .setAction(BootStartPolicy.ACTION_BOOT_LAUNCH)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+            BootStartPolicy.ACTION_BOOT_LAUNCH,
+        )
 
     /** 开机静默连接或被车机桌面盖住时把界面带到前台用的 Intent：界面已经在了就提到前台，不重触发开始流程。 */
     fun surfaceIntent(context: Context): Intent =

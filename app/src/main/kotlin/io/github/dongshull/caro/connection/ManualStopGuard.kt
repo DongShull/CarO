@@ -5,7 +5,6 @@ import android.content.Intent
 import android.hardware.usb.UsbManager
 import androidx.core.content.edit
 import io.github.dongshull.caro.platform.log.Log
-import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.startup.BootStartPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -127,21 +126,16 @@ internal object ManualStopGuard {
      * - 仅当「本次是新进程首次启动」且「非哨兵拉活/非开机广播/非自动弹屏/非 USB 接入」时，视为车主重启 CarO App 并清除抑制；
      * - 蓝牙哨兵拉活（`from_sentinel=true` / `caro_sentinel_wake=true`）保留抑制，只恢复 App 活性，绝不自动连。
      */
-    fun onMainActivityLaunched(context: Context, intent: Intent?) {
+    fun onMainActivityLaunched(context: Context, intent: Intent?, bootLaunch: Boolean = false) {
         val app = context.applicationContext ?: context
         val current = ensureLoaded(app)
         val isSentinel = intent != null && ManualStopPolicy.isSentinelIntent(
             caroSentinelWake = intent.getBooleanExtra(ManualStopPolicy.EXTRA_CARO_SENTINEL_WAKE, false),
             fromSentinel = intent.getBooleanExtra(ManualStopPolicy.EXTRA_FROM_SENTINEL, false),
         )
-        val isWidgetConnect = intent?.getBooleanExtra(ManualStopPolicy.EXTRA_WIDGET_CONNECT, false) == true
-        if (isWidgetConnect) {
-            clearUserStopped(app, "桌面小组件点击连接")
-            return
-        }
         val source = when {
             isSentinel -> ManualStopPolicy.LaunchSource.SENTINEL_WAKE
-            BootStart.isBootLaunch(intent) -> ManualStopPolicy.LaunchSource.BOOT_LAUNCH
+            bootLaunch -> ManualStopPolicy.LaunchSource.BOOT_LAUNCH
             intent?.action == BootStartPolicy.ACTION_SHOW_PROJECTION -> ManualStopPolicy.LaunchSource.SHOW_PROJECTION
             intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED -> ManualStopPolicy.LaunchSource.USB_ATTACH
             coldStartResolved -> ManualStopPolicy.LaunchSource.SAME_PROCESS_RESUME

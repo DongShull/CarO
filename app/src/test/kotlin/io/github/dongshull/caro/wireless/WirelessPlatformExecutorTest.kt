@@ -7,6 +7,7 @@ import io.github.dongshull.caro.core.session.WirelessEvent
 import io.github.dongshull.caro.platform.bluetooth.RfcommClient
 import io.github.dongshull.caro.platform.bluetooth.RfcommEndpoint
 import io.github.dongshull.caro.platform.bluetooth.RfcommEvents
+import io.github.dongshull.caro.platform.wifi.DirectGroupEvents
 import io.github.dongshull.caro.platform.wifi.LocalHotspotEvents
 import io.github.dongshull.caro.platform.wifi.LocalHotspotHandle
 import java.util.UUID
@@ -288,5 +289,130 @@ class WirelessPlatformExecutorTest {
         assertEquals(listOf("closeListener", "closeConnection"), h.endpoints.last().calls, "收尾之后不再开新监听")
         h.endpoints.last().events.onListening(9)
         assertTrue(h.results.lines.isEmpty())
+    }
+
+    @Test
+    fun closeAllRacingWithListenClosesEndpointAfterStart() {
+        var executor: WirelessPlatformExecutor? = null
+        val calls = ArrayList<String>()
+        val racingEndpoint = object : RfcommEndpoint {
+            override fun start() {
+                // 模拟 closeAll 落在 isClosed() 检查与 start() 实际打开监听之间的交错。
+                executor!!.closeAll()
+                calls += "start"
+            }
+
+            override fun write(bytes: ByteArray) = Unit
+            override fun closeListener() {
+                calls += "closeListener"
+            }
+
+            override fun closeConnection() {
+                calls += "closeConnection"
+            }
+        }
+        executor = WirelessPlatformExecutor(
+            openRfcomm = { _, _, _ -> racingEndpoint },
+            dialRfcomm = { _, _, _, _, _ -> error("unused") },
+            startHotspot = { error("unused") },
+            results = Results(),
+            onEvent = {},
+            log = {},
+        )
+        executor.execute(listen(1, 2, WirelessChannel.BLUETOOTH_CONTROL, controlUuid, needChannel = false))
+        assertEquals(
+            listOf("closeListener", "closeConnection", "start", "closeListener", "closeConnection"),
+            calls,
+            "closeAll 后仍进入 start() 时必须在 start 之后补关监听与连接",
+        )
+    }
+
+    @Test
+    fun closeAllRacingWithDialClosesConnectionAfterStart() {
+        var executor: WirelessPlatformExecutor? = null
+        val calls = ArrayList<String>()
+        val racingDial = object : RfcommEndpoint {
+            override fun start() {
+                executor!!.closeAll()
+                calls += "start"
+            }
+
+            override fun write(bytes: ByteArray) = Unit
+            override fun closeListener() {
+                calls += "closeListener"
+            }
+
+            override fun closeConnection() {
+                calls += "closeConnection"
+            }
+        }
+        executor = WirelessPlatformExecutor(
+            openRfcomm = { _, _, _ -> error("unused") },
+            dialRfcomm = { _, _, _, _, _ -> racingDial },
+            startHotspot = { error("unused") },
+            results = Results(),
+            onEvent = {},
+            log = {},
+        )
+        executor.execute(WirelessAction.ConnectRfcomm(7, WirelessChannel.BLUETOOTH_CONTROL, "02:66:77:88:99:AA", controlUuid, null))
+        assertEquals(
+            listOf("closeListener", "closeConnection", "start", "closeConnection"),
+            calls,
+            "closeAll 后仍进入 dial start() 时必须在 start 之后补关连接",
+        )
+    }
+
+    @Test
+    fun closeAllRacingWithLocalHotspotStopsHandleAfterStart() {
+        var executor: WirelessPlatformExecutor? = null
+        lateinit var handle: FakeHotspot
+        executor = WirelessPlatformExecutor(
+            openRfcomm = { _, _, _ -> error("unused") },
+            dialRfcomm = { _, _, _, _, _ -> error("unused") },
+            startHotspot = { events -> FakeHotspot(events).also { handle = it } },
+            results = Results(),
+            onEvent = {},
+            log = { msg ->
+                if ("开始开热点" in msg) executor!!.closeAll()
+            },
+        )
+        executor.execute(WirelessAction.StartWifiNetwork(3))
+        assertEquals(
+            listOf("stop", "start", "stop"),
+            handle.calls,
+            "closeAll 落在 isClosed() 与 handle.start() 之间时必须在 start 之后补调 stop",
+        )
+    }
+
+    @Test
+    fun closeAllRacingWithDirectGroupStopsHandleAfterStart() {
+        var executor: WirelessPlatformExecutor? = null
+        val calls = ArrayList<String>()
+        val handle = object : LocalHotspotHandle {
+            override fun start() {
+                calls += "start"
+            }
+
+            override fun stop() {
+                calls += "stop"
+            }
+        }
+        executor = WirelessPlatformExecutor(
+            openRfcomm = { _, _, _ -> error("unused") },
+            dialRfcomm = { _, _, _, _, _ -> error("unused") },
+            startHotspot = { error("unused") },
+            startDirect = { _: DirectGroupEvents -> handle },
+            results = Results(),
+            onEvent = {},
+            log = { msg ->
+                if ("开始建直连组" in msg) executor!!.closeAll()
+            },
+        )
+        executor.execute(WirelessAction.StartWifiNetwork(4))
+        assertEquals(
+            listOf("stop", "start", "stop"),
+            calls,
+            "closeAll 落在 isClosed() 与直连组 handle.start() 之间时必须在 start 之后补调 stop",
+        )
     }
 }

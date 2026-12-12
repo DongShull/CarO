@@ -2,11 +2,15 @@ package io.github.dongshull.caro.trust
 
 import io.github.dongshull.caro.core.auth.LocalIdentity
 import io.github.dongshull.caro.core.auth.ServiceId
+import io.github.dongshull.caro.core.auth.TrustStoreCodec
 import io.github.dongshull.caro.core.auth.TrustedPeer
 import io.github.dongshull.caro.core.common.identity.AuthServiceIdentity
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -15,6 +19,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** 落盘的信任库：读写、原子替换、损坏处理。身份、密钥都是合成值。 */
@@ -99,13 +104,57 @@ class FileTrustStoreTest {
     }
 
     @Test
-    fun leftoverTempFileFromAnInterruptedWriteIsIgnoredAndRemoved() {
-        FileTrustStore.open(dir).commitPairing(identity(), peer(phoneA))
-        // 上次写到一半（改名之前）断电：临时文件是残缺的，原文件没动过。
-        File(dir, ".${FileTrustStore.FILE_NAME}.tmp").writeBytes(byteArrayOf(1, 2, 3))
+    fun leftoverTempFileFromAnInterruptedWriteIsIgnoredAndPreserved() {
+        dir.mkdirs()
+        val temp = File(dir, ".${FileTrustStore.FILE_NAME}.tmp.other")
+        val bytes = byteArrayOf(1, 2, 3)
+        temp.writeBytes(bytes)
 
-        val reopened = FileTrustStore.open(dir)
-        assertEquals(1, reopened.peerCount)
+        assertEquals(0, FileTrustStore.open(dir).peerCount)
+        assertContentEquals(bytes, temp.readBytes())
+    }
+
+    @Test
+    fun concurrentOpenAndCommitShareOneStoreAndPersistBothPairings() {
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val first = executor.submit<FileTrustStore> {
+                val store = FileTrustStore.open(dir)
+                check(start.await(5, TimeUnit.SECONDS))
+                store.commitPairing(identity(), peer(phoneA))
+                store
+            }
+            val second = executor.submit<FileTrustStore> {
+                check(start.await(5, TimeUnit.SECONDS))
+                val store = FileTrustStore.open(File(dir, "."))
+                store.commitPairing(identity(), peer(phoneB))
+                store
+            }
+            start.countDown()
+            val store = first.get(5, TimeUnit.SECONDS)
+            assertSame(store, second.get(5, TimeUnit.SECONDS))
+            val persisted = TrustStoreCodec.decode(store.file.readBytes())
+            assertEquals(2, persisted.peers.size)
+            assertContentEquals(identity().privateKey, persisted.identities.single().privateKey)
+            assertNotNull(store.findPeer(service, phoneA))
+            assertNotNull(store.findPeer(service, phoneB))
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun failedRenamePreservesExistingTrustFile() {
+        val store = FileTrustStore.open(dir)
+        store.commitPairing(identity(), peer(phoneA))
+        val before = store.file.readBytes()
+
+        assertFailsWith<IOException> {
+            FileTrustStore.writeAtomically(store.file, byteArrayOf(9)) { _, _ -> false }
+        }
+
+        assertContentEquals(before, store.file.readBytes())
         assertEquals(listOf(FileTrustStore.FILE_NAME), names())
     }
 

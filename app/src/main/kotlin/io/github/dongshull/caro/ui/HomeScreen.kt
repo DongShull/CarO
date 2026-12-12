@@ -4,14 +4,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -24,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.IdentityLoader
 import io.github.dongshull.caro.R
@@ -60,17 +62,17 @@ internal class HomeActions(
     val phonePlugged: () -> Boolean,
 )
 
-/** 首页卡片与双栏布局的宽度阈值。 */
+/** 首页卡片与布局的宽度阈值。 */
 private val WIDE_CARD_MIN = 640.dp
-private val DUAL_PANE_MIN = 780.dp
 private val TOP_BADGE_MIN = 560.dp
 private val NARROW_TOPBAR_MAX = 520.dp
 
 /**
- * 首页：横竖屏统一的旗舰极简新能源车机座舱布局（主舞台见 [HomeCockpitCards.kt]，快捷控制坞见 [HomeControlDock.kt]）。
- * - 顶栏：品牌与实时状态、快捷操作；连接提醒排在顶栏下方。
- * - 横屏宽屏：左侧「连接手机」主舞台卡片（华为 HiCar / 苹果 CarPlay 共用，扫码二维码与配对码也留在卡片内不割裂），右侧「座舱快捷控制坞」；
- * - 竖屏 / 窄屏：完全保留同一套共用座舱主卡与快捷控制坞，由左右双栏自动转为上下单列平滑滚动。
+ * 首页：对照原型 v15 的「全宽桥梁大舞台 + 底部彩色渐变磁贴与车机信息控制坞」旗舰座舱布局：
+ * - 顶栏：无背景双弧 Logo + CarO + 副标题 + 状态胶囊 | 多手机入口 + 昼夜切换 + 设置；
+ * - 中央全宽主卡 [PrimaryCockpitCard]：14 状态悬索桥主视觉 + 横排状态行 + 底部主/次操作按钮；
+ * - 底部控制坞 [CockpitControlDock]：标准/大平板 1×4 单行磁贴、矮宽屏/小车机屏 2×2 四宫格磁贴 + 车机信息可折叠玻璃条；
+ * - 常规折叠态（屏高 ≥ 500dp）一屏零滚动全览；展开车机信息、出现警告横幅或超矮屏时自动平滑滚动兜底。
  */
 @Composable
 internal fun HomeScreen(
@@ -133,19 +135,29 @@ internal fun HomeScreen(
             .cockpitBackdrop()
             .systemBarsPadding(),
     ) {
-        val compact = maxHeight < Dimens.CompactHeight
-        val side = if (maxWidth >= Dimens.WIDE_PAGE_MIN) Dimens.PageSide else Dimens.PageSideNarrow
+        val uiScale = UiScale.from(maxWidth.value, maxHeight.value)
+        val compact = uiScale.compact
+        val side = Dimens.pageSide(uiScale)
         val contentWidth = maxWidth - side * 2
         val wide = contentWidth >= WIDE_CARD_MIN
         val narrowBar = contentWidth < NARROW_TOPBAR_MAX
-        // U5：矮屏（<500dp）回落单列可滚动布局，避免双栏顶部叠加多条横幅时把主卡与控制坞压死。
-        val fill = maxHeight >= 500.dp && wide
-        val dualPane = fill && contentWidth >= DUAL_PANE_MIN
-        val gap = if (compact) 12.dp else 18.dp
+        // 常规桌面/车机屏（高度 ≥ 500dp）且车机信息卡折叠时，主舞台弹性撑满剩余高度实现一屏零滚动全览。
+        val canPinFullScreen = wide && (maxHeight >= 500.dp ||
+            (maxHeight >= 380.dp && uiScale.tier == ScreenTier.ULTRA_WIDE_SHORT))
+        val gap = when (uiScale.tier) {
+            ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
+            ScreenTier.COMPACT_CAR -> 8.dp
+            ScreenTier.STANDARD -> Dimens.SpaceMd
+            ScreenTier.LARGE_TABLET -> Dimens.SpaceXl
+        }
         val showTopBadge = contentWidth >= TOP_BADGE_MIN
         val autoProtocolActive = enabledExtensions.isNotEmpty() && protocolMode == AppSettings.PROTOCOL_MODE_AUTO
+        var hwExpanded by rememberSaveable { mutableStateOf(false) }
 
-        CompositionLocalProvider(LocalCompact provides compact) {
+        CompositionLocalProvider(
+            LocalCompact provides compact,
+            LocalUiScale provides uiScale,
+        ) {
             Column(
                 Modifier
                     .fillMaxSize()
@@ -160,7 +172,14 @@ internal fun HomeScreen(
                     compactActions = narrowBar,
                     isSessionActive = isAnyProjecting,
                     onOpenSettings = onOpenSettings,
-                    modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
+                    modifier = Modifier.padding(
+                        top = when (uiScale.tier) {
+                            ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
+                            ScreenTier.COMPACT_CAR -> 6.dp
+                            ScreenTier.STANDARD -> Dimens.SpaceMd
+                            ScreenTier.LARGE_TABLET -> Dimens.SpaceLg
+                        },
+                    ),
                 )
 
                 val onToggleBoot: () -> Unit = {
@@ -168,15 +187,43 @@ internal fun HomeScreen(
                     bootOn = BootStart.isEnabled(context)
                 }
 
+                val hasExplicitBanner = !switchingProtocolMessage.isNullOrBlank() ||
+                    identity !is IdentityLoader.Result.Loaded ||
+                    (activeExt != null && (!activeExt.credentialsReady || (!activeExt.state.isActive && activeExt.state.errorMessage != null))) ||
+                    (activeExt == null && wiredState.phase == Phase.IDLE && wireless.phase == WirelessPhase.IDLE && (
+                        wiredState.notice != null ||
+                            wireless.notice?.takeUnless { wiredOnly || it == io.github.dongshull.caro.wireless.WirelessNotice.WiredOnly } != null ||
+                            wireless.autoHold?.takeIf { !wiredOnly && it.needsAction() && it != AutoHold.IDENTITY_MISSING } != null
+                        ))
+
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val bottomPad = if (compact) 12.dp else 20.dp
-                    // Keep the wide cards bounded without subtracting the height of the banners above them.
-                    val paneHeight = (maxHeight - gap - bottomPad).coerceAtLeast(0.dp)
-                    Column(
+                    val bottomPad = when (uiScale.tier) {
+                        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
+                        ScreenTier.COMPACT_CAR -> 8.dp
+                        ScreenTier.STANDARD -> 14.dp
+                        ScreenTier.LARGE_TABLET -> Dimens.Space2Xl
+                    }
+                    val pinToViewport = canPinFullScreen && !hwExpanded && !hasExplicitBanner
+                    val minPrimaryHeight = when (uiScale.tier) {
+                        ScreenTier.ULTRA_WIDE_SHORT -> 260.dp
+                        ScreenTier.COMPACT_CAR -> 320.dp
+                        ScreenTier.STANDARD -> 420.dp
+                        ScreenTier.LARGE_TABLET -> 560.dp
+                    }
+
+                    val bodyModifier = if (pinToViewport) {
+                        Modifier
+                            .fillMaxSize()
+                            .padding(top = gap, bottom = bottomPad)
+                    } else {
                         Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(top = gap, bottom = bottomPad),
+                            .padding(top = gap, bottom = bottomPad)
+                    }
+
+                    Column(
+                        modifier = bodyModifier,
                         verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
                         if (!switchingProtocolMessage.isNullOrBlank()) {
@@ -192,51 +239,42 @@ internal fun HomeScreen(
                         AdbAuthWaitingBanner()
                         HomeMultiDeviceBar(isAnyProjectionActive = isAnyProjecting)
 
-                        val primaryCard: @Composable (Modifier) -> Unit = { cardModifier ->
-                            PrimaryCockpitCard(
-                                wired = wiredState,
-                                wireless = wireless,
-                                identityLoaded = identityLoaded,
-                                wiredOnly = wiredOnly,
-                                plugged = plugged,
-                                actions = actions,
-                                wirelessActions = wirelessActions,
-                                onShowProjection = onShowProjection,
-                                fillHeight = dualPane,
-                                wide = wide,
-                                activeExt = activeExt,
-                                extensionActions = extensionActions,
-                                applePlugged = applePlugged,
-                                autoProtocolActive = autoProtocolActive,
-                                modifier = cardModifier,
-                            )
-                        }
-                        val controlDock: @Composable (Modifier) -> Unit = { dockModifier ->
-                            CockpitControlDock(
-                                appSettings = appSettings,
-                                audioPrefs = audioPrefs,
-                                bootOn = bootOn,
-                                onToggleBoot = onToggleBoot,
-                                isSessionActive = isSessionActive,
-                                onOpenSettings = onOpenSettings,
-                                fillHeight = dualPane,
-                                narrowStrip = !dualPane && narrowBar,
-                                usbTick = usbTick,
-                                modifier = dockModifier,
-                            )
-                        }
-                        if (dualPane) {
-                            Row(
-                                Modifier.fillMaxWidth().height(paneHeight),
-                                horizontalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 20.dp),
-                            ) {
-                                primaryCard(Modifier.weight(1.6f).fillMaxHeight())
-                                controlDock(Modifier.weight(1f).fillMaxHeight())
-                            }
-                        } else {
-                            primaryCard(Modifier.fillMaxWidth())
-                            controlDock(Modifier.fillMaxWidth())
-                        }
+                        PrimaryCockpitCard(
+                            wired = wiredState,
+                            wireless = wireless,
+                            identityLoaded = identityLoaded,
+                            wiredOnly = wiredOnly,
+                            plugged = plugged,
+                            actions = actions,
+                            wirelessActions = wirelessActions,
+                            onShowProjection = onShowProjection,
+                            fillHeight = pinToViewport,
+                            wide = wide,
+                            activeExt = activeExt,
+                            extensionActions = extensionActions,
+                            applePlugged = applePlugged,
+                            autoProtocolActive = autoProtocolActive,
+                            modifier = if (pinToViewport) {
+                                Modifier.weight(1f).fillMaxWidth()
+                            } else {
+                                Modifier.fillMaxWidth().heightIn(min = minPrimaryHeight)
+                            },
+                        )
+
+                        CockpitControlDock(
+                            appSettings = appSettings,
+                            audioPrefs = audioPrefs,
+                            bootOn = bootOn,
+                            onToggleBoot = onToggleBoot,
+                            isSessionActive = isSessionActive,
+                            onOpenSettings = onOpenSettings,
+                            fillHeight = false,
+                            narrowStrip = narrowBar,
+                            usbTick = usbTick,
+                            hwExpandedOverride = hwExpanded,
+                            onHwExpandedChange = { hwExpanded = it },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
@@ -269,14 +307,32 @@ private fun HomeTopBar(
     } else {
         topStatusBadge(wired, wireless, wiredOnly)
     }
+    val scale = LocalUiScale.current
     TopBar(
         start = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm),
             ) {
                 AppMark()
-                PageTitle(stringResource(R.string.app_name))
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = UiType.brandTitle(scale),
+                        color = Palette.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!compactActions && scale.tier != ScreenTier.ULTRA_WIDE_SHORT) {
+                        Text(
+                            text = stringResource(R.string.home_brand_subtitle),
+                            style = UiType.aux(scale).copy(fontSize = scale.sp(0.92f, minSp = 10.5f, maxSp = 13.5f)),
+                            color = Palette.Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
             if (showBadge) {
                 StatusBadge(badgeText, badgeTone)
@@ -292,7 +348,7 @@ private fun HomeTopBar(
             TopBarButton(
                 text = stringResource(R.string.action_settings),
                 onClick = onOpenSettings,
-                glyph = Glyphs.Gear,
+                glyph = Glyphs.SettingsMenu,
                 iconOnly = compactActions,
             )
         },
@@ -300,30 +356,52 @@ private fun HomeTopBar(
     )
 }
 
+/** 顶栏状态胶囊的资源 ID 与色调纯映射（对齐原型 14 态胶囊色，供 JVM 单测覆盖）。 */
+internal fun resolveTopStatusBadge(
+    wired: ConnectionUiState,
+    wireless: WirelessUiState,
+    wiredOnly: Boolean,
+): Pair<Int, BadgeTone> = when {
+    wired.phase == Phase.PROJECTING || wireless.phase == WirelessPhase.PROJECTING ->
+        R.string.home_badge_projecting to BadgeTone.POSITIVE
+    wired.phase == Phase.USB_DEBUGGING_ON ||
+        wired.phase == Phase.REPLUG_REQUIRED ||
+        wired.step == io.github.dongshull.caro.connection.Step.PHONE_SWITCH_SLOW ->
+        R.string.home_badge_attention to BadgeTone.WARN
+    wireless.recoveryStatus == WirelessRecoveryStatus.RECOVERING ->
+        R.string.home_badge_recovering to BadgeTone.WARN
+    wireless.phase == WirelessPhase.WAITING_FOR_SCAN ->
+        R.string.home_badge_scanning to BadgeTone.WARN
+    wired.phase == Phase.WAITING_USB_PERMISSION ->
+        R.string.bridge_status_usb_perm to BadgeTone.WARN
+    wired.phase == Phase.CONFIRM_ON_PHONE ->
+        R.string.bridge_status_confirm_phone to BadgeTone.WARN
+    wired.phase == Phase.PAIRING ->
+        R.string.bridge_status_pairing to BadgeTone.WARN
+    wired.phase == Phase.STOPPING || wireless.phase == WirelessPhase.STOPPING ->
+        R.string.phase_stopping to BadgeTone.NEUTRAL
+    wired.phase == Phase.WAITING_FOR_PHONE ->
+        R.string.phase_waiting_for_phone to BadgeTone.NEUTRAL
+    wired.phase != Phase.IDLE || wireless.phase != WirelessPhase.IDLE ->
+        R.string.home_badge_connecting to BadgeTone.ACCENT
+    wiredOnly ->
+        R.string.home_badge_wired_only to BadgeTone.NEUTRAL
+    wireless.autoHold?.needsAction() == true ->
+        R.string.home_badge_attention to BadgeTone.WARN
+    wireless.autoHold == AutoHold.READY ->
+        R.string.home_badge_ready to BadgeTone.POSITIVE
+    else ->
+        R.string.home_badge_idle to BadgeTone.NEUTRAL
+}
+
 @Composable
 private fun topStatusBadge(
     wired: ConnectionUiState,
     wireless: WirelessUiState,
     wiredOnly: Boolean,
-): Pair<String, BadgeTone> = when {
-    wired.phase == Phase.PROJECTING || wireless.phase == WirelessPhase.PROJECTING ->
-        stringResource(R.string.home_badge_projecting) to BadgeTone.POSITIVE
-    wired.phase == Phase.USB_DEBUGGING_ON || wired.phase == Phase.REPLUG_REQUIRED ->
-        stringResource(R.string.home_badge_attention) to BadgeTone.WARN
-    wireless.recoveryStatus == WirelessRecoveryStatus.RECOVERING ->
-        stringResource(R.string.home_badge_recovering) to BadgeTone.ACCENT
-    wireless.phase == WirelessPhase.WAITING_FOR_SCAN ->
-        stringResource(R.string.home_badge_scanning) to BadgeTone.ACCENT
-    wired.phase != Phase.IDLE || wireless.phase != WirelessPhase.IDLE ->
-        stringResource(R.string.home_badge_connecting) to BadgeTone.ACCENT
-    wiredOnly ->
-        stringResource(R.string.home_badge_wired_only) to BadgeTone.NEUTRAL
-    wireless.autoHold?.needsAction() == true ->
-        stringResource(R.string.home_badge_attention) to BadgeTone.WARN
-    wireless.autoHold == AutoHold.READY ->
-        stringResource(R.string.home_badge_ready) to BadgeTone.POSITIVE
-    else ->
-        stringResource(R.string.home_badge_idle) to BadgeTone.NEUTRAL
+): Pair<String, BadgeTone> {
+    val (resId, tone) = resolveTopStatusBadge(wired, wireless, wiredOnly)
+    return stringResource(resId) to tone
 }
 
 private const val APPLE_USB_VID = 0x05AC

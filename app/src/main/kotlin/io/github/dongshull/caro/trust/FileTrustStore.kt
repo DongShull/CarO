@@ -63,54 +63,56 @@ class FileTrustStore private constructor(
 
     companion object {
         const val FILE_NAME = "trust-store.bin"
-        private const val TEMP_NAME = ".$FILE_NAME.tmp"
         private const val SET_ASIDE_PREFIX = "$FILE_NAME.bad-"
         private val sharedStores = mutableMapOf<File, WeakReference<FileTrustStore>>()
 
-        /** 有线和无线共用同一份内存状态，避免各自保留身份或读到过期的信任记录。 */
-        @Synchronized
-        fun openShared(dir: File): FileTrustStore {
-            val canonicalDir = dir.canonicalFile
-            sharedStores.entries.removeAll { it.value.get() == null }
-            return sharedStores[canonicalDir]?.get() ?: open(canonicalDir).also {
-                sharedStores[canonicalDir] = WeakReference(it)
-            }
-        }
+        /** 有线和无线共用同一份内存状态。 */
+        fun openShared(dir: File): FileTrustStore = open(dir)
 
         /**
-         * 打开 [dir] 里的信任库；目录不存在就新建，文件不存在就当空库。上次写到一半留下的临时文件直接删掉
-         * （改名之前断电，原文件没动过）。
+         * 按规范路径复用进程内的信任库；目录不存在就新建，文件不存在就当空库。
+         * 仅读取正式文件，保留其他写入留下的临时文件。
          *
          * @throws TrustStoreCorruptException 文件内容损坏或版本不认识，见 [setAside]。
          * @throws IOException 读不了（目录建不了、不是普通文件、读出错）。
          */
         @Throws(IOException::class)
+        @Synchronized
         fun open(dir: File): FileTrustStore {
-            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("建不了信任库目录 ${dir.path}")
-            File(dir, TEMP_NAME).delete()
-            val file = File(dir, FILE_NAME)
-            if (!file.exists()) return FileTrustStore(file, TrustStoreSnapshot.EMPTY)
-            if (!file.isFile) throw IOException("${file.path} 不是普通文件")
-            val snapshot = try {
-                TrustStoreCodec.decode(file.readBytes())
-            } catch (e: MalformedMessageException) {
-                throw TrustStoreCorruptException("信任库文件无法解析：${e.message}")
+            val canonicalDir = dir.canonicalFile
+            sharedStores.entries.removeAll { it.value.get() == null }
+            return sharedStores[canonicalDir]?.get() ?: run {
+                if (!canonicalDir.isDirectory && !canonicalDir.mkdirs() && !canonicalDir.isDirectory) {
+                    throw IOException("建不了信任库目录 ${canonicalDir.path}")
+                }
+                val file = File(canonicalDir, FILE_NAME)
+                val snapshot = try {
+                    when {
+                        !file.exists() -> TrustStoreSnapshot.EMPTY
+                        file.isFile -> TrustStoreCodec.decode(file.readBytes())
+                        else -> throw IOException("${file.path} 不是普通文件")
+                    }
+                } catch (e: MalformedMessageException) {
+                    throw TrustStoreCorruptException("信任库文件无法解析：${e.message}")
+                }
+                FileTrustStore(file, snapshot).also {
+                    sharedStores[canonicalDir] = WeakReference(it)
+                }
             }
-            return FileTrustStore(file, snapshot)
         }
 
         /**
          * 用户确认清除时：把损坏的信任库文件改名留存（`trust-store.bin.bad-时间`，排查用），之后 [open] 得到空库。
-         * 没有文件时返回 null。
+         * 已打开的实例会清空并禁止提交，即使没有文件可归档（返回 null）。
          */
-        @Synchronized
         @Throws(IOException::class)
+        @Synchronized
         fun setAside(dir: File, wallClockMillis: Long): File? {
             val canonicalDir = dir.canonicalFile
             val shared = sharedStores[canonicalDir]?.get() ?: return moveAside(canonicalDir, wallClockMillis)
             return synchronized(shared) {
                 val moved = moveAside(canonicalDir, wallClockMillis)
-                shared.memory = InMemoryTrustStore()
+                shared.memory = InMemoryTrustStore(TrustStoreSnapshot.EMPTY)
                 shared.cleared = true
                 sharedStores.remove(canonicalDir)
                 moved
@@ -132,22 +134,24 @@ class FileTrustStore private constructor(
          * 中途失败时目标文件保持原样，临时文件删掉。java.io 打不开目录，改名后没法再刷目录项，这一步省掉。
          */
         @Throws(IOException::class)
-        internal fun writeAtomically(target: File, bytes: ByteArray) {
+        internal fun writeAtomically(
+            target: File,
+            bytes: ByteArray,
+            rename: (File, File) -> Boolean = File::renameTo,
+        ) {
             val dir = target.absoluteFile.parentFile ?: throw IOException("没有上级目录: ${target.path}")
-            val temp = File(dir, ".${target.name}.tmp")
+            val temp = File.createTempFile(".${target.name}.tmp.", null, dir)
             try {
                 FileOutputStream(temp).use { out ->
                     out.write(bytes)
                     out.flush()
                     out.fd.sync()
                 }
-                if (!temp.renameTo(target)) {
-                    if (target.exists() && target.delete() && temp.renameTo(target)) return
+                if (!rename(temp, target)) {
                     throw IOException("把临时文件改名为 ${target.name} 失败")
                 }
-            } catch (e: IOException) {
+            } finally {
                 temp.delete()
-                throw e
             }
         }
     }

@@ -95,12 +95,13 @@ internal fun MediaKeySettingsSection() {
         }
     }
 
-    SettingsGroup(stringResource(R.string.settings_media_keys)) {
+    SettingsGroup(stringResource(R.string.settings_group_keys)) {
         SwitchRow(
             title = stringResource(R.string.settings_media_keys_enabled),
             summary = stringResource(R.string.settings_media_keys_summary),
             checked = musicEnabled,
             description = stringResource(R.string.settings_media_keys_hint),
+            iconSpec = SettingsItemSpec.MEDIA_KEYS_MUSIC,
         ) {
             musicEnabled = it
             prefs.enabled = it
@@ -111,6 +112,7 @@ internal fun MediaKeySettingsSection() {
             summary = stringResource(R.string.settings_media_keys_voice_summary),
             checked = voiceEnabled,
             description = stringResource(R.string.settings_media_keys_voice_hint),
+            iconSpec = SettingsItemSpec.MEDIA_KEYS_VOICE,
         ) {
             voiceEnabled = it
             prefs.voiceKeysEnabled = it
@@ -124,10 +126,17 @@ internal fun MediaKeySettingsSection() {
                 else -> 0
             }
             ChoiceRow(
-                title = "语音键唤醒预设",
-                options = listOf("单击", "双击", "长按", "双击长按键"),
+                title = stringResource(R.string.settings_wheel_voice_preset_title),
+                summary = stringResource(R.string.settings_wheel_voice_preset_summary),
+                options = listOf(
+                    stringResource(R.string.settings_wheel_voice_preset_single),
+                    stringResource(R.string.settings_wheel_voice_preset_double),
+                    stringResource(R.string.settings_wheel_voice_preset_long),
+                    stringResource(R.string.settings_wheel_voice_preset_double_long),
+                ),
                 selected = preset,
-                description = "选择车机语音键的唤醒手势。",
+                description = stringResource(R.string.settings_wheel_voice_preset_summary),
+                iconSpec = SettingsItemSpec.MEDIA_KEYS_VOICE_PRESET,
             ) {
                 doublePressVoice = it == 1 || it == 3
                 voiceLongOnly = it == 2 || it == 3
@@ -142,6 +151,7 @@ internal fun MediaKeySettingsSection() {
             summary = stringResource(R.string.settings_media_keys_voice_block_car_summary),
             checked = blockCarVoice,
             description = stringResource(R.string.settings_media_keys_voice_block_car_hint),
+            iconSpec = SettingsItemSpec.MEDIA_KEYS_BLOCK_CAR_VOICE,
         ) {
             blockCarVoice = it
             prefs.blockCarVoiceDuringProjection = it
@@ -152,16 +162,18 @@ internal fun MediaKeySettingsSection() {
             summary = stringResource(R.string.settings_media_keys_call_summary),
             checked = callEnabled,
             description = stringResource(R.string.settings_media_keys_call_hint),
+            iconSpec = SettingsItemSpec.MEDIA_KEYS_CALL,
         ) {
             callEnabled = it
             prefs.callKeysEnabled = it
             MediaKeys.syncPreferences(context)
         }
 
-        if (!settingsMatch(stringResource(R.string.settings_wheel_service_title), "按键 映射 学习 无障碍")) return@SettingsGroup
-
         // 可选全局方向盘物理按键无障碍服务（U7：上下结构 + FlowRow 防止窄屏挤压按钮与徽章）。
-        GroupRow(spacing = 8.dp) {
+        if (settingsMatch(
+            stringResource(R.string.settings_wheel_service_title),
+            *SettingsItemSpec.WHEEL_ACCESSIBILITY_SERVICE.searchTerms.toTypedArray(),
+        )) IconGroupRow(iconSpec = SettingsItemSpec.WHEEL_ACCESSIBILITY_SERVICE, spacing = 8.dp) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -239,7 +251,11 @@ internal fun MediaKeySettingsSection() {
         // 自定义方向盘物理按键学习与映射（HiCar 与 CarPlay 共用）。
         val customCount = bindings.size
         var confirmResetAll by remember { mutableStateOf(false) }
-        ExpandableAdvancedSection(
+        if (settingsMatch(
+            stringResource(R.string.settings_wheel_map_title),
+            stringResource(R.string.settings_wheel_map_summary),
+            *WheelAction.entries.map { it.title }.toTypedArray(),
+        )) ExpandableAdvancedSection(
             title = stringResource(R.string.settings_wheel_map_title),
             summary = stringResource(R.string.settings_wheel_map_summary),
             badge = if (customCount > 0) {
@@ -247,6 +263,7 @@ internal fun MediaKeySettingsSection() {
             } else {
                 stringResource(R.string.settings_wheel_map_badge_default) to BadgeTone.NEUTRAL
             },
+            iconSpec = SettingsItemSpec.WHEEL_KEY_MAPPING,
         ) {
             for (action in WheelAction.entries) {
                 val bound = bindings[action]

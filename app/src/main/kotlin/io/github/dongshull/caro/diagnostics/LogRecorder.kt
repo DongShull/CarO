@@ -42,6 +42,8 @@ internal object LogRecorder {
     const val PREVIOUS = "log.1.txt"
     const val CRASH = "crash.txt"
     const val MAX_FILE_BYTES = 2L * 1024 * 1024
+    const val MAX_QUEUED_LINES = BoundedLogQueue.DEFAULT_MAX_LINES
+    private const val UNEXPECTED_LOOP_BACKOFF_MS = 5_000L
 
     private val fileLock = Any()
     private val queueLock = ReentrantLock()
@@ -59,33 +61,30 @@ internal object LogRecorder {
     private var written = 0L
 
     // 以下由 queueLock 保护。
-    private var queued = ArrayList<String>()
+    private val queued = BoundedLogQueue(MAX_QUEUED_LINES)
 
     private val pid = Process.myPid()
 
-    private fun interface LiveListener {
-        fun onLine(line: String)
-    }
-
-    private val liveListeners = CopyOnWriteArrayList<LiveListener>()
+    private val liveListeners = LiveListenerHub()
 
     /**
      * 挂载设置页「实时日志」缓冲：先把排队日志落盘并回填保留的全部历史日志，再把后续每一行实时送入 [buffer]。
      * 返回解绑函数，离开诊断页时调，日常投屏和首页期间零额外开销。
      */
     fun attachLive(buffer: LiveLogBuffer, onWake: () -> Unit): () -> Unit {
-        val listener = LiveListener { line ->
+        val listener: (String) -> Unit = { line ->
             if (buffer.enqueueRaw(line)) onWake()
         }
+        val detach: () -> Unit
         synchronized(fileLock) {
             ensureWriterLocked()
             writeQueued()
             flushQuietly()
             buffer.enqueueInitial(LiveLogBuffer.readHistory(logFiles()))
-            liveListeners.add(listener)
+            detach = liveListeners.add(listener)
         }
         onWake()
-        return { liveListeners.remove(listener) }
+        return detach
     }
 
     /** 开始记（应用启动时调一次；再调不做什么）。主线程只挂内存回调并起后台线程，建目录与开文件留到后台写线程执行。 */
@@ -151,68 +150,80 @@ internal object LogRecorder {
         }
     }
 
-    /** 写文件线程：有新行就写，写完一批 flush 一次。 */
+    /** 写文件线程：有新行就写，写完一批 flush 一次；单批/单行异常隔离，严防写盘线程意外退出。 */
     private fun drainLoop() {
         while (true) {
             try {
                 queueLock.withLock {
-                    while (queued.isEmpty()) queueNotEmpty.await()
+                    while (queued.isEmpty) queueNotEmpty.await()
                 }
             } catch (e: InterruptedException) {
                 return
             }
-            synchronized(fileLock) {
-                writeQueued()
-                flushQuietly()
+            runCatching {
+                synchronized(fileLock) {
+                    writeQueued()
+                    flushQuietly()
+                }
             }
         }
     }
 
     /** 调用时持有 [fileLock]：把队列里的行整批取出来写掉，保证先排队的先写。 */
     private fun writeQueued() {
-        val batch: List<String>
-        queueLock.withLock {
-            batch = queued
-            queued = ArrayList()
+        val batch = queueLock.withLock {
+            queued.drain { dropped ->
+                markLine("日志写盘队列满（上限 ${queued.maxLines} 行），已丢弃最老 $dropped 行")
+            }
         }
-        for (line in batch) writeLine(line)
+        for (line in batch) {
+            runCatching { writeLine(line) }
+        }
     }
 
     private fun logcatLoop() {
-        saveCrashBuffer()
+        runCatching { saveCrashBuffer() }
         val backoff = LogcatBackoff()
         var tailOnly = false
         var lastLogcatLine: String? = null
         while (true) {
-            val startedAt = System.nanoTime()
-            val result = pump(tailOnly = tailOnly, lastRecordedLine = lastLogcatLine)
-            if (result.lastLine != null) lastLogcatLine = result.lastLine
-            val livedMs = (System.nanoTime() - startedAt) / 1_000_000L
-            val decision = backoff.onExited(
-                livedMillis = livedMs,
-                launchFailed = result.launchFailed,
-                unexpectedEof = result.unexpectedEof,
-                linesProduced = result.linesProduced,
-            )
-            if (decision.stopPermanently) {
-                mark("读系统日志的 logcat 连续 ${decision.attempt} 次启动失败（${result.reason}），停止读取（CarO 自己的日志照记）")
-                return
-            }
-            tailOnly = true
-            val sec = decision.delayMillis / 1000L
-            if (decision.isEnvNoise && !decision.escalateToAnomaly) {
-                // BYD aplog 轮转导致的常规 EOF 降级为 DEBUG 级，不再刷进诊断异常列表。
-                Log.d(TAG, "系统日志管道重连（${result.reason}，本次产出 ${result.linesProduced} 行），${sec} 秒后续抓")
-            } else if (decision.shouldMark) {
-                val suffix = if (decision.attempt > 1) "（第 ${decision.attempt} 次退避）" else ""
-                if (result.unexpectedEof && decision.escalateToAnomaly) {
-                    mark("读系统日志的 logcat 连续 ${backoff.consecutiveEmptyEof} 次中断且无日志产出（${result.reason}），$sec 秒后重连$suffix（CarO 自己的日志照记）")
-                } else {
-                    mark("读系统日志的 logcat 退出了（${result.reason}），$sec 秒后重连$suffix（CarO 自己的日志照记）")
+            val delayMillis = try {
+                val startedAt = System.nanoTime()
+                val result = pump(tailOnly = tailOnly, lastRecordedLine = lastLogcatLine)
+                if (result.lastLine != null) lastLogcatLine = result.lastLine
+                val livedMs = (System.nanoTime() - startedAt) / 1_000_000L
+                val decision = backoff.onExited(
+                    livedMillis = livedMs,
+                    launchFailed = result.launchFailed,
+                    unexpectedEof = result.unexpectedEof,
+                    linesProduced = result.linesProduced,
+                )
+                if (decision.stopPermanently) {
+                    mark("读系统日志的 logcat 连续 ${decision.attempt} 次启动失败（${result.reason}），停止读取（CarO 自己的日志照记）")
+                    return
                 }
+                tailOnly = true
+                val sec = decision.delayMillis / 1000L
+                if (decision.isEnvNoise && !decision.escalateToAnomaly) {
+                    // BYD aplog 轮转导致的常规 EOF 降级为 DEBUG 级，不再刷进诊断异常列表。
+                    Log.d(TAG, "系统日志管道重连（${result.reason}，本次产出 ${result.linesProduced} 行），${sec} 秒后续抓")
+                } else if (decision.shouldMark) {
+                    val suffix = if (decision.attempt > 1) "（第 ${decision.attempt} 次退避）" else ""
+                    if (result.unexpectedEof && decision.escalateToAnomaly) {
+                        mark("读系统日志的 logcat 连续 ${backoff.consecutiveEmptyEof} 次中断且无日志产出（${result.reason}），$sec 秒后重连$suffix（CarO 自己的日志照记）")
+                    } else {
+                        mark("读系统日志的 logcat 退出了（${result.reason}），$sec 秒后重连$suffix（CarO 自己的日志照记）")
+                    }
+                }
+                decision.delayMillis
+            } catch (e: InterruptedException) {
+                return
+            } catch (_: Throwable) {
+                tailOnly = true
+                UNEXPECTED_LOOP_BACKOFF_MS
             }
             try {
-                Thread.sleep(decision.delayMillis)
+                Thread.sleep(delayMillis)
             } catch (e: InterruptedException) {
                 return
             }
@@ -269,7 +280,7 @@ internal object LogRecorder {
                         false
                     }
                     synchronized(fileLock) {
-                        writeLine(line)
+                        runCatching { writeLine(line) }
                         if (!more) flushQuietly()
                     }
                 }
@@ -317,9 +328,7 @@ internal object LogRecorder {
     /** 调用时持有 [fileLock]。不 flush：由调用方按批 flush（写文件线程每批一次，读 logcat 批量一次，导出前一次）。 */
     private fun writeLine(line: String) {
         ensureWriterLocked()
-        if (liveListeners.isNotEmpty()) {
-            for (listener in liveListeners) listener.onLine(line)
-        }
+        liveListeners.dispatch(line)
         runCatching { SessionLogArchiver.onRawLine(line) }
         val w = writer ?: return
         try {
@@ -431,6 +440,67 @@ internal object LogRecorder {
             file.writeText("（$time 应用启动时读到的系统崩溃记录）\n$text\n", Charsets.UTF_8)
         } catch (e: IOException) {
             // 存不下就算了。
+        }
+    }
+}
+
+/**
+ * 有界待写日志队列（调用方持锁）：超过 [maxLines] 时丢弃最老行并累计丢弃数，
+ * 下次 [drain] 取出批次时在头部附带「已丢弃 N 行」标记，防止日志洪水拖垮进程内存。
+ */
+internal class BoundedLogQueue(val maxLines: Int = DEFAULT_MAX_LINES) {
+    init {
+        require(maxLines >= 1) { "maxLines 必须至少为 1: $maxLines" }
+    }
+
+    private val entries = ArrayDeque<String>()
+    private var dropped = 0L
+
+    val isEmpty: Boolean get() = entries.isEmpty() && dropped == 0L
+    val size: Int get() = entries.size
+    val droppedCount: Long get() = dropped
+
+    fun addAll(lines: List<String>) {
+        for (line in lines) {
+            while (entries.size >= maxLines) {
+                entries.removeFirst()
+                dropped++
+            }
+            entries.addLast(line)
+        }
+    }
+
+    fun drain(dropMarker: (Long) -> String): List<String> {
+        if (entries.isEmpty() && dropped == 0L) return emptyList()
+        val out = ArrayList<String>(entries.size + if (dropped > 0L) 1 else 0)
+        if (dropped > 0L) {
+            out.add(dropMarker(dropped))
+            dropped = 0L
+        }
+        while (entries.isNotEmpty()) {
+            out.add(entries.removeFirst())
+        }
+        return out
+    }
+
+    companion object {
+        const val DEFAULT_MAX_LINES = 8_000
+    }
+}
+
+/** 隔离异常的实时日志监听分发器：单个监听抛异常不影响其余监听，更不会杀死写盘线程。 */
+internal class LiveListenerHub {
+    private val listeners = CopyOnWriteArrayList<(String) -> Unit>()
+
+    fun add(listener: (String) -> Unit): () -> Unit {
+        listeners.add(listener)
+        return { listeners.remove(listener) }
+    }
+
+    fun dispatch(line: String) {
+        if (listeners.isEmpty()) return
+        for (listener in listeners) {
+            runCatching { listener(line) }
         }
     }
 }

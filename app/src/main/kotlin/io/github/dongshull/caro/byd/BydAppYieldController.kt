@@ -20,9 +20,9 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.GeneralSecurityException
 import java.security.KeyPair
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * 投屏认证期间自动停用车机高德与全退出路径强还原控制器（HiCar + CarPlay 双协议通用）：
@@ -46,17 +46,10 @@ internal class BydAppYieldController(context: Context) {
     private val app = context.applicationContext
     private val settings = AppSettings(app)
     private val prefs = app.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
-    private val worker = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "CarO-BydYield").apply { isDaemon = true }
-    }
-    /** 专用于应用/服务退出强还原的独立高优通道，绝不被主工作队列的停用或授权轮询阻塞。 */
-    private val exitWorker = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "CarO-BydYieldExit").apply {
-            priority = Thread.MAX_PRIORITY
-            isDaemon = false
-        }
-    }
-    private val exitRestoreInFlight = AtomicBoolean(false)
+    /** 串行保护 `disabled_by_caro` 读改写与持久化状态，避免多线程交错覆盖。 */
+    private val stateLock = Any()
+    /** 单线程优先级串行调度器：停用、恢复与退出恢复全部串行执行，且退出恢复优先于排队的普通任务。 */
+    private val executor = BydYieldSerialExecutor("CarO-BydYield")
 
     private val _status = MutableStateFlow(Status(disabledByCaro = readDisabledByCaro()))
     val status: StateFlow<Status> = _status.asStateFlow()
@@ -73,9 +66,9 @@ internal class BydAppYieldController(context: Context) {
     fun recoverOnStartup(reason: String = "应用启动") {
         val pending = readDisabledByCaro()
         if (pending.isEmpty()) return
-        worker.execute {
+        executor.executeNormal {
             val current = readDisabledByCaro()
-            if (current.isEmpty()) return@execute
+            if (current.isEmpty()) return@executeNormal
             Log.i(TAG, "检测到上次异常退出残留停用记录（${current.joinToString(",")}），触发自动恢复（$reason）")
             restorePackagesSilent(current, source = reason, ignoreBackoff = true)
         }
@@ -92,34 +85,50 @@ internal class BydAppYieldController(context: Context) {
     }
 
     fun onProjectionAuthenticated(source: String) {
-        worker.execute {
+        val capturedEpoch = executor.disableEpoch
+        executor.executeNormal {
             if (!settings.bydYieldAmapDuringProjection) {
                 val leftover = readDisabledByCaro()
                 if (leftover.isNotEmpty()) {
                     restorePackagesSilent(leftover, source = "开关已关/$source", ignoreBackoff = true)
                 }
-                return@execute
+                return@executeNormal
+            }
+            if (executor.disableEpoch != capturedEpoch) {
+                Log.i(TAG, "投屏认证避让取消（$source）：投屏已结束或应用正在退出")
+                return@executeNormal
             }
             if (!io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(app) &&
                 !BydCallPopupController.isDeviceCandidate(app)
-            ) return@execute
+            ) return@executeNormal
             val targets = BydAppYieldPolicy.sanitizePackages(settings.bydYieldPackages)
             if (targets.isEmpty()) {
                 Log.i(TAG, "投屏认证避让跳过（$source）：有效包名清单为空")
-                return@execute
+                return@executeNormal
             }
             val now = SystemClock.elapsedRealtime()
             if (BydAppYieldPolicy.shouldSkipDueToBackoff(now, nextRetryAtMs)) {
                 Log.i(TAG, "投屏认证避让跳过（$source）：本机网络 ADB 处于 30 秒退避窗口内")
-                return@execute
+                return@executeNormal
             }
             var installed = 0
             var failed = false
+            var cancelled = false
             val access = runWithAdb(ask = false) { client ->
+                if (executor.disableEpoch != capturedEpoch) {
+                    cancelled = true
+                    Log.i(TAG, "投屏认证避让取消（$source）：ADB 就绪时投屏已结束或应用正在退出")
+                    return@runWithAdb AdbSwitchResult.DONE
+                }
                 val allPackagesOut = client.shell("pm list packages")
                 val disabledPackagesOut = client.shell("pm list packages -d")
-                val recorded = readDisabledByCaro().toMutableSet()
                 for (pkg in targets) {
+                    if (executor.disableEpoch != capturedEpoch) {
+                        cancelled = true
+                        Log.i(TAG, "投屏认证避让中止（$source）：投屏已结束或应用正在退出，不再停用 $pkg")
+                        break
+                    }
+                    val recorded = readDisabledByCaro()
                     if (BydAppYieldPolicy.isPackageInPmList(allPackagesOut, pkg)) installed++
                     when (BydAppYieldPolicy.decideYieldAction(pkg, allPackagesOut, disabledPackagesOut, recorded)) {
                         BydAppYieldPolicy.YieldAction.SKIP_NOT_INSTALLED -> {
@@ -136,9 +145,8 @@ internal class BydAppYieldController(context: Context) {
                         }
                         BydAppYieldPolicy.YieldAction.DISABLE -> Unit
                     }
-                    // 预记录模式：先持久化记录再执行停用，彻底消除「停用成功但落盘前进程被杀」导致高德永久停用的窗口。
-                    recorded.add(pkg)
-                    writeDisabledByCaro(recorded)
+                    // 预记录模式：先在锁下原子持久化记录再执行停用，彻底消除「停用成功但落盘前进程被杀」导致高德永久停用的窗口。
+                    updateDisabledByCaro { it.add(pkg) }
                     val disableOut = client.shell("pm disable-user --user 0 $pkg 2>&1; echo EXIT:\$?").trim()
                     val verifyOut = client.shell("pm list packages -d $pkg")
                     val ok = BydAppYieldPolicy.isPackageInPmList(verifyOut, pkg)
@@ -146,16 +154,20 @@ internal class BydAppYieldController(context: Context) {
                         Log.i(TAG, "投屏认证停用 $pkg（$source）：成功")
                     } else {
                         failed = true
-                        recorded.remove(pkg)
-                        writeDisabledByCaro(recorded)
+                        updateDisabledByCaro { it.remove(pkg) }
                         Log.w(TAG, "投屏认证停用 $pkg（$source）：失败（${disableOut.lineSequence().firstOrNull().orEmpty()}）")
                     }
                 }
                 when {
+                    cancelled -> AdbSwitchResult.DONE
                     installed == 0 -> AdbSwitchResult.UNSUPPORTED
                     failed -> AdbSwitchResult.DENIED
                     else -> AdbSwitchResult.DONE
                 }
+            }
+            if (cancelled) {
+                refreshStatus(lastResult = null)
+                return@executeNormal
             }
             (app as? io.github.dongshull.caro.CaroApp)?.localAdbManagerIfCreated?.reportExternalResult(access, "高德避让/$source")
             if (access == AdbSwitchResult.NOT_APPROVED) {
@@ -191,16 +203,19 @@ internal class BydAppYieldController(context: Context) {
      */
     fun onProjectionEnded(source: String, anyProjectionActive: () -> Boolean) {
         (app as? io.github.dongshull.caro.CaroApp)?.localAdbManagerIfCreated?.cancelPendingAction("byd_yield_disable")
-        worker.execute {
+        if (!anyProjectionActive()) {
+            executor.invalidatePendingDisables()
+        }
+        executor.executeNormal {
             val recorded = readDisabledByCaro()
-            if (recorded.isEmpty()) return@execute
+            if (recorded.isEmpty()) return@executeNormal
             if (!settings.bydRestoreAmapOnProjectionEnd) {
                 Log.i(TAG, "投屏结束保留停用状态（$source）：用户已关闭「投屏结束时恢复高德」")
-                return@execute
+                return@executeNormal
             }
             if (anyProjectionActive()) {
                 Log.i(TAG, "投屏结束暂不恢复高德（$source）：当前仍有其他协议正在投屏")
-                return@execute
+                return@executeNormal
             }
             restorePackagesSilent(recorded, source = "投屏结束/$source", ignoreBackoff = true)
         }
@@ -208,31 +223,25 @@ internal class BydAppYieldController(context: Context) {
 
     /**
      * 应用从最近任务划掉、主界面关闭或投屏服务销毁时的强还原兜底：
-     * 走独立 [exitWorker] 高优通道与极短 ADB 超时，绝不被主工作线程排队阻塞；
-     * 通过 [exitRestoreInFlight] 防止 onTaskRemoved + onDestroy 连续叠加阻塞主线程，最多同步等 400ms 即返回。
+     * 立即令在途/排队的停用请求失效，并在同一串行执行器的高优先级通道上 fire-and-forget 派发恢复，
+     * 绝不阻塞主线程（`onDestroy`/`onTaskRemoved`）；即便进程随即被系统强杀，持久化记录会在下次启动兜底恢复。
      */
     fun onAppOrServiceExit(reason: String, anyProjectionActive: () -> Boolean) {
-        val pending = readDisabledByCaro()
-        if (pending.isEmpty()) return
         if (!settings.bydRestoreAmapOnProjectionEnd) return
         if (anyProjectionActive()) return
-        if (!exitRestoreInFlight.compareAndSet(false, true)) return
-        val future = exitWorker.submit {
-            try {
-                val current = readDisabledByCaro()
-                if (current.isEmpty() || anyProjectionActive()) return@submit
-                restorePackagesSilent(
-                    packages = current,
-                    source = "应用退出/$reason",
-                    ignoreBackoff = true,
-                    connectTimeoutMs = EXIT_CONNECT_TIMEOUT_MS,
-                    commandTimeoutMs = EXIT_COMMAND_TIMEOUT_MS,
-                )
-            } finally {
-                exitRestoreInFlight.set(false)
-            }
+        executor.invalidatePendingDisables()
+        if (readDisabledByCaro().isEmpty() && !executor.isBusyOrQueued) return
+        executor.executePriority {
+            val current = readDisabledByCaro()
+            if (current.isEmpty() || anyProjectionActive()) return@executePriority
+            restorePackagesSilent(
+                packages = current,
+                source = "应用退出/$reason",
+                ignoreBackoff = true,
+                connectTimeoutMs = EXIT_CONNECT_TIMEOUT_MS,
+                commandTimeoutMs = EXIT_COMMAND_TIMEOUT_MS,
+            )
         }
-        runCatching { future.get(EXIT_RESTORE_WAIT_MS, TimeUnit.MILLISECONDS) }
     }
 
     /**
@@ -241,7 +250,7 @@ internal class BydAppYieldController(context: Context) {
      * - 若 ADB 当前未授权，自动登记待执行任务：一旦授权通过立即自动补恢复，无需车主反复点击。
      */
     fun restoreNow(onComplete: (AdbSwitchResult, String) -> Unit = { _, _ -> }) {
-        worker.execute {
+        executor.executeNormal {
             _status.value = _status.value.copy(busy = true, lastMessage = "正在通过本机网络 ADB 检查并恢复车机高德…", lastWarn = false)
             val recordedSnapshot = readDisabledByCaro()
             val configured = BydAppYieldPolicy.sanitizePackages(settings.bydYieldPackages)
@@ -253,7 +262,7 @@ internal class BydAppYieldController(context: Context) {
                 val msg = "没有需要检查的应用"
                 _status.value = Status(busy = false, disabledByCaro = recordedSnapshot, lastResult = AdbSwitchResult.DONE, lastMessage = msg, lastWarn = false)
                 onComplete(AdbSwitchResult.DONE, msg)
-                return@execute
+                return@executeNormal
             }
             val restored = mutableListOf<String>()
             val forceRestoredExternal = mutableListOf<String>()
@@ -262,8 +271,8 @@ internal class BydAppYieldController(context: Context) {
             val access = runWithAdb(ask = true) { client ->
                 val allPackagesOut = client.shell("pm list packages")
                 val disabledPackagesOut = client.shell("pm list packages -d")
-                val recorded = readDisabledByCaro().toMutableSet()
                 for (pkg in targets) {
+                    val recorded = readDisabledByCaro()
                     val wasRecordedByCaro = pkg in recorded
                     when (
                         BydAppYieldPolicy.decideRestoreAction(
@@ -275,13 +284,13 @@ internal class BydAppYieldController(context: Context) {
                         )
                     ) {
                         BydAppYieldPolicy.RestoreAction.SKIP_NOT_INSTALLED -> {
-                            recorded.remove(pkg)
+                            updateDisabledByCaro { it.remove(pkg) }
                             skipped += "$pkg（未安装）"
                             Log.i(TAG, "手动恢复跳过 $pkg：车机未安装该应用")
                             continue
                         }
                         BydAppYieldPolicy.RestoreAction.ALREADY_ENABLED -> {
-                            recorded.remove(pkg)
+                            updateDisabledByCaro { it.remove(pkg) }
                             continue
                         }
                         BydAppYieldPolicy.RestoreAction.SKIP_NOT_DISABLED_BY_CARO -> continue
@@ -291,7 +300,7 @@ internal class BydAppYieldController(context: Context) {
                     val enabledCheck = client.shell("pm list packages -e $pkg")
                     val ok = BydAppYieldPolicy.isPackageInPmList(enabledCheck, pkg)
                     if (ok) {
-                        recorded.remove(pkg)
+                        updateDisabledByCaro { it.remove(pkg) }
                         if (wasRecordedByCaro) {
                             restored += pkg
                             Log.i(TAG, "手动恢复 $pkg：成功")
@@ -304,7 +313,6 @@ internal class BydAppYieldController(context: Context) {
                         Log.w(TAG, "手动恢复 $pkg：失败（${out.lineSequence().firstOrNull().orEmpty()}）")
                     }
                 }
-                writeDisabledByCaro(recorded)
                 if (failed.isEmpty()) AdbSwitchResult.DONE else AdbSwitchResult.FAILED
             }
             (app as? io.github.dongshull.caro.CaroApp)?.localAdbManager?.reportExternalResult(access, "手动恢复车机高德")
@@ -357,11 +365,10 @@ internal class BydAppYieldController(context: Context) {
         }
         val access = runWithAdb(ask = false, connectTimeoutMs = connectTimeoutMs, commandTimeoutMs = commandTimeoutMs) { client ->
             val allPackagesOut = client.shell("pm list packages")
-            val recorded = readDisabledByCaro().toMutableSet()
             var anyFailed = false
             for (pkg in BydAppYieldPolicy.sanitizePackages(packages)) {
                 if (!BydAppYieldPolicy.isPackageInPmList(allPackagesOut, pkg)) {
-                    recorded.remove(pkg)
+                    updateDisabledByCaro { it.remove(pkg) }
                     Log.i(TAG, "恢复跳过 $pkg（$source）：车机未安装该应用，已清理记录")
                     continue
                 }
@@ -369,14 +376,13 @@ internal class BydAppYieldController(context: Context) {
                 val enabledCheck = client.shell("pm list packages -e $pkg")
                 val ok = BydAppYieldPolicy.isPackageInPmList(enabledCheck, pkg)
                 if (ok) {
-                    recorded.remove(pkg)
+                    updateDisabledByCaro { it.remove(pkg) }
                     Log.i(TAG, "恢复 $pkg（$source）：成功")
                 } else {
                     anyFailed = true
                     Log.w(TAG, "恢复 $pkg（$source）：失败（${out.lineSequence().firstOrNull().orEmpty()}）")
                 }
             }
-            writeDisabledByCaro(recorded)
             if (anyFailed) AdbSwitchResult.FAILED else AdbSwitchResult.DONE
         }
         if (access != AdbSwitchResult.DONE) {
@@ -397,16 +403,28 @@ internal class BydAppYieldController(context: Context) {
         )
     }
 
-    private fun readDisabledByCaro(): Set<String> =
+    private fun readDisabledByCaro(): Set<String> = synchronized(stateLock) {
+        readDisabledByCaroLocked()
+    }
+
+    private fun readDisabledByCaroLocked(): Set<String> =
         prefs.getStringSet(KEY_DISABLED_BY_CARO, null)
             ?.let { BydAppYieldPolicy.sanitizePackages(it).toSet() }
             ?: emptySet()
 
-    private fun writeDisabledByCaro(packages: Set<String>) {
+    private fun writeDisabledByCaroLocked(packages: Set<String>) {
         val sanitized = BydAppYieldPolicy.sanitizePackages(packages).toSet()
         prefs.edit(commit = true) {
             if (sanitized.isEmpty()) remove(KEY_DISABLED_BY_CARO) else putStringSet(KEY_DISABLED_BY_CARO, sanitized)
         }
+    }
+
+    /** 在 [stateLock] 下原子执行 `disabled_by_caro` 的读-改-写，杜绝交错覆盖或记录丢失。 */
+    private fun updateDisabledByCaro(transform: (MutableSet<String>) -> Unit): Set<String> = synchronized(stateLock) {
+        val updated = readDisabledByCaroLocked().toMutableSet()
+        transform(updated)
+        writeDisabledByCaroLocked(updated)
+        updated.toSet()
     }
 
     private fun isPackageInstalled(pkg: String): Boolean = try {
@@ -541,7 +559,6 @@ internal class BydAppYieldController(context: Context) {
         private const val COMMAND_TIMEOUT_MS = 4_000
         private const val EXIT_CONNECT_TIMEOUT_MS = 600
         private const val EXIT_COMMAND_TIMEOUT_MS = 1_500
-        private const val EXIT_RESTORE_WAIT_MS = 400L
 
         /** 无需实例化控制器（不创建后台线程池）即可判断车机是否安装了目标避让包。 */
         fun isAnyTargetInstalled(context: Context): Boolean {
@@ -571,6 +588,77 @@ internal class BydAppYieldController(context: Context) {
                 .getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
                 .getStringSet(KEY_DISABLED_BY_CARO, null)
             return !set.isNullOrEmpty()
+        }
+    }
+}
+
+/**
+ * 比亚迪高德避让的单线程优先级串行调度器：
+ * - 所有停用、恢复与退出恢复在同一单线程串行执行，避免双线程池并发操作 `pm disable/enable` 与 `disabled_by_caro`；
+ * - 退出恢复任务走高优先级槽位（fire-and-forget，绝不阻塞主线程），优先于排队的普通任务；
+ * - 投屏结束/应用退出时递增 [disableEpoch]，令尚未开始或在途的旧停用请求立即作废，防止退出恢复后反向重停高德。
+ */
+internal class BydYieldSerialExecutor(
+    private val threadName: String = "CarO-BydYield",
+) {
+    private val queueLock = ReentrantLock()
+    private val hasWork = queueLock.newCondition()
+    private val normalQueue = ArrayDeque<Runnable>()
+    private var pendingPriorityTask: Runnable? = null
+    private var workerStarted = false
+    private var runningTask = false
+    private val disableEpochCounter = AtomicLong(0L)
+
+    val disableEpoch: Long get() = disableEpochCounter.get()
+
+    val isBusyOrQueued: Boolean
+        get() = queueLock.withLock {
+            runningTask || pendingPriorityTask != null || normalQueue.isNotEmpty()
+        }
+
+    fun invalidatePendingDisables(): Long = disableEpochCounter.incrementAndGet()
+
+    fun executeNormal(task: Runnable) {
+        queueLock.withLock {
+            normalQueue.addLast(task)
+            ensureWorkerLocked()
+            hasWork.signal()
+        }
+    }
+
+    fun executePriority(task: Runnable) {
+        queueLock.withLock {
+            pendingPriorityTask = task
+            ensureWorkerLocked()
+            hasWork.signal()
+        }
+    }
+
+    private fun ensureWorkerLocked() {
+        if (workerStarted) return
+        workerStarted = true
+        Thread({ runLoop() }, threadName).apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun runLoop() {
+        while (true) {
+            val next = queueLock.withLock {
+                runningTask = false
+                while (pendingPriorityTask == null && normalQueue.isEmpty()) {
+                    try {
+                        hasWork.await()
+                    } catch (_: InterruptedException) {
+                        return
+                    }
+                }
+                runningTask = true
+                pendingPriorityTask?.also { pendingPriorityTask = null }
+                    ?: normalQueue.removeFirst()
+            }
+            runCatching { next.run() }
         }
     }
 }

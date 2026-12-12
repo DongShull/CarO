@@ -144,12 +144,17 @@ internal fun BootStartSettingsSection(
             else -> 2
         }
         ChoiceRow(
-            title = "启动方式",
-            options = listOf("开机自启", "蓝牙唤醒静默", "全手动"),
+            title = stringResource(R.string.settings_boot_mode_title),
+            options = listOf(
+                stringResource(R.string.settings_boot_mode_auto),
+                stringResource(R.string.settings_boot_mode_bt_silent),
+                stringResource(R.string.settings_boot_mode_manual),
+            ),
             selected = mode,
-            description = "选择 CarO 何时启动。自动连接手机可单独设置。",
-            summary = if (enabled) stringResource(afterBoot) else null,
-            note = if (wireless.wiredOnly) "仅有线模式下无法使用蓝牙唤醒静默" else null,
+            description = stringResource(R.string.settings_boot_mode_desc),
+            summary = if (enabled) stringResource(afterBoot) else stringResource(R.string.settings_boot_mode_summary),
+            note = if (wireless.wiredOnly) stringResource(R.string.settings_boot_mode_wired_only_note) else null,
+            iconSpec = SettingsItemSpec.BOOT_MODE,
         ) { selected ->
             if (selected != 1 || !wireless.wiredOnly) {
                 BootStart.setEnabled(context, selected == 0)
@@ -158,9 +163,8 @@ internal fun BootStartSettingsSection(
                 wireless.syncBluetoothSilentFromPrefs()
             }
         }
+        if (wireless.bluetoothSilentMode) BluetoothSilentSettingDetails(wireless)
         SettingsFold(stringResource(R.string.settings_fold_startup)) {
-            if (wireless.bluetoothSilentMode) BluetoothSilentSettingDetails(wireless)
-            if (!settingsMatch("启动 开机 自启 后台 保活 悬浮窗 安装 通知 权限")) return@SettingsFold
             // 开机静默连接还没在车上验证过，暂时不显示（见 BootStart.SILENT_AVAILABLE）。
             if (BootStart.SILENT_AVAILABLE) SwitchRow(
                 title = stringResource(R.string.settings_boot_silent),
@@ -174,6 +178,7 @@ internal fun BootStartSettingsSection(
                     null
                 },
                 enabled = enabled,
+                iconSpec = SettingsItemSpec.BOOT_SILENT,
             ) {
                 BootStart.setSilent(context, it)
                 silent = it
@@ -216,7 +221,12 @@ internal fun BootStartSettingsSection(
             val allPermissionsReady = (!overlayRequired || overlay) &&
                 (!unknownSourcesNeeded || unknownStatus != AppUpdater.UnknownInstallStatus.MISSING)
             val permissionRows: @Composable () -> Unit = {
-                GroupRow {
+                if (settingsMatch(
+                    stringResource(R.string.settings_boot_overlay_title),
+                    stringResource(R.string.settings_boot_overlay_granted),
+                    stringResource(R.string.settings_boot_overlay_missing),
+                    stringResource(R.string.settings_boot_overlay_missing_silent),
+                )) IconGroupRow(iconSpec = SettingsItemSpec.OVERLAY_PERMISSION) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Row(
@@ -256,8 +266,13 @@ internal fun BootStartSettingsSection(
                         }
                     }
                 }
-                if (unknownSourcesNeeded) {
-                    GroupRow {
+                if (unknownSourcesNeeded && settingsMatch(
+                    stringResource(R.string.update_perm_title),
+                    stringResource(R.string.update_perm_granted_hint),
+                    stringResource(R.string.update_perm_byd_hint),
+                    stringResource(R.string.update_perm_missing_hint),
+                )) {
+                    IconGroupRow(iconSpec = SettingsItemSpec.INSTALL_UNKNOWN_PERMISSION) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Row(
@@ -297,20 +312,13 @@ internal fun BootStartSettingsSection(
                     }
                 }
                 if (bydAutostart == null) {
-                    GroupRow {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            RowHeader(
-                                stringResource(R.string.settings_boot_autostart_title),
-                                stringResource(R.string.settings_boot_autostart_note),
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            ActionButton(
-                                stringResource(R.string.settings_boot_open_app_settings),
-                                onClick = { openFirstAvailable(listOf(BootStart.appDetailsIntent(context))) },
-                            )
-                        }
-                    }
+                    ActionSettingRow(
+                        title = stringResource(R.string.settings_boot_autostart_title),
+                        summary = stringResource(R.string.settings_boot_autostart_note),
+                        actionText = stringResource(R.string.settings_boot_open_app_settings),
+                        iconSpec = SettingsItemSpec.SYSTEM_AUTOSTART,
+                        onClick = { openFirstAvailable(listOf(BootStart.appDetailsIntent(context))) },
+                    )
                 }
             }
             if (allPermissionsReady) {
@@ -332,7 +340,13 @@ internal fun BootStartSettingsSection(
 internal fun LastBootDiagnosticRow() {
     val context = LocalContext.current
     val record = remember(context) { BootStart.lastRecord(context) }
-    if (record != null) GroupRow { RowDescription(lastBootText(record)) }
+    val title = stringResource(R.string.settings_boot_last_title)
+    if (record != null && settingsMatch(title, "上次开机 开机诊断 启动记录")) {
+        IconGroupRow(iconSpec = SettingsItemSpec.DIAG_LAST_BOOT, spacing = 4.dp) {
+            RowTitle(title)
+            RowDescription(lastBootText(record))
+        }
+    }
 }
 
 @Composable
@@ -362,23 +376,24 @@ private fun lastBootText(record: BootRecord): String {
 /** 比亚迪车机的后台启动放行：说明 + 直接打开它的「选择禁止后台启动项」对话框。 */
 @Composable
 private fun BydAutostartRow(onOpen: () -> Unit) {
-    GroupRow {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            RowHeader(
-                stringResource(R.string.settings_boot_byd_title),
-                stringResource(R.string.settings_boot_byd_note),
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(12.dp))
-            ActionButton(stringResource(R.string.settings_boot_open_byd), kind = ActionKind.PRIMARY, onClick = onOpen)
-        }
-    }
+    ActionSettingRow(
+        title = stringResource(R.string.settings_boot_byd_title),
+        summary = stringResource(R.string.settings_boot_byd_note),
+        actionText = stringResource(R.string.settings_boot_open_byd),
+        iconSpec = SettingsItemSpec.BYD_AUTOSTART,
+        actionKind = ActionKind.PRIMARY,
+        onClick = onOpen,
+    )
 }
 
 /** 比亚迪 / 车机一键本地 ADB 后台保活与系统权限授权修复 + 方向盘无障碍开关快捷入口。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BydAdbRepairRow(onRepaired: () -> Unit) {
+    if (!settingsMatch(
+        stringResource(R.string.settings_boot_adb_repair_title),
+        stringResource(R.string.settings_boot_adb_repair_summary),
+    )) return
     val context = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var running by remember { mutableStateOf(false) }
@@ -434,7 +449,7 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
         CaroWheelKeyService.BindState.DISABLED -> BadgeTone.NEUTRAL
     }
 
-    GroupRow(spacing = 8.dp) {
+    IconGroupRow(iconSpec = SettingsItemSpec.BYD_ADB_REPAIR, spacing = 8.dp) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

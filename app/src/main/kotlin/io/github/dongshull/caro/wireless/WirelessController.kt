@@ -175,15 +175,17 @@ class WirelessController(
     /** 每次加一，投屏视图就清一次本地触摸状态（回控刚就绪、或发送端报告状态对不上时）。 */
     val touchResets: StateFlow<Int> = mutableTouchResets.asStateFlow()
 
+    private val foregroundLease = ForegroundLease()
+
     /** 前台服务应该在前台：有连接期间为 true。 */
-    @Volatile
-    var wantsForeground: Boolean = false
-        private set
+    val wantsForeground: Boolean get() = foregroundLease.wantsForeground
 
     /** 前台服务真的进了前台（服务自己报）。开机静默连接据此判断后台等待建立起来没有。 */
-    @Volatile
-    var serviceInForeground: Boolean = false
-        internal set
+    var serviceInForeground: Boolean
+        get() = foregroundLease.serviceInForeground
+        internal set(value) {
+            foregroundLease.serviceInForeground = value
+        }
 
     /** 有一次无线连接在进行（含等已配对的手机回连）。 */
     val isActive: Boolean get() = state.value.active
@@ -333,7 +335,7 @@ class WirelessController(
         val resolvedName = displayName?.takeIf { it.isNotBlank() }
             ?: adapter?.let { phoneName(it, address) }
             ?: "华为手机"
-        Log.i(TAG, "多手机优先级调度：主动拨号华为 HiCar（${MacText.mask(address)} / $resolvedName）")
+        Log.i(TAG, "多手机优先级调度：主动拨号华为 HiCar（${MacText.mask(address)}）")
         begin(Kind.RECONNECT, reconnect = ReconnectTarget(address, resolvedName))
     }
 
@@ -350,7 +352,12 @@ class WirelessController(
             releaseForeground()
             return@post
         }
-        if (state.value.phase == WirelessPhase.PROJECTING || current.tearingDown) return@post
+        if (state.value.phase == WirelessPhase.PROJECTING) return@post
+        if (current.tearingDown) {
+            // 正在异步收尾时标为让出，防止收尾完成后 afterAttempt 自动续开扫码/恢复重拨。
+            if (current.stopReason == null) current.stopReason = StopReason.YIELD
+            return@post
+        }
         Log.i(TAG, "$why，终止第 ${current.id} 次未投屏无线尝试（${current.kind}）")
         current.stopReason = StopReason.YIELD
         current.causes.onUserStop()
@@ -546,7 +553,9 @@ class WirelessController(
     /** 用户手动从桌面打开 CarO：立即取消尚未开始的蓝牙静默待拨与静默重拨，交由前台交互路径接管。 */
     fun onManualForegroundOpen() = post {
         cancelPendingBluetoothDial("用户手动打开 CarO，取消待执行的蓝牙静默拨号")
+        val hadPendingRetry = autoRetryPending
         cancelAutoRetry()
+        if (hadPendingRetry) refreshIdleStatus("用户手动打开 CarO")
     }
 
     /**
@@ -666,38 +675,43 @@ class WirelessController(
     }
 
     /** 前台服务起不来。自动进入的等待安静放弃，等界面回到前台再试。 */
-    fun onServiceStartFailed(message: String) = post {
-        wantsForeground = false
-        // 两次等待之间、或自动进入的等待：都是自动回连这边的，安静放弃。
-        val automatic = autoRetry != null || state.value.autoReconnect
-        cancelAutoRetry()
-        val current = attempt
-        if (current == null) {
-            if (automatic) setAutoHold(AutoHold.FOREGROUND_UNAVAILABLE) else block(WirelessNotice.StartFailed(message))
-        } else if (current.kind == Kind.AUTO) {
-            Log.w(TAG, "前台服务起不来（$message），放弃这次等待，界面回到前台时再试")
-            current.stopReason = StopReason.SERVICE_GONE
-            current.causes.onUserStop()
-            apply(WirelessSignal.StopRequested)
-            teardown(current)
-        } else {
-            current.causes.onFailure(message)
-            apply(WirelessSignal.StopRequested)
-            teardown(current)
+    fun onServiceStartFailed(message: String) {
+        val lostGen = foregroundLease.onServiceLost() ?: return
+        post {
+            if (!foregroundLease.isCurrent(lostGen)) return@post
+            // 两次等待之间、或自动进入的等待：都是自动回连这边的，安静放弃。
+            val automatic = autoRetry != null || state.value.autoReconnect
+            cancelAutoRetry()
+            val current = attempt
+            if (current == null) {
+                if (automatic) setAutoHold(AutoHold.FOREGROUND_UNAVAILABLE) else block(WirelessNotice.StartFailed(message))
+            } else if (current.kind == Kind.AUTO) {
+                Log.w(TAG, "前台服务起不来（$message），放弃这次等待，界面回到前台时再试")
+                current.stopReason = StopReason.SERVICE_GONE
+                current.causes.onUserStop()
+                apply(WirelessSignal.StopRequested)
+                teardown(current)
+            } else {
+                current.causes.onFailure(message)
+                apply(WirelessSignal.StopRequested)
+                teardown(current)
+            }
         }
     }
 
     /** 前台服务不是自己要退出、却被销毁了：没有保活，停掉连接（自动回连等界面回到前台再试）。 */
-    fun onServiceDestroyed() = post {
-        if (!wantsForeground) return@post
-        Log.w(TAG, "前台服务被系统结束，停止无线连接")
-        wantsForeground = false
-        cancelAutoRetry()
-        val current = attempt ?: return@post
-        apply(WirelessSignal.StopRequested)
-        current.stopReason = StopReason.SERVICE_GONE
-        current.causes.onUserStop()
-        teardown(current)
+    fun onServiceDestroyed() {
+        val lostGen = foregroundLease.onServiceLost() ?: return
+        post {
+            if (!foregroundLease.isCurrent(lostGen)) return@post
+            Log.w(TAG, "前台服务被系统结束，停止无线连接")
+            cancelAutoRetry()
+            val current = attempt ?: return@post
+            apply(WirelessSignal.StopRequested)
+            current.stopReason = StopReason.SERVICE_GONE
+            current.causes.onUserStop()
+            teardown(current)
+        }
     }
 
     // ---------------------------------------------------------------- 开始
@@ -1077,7 +1091,9 @@ class WirelessController(
         val key = address.trim().uppercase()
         if (silentRetriedAddress.equals(key, ignoreCase = true)) {
             silentRetriedAddress = null
+            val hadPendingRetry = autoRetryPending
             cancelAutoRetry()
+            if (hadPendingRetry) refreshIdleStatus("静默重拨目标手机蓝牙已断开")
         }
         if (pendingBluetoothDial?.address.equals(key, ignoreCase = true)) {
             cancelPendingBluetoothDial("手机蓝牙在稳定等待期内断开（${MacText.mask(key)}），取消待拨，不占冷却")
@@ -1562,6 +1578,7 @@ class WirelessController(
         var tearingDown = false
         @Volatile
         var finished = false
+        var teardownWatchdog: Runnable? = null
 
         /** 手机经蓝牙连上过。 */
         var phoneSeen = false
@@ -1720,9 +1737,9 @@ class WirelessController(
     }
 
     private fun prepareDecoder(current: Attempt, video: VideoParameters) {
-        val decoder = synchronized(current.decoderLock) {
+        synchronized(current.decoderLock) {
             if (current.tearingDown) return
-            current.videoDecoder ?: VideoDecoder(
+            val decoder = current.videoDecoder ?: VideoDecoder(
                 DecoderListener(current.id),
                 current.videoOptions,
             ).also {
@@ -1730,9 +1747,9 @@ class WirelessController(
                 current.sink.target = it
                 mutableDecoder.value = it
             }
+            decoder.prepare(video.width, video.height, video.fps)
         }
-        current.audio.onVideoActive(true)
-        decoder.prepare(video.width, video.height, video.fps)
+        if (!current.tearingDown) current.audio.onVideoActive(true)
     }
 
     private inner class DecoderListener(private val attemptId: Int) : VideoDecoder.Listener {
@@ -1838,45 +1855,66 @@ class WirelessController(
         }
     }
 
-    /** 按顺序收尾，见类注释。可重复调用。 */
+    /** 按顺序收尾，见类注释。可重复调用；调度线程上绝不阻塞等待协议线程退出，超时由看门狗强制兜底。 */
     private fun teardown(current: Attempt) {
-        if (current.tearingDown) return
-        current.tearingDown = true
-        current.inputReady = false
-        MediaKeys.gone(current.keys)
-        // 0. 先停广播并立即解绑并行关闭解码器，避免干等协议收尾才释放解码器拖慢重连首帧。
-        current.beacon?.stop("连接收尾")
         val decoder = synchronized(current.decoderLock) {
+            if (current.tearingDown) return
+            current.tearingDown = true
             current.sink.target = null
             mutableDecoder.value = null
             current.videoDecoder.also { current.videoDecoder = null }
         }
-        val decoderCloseThread = decoder?.let { d ->
+        current.inputReady = false
+        MediaKeys.gone(current.keys)
+        // 0. 同步只做非阻塞收尾（停广播、摘解码器并异步释放），避免阻塞 CarO-Wireless 调度线程饿死广播与多设备切换。
+        current.beacon?.stop("连接收尾")
+        decoder?.let { d ->
             Thread({ runCatching { d.close() } }, "CarO-WDecoderClose-${current.id}").apply {
                 isDaemon = true
                 start()
             }
         }
-        // 1. 协议层：会话按顺序收尾（TEARDOWN、关蓝牙、拆 WiFi 网络）；已经结束时立即返回，否则最多阻塞几秒。
-        current.runner.close()
-        // 2. 声音、麦克风与兜底解码器关闭。
-        current.audio.close()
-        current.mic.close()
+        // 1. 非阻塞通知协议线程按协议收尾（TEARDOWN、关蓝牙、拆 WiFi 网络）；结束回调 onRunnerTerminated 再完成资源释放。
+        current.runner.stop()
+        if (!current.runner.isTerminated && current.teardownWatchdog == null) {
+            val watchdog = Runnable {
+                if (current.finished) return@Runnable
+                Log.w(TAG, "第 ${current.id} 次无线连接收尾超过 ${TEARDOWN_WATCHDOG_MS / 1000} 秒未结束，强制清理平台资源并收尾")
+                current.causes.onFailure("连接收尾超时")
+                Thread({ runCatching { current.runner.close() } }, "CarO-WRunnerForceClose-${current.id}").apply {
+                    isDaemon = true
+                    start()
+                }
+                maybeFinish(current, force = true)
+                syncHotspotStandby()
+            }
+            current.teardownWatchdog = watchdog
+            handler.postDelayed(watchdog, TEARDOWN_WATCHDOG_MS)
+        }
+        maybeFinish(current)
+    }
+
+    private fun maybeFinish(current: Attempt, force: Boolean = false) {
+        if (current.finished || !current.tearingDown) return
+        if (!force && !current.runner.isTerminated) return
+        current.finished = true
+        current.teardownWatchdog?.let(handler::removeCallbacks)
+        current.teardownWatchdog = null
+        // 2. 执行器已终止（或看门狗强退）后关闭音频、麦克风、兜底解码器与平台资源。
         val lateDecoder = synchronized(current.decoderLock) {
             current.sink.target = null
             mutableDecoder.value = null
             current.videoDecoder.also { current.videoDecoder = null }
         }
-        lateDecoder?.close()
-        decoderCloseThread?.let { runCatching { it.join(1_500L) } }
-        // 3. 平台资源兜底：正常收尾时会话已经逐个关过，这里什么都不剩；执行器意外退出时靠这一步撤掉服务记录、拆 WiFi 网络。
-        current.executor.closeAll()
-        maybeFinish(current)
-    }
-
-    private fun maybeFinish(current: Attempt) {
-        if (current.finished || !current.tearingDown || !current.runner.isTerminated) return
-        current.finished = true
+        lateDecoder?.let { d ->
+            Thread({ runCatching { d.close() } }, "CarO-WDecoderCloseLate-${current.id}").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        runCatching { current.audio.close() }.onFailure { Log.w(TAG, "[${current.id}] 关闭音频失败：${it.message}") }
+        runCatching { current.mic.close() }.onFailure { Log.w(TAG, "[${current.id}] 关闭麦克风失败：${it.message}") }
+        runCatching { current.executor.closeAll() }.onFailure { Log.w(TAG, "[${current.id}] 兜底关闭平台资源失败：${it.message}") }
         CarBluetoothMusicDrop.stop(app, owner = current)
         caroApp?.bydClusterSongIfCreated?.clear()
         caroApp?.scanPauseIfCreated?.sessionEnded(current.id)
@@ -1954,8 +1992,9 @@ class WirelessController(
             !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()
         ) {
             val retryAddr = current.phoneAddress!!
-            silentRetriedAddress = retryAddr
-            scheduleSilentRetry(retryAddr)
+            if (scheduleSilentRetry(retryAddr)) {
+                silentRetriedAddress = retryAddr
+            }
         }
         refreshIdleStatus("上一次连接结束")
     }
@@ -1983,6 +2022,7 @@ class WirelessController(
         if (!allowed()) return false
 
         cancelAutoRetry()
+        if (!requestForeground()) return false
         val number = if (previous.projected) 1 else previous.recoveryAttempt + 1
         if (number == 1 && hotspotStandby && !previous.directGroup && previous.carHotspot == null) {
             val holdMs = 15_000L
@@ -2020,12 +2060,23 @@ class WirelessController(
     }
 
     /** 蓝牙触发静默连接首次失败后（非用户停止），遵守全局冷却 65 秒后执行单次后台自动重拨。 */
-    private fun scheduleSilentRetry(address: String) {
+    private fun scheduleSilentRetry(address: String): Boolean {
         cancelAutoRetry()
+        if (!requestForeground()) {
+            Log.w(TAG, "蓝牙触发静默运行无法保持前台服务，放弃单次自动重拨（${MacText.mask(address)}）")
+            setAutoHold(AutoHold.FOREGROUND_UNAVAILABLE)
+            return false
+        }
+        autoRetryPending = true
         Log.i(TAG, "蓝牙触发静默运行首拨未成，${SILENT_RETRY_DELAY_MS / 1000} 秒后执行单次自动重拨（${MacText.mask(address)}）")
         val retry = Runnable {
             autoRetry = null
-            if (attempt != null || wiredActive() || otherProtocolActive() || phoneOnCable()) return@Runnable
+            autoRetryPending = false
+            if (attempt != null || wiredActive() || otherProtocolActive() || phoneOnCable()) {
+                refreshIdleStatus("蓝牙静默自动重拨跳过")
+                notifyHost()
+                return@Runnable
+            }
             val decision = BluetoothSilentPolicy.evaluateTrigger(
                 silentEnabled = wirelessPrefs.bluetoothSilentMode,
                 bootStartEnabled = BootStart.isEnabled(app),
@@ -2035,39 +2086,47 @@ class WirelessController(
             )
             if (decision != BluetoothSilentPolicy.TriggerDecision.RUN_SILENT) {
                 Log.i(TAG, "蓝牙静默自动重拨取消：当前条件变为 $decision")
+                refreshIdleStatus("蓝牙静默自动重拨取消")
+                notifyHost()
                 return@Runnable
             }
             val connected = BluetoothStatus.adapter(app)?.let { phoneConnected(it, address) }
             if (connected == false) {
                 Log.i(TAG, "蓝牙静默自动重拨取消：手机蓝牙已断开（${MacText.mask(address)}）")
+                refreshIdleStatus("蓝牙静默自动重拨取消")
+                notifyHost()
                 return@Runnable
             }
             beginReconnect(address, "蓝牙静默失败后单次自动重拨", preemptWired = true, silentBackground = true)
+            if (attempt == null) {
+                refreshIdleStatus("蓝牙静默自动重拨未启动")
+            }
+            syncHotspotStandby()
+            notifyHost()
         }
         autoRetry = retry
         handler.postDelayed(retry, SILENT_RETRY_DELAY_MS)
+        notifyHost()
+        return true
     }
 
     // ---------------------------------------------------------------- 前台服务
 
     private fun requestForeground(): Boolean {
-        if (wantsForeground) return true
-        wantsForeground = true
+        val generation = foregroundLease.acquire() ?: return true
         return try {
             ContextCompat.startForegroundService(app, Intent(app, WirelessService::class.java))
             true
         } catch (e: RuntimeException) {
             // 例如安卓 12 起应用在后台时不能起前台服务。
             Log.e(TAG, "起不了前台服务", e)
-            wantsForeground = false
+            foregroundLease.rollback(generation)
             false
         }
     }
 
     private fun releaseForeground() {
-        if (!wantsForeground) return
-        wantsForeground = false
-        notifyHost()
+        if (foregroundLease.release()) notifyHost()
     }
 
     private fun notifyHost() {
@@ -2147,6 +2206,9 @@ class WirelessController(
 
         /** ACL_CONNECTED 广播 goAsync() 句柄的最长持有上限（严守系统 10 秒 BroadcastReceiver ANR 边界）。 */
         const val BROADCAST_HOLD_LIMIT_MS = 7_500L
+
+        /** 异步收尾看门狗上限：协议线程超时未退出时强制释放平台资源并收尾 attempt，避免久占前台服务与锁。 */
+        const val TEARDOWN_WATCHDOG_MS = 8_000L
 
         /** 蓝牙静默冷启动等待系统绑定无障碍服务的轮询步长与最大次数（16 × 500ms = 8 秒）。 */
         const val SILENT_A11Y_WAIT_POLL_MS = 500L

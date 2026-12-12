@@ -47,8 +47,8 @@ internal object DiagnosticsLogPipeline {
         fun formatted(redact: Boolean): String = if (redact) redactedFormatted else rawFormatted
 
         /** 用于时间段自动落盘文件的行格式：仅真实应用异常行加注【异常】/【严重异常】标签便于快速检索。 */
-        fun archivedLine(redact: Boolean): String {
-            val base = formatted(redact)
+        fun archivedLine(): String {
+            val base = redactedFormatted
             if (anomalyCategory != AnomalyCategory.APP) return base
             return when (anomaly) {
                 AnomalyLevel.ERROR -> "【严重异常】$base"

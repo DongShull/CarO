@@ -441,6 +441,66 @@ class UserSpaceStackTest {
         assertTrue(transportChecksumValid(packet, udpOffset, 6), "UDP 校验和应正确")
     }
 
+    private fun udpPacket(sourcePort: Int, destinationPort: Int, payload: ByteArray): ByteArray {
+        val udpLength = 8 + payload.size
+        val packet = ByteArray(Ipv4.MIN_HEADER_LENGTH + udpLength)
+        packet[0] = 0x45
+        packet.putU16be(2, packet.size)
+        packet[9] = Ipv4.PROTOCOL_UDP.toByte()
+        packet[8] = 64
+        System.arraycopy(phoneIpBytes, 0, packet, 12, 4)
+        System.arraycopy(carIp, 0, packet, 16, 4)
+        packet.putU16be(10, InternetChecksum.compute(packet, 0, 20))
+        val udpOffset = Ipv4.MIN_HEADER_LENGTH
+        packet.putU16be(udpOffset, sourcePort)
+        packet.putU16be(udpOffset + 2, destinationPort)
+        packet.putU16be(udpOffset + 4, udpLength)
+        System.arraycopy(payload, 0, packet, udpOffset + 8, payload.size)
+        packet.putU16be(udpOffset + 6, InternetChecksum.transport(packet, 0))
+        return packet
+    }
+
+    @Test
+    fun `解绑 UDP 端口后不再接收数据报并清理暂存包`() {
+        val stack = newStack()
+        stack.bindUdp(9000)
+        stack.bindUdp(9001)
+
+        // 先各收一包但不取走，再解绑 9000：9000 的暂存包应被清除，9001 保留。
+        val p9000 = udpPacket(55000, 9000, byteArrayOf(1, 2))
+        val p9001 = udpPacket(55001, 9001, byteArrayOf(3, 4))
+        stack.onIpv4Packet(p9000, 0, p9000.size, 0)
+        stack.onIpv4Packet(p9001, 0, p9001.size, 0)
+
+        stack.unbindUdp(9000)
+        val firstBatch = stack.takeDatagrams()
+        assertEquals(1, firstBatch.size)
+        assertEquals(9001, firstBatch[0].destinationPort)
+
+        // 解绑后继续向 9000 发残留包，协议栈应直接丢弃不再入队。
+        stack.onIpv4Packet(p9000, 0, p9000.size, 10)
+        assertTrue(stack.takeDatagrams().isEmpty(), "已解绑端口的残留数据报不应再入队")
+
+        stack.unbindUdp(9001)
+        assertEquals(0, stack.boundUdpPort())
+    }
+
+    @Test
+    fun `解绑后的临时 UDP 端口在回绕后可重新分配`() {
+        val stack = newStack()
+        val first = stack.bindUdp(0)
+        stack.unbindUdp(first)
+
+        // 49152..65535 共 16384 个临时端口，逐个绑定再解绑一圈后应能再次分配到 first。
+        var reusedFirst = false
+        repeat(16384) {
+            val port = stack.bindUdp(0)
+            if (port == first) reusedFirst = true
+            stack.unbindUdp(port)
+        }
+        assertTrue(reusedFirst, "解绑后的临时端口应在回绕后可被回收复用")
+    }
+
     // ---------------------------------------------------------------- 异常
 
     @Test

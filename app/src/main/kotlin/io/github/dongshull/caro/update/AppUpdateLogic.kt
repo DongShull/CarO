@@ -129,8 +129,13 @@ internal object AppUpdateLogic {
     fun giteeRawUrl(fileName: String, rawBase: String = GITEE_RAW_BASE): String =
         "${rawBase.trimEnd('/')}/${fileName.trimStart('/')}"
 
-    /** 判断 [remote] 是否严格高于本地 [currentVersionName]。 */
-    fun isUpdateAvailable(currentVersionName: String, remote: ReleaseInfo): Boolean {
+    /** 判断 [remote] 是否严格高于本地 [currentVersionName]；默认忽略预发布测试版，除非显式开启 [includePrereleases]。 */
+    fun isUpdateAvailable(
+        currentVersionName: String,
+        remote: ReleaseInfo,
+        includePrereleases: Boolean = false,
+    ): Boolean {
+        if (remote.prerelease && !includePrereleases) return false
         val current = SemanticVersion.parse(currentVersionName) ?: return false
         return remote.version > current
     }
@@ -174,33 +179,30 @@ internal object AppUpdateLogic {
     }
 
     /**
-     * 检查更新三级候选链路：
-     * 1. GitHub 原始 API / Atom；
-     * 2. https://ghfast.top 代理（优先 Atom，其次 API）；
-     * 3. Gitee 国内纯安装包镜像 `latest.json` 兜底。
+     * 检查更新走 GitHub API / Atom 直连，Gitee 镜像的 `latest.json` 兜底。
      */
     fun checkCandidates(
-        proxyBase: String = PROXY_BASE,
         giteeManifestUrl: String = GITEE_MANIFEST_URL,
         releasesApiUrl: String = RELEASES_API_URL,
         releasesAtomUrl: String = RELEASES_ATOM_URL,
     ): List<CheckCandidate> = listOf(
         CheckCandidate(DownloadRoute.DIRECT, releasesApiUrl, CheckFormat.JSON_API),
         CheckCandidate(DownloadRoute.DIRECT, releasesAtomUrl, CheckFormat.ATOM_FEED),
-        CheckCandidate(DownloadRoute.PROXY, proxiedUrl(releasesAtomUrl, proxyBase), CheckFormat.ATOM_FEED),
-        CheckCandidate(DownloadRoute.PROXY, proxiedUrl(releasesApiUrl, proxyBase), CheckFormat.JSON_API),
         CheckCandidate(DownloadRoute.GITEE, giteeManifestUrl, CheckFormat.GITEE_MANIFEST),
     )
 
     fun checkCandidates(config: ChannelConfig): List<CheckCandidate> = checkCandidates(
-        proxyBase = config.proxyBase,
         giteeManifestUrl = config.giteeManifestUrl,
         releasesApiUrl = config.releasesApiUrl,
         releasesAtomUrl = config.releasesAtomUrl,
     )
 
-    /** 解析 Gitee 镜像仓库 `latest.json` 清单，补齐 GitHub 直链、Gitee 兜底直链与内嵌 SHA-256。 */
-    fun parseGiteeManifestJson(jsonText: String, config: ChannelConfig = ChannelConfig()): ReleaseInfo? {
+    /** 解析 Gitee 镜像仓库 `latest.json` 清单，默认跳过预发布测试版，补齐 GitHub 直链、Gitee 兜底直链与内嵌 SHA-256。 */
+    fun parseGiteeManifestJson(
+        jsonText: String,
+        config: ChannelConfig = ChannelConfig(),
+        includePrereleases: Boolean = false,
+    ): ReleaseInfo? {
         val obj = try {
             Json.parseToJsonElement(jsonText).jsonObject
         } catch (_: Exception) {
@@ -210,6 +212,8 @@ internal object AppUpdateLogic {
             ?: obj["tagName"]?.jsonPrimitive?.contentOrNull?.trim()
             ?: return null
         val version = SemanticVersion.parse(rawVersion) ?: return null
+        val prerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull ?: (version.patch > 0)
+        if (prerelease && !includePrereleases) return null
         val tag = obj["tagName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: "v$version"
         val rawApkName = obj["apkName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
             ?: "CarO-$version.apk"
@@ -221,7 +225,6 @@ internal object AppUpdateLogic {
             ?: "${config.releasesPageUrl}/tag/$tag"
         val sha = obj["sha256"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()
             ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
-        val prerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull ?: (version.patch > 0)
         val baseGithub = "https://github.com/${config.repoOwner}/${config.repoName}/releases/download/$tag"
         return ReleaseInfo(
             version = version,
@@ -240,8 +243,12 @@ internal object AppUpdateLogic {
         )
     }
 
-    /** 解析 GitHub Releases API JSON 数组，跳过 draft，选出带正式签名 APK 且版本号最高的一条。 */
-    fun parseLatestReleaseJson(jsonText: String, config: ChannelConfig = ChannelConfig()): ReleaseInfo? {
+    /** 解析 GitHub Releases API JSON 数组，跳过 draft 与（默认）prerelease，选出带正式签名 APK 且版本号最高的一条。 */
+    fun parseLatestReleaseJson(
+        jsonText: String,
+        config: ChannelConfig = ChannelConfig(),
+        includePrereleases: Boolean = false,
+    ): ReleaseInfo? {
         val array: JsonArray = try {
             Json.parseToJsonElement(jsonText).jsonArray
         } catch (_: Exception) {
@@ -251,6 +258,8 @@ internal object AppUpdateLogic {
         for (element in array) {
             val obj = element as? JsonObject ?: continue
             if (obj["draft"]?.jsonPrimitive?.booleanOrNull == true) continue
+            val prerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull == true
+            if (prerelease && !includePrereleases) continue
             val tag = obj["tag_name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val version = SemanticVersion.parse(tag) ?: continue
             val assets = (obj["assets"] as? JsonArray) ?: continue
@@ -284,7 +293,6 @@ internal object AppUpdateLogic {
             val htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
                 ?: "${config.releasesPageUrl}/tag/$tag"
             val body = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val prerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull == true
 
             val candidate = ReleaseInfo(
                 version = version,
@@ -306,10 +314,14 @@ internal object AppUpdateLogic {
     }
 
     /**
-     * 解析 GitHub `releases.atom` XML（当 api.github.com 直连不可达且经代理回退时使用）。
+     * 解析 GitHub `releases.atom` XML（当 api.github.com 直连不可达时使用），默认跳过预发布测试版（patch > 0）。
      * 按仓库固定发布规范拼接正式签名包 `CarO-<version>.apk` 与 `checksums.txt` 下载地址，并提取更新日志。
      */
-    fun parseLatestReleaseAtom(atomXml: String, config: ChannelConfig = ChannelConfig()): ReleaseInfo? {
+    fun parseLatestReleaseAtom(
+        atomXml: String,
+        config: ChannelConfig = ChannelConfig(),
+        includePrereleases: Boolean = false,
+    ): ReleaseInfo? {
         val entryRegex = Regex("""<entry>([\s\S]*?)</entry>""")
         val linkTagRegex = Regex("""/releases/tag/([^"'<\s]+)""")
         val titleRegex = Regex("""<title[^>]*>(.*?)</title>""")
@@ -320,6 +332,8 @@ internal object AppUpdateLogic {
             val block = match.groupValues[1]
             val tag = linkTagRegex.find(block)?.groupValues?.get(1)?.trim() ?: continue
             val version = SemanticVersion.parse(tag) ?: continue
+            val prerelease = version.patch > 0
+            if (prerelease && !includePrereleases) continue
             val rawTitle = titleRegex.find(block)?.groupValues?.get(1)?.trim().orEmpty()
             val title = decodeXmlEntities(rawTitle).ifEmpty { "CarO $version" }
             val rawContent = contentRegex.find(block)?.groupValues?.get(1).orEmpty()
@@ -337,7 +351,7 @@ internal object AppUpdateLogic {
                 apkUrl = "$baseDownload/$apkName",
                 apkSizeBytes = 0L,
                 checksumUrl = "$baseDownload/checksums.txt",
-                prerelease = version.patch > 0,
+                prerelease = prerelease,
                 giteeApkUrl = giteeRawUrl(apkName, config.giteeRawBase),
             )
             if (best == null || candidate.version > best.version) best = candidate
