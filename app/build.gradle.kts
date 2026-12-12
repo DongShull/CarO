@@ -86,11 +86,6 @@ val betaCoexist: Boolean = (
     ?: false
 
 // 更新通道动态参数（代理站失效或换镜像仓库时，无需改代码，在 GitHub Actions 网页/Variables 改配置重打即可）。
-val updateRepo: String = (
-    providers.gradleProperty("caro.updateRepo").orNull
-        ?: providers.environmentVariable("CARO_UPDATE_REPO").orNull
-    )?.trim()?.takeIf { it.isNotEmpty() } ?: "DongShull/CarO"
-
 val giteeMirrorOwner: String = (
     providers.gradleProperty("caro.giteeOwner").orNull
         ?: providers.environmentVariable("GITEE_OWNER").orNull
@@ -194,7 +189,6 @@ android {
         versionName = overrideVersionName ?: "0.3.0"
         buildConfigField("boolean", "INCLUDE_UPDATER", includeUpdater.toString())
         buildConfigField("boolean", "BETA_COEXIST", betaCoexist.toString())
-        buildConfigField("String", "UPDATE_REPO", "\"${escapeBuildConfigString(updateRepo)}\"")
         buildConfigField("boolean", "REPORT_ENABLED", diagnosticsEnabled.toString())
         buildConfigField("String", "REPORT_TOKEN", "\"${escapeBuildConfigString(if (diagnosticsEnabled) diagnosticsToken else "")}\"")
         buildConfigField("String", "REPORT_OWNER", "\"$diagnosticsOwner\"")

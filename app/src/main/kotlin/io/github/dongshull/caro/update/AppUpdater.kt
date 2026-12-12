@@ -108,7 +108,6 @@ internal object AppUpdater {
     private val trustedUpdateHosts = setOf("gitee.com", "raw.giteeusercontent.com")
 
     private val channelConfig: AppUpdateLogic.ChannelConfig = AppUpdateLogic.parseChannelConfig(
-        repo = BuildConfig.UPDATE_REPO,
         giteeOwner = BuildConfig.GITEE_MIRROR_OWNER,
         giteeRepo = BuildConfig.GITEE_MIRROR_REPO,
     )

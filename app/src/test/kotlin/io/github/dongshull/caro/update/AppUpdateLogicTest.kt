@@ -115,21 +115,16 @@ class AppUpdateLogicTest {
     @Test
     fun parseChannelConfigSupportsOverridesAndSafeDefaults() {
         val custom = AppUpdateLogic.parseChannelConfig(
-            repo = "MyOrg/MyCarO",
             giteeOwner = "MyGitee",
             giteeRepo = "my-releases",
         )
-        assertEquals("MyOrg", custom.repoOwner)
-        assertEquals("MyCarO", custom.repoName)
         assertEquals("https://gitee.com/MyGitee/my-releases/raw/main/latest.json", custom.giteeManifestUrl)
         val channels = AppUpdateLogic.MirrorChannel.entries.map { AppUpdateLogic.manifestUrl(custom, it) }
         assertEquals(
             listOf("main", "beta", "beta-coexist").map { "https://gitee.com/MyGitee/my-releases/raw/$it/latest.json" },
             channels,
         )
-        val fallback = AppUpdateLogic.parseChannelConfig(repo = "invalid-repo", giteeOwner = "", giteeRepo = "bad/name")
-        assertEquals(AppUpdateLogic.REPO_OWNER, fallback.repoOwner)
-        assertEquals(AppUpdateLogic.REPO_NAME, fallback.repoName)
+        val fallback = AppUpdateLogic.parseChannelConfig(giteeOwner = "", giteeRepo = "bad/name")
         assertEquals(AppUpdateLogic.GITEE_OWNER, fallback.giteeOwner)
         assertEquals(AppUpdateLogic.GITEE_REPO, fallback.giteeRepo)
     }

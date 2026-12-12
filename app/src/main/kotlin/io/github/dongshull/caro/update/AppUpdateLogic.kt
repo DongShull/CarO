@@ -14,9 +14,6 @@ import kotlinx.serialization.json.longOrNull
  * - 支持 Gitee 清单字段解析与 SHA-256 完整性校验。
  */
 internal object AppUpdateLogic {
-    const val REPO_OWNER = "DongShull"
-    const val REPO_NAME = "CarO"
-    const val RELEASES_PAGE_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
 
     const val GITEE_OWNER = "DongShul"
     const val GITEE_REPO = "openhc-releases"
@@ -27,14 +24,9 @@ internal object AppUpdateLogic {
 
     /** 可通过 Gradle / GitHub Actions 动态注入的更新通道配置（代理站失效或换镜像仓库时无需改代码）。 */
     data class ChannelConfig(
-        val repoOwner: String = REPO_OWNER,
-        val repoName: String = REPO_NAME,
         val giteeOwner: String = GITEE_OWNER,
         val giteeRepo: String = GITEE_REPO,
     ) {
-        val releasesPageUrl: String get() = "https://github.com/$repoOwner/$repoName/releases"
-        val releasesApiUrl: String get() = "https://api.github.com/repos/$repoOwner/$repoName/releases?per_page=10"
-        val releasesAtomUrl: String get() = "https://github.com/$repoOwner/$repoName/releases.atom"
         val giteePageUrl: String get() = "https://gitee.com/$giteeOwner/$giteeRepo"
         val giteeRawBase: String get() = "https://gitee.com/$giteeOwner/$giteeRepo/raw/main"
         val giteeManifestUrl: String get() = "$giteeRawBase/latest.json"
@@ -43,18 +35,12 @@ internal object AppUpdateLogic {
 
     /** 解析编译期传入的更新通道参数，非法或留空时安全回退到默认地址。 */
     fun parseChannelConfig(
-        repo: String?,
         giteeOwner: String?,
         giteeRepo: String?,
     ): ChannelConfig {
-        val repoParts = repo?.trim().orEmpty().split('/').map { it.trim() }.filter { it.isNotEmpty() }
-        val owner = repoParts.getOrNull(0)?.takeIf { repoParts.size == 2 } ?: REPO_OWNER
-        val name = repoParts.getOrNull(1)?.takeIf { repoParts.size == 2 } ?: REPO_NAME
         val gOwner = giteeOwner?.trim()?.takeIf { it.isNotEmpty() && !it.contains('/') } ?: GITEE_OWNER
         val gRepo = giteeRepo?.trim()?.takeIf { it.isNotEmpty() && !it.contains('/') } ?: GITEE_REPO
         return ChannelConfig(
-            repoOwner = owner,
-            repoName = name,
             giteeOwner = gOwner,
             giteeRepo = gRepo,
         )
@@ -153,10 +139,9 @@ internal object AppUpdateLogic {
         val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: "CarO $version"
         val notes = summarizeReleaseNotes(obj["notes"]?.jsonPrimitive?.contentOrNull.orEmpty())
         val htmlUrl = obj["githubHtmlUrl"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "${config.releasesPageUrl}/tag/$tag"
+            ?: "${config.giteePageUrl}/tag/$tag"
         val sha = obj["sha256"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()
             ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
-        val baseGithub = "https://github.com/${config.repoOwner}/${config.repoName}/releases/download/$tag"
         return ReleaseInfo(
             version = version,
             versionName = version.toString(),
@@ -165,9 +150,9 @@ internal object AppUpdateLogic {
             notes = notes,
             htmlUrl = htmlUrl,
             apkName = apkName,
-            apkUrl = "$baseGithub/$apkName",
+            apkUrl = giteeRawUrl(apkName, config.giteeRawBase),
             apkSizeBytes = apkSize,
-            checksumUrl = "$baseGithub/checksums.txt",
+            checksumUrl = "${config.giteeRawBase}/checksums.txt",
             prerelease = prerelease,
             giteeApkUrl = giteeRawUrl(apkName, config.giteeRawBase),
             expectedSha256 = sha,

@@ -283,7 +283,6 @@ jobs:
           BUILD_DEBUG_APK: ${{ steps.cfg.outputs.build_debug_apk }}
           SKIP_CHECKS: ${{ steps.cfg.outputs.skip_checks }}
           CARO_REPORT_TOKEN: ${{ secrets.CARO_REPORT_TOKEN }}
-          UPDATE_REPO: ${{ vars.OPENHC_UPDATE_REPO || github.repository }}
           GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
           GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
         run: |
@@ -329,7 +328,6 @@ jobs:
             "-Pcaro.includeUpdater=$INCLUDE_UPDATER" \
             "-Pcaro.extensions=$ENABLED_EXTENSIONS" \
             "-Pcaro.betaCoexist=$BETA_COEXIST" \
-            "-Pcaro.updateRepo=$UPDATE_REPO" \
             "-Pcaro.giteeOwner=$GITEE_OWNER" \
             "-Pcaro.giteeRepo=$GITEE_REPO" \
             "${TASKS[@]}"
