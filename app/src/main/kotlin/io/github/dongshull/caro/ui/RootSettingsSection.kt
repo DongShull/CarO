@@ -29,7 +29,7 @@ import io.github.dongshull.caro.root.RootAccess
 @Composable
 internal fun RootSettingsSection() {
     val available by RootAccess.available.collectAsState()
-    if (!settingsMatch(null, "Root 增强", "Root 状态", "Wi-Fi 5 GHz", "电池白名单 保活", "关闭 Wi-Fi 省电", "Wi-Fi 链路统计", "蓝牙连接参数 RSSI", "系统日志")) return
+    if (!settingsMatch("Root 增强", "Root 状态", "Wi-Fi 5 GHz", "电池白名单 保活", "关闭 Wi-Fi 省电", "Wi-Fi 链路统计", "蓝牙连接参数 RSSI", "系统日志")) return
     SettingsGroup("Root 增强") {
         Text(
             when (available) {

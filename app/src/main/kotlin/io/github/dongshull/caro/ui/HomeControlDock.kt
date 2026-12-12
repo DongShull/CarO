@@ -130,8 +130,9 @@ internal fun CockpitControlDock(
     }
 
     BoxWithConstraints(modifier) {
+        val useTwoColumns = maxWidth >= 326.dp
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
-            if (maxWidth >= 326.dp) {
+            if (useTwoColumns) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                     reconnect(Modifier.weight(1f))
                     audio(Modifier.weight(1f))

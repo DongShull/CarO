@@ -1556,8 +1556,10 @@ class WirelessController(
             },
             // 直连：不开热点、不动车机自己的 WiFi，所以也不排「恢复车机 WiFi」。
             startDirect = if (directGroup) {
-                val bandPref = RootOptions.projectionWifiBand(app)
-                { events -> WifiDirectGroupOwner(app, events, { Log.i(TAG, "[$id] 直连：$it") }, bandPref) }
+                { events ->
+                    val bandPref = RootOptions.projectionWifiBand(app)
+                    WifiDirectGroupOwner(app, events, { Log.i(TAG, "[$id] 直连：$it") }, bandPref)
+                }
             } else {
                 null
             },
