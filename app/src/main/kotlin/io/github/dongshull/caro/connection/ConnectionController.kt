@@ -693,6 +693,7 @@ class ConnectionController(context: Context) {
                 nowMillis = SystemClock.elapsedRealtime(),
                 droppedInWindow = stats.dropped,
                 decodedFps = stats.decodedFps,
+                suspended = current.videoDecoder?.isDecodingSuspended != false,
             )
             io.github.dongshull.caro.device.DeviceProfile.updateProjectionTelemetry(
                 fps = stats.decodedFps.toInt().takeIf { it > 0 } ?: stats.inputFps.toInt(),

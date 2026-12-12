@@ -26,7 +26,7 @@ class CongestionBitrateController(
 
     private var lastChangeAtMs: Long = Long.MIN_VALUE / 2
     private var healthySinceMs: Long = -1L
-    private var consecutiveZeroInput: Int = 0
+    private var consecutiveLowInput: Int = 0
     private var consecutiveHighDrop: Int = 0
     private var reducedByPanorama: Boolean = false
 
@@ -48,6 +48,7 @@ class CongestionBitrateController(
      * @param maxArrivalJitterMs 本窗口最大到达抖动（ms，未知为 -1）。
      * @param panoramaActive 车机 360 AVM 全景当前是否激活。
      * @param nowMillis 当前单调时钟毫秒。
+     * @param suspended 解码因没有视图而主动暂停。
      */
     fun onStats(
         inputFps: Float,
@@ -58,8 +59,20 @@ class CongestionBitrateController(
         droppedInWindow: Int = 0,
         decodedFps: Float = 0f,
         tierParams: io.github.dongshull.caro.platform.device.DeviceTierParams = io.github.dongshull.caro.platform.device.ActiveDeviceTier.effectiveParams(),
+        suspended: Boolean = false,
     ): Decision {
-        if (inputFps < 1.0f) consecutiveZeroInput++ else consecutiveZeroInput = 0
+        if (suspended || inputFps <= 0f || maxArrivalJitterMs < 0f) {
+            healthySinceMs = -1L
+            consecutiveLowInput = 0
+            consecutiveHighDrop = 0
+            return Decision(null)
+        }
+        val lowInputThreshold = if (panoramaActive) 12f else 1f
+        consecutiveLowInput = if (inputFps < lowInputThreshold) {
+            (consecutiveLowInput + 1).coerceAtMost(LOW_INPUT_WINDOWS)
+        } else {
+            0
+        }
         // 丢帧率判定（沿用首帧/静止画面保护：仅在有持续视频帧输入 >=3fps 且总帧数>=4 时才计算丢帧率）。
         val windowTotal = droppedInWindow + decodedFps.toInt().coerceAtLeast(0)
         val dropRate = if (inputFps >= 3.0f && droppedInWindow > 0 && windowTotal >= 4) {
@@ -74,11 +87,11 @@ class CongestionBitrateController(
         }
         val sustainedDropPressure = consecutiveHighDrop >= tierParams.dropRateSustainSeconds
 
-        // 非全景场景下仅单个 1 秒窗口 0 帧可能是静态画面停顿；连续 2 个窗口无输入、积压/高抖动或持续超阈值丢帧才判拥塞。
-        val sustainedZeroInput = consecutiveZeroInput >= 2
-        val severeStall = sustainedZeroInput || waitingForInput >= 4 || maxArrivalJitterMs >= 150.0f || sustainedDropPressure
-        val panoramaPressure = panoramaActive && (inputFps < 12.0f || waitingForInput >= 2 || maxArrivalJitterMs >= 80.0f)
-        val congested = severeStall || panoramaPressure
+        // 仅凭帧率判断时，要求连续有效低帧窗口。实测积压、高抖动、持续丢帧仍可单独触发。
+        val sustainedLowInput = consecutiveLowInput >= LOW_INPUT_WINDOWS
+        val severeStall = waitingForInput >= 4 || maxArrivalJitterMs >= 150.0f || sustainedDropPressure
+        val panoramaPressure = panoramaActive && (waitingForInput >= 2 || maxArrivalJitterMs >= 80.0f)
+        val congested = sustainedLowInput || severeStall || panoramaPressure
 
         if (congested) {
             healthySinceMs = -1L
@@ -134,12 +147,14 @@ class CongestionBitrateController(
         currentBitrateBps = fullBitrateBps
         lastChangeAtMs = Long.MIN_VALUE / 2
         healthySinceMs = -1L
-        consecutiveZeroInput = 0
+        consecutiveLowInput = 0
         consecutiveHighDrop = 0
         reducedByPanorama = false
     }
 
     companion object {
+        private const val LOW_INPUT_WINDOWS = 2
+
         /** 未显式声明清晰度时按 9 Mbps 作为满码率基准（与手机默认目标码率一致）。 */
         const val DEFAULT_FULL_BITRATE_BPS = 9_000_000
         const val MIN_FLOOR_BPS = 2_000_000
