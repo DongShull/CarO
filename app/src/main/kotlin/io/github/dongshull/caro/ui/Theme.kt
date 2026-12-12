@@ -620,6 +620,12 @@ internal object UiType {
     fun cardHeader(compact: Boolean) = base.copy(fontSize = if (compact) 13.sp else 15.sp, fontWeight = FontWeight.SemiBold)
     val status = base.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold)
     val hint = base.copy(fontSize = 14.sp, lineHeight = 1.5.em)
+    val hardwareMetricLabel = base.copy(fontSize = 11.sp)
+    val hardwareMetricValue = base.copy(fontSize = 12.5.sp)
+    val hardwareDetail = base.copy(fontSize = 12.sp)
+
+    fun dialogHint(compact: Boolean) = hint.copy(fontSize = if (compact) 13.5.sp else 14.5.sp)
+    fun dialogMessage(compact: Boolean) = hint.copy(fontSize = if (compact) 14.sp else 15.sp)
     fun message(compact: Boolean) = base.copy(fontSize = if (compact) 17.sp else 19.sp, lineHeight = 1.5.em)
     fun footer(compact: Boolean) = base.copy(fontSize = if (compact) 12.sp else 14.sp, lineHeight = 1.4.em)
 

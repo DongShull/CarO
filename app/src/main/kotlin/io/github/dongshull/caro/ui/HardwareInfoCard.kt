@@ -54,7 +54,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.BuildConfig
 import io.github.dongshull.caro.CaroApp
@@ -555,14 +554,14 @@ private fun HardwareMetricCell(
         Text(
             text = label,
             color = Palette.Muted,
-            fontSize = 11.sp,
+            style = UiType.hardwareMetricLabel,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = primary,
             color = primaryColor,
-            fontSize = 12.5.sp,
+            style = UiType.hardwareMetricValue,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -570,7 +569,7 @@ private fun HardwareMetricCell(
         Text(
             text = secondary,
             color = Palette.Text2,
-            fontSize = 11.sp,
+            style = UiType.hardwareMetricLabel,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -582,7 +581,7 @@ private fun HardwareGroupHeader(title: String) {
     Text(
         text = title,
         color = Palette.Accent,
-        fontSize = 12.sp,
+        style = UiType.hardwareDetail,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
     )
@@ -604,13 +603,13 @@ private fun HardwareKvRow(
         Text(
             text = key,
             color = Palette.Muted,
-            fontSize = 12.sp,
+            style = UiType.hardwareDetail,
             maxLines = 1,
         )
         Text(
             text = value,
             color = Palette.Text2,
-            fontSize = 12.sp,
+            style = UiType.hardwareDetail,
             fontFamily = FontFamily.Monospace,
             modifier = Modifier.weight(1f),
         )

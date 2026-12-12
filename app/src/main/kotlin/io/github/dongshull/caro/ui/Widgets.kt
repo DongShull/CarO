@@ -105,7 +105,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.dongshull.caro.R
@@ -552,7 +551,7 @@ internal fun WarnBanner(
                     if (text.isNotBlank()) {
                         Text(
                             text = text,
-                            style = UiType.hint.copy(fontSize = if (compact) 13.5.sp else 14.5.sp),
+                            style = UiType.dialogHint(compact),
                             color = Palette.Text,
                         )
                     }
@@ -579,7 +578,7 @@ internal fun WarnBanner(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(Glyphs.Alert, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(20.dp))
-        Text(text, style = UiType.hint.copy(fontSize = if (compact) 14.sp else 15.sp), color = Palette.Text, modifier = Modifier.weight(1f))
+        Text(text, style = UiType.dialogMessage(compact), color = Palette.Text, modifier = Modifier.weight(1f))
         if (action != null && onAction != null) {
             val btnShape = CircleShape
             Box(
