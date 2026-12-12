@@ -416,6 +416,39 @@ class MicSessionTest {
     }
 
     @Test
+    fun repeatedTriggerWithSameSessionIdAndChangedFormatReplacesMicStream() {
+        val recorder = MicRecorder()
+        val session = streaming(recorder, para = "SampleRate=16000;Format=16;ChannelNum=1;Codec=1")
+
+        // 同 DataSessionID 但格式变化（16k 单声道 PCM → 48k 双声道 AAC）：停掉旧会话并重新发起能力协商。
+        val changed = session.feed(
+            DmsdpChannel.CONTROL,
+            trigger("OPTIONS", sessionId = "-42", cseq = "20", para = "SampleRate=48000;Format=16;ChannelNum=2;Codec=0"),
+            now + 50,
+        )
+        assertTrue(changed.contains(DmsdpAction.CloseMicTransport))
+        val sentTexts = texts(changed)
+        assertEquals(2, sentTexts.size)
+        assertTrue(sentTexts[0].startsWith("DMSDP/1.0 200 OK"))
+        assertTrue(sentTexts[1].startsWith("OPTIONS * DMSDP/1.0\r\n") && "Codec: 1\r\n" in sentTexts[1], sentTexts[1])
+        val stopped = recorder.only<MicEvent.Stopped>()
+        assertEquals(MicEndReason.REPLACED, stopped.reason)
+        assertEquals(16_000, stopped.parameters.sampleRate)
+        assertEquals(MicCodec.PCM, stopped.parameters.codec)
+        val requested = recorder.events.filterIsInstance<MicEvent.Requested>()
+        assertEquals(listOf(16_000 to MicCodec.PCM, 48_000 to MicCodec.AAC), requested.map { it.parameters.sampleRate to it.parameters.codec })
+
+        // 同 DataSessionID 留空 ParaAudio 沿用当前格式，不替换会话。
+        val blankRetry = session.feed(
+            DmsdpChannel.CONTROL,
+            trigger("OPTIONS", sessionId = "-42", cseq = "21", para = ""),
+            now + 60,
+        )
+        assertFalse(blankRetry.contains(DmsdpAction.CloseMicTransport))
+        assertEquals(1, recorder.events.count { it is MicEvent.Stopped })
+    }
+
+    @Test
     fun unsupportedOrNonSimpleTriggersDoNotStartAStream() {
         val recorder = MicRecorder()
         val session = session(recorder)

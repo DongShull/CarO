@@ -47,6 +47,14 @@ class AudioStreamInfo(
     /** 一个 PCM 采样帧（所有声道）的字节数。 */
     val frameBytes: Int get() = channels.coerceAtLeast(1) * (bitsPerSample / 8).coerceAtLeast(1)
 
+    /** 采样格式（不看数据会话号和传输方式）是否相同。 */
+    fun sameFormat(other: AudioStreamInfo): Boolean =
+        sampleRate == other.sampleRate &&
+            channels == other.channels &&
+            bitsPerSample == other.bitsPerSample &&
+            codec == other.codec &&
+            (requestedCodec == null || other.requestedCodec == null || requestedCodec == other.requestedCodec)
+
     companion object {
         /** 控制连接上的声音（不走音频数据连接）在播放端用的「数据会话」号（第二路起加后缀）；真正的数据会话号是数字，不会撞。 */
         const val CONTROL_SESSION_ID = "control"

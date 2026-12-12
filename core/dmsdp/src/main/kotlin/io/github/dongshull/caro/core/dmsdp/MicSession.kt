@@ -216,17 +216,32 @@ internal class MicSession(
             note(null, "手机要求非 simple 的麦克风流程（Simple=${simple?.take(8)}），没有实现，没有应答")
             return
         }
-        val parameters = parse(sessionId, message.header(PARA_AUDIO)) ?: return
-        reply(sessionId, cseq)
         val active = current
-        if (active != null && active.parameters.dataSessionId == sessionId) {
-            if (active.state == State.NEGOTIATING && pendingOptionsCSeq == null) {
-                note(active.parameters, "手机重复触发同一个麦克风会话，已回 200，重发能力协商")
-                sendOptions(active)
-            } else {
-                note(active.parameters, "手机重复触发同一个麦克风会话，已回 200")
+        val sameSession = active != null && active.parameters.dataSessionId == sessionId
+        val rawPara = message.header(PARA_AUDIO)
+        val parameters = if (sameSession && rawPara.isNullOrBlank()) {
+            active!!.parameters
+        } else {
+            parse(sessionId, rawPara) ?: return
+        }
+        reply(sessionId, cseq)
+        if (sameSession) {
+            val currentParams = active!!.parameters
+            if (parameters.sameFormat(currentParams)) {
+                if (active.state == State.NEGOTIATING && pendingOptionsCSeq == null) {
+                    note(currentParams, "手机重复触发同一个麦克风会话，已回 200，重发能力协商")
+                    sendOptions(active)
+                } else {
+                    note(currentParams, "手机重复触发同一个麦克风会话，已回 200")
+                }
+                return
             }
-            return
+            note(
+                currentParams,
+                "手机重复触发同一个麦克风会话 $sessionId 但格式变化" +
+                    "（${currentParams.sampleRate}Hz/${currentParams.channels}声道/${currentParams.codec.label} → " +
+                    "${parameters.sampleRate}Hz/${parameters.channels}声道/${parameters.codec.label}），替换会话并重新协商",
+            )
         }
         if (active != null) end(active, MicEndReason.REPLACED)
         val stream = Stream(parameters)

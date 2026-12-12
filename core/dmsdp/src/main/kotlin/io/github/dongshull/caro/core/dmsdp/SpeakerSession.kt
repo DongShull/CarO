@@ -416,11 +416,13 @@ internal class SpeakerSession(
             return
         }
         val rawPara = message.header(PARA_AUDIO) ?: ""
-        val parsed = when (val result = parseParaAudio(rawPara)) {
+        val active = current
+        val sameSession = active != null && active.info.dataSessionId == sessionId
+        val parsed = when (val result = parseParaAudio(rawPara, base = if (sameSession && rawPara.isBlank()) active!!.info else null)) {
             is ParaAudioResult.Ok -> result.value
             is ParaAudioResult.Invalid -> {
                 note(
-                    current?.info,
+                    active?.info,
                     "手机要的扬声器参数非法或不支持（${result.reason}；ParaAudio=${rawPara.take(MAX_PARAMETER_CHARS)}），" +
                         "只支持 ${MIN_SAMPLE_RATE}..${MAX_SAMPLE_RATE}Hz / ${PCM_BITS} 位 / ${MIN_CHANNELS}..${MAX_CHANNELS} 声道，没有应答",
                 )
@@ -430,11 +432,20 @@ internal class SpeakerSession(
         reply(sessionId, cseq)
         val codec = plan().codec
         check?.onTrigger()
-        val active = current
-        if (active != null && active.info.dataSessionId == sessionId) {
-            note(active.info, "手机重复触发同一个数据会话，已回 200" + if (active.port != 0) "，重发 SETUP" else "")
-            if (active.port != 0) sendSetup(active, nowMillis)
-            return
+        if (sameSession) {
+            val currentInfo = active!!.info
+            val candidate = parsed.toStreamInfo(sessionId, currentInfo.transport, codec)
+            if (candidate.sameFormat(currentInfo)) {
+                note(currentInfo, "手机重复触发同一个数据会话，已回 200" + if (active.port != 0) "，重发 SETUP" else "")
+                if (active.port != 0) sendSetup(active, nowMillis)
+                return
+            }
+            note(
+                currentInfo,
+                "手机重复触发同一个数据会话 $sessionId 但音频格式变化" +
+                    "（${currentInfo.sampleRate}Hz/${currentInfo.channels}声道 → ${parsed.sampleRate}Hz/${parsed.channels}声道），" +
+                    "替换会话并重建",
+            )
         }
         if (active != null) end(active, AudioEndReason.REPLACED, nowMillis)
         val stream = Stream(parsed.toStreamInfo(sessionId, transport(), codec))
