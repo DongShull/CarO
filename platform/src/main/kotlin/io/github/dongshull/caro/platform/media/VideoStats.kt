@@ -385,6 +385,8 @@ internal class VideoStatsCounter {
         pipelineMaxNs = -1L
         jitterSumNs = 0
         jitterMaxNs = -1
+        // 非关键帧相邻抖动也必须按窗口清零，否则一次尖峰会让拥塞 pressure 永久为真（码率/帧率单向下棘轮）。
+        interFrameJitterMaxNs = -1
         jitterSamples = 0
         phoneMinNs = Long.MAX_VALUE
         phoneMaxNs = -1

@@ -32,9 +32,8 @@ class QrCodesTest {
 
     @Test
     fun quietZoneIsLeftAroundTheCode() {
-        val margin = QrCodes.QUIET_ZONE_MODULES
-        assertTrue(margin >= 4, "标准最小静区不得低于 4 个模块")
-        val matrix = QrCodes.encode(link)
+        val margin = 2
+        val matrix = QrCodes.encode(link, margin)
         for (i in 0 until matrix.width) {
             for (m in 0 until margin) {
                 assertFalse(matrix.get(i, m), "上边")

@@ -355,7 +355,7 @@ internal fun CardBox(
 
 internal enum class BadgeTone { POSITIVE, ACCENT, WARN, NEUTRAL }
 
-/** 状态小胶囊：圆点 + 短文案，柔色底，用于顶栏与连接卡状态头部快速识别状态。 */
+/** 状态小胶囊：圆点 + 短文案，柔色底，用于顶栏与桥梁状态头部快速识别状态。 */
 @Composable
 internal fun StatusBadge(
     text: String,

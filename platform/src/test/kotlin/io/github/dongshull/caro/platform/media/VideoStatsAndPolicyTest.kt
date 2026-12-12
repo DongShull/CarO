@@ -210,3 +210,19 @@ class VideoStatsAndPolicyTest {
         assertEquals(emptyList(), VendorLowLatency.keys("c2.android.avc.decoder", true))
     }
 }
+
+    @Test
+    fun interFrameJitterMaxResetsEveryWindow() {
+        val counter = VideoStatsCounter()
+        counter.start(0)
+        counter.onArrival(nowNs = 1_000_000_000, phonePtsUs = 0)
+        // 133ms 尖峰：这一窗的最大非关键帧相邻抖动。
+        counter.onArrival(nowNs = 1_150_000_000, phonePtsUs = 16_667)
+        val spike = counter.snapshot(1_000, 0, 0, null, false)
+        assertEquals(133.333f, spike.maxInterFrameJitterMs, 0.01f)
+
+        // 下一窗必须从 -1 重新统计，不能把上一窗尖峰带过来，否则拥塞控制器永久降档。
+        counter.onArrival(nowNs = 1_200_000_000, phonePtsUs = 33_334)
+        val clean = counter.snapshot(2_000, 0, 0, null, false)
+        assertEquals(33.333f, clean.maxInterFrameJitterMs, 0.01f)
+    }
