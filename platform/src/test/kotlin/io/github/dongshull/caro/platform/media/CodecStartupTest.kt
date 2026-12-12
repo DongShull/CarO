@@ -18,7 +18,7 @@ class CodecStartupTest {
             assertNull(awaitCodecStartup(
                 timeoutMs = 50,
                 start = {
-                    allowReturn.await()
+                    check(allowReturn.await(5, TimeUnit.SECONDS))
                     lateCodec
                 },
                 discard = {

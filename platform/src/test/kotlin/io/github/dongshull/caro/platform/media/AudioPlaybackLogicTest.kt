@@ -91,28 +91,25 @@ class AudioPlaybackLogicTest {
     @Test
     fun takeWaitsForDataAndCloseWakesIt() {
         val queue = AudioJitterQueue(startFrames = 1, targetFrames = 1, maxFrames = 2)
-        val producer = Thread {
-            Thread.sleep(50)
-            queue.offer(chunk(1), 1)
-        }
-        producer.start()
-        assertNotNull(queue.take(5_000), "等到了生产者的数据")
-        producer.join()
-        val take = FutureTask { queue.take(30_000) }
-        val consumer = Thread(take, "test-audio-consumer").apply { isDaemon = true; start() }
-        try {
-            val readyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (consumer.state != Thread.State.TIMED_WAITING && consumer.isAlive && System.nanoTime() < readyDeadline) {
-                Thread.sleep(5)
+        fun takeAfterWaiting(wake: () -> Unit): AudioJitterQueue.Chunk? {
+            val take = FutureTask { queue.take(30_000) }
+            val consumer = Thread(take, "test-audio-consumer").apply { isDaemon = true; start() }
+            try {
+                val readyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (consumer.state != Thread.State.TIMED_WAITING && consumer.isAlive && System.nanoTime() < readyDeadline) {
+                    Thread.sleep(5)
+                }
+                assertEquals(Thread.State.TIMED_WAITING, consumer.state, "应有消费者正在等待")
+                wake()
+                // 等待上限远短于 take 自身的超时，漏发唤醒信号会导致测试失败。
+                return take.get(5, TimeUnit.SECONDS)
+            } finally {
+                take.cancel(true)
+                consumer.join(1_000)
             }
-            assertEquals(Thread.State.TIMED_WAITING, consumer.state, "关闭前应有消费者正在等待")
-            queue.close()
-            // 等待上限远短于 take 自身的超时，漏发唤醒信号会导致测试失败。
-            assertNull(take.get(5, TimeUnit.SECONDS), "关闭会唤醒等待")
-        } finally {
-            take.cancel(true)
-            consumer.join(1_000)
         }
+        assertNotNull(takeAfterWaiting { queue.offer(chunk(1), 1) }, "入队会唤醒等待")
+        assertNull(takeAfterWaiting { queue.close() }, "关闭会唤醒等待")
         assertEquals(0, queue.offer(chunk(1), 1), "关闭后不再收")
         assertEquals(0, queue.bufferedFrames)
     }

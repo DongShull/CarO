@@ -58,7 +58,7 @@ class BydYieldSerialExecutorTest {
         // 先用一个在途任务占住唯一工作线程。
         executor.executeNormal {
             blockerEntered.countDown()
-            releaseBlocker.await()
+            check(releaseBlocker.await(5, TimeUnit.SECONDS))
             events.add("blocker-done")
         }
         try {

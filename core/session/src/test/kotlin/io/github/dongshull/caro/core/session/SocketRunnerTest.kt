@@ -233,7 +233,11 @@ class SocketRunnerTest {
             emptyList()
         }
         val logs: MutableList<String> = Collections.synchronizedList(ArrayList())
-        runner(session, SocketRunner.Options(threadName = prefix, log = { logs += it }))
+        val rejected = CountDownLatch(1)
+        val runner = runner(session, SocketRunner.Options(threadName = prefix, log = {
+            logs += it
+            if ("已关闭" in it) rejected.countDown()
+        }))
         Socket("127.0.0.1", port.get()).use { client ->
             client.soTimeout = 5_000
             val first = try {
@@ -243,7 +247,9 @@ class SocketRunnerTest {
             }
             assertEquals(-1, first, "从别的地址连进来的连接被直接关掉")
         }
-        Thread.sleep(100)
+        assertTrue(rejected.await(5, TimeUnit.SECONDS), logs.toString())
+        runner.stop()
+        assertTrue(runner.awaitTermination(5_000))
         assertTrue(session.calls.none { it.startsWith("accepted") }, session.calls.toString())
         assertTrue(logs.any { "已关闭" in it }, logs.toString())
     }

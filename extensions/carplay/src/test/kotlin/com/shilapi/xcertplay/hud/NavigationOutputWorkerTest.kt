@@ -14,7 +14,7 @@ class NavigationOutputWorkerTest {
         val latest = CountDownLatch(1)
         val originalFrames = AtomicInteger()
         val worker = NavigationOutputWorker("navigation-output-test") {}
-        worker.start { blocked.await() }
+        worker.start { check(blocked.await(5, TimeUnit.SECONDS)) }
         try {
             repeat(128) { worker.submit { originalFrames.incrementAndGet() } }
             worker.submit { latest.countDown() }
@@ -36,7 +36,7 @@ class NavigationOutputWorkerTest {
         val worker = NavigationOutputWorker("navigation-clear-test") { clearCalls.incrementAndGet() }
         worker.start {
             entered.countDown()
-            blocked.await()
+            check(blocked.await(5, TimeUnit.SECONDS))
         }
         val restarted = CountDownLatch(1)
         try {
