@@ -161,7 +161,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
     fun setEnabled(enabled: Boolean) = handler.post {
         prefs.enabled = enabled
         syncBluetoothReceiverState()
-        if (!enabled) cancelLocked("已关闭多手机优先级调度")
+        if (!enabled) cancelCurrentCandidate("已关闭多手机优先级调度")
         syncState()
     }
 
@@ -210,12 +210,13 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
 
     fun removeProfile(id: String) = handler.post {
         prefs.profiles = prefs.profiles.filterNot { it.id == id }
-        if (currentTarget?.id == id) cancelLocked("当前目标手机已从列表移除")
+        if (currentTarget?.id == id) cancelCurrentCandidate("当前目标手机已从列表移除")
         syncState()
     }
 
     fun setProfileEnabled(id: String, enabled: Boolean) = handler.post {
         prefs.profiles = prefs.profiles.map { if (it.id == id) it.copy(enabled = enabled) else it }
+        if (!enabled && currentTarget?.id == id) cancelCurrentCandidate("当前目标手机已禁用")
         syncState()
     }
 
@@ -644,6 +645,21 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         val held = heldBroadcast ?: return
         heldBroadcast = null
         runCatching { held.finish() }
+    }
+
+    private fun cancelCurrentCandidate(reason: String) {
+        val launch = activeLaunch
+        cancelLocked(reason)
+        if (launch == null) return
+        if (launch.protocolId == MultiDeviceLogic.PROTOCOL_HICAR) {
+            app.wirelessIfCreated?.abortForMultiDevice(reason, afterAttempt = launch.baselineAttempt)
+        } else {
+            val registry = app.projectionRegistryIfCreated ?: return
+            val state = registry.backend(launch.protocolId)?.state ?: return
+            if (state.isActive && !state.isProjecting && state.attempt >= launch.baselineAttempt) {
+                registry.stopExtension(launch.protocolId)
+            }
+        }
     }
 
     private fun stopAllProtocols(includeProjecting: Boolean) {

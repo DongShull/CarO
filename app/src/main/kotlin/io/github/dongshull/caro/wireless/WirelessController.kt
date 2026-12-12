@@ -343,7 +343,8 @@ class WirelessController(
      * 多手机优先级调度专用：终止当前尚未进入投屏态的任意尝试（AUTO / RECONNECT / MANUAL），
      * 不污染 `userStopped`，确保降级到下一台设备时 HiCar 能立即彻底释放并落回 IDLE。
      */
-    fun abortForMultiDevice(why: String) = post {
+    fun abortForMultiDevice(why: String, afterAttempt: Int? = null) = post {
+        if (afterAttempt != null && (attempt?.id ?: 0) <= afterAttempt) return@post
         cancelAutoRetry()
         cancelPendingSurfaceDial()
         cancelPendingBluetoothDial("$why，取消待拨")
