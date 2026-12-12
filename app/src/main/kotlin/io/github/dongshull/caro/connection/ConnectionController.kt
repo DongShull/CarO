@@ -1213,14 +1213,6 @@ class ConnectionController(context: Context) {
         is WiredState.Ended -> WiredProgress.Ended(reason, replugRequired, detail)
     }
 
-    /** 选一个空闲端口作控制监听端口（配置要求具体端口）。之后执行器在同一端口上开监听，中间被占的概率可以忽略。 */
-    @Throws(IOException::class)
-    private fun pickControlPort(): Int = ServerSocket().use { probe ->
-        probe.reuseAddress = true
-        probe.bind(InetSocketAddress(InetAddress.getByAddress(ByteArray(4)), 0))
-        probe.localPort
-    }
-
     companion object {
         private const val TAG = "CarO-Connection"
         private val TUN_FALLBACK_REASONS = setOf(
