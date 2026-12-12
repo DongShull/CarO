@@ -115,6 +115,7 @@ class AudioTuning(
      * - 通话、语音、导航与提示音采用更紧容差（40ms）与更积极斜率（每 100ms +8%，上限仍 1.20x），快速压低对话积压延迟。
      */
     fun catchUpRateFor(usage: AudioUsage, sampleRate: Int, excessFrames: Long): Double {
+        if (usage == AudioUsage.CALL && maxCatchUpRate == 1.0) return 1.0
         if (usage == AudioUsage.MEDIA) return catchUpRate(sampleRate, excessFrames)
         val excessMillis = AudioTuning.millisFor(sampleRate, excessFrames.coerceAtLeast(0))
         val tolerance = catchUpToleranceFor(usage)

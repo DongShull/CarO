@@ -197,7 +197,7 @@ class AudioPlayer(
     /** 当前快放追赶倍率（1.0 = 原速）；高于追赶目标时 >1.0，追平后回 1.0。 */
     @Volatile
     private var catchUp = 1.0
-    private var pitchPreservingCatchUp = true
+    private var pitchPreservingCatchUp = usage != AudioUsage.CALL || tuning.maxCatchUpRate > 1.0
     private var lastCatchUpUpdateNanos = 0L
     private var lastCatchUpLogNanos = 0L
     /** 上次观测到的播放头位置及卡住起始时间（解决部分车机快放空时读头停在离尾部几毫秒不动导致导航焦点不放）。 */
