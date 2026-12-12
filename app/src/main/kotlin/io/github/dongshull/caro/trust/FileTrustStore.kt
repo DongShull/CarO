@@ -50,6 +50,10 @@ class FileTrustStore private constructor(
     override fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer? = memory.findPeer(serviceId, authId)
 
     @Synchronized
+    override fun releasePendingIdentity(serviceId: ServiceId, authId: ByteArray): Boolean =
+        memory.releasePendingIdentity(serviceId, authId)
+
+    @Synchronized
     override fun commitPairing(identity: LocalIdentity, peer: TrustedPeer) {
         if (cleared) throw IOException("信任库已重置")
         // 先算出新内容、写盘成功后再换内存：写不进去时内存保持原样。

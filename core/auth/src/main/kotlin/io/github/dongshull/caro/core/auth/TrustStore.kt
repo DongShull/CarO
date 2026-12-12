@@ -121,6 +121,12 @@ interface TrustStore {
      */
     @Throws(IOException::class)
     fun commitPairing(identity: LocalIdentity, peer: TrustedPeer)
+
+    /**
+     * 释放一次 [getOrCreateLocalIdentity] 的驻留。认证会话结束（成功或失败）时必须调用：
+     * 未提交的待配对身份只在内存里，引用归零后立刻丢弃，避免长期驻留且不进快照。
+     */
+    fun releasePendingIdentity(serviceId: ServiceId, authId: ByteArray): Boolean = false
 }
 
 /** 存储内容的快照，用于持久化（见 [TrustStoreCodec]）。 */
@@ -154,20 +160,25 @@ class TrustStoreSnapshot(identities: List<LocalIdentity>, peers: List<TrustedPee
 class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY) : TrustStore {
     private val identities = initial.identities.toMutableList()
     private val peers = initial.peers.toMutableList()
-    private val pendingIdentities = mutableListOf<LocalIdentity>()
+    private class PendingIdentity(val identity: LocalIdentity, var refs: Int)
+    private val pendingIdentities = mutableListOf<PendingIdentity>()
 
     @Synchronized
     override fun findLocalIdentity(serviceId: ServiceId, authId: ByteArray): LocalIdentity? =
         identities.firstOrNull { it.matches(serviceId, authId) }
 
     @Synchronized
-    override fun getOrCreateLocalIdentity(serviceId: ServiceId, authId: ByteArray, generate: () -> LocalIdentity): LocalIdentity =
-        findLocalIdentity(serviceId, authId)
-            ?: pendingIdentities.firstOrNull { it.matches(serviceId, authId) }
-            ?: generate().also {
-                require(it.matches(serviceId, authId)) { "生成的本机身份不匹配" }
-                pendingIdentities.add(it)
-            }
+    override fun getOrCreateLocalIdentity(serviceId: ServiceId, authId: ByteArray, generate: () -> LocalIdentity): LocalIdentity {
+        findLocalIdentity(serviceId, authId)?.let { return it }
+        pendingIdentities.firstOrNull { it.identity.matches(serviceId, authId) }?.let {
+            it.refs++
+            return it.identity
+        }
+        val created = generate()
+        require(created.matches(serviceId, authId)) { "生成的本机身份不匹配" }
+        pendingIdentities.add(PendingIdentity(created, 1))
+        return created
+    }
 
     @Synchronized
     override fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer? =
@@ -178,9 +189,16 @@ class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY)
         val existing = getOrCreateLocalIdentity(identity.serviceId, identity.authId) { identity }
         if (!existing.publicKey.contentEquals(identity.publicKey)) throw IOException("本机长期身份已变化")
         if (findLocalIdentity(identity.serviceId, identity.authId) == null) identities.add(identity)
-        pendingIdentities.removeAll { it.matches(identity.serviceId, identity.authId) }
+        pendingIdentities.removeAll { it.identity.matches(identity.serviceId, identity.authId) }
         peers.removeAll { it.matches(peer.serviceId, peer.authId) }
         peers.add(peer)
+    }
+
+    @Synchronized
+    override fun releasePendingIdentity(serviceId: ServiceId, authId: ByteArray): Boolean {
+        val pending = pendingIdentities.firstOrNull { it.identity.matches(serviceId, authId) } ?: return false
+        if (--pending.refs <= 0) pendingIdentities.remove(pending)
+        return true
     }
 
     /** 删除一台手机的信任记录（例如用户在车机上「忘记此设备」）。 */

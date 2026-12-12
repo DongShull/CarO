@@ -369,6 +369,8 @@ class KotlinAccessoryAuthenticator(
         isFinished = true
         pake?.wipe()
         sts?.wipe()
+        // 引用计数释放：并发配对共享同一个待配对身份，最后一个会话结束时才真正丢弃。
+        trustStore.releasePendingIdentity(serviceId, selfId)
     }
 
     /** 原库在这种情形下不回包（会崩溃）。 */
