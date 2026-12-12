@@ -319,6 +319,7 @@ class CaroApp : Application() {
     private val bydHangupReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != BYD_HANGUP_ACTION) return
+            if (!hasAnyProjectionActive()) return
             val rawKey = intent.getIntExtra("keycode", MediaKeyForwarder.KEYCODE_BYD_HANG_UP)
             val keyCode = if (rawKey in BYD_BROADCAST_ALLOWED_KEYS) rawKey else MediaKeyForwarder.KEYCODE_BYD_HANG_UP
             MediaKeys.onBroadcastKey(keyCode, "BYD 挂断广播")
