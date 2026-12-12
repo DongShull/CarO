@@ -166,6 +166,23 @@ class DiagnosticsLogPipelineTest {
     }
 
     @Test
+    fun demotesAnonymousBluetoothServiceAccessButKeepsCallbackTimeout() {
+        val notice = DiagnosticsLogPipeline.parseLine(
+            "12-11 19:58:10.874  3210  3250 W BluetoothAdapter: getBluetoothService() called with no BluetoothManagerCallback",
+            allProfiles,
+        )
+        assertEquals('D', notice.level)
+        assertTrue(notice.isEnvNoise)
+        assertFalse(notice.isAnomaly)
+        val timeout = DiagnosticsLogPipeline.parseLine(
+            "12-11 19:58:11.874  3210  3250 W BluetoothAdapter: BluetoothManagerCallback timed out",
+            allProfiles,
+        )
+        assertEquals('W', timeout.level)
+        assertTrue(timeout.isAnomaly)
+    }
+
+    @Test
     fun demotesVendorTrackSessionNoticesButKeepsActualErrors() {
         for (operation in listOf("start", "pause", "stop")) {
             val line = DiagnosticsLogPipeline.parseLine(

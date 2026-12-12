@@ -143,7 +143,11 @@ internal object DiagnosticsLogPipeline {
         } else {
             "${parts.tag}: "
         }
-        val level = if (isTrackSessionNotice(parts.tag, cleanMsg)) 'D' else parts.level
+        val level = when {
+            isTrackSessionNotice(parts.tag, cleanMsg) -> 'D'
+            isBluetoothServiceNotice(parts.tag, cleanMsg) && parts.level == 'W' -> 'D'
+            else -> parts.level
+        }
         val rawFormatted = "${parts.time} ${level} [$channelBadge] $tagNote$localizedMsg"
         val redactedFormatted = redactSensitive(rawFormatted)
         return ParsedLine(
@@ -528,6 +532,10 @@ internal object DiagnosticsLogPipeline {
     private fun isTrackSessionNotice(tag: String, message: String): Boolean =
         tag.equals("AudioTrack", ignoreCase = true) && TRACK_SESSION_NOTICE.matches(message.trim())
 
+    private fun isBluetoothServiceNotice(tag: String, message: String): Boolean =
+        tag.equals("BluetoothAdapter", ignoreCase = true) &&
+            message.trim() == "getBluetoothService() called with no BluetoothManagerCallback"
+
     /**
      * 识别车机环境噪声（不计入「应用异常」，避免稀释真正的问题）：
      * 1. BYD `aplog` 轮转导致的单次 `logcat` EOF 重连（未升级为连续空产出异常）；
@@ -539,7 +547,7 @@ internal object DiagnosticsLogPipeline {
         if ("系统日志管道重连" in rawLine || ("系统日志管道中断（EOF）" in rawLine && "无日志产出" !in rawLine)) {
             return true
         }
-        if (isTrackSessionNotice(tag, message)) return true
+        if (isTrackSessionNotice(tag, message) || isBluetoothServiceNotice(tag, message)) return true
         if (AUDIO_FRAMEWORK_NOISE_TAGS.any { tag.equals(it, ignoreCase = true) }) {
             if (AUDIO_FRAMEWORK_ROUTINE_PATTERNS.any { message.contains(it, ignoreCase = true) }) {
                 return true
