@@ -187,6 +187,11 @@ class CaroApp : Application() {
             io.github.dongshull.caro.root.RootAccess.start {
                 io.github.dongshull.caro.root.RootBattery.reconcile(this)
                 io.github.dongshull.caro.root.RootWifi.reconcile(this)
+                // Root 检测完成后同步桌面图标的绿环别名，不必等下一次 onStop/开机广播。
+                io.github.dongshull.caro.ui.LauncherIconController.syncForTheme(
+                    this,
+                    io.github.dongshull.caro.ui.Palette.dark,
+                )
             }
         }
         io.github.dongshull.caro.net.ProjectionWifiQuality.start(this)

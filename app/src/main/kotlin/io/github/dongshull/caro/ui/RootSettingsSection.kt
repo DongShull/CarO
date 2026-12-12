@@ -38,6 +38,7 @@ internal fun RootSettingsSection() {
             RootAccess.start {
                 RootBattery.reconcile(context)
                 RootWifi.reconcile(context)
+                LauncherIconController.syncForTheme(context, Palette.dark)
             }
         }
     }
