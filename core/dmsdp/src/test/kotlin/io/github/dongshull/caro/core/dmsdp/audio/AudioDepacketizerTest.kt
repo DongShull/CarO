@@ -410,6 +410,8 @@ class AudioDepacketizerTest {
         val headed = AudioSynthetic.pcmHeader(timestamp = 7, dataLength = unit.size) + unit
         assertEquals(unit.size, PayloadHeader.adtsLength(headed, 0, headed.size))
         assertEquals(-1, PayloadHeader.pcmLength(headed, 0, headed.size), "PCM 的长度必须是偶数")
+        val multi = AudioSynthetic.pcmHeader(0, unit.size * 2) + unit + unit
+        assertEquals(unit.size * 2, PayloadHeader.adtsLength(multi, 0, multi.size))
         val tail = headed + ByteArray(PayloadHeader.MAX_TRAILER)
         assertEquals(unit.size, PayloadHeader.adtsLength(tail, 0, tail.size), "包尾多出上限以内的字节")
         val tooLong = tail + byteArrayOf(0)

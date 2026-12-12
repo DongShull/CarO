@@ -625,7 +625,7 @@ internal class AudioDepacketizer(
             from += PayloadHeader.SIZE
             length -= PayloadHeader.SIZE + PayloadHeader.TRAILER_BUS_BYTES
         } else if (laneCodec == AudioCodec.AAC) {
-            // 带头的只交出头后的那个 ADTS 帧（包尾多出的几个字节丢掉）；不带头的原样交出。
+            // 带头的只交出声明范围内的 ADTS 数据；不带头的原样交出。
             val declared = PayloadHeader.adtsLength(payload, from, length)
             if (declared >= 0) {
                 onAacHeader()
@@ -1123,13 +1123,20 @@ internal object PayloadHeader {
     }
 
     /**
-     * 带头的 AAC：头后是一个 ADTS 帧、且帧长正好等于头里声明的长度时返回这个长度，否则返回 -1。
-     * 要求两个长度相等，免得把凑巧以 `FF Fx` 接在头后的 PCM 当成 AAC。ADTS 帧长可以是奇数。
+     * 带头的 AAC：声明范围须恰好容纳一个或多个完整的 ADTS 帧。
+     * 逐帧校验，避免把头后偶然出现同步字的 PCM 当成 AAC。
      */
     fun adtsLength(data: ByteArray, offset: Int, length: Int): Int {
         val declared = declaredLength(data, offset, length)
         if (declared <= 0) return -1
-        return if (Adts.frameLength(data, offset + SIZE, declared) == declared) declared else -1
+        val body = offset + SIZE
+        var parsed = 0
+        while (parsed < declared) {
+            val frame = Adts.frameLength(data, body + parsed, declared - parsed)
+            if (frame < 0) return -1
+            parsed += frame
+        }
+        return declared
     }
 
     /** 包尾路号占的字节数。 */
