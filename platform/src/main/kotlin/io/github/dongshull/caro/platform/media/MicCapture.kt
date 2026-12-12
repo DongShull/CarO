@@ -6,8 +6,9 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
-import android.os.Process
-import android.util.Log
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.AutomaticGainControl
+import io.github.dongshull.caro.platform.log.Log
 import java.io.Closeable
 
 /**
@@ -24,6 +25,7 @@ import java.io.Closeable
 class MicCapture(
     val format: Format,
     private val sink: Sink,
+    private val useAutomaticGain: () -> Boolean = { false },
     private val listener: Listener = Listener { },
 ) : Closeable {
 
@@ -57,9 +59,10 @@ class MicCapture(
             val bufferBytes: Int,
             val echoCanceler: Boolean?,
             val noiseSuppressor: Boolean?,
+            val automaticGain: Boolean?,
         ) : Event() {
             override fun toString() = "麦克风开好：音源 $source，采 ${captureRate}Hz 单声道，缓冲 $bufferBytes 字节，" +
-                "回声消除 ${effect(echoCanceler)}，降噪 ${effect(noiseSuppressor)}"
+                "回声消除 ${effect(echoCanceler)}，降噪 ${effect(noiseSuppressor)}，AGC ${automaticGain?.let { effect(it) } ?: "未请求"}"
         }
 
         class OpenFailed(val reason: String) : Event() {
@@ -115,8 +118,9 @@ class MicCapture(
     @Volatile
     private var running = false
     private var record: AudioRecord? = null
-    private var echo: AcousticEchoCanceler? = null
-    private var noise: NoiseSuppressor? = null
+    private var echo: AudioEffect? = null
+    private var noise: AudioEffect? = null
+    private var agc: AudioEffect? = null
     private var thread: Thread? = null
     private var started = false
     @Volatile
@@ -134,13 +138,22 @@ class MicCapture(
                 val rec = opened.record
                 record = rec
                 if (closed) return false
-                val echoState = enableEchoCanceler(rec.audioSessionId)
-                val noiseState = enableNoiseSuppressor(rec.audioSessionId)
+                echo = createEffect("AEC", AcousticEchoCanceler.isAvailable(), rec.audioSessionId, AcousticEchoCanceler::create)
+                noise = createEffect("NS", NoiseSuppressor.isAvailable(), rec.audioSessionId, NoiseSuppressor::create)
+                val requestAgc = useAutomaticGain()
+                if (requestAgc) {
+                    agc = createEffect("AGC", AutomaticGainControl.isAvailable(), rec.audioSessionId, AutomaticGainControl::create)
+                }
                 rec.startRecording()
                 check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                     "开始录音后状态不对（多半被别的应用占着）"
                 }
-                val event = Event.Opened(opened.source, opened.rate, opened.bufferBytes, echoState, noiseState)
+                val event = Event.Opened(
+                    opened.source, opened.rate, opened.bufferBytes,
+                    readEffect("AEC", echo, rec.audioSessionId),
+                    readEffect("NS", noise, rec.audioSessionId),
+                    if (requestAgc) readEffect("AGC", agc, rec.audioSessionId) else null,
+                )
                 val worker = Thread({ loop(rec, opened.rate, event) }, "CarO-MicCapture")
                 running = true
                 worker.start()
@@ -210,26 +223,40 @@ class MicCapture(
         return null
     }
 
-    private fun enableEchoCanceler(session: Int): Boolean? {
-        if (!AcousticEchoCanceler.isAvailable()) return null
-        return try {
-            val effect = AcousticEchoCanceler.create(session) ?: return false
-            echo = effect
-            effect.setEnabled(true) == android.media.audiofx.AudioEffect.SUCCESS
-        } catch (e: RuntimeException) {
-            false
+    private fun createEffect(name: String, available: Boolean, session: Int, create: (Int) -> AudioEffect?): AudioEffect? {
+        if (!available) {
+            Log.w(TAG, "$name 不可用，session=$session")
+            return null
         }
+        val effect = try {
+            create(session)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "$name 创建失败，session=$session", e)
+            return null
+        }
+        if (effect == null) {
+            Log.w(TAG, "$name 创建返回空，session=$session")
+            return null
+        }
+        try {
+            val status = effect.setEnabled(true)
+            if (status != AudioEffect.SUCCESS) Log.w(TAG, "$name 请求启用失败，session=$session，status=$status")
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "$name 启用异常，session=$session", e)
+        }
+        return effect
     }
 
-    private fun enableNoiseSuppressor(session: Int): Boolean? {
-        if (!NoiseSuppressor.isAvailable()) return null
-        return try {
-            val effect = NoiseSuppressor.create(session) ?: return false
-            noise = effect
-            effect.setEnabled(true) == android.media.audiofx.AudioEffect.SUCCESS
+    private fun readEffect(name: String, effect: AudioEffect?, session: Int): Boolean {
+        val enabled = try {
+            effect?.enabled == true
         } catch (e: RuntimeException) {
+            Log.w(TAG, "$name 读取启用状态失败，session=$session", e)
             false
         }
+        if (enabled) Log.i(TAG, "$name getEnabled=true，session=$session")
+        else Log.w(TAG, "$name 未生效，session=$session")
+        return enabled
     }
 
     private fun releaseRecordLocked() {
@@ -240,6 +267,8 @@ class MicCapture(
         echo = null
         cleanup("释放降噪") { noise?.release() }
         noise = null
+        cleanup("释放自动增益") { agc?.release() }
+        agc = null
         cleanup("释放麦克风") { rec.release() }
     }
 
