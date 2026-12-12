@@ -72,6 +72,31 @@ class AudioDeepBufferAndVideoActivityTest {
     }
 
     @Test
+    fun updateThresholdsPreservesAboveSinceWhileStillAboveWatermark() {
+        var now = 0L
+        val queue = AudioJitterQueue(
+            startFrames = 400,
+            targetFrames = 600,
+            maxFrames = 2_000,
+            trimHoldMillis = 500,
+            trimSpacingMillis = 100,
+            trimStepFrames = 20,
+            steadyTrimEnabled = false,
+            excessTrimFrames = 200,
+            clockNanos = { now },
+        )
+        repeat(100) { queue.offer(byteArrayOf(it.toByte()), frames = 10) }
+        // 首次 take 后 buffered=990 > 600+200，开始记录 aboveSince=0。
+        assertEquals(0, queue.take(0)?.data?.single()?.toInt())
+        now = 300_000_000L
+        // 期间反复动态调参（仍满足 buffered > target+excessTrim），不应把 aboveSince 清零推迟削峰。
+        queue.updateThresholds(start = 400, target = 600, max = 1_800, excessTrim = 200)
+        now = 500_000_000L
+        assertEquals(1, queue.take(0)?.data?.single()?.toInt())
+        assertEquals(20L, queue.trimmedFrames, "持续高于削峰水位期间调参不应重置 aboveSince 计时")
+    }
+
+    @Test
     fun audioOnlyDeepTuningCatchesUpOnlyAboveThreeSecondsUpToOnePointOneX() {
         val deep = AudioTuning(
             startMillis = 480,

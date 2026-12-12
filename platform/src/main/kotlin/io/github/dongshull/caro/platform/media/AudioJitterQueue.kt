@@ -134,7 +134,11 @@ class AudioJitterQueue(
                 if (chunks.isEmpty() && !closed) releasing = false
             }
             excessTrimFrames = excessTrim
-            aboveSince = null
+            // 仍高于新削峰水位时保留 aboveSince，防止反复动态调参无限推迟稳态削峰。
+            val newWatermark = target.toLong() + (excessTrim ?: 0)
+            if (buffered <= newWatermark) {
+                aboveSince = null
+            }
             if (!releasing && buffered >= startFrames) {
                 releasing = true
                 releasedAt = clockNanos()
