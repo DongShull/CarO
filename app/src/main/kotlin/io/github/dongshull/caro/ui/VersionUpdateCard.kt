@@ -575,7 +575,8 @@ internal fun UpdateChannelButtons(state: UpdateState) {
     if (!BuildConfig.INCLUDE_UPDATER) return
     val context = LocalContext.current
     val testing by AppUpdater.testingChannel.collectAsStateWithLifecycle()
-    val busy = state is UpdateState.Checking || state is UpdateState.Downloading ||
+    // 检查中仍允许切换渠道（会作废旧渠道结果并立刻重查）；只有下载/安装中不可切。
+    val busy = state is UpdateState.Downloading ||
         state is UpdateState.ReadyToInstall && state.installingViaSession
     LaunchedEffect(context) { AppUpdater.loadChannel(context) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

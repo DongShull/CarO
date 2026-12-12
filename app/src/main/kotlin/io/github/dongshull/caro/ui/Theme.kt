@@ -69,54 +69,54 @@ private object ThemeTokens {
     val QrInk = Color(0xFF111111)
 
     // 深色石墨阶梯
-    val DarkBg = Color(0xFF0B0D11)
-    val DarkLowest = Color(0xFF0B0D11)
-    val DarkRail = Color(0xFF101319)
-    val DarkSegmentBg = Color(0xFF101218)
-    val DarkContainer = Color(0xFF161922)
-    val DarkCard = Color(0xFF161922)
-    val DarkRaised = Color(0xFF1B1E26)
-    val DarkCardElevated = Color(0xFF1E222D)
-    val DarkPinBox = Color(0xFF20242D)
-    val DarkNavSelected = Color(0xFF222631)
-    val DarkButton = Color(0xFF232732)
-    val DarkSegmentSelected = Color(0xFF2B303C)
-    val DarkSwitchOff = Color(0xFF343844)
-    val DarkOutline = Color(0xFF6F7685)
-    val DarkFaint = Color(0xFF8A97AD)
-    val DarkMuted = Color(0xFFAEB8CA)
-    val DarkText2 = Color(0xFFB1BACB)
-    val DarkText = Color(0xFFF3F4F6)
-    val DarkHighlightText = Color(0xFFF8FAFC)
-    val DarkPrimaryContainer = Color(0xFF1C2747)
-    val DarkTileActive = Color(0xFF172038)
-    val DarkTilePositive = Color(0xFF12241C)
+    val DarkBg = Color(0xFF0A0C12)
+    val DarkLowest = Color(0xFF080A0F)
+    val DarkRail = Color(0xFF0E1119)
+    val DarkSegmentBg = Color(0xFF0D1018)
+    val DarkContainer = Color(0xFF141824)
+    val DarkCard = Color(0xFF141824)
+    val DarkRaised = Color(0xFF171C2B)
+    val DarkCardElevated = Color(0xFF1B2030)
+    val DarkPinBox = Color(0xFF1A1F30)
+    val DarkNavSelected = Color(0xFF20263C)
+    val DarkButton = Color(0xFF1E2436)
+    val DarkSegmentSelected = Color(0xFF262D44)
+    val DarkSwitchOff = Color(0xFF2C3247)
+    val DarkOutline = Color(0xFF6E7690)
+    val DarkFaint = Color(0xFF7E87A0)
+    val DarkMuted = Color(0xFF6E7690)
+    val DarkText2 = Color(0xFFA7AEC2)
+    val DarkText = Color(0xFFF2F4FA)
+    val DarkHighlightText = Color(0xFFF6F8FF)
+    val DarkPrimaryContainer = Color(0xFF16203A)
+    val DarkTileActive = Color(0xFF16203A)
+    val DarkTilePositive = Color(0xFF10241B)
 
     // 浅色陶瓷阶梯
-    val LightBg = Color(0xFFEFF1F6)
-    val LightRail = Color(0xFFF8F9FC)
-    val LightCardElevated = Color(0xFFF4F6FA)
-    val LightPinBox = Color(0xFFF3F5F8)
-    val LightNavSelected = Color(0xFFEDF0F5)
-    val LightButton = Color(0xFFE9ECF2)
-    val LightSegmentBg = Color(0xFFE8EBF1)
-    val LightSwitchOff = Color(0xFFD4D8E0)
-    val LightFaint = Color(0xFF626C7D)
-    val LightOutline = Color(0xFF838A98)
-    val LightMuted = Color(0xFF5C6473)
-    val LightText2 = Color(0xFF4F5665)
-    val LightText = Color(0xFF111318)
-    val LightPrimaryContainer = Color(0xFFE8EDFF)
-    val LightTileActive = Color(0xFFEEF2FF)
-    val LightTilePositive = Color(0xFFF0FAF4)
+    val LightBg = Color(0xFFE9ECF4)
+    val LightRail = Color(0xFFF4F6FB)
+    val LightCardElevated = Color(0xFFEEF1F8)
+    val LightPinBox = Color(0xFFEEF1F8)
+    val LightNavSelected = Color(0xFFE7EBF7)
+    val LightButton = Color(0xFFE4E8F2)
+    val LightSegmentBg = Color(0xFFDFE4F0)
+    val LightSwitchOff = Color(0xFFCBD2E2)
+    val LightFaint = Color(0xFF5C6473)
+    val LightOutline = Color(0xFF828CA6)
+    val LightMuted = Color(0xFF828CA6)
+    val LightText2 = Color(0xFF4C5570)
+    val LightText = Color(0xFF12172A)
+    val LightPrimaryContainer = Color(0xFFE3EAFF)
+    val LightTileActive = Color(0xFFEDF1FF)
+    val LightTilePositive = Color(0xFFEAF7F0)
 
     // 语义状态色
-    val DarkPositive = Color(0xFF3DDC84)
-    val LightPositive = Color(0xFF0C6C35)
+    val DarkPositive = Color(0xFF3ECF7E)
+    val LightPositive = Color(0xFF149A52)
     val LightLanePositive = Color(0xFF0E9F5A)
-    val DarkWarn = Color(0xFFFFC879)
+    val DarkWarn = Color(0xFFFFB340)
     val DarkWarnAccent = Color(0xFFFFB340)
-    val LightWarn = Color(0xFF804500)
+    val LightWarn = Color(0xFFB86B00)
     val LightWarnAccent = Color(0xFFB86B00)
     val DarkDanger = Color(0xFFC53133)
     val LightDanger = Color(0xFFBB2920)
@@ -125,17 +125,6 @@ private object ThemeTokens {
     val DarkMoon = Color(0xFFFBBF24)
     val LightCelestial = Color(0xFFB45309)
 
-    // 桥梁与设备轮廓色（对照原型 v15 深浅双套）
-    val DarkBridgeDeck = Color(0xFF8FB8E8)
-    val LightBridgeDeck = Color(0xFF5B84B8)
-    val DarkBridgeTower = Color(0xFFC7DCF5)
-    val LightBridgeTower = Color(0xFF33506E)
-    val DarkBridgeStroke = Color(0xFFA7B2C4)
-    val LightBridgeStroke = Color(0xFF55637A)
-    val DarkBridgeNodeIdle = Color(0xFF232B3C)
-    val LightBridgeNodeIdle = Color(0xFFE2E8F0)
-    val DarkBridgeScrim = Color(0xEB0E1422)
-    val LightBridgeScrim = Color(0xF7FFFFFF)
 
     // 磁贴与设置行彩色渐变图标方块（对照原型 v15 彩色渐变方块，单一收口零业务硬编码）
     val TileBlueStart = Color(0xFF4FC3FF)
@@ -315,22 +304,6 @@ internal object Palette {
     val QrForeground get() = ThemeTokens.QrInk
     val ProjectionCanvas get() = ThemeTokens.PureBlack
 
-    // ------------------------------------------------------------------ 桥梁主视觉色板
-    val BridgeDeck get() = pick(ThemeTokens.DarkBridgeDeck, ThemeTokens.LightBridgeDeck)
-    val BridgeTower get() = pick(ThemeTokens.DarkBridgeTower, ThemeTokens.LightBridgeTower)
-    val BridgeGlow get() = pick(ThemeTokens.BrandBlue.copy(alpha = 0.30f), ThemeTokens.BrandBlue.copy(alpha = 0.16f))
-    val BridgeGlowSecondary get() = pick(ThemeTokens.BrandBlueStart.copy(alpha = 0.18f), ThemeTokens.BrandBlueStart.copy(alpha = 0.14f))
-    val BridgeLaneUp get() = pick(ThemeTokens.BrandBlueStart, ThemeTokens.BrandBlue)
-    val BridgeLaneDown get() = pick(ThemeTokens.DarkPositive, ThemeTokens.LightLanePositive)
-    /** 琥珀警告塔灯与设备呼吸圈专用高饱和琥珀色（深色 #FFB340 / 浅色 #B86B00）。 */
-    val BridgeWarnLamp get() = pick(ThemeTokens.DarkWarnAccent, ThemeTokens.LightWarnAccent)
-    val BridgeDeviceFill get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.06f), ThemeTokens.PureWhite.copy(alpha = 0.78f))
-    val BridgeDeviceCard get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.10f), ThemeTokens.PureWhite)
-    val BridgeDeviceStroke get() = pick(ThemeTokens.DarkBridgeStroke, ThemeTokens.LightBridgeStroke)
-    val BridgeDeviceLine get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.12f), ThemeTokens.LightHairline.copy(alpha = 0.10f))
-    val BridgeNodeIdle get() = pick(ThemeTokens.DarkBridgeNodeIdle, ThemeTokens.LightBridgeNodeIdle)
-    val BridgeScrim get() = pick(ThemeTokens.DarkBridgeScrim, ThemeTokens.LightBridgeScrim)
-
     // ------------------------------------------------------------------ 彩色渐变图标方块 Token（对照原型 v15）
     val TileBlue = TileGradient(ThemeTokens.TileBlueStart, ThemeTokens.TileBlueEnd)
     val TilePurple = TileGradient(ThemeTokens.TilePurpleStart, ThemeTokens.TilePurpleEnd)
@@ -429,24 +402,6 @@ internal data class UiScale(
 }
 
 /** 公共尺寸 Token（统一圆角与间距阶梯，禁止在 ui/ 业务文件里散落硬编码圆角）。 */
-/** Corner radii in the v15 phone (120×244) and car screen (300×196) drawing viewports. */
-internal object BridgeViewportRadii {
-    const val PhoneGlow = 28f
-    const val PhoneShell = 26f
-    const val PhoneSpeaker = 4.5f
-    const val PhoneTile = 6f
-    const val PhonePanel = 10f
-    const val PhoneRoute = 8f
-    const val PhoneIndicator = 2.25f
-    const val CarGlow = 22f
-    const val CarShell = 20f
-    const val CarDisplay = 12f
-    const val CarTile = 5f
-    const val CarIndicator = 4f
-    const val CarRoute = 9f
-    const val CarButton = 3.5f
-}
-
 internal object Dimens {
     /** 页面左右留白；窄屏（宽不到 [WIDE_PAGE_MIN]）收成 [PageSideNarrow]。 */
     val PageSide = 28.dp
@@ -564,6 +519,31 @@ internal object UiType {
     )
 
     fun cardHeader(compact: Boolean) = base.copy(fontSize = if (compact) 13.sp else 15.sp, fontWeight = FontWeight.SemiBold)
+
+    // 首页连接卡（0.3.40 八态 / 优化版 14）：以 1280dp 设计稿等比缩放，最小字号不缩小。
+    fun linkTitle(scale: UiScale) = base.copy(
+        fontSize = scale.sp(2.05f, minSp = 22f, maxSp = 36f),
+        fontWeight = FontWeight.ExtraBold,
+        lineHeight = 1.12.em,
+    )
+
+    fun linkBody(scale: UiScale) = base.copy(
+        fontSize = scale.sp(1.17f, minSp = 13.5f, maxSp = 19f),
+        fontWeight = FontWeight.Normal,
+        lineHeight = 1.5.em,
+    )
+
+    fun linkStepTitle(scale: UiScale) = base.copy(
+        fontSize = scale.sp(1.25f, minSp = 13f, maxSp = 18f),
+        fontWeight = FontWeight.SemiBold,
+        lineHeight = 1.3.em,
+    )
+
+    fun linkStepDesc(scale: UiScale) = base.copy(
+        fontSize = scale.sp(1.02f, minSp = 11.5f, maxSp = 15f),
+        fontWeight = FontWeight.Normal,
+        lineHeight = 1.4.em,
+    )
     val status = base.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold)
     val hint = base.copy(fontSize = 14.sp, lineHeight = 1.5.em)
     val hardwareMetricLabel = base.copy(fontSize = 11.sp)

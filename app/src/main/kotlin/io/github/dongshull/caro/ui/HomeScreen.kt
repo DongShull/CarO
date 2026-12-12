@@ -315,11 +315,11 @@ internal fun resolveTopStatusBadge(
     wireless.phase == WirelessPhase.WAITING_FOR_SCAN ->
         R.string.home_badge_scanning to BadgeTone.WARN
     wired.phase == Phase.WAITING_USB_PERMISSION ->
-        R.string.bridge_status_usb_perm to BadgeTone.WARN
+        R.string.link_status_usb_perm to BadgeTone.WARN
     wired.phase == Phase.CONFIRM_ON_PHONE ->
-        R.string.bridge_status_confirm_phone to BadgeTone.WARN
+        R.string.link_status_confirm_phone to BadgeTone.WARN
     wired.phase == Phase.PAIRING ->
-        R.string.bridge_status_pairing to BadgeTone.WARN
+        R.string.link_status_pairing to BadgeTone.WARN
     wired.phase == Phase.STOPPING || wireless.phase == WirelessPhase.STOPPING ->
         R.string.phase_stopping to BadgeTone.NEUTRAL
     wired.phase == Phase.WAITING_FOR_PHONE ->

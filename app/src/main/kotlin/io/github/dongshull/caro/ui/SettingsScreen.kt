@@ -96,9 +96,9 @@ private val RAIL_MIN = 640.dp
 private val DETAIL_CONTENT_MAX = 1040.dp
 
 /**
- * 设置页（对照原型 v15 六分类双栏重排）：
+ * 设置页（对照原型 v15 五分类双栏重排）：
  * - 左栏：无背景双弧 Logo +「设置」+「CarO · 手机与车机之间的桥」+ 返回钮、常驻「搜索设置」输入框、
- *   固定六分类彩色渐变导航（通用/连接/车辆/维护/日志/更新，选中左指示条+高亮底，更新带红点）、底部简洁版本页脚；
+ *   固定五分类彩色渐变导航（通用/连接/车辆/维护/日志/更新，选中左指示条+高亮底，更新带红点）、底部简洁版本页脚；
  * - 右栏：分类大标题+说明、语义分组标题+玻璃分组卡片（每行独立彩色渐变图标+标题+说明+右侧控件）、
  *   日志深色终端卡、更新大 Logo 版本卡；输入搜索词时即时跨分类过滤并带空态提示。
  */
@@ -361,7 +361,7 @@ internal fun SettingsScreen(
                     }
                 }
             } else {
-                // 极窄竖屏兜底布局：顶栏 + 搜索框 + 六分类横滑胶囊 + 滚动详情
+                // 极窄竖屏兜底布局：顶栏 + 搜索框 + 五分类横滑胶囊 + 滚动详情
                 val side = Dimens.PageSideNarrow
                 val stripState = rememberLazyListState()
                 LaunchedEffect(selected) {
@@ -478,7 +478,7 @@ internal fun SettingsScreen(
  * 左侧全高导航栏（严格对照原型 v15 `.rail`）：
  * - 顶部：无背景双弧 Logo +「设置」+「CarO · 手机与车机之间的桥」+ 返回圆钮；
  * - 搜索框：常驻可输入过滤「搜索设置」；
- * - 六分类导航（通用/连接/车辆/维护/日志/更新），在 844×390 / 1024×600 / 1280×720 / 1920×1200 全屏均完整可见零裁切；
+ * - 五分类导航（通用/连接/车辆/维护/日志/更新），在 844×390 / 1024×600 / 1280×720 / 1920×1200 全屏均完整可见零裁切；
  * - 底部：版本与开源信息。
  */
 @Composable
@@ -957,7 +957,7 @@ private fun CrossCategorySearchResults(
                     onClick = onClearSearch,
                 )
             }
-            // 1: 跨六分类汇总结果
+            // 1: 跨五分类汇总结果
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.Top,
@@ -1044,7 +1044,7 @@ internal fun SettingsFold(title: String, content: @Composable () -> Unit) {
     }
 }
 
-/** 六分类全部真实设置项的语义分组编排（零删减、零假开关、全保留原行为）。 */
+/** 五分类全部真实设置项的语义分组编排（零删减、零假开关、全保留原行为）。 */
 @Composable
 private fun CategoryContent(
     category: SettingsCategory,

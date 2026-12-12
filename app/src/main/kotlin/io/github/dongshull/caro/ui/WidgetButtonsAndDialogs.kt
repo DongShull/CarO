@@ -317,7 +317,7 @@ internal fun DialogText(text: String, color: Color = Palette.Text) {
 
 // ------------------------------------------------------------------ 连接码
 
-/** 连接码：每位一个圆角方框，字高约为方框的八成。 */
+/** 连接码：每位一个圆角方框，字高约为方框的八成，保证车机上醒目易读。 */
 @Composable
 internal fun PinBoxes(pin: String, box: Dp, gap: Dp, modifier: Modifier = Modifier, description: String? = null) {
     val fontSize = with(LocalDensity.current) { (box * PIN_FONT_RATIO).toSp() }
@@ -359,5 +359,5 @@ internal fun PinBoxes(pin: String, box: Dp, gap: Dp, modifier: Modifier = Modifi
     }
 }
 
-private const val PIN_FONT_RATIO = 0.68f
+private const val PIN_FONT_RATIO = 0.78f
 

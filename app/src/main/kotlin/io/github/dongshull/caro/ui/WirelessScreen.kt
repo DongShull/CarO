@@ -113,7 +113,7 @@ internal fun BridgeScanOverlay(
             modifier = Modifier
                 .widthIn(max = maxPanelW.dp)
                 .clip(panelShape)
-                .background(Palette.BridgeScrim)
+                .background(Palette.Card)
                 .topEdgeSheen(Dimens.CardRadius)
                 .border(1.dp, Palette.CardBorder, panelShape)
                 .padding(horizontal = panelPadH, vertical = panelPadV),
@@ -168,7 +168,7 @@ internal fun BridgeScanOverlay(
                         ),
                     ) {
                         Text(
-                            text = stringResource(R.string.bridge_scan_card_title),
+                            text = stringResource(R.string.link_scan_title),
                             style = UiType.rowTitle(compact).copy(
                                 fontSize = if (tightHeight) {
                                     scale.sp(1.38f, minSp = 13f, maxSp = 17f)
@@ -246,7 +246,7 @@ internal fun BridgePinOverlay(
             modifier = Modifier
                 .widthIn(max = maxPanelW.dp)
                 .clip(panelShape)
-                .background(Palette.BridgeScrim)
+                .background(Palette.Card)
                 .topEdgeSheen(Dimens.CardRadius)
                 .border(1.dp, Palette.CardBorder, panelShape)
                 .padding(horizontal = Dimens.SpaceXl, vertical = Dimens.SpaceLg),

@@ -5,7 +5,7 @@ import io.github.dongshull.caro.R
 import io.github.dongshull.caro.update.UpdateState
 
 /**
- * 设置页六分类定义（顺序与文案严格对齐原型 v15 规格）：
+ * 设置页五分类 + 侧栏更新卡定义（顺序与文案严格对齐原型 v15 规格）：
  * 通用 → 连接 → 车辆 → 维护 → 日志 → 更新。
  */
 internal enum class SettingsCategory(
@@ -61,7 +61,7 @@ internal enum class SettingsCategory(
         UPDATE -> Glyphs.UpdateArrow
     }
 
-    /** 六分类渐变色严格对齐原型：通用蓝、连接紫、车辆绿、维护橙、日志粉红、更新青绿。 */
+    /** 五分类渐变色严格对齐原型：通用蓝、连接紫、车辆绿、维护橙、日志粉红、更新青绿。 */
     fun gradient(): TileGradient = when (this) {
         COMMON -> Palette.TileBlue
         CONNECTION -> Palette.TilePurple

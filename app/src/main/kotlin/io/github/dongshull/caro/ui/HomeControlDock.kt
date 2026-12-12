@@ -147,7 +147,7 @@ internal fun CockpitControlDock(
                 quality(Modifier.fillMaxWidth())
                 boot(Modifier.fillMaxWidth())
             }
-            HardwareInfoCard(wired, wireless, extensionView)
+            HardwareInfoCard(wired, wireless, extensionView, audioOn = audioOn, modifier = Modifier.weight(1f))
         }
     }
 }

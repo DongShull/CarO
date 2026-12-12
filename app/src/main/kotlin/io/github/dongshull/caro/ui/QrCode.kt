@@ -23,15 +23,17 @@ import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import io.github.dongshull.caro.R
-import kotlin.math.floor
 
 /** 二维码编码（ZXing，Apache-2.0）。纯逻辑，由 JVM 单元测试覆盖。 */
 internal object QrCodes {
+    /** 二维码标准最小静区：四周各留 4 个模块的空白。低于它扫码率会明显下降，不允许再收窄。 */
+    const val QUIET_ZONE_MODULES = 4
+
     /**
      * 编成模块矩阵：一个模块一个点，四周留 [margin] 个模块的空白（扫码要有静区）。内容按 UTF-8 编码、不做 URL 编码，
      * 纠错等级 M（车机屏幕清楚，够用，码也不至于太密）。
      */
-    fun encode(content: String, margin: Int = 2): BitMatrix {
+    fun encode(content: String, margin: Int = QUIET_ZONE_MODULES): BitMatrix {
         val hints = mapOf<EncodeHintType, Any>(
             EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
             EncodeHintType.MARGIN to margin,
@@ -44,7 +46,7 @@ internal object QrCodes {
 
 /**
  * 显示二维码：白底黑块，不随深色模式反色（反色了很多手机扫不出来）。
- * 直接在画布上按每模块整数像素居中绘制，零位图分配且消除非整数倍缩放产生的宽窄交替模糊。
+ * 按可用尺寸等比铺满绘制（不再为凑整数像素留下过宽白边），静区由编码器固定为 4 个模块；
  * 编码失败时给出明确提示，不留空白方块。
  */
 @Composable
@@ -76,10 +78,9 @@ internal fun QrCodeImage(content: String, modifier: Modifier = Modifier) {
     ) {
         val cols = matrix.width
         val rows = matrix.height
-        val rawCell = minOf(size.width / cols, size.height / rows)
-        val cell = if (rawCell >= 2f) floor(rawCell) else rawCell
-        val left = floor((size.width - cell * cols) / 2f)
-        val top = floor((size.height - cell * rows) / 2f)
+        val cell = minOf(size.width / cols, size.height / rows)
+        val left = (size.width - cell * cols) / 2f
+        val top = (size.height - cell * rows) / 2f
         for (y in 0 until rows) {
             var x = 0
             while (x < cols) {
