@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.wireless
 
 import io.github.dongshull.caro.core.nearby.NearbySession
+import io.github.dongshull.caro.root.RootOptions
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
@@ -1545,13 +1546,13 @@ class WirelessController(
                     // 收尾已经开始（停止之前排着的认证通过才走到这里）：别把收尾马上要排的复查取消掉。
                     if (!tearingDown) wifiRestore.onHotspotRequested()
                     val owner = LocalHotspotOwner.get(app)
-                    owner.preferredBand = AppSettings(app).projectionWifiBand
+                    owner.preferredBand = RootOptions.projectionWifiBand(app)
                     owner.create(events) { Log.i(TAG, "[$id] 热点：$it") }
                 }
             },
             // 直连：不开热点、不动车机自己的 WiFi，所以也不排「恢复车机 WiFi」。
             startDirect = if (directGroup) {
-                val bandPref = AppSettings(app).projectionWifiBand
+                val bandPref = RootOptions.projectionWifiBand(app)
                 { events -> WifiDirectGroupOwner(app, events, { Log.i(TAG, "[$id] 直连：$it") }, bandPref) }
             } else {
                 null
@@ -1864,7 +1865,7 @@ class WirelessController(
             if (decision.reason.isNotEmpty()) Log.i(TAG, "[$attemptId] ${decision.reason}")
             if (targetBitrate <= current.bitrateController.floorBitrateBps &&
                 stats.maxArrivalJitterMs >= 350f &&
-                AppSettings(app).projectionWifiBand == io.github.dongshull.caro.projection.api.ProjectionWifiBand.AUTO &&
+                RootOptions.projectionWifiBand(app) == io.github.dongshull.caro.projection.api.ProjectionWifiBand.AUTO &&
                 (current.directGroup || io.github.dongshull.caro.platform.wifi.WifiFiveGhzProbe.cached(app) == true)
             ) {
                 io.github.dongshull.caro.platform.wifi.WifiFiveGhzProbe.noteFiveGhzFailedOrDegraded(
@@ -2251,7 +2252,7 @@ class WirelessController(
     private fun warmHotspot() {
         wifiRestore.onHotspotRequested()
         LocalHotspotOwner.get(app).also { owner ->
-            owner.preferredBand = AppSettings(app).projectionWifiBand
+            owner.preferredBand = RootOptions.projectionWifiBand(app)
         }.keepWarm { Log.i(TAG, "热点：$it") }
     }
 

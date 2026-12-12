@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.multidevice
 
+import io.github.dongshull.caro.root.RootOptions
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
@@ -834,7 +835,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
             audioNavigationGainDb = audioPrefs.navigationGainDb,
             audioDelayMillis = audioPrefs.delayMillis,
             disableInternalAutoReconnect = disableInternalAutoReconnect,
-            wifiBandPreference = settings.projectionWifiBand,
+            wifiBandPreference = RootOptions.projectionWifiBand(app, settings),
         )
     }
 

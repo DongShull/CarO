@@ -1,5 +1,6 @@
 package io.github.dongshull.caro
 
+import io.github.dongshull.caro.root.RootOptions
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -407,7 +408,7 @@ class MainActivity : ComponentActivity() {
                 audioNavigationStream = audioPrefs.navigationStream,
                 audioNavigationGainDb = audioPrefs.navigationGainDb,
                 audioDelayMillis = audioPrefs.delayMillis,
-                wifiBandPreference = settings.projectionWifiBand,
+                wifiBandPreference = RootOptions.projectionWifiBand(this, settings),
             ),
         )
         (application as? CaroApp)?.localAdbManager?.checkAuthBeforeProjection(ext.protocol.displayName)
