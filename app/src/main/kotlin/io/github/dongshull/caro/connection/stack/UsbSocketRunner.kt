@@ -800,6 +800,12 @@ class UsbSocketRunner(
             if (ok) {
                 framesToPhone.incrementAndGet()
             } else {
+                if ((link as? NtbPortError)?.outputBroken == true) {
+                    linkLost = true
+                    options.log("USB 短写后无法补齐 NTB，判定链路断开")
+                    stop()
+                    return
+                }
                 // 发送失败按次记太吵（链路抖动时会连成串），每 50 次记一条。
                 if (failedSends.incrementAndGet() % 50L == 1L) {
                     options.log("发帧失败（${block.size} 字节），已丢弃；累计失败 ${failedSends.get()} 次")

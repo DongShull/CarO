@@ -36,6 +36,9 @@ interface NtbPortError {
     /** 上一次读失败的原因；没有失败时为 null。 */
     val lastError: String?
 
+    /** 出向 NTB 已经部分写入且无法补齐，必须重建链路。 */
+    val outputBroken: Boolean get() = false
+
     /** 把 USB 接口重新抢回来；返回 true 表示抢回成功。 */
     fun reclaim(): Boolean = false
 }
@@ -537,7 +540,10 @@ class NcmDataPath(
             )
             port.send(buffer, block, timing.sendTimeoutMs)
         }
-        if (!sent) usbSendFailures.incrementAndGet()
+        if (!sent) {
+            usbSendFailures.incrementAndGet()
+            if ((port as? NtbPortError)?.outputBroken == true) linkDown(LinkDown.USB_LINK_LOST)
+        }
         return sent
     }
 
@@ -554,7 +560,10 @@ class NcmDataPath(
             Ntb16.frameInPlace(buffer, layout, frameLength, sequence.getAndIncrement(), port.zlpPacketSize)
             port.send(buffer, block, timing.sendTimeoutMs)
         }
-        if (!sent) usbSendFailures.incrementAndGet()
+        if (!sent) {
+            usbSendFailures.incrementAndGet()
+            if ((port as? NtbPortError)?.outputBroken == true) linkDown(LinkDown.USB_LINK_LOST)
+        }
         return sent
     }
 
