@@ -246,7 +246,10 @@ internal class AudioOutput(
     init {
         // 必须在 streams / videoActive / closed 等全部成员初始化完成后再注册动态档位监听，避免并发初始化竞态 NPE。
         io.github.dongshull.caro.device.DeviceProfile.addDynamicTierListener(dynamicTierListener)
-        activeInstance = this
+        synchronized(activeRouteLock) {
+            activeInstance = this
+            activeSoundingRoute = null
+        }
         callVolumeManager.onSessionStart()
     }
 
@@ -326,7 +329,7 @@ internal class AudioOutput(
         fun sound(on: Boolean) {
             if (on == sounding || (on && finished)) return
             sounding = on
-            updateActiveSoundingRoute(key.route, on)
+            updateActiveSoundingRoute(this, on)
             val controller = focusController() ?: return
             if (on) controller.soundStarted(usage) else controller.soundStopped(usage)
         }
@@ -665,9 +668,11 @@ internal class AudioOutput(
     /** 连接结束：停掉播放、放掉焦点、写完抓包。只在调度线程上调用（执行器已经停了，不会再有回调）。 */
     override fun close() {
         io.github.dongshull.caro.device.DeviceProfile.removeDynamicTierListener(dynamicTierListener)
-        if (activeInstance === this) {
-            activeInstance = null
-            activeSoundingRoute = null
+        synchronized(activeRouteLock) {
+            if (activeInstance === this) {
+                activeInstance = null
+                activeSoundingRoute = null
+            }
         }
         val all = synchronized(lock) {
             if (closed) return
@@ -926,15 +931,17 @@ internal class AudioOutput(
         }
     }
 
-    private fun updateActiveSoundingRoute(route: AudioRoute, on: Boolean) {
-        if (on) {
-            // 优先级：通话 > 导航 > 媒体，供音量键 Toast 反馈当前实际调节对象。
-            val current = activeSoundingRoute
-            if (current == null || routePriority(route) >= routePriority(current)) {
-                activeSoundingRoute = route
+    private val soundingStreams = LinkedHashMap<Stream, AudioRoute>()
+
+    private fun updateActiveSoundingRoute(stream: Stream, on: Boolean) {
+        synchronized(activeRouteLock) {
+            if (on) soundingStreams[stream] = stream.key.route else soundingStreams.remove(stream)
+            if (activeInstance === this) {
+                activeSoundingRoute = soundingStreams.values
+                    .fold<AudioRoute, AudioRoute?>(null) { best, route ->
+                        if (best == null || routePriority(route) >= routePriority(best)) route else best
+                    }
             }
-        } else if (activeSoundingRoute == route) {
-            activeSoundingRoute = null
         }
     }
 
@@ -973,6 +980,8 @@ internal class AudioOutput(
                 (sampleRate == 8_000 || sampleRate == 16_000 || (voiceFocus && sampleRate <= 32_000))
             return if (route == AudioRoute.MEDIA && speechFormat) AudioRoute.CALL else route
         }
+
+        private val activeRouteLock = Any()
 
         @Volatile
         private var activeInstance: AudioOutput? = null
