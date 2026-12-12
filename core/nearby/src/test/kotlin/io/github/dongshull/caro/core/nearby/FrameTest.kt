@@ -100,15 +100,15 @@ class FrameTest {
     }
 
     @Test
-    fun crcMismatchDiscardsWholeBuffer() {
+    fun crcMismatchPreservesFrameAtDeclaredBoundary() {
         val good = hex(Vectors.CONNECT_ID_123456)
         val bad = good.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() }
         val decoder = NearbyFrameDecoder()
         decoder.feed(good + bad + good)
         assertNotNull(decoder.next())
         assertFailsWith<MalformedMessageException> { decoder.next() }
-        // 坏帧之后粘着的好帧也一起丢掉（整个缓冲丢弃）。
-        assertEquals(0, decoder.buffered)
+        assertEquals(good.size, decoder.buffered)
+        assertNotNull(decoder.next())
         assertNull(decoder.next())
         // 改载荷而不改 CRC 同样被发现。
         val tampered = good.copyOf().also { it[8] = '9'.code.toByte() }

@@ -182,6 +182,11 @@ class CaroApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        io.github.dongshull.caro.root.RootAccess.start {
+            io.github.dongshull.caro.root.RootBattery.reconcile(this)
+            io.github.dongshull.caro.root.RootWifi.reconcile(this)
+        }
+        io.github.dongshull.caro.net.ProjectionWifiQuality.start(this)
         migrateLegacyOpenHcPrefsIfNeeded()
         // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)
@@ -215,6 +220,7 @@ class CaroApp : Application() {
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
         }
+        io.github.dongshull.caro.device.DeviceProfile.ensureDecodeBenchmark(this)
         // 启动恢复检查、硬件性能画像采样、身份参数缓存预读与曲线预计算全部挪到后台守护线程，不阻塞主线程冷启动首帧。
         Thread({
             try {
@@ -310,7 +316,10 @@ class CaroApp : Application() {
                     is Set<*> -> editor.putStringSet(k, v.filterIsInstance<String>().toSet())
                 }
             }
-            editor.commit()
+            if (!editor.commit()) {
+                Log.w(TAG, "旧版设置迁移写盘失败，下次启动重试：$oldName")
+                return
+            }
         }
         marker.edit().putBoolean("migrated_openhc_prefs_v1", true).commit()
     }
@@ -319,6 +328,7 @@ class CaroApp : Application() {
     private val bydHangupReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != BYD_HANGUP_ACTION) return
+            if (!hasAnyProjectionActive()) return
             val rawKey = intent.getIntExtra("keycode", MediaKeyForwarder.KEYCODE_BYD_HANG_UP)
             val keyCode = if (rawKey in BYD_BROADCAST_ALLOWED_KEYS) rawKey else MediaKeyForwarder.KEYCODE_BYD_HANG_UP
             MediaKeys.onBroadcastKey(keyCode, "BYD 挂断广播")

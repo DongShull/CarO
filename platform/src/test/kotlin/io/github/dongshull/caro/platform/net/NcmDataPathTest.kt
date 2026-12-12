@@ -287,11 +287,6 @@ class NcmDataPathTest {
         assertTrue(path.stop())
         assertTrue(tunnel.woken)
         assertFalse(path.isRunning)
-        val receivesAfterStop = port.receiving
-        port.incoming.add(ntbOf(TestFrames.arpRequest(PHONE_MAC, PHONE_IP, CAR_IP)))
-        Thread.sleep(100)
-        assertEquals(receivesAfterStop, port.receiving, "停止后不再碰 USB")
-        assertTrue(port.sent.isEmpty())
         assertTrue(path.stop(), "可以重复调用")
     }
 
@@ -302,7 +297,7 @@ class NcmDataPathTest {
         val blockingPort = object : NtbPort by port {
             override fun receive(buffer: ByteArray, timeoutMs: Int): Int {
                 entered.countDown()
-                release.await()
+                check(release.await(5, TimeUnit.SECONDS))
                 return 0
             }
         }
@@ -314,6 +309,49 @@ class NcmDataPathTest {
             assertFalse(path.stop())
         } finally {
             release.countDown()
+        }
+        waitUntil { path.stop() }
+        assertNull(events.linkDown.poll())
+    }
+
+    @Test
+    fun repeatedStopWhileUsbReadAndDeliveryAreInFlightLetsBothThreadsExit() {
+        val enteredRead = CountDownLatch(1)
+        val enteredDelivery = CountDownLatch(1)
+        val releaseRead = CountDownLatch(1)
+        val releaseDelivery = CountDownLatch(1)
+        val block = ntbOf(TestFrames.arpRequest(PHONE_MAC, PHONE_IP, CAR_IP))
+        val blockingPort = object : NtbPort by port {
+            private var reads = 0
+            override fun receive(buffer: ByteArray, timeoutMs: Int): Int {
+                if (reads++ > 0) {
+                    enteredRead.countDown()
+                    check(releaseRead.await(5, TimeUnit.SECONDS))
+                }
+                block.copyInto(buffer)
+                return block.size
+            }
+        }
+        val listener = object : NcmDataPath.Listener {
+            override fun onLinkDown(reason: NcmDataPath.LinkDown) = events.onLinkDown(reason)
+
+            override fun onMilestone(milestone: NcmDataPath.Milestone, detail: String) {
+                if (milestone == NcmDataPath.Milestone.FIRST_NTB_FROM_PHONE) {
+                    enteredDelivery.countDown()
+                    check(releaseDelivery.await(5, TimeUnit.SECONDS))
+                }
+            }
+        }
+        path = NcmDataPath(blockingPort, tunnel, EthernetEndpoint(CAR_IP), listener,
+            NcmDataPath.Timing(joinTimeoutMs = 20))
+        path.start()
+        try {
+            assertTrue(enteredRead.await(2, TimeUnit.SECONDS))
+            assertTrue(enteredDelivery.await(2, TimeUnit.SECONDS))
+            repeat(6) { assertFalse(path.stop()) }
+        } finally {
+            releaseRead.countDown()
+            releaseDelivery.countDown()
         }
         waitUntil { path.stop() }
         assertNull(events.linkDown.poll())

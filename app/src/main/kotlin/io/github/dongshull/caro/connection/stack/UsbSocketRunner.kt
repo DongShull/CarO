@@ -118,6 +118,13 @@ class UsbSocketRunner(
          * 满时丢弃最老帧（投屏丢帧优于 OOM），触摸/麦克风等控制任务走独立高优先级队列不受影响。
          */
         val maxInboundFrames: Int = DEFAULT_MAX_INBOUND_FRAMES,
+        /**
+         * 高优先级待执行任务队列上限（[submit] 任务数）。
+         *
+         * 协议线程短暂卡住时，麦克风音频块等任务会持续入队；超过上限时优先丢弃最老的可丢弃任务（如麦克风），
+         * 防止无限堆积耗尽内存。
+         */
+        val maxPendingTasks: Int = DEFAULT_MAX_PENDING_TASKS,
     )
 
     /** 一个 [SessionAction] 分配的 id 对应什么。 */
@@ -129,14 +136,16 @@ class UsbSocketRunner(
         class Listen(id: Int, val channel: SessionChannel, val port: Int, val acceptId: Int) : Resource(id)
 
         /** 一个 UDP 绑定。 */
-        class Udp(id: Int, val port: Int) : Resource(id)
+        class Udp(id: Int, val port: Int, val expectedRemote: Int? = null) : Resource(id)
     }
 
     /** 主动连接，等协议栈把它推进到 ESTABLISHED。 */
     private class PendingConnect(val id: Int, val tuple: TcpTuple, val startedAt: Long)
 
     private val endpoint = EthernetEndpoint(carAddress, options.carMac, prefixLength)
-    private val stack = UserSpaceStack(carAddress, prefixLength = prefixLength)
+    private val stack = UserSpaceStack(
+        carAddress, options = UserSpaceStack.Options(ackDelayMillis = 5), prefixLength = prefixLength,
+    )
 
     private val lock = Any()
     private val resources = LinkedHashMap<Int, Resource>()
@@ -149,8 +158,13 @@ class UsbSocketRunner(
     private val inboundLock = ReentrantLock()
     private val inboundReady = inboundLock.newCondition()
 
-    /** 高优先级任务队列（触摸、麦克风、按键等 [submit] 任务），每轮优先于数据帧执行且不因帧满而丢弃。 */
-    private val pendingTasks = ArrayDeque<(Long) -> List<SessionOutput>>()
+    /** 高优先级任务队列（触摸、麦克风、按键等 [submit] 任务），每轮优先于数据帧执行；容量受 [Options.maxPendingTasks] 限制。 */
+    private val pendingTasks = ArrayDeque<PendingTask>(options.maxPendingTasks.coerceAtLeast(1))
+
+    /** 待执行任务队列满时丢弃的任务累计计数。 */
+    private val droppedPendingTasks = AtomicLong()
+
+    internal val droppedPendingTaskCount: Long get() = droppedPendingTasks.get()
 
     /** 收到的以太网帧（接收线程 → 协议线程），容量受 [Options.maxInboundFrames] 限制。 */
     private val inboundFrames = ArrayDeque<Frame>(options.maxInboundFrames.coerceAtLeast(1))
@@ -184,6 +198,13 @@ class UsbSocketRunner(
     private class Frame(
         val data: ByteArray,
         val length: Int,
+    )
+
+    /** 一项提交到协议线程的高优先级任务。 */
+    private class PendingTask(
+        val run: (Long) -> List<SessionOutput>,
+        val droppable: Boolean,
+        val onDrop: (() -> Unit)?,
     )
 
     /** 协议线程一次取到的待处理工作项：优先任务，其次数据帧。 */
@@ -220,30 +241,55 @@ class UsbSocketRunner(
 
     // ------------------------------------------------------------------ 生命周期
 
-    /** 启动接收线程和协议线程。只能调用一次；若启动前已 [close] 则直接返回不抛异常。 */
+    internal var threadStarter: (Thread) -> Unit = Thread::start
+
+    /** 启动接收、协议和发送线程。只能调用一次；若启动前已 [close] 则直接返回。 */
     fun start() {
-        synchronized(lock) {
-            if (closed) return
-            check(!started) { "start 只能调用一次" }
-            started = true
-            val receiver = Thread({ receiveLoop() }, "${options.threadName}-usb").apply {
-                isDaemon = true
-                priority = Thread.MAX_PRIORITY
+        var starting = false
+        try {
+            synchronized(lock) {
+                if (closed) return
+                check(!started) { "start 只能调用一次" }
+                started = true
+                starting = true
+                val receiver = Thread({ receiveLoop() }, "${options.threadName}-usb").apply {
+                    isDaemon = true
+                    priority = Thread.MAX_PRIORITY
+                }
+                val protocol = Thread({ runLoop() }, options.threadName).apply {
+                    isDaemon = true
+                    priority = Thread.MAX_PRIORITY
+                }
+                val sender = Thread({ sendLoop() }, "${options.threadName}-send").apply {
+                    isDaemon = true
+                    priority = Thread.MAX_PRIORITY
+                }
+                receiveThread = receiver
+                loopThread = protocol
+                sendThread = sender
+                threadStarter(receiver)
+                threadStarter(protocol)
+                threadStarter(sender)
             }
-            val protocol = Thread({ runLoop() }, options.threadName).apply {
-                isDaemon = true
-                priority = Thread.MAX_PRIORITY
+        } catch (t: Throwable) {
+            if (starting) {
+                failure = t
+                inboundLock.withLock {
+                    running.set(false)
+                    inboundFrames.clear()
+                    pendingTasks.clear()
+                    inboundReady.signalAll()
+                }
+                if (loopThread == null || loopThread?.state == Thread.State.NEW) {
+                    terminated.countDown()
+                }
+                try {
+                    close()
+                } catch (cleanup: Exception) {
+                    t.addSuppressed(cleanup)
+                }
             }
-            val sender = Thread({ sendLoop() }, "${options.threadName}-send").apply {
-                isDaemon = true
-                priority = Thread.MAX_PRIORITY
-            }
-            receiveThread = receiver
-            loopThread = protocol
-            sendThread = sender
-            receiver.start()
-            protocol.start()
-            sender.start()
+            throw t
         }
     }
 
@@ -260,13 +306,43 @@ class UsbSocketRunner(
      * 在协议线程上执行 [task]（例如 `session.sendInput(…)`），执行它返回的动作。参数是当前单调时钟毫秒。
      *
      * 进入独立高优先级队列：每轮协议循环先执行提交任务再处理积压数据帧，避免触摸/麦克风被视频帧压后。
+     * 队列满（[Options.maxPendingTasks]）时优先丢弃最老的 [droppable] 任务（例如麦克风音频帧），
+     * 防止协议线程短暂卡住时内存无限增长；被丢弃任务的 [onDrop] 会在锁外调用。
      * 和 [SocketRunner.submit] 同义：上层按当前走的是 TUN 还是用户态协议栈，挑一个执行器投任务即可。
      */
-    fun submit(task: (Long) -> List<SessionOutput>) {
+    fun submit(
+        droppable: Boolean = false,
+        onDrop: (() -> Unit)? = null,
+        task: (Long) -> List<SessionOutput>,
+    ) {
+        val max = options.maxPendingTasks.coerceAtLeast(1)
+        var droppedCallback: (() -> Unit)? = null
+        var droppedTotal = 0L
         inboundLock.withLock {
-            if (!running.get()) return
-            pendingTasks.addLast(task)
-            inboundReady.signal()
+            if (!running.get()) {
+                droppedCallback = onDrop
+            } else {
+                if (pendingTasks.size >= max) {
+                    val droppableIndex = pendingTasks.indexOfFirst { it.droppable }
+                    if (droppableIndex >= 0) {
+                        droppedCallback = pendingTasks.removeAt(droppableIndex).onDrop
+                        pendingTasks.addLast(PendingTask(task, droppable, onDrop))
+                    } else if (droppable) {
+                        droppedCallback = onDrop
+                    } else {
+                        droppedCallback = pendingTasks.removeFirst().onDrop
+                        pendingTasks.addLast(PendingTask(task, droppable, onDrop))
+                    }
+                    droppedTotal = droppedPendingTasks.incrementAndGet()
+                } else {
+                    pendingTasks.addLast(PendingTask(task, droppable, onDrop))
+                }
+                inboundReady.signal()
+            }
+        }
+        droppedCallback?.let { runCatching(it) }
+        if (droppedTotal == 1L || (droppedTotal > 0L && droppedTotal % PENDING_TASK_DROP_LOG_EVERY == 0L)) {
+            options.log("待执行任务队列已满（上限 $max），已丢弃累计 $droppedTotal 条任务")
         }
     }
 
@@ -292,20 +368,40 @@ class UsbSocketRunner(
         }
         stop()
         if (Thread.currentThread() === loopThread) return
-        if (!awaitTermination(options.stopGraceMillis)) options.log("协议线程没有按时结束")
+        // 先中断阻塞在 sleep/队列上的收发线程，并以单一总截止时间收尾，避免三段串行 join 累加阻塞。
+        receiver?.interrupt()
+        sender?.interrupt()
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(options.stopGraceMillis.coerceAtLeast(0L))
+        fun remainingMillis(): Long =
+            TimeUnit.NANOSECONDS.toMillis((deadlineNanos - System.nanoTime()).coerceAtLeast(0L))
+
+        val protocolWait = remainingMillis()
+        if (protocolWait == 0L && !isTerminated) {
+            loopThread?.interrupt()
+            options.log("协议线程没有按时结束")
+        } else if (!awaitTermination(protocolWait)) {
+            loopThread?.interrupt()
+            options.log("协议线程没有按时结束")
+        }
         receiver?.let { thread ->
-            try {
-                thread.join(options.stopGraceMillis)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
+            val rem = remainingMillis()
+            if (rem > 0L && thread.isAlive) {
+                try {
+                    thread.join(rem)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
             }
         }
         // 发送线程阻塞等待队列并由停止毒丸立即唤醒退出（零空闲轮询）。
         sender?.let { thread ->
-            try {
-                thread.join(options.stopGraceMillis)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
+            val rem = remainingMillis()
+            if (rem > 0L && thread.isAlive) {
+                try {
+                    thread.join(rem)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
             }
         }
         outboundBlocks.clear()
@@ -459,7 +555,7 @@ class UsbSocketRunner(
         inboundLock.withLock {
             while (true) {
                 if (!running.get()) return null
-                if (pendingTasks.isNotEmpty()) return InboundWork.Task(pendingTasks.removeFirst())
+                if (pendingTasks.isNotEmpty()) return InboundWork.Task(pendingTasks.removeFirst().run)
                 if (inboundFrames.isNotEmpty()) return InboundWork.DataFrame(inboundFrames.removeFirst())
                 if (remainingNanos <= 0L) return null
                 remainingNanos = try {
@@ -612,13 +708,14 @@ class UsbSocketRunner(
         val datagrams = stack.takeDatagrams()
         if (datagrams.isEmpty()) return
         for (datagram in datagrams) {
-            val id = findUdpIdByPort(datagram.destinationPort)
-            if (id == null) {
+            val udp = findUdpByPort(datagram.destinationPort)
+            if (udp == null) {
                 onUnboundDatagram(datagram.destinationPort)
                 continue
             }
+            if (udp.expectedRemote != null && udp.expectedRemote != datagram.sourceAddress) continue
             datagramCount.incrementAndGet()
-            execute(session.onDatagram(id, datagram.payload, 0, datagram.payload.size, nowMillis))
+            execute(session.onDatagram(udp.id, datagram.payload, 0, datagram.payload.size, nowMillis))
         }
     }
 
@@ -630,8 +727,8 @@ class UsbSocketRunner(
     }
 
     /** 按本地端口找 UDP 端点 id。 */
-    private fun findUdpIdByPort(port: Int): Int? = synchronized(lock) {
-        resources.values.filterIsInstance<Resource.Udp>().firstOrNull { udp -> udp.port == port }?.id
+    private fun findUdpByPort(port: Int): Resource.Udp? = synchronized(lock) {
+        resources.values.filterIsInstance<Resource.Udp>().firstOrNull { udp -> udp.port == port }
     }
 
     /** 主动连接建立或超时。 */
@@ -731,6 +828,12 @@ class UsbSocketRunner(
             if (ok) {
                 framesToPhone.incrementAndGet()
             } else {
+                if ((link as? NtbPortError)?.outputBroken == true) {
+                    linkLost = true
+                    options.log("USB 短写后无法补齐 NTB，判定链路断开")
+                    stop()
+                    return
+                }
                 // 发送失败按次记太吵（链路抖动时会连成串），每 50 次记一条。
                 if (failedSends.incrementAndGet() % 50L == 1L) {
                     options.log("发帧失败（${block.size} 字节），已丢弃；累计失败 ${failedSends.get()} 次")
@@ -806,14 +909,15 @@ class UsbSocketRunner(
 
     private fun bindUdp(action: SessionAction.BindUdp) {
         val port = stack.bindUdp(action.localPort)
-        synchronized(lock) { resources[action.id] = Resource.Udp(action.id, port) }
+        val expectedRemote = action.expectedRemoteHost?.let(::ipv4ToInt)
+        synchronized(lock) { resources[action.id] = Resource.Udp(action.id, port, expectedRemote) }
         options.log("绑 UDP 端口 ${action.localHost}:$port（${action.channel.name}）")
         execute(session.onListening(action.id, port, now()))
     }
 
     private fun sendDatagram(action: SessionAction.SendDatagram) {
         val resource = synchronized(lock) { resources[action.id] } as? Resource.Udp ?: return
-        val target = remoteUdpTargets[action.id]
+        val target = action.remoteHost?.let { it to action.remotePort } ?: remoteUdpTargets[action.id]
         if (target == null) {
             options.log("UDP 发送缺少目标地址（id=${action.id}）")
             return
@@ -828,7 +932,7 @@ class UsbSocketRunner(
         when (resource) {
             is Resource.Listen -> stack.stopListening(resource.port)
             is Resource.Tcp -> stack.closeTcp(resource.tuple, now())
-            is Resource.Udp -> if (findUdpIdByPort(resource.port) == null) stack.unbindUdp(resource.port)
+            is Resource.Udp -> if (findUdpByPort(resource.port) == null) stack.unbindUdp(resource.port)
         }
         synchronized(lock) { pendingConnects.remove(id) }
         remoteUdpTargets.remove(id)
@@ -865,8 +969,14 @@ class UsbSocketRunner(
         /** 默认入站帧队列上限。 */
         const val DEFAULT_MAX_INBOUND_FRAMES = 256
 
+        /** 默认待执行任务队列上限。 */
+        const val DEFAULT_MAX_PENDING_TASKS = 256
+
         /** 入站帧丢弃日志限频：首帧必打，之后每满这么多帧打一条。 */
         private const val INBOUND_DROP_LOG_EVERY = 100L
+
+        /** 待执行任务丢弃日志限频：首条必打，之后每满这么多条打一条。 */
+        private const val PENDING_TASK_DROP_LOG_EVERY = 50L
 
         /** 未知 UDP 端口数据报丢弃日志限频：首包必打，之后每满这么多包打一条。 */
         private const val UNBOUND_UDP_LOG_EVERY = 500L

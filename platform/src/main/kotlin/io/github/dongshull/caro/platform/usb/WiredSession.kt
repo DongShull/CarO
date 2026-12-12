@@ -102,6 +102,11 @@ class WiredSession(
     private var ncmSwitch: NcmSwitch? = null
     private var receiverRegistered = false
     private var vpnTunnel: VpnTunnel? = null
+    private var tunnelOpening = false
+    private var authorizedNcmDevice: UsbDevice? = null
+
+    @Volatile
+    private var tunnelCancelled = false
     private var usbLink: NcmUsbLink? = null
     private var dataPath: NcmDataPath? = null
 
@@ -285,13 +290,16 @@ class WiredSession(
         enterPhase(Phase.PERMISSION_NCM)
         log("手机已切成 USB 网卡 ${UsbDescriber.summary(device)} ${device.deviceName}")
         setState(WiredState.OpeningNetwork)
-        awaitPermission(device, UsbStage.USB_NETWORK, config.timeouts.usbNetworkPermissionMs) { openNetwork(it) }
-        // 趁用户看授权框（或系统自动授权）的工夫先把 TUN 建好；用户态协议栈模式不需要 TUN。
-        if (config.networkMode == WiredSessionConfig.NetworkMode.VPN_TUN) ensureTunnel()
+        awaitPermission(device, UsbStage.USB_NETWORK, config.timeouts.usbNetworkPermissionMs) { granted ->
+            authorizedNcmDevice = granted
+            if (!tunnelOpening) openNetwork(granted)
+        }
+        if (config.networkMode == WiredSessionConfig.NetworkMode.VPN_TUN) startTunnel()
     }
 
-    private fun ensureTunnel(): Boolean {
-        if (vpnTunnel != null) return true
+    private fun startTunnel() {
+        // 单独的 Handler 保证 end 清除权限任务时，TUN 结果仍能交回会话线程收尾。
+        val completion = Handler(checkNotNull(handler).looper)
         val spec = TunSpec(
             address = config.carAddress,
             prefixLength = config.prefixLength,
@@ -300,17 +308,31 @@ class WiredSession(
             sessionName = config.vpnSessionName,
             configureIntent = config.vpnConfigureIntent,
         )
-        return try {
-            vpnTunnel = VpnTunnel.open(app, spec, config.timeouts.vpnEstablishMs, { stopRequested }) {
-                // 在主线程上被调用。先置标志：随后数据面会读到 TUN 关闭，收尾时据此报「授权被撤销」。
-                vpnRevoked = true
-                handler?.post { end(WiredEndReason.VPN_REVOKED) }
-            }
-            log("TUN 已建好：${config.carAddress.hostAddress}/${config.prefixLength}，只路由这个网段，只对本应用生效")
-            true
-        } catch (e: IOException) {
-            end(if (stopRequested) WiredEndReason.STOPPED else WiredEndReason.VPN_FAILED, e.message)
-            false
+        tunnelOpening = true
+        try {
+            Thread({
+                val result = try {
+                    Result.success(VpnTunnel.open(app, spec, config.timeouts.vpnEstablishMs, { stopRequested || tunnelCancelled }) {
+                        vpnRevoked = true
+                        completion.post { end(WiredEndReason.VPN_REVOKED) }
+                    })
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                completion.post {
+                    tunnelOpening = false
+                    vpnTunnel = result.getOrNull()
+                    if (phase == Phase.ENDED) return@post
+                    if (stopRequested) return@post end(WiredEndReason.STOPPED)
+                    if (vpnRevoked) return@post end(WiredEndReason.VPN_REVOKED)
+                    result.exceptionOrNull()?.let { return@post end(WiredEndReason.VPN_FAILED, it.message) }
+                    log("TUN 已建好：${config.carAddress.hostAddress}/${config.prefixLength}，只路由这个网段，只对本应用生效")
+                    authorizedNcmDevice?.let { openNetwork(it) }
+                }
+            }, "CarO-WiredTun").start()
+        } catch (e: Throwable) {
+            tunnelOpening = false
+            throw e
         }
     }
 
@@ -415,7 +437,7 @@ class WiredSession(
             }
         }
         handler?.post(check)
-        timeout(timeoutMs) { end(WiredEndReason.USB_PERMISSION_TIMEOUT) }
+        timeout(timeoutMs) { if (onGranted != null) end(WiredEndReason.USB_PERMISSION_TIMEOUT) }
     }
 
     private fun onPermissionResult(device: UsbDevice, granted: Boolean) {
@@ -518,6 +540,8 @@ class WiredSession(
         if (phase == Phase.ENDED) return
         enterPhase(Phase.ENDED)
         onGranted = null
+        authorizedNcmDevice = null
+        tunnelCancelled = true
         handler?.removeCallbacksAndMessages(null)
         runCatching { unregisterReceiver() }.onFailure { Log.e(TAG, "注销 USB 广播失败", it) }
         finishEnd(reason, detail)
@@ -525,7 +549,7 @@ class WiredSession(
 
     private fun finishEnd(reason: WiredEndReason, detail: String?) {
         // 搬运线程可能还卡在 OEM 的 USB 调用里。保留资源和 ACTIVE，等退出后再关。
-        if (dataPath?.stop() == false) {
+        if (tunnelOpening || dataPath?.stop() == false) {
             handler?.postDelayed({ finishEnd(reason, detail) }, CLEANUP_RETRY_MS)
             return
         }

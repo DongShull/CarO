@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,7 +38,7 @@ internal fun AccessibilityRebootGuideDialog(
 ) {
     val context = LocalContext.current
     val compact = LocalCompact.current
-    val connected by CaroWheelKeyService.connected.collectAsState()
+    val connected by CaroWheelKeyService.connected.collectAsStateWithLifecycle()
     var launchedSettings by remember { mutableStateOf(false) }
     var openFailed by remember { mutableStateOf(false) }
 

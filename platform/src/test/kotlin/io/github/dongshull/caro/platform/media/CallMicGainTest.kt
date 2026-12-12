@@ -1,0 +1,39 @@
+package io.github.dongshull.caro.platform.media
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class CallMicGainTest {
+    @Test
+    fun boostsQuietSpeechTowardTargetAndLeavesSilenceAndNoiseAlone() {
+        assertEquals(1.0, CallMicGain.gainFor(0, 0.0, 2.5))
+        assertEquals(1.0, CallMicGain.gainFor(150, 120.0, 2.5))
+        assertEquals(2.5, CallMicGain.gainFor(800, 500.0, 2.5))
+        assertEquals(3_277.0 / 2_000.0, CallMicGain.gainFor(5_000, 2_000.0, 2.5))
+        assertEquals(1.0, CallMicGain.gainFor(800, 500.0, 1.0))
+    }
+
+    @Test
+    fun peakLimitTakesPriorityOverRmsForBothPolarities() {
+        val samples = shortArrayOf(Short.MIN_VALUE, Short.MAX_VALUE, 100)
+        CallMicGain(agcEnabled = true, aecEnabled = true).apply(samples, samples.size)
+        assertEquals(-23_170, samples[0].toInt())
+        assertTrue(samples[1] in 23_168..23_170)
+    }
+
+    @Test
+    fun measurementsDistinguishNegativeRailFromBipolarClipping() {
+        val levels = MicPcmLevels()
+        levels.add(shortArrayOf(Short.MIN_VALUE, Short.MIN_VALUE), 2)
+        assertEquals(-32_768.0, levels.dc)
+        assertEquals(32_768.0, levels.rms)
+        assertEquals(levels.min, levels.max)
+
+        levels.reset()
+        levels.add(shortArrayOf(Short.MIN_VALUE, Short.MAX_VALUE), 2)
+        assertEquals(-0.5, levels.dc)
+        assertEquals(-32_768, levels.min)
+        assertEquals(32_767, levels.max)
+    }
+}

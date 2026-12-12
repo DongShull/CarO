@@ -98,6 +98,7 @@ class TcpConnection(
         val maxRetransmits: Int = 8,
         /** TIME_WAIT 保持时间。真实 TCP 是 2MSL=60 秒，这里够用即可。 */
         val timeWaitMillis: Long = 30_000,
+        val ackDelayMillis: Long = 0,
     )
 
     var state: TcpState = TcpState.LISTEN
@@ -111,6 +112,9 @@ class TcpConnection(
 
     /** 对方通告的窗口缩放因子。 */
     private var sendWindowScale: Int = 0
+    private var windowSeq = 0
+    private var windowAck = 0
+    private var duplicateAcks = 0
 
     /** 对端最大段长。 */
     private var sendMss: Int = options.mss
@@ -122,6 +126,10 @@ class TcpConnection(
     private var retransmitAtMillis: Long? = null
     private var currentRto: Long = options.initialRtoMillis
     private var retransmitCount = 0
+    private var rttSampleAt: Long? = null
+    private var rttSampleEnd = 0
+    private var smoothedRtt = 0L
+    private var rttVariation = 0L
     private var persistAtMillis: Long? = null
     private var persistInterval = options.initialRtoMillis
     private var timeWaitUntilMillis: Long = 0
@@ -135,6 +143,7 @@ class TcpConnection(
     private var inboundBytes = 0
     private var inboundOffset = 0
     private var windowUpdatePending = false
+    private var dataAckAt: Long? = null
 
     var finished = false
         private set
@@ -212,7 +221,10 @@ class TcpConnection(
             }
         }
         inboundBytes -= written
-        windowUpdatePending = windowUpdatePending || receiveWindow() > previousWindow
+        if (receiveWindow() > previousWindow) {
+            windowUpdatePending = true
+            if (previousWindow == 0) dataAckAt = null
+        }
         return written
     }
 
@@ -233,9 +245,16 @@ class TcpConnection(
     }
 
     /** 上层取走待发出的段。 */
-    fun takeOutgoing(): List<OutgoingSegment> {
-        if (windowUpdatePending && !finished && out.none { it.flags and FLAG_ACK != 0 }) emitAck()
-        windowUpdatePending = false
+    fun takeOutgoing(nowMillis: Long = lastReceiveAtMillis): List<OutgoingSegment> {
+        val ackAt = dataAckAt
+        if ((ackAt != null || windowUpdatePending) && !finished) {
+            if (out.any { it.flags and FLAG_ACK != 0 && it.ack == receiveBuffer.rcvNxt }) {
+                dataAckAt = null
+                windowUpdatePending = false
+            } else if (ackAt == null || nowMillis >= ackAt) {
+                emitAck()
+            }
+        }
         if (out.isEmpty()) return emptyList()
         val copy = ArrayList(out)
         out.clear()
@@ -251,7 +270,10 @@ class TcpConnection(
         inbound.clear()
         inboundBytes = 0
         inboundOffset = 0
-        windowUpdatePending = windowUpdatePending || receiveWindow() > previousWindow
+        if (receiveWindow() > previousWindow) {
+            windowUpdatePending = true
+            if (previousWindow == 0) dataAckAt = null
+        }
         return copy
     }
 
@@ -377,7 +399,7 @@ class TcpConnection(
     private fun onEstablished(
         header: TcpHeader, segment: ByteArray, payloadOffset: Int, payloadLength: Int, now: Long,
     ): Boolean {
-        handleAck(header, now)
+        handleAck(header, payloadLength, now)
         if (finished) return false
         handlePayload(header, segment, payloadOffset, payloadLength, now)
         flushData(now)
@@ -389,15 +411,25 @@ class TcpConnection(
     ) {
         val known = receiveBuffer.rcvNxt
         val window = receiveWindow()
+        var inOrder = false
         val finInWindow = header.fin && Seq.inRange(header.seq + payloadLength, known, window)
         if (payloadLength > 0 && !peerFinArrived) {
             val skip = Seq.minus(known, header.seq).coerceIn(0, payloadLength)
             val length = minOf(payloadLength - skip, window - Seq.minus(header.seq + skip, known))
             val advanced = receiveBuffer.receive(header.seq + skip, segment, payloadOffset + skip, length, now)
-            if (advanced > 0) deliverToApp()
+            if (advanced > 0) {
+                inOrder = header.seq == known && advanced == payloadLength
+                deliverToApp()
+            }
         }
         if (finInWindow && !peerFinArrived) {
             handleFin(header, payloadLength, now)
+        } else if (inOrder && !header.fin) {
+            if (receiveWindow() == 0 || (options.ackDelayMillis > 0 && dataAckAt != null)) {
+                emitAck()
+            } else if (dataAckAt == null) {
+                dataAckAt = now + options.ackDelayMillis
+            }
         } else if (header.fin || payloadLength > 0) {
             emitAck()
         }
@@ -405,15 +437,9 @@ class TcpConnection(
 
     /** 把接收缓冲里的连续数据取出来，放进等上层读取的队列。 */
     private fun deliverToApp() {
-        // 注意用接收缓冲自己的可用量，不能用 availableToRead（那是含队列的总量）。
-        val available = Seq.minus(receiveBuffer.rcvNxt, receiveBuffer.delivered)
-        if (available <= 0) return
-        val chunk = ByteArray(available)
-        val count = receiveBuffer.drain(chunk, 0, chunk.size)
-        if (count > 0) {
-            inbound.addLast(if (count == chunk.size) chunk else chunk.copyOf(count))
-            inboundBytes += count
-        }
+        val chunk = receiveBuffer.takeContiguous() ?: return
+        inbound.addLast(chunk)
+        inboundBytes += chunk.size
     }
 
     /** 处理 FIN。 */
@@ -451,18 +477,35 @@ class TcpConnection(
     }
 
     /** 处理 ACK：推进发送缓冲、更新窗口、停重传计时器。 */
-    private fun handleAck(header: TcpHeader, now: Long) {
+    private fun handleAck(header: TcpHeader, payloadLength: Int, now: Long) {
         val ack = header.ack
         // 确认号必须在 [sndUna, sndNxt] 之间，否则忽略（旧的重复 ACK）。
         if (Seq.before(ack, sendBuffer.una) || Seq.after(ack, sendBuffer.nxt)) return
 
+        val previousWindow = sendWindow
+        val freshWindow = updateSendWindow(header)
         val advanced = sendBuffer.acknowledge(ack)
         if (advanced) {
+            duplicateAcks = 0
             retransmitCount = 0
-            currentRto = options.initialRtoMillis
+            val sentAt = rttSampleAt
+            if (sentAt != null && Seq.atOrAfter(ack, rttSampleEnd)) {
+                recordRtt((now - sentAt).coerceIn(1, options.maxRtoMillis))
+                rttSampleAt = null
+            }
+            currentRto = (smoothedRtt + 4 * rttVariation)
+                .coerceIn(options.initialRtoMillis, options.maxRtoMillis)
             if (sendBuffer.inFlight == 0) retransmitAtMillis = null else retransmitAtMillis = now + currentRto
+        } else if (freshWindow && previousWindow == sendWindow && sendWindow > 0 &&
+            sendBuffer.inFlight > 0 && sendBuffer.hasData && payloadLength == 0 && !header.fin
+        ) {
+            if (duplicateAcks < 3 && ++duplicateAcks == 3) {
+                retransmitOldest()
+                retransmitAtMillis = now + currentRto
+            }
+        } else if (duplicateAcks < 3) {
+            duplicateAcks = 0
         }
-        updateSendWindow(header)
 
         // FIN 被确认了？
         if (localFinSent && ack == sendBuffer.nxt && Seq.atOrAfter(ack, localFinSeq + 1)) {
@@ -484,12 +527,30 @@ class TcpConnection(
         }
     }
 
-    private fun updateSendWindow(header: TcpHeader) {
+    private fun recordRtt(sample: Long) {
+        if (smoothedRtt == 0L) {
+            smoothedRtt = sample
+            rttVariation = sample / 2
+        } else {
+            rttVariation = (3 * rttVariation + kotlin.math.abs(smoothedRtt - sample)) / 4
+            smoothedRtt = (7 * smoothedRtt + sample) / 8
+        }
+    }
+
+    private fun updateSendWindow(header: TcpHeader): Boolean {
+        if (Seq.before(header.seq, windowSeq) ||
+            (header.seq == windowSeq && Seq.before(header.ack, windowAck))
+        ) return false
+        windowSeq = header.seq
+        windowAck = header.ack
         sendWindow = (header.window.toLong() shl sendWindowScale).coerceAtMost(MAX_SEND_WINDOW).toInt()
+        return true
     }
 
     /** 记下对方的窗口、MSS、缩放因子。 */
     private fun adoptPeerParameters(header: TcpHeader) {
+        windowSeq = header.seq
+        windowAck = header.ack
         sendWindow = header.window
         sendWindowScale = header.windowScale ?: 0
         sendMss = (header.mss ?: DEFAULT_MSS).coerceIn(MIN_MSS, options.mss)
@@ -506,6 +567,8 @@ class TcpConnection(
 
     /** 发纯 ACK。 */
     private fun emitAck() {
+        dataAckAt = null
+        windowUpdatePending = false
         out.add(OutgoingSegment(sendBuffer.nxt, receiveBuffer.rcvNxt, FLAG_ACK, EMPTY, 0))
     }
 
@@ -569,6 +632,10 @@ class TcpConnection(
                     copied,
                 ),
             )
+            if (sendBuffer.inFlight == 0) {
+                rttSampleAt = now
+                rttSampleEnd = sendBuffer.nxt + copied
+            }
             sendBuffer.advanceSent(copied)
             if (retransmitAtMillis == null) retransmitAtMillis = now + currentRto
         }
@@ -580,8 +647,9 @@ class TcpConnection(
     /** 下次该被调用的时间（重传、TIME_WAIT 到期）。 */
     fun nextTimeoutMillis(): Long? {
         if (finished) return null
-        if (windowUpdatePending) return lastReceiveAtMillis
-        val candidates = ArrayList<Long>(3)
+        if (windowUpdatePending && dataAckAt == null) return lastReceiveAtMillis
+        val candidates = ArrayList<Long>(4)
+        dataAckAt?.let { candidates.add(it) }
         retransmitAtMillis?.let { candidates.add(it) }
         persistAtMillis?.let { candidates.add(it) }
         if (state == TcpState.TIME_WAIT) candidates.add(timeWaitUntilMillis)
@@ -626,6 +694,7 @@ class TcpConnection(
 
     /** 有未确认数据时重探最老的字节，否则发送待发队列的首字节。 */
     private fun probeZeroWindow(now: Long) {
+        rttSampleAt = null
         val seq = sendBuffer.una
         val payload = if (sendBuffer.inFlight > 0) {
             sendBuffer.peekUnacknowledged(1)
@@ -642,6 +711,7 @@ class TcpConnection(
 
     /** 重传最老的一段未确认数据，只有到达 FIN 序号时才带上 FIN。 */
     private fun retransmitOldest() {
+        rttSampleAt = null
         val seq = sendBuffer.una
         val payload = sendBuffer.peekUnacknowledged(sendMss)
         var flags = if (payload.isEmpty()) FLAG_ACK else FLAG_ACK or FLAG_PSH

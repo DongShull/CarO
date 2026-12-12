@@ -410,6 +410,8 @@ class AudioDepacketizerTest {
         val headed = AudioSynthetic.pcmHeader(timestamp = 7, dataLength = unit.size) + unit
         assertEquals(unit.size, PayloadHeader.adtsLength(headed, 0, headed.size))
         assertEquals(-1, PayloadHeader.pcmLength(headed, 0, headed.size), "PCM 的长度必须是偶数")
+        val multi = AudioSynthetic.pcmHeader(0, unit.size * 2) + unit + unit
+        assertEquals(unit.size * 2, PayloadHeader.adtsLength(multi, 0, multi.size))
         val tail = headed + ByteArray(PayloadHeader.MAX_TRAILER)
         assertEquals(unit.size, PayloadHeader.adtsLength(tail, 0, tail.size), "包尾多出上限以内的字节")
         val tooLong = tail + byteArrayOf(0)
@@ -450,13 +452,52 @@ class AudioDepacketizerTest {
     }
 
     @Test
-    fun pcmPayloadThatIsNotWholeFramesIsReportedOnce() {
+    fun pcmPayloadRejoinsIncompleteFramesAndDropsTailAcrossGap() {
+        val payload = AudioSynthetic.pcm(0, frames = 8192)
+        val portions = listOf(4094, 4094, 4094, 4094, 4094, 4096)
         var bytes = ByteArray(0)
-        repeat(5) { i -> bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(i, AudioSynthetic.pcm(i * 1024).copyOf(4094))) }
+        var at = 0
+        portions.forEachIndexed { index, size ->
+            val sequence = index + if (index == 5) 1 else 0
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32,
+                AudioSynthetic.rtp(sequence, payload.copyOfRange(at, at + size)))
+            at += size
+        }
         val recorder = Recorder()
         depacketizer(recorder).feedInPieces(bytes)
         assertEquals(AudioCodec.PCM, recorder.framing?.payloadCodec)
         assertEquals(1, recorder.notes.count { "不是整帧" in it })
+        val gapStart = portions.take(5).sum()
+        assertContentEquals(payload.copyOfRange(0, gapStart - 2),
+            recorder.payloads.dropLast(1).reduce(ByteArray::plus))
+        assertContentEquals(payload.copyOfRange(gapStart, at), recorder.payloads.last())
+    }
+
+    @Test
+    fun nonSixteenBitPcmStreamIsMarkedUnplayableAndUsesConsistentFrameBytes() {
+        val stream24 = AudioStreamInfo(
+            dataSessionId = "77",
+            sampleRate = 48_000,
+            channels = 2,
+            bitsPerSample = 24,
+            requestedCodec = 0,
+            codec = AudioCodec.PCM,
+            transport = AudioTransport.TCP,
+            parameters = "SampleRate=48000;Format=24;ChannelNum=2;Codec=0",
+        )
+        assertEquals(6, stream24.frameBytes)
+        var bytes = ByteArray(0)
+        repeat(4) { i ->
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(i, AudioSynthetic.pcm(i * 1024).copyOf(4094)))
+        }
+        val recorder = Recorder()
+        val dep = depacketizer(recorder, stream24)
+        dep.feedInPieces(bytes)
+        assertEquals(false, recorder.framing?.playable)
+        assertTrue(recorder.playable.none { it })
+        assertEquals(PcmByteOrder.UNDECIDED, dep.pcmByteOrder)
+        assertTrue(recorder.notes.any { "24 位" in it && "只支持 16 位" in it }, recorder.notes.toString())
+        assertTrue(recorder.notes.any { "整帧（6 字节）" in it }, recorder.notes.toString())
     }
 
     /** PCM 载荷前的 12 字节头：第 10～11 字节等于其后的数据长度就去掉；规则只记一次，头部记前 3 包。 */
@@ -680,5 +721,157 @@ class AudioDepacketizerTest {
         val noise = ByteArray(4096).also { Random(1).nextBytes(it) }
         assertFalse(PcmProbe.looksLikePcm(noise, 0, noise.size, 2))
         assertTrue(PcmProbe.looksLikePcm(noise, 0, 100, 2), "太短不判断")
+    }
+
+    /** 音乐路 PCM 与导航路 AAC 交错在同一条连接上：各路独立判编码、去各自头部、互不污染字节序。 */
+    @Test
+    fun mixedPcmAndAacLanesKeepIndependentCodecAndByteOrder() {
+        val random = Random(21)
+        val aacUnits = (0 until 4).map { AudioSynthetic.adts(ByteArray(300).also { b -> random.nextBytes(b) }) }
+        val pcmUnits = (0 until 6).map { AudioSynthetic.pcm(it * 1024, bigEndian = false) }
+        var bytes = ByteArray(0)
+        // 先让第 8 路 PCM 锁帧，再与第 0 路带 12 字节头的 AAC 交替送入。
+        for (i in 0 until 3) {
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(100 + i, pcmUnits[i], ssrc = 1008L))
+        }
+        for (i in 0 until 3) {
+            val headedAac = AudioSynthetic.pcmHeader(i * 1024L, aacUnits[i].size) + aacUnits[i] + byteArrayOf(1, 2, 3, 4)
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(10 + i, headedAac, ssrc = 1000L))
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(103 + i, pcmUnits[3 + i], ssrc = 1008L))
+        }
+        bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(13, aacUnits[3], ssrc = 1000L))
+
+        val recorder = Recorder()
+        val dep = depacketizer(recorder, AudioSynthetic.stream(codec = AudioCodec.PCM))
+        dep.feedInPieces(bytes)
+
+        assertEquals(AudioCodec.PCM, recorder.framing?.payloadCodec)
+        val musicIndices = recorder.lanes.indices.filter { recorder.lanes[it] == 1008L }
+        val navIndices = recorder.lanes.indices.filter { recorder.lanes[it] == 1000L }
+        assertEquals(6, musicIndices.size)
+        assertEquals(4, navIndices.size)
+        assertTrue(musicIndices.all { recorder.codecs[it] == AudioCodec.PCM && recorder.playable[it] })
+        assertTrue(navIndices.all { recorder.codecs[it] == AudioCodec.AAC && recorder.playable[it] })
+        assertEquals(PcmByteOrder.LITTLE_ENDIAN, recorder.orders[musicIndices.last()])
+        assertTrue(navIndices.all { recorder.orders[it] == PcmByteOrder.UNDECIDED }, "AAC 路不应参与 PCM 字节序判断")
+        navIndices.forEachIndexed { i, idx -> assertContentEquals(aacUnits[i], recorder.payloads[idx], "AAC 第 $i 包去头准确") }
+        musicIndices.forEachIndexed { i, idx -> assertContentEquals(pcmUnits[i], recorder.payloads[idx]) }
+        assertEquals(3L, dep.aacHeadersStripped)
+        assertEquals(0L, dep.sequenceGaps)
+    }
+
+    /** 锁帧路是 AAC、后出现的另一路是带 12 字节头的 PCM：后一路独立识别为 PCM、去 PCM 头并判定字节序。 */
+    @Test
+    fun aacLockingLaneWithSecondPcmLaneDetectsPcmIndependently() {
+        val random = Random(22)
+        val aacUnits = (0 until 4).map { AudioSynthetic.adts(ByteArray(300).also { b -> random.nextBytes(b) }) }
+        val pcmUnits = (0 until 6).map { AudioSynthetic.pcm(it * 1024, bigEndian = false) }
+        var bytes = ByteArray(0)
+        for (i in 0 until 3) {
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(200 + i, aacUnits[i], ssrc = 1008L))
+        }
+        for (i in 0 until 6) {
+            val headedPcm = AudioSynthetic.pcmHeader(i * 1024L, pcmUnits[i].size) + pcmUnits[i]
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(50 + i, headedPcm, ssrc = 1000L))
+        }
+        bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(203, aacUnits[3], ssrc = 1008L))
+
+        val recorder = Recorder()
+        val dep = depacketizer(recorder, AudioSynthetic.stream(codec = AudioCodec.AAC))
+        dep.feedInPieces(bytes)
+
+        assertEquals(AudioCodec.AAC, recorder.framing?.payloadCodec)
+        val aacIndices = recorder.lanes.indices.filter { recorder.lanes[it] == 1008L }
+        val pcmIndices = recorder.lanes.indices.filter { recorder.lanes[it] == 1000L }
+        assertTrue(aacIndices.all { recorder.codecs[it] == AudioCodec.AAC && recorder.orders[it] == PcmByteOrder.UNDECIDED })
+        assertTrue(pcmIndices.all { recorder.codecs[it] == AudioCodec.PCM && recorder.playable[it] })
+        assertEquals(PcmByteOrder.LITTLE_ENDIAN, recorder.orders[pcmIndices.last()])
+        assertEquals(PcmByteOrder.LITTLE_ENDIAN, dep.pcmByteOrder)
+        pcmIndices.forEachIndexed { i, idx -> assertContentEquals(pcmUnits[i], recorder.payloads[idx]) }
+        assertEquals(6L, dep.pcmHeadersStripped)
+    }
+
+    /** 两路 PCM 分别用小端与大端交错到达：各路字节序独立收敛、互不污染。 */
+    @Test
+    fun twoPcmLanesDetectOppositeByteOrdersWithoutPollutingEachOther() {
+        var bytes = ByteArray(0)
+        for (i in 0 until 6) {
+            val le = AudioSynthetic.pcm(i * 1024, bigEndian = false)
+            val be = AudioSynthetic.pcm(i * 1024, bigEndian = true)
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(10 + i, le, ssrc = 1008L))
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(20 + i, be, ssrc = 1000L))
+        }
+        val recorder = Recorder()
+        depacketizer(recorder, AudioSynthetic.stream(codec = AudioCodec.PCM)).feedInPieces(bytes)
+
+        val leOrders = recorder.lanes.indices.filter { recorder.lanes[it] == 1008L }.map { recorder.orders[it] }
+        val beOrders = recorder.lanes.indices.filter { recorder.lanes[it] == 1000L }.map { recorder.orders[it] }
+        assertEquals(PcmByteOrder.LITTLE_ENDIAN, leOrders.last())
+        assertEquals(PcmByteOrder.BIG_ENDIAN, beOrders.last())
+    }
+
+    /** 正常 PCM 路与噪声路共存：仅噪声路被标记为不可播放，正常路照常播放。 */
+    @Test
+    fun unplayableNoiseLaneDoesNotMuteHealthyPcmLane() {
+        val random = Random(29)
+        var bytes = ByteArray(0)
+        for (i in 0 until 4) {
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(10 + i, AudioSynthetic.pcm(i * 1024), ssrc = 1008L))
+        }
+        for (i in 0 until 3) {
+            val noise = ByteArray(4096).also { random.nextBytes(it) }
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(50 + i, noise, ssrc = 1000L))
+        }
+        bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(14, AudioSynthetic.pcm(4 * 1024), ssrc = 1008L))
+
+        val recorder = Recorder()
+        depacketizer(recorder, AudioSynthetic.stream(codec = AudioCodec.PCM)).feedInPieces(bytes)
+
+        val healthy = recorder.lanes.indices.filter { recorder.lanes[it] == 1008L }
+        val noisy = recorder.lanes.indices.filter { recorder.lanes[it] == 1000L }
+        assertEquals(5, healthy.size)
+        assertEquals(3, noisy.size)
+        assertTrue(healthy.all { recorder.playable[it] && recorder.codecs[it] == AudioCodec.PCM })
+        assertTrue(noisy.all { !recorder.playable[it] && recorder.codecs[it] == AudioCodec.PCM })
+    }
+
+    /** 同 SSRC 下靠包尾路号分出的两路：一路 PCM、一路 AAC，各自按包尾路号独立判定编码。 */
+    @Test
+    fun trailerBusLanesSharingSsrcKeepIndependentCodecs() {
+        val random = Random(31)
+        val ssrc = 0x0001_03EBL
+        fun markedAac(index: Int, bus: Int): Pair<ByteArray, ByteArray> {
+            val adts = AudioSynthetic.adts(ByteArray(300).also { random.nextBytes(it) })
+            val header = ByteArray(PayloadHeader.SIZE)
+            header[1] = 1
+            header[2] = 1
+            header[3] = 1
+            header[10] = (adts.size ushr 8).toByte()
+            header[11] = adts.size.toByte()
+            val trailer = ByteArray(PayloadHeader.TRAILER_BUS_BYTES) { (bus ushr (8 * it)).toByte() }
+            return (header + adts + trailer) to adts
+        }
+        var bytes = ByteArray(0)
+        for (i in 0 until 4) {
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(10 + i, markedPcm(i, 8), ssrc = ssrc))
+        }
+        val expectedAac = ArrayList<ByteArray>()
+        for (i in 0 until 3) {
+            val (wire, adts) = markedAac(i, 0)
+            expectedAac += adts
+            bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(100 + i, wire, ssrc = ssrc))
+        }
+        bytes += AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(14, markedPcm(4, 8), ssrc = ssrc))
+
+        val recorder = Recorder()
+        depacketizer(recorder, AudioSynthetic.stream(codec = AudioCodec.PCM)).feedInPieces(bytes)
+
+        val music = recorder.lanes.indices.filter { recorder.lanes[it] == 1008L }
+        val nav = recorder.lanes.indices.filter { recorder.lanes[it] == 1000L }
+        assertEquals(5, music.size)
+        assertEquals(3, nav.size)
+        assertTrue(music.all { recorder.codecs[it] == AudioCodec.PCM && recorder.playable[it] })
+        assertTrue(nav.all { recorder.codecs[it] == AudioCodec.AAC && recorder.playable[it] })
+        nav.forEachIndexed { i, idx -> assertContentEquals(expectedAac[i], recorder.payloads[idx]) }
     }
 }

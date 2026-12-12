@@ -1,5 +1,7 @@
 package io.github.dongshull.caro.audio
 
+import io.github.dongshull.caro.core.dmsdp.audio.AudioRoute
+import io.github.dongshull.caro.platform.media.AudioUsage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -7,6 +9,24 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AudioOutputLimitsTest {
+
+    @Test
+    fun lowRateMonoAndVoiceFocusRouteVoipWithoutReclassifyingMusicOrNavigation() {
+        assertEquals(AudioRoute.CALL, AudioOutput.callPlaybackRoute(AudioRoute.MEDIA, 16_000, 1))
+        assertEquals(AudioRoute.CALL, AudioOutput.callPlaybackRoute(AudioRoute.MEDIA, 32_000, 1, voiceFocus = true))
+        assertEquals(AudioRoute.MEDIA, AudioOutput.callPlaybackRoute(AudioRoute.MEDIA, 48_000, 2, voiceFocus = true))
+        assertEquals(AudioRoute.MEDIA, AudioOutput.callPlaybackRoute(AudioRoute.MEDIA, 32_000, 1))
+        assertEquals(AudioRoute.NAVIGATION, AudioOutput.callPlaybackRoute(AudioRoute.NAVIGATION, 16_000, 1))
+    }
+
+    @Test
+    fun callTuningKeepsVoiceBufferLowWithoutSpeedingUp() {
+        val tuning = AudioOutput.CALL_TUNING
+        assertEquals(960, tuning.startFramesFor(AudioUsage.CALL, 16_000))
+        assertEquals(1_280, tuning.targetFramesFor(AudioUsage.CALL, 16_000))
+        assertEquals(2_240, tuning.maxFrames(16_000))
+        assertEquals(1.0, tuning.catchUpRateFor(AudioUsage.CALL, 16_000, 3_200))
+    }
 
     private data class FakeStream(val id: String, val bornAt: Long, var lastActiveAt: Long = bornAt)
 

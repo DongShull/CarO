@@ -24,4 +24,14 @@ internal class AudioTrackBufferGrowth(
             currentFrames = actualFrames
         }
     }
+
+    companion object {
+        /**
+         * 判断预留扩容音轨收缩到初始目标后的实际帧数是否可接受：
+         * 系统 HAL 可能按硬件周期向上取整，因此允许 `actualFrames` 略高于 `initialFrames`，
+         * 只要大于 0 且仍小于预留容量 `capacityFrames`（确实缩回了缓冲、保留扩容余量）即直接复用，避免二次建轨。
+         */
+        fun acceptsReservedInitial(actualFrames: Int, capacityFrames: Int): Boolean =
+            actualFrames in 1 until capacityFrames
+    }
 }

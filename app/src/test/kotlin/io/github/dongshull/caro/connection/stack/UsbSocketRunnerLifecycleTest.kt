@@ -121,7 +121,7 @@ class UsbSocketRunnerLifecycleTest {
             val err = AtomicReference<Throwable?>(null)
             val done = AtomicBoolean(false)
             val tStart = Thread {
-                gate.await()
+                check(gate.await(5, TimeUnit.SECONDS))
                 try {
                     runner.start()
                 } catch (t: Throwable) {
@@ -129,7 +129,7 @@ class UsbSocketRunnerLifecycleTest {
                 }
             }
             val tClose = Thread {
-                gate.await()
+                check(gate.await(5, TimeUnit.SECONDS))
                 try {
                     runner.close()
                 } catch (t: Throwable) {
@@ -441,13 +441,17 @@ class UsbSocketRunnerLifecycleTest {
         val logs = CopyOnWriteArrayList<String>()
         val listening = CountDownLatch(1)
         val firstDatagram = CountDownLatch(1)
+        val markerReceived = CountDownLatch(1)
         val datagramCount = AtomicInteger()
 
         val session = object : SessionLogic {
             override val nextTickAtMillis: Long? = null
             override var isEnded: Boolean = false
             override fun start(nowMillis: Long): List<SessionOutput> =
-                listOf(SessionAction.BindUdp(1, SessionChannel.CONTROL, "192.168.66.150", 9010))
+                listOf(
+                    SessionAction.BindUdp(1, SessionChannel.CONTROL, "192.168.66.150", 9010),
+                    SessionAction.BindUdp(2, SessionChannel.CONTROL, "192.168.66.150", 9011),
+                )
             override fun onListening(id: Int, port: Int, nowMillis: Long): List<SessionOutput> {
                 listening.countDown()
                 return emptyList()
@@ -456,8 +460,12 @@ class UsbSocketRunnerLifecycleTest {
             override fun onConnected(id: Int, nowMillis: Long): List<SessionOutput> = emptyList()
             override fun onData(id: Int, data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<SessionOutput> = emptyList()
             override fun onDatagram(id: Int, data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<SessionOutput> {
-                datagramCount.incrementAndGet()
-                firstDatagram.countDown()
+                if (id == 2) {
+                    markerReceived.countDown()
+                } else {
+                    datagramCount.incrementAndGet()
+                    firstDatagram.countDown()
+                }
                 return emptyList()
             }
             override fun onClosed(id: Int, nowMillis: Long): List<SessionOutput> = emptyList()
@@ -508,10 +516,9 @@ class UsbSocketRunnerLifecycleTest {
             for (i in 0 until 100) {
                 port.enqueue(udpNtbBlock(9010, byteArrayOf(i.toByte()), sequence = i + 2))
             }
-            assertTrue(port.awaitParsedCount(101))
-
-            // 等待协议线程处理完这批残留帧（提交一个在帧后才确认的短等待，确保全部消化）。
-            Thread.sleep(50)
+            // 向仍绑定的端口追加一个入站标记，等协议线程处理完前面的残留帧。
+            port.enqueue(udpNtbBlock(9011, byteArrayOf(0), sequence = 102))
+            assertTrue(markerReceived.await(2, TimeUnit.SECONDS))
             assertEquals(1, datagramCount.get(), "UDP 解绑后残留包不应再投递给会话")
             assertEquals(
                 0,
@@ -541,5 +548,44 @@ class UsbSocketRunnerLifecycleTest {
         assertTrue(logs[0].contains("累计 1 包"))
         assertTrue(logs[1].contains("累计 500 包"))
         assertTrue(logs[2].contains("累计 1000 包"))
+    }
+
+    @Test
+    fun partialStartFailureCleansStartedThreadsAndMarksTerminated() {
+        // 模拟第 2 条（协议线程）启动失败：第 1 条接收线程应被中断停止，且 terminated 立即就绪。
+        val secondFailRunner = UsbSocketRunner(
+            session = FakeSession(),
+            events = {},
+            link = IdleNtbPort(),
+            carAddress = carIp,
+            options = UsbSocketRunner.Options(stopGraceMillis = 500, usbReadTimeoutMillis = 20),
+        )
+        var calls = 0
+        secondFailRunner.threadStarter = { t ->
+            calls++
+            if (calls == 2) throw RuntimeException("模拟协议线程启动失败")
+            t.start()
+        }
+        assertFailsWith<RuntimeException> { secondFailRunner.start() }
+        assertTrue(secondFailRunner.isTerminated, "协议线程未启动时应立即释放 terminated 避免上层永久卡死")
+        secondFailRunner.close()
+
+        // 模拟第 3 条（发送线程）启动失败：已启动的接收与协议线程应迅速退出。
+        val thirdFailRunner = UsbSocketRunner(
+            session = FakeSession(),
+            events = {},
+            link = IdleNtbPort(),
+            carAddress = carIp,
+            options = UsbSocketRunner.Options(stopGraceMillis = 1_000, usbReadTimeoutMillis = 20),
+        )
+        var calls3 = 0
+        thirdFailRunner.threadStarter = { t ->
+            calls3++
+            if (calls3 == 3) throw RuntimeException("模拟发送线程启动失败")
+            t.start()
+        }
+        assertFailsWith<RuntimeException> { thirdFailRunner.start() }
+        assertTrue(thirdFailRunner.awaitTermination(2_000), "发送线程启动失败后已起协议线程应尽快终止")
+        thirdFailRunner.close()
     }
 }

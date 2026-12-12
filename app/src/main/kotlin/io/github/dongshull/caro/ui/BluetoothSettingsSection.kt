@@ -73,7 +73,7 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
         }
     }
     // 缺失蓝牙地址时进入设置页自动静默探测一次（不弹窗）。
-    LaunchedEffect(systemBluetoothAddress == null) {
+    if (LocalSettingsQuery.current.isBlank()) LaunchedEffect(systemBluetoothAddress == null) {
         if (systemBluetoothAddress == null) {
             withContext(Dispatchers.IO) {
                 AdbDeviceAutoReader.probeBluetoothAddressSync(context, "设置页进入")

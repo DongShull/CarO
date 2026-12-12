@@ -33,17 +33,23 @@ object InternetChecksum {
     fun isValid(data: ByteArray, offset: Int, length: Int): Boolean = fold(sum(data, offset, length)) == 0xFFFF
 
     /**
-     * TCP/UDP 校验和（含伪首部）。[ipOffset] 指向 IPv4 头；传输层从 IPv4 头之后开始，到 IPv4 总长为止。
+     * TCP/UDP 校验和（含伪首部）。[ipOffset] 指向 IPv4 头；传输层从 IPv4 头之后开始，TCP 到 IPv4 总长为止，UDP 按自身长度字段计算。
      * 计算时把校验和字段当 0。调用方先用 [Ipv4.checkedTotalLength] 确认包完整。
      */
     fun transport(packet: ByteArray, ipOffset: Int): Int {
         val headerLength = Ipv4.headerLength(packet, ipOffset)
         val l4 = ipOffset + headerLength
-        val l4Length = Ipv4.totalLength(packet, ipOffset) - headerLength
+        val ipPayloadLength = Ipv4.totalLength(packet, ipOffset) - headerLength
+        var l4Length = ipPayloadLength
         val protocol = Ipv4.protocol(packet, ipOffset)
         val checksumAt = when (protocol) {
             Ipv4.PROTOCOL_TCP -> l4 + 16
-            Ipv4.PROTOCOL_UDP -> l4 + 6
+            Ipv4.PROTOCOL_UDP -> {
+                require(ipPayloadLength >= 8) { "UDP 头太短" }
+                l4Length = packet.u16be(l4 + 4)
+                require(l4Length in 8..ipPayloadLength) { "UDP 长度非法" }
+                l4 + 6
+            }
             else -> throw IllegalArgumentException("只有 TCP/UDP 有伪首部校验和: $protocol")
         }
         require(checksumAt + 2 <= l4 + l4Length) { "传输层头太短" }

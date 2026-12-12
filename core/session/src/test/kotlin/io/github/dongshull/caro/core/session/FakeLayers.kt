@@ -45,6 +45,7 @@ internal object Synthetic {
         wallMillis: Long = 1_767_312_000_000L,
         audio: AudioSettings? = null,
         usbPairingArmed: Boolean = false,
+        pin: String? = null,
     ) = ReceiverConfig(
         identity = IDENTITY,
         bluetoothAddress = BLUETOOTH,
@@ -59,6 +60,7 @@ internal object Synthetic {
         timeZone = TimeZone.getTimeZone("UTC"),
         audio = audio,
         usbPairingArmed = usbPairingArmed,
+        pin = pin,
     )
 
     fun authRequest() = NearbyOutput.SocketRequest(19, 6, "hicarAuth", null)
@@ -123,7 +125,7 @@ internal class FakeNearby(private val calls: MutableList<String>) : NearbyLayer 
         return listOf(NearbyOutput.Send("connect-id".bytes()))
     }
 
-    override fun feed(data: ByteArray, offset: Int, length: Int): List<NearbyOutput> {
+    override fun feed(data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<NearbyOutput> {
         val text = data.text(offset, length)
         calls += "nearby.feed($text)"
         return onFeed(text)
@@ -266,6 +268,7 @@ internal class FakeDmsdp(private val calls: MutableList<String>) : DmsdpLayer {
  * `play-ok` 表示手机接受 PLAY；视频连接上收到的每段数据交出一帧 [unit]。
  */
 internal class FakeHiSight(private val calls: MutableList<String>) : HiSightLayer {
+    override var negotiationProgress = 0
     lateinit var sink: AccessUnitSink
     val unit: AccessUnit = Synthetic.accessUnit()
     private var videoConnected = false
@@ -351,6 +354,16 @@ internal class FakeHiSight(private val calls: MutableList<String>) : HiSightLaye
     override fun sendInput(input: HiSightInput): List<HiSightOutput> {
         calls += "hisight.sendInput"
         return listOf(HiSightOutput.Send(HiSightChannel.REMOTE_CONTROL, "input".bytes()))
+    }
+
+    override fun keepAlive(wallClockMillis: Long): List<HiSightOutput> {
+        calls += "hisight.keepAlive"
+        return listOf(HiSightOutput.Send(HiSightChannel.CONTROL, "KEEPALIVE".bytes()))
+    }
+
+    override fun requestRecovery(wallClockMillis: Long): List<HiSightOutput> {
+        calls += "hisight.requestRecovery"
+        return listOf(HiSightOutput.Send(HiSightChannel.CONTROL, "RECOVER".bytes()))
     }
 
     override fun shutdown(): List<HiSightOutput> {

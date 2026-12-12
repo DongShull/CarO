@@ -23,6 +23,7 @@ import java.net.SocketException
 import java.security.SecureRandom
 import java.util.Collections
 import kotlin.random.asKotlinRandom
+import io.github.dongshull.caro.platform.log.notifyListener
 
 /** 建好的直连组，全部原样写进给手机的连接串。toString 不含组名和口令。 */
 class DirectGroup(
@@ -395,7 +396,7 @@ class WifiDirectGroupOwner(
         val group = DirectGroup(ip, networkName, mac, passphrase, frequency, iface, source, requested, frequencyReadBack = !legacy)
         built = group
         log("直连组建好了：$group" + if (requested != null && requested != frequency) "；实际频率和申请的不一样" else "")
-        if (!stopped) events.onReady(group)
+        if (!stopped) notifyListener(TAG) { events.onReady(group) }
         handler.postDelayed(watch, WATCH_MS)
     }
 
@@ -403,7 +404,20 @@ class WifiDirectGroupOwner(
         if (stopped || stage != Stage.READY) return
         groupInfo { group ->
             if (stopped || stage != Stage.READY) return@groupInfo
-            if (group != null || stillOnInterface()) handler.postDelayed(watch, WATCH_MS) else lose("直连组没了")
+            val current = built ?: return@groupInfo
+            val present = if (group == null) {
+                stillOnInterface()
+            } else {
+                group.isGroupOwner && group.`interface` == current.interfaceName &&
+                    (group.networkName.isNullOrEmpty() || group.networkName == current.networkName)
+            }
+            if (present) {
+                handler.postDelayed(watch, WATCH_MS)
+            } else {
+                // 系统已显示另一个组，清理时不能拆掉它。
+                if (group != null) groupMayExist = false
+                lose("直连组没了")
+            }
         }
     }
 
@@ -524,7 +538,7 @@ class WifiDirectGroupOwner(
         releaseCellular()
         log("直连组没建成：$message")
         try {
-            if (!stopped) events.onFailed(message)
+            if (!stopped) notifyListener(TAG) { events.onFailed(message) }
         } finally {
             stopped = true
             cleanupGroup(removeActiveGroup = groupMayExist)
@@ -538,7 +552,7 @@ class WifiDirectGroupOwner(
         releaseCellular()
         log(message)
         try {
-            if (!stopped) events.onLost(message)
+            if (!stopped) notifyListener(TAG) { events.onLost(message) }
         } finally {
             stopped = true
             cleanupGroup(removeActiveGroup = groupMayExist)
@@ -671,6 +685,7 @@ class WifiDirectGroupOwner(
     private fun now() = SystemClock.elapsedRealtime()
 
     private companion object {
+        private const val TAG = "CarO-WifiDirectGroup"
         /** 安卓 6～9：组的频率只能靠指定信道定下来，读不回。 */
         val legacy: Boolean get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
 

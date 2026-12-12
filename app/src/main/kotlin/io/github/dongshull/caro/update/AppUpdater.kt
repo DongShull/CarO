@@ -12,6 +12,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
@@ -20,8 +23,8 @@ import androidx.core.content.pm.PackageInfoCompat
 import io.github.dongshull.caro.BuildConfig
 import io.github.dongshull.caro.SystemIntents
 import io.github.dongshull.caro.platform.log.Log
-import io.github.dongshull.caro.update.AppUpdateLogic.CheckFormat
 import io.github.dongshull.caro.update.AppUpdateLogic.DownloadRoute
+import io.github.dongshull.caro.update.AppUpdateLogic.MirrorChannel
 import io.github.dongshull.caro.update.AppUpdateLogic.ReleaseInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -78,7 +81,7 @@ internal sealed class UpdateState {
 
 /**
  * 应用内版本检查与覆盖安装器：
- * - 更新元数据走 GitHub / Gitee 直连，APK 下载可使用 ghfast.top 代理；
+ * - 更新清单和 APK 均使用 Gitee 镜像；
  * - 下载到私有 `cache/updates/` 目录并校对 SHA-256，安装采用四级兼容通道：
  *   1. `ACTION_VIEW` + [FileProvider]（标准安卓）；
  *   2. `ACTION_INSTALL_PACKAGE` + [FileProvider]（部分旧车机 ROM 仅监听该动作）；
@@ -90,24 +93,19 @@ internal object AppUpdater {
     private const val UPDATES_DIR = "updates"
     private const val PUBLIC_DOWNLOAD_SUBDIR = "CarO"
     private const val APK_MIME = "application/vnd.android.package-archive"
-    private const val DIRECT_CONNECT_TIMEOUT_MS = 4_500
-    private const val DIRECT_READ_TIMEOUT_MS = 10_000
-    private const val PROXY_CONNECT_TIMEOUT_MS = 6_000
-    private const val PROXY_READ_TIMEOUT_MS = 15_000
     private const val GITEE_CONNECT_TIMEOUT_MS = 8_000
     private const val GITEE_READ_TIMEOUT_MS = 15_000
     private const val MAX_REDIRECTS = 6
     private const val PROGRESS_INTERVAL_MS = 120L
     private const val MAX_META_BYTES = 512 * 1024
+    private const val CHECK_BACKOFF_INITIAL_MS = 5_000L
+    private const val CHECK_BACKOFF_MAX_MS = 5 * 60_000L
     internal const val MAX_APK_DOWNLOAD_BYTES = 300L * 1024L * 1024L
     internal const val MAX_DOWNLOAD_DURATION_MS = 5L * 60L * 1000L
 
-    private val trustedUpdateHosts = setOf(
-        "api.github.com", "github.com", "release-assets.githubusercontent.com",
-        "objects.githubusercontent.com",
-        // Gitee raw 链接会 302 到自己的静态内容 CDN；只信任 Gitee 官方域名，不放开任意 *.giteeusercontent.com。
-        "gitee.com", "raw.giteeusercontent.com",
-    )
+    // Gitee 的 raw 链接会 302 到官方静态内容 CDN（raw.giteeusercontent.com）；
+    // 只放行这两个确切主机，不做 *.giteeusercontent.com 通配。
+    private val trustedUpdateHosts = setOf("gitee.com", "raw.giteeusercontent.com")
 
     private val channelConfig: AppUpdateLogic.ChannelConfig = AppUpdateLogic.parseChannelConfig(
         repo = BuildConfig.UPDATE_REPO,
@@ -119,7 +117,35 @@ internal object AppUpdater {
     private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = mutableState.asStateFlow()
 
+    private val mutableTestingChannel = MutableStateFlow(BuildConfig.BETA_COEXIST)
+    val testingChannel: StateFlow<Boolean> = mutableTestingChannel.asStateFlow()
+
+    @Synchronized
+    fun loadChannel(context: Context) {
+        if (mutableState.value != UpdateState.Idle || checking.get()) return
+        mutableTestingChannel.value = context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
+            .getBoolean("testing_channel", BuildConfig.BETA_COEXIST)
+    }
+
+    @Synchronized
+    fun selectChannel(context: Context, testing: Boolean) {
+        if (!BuildConfig.INCLUDE_UPDATER || checking.get() || downloading.get() ||
+            (mutableState.value as? UpdateState.ReadyToInstall)?.installingViaSession == true || testing == testingChannel.value
+        ) return
+        context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
+            .edit().putBoolean("testing_channel", testing).apply()
+        mutableTestingChannel.value = testing
+        nextCheckAtMs = 0L
+        checkBackoffMs = 0L
+        mutableState.value = UpdateState.Idle
+        checkNow()
+    }
+
+    // checking 覆盖等待期与执行期，保证多次点击只排一轮检查。
     private val checking = AtomicBoolean(false)
+    private val checkHandler by lazy { Handler(Looper.getMainLooper()) }
+    private var checkBackoffMs = 0L
+    private var nextCheckAtMs = 0L
     private val downloading = AtomicBoolean(false)
     private val sessionInstalling = AtomicBoolean(false)
 
@@ -127,21 +153,43 @@ internal object AppUpdater {
     private var downloadCancel: AtomicBoolean? = null
 
     /** 进入设置页时若尚未检查过，后台自动静默查一次。 */
+    @Synchronized
     fun checkIfNeeded() {
         if (!BuildConfig.INCLUDE_UPDATER) return
         if (mutableState.value !is UpdateState.Idle) return
         checkNow()
     }
 
-    /** 主动检查最新版本（GitHub 直连优先，Gitee 兜底）。 */
+    /** 主动检查 Gitee 渠道的最新版本。 */
+    @Synchronized
     fun checkNow() {
         if (!BuildConfig.INCLUDE_UPDATER) return
         if (downloading.get()) return
         if (!checking.compareAndSet(false, true)) return
+        val delayMs = nextCheckAtMs - SystemClock.elapsedRealtime()
+        if (delayMs > 0L) {
+            Log.i(TAG, "更新检查将在 ${delayMs}ms 后重试")
+            if (!checkHandler.postDelayed({ startCheck() }, delayMs)) checking.set(false)
+        } else {
+            startCheck()
+        }
+    }
+
+    private fun startCheck() {
+        if (downloading.get()) {
+            checking.set(false)
+            return
+        }
         mutableState.value = UpdateState.Checking
         Thread({
             try {
-                performCheck()
+                if (performCheck()) {
+                    checkBackoffMs = 0L
+                    nextCheckAtMs = 0L
+                } else {
+                    checkBackoffMs = (checkBackoffMs * 2).coerceIn(CHECK_BACKOFF_INITIAL_MS, CHECK_BACKOFF_MAX_MS)
+                    nextCheckAtMs = SystemClock.elapsedRealtime() + checkBackoffMs
+                }
             } finally {
                 checking.set(false)
             }
@@ -151,10 +199,16 @@ internal object AppUpdater {
         }
     }
 
-    /** 下载指定版本 APK：先测原始 GitHub 下载链接，连不上自动切换代理与 Gitee 兜底。 */
+    /** 下载 Gitee 镜像中的指定版本。 */
+    @Synchronized
     fun download(context: Context, release: ReleaseInfo) {
-        if (!BuildConfig.INCLUDE_UPDATER) return
-        if (!downloading.compareAndSet(false, true)) return
+        if (!BuildConfig.INCLUDE_UPDATER || checking.get()) return
+        val currentRelease = when (val state = mutableState.value) {
+            is UpdateState.Available -> state.release
+            is UpdateState.Failed -> state.release
+            else -> null
+        }
+        if (currentRelease != release || !downloading.compareAndSet(false, true)) return
         val app = context.applicationContext ?: context
         val cancel = AtomicBoolean(false)
         downloadCancel = cancel
@@ -162,7 +216,7 @@ internal object AppUpdater {
             release = release,
             downloadedBytes = 0L,
             totalBytes = release.apkSizeBytes,
-            route = DownloadRoute.DIRECT,
+            route = DownloadRoute.GITEE,
             switchedToProxy = false,
         )
         Thread({
@@ -267,7 +321,7 @@ internal object AppUpdater {
 
     /**
      * 四级兼容调起安装：
-     * 1) `ACTION_VIEW` + FileProvider（附带 ClipData 与显式 URI 授权）；
+     * 1) `ACTION_VIEW` + FileProvider（通过 ClipData 向实际接收方授权）；
      * 2) `ACTION_INSTALL_PACKAGE` + FileProvider；
      * 3) `PackageInstaller.Session` 官方会话接口（不依赖 `ACTION_VIEW` / `FileProvider`）；
      * 4) 若三路均被车机拦截，自动导出 APK 到公共「下载/CarO」目录，供车机自带文件管理点击安装。
@@ -296,7 +350,7 @@ internal object AppUpdater {
                 clipData = ClipData.newRawUri("apk", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            if (tryStartInstallerIntent(context, viewIntent, uri, "ACTION_VIEW")) {
+            if (tryStartInstallerIntent(context, viewIntent, "ACTION_VIEW")) {
                 updateReadyState { it.copy(installHint = null) }
                 return true
             }
@@ -310,7 +364,7 @@ internal object AppUpdater {
                 putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, app.packageName)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            if (tryStartInstallerIntent(context, installIntent, uri, "ACTION_INSTALL_PACKAGE")) {
+            if (tryStartInstallerIntent(context, installIntent, "ACTION_INSTALL_PACKAGE")) {
                 updateReadyState { it.copy(installHint = null) }
                 return true
             }
@@ -350,7 +404,7 @@ internal object AppUpdater {
                 val hint = if (reasonPrefix.isNullOrBlank()) {
                     "导出到下载目录失败：$err"
                 } else {
-                    "$reasonPrefix（导出下载目录也失败：$err），可点击「打开 GitHub」手动下载安装。"
+                    "$reasonPrefix（导出下载目录也失败：$err），可点击「打开 Gitee」手动下载安装。"
                 }
                 Log.w(TAG, "导出更新安装包失败：$err")
                 updateReadyState { it.copy(installHint = hint, installingViaSession = false) }
@@ -371,11 +425,11 @@ internal object AppUpdater {
         exportReadyApkToDownloads(context, reasonPrefix = reason)
     }
 
-    /** 用系统浏览器打开 GitHub Releases 页面；无浏览器车机返回 false。 */
-    fun openReleasesPage(context: Context, url: String = channelConfig.releasesPageUrl): Boolean =
-        SystemIntents.openUrl(context, url)
+    /** 用系统浏览器打开 Gitee 镜像页；无浏览器车机返回 false。 */
+    fun openReleasesPage(context: Context): Boolean =
+        SystemIntents.openUrl(context, channelConfig.giteePageUrl)
 
-    private fun tryStartInstallerIntent(context: Context, intent: Intent, uri: Uri, label: String): Boolean {
+    private fun tryStartInstallerIntent(context: Context, intent: Intent, label: String): Boolean {
         val pm = context.packageManager
         val handlers = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -391,14 +445,6 @@ internal object AppUpdater {
         if (handlers.isEmpty()) {
             Log.i(TAG, "车机未注册 $label 安装器，切换下一通道")
             return false
-        }
-        for (info in handlers) {
-            val targetPkg = info.activityInfo?.packageName ?: continue
-            try {
-                context.grantUriPermission(targetPkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Exception) {
-                // 个别 ROM 不需要或禁止显式 grant，Intent 本身已带 FLAG_GRANT_READ_URI_PERMISSION。
-            }
         }
         return try {
             context.startActivity(intent)
@@ -590,51 +636,39 @@ internal object AppUpdater {
 
     // ---------------------------------------------------------------- 网络执行
 
-    private fun performCheck() {
-        val includePrereleases = BuildConfig.BETA_COEXIST
-        var lastError = "无法连接 GitHub"
-        var lastFilteredRoute: DownloadRoute? = null
-        for (candidate in AppUpdateLogic.checkCandidates(channelConfig)) {
-            try {
-                val (connectMs, readMs) = timeoutsFor(candidate.route)
-                val body = fetchText(candidate.url, connectMs, readMs, trustedHostsOnly = true)
-                val release = when (candidate.format) {
-                    CheckFormat.JSON_API -> AppUpdateLogic.parseLatestReleaseJson(body, channelConfig, includePrereleases)
-                    CheckFormat.ATOM_FEED -> AppUpdateLogic.parseLatestReleaseAtom(body, channelConfig, includePrereleases)
-                    CheckFormat.GITEE_MANIFEST -> AppUpdateLogic.parseGiteeManifestJson(body, channelConfig, includePrereleases)
-                }
-                if (release != null) {
-                    val current = BuildConfig.VERSION_NAME
-                    val newer = AppUpdateLogic.isUpdateAvailable(current, release, includePrereleases)
-                    Log.i(TAG, "版本检查完成（${candidate.route}）：当前 $current，最新 ${release.versionName}，有更新=$newer")
-                    mutableState.value = if (newer) {
-                        UpdateState.Available(release, candidate.route)
-                    } else {
-                        UpdateState.UpToDate(current, release.versionName, System.currentTimeMillis(), candidate.route)
-                    }
-                    return
-                }
-                if (!includePrereleases) {
-                    val filteredPrerelease = when (candidate.format) {
-                        CheckFormat.JSON_API -> AppUpdateLogic.parseLatestReleaseJson(body, channelConfig, includePrereleases = true)
-                        CheckFormat.ATOM_FEED -> AppUpdateLogic.parseLatestReleaseAtom(body, channelConfig, includePrereleases = true)
-                        CheckFormat.GITEE_MANIFEST -> AppUpdateLogic.parseGiteeManifestJson(body, channelConfig, includePrereleases = true)
-                    }
-                    if (filteredPrerelease != null) {
-                        lastFilteredRoute = candidate.route
-                    }
-                }
-            } catch (e: Exception) {
-                lastError = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-                Log.w(TAG, "检查更新尝试失败（${candidate.route} ${candidate.format}）：$lastError")
-            }
+    private fun performCheck(): Boolean {
+        val testing = testingChannel.value
+        val channel = when {
+            !testing -> MirrorChannel.STABLE
+            BuildConfig.BETA_COEXIST -> MirrorChannel.BETA_COEXIST
+            else -> MirrorChannel.TESTING
         }
-        if (lastFilteredRoute != null) {
+        val manifest = AppUpdateLogic.manifestUrl(channelConfig, channel)
+        val route = DownloadRoute.GITEE
+        return try {
+            val body = fetchText(manifest, GITEE_CONNECT_TIMEOUT_MS, GITEE_READ_TIMEOUT_MS, trustedHostsOnly = true)
+            val parsed = AppUpdateLogic.parseGiteeManifestJson(body, channelConfig, includePrereleases = true)
+                ?: throw IOException("Gitee 版本清单无效")
+            if (!testing && BuildConfig.BETA_COEXIST) {
+                throw IOException("稳定版与 CarO Beta 使用不同包名，请在稳定版应用中更新。")
+            }
             val current = BuildConfig.VERSION_NAME
-            Log.i(TAG, "版本检查完成（$lastFilteredRoute）：当前 $current，暂无正式版更新（已忽略预发布测试版）")
-            mutableState.value = UpdateState.UpToDate(current, current, System.currentTimeMillis(), lastFilteredRoute)
-        } else {
-            mutableState.value = UpdateState.Failed("检查更新失败：$lastError")
+            val apkBase = manifest.substringBeforeLast('/')
+            val release = parsed.copy(
+                htmlUrl = channelConfig.giteePageUrl,
+                apkUrl = AppUpdateLogic.giteeRawUrl(parsed.apkName, apkBase),
+                giteeApkUrl = AppUpdateLogic.giteeRawUrl(parsed.apkName, apkBase),
+                checksumUrl = "$apkBase/checksums.txt",
+            )
+            mutableState.value = if (AppUpdateLogic.isUpdateAvailable(current, release, testing)) {
+                UpdateState.Available(release, route)
+            } else {
+                UpdateState.UpToDate(current, if (release.prerelease && !testing) current else release.versionName, System.currentTimeMillis(), route)
+            }
+            true
+        } catch (e: Exception) {
+            mutableState.value = UpdateState.Failed("Gitee 检查更新失败：${e.message ?: e.javaClass.simpleName}")
+            false
         }
     }
 
@@ -642,72 +676,47 @@ internal object AppUpdater {
         val dir = File(app.cacheDir, UPDATES_DIR).apply { mkdirs() }
         val partFile = File(dir, "${release.apkName}.part")
         val targetFile = File(dir, release.apkName)
-        var lastError = "下载失败"
-        var switchedToProxy = false
-
-        for ((route, url) in AppUpdateLogic.releaseDownloadCandidates(release, channelConfig.proxyBase)) {
+        val route = DownloadRoute.GITEE
+        try {
+            val sha256 = streamToFile(
+                url = release.giteeApkUrl ?: release.apkUrl,
+                dest = partFile,
+                connectTimeoutMs = GITEE_CONNECT_TIMEOUT_MS,
+                readTimeoutMs = GITEE_READ_TIMEOUT_MS,
+                cancel = cancel,
+                expectedSizeBytes = release.apkSizeBytes,
+                trustedHostsOnly = true,
+            ) { downloaded, total ->
+                mutableState.value = UpdateState.Downloading(
+                    release = release,
+                    downloadedBytes = downloaded,
+                    totalBytes = if (total > 0L) total else release.apkSizeBytes,
+                    route = route,
+                    switchedToProxy = false,
+                )
+            }
+            val expectedSha = if (cancel.get()) null else fetchExpectedChecksum(release.checksumUrl, release.apkName)
             if (cancel.get()) {
                 partFile.delete()
-                mutableState.value = UpdateState.Available(release, DownloadRoute.DIRECT)
+                mutableState.value = UpdateState.Available(release, route)
                 return
             }
-            if (route == DownloadRoute.PROXY) {
-                switchedToProxy = true
-                Log.i(TAG, "原始地址不可达，已切换 ghfast.top 代理加速下载：${release.apkName}")
-            } else if (route == DownloadRoute.GITEE) {
-                switchedToProxy = true
-                Log.i(TAG, "GitHub 直连与 ghfast.top 均不可达，已切换 Gitee 国内镜像兜底下载：${release.apkName}")
+            val result = completeDownload(release, route, partFile, targetFile, sha256, expectedSha)
+            if (result is UpdateState.ReadyToInstall) {
+                cleanupOldApks(dir, keepName = targetFile.name)
+                Log.i(TAG, "Gitee 安装包下载完成（${targetFile.length()} 字节，SHA-256 校验通过）")
             }
-            mutableState.value = UpdateState.Downloading(
-                release = release,
-                downloadedBytes = 0L,
-                totalBytes = release.apkSizeBytes,
-                route = route,
-                switchedToProxy = switchedToProxy,
-            )
-            try {
-                val (connectMs, readMs) = timeoutsFor(route)
-                val sha256 = streamToFile(
-                    url = url,
-                    dest = partFile,
-                    connectTimeoutMs = connectMs,
-                    readTimeoutMs = readMs,
-                    cancel = cancel,
-                    expectedSizeBytes = release.apkSizeBytes,
-                ) { downloaded, total ->
-                    val effectiveTotal = if (total > 0L) total else release.apkSizeBytes
-                    mutableState.value = UpdateState.Downloading(
-                        release = release,
-                        downloadedBytes = downloaded,
-                        totalBytes = effectiveTotal,
-                        route = route,
-                        switchedToProxy = switchedToProxy,
-                    )
-                }
-                if (cancel.get()) {
-                    partFile.delete()
-                    mutableState.value = UpdateState.Available(release, route)
-                    return
-                }
-                val expectedSha = fetchExpectedChecksum(release.checksumUrl, release.apkName)
-                val result = completeDownload(release, route, partFile, targetFile, sha256, expectedSha)
-                if (result is UpdateState.ReadyToInstall) {
-                    cleanupOldApks(dir, keepName = targetFile.name)
-                    Log.i(TAG, "安装包下载完成（$route，${targetFile.length()} 字节，SHA-256 校验通过）")
-                }
-                mutableState.value = result
-                return
-            } catch (e: Exception) {
-                partFile.delete()
-                if (cancel.get()) {
-                    mutableState.value = UpdateState.Available(release, route)
-                    return
-                }
-                lastError = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-                Log.w(TAG, "下载尝试失败（$route）：$lastError")
+            mutableState.value = result
+        } catch (e: Exception) {
+            partFile.delete()
+            mutableState.value = if (cancel.get()) {
+                UpdateState.Available(release, route)
+            } else {
+                val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                Log.w(TAG, "Gitee 下载失败：$reason")
+                UpdateState.Failed("Gitee 下载失败：$reason", release)
             }
         }
-        mutableState.value = UpdateState.Failed("下载失败（GitHub、ghfast.top 与 Gitee 兜底均不可用）：$lastError", release)
     }
 
     internal fun completeDownload(
@@ -720,9 +729,11 @@ internal object AppUpdater {
     ): UpdateState {
         if (expectedSha == null) {
             partFile.delete()
-            return UpdateState.Failed("无法从 GitHub 或 Gitee 直连获取安装包 SHA-256 校验和。", release)
+            return UpdateState.Failed("无法从 Gitee 直连获取安装包 SHA-256 校验和。", release)
         }
-        if (!expectedSha.equals(sha256, ignoreCase = true)) {
+        if (!expectedSha.equals(sha256, ignoreCase = true) ||
+            release.expectedSha256?.equals(sha256, ignoreCase = true) == false
+        ) {
             throw IOException("安装包 SHA-256 校验不一致")
         }
         if (targetFile.exists()) targetFile.delete()
@@ -738,22 +749,18 @@ internal object AppUpdater {
         apkName: String,
         openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
     ): String? {
-        val candidates = listOf(
-            DownloadRoute.DIRECT to checksumUrl,
-            DownloadRoute.GITEE to channelConfig.giteeChecksumUrl,
-        )
-        for ((route, url) in candidates) {
-            if (url.isNullOrBlank()) continue
-            try {
-                val (connectMs, readMs) = timeoutsFor(route)
-                val text = fetchText(url, connectMs, readMs, trustedHostsOnly = true, openConnection = openConnection)
-                val parsed = AppUpdateLogic.parseChecksumFor(text, apkName)
-                if (parsed != null) return parsed
-            } catch (_: Exception) {
-                // 尝试另一个直连来源。
-            }
+        return try {
+            val text = fetchText(
+                checksumUrl ?: channelConfig.giteeChecksumUrl,
+                GITEE_CONNECT_TIMEOUT_MS,
+                GITEE_READ_TIMEOUT_MS,
+                trustedHostsOnly = true,
+                openConnection = openConnection,
+            )
+            AppUpdateLogic.parseChecksumFor(text, apkName)
+        } catch (_: Exception) {
+            null
         }
-        return null
     }
 
     private fun cleanupOldApks(dir: File, keepName: String) {
@@ -763,13 +770,6 @@ internal object AppUpdater {
         }
     }
 
-    private fun timeoutsFor(route: DownloadRoute): Pair<Int, Int> = when (route) {
-        DownloadRoute.DIRECT -> DIRECT_CONNECT_TIMEOUT_MS to DIRECT_READ_TIMEOUT_MS
-        DownloadRoute.PROXY -> PROXY_CONNECT_TIMEOUT_MS to PROXY_READ_TIMEOUT_MS
-        DownloadRoute.GITEE -> GITEE_CONNECT_TIMEOUT_MS to GITEE_READ_TIMEOUT_MS
-    }
-
-    @Throws(IOException::class)
     private fun fetchText(
         url: String,
         connectTimeoutMs: Int,
@@ -778,7 +778,7 @@ internal object AppUpdater {
         openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
     ): String {
         val conn = openWithRedirects(
-            url, connectTimeoutMs, readTimeoutMs, "application/vnd.github+json, application/atom+xml, text/plain, */*",
+            url, connectTimeoutMs, readTimeoutMs, "application/json, text/plain, */*",
             trustedHostsOnly, openConnection,
         )
         return try {
@@ -817,6 +817,7 @@ internal object AppUpdater {
         cancel: AtomicBoolean,
         expectedSizeBytes: Long = 0L,
         maxDurationMs: Long = MAX_DOWNLOAD_DURATION_MS,
+        trustedHostsOnly: Boolean = false,
         openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
         clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
         onProgress: (Long, Long) -> Unit,
@@ -828,6 +829,7 @@ internal object AppUpdater {
             connectTimeoutMs,
             readTimeoutMs,
             accept = "application/vnd.android.package-archive, application/octet-stream, */*",
+            trustedHostsOnly = trustedHostsOnly,
             openConnection = openConnection,
         )
         var succeeded = false
@@ -888,7 +890,7 @@ internal object AppUpdater {
         }
     }
 
-    /** 手动跟随 301/302/303/307/308 跨主机重定向（github.com → release-assets.githubusercontent.com）。 */
+    /** 手动跟随 301/302/303/307/308 跨主机重定向，每一跳都检查 HTTPS 与来源。 */
     @Throws(IOException::class)
     internal fun openWithRedirects(
         startUrl: String,

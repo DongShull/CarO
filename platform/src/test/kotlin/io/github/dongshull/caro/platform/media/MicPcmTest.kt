@@ -33,14 +33,17 @@ class MicPcmTest {
         assertContentEquals(block, out.copyOf(320))
     }
 
-    /** 48kHz → 16kHz：每块 960 帧正好出 320 帧，取每 3 个采样里的第一个，跨块不丢不重。 */
     @Test
-    fun downsamplingByThreeKeepsEveryThirdSampleAcrossBlocks() {
-        val resampler = PcmResampler(48_000, 16_000)
-        val blocks = (0 until 5).map { ramp(it * 960, 960, 3) }
-        val out = resampleAll(resampler, blocks)
-        assertEquals(5 * 320, out.size)
-        out.forEachIndexed { k, v -> assertEquals((k * 3 * 3).toShort(), v, "第 $k 个输出") }
+    fun downsamplingSuppressesAliasingAndPreservesBlockContinuity() {
+        val input = ShortArray(4800) {
+            (12_000 * kotlin.math.sin(2 * Math.PI * 12_000 * it / 48_000)).toInt().toShort()
+        }
+        val whole = resampleAll(PcmResampler(48_000, 16_000), listOf(input))
+        val blocks = input.asList().chunked(479).map { it.toShortArray() }
+        val split = resampleAll(PcmResampler(48_000, 16_000), blocks)
+        assertEquals(1600, whole.size)
+        assertEquals(whole, split)
+        assertTrue(whole.drop(64).all { kotlin.math.abs(it.toInt()) < 200 })
     }
 
     /** 16kHz → 48kHz：线性插值，跨块用上一块最后一个采样接上，整条斜坡连续。 */

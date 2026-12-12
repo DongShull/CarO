@@ -184,7 +184,10 @@ internal object MultiDeviceLogic {
         return mutable
     }
 
-    /** 连接成功后自动学习或更新设备记录（已存在则保留其原有优先级与自定义备注名，仅更新最近连接时间）。 */
+    /** 自动学习对同一设备刷新最近连接时间的最小间隔（1 小时），避免高频状态发射反复写 prefs。 */
+    const val LEARN_TOUCH_MIN_INTERVAL_MS: Long = 60 * 60 * 1000L
+
+    /** 连接成功后自动学习或更新设备记录（已存在则保留其原有优先级、协议选择与自定义备注名，超过节流窗口再更新最近连接时间）。 */
     fun upsertLearnedPhone(
         profiles: List<SavedPhoneProfile>,
         protocolId: String,
@@ -198,9 +201,16 @@ internal object MultiDeviceLogic {
             ?: if (protocolId == PROTOCOL_CARPLAY) "iPhone (${mac.takeLast(5)})" else "华为手机 (${mac.takeLast(5)})"
         if (existingIdx >= 0) {
             val cur = profiles[existingIdx]
+            val resolvedName = cur.displayName.ifBlank { fallbackName }
+            val resolvedProtocol = cur.protocolId.ifBlank { protocolId }
+            val withinCooldown = cur.lastConnectedAtMs > 0L &&
+                nowMs - cur.lastConnectedAtMs in 0L until LEARN_TOUCH_MIN_INTERVAL_MS
+            if (withinCooldown && resolvedName == cur.displayName && resolvedProtocol == cur.protocolId) {
+                return profiles
+            }
             val updated = cur.copy(
-                protocolId = protocolId,
-                displayName = cur.displayName.ifBlank { fallbackName },
+                protocolId = resolvedProtocol,
+                displayName = resolvedName,
                 lastConnectedAtMs = nowMs,
             )
             return profiles.toMutableList().apply { set(existingIdx, updated) }

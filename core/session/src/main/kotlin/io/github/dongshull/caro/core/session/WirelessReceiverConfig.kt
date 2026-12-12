@@ -51,6 +51,7 @@ class WirelessReceiverConfig(
     val mic: MicSettings? = null,
     /** 是否向手机声明支持 HiCar 融合桌面（ENABLE_INTEGRATION=true），默认关。 */
     val fusionDesktop: Boolean = false,
+    val virtualModem: Boolean = false,
 ) {
     /** 本机 deviceId（64 位大写十六进制），与有线同一算法。 */
     val deviceId: String
@@ -91,6 +92,7 @@ class WirelessReceiverConfig(
         mediaKeyInput = mediaKeyInput,
         audio = audio,
         mic = mic,
+        virtualModem = virtualModem,
     )
 
     internal fun authConfig(pinCode: String, pinBudget: PinPairingBudget): HiCarAuthConfig =

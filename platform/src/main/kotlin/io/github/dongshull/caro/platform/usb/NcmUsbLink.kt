@@ -38,12 +38,16 @@ internal class NcmUsbLink private constructor(
 
     private var closed = false
 
+    @Volatile
+    override var outputBroken = false
+        private set
+
     override var lastError: String? = null
         private set
 
     @Synchronized
     override fun reclaim(): Boolean {
-        if (closed) return false
+        if (closed || outputBroken) return false
         return try {
             connection.claimInterface(controlInterface, true) &&
                 connection.claimInterface(dataInterface, true) &&
@@ -69,10 +73,26 @@ internal class NcmUsbLink private constructor(
         return -1
     }
 
-    override fun send(buffer: ByteArray, length: Int, timeoutMs: Int): Boolean = try {
-        connection.bulkTransfer(bulkOut, buffer, length, timeoutMs) == length
-    } catch (e: RuntimeException) {
-        false
+    @Synchronized
+    override fun send(buffer: ByteArray, length: Int, timeoutMs: Int): Boolean {
+        if (closed || outputBroken) return false
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        var offset = 0
+        while (offset < length) {
+            val remainingTime = if (timeoutMs == 0) 0 else deadline - SystemClock.elapsedRealtime()
+            if (remainingTime < 0) break
+            val remaining = length - offset
+            val written = try {
+                connection.bulkTransfer(bulkOut, buffer, offset, remaining, if (timeoutMs == 0) 0 else remainingTime.toInt().coerceAtLeast(1))
+            } catch (e: RuntimeException) {
+                -1
+            }
+            if (written !in 1..remaining) break
+            offset += written
+        }
+        // 对端可能还留着这块 NTB 的前缀，不能在同一链路接着发下一块。
+        if (offset in 1 until length) outputBroken = true
+        return offset == length
     }
 
     /** 释放接口并关闭连接。可重复调用。 */

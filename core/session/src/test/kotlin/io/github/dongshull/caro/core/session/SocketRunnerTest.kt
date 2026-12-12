@@ -9,6 +9,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -233,7 +234,11 @@ class SocketRunnerTest {
             emptyList()
         }
         val logs: MutableList<String> = Collections.synchronizedList(ArrayList())
-        runner(session, SocketRunner.Options(threadName = prefix, log = { logs += it }))
+        val rejected = CountDownLatch(1)
+        val runner = runner(session, SocketRunner.Options(threadName = prefix, log = {
+            logs += it
+            if ("已关闭" in it) rejected.countDown()
+        }))
         Socket("127.0.0.1", port.get()).use { client ->
             client.soTimeout = 5_000
             val first = try {
@@ -243,7 +248,9 @@ class SocketRunnerTest {
             }
             assertEquals(-1, first, "从别的地址连进来的连接被直接关掉")
         }
-        Thread.sleep(100)
+        assertTrue(rejected.await(5, TimeUnit.SECONDS), logs.toString())
+        runner.stop()
+        assertTrue(runner.awaitTermination(5_000))
         assertTrue(session.calls.none { it.startsWith("accepted") }, session.calls.toString())
         assertTrue(logs.any { "已关闭" in it }, logs.toString())
     }
@@ -456,7 +463,10 @@ class SocketRunnerTest {
         val audioPort = Box<Int>()
         val firstVideoEntered = CountDownLatch(1)
         val allowFirstVideoFinish = CountDownLatch(1)
-        val allProcessed = CountDownLatch(5)
+        val secondVideoProcessed = CountDownLatch(1)
+        val videoReader = Box<Thread>()
+        val audioReader = Box<Thread>()
+        val startedReaders = ConcurrentHashMap.newKeySet<String>()
         val processedOrder = Collections.synchronizedList(ArrayList<String>())
         session.onStart = {
             listOf(
@@ -468,53 +478,245 @@ class SocketRunnerTest {
             if (id == 1) videoPort.set(p) else audioPort.set(p)
             emptyList()
         }
-        var videoCalls = 0
         session.onBytes = { id, data ->
-            if (id == 2) {
-                videoCalls++
-                if (videoCalls == 1) {
-                    firstVideoEntered.countDown()
-                    assertTrue(allowFirstVideoFinish.await(5, TimeUnit.SECONDS))
-                }
+            val text = data.text()
+            if (id == 2 && text == "1") {
+                firstVideoEntered.countDown()
+                assertTrue(allowFirstVideoFinish.await(5, TimeUnit.SECONDS))
             }
-            processedOrder += "$id:${data.text()}"
-            allProcessed.countDown()
+            processedOrder += "$id:$text"
+            if (id == 2 && text == "2") secondVideoProcessed.countDown()
             emptyList()
         }
-        val runner = runner(session)
+        val runner = runner(session, SocketRunner.Options(threadName = prefix, onThreadStart = { name ->
+            // 原始监听线程负责读取首条连接；它之后还会启动一个同名线程拒绝多余连接。
+            if (startedReaders.add(name)) {
+                when (name) {
+                    "$prefix-video-1" -> videoReader.set(Thread.currentThread())
+                    "$prefix-audio-3" -> audioReader.set(Thread.currentThread())
+                }
+            }
+        }))
         Socket("127.0.0.1", videoPort.get()).use { videoClient ->
             Socket("127.0.0.1", audioPort.get()).use { audioClient ->
-                videoClient.tcpNoDelay = true
-                audioClient.tcpNoDelay = true
-                // 触发第一块 VIDEO 进入协议线程并暂停，模拟视频 I 帧耗时解码/拷贝期间队列积压。
-                videoClient.getOutputStream().write("v1".bytes())
+                videoClient.getOutputStream().write("1".bytes())
                 assertTrue(firstVideoEntered.await(5, TimeUnit.SECONDS))
-                videoClient.getOutputStream().write("v2".bytes())
-                Thread.sleep(30)
-                audioClient.getOutputStream().write("a1".bytes())
-                Thread.sleep(30)
-                runner.submit {
-                    processedOrder += "task"
-                    allProcessed.countDown()
-                    emptyList()
+                try {
+                    videoClient.getOutputStream().write("2".bytes())
+                    audioClient.getOutputStream().write("ab".bytes())
+                    // 半关闭使读取线程在所有数据已入队后退出，协议线程仍停在第一块视频。
+                    videoClient.shutdownOutput()
+                    audioClient.shutdownOutput()
+                    for (reader in listOf(videoReader.get(), audioReader.get())) {
+                        reader.join(2_000)
+                        assertTrue(!reader.isAlive, "读取线程应已把数据全部入队")
+                    }
+                    runner.submit {
+                        processedOrder += "task"
+                        emptyList()
+                    }
+                } finally {
+                    allowFirstVideoFinish.countDown()
                 }
-                audioClient.getOutputStream().write("a2".bytes())
-                Thread.sleep(30)
-                allowFirstVideoFinish.countDown()
-                assertTrue(allProcessed.await(5, TimeUnit.SECONDS))
+                assertTrue(secondVideoProcessed.await(5, TimeUnit.SECONDS))
             }
         }
         runner.close()
         assertTrue(runner.isTerminated)
         assertNull(runner.failure)
-        val v2Index = processedOrder.indexOf("2:v2")
-        val a1Index = processedOrder.indexOf("4:a1")
-        val a2Index = processedOrder.indexOf("4:a2")
-        val taskIndex = processedOrder.indexOf("task")
-        assertTrue(a1Index in 1 until v2Index, "音频包应优先于排队中的视频数据：$processedOrder")
-        assertTrue(a2Index in 1 until v2Index, "后续音频包也应优先于视频：$processedOrder")
-        assertTrue(taskIndex in 1 until v2Index, "控制/触控任务应优先于视频：$processedOrder")
-        assertTrue(a1Index < a2Index, "同一音频通道内仍须严格保持先后顺序：$processedOrder")
+        val v2Index = processedOrder.indexOf("2:2")
+        val audioBeforeVideo = processedOrder.take(v2Index).filter { it.startsWith("4:") }
+        // TCP 读取可能分段或合并，按最终字节顺序验证。
+        assertEquals("ab", audioBeforeVideo.joinToString("") { it.substringAfter(':') })
+        assertTrue(processedOrder.indexOf("task") in 1 until v2Index, "控制/触控任务应优先于视频：$processedOrder")
+    }
+
+    @Test
+    fun writeQueueEnforcesByteLimitForNonDroppableChannels() {
+        val queue = SocketRunner.WriteQueue(maxItems = 128, maxBytes = 4096, dropOldest = false)
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.ENQUEUED, queue.enqueue(ByteArray(2048)).status)
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.ENQUEUED, queue.enqueue(ByteArray(2048)).status)
+        // 仅 2 条（远未达到 128 条），但字节已满 4096，再塞 1 字节即按字节上限拒绝。
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.REJECTED_FULL, queue.enqueue(ByteArray(1)).status)
+
+        // 取出排空后，空队列且无在途数据时放行单条大于上限的大块；但在途未写完前拒绝后续写入。
+        val lenOut = IntArray(1)
+        val coalesce = { ByteArray(8192) }
+        val drained = assertNotNull(queue.takeNext(8192, lenOut, coalesce))
+        assertEquals(4096, lenOut[0])
+        assertTrue(drained.size >= 4096)
+        queue.onWriteFinished()
+
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.ENQUEUED, queue.enqueue(ByteArray(8192)).status)
+        assertNotNull(queue.takeNext(8192, lenOut, coalesce))
+        assertEquals(8192, lenOut[0])
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.REJECTED_FULL, queue.enqueue(ByteArray(1)).status)
+        queue.onWriteFinished()
+
+        // 满队列下 markEnd 仍能登记，排空现存数据后返回 null。
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.ENQUEUED, queue.enqueue("ok".bytes()).status)
+        queue.markEnd()
+        val last = assertNotNull(queue.takeNext(8192, lenOut, coalesce))
+        assertEquals("ok", last.text(0, lenOut[0]))
+        queue.onWriteFinished()
+        assertNull(queue.takeNext(8192, lenOut, coalesce))
+    }
+
+    @Test
+    fun writeQueueDropsOldestForDroppableChannelUnderByteAndItemBackpressure() {
+        val queue = SocketRunner.WriteQueue(maxItems = 4, maxBytes = 10, dropOldest = true)
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.ENQUEUED, queue.enqueue("aaa".bytes()).status)
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.ENQUEUED, queue.enqueue("bbb".bytes()).status)
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.ENQUEUED, queue.enqueue("ccc".bytes()).status)
+        // 当前 9B，再入 5B 需连续淘汰最老两条（aaa、bbb）保留 ccc + ddddd = 8B。
+        val dropped = queue.enqueue("ddddd".bytes())
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.DROPPED_OLDEST, dropped.status)
+        assertEquals(2L, dropped.droppedTotal)
+        assertEquals(8L, dropped.queuedBytes)
+        assertEquals(2, dropped.queuedItems)
+
+        // 单条大于 maxBytes 直接丢弃新帧，不破坏已有队列。
+        val oversized = queue.enqueue(ByteArray(11))
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.DROPPED_NEW, oversized.status)
+        assertEquals(3L, oversized.droppedTotal)
+        assertEquals(8L, oversized.queuedBytes)
+
+        // 再入 "1"、"2" 填满 4 条（共 10B），再入 "3" 淘汰 ccc（剩 ddddd123 共 8B / 4 条），
+        // 再入 "4"（字节 9<=10 但已满 4 条）触发纯条数淘汰最老的 ddddd，剩余 "1234"。
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.ENQUEUED, queue.enqueue("1".bytes()).status)
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.ENQUEUED, queue.enqueue("2".bytes()).status)
+        val byBytesAndItems = queue.enqueue("3".bytes())
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.DROPPED_OLDEST, byBytesAndItems.status)
+        assertEquals(4L, byBytesAndItems.droppedTotal)
+        assertEquals(8L, byBytesAndItems.queuedBytes)
+        assertEquals(4, byBytesAndItems.queuedItems)
+
+        val byItemsOnly = queue.enqueue("4".bytes())
+        assertEquals(SocketRunner.WriteQueue.EnqueueStatus.DROPPED_OLDEST, byItemsOnly.status)
+        assertEquals(5L, byItemsOnly.droppedTotal)
+        assertEquals(4L, byItemsOnly.queuedBytes)
+        assertEquals(4, byItemsOnly.queuedItems)
+
+        queue.markEnd()
+        val lenOut = IntArray(1)
+        val merged = assertNotNull(queue.takeNext(64, lenOut) { ByteArray(64) })
+        assertEquals("1234", merged.text(0, lenOut[0]))
+        queue.onWriteFinished()
+        assertNull(queue.takeNext(64, lenOut) { ByteArray(64) })
+    }
+
+    @Test
+    fun nonDroppableWriteQueueClosesConnectionWhenByteBudgetExceeded() {
+        ServerSocket().use { phone ->
+            phone.receiveBufferSize = 1024
+            phone.bind(InetSocketAddress("127.0.0.1", 0))
+            val session = ScriptedSession()
+            val errorMessage = Box<String>()
+            session.onStart = { listOf(SessionAction.Connect(1, SessionChannel.DMSDP_CONTROL, "127.0.0.1", phone.localPort)) }
+            session.onConnect = { id ->
+                // 仅发 2 条（远少于 128 条）：第 1 条 16MB 占满预算，第 2 条立即触发字节限流并报错关闭。
+                listOf(
+                    SessionAction.Write(id, ByteArray(16 * 1024 * 1024)),
+                    SessionAction.Write(id, ByteArray(1024)),
+                )
+            }
+            session.onError = { _, message ->
+                errorMessage.set(message)
+                session.end()
+            }
+            val runner = runner(
+                session,
+                SocketRunner.Options(threadName = prefix, stopGraceMillis = 500, maxWriteQueueBytes = 4096),
+            )
+            phone.soTimeout = 5_000
+            phone.accept().use {
+                val msg = errorMessage.get()
+                assertTrue("发送队列已满" in msg, msg)
+                assertTrue(runner.awaitTermination(5_000))
+                assertNull(runner.failure)
+            }
+        }
+    }
+
+    @Test
+    fun micWriteQueueDropsOldestInsteadOfClosingSessionWhenPeerReadsSlowly() {
+        ServerSocket().use { phone ->
+            phone.receiveBufferSize = 1024
+            phone.bind(InetSocketAddress("127.0.0.1", 0))
+            val session = ScriptedSession()
+            val connected = Box<Unit>()
+            val logs: MutableList<String> = Collections.synchronizedList(ArrayList())
+            val ioErrors = AtomicInteger()
+            session.onStart = { listOf(SessionAction.Connect(1, SessionChannel.MIC, "127.0.0.1", phone.localPort)) }
+            session.onConnect = {
+                connected.set(Unit)
+                emptyList()
+            }
+            session.onError = { _, _ ->
+                ioErrors.incrementAndGet()
+                session.end()
+            }
+            val runner = runner(
+                session,
+                SocketRunner.Options(
+                    threadName = prefix,
+                    stopGraceMillis = 2_000,
+                    micWriteQueueBytes = 4096,
+                    log = { logs += it },
+                ),
+            )
+            phone.soTimeout = 5_000
+            phone.accept().use { peer ->
+                connected.get()
+                // 持续高频写入麦克风帧，手机端暂不读取，撑满内核缓冲与 4KB 写队列触发丢旧帧背压。
+                val frame = ByteArray(2048) { 0x5A }
+                val batchDone = Box<Unit>()
+                runner.submit {
+                    val writes = ArrayList<SessionOutput>(2048)
+                    repeat(2048) { writes += SessionAction.Write(1, frame) }
+                    batchDone.set(Unit)
+                    writes
+                }
+                batchDone.get()
+                // 再排一个空任务确保上面的 2048 条 Write 均已在协议线程处理完毕。
+                val flushed = Box<Unit>()
+                runner.submit {
+                    flushed.set(Unit)
+                    emptyList()
+                }
+                flushed.get()
+
+                assertEquals(0, ioErrors.get(), "麦克风写队列背压不得触发 onIoError 断开连接")
+                assertTrue(!runner.isTerminated, "麦克风慢读背压不应结束整个会话")
+                assertTrue(logs.any { "发送队列背压" in it }, "应记录丢旧帧背压日志：$logs")
+
+                // 恢复手机读取，发送尾帧并优雅关闭，验证连接依然存活可继续传输最新麦克风数据。
+                val tail = "MIC-TAIL-OK".bytes()
+                runner.submit { listOf(SessionAction.Write(1, tail)) }
+                val received = ByteArrayOutputStream()
+                val reader = Thread {
+                    val buf = ByteArray(8192)
+                    val input = peer.getInputStream()
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        received.write(buf, 0, n)
+                    }
+                }.apply { isDaemon = true; start() }
+                runner.close()
+                reader.join(5_000)
+                assertTrue(runner.isTerminated)
+                assertEquals(0, ioErrors.get())
+                assertNull(runner.failure)
+                val allBytes = received.toByteArray()
+                assertTrue(allBytes.size >= tail.size)
+                assertEquals(
+                    "MIC-TAIL-OK",
+                    allBytes.text(allBytes.size - tail.size, tail.size),
+                    "慢读恢复后最新尾帧应完整送达",
+                )
+            }
+        }
     }
 
     private companion object {

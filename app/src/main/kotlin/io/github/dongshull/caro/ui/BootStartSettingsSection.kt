@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,7 +75,7 @@ internal fun BootStartSettingsSection(
     var canInstallUnknownApps by remember(context) { mutableStateOf(AppUpdater.canInstallPackages(context)) }
     // 自动连接手机在同一页里能切换：跟着 [autoConnect] 重算。
     val wirelessWanted = remember(context, autoConnect) { BootStart.wirelessWanted(context) }
-    val usbChanges by UsbAutoConnect.changes.collectAsState()
+    val usbChanges by UsbAutoConnect.changes.collectAsStateWithLifecycle()
     val usbAutoConnect = remember(context, usbChanges) { UsbAutoConnect.isEnabled(context) }
     // 从系统设置页回来时重查悬浮窗与安装未知应用权限。
     val settingsPage = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -83,7 +83,7 @@ internal fun BootStartSettingsSection(
         notifications = notificationsGranted(context)
         canInstallUnknownApps = AppUpdater.canInstallPackages(context)
     }
-    DisposableEffect(context) {
+    if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -222,6 +222,7 @@ internal fun BootStartSettingsSection(
                 (!unknownSourcesNeeded || unknownStatus != AppUpdater.UnknownInstallStatus.MISSING)
             val permissionRows: @Composable () -> Unit = {
                 if (settingsMatch(
+                    SettingsItemSpec.OVERLAY_PERMISSION,
                     stringResource(R.string.settings_boot_overlay_title),
                     stringResource(R.string.settings_boot_overlay_granted),
                     stringResource(R.string.settings_boot_overlay_missing),
@@ -267,6 +268,7 @@ internal fun BootStartSettingsSection(
                     }
                 }
                 if (unknownSourcesNeeded && settingsMatch(
+                    SettingsItemSpec.INSTALL_UNKNOWN_PERMISSION,
                     stringResource(R.string.update_perm_title),
                     stringResource(R.string.update_perm_granted_hint),
                     stringResource(R.string.update_perm_byd_hint),
@@ -341,7 +343,7 @@ internal fun LastBootDiagnosticRow() {
     val context = LocalContext.current
     val record = remember(context) { BootStart.lastRecord(context) }
     val title = stringResource(R.string.settings_boot_last_title)
-    if (record != null && settingsMatch(title, "上次开机 开机诊断 启动记录")) {
+    if (record != null && settingsMatch(SettingsItemSpec.DIAG_LAST_BOOT, title, "上次开机 开机诊断 启动记录")) {
         IconGroupRow(iconSpec = SettingsItemSpec.DIAG_LAST_BOOT, spacing = 4.dp) {
             RowTitle(title)
             RowDescription(lastBootText(record))
@@ -391,6 +393,7 @@ private fun BydAutostartRow(onOpen: () -> Unit) {
 @Composable
 private fun BydAdbRepairRow(onRepaired: () -> Unit) {
     if (!settingsMatch(
+        SettingsItemSpec.BYD_ADB_REPAIR,
         stringResource(R.string.settings_boot_adb_repair_title),
         stringResource(R.string.settings_boot_adb_repair_summary),
     )) return
@@ -400,12 +403,12 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
     var report by remember { mutableStateOf<BydBootRepairController.RepairReport?>(null) }
     val copiedTip = stringResource(R.string.settings_boot_adb_repair_copied)
     val noA11yPageTip = stringResource(R.string.settings_boot_a11y_manual_tip)
-    val serviceBound by CaroWheelKeyService.connected.collectAsState()
+    val serviceBound by CaroWheelKeyService.connected.collectAsStateWithLifecycle()
     var bindState by remember(context, serviceBound) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
     var returnedFromA11y by remember { mutableStateOf(false) }
 
     // 从系统无障碍开关页返回时轮询复核真实 Bound 状态（Enabled ≠ Bound），最长覆盖 10 秒并避免重复累积任务。
-    DisposableEffect(context) {
+    if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
         val pollDelays = longArrayOf(0L, 500L, 1_500L, 3_000L, 6_000L, 10_000L)
         val scheduled = ArrayList<Runnable>()

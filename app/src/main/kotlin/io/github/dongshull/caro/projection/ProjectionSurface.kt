@@ -30,9 +30,8 @@ fun ProjectionSurface(
     onSurfaceChanged: ((Surface?) -> Unit)? = null,
 ) {
     val latestOnInput by rememberUpdatedState(onInput)
-    val latestOnSurfaceChanged by rememberUpdatedState(onSurfaceChanged)
-    val externalListener = remember {
-        ProjectionView.SurfaceListener { surface -> latestOnSurfaceChanged?.invoke(surface) }
+    val externalListener = remember(onSurfaceChanged) {
+        onSurfaceChanged?.let { callback -> ProjectionView.SurfaceListener { surface -> callback(surface) } }
     }
     // 已经处理过的 touchResetKey；第一次组合时的值不触发。
     val appliedReset = remember { intArrayOf(touchResetKey) }
@@ -50,10 +49,8 @@ fun ProjectionSurface(
             view.setVideoSize(videoWidth, videoHeight)
             if (decoder != null) {
                 view.attachDecoder(decoder)
-            } else if (onSurfaceChanged != null) {
-                view.setSurfaceListener(externalListener)
             } else {
-                view.attachDecoder(null)
+                view.setSurfaceListener(externalListener)
             }
             if (appliedReset[0] != touchResetKey) {
                 appliedReset[0] = touchResetKey

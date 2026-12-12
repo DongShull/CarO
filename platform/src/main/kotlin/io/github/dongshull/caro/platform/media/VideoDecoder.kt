@@ -19,6 +19,8 @@ import java.io.Closeable
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.ArrayDeque
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.math.abs
@@ -37,7 +39,8 @@ import kotlin.math.abs
  *   按 [Options.statsIntervalMs] 做统计和卡死检查。所有 [Listener] 回调都在这个线程上。
  * - **界面线程**：[setSurface]（在 Surface 创建、销毁的回调里同步切换输出）。
  *
- * 创建、配置与释放 MediaCodec 在解码线程上执行。切换输出、拆下解码器、flush 和操作缓存由同一把锁协调。
+ * MediaCodec 的启动由独立线程执行，解码线程只限时等待结果，再接管成功启动的实例。
+ * 切换输出、拆下解码器、flush 和操作缓存由同一把锁协调。
  * 出帧回调按当前解码器实例过滤。拆下的解码器排队释放，避免在调用方或 MediaCodec 回调内执行 stop/release。
  *
  * ## 缓存
@@ -69,7 +72,7 @@ import kotlin.math.abs
  * - Surface 没了（切后台、视图销毁）：默认把输出切到一个看不见的占位 Surface（setOutputSurface），解码不停、
  *   参考帧不断，Surface 回来时切回去并重放；切不过去才释放解码器、等关键帧。
  *
- * 释放解码器一律 stop + release，异常都接住；[close] 之后不再持有任何 MediaCodec。
+ * 释放解码器一律 stop + release。启动超时的实例由启动线程在系统调用返回后清理。
  *
  * ## 上屏节拍
  * 合成器每次刷新前取一次帧，两次取帧之间送来的帧只显示最后一帧，前面的被挤掉（系统文档对 releaseOutputBuffer
@@ -151,6 +154,7 @@ class VideoDecoder @JvmOverloads constructor(
          * 按屏幕刷新的节拍送显（类注释「上屏节拍」），false 是立即送显。运行中可以用 [VideoDecoder.framePacing] 切换。
          */
         val framePacing: Boolean = true,
+        val wirelessPlayoutBuffer: Boolean = false,
     ) {
         init {
             require(statsIntervalMs > 0) { "statsIntervalMs 必须是正数" }
@@ -223,6 +227,8 @@ class VideoDecoder @JvmOverloads constructor(
     // 已进入 MediaCodec 的任务可能早于最新排队的配置。
     private var activeConfigGeneration: Int? = null
     private var activeConfigSurface: Surface? = null
+    // 仅在解码线程上访问。超时的组件在此解码器生命周期内不再尝试。
+    private val timedOutCandidates = HashSet<String>()
 
     private var codecSps: H264Sps? = null
     private var codecDecodeOrder = false
@@ -232,11 +238,16 @@ class VideoDecoder @JvmOverloads constructor(
     private val freeInputs = ArrayDeque<Int>()
     private var viewSurface: Surface? = null
 
+    /** 暂停模式下无有效视图时，只读取参数集，保持协议接收。 */
+    val isDecodingSuspended: Boolean
+        get() = lock.withLock { !options.decodeWithoutSurface && viewSurface?.isValid != true }
+
     /** 视图 Surface 每换一次加一：排着的重放据此判断还算不算数。 */
     private var surfaceGeneration = 0
     private var placeholder: ImageReader? = null
     private var waitNotified = false
     private var maxInputSize = 0
+    @Volatile
     private var hintFps = 0
     private val params = ParameterSets()
     private var sawBSlice = false
@@ -248,7 +259,7 @@ class VideoDecoder @JvmOverloads constructor(
     private var firstInputSeen = false
     private var freshFedByCodec = 0
 
-    // ---------------------------------------------------------------- 送帧线程独占
+    // ---------------------------------------------------------------- 送帧状态
 
     private val scan = AccessUnitScan()
 
@@ -279,9 +290,11 @@ class VideoDecoder @JvmOverloads constructor(
 
     private val vsyncGrid = VsyncGrid()
     private val pacer = FramePacer()
+    private var outputDecodeUs = -1L
 
     /** [pacer] 扣着的输出序号（属于 [outputCodec]），和 pacer 里的队列一一对应、顺序相同。 */
     private val heldIndices = IntArray(FramePacer.MAX_QUEUED)
+    private val heldDecodeUs = LongArray(FramePacer.MAX_QUEUED)
     private var choreographer: Choreographer? = null
     private var choreographerUnavailable = false
     private var vsyncRequested = false
@@ -341,12 +354,16 @@ class VideoDecoder @JvmOverloads constructor(
      */
     fun prepare(width: Int, height: Int, fps: Int) {
         if (closed) return
-        lock.withLock { if (fps > 0) hintFps = fps }
+        updateFrameRateHint(fps)
         if (width > 0 && height > 0) {
             handler.post {
                 if (!closed) DecoderCatalog.candidates(width, height)
             }
         }
+    }
+
+    fun updateFrameRateHint(fps: Int) {
+        if (fps > 0) hintFps = fps
     }
 
     /**
@@ -379,6 +396,7 @@ class VideoDecoder @JvmOverloads constructor(
             }
             val previous = viewSurface
             if (target === previous) return
+            clearPlayoutLocked()
             viewSurface = target
             surfaceGeneration++
             // 排在下面的重放前面：重放出来的最后一帧按新 Surface 重新起拍。
@@ -387,6 +405,17 @@ class VideoDecoder @JvmOverloads constructor(
                 // 未开始的配置可以直接作废，已开始用这个 Surface 的配置要等它退出。
                 if (configuringSurface === previous) configGeneration++
                 if (activeConfigSurface === previous) awaitConfigIdleLocked(SURFACE_DESTROY_WAIT_MS, activeConfigGeneration)
+            }
+            if (!options.decodeWithoutSurface) {
+                if (target == null) {
+                    // 清掉参考帧和待送队列。恢复时从新关键帧开始，避免追解隐藏期间的画面。
+                    teardownLocked(null)
+                } else {
+                    if (previous != null) teardownLocked(null)
+                    waitNotified = false
+                    requireSyncLocked(ResyncReason.SURFACE_LOST)
+                }
+                return@withLock
             }
             val c = codec ?: return@withLock
             if (target != null) {
@@ -402,7 +431,7 @@ class VideoDecoder @JvmOverloads constructor(
             }
             if (outputOnPlaceholder) return@withLock
             val sps = codecSps
-            if (options.decodeWithoutSurface && sps != null) {
+            if (sps != null) {
                 val placeholderSurface = placeholderLocked(sps.width, sps.height)
                 if (placeholderSurface != null) {
                     // 先标记再切：切换过程中出的帧直接还给解码器，不往占位 Surface 上送。
@@ -415,6 +444,37 @@ class VideoDecoder @JvmOverloads constructor(
             }
             teardownLocked(ResyncReason.SURFACE_LOST)
         }
+    }
+
+    private data class BufferedUnit(val data: ByteArray, val ptsUs: Long, val dueMs: Long)
+    private val playoutClock = VideoPlayoutClock()
+    private val playoutQueue = java.util.ArrayDeque<BufferedUnit>()
+    private var playoutBytes = 0
+    private val drainPlayoutCallback: Runnable = Runnable { drainPlayoutLocked() }
+
+    private fun drainPlayoutLocked() {
+        lock.withLock {
+            if (closed) return@withLock
+            while (true) {
+                val head = playoutQueue.peekFirst() ?: break
+                val delay = head.dueMs - now()
+                if (delay > 0) {
+                    handler.postDelayed(drainPlayoutCallback, delay)
+                    break
+                }
+                playoutQueue.removeFirst()
+                playoutBytes -= head.data.size
+                scan.scan(head.data, 0, head.data.size)
+                feedSafelyLocked(head.data, 0, head.data.size, head.ptsUs, afterGap = false)
+            }
+        }
+    }
+
+    private fun clearPlayoutLocked() {
+        handler.removeCallbacks(drainPlayoutCallback)
+        playoutQueue.clear()
+        playoutBytes = 0
+        playoutClock.reset()
     }
 
     /** HiSight 视频回调：在调用 feedVideo 的线程上同步执行，帧数据只在回调期间有效。 */
@@ -440,26 +500,53 @@ class VideoDecoder @JvmOverloads constructor(
      */
     @JvmOverloads
     fun queueAccessUnit(data: ByteArray, offset: Int, length: Int, streamPtsUs: Long = -1, afterGap: Boolean = false): Boolean {
-        require(offset >= 0 && length >= 0 && offset + length <= data.size) { "范围非法" }
+        require(offset >= 0 && length >= 0 && offset <= data.size - length) { "范围非法" }
         if (closed) return false
         lastArrivalMs = now()
         stats.onInput()
-        scan.scan(data, offset, length)
-        if (scan.sliceCount > 0) stats.onArrival(System.nanoTime(), streamPtsUs)
-        return try {
-            lock.withLock { !closed && feedLocked(data, offset, length, streamPtsUs, afterGap) }
+        return lock.withLock {
+            if (closed) return false
+            scan.scan(data, offset, length)
+            if (scan.sliceCount > 0) stats.onArrival(System.nanoTime(), streamPtsUs, keyFrame = scan.isSyncPoint)
+            if (!options.wirelessPlayoutBuffer || (!options.decodeWithoutSurface && viewSurface?.isValid != true)) {
+                return@withLock feedSafelyLocked(data, offset, length, streamPtsUs, afterGap)
+            }
+            if (afterGap || playoutQueue.size >= 96 || length > options.cacheMaxBytes - playoutBytes) {
+                val lost = playoutQueue.size
+                clearPlayoutLocked()
+                if (lost > 0) stats.onDropped(lost)
+                requireSyncLocked(if (afterGap) ResyncReason.STREAM_GAP else ResyncReason.INPUT_TIMEOUT)
+            }
+            if (length > options.cacheMaxBytes) return@withLock drop(ResyncReason.INPUT_TIMEOUT)
+            val nowMs = now()
+            val due = maxOf(playoutQueue.peekLast()?.dueMs ?: nowMs,
+                playoutClock.dueAt(nowMs, if (scan.sliceCount > 0) streamPtsUs else -1))
+            if (playoutQueue.isEmpty() && due <= nowMs) {
+                return@withLock feedSafelyLocked(data, offset, length, streamPtsUs, afterGap)
+            }
+            val first = playoutQueue.isEmpty()
+            playoutQueue.addLast(BufferedUnit(data.copyOfRange(offset, offset + length), streamPtsUs, due))
+            playoutBytes += length
+            if (first) handler.postDelayed(drainPlayoutCallback, due - nowMs)
+            true
+        }
+    }
+
+    private fun feedSafelyLocked(data: ByteArray, offset: Int, length: Int, ptsUs: Long, afterGap: Boolean): Boolean =
+        try {
+            feedLocked(data, offset, length, ptsUs, afterGap)
         } catch (e: RuntimeException) {
             Log.w(TAG, "送帧时出现意外异常，释放解码器", e)
-            lock.withLock { if (!closed) teardownLocked(ResyncReason.DECODER_ERROR) }
+            teardownLocked(ResyncReason.DECODER_ERROR)
             stats.onDropped()
             false
         }
-    }
 
     /** 换一路新码流：拆下解码器并异步释放，忘掉参数集，等下一个关键帧。 */
     fun reset() {
         lock.withLock {
             if (closed) return
+            clearPlayoutLocked()
             teardownLocked(null)
             params.clear()
             sawBSlice = false
@@ -472,6 +559,7 @@ class VideoDecoder @JvmOverloads constructor(
         lock.withLock {
             if (closed) return
             closed = true
+            clearPlayoutLocked()
             teardownLocked(null)
             cache.release()
             viewSurface = null
@@ -487,15 +575,18 @@ class VideoDecoder @JvmOverloads constructor(
 
     private fun feedLocked(data: ByteArray, offset: Int, length: Int, streamPtsUs: Long, afterGap: Boolean): Boolean {
         // 断档后的第一帧不是关键帧就等关键帧（不释放解码器）。放在最前面：这一帧哪怕被下面的提前返回挡掉，也已经开始等了。
-        if (afterGap && !scan.isSyncPoint) requireSyncLocked(ResyncReason.STREAM_GAP)
-        if (scan.nalCount == 0) return drop(ResyncReason.BAD_STREAM)
+        val suspended = !options.decodeWithoutSurface && viewSurface?.isValid != true
+        if (!suspended && afterGap && !scan.isSyncPoint) requireSyncLocked(ResyncReason.STREAM_GAP)
+        if (scan.nalCount == 0) return if (suspended) false else drop(ResyncReason.BAD_STREAM)
         try {
             if (scan.spsStart >= 0) params.updateSps(data, scan.spsStart, scan.spsEnd)
             for (i in 0 until scan.ppsCount) params.updatePps(data, scan.ppsStart(i), scan.ppsEnd(i))
         } catch (e: MalformedMessageException) {
+            if (suspended) return false
             Log.w(TAG, "参数集格式不对：${e.message}")
             return drop(ResyncReason.BAD_STREAM)
         }
+        if (suspended) return false
         if (scan.hasBSlice && !sawBSlice) {
             sawBSlice = true
             Log.i(TAG, "码流里有 B 条带")
@@ -783,17 +874,22 @@ class VideoDecoder @JvmOverloads constructor(
         val now = System.nanoTime()
         lastShowNs = now
         requestVsync()
-        val paced = framePacing
+        val requestedPacing = framePacing
+        val frameBudgetNs = 1_000_000_000L / hintFps.coerceAtLeast(30)
+        val bypass = requestedPacing && pacer.exceedsBudget(now, vsyncGrid, deadlineNs(), outputDecodeUs * 1000, frameBudgetNs)
+        if (bypass) stats.onBudgetBypass()
+        val paced = requestedPacing && !bypass
         // 到点还没送的先送（定时器晚了）；刚把节拍关掉就全部送掉。顺序不乱。
         while (pacer.queued > 0 && (!paced || pacer.nextReleaseAtNs <= now)) releaseHead(now)
         when (pacer.onFrame(now, vsyncGrid, deadlineNs(), paced)) {
             FramePacer.SHOW_NOW -> {
                 releaseNow(index, true)
                 stats.onPacing(pacer.sameLatch, replaced = false, unpaced = false)
-                stats.onShown(pacer.shownLatchNs - pacer.shownOutputNs, pacer.shownExtraNs)
+                stats.onShown(pacer.shownLatchNs - pacer.shownOutputNs, pacer.shownExtraNs, outputDecodeUs)
             }
             FramePacer.HOLD -> {
                 heldIndices[pacer.queued - 1] = index
+                heldDecodeUs[pacer.queued - 1] = outputDecodeUs
                 stats.onPacing(pacer.sameLatch, replaced = false, unpaced = false)
                 scheduleHeadRelease(now)
             }
@@ -802,6 +898,7 @@ class VideoDecoder @JvmOverloads constructor(
                 val tail = pacer.queued - 1
                 releaseNow(heldIndices[tail], false)
                 heldIndices[tail] = index
+                heldDecodeUs[tail] = outputDecodeUs
                 stats.onPacing(pacer.sameLatch, replaced = true, unpaced = false)
             }
             else -> {
@@ -838,13 +935,17 @@ class VideoDecoder @JvmOverloads constructor(
     /** 送出队首扣着的帧：输出不在视图 Surface 上就不上屏；解码器已经换了、正在 flush 就只出队、不送。 */
     private fun releaseHead(nowNs: Long) {
         val index = heldIndices[0]
-        for (i in 1 until pacer.queued) heldIndices[i - 1] = heldIndices[i]
+        val decodeUs = heldDecodeUs[0]
+        for (i in 1 until pacer.queued) {
+            heldIndices[i - 1] = heldIndices[i]
+            heldDecodeUs[i - 1] = heldDecodeUs[i]
+        }
         pacer.onHeadDue(nowNs, vsyncGrid, deadlineNs())
         val c = outputCodec
         if (c == null || c !== codec || flushing) return
         val visible = !outputOnPlaceholder
         releaseNow(index, visible)
-        if (visible) stats.onShown(pacer.shownLatchNs - pacer.shownOutputNs, pacer.shownExtraNs)
+        if (visible) stats.onShown(pacer.shownLatchNs - pacer.shownOutputNs, pacer.shownExtraNs, decodeUs)
     }
 
     /**
@@ -925,8 +1026,7 @@ class VideoDecoder @JvmOverloads constructor(
     }
 
     /**
-     * 在持锁状态下准备不可变配置参数，并把耗时的 MediaCodec 创建/配置/启动交到解码线程无锁执行，
-     * 避免首帧启动、分辨率切换或故障恢复时阻塞协议线程（音频、触摸与保活）。
+     * 持锁准备不可变参数，由解码线程安排和接管启动任务，协议线程继续接收数据。
      */
     private fun startAsyncConfigureLocked(sps: H264Sps, rewindOnInstall: Boolean): Boolean {
         val surface = outputSurfaceLocked(sps)
@@ -949,7 +1049,7 @@ class VideoDecoder @JvmOverloads constructor(
         return true
     }
 
-    /** 解码线程无锁创建、配置并启动 MediaCodec，只在最终装入或回滚时短暂拿锁。 */
+    /** 解码线程限时等待每次启动，装入成功的实例后才处理该实例的异步回调。 */
     private fun configureOnDecoderThread(
         gen: Int,
         sps: H264Sps,
@@ -973,25 +1073,37 @@ class VideoDecoder @JvmOverloads constructor(
                 DecoderCatalog.candidates(sps.width, sps.height).ifEmpty { listOf(null) }
             val tierParams = io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareParams()
             loop@ for (candidate in candidates) {
+                val candidateName = candidate?.name ?: DecoderCatalog.MIME
+                if (candidateName in timedOutCandidates) continue
                 val vendorKeys = if (options.vendorLowLatency && tierParams.allowVendorLowLatencyCodec && candidate != null) {
                     VendorLowLatency.keys(candidate.name, decodeOrder)
                 } else {
                     emptyList()
                 }
-                val tiers = if (vendorKeys.isEmpty()) TIERS_WITHOUT_VENDOR else TIERS
+                val tiers = when {
+                    candidate != null && !candidate.capabilitiesKnown -> TIERS_BARE_ONLY
+                    vendorKeys.isEmpty() -> TIERS_WITHOUT_VENDOR
+                    else -> TIERS
+                }
                 for (tier in tiers) {
                     if (lock.withLock { closed || configGeneration != gen }) return
                     val format = buildFormat(candidate, tier, sps, csd0, csd1, inputSize, fpsHint, vendorKeys, tierParams)
-                    val c = createCodec(candidate) ?: break
-                    try {
-                        if (startCodec(c, format, surface, tier)) {
-                            startedCodec = c
-                            startedTier = tier
-                            break@loop
-                        }
-                    } finally {
-                        if (startedCodec !== c) releaseQuietly(c)
+                    val result = awaitCodecStartup(
+                        CODEC_START_TIMEOUT_MS,
+                        start = { tryStartCodec(candidate, format, surface, tier) },
+                        discard = { it.codec?.let(::releaseQuietly) },
+                    )
+                    if (result == null) {
+                        timedOutCandidates.add(candidateName)
+                        Log.w(TAG, "解码器 $candidateName 启动超时（档位 $tier），跳过该组件")
+                        break
                     }
+                    if (result.codec != null) {
+                        startedCodec = result.codec
+                        startedTier = tier
+                        break@loop
+                    }
+                    if (!result.created) break
                 }
             }
             lock.withLock {
@@ -1055,6 +1167,24 @@ class VideoDecoder @JvmOverloads constructor(
         if (lost > 0) stats.onDropped(lost)
         notifyListener { onDecoderUnavailable(detail) }
         requireSyncLocked(ResyncReason.DECODER_ERROR)
+    }
+
+    private class CodecStartupResult(val created: Boolean, val codec: MediaCodec? = null)
+
+    private fun tryStartCodec(
+        candidate: DecoderCatalog.Candidate?,
+        format: MediaFormat,
+        surface: Surface,
+        tier: Int,
+    ): CodecStartupResult {
+        val c = createCodec(candidate) ?: return CodecStartupResult(created = false)
+        var started = false
+        try {
+            started = startCodec(c, format, surface, tier)
+            return CodecStartupResult(created = true, codec = c.takeIf { started })
+        } finally {
+            if (!started) releaseQuietly(c)
+        }
     }
 
     private fun createCodec(candidate: DecoderCatalog.Candidate?): MediaCodec? = try {
@@ -1365,16 +1495,18 @@ class VideoDecoder @JvmOverloads constructor(
                 holdTimeoutScheduled = false
                 handler.removeCallbacks(holdTimeout)
             }
-            if (presenter.onOutput(index, kind, visible)) {
+            val latencyUs = if (kind != ReplayTracker.FRESH || options.useStreamTimestamps) -1L
+                else System.nanoTime() / 1000 - info.presentationTimeUs
+            outputDecodeUs = latencyUs
+            val held = presenter.onOutput(index, kind, visible)
+            outputDecodeUs = -1L
+            if (held) {
                 holdTimeoutScheduled = true
                 handler.postDelayed(holdTimeout, DecoderTiming.REPLAY_HOLD_MS)
             }
             when (kind) {
                 ReplayTracker.FRESH -> {
                     if (visible) freshFramesShown++
-                    // 用手机时间戳对照时算不出入队到出帧的时间，延迟记为无效值（统计里不计入）。
-                    val latencyUs =
-                        if (options.useStreamTimestamps) -1L else System.nanoTime() / 1000 - info.presentationTimeUs
                     stats.onDecoded(latencyUs)
                 }
                 ReplayTracker.REPLAY_LAST -> {
@@ -1491,6 +1623,7 @@ class VideoDecoder @JvmOverloads constructor(
         const val TIER_BARE = 3
         val TIERS = intArrayOf(TIER_FULL, TIER_STANDARD, TIER_INPUT_SIZE, TIER_BARE)
         val TIERS_WITHOUT_VENDOR = intArrayOf(TIER_STANDARD, TIER_INPUT_SIZE, TIER_BARE)
+        val TIERS_BARE_ONLY = intArrayOf(TIER_BARE)
 
         /** 输入缓冲至少这么大：画面很小时，关键帧也可能比按像素数估的大。 */
         const val MIN_INPUT_SIZE = 512 * 1024
@@ -1499,6 +1632,7 @@ class VideoDecoder @JvmOverloads constructor(
         const val PLACEHOLDER_IMAGES = 2
         const val MIN_OPERATING_RATE_FPS = 60
         const val SURFACE_DESTROY_WAIT_MS = 500L
+        const val CODEC_START_TIMEOUT_MS = 2_000L
 
         /** 每个新解码器头几帧打一行「到达后等了多久才送进去」。 */
         const val LOG_FIRST_FEEDS = 3
@@ -1520,5 +1654,41 @@ class VideoDecoder @JvmOverloads constructor(
         const val KEY_CROP_RIGHT = "crop-right"
         const val KEY_CROP_TOP = "crop-top"
         const val KEY_CROP_BOTTOM = "crop-bottom"
+    }
+}
+
+
+/**
+ * 系统编解码调用可能不响应中断。等待方作废启动任务后，迟到的结果仍由启动线程负责释放。
+ */
+internal fun <T : Any> awaitCodecStartup(
+    timeoutMs: Long,
+    start: () -> T,
+    discard: (T) -> Unit,
+): T? {
+    val ready = CountDownLatch(1)
+    val handoff = Any()
+    var waiting = true
+    var result: Result<T>? = null
+    Thread({
+        val outcome = runCatching(start)
+        val abandoned = synchronized(handoff) {
+            if (waiting) result = outcome
+            !waiting
+        }
+        ready.countDown()
+        if (abandoned) outcome.getOrNull()?.let(discard)
+    }, "CarO-VideoCodecStart").also { worker ->
+        worker.isDaemon = true
+        worker.start()
+    }
+    try {
+        ready.await(timeoutMs, TimeUnit.MILLISECONDS)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+    }
+    return synchronized(handoff) {
+        waiting = false
+        result?.getOrThrow()
     }
 }

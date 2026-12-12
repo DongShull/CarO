@@ -1571,8 +1571,13 @@ class CarPlayController(
             val device = selectWirelessBluetoothDevice(adapter)
             wirelessIphoneAddress = device.address
             val hostBluetoothMac = accessoryBluetoothMac(adapter)
+            val deviceName = try {
+                device.name
+            } catch (_: SecurityException) {
+                null
+            }
             debugLog(
-                "wireless selected Bluetooth target name=${device.name ?: "unknown"} " +
+                "wireless selected Bluetooth target name=${deviceName ?: "unknown"} " +
                     "address=${device.address} localBt=$hostBluetoothMac",
             )
             val wirelessAirPlayConfig = airPlayConfig.copy(
@@ -3011,6 +3016,11 @@ class CarPlayController(
     }
 
     private fun selectWirelessBluetoothDevice(adapter: BluetoothAdapter): BluetoothDevice {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            appContext.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            throw SecurityException("Bluetooth permission is required to select a paired iPhone")
+        }
         val bonded = adapter.bondedDevices.orEmpty()
         config.wirelessBluetoothDeviceAddress?.let { selected ->
             val saved = bonded.firstOrNull { it.address.equals(selected, ignoreCase = true) }
@@ -3259,6 +3269,8 @@ class CarPlayController(
         false
     }
 
+    // The framework annotation describes the returned state, but lint also applies it to the profile argument.
+    @android.annotation.SuppressLint("WrongConstant")
     private fun connectedBluetoothDevices(adapter: BluetoothAdapter): Set<BluetoothDevice> =
         buildSet {
             // Only query HEADSET / A2DP proxies when actually connected — on car head units these
@@ -3321,6 +3333,8 @@ class CarPlayController(
         return synchronized(devices) { devices.toSet() }
     }
 
+    // LOCAL_MAC_ADDRESS is privileged. A denied read falls back to cached configuration.
+    @android.annotation.SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
     private fun accessoryBluetoothMac(adapter: BluetoothAdapter): String {
         val address = try {

@@ -3,6 +3,7 @@ package io.github.dongshull.caro.ui
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
 import android.widget.Toast
@@ -22,8 +23,6 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,15 +36,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -96,6 +97,8 @@ import kotlinx.coroutines.withContext
 
 private const val LIVE_THROTTLE_MS = 350L
 
+private enum class LogLevel { ALL, WARNINGS, MARKERS }
+
 private data class ExportNotice(
     val text: String,
     val warn: Boolean,
@@ -108,7 +111,6 @@ private data class ExportNotice(
  * - 完整复用现有 [LiveLogBuffer]、脱敏规则、通道筛选、异常筛选、复制、导出、文件管理与诊断上报能力；
  * - 底部展示隐私脱敏说明文案（进 strings）。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DiagnosticsLogPage(
     modifier: Modifier = Modifier,
@@ -118,7 +120,7 @@ internal fun DiagnosticsLogPage(
     val compact = LocalCompact.current
     val scale = LocalUiScale.current
     val appSettings = remember(context) { AppSettings(context) }
-    val archive by SessionLogArchiver.status.collectAsState()
+    val archive by SessionLogArchiver.status.collectAsStateWithLifecycle()
     val registry = remember(context) { (context.applicationContext as? CaroApp)?.projectionRegistry }
     val logProfiles = remember(registry) {
         registry?.logProfiles() ?: listOf(HiCarProjectionBackend.LOG_PROFILE)
@@ -136,7 +138,7 @@ internal fun DiagnosticsLogPage(
     var loaded by remember { mutableStateOf(previewLines != null) }
     var paused by rememberSaveable { mutableStateOf(false) }
     var pausedPendingCount by remember { mutableIntStateOf(0) }
-    var warnOnly by rememberSaveable { mutableStateOf(false) }
+    var level by rememberSaveable { mutableStateOf(LogLevel.ALL) }
     var selectedChannelId by rememberSaveable { mutableStateOf(DiagnosticsLogPipeline.CHANNEL_ALL) }
     var redactLogs by remember(appSettings) { mutableStateOf(appSettings.redactLogs) }
     var following by remember { mutableStateOf(true) }
@@ -220,15 +222,19 @@ internal fun DiagnosticsLogPage(
             entries.filter { it.channelId == selectedChannelId }
         }
     }
-    val visibleEntries = remember(channelFiltered, warnOnly) {
-        if (warnOnly) channelFiltered.filter { it.isWarn } else channelFiltered
+    val visibleEntries = remember(channelFiltered, level) {
+        when (level) {
+            LogLevel.ALL -> channelFiltered
+            LogLevel.WARNINGS -> channelFiltered.filter { it.isWarn }
+            LogLevel.MARKERS -> channelFiltered.filter { it.kind == DiagnosticsReport.LineKind.MARKER }
+        }
     }
     val selectedChannelBadge = remember(channelTabs, selectedChannelId) {
         channelTabs.firstOrNull { it.id == selectedChannelId }?.badge ?: DiagnosticsLogPipeline.BADGE_APP
     }
     val lastVisibleId = visibleEntries.lastOrNull()?.id ?: -1L
 
-    LaunchedEffect(lastVisibleId, warnOnly, selectedChannelId, following, paused) {
+    LaunchedEffect(lastVisibleId, level, selectedChannelId, following, paused) {
         if (!paused && visibleEntries.isNotEmpty() && following) {
             listState.scrollToItem(visibleEntries.lastIndex)
             val layout = listState.layoutInfo
@@ -248,8 +254,8 @@ internal fun DiagnosticsLogPage(
         paused -> stringResource(R.string.settings_diag_live_paused, visibleEntries.size)
         entries.isEmpty() -> stringResource(R.string.settings_diag_live_empty_summary)
         !following -> stringResource(R.string.settings_diag_live_scrolled_up, visibleEntries.size)
-        warnOnly -> stringResource(R.string.settings_diag_live_following_warn, visibleEntries.size, channelFiltered.size)
-        selectedChannelId != DiagnosticsLogPipeline.CHANNEL_ALL ->
+        level == LogLevel.WARNINGS -> stringResource(R.string.settings_diag_live_following_warn, visibleEntries.size, channelFiltered.size)
+        level != LogLevel.ALL || selectedChannelId != DiagnosticsLogPipeline.CHANNEL_ALL ->
             stringResource(R.string.settings_diag_live_following_filtered, selectedChannelBadge, visibleEntries.size, entries.size)
         else -> stringResource(R.string.settings_diag_live_following, entries.size)
     }
@@ -313,123 +319,30 @@ internal fun DiagnosticsLogPage(
         )
     }
 
-    val gap = if (scale.tier == ScreenTier.ULTRA_WIDE_SHORT) 6.dp else 10.dp
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
-        // 顶部精简筛选与工具操作栏（保留通道/异常筛选、复制、导出、文件管理、诊断上报全部真实能力）
-        if (previewLines == null) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                for (tab in channelTabs) {
-                    val isSelected = selectedChannelId == tab.id
-                    ActionButton(
-                        text = stringResource(R.string.settings_diag_channel_count, tab.badge, channelCounts[tab.id] ?: 0),
-                        modifier = Modifier.widthIn(min = 48.dp).semantics { selected = isSelected },
-                        kind = if (isSelected) ActionKind.ACTIVE else ActionKind.NORMAL,
-                        onClick = {
-                            selectedChannelId = tab.id
-                            following = !paused
-                        },
-                    )
-                }
-                ActionButton(
-                    text = stringResource(R.string.settings_diag_live_warn_only),
-                    modifier = Modifier.semantics { selected = warnOnly },
-                    kind = if (warnOnly) ActionKind.ACTIVE else ActionKind.NORMAL,
-                    onClick = {
-                        warnOnly = !warnOnly
-                        following = !paused
-                    },
-                )
-                if (!following && !paused && visibleEntries.isNotEmpty()) {
-                    ActionButton(
-                        text = stringResource(R.string.settings_diag_live_to_bottom),
-                        kind = ActionKind.PRIMARY,
-                        onClick = { following = true },
-                    )
-                }
-                ActionButton(
-                    text = stringResource(R.string.settings_log_copy),
-                    enabled = visibleEntries.isNotEmpty(),
-                    onClick = {
-                        val snapshot = visibleEntries
-                        val redact = redactLogs
-                        scope.launch {
-                            val copied = withContext(Dispatchers.Default) {
-                                snapshot.joinToString("\n") { it.displayText(redact) }
-                            }
-                            val success = runCatching {
-                                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                    ?: return@runCatching false
-                                val clip = ClipData.newPlainText(context.getString(R.string.settings_diag_live), copied)
-                                if (Build.VERSION.SDK_INT >= 33) {
-                                    clip.description.extras = PersistableBundle().apply {
-                                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                                    }
-                                }
-                                clipboard.setPrimaryClip(clip)
-                                true
-                            }.getOrDefault(false)
-                            val message = if (success) R.string.settings_log_copied else R.string.settings_log_copy_failed
-                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                )
-                ActionButton(
-                    text = stringResource(R.string.settings_diag_export_button),
-                    enabled = !exporting,
-                    onClick = export,
-                )
-                ActionButton(stringResource(R.string.settings_diag_open_files), onClick = openFiles)
-                if (DiagnosticsReporter.enabled) {
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .alpha(if (reporting) DISABLED_ALPHA else 1f)
-                            .dpadFocusRing()
-                            .toggleable(
-                                value = allowReporting,
-                                enabled = !reporting,
-                                role = Role.Switch,
-                                onValueChange = {
-                                    allowReporting = it
-                                    appSettings.diagnosticsReportingEnabled = it
-                                },
-                            )
-                            .padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            stringResource(R.string.settings_diag_report_toggle_title),
-                            style = UiType.action(compact),
-                            color = Palette.Text,
-                        )
-                        PillSwitch(allowReporting, compactOverride = true)
-                    }
-                    ActionButton(
-                        text = stringResource(
-                            if (reporting) R.string.settings_diag_report_sending else R.string.settings_diag_report_inline_action,
-                        ),
-                        kind = ActionKind.PRIMARY,
-                        enabled = allowReporting && !reporting,
-                        onClick = {
-                            reporting = true
-                            scope.launch {
-                                try {
-                                    reportResult = withContext(Dispatchers.IO) { DiagnosticsReporter.send(context) }
-                                } finally {
-                                    reporting = false
-                                }
-                            }
-                        },
-                    )
-                }
+    val copyLogs: () -> Unit = {
+        val snapshot = visibleEntries
+        val redact = redactLogs
+        scope.launch {
+            val copied = withContext(Dispatchers.Default) {
+                snapshot.joinToString("\n") { it.displayText(redact) }
+            }
+            val success = copyVisibleDiagnostics(context, copied)
+            val message = if (success) R.string.settings_log_copied else R.string.settings_log_copy_failed
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+    val sendReport: () -> Unit = {
+        reporting = true
+        scope.launch {
+            try {
+                reportResult = withContext(Dispatchers.IO) { DiagnosticsReporter.send(context) }
+            } finally {
+                reporting = false
             }
         }
-
+    }
+    val gap = if (scale.tier == ScreenTier.ULTRA_WIDE_SHORT) 4.dp else 8.dp
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
         if (exporting) RowNote(stringResource(R.string.settings_diag_exporting), warn = false)
         exportNote?.let { RowNote(it.text, it.warn) }
         reportResult?.let { result ->
@@ -445,15 +358,14 @@ internal fun DiagnosticsLogPage(
         val livePulseEnabled = !paused && loaded && LocalDeviceProfile.current.enableUiAnimations
         val dotAlpha = if (livePulseEnabled) {
             val transition = rememberInfiniteTransition(label = "log_live_dot")
-            val a by transition.animateFloat(
+            transition.animateFloat(
                 initialValue = 1f,
                 targetValue = 0.25f,
                 animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
                 label = "log_dot_alpha",
             )
-            a
         } else {
-            1f
+            null
         }
         val dotColor = when {
             paused -> Palette.TerminalWarn
@@ -485,7 +397,7 @@ internal fun DiagnosticsLogPage(
                 Box(
                     Modifier
                         .size(if (scale.tier == ScreenTier.LARGE_TABLET) 10.dp else 8.dp)
-                        .alpha(dotAlpha)
+                        .graphicsLayer { alpha = dotAlpha?.value ?: 1f }
                         .clip(CircleShape)
                         .background(dotColor),
                 )
@@ -505,37 +417,91 @@ internal fun DiagnosticsLogPage(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    TerminalActionChip(
-                        label = stringResource(
-                            if (redactLogs) R.string.settings_log_terminal_redact_on else R.string.settings_log_terminal_redact_off,
-                        ),
-                        glyph = if (redactLogs) Glyphs.EyeOff else Glyphs.Eye,
-                        contentDesc = stringResource(
-                            if (redactLogs) R.string.settings_diag_redact_cd_on else R.string.settings_diag_redact_cd_off,
-                        ),
-                        tint = if (redactLogs) Palette.TerminalAccent else Palette.TerminalWarn,
-                        role = Role.Switch,
-                        onClick = toggleRedact,
-                    )
-                    TerminalActionChip(
-                        label = stringResource(if (paused) R.string.settings_diag_live_resume else R.string.settings_diag_live_pause),
-                        glyph = if (paused) Glyphs.Play else Glyphs.Pause,
-                        contentDesc = stringResource(if (paused) R.string.settings_diag_live_resume else R.string.settings_diag_live_pause),
-                        tint = if (paused) Palette.TerminalWarn else Palette.TerminalText,
-                        onClick = togglePause,
-                    )
-                    TerminalActionChip(
-                        label = stringResource(R.string.settings_log_terminal_clear),
-                        glyph = Glyphs.Trash,
-                        contentDesc = stringResource(R.string.settings_diag_live_clear),
-                        tint = Palette.TerminalMuted,
-                        enabled = loaded && previewLines == null,
-                        onClick = clearLogs,
-                    )
+                if (previewLines == null) {
+                    val labelTools = scale.widthDp >= 980f
+                    LogMenu(stringResource(R.string.log_source), Glyphs.Document, labelTools) { close ->
+                        for (tab in channelTabs) {
+                            val label = stringResource(R.string.settings_diag_channel_count, tab.badge, channelCounts[tab.id] ?: 0)
+                            LogMenuItem(label, selected = selectedChannelId == tab.id) {
+                                selectedChannelId = tab.id
+                                following = !paused
+                                close()
+                            }
+                        }
+                    }
+                    LogMenu(stringResource(R.string.log_filter), Glyphs.Search, labelTools) { close ->
+                        val levels = listOf(
+                            LogLevel.ALL to R.string.log_filter_all,
+                            LogLevel.WARNINGS to R.string.settings_diag_live_warn_only,
+                            LogLevel.MARKERS to R.string.log_filter_markers,
+                        )
+                        levels.forEach { (option, label) ->
+                            LogMenuItem(stringResource(label), selected = level == option) {
+                                level = option
+                                following = !paused
+                                close()
+                            }
+                        }
+                        LogMenuItem(
+                            stringResource(R.string.settings_log_terminal_redact_on),
+                            selected = redactLogs,
+                        ) {
+                            toggleRedact()
+                            close()
+                        }
+                    }
+                    LogMenu(stringResource(R.string.log_tools), Glyphs.SettingsMenu, labelTools) { close ->
+                        LogMenuItem(stringResource(if (paused) R.string.settings_diag_live_resume else R.string.settings_diag_live_pause)) {
+                            togglePause()
+                            close()
+                        }
+                        LogMenuItem(stringResource(R.string.settings_diag_live_clear), enabled = loaded) {
+                            clearLogs()
+                            close()
+                        }
+                        LogMenuItem(stringResource(R.string.settings_log_copy), enabled = visibleEntries.isNotEmpty()) {
+                            copyLogs()
+                            close()
+                        }
+                        LogMenuItem(stringResource(R.string.settings_diag_export_button), enabled = !exporting) {
+                            export()
+                            close()
+                        }
+                        LogMenuItem(stringResource(R.string.settings_diag_open_files)) {
+                            openFiles()
+                            close()
+                        }
+                        if (!following && !paused && visibleEntries.isNotEmpty()) {
+                            LogMenuItem(stringResource(R.string.settings_diag_live_to_bottom)) {
+                                following = true
+                                close()
+                            }
+                        }
+                        if (DiagnosticsReporter.enabled) {
+                            LogMenuItem(
+                                stringResource(R.string.settings_diag_report_toggle_title),
+                                enabled = !reporting,
+                                selected = allowReporting,
+                            ) {
+                                allowReporting = !allowReporting
+                                appSettings.diagnosticsReportingEnabled = allowReporting
+                                close()
+                            }
+                        }
+                    }
+                    if (DiagnosticsReporter.enabled) {
+                        val label = stringResource(
+                            if (reporting) R.string.settings_diag_report_sending else R.string.settings_diag_report_inline_action,
+                        )
+                        TerminalActionChip(
+                            label = if (labelTools) label else "",
+                            glyph = Glyphs.UploadCloud,
+                            contentDesc = label,
+                            tint = Palette.TerminalAccent,
+                            enabled = allowReporting && !reporting,
+                            onClick = sendReport,
+                        )
+                    }
                 }
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.TerminalDivider))
@@ -711,6 +677,20 @@ internal fun DiagnosticsLogPage(
     }
 }
 
+private fun copyVisibleDiagnostics(context: Context, text: String): Boolean =
+    runCatching {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+            ?: return@runCatching false
+        val clip = ClipData.newPlainText(context.getString(R.string.settings_diag_live), text)
+        if (Build.VERSION.SDK_INT >= 33) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        clipboard.setPrimaryClip(clip)
+        true
+    }.getOrDefault(false)
+
 /** 终端头部深色轻巧操作胶囊（脱敏 / 暂停 / 清空），高对比、热区清晰。 */
 @Composable
 private fun TerminalActionChip(
@@ -747,11 +727,53 @@ private fun TerminalActionChip(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Icon(glyph, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
-        Text(
+        if (label.isNotEmpty()) Text(
             text = label,
             style = UiType.footer(scale.tier == ScreenTier.ULTRA_WIDE_SHORT).copy(fontWeight = FontWeight.SemiBold),
             color = tint,
             maxLines = 1,
         )
     }
+}
+
+@Composable
+private fun LogMenu(
+    title: String,
+    glyph: ImageVector,
+    showLabel: Boolean,
+    content: @Composable (() -> Unit) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TerminalActionChip(
+            label = if (showLabel) title else "",
+            glyph = glyph,
+            contentDesc = title,
+            tint = Palette.TerminalText,
+            onClick = { expanded = true },
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            content { expanded = false }
+        }
+    }
+}
+
+@Composable
+private fun LogMenuItem(
+    label: String,
+    enabled: Boolean = true,
+    selected: Boolean? = null,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        onClick = onClick,
+        enabled = enabled,
+        trailingIcon = if (selected == true) {
+            { Icon(Glyphs.Check, contentDescription = null) }
+        } else null,
+        modifier = Modifier.semantics {
+            if (selected != null) this.selected = selected
+        },
+    )
 }

@@ -150,7 +150,6 @@ class LocalAdbTest {
                 assertEquals(LocalAdb.Access.READY, adb.connect(mayAsk = false))
                 assertEquals("ok1", adb.shell("first", 2_000))
                 assertTrue(firstDropped.await(2, TimeUnit.SECONDS))
-                Thread.sleep(50) // allow TCP FIN to reach local socket
 
                 // Reusing the stale socket must reconnect once and succeed on the very first command.
                 assertEquals(LocalAdb.Access.READY, adb.connect(mayAsk = false))
@@ -185,7 +184,6 @@ class LocalAdbTest {
             LocalAdb(keyPair, "127.0.0.1", server.port).use { adb ->
                 assertEquals(LocalAdb.Access.READY, adb.connect(mayAsk = false))
                 assertTrue(firstClosed.await(2, TimeUnit.SECONDS))
-                Thread.sleep(50)
 
                 val interactive = adb.openShell("sh")
                 assertNotNull("openShell should recover on stale socket", interactive)
@@ -228,6 +226,7 @@ class LocalAdbTest {
         // Timeout waiting for OPEN reply on a live socket must NOT retry.
         run {
             val connections = AtomicInteger()
+            val peerClosed = CountDownLatch(1)
             FakeAdbd { socket ->
                 connections.incrementAndGet()
                 acceptCnxn(socket)
@@ -236,13 +235,20 @@ class LocalAdbTest {
                 writePacket(socket, AdbPacket(AdbPacket.CLSE, 21, first.arg0, ByteArray(0)))
                 AdbPacket.read(socket.getInputStream())
 
-                // Receive second OPEN and intentionally stall past timeout.
+                // Keep the second OPEN unanswered until the client times out and closes.
                 AdbPacket.read(socket.getInputStream())
-                Thread.sleep(1_000)
+                socket.soTimeout = 5_000
+                val closed = try {
+                    socket.getInputStream().read() == -1
+                } catch (_: SocketException) {
+                    true // TCP can also report an abortive close as a reset.
+                }
+                if (closed) peerClosed.countDown()
             }.use { server ->
                 LocalAdb(keyPair, "127.0.0.1", server.port).use { adb ->
                     assertEquals("", adb.shell("first", 2_000))
                     assertNull(adb.shell("slow-open", 200))
+                    assertTrue("timeout should close the socket", peerClosed.await(5, TimeUnit.SECONDS))
                     assertEquals("must not retry on timeout", 1, connections.get())
                 }
             }

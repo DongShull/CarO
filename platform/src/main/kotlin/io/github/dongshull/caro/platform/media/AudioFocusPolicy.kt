@@ -46,6 +46,10 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         ;
 
         companion object {
+        private val CALL_FOCUS_USAGES = setOf(AudioUsage.CALL, AudioUsage.RINGTONE)
+        private const val CALL_FOCUS_RETRY_LIMIT = 4
+        private const val CALL_FOCUS_RETRY_MILLIS = 250L
+
             /** 手机焦点消息里的焦点类型 1～4（1 长期、2 短暂、3 短暂并压低别人、4 短暂独占）；别的值为 null。 */
             fun ofPhoneFocusType(focusType: Int?): Gain? = when (focusType) {
                 1 -> GAIN
@@ -149,6 +153,13 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         var phoneAbandonedAt: Long? = null
         var soundStoppedAt: Long? = null
         var requestedAt = 0L
+        var retryAt: Long? = null
+        var retries = 0
+
+        fun clearRetry() {
+            retryAt = null
+            retries = 0
+        }
 
         /** 正在申请（或拿着）的焦点类型。 */
         var gain: Gain? = null
@@ -185,7 +196,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         val wanted = gain ?: gainOf(usage)
         val out = ArrayList<Command>(2)
         val held = slot.gain
-        if (!slot.state.active || (slot.state == State.HELD && held != null && wanted.strength > held.strength)) {
+        if ((!slot.state.active && slot.retryAt == null) || (slot.state == State.HELD && held != null && wanted.strength > held.strength)) {
             request(slot, wanted, nowMillis, out)
         }
         update(nowMillis, out)
@@ -234,7 +245,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         slot.sounding++
         slot.soundStoppedAt = null
         val out = ArrayList<Command>(2)
-        if (!slot.state.active && (usage != AudioUsage.MEDIA || !phoneEverSent)) request(slot, gainOf(usage), nowMillis, out)
+        if (!slot.state.active && slot.retryAt == null && (usage != AudioUsage.MEDIA || !phoneEverSent)) request(slot, gainOf(usage), nowMillis, out)
         update(nowMillis, out)
         return out
     }
@@ -256,10 +267,12 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         if (slot.state != State.HELD) return out
         when (result) {
             Result.GRANTED -> {
+                slot.clearRetry()
                 setLevel(slot, Level.NORMAL, out)
                 if (usage == AudioUsage.MEDIA) tellPhoneGained(out)
             }
             Result.DELAYED -> {
+                slot.clearRetry()
                 slot.state = State.DELAYED
                 setLevel(slot, Level.MUTED, out)
                 if (usage == AudioUsage.MEDIA) tellPhone(PhoneChange.LOST_TRANSIENT, out)
@@ -269,6 +282,9 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
                 setLevel(slot, Level.MUTED, out)
                 if (usage == AudioUsage.MEDIA) tellPhone(PhoneChange.LOST_TRANSIENT, out)
                 expectSelfChanges(slot, slot.gain, -1, nowMillis)
+                if (usage in CALL_FOCUS_USAGES && wantsRetry(slot) && slot.retries < CALL_FOCUS_RETRY_LIMIT) {
+                    slot.retryAt = nowMillis + (CALL_FOCUS_RETRY_MILLIS shl slot.retries)
+                }
             }
         }
         update(nowMillis, out)
@@ -331,11 +347,12 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
             val call = slot(AudioUsage.CALL)
             if (phase == CallPhase.IDLE) {
                 call.pinned = false
+                call.clearRetry()
                 call.phoneWants = false
                 call.phoneAbandonedAt = nowMillis
             } else {
                 call.pinned = true
-                if (!call.state.active) request(call, Gain.TRANSIENT, nowMillis, out)
+                if (!call.state.active && call.retryAt == null) request(call, Gain.TRANSIENT, nowMillis, out)
             }
             applyAll(out)
         }
@@ -365,7 +382,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
 
     /** 下一次需要 [onTick] 的时间；没有等着的为 null。 */
     val nextDeadlineMillis: Long?
-        get() = (slots.values.mapNotNull { releaseAt(it) } + listOfNotNull(assistantUntil)).minOrNull()
+        get() = (slots.values.flatMap { listOfNotNull(releaseAt(it), it.retryAt) } + listOfNotNull(assistantUntil)).minOrNull()
 
     /**
      * 一次数据会话被手机拆掉：除了通话中钉住的通话焦点，其余放掉、音量恢复，不告诉手机。之后又回到「手机还没发过焦点消息」：
@@ -390,6 +407,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
             if (slot.state.active) out += Command.Abandon(slot.usage)
             slot.state = State.IDLE
             slot.gain = null
+            slot.clearRetry()
             slot.pinned = false
             slot.phoneWants = false
             slot.phoneAbandonedAt = null
@@ -417,7 +435,10 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         out += Command.Request(slot.usage, gain)
     }
 
-    /** 到点就放掉；语音助手过期就当空闲。 */
+    private fun wantsRetry(slot: Slot): Boolean =
+        slot.pinned || (slot.phoneAbandonedAt == null && (slot.phoneWants || slot.sounding > 0))
+
+    /** 到点就放掉或重试被拒的通话焦点；语音助手过期就当空闲。 */
     private fun update(nowMillis: Long, out: MutableList<Command>) {
         assistantUntil?.let { until ->
             if (nowMillis >= until) {
@@ -427,6 +448,16 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
             }
         }
         for (slot in slots.values) {
+            val retryAt = slot.retryAt
+            if (retryAt != null) {
+                if (!wantsRetry(slot)) {
+                    slot.clearRetry()
+                } else if (nowMillis >= retryAt) {
+                    slot.retryAt = null
+                    slot.retries++
+                    request(slot, slot.gain ?: gainOf(slot.usage), nowMillis, out)
+                }
+            }
             val at = releaseAt(slot) ?: continue
             if (nowMillis < at) continue
             out += Command.Abandon(slot.usage)
@@ -530,6 +561,10 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     }
 
     companion object {
+        private val CALL_FOCUS_USAGES = setOf(AudioUsage.CALL, AudioUsage.RINGTONE)
+        private const val CALL_FOCUS_RETRY_LIMIT = 4
+        private const val CALL_FOCUS_RETRY_MILLIS = 250L
+
         /** 手机放弃媒体焦点后等这么久没再要才放掉（手机播报前后常常先放弃、马上又要）。 */
         const val MEDIA_RELEASE_MILLIS = 1_500L
 

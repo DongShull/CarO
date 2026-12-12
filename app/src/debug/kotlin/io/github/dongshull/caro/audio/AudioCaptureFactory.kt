@@ -177,11 +177,12 @@ private class FileAudioCapture(private val dir: File, private val attemptId: Int
         is AudioEvent.FramingUnknown -> event.stream
         is AudioEvent.FirstPacket -> event.stream
         is AudioEvent.StreamRouted -> event.stream
+        is AudioEvent.ParametersChanged -> event.stream
         is AudioEvent.Note -> event.stream
         is AudioEvent.Ended -> event.stream
         is AudioEvent.PhoneFocus, is AudioEvent.SpeakerDeclared, is AudioEvent.CarFocusSent, is AudioEvent.CodecVerdict,
         is AudioEvent.TransportFallback,
-        is AudioEvent.PhoneCallState, is AudioEvent.PhoneVoiceState -> null
+        is AudioEvent.PhoneCallState, is AudioEvent.PhoneVoiceState, AudioEvent.ModemCallAudioReady -> null
     }
 
     companion object {

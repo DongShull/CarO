@@ -44,6 +44,17 @@ class AudioStreamInfo(
     /** `ParaAudio` 原文（只有采样参数，不含标识）。 */
     val parameters: String,
 ) {
+    /** 一个 PCM 采样帧（所有声道）的字节数。 */
+    val frameBytes: Int get() = channels.coerceAtLeast(1) * (bitsPerSample / 8).coerceAtLeast(1)
+
+    /** 采样格式（不看数据会话号和传输方式）是否相同。 */
+    fun sameFormat(other: AudioStreamInfo): Boolean =
+        sampleRate == other.sampleRate &&
+            channels == other.channels &&
+            bitsPerSample == other.bitsPerSample &&
+            codec == other.codec &&
+            (requestedCodec == null || other.requestedCodec == null || requestedCodec == other.requestedCodec)
+
     companion object {
         /** 控制连接上的声音（不走音频数据连接）在播放端用的「数据会话」号（第二路起加后缀）；真正的数据会话号是数字，不会撞。 */
         const val CONTROL_SESSION_ID = "control"
@@ -338,11 +349,25 @@ sealed class AudioEvent {
         override fun toString() = "手机通话状态：${phase?.label ?: "不认识的取值"}（callState $state，module $module）"
     }
 
+    /** 虚拟调制解调器已收到通话下行音频，且上行麦克风已就绪。 */
+    object ModemCallAudioReady : AudioEvent() {
+        override fun toString() = "虚拟调制解调器双向通话音频已就绪"
+    }
+
     /** 手机的语音助手状态（type 505 的 voiceState，0 是空闲、别的值当在用）。[module] 是这条消息实际走的 module。 */
     class PhoneVoiceState(val state: Int, val module: Long) : AudioEvent() {
         val active: Boolean get() = state != 0
 
         override fun toString() = "手机语音助手状态：${if (active) "在用" else "空闲"}（voiceState $state，module $module）"
+    }
+
+    /** 手机通过 `AudioParameter` 或控制连接参数切换改了音频格式：播放端应按新参数重建播放器。 */
+    class ParametersChanged(
+        val stream: AudioStreamInfo,
+        /** 变更前的会话信息；会话标识变化时播放端可同时关闭旧标识对应的播放器。 */
+        val previous: AudioStreamInfo? = null,
+    ) : AudioEvent() {
+        override fun toString() = "音频参数变更：$stream，ParaAudio=${stream.parameters}"
     }
 
     /** 不影响流程的信息：PCM 字节序、载荷不像声音、序号跳变、失步转原始模式、没实现的请求等。 */

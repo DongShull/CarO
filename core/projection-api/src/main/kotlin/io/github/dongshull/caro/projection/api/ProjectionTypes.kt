@@ -217,6 +217,11 @@ data class ProjectionSessionOptions(
     }
 }
 
+/** 扩展协议可选上报的连接站点。 */
+enum class ProjectionConnectionStage {
+    AUTHENTICATION, NETWORK, NEGOTIATION, FIRST_FRAME
+}
+
 /**
  * 单个协议后端向宿主暴露的统一状态快照。
  */
@@ -231,6 +236,7 @@ data class ProjectionBackendState(
     val view: ProjectionViewState = ProjectionViewState(),
     val mediaAudioActive: Boolean = false,
     val suggestWiredFallback: Boolean = false,
+    val connectionStage: ProjectionConnectionStage? = null,
 ) {
     val isActive: Boolean get() = phase.isActive
     val isProjecting: Boolean get() = phase == ProjectionPhase.PROJECTING
@@ -246,6 +252,7 @@ data class ProjectionBackendState(
         result = 31 * result + view.hashCode()
         result = 31 * result + if (mediaAudioActive) 1231 else 1237
         result = 31 * result + if (suggestWiredFallback) 1231 else 1237
+        result = 31 * result + (connectionStage?.hashCode() ?: 0)
         return result
     }
 }

@@ -130,7 +130,7 @@ data class DeviceTierParams(
             enableUiAnimations = true,
             enableUiEffects = true,
             videoAudioStartMs = 280,
-            videoAudioTargetMs = 420,
+            videoAudioTargetMs = 380,
             videoAudioMaxMs = 2_000,
             videoAudioCatchUpRate = 1.12,
             audioOnlyStartMs = 480,
@@ -156,20 +156,20 @@ data class DeviceTierParams(
  * 跨模块共享的当前活跃性能档位桥接槽（由 app 层 `DeviceProfile` 初始化与运行时 `onTrimMemory` 同步写入，
  * 供 `:platform` 层 `AudioTuning` / `ThreadBoost` / `VideoDecoder` / `CongestionBitrateController` 零依赖读取）。
  *
- * 默认使用保守的 [PerformanceTier.MID]（绝不默认 HIGH），待冷启动异步采样完成后立即更新为真实硬件档位。
+ * 默认使用 [PerformanceTier.LOW]，后台解码基准和投屏实测完成后更新档位。
  */
 object ActiveDeviceTier {
     /** 硬件基线档位：决定会话启动时的分辨率/帧率/码率上限与解码器 profile（投屏中途不变更，避免重建解码器）。 */
     @Volatile
-    var hardwareTier: PerformanceTier = PerformanceTier.MID
+    var hardwareTier: PerformanceTier = PerformanceTier.LOW
 
     /** 运行时生效档位（受 `onTrimMemory` 压力滞回降档控制，<= [hardwareTier]）：决定动效开关与音频缓冲策略。 */
     @Volatile
-    var effectiveTier: PerformanceTier = PerformanceTier.MID
+    var effectiveTier: PerformanceTier = PerformanceTier.LOW
 
     /** 当前硬件/实测校准是否允许协商 60fps（LOW 档、硬解明确不支持 1080p60 或投屏实测持续丢帧降级时为 false，封顶 30fps）。 */
     @Volatile
-    var allow60Fps: Boolean = true
+    var allow60Fps: Boolean = false
 
     /** 当前是否处于 `onTrimMemory` 内存紧张临时收紧缓冲状态。 */
     @Volatile

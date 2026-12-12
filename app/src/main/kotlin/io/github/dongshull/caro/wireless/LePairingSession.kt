@@ -51,6 +51,7 @@ internal class LePairingSession(context: Context) {
     private var peripheral: LePairingPeripheral? = null
     private var receiverRegistered = false
     private var entranceOpen = false
+    private val leClients = mutableSetOf<String>()
 
     /** 结束时要改回去的原名称；没改过名为 null。 */
     private var original: String? = null
@@ -165,6 +166,7 @@ internal class LePairingSession(context: Context) {
         }
 
         override fun onClientConnection(address: String, connected: Boolean) = post {
+            if (entranceOpen && connected && leClients.size < 32) leClients.add(address)
             Log.i(TAG, "${MacText.mask(address)} 经 LE ${if (connected) "连上了" else "断开了"}")
         }
 
@@ -190,10 +192,13 @@ internal class LePairingSession(context: Context) {
         }
     }
 
+    @SuppressLint("MissingPermission")
     private fun onBondChanged(intent: Intent) {
+        if (!entranceOpen) return
         val current = BondState.of(intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)) ?: return
         val previous = BondState.of(intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.ERROR))
         val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+        if (device?.address !in leClients) return
         Log.i(TAG, "配对状态：${device?.let { describe(it) } ?: "未知设备"} $previous → $current")
         signal(LePairingSignal.Bond(previous, current))
     }
@@ -253,6 +258,9 @@ internal class LePairingSession(context: Context) {
 
     /** 关掉入口、注销广播接收、改回名称。可重复调用。 */
     private fun shutdown() {
+        if (LePairingNames.active === this) LePairingNames.active = null
+        entranceOpen = false
+        leClients.clear()
         visibility?.removeListener(visibilityListener)
         main.removeCallbacks(expire)
         nameWait?.let { main.removeCallbacks(it) }
@@ -269,7 +277,6 @@ internal class LePairingSession(context: Context) {
         }
         val name = original ?: return
         original = null
-        if (LePairingNames.active === this) LePairingNames.active = null
         // 本会话自己改的名：不看现在的名称，直接改回去。改名是异步的，刚改就取消时读到的还是原名称，
         // 按现在的名称判断会以为不用改，随后临时名称才生效，就留在车机上了；再发一次改回，系统按先后顺序处理。
         val adapter = adapter

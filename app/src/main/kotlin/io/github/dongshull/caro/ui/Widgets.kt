@@ -2,14 +2,18 @@ package io.github.dongshull.caro.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -56,6 +60,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -66,7 +71,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
@@ -102,7 +106,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.dongshull.caro.R
@@ -152,7 +155,41 @@ internal fun Modifier.topEdgeSheen(cornerRadius: Dp): Modifier = drawWithCache {
     }
 }
 
-/** 克制的按压微缩物理反馈：放在 clip / border / dpadFocusRing 之前，保证描边与焦点框同步缩放。 */
+@Composable
+internal fun uiAnimationsEnabled(): Boolean =
+    io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations
+
+@Composable
+internal fun uiAnimateColor(targetValue: Color, durationMillis: Int = 160, label: String): Color =
+    if (uiAnimationsEnabled()) {
+        animateColorAsState(targetValue = targetValue, animationSpec = tween(durationMillis), label = label).value
+    } else {
+        targetValue
+    }
+
+@Composable
+internal fun uiAnimateDp(
+    targetValue: Dp,
+    animationSpec: AnimationSpec<Dp> = spring(),
+    label: String,
+): Dp = if (uiAnimationsEnabled()) {
+    animateDpAsState(targetValue = targetValue, animationSpec = animationSpec, label = label).value
+} else {
+    targetValue
+}
+
+@Composable
+internal fun uiAnimateFloat(
+    targetValue: Float,
+    animationSpec: AnimationSpec<Float> = spring(),
+    label: String,
+): Float = if (uiAnimationsEnabled()) {
+    animateFloatAsState(targetValue = targetValue, animationSpec = animationSpec, label = label).value
+} else {
+    targetValue
+}
+
+/** 克制的按压微缩物理反馈。 */
 @Composable
 internal fun Modifier.pressScale(
     interactionSource: MutableInteractionSource,
@@ -191,7 +228,7 @@ internal fun PageTitle(text: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun AppMark(modifier: Modifier = Modifier) {
     val scale = LocalUiScale.current
-    val logoRes = if (Palette.dark) R.drawable.ic_launcher_symbol_dark else R.drawable.ic_launcher_symbol
+    val logoRes = brandLogoResource()
     val h = scale.dp(40f, minDp = 28f, maxDp = 50f)
     val w = h * (244f / 280f)
     Image(
@@ -307,7 +344,7 @@ internal fun CardBox(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(radius)
-    val styled = if (glass) modifier.cockpitGlass(shape) else {
+    val styled = if (glass) modifier.cockpitPanel(shape) else {
         modifier.clip(shape).background(color).topEdgeSheen(radius).border(1.dp, border, shape)
     }
     Column(
@@ -335,15 +372,14 @@ internal fun StatusBadge(
     val animationsEnabled = io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations
     val dotAlpha = if (pulsing && animationsEnabled) {
         val transition = rememberInfiniteTransition(label = "badge_pulse")
-        val a by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 1f,
             targetValue = 0.28f,
             animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
             label = "badge_dot_alpha",
         )
-        a
     } else {
-        1f
+        null
     }
     val shape = CircleShape
     Row(
@@ -358,7 +394,7 @@ internal fun StatusBadge(
         Box(
             Modifier
                 .size(7.dp)
-                .alpha(dotAlpha)
+                .graphicsLayer { alpha = dotAlpha?.value ?: 1f }
                 .clip(CircleShape)
                 .background(dot),
         )
@@ -516,7 +552,7 @@ internal fun WarnBanner(
                     if (text.isNotBlank()) {
                         Text(
                             text = text,
-                            style = UiType.hint.copy(fontSize = if (compact) 13.5.sp else 14.5.sp),
+                            style = UiType.dialogHint(compact),
                             color = Palette.Text,
                         )
                     }
@@ -543,7 +579,7 @@ internal fun WarnBanner(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(Glyphs.Alert, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(20.dp))
-        Text(text, style = UiType.hint.copy(fontSize = if (compact) 14.sp else 15.sp), color = Palette.Text, modifier = Modifier.weight(1f))
+        Text(text, style = UiType.dialogMessage(compact), color = Palette.Text, modifier = Modifier.weight(1f))
         if (action != null && onAction != null) {
             val btnShape = CircleShape
             Box(
@@ -563,3 +599,14 @@ internal fun WarnBanner(
     }
 }
 
+
+@Composable
+internal fun brandLogoResource(): Int {
+    val root by io.github.dongshull.caro.root.RootAccess.available.collectAsState()
+    return when {
+        root == true && Palette.dark -> R.drawable.ic_launcher_symbol_root_dark
+        root == true -> R.drawable.ic_launcher_symbol_root
+        Palette.dark -> R.drawable.ic_launcher_symbol_dark
+        else -> R.drawable.ic_launcher_symbol
+    }
+}

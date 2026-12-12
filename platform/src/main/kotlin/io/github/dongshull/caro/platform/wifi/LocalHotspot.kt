@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.dongshull.caro.platform.log.notifyListener
 
 /** 本地热点开好以后交出的实际信息，原样写进给手机的连接串。toString 不含网络名和密码。 */
 class LocalHotspot(
@@ -282,21 +283,21 @@ class LocalHotspotOwner private constructor(context: Context) {
                 "热点就绪：$hotspot；频率：${frequencySource.label}；BSSID：${macSource.label}；" +
                     "车机 WiFi 现在${if (stationEnabled()) "开着" else "关着"}（当前连接 ${stationFrequency()} MHz）",
             )
-            if (!stopped) events.onReady(hotspot)
+            if (!stopped) notifyListener(TAG) { events.onReady(hotspot) }
         }
 
         fun fail(message: String) {
             if (stage == Stage.ENDED) return
             finish()
             log("热点没开成：$message")
-            if (!stopped) events.onFailed(message)
+            if (!stopped) notifyListener(TAG) { events.onFailed(message) }
         }
 
         fun lose(message: String) {
             if (stage != Stage.READY) return fail(message)
             finish()
             log(message)
-            if (!stopped) events.onLost(message)
+            if (!stopped) notifyListener(TAG) { events.onLost(message) }
         }
 
         private fun finish() {
@@ -625,6 +626,7 @@ class LocalHotspotOwner private constructor(context: Context) {
     private fun now() = SystemClock.elapsedRealtime()
 
     companion object {
+        private const val TAG = "CarO-LocalHotspot"
         /** 热点开好后等网卡上出现地址的上限。 */
         const val ADDRESS_WAIT_MS = 3_000L
         const val ADDRESS_POLL_MS = 100L

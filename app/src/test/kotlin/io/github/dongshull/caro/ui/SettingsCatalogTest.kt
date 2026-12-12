@@ -107,15 +107,11 @@ class SettingsCatalogTest {
 
     @Test
     fun searchFiltersAcrossCategoriesWithAliasesAndMultiWordAnd() {
-        // 空白查询返回全量
-        assertEquals(SettingsItemSpec.entries.size, SettingsSearch.filterCatalog("   ").size)
-
-        // 跨分类关键字：「高德」命中车辆-比亚迪，「蓝牙」命中通用/连接/维护多分类
-        val btHits = SettingsSearch.filterCatalog("蓝牙")
-        val btCategories = btHits.map { it.category }.toSet()
-        assertTrue(SettingsCategory.COMMON in btCategories, "搜索「蓝牙」应命中通用类启动/声音相关项")
-        assertTrue(SettingsCategory.CONNECTION in btCategories, "搜索「蓝牙」应命中连接类回连/地址项")
-        assertTrue(SettingsCategory.TOOLS in btCategories, "搜索「蓝牙」应命中维护类蓝牙哨兵项")
+        assertTrue(SettingsSearch.matchesItem("   ", SettingsItemSpec.AUDIO_DELAY))
+        assertTrue(SettingsSearch.matchesItem("口型同步", SettingsItemSpec.AUDIO_DELAY))
+        assertTrue(SettingsSearch.matchesItem("上车自动连", SettingsItemSpec.CONNECT_ON_BLUETOOTH))
+        assertTrue(SettingsSearch.matchesItem("口型同步 毫秒", SettingsItemSpec.AUDIO_DELAY, "毫秒"))
+        assertFalse(SettingsSearch.matchesItem("口型同步 蓝牙", SettingsItemSpec.AUDIO_DELAY, "毫秒"))
 
         // 别名匹配：wifi → Wi-Fi / WLAN；回连 → 断线恢复/自动连接；主题 → 深浅色；byd → 比亚迪
         assertTrue(SettingsSearch.matches("wifi", "投屏 Wi-Fi 频段"))
@@ -129,7 +125,7 @@ class SettingsCatalogTest {
         assertFalse(SettingsSearch.matches("比亚迪 帧率", "比亚迪仪表盘显示当前歌名"))
 
         // 无匹配关键词返回空列表（用于驱动搜索空态展示）
-        assertTrue(SettingsSearch.filterCatalog("不存在的火星功能XYZ").isEmpty())
+        assertTrue(SettingsItemSpec.entries.none { SettingsSearch.matchesItem("不存在的火星功能XYZ", it) })
     }
 
     @Test

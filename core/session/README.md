@@ -36,6 +36,9 @@ runner.close()                            // 本机结束：按协议收尾（TE
 - 车机麦克风（实验）：`ReceiverConfig(mic = MicSettings())` 声明麦克风（默认不声明），麦克风的状态出口作为第四个参数：
   `ReceiverSession(config, videoSink, audioListener, micListener)`。收到 `MicEvent.Started` 就开采集，
   采到的声音在协议线程上送：`runner.submit { now -> session.sendMicAudio(chunk, 0, chunk.size, now) }`，见下文「车机麦克风」。
+- 文件分享（未接入）：`core:dmsdp` 协议层保留了 `IncomingFileTransfer` / `DmsdpConfig.fileShare` 的纯协议实现与单测，
+  但 `core:session`（`ReceiverConfig` 固定 `fileShare = null`，不建 `FILE_CONTROL` / `FILE_DATA` 连接）与应用层尚未接通，
+  运行时不可达；手机发来的 module 1 / type 17 管理消息会按 `SessionEvent.DeviceData` 原样透出。
 
 ## 声音（实验）
 

@@ -71,11 +71,10 @@ class EthernetEndpoint(
     private val subnet: Ipv4.WiredSubnet
     private val arpReply = ByteArray(Ethernet.HEADER_LENGTH + Arp.LENGTH)
 
-    @Volatile
-    private var phoneMac: ByteArray? = null
+    private class Peer(val mac: ByteArray, val ip: ByteArray)
 
     @Volatile
-    private var phoneIp: ByteArray? = null
+    private var phone: Peer? = null
 
     init {
         require(carAddress.size == Ipv4.ADDRESS_LENGTH) { "车机地址必须是 4 字节 IPv4 地址" }
@@ -84,10 +83,10 @@ class EthernetEndpoint(
     }
 
     /** 学到的手机 IPv4 地址（副本），还没学到时为 null。手机连不上时会自己换地址重试。 */
-    val phoneAddress: ByteArray? get() = phoneIp?.copyOf()
+    val phoneAddress: ByteArray? get() = phone?.ip?.copyOf()
 
     /** 是否已经知道手机的 MAC。 */
-    val knowsPhone: Boolean get() = phoneMac != null
+    val knowsPhone: Boolean get() = phone != null
 
     /** 处理手机发来的一个以太网帧 `frame[offset, offset + length)`。 */
     fun handleFromPhone(frame: ByteArray, offset: Int, length: Int, output: Output): Inbound {
@@ -112,8 +111,11 @@ class EthernetEndpoint(
         } catch (e: MalformedMessageException) {
             return Outbound.DROPPED
         }
-        val mac = phoneMac ?: return Outbound.NO_PHONE_YET
-        Ethernet.writeHeader(buffer, packetOffset - Ethernet.HEADER_LENGTH, mac, carMac, Ethernet.TYPE_IPV4)
+        val peer = phone ?: return Outbound.NO_PHONE_YET
+        if (!regionEquals(buffer, Ipv4.destinationAt(packetOffset), peer.ip, 0, Ipv4.ADDRESS_LENGTH)) {
+            return Outbound.DROPPED
+        }
+        Ethernet.writeHeader(buffer, packetOffset - Ethernet.HEADER_LENGTH, peer.mac, carMac, Ethernet.TYPE_IPV4)
         return Outbound.WRAPPED
     }
 
@@ -189,14 +191,12 @@ class EthernetEndpoint(
 
     /** 记下手机的 MAC 和 IPv4 地址；没变时不分配新数组。 */
     private fun learnPhone(mac: ByteArray, macOffset: Int, ip: ByteArray, ipOffset: Int) {
-        val knownMac = phoneMac
-        if (knownMac == null || !regionEquals(knownMac, 0, mac, macOffset, Ethernet.MAC_LENGTH)) {
-            phoneMac = mac.copyOfRange(macOffset, macOffset + Ethernet.MAC_LENGTH)
-        }
-        val knownIp = phoneIp
-        if (knownIp == null || !regionEquals(knownIp, 0, ip, ipOffset, Ipv4.ADDRESS_LENGTH)) {
-            phoneIp = ip.copyOfRange(ipOffset, ipOffset + Ipv4.ADDRESS_LENGTH)
-        }
+        val current = phone
+        if (current != null && regionEquals(current.mac, 0, mac, macOffset, Ethernet.MAC_LENGTH) &&
+            regionEquals(current.ip, 0, ip, ipOffset, Ipv4.ADDRESS_LENGTH)
+        ) return
+        phone = Peer(mac.copyOfRange(macOffset, macOffset + Ethernet.MAC_LENGTH),
+            ip.copyOfRange(ipOffset, ipOffset + Ipv4.ADDRESS_LENGTH))
     }
 
     companion object {

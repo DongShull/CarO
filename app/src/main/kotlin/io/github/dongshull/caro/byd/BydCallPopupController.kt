@@ -49,8 +49,7 @@ internal class BydCallPopupController(context: Context) {
     val status: StateFlow<Status> = _status.asStateFlow()
 
     // 以下字段均由 gate 同步保护。
-    private var owner: Any? = null
-    private var activeCheck: () -> Boolean = { false }
+    private val owners = java.util.IdentityHashMap<Any, () -> Boolean>()
     private var generation = 0L
     private var attempted = -1L
     private var running = false
@@ -73,7 +72,7 @@ internal class BydCallPopupController(context: Context) {
             Log.i(TAG, "检查「屏蔽比亚迪来电浮窗」结果：$result")
             synchronized(gate) {
                 _status.value = Status(if (leased) Phase.HIDDEN else Phase.IDLE, result)
-                if (result == AdbSwitchResult.READY && owner != null && !leased) {
+                if (result == AdbSwitchResult.READY && owners.isNotEmpty() && !leased) {
                     generation++
                     if (!running) {
                         running = true
@@ -88,9 +87,8 @@ internal class BydCallPopupController(context: Context) {
     fun onSettingChanged(enabled: Boolean) {
         if (!enabled) {
             synchronized(gate) {
-                if (owner != null) {
-                    owner = null
-                    activeCheck = { false }
+                if (owners.isNotEmpty()) {
+                    owners.clear()
                     generation++
                     gate.notifyAll()
                     if (!leased) runCatching { activeSocket?.close() }
@@ -103,10 +101,9 @@ internal class BydCallPopupController(context: Context) {
     fun update(candidate: Any, foregroundProjecting: Boolean, stillProjecting: () -> Boolean) {
         val wantHide = foregroundProjecting && settings.hideBydCallPopup && isDeviceCandidate()
         synchronized(gate) {
-            if (!wantHide && owner !== candidate) return
-            if (wantHide && owner === candidate) return
-            owner = if (wantHide) candidate else null
-            activeCheck = if (wantHide) stillProjecting else ({ false })
+            val previouslyNeeded = owners.isNotEmpty()
+            if (wantHide) owners[candidate] = stillProjecting else owners.remove(candidate)
+            if (previouslyNeeded == owners.isNotEmpty()) return
             generation++
             gate.notifyAll()
             // START 可能已生效，未拿到租约前可取消慢握手；拿到租约后保留连接用于发送 STOP。
@@ -119,22 +116,22 @@ internal class BydCallPopupController(context: Context) {
     }
 
     private fun isCurrent(gen: Long): Boolean = synchronized(gate) {
-        if (owner == null || generation != gen) {
+        if (owners.isEmpty() || generation != gen) {
             false
-        } else if (activeCheck()) {
-            true
         } else {
-            owner = null
-            activeCheck = { false }
-            generation++
-            false
+            val entries = owners.values.iterator()
+            while (entries.hasNext()) {
+                if (!entries.next().invoke()) entries.remove()
+            }
+            if (owners.isEmpty()) generation++
+            owners.isNotEmpty()
         }
     }
 
     private fun drain() {
         while (true) {
             val gen = synchronized(gate) {
-                if (owner == null || attempted == generation) {
+                if (owners.isEmpty() || attempted == generation) {
                     running = false
                     return
                 }
@@ -389,7 +386,7 @@ internal class BydCallPopupController(context: Context) {
             } catch (_: PackageManager.NameNotFoundException) {
                 false
             } catch (_: RuntimeException) {
-                false
+                return false
             }
             candidateCache = detected
             return detected

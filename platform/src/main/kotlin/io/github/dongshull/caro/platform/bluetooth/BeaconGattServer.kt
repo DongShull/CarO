@@ -15,6 +15,7 @@ import io.github.dongshull.caro.core.nearby.NearbyGatt
 import io.github.dongshull.caro.core.nearby.NearbyGattResponder
 import io.github.dongshull.caro.platform.wifi.MacText
 import java.util.ArrayDeque
+import io.github.dongshull.caro.platform.log.notifyListener
 
 /**
  * 和 BLE 广播一起挂出来的 GATT 服务端：按 [NearbyGatt] 的布局加两个主服务（前一个的添加回调到了再加下一个），
@@ -110,7 +111,7 @@ class BeaconGattServer(
         }
         if (next == null) {
             log("GATT：${NearbyGatt.SERVICES.size} 个服务都加好了")
-            if (!isClosed()) events.onReady()
+            if (!isClosed()) notifyListener(TAG) { events.onReady() }
             return
         }
         add(s, next)
@@ -185,9 +186,21 @@ class BeaconGattServer(
             if (isClosed()) return
             val address = addressOf(device)
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                responder.connected(address)
+                if (device == null) return
+                if (!responder.connected(address)) {
+                    log("GATT：客户端已满，拒绝 ${MacText.mask(address)}")
+                    val activeServer = synchronized(lock) { server }
+                    try {
+                        activeServer?.cancelConnection(device)
+                    } catch (e: SecurityException) {
+                        log("GATT：拒绝客户端时缺少蓝牙权限：${describe(e)}")
+                    } catch (e: RuntimeException) {
+                        log("GATT：拒绝客户端失败：${describe(e)}")
+                    }
+                    return
+                }
                 log("GATT：${MacText.mask(address)} 连上了（状态 $status）")
-                events.onClientConnected(address)
+                notifyListener(TAG) { events.onClientConnected(address) }
             } else {
                 responder.disconnected(address)
                 log("GATT：${MacText.mask(address)} 断开（状态 $status，新状态 $newState）")
@@ -292,12 +305,13 @@ class BeaconGattServer(
         val report = !isClosed()
         log("GATT：$message")
         close()
-        if (report) events.onFailed(message)
+        if (report) notifyListener(TAG) { events.onFailed(message) }
     }
 
     private fun isClosed() = synchronized(lock) { closed }
 
     private companion object {
+        private const val TAG = "CarO-BeaconGattServer"
         /** 同一个服务加失败时最多再试几次。 */
         const val MAX_ADD_RETRIES = 2
 

@@ -67,9 +67,20 @@ class HiSightReceiver(
     private val pending = HashMap<Int, String>()
     /** 车机在投屏期间发出的可选/建议性请求（保活、关键帧恢复、纯码率提示）：对端返回非 200 或带正文时不判协议错误。 */
     private val advisoryPending = LinkedHashMap<Int, String>()
-    private var advisoryEvictedUpTo = 0
+    private val evictedAdvisory = LinkedHashSet<Int>()
+    private var lastBitrateHint: Int? = null
+    private var lastTargetFormat: VideoFormatTarget? = null
+    private var lastReduceResolution = false
+    private var lastFpsHint: Int? = null
+    private var lastBitrateHintAt = 0L
     private val carryOver = ArrayList<HiSightOutput>()
     private var started = false
+    private var negotiationRevision = 0
+    private var capabilitiesQueried = false
+
+    /** 只随协商推进递增，保活与重复请求不刷新协商期限。 */
+    val negotiationProgress: Int get() = synchronized(controlLock) { negotiationRevision }
+
     private var cryptoReady = false
     private var optionsReceived = false
     private var contentTypeNoted = false
@@ -88,7 +99,9 @@ class HiSightReceiver(
 
     // 视频连接（videoLock）
     private val videoLock = Any()
-    private val video = VideoDepacketizer(key, videoSink)
+    private val video = VideoDepacketizer(key) { unit ->
+        if (!ended) videoSink.onAccessUnit(unit)
+    }
 
     // 回控连接（inputLock；加锁顺序只能是 controlLock → inputLock）
     private val inputLock = Any()
@@ -192,14 +205,15 @@ class HiSightReceiver(
 
     /** 视频连接被对端关闭：检查没有残帧后正常结束会话（释放按下的输入、发 TEARDOWN）。 */
     fun onVideoClosed(): List<HiSightOutput> {
+        synchronized(videoLock) {
+            if (ended) return emptyList()
+            video.finish()
+        }
         synchronized(controlLock) {
             if (ended) return emptyList()
-            synchronized(videoLock) {
-                video.finish()
-                val out = takeCarryOver()
-                terminate(HiSightEndReason.VIDEO_CLOSED, out, sendTeardown = true, releaseInputs = true)
-                return out
-            }
+            val out = takeCarryOver()
+            terminate(HiSightEndReason.VIDEO_CLOSED, out, sendTeardown = true, releaseInputs = true)
+            return out
         }
     }
 
@@ -230,7 +244,6 @@ class HiSightReceiver(
      * 两者都不改变已按下的状态。返回的包必须按顺序发出；发送失败时调用 [onRemoteControlClosed]。
      */
     fun sendInput(input: HiSightInput): List<HiSightOutput> {
-        check(config.touchInput || config.keyInput || config.mediaKeyInput || config.textInput) { "配置没有启用任何输入" }
         synchronized(inputLock) {
             val enc = encoder
             if (enc == null || !remoteOpen || ended) return emptyList()
@@ -287,28 +300,44 @@ class HiSightReceiver(
     }
 
     /**
-     * 拥塞或 AVM 全景共存时的**纯码率提示**（严禁改变已协商的分辨率与帧率）。
-     * 通过 `SET_PARAMETER his_video_formats` 携带原分辨率/帧率与新 `bitrate`（bit/s），
+     * 运行期视频参数提示。
+     * 通过 `SET_PARAMETER his_video_formats` 携带分辨率、目标帧率与新 `bitrate`（bit/s），
      * 属于建议性请求：即便手机不支持运行期调码率或返回非 200，也只记日志、不影响当前投屏。
      */
-    fun requestBitrate(bitrateBps: Int, wallClockMillis: Long): List<HiSightOutput> {
+    fun requestBitrate(bitrateBps: Int, wallClockMillis: Long, fpsCap: Int? = null, reduceResolution: Boolean = false, targetFormat: VideoFormatTarget? = null): List<HiSightOutput> {
         require(bitrateBps > 0) { "bitrateBps 必须是正整数" }
         synchronized(controlLock) {
             if (!isStreamingReadyLocked()) return emptyList()
             val sel = setup?.selection ?: return emptyList()
+            val previous = lastBitrateHint
+            if (targetFormat == lastTargetFormat && fpsCap == lastFpsHint && reduceResolution == lastReduceResolution && previous != null && (bitrateBps == previous ||
+                    (bitrateBps > previous && wallClockMillis - lastBitrateHintAt in 0 until BITRATE_HINT_COOLDOWN_MS))
+            ) return emptyList()
             val items = ArrayList<String>(9)
             items += "codecs 1"
-            items += "fps ${sel.fps}"
-            config.gop?.let { items += "gop $it" }
+            val desiredFps = targetFormat?.fps ?: sel.fps
+            val fps = minOf(desiredFps, fpsCap ?: desiredFps)
+            items += "fps $fps"
+            (targetFormat?.gop ?: config.gop)?.let { items += "gop ${maxOf(1, it * fps / desiredFps)}" }
             items += "bitrate $bitrateBps"
-            items += "dpi ${config.dpi}"
-            items += "scr-w ${config.screenWidth}"
-            items += "scr-h ${config.screenHeight}"
-            items += "width ${sel.width}"
-            items += "height ${sel.height}"
+            val width = targetFormat?.width ?: sel.width
+            val height = targetFormat?.height ?: sel.height
+            val longSide = maxOf(width, height)
+            val shortSide = minOf(width, height)
+            val scale = if (reduceResolution) minOf(1.0, 1280.0 / longSide, 720.0 / shortSide) else 1.0
+            items += "dpi ${maxOf(1, ((targetFormat?.dpi ?: config.dpi) * scale).toInt())}"
+            items += "scr-w ${targetFormat?.width ?: config.screenWidth}"
+            items += "scr-h ${targetFormat?.height ?: config.screenHeight}"
+            items += "width ${if (scale == 1.0) width else maxOf(2, (width * scale).toInt() and -2)}"
+            items += "height ${if (scale == 1.0) height else maxOf(2, (height * scale).toInt() and -2)}"
             val body = "his_video_formats: ${items.joinToString(";")}\r\n"
             val cseq = nextCseq()
             recordAdvisoryLocked(cseq, BITRATE_HINT)
+            lastTargetFormat = targetFormat
+            lastReduceResolution = reduceResolution
+            lastFpsHint = fpsCap
+            lastBitrateHint = bitrateBps
+            lastBitrateHintAt = wallClockMillis
             return listOf(sendControl(RtspTemplates.setParameter(cseq, date(wallClockMillis), body)))
         }
     }
@@ -356,6 +385,7 @@ class HiSightReceiver(
             throw MalformedMessageException("手机应答不是空正文的 200")
         }
         when (pending.remove(message.cseq) ?: throw MalformedMessageException("手机应答的 CSeq 对不上待应答的请求")) {
+            ANNOUNCE, OPTIONS -> negotiationRevision++
             SETUP -> handleSetupResponse(message, out)
             PLAY -> {
                 playAccepted = true
@@ -402,6 +432,7 @@ class HiSightReceiver(
         if (!standard) out += HiSightOutput.Note("手机的加密选择不是标准的一行格式，已按宽松规则接受：${visible(text)}")
         out += sendControl(RtspTemplates.ok(message.cseq, date(wallClockMillis)))
         cryptoReady = true
+        negotiationRevision++
     }
 
     private fun handleOptions(message: RtspMessage, out: MutableList<HiSightOutput>, wallClockMillis: Long) {
@@ -418,12 +449,17 @@ class HiSightReceiver(
         out += sendControl(RtspTemplates.options(cseq, date))
         pending[cseq] = OPTIONS
         optionsReceived = true
+        negotiationRevision++
     }
 
     /** 能力查询；空正文的 GET 是手机的保活，同样回 200。 */
     private fun handleGetParameter(message: RtspMessage, out: MutableList<HiSightOutput>) {
         requireNegotiationReady(message, out)
         val body = capabilities.responseBody(message.body)
+        if (message.body.isNotEmpty() && !capabilitiesQueried) {
+            capabilitiesQueried = true
+            negotiationRevision++
+        }
         out += sendControl(RtspTemplates.getParameterOk(message.cseq, body))
     }
 
@@ -462,6 +498,7 @@ class HiSightReceiver(
             }
             // 能力选择的原文写进诊断日志：各家手机选法不一样，出错时要靠它对症（只有能力描述，长串照样隐去）。
             out += HiSightOutput.Note("手机的能力选择：${visible(String(message.body, Charsets.UTF_8), SELECTION_NOTE_MAX_CHARS)}")
+            if (capabilities.selection == null) negotiationRevision++
             for (note in capabilities.select(fields)) out += HiSightOutput.Note(note)
             out += sendControl(RtspTemplates.ok(message.cseq, date(wallClockMillis)))
             return
@@ -482,6 +519,7 @@ class HiSightReceiver(
         val cseq = nextCseq()
         out += sendControl(RtspTemplates.setup(cseq))
         pending[cseq] = SETUP
+        negotiationRevision++
     }
 
     private fun handleSetupResponse(message: RtspMessage, out: MutableList<HiSightOutput>) {
@@ -529,7 +567,6 @@ class HiSightReceiver(
     ) {
         if (ended) return
         ended = true
-        synchronized(videoLock) { /* 等正在同步投递的帧返回。 */ }
         synchronized(inputLock) {
             val enc = encoder
             if (enc != null && releaseInputs && remoteOpen) {
@@ -614,14 +651,16 @@ class HiSightReceiver(
         cryptoReady && playAccepted && !ended && !failed && !controlEof
 
     private fun isEvictedAdvisory(cseq: Int): Boolean =
-        cseq > 0 && cseq <= advisoryEvictedUpTo && cseq !in pending
+        cseq in evictedAdvisory
 
     private fun recordAdvisoryLocked(cseq: Int, kind: String) {
         advisoryPending[cseq] = kind
         while (advisoryPending.size > MAX_ADVISORY_PENDING) {
-            val oldest = advisoryPending.keys.firstOrNull() ?: break
+            val oldest = advisoryPending.entries.firstOrNull { it.value == BITRATE_HINT }?.key
+                ?: advisoryPending.keys.first()
             advisoryPending.remove(oldest)
-            advisoryEvictedUpTo = maxOf(advisoryEvictedUpTo, oldest)
+            evictedAdvisory.add(oldest)
+            if (evictedAdvisory.size > MAX_ADVISORY_PENDING) evictedAdvisory.remove(evictedAdvisory.first())
         }
     }
 
@@ -673,6 +712,7 @@ class HiSightReceiver(
         const val RECOVER_IDR = "RECOVER_IDR"
         const val RECOVER_PLAY = "RECOVER_PLAY"
         const val BITRATE_HINT = "BITRATE_HINT"
+        const val BITRATE_HINT_COOLDOWN_MS = 250L
         const val MAX_ADVISORY_PENDING = 16
         const val NO_PORT = -1
     }

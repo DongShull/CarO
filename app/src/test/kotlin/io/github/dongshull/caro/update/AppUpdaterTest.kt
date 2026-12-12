@@ -24,6 +24,7 @@ import kotlin.test.assertTrue
 class AppUpdaterTest {
     private val dir = Files.createTempDirectory("caro-update").toFile()
     private val release = checkNotNull(AppUpdateLogic.parseGiteeManifestJson("""{"versionName":"1.2.0"}"""))
+    private val giteeChecksumUrl = AppUpdateLogic.GITEE_CHECKSUM_URL
     private val part = File(dir, "${release.apkName}.part")
     private val target = File(dir, release.apkName)
     private val sha256 = "ab".repeat(32)
@@ -38,58 +39,46 @@ class AppUpdaterTest {
         val withManifestHash = release.copy(expectedSha256 = sha256)
         part.writeText("APK")
         val contacted = mutableListOf<String>()
-        val expected = AppUpdater.fetchExpectedChecksum(withManifestHash.checksumUrl, release.apkName) {
+        val expected = AppUpdater.fetchExpectedChecksum(giteeChecksumUrl, release.apkName) {
             contacted += it.host
             response(it, 503)
         }
 
         assertNull(expected)
-        assertEquals(listOf("github.com", "gitee.com"), contacted)
+        assertEquals(listOf("gitee.com"), contacted)
         assertIs<UpdateState.Failed>(
-            AppUpdater.completeDownload(withManifestHash, DownloadRoute.PROXY, part, target, sha256, expected),
+            AppUpdater.completeDownload(withManifestHash, DownloadRoute.GITEE, part, target, sha256, expected),
         )
         assertFalse(part.exists())
         assertFalse(target.exists())
     }
 
     @Test
-    fun matchingDirectChecksumAllowsDirectAndProxiedApkDownloads() {
-        for (route in listOf(DownloadRoute.DIRECT, DownloadRoute.PROXY)) {
-            part.writeText("APK")
-            val contacted = mutableListOf<String>()
-            val expected = AppUpdater.fetchExpectedChecksum(release.checksumUrl, release.apkName) {
-                contacted += it.host
-                if (it.host == "github.com") {
-                    response(it, 302, location = "https://release-assets.githubusercontent.com/checksums.txt")
-                } else {
-                    response(it, 200, body = "$sha256  ${release.apkName}")
-                }
-            }
-
-            val ready = assertIs<UpdateState.ReadyToInstall>(
-                AppUpdater.completeDownload(release, route, part, target, sha256, expected),
-            )
-            assertEquals(listOf("github.com", "release-assets.githubusercontent.com"), contacted)
-            assertEquals(route, ready.route)
-            assertTrue(ready.verifiedSha256)
-            assertEquals("APK", target.readText())
-            assertFalse(part.exists())
+    fun matchingGiteeChecksumAllowsInstallation() {
+        part.writeText("APK")
+        val contacted = mutableListOf<String>()
+        val expected = AppUpdater.fetchExpectedChecksum(giteeChecksumUrl, release.apkName) {
+            contacted += it.host
+            response(it, 200, body = "$sha256  ${release.apkName}")
         }
+        val ready = assertIs<UpdateState.ReadyToInstall>(
+            AppUpdater.completeDownload(release, DownloadRoute.GITEE, part, target, sha256, expected),
+        )
+        assertEquals(listOf("gitee.com"), contacted)
+        assertTrue(ready.verifiedSha256)
+        assertEquals("APK", target.readText())
+        assertFalse(part.exists())
     }
 
     @Test
-    fun checksumRedirectToProxyIsRejectedAndGiteeCanProvideChecksum() {
+    fun checksumRedirectToProxyIsRejectedBeforeConnecting() {
         val contacted = mutableListOf<String>()
-        val expected = AppUpdater.fetchExpectedChecksum(release.checksumUrl, release.apkName) {
+        val expected = AppUpdater.fetchExpectedChecksum(giteeChecksumUrl, release.apkName) {
             contacted += it.host
-            if (it.host == "github.com") {
-                response(it, 302, location = "https://ghfast.top/checksums.txt")
-            } else {
-                response(it, 200, body = "$sha256  ${release.apkName}")
-            }
+            response(it, 302, location = "https://ghfast.top/checksums.txt")
         }
-        assertEquals(listOf("github.com", "gitee.com"), contacted)
-        assertEquals(sha256, expected)
+        assertEquals(listOf("gitee.com"), contacted)
+        assertNull(expected)
     }
 
     @Test

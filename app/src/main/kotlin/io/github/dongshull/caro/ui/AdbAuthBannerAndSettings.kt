@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,7 +38,7 @@ import java.util.Locale
 internal fun AdbAuthWaitingBanner(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
-    val snap by app.localAdbManager.authSnapshot.collectAsState()
+    val snap by app.localAdbManager.authSnapshot.collectAsStateWithLifecycle()
     var prevState by remember { mutableStateOf(snap.state) }
 
     LaunchedEffect(snap.state) {
@@ -107,13 +107,25 @@ internal fun AdbAuthWaitingBanner(modifier: Modifier = Modifier) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AdbAuthAndSentinelSettingsSection() {
+    val showAuth = settingsMatch(
+        SettingsItemSpec.ADB_AUTH,
+        stringResource(R.string.adb_section_title),
+        "ADB 授权 配对 重配钥匙 心跳 保活",
+    )
+    val showSentinel = settingsMatch(
+        SettingsItemSpec.ADB_SENTINEL,
+        stringResource(R.string.adb_sentinel_title),
+        "哨兵 蓝牙 后台 保活 ADB",
+    )
+    if (!showAuth && !showSentinel) return
+
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
-    val auth by app.localAdbManager.authSnapshot.collectAsState()
-    val sentinel by app.localAdbManager.sentinelStatus.collectAsState()
+    val auth by app.localAdbManager.authSnapshot.collectAsStateWithLifecycle()
+    val sentinel by app.localAdbManager.sentinelStatus.collectAsStateWithLifecycle()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
-    LaunchedEffect(Unit) {
+    if (LocalSettingsQuery.current.isBlank()) LaunchedEffect(Unit) {
         app.localAdbManager.refreshSentinelStatus()
     }
 
@@ -148,7 +160,7 @@ internal fun AdbAuthAndSentinelSettingsSection() {
 
     var confirmApprovedRekey by remember { mutableStateOf(false) }
 
-    if (settingsMatch(stringResource(R.string.adb_section_title), "ADB 授权 配对 重配钥匙 心跳 保活")) {
+    if (showAuth) {
         IconGroupRow(iconSpec = SettingsItemSpec.ADB_AUTH, spacing = 8.dp) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -250,7 +262,7 @@ internal fun AdbAuthAndSentinelSettingsSection() {
         stringResource(R.string.adb_sentinel_not_injected)
     }
 
-    if (settingsMatch(stringResource(R.string.adb_sentinel_title), "哨兵 蓝牙 后台 保活 ADB")) {
+    if (showSentinel) {
         IconGroupRow(iconSpec = SettingsItemSpec.ADB_SENTINEL, spacing = 8.dp) {
             Row(
                 Modifier.fillMaxWidth(),

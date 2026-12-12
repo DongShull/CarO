@@ -2,6 +2,7 @@ package io.github.dongshull.caro.platform.net
 
 import io.github.dongshull.caro.core.common.MalformedMessageException
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -34,6 +35,9 @@ interface NtbPort {
 interface NtbPortError {
     /** 上一次读失败的原因；没有失败时为 null。 */
     val lastError: String?
+
+    /** 出向 NTB 已经部分写入且无法补齐，必须重建链路。 */
+    val outputBroken: Boolean get() = false
 
     /** 把 USB 接口重新抢回来；返回 true 表示抢回成功。 */
     fun reclaim(): Boolean = false
@@ -218,10 +222,11 @@ class NcmDataPath(
      * 在搬运线程上调时不等它自己。返回全部线程是否都已退出。
      */
     fun stop(): Boolean {
-        running.set(false)
-        runCatching { tunnel.wakeup() }
-        rxPending.offer(rxEndSentinel)
-        rxFree.offer(rxEndSentinel)
+        if (running.getAndSet(false)) {
+            runCatching { tunnel.wakeup() }
+            rxPending.offer(rxEndSentinel)
+            rxFree.offer(rxEndSentinel)
+        }
         val deadline = System.nanoTime() + timing.joinTimeoutMs * 1_000_000
         var allStopped = true
         for (thread in listOf(receiver, deliverer, transmitter)) {
@@ -277,6 +282,10 @@ class NcmDataPath(
                     return
                 }
                 val n = port.receive(slot.buffer, timing.receiveTimeoutMs)
+                if (!running.get()) {
+                    rxFree.offer(slot)
+                    return
+                }
                 if (n < 0) {
                     rxFree.offer(slot)
                     if (usbReceiveErrors.incrementAndGet() == 1L) {
@@ -302,7 +311,9 @@ class NcmDataPath(
                     continue
                 }
                 slot.length = n
-                rxPending.put(slot)
+                while (running.get()) {
+                    if (rxPending.offer(slot, RX_HANDOFF_WAIT_MS, TimeUnit.MILLISECONDS)) break
+                }
             }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -341,6 +352,7 @@ class NcmDataPath(
                 }
             }
         }
+        val scratch = Ntb16.ParseScratch()
         val sink = Ntb16.DatagramSink { frame, offset, length -> handleFrame(frame, offset, length, output) }
         try {
             while (running.get()) {
@@ -353,7 +365,7 @@ class NcmDataPath(
                 try {
                     if (ntbFromPhone.incrementAndGet() == 1L) milestone(Milestone.FIRST_NTB_FROM_PHONE, "$n 字节")
                     bytesFromPhone.addAndGet(n.toLong())
-                    if (Ntb16.parse(slot.buffer, 0, n, sink) > 0) {
+                    if (Ntb16.parse(slot.buffer, 0, n, scratch, sink) > 0) {
                         lastValidReceiveNs.set(System.nanoTime())
                     }
                 } catch (e: MalformedMessageException) {
@@ -529,7 +541,10 @@ class NcmDataPath(
             )
             port.send(buffer, block, timing.sendTimeoutMs)
         }
-        if (!sent) usbSendFailures.incrementAndGet()
+        if (!sent) {
+            usbSendFailures.incrementAndGet()
+            if ((port as? NtbPortError)?.outputBroken == true) linkDown(LinkDown.USB_LINK_LOST)
+        }
         return sent
     }
 
@@ -546,7 +561,10 @@ class NcmDataPath(
             Ntb16.frameInPlace(buffer, layout, frameLength, sequence.getAndIncrement(), port.zlpPacketSize)
             port.send(buffer, block, timing.sendTimeoutMs)
         }
-        if (!sent) usbSendFailures.incrementAndGet()
+        if (!sent) {
+            usbSendFailures.incrementAndGet()
+            if ((port as? NtbPortError)?.outputBroken == true) linkDown(LinkDown.USB_LINK_LOST)
+        }
         return sent
     }
 
@@ -586,6 +604,7 @@ class NcmDataPath(
         private const val MAX_REPLY_FRAME = Ethernet.HEADER_LENGTH + Arp.LENGTH
         private const val MAX_RECLAIM_ATTEMPTS = 3
         private const val RX_POOL_SIZE = 4
+        private const val RX_HANDOFF_WAIT_MS = 20L
         private const val MAX_TX_BATCH = 8
         private const val MIN_BATCH_BLOCK_BYTES = 2048
         private const val MIN_COALESCE_PACKET_ROOM = 1500

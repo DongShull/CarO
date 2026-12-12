@@ -20,7 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -221,9 +221,9 @@ internal fun ProjectionRecoverySetting(state: WirelessSettingsState) {
 internal fun BluetoothSilentSettingDetails(state: WirelessSettingsState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val a11yConnected by CaroWheelKeyService.connected.collectAsState()
+    val a11yConnected by CaroWheelKeyService.connected.collectAsStateWithLifecycle()
     var bindState by remember(context, a11yConnected) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
-    DisposableEffect(context) {
+    if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
         var pollJob: kotlinx.coroutines.Job? = null
         val observer = LifecycleEventObserver { _, event ->
@@ -284,14 +284,14 @@ internal fun UnifiedProtocolModeSetting(
     onModeChange: (String) -> Unit,
 ) {
     val app = LocalContext.current.applicationContext as? CaroApp ?: return
-    val extensions by app.projectionRegistry.extensions.collectAsState()
+    val extensions by app.projectionRegistry.extensions.collectAsStateWithLifecycle()
     if (extensions.none { it.enabled && it.protocol.id == AppSettings.PROTOCOL_MODE_CARPLAY }) return
 
     val title = stringResource(R.string.settings_protocol_mode_title)
     val auto = stringResource(R.string.settings_protocol_mode_auto)
     val hiCar = stringResource(R.string.settings_protocol_mode_hicar)
     val carPlay = stringResource(R.string.settings_protocol_mode_carplay)
-    if (!settingsMatch(title, auto, hiCar, carPlay, "切换 协议")) return
+    if (!settingsMatch(SettingsItemSpec.PROTOCOL_MODE, title, auto, hiCar, carPlay, "切换 协议")) return
 
     val options = listOf(
         AppSettings.PROTOCOL_MODE_AUTO to auto,
@@ -386,22 +386,19 @@ internal fun UnifiedWifiBandSetting(settings: AppSettings) {
 @Composable
 internal fun WirelessModeSetting(state: WirelessSettingsState) {
     if (!WirelessPreferences.wifiDirectSupported) return
-    val detailSearchResources = buildList {
-        if (state.wifiDirect || state.carHotspot) {
-            add(R.string.settings_scan_pause)
-            add(R.string.settings_scan_pause_summary)
-            add(R.string.settings_scan_pause_hint)
-        }
-        if (state.carHotspot) {
-            add(R.string.settings_car_hotspot_name)
-            add(R.string.settings_car_hotspot_password)
-            add(R.string.settings_car_hotspot_band)
-            add(R.string.settings_car_hotspot_band_summary)
-            add(R.string.settings_car_hotspot_auto)
-            add(R.string.settings_car_hotspot_auto_summary)
-            add(R.string.settings_car_hotspot_auto_hint)
-        }
-    }
+    // 搜索词与当前无线模式解耦：切在任意模式时，搜「车机热点」「热点密码」「暂停扫描」等子项都能命中本卡片。
+    val detailSearchResources = listOf(
+        R.string.settings_scan_pause,
+        R.string.settings_scan_pause_summary,
+        R.string.settings_scan_pause_hint,
+        R.string.settings_car_hotspot_name,
+        R.string.settings_car_hotspot_password,
+        R.string.settings_car_hotspot_band,
+        R.string.settings_car_hotspot_band_summary,
+        R.string.settings_car_hotspot_auto,
+        R.string.settings_car_hotspot_auto_summary,
+        R.string.settings_car_hotspot_auto_hint,
+    )
     val detailSearchTerms = detailSearchResources.map { stringResource(it) }
     CardChoiceRow(
         title = stringResource(R.string.settings_wireless_mode),
@@ -451,7 +448,7 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val syncTick by AdbDeviceAutoReader.hotspotSyncTick.collectAsState()
+    val syncTick by AdbDeviceAutoReader.hotspotSyncTick.collectAsStateWithLifecycle()
     var autoReading by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     val hasCredentials = state.carHotspotName.isNotEmpty() && state.carHotspotPassword.isNotEmpty()
@@ -464,7 +461,7 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
         }
     }
     // 切入「车机自带热点」且尚未有完整凭据时，自动在 IO 线程静默尝试读取系统热点配置（不弹窗）。
-    LaunchedEffect(Unit) {
+    if (LocalSettingsQuery.current.isBlank()) LaunchedEffect(Unit) {
         if (state.carHotspotName.isEmpty() || state.carHotspotPassword.isEmpty()) {
             val res = withContext(Dispatchers.IO) {
                 AdbDeviceAutoReader.probeCarHotspotSync(context, "设置页打开车机自带热点", overwriteExisting = true)

@@ -42,6 +42,8 @@ class SpeakerSessionTest {
         val routes = ArrayList<Pair<Int, AudioRoute>>()
         val sessions = ArrayList<String>()
         val formats = ArrayList<Pair<Int, Int>>()
+        val sequences = ArrayList<Int>()
+        val timestamps = ArrayList<Long>()
         var throwOnEvent = false
 
         override fun onAudioEvent(event: AudioEvent) {
@@ -58,6 +60,8 @@ class SpeakerSessionTest {
             routes += packet.bus to packet.route
             sessions += packet.stream.dataSessionId
             formats += packet.stream.sampleRate to packet.stream.channels
+            sequences += packet.sequence
+            timestamps += packet.timestamp
         }
 
         inline fun <reified T : AudioEvent> only(): T = events.filterIsInstance<T>().single()
@@ -93,10 +97,11 @@ class SpeakerSessionTest {
         simple: String = "1",
         extraHeaders: String = "",
         paraAudio: String = "SampleRate=48000;Format=16;ChannelNum=2;Codec=0",
+        serviceType: String = "3",
     ): ByteArray {
         val body = "msdp_trigger_method: $method\r\n"
         return phone.encryptedText(
-            "SET_PARAMETER * DMSDP/1.0\r\ncseq: $cseq\r\nserviceid: speaker1\r\nservicetype: 3\r\n" +
+            "SET_PARAMETER * DMSDP/1.0\r\ncseq: $cseq\r\nserviceid: speaker1\r\nservicetype: $serviceType\r\n" +
                 "datasessionid: $sessionId\r\nsimple: $simple\r\nparaaudio: $paraAudio\r\n" +
                 extraHeaders + "content-length: ${body.length}\r\n\r\n" + body,
         )
@@ -338,25 +343,82 @@ class SpeakerSessionTest {
         val audio = AudioRecorder()
         val session = speakerSession(audio = audio)
         val f = ControlAudioFrames
-        fun sendGroup(sequence: Long) {
-            for (frag in f.fragments(sequence, f.group(f.pcm(1024, 1)), 3)) {
+        fun sendGroup(sequence: Long, timestamp: Long) {
+            for (frag in f.fragments(sequence, f.group(f.pcm(1024, 1), timestamp = timestamp), 3)) {
                 session.feed(DmsdpChannel.CONTROL, phone.encryptedFrame(frag), 2_000)
             }
         }
 
-        sendGroup(1)
+        sendGroup(1, 90_000L)
         session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", paraAudio = "SampleRate=16000;ChannelNum=1"), 2_000)
-        sendGroup(2)
+        sendGroup(2, 180_000L)
         session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", sessionId = "78", cseq = "6",
             paraAudio = "SampleRate=32000;ChannelNum=1"), 2_000)
-        sendGroup(3)
+        sendGroup(3, 270_000L)
         session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", sessionId = "79", cseq = "7",
             paraAudio = "SampleRate=32000;ChannelNum=1"), 2_000)
-        sendGroup(4)
+        sendGroup(4, 360_000L)
 
         assertEquals(listOf(48000 to 2, 16000 to 1, 32000 to 1, 32000 to 1), audio.formats)
         assertEquals(3, audio.events.filterIsInstance<AudioEvent.StreamRouted>().size)
-        assertEquals(1, audio.sessions.toSet().size)
+        assertEquals(listOf("control", "control-2", "control-3", "control-3"), audio.sessions)
+        assertEquals(listOf(1, 2, 3, 4), audio.sequences, "格式变化后序号单调延续不重置")
+        assertEquals(listOf(90_000L, 180_000L, 270_000L, 360_000L), audio.timestamps, "填入组头 90kHz 时间戳")
+        val changes = audio.events.filterIsInstance<AudioEvent.ParametersChanged>()
+        assertEquals(2, changes.size)
+        assertEquals("control" to "control-2", changes[0].previous?.dataSessionId to changes[0].stream.dataSessionId)
+        assertEquals("control-2" to "control-3", changes[1].previous?.dataSessionId to changes[1].stream.dataSessionId)
+    }
+
+    @Test
+    fun controlChannelAudioIsolatesFormatsByServiceAndStream() {
+        val audio = AudioRecorder()
+        val session = speakerSession(audio = audio)
+        val f = ControlAudioFrames
+        session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", sessionId = "1001", cseq = "5", paraAudio = "SampleRate=48000;ChannelNum=2", serviceType = "3"), 1_000)
+        session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", sessionId = "1002", cseq = "6", paraAudio = "SampleRate=16000;ChannelNum=1", serviceType = "3"), 1_100)
+        session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", sessionId = "1003", cseq = "7", paraAudio = "SampleRate=8000;ChannelNum=1", serviceType = "10"), 1_200)
+
+        fun send(stream: Long, service: Int, seq: Long, ts: Long) {
+            for (frag in f.fragments(seq, f.group(f.pcm(256, seq.toInt()), service = service, timestamp = ts), 2, stream = stream, service = service)) {
+                session.feed(DmsdpChannel.CONTROL, phone.encryptedFrame(frag), 2_000)
+            }
+        }
+
+        // 音乐 48k/2ch、导航 16k/1ch（同 service=3 不同 stream）、通话 8k/1ch（service=10）交替送入：互不串格式、不误触发重建。
+        send(1001L, 3, 1, 10_000L)
+        send(1002L, 3, 1, 20_000L)
+        send(0x01020304L, 10, 1, 30_000L)
+        send(1001L, 3, 2, 11_920L)
+        send(1002L, 3, 2, 21_920L)
+        send(0x01020304L, 10, 2, 31_920L)
+
+        assertEquals(
+            listOf(48_000 to 2, 16_000 to 1, 8_000 to 1, 48_000 to 2, 16_000 to 1, 8_000 to 1),
+            audio.formats,
+        )
+        assertEquals(3, audio.sessions.toSet().size, "三路各自独立会话标识：${audio.sessions}")
+        assertTrue(audio.sessions.all { it.startsWith(AudioStreamInfo.CONTROL_SESSION_ID) })
+        assertEquals(listOf(1, 1, 1, 2, 2, 2), audio.sequences)
+        assertEquals(listOf(10_000L, 20_000L, 30_000L, 11_920L, 21_920L, 31_920L), audio.timestamps)
+        assertTrue(audio.events.none { it is AudioEvent.ParametersChanged }, "不同流交替不应误触发格式变更")
+    }
+
+    @Test
+    fun endedConnectedDataSessionClearsControlFormatFallback() {
+        val audio = AudioRecorder()
+        val session = speakerSession(audio = audio)
+        session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", sessionId = "77", cseq = "5", paraAudio = "SampleRate=16000;ChannelNum=1"), 1_000)
+        session.audioListenersReady(40100, 1_050)
+        session.onConnected(DmsdpChannel.AUDIO, 1_100)
+        session.feed(DmsdpChannel.CONTROL, trigger("TEARDOWN", sessionId = "77", cseq = "6"), 1_500)
+
+        val f = ControlAudioFrames
+        for (frag in f.fragments(1, f.group(f.pcm(256, 1), timestamp = 45_000L), 2)) {
+            session.feed(DmsdpChannel.CONTROL, phone.encryptedFrame(frag), 2_000)
+        }
+        assertEquals(listOf(48_000 to 2), audio.formats, "已结束的数据会话格式不应残留在控制连接默认格式中")
+        assertEquals(listOf(45_000L), audio.timestamps)
     }
 
     /** 车机最近发出的那条 SETUP 的原文。 */
@@ -577,6 +639,61 @@ class SpeakerSessionTest {
     }
 
     @Test
+    fun repeatedTriggerWithSameSessionIdAndChangedFormatReplacesStream() {
+        val audio = AudioRecorder()
+        val session = speakerSession(audio = audio)
+        session.phoneDeviceInfo()
+        session.speakerProfile()
+        session.feed(
+            DmsdpChannel.CONTROL,
+            trigger("OPTIONS", sessionId = "77", cseq = "5", paraAudio = "SampleRate=16000;Format=16;ChannelNum=1;Codec=0"),
+            1_000,
+        )
+        session.audioListenersReady(40100, 1_050)
+        session.onConnected(DmsdpChannel.AUDIO, 1_100)
+        val (firstWire, _) = AudioSynthetic.pcmStream(FrameKind.LENGTH32, sealed = false, count = 3)
+        session.feed(DmsdpChannel.AUDIO, firstWire, 0, firstWire.size, 1_200)
+        assertEquals(listOf(16_000 to 1, 16_000 to 1, 16_000 to 1), audio.formats)
+
+        // 同 DataSessionID 留空 ParaAudio 视作重发 SETUP，不拆会话。
+        val blankRetry = session.feed(
+            DmsdpChannel.CONTROL,
+            trigger("OPTIONS", sessionId = "77", cseq = "6", paraAudio = ""),
+            1_500,
+        )
+        assertEquals(2, blankRetry.size)
+        assertTrue(text(blankRetry[1]).startsWith("SETUP"))
+        assertTrue(audio.events.none { it is AudioEvent.Ended })
+
+        // 同 DataSessionID 但格式从 16k/1ch 变成 48k/2ch：拆除旧流并重新开端口协商。
+        val changed = session.feed(
+            DmsdpChannel.CONTROL,
+            trigger("OPTIONS", sessionId = "77", cseq = "7", paraAudio = "SampleRate=48000;Format=16;ChannelNum=2;Codec=0"),
+            2_000,
+        )
+        assertEquals(4, changed.size, "$changed")
+        assertTrue("DataSessionID: 77" in text(changed[0]))
+        assertIs<DmsdpAction.CloseAudioTransport>(changed[1])
+        assertEquals("77", assertIs<DmsdpEvent.AudioSessionTornDown>(changed[2]).dataSessionId)
+        assertIs<DmsdpAction.OpenAudioListeners>(changed[3])
+        val ended = audio.only<AudioEvent.Ended>()
+        assertEquals(AudioEndReason.REPLACED, ended.reason)
+        assertEquals(16_000, ended.stream.sampleRate)
+        assertEquals(1, ended.stream.channels)
+        val requested = audio.events.filterIsInstance<AudioEvent.Requested>()
+        assertEquals(listOf(16_000 to 1, 48_000 to 2), requested.map { it.stream.sampleRate to it.stream.channels })
+
+        session.audioListenersReady(40200, 2_050)
+        session.onConnected(DmsdpChannel.AUDIO, 2_100)
+        val (secondWire, _) = AudioSynthetic.pcmStream(FrameKind.LENGTH32, sealed = false, count = 3)
+        session.feed(DmsdpChannel.AUDIO, secondWire, 0, secondWire.size, 2_200)
+        assertEquals(
+            listOf(16_000 to 1, 16_000 to 1, 16_000 to 1, 48_000 to 2, 48_000 to 2, 48_000 to 2),
+            audio.formats,
+        )
+    }
+
+    @Test
     fun repeatedOptionsOnlyKeepsLatestSetupCSeq() {
         val session = toSetupSent(AudioRecorder())
         var latest = ""
@@ -608,6 +725,48 @@ class SpeakerSessionTest {
     }
 
     @Test
+    fun invalidOrUnsupportedParaAudioIsRejectedWithDiagnosticNote() {
+        val audio = AudioRecorder()
+        val session = speakerSession(audio = audio)
+        val badValues = listOf(
+            "SampleRate=44.1kHz;Format=16;ChannelNum=2",
+            "SampleRate=0;Format=16;ChannelNum=2",
+            "SampleRate=384000;Format=16;ChannelNum=2",
+            "SampleRate=48000;Format=24;ChannelNum=2",
+            "SampleRate=48000;Format=8;ChannelNum=2",
+            "SampleRate=48000;Format=16;ChannelNum=6",
+            "SampleRate=48000;Format=16;ChannelNum=stereo",
+            "SampleRate=48000;Format=16;ChannelNum=2;Codec=aac",
+            "44.1kHz",
+        )
+        badValues.forEachIndexed { index, para ->
+            val out = session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", sessionId = "${70 + index}", cseq = "${10 + index}", paraAudio = para), 0)
+            assertTrue(out.isEmpty(), "非法参数不应回 200 或开端口：$para")
+        }
+        assertTrue(audio.events.none { it is AudioEvent.Requested })
+        val notes = audio.events.filterIsInstance<AudioEvent.Note>().map { it.message }
+        assertEquals(badValues.size, notes.size)
+        assertTrue(notes[0].contains("44.1kHz"), notes[0])
+        assertTrue(notes[3].contains("Format=24"), notes[3])
+        assertTrue(notes[5].contains("ChannelNum=6"), notes[5])
+
+        // 缺失字段（而非非法值）仍按默认 48kHz / 2 声道 / 16 位正常开启。
+        val missing = session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", sessionId = "90", cseq = "30", paraAudio = ""), 100)
+        assertEquals(2, missing.size)
+        val started = audio.only<AudioEvent.Requested>().stream
+        assertEquals(listOf(48_000, 2, 16), listOf(started.sampleRate, started.channels, started.bitsPerSample))
+
+        // 已有活跃会话时，非法新触发不破坏当前会话。
+        val rejectedReplacement = session.feed(
+            DmsdpChannel.CONTROL,
+            trigger("OPTIONS", sessionId = "91", cseq = "31", paraAudio = "SampleRate=44.1kHz"),
+            200,
+        )
+        assertTrue(rejectedReplacement.isEmpty())
+        assertTrue(audio.events.none { it is AudioEvent.Ended })
+    }
+
+    @Test
     fun audioParameterUpdateIsAcknowledged() {
         val session = speakerSession()
         val update = session.feed(
@@ -616,6 +775,56 @@ class SpeakerSessionTest {
             0,
         )
         assertEquals("DMSDP/1.0 200 OK\r\nServiceID: speaker1\r\nServiceType: 3\r\nDataSessionID: 77\r\nCSeq: 11\r\n\r\n", text(update.single()))
+    }
+
+    @Test
+    fun audioParameterUpdateAppliesToActiveStreamAndUpdatesSubsequentPackets() {
+        val audio = AudioRecorder()
+        val session = toSetupSent(audio)
+        session.onConnected(DmsdpChannel.AUDIO, 1_100)
+        val (firstWire, _) = AudioSynthetic.pcmStream(FrameKind.LENGTH32, sealed = false, count = 3, firstSequence = 10)
+        session.feed(DmsdpChannel.AUDIO, firstWire, 0, firstWire.size, 1_200)
+        assertEquals(listOf(48_000 to 2, 48_000 to 2, 48_000 to 2), audio.formats)
+
+        fun sendParam(cseq: String, header: String, sessionHeader: String = "DataSessionID: 77\r\n") = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedText("SET_PARAMETER * DMSDP/1.0\r\nCSeq: $cseq\r\nServiceID: speaker1\r\n${sessionHeader}AudioParameter: $header\r\n\r\n"),
+            1_300,
+        )
+
+        // 只改采样率：沿用当前双声道/16 位，立即通知重建并更新后续包格式。
+        val changed = sendParam("11", "SampleRate=44100")
+        assertEquals("DMSDP/1.0 200 OK\r\nServiceID: speaker1\r\nServiceType: 3\r\nDataSessionID: 77\r\nCSeq: 11\r\n\r\n", text(changed.single()))
+        val event1 = audio.only<AudioEvent.ParametersChanged>()
+        assertEquals(44_100 to 2, event1.stream.sampleRate to event1.stream.channels)
+        assertEquals(48_000 to 2, event1.previous?.sampleRate to event1.previous?.channels)
+
+        val next1 = AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(13, AudioSynthetic.pcm(3 * 1024)))
+        session.feed(DmsdpChannel.AUDIO, next1, 0, next1.size, 1_350)
+        assertEquals(44_100 to 2, audio.formats.last())
+
+        // 相同参数不重复发变更事件。
+        assertTrue(text(sendParam("12", "SampleRate=44100;ChannelNum=2").single()).startsWith("DMSDP/1.0 200 OK"))
+        assertEquals(1, audio.events.count { it is AudioEvent.ParametersChanged })
+
+        // 非法参数回 200 但记 Note 且不覆盖当前格式。
+        assertTrue(text(sendParam("13", "SampleRate=44.1kHz").single()).startsWith("DMSDP/1.0 200 OK"))
+        assertEquals(1, audio.events.count { it is AudioEvent.ParametersChanged })
+        assertTrue(audio.events.any { it is AudioEvent.Note && "44.1kHz" in it.message })
+
+        // 其他 DataSessionID 的设参不影响当前会话。
+        assertTrue(text(sendParam("14", "SampleRate=16000;ChannelNum=1", "DataSessionID: 99\r\n").single()).startsWith("DMSDP/1.0 200 OK"))
+        assertEquals(1, audio.events.count { it is AudioEvent.ParametersChanged })
+
+        // 省略 DataSessionID 时默认作用于当前会话，同时切换采样率和声道。
+        assertTrue(text(sendParam("15", "SampleRate=16000;ChannelNum=1", "").single()).startsWith("DMSDP/1.0 200 OK"))
+        val changes = audio.events.filterIsInstance<AudioEvent.ParametersChanged>()
+        assertEquals(2, changes.size)
+        assertEquals(16_000 to 1, changes.last().stream.sampleRate to changes.last().stream.channels)
+
+        val next2 = AudioSynthetic.frame(FrameKind.LENGTH32, AudioSynthetic.rtp(14, AudioSynthetic.pcm(4 * 1024)))
+        session.feed(DmsdpChannel.AUDIO, next2, 0, next2.size, 1_400)
+        assertEquals(16_000 to 1, audio.formats.last())
     }
 
     @Test

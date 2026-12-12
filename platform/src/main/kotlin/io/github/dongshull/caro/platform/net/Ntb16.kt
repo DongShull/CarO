@@ -184,10 +184,20 @@ object Ntb16 {
      * 先完整校验整块再交出数据报：格式不对时抛 [MalformedMessageException]，此时一个数据报也不会交出。
      * 校验数据报数量、以太帧长度和区间重叠；出向对齐要求不用于接收。
      */
-    fun parse(block: ByteArray, offset: Int, length: Int, sink: DatagramSink): Int {
-        require(offset >= 0 && length >= 0 && offset + length <= block.size) { "范围非法" }
+    fun parse(block: ByteArray, offset: Int, length: Int, sink: DatagramSink): Int =
+        parse(block, offset, length, ParseScratch(), sink)
+
+    /** 每个接收线程复用自己的工作区。 */
+    internal class ParseScratch {
+        val starts = IntArray(MAX_NDP_COUNT + MAX_IN_DATAGRAMS)
+        val ends = IntArray(starts.size)
+        val frames = IntArray(MAX_IN_DATAGRAMS)
+    }
+
+    internal fun parse(block: ByteArray, offset: Int, length: Int, scratch: ParseScratch, sink: DatagramSink): Int {
+        require(offset >= 0 && length >= 0 && offset <= block.size - length) { "范围非法" }
         val limit = checkedBlockLimit(block, offset, length)
-        return parseDatagrams(block, offset, limit, sink)
+        return parseDatagrams(block, offset, limit, scratch, sink)
     }
 
     /** 校验 NTH16，返回这块 NTB 的有效长度（相对 [offset]）。 */
@@ -206,10 +216,10 @@ object Ntb16 {
         return blockLength
     }
 
-    private fun parseDatagrams(block: ByteArray, base: Int, limit: Int, sink: DatagramSink): Int {
-        val starts = IntArray(MAX_NDP_COUNT + MAX_IN_DATAGRAMS)
-        val ends = IntArray(starts.size)
-        val frames = IntArray(MAX_IN_DATAGRAMS)
+    private fun parseDatagrams(block: ByteArray, base: Int, limit: Int, scratch: ParseScratch, sink: DatagramSink): Int {
+        val starts = scratch.starts
+        val ends = scratch.ends
+        val frames = scratch.frames
         var ranges = 0
         fun addRange(start: Int, end: Int): Int {
             for (i in 0 until ranges) {

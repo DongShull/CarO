@@ -9,6 +9,7 @@ import java.io.Closeable
 import java.io.IOException
 import java.util.UUID
 import io.github.dongshull.caro.platform.log.Log
+import io.github.dongshull.caro.platform.log.notifyListener
 
 /**
  * 经典蓝牙 RFCOMM 服务端：不加密、不要求认证，带服务记录（SDP 里登记 [uuid]；服务名 [serviceName] 随意，手机不看），
@@ -52,7 +53,9 @@ class RfcommServer(
     }
 
     override fun write(bytes: ByteArray) {
-        if (!writes.offer(bytes)) Log.w("CarO-Rfcomm", "写队列已满，丢弃 ${bytes.size} 字节")
+        if (writes.offer(bytes) || isConnectionClosed()) return
+        closeConnection()
+        notifyListener(TAG) { events.onConnectionError("RFCOMM 无法排队写入 ${bytes.size} 字节") }
     }
 
     override fun closeListener() {
@@ -111,7 +114,7 @@ class RfcommServer(
         }
         val client = try {
             val channel = RfcommChannel.read(opened)
-            if (!isListenerClosed()) events.onListening(channel)
+            if (!isListenerClosed()) notifyListener(TAG) { events.onListening(channel) }
 
             try {
                 opened.accept()
@@ -119,7 +122,7 @@ class RfcommServer(
                 val notify = !isListenerClosed()
                 closeListener()
                 writes.close(drain = false)
-                if (notify) events.onListenFailed("等连接时出错：${describe(e)}")
+                if (notify) notifyListener(TAG) { events.onListenFailed("等连接时出错：${describe(e)}") }
                 return
             }
         } finally {
@@ -136,7 +139,7 @@ class RfcommServer(
             null
         } ?: ""
         daemon("$threadName-write") { writeLoop(client) }
-        if (!isConnectionClosed()) events.onAccepted(address)
+        if (!isConnectionClosed()) notifyListener(TAG) { events.onAccepted(address) }
         readLoop(client)
     }
 
@@ -147,15 +150,17 @@ class RfcommServer(
             while (true) {
                 val n = input.read(buffer)
                 if (n < 0) {
-                    if (!isConnectionClosed()) events.onClosed()
+                    if (!isConnectionClosed()) notifyListener(TAG) { events.onClosed() }
                     return
                 }
-                if (n > 0 && !isConnectionClosed()) events.onData(buffer.copyOf(n))
+                if (n > 0 && !isConnectionClosed()) notifyListener(TAG) { events.onData(buffer.copyOf(n)) }
             }
         } catch (e: IOException) {
             if (isConnectionClosed()) return
             // 对端关闭时安卓的蓝牙 socket 不返回 -1，而是抛出带「read return: -1」的异常。
-            if (e.message?.contains(PEER_CLOSED_TEXT) == true) events.onClosed() else events.onConnectionError("读失败：${describe(e)}")
+            notifyListener(TAG) {
+                if (e.message?.contains(PEER_CLOSED_TEXT) == true) events.onClosed() else events.onConnectionError("读失败：${describe(e)}")
+            }
         } finally {
             closeConnection()
         }
@@ -176,7 +181,7 @@ class RfcommServer(
             val sinceWrite = SystemClock.elapsedRealtime() - lastWriteAt
             if (lastWriteAt != 0L && sinceWrite < LINGER_MS) sleepQuietly(LINGER_MS - sinceWrite)
         } catch (e: IOException) {
-            if (!isConnectionClosed()) events.onConnectionError("写失败：${describe(e)}")
+            if (!isConnectionClosed()) notifyListener(TAG) { events.onConnectionError("写失败：${describe(e)}") }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         } finally {
@@ -190,7 +195,7 @@ class RfcommServer(
 
     private fun failListen(message: String) {
         writes.close(drain = false)
-        if (!isListenerClosed()) events.onListenFailed(message)
+        if (!isListenerClosed()) notifyListener(TAG) { events.onListenFailed(message) }
     }
 
     private fun isListenerClosed() = synchronized(lock) { listenerClosed }
@@ -199,6 +204,7 @@ class RfcommServer(
 
     private companion object {
 
+        private const val TAG = "CarO-RfcommServer"
         /** 关连接时等排着的写发完的上限。 */
         const val FLUSH_LIMIT_MS = 1_500L
 

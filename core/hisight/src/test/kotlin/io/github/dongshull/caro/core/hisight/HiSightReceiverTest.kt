@@ -172,7 +172,7 @@ class HiSightReceiverTest {
         assertTrue(out.filterIsInstance<HiSightOutput.Note>().any { "回控端口" in it.text })
         assertEquals(false, out.filterIsInstance<HiSightOutput.StreamNegotiated>().single().touchInput)
         assertTrue(out.none { it is HiSightOutput.Connect && it.channel == HiSightChannel.REMOTE_CONTROL })
-        assertFailsWith<IllegalStateException> { session().sendInput(HiSightInput.Text("A")) }
+        assertTrue(session().sendInput(HiSightInput.Text("A")).isEmpty())
     }
 
     @Test
@@ -210,7 +210,7 @@ class HiSightReceiverTest {
     }
 
     @Test
-    fun shutdownWaitsForInFlightVideoCallback() {
+    fun shutdownCompletesDuringInFlightVideoCallback() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val shuttingDown = CountDownLatch(1)
@@ -235,7 +235,7 @@ class HiSightReceiverTest {
         }
         try {
             assertTrue(shuttingDown.await(5, TimeUnit.SECONDS))
-            assertTrue(!ended.await(100, TimeUnit.MILLISECONDS))
+            assertTrue(ended.await(5, TimeUnit.SECONDS))
         } finally {
             release.countDown()
             feeder.join(5000)
@@ -523,7 +523,7 @@ class HiSightReceiverTest {
         assertEquals(listOf(HiSightOutput.PlayAccepted), s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 4\r\n\r\n")))
 
         repeat(19) { index ->
-            phone.read(s.requestBitrate(5_000_000 + index * 100_000, 2000L + index))
+            phone.read(s.requestBitrate(5_000_000 + index * 100_000, 2000L + index * 250L))
         }
         for (cseq in 8..23) {
             assertTrue(s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: $cseq\r\n\r\n")).isEmpty())

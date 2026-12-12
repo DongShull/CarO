@@ -216,17 +216,32 @@ internal class MicSession(
             note(null, "手机要求非 simple 的麦克风流程（Simple=${simple?.take(8)}），没有实现，没有应答")
             return
         }
-        val parameters = parse(sessionId, message.header(PARA_AUDIO)) ?: return
-        reply(sessionId, cseq)
         val active = current
-        if (active != null && active.parameters.dataSessionId == sessionId) {
-            if (active.state == State.NEGOTIATING && pendingOptionsCSeq == null) {
-                note(active.parameters, "手机重复触发同一个麦克风会话，已回 200，重发能力协商")
-                sendOptions(active)
-            } else {
-                note(active.parameters, "手机重复触发同一个麦克风会话，已回 200")
+        val sameSession = active != null && active.parameters.dataSessionId == sessionId
+        val rawPara = message.header(PARA_AUDIO)
+        val parameters = if (sameSession && rawPara.isNullOrBlank()) {
+            active!!.parameters
+        } else {
+            parse(sessionId, rawPara) ?: return
+        }
+        reply(sessionId, cseq)
+        if (sameSession) {
+            val currentParams = active!!.parameters
+            if (parameters.sameFormat(currentParams)) {
+                if (active.state == State.NEGOTIATING && pendingOptionsCSeq == null) {
+                    note(currentParams, "手机重复触发同一个麦克风会话，已回 200，重发能力协商")
+                    sendOptions(active)
+                } else {
+                    note(currentParams, "手机重复触发同一个麦克风会话，已回 200")
+                }
+                return
             }
-            return
+            note(
+                currentParams,
+                "手机重复触发同一个麦克风会话 $sessionId 但格式变化" +
+                    "（${currentParams.sampleRate}Hz/${currentParams.channels}声道/${currentParams.codec.label} → " +
+                    "${parameters.sampleRate}Hz/${parameters.channels}声道/${parameters.codec.label}），替换会话并重新协商",
+            )
         }
         if (active != null) end(active, MicEndReason.REPLACED)
         val stream = Stream(parameters)
@@ -528,18 +543,14 @@ internal class MicSession(
         /**
          * `SampleRate=..;Format=..;ChannelNum=..;Codec=..`（分号或逗号分隔、名字不分大小写）。缺采样率按 48000、
          * 缺声道按 2、缺位深按 16；缺编码号时照手机的规则推断（比特率不超过 520000 用 PCM，否则 AAC）。
-         * 只支持 16 位、1～2 声道、8000～48000Hz，其他返回 null。
+         * 出现但非法或超出支持范围（16 位、1～2 声道、8000～48000Hz）时返回 null，不静默回退默认值。
          */
         fun parseParameters(sessionId: String, text: String): MicParameters? {
-            val values = HashMap<String, String>()
-            for (part in text.split(';', ',')) {
-                val eq = part.indexOf('=')
-                if (eq > 0) values[part.substring(0, eq).trim().lowercase()] = part.substring(eq + 1).trim()
-            }
+            val values = parseAudioParameterFields(text) { return null }
             fun number(name: String): Int? = values[name]?.takeIf { it.length in 1..6 && isAsciiDecimal(it) }?.toInt()
-            val sampleRate = number("samplerate") ?: DEFAULT_SAMPLE_RATE
-            val channels = number("channelnum") ?: DEFAULT_CHANNELS
-            val bits = number("format") ?: DEFAULT_BITS
+            val sampleRate = if ("samplerate" in values) number("samplerate") ?: return null else DEFAULT_SAMPLE_RATE
+            val channels = if ("channelnum" in values) number("channelnum") ?: return null else DEFAULT_CHANNELS
+            val bits = if ("format" in values) number("format") ?: return null else DEFAULT_BITS
             if (sampleRate !in 8_000..48_000 || channels !in 1..2 || bits != DEFAULT_BITS) return null
             val codec = if (values.containsKey("codec")) {
                 MicCodec.fromPara(number("codec") ?: return null) ?: return null

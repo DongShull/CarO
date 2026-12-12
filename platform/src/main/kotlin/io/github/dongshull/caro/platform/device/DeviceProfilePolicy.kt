@@ -2,17 +2,7 @@ package io.github.dongshull.caro.platform.device
 
 import java.util.Locale
 
-/**
- * 车机硬件采样与性能判档纯 JVM 规则层（0.3.53 实测能力校准升级版）：
- * 1. **手动档位覆盖最高优先**：用户在设置页显式指定「高/中/低」档时无条件尊重选择；
- * 2. **内存硬底线与低配白名单安全兜底**：<2GB 内存或明确低配芯片（RK3228/全志 A33 等）强制 LOW 档（720p30/4Mbps）；
- * 3. **中配白名单仅作初始保守默认，实测硬件/投屏校准可自动升档**：
- *    - 命中 `MID_CHIPS`（如 `trinket` / `sm6115` 骁龙 662）后，绝不盲目锁死 30fps；
- *    - 结合 `MediaCodec` 真实 1080p@60 硬解探测、内存/刷新率/GPU/启发式评分硬件证据，以及投屏实测遥测自校准：
- *      达标自动校准升档 `HIGH`；未升档时只要硬解支持 1080p@60 且未被实测降级，MID 档亦允许 60fps（配合丢帧动态降码率）；
- * 4. **芯片中文易读命名**：将高通/联发科/瑞芯微/展锐/麒麟常见车机代号转为中英对照名称，供日志与首页硬件卡展示；
- * 5. **GPU 动效门控与隐私脱敏**：Adreno 5xx 以下或入门级 Mali GPU 自动关闭重动效；蓝牙 MAC 默认中段打码。
- */
+/** 根据解码基准及投屏实测定档，硬件标识仅用于展示。 */
 object DeviceProfilePolicy {
     const val ONE_GIB_BYTES = 1024L * 1024L * 1024L
     const val LOW_RAM_THRESHOLD_BYTES = 2L * ONE_GIB_BYTES
@@ -57,14 +47,14 @@ object DeviceProfilePolicy {
         val hardware1080pMaxFps: Int = 0,
         /** 真实投屏会话统计写入的实测校准标记。 */
         val runtimeCalibration: RuntimeCalibration = RuntimeCalibration.NONE,
+        val benchmarkTier: PerformanceTier? = null,
     )
 
     enum class ClassificationSource(val label: String) {
-        WHITELIST("芯片白名单"),
-        HARDWARE_CALIBRATED("实测硬件校准"),
+        CONSERVATIVE_DEFAULT("基准测量前的保守档"),
+        DECODE_BENCHMARK("解码基准"),
         RUNTIME_CALIBRATED("投屏实测校准"),
         MANUAL_OVERRIDE("手动档位覆盖"),
-        HEURISTIC("启发式评分"),
         RAM_FLOOR_CAP("内存底线降档"),
     }
 
@@ -72,36 +62,10 @@ object DeviceProfilePolicy {
         val tier: PerformanceTier,
         val source: ClassificationSource,
         val score: Int,
-        val matchedChip: String? = null,
         val disableHeavyGpuEffects: Boolean = false,
         /** 是否允许协商 60fps（LOW 档、硬解明确上限 <55fps 或投屏实测过载降级时为 false）。 */
         val allow60Fps: Boolean = tier != PerformanceTier.LOW,
         val reason: String,
-    )
-
-    private val HIGH_CHIPS = listOf(
-        "fvp", "sdm660", "sdm670", "sdm710", "sdm845",
-        "sm6125", "sm6150", "sm6225", "sm6350", "sm7125", "sm7325",
-        "sm8150", "sm8250", "sm8350", "sm8450", "sm8550",
-        "sa8155", "sa8195", "sa8255", "sa8295",
-        "qcm6125", "qcm6490", "qcs6125", "qcs8250",
-        "msmnile", "kona", "lahaina", "taro", "kalama",
-        "mt8675", "mt8678", "dimensity", "kirin990", "kirin9000", "rk3588",
-    )
-
-    private val MID_CHIPS = listOf(
-        "msm8953", "msm8996", "sdm450", "sdm625", "sdm632", "sdm636",
-        "sm4250", "sm6115", "bengal", "trinket",
-        "mt6765", "mt6771", "mt8666", "mt8667",
-        "rk3399", "rk3566", "rk3568", "uis7862", "ums512", "sc9863",
-    )
-
-    private val LOW_CHIPS = listOf(
-        "rk3228", "rk3229", "rk3128", "rk3126", "rk3188", "rk3326", "rk3328",
-        "a33", "sun8i", "sun50i", "allwinner",
-        "mt8127", "mt8227", "mt6580", "mt6735", "mt6737",
-        "msm8909", "msm8916", "msm8917", "msm8937", "msm8940",
-        "sc7731", "sc9832",
     )
 
     /** 常见车机芯片代号 -> 中文易读名称（按匹配特异性从高到低排列）。 */
@@ -186,192 +150,43 @@ object DeviceProfilePolicy {
         "powervr sgx", "ge8100", "ge8300", "ge8320", "swiftshader", "llvmpipe",
     )
 
-    /** 综合手动覆盖、内存硬底线、芯片参考白名单、实测硬件证据与投屏遥测校准输出最终档位。 */
-    fun classify(
-        sample: HardwareSample,
-        manualOverride: PerformanceTier? = null,
-    ): ClassificationResult {
-        val score = computeHeuristicScore(sample)
+    fun classify(sample: HardwareSample, manualOverride: PerformanceTier? = null): ClassificationResult {
         val weakGpu = isWeakGpu(sample.gpuRenderer)
-        val chipText = listOf(sample.socModel, sample.hardware, sample.board)
-            .filter { it.isNotBlank() }
-            .joinToString(" ")
-            .lowercase(Locale.ROOT)
-        val matchedKnownChip = if (chipText.isNotEmpty()) {
-            LOW_CHIPS.firstOrNull { it in chipText }
-                ?: MID_CHIPS.firstOrNull { it in chipText }
-                ?: HIGH_CHIPS.firstOrNull { it in chipText }
-        } else {
-            null
-        }
-
-        // 0. 用户手动指定档位：最高优先级，跳过白名单/启发式限制。
-        if (manualOverride != null) {
-            return ClassificationResult(
-                tier = manualOverride,
-                source = ClassificationSource.MANUAL_OVERRIDE,
-                score = score,
-                matchedChip = matchedKnownChip,
-                disableHeavyGpuEffects = manualOverride == PerformanceTier.LOW || weakGpu,
-                allow60Fps = manualOverride != PerformanceTier.LOW,
-                reason = "用户手动指定投屏画质档位：${manualOverride.label}（跳过自动压档）",
-            )
-        }
-
-        val ramKnown = sample.totalMemBytes > 0L
-        val ramBelow2G = ramKnown && sample.totalMemBytes < LOW_RAM_THRESHOLD_BYTES
-        val hasMidRam = ramKnown && sample.totalMemBytes >= MID_RAM_THRESHOLD_BYTES
-        val hasHighRam = ramKnown && sample.totalMemBytes >= HIGH_RAM_CALIBRATION_BYTES
-        val runtimeDemoted = sample.runtimeCalibration == RuntimeCalibration.DEMOTED_30FPS
-        val runtimeVerified60 = sample.runtimeCalibration == RuntimeCalibration.VERIFIED_60FPS
-        val codecExplicitlyCaps30 = sample.hardware1080pMaxFps in 1..54 && !sample.hasHardware1080p60Avc
-        val codecAllows60 = sample.hasHardware1080pAvc && !codecExplicitlyCaps30
-
-        // 1. 内存硬底线：<2GB 一律走 LOW，避免白名单误判把低配车机卡死。
-        if (ramBelow2G) {
-            return ClassificationResult(
-                tier = PerformanceTier.LOW,
-                source = ClassificationSource.RAM_FLOOR_CAP,
-                score = score,
-                matchedChip = matchedKnownChip,
-                disableHeavyGpuEffects = true,
-                allow60Fps = false,
-                reason = "总内存不足 2GB（${formatMemoryGb(sample.totalMemBytes)}），触发低配内存硬底线",
-            )
-        }
-
-        // 2. 芯片白名单（LOW 硬兜底；MID 仅作初始保守默认，实测硬件/投屏校准达标即可升档 HIGH）。
-        if (chipText.isNotEmpty()) {
-            LOW_CHIPS.firstOrNull { it in chipText }?.let { hit ->
-                val chipLabel = formatChipLabel(hit)
-                return ClassificationResult(
-                    tier = PerformanceTier.LOW,
-                    source = ClassificationSource.WHITELIST,
-                    score = score,
-                    matchedChip = hit,
-                    disableHeavyGpuEffects = true,
-                    allow60Fps = false,
-                    reason = "命中低配芯片白名单（$chipLabel）",
-                )
-            }
-            MID_CHIPS.firstOrNull { it in chipText }?.let { hit ->
-                val chipLabel = formatChipLabel(hit)
-                if (runtimeDemoted) {
-                    return ClassificationResult(
-                        tier = PerformanceTier.MID,
-                        source = ClassificationSource.RUNTIME_CALIBRATED,
-                        score = score,
-                        matchedChip = hit,
-                        disableHeavyGpuEffects = weakGpu,
-                        allow60Fps = false,
-                        reason = "命中中配参考表（$chipLabel），且实测 60fps 解码持续过载，已校准保护上限 30fps",
-                    )
-                }
-                if (runtimeVerified60 && sample.hasHardware1080pAvc && !weakGpu && hasMidRam) {
-                    return ClassificationResult(
-                        tier = PerformanceTier.HIGH,
-                        source = ClassificationSource.RUNTIME_CALIBRATED,
-                        score = score,
-                        matchedChip = hit,
-                        disableHeavyGpuEffects = false,
-                        allow60Fps = true,
-                        reason = "初始参考中配（$chipLabel），经真实投屏解码实测 60fps 零压力，自动校准升档 HIGH",
-                    )
-                }
-                val refresh60 = sample.refreshRateHz >= 58f
-                val staticHardwarePromotes = sample.hasHardware1080pAvc &&
-                    !weakGpu &&
-                    refresh60 &&
-                    (
-                        (hasHighRam && score >= 80) ||
-                            (sample.hasHardware1080p60Avc && hasMidRam && sample.cpuCores >= 6 && score >= 76)
-                        )
-                if (staticHardwarePromotes) {
-                    val codecTag = if (sample.hasHardware1080p60Avc) "1080p@60硬解" else "1080p硬解"
-                    return ClassificationResult(
-                        tier = PerformanceTier.HIGH,
-                        source = ClassificationSource.HARDWARE_CALIBRATED,
-                        score = score,
-                        matchedChip = hit,
-                        disableHeavyGpuEffects = false,
-                        allow60Fps = true,
-                        reason = "初始参考中配（$chipLabel），实测硬件达标（$codecTag/内存${formatMemoryGb(sample.totalMemBytes)}/${sample.refreshRateHz.toInt()}Hz/评分$score），自动校准升档 HIGH",
-                    )
-                }
-                val midAllow60 = codecAllows60
-                val fpsNote = if (midAllow60) "支持 60fps（丢帧自动降码率）" else "硬解 1080p 上限 ${sample.hardware1080pMaxFps}fps，保守封顶 30fps"
-                return ClassificationResult(
-                    tier = PerformanceTier.MID,
-                    source = ClassificationSource.WHITELIST,
-                    score = score,
-                    matchedChip = hit,
-                    disableHeavyGpuEffects = weakGpu,
-                    allow60Fps = midAllow60,
-                    reason = "命中中配芯片参考表（$chipLabel），$fpsNote",
-                )
-            }
-            HIGH_CHIPS.firstOrNull { it in chipText }?.let { hit ->
-                val chipLabel = formatChipLabel(hit)
-                // 白名单命中 HIGH 但总内存明确小于 3.5 GiB（如 2~3GB 简配版）时保守降为 MID。
-                val cappedTier = if (ramKnown && sample.totalMemBytes < MID_RAM_THRESHOLD_BYTES) {
-                    PerformanceTier.MID
-                } else {
-                    PerformanceTier.HIGH
-                }
-                val allow60 = !runtimeDemoted && (cappedTier == PerformanceTier.HIGH || codecAllows60)
-                val source = when {
-                    runtimeDemoted -> ClassificationSource.RUNTIME_CALIBRATED
-                    cappedTier == PerformanceTier.HIGH -> ClassificationSource.WHITELIST
-                    else -> ClassificationSource.RAM_FLOOR_CAP
-                }
-                val reason = when {
-                    runtimeDemoted -> "芯片 $chipLabel 命中高配表，但投屏实测 60fps 持续过载，已校准保护上限 30fps"
-                    cappedTier == PerformanceTier.HIGH -> "命中高配芯片白名单（$chipLabel）"
-                    else -> "芯片 $chipLabel 命中高配表，但内存为 ${formatMemoryGb(sample.totalMemBytes)}（<3.5GB），保守定档 MID"
-                }
-                return ClassificationResult(
-                    tier = cappedTier,
-                    source = source,
-                    score = score,
-                    matchedChip = hit,
-                    disableHeavyGpuEffects = weakGpu,
-                    allow60Fps = allow60,
-                    reason = reason,
-                )
-            }
-        }
-
-        // 3. 白名单未命中 → 启发式评分兜底（绝不默认 HIGH；结合实测硬件与投屏校准）。
-        val baseTier = when {
-            score < 42 || !sample.hasHardware1080pAvc -> PerformanceTier.LOW
-            score >= 76 && hasMidRam && sample.cpuCores >= 6 -> PerformanceTier.HIGH
+        val score = computeHeuristicScore(sample)
+        val benchmark = sample.benchmarkTier
+        val demoted = sample.runtimeCalibration == RuntimeCalibration.DEMOTED_30FPS
+        val verified = sample.runtimeCalibration == RuntimeCalibration.VERIFIED_60FPS
+        val memoryLimited = sample.totalMemBytes in 1L until LOW_RAM_THRESHOLD_BYTES
+        val canProbe60 = benchmark == PerformanceTier.HIGH && sample.refreshRateHz >= 58f && !demoted && !memoryLimited
+        val tier = manualOverride ?: when {
+            memoryLimited || benchmark == null -> PerformanceTier.LOW
+            benchmark != PerformanceTier.HIGH -> benchmark
+            canProbe60 && verified -> PerformanceTier.HIGH
             else -> PerformanceTier.MID
         }
-        val finalTier = when {
-            baseTier == PerformanceTier.MID && runtimeVerified60 && sample.hasHardware1080pAvc && !weakGpu && hasMidRam ->
-                PerformanceTier.HIGH
-            else -> baseTier
+        val source = when {
+            manualOverride != null -> ClassificationSource.MANUAL_OVERRIDE
+            memoryLimited -> ClassificationSource.RAM_FLOOR_CAP
+            benchmark == null -> ClassificationSource.CONSERVATIVE_DEFAULT
+            demoted || tier == PerformanceTier.HIGH -> ClassificationSource.RUNTIME_CALIBRATED
+            else -> ClassificationSource.DECODE_BENCHMARK
         }
-        val finalSource = when {
-            finalTier != baseTier -> ClassificationSource.RUNTIME_CALIBRATED
-            runtimeDemoted && finalTier != PerformanceTier.LOW -> ClassificationSource.RUNTIME_CALIBRATED
-            else -> ClassificationSource.HEURISTIC
+        val reason = when {
+            manualOverride != null -> "用户手动指定画质档位"
+            memoryLimited -> "内存低于 2GiB，使用保守档"
+            benchmark == null -> "等待解码基准"
+            demoted -> "投屏实测过载，保护上限 30fps"
+            tier == PerformanceTier.HIGH -> "解码基准与 60fps 上屏全链实测达标"
+            canProbe60 -> "解码基准达到 1080p60，使用中档试跑"
+            else -> "采用解码基准档位"
         }
-        val allow60 = finalTier != PerformanceTier.LOW &&
-            !runtimeDemoted &&
-            (finalTier == PerformanceTier.HIGH || codecAllows60)
-        val finalWeakGpu = finalTier == PerformanceTier.LOW || weakGpu
         return ClassificationResult(
-            tier = finalTier,
-            source = finalSource,
+            tier = tier,
+            source = source,
             score = score,
-            disableHeavyGpuEffects = finalWeakGpu,
-            allow60Fps = allow60,
-            reason = when {
-                finalTier != baseTier -> "未命中芯片表，经真实投屏解码实测 60fps 达标，自动校准升档 HIGH（评分=$score）"
-                runtimeDemoted && finalTier != PerformanceTier.LOW -> "启发式定档 ${finalTier.label}（评分=$score），但投屏实测 60fps 过载，已保护上限 30fps"
-                else -> "未命中芯片白名单，按启发式评分=$score（${sample.cpuCores}核/${sample.maxCpuFreqKhz / 1000L}MHz/${formatMemoryGb(sample.totalMemBytes)}/1080p硬解=${sample.hasHardware1080pAvc}）定档 ${finalTier.label}"
-            },
+            disableHeavyGpuEffects = tier == PerformanceTier.LOW || weakGpu,
+            allow60Fps = if (manualOverride != null) manualOverride != PerformanceTier.LOW else canProbe60,
+            reason = reason,
         )
     }
 
@@ -403,17 +218,6 @@ object DeviceProfilePolicy {
         // 超高分屏（>2.5M 像素）但非 8 核时略扣吞吐预算分，防高分低配车机误判 HIGH
         val pixelPenalty = if (pixelCount > 2_500_000L && sample.cpuCores < 8) 8 else 0
         return (coreScore + freqScore + memScore + codecScore - pixelPenalty).coerceIn(0, 100)
-    }
-
-    /** 将单个芯片代号格式化为中英易读名称（例如 `trinket` → `高通骁龙 662 / SM6115（trinket）`）。 */
-    fun formatChipLabel(rawChip: String?): String {
-        val cleaned = rawChip?.trim().orEmpty()
-        if (cleaned.isEmpty()) return "未知"
-        val lower = cleaned.lowercase(Locale.ROOT)
-        SOC_FRIENDLY_NAMES.firstOrNull { (key, _) -> key in lower }?.let { (_, label) ->
-            return label
-        }
-        return cleaned
     }
 
     /**

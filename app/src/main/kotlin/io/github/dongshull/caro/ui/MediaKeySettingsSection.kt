@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +61,7 @@ internal fun MediaKeySettingsSection() {
     var adbEnabling by remember { mutableStateOf(false) }
     var adbNote by remember { mutableStateOf<String?>(null) }
     var adbNoteWarn by remember { mutableStateOf(false) }
-    val serviceConnected by CaroWheelKeyService.connected.collectAsState()
+    val serviceConnected by CaroWheelKeyService.connected.collectAsStateWithLifecycle()
     var bindState by remember(context, serviceConnected) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
 
     val protectedToast = stringResource(R.string.settings_wheel_map_toast_protected)
@@ -71,7 +71,7 @@ internal fun MediaKeySettingsSection() {
     val adbFailText = stringResource(R.string.settings_wheel_service_adb_fail)
     val noA11yPageTip = stringResource(R.string.settings_boot_a11y_manual_tip)
 
-    DisposableEffect(context) {
+    if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
         val pollDelays = longArrayOf(0L, 500L, 1_500L, 3_000L, 6_000L, 10_000L)
         val scheduled = ArrayList<Runnable>()
@@ -91,8 +91,10 @@ internal fun MediaKeySettingsSection() {
             owner?.lifecycle?.removeObserver(observer)
             for (task in scheduled) mainHandler.removeCallbacks(task)
             scheduled.clear()
-            MediaKeys.cancelLearning()
         }
+    }
+    DisposableEffect(Unit) {
+        onDispose { MediaKeys.cancelLearning() }
     }
 
     SettingsGroup(stringResource(R.string.settings_group_keys)) {
@@ -171,8 +173,8 @@ internal fun MediaKeySettingsSection() {
 
         // 可选全局方向盘物理按键无障碍服务（U7：上下结构 + FlowRow 防止窄屏挤压按钮与徽章）。
         if (settingsMatch(
+            SettingsItemSpec.WHEEL_ACCESSIBILITY_SERVICE,
             stringResource(R.string.settings_wheel_service_title),
-            *SettingsItemSpec.WHEEL_ACCESSIBILITY_SERVICE.searchTerms.toTypedArray(),
         )) IconGroupRow(iconSpec = SettingsItemSpec.WHEEL_ACCESSIBILITY_SERVICE, spacing = 8.dp) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -252,6 +254,7 @@ internal fun MediaKeySettingsSection() {
         val customCount = bindings.size
         var confirmResetAll by remember { mutableStateOf(false) }
         if (settingsMatch(
+            SettingsItemSpec.WHEEL_KEY_MAPPING,
             stringResource(R.string.settings_wheel_map_title),
             stringResource(R.string.settings_wheel_map_summary),
             *WheelAction.entries.map { it.title }.toTypedArray(),

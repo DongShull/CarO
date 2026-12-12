@@ -42,6 +42,8 @@ enum class SessionChannel(val label: String) {
 
     /** 麦克风数据 TCP：手机连车机为麦克风 SETUP 开的端口；车机往上写声音。 */
     MIC("麦克风数据连接"),
+    MODEM_SPEAKER("虚拟 Modem 通话下行"),
+    MODEM_MIC("虚拟 Modem 通话上行"),
 }
 
 /** 出事件或出错的那一层。 */
@@ -112,12 +114,18 @@ sealed class SessionAction : SessionOutput {
         val channel: SessionChannel,
         val localHost: String,
         val localPort: Int,
+        val expectedRemoteHost: String? = null,
     ) : SessionAction() {
         override fun toString() = "BindUdp($id, ${channel.name}, $localHost:$localPort)"
     }
 
     /** 经 UDP socket [id] 发一个数据报（已是完整的线上字节）。 */
-    class SendDatagram(override val id: Int, val bytes: ByteArray) : SessionAction() {
+    class SendDatagram(
+        override val id: Int,
+        val bytes: ByteArray,
+        val remoteHost: String? = null,
+        val remotePort: Int = 0,
+    ) : SessionAction() {
         override fun toString() = "SendDatagram($id, ${bytes.size} 字节)"
     }
 }
@@ -264,6 +272,11 @@ sealed class EndReason {
 
     class KeepAliveTimeout(val mode: KeepAliveMode) : EndReason() {
         override fun toString() = "设备会话保活超时（$mode）"
+    }
+
+    /** 投屏协商某一步或首帧超时（对端停止推进或 PLAY 后未出首帧），触发上层恢复。 */
+    class ProjectionTimeout(val stage: String) : EndReason() {
+        override fun toString() = "投屏启动超时（$stage）"
     }
 
     /** 投屏层结束了会话（手机要求结束、视频或回控连接被关等），整个连接随之结束。 */

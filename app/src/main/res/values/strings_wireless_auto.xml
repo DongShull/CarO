@@ -39,21 +39,8 @@
     <string name="settings_wireless_wired_only_note">开着时「自动连接手机」不起作用。</string>
     <string name="settings_wireless_connect_on_bt">自动连接手机</string>
     <string name="settings_wireless_connect_on_bt_hint">手机蓝牙连上车机（上车时一般会自动连）、或打开 CarO 时，自动连用无线连过的手机，不用扫码。手机开着热点时，手机上会问一次要不要关热点。要有悬浮窗权限，比亚迪车机还要放行后台启动（见下面）。新手机先扫码连一次。改完立即生效。</string>
-    <string name="settings_wireless_debug">无线调试（BLE 广播，下次开始等待时生效）</string>
-    <string name="settings_wireless_republish">每隔多久换序列号重新发布</string>
-    <string name="settings_wireless_republish_off">不重发</string>
-    <string name="settings_wireless_republish_seconds">%1$d 秒</string>
-    <string name="settings_wireless_republish_minutes">%1$d 分钟</string>
-    <string name="settings_wireless_republish_hint">手机把序列号变了的广播当成一次新的发现：第一次没连上时，换了序列号它会再处理一次；代价是旁边没配对过的手机每次都会再弹一次「发现车机」。默认 120 秒。</string>
-    <string name="settings_wireless_random">广播里声明「车机用随机地址广播」（默认关）</string>
-    <string name="settings_wireless_random_hint">只在确认车机广播的发送地址不是车机蓝牙地址时试（用别的手机装 BLE 扫描工具对比）；手机看到这个声明以后怎么找车机，没有验证过。</string>
-    <string name="settings_wireless_gatt">同时挂 GATT 服务（默认开）</string>
-    <string name="settings_wireless_gatt_hint">实测的手机回连时不连它；另一类手机系统可能会连上来取车机地址。日志 CarO-Wireless 会记下有没有手机来连、写了多少字节。</string>
 
     <!-- 蓝牙触发静默运行（免开机自启）与模式互斥 -->
-    <string name="settings_wireless_bt_silent_title">蓝牙触发静默运行（免开机自启）</string>
-    <string name="settings_wireless_bt_silent_summary">手机蓝牙连上车机后后台静默认证，就绪后再弹出投屏（与开机自启互斥，开启此项将自动关闭开机自启）</string>
-    <string name="settings_wireless_bt_silent_hint">无需常驻开机自启：本开关与「开机自动打开 CarO」严格互斥（开启本项将自动关闭开机自启）；当你手动打开 CarO 进入前台时，当前会话也会自动让出静默模式，互不冲突。此功能依赖 CarO 方向盘无障碍服务真实绑定运行。</string>
     <string name="settings_wireless_bt_silent_wired_only">「只用数据线连接」开着时蓝牙静默运行不起作用。</string>
     <string name="settings_wireless_bt_silent_ready">前置无障碍服务已真实绑定，蓝牙静默待命就绪。</string>
     <string name="settings_wireless_bt_silent_a11y_disabled">前置依赖未满足：CarO 无障碍服务未开启，蓝牙静默将被拦截。点此直接前往无障碍开关。</string>

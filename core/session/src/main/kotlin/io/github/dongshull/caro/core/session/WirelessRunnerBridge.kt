@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.core.session
 
+import io.github.dongshull.caro.core.hisight.VideoFormatTarget
 import io.github.dongshull.caro.core.dmsdp.audio.CarAudioFocus
 import io.github.dongshull.caro.core.hisight.HiSightInput
 import java.util.ArrayDeque
@@ -67,6 +68,9 @@ class WirelessRunnerBridge(
 
     override fun onConnected(id: Int, nowMillis: Long) = route(session.onConnected(id, nowMillis))
 
+    fun onRfcommConnected(id: Int, channel: Int?, nowMillis: Long) =
+        route(session.onConnected(id, nowMillis, channel))
+
     override fun onData(id: Int, data: ByteArray, offset: Int, length: Int, nowMillis: Long) =
         route(session.onData(id, data, offset, length, nowMillis))
 
@@ -112,9 +116,9 @@ class WirelessRunnerBridge(
     fun requestVideoRecovery(nowMillis: Long): List<SessionOutput> =
         route(session.requestVideoRecovery(nowMillis))
 
-    /** 拥塞/全景共存时的纯码率提示（bit/s，绝不改变分辨率）；在协议线程上调用。 */
-    fun requestVideoBitrate(bitrateBps: Int): List<SessionOutput> =
-        route(session.requestVideoBitrate(bitrateBps))
+    /** 拥塞/全景共存时的视频码率和可选帧率提示；在协议线程上调用。 */
+    fun requestVideoBitrate(bitrateBps: Int, fpsCap: Int? = null, reduceResolution: Boolean = false, targetFormat: VideoFormatTarget? = null): List<SessionOutput> =
+        route(session.requestVideoBitrate(bitrateBps, fpsCap, reduceResolution, targetFormat))
 
     private fun route(outputs: List<WirelessOutput>): List<SessionOutput> {
         if (outputs.isEmpty() && backlog.isEmpty()) return emptyList()

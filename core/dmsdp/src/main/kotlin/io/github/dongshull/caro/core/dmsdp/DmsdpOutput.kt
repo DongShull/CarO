@@ -12,10 +12,10 @@ enum class DmsdpChannel {
     /** 控制连接（手机连车机的控制监听）：DMSDP 文本控制消息和 `$` 设备消息，协商后全程加密。 */
     CONTROL,
 
-    /** 文件分享控制 TCP（车机连手机在管理消息 cmdId 7 里给的端口），不加密。 */
+    /** 文件分享控制 TCP（车机连手机在管理消息 cmdId 7 里给的端口），不加密。仅 `core:dmsdp` 协议层保留，未接入 `core:session`。 */
     FILE_CONTROL,
 
-    /** 文件分享数据 TCP（车机连手机在管理消息 cmdId 8 里给的端口），不加密。 */
+    /** 文件分享数据 TCP（车机连手机在管理消息 cmdId 8 里给的端口），不加密。仅 `core:dmsdp` 协议层保留，未接入 `core:session`。 */
     FILE_DATA,
 
     /** 音频数据 TCP：手机连车机在 SETUP 里给的 `client_port`（`P--1` 的 P，第二个口是 RTCP，写 -1 表示不建）。 */
@@ -66,7 +66,10 @@ sealed class DmsdpAction : DmsdpOutput {
         override fun toString() = "OpenKeepAliveSocket($remotePort)"
     }
 
-    /** 主动连接「手机 IP : [port]」作为 [channel]，连上后调用 [DmsdpSession.onConnected]。 */
+    /**
+     * 主动连接「手机 IP : [port]」作为 [channel]，连上后调用 [DmsdpSession.onConnected]。
+     * 当前仅用于文件分享通道（仅 `core:dmsdp` 协议层保留，未接入 `core:session`，应用运行时不可达）。
+     */
     class Connect(val channel: DmsdpChannel, val port: Int) : DmsdpAction() {
         override fun toString() = "Connect($channel, $port)"
     }
@@ -105,6 +108,10 @@ sealed class DmsdpAction : DmsdpOutput {
     object CloseMicTransport : DmsdpAction() {
         override fun toString() = "CloseMicTransport"
     }
+
+    class BindModemAudio(val uplink: Boolean) : DmsdpAction()
+    class CloseModemAudio(val uplink: Boolean) : DmsdpAction()
+    class SendModemMic(val remotePort: Int, val bytes: ByteArray) : DmsdpAction()
 }
 
 /** 协议事件。toString 不输出设备标识、JSON 正文或文件内容。 */
@@ -272,7 +279,7 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "MediaMetadataUpdated(hasTitle=${!title.isNullOrBlank()}, playing=$playing)"
     }
 
-    // ---------- 文件分享 ----------
+    // ---------- 文件分享（仅 core:dmsdp 协议层保留，当前未接入 core:session 与应用层，运行时不可达）----------
 
     /** 手机确认支持文件分享（管理消息 cmdId 9）。 */
     object FileShareSupported : DmsdpEvent() {

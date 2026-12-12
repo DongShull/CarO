@@ -2,7 +2,7 @@ package io.github.dongshull.caro.ui
 
 import android.widget.Toast
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,7 +32,7 @@ internal fun DiagnosticsSettingsSection() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val appSettings = remember(context) { AppSettings(context) }
-    val archive by SessionLogArchiver.status.collectAsState()
+    val archive by SessionLogArchiver.status.collectAsStateWithLifecycle()
     var allowReporting by remember(appSettings) { mutableStateOf(appSettings.diagnosticsReportingEnabled) }
     var reporting by remember { mutableStateOf(false) }
     var reportResult by remember { mutableStateOf<DiagnosticsReporter.Result?>(null) }

@@ -132,6 +132,32 @@ class MultiDeviceLogicTest {
     }
 
     @Test
+    fun upsertLearnedPhonePreservesProtocolAndThrottlesWithinOneHour() {
+        val base = listOf(huawei.copy(lastConnectedAtMs = 10_000L))
+        // 1 小时内且已有协议：跳过写入，返回原列表，且不覆盖原有 protocolId
+        val withinHour = MultiDeviceLogic.upsertLearnedPhone(
+            profiles = base,
+            protocolId = "carplay",
+            bluetoothAddress = huawei.bluetoothAddress,
+            displayName = "Other Name",
+            nowMs = 10_000L + MultiDeviceLogic.LEARN_TOUCH_MIN_INTERVAL_MS - 1L,
+        )
+        assertEquals(base, withinHour)
+        assertEquals("hicar", withinHour[0].protocolId)
+
+        // 超过 1 小时：更新 lastConnectedAtMs，但仍保留原有 protocolId
+        val afterHour = MultiDeviceLogic.upsertLearnedPhone(
+            profiles = base,
+            protocolId = "carplay",
+            bluetoothAddress = huawei.bluetoothAddress,
+            displayName = "Other Name",
+            nowMs = 10_000L + MultiDeviceLogic.LEARN_TOUCH_MIN_INTERVAL_MS,
+        )
+        assertEquals("hicar", afterHour[0].protocolId)
+        assertEquals(10_000L + MultiDeviceLogic.LEARN_TOUCH_MIN_INTERVAL_MS, afterHour[0].lastConnectedAtMs)
+    }
+
+    @Test
     fun idleWaitNeverLaunchesWhilePreviousProtocolIsStillBusyOrStopping() {
         assertEquals(15_000L, MultiDeviceLogic.MAX_IDLE_WAIT_RETRIES * MultiDeviceLogic.IDLE_POLL_INTERVAL_MS)
         assertEquals(

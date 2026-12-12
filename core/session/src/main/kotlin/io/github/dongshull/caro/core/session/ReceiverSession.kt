@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.core.session
 
+import io.github.dongshull.caro.core.hisight.VideoFormatTarget
 import io.github.dongshull.caro.core.auth.HiCarAuthAction
 import io.github.dongshull.caro.core.common.MalformedMessageException
 import io.github.dongshull.caro.core.dmsdp.DmsdpAction
@@ -118,6 +119,8 @@ class ReceiverSession internal constructor(
     /** 这次音频数据会话走 UDP（数据端口收数据报，不 accept）；收到过第一个数据报。 */
     private var audioUdp = false
     private var audioUdpHeard = false
+    private var modemSpeaker: Endpoint? = null
+    private var modemMic: Endpoint? = null
 
     /** 麦克风数据会话的监听；它接受的连接（手机连进来）是 [Endpoint.accept]。 */
     private var micListener: Endpoint? = null
@@ -150,6 +153,10 @@ class ReceiverSession internal constructor(
     private var hisightPort = 0
     private var hisightEnded = false
     private var playAccepted = false
+    private var hisightStage: String? = null
+    private var hisightStepDeadline: Long? = null
+    private var hisightNegotiationDeadline: Long? = null
+    private var firstFrameDeadline: Long? = null
     private var lastVideoDataAtMillis = 0L
     private var lastHiSightKeepAliveAtMillis = 0L
     private var lastHiSightRecoveryAtMillis = 0L
@@ -189,14 +196,21 @@ class ReceiverSession internal constructor(
             if (ended) return null
             var due = nearby?.takeIf { control?.state == State.OPEN }?.nextTickAtMillis
             due = minDeadline(due, dmsdp?.nextTickAtMillis)
-            if (playAccepted && framesDelivered > 0L && !hisightEnded && hisight != null && hisightControl?.state == State.OPEN) {
-                val silentThresholdDue = lastVideoDataAtMillis + VIDEO_STALL_THRESHOLD_MS
-                val hisightDue = if (consecutiveRecoveryCount < MAX_SILENT_RECOVERIES) {
-                    maxOf(silentThresholdDue, lastHiSightRecoveryAtMillis + VIDEO_RECOVERY_COOLDOWN_MS)
-                } else {
-                    maxOf(silentThresholdDue, lastHiSightKeepAliveAtMillis + HISIGHT_SILENT_KEEPALIVE_INTERVAL_MS)
+            if (!hisightEnded && hisight != null) {
+                due = minDeadline(due, hisightStepDeadline)
+                due = minDeadline(due, hisightNegotiationDeadline)
+                due = minDeadline(due, firstFrameDeadline)
+                if (playAccepted && hisightControl?.state == State.OPEN) {
+                    val silentThresholdDue = lastVideoDataAtMillis + VIDEO_STALL_THRESHOLD_MS
+                    val hisightDue = if (consecutiveRecoveryCount < MAX_SILENT_RECOVERIES) {
+                        maxOf(silentThresholdDue, lastHiSightRecoveryAtMillis + VIDEO_RECOVERY_COOLDOWN_MS)
+                    } else if (framesDelivered > 0L) {
+                        maxOf(silentThresholdDue, lastHiSightKeepAliveAtMillis + HISIGHT_SILENT_KEEPALIVE_INTERVAL_MS)
+                    } else {
+                        null
+                    }
+                    due = minDeadline(due, hisightDue)
                 }
-                due = minDeadline(due, hisightDue)
             }
             return due
         }
@@ -222,7 +236,7 @@ class ReceiverSession internal constructor(
 
     override fun onListening(id: Int, port: Int, nowMillis: Long): List<SessionOutput> = session { out ->
         val ep = endpoints[id] ?: return@session
-        val bound = ep.kind == Kind.LISTENER || (ep.kind == Kind.UDP && ep === audioListener)
+        val bound = ep.kind == Kind.LISTENER || (ep.kind == Kind.UDP && (ep === audioListener || isModem(ep)))
         if (!bound || ep.state != State.OPENING) return@session
         ep.state = State.OPEN
         ep.port = port
@@ -232,12 +246,16 @@ class ReceiverSession internal constructor(
             dmsdpListener -> answerAll(pendingDmsdpRequests, port, out)
             dmsdpControlListener -> {
                 val layer = dmsdp ?: return@session
-                handleDmsdp(call(SessionLayer.DMSDP) { layer.controlListenerReady(port) }, out)
+                handleDmsdp(call(SessionLayer.DMSDP) { layer.controlListenerReady(port) }, out, nowMillis)
             }
             audioListener -> onAudioListening(nowMillis, out)
+            modemMic, modemSpeaker -> {
+                val layer = dmsdp ?: return@session
+                handleDmsdp(layer.modemPortReady(ep === modemMic, port), out, nowMillis)
+            }
             micListener -> {
                 val layer = dmsdp ?: return@session
-                handleDmsdp(call(SessionLayer.DMSDP) { layer.micListenerReady(port) }, out)
+                handleDmsdp(call(SessionLayer.DMSDP) { layer.micListenerReady(port) }, out, nowMillis)
             }
         }
     }
@@ -259,19 +277,19 @@ class ReceiverSession internal constructor(
                 val key = checkNotNull(sessionKey) { "认证成功之前不该开业务 20 监听" }
                 val layer = layers.dmsdp(key, remoteHost, phoneVersion)
                 dmsdp = layer
-                handleDmsdp(call(SessionLayer.DMSDP) { layer.onConnected(DmsdpChannel.SESSION, nowMillis) }, out)
+                handleDmsdp(call(SessionLayer.DMSDP) { layer.onConnected(DmsdpChannel.SESSION, nowMillis) }, out, nowMillis)
             }
             dmsdpControl -> {
                 val layer = checkNotNull(dmsdp)
-                handleDmsdp(call(SessionLayer.DMSDP) { layer.onConnected(DmsdpChannel.CONTROL, nowMillis) }, out)
+                handleDmsdp(call(SessionLayer.DMSDP) { layer.onConnected(DmsdpChannel.CONTROL, nowMillis) }, out, nowMillis)
             }
             audioListener?.accept -> {
                 val layer = checkNotNull(dmsdp)
-                handleDmsdp(call(SessionLayer.DMSDP) { layer.onConnected(DmsdpChannel.AUDIO, nowMillis) }, out)
+                handleDmsdp(call(SessionLayer.DMSDP) { layer.onConnected(DmsdpChannel.AUDIO, nowMillis) }, out, nowMillis)
             }
             micListener?.accept -> {
                 val layer = checkNotNull(dmsdp)
-                handleDmsdp(call(SessionLayer.DMSDP) { layer.onConnected(DmsdpChannel.MIC, nowMillis) }, out)
+                handleDmsdp(call(SessionLayer.DMSDP) { layer.onConnected(DmsdpChannel.MIC, nowMillis) }, out, nowMillis)
             }
         }
     }
@@ -282,17 +300,28 @@ class ReceiverSession internal constructor(
         ep.state = State.OPEN
         val hs = hisight ?: return@session
         when (ep) {
-            hisightControl -> handleHiSight(call(SessionLayer.HISIGHT) { hs.start() }, out)
+            hisightControl -> {
+                armHiSightStep("投屏控制协商", nowMillis)
+                handleHiSight(call(SessionLayer.HISIGHT) { hs.start() }, out, nowMillis)
+            }
             video -> {
-                handleHiSight(call(SessionLayer.HISIGHT) { hs.onVideoConnected() }, out)
+                handleHiSight(call(SessionLayer.HISIGHT) { hs.onVideoConnected() }, out, nowMillis)
                 // 视频连上之后才去连回控，两条都连上后投屏层才发 PLAY。
                 if (!ended && pendingRemotePort != 0) {
                     val port = pendingRemotePort
                     pendingRemotePort = 0
+                    armHiSightStep("连接回控通道", nowMillis)
                     remote = connect(SessionChannel.REMOTE_CONTROL, hisightHost, port, out)
+                } else if (!ended && !playAccepted) {
+                    armHiSightStep("等待投屏 PLAY 应答", nowMillis)
                 }
             }
-            remote -> handleHiSight(call(SessionLayer.HISIGHT) { hs.onRemoteControlConnected() }, out)
+            remote -> {
+                handleHiSight(call(SessionLayer.HISIGHT) { hs.onRemoteControlConnected() }, out, nowMillis)
+                if (!ended && !playAccepted) {
+                    armHiSightStep("等待投屏 PLAY 应答", nowMillis)
+                }
+            }
         }
     }
 
@@ -303,7 +332,7 @@ class ReceiverSession internal constructor(
             when (ep) {
                 control -> {
                     val layer = checkNotNull(nearby)
-                    handleNearby(call(SessionLayer.NEARBY) { layer.feed(data, offset, length) }, out)
+                    handleNearby(call(SessionLayer.NEARBY) { layer.feed(data, offset, length, nowMillis) }, out)
                 }
                 authConn -> {
                     val layer = checkNotNull(auth)
@@ -316,7 +345,12 @@ class ReceiverSession internal constructor(
                 hisightControl -> {
                     val hs = checkNotNull(hisight)
                     val wallClock = config.wallClock()
-                    handleHiSight(call(SessionLayer.HISIGHT) { hs.feedControl(data, offset, length, wallClock) }, out, nowMillis)
+                    val previousProgress = hs.negotiationProgress
+                    val outputs = call(SessionLayer.HISIGHT) { hs.feedControl(data, offset, length, wallClock) }
+                    if (!playAccepted && hs.negotiationProgress != previousProgress) {
+                        armHiSightStep(hisightStage ?: "投屏控制协商", nowMillis)
+                    }
+                    handleHiSight(outputs, out, nowMillis)
                 }
                 video -> feedVideo(data, offset, length, nowMillis, out)
                 remote -> {
@@ -336,14 +370,15 @@ class ReceiverSession internal constructor(
             if (ep.state != State.OPEN) return@session
             val layer = checkNotNull(dmsdp)
             when {
-                ep === keepAlive -> handleDmsdp(call(SessionLayer.DMSDP) { layer.onDatagram(data, offset, length, nowMillis) }, out)
+                ep === modemSpeaker -> handleDmsdp(layer.feedModemSpeaker(data, offset, length), out, nowMillis)
+                ep === keepAlive -> handleDmsdp(call(SessionLayer.DMSDP) { layer.onDatagram(data, offset, length, nowMillis) }, out, nowMillis)
                 ep === audioListener && ep.kind == Kind.UDP -> {
                     // UDP 没有「连上」：第一个数据报到达就当手机开始发了，之后每个数据报是完整的一帧，按到达顺序喂。
                     if (!audioUdpHeard) {
                         audioUdpHeard = true
-                        handleDmsdp(call(SessionLayer.DMSDP) { layer.onConnected(DmsdpChannel.AUDIO, nowMillis) }, out)
+                        handleDmsdp(call(SessionLayer.DMSDP) { layer.onConnected(DmsdpChannel.AUDIO, nowMillis) }, out, nowMillis)
                     }
-                    handleDmsdp(call(SessionLayer.DMSDP) { layer.feed(DmsdpChannel.AUDIO, data, offset, length, nowMillis) }, out)
+                    handleDmsdp(call(SessionLayer.DMSDP) { layer.feed(DmsdpChannel.AUDIO, data, offset, length, nowMillis) }, out, nowMillis)
                 }
             }
         }
@@ -359,13 +394,13 @@ class ReceiverSession internal constructor(
                 if (!authSucceeded) handleAuth(call(SessionLayer.AUTH) { checkNotNull(auth).onConnectionClosed() }, out)
             }
             dmsdpConn -> {
-                handleDmsdp(call(SessionLayer.DMSDP) { checkNotNull(dmsdp).onClosed(DmsdpChannel.SESSION, nowMillis) }, out)
+                handleDmsdp(call(SessionLayer.DMSDP) { checkNotNull(dmsdp).onClosed(DmsdpChannel.SESSION, nowMillis) }, out, nowMillis)
                 if (!ended && dmsdpControlListener == null) {
                     finish(EndReason.PeerClosed(SessionChannel.DMSDP_SESSION, "还没协商出设备控制端口"), out)
                 }
             }
             dmsdpControl -> {
-                handleDmsdp(call(SessionLayer.DMSDP) { checkNotNull(dmsdp).onClosed(DmsdpChannel.CONTROL, nowMillis) }, out)
+                handleDmsdp(call(SessionLayer.DMSDP) { checkNotNull(dmsdp).onClosed(DmsdpChannel.CONTROL, nowMillis) }, out, nowMillis)
                 if (!ended) {
                     if (hisightActive()) {
                         diag(SessionLayer.SESSION, "设备控制连接被手机关闭，投屏继续", out)
@@ -375,14 +410,14 @@ class ReceiverSession internal constructor(
                 }
             }
             hisightControl -> onHiSightControlClosed(out)
-            video -> handleHiSight(call(SessionLayer.HISIGHT) { checkNotNull(hisight).onVideoClosed() }, out)
-            remote -> handleHiSight(call(SessionLayer.HISIGHT) { checkNotNull(hisight).onRemoteControlClosed() }, out)
+            video -> handleHiSight(call(SessionLayer.HISIGHT) { checkNotNull(hisight).onVideoClosed() }, out, nowMillis)
+            remote -> handleHiSight(call(SessionLayer.HISIGHT) { checkNotNull(hisight).onRemoteControlClosed() }, out, nowMillis)
             // 音频连接被手机关掉只影响声音。
             audioListener?.accept ->
-                handleDmsdp(call(SessionLayer.DMSDP) { checkNotNull(dmsdp).onClosed(DmsdpChannel.AUDIO, nowMillis) }, out)
+                handleDmsdp(call(SessionLayer.DMSDP) { checkNotNull(dmsdp).onClosed(DmsdpChannel.AUDIO, nowMillis) }, out, nowMillis)
             // 麦克风连接被手机关掉同样只影响麦克风。
             micListener?.accept ->
-                handleDmsdp(call(SessionLayer.DMSDP) { checkNotNull(dmsdp).onClosed(DmsdpChannel.MIC, nowMillis) }, out)
+                handleDmsdp(call(SessionLayer.DMSDP) { checkNotNull(dmsdp).onClosed(DmsdpChannel.MIC, nowMillis) }, out, nowMillis)
         }
     }
 
@@ -391,6 +426,13 @@ class ReceiverSession internal constructor(
         if (ep.state == State.CLOSED) return@session
         if (isAudio(ep)) {
             onAudioIoError(ep, message, nowMillis, out)
+            return@session
+        }
+        if (isModem(ep)) {
+            val uplink = ep === modemMic
+            closeModem(uplink, out)
+            diag(SessionLayer.DMSDP, "${ep.channel.label}出错：$message", out)
+            dmsdp?.let { handleDmsdp(it.modemPortClosed(uplink), out, nowMillis) }
             return@session
         }
         if (isMic(ep)) {
@@ -414,26 +456,47 @@ class ReceiverSession internal constructor(
             handleNearby(call(SessionLayer.NEARBY) { n.onTick(nowMillis) }, out)
         }
         val d = dmsdp
-        if (!ended && d != null) handleDmsdp(call(SessionLayer.DMSDP) { d.onTick(nowMillis) }, out)
+        if (!ended && d != null) handleDmsdp(call(SessionLayer.DMSDP) { d.onTick(nowMillis) }, out, nowMillis)
         val hs = hisight
-        if (!ended && playAccepted && framesDelivered > 0L && !hisightEnded && hs != null && hisightControl?.state == State.OPEN) {
-            // 仅在首帧已到达且连续静默超过阈值时触发断流恢复/保活；正常有视频流时绝不主动发额外 RTSP 探测。
-            val stalled = nowMillis - lastVideoDataAtMillis >= VIDEO_STALL_THRESHOLD_MS
-            if (stalled) {
-                val canRecover = consecutiveRecoveryCount < MAX_SILENT_RECOVERIES &&
-                    nowMillis - lastHiSightRecoveryAtMillis >= VIDEO_RECOVERY_COOLDOWN_MS
-                if (canRecover) {
-                    consecutiveRecoveryCount++
-                    lastHiSightRecoveryAtMillis = nowMillis
-                    lastHiSightKeepAliveAtMillis = nowMillis
-                    val wallClock = config.wallClock()
-                    handleHiSight(call(SessionLayer.HISIGHT) { hs.requestRecovery(wallClock) }, out, nowMillis)
-                } else if (consecutiveRecoveryCount >= MAX_SILENT_RECOVERIES &&
-                    nowMillis - lastHiSightKeepAliveAtMillis >= HISIGHT_SILENT_KEEPALIVE_INTERVAL_MS
-                ) {
-                    lastHiSightKeepAliveAtMillis = nowMillis
-                    val wallClock = config.wallClock()
-                    handleHiSight(call(SessionLayer.HISIGHT) { hs.keepAlive(wallClock) }, out, nowMillis)
+        if (!ended && !hisightEnded && hs != null) {
+            val stepDue = hisightStepDeadline
+            val totalDue = hisightNegotiationDeadline
+            val firstDue = firstFrameDeadline
+            when {
+                stepDue != null && nowMillis >= stepDue -> {
+                    finish(EndReason.ProjectionTimeout(hisightStage ?: "投屏协商"), out)
+                    return@session
+                }
+                totalDue != null && nowMillis >= totalDue -> {
+                    finish(EndReason.ProjectionTimeout(hisightStage ?: "投屏协商"), out)
+                    return@session
+                }
+                firstDue != null && framesDelivered == 0L && nowMillis >= firstDue -> {
+                    finish(EndReason.ProjectionTimeout("等待首帧"), out)
+                    return@session
+                }
+            }
+            if (playAccepted && hisightControl?.state == State.OPEN) {
+                // 首帧前与出帧后连续静默超过阈值时触发断流恢复；正常有视频流时绝不主动发额外 RTSP 探测。
+                // 首帧前受 firstFrameDeadline 兜底，出帧后重试耗尽则改低频保活（避免静态画面无限重试）。
+                val stalled = nowMillis - lastVideoDataAtMillis >= VIDEO_STALL_THRESHOLD_MS
+                if (stalled) {
+                    val canRecover = consecutiveRecoveryCount < MAX_SILENT_RECOVERIES &&
+                        nowMillis - lastHiSightRecoveryAtMillis >= VIDEO_RECOVERY_COOLDOWN_MS
+                    if (canRecover) {
+                        consecutiveRecoveryCount++
+                        lastHiSightRecoveryAtMillis = nowMillis
+                        lastHiSightKeepAliveAtMillis = nowMillis
+                        val wallClock = config.wallClock()
+                        handleHiSight(call(SessionLayer.HISIGHT) { hs.requestRecovery(wallClock) }, out, nowMillis)
+                    } else if (framesDelivered > 0L &&
+                        consecutiveRecoveryCount >= MAX_SILENT_RECOVERIES &&
+                        nowMillis - lastHiSightKeepAliveAtMillis >= HISIGHT_SILENT_KEEPALIVE_INTERVAL_MS
+                    ) {
+                        lastHiSightKeepAliveAtMillis = nowMillis
+                        val wallClock = config.wallClock()
+                        handleHiSight(call(SessionLayer.HISIGHT) { hs.keepAlive(wallClock) }, out, nowMillis)
+                    }
                 }
             }
         }
@@ -450,18 +513,21 @@ class ReceiverSession internal constructor(
     fun sendInput(input: HiSightInput): List<SessionOutput> {
         if (ended || hisightEnded) return emptyList()
         val hs = hisight ?: return emptyList()
-        val outputs = hs.sendInput(input)
-        if (outputs.isEmpty()) return emptyList()
-        if (outputs.size == 1) {
-            val single = outputs[0]
-            if (single is HiSightOutput.Send) {
-                val ep = hisightEndpoint(single.channel)
-                return if (ep != null && ep.state == State.OPEN) listOf(SessionAction.Write(ep.id, single.bytes)) else emptyList()
+        var invalidInput: RuntimeException? = null
+        val result = session { out ->
+            val outputs = try {
+                call(SessionLayer.HISIGHT) { hs.sendInput(input) }
+            } catch (e: IllegalArgumentException) {
+                invalidInput = e
+                return@session
+            } catch (e: IllegalStateException) {
+                invalidInput = e
+                return@session
             }
+            for (o in outputs) if (o is HiSightOutput.Send) write(hisightEndpoint(o.channel), o.bytes, out)
         }
-        val out = Out()
-        for (o in outputs) if (o is HiSightOutput.Send) write(hisightEndpoint(o.channel), o.bytes, out)
-        return out.list
+        invalidInput?.let { throw it }
+        return result
     }
 
     /**
@@ -471,8 +537,7 @@ class ReceiverSession internal constructor(
     fun sendMicAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<SessionOutput> {
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()
-        val conn = micListener?.accept ?: return emptyList()
-        if (conn.state != State.OPEN) return emptyList()
+        if (micListener?.accept?.state != State.OPEN && modemMic?.state != State.OPEN) return emptyList()
         val out = Out()
         try {
             handleDmsdp(layer.sendMicAudio(data, offset, length, nowMillis), out)
@@ -527,14 +592,14 @@ class ReceiverSession internal constructor(
         }
     }
 
-    /** 拥塞/全景共存时的纯码率提示（bit/s，绝不改变分辨率与帧率）；未进入投屏或控制通道不可用时返回空列表。 */
-    fun requestVideoBitrate(bitrateBps: Int): List<SessionOutput> {
+    /** 拥塞/全景共存时的视频码率和可选帧率提示；未进入投屏或控制通道不可用时返回空列表。 */
+    fun requestVideoBitrate(bitrateBps: Int, fpsCap: Int? = null, reduceResolution: Boolean = false, targetFormat: VideoFormatTarget? = null): List<SessionOutput> {
         if (ended || hisightEnded || !playAccepted || bitrateBps <= 0) return emptyList()
         val hs = hisight ?: return emptyList()
         if (hisightControl?.state != State.OPEN) return emptyList()
         return session { out ->
             val wallClock = config.wallClock()
-            handleHiSight(call(SessionLayer.HISIGHT) { hs.requestBitrate(bitrateBps, wallClock) }, out)
+            handleHiSight(call(SessionLayer.HISIGHT) { hs.requestBitrate(bitrateBps, wallClock, fpsCap, reduceResolution, targetFormat) }, out)
         }
     }
 
@@ -676,10 +741,10 @@ class ReceiverSession internal constructor(
 
     private fun feedDmsdp(channel: DmsdpChannel, data: ByteArray, offset: Int, length: Int, now: Long, out: Out) {
         val layer = checkNotNull(dmsdp)
-        handleDmsdp(call(SessionLayer.DMSDP) { layer.feed(channel, data, offset, length, now) }, out)
+        handleDmsdp(call(SessionLayer.DMSDP) { layer.feed(channel, data, offset, length, now) }, out, now)
     }
 
-    private fun handleDmsdp(outputs: List<DmsdpOutput>, out: Out) {
+    private fun handleDmsdp(outputs: List<DmsdpOutput>, out: Out, nowMillis: Long = 0L) {
         for (o in outputs) {
             if (ended) return
             when (o) {
@@ -694,15 +759,30 @@ class ReceiverSession internal constructor(
                     dmsdpControl = opened.accept
                 }
                 is DmsdpAction.OpenKeepAliveSocket -> openKeepAlive(o.remotePort, out)
-                is DmsdpAction.Connect -> diag(SessionLayer.DMSDP, "文件分享没有启用，忽略连接请求（${o.channel}）", out)
+                // 文件分享仅在 core:dmsdp 协议层保留，ReceiverConfig 固定 fileShare = null，生产路径不可达；此处仅作防御性忽略。
+                is DmsdpAction.Connect -> diag(SessionLayer.DMSDP, "文件分享未在 session 层接通，忽略意外连接请求（${o.channel}）", out)
                 is DmsdpAction.Close -> close(dmsdpEndpoint(o.channel), out)
                 is DmsdpAction.OpenAudioListeners -> openAudioListeners(o.transport == AudioTransport.UDP, out)
                 DmsdpAction.CloseAudioTransport -> closeAudio(out)
                 DmsdpAction.OpenMicListener -> openMicListener(out)
                 DmsdpAction.CloseMicTransport -> closeMic(out)
+                is DmsdpAction.BindModemAudio -> {
+                    closeModem(o.uplink, out)
+                    val channel = if (o.uplink) SessionChannel.MODEM_MIC else SessionChannel.MODEM_SPEAKER
+                    val ep = bindUdp(channel, config.localIp, 0, out, dmsdpControl?.remoteHost)
+                    if (o.uplink) modemMic = ep else modemSpeaker = ep
+                }
+                is DmsdpAction.CloseModemAudio -> closeModem(o.uplink, out)
+                is DmsdpAction.SendModemMic -> {
+                    val mic = modemMic
+                    val phone = dmsdpControl?.remoteHost
+                    if (mic?.state == State.OPEN && phone != null) {
+                        out.add(SessionAction.SendDatagram(mic.id, o.bytes, phone, o.remotePort))
+                    }
+                }
                 is DmsdpEvent.EncryptionEnabled -> out.add(SessionEvent.DeviceSessionReady(o.keepAliveMode))
                 is DmsdpEvent.KeepAliveTimeout -> finish(EndReason.KeepAliveTimeout(o.mode), out)
-                is DmsdpEvent.DisplayPortAnnounced -> beginHiSight(o.port, out)
+                is DmsdpEvent.DisplayPortAnnounced -> beginHiSight(o.port, nowMillis, out)
                 is DmsdpEvent.ServiceStatusChanged -> {
                     diag(SessionLayer.DMSDP, o.toString(), out)
                     if (o.action == SERVICE_ACTION_PAUSE && o.serviceType == SERVICE_TYPE_DISPLAY) {
@@ -729,10 +809,22 @@ class ReceiverSession internal constructor(
         out.add(SessionAction.OpenUdp(udp.id, SessionChannel.KEEPALIVE, config.localIp, phone, remotePort))
     }
 
+    private fun isModem(ep: Endpoint): Boolean = ep === modemMic || ep === modemSpeaker
+
+    private fun closeModem(uplink: Boolean, out: Out) {
+        if (uplink) {
+            close(modemMic, out)
+            modemMic = null
+        } else {
+            close(modemSpeaker, out)
+            modemSpeaker = null
+        }
+    }
+
     private fun dmsdpEndpoint(channel: DmsdpChannel): Endpoint? = when (channel) {
         DmsdpChannel.SESSION -> dmsdpConn
         DmsdpChannel.CONTROL -> dmsdpControl
-        // 文件分享没有启用，不会有这两条连接。
+        // 文件分享未在 session 层接通（ReceiverConfig 固定 fileShare = null），不会建立这两条连接。
         DmsdpChannel.FILE_CONTROL, DmsdpChannel.FILE_DATA -> null
         DmsdpChannel.AUDIO -> audioListener?.accept
         DmsdpChannel.MIC -> micListener?.accept
@@ -838,7 +930,7 @@ class ReceiverSession internal constructor(
      * 手机通告投屏端口：去连业务 20 连接的对端（手机）的这个端口。同一端口重复通告忽略，
      * 换了端口按协议错误结束。
      */
-    private fun beginHiSight(port: Int, out: Out) {
+    private fun beginHiSight(port: Int, nowMillis: Long, out: Out) {
         if (hisight != null) {
             if (port == hisightPort) {
                 diag(SessionLayer.SESSION, "手机重复通告同一个投屏端口，忽略", out)
@@ -852,10 +944,27 @@ class ReceiverSession internal constructor(
         hisightHost = host
         hisightPort = port
         hisight = layers.hisight(key, sinkAdapter)
+        armHiSightStep("连接投屏控制通道", nowMillis)
         // dmsdp 与 hisight 都已拿到自己的副本，这里不再需要。
         wipeKey()
         out.add(SessionEvent.ProjectionRequested(port))
         hisightControl = connect(SessionChannel.HISIGHT_CONTROL, host, port, out)
+    }
+
+    private fun armHiSightStep(stage: String, nowMillis: Long) {
+        hisightStage = stage
+        val stepDue = nowMillis + HISIGHT_STEP_TIMEOUT_MS
+        val totalDue = hisightNegotiationDeadline ?: (nowMillis + HISIGHT_NEGOTIATION_TIMEOUT_MS).also {
+            hisightNegotiationDeadline = it
+        }
+        hisightStepDeadline = minOf(stepDue, totalDue)
+    }
+
+    private fun clearHiSightDeadlines() {
+        hisightStage = null
+        hisightStepDeadline = null
+        hisightNegotiationDeadline = null
+        firstFrameDeadline = null
     }
 
     private fun handleHiSight(outputs: List<HiSightOutput>, out: Out, nowMillis: Long = 0L) {
@@ -864,9 +973,13 @@ class ReceiverSession internal constructor(
             when (o) {
                 is HiSightOutput.Send -> write(hisightEndpoint(o.channel), o.bytes, out)
                 is HiSightOutput.Connect -> when (o.channel) {
-                    HiSightChannel.VIDEO -> if (video == null) video = connect(SessionChannel.VIDEO, hisightHost, o.port, out)
+                    HiSightChannel.VIDEO -> if (video == null) {
+                        armHiSightStep("连接视频通道", nowMillis)
+                        video = connect(SessionChannel.VIDEO, hisightHost, o.port, out)
+                    }
                     HiSightChannel.REMOTE_CONTROL -> if (remote == null) {
                         if (video?.state == State.OPEN) {
+                            armHiSightStep("连接回控通道", nowMillis)
                             remote = connect(SessionChannel.REMOTE_CONTROL, hisightHost, o.port, out)
                         } else {
                             pendingRemotePort = o.port
@@ -881,6 +994,15 @@ class ReceiverSession internal constructor(
                 }
                 HiSightOutput.PlayAccepted -> {
                     playAccepted = true
+                    hisightStepDeadline = null
+                    hisightNegotiationDeadline = null
+                    if (framesDelivered > 0L) {
+                        hisightStage = null
+                        firstFrameDeadline = null
+                    } else {
+                        hisightStage = "等待首帧"
+                        firstFrameDeadline = nowMillis + HISIGHT_FIRST_FRAME_TIMEOUT_MS
+                    }
                     lastVideoDataAtMillis = nowMillis
                     lastHiSightKeepAliveAtMillis = nowMillis
                     lastHiSightRecoveryAtMillis = nowMillis
@@ -895,6 +1017,7 @@ class ReceiverSession internal constructor(
                 is HiSightOutput.Note -> diag(SessionLayer.HISIGHT, o.text, out)
                 is HiSightOutput.Ended -> {
                     hisightEnded = true
+                    clearHiSightDeadlines()
                     finish(EndReason.ProjectionEnded(o.reason), out)
                 }
             }
@@ -913,7 +1036,11 @@ class ReceiverSession internal constructor(
             diag(SessionLayer.HISIGHT, "视频断档：$gap（手机发送端拥塞时会整批丢掉普通帧），从下一帧接上，解码等关键帧", out)
         }
         videoGaps.clear()
-        if (before == 0L && framesDelivered > 0L) out.add(SessionEvent.VideoStarted(videoParameters))
+        if (before == 0L && framesDelivered > 0L) {
+            firstFrameDeadline = null
+            if (playAccepted) hisightStage = null
+            out.add(SessionEvent.VideoStarted(videoParameters))
+        }
     }
 
     /**
@@ -963,7 +1090,7 @@ class ReceiverSession internal constructor(
         for (ep in listOf(
             hisightControl, video, remote,
             audioListener?.accept, audioListener,
-            micListener?.accept, micListener,
+            micListener?.accept, micListener, modemMic, modemSpeaker,
             keepAlive, dmsdpControl, dmsdpControlListener, dmsdpConn, dmsdpListener,
             authConn, authListener,
             control, controlListener,
@@ -971,6 +1098,7 @@ class ReceiverSession internal constructor(
             close(ep, out)
         }
         wipeKey()
+        clearHiSightDeadlines()
         pendingAuthRequests.clear()
         pendingDmsdpRequests.clear()
         out.add(SessionEvent.Ended(reason))
@@ -1024,9 +1152,9 @@ class ReceiverSession internal constructor(
         return listener
     }
 
-    private fun bindUdp(channel: SessionChannel, host: String, port: Int, out: Out): Endpoint {
+    private fun bindUdp(channel: SessionChannel, host: String, port: Int, out: Out, expectedRemoteHost: String? = null): Endpoint {
         val ep = newEndpoint(channel, Kind.UDP)
-        out.add(SessionAction.BindUdp(ep.id, channel, host, port))
+        out.add(SessionAction.BindUdp(ep.id, channel, host, port, expectedRemoteHost))
         return ep
     }
 
@@ -1082,6 +1210,15 @@ class ReceiverSession internal constructor(
 
         /** 单次静默期最多自动重试次数（避免静态画面无限重试；收到任意视频包立即归零）。 */
         const val MAX_SILENT_RECOVERIES = 3
+
+        /** HiSight 启动协商每一步（控制连上、RTSP 协商推进、视频/回控建连、PLAY 应答）的超时（毫秒）。 */
+        const val HISIGHT_STEP_TIMEOUT_MS = 10_000L
+
+        /** HiSight 整个启动协商阶段（从通告投屏端口到 PLAY 被接受）的总超时上限（毫秒），防止无效往复无限续命。 */
+        const val HISIGHT_NEGOTIATION_TIMEOUT_MS = 30_000L
+
+        /** PLAY 被接受后等待第一帧视频到达的硬超时（毫秒）；期间先按恢复间隔发关键帧请求，超时仍无帧则收尾走上层恢复。 */
+        const val HISIGHT_FIRST_FRAME_TIMEOUT_MS = 12_000L
 
         fun describe(e: Throwable): String = e.javaClass.simpleName + (e.message?.let { "：$it" } ?: "")
     }

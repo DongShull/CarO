@@ -2,7 +2,8 @@ package io.github.dongshull.caro.ui
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -34,16 +35,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.State
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -77,8 +78,8 @@ internal fun MultiDeviceTopBarButton(
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as? CaroApp } ?: return
     val coordinator = remember(app) { app.multiDevice }
-    val state by coordinator.state.collectAsState()
-    val extensions by app.projectionRegistry.extensions.collectAsState()
+    val state by coordinator.state.collectAsStateWithLifecycle()
+    val extensions by app.projectionRegistry.extensions.collectAsStateWithLifecycle()
     val hasCarPlay = remember(extensions) {
         extensions.any { it.protocol.id == MultiDeviceLogic.PROTOCOL_CARPLAY && it.enabled }
     }
@@ -96,47 +97,47 @@ internal fun MultiDeviceTopBarButton(
     val isConnected = state.phase == MultiDevicePhase.CONNECTED && state.activeProfile != null
     val highlighted = isTrying || isConnected
 
-    val bgColor by animateColorAsState(
+    val bgColor = uiAnimateColor(
         targetValue = when {
             isTrying -> Palette.Tint
             isConnected -> Palette.PositiveBackground
             else -> Palette.SegmentBackground
         },
-        animationSpec = tween(220),
+        durationMillis = 220,
         label = "md_pill_bg",
     )
-    val borderColor by animateColorAsState(
+    val borderColor = uiAnimateColor(
         targetValue = when {
             isTrying -> Palette.TintBorder
             isConnected -> Palette.PositiveBorder
             else -> Palette.CardBorder
         },
-        animationSpec = tween(220),
+        durationMillis = 220,
         label = "md_pill_border",
     )
-    val dotColor by animateColorAsState(
+    val dotColor = uiAnimateColor(
         targetValue = when {
             isTrying -> Palette.Accent
             isConnected || onlineCount > 0 -> Palette.Positive
             state.enabled -> Palette.Accent
             else -> Palette.Muted
         },
-        animationSpec = tween(220),
+        durationMillis = 220,
         label = "md_pill_dot",
     )
-    val iconColor by animateColorAsState(
+    val iconColor = uiAnimateColor(
         targetValue = when {
             isTrying -> Palette.Accent
             isConnected -> Palette.Positive
             else -> Palette.Text
         },
-        animationSpec = tween(220),
+        durationMillis = 220,
         label = "md_pill_icon",
     )
 
     val animationsEnabled = io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations
-    val pulseScale: Float
-    val pulseAlpha: Float
+    val pulseScale: State<Float>?
+    val pulseAlpha: State<Float>?
     if (isTrying && animationsEnabled) {
         val pulseTransition = rememberInfiniteTransition(label = "md_pulse")
         pulseScale = pulseTransition.animateFloat(
@@ -147,7 +148,7 @@ internal fun MultiDeviceTopBarButton(
                 repeatMode = RepeatMode.Reverse,
             ),
             label = "md_pulse_scale",
-        ).value
+        )
         pulseAlpha = pulseTransition.animateFloat(
             initialValue = 0.45f,
             targetValue = 1.0f,
@@ -156,10 +157,10 @@ internal fun MultiDeviceTopBarButton(
                 repeatMode = RepeatMode.Reverse,
             ),
             label = "md_pulse_alpha",
-        ).value
+        )
     } else {
-        pulseScale = 1f
-        pulseAlpha = 1f
+        pulseScale = null
+        pulseAlpha = null
     }
 
     val activeProfile = state.activeProfile
@@ -202,8 +203,12 @@ internal fun MultiDeviceTopBarButton(
         Box(
             Modifier
                 .size(7.dp)
-                .scale(if (isTrying) pulseScale else 1f)
-                .alpha(if (isTrying) pulseAlpha else 1f)
+                .graphicsLayer {
+                    val scale = pulseScale?.value ?: 1f
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = pulseAlpha?.value ?: 1f
+                }
                 .clip(CircleShape)
                 .background(dotColor),
         )
@@ -216,7 +221,10 @@ internal fun MultiDeviceTopBarButton(
         if (!compactActions || highlighted) {
             AnimatedContent(
                 targetState = dynamicLabel,
-                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                transitionSpec = {
+                    if (animationsEnabled) fadeIn(tween(150)) togetherWith fadeOut(tween(100))
+                    else EnterTransition.None togetherWith ExitTransition.None
+                },
                 label = "md_pill_label",
             ) { text ->
                 Text(
@@ -534,7 +542,7 @@ internal fun HomeMultiDeviceBar(
     val context = LocalContext.current
     val app = remember(context) { context.applicationContext as? CaroApp } ?: return
     val coordinator = remember(app) { app.multiDevice }
-    val state by coordinator.state.collectAsState()
+    val state by coordinator.state.collectAsStateWithLifecycle()
     val showBanner = state.isTrying || (!state.downgradeNote.isNullOrBlank() && state.phase != MultiDevicePhase.IDLE)
     if (!showBanner) return
 

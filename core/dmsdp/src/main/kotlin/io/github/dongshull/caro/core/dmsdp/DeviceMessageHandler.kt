@@ -152,6 +152,15 @@ internal class DeviceMessageHandler(
                 },
             )
         }
+        if (config.virtualModem) {
+            val properties = buildJsonObject {
+                put("2005", "")
+                put("2004", "")
+                put("2003", "")
+            }
+            list += DmsdpConfig.Service(DmsdpConfig.MODEM_MIC_TYPE, DmsdpConfig.MODEM_MIC_ID, properties)
+            list += DmsdpConfig.Service(DmsdpConfig.MODEM_SPEAKER_TYPE, DmsdpConfig.MODEM_SPEAKER_ID, properties)
+        }
         list += config.additionalServices
         return list
     }

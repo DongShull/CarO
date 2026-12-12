@@ -98,13 +98,12 @@ class WirelessPreferences(context: Context) {
     val lastPhone: String? get() = knownPhoneList.lastOrNull()
 
     /** 记下一台连成功的手机，当作最近那台；最多记 [MAX_KNOWN_PHONES] 台，多了丢掉最早的。返回这台手机是不是第一次记下。 */
-    @Synchronized
-    fun rememberPhone(address: String): Boolean {
+    fun rememberPhone(address: String): Boolean = synchronized(prefs) {
         val key = address.trim().uppercase()
         val known = knownPhoneList
         val next = (known - key + key).takeLast(MAX_KNOWN_PHONES)
         prefs.edit { putString(KEY_KNOWN_PHONES, next.joinToString(",")) }
-        return key !in known
+        key !in known
     }
 
     /**

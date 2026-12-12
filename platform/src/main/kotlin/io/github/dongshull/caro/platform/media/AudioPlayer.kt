@@ -5,8 +5,10 @@ import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.media.PlaybackParams
 import android.os.Build
 import android.os.Process
+import io.github.dongshull.caro.platform.log.Log
 import java.io.Closeable
 import java.nio.ByteBuffer
 
@@ -196,16 +198,16 @@ class AudioPlayer(
     /** 当前快放追赶倍率（1.0 = 原速）；高于追赶目标时 >1.0，追平后回 1.0。 */
     @Volatile
     private var catchUp = 1.0
-    private var appliedPlaybackRate = 0
+    private var pitchPreservingCatchUp = usage != AudioUsage.CALL || tuning.maxCatchUpRate > 1.0
     private var lastCatchUpUpdateNanos = 0L
     private var lastCatchUpLogNanos = 0L
     /** 上次观测到的播放头位置及卡住起始时间（解决部分车机快放空时读头停在离尾部几毫秒不动导致导航焦点不放）。 */
     private var lastHead = -1L
     private var headStuckSinceNanos = 0L
 
-    /** 送进解码器、解出来的帧数：差值就是还在解码器里的。 */
-    private var decoderInFrames = 0L
-    private var decoderOutFrames = 0L
+    /** 用时长保存解码积压，ADTS 核心率可与 PCM 输出率不同。 */
+    private var decoderInUs = 0L
+    private var decoderOutUs = 0L
 
     /** 最近一次算出的延迟拆分（播放线程约每 250ms 更新一次）；还没开始放时为 null。 */
     @Volatile
@@ -252,7 +254,18 @@ class AudioPlayer(
     fun queueAac(data: ByteArray, offset: Int, length: Int) {
         check(format.encoding == Encoding.AAC) { "这个播放器不是 AAC 的" }
         if (closed || length <= 0) return
-        queue.offerCopy(data, offset, length, AacConfig.SAMPLES_PER_FRAME)
+        val header = AacConfig.AdtsScratch()
+        val end = offset + length
+        if (!AacConfig.parseAdtsInto(data, offset, length, header)) {
+            queue.offerCopy(data, offset, length, AacConfig.SAMPLES_PER_FRAME)
+            return
+        }
+        var at = offset
+        do {
+            val frames = AacConfig.SAMPLES_PER_FRAME * format.sampleRate / header.sampleRate
+            queue.offerCopy(data, at, header.frameLength, frames.coerceAtLeast(1))
+            at += header.frameLength
+        } while (at < end && AacConfig.parseAdtsInto(data, at, end - at, header))
     }
 
     /**
@@ -260,6 +273,7 @@ class AudioPlayer(
      * 播放线程随即或下一块数据前设到音轨上（音轨重建后也沿用）。
      */
     fun setVolume(volume: Float) {
+        if (!volume.isFinite()) return
         val clamped = volume.coerceIn(0f, 1f)
         if (clamped != requestedVolume) {
             requestedVolume = clamped
@@ -301,12 +315,18 @@ class AudioPlayer(
             // AAC 先把解码器建起来，首包攒够时立即送解，省掉首包才开解码器的几十毫秒冷启动。
             if (format.encoding == Encoding.AAC && !dead) createDecoder(null)
             while (!closed && !dead) {
-                val chunk = queue.take(pollTimeoutMillis())
+                val chunk = takeChunk(pollTimeoutMillis())
                 applyVolume(false)
                 reportDrops()
                 if (chunk == null) {
                     // 正在放时把解码器里晚出来的帧也写进去；放空暂停期间不取，免得提前把音轨拉起来。
-                    if (playing) decoder?.let { drainQuietly(it, 0L) }
+                    val primed = !playing && framesWritten > 0
+                    if (playing || primed) decoder?.let { drainQuietly(it, 0L) }
+                    if (primed && !playing && !closed && !dead) {
+                        track?.takeIf { framesWritten > 0 }?.let { t ->
+                            if (!startTrack(t, 0)) rebuildTrack("AudioTrack.play 预填后启动失败")
+                        }
+                    }
                     checkStarved()
                 } else {
                     try {
@@ -357,9 +377,21 @@ class AudioPlayer(
             trackBuildFailed("系统不支持 ${sampleRate}Hz/$channels 声道的 16 位 PCM（getMinBufferSize=$minimum）")
             return null
         }
-        val requested = tuning.trackBytes(sampleRate, frameBytes, minimum)
+        // 变速时系统要求音轨缓冲大于最低缓冲乘以最高倍率，并对齐到整帧。
+        val speedBuffer = ((minimum * AudioTuning.MAX_CATCH_UP).toLong() / frameBytes + 1) * frameBytes
+        val normalBytes = tuning.trackBytes(sampleRate, frameBytes, minimum)
+        var requested = if (pitchPreservingCatchUp) maxOf(normalBytes, speedBuffer.toInt()) else normalBytes
         val built = try {
-            buildTrackWithBufferReserve(sampleRate, mask, frameBytes, requested)
+            try {
+                buildTrackWithBufferReserve(sampleRate, mask, frameBytes, requested)
+            } catch (e: RuntimeException) {
+                if (requested == normalBytes) throw e
+                requested = normalBytes
+                buildTrackWithBufferReserve(sampleRate, mask, frameBytes, requested).also {
+                    pitchPreservingCatchUp = false
+                    emit(Event.Failed("音轨拒绝保调所需的缓冲，改用原速和小步削峰：${e.message}", fatal = false))
+                }
+            }
         } catch (e: Exception) {
             trackBuildFailed("建不起 AudioTrack：${e.javaClass.simpleName}：${e.message}")
             return null
@@ -370,7 +402,6 @@ class AudioPlayer(
         framesWritten = 0
         playing = false
         catchUp = 1.0
-        appliedPlaybackRate = sampleRate
         lastCatchUpUpdateNanos = 0L
         lastCatchUpLogNanos = 0L
         lastHead = -1L
@@ -415,15 +446,31 @@ class AudioPlayer(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && usage in RESIZABLE_USAGES) {
             val initialFrames = (requested + frameBytes - 1) / frameBytes
             val capacity = initialFrames + AudioTuning.framesFor(sampleRate, 80)
-            val reserved = runCatching { build(capacity * frameBytes) }.getOrNull()
+            val reserved = try {
+                build(capacity * frameBytes)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "音轨扩容预留建轨失败（${capacity * frameBytes}B），回退常规建轨：${e.javaClass.simpleName}: ${e.message}")
+                null
+            }
             if (reserved != null) {
                 val t = reserved.track
-                val actual = runCatching { t.setBufferSizeInFrames(initialFrames) }.getOrDefault(-1)
-                if (actual in 1..initialFrames) {
-                    val limit = runCatching { t.bufferCapacityInFrames }.getOrDefault(actual)
+                val actual = try {
+                    t.setBufferSizeInFrames(initialFrames)
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "预留音轨收缩缓冲失败（target=${initialFrames}帧）：${e.javaClass.simpleName}: ${e.message}")
+                    -1
+                }
+                if (AudioTrackBufferGrowth.acceptsReservedInitial(actual, capacity)) {
+                    val limit = try {
+                        t.bufferCapacityInFrames
+                    } catch (e: RuntimeException) {
+                        Log.w(TAG, "读取音轨缓冲容量失败：${e.javaClass.simpleName}: ${e.message}")
+                        actual
+                    }
                     bufferGrowth = AudioTrackBufferGrowth(actual, minOf(capacity, limit), AudioTuning.framesFor(sampleRate, 20))
                     return reserved
                 }
+                Log.w(TAG, "预留音轨未能缩回初始缓冲（actual=$actual, initial=$initialFrames, capacity=$capacity），释放并回退常规建轨")
                 t.release()
             }
         }
@@ -445,7 +492,7 @@ class AudioPlayer(
         latency = AudioLatency.estimate(
             sampleRate = trackRate,
             queueFrames = queuedFramesAtTrackRate(),
-            decoderFrames = decoderInFrames - decoderOutFrames,
+            decoderFrames = (decoderInUs - decoderOutUs).coerceAtLeast(0) * trackRate / 1_000_000,
             framesWritten = framesWritten,
             headPosition = head,
             timestampFrame = if (stamped) timestamp.framePosition else null,
@@ -453,11 +500,21 @@ class AudioPlayer(
             nowNanos = System.nanoTime(),
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            val underruns = runCatching { t.underrunCount }.getOrNull() ?: return
+            val underruns = try {
+                t.underrunCount
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "读取音轨欠载计数失败：${e.javaClass.simpleName}: ${e.message}")
+                return
+            }
             trackUnderruns = underruns
             val growth = bufferGrowth ?: return
             val desired = growth.onUnderruns(underruns) ?: return
-            val actual = runCatching { t.setBufferSizeInFrames(desired) }.getOrDefault(-1)
+            val actual = try {
+                t.setBufferSizeInFrames(desired)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "动态扩容音轨缓冲失败（desired=${desired}帧）：${e.javaClass.simpleName}: ${e.message}")
+                -1
+            }
             growth.onResize(actual)
         }
     }
@@ -465,7 +522,7 @@ class AudioPlayer(
     /** 队列里的帧按输入采样率计；解码输出的采样率和输入不同时换算到音轨的采样率。 */
     private fun queuedFramesAtTrackRate(): Long {
         val frames = queue.bufferedFrames
-        return if (format.encoding == Encoding.AAC || trackRate == format.sampleRate) frames else frames * trackRate / format.sampleRate
+        return frames * trackRate / format.sampleRate
     }
 
     /** 写一段 16 位小端 PCM；没在放就先尽量预填再开始放（数据已经攒够了才会到这里）。遇到音轨失效（如车机开门切音频路由）自动重建。 */
@@ -480,7 +537,7 @@ class AudioPlayer(
             sourceOffset = 0
         }
         var done = 0
-        var zeroWrites = 0
+        var noWriteSinceNs = 0L
         while (done < length && !closed && !dead) {
             if (!playing) {
                 // 停着时先非阻塞预填：PCM 单块仅 ~5ms，顺带把队列里已就绪的块也尽量填满音轨缓冲再 play()，避免首拍欠载。
@@ -497,11 +554,16 @@ class AudioPlayer(
                 framesWritten += prefill / trackFrameBytes
                 var leftover: AudioJitterQueue.Chunk? = null
                 var leftoverOff = 0
-                if (allowExtraPrefill && done >= length && format.encoding == Encoding.PCM_16 && gain == 1f) {
+                if (allowExtraPrefill && done >= length && format.encoding == Encoding.PCM_16) {
                     var extraChunks = 0
                     while (extraChunks < MAX_PREFILL_CHUNKS && !closed && !dead) {
-                        val next = queue.take(0) ?: break
-                        val w = t.write(next.data, 0, next.length, AudioTrack.WRITE_NON_BLOCKING)
+                        val next = takeChunk(0) ?: break
+                        val nextPcm = if (gain == 1f) next.data else {
+                            if (gainBuffer.size < next.length) gainBuffer = ByteArray(next.length)
+                            PcmGain.apply(next.data, 0, next.length, gain, gainBuffer)
+                            gainBuffer
+                        }
+                        val w = t.write(nextPcm, 0, next.length, AudioTrack.WRITE_NON_BLOCKING)
                         if (w == ERROR_DEAD_OBJECT) {
                             queue.recycle(next)
                             rebuildTrack("AudioTrack.write（连续预填）返回 ERROR_DEAD_OBJECT")
@@ -526,25 +588,16 @@ class AudioPlayer(
                     leftover?.let(queue::recycle)
                     return
                 }
-                try {
-                    t.play()
-                } catch (e: IllegalStateException) {
+                if (format.encoding == Encoding.AAC && done >= length &&
+                    framesWritten < trackRate * AAC_PREFILL_MILLIS / 1000 && queue.bufferedFrames > 0
+                ) return
+                val leftoverFrames = leftover?.let { (it.length - leftoverOff) / trackFrameBytes } ?: 0
+                if (!startTrack(t, (length - done) / trackFrameBytes + leftoverFrames)) {
                     leftover?.let(queue::recycle)
-                    t = rebuildTrack("AudioTrack.play 异常（${e.message}）") ?: return
+                    t = rebuildTrack("AudioTrack.play 启动失败") ?: return
                     continue
                 }
-                playing = true
                 if (done >= length) trackRebuilds = 0
-                lastHead = -1L
-                headStuckSinceNanos = 0L
-                val leftoverFrames = leftover?.let { (it.length - leftoverOff) / trackFrameBytes } ?: 0
-                val buffered = (queue.bufferedFrames + (length - done) / trackFrameBytes + leftoverFrames + remainingTrackFrames(t)) * 1000 / trackRate
-                if (!started) {
-                    started = true
-                    emit(Event.Started(buffered))
-                } else {
-                    emit(Event.Resumed(buffered))
-                }
                 if (leftover != null) {
                     try {
                         writePcm(leftover.data, leftoverOff, leftover.length - leftoverOff, allowExtraPrefill = false)
@@ -555,7 +608,9 @@ class AudioPlayer(
                 }
                 if (done >= length) break
             }
-            val n = t.write(source, sourceOffset + done, length - done, AudioTrack.WRITE_BLOCKING)
+            // 非阻塞写让 close 无需跨线程操作音轨。音轨缓冲写满时短暂等待，再检查关闭状态。
+            val n = t.write(source, sourceOffset + done, length - done, AudioTrack.WRITE_NON_BLOCKING)
+            if (closed) return
             if (n == ERROR_DEAD_OBJECT) {
                 t = rebuildTrack("AudioTrack.write 返回 ERROR_DEAD_OBJECT") ?: return
                 continue
@@ -565,10 +620,11 @@ class AudioPlayer(
                 return
             }
             if (n == 0) {
-                zeroWrites++
-                if (zeroWrites >= MAX_ZERO_WRITES) {
+                val nowNs = System.nanoTime()
+                if (noWriteSinceNs == 0L) noWriteSinceNs = nowNs
+                if (nowNs - noWriteSinceNs >= WRITE_STALL_TIMEOUT_NS) {
                     t = rebuildTrack("AudioTrack.write 连续返回 0（音轨可能被系统路由挂起）") ?: return
-                    zeroWrites = 0
+                    noWriteSinceNs = 0L
                     continue
                 }
                 if (t.playState != AudioTrack.PLAYSTATE_PLAYING) {
@@ -576,7 +632,7 @@ class AudioPlayer(
                         t.play()
                     } catch (e: IllegalStateException) {
                         t = rebuildTrack("AudioTrack 恢复播放异常（${e.message}）") ?: return
-                        zeroWrites = 0
+                        noWriteSinceNs = 0L
                         continue
                     }
                 }
@@ -588,15 +644,35 @@ class AudioPlayer(
                 }
                 continue
             }
-            zeroWrites = 0
+            noWriteSinceNs = 0L
             done += n
             framesWritten += n / trackFrameBytes
             if (done >= length) trackRebuilds = 0
         }
     }
 
+    private fun startTrack(t: AudioTrack, pendingFrames: Int): Boolean {
+        try {
+            t.play()
+        } catch (_: IllegalStateException) {
+            return false
+        }
+        playing = true
+        lastHead = -1L
+        headStuckSinceNanos = 0L
+        val buffered = (queuedFramesAtTrackRate() + pendingFrames + remainingTrackFrames(t)) * 1000 / trackRate
+        if (!started) {
+            started = true
+            emit(Event.Started(buffered))
+        } else {
+            emit(Event.Resumed(buffered))
+        }
+        return true
+    }
+
     /** 车机开门提示音或音频路由切换导致 AudioTrack 失效时，原地重建音轨继续播，不永久断流。 */
     private fun rebuildTrack(reason: String): AudioTrack? {
+        if (closed) return null
         if (trackRebuilds >= MAX_TRACK_REBUILDS) {
             fatal("$reason（重建音轨已达上限 $MAX_TRACK_REBUILDS 次）")
             return null
@@ -665,11 +741,7 @@ class AudioPlayer(
         }
         framesWritten = 0
         playing = false
-        if (catchUp != 1.0 && trackRate > 0) {
-            runCatching { t.playbackRate = trackRate }
-        }
-        catchUp = 1.0
-        appliedPlaybackRate = trackRate
+        if (catchUp != 1.0) applyPlaybackSpeed(t, 1.0)
         lastCatchUpUpdateNanos = 0L
         lastCatchUpLogNanos = 0L
         lastHead = -1L
@@ -678,33 +750,56 @@ class AudioPlayer(
         emit(Event.Starved(queue.starvations))
     }
 
-    /**
-     * 队列高出追赶目标时不丢块，改由 AudioTrack 微速快放（上限 1.20x）平滑追赶，追平后回原速。
-     * 倍率按 0.02 步进量化并带更新节流，避免每包 5ms 反复触发 AudioTrack.setPlaybackRate IPC 与日志刷屏。
-     */
+    private fun takeChunk(timeoutMillis: Long): AudioJitterQueue.Chunk? {
+        val fallbackTrim = if (pitchPreservingCatchUp) null else {
+            AudioTuning.framesFor(format.sampleRate, tuning.catchUpToleranceFor(usage))
+        }
+        return queue.take(timeoutMillis, fallbackTrim)
+    }
+
+    /** 优先保调快放。设备拒绝时切回原速，持续积压交给队列小步削峰。 */
+    private fun applyPlaybackSpeed(track: AudioTrack, speed: Double): Boolean {
+        fun setSpeed(value: Double) {
+            track.playbackParams = PlaybackParams()
+                .setAudioFallbackMode(PlaybackParams.AUDIO_FALLBACK_MODE_FAIL)
+                .setPitch(1f)
+                .setSpeed(value.toFloat())
+        }
+        try {
+            setSpeed(speed)
+        } catch (e: RuntimeException) {
+            pitchPreservingCatchUp = false
+            emit(Event.Failed("音轨拒绝保调追赶，改用原速和小步削峰：${e.message}", fatal = false))
+            if (catchUp != 1.0) {
+                try {
+                    setSpeed(1.0)
+                } catch (_: RuntimeException) {
+                    rebuildTrack("音轨无法恢复原速")
+                }
+            }
+            catchUp = 1.0
+            return false
+        }
+        catchUp = speed
+        return true
+    }
+
     private fun applyCatchUp() {
         val t = track ?: return
-        if (!playing || trackRate <= 0) return
-        val frames = queuedFramesAtTrackRate()
-        val target = queue.target.toLong()
-        val raw = if (frames > target) tuning.catchUpRateFor(usage, trackRate, frames - target) else 1.0
-        val wanted = quantizeCatchUpRate(raw)
-        val rate = (trackRate * wanted).toInt().coerceIn(trackRate / 2, trackRate * 2)
-        if (rate == appliedPlaybackRate) return
+        if (!playing || !pitchPreservingCatchUp) return
+        val excess = queue.bufferedFrames - queue.target
+        val raw = tuning.catchUpRateFor(usage, format.sampleRate, excess)
+        val limit = if (usage == AudioUsage.MEDIA) tuning.maxCatchUpRate else AudioTuning.MAX_CATCH_UP
+        val wanted = quantizeCatchUpRate(raw).coerceAtMost(limit)
+        if (wanted == catchUp) return
         val now = System.nanoTime()
-        // 非回原速调整做 250ms 节流，防止水位在台阶边界来回抖动。
         if (wanted > 1.0 && catchUp > 1.0 && now - lastCatchUpUpdateNanos < CATCH_UP_MIN_UPDATE_NANOS) return
         val wasCatchingUp = catchUp > 1.0
-        catchUp = wanted
-        appliedPlaybackRate = rate
+        if (!applyPlaybackSpeed(t, wanted)) return
         lastCatchUpUpdateNanos = now
-        try {
-            t.playbackRate = rate
-        } catch (_: IllegalStateException) {
-        }
         if (wanted > 1.0 && (!wasCatchingUp || now - lastCatchUpLogNanos >= CATCH_UP_LOG_INTERVAL_NANOS)) {
             lastCatchUpLogNanos = now
-            emit(Event.CatchUp(AudioTuning.millisFor(trackRate, frames - target), wanted))
+            emit(Event.CatchUp(AudioTuning.millisFor(format.sampleRate, excess), wanted))
         }
     }
 
@@ -762,8 +857,9 @@ class AudioPlayer(
                         return
                     }
                     val stepRate = if (decoderRate > 0) decoderRate else format.sampleRate
-                    presentationUs += AacConfig.SAMPLES_PER_FRAME * 1_000_000L / stepRate
-                    decoderInFrames += AacConfig.SAMPLES_PER_FRAME
+                    val durationUs = AacConfig.SAMPLES_PER_FRAME * 1_000_000L / stepRate
+                    presentationUs += durationUs
+                    decoderInUs += durationUs
                     queued = true
                     break
                 }
@@ -838,7 +934,7 @@ class AudioPlayer(
                                 if (pcm.size < size) pcm = ByteArray(size)
                                 output.position(info.offset)
                                 output.get(pcm, 0, size)
-                                decoderOutFrames += size / trackFrameBytes
+                                decoderOutUs += (size / trackFrameBytes) * 1_000_000L / trackRate
                                 copied = true
                             }
                         }
@@ -867,8 +963,6 @@ class AudioPlayer(
     private fun decoderFailed(detail: String) {
         decoderErrors++
         releaseDecoder()
-        decoderInFrames = 0
-        decoderOutFrames = 0
         val fatal = decoderErrors >= MAX_DECODER_ERRORS
         emit(Event.Failed(detail, fatal))
         if (fatal) dead = true
@@ -887,6 +981,8 @@ class AudioPlayer(
     }
 
     private fun releaseDecoder() {
+        decoderInUs = 0
+        decoderOutUs = 0
         val codec = decoder ?: return
         decoder = null
         try {
@@ -923,6 +1019,7 @@ class AudioPlayer(
     }
 
     internal companion object {
+        private const val TAG = "CarO-AudioPlayer"
         private const val POLL_MILLIS = 10L
         private const val LOW_WATER_POLL_MILLIS = 3L
         private const val IDLE_POLL_MILLIS = 250L
@@ -935,12 +1032,9 @@ class AudioPlayer(
         private const val CATCH_UP_MIN_UPDATE_NANOS = 250_000_000L
         private const val CATCH_UP_LOG_INTERVAL_NANOS = 3_000_000_000L
 
-        /** 把连续快放倍率按 0.02 步进量化，避免微弱水位变化高频改写 AudioTrack 采样率。 */
-        internal fun quantizeCatchUpRate(raw: Double): Double {
-            if (raw <= 1.005) return 1.0
-            val steps = kotlin.math.round((raw - 1.0) / 0.02).toInt().coerceAtLeast(1)
-            return minOf(AudioTuning.MAX_CATCH_UP, 1.0 + steps * 0.02)
-        }
+        /** 千分之一倍率步进配合更新节流，允许轻微积压用小倍率追赶。 */
+        internal fun quantizeCatchUpRate(raw: Double): Double =
+            kotlin.math.round(raw.coerceIn(1.0, AudioTuning.MAX_CATCH_UP) * 1_000) / 1_000
 
         /** AudioTrack 里剩下不到这么多毫秒、队列又空着，就算放空。 */
         private const val LOW_WATER_MILLIS = 2L
@@ -955,8 +1049,9 @@ class AudioPlayer(
         private const val OUTPUT_WAIT_BURST_US = 1_000L
         private const val MAX_DECODER_ERRORS = 5
         private const val MAX_TRACK_REBUILDS = 5
-        private const val MAX_ZERO_WRITES = 20
+        private const val WRITE_STALL_TIMEOUT_NS = 500_000_000L
         private const val ZERO_WRITE_SLEEP_MS = 5L
+        private const val AAC_PREFILL_MILLIS = 35L
         private const val MAX_PREFILL_CHUNKS = 64
         private val RESIZABLE_USAGES = setOf(AudioUsage.MEDIA, AudioUsage.NAVIGATION)
         /** 等同于 AudioTrack.ERROR_DEAD_OBJECT（API 24 公开，值固定为 -6，兼容 minSdk 23）。 */

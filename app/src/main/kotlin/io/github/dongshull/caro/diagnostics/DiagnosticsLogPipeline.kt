@@ -88,10 +88,26 @@ internal object DiagnosticsLogPipeline {
         val baseKind = DiagnosticsReport.classifyLine(rawLine)
         val parts = splitThreadtime(rawLine)
         if (parts == null) {
-            val translated = translateNonThreadtime(rawLine)
+            val brief = splitBriefLine(rawLine)
+            val briefNoiseNotice = brief != null && shouldDemoteNoiseNotice(brief.tag, brief.message)
+            val briefLevel = brief?.let { if (briefNoiseNotice && (it.level == 'W' || it.level == 'E')) 'D' else it.level }
+            val translatedBase = translateNonThreadtime(rawLine)
+            val translated = if (brief != null && briefLevel != null && briefLevel != brief.level && translatedBase === rawLine) {
+                "$briefLevel${rawLine.substring(1)}"
+            } else {
+                translatedBase
+            }
             val channel = detectExplicitChannel(rawLine, profiles)
-            val envNoise = isSystemEnvNoise(tag = "", rawLine = rawLine, message = translated)
-            val anomaly = if (envNoise) AnomalyLevel.NONE else detectAnomaly(level = null, rawLine = rawLine, message = translated)
+            val envNoise = briefNoiseNotice || isSystemEnvNoiseExcludingNotices(
+                tag = brief?.tag.orEmpty(),
+                rawLine = rawLine,
+                message = brief?.message ?: translated,
+            )
+            val anomaly = if (envNoise) {
+                AnomalyLevel.NONE
+            } else {
+                detectAnomalyCore(level = briefLevel, rawLine = rawLine, message = translated)
+            }
             val category = when {
                 envNoise -> AnomalyCategory.ENV_NOISE
                 anomaly != AnomalyLevel.NONE -> AnomalyCategory.APP
@@ -115,6 +131,7 @@ internal object DiagnosticsLogPipeline {
                 rawFormatted = tagged,
                 anomaly = anomaly,
                 anomalyCategory = category,
+                level = briefLevel,
             )
         }
 
@@ -122,9 +139,16 @@ internal object DiagnosticsLogPipeline {
         val cleanMsg = stripDuplicateBadge(parts.message, channelBadge)
         val customZh = customTranslator?.invoke(channelId, parts.tag, cleanMsg)?.takeIf { it.isNotBlank() }
         val localizedMsg = customZh ?: translateMessage(parts.tag, cleanMsg)
-        val envNoise = isSystemEnvNoise(tag = parts.tag, rawLine = rawLine, message = cleanMsg) ||
-            isSystemEnvNoise(tag = parts.tag, rawLine = rawLine, message = localizedMsg)
-        val anomaly = if (envNoise) AnomalyLevel.NONE else detectAnomaly(level = parts.level, rawLine = rawLine, message = "$cleanMsg $localizedMsg")
+        val noiseNotice = shouldDemoteNoiseNotice(parts.tag, cleanMsg)
+        val envNoise = noiseNotice ||
+            isSystemEnvNoiseExcludingNotices(tag = parts.tag, rawLine = rawLine, message = cleanMsg) ||
+            (localizedMsg !== cleanMsg && isSystemEnvNoiseExcludingNotices(tag = parts.tag, rawLine = rawLine, message = localizedMsg))
+        val anomaly = if (envNoise) {
+            AnomalyLevel.NONE
+        } else {
+            val scanMsg = if (localizedMsg === cleanMsg) cleanMsg else "$cleanMsg $localizedMsg"
+            detectAnomalyCore(level = parts.level, rawLine = rawLine, message = scanMsg)
+        }
         val category = when {
             envNoise -> AnomalyCategory.ENV_NOISE
             anomaly != AnomalyLevel.NONE -> AnomalyCategory.APP
@@ -143,11 +167,7 @@ internal object DiagnosticsLogPipeline {
         } else {
             "${parts.tag}: "
         }
-        val level = when {
-            isTrackSessionNotice(parts.tag, cleanMsg) -> 'D'
-            isBluetoothServiceNotice(parts.tag, cleanMsg) && parts.level == 'W' -> 'D'
-            else -> parts.level
-        }
+        val level = if (noiseNotice && (parts.level == 'W' || parts.level == 'E')) 'D' else parts.level
         val rawFormatted = "${parts.time} ${level} [$channelBadge] $tagNote$localizedMsg"
         val redactedFormatted = redactSensitive(rawFormatted)
         return ParsedLine(
@@ -216,11 +236,17 @@ internal object DiagnosticsLogPipeline {
      * 关键信息全面脱敏（眼睛关闭/脱敏开启时启用）：
      * - 完整 MAC / 蓝牙地址 → 首尾保留（沿用 DiagnosticsReport.redact 规则）；
      * - IPv4 地址（保留 127.0.0.1 / 0.0.0.0）→ 前两段保留，后两段打码（如 192.168.*.*）；
-     * - IPv6 地址 → 保留前缀并遮蔽主机段；
+     * - IPv6 地址 → 保留首段并遮蔽其余地址和作用域；
+     * - 邮箱地址 → 整体打码；
      * - Wi-Fi SSID / passphrase / password / token / publicKey / usbIdentifier / 经纬度 / 11 位手机号 → 自动打码。
      */
     fun redactSensitive(text: String): String {
-        var out = DiagnosticsReport.redact(text)
+        var out = IPV6_CANDIDATE.replace(text) { match ->
+            val address = match.value.substringBefore('%')
+            if (isIpv6(address)) "${address.substringBefore(':')}::****" else match.value
+        }
+        out = DiagnosticsReport.redact(out)
+        out = EMAIL.replace(out) { "${it.groupValues[1]}<已脱敏邮箱>" }
         out = PRIVATE_FIELD.replace(out) { match -> "${match.groupValues[1]}${match.groupValues[2]}<已脱敏>" }
         out = SHARE_TOKEN_URL.replace(out) { m -> "${m.groupValues[1]}<已脱敏>" }
         out = IPV4.replace(out) { m ->
@@ -232,17 +258,29 @@ internal object DiagnosticsLogPipeline {
                 "${p[0]}.${p[1]}.*.*"
             }
         }
-        out = IPV6.replace(out) { m ->
-            val raw = m.value
-            val prefix = raw.substringBefore(':').ifEmpty { "fe80" }
-            "$prefix::****"
-        }
         out = GEO_COORD.replace(out) { m -> "${m.groupValues[1]}<已脱敏>" }
         out = CN_MOBILE.replace(out) { m ->
             val num = m.value
             "${num.substring(0, 3)}****${num.substring(7)}"
         }
         return out
+    }
+
+    private fun isIpv6(address: String): Boolean {
+        val groups = address.split(':')
+        val compressed = "::" in address
+        if (":::" in address || (compressed && address.indexOf("::") != address.lastIndexOf("::"))) return false
+        if ((address.startsWith(':') && !address.startsWith("::")) ||
+            (address.endsWith(':') && !address.endsWith("::"))
+        ) return false
+
+        val nonEmpty = groups.filter { it.isNotEmpty() }
+        val ipv4Tail = nonEmpty.lastOrNull()?.contains('.') == true
+        if (ipv4Tail && !IPV4.matches(nonEmpty.last())) return false
+        val hextets = if (ipv4Tail) nonEmpty.dropLast(1) else nonEmpty
+        if (hextets.any { !IPV6_HEXTET.matches(it) }) return false
+        val groupCount = hextets.size + if (ipv4Tail) 2 else 0
+        return if (compressed) groupCount < 8 else groupCount == 8
     }
 
     /**
@@ -536,18 +574,23 @@ internal object DiagnosticsLogPipeline {
         tag.equals("BluetoothAdapter", ignoreCase = true) &&
             message.trim() == "getBluetoothService() called with no BluetoothManagerCallback"
 
+    private fun shouldDemoteNoiseNotice(tag: String, message: String): Boolean =
+        isTrackSessionNotice(tag, message) || isBluetoothServiceNotice(tag, message)
+
     /**
      * 识别车机环境噪声（不计入「应用异常」，避免稀释真正的问题）：
      * 1. BYD `aplog` 轮转导致的单次 `logcat` EOF 重连（未升级为连续空产出异常）；
      * 2. Android / BYD 音频框架在通话开始/暂停时打出的 E 级常规通知
      *    （`AudioTrack`/`AudioRecord` 的 `notifyTrackSessionId`、`createRecord_l`、`isKaraokeUsbMicDisable` 等）。
      */
-    fun isSystemEnvNoise(tag: String, rawLine: String, message: String): Boolean {
+    fun isSystemEnvNoise(tag: String, rawLine: String, message: String): Boolean =
+        shouldDemoteNoiseNotice(tag, message) || isSystemEnvNoiseExcludingNotices(tag, rawLine, message)
+
+    private fun isSystemEnvNoiseExcludingNotices(tag: String, rawLine: String, message: String): Boolean {
         if (rawLine == "read: unexpected EOF!") return true
         if ("系统日志管道重连" in rawLine || ("系统日志管道中断（EOF）" in rawLine && "无日志产出" !in rawLine)) {
             return true
         }
-        if (isTrackSessionNotice(tag, message) || isBluetoothServiceNotice(tag, message)) return true
         if (AUDIO_FRAMEWORK_NOISE_TAGS.any { tag.equals(it, ignoreCase = true) }) {
             if (AUDIO_FRAMEWORK_ROUTINE_PATTERNS.any { message.contains(it, ignoreCase = true) }) {
                 return true
@@ -572,6 +615,10 @@ internal object DiagnosticsLogPipeline {
      */
     fun detectAnomaly(level: Char?, rawLine: String, message: String): AnomalyLevel {
         if (isSystemEnvNoise(tag = "", rawLine = rawLine, message = message)) return AnomalyLevel.NONE
+        return detectAnomalyCore(level, rawLine, message)
+    }
+
+    private fun detectAnomalyCore(level: Char?, rawLine: String, message: String): AnomalyLevel {
         if (rawLine.startsWith("===== ") && rawLine.endsWith(" =====")) {
             return if ("丢了" in rawLine || "退出了" in rawLine || "崩溃" in rawLine || "无日志产出" in rawLine) {
                 AnomalyLevel.WARN
@@ -587,6 +634,26 @@ internal object DiagnosticsLogPipeline {
         if (level == 'W') return AnomalyLevel.WARN
         if (WARN_ANOMALY_PATTERN.containsMatchIn(message)) return AnomalyLevel.WARN
         return AnomalyLevel.NONE
+    }
+
+    private data class BriefParts(
+        val level: Char,
+        val tag: String,
+        val message: String,
+    )
+
+    /** 解析 `E/AudioTrack( 3210): ...` / `W/BluetoothAdapter: ...` 等非 threadtime 简式 logcat 行。 */
+    private fun splitBriefLine(line: String): BriefParts? {
+        if (line.length < 4 || line[1] != '/' || "VDIWEFAS".indexOf(line[0]) < 0) return null
+        val colon = line.indexOf(':', 2)
+        if (colon <= 2) return null
+        val rawTag = line.substring(2, colon)
+        val paren = rawTag.indexOf('(')
+        val tag = (if (paren >= 0) rawTag.substring(0, paren) else rawTag).trim()
+        if (tag.isEmpty()) return null
+        val msgStart = if (colon + 1 < line.length && line[colon + 1] == ' ') colon + 2 else colon + 1
+        val message = if (msgStart <= line.length) line.substring(msgStart) else ""
+        return BriefParts(level = line[0], tag = tag, message = message)
     }
 
     private fun translateNonThreadtime(line: String): String = when {
@@ -653,7 +720,11 @@ internal object DiagnosticsLogPipeline {
     )
     private val SHARE_TOKEN_URL = Regex("""(/d/)[0-9a-fA-F]{16,}""")
     private val IPV4 = Regex("""(?<![0-9.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![0-9.])""")
-    private val IPV6 = Regex("""(?<![0-9A-Fa-f:])(?:fe80|fc[0-9a-fA-F]{2}|fd[0-9a-fA-F]{2}|2[0-9a-fA-F]{3})::[0-9A-Fa-f:]+(?![0-9A-Fa-f:])""", RegexOption.IGNORE_CASE)
+    private val IPV6_CANDIDATE = Regex(
+        """(?<![\p{L}\p{N}_:])(?:[0-9A-Fa-f]{0,4}:){2,8}[0-9A-Fa-f]{0,4}(?:\.\d{1,3}){0,3}(?:%[\w.-]*[\w-])?(?![\p{L}\p{N}_:*]|\.\d)""",
+    )
+    private val IPV6_HEXTET = Regex("[0-9A-Fa-f]{1,4}")
+    private val EMAIL = Regex("""(?i)(\b(?:email|e-mail|mail)=|邮箱=)?[\p{L}\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+""")
     private val GEO_COORD = Regex("""((?:lat|lon|latitude|longitude|纬度|经度)\s*[:=：]\s*)-?\d{1,3}\.\d{3,}""", RegexOption.IGNORE_CASE)
     private val CN_MOBILE = Regex("""(?<!\d)1[3-9]\d{9}(?!\d)""")
     private val TRACK_SESSION_NOTICE = Regex(

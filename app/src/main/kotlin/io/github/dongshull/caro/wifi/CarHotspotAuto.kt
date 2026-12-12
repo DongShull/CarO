@@ -53,8 +53,7 @@ class CarHotspotAuto(
 
     /**
      * 第 [id] 次连接要用热点：没开着就打开，等它开好。阻塞调用方（热点自己的工作线程），最多 [waitMillis]；
-     * 等不到算 [AdbSwitchResult.FAILED]：还排着没开始的就不开了（这次连接已经不等它），已经在开的照样跑完，
-     * 打开了的话结束时 [close] 照样关。
+     * 等不到算 [AdbSwitchResult.FAILED]：还排着没开始的就不开了，已经在开的跑完后立即回收。
      */
     fun open(id: Int, waitMillis: Long = OPEN_WAIT_MILLIS): AdbSwitchResult {
         val done = CountDownLatch(1)
@@ -68,12 +67,21 @@ class CarHotspotAuto(
             try {
                 result = openNow(id)
             } finally {
+                if (!state.compareAndSet(RUNNING, COMPLETED) && owner == id) {
+                    owner = null
+                    if (journal.pending) closeNow()
+                }
                 done.countDown()
             }
         }
-        if (done.await(waitMillis, TimeUnit.MILLISECONDS)) return result
-        state.compareAndSet(QUEUED, ABANDONED)
-        return AdbSwitchResult.FAILED
+        try {
+            if (done.await(waitMillis, TimeUnit.MILLISECONDS)) return result
+            if (state.getAndSet(ABANDONED) == COMPLETED) return result
+            return AdbSwitchResult.FAILED
+        } catch (e: InterruptedException) {
+            if (state.getAndSet(ABANDONED) == COMPLETED) close(id)
+            throw e
+        }
     }
 
     /** 第 [id] 次连接结束（不管打开过没有都可以调）：这次打开的就关掉。 */
@@ -184,6 +192,7 @@ class CarHotspotAuto(
         private const val QUEUED = 0
         private const val RUNNING = 1
         private const val ABANDONED = 2
+        private const val COMPLETED = 3
     }
 }
 

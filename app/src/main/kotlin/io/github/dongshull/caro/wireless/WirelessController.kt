@@ -1,5 +1,8 @@
 package io.github.dongshull.caro.wireless
 
+import io.github.dongshull.caro.core.nearby.NearbySession
+import io.github.dongshull.caro.net.ProjectionWifiQuality
+import io.github.dongshull.caro.root.RootOptions
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
@@ -30,18 +33,20 @@ import io.github.dongshull.caro.connection.BluetoothSource
 import io.github.dongshull.caro.connection.CarHome
 import io.github.dongshull.caro.connection.DeviceInfo
 import io.github.dongshull.caro.connection.DisplayPlan
+import io.github.dongshull.caro.connection.VideoBenchmarkSessionPlan
 import io.github.dongshull.caro.connection.VideoClarity
 import io.github.dongshull.caro.core.common.identity.HostIdentity
 import io.github.dongshull.caro.core.hisight.AccessUnit
 import io.github.dongshull.caro.core.hisight.AccessUnitSink
 import io.github.dongshull.caro.core.hisight.HiSightInput
 import io.github.dongshull.caro.core.nearby.BleAdvertisement
+import io.github.dongshull.caro.core.session.DisplaySettings
 import io.github.dongshull.caro.core.session.SessionEvent
-import io.github.dongshull.caro.core.session.SessionOutput
 import io.github.dongshull.caro.core.session.SocketRunner
 import io.github.dongshull.caro.core.session.VideoParameters
 import io.github.dongshull.caro.core.session.WirelessEndReason
 import io.github.dongshull.caro.core.session.WirelessEvent
+import io.github.dongshull.caro.core.session.WirelessOutput
 import io.github.dongshull.caro.core.session.WirelessReceiverConfig
 import io.github.dongshull.caro.core.session.WirelessReceiverSession
 import io.github.dongshull.caro.core.session.WirelessRunnerBridge
@@ -239,8 +244,7 @@ class WirelessController(
     )
 
     private var pendingBluetoothDial: PendingBluetoothDial? = null
-    private var pendingBroadcast: BroadcastReceiver.PendingResult? = null
-    private var pendingBroadcastTimeout: Runnable? = null
+    private val bluetoothBroadcast = BluetoothBroadcastHold(handler)
     private var autoRetry: Runnable? = null
     private var recoveryHotspotExpiresAt = 0L
     /** 记录本次蓝牙连接周期内已经执行过单次静默自动重拨的手机地址，防无限循环重拨。 */
@@ -343,7 +347,8 @@ class WirelessController(
      * 多手机优先级调度专用：终止当前尚未进入投屏态的任意尝试（AUTO / RECONNECT / MANUAL），
      * 不污染 `userStopped`，确保降级到下一台设备时 HiCar 能立即彻底释放并落回 IDLE。
      */
-    fun abortForMultiDevice(why: String) = post {
+    fun abortForMultiDevice(why: String, afterAttempt: Int? = null) = post {
+        if (afterAttempt != null && (attempt?.id ?: 0) <= afterAttempt) return@post
         cancelAutoRetry()
         cancelPendingSurfaceDial()
         cancelPendingBluetoothDial("$why，取消待拨")
@@ -382,6 +387,7 @@ class WirelessController(
 
     /** 「停止」：按顺序收尾。[userInitiated]=true 时置位持久化手动停止抑制，直至手动连接或重启 App 才恢复自动重连。 */
     fun stop(userInitiated: Boolean = true) = post {
+        pendingAfterWired = null
         cancelPendingSurfaceDial()
         cancelPendingBluetoothDial()
         cancelAutoRetry()
@@ -484,9 +490,13 @@ class WirelessController(
             val pending = pendingAfterWired
             if (pending != null) {
                 pendingAfterWired = null
-                Log.i(TAG, "有线已经停下，接着拨手机（${pending.why}）")
-                beginReconnect(pending.address, pending.why, preemptWired = false, resumeWiredAfter = true)
-                return@post
+                if (SystemClock.elapsedRealtime() - pending.createdAtMs <= PENDING_AFTER_WIRED_TTL_MS) {
+                    Log.i(TAG, "有线已经停下，接着拨手机（${pending.why}）")
+                    beginReconnect(pending.address, pending.why, preemptWired = false, resumeWiredAfter = true)
+                    return@post
+                }
+                bluetoothBroadcast.finish()
+                Log.i(TAG, "等待有线让出的无线拨号已过期")
             }
             refreshIdleStatus("有线连接结束了")
         }
@@ -513,6 +523,7 @@ class WirelessController(
 
     /** 设置里切了「只用数据线连接」：开 → 手机还没连上的无线（等扫码、在拨）立刻停，之后不做无线；关 → 刷新空闲说明。 */
     fun onWiredOnlyChanged() = post {
+        pendingAfterWired = null
         syncBluetoothReceiver()
         cancelAutoRetry()
         cancelPendingSurfaceDial()
@@ -573,30 +584,12 @@ class WirelessController(
             return@post
         }
         if (connected) {
-            holdBroadcastResult(pendingResult)
+            bluetoothBroadcast.hold(pendingResult)
             onPhoneBluetoothConnected(address)
         } else {
             runCatching { pendingResult?.finish() }
             onPhoneBluetoothDisconnected(address)
         }
-    }
-
-    /** 握住 ACL_CONNECTED 的 PendingResult 最多 [BROADCAST_HOLD_LIMIT_MS] 毫秒（严守 10s 广播 ANR 上限）。 */
-    private fun holdBroadcastResult(result: BroadcastReceiver.PendingResult?) {
-        if (result == null) return
-        finishHeldBroadcast()
-        pendingBroadcast = result
-        val timeout = Runnable { finishHeldBroadcast() }
-        pendingBroadcastTimeout = timeout
-        handler.postDelayed(timeout, BROADCAST_HOLD_LIMIT_MS)
-    }
-
-    private fun finishHeldBroadcast() {
-        pendingBroadcastTimeout?.let(handler::removeCallbacks)
-        pendingBroadcastTimeout = null
-        val held = pendingBroadcast ?: return
-        pendingBroadcast = null
-        runCatching { held.finish() }
     }
 
     /** 界面那边就开始不了（例如权限被拒）。 */
@@ -635,10 +628,8 @@ class WirelessController(
         if (!current.inputReady) return
         if (!current.touchCoalescer.offer(input)) return
         current.runner.submit {
-            var batch: MutableList<SessionOutput>? = null
-            var single: List<SessionOutput>? = null
-            current.touchCoalescer.drain { item ->
-                val outputs = try {
+            current.touchCoalescer.drainOutputs { item ->
+                try {
                     current.bridge.sendInput(item)
                 } catch (e: IllegalStateException) {
                     Log.d(TAG, "触摸状态对不上，清掉重来：${e.message}")
@@ -648,21 +639,7 @@ class WirelessController(
                     Log.w(TAG, "触摸不合法，丢弃：${e.message}")
                     emptyList()
                 }
-                if (outputs.isNotEmpty()) {
-                    if (batch != null) {
-                        batch!!.addAll(outputs)
-                    } else if (single == null) {
-                        single = outputs
-                    } else {
-                        batch = ArrayList<SessionOutput>(single!!.size + outputs.size).apply {
-                            addAll(single!!)
-                            addAll(outputs)
-                        }
-                        single = null
-                    }
-                }
             }
-            batch ?: single ?: emptyList()
         }
     }
 
@@ -787,17 +764,21 @@ class WirelessController(
             return blocked(kind, WirelessNotice.StartFailed("没有配对过的手机"), AutoHold.NO_PAIRED_PHONE)
         }
         val fullScreen = settings.fullScreen
+        io.github.dongshull.caro.device.DeviceProfile.ensureDecodeBenchmark(app)
+        val rawDisplay: DisplaySettings
         val display = try {
-            val raw = DisplayPlan.resolve(
+            rawDisplay = DisplayPlan.resolve(
                 io.github.dongshull.caro.connection.DisplayArea.screenFor(app, fullScreen),
                 io.github.dongshull.caro.connection.ResolutionChoice.Auto,
                 settings.fps,
                 settings.uiScalePercent,
             )
             DisplayPlan.capByTier(
-                raw,
+                rawDisplay,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
+                manualFps = settings.fps.takeIf { it > 0 },
+                benchmarkLimits = io.github.dongshull.caro.device.DeviceProfile.current.manualTierOverride == null,
             )
         } catch (e: IllegalArgumentException) {
             return blocked(kind, WirelessNotice.StartFailed("屏幕参数不对：${e.message}"), AutoHold.START_FAILED)
@@ -824,6 +805,7 @@ class WirelessController(
                 timeouts = WirelessNetworkPlan.timeouts(),
                 audio = audio,
                 mic = mic,
+                virtualModem = true,
             )
         } catch (e: IllegalArgumentException) {
             return blocked(kind, WirelessNotice.StartFailed("配置不合法：${e.message}"), AutoHold.START_FAILED)
@@ -854,10 +836,10 @@ class WirelessController(
         val carHotspotAutoOpen = carHotspot != null && CarHotspotAutoPreferences(app).enabled
         val current = Attempt(
             ++attemptCounter, kind, config, adapter, identity.host, beacon, bluetoothTrigger, reconnect, resumeWiredAfter, directGroup,
-            carHotspot, carHotspotAutoOpen, dial, silentBackground, recoveryAttempt,
+            carHotspot, carHotspotAutoOpen, dial, silentBackground, recoveryAttempt, rawDisplay,
         )
         // 已开始连接（并已申请前台服务），可以安全释放 ACL_CONNECTED 广播保活句柄。
-        finishHeldBroadcast()
+        bluetoothBroadcast.finish()
         attempt = current
         // 点「开始」顺带拨的也记进拨号规则：自动拨号不再叠着拨这台手机。
         (reconnect ?: dial)?.let { triggers.commitDial(it.address, SystemClock.elapsedRealtime()) }
@@ -976,15 +958,17 @@ class WirelessController(
         val key = address.trim().uppercase()
         if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app)) {
             io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "手机蓝牙连上 ${MacText.mask(address)}")
-            finishHeldBroadcast()
+            bluetoothBroadcast.finish()
             return
         }
         if (otherProtocolActive()) {
             Log.i(TAG, "其他投屏协议正在运行，忽略 HiCar 蓝牙自动回连（${MacText.mask(address)}）")
+            bluetoothBroadcast.finish()
             return
         }
         if (wirelessPrefs.knownPhones.none { it.trim().equals(key, ignoreCase = true) }) {
             Log.i(TAG, "手机蓝牙连上了车机（${MacText.mask(address)}），不是用无线连成功过的手机，不拨")
+            bluetoothBroadcast.finish()
             return
         }
         cancelPendingBluetoothDial()
@@ -1005,19 +989,24 @@ class WirelessController(
                 pendingBluetoothDial = null
                 if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app)) {
                     io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "蓝牙稳定等待结束 ${MacText.mask(key)}")
-                    finishHeldBroadcast()
+                    bluetoothBroadcast.finish()
                     syncHotspotStandby()
                     return
                 }
                 if (otherProtocolActive()) {
                     Log.i(TAG, "稳定等待结束后其他投屏协议正在运行，取消 HiCar 自动回连（${MacText.mask(key)}）")
+                    bluetoothBroadcast.finish()
                     syncHotspotStandby()
                     return
                 }
-                if (!BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly, wirelessPrefs.bluetoothSilentMode)) return
+                if (!BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly, wirelessPrefs.bluetoothSilentMode)) {
+                    bluetoothBroadcast.finish()
+                    return
+                }
                 val connected = BluetoothStatus.adapter(app)?.let { phoneConnected(it, key) }
                 if (connected == false) {
                     Log.i(TAG, "稳定等待结束后检测到手机蓝牙已断开（${MacText.mask(key)}），取消待拨，不占冷却")
+                    bluetoothBroadcast.finish()
                     syncHotspotStandby()
                     return
                 }
@@ -1043,6 +1032,7 @@ class WirelessController(
                             "蓝牙触发静默运行已拦截：方向盘按键无障碍服务未真实绑定（状态=$bindState，已等待 ${a11yWaitStep * SILENT_A11Y_WAIT_POLL_MS}ms），请先打开无障碍开关并重开 CarO 无障碍服务",
                         )
                         notifySilentAccessibilityUnbound(bindState)
+                        bluetoothBroadcast.finish()
                         syncHotspotStandby()
                         return
                     }
@@ -1050,7 +1040,10 @@ class WirelessController(
                         when (val decision = triggers.onBluetoothConnected(key, wirelessPrefs.knownPhones, SystemClock.elapsedRealtime())) {
                             is ReconnectTriggers.Decision.Dial ->
                                 beginReconnect(decision.address, "蓝牙触发静默运行（手机蓝牙已稳定连上）", preemptWired = true, silentBackground = true)
-                            is ReconnectTriggers.Decision.Skip -> Log.i(TAG, "蓝牙触发静默运行跳过：${decision.reason}")
+                            is ReconnectTriggers.Decision.Skip -> {
+                                Log.i(TAG, "蓝牙触发静默运行跳过：${decision.reason}")
+                                bluetoothBroadcast.finish()
+                            }
                         }
                         syncHotspotStandby()
                         return
@@ -1058,6 +1051,7 @@ class WirelessController(
                     BluetoothSilentPolicy.TriggerDecision.INHIBITED_BY_BOOT_START -> {
                         Log.i(TAG, "开机自启已开启，蓝牙静默运行互斥让出")
                         if (!wirelessPrefs.connectOnBluetooth) {
+                            bluetoothBroadcast.finish()
                             syncHotspotStandby()
                             return
                         }
@@ -1065,12 +1059,14 @@ class WirelessController(
                     BluetoothSilentPolicy.TriggerDecision.INHIBITED_BY_FOREGROUND -> {
                         Log.i(TAG, "应用已在前台，蓝牙静默运行自动让出给前台自动连接流程")
                         if (!wirelessPrefs.connectOnBluetooth) {
+                            bluetoothBroadcast.finish()
                             syncHotspotStandby()
                             return
                         }
                     }
                     BluetoothSilentPolicy.TriggerDecision.DISABLED -> {
                         if (!wirelessPrefs.connectOnBluetooth) {
+                            bluetoothBroadcast.finish()
                             syncHotspotStandby()
                             return
                         }
@@ -1078,7 +1074,10 @@ class WirelessController(
                 }
                 when (val decision = triggers.onBluetoothConnected(key, wirelessPrefs.knownPhones, SystemClock.elapsedRealtime())) {
                     is ReconnectTriggers.Decision.Dial -> beginReconnect(decision.address, "手机蓝牙已稳定连上", preemptWired = true)
-                    is ReconnectTriggers.Decision.Skip -> Log.i(TAG, "手机蓝牙已稳定连上，不拨：${decision.reason}")
+                    is ReconnectTriggers.Decision.Skip -> {
+                        Log.i(TAG, "手机蓝牙已稳定连上，不拨：${decision.reason}")
+                        bluetoothBroadcast.finish()
+                    }
                 }
                 syncHotspotStandby()
             }
@@ -1140,6 +1139,7 @@ class WirelessController(
         silentBackground: Boolean = false,
     ) {
         fun giveUp() {
+            bluetoothBroadcast.finish()
             if (resumeWiredAfter) {
                 Log.i(TAG, "这次没拨成，让有线回到等插线")
                 resumeWiredWaiting()
@@ -1147,11 +1147,13 @@ class WirelessController(
         }
         if (attempt != null || waitingForUi) {
             Log.i(TAG, "已经有连接在进行或在等界面，不拨手机（$why）")
+            bluetoothBroadcast.finish()
             return
         }
         if (otherProtocolActive()) {
             Log.i(TAG, "其他投屏协议正在运行，不拨手机（$why）")
             setAutoHold(AutoHold.OTHER_PROTOCOL_ACTIVE)
+            bluetoothBroadcast.finish()
             return
         }
         val hold = ReconnectPolicy.hold(reconnectConditions(forDial = true)).takeUnless { it == AutoHold.READY }
@@ -1163,7 +1165,7 @@ class WirelessController(
         if (wiredActive()) {
             if (preemptWired && wiredWaitingForPhone()) {
                 Log.i(TAG, "有线在等插线：请它先停下，改为车机主动拨手机（$why）")
-                pendingAfterWired = PendingReconnect(address, why)
+                pendingAfterWired = PendingReconnect(address, why, SystemClock.elapsedRealtime())
                 stopWiredWaiting()
             } else {
                 Log.i(TAG, "有线连接在进行，不拨手机（$why）")
@@ -1202,7 +1204,10 @@ class WirelessController(
                 if (pending.timeout !== this) return
                 pendingSurfaceDial = null
                 when {
-                    attempt != null -> Log.i(TAG, "等界面时已经有连接在进行，不拨了")
+                    attempt != null -> {
+                        Log.i(TAG, "等界面时已经有连接在进行，不拨了")
+                        bluetoothBroadcast.finish()
+                    }
                     !uiVisible() -> {
                         Log.i(TAG, "界面没能打开（多半缺悬浮窗权限或被系统拦了），这次不拨：开不了热点")
                         setAutoHold(AutoHold.UI_NOT_SHOWN)
@@ -1224,13 +1229,14 @@ class WirelessController(
         val pending = pendingSurfaceDial ?: return
         pendingSurfaceDial = null
         handler.removeCallbacks(pending.timeout)
+        bluetoothBroadcast.finish()
     }
 
     private fun cancelPendingBluetoothDial(logReason: String? = null) {
         val pending = pendingBluetoothDial ?: return
         pendingBluetoothDial = null
         handler.removeCallbacks(pending.runnable)
-        finishHeldBroadcast()
+        bluetoothBroadcast.finish()
         if (logReason != null) Log.i(TAG, logReason)
     }
 
@@ -1436,7 +1442,7 @@ class WirelessController(
     private class ReconnectTarget(val address: String, val name: String)
 
     /** 有线在等插线时来了要拨的手机：等有线停好后再拨。 */
-    private class PendingReconnect(val address: String, val why: String)
+    private class PendingReconnect(val address: String, val why: String, val createdAtMs: Long)
 
     /** 本机为什么停掉这次连接（会话自己结束的为 null）。决定之后自动回连多久再来。 */
     private enum class StopReason {
@@ -1479,9 +1485,13 @@ class WirelessController(
         /** 是否由「蓝牙触发静默运行」发起的后台静默连接（失败时允许单次冷却后自动重拨）。 */
         val silentBackground: Boolean = false,
         val recoveryAttempt: Int = 0,
+        rawDisplay: DisplaySettings,
     ) {
         /** 投屏开始过。 */
         var projected = false
+
+        @Volatile
+        var wifiLocalAddress: String? = null
         val bandFallbackNotified = java.util.concurrent.atomic.AtomicBoolean()
 
         /** 这次连的手机的蓝牙地址：主动回连时是拨的那台，扫码时手机经蓝牙连上来才知道；投屏开始后记进「连成功过的手机」。 */
@@ -1500,6 +1510,7 @@ class WirelessController(
                 if (!tearingDown) runner.submit { MediaKeys.sendVoiceWakeupNow("无线 #$id") { bridge.sendVoiceWakeup(true) } }
             },
         )
+        val targetFps = config.display.fps
         val mediaKeysDeclared = config.mediaKeyInput
 
         /**
@@ -1510,9 +1521,11 @@ class WirelessController(
             app, AUDIO_ID_BASE + id,
             wireless = true,
             mediaFocusChanged = { held -> MediaKeys.mediaFocus(keys, held) },
+            callActiveChanged = { active -> CarBluetoothMusicDrop.callStateChanged(this, active) },
+            modemAudioReady = { CarBluetoothMusicDrop.callAudioReady(this) },
         ) { change -> runner.submit { bridge.sendAudioFocus(change) } }
         /** 车机麦克风入口：无线投屏时与有线一样采集并经协议线程回传给手机，支持免提通话与语音助手。 */
-        val mic: MicInput = MicInput(app, AUDIO_ID_BASE + id)
+        val mic: MicInput = MicInput(app, AUDIO_ID_BASE + id) { audio.callActive }
         val session: WirelessReceiverSession = WirelessReceiverSession(config, sink, audio, mic)
         private val results = RunnerResults()
         val executor = WirelessPlatformExecutor(
@@ -1520,7 +1533,10 @@ class WirelessController(
             dialRfcomm = { address, uuid, channel, secure, events ->
                 val byChannel = channel.takeUnless { DebugOverrides.forceRfcommSdp }
                 if (channel != null && byChannel == null) Log.i(TAG, "[$id] 调试开关：认证子通道改按 SDP 查")
-                RfcommClient(adapter, address, uuid, events, "CarO-Wireless-$id-dial", byChannel, secure)
+                RfcommClient(
+                    adapter, address, uuid, events, "CarO-Wireless-$id-dial", byChannel, secure,
+                    requireDirectChannel = uuid == NearbySession.BLUETOOTH_SERVICE_UUID,
+                )
             },
             // 会话在手机认证通过后才要热点；无线开着时热点已经先开好留着，这里直接接手。之前排的「恢复车机 WiFi」作废。
             startHotspot = { events ->
@@ -1534,14 +1550,16 @@ class WirelessController(
                     // 收尾已经开始（停止之前排着的认证通过才走到这里）：别把收尾马上要排的复查取消掉。
                     if (!tearingDown) wifiRestore.onHotspotRequested()
                     val owner = LocalHotspotOwner.get(app)
-                    owner.preferredBand = AppSettings(app).projectionWifiBand
+                    owner.preferredBand = RootOptions.projectionWifiBand(app)
                     owner.create(events) { Log.i(TAG, "[$id] 热点：$it") }
                 }
             },
             // 直连：不开热点、不动车机自己的 WiFi，所以也不排「恢复车机 WiFi」。
             startDirect = if (directGroup) {
-                val bandPref = AppSettings(app).projectionWifiBand
-                { events -> WifiDirectGroupOwner(app, events, { Log.i(TAG, "[$id] 直连：$it") }, bandPref) }
+                { events ->
+                    val bandPref = RootOptions.projectionWifiBand(app)
+                    WifiDirectGroupOwner(app, events, { Log.i(TAG, "[$id] 直连：$it") }, bandPref)
+                }
             } else {
                 null
             },
@@ -1551,7 +1569,14 @@ class WirelessController(
         )
         val bridge: WirelessRunnerBridge = WirelessRunnerBridge(
             session,
-            reconnect?.let { target -> { now: Long -> session.startReconnect(target.address, target.name, now) } }
+            reconnect?.let { target ->
+                val direct = RfcommClient.supportsDirectChannel && !DebugOverrides.forceRfcommSdp
+                val remembered = if (direct) reconnectChannels.getInt(target.address.uppercase(), 0) else null
+                val start: (Long) -> List<WirelessOutput> = { now ->
+                    session.startReconnect(target.address, target.name, now, remembered, scanChannels = direct)
+                }
+                start
+            }
                 ?: dial?.let { target -> { now: Long -> session.startWithDial(target.address, target.name, now) } }
                 ?: session::start,
         ) { output -> executor.execute(output) }
@@ -1565,10 +1590,11 @@ class WirelessController(
                 onTerminated = { post { onRunnerTerminated(this) } },
             ),
         )
-        val videoOptions: VideoDecoder.Options = io.github.dongshull.caro.settings.VideoPreferences(app).decoderOptions()
+        val videoOptions: VideoDecoder.Options = io.github.dongshull.caro.settings.VideoPreferences(app).decoderOptions(wirelessPlayoutBuffer = true)
         val bitrateController = CongestionBitrateController(
             config.display.bitrate ?: CongestionBitrateController.DEFAULT_FULL_BITRATE_BPS,
         )
+        val videoBenchmarkPlan = VideoBenchmarkSessionPlan(rawDisplay, config.display)
         val performanceCalibrator = io.github.dongshull.caro.platform.device.VideoPerformanceCalibrator()
         val videoActivity = io.github.dongshull.caro.platform.media.VideoActivityDetector()
         val causes = WirelessEndTracker()
@@ -1615,10 +1641,10 @@ class WirelessController(
             results.bridge = bridge
             bridge.attach(runner)
             // 车机麦克风采到的 PCM 经协议线程送给手机（与有线 ConnectionController 保持一致）。
-            mic.attach { bytes, done ->
+            mic.attach { bytes, done, isCurrent ->
                 runner.submit { now ->
                     done()
-                    bridge.sendMicAudio(bytes, 0, bytes.size, now)
+                    if (isCurrent()) bridge.sendMicAudio(bytes, 0, bytes.size, now) else emptyList()
                 }
             }
         }
@@ -1642,6 +1668,10 @@ class WirelessController(
         post { onSessionEvent(current, event) }
     }
 
+    private val reconnectChannels by lazy {
+        app.getSharedPreferences("hicar_rfcomm_channels", android.content.Context.MODE_PRIVATE)
+    }
+
     /** 无线事件，在协议线程上（经执行器转来）。 */
     private fun onWirelessEvent(current: Attempt, event: WirelessEvent) {
         Log.i(TAG, "[${current.id}] $event")
@@ -1656,6 +1686,14 @@ class WirelessController(
                     current.phoneSeen = true
                     current.phoneAddress = event.address
                     current.beacon?.stop("手机经蓝牙连上了")
+                }
+                is WirelessEvent.WifiNetworkReady -> current.wifiLocalAddress = event.localIp
+                is WirelessEvent.ReconnectChannelLearned ->
+                    reconnectChannels.edit().putInt(event.address, event.channel).apply()
+                is WirelessEvent.ReconnectChannelStale -> {
+                    if (reconnectChannels.getInt(event.address, 0) == event.channel) {
+                        reconnectChannels.edit().remove(event.address).apply()
+                    }
                 }
                 is WirelessEvent.Ended -> current.beacon?.stop("连接结束")
                 else -> Unit
@@ -1698,6 +1736,8 @@ class WirelessController(
                     address = current.phoneAddress,
                     stillActive = { attempt === current && !current.finished && !current.tearingDown },
                     dropCallLink = dropCall,
+                    callActive = current.audio.callActive,
+                    canDropCallLink = { current.audio.modemCallAudioReady },
                 )
                 current.phoneAddress?.let { address ->
                     if (wirelessPrefs.rememberPhone(address)) Log.i(TAG, "记下连成功的手机（${MacText.mask(address)}），之后会自动连它")
@@ -1737,19 +1777,28 @@ class WirelessController(
     }
 
     private fun prepareDecoder(current: Attempt, video: VideoParameters) {
-        synchronized(current.decoderLock) {
-            if (current.tearingDown) return
-            val decoder = current.videoDecoder ?: VideoDecoder(
-                DecoderListener(current.id),
-                current.videoOptions,
-            ).also {
-                current.videoDecoder = it
-                current.sink.target = it
-                mutableDecoder.value = it
+        try {
+            synchronized(current.decoderLock) {
+                if (current.tearingDown) return
+                val decoder = current.videoDecoder ?: VideoDecoder(
+                    DecoderListener(current.id),
+                    current.videoOptions,
+                ).also {
+                    current.videoDecoder = it
+                    current.sink.target = it
+                    mutableDecoder.value = it
+                }
+                decoder.prepare(video.width, video.height, video.fps)
             }
-            decoder.prepare(video.width, video.height, video.fps)
+            if (!current.tearingDown) current.audio.onVideoActive(true)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "[${current.id}] 准备视频解码器失败", e)
+            post {
+                if (attempt === current && !current.tearingDown && !current.finished) {
+                    apply(WirelessSignal.DecoderProblem("准备视频解码器失败：${e.message ?: e.javaClass.simpleName}"))
+                }
+            }
         }
-        if (!current.tearingDown) current.audio.onVideoActive(true)
     }
 
     private inner class DecoderListener(private val attemptId: Int) : VideoDecoder.Listener {
@@ -1765,14 +1814,19 @@ class WirelessController(
             current.videoActivity.onStats(stats.inputFps)?.let { active ->
                 current.audio.onVideoActive(active)
             }
+            val profile = io.github.dongshull.caro.device.DeviceProfile.current
+            val automatic = AppSettings(app).fps == 0 && profile.manualTierOverride == null
             val decision = current.bitrateController.onStats(
                 inputFps = stats.inputFps,
                 waitingForInput = stats.waitingForInput,
-                maxArrivalJitterMs = stats.maxArrivalJitterMs,
+                maxArrivalJitterMs = stats.maxInterFrameJitterMs,
                 panoramaActive = panoActive,
                 nowMillis = SystemClock.elapsedRealtime(),
                 droppedInWindow = stats.dropped,
                 decodedFps = stats.decodedFps,
+                suspended = current.videoDecoder?.isDecodingSuspended != false,
+                waitingForKeyFrame = stats.waitingForKeyFrame,
+                wirelessSignalWeak = automatic && ProjectionWifiQuality.isWeak(current.wifiLocalAddress),
             )
             io.github.dongshull.caro.device.DeviceProfile.updateProjectionTelemetry(
                 fps = stats.decodedFps.toInt().takeIf { it > 0 } ?: stats.inputFps.toInt(),
@@ -1784,29 +1838,42 @@ class WirelessController(
                 },
             )
             io.github.dongshull.caro.widget.CaroWidgetUpdater.updateTelemetryThrottled(app)
-            current.performanceCalibrator.onStats(
-                width = stats.width,
-                height = stats.height,
-                inputFps = stats.inputFps,
-                decodedFps = stats.decodedFps,
-                droppedInWindow = stats.dropped,
-                avgDecodeLatencyMs = stats.avgDecodeLatencyMs,
-                maxDecodeLatencyMs = stats.maxDecodeLatencyMs,
-                waitingForInput = stats.waitingForInput,
-                maxArrivalJitterMs = stats.maxArrivalJitterMs,
+            val verdict = current.performanceCalibrator.onStats(
+                stats = stats,
+                targetFps = current.videoBenchmarkPlan.targetFormat?.fps ?: current.targetFps,
                 panoramaActive = panoActive,
-            )?.let { verdict ->
-                io.github.dongshull.caro.device.DeviceProfile.recordRuntimeCalibration(
-                    app,
-                    verdict.calibration,
-                    verdict.reason,
-                )
+                automatic = automatic && current.videoDecoder?.isDecodingSuspended == false,
+                nowMs = SystemClock.elapsedRealtime(),
+                previous = profile.sample.runtimeCalibration,
+            )
+            if (verdict != null) {
+                io.github.dongshull.caro.device.DeviceProfile.recordRuntimeCalibration(app, verdict.calibration, verdict.reason)
             }
-            val targetBitrate = decision.targetBitrateBps ?: return
-            Log.i(TAG, "[$attemptId] ${decision.reason}")
+            val benchmarkChanged = stats.inputFps > 0f && !stats.waitingForKeyFrame && !panoActive &&
+                current.videoDecoder?.isDecodingSuspended == false && automatic &&
+                current.videoBenchmarkPlan.applyBenchmark(
+                    io.github.dongshull.caro.device.DeviceProfile.current,
+                    current.bitrateController,
+                )
+            if (decision.targetBitrateBps == null && verdict == null && !benchmarkChanged) return
+            val targetBitrate = current.bitrateController.currentBitrateBps
+            val calibration = verdict?.calibration ?: profile.sample.runtimeCalibration
+            val fpsCap = when {
+                !automatic -> null
+                calibration == io.github.dongshull.caro.platform.device.DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS -> 30
+                else -> current.bitrateController.fpsCap
+            }
+            val reduceResolution = profile.manualTierOverride == null && current.bitrateController.reduceResolution
+            val formatTarget = current.videoBenchmarkPlan.targetFormat
+            if (formatTarget != null) {
+                val fps = minOf(formatTarget.fps, fpsCap ?: formatTarget.fps)
+                current.videoDecoder?.updateFrameRateHint(fps)
+            }
+            if (benchmarkChanged) Log.i(TAG, "[$attemptId] 解码基准更新当前投屏请求：$formatTarget，${targetBitrate / 1000} kbps")
+            if (decision.reason.isNotEmpty()) Log.i(TAG, "[$attemptId] ${decision.reason}")
             if (targetBitrate <= current.bitrateController.floorBitrateBps &&
                 stats.maxArrivalJitterMs >= 350f &&
-                AppSettings(app).projectionWifiBand == io.github.dongshull.caro.projection.api.ProjectionWifiBand.AUTO &&
+                RootOptions.projectionWifiBand(app) == io.github.dongshull.caro.projection.api.ProjectionWifiBand.AUTO &&
                 (current.directGroup || io.github.dongshull.caro.platform.wifi.WifiFiveGhzProbe.cached(app) == true)
             ) {
                 io.github.dongshull.caro.platform.wifi.WifiFiveGhzProbe.noteFiveGhzFailedOrDegraded(
@@ -1823,7 +1890,7 @@ class WirelessController(
                 }
             }
             current.runner.submit {
-                runCatching { current.bridge.requestVideoBitrate(targetBitrate) }.getOrElse { emptyList() }
+                runCatching { current.bridge.requestVideoBitrate(targetBitrate, fpsCap, reduceResolution, formatTarget) }.getOrElse { emptyList() }
             }
         }
 
@@ -2193,7 +2260,7 @@ class WirelessController(
     private fun warmHotspot() {
         wifiRestore.onHotspotRequested()
         LocalHotspotOwner.get(app).also { owner ->
-            owner.preferredBand = AppSettings(app).projectionWifiBand
+            owner.preferredBand = RootOptions.projectionWifiBand(app)
         }.keepWarm { Log.i(TAG, "热点：$it") }
     }
 
@@ -2205,7 +2272,8 @@ class WirelessController(
         const val BLUETOOTH_SETTLE_MS = 2_500L
 
         /** ACL_CONNECTED 广播 goAsync() 句柄的最长持有上限（严守系统 10 秒 BroadcastReceiver ANR 边界）。 */
-        const val BROADCAST_HOLD_LIMIT_MS = 7_500L
+        const val BROADCAST_HOLD_LIMIT_MS = BluetoothBroadcastHold.LIMIT_MS
+        private const val PENDING_AFTER_WIRED_TTL_MS = 15_000L
 
         /** 异步收尾看门狗上限：协议线程超时未退出时强制释放平台资源并收尾 attempt，避免久占前台服务与锁。 */
         const val TEARDOWN_WATCHDOG_MS = 8_000L

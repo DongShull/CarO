@@ -159,6 +159,28 @@ class HiCarAuthSessionTest {
     }
 
     @Test
+    fun startOnFirstUsePinBudgetStartsTimerOnFirstHandshake() {
+        var now = 0L
+        var invalidated = 0
+        val budget = PinPairingBudget.startOnFirstUse(Synthetic.PIN, { now }) { invalidated++ }
+        // 构造后等待超过 5 分钟才首次使用，预算不应提前过期。
+        now = 600_000
+        val s = session(InMemoryTrustStore(), Vectors.string(Vectors.scenario("pair"), "carSeed"), budget = budget)
+        val answered = assertIs<HiCarAuthAction.HandshakeAnswered>(s.feed(bytes(handshake(true))).last())
+        assertEquals(Synthetic.PIN, answered.pinCode)
+        assertEquals(0, invalidated)
+        val (start, confirm) = Vectors.phoneMessages("pair")
+        now = 899_999
+        assertTrue(s.feed(bytes(phoneEnvelope(3, start))).none { it is HiCarAuthAction.Failed })
+        assertEquals(0, invalidated)
+        // 从首次使用起满 5 分钟才失效并触发 onInvalidated。
+        now = 900_000
+        val actions = s.feed(bytes(phoneEnvelope(3, confirm)))
+        assertEquals(AuthFailure.PairingPinUnavailable, assertIs<HiCarAuthAction.Failed>(actions.single()).failure)
+        assertEquals(1, invalidated)
+    }
+
+    @Test
     fun wrongPinThroughEnvelopes() {
         val s = session(InMemoryTrustStore(), Vectors.string(Vectors.scenario("wrongPin"), "carSeed"))
         s.feed(bytes(handshake(true)))

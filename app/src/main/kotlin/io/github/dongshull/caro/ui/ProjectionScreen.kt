@@ -96,7 +96,7 @@ internal fun ProjectionScreen(
             Column(
                 modifier = Modifier
                     .widthIn(max = 440.dp)
-                    .cockpitGlass(pillShape, projection = true)
+                    .cockpitPanel(pillShape, projection = true)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -176,7 +176,7 @@ internal fun ProjectionScreen(
                     .align(Alignment.TopStart)
                     .safeDrawingPadding()
                     .padding(16.dp)
-                    .cockpitGlass(warnShape, stateRim = Palette.WarnBorder, projection = true)
+                    .cockpitPanel(warnShape, stateRim = Palette.WarnBorder, projection = true)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,

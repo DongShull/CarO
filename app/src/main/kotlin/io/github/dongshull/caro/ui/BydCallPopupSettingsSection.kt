@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,7 +38,7 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
 
     var enabled by remember(settings) { mutableStateOf(settings.hideBydCallPopup) }
     var confirming by remember { mutableStateOf(false) }
-    val status by app.bydCallPopup.status.collectAsState()
+    val status by app.bydCallPopup.status.collectAsStateWithLifecycle()
     val note = when (status.phase) {
         BydCallPopupController.Phase.CHECKING -> R.string.settings_adb_checking
         BydCallPopupController.Phase.HIDDEN -> R.string.settings_byd_call_popup_hidden
@@ -105,7 +105,7 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
 
     var enabled by remember(settings) { mutableStateOf(settings.bydClusterSong) }
     var confirming by remember { mutableStateOf(false) }
-    val status by app.bydClusterSong.status.collectAsState()
+    val status by app.bydClusterSong.status.collectAsStateWithLifecycle()
     val note = when (status.phase) {
         BydClusterSongController.Phase.CHECKING -> R.string.settings_adb_checking
         BydClusterSongController.Phase.IDLE -> if (!enabled) null else when (status.last) {
@@ -176,7 +176,7 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
     var yieldEnabled by remember(settings) { mutableStateOf(settings.bydYieldAmapDuringProjection) }
     var restoreEnabled by remember(settings) { mutableStateOf(settings.bydRestoreAmapOnProjectionEnd) }
     var confirmingYield by remember { mutableStateOf(false) }
-    val status by app.bydAppYield.status.collectAsState()
+    val status by app.bydAppYield.status.collectAsStateWithLifecycle()
 
     val statusNote = when {
         !status.lastMessage.isNullOrBlank() -> status.lastMessage

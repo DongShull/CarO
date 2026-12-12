@@ -137,6 +137,21 @@ class DiagnosticsLogPipelineTest {
     }
 
     @Test
+    fun redactionMasksIpv6HyphenatedMacAndEmail() {
+        val raw = "peer=[2001:0db8:85a3:12:34:8a2e:0370:7334]:8080 " +
+            "link=fe80:abcd::1234%wlan0 mapped=::ffff:192.168.1.42 " +
+            "mac=3C-4D-5E-6F-9A-0B email=driver+test@example.com"
+        val masked = "peer=[2001::****]:8080 link=fe80::**** mapped=::**** " +
+            "mac=3C-**-**-**-9A-0B email=<已脱敏邮箱>"
+        assertEquals(masked, DiagnosticsLogPipeline.redactSensitive(raw))
+        assertEquals(masked, DiagnosticsLogPipeline.redactSensitive(masked))
+        assertEquals(
+            "12:34:56 2026-12-12 00-00-00-00-00-00",
+            DiagnosticsLogPipeline.redactSensitive("12:34:56 2026-12-12 00-00-00-00-00-00"),
+        )
+    }
+
+    @Test
     fun redactionMasksQuotedCredentialsAndShortSerialNumbers() {
         val raw = """SSID="My Car Wi-Fi" password='contains spaces' serial=abc42 ip=192.168.1.45 {"access_token":"abc-def"}"""
         val masked = DiagnosticsLogPipeline.redactSensitive(raw)
@@ -198,6 +213,42 @@ class DiagnosticsLogPipelineTest {
         )
         assertEquals('E', failed.level)
         assertTrue(failed.isAnomaly)
+    }
+
+    @Test
+    fun demotionRuleIsConsistentAcrossLevelsAndNonThreadtimeLines() {
+        // 蓝牙无回调通知无论 W 还是 E 均一致降为 D；TrackSession 原本 V 级不被错升为 D。
+        val btError = DiagnosticsLogPipeline.parseLine(
+            "12-11 19:58:10.874  3210  3250 E BluetoothAdapter: getBluetoothService() called with no BluetoothManagerCallback",
+            allProfiles,
+        )
+        assertEquals('D', btError.level)
+        assertTrue(btError.isEnvNoise)
+
+        val verboseTrack = DiagnosticsLogPipeline.parseLine(
+            "12-11 20:36:29.698  3210  3250 V AudioTrack: start(): notifyTrackSessionId 209",
+            allProfiles,
+        )
+        assertEquals('V', verboseTrack.level)
+        assertTrue(verboseTrack.isEnvNoise)
+
+        // 非 threadtime 简式日志同样遵循降级与噪声归类规则。
+        val briefTrack = DiagnosticsLogPipeline.parseLine(
+            "E/AudioTrack( 3210): start(): notifyTrackSessionId 209",
+            allProfiles,
+        )
+        assertEquals('D', briefTrack.level)
+        assertTrue(briefTrack.isEnvNoise)
+        assertFalse(briefTrack.isAnomaly)
+        assertTrue(briefTrack.formatted(true).contains("D/AudioTrack"))
+
+        val briefBt = DiagnosticsLogPipeline.parseLine(
+            "W/BluetoothAdapter: getBluetoothService() called with no BluetoothManagerCallback",
+            allProfiles,
+        )
+        assertEquals('D', briefBt.level)
+        assertTrue(briefBt.isEnvNoise)
+        assertFalse(briefBt.isAnomaly)
     }
 
     @Test

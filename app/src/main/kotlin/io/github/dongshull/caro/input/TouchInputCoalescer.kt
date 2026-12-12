@@ -13,7 +13,9 @@ import java.util.ArrayDeque
  * - 所有按键 [HiSightInput.Key] 与文本 [HiSightInput.Text]；
  * - 触点数量或触点 ID 集合发生变化的 [HiSightInput.Touch.Action.MOVE]（多指按压增减的边界事件）。
  */
-internal class TouchInputCoalescer {
+internal class TouchInputCoalescer(
+    private val maxPending: Int = DEFAULT_MAX_PENDING,
+) {
     private val pending = ArrayDeque<HiSightInput>()
     private var scheduled = false
 
@@ -22,7 +24,8 @@ internal class TouchInputCoalescer {
      */
     @Synchronized
     fun offer(input: HiSightInput): Boolean {
-        if (input is HiSightInput.Touch && input.action == HiSightInput.Touch.Action.MOVE) {
+        val isMove = input is HiSightInput.Touch && input.action == HiSightInput.Touch.Action.MOVE
+        if (isMove) {
             val tail = pending.peekLast()
             if (tail is HiSightInput.Touch &&
                 tail.action == HiSightInput.Touch.Action.MOVE &&
@@ -33,47 +36,96 @@ internal class TouchInputCoalescer {
                 return false
             }
         }
+        val cap = maxPending.coerceAtLeast(1)
+        if (pending.size >= cap) {
+            if (!removeOldestMove()) {
+                if (isMove) {
+                    // 队列已满且全部为关键事件（DOWN/UP/Key/Text），直接丢弃当前 MOVE。
+                    return false
+                }
+                pending.removeFirst()
+            }
+        }
         pending.addLast(input)
         if (scheduled) return false
         scheduled = true
         return true
     }
 
-    /**
-     * 在协议线程上取出当前已合并的全部待发事件并逐条交给 [consume]。
-     */
+    /** 批量收集待发事件的输出；只有一组输出时直接复用。 */
+    fun <T> drainOutputs(send: (HiSightInput) -> List<T>): List<T> {
+        var single: List<T>? = null
+        var batch: MutableList<T>? = null
+        drain { input ->
+            val outputs = send(input)
+            if (outputs.isEmpty()) return@drain
+            val accumulated = batch
+            val first = single
+            when {
+                accumulated != null -> accumulated.addAll(outputs)
+                first == null -> single = outputs
+                else -> batch = ArrayList<T>(first.size + outputs.size).apply {
+                    addAll(first)
+                    addAll(outputs)
+                }
+            }
+        }
+        return batch ?: single.orEmpty()
+    }
+
+    /** 在协议线程上取出待发事件并逐条交给 [consume]。 */
     fun drain(consume: (HiSightInput) -> Unit) {
-        while (true) {
-            val single: HiSightInput?
-            val batch: ArrayList<HiSightInput>?
-            synchronized(this) {
-                when (pending.size) {
-                    0 -> {
-                        scheduled = false
-                        return
-                    }
-                    1 -> {
-                        single = pending.removeFirst()
-                        batch = null
-                    }
-                    else -> {
-                        single = null
-                        batch = ArrayList<HiSightInput>(pending.size).also { list ->
-                            while (pending.isNotEmpty()) list.add(pending.removeFirst())
+        try {
+            while (true) {
+                val single: HiSightInput?
+                val batch: ArrayList<HiSightInput>?
+                synchronized(this) {
+                    when (pending.size) {
+                        0 -> {
+                            scheduled = false
+                            return
+                        }
+                        1 -> {
+                            single = pending.removeFirst()
+                            batch = null
+                        }
+                        else -> {
+                            single = null
+                            batch = ArrayList<HiSightInput>(pending.size).also { list ->
+                                while (pending.isNotEmpty()) list.add(pending.removeFirst())
+                            }
                         }
                     }
                 }
+                if (single != null) {
+                    consume(single)
+                } else {
+                    for (item in batch!!) consume(item)
+                }
             }
-            if (single != null) {
-                consume(single)
-            } else {
-                for (item in batch!!) consume(item)
+        } finally {
+            synchronized(this) {
+                scheduled = false
             }
         }
     }
 
-    private companion object {
-        fun samePointerSet(a: HiSightInput.Touch, b: HiSightInput.Touch): Boolean {
+    private fun removeOldestMove(): Boolean {
+        val it = pending.iterator()
+        while (it.hasNext()) {
+            val item = it.next()
+            if (item is HiSightInput.Touch && item.action == HiSightInput.Touch.Action.MOVE) {
+                it.remove()
+                return true
+            }
+        }
+        return false
+    }
+
+    companion object {
+        const val DEFAULT_MAX_PENDING = 128
+
+        private fun samePointerSet(a: HiSightInput.Touch, b: HiSightInput.Touch): Boolean {
             if (a.points.size != b.points.size || a.width != b.width || a.height != b.height) return false
             var maskA = 0
             for (p in a.points) maskA = maskA or (1 shl (p.id and 31))

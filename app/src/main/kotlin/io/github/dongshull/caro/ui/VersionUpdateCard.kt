@@ -5,7 +5,6 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,7 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +49,6 @@ import io.github.dongshull.caro.R
 import io.github.dongshull.caro.SystemIntents
 import io.github.dongshull.caro.net.HostNetworkMonitor
 import io.github.dongshull.caro.update.AppUpdateLogic
-import io.github.dongshull.caro.update.AppUpdateLogic.DownloadRoute
 import io.github.dongshull.caro.update.AppUpdater
 import io.github.dongshull.caro.update.UpdateState
 import java.util.Locale
@@ -59,7 +57,7 @@ import java.util.Locale
  * 设置页「更新」分类专属整页内容（对照原型 v15 大 Logo 版本卡 + 更新说明分组卡 + 渠道说明）：
  * - 顶部大 Logo 版本卡：大号无背景双弧 Logo + 当前版本号 + 实时检查/下载/安装状态 + 品牌蓝渐变主操作按钮；
  * - 下载进度、SHA-256 校验、比亚迪文件管理导出兜底、未知应用安装权限提示全部无缝内嵌，复用 [AppUpdater] 既有逻辑；
- * - 下方「更新说明」分组卡呈现最新/当前版本说明与 GitHub 发布页入口；
+ * - 下方「更新说明」分组卡呈现最新/当前版本说明与 Gitee 镜像入口；
  * - 底部标注正式版与预发布版渠道隔离说明（与 `AppUpdater.performCheck` 严格一致）。
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -71,14 +69,15 @@ internal fun VersionUpdatePage(
     val context = LocalContext.current
     val scale = LocalUiScale.current
     val compact = LocalCompact.current
-    val liveState by AppUpdater.state.collectAsState()
-    val state = stateOverride ?: liveState
-    val network by HostNetworkMonitor.state.collectAsState()
+    val state = stateOverride ?: currentUpdateState()
+    val testing by AppUpdater.testingChannel.collectAsStateWithLifecycle()
+    val network by HostNetworkMonitor.state.collectAsStateWithLifecycle()
     var canInstall by remember(context) { mutableStateOf(AppUpdater.canInstallPackages(context)) }
     val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
 
-    LaunchedEffect(stateOverride) {
+    LaunchedEffect(stateOverride, network.isConnected) {
         if (stateOverride == null && BuildConfig.INCLUDE_UPDATER && network.isConnected) {
+            AppUpdater.loadChannel(context)
             AppUpdater.checkIfNeeded()
         }
     }
@@ -123,7 +122,7 @@ internal fun VersionUpdatePage(
     val channelLabel = stringResource(
         when {
             !BuildConfig.INCLUDE_UPDATER -> R.string.update_hero_channel_offline
-            BuildConfig.BETA_COEXIST -> R.string.update_hero_channel_beta
+            testing -> R.string.update_hero_channel_beta
             else -> R.string.update_hero_channel_release
         },
     )
@@ -146,7 +145,7 @@ internal fun VersionUpdatePage(
         is UpdateState.Failed -> stringResource(R.string.update_hero_sub_failed, channelLabel)
     }
 
-    val logoRes = R.drawable.ic_launcher_symbol
+    val logoRes = brandLogoResource()
     val logoHeight = when (scale.tier) {
         ScreenTier.ULTRA_WIDE_SHORT -> 46.dp
         ScreenTier.COMPACT_CAR -> 54.dp
@@ -227,7 +226,7 @@ internal fun VersionUpdatePage(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .cockpitGlass(
+                .cockpitPanel(
                     shape = cardShape,
                     stateTint = when (state) {
                         is UpdateState.ReadyToInstall -> Palette.TilePositive
@@ -322,7 +321,7 @@ internal fun VersionUpdatePage(
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (state.totalBytes > 0L) {
                         val fraction = (state.downloadedBytes.toFloat() / state.totalBytes.toFloat()).coerceIn(0.02f, 1f)
-                        val animated by animateFloatAsState(fraction, tween(150), label = "page_dl_prog")
+                        val animated = uiAnimateFloat(fraction, tween(150), label = "page_dl_prog")
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -345,13 +344,7 @@ internal fun VersionUpdatePage(
                             trackColor = Palette.SegmentBackground,
                         )
                     }
-                    val routeLabel = stringResource(
-                        when (state.route) {
-                            DownloadRoute.DIRECT -> R.string.update_dialog_route_direct
-                            DownloadRoute.PROXY -> R.string.update_dialog_route_proxy
-                            DownloadRoute.GITEE -> R.string.update_dialog_route_gitee
-                        },
-                    )
+                    val routeLabel = stringResource(R.string.update_dialog_route_gitee)
                     val progressText = if (state.totalBytes > 0L) {
                         val pct = ((state.downloadedBytes * 100L) / state.totalBytes).toInt().coerceIn(0, 100)
                         "${formatMb(state.downloadedBytes)} / ${formatMb(state.totalBytes)}（$pct%）· $routeLabel"
@@ -473,7 +466,6 @@ internal fun VersionUpdatePage(
             is UpdateState.Failed -> state.release
             else -> null
         }
-        val releaseUrl = activeRelease?.htmlUrl ?: AppUpdateLogic.RELEASES_PAGE_URL
         SettingsGroup(stringResource(R.string.settings_group_release_notes)) {
             GroupRow(spacing = 8.dp) {
                 if (activeRelease != null) {
@@ -503,17 +495,7 @@ internal fun VersionUpdatePage(
                     )
                 }
                 if (BuildConfig.INCLUDE_UPDATER) {
-                    val routeLine = when (state) {
-                        is UpdateState.Downloading -> stringResource(routeLabelRes(state.route))
-                        is UpdateState.ReadyToInstall -> stringResource(routeLabelRes(state.route))
-                        is UpdateState.UpToDate -> stringResource(routeLabelRes(state.route))
-                        is UpdateState.Available -> if (state.route == DownloadRoute.GITEE) {
-                            stringResource(R.string.update_dialog_route_gitee)
-                        } else {
-                            stringResource(R.string.update_dialog_route_hint)
-                        }
-                        else -> stringResource(R.string.update_dialog_route_hint)
-                    }
+                    val routeLine = stringResource(R.string.update_dialog_route_hint)
                     Row(
                         Modifier.fillMaxWidth().padding(top = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -526,9 +508,9 @@ internal fun VersionUpdatePage(
                             modifier = Modifier.weight(1f),
                         )
                         ActionButton(
-                            text = stringResource(R.string.update_action_github),
+                            text = stringResource(R.string.update_action_gitee),
                             onClick = {
-                                if (!AppUpdater.openReleasesPage(context, releaseUrl)) {
+                                if (!AppUpdater.openReleasesPage(context)) {
                                     Toast.makeText(context, noBrowserMsg, Toast.LENGTH_LONG).show()
                                 }
                             },
@@ -543,7 +525,7 @@ internal fun VersionUpdatePage(
             text = stringResource(
                 when {
                     !BuildConfig.INCLUDE_UPDATER -> R.string.update_channel_policy_offline
-                    BuildConfig.BETA_COEXIST -> R.string.update_channel_policy_beta
+                    testing -> R.string.update_channel_policy_beta
                     else -> R.string.update_channel_policy_release
                 },
             ),
@@ -554,10 +536,57 @@ internal fun VersionUpdatePage(
     }
 }
 
-private fun routeLabelRes(route: DownloadRoute): Int = when (route) {
-    DownloadRoute.DIRECT -> R.string.update_dialog_route_direct
-    DownloadRoute.PROXY -> R.string.update_dialog_route_proxy
-    DownloadRoute.GITEE -> R.string.update_dialog_route_gitee
+private fun formatMb(bytes: Long): String = String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
+
+internal val LocalUpdateState = androidx.compose.runtime.compositionLocalOf<UpdateState?> { null }
+
+@Composable
+internal fun currentUpdateState(): UpdateState =
+    LocalUpdateState.current ?: AppUpdater.state.collectAsStateWithLifecycle().value
+
+@Composable
+internal fun SettingsUpdateCard(
+    state: UpdateState,
+    statusRes: Int,
+    hasUpdate: Boolean,
+    onOpen: () -> Unit,
+) {
+    CardBox(Modifier.fillMaxWidth(), contentPadding = 10.dp) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("v${BuildConfig.VERSION_NAME}", color = Palette.Text, style = UiType.rowTitle(true))
+            HostNetworkBadge(showOffline = true, compactBadge = true)
+        }
+        ActionButton(
+            text = stringResource(statusRes),
+            modifier = Modifier.fillMaxWidth(),
+            kind = if (hasUpdate) ActionKind.PRIMARY else ActionKind.NORMAL,
+            onClick = onOpen,
+        )
+        UpdateChannelButtons(state)
+    }
 }
 
-private fun formatMb(bytes: Long): String = String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
+@Composable
+internal fun UpdateChannelButtons(state: UpdateState) {
+    if (!BuildConfig.INCLUDE_UPDATER) return
+    val context = LocalContext.current
+    val testing by AppUpdater.testingChannel.collectAsStateWithLifecycle()
+    val busy = state is UpdateState.Checking || state is UpdateState.Downloading ||
+        state is UpdateState.ReadyToInstall && state.installingViaSession
+    LaunchedEffect(context) { AppUpdater.loadChannel(context) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(false to R.string.update_channel_stable, true to R.string.update_channel_testing).forEach { (isTesting, label) ->
+            ActionButton(
+                text = stringResource(label),
+                modifier = Modifier.weight(1f),
+                enabled = !busy,
+                kind = if (testing == isTesting) ActionKind.ACTIVE else ActionKind.NORMAL,
+                onClick = { AppUpdater.selectChannel(context, isTesting) },
+            )
+        }
+    }
+}

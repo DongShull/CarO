@@ -157,14 +157,16 @@ class NearbyGattTest {
         val r = NearbyGattResponder()
         r.connected(phone)
         r.writeCharacteristic(phone, NearbyGatt.EXCHANGE, true, 0, byteArrayOf(1))
-        repeat(8) { r.connected("client-$it") }
+        repeat(7) { assertTrue(r.connected("client-$it")) }
+        val rejected = "client-7"
+        assertFalse(r.connected(rejected))
         assertEquals(8, r.connectedCount)
-        assertEquals(STATUS_READ_NOT_PERMITTED, r.readCharacteristic(phone, NearbyGatt.LEGACY_EXCHANGE, 0).status)
-        assertEquals(STATUS_WRITE_NOT_PERMITTED, r.writeCharacteristic(phone, NearbyGatt.EXCHANGE, true, 0, byteArrayOf(1)).reply.status)
-        assertEquals(STATUS_WRITE_NOT_PERMITTED, r.writeDescriptor(phone, NearbyGatt.NOTIFICATION, NearbyGatt.CLIENT_CONFIG, 0, byteArrayOf(0, 0)).status)
-        assertEquals(8, r.connectedCount)
-        r.connected(phone)
-        assertNull(r.executeWrite(phone, true).received)
+        assertEquals(STATUS_READ_NOT_PERMITTED, r.readCharacteristic(rejected, NearbyGatt.LEGACY_EXCHANGE, 0).status)
+        assertEquals(STATUS_WRITE_NOT_PERMITTED, r.writeCharacteristic(rejected, NearbyGatt.EXCHANGE, true, 0, byteArrayOf(1)).reply.status)
+        assertEquals(STATUS_WRITE_NOT_PERMITTED, r.writeDescriptor(rejected, NearbyGatt.NOTIFICATION, NearbyGatt.CLIENT_CONFIG, 0, byteArrayOf(0, 0)).status)
+        assertContentEquals(byteArrayOf(1), r.executeWrite(phone, true).received)
+        r.disconnected("client-0")
+        assertTrue(r.connected(rejected))
         assertEquals(8, r.connectedCount)
 
         assertFailsWith<IllegalArgumentException> { NearbyGattResponder(-1) }

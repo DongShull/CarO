@@ -1,13 +1,16 @@
 package io.github.dongshull.caro.connection
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.usb.UsbManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import io.github.dongshull.caro.wireless.ForegroundLease
 import io.github.dongshull.caro.AppIntents
 import io.github.dongshull.caro.IdentityLoader
 import io.github.dongshull.caro.audio.AudioOutput
@@ -24,6 +27,7 @@ import io.github.dongshull.caro.core.nearby.NearbySession
 import io.github.dongshull.caro.core.session.EndReason
 import io.github.dongshull.caro.core.session.ReceiverConfig
 import io.github.dongshull.caro.core.session.ReceiverSession
+import io.github.dongshull.caro.core.session.DisplaySettings
 import io.github.dongshull.caro.core.session.SessionEvent
 import io.github.dongshull.caro.core.session.SessionOutput
 import io.github.dongshull.caro.core.session.SocketRunner
@@ -123,15 +127,17 @@ class ConnectionController(context: Context) {
     /** 每次加一，投屏视图就清一次本地触摸状态（发送端报告状态对不上、或回控刚就绪时）。 */
     val touchResets: StateFlow<Int> = mutableTouchResets.asStateFlow()
 
-    /** 前台服务应该在前台：用户要求连接期间为 true。 */
-    @Volatile
-    var wantsForeground: Boolean = false
-        private set
+    private val foregroundLease = ForegroundLease()
 
-    /** 前台服务真的进了前台（服务自己报）。开机静默连接据此判断后台等待建立起来没有。 */
-    @Volatile
-    var serviceInForeground: Boolean = false
-        internal set
+    /** 前台服务应该在前台：用户要求连接期间为 true。 */
+    val wantsForeground: Boolean get() = foregroundLease.wantsForeground
+
+    /** 前台服务实际已进入前台，由服务回报。 */
+    var serviceInForeground: Boolean
+        get() = foregroundLease.serviceInForeground
+        internal set(value) {
+            foregroundLease.serviceInForeground = value
+        }
 
     private val hostListeners = CopyOnWriteArrayList<HostListener>()
 
@@ -148,6 +154,17 @@ class ConnectionController(context: Context) {
     private var attemptCounter = 0
     private val gate = ReplugGate(REPLUG_ABSENT_MS)
     private var gatePolling = false
+    private var gateReceiverRegistered = false
+    private val gateUsbReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            post {
+                if (!gate.isArmed) return@post
+                handler.removeCallbacks(gatePoll)
+                gatePolling = false
+                gatePoll.run()
+            }
+        }
+    }
 
     /** 发触摸用，主线程读。 */
     @Volatile
@@ -213,7 +230,7 @@ class ConnectionController(context: Context) {
         ManualStopGuard.clearUserStopped(app, "手动重试有线连接")
         if (attempt != null) return@post
         usbPairingArmed = true
-        gate.disarm()
+        disarmGate()
         connectionWanted = true
         beginAttempt()
     }
@@ -255,7 +272,7 @@ class ConnectionController(context: Context) {
             return@post
         }
         usbPairingArmed = true
-        gate.disarm()
+        disarmGate()
         connectionWanted = true
         beginAttempt()
     }
@@ -279,10 +296,8 @@ class ConnectionController(context: Context) {
         if (!current.inputReady) return
         if (!current.touchCoalescer.offer(input)) return
         current.post {
-            var batch: MutableList<SessionOutput>? = null
-            var single: List<SessionOutput>? = null
-            current.touchCoalescer.drain { item ->
-                val outputs = try {
+            current.touchCoalescer.drainOutputs { item ->
+                try {
                     current.session.sendInput(item)
                 } catch (e: IllegalStateException) {
                     // 两边的按下状态对不上（例如回控就绪前的按下没发出去）：清本地状态，下一次按下重新开始。
@@ -293,21 +308,7 @@ class ConnectionController(context: Context) {
                     Log.w(TAG, "触摸不合法，丢弃：${e.message}")
                     emptyList()
                 }
-                if (outputs.isNotEmpty()) {
-                    if (batch != null) {
-                        batch!!.addAll(outputs)
-                    } else if (single == null) {
-                        single = outputs
-                    } else {
-                        batch = ArrayList<SessionOutput>(single!!.size + outputs.size).apply {
-                            addAll(single!!)
-                            addAll(outputs)
-                        }
-                        single = null
-                    }
-                }
             }
-            batch ?: single ?: emptyList()
         }
     }
 
@@ -320,30 +321,35 @@ class ConnectionController(context: Context) {
     }
 
     /** 前台服务起不来（例如安卓 14 起前台服务的前置条件不满足）。 */
-    fun onServiceStartFailed(message: String) = post {
-        wantsForeground = false
-        connectionWanted = false
-        val current = attempt
-        if (current == null) {
-            block(Notice.StartFailed(message))
-        } else {
-            current.causes.onFailure(message)
-            apply(ConnectionSignal.StopRequested)
-            teardown(current)
+    fun onServiceStartFailed(message: String) {
+        val generation = foregroundLease.onServiceLost() ?: return
+        post {
+            if (!foregroundLease.isCurrent(generation)) return@post
+            connectionWanted = false
+            val current = attempt
+            if (current == null) {
+                block(Notice.StartFailed(message))
+            } else {
+                current.causes.onFailure(message)
+                apply(ConnectionSignal.StopRequested)
+                teardown(current)
+            }
         }
     }
 
-    /** 前台服务不是自己要退出、却被销毁了：没有保活，停掉连接。 */
-    fun onServiceDestroyed() = post {
-        if (!wantsForeground) return@post
-        Log.w(TAG, "前台服务被系统结束，停止连接")
-        wantsForeground = false
-        connectionWanted = false
-        val current = attempt
-        apply(ConnectionSignal.StopRequested)
-        if (current != null) {
-            current.causes.onUserStop()
-            teardown(current)
+    /** 前台服务被系统销毁时，在同一租约代次内结束有线连接。 */
+    fun onServiceDestroyed() {
+        val generation = foregroundLease.onServiceLost() ?: return
+        post {
+            if (!foregroundLease.isCurrent(generation)) return@post
+            Log.w(TAG, "前台服务被系统结束，停止连接")
+            connectionWanted = false
+            val current = attempt
+            apply(ConnectionSignal.StopRequested)
+            if (current != null) {
+                current.causes.onUserStop()
+                teardown(current)
+            }
         }
     }
 
@@ -356,7 +362,7 @@ class ConnectionController(context: Context) {
         when (decision) {
             StartDecision.IGNORE -> Unit
             StartDecision.START -> {
-                gate.disarm()
+                disarmGate()
                 connectionWanted = true
                 beginAttempt()
             }
@@ -405,12 +411,16 @@ class ConnectionController(context: Context) {
         }
         val bluetooth = BluetoothAddressPolicy.choose(DeviceInfo.systemBluetoothAddress(app), settings.manualBluetoothAddress)
         val fullScreen = settings.fullScreen
+        io.github.dongshull.caro.device.DeviceProfile.ensureDecodeBenchmark(app)
+        val rawDisplay: DisplaySettings
         val display = try {
-            val raw = DisplayPlan.resolve(DisplayArea.screenFor(app, fullScreen), ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
+            rawDisplay = DisplayPlan.resolve(DisplayArea.screenFor(app, fullScreen), ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
             DisplayPlan.capByTier(
-                raw,
+                rawDisplay,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
+                manualFps = settings.fps.takeIf { it > 0 },
+                benchmarkLimits = io.github.dongshull.caro.device.DeviceProfile.current.manualTierOverride == null,
             )
         } catch (e: IllegalArgumentException) {
             return block(Notice.StartFailed("屏幕参数不对：${e.message}"))
@@ -437,6 +447,7 @@ class ConnectionController(context: Context) {
                 mediaKeyInput = MediaKeyPreferences(app).anyEnabled,
                 audio = audio,
                 mic = mic,
+                virtualModem = true,
                 usbPairingArmed = armPairing,
             )
         } catch (e: IllegalArgumentException) {
@@ -445,30 +456,44 @@ class ConnectionController(context: Context) {
         if (!requestForeground()) return block(Notice.StartFailed(FOREGROUND_FAILED))
 
         val grace = UsbAutoConnectPolicy.permissionGraceMs(UsbAutoConnect.isEnabled(app), settings.usbAttachAccepted)
-        val current = Attempt(++attemptCounter, identity, config, grace)
-        attempt = current
-        inputTarget = current
-        Log.i(
-            TAG,
-            "第 ${current.id} 次连接：蓝牙地址来源 ${bluetooth.source}，deviceId ${config.deviceId.take(4)}…，" +
-                "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}（界面大小 ${settings.uiScalePercent}%）GOP ${display.gop}" +
-                "（全屏${if (DisplayArea.activeFullScreen) "开" else "关，让出底部导航栏 ${DisplayArea.navigationBarHeight(app)} 像素"}），控制端口 $port，" +
-                "已配对手机 ${trustStore.peerCount} 台，USB 授权宽限 ${grace}ms",
-        )
-        Log.i(TAG, "第 ${current.id} 次连接的声音设置：${audio ?: "关（不声明扬声器）"}")
-        Log.i(
-            TAG,
-            "第 ${current.id} 次连接的车机麦克风：" +
-                (mic?.toString() ?: if (micGranted) "关（设置里关了，不声明麦克风）" else "不声明（没有录音权限）"),
-        )
-        apply(ConnectionSignal.AttemptStarted(current.id))
-        current.route = wiredRoute
-        current.userStackMode = wiredRoute.userStack
-        if (current.userStackMode) {
-            // 用户态协议栈模式没有内核监听，直接发 carInfo 推起有线流程，待 USB 网卡就绪后启动 UsbSocketRunner。
-            startWired(current, port)
-        } else {
-            current.runner.start()
+        var current: Attempt? = null
+        try {
+            val created = Attempt(++attemptCounter, identity, config, grace, rawDisplay)
+            current = created
+            attempt = created
+            inputTarget = created
+            Log.i(
+                TAG,
+                "第 ${created.id} 次连接：蓝牙地址来源 ${bluetooth.source}，deviceId ${config.deviceId.take(4)}…，" +
+                    "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}（界面大小 ${settings.uiScalePercent}%）GOP ${display.gop}" +
+                    "（全屏${if (DisplayArea.activeFullScreen) "开" else "关，让出底部导航栏 ${DisplayArea.navigationBarHeight(app)} 像素"}），控制端口 $port，" +
+                    "已配对手机 ${trustStore.peerCount} 台，USB 授权宽限 ${grace}ms",
+            )
+            Log.i(TAG, "第 ${created.id} 次连接的声音设置：${audio ?: "关（不声明扬声器）"}")
+            Log.i(
+                TAG,
+                "第 ${created.id} 次连接的车机麦克风：" +
+                    (mic?.toString() ?: if (micGranted) "关（设置里关了，不声明麦克风）" else "不声明（没有录音权限）"),
+            )
+            apply(ConnectionSignal.AttemptStarted(created.id))
+            created.route = wiredRoute
+            created.userStackMode = wiredRoute.userStack
+            if (created.userStackMode) {
+                // 用户态协议栈模式没有内核监听，直接发 carInfo 推起有线流程，待 USB 网卡就绪后启动 UsbSocketRunner。
+                startWired(created, port)
+            } else {
+                created.runner.start()
+            }
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "启动连接失败", e)
+            if (current != null) {
+                if (attempt === current) attempt = null
+                if (inputTarget === current) inputTarget = null
+                runCatching { current.runner.close() }
+                runCatching { current.audio.close() }
+                runCatching { current.mic.close() }
+            }
+            block(Notice.StartFailed("${e.javaClass.simpleName}：${e.message}"))
         }
     }
 
@@ -488,6 +513,7 @@ class ConnectionController(context: Context) {
         val identity: IdentityAssets,
         val config: ReceiverConfig,
         val permissionGraceMs: Long,
+        rawDisplay: DisplaySettings,
     ) {
         val sink = ForwardingSink()
 
@@ -506,12 +532,17 @@ class ConnectionController(context: Context) {
          * 声音出口：音频回调在协议线程上，收尾时在执行器停下之后关。车机这边的焦点变化
          * 投到当前活跃执行器上发给手机；媒体焦点拿着与否报给 [MediaKeys]。
          */
-        val audio: AudioOutput = AudioOutput(app, id, mediaFocusChanged = { held -> MediaKeys.mediaFocus(keys, held) }) { change ->
+        val audio: AudioOutput = AudioOutput(
+            app, id,
+            mediaFocusChanged = { held -> MediaKeys.mediaFocus(keys, held) },
+            callActiveChanged = { active -> CarBluetoothMusicDrop.callStateChanged(this, active) },
+            modemAudioReady = { CarBluetoothMusicDrop.callAudioReady(this) },
+        ) { change ->
             post { session.sendAudioFocus(change) }
         }
 
         /** 车机麦克风入口：麦克风回调在协议线程上，采到的声音经当前活跃执行器投回协议线程送出。 */
-        val mic: MicInput = MicInput(app, id)
+        val mic: MicInput = MicInput(app, id) { audio.callActive }
         val session: ReceiverSession = ReceiverSession(config, sink, audio, mic)
         /** 有线用户态协议栈执行器（免 VPN 模式）；TUN 模式下为 null，由 [usbRunnerLock] 保护与收尾竞态。 */
         val usbRunnerLock = Any()
@@ -533,23 +564,33 @@ class ConnectionController(context: Context) {
         val bitrateController = CongestionBitrateController(
             config.display.bitrate ?: CongestionBitrateController.DEFAULT_FULL_BITRATE_BPS,
         )
+        val videoBenchmarkPlan = VideoBenchmarkSessionPlan(rawDisplay, config.display)
         val performanceCalibrator = io.github.dongshull.caro.platform.device.VideoPerformanceCalibrator()
         val videoActivity = io.github.dongshull.caro.platform.media.VideoActivityDetector()
 
         /** 统一把任务投到当前真正在跑的协议执行器（TUN → runner，免 VPN → usbRunner）。 */
-        fun post(task: (Long) -> List<SessionOutput>) {
+        fun post(
+            droppable: Boolean = false,
+            onDrop: (() -> Unit)? = null,
+            task: (Long) -> List<SessionOutput>,
+        ) {
             if (!userStackMode) {
                 runner.submit(task)
                 return
             }
-            (usbRunner ?: return).submit(task)
+            val u = usbRunner
+            if (u == null) {
+                onDrop?.invoke()
+                return
+            }
+            u.submit(droppable = droppable, onDrop = onDrop, task = task)
         }
 
         init {
-            mic.attach { bytes, done ->
-                post { now ->
+            mic.attach { bytes, done, isCurrent ->
+                post(droppable = true, onDrop = done) { now ->
                     done()
-                    session.sendMicAudio(bytes, 0, bytes.size, now)
+                    if (isCurrent()) session.sendMicAudio(bytes, 0, bytes.size, now) else emptyList()
                 }
             }
         }
@@ -617,16 +658,25 @@ class ConnectionController(context: Context) {
     }
 
     private fun prepareDecoder(current: Attempt, video: VideoParameters) {
-        val decoder = synchronized(current.decoderLock) {
-            if (current.tearingDown) return
-            current.videoDecoder ?: VideoDecoder(DecoderListener(current.id), current.videoOptions).also {
-                current.videoDecoder = it
-                current.sink.target = it
-                mutableDecoder.value = it
+        try {
+            val decoder = synchronized(current.decoderLock) {
+                if (current.tearingDown) return
+                current.videoDecoder ?: VideoDecoder(DecoderListener(current.id), current.videoOptions).also {
+                    current.videoDecoder = it
+                    current.sink.target = it
+                    mutableDecoder.value = it
+                }
+            }
+            current.audio.onVideoActive(true)
+            decoder.prepare(video.width, video.height, video.fps)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "[${current.id}] 准备视频解码器失败", e)
+            post {
+                if (attempt === current && !current.tearingDown && !current.finished) {
+                    apply(ConnectionSignal.DecoderProblem("准备视频解码器失败：${e.message ?: e.javaClass.simpleName}"))
+                }
             }
         }
-        current.audio.onVideoActive(true)
-        decoder.prepare(video.width, video.height, video.fps)
     }
 
     private val panoramaMonitor = BydPanoramaMonitor(app)
@@ -644,14 +694,18 @@ class ConnectionController(context: Context) {
             current.videoActivity.onStats(stats.inputFps)?.let { active ->
                 current.audio.onVideoActive(active)
             }
+            val profile = io.github.dongshull.caro.device.DeviceProfile.current
+            val automatic = AppSettings(app).fps == 0 && profile.manualTierOverride == null
             val decision = current.bitrateController.onStats(
                 inputFps = stats.inputFps,
                 waitingForInput = stats.waitingForInput,
-                maxArrivalJitterMs = stats.maxArrivalJitterMs,
+                maxArrivalJitterMs = stats.maxInterFrameJitterMs,
                 panoramaActive = panoActive,
                 nowMillis = SystemClock.elapsedRealtime(),
                 droppedInWindow = stats.dropped,
                 decodedFps = stats.decodedFps,
+                suspended = current.videoDecoder?.isDecodingSuspended != false,
+                waitingForKeyFrame = stats.waitingForKeyFrame,
             )
             io.github.dongshull.caro.device.DeviceProfile.updateProjectionTelemetry(
                 fps = stats.decodedFps.toInt().takeIf { it > 0 } ?: stats.inputFps.toInt(),
@@ -659,28 +713,41 @@ class ConnectionController(context: Context) {
                 linkSummary = "有线 USB",
             )
             io.github.dongshull.caro.widget.CaroWidgetUpdater.updateTelemetryThrottled(app)
-            current.performanceCalibrator.onStats(
-                width = stats.width,
-                height = stats.height,
-                inputFps = stats.inputFps,
-                decodedFps = stats.decodedFps,
-                droppedInWindow = stats.dropped,
-                avgDecodeLatencyMs = stats.avgDecodeLatencyMs,
-                maxDecodeLatencyMs = stats.maxDecodeLatencyMs,
-                waitingForInput = stats.waitingForInput,
-                maxArrivalJitterMs = stats.maxArrivalJitterMs,
+            val verdict = current.performanceCalibrator.onStats(
+                stats = stats,
+                targetFps = current.videoBenchmarkPlan.targetFormat?.fps ?: current.config.display.fps,
                 panoramaActive = panoActive,
-            )?.let { verdict ->
-                io.github.dongshull.caro.device.DeviceProfile.recordRuntimeCalibration(
-                    app,
-                    verdict.calibration,
-                    verdict.reason,
-                )
+                automatic = automatic && current.videoDecoder?.isDecodingSuspended == false,
+                nowMs = SystemClock.elapsedRealtime(),
+                previous = profile.sample.runtimeCalibration,
+            )
+            if (verdict != null) {
+                io.github.dongshull.caro.device.DeviceProfile.recordRuntimeCalibration(app, verdict.calibration, verdict.reason)
             }
-            val targetBitrate = decision.targetBitrateBps ?: return
-            Log.i(TAG, "[$attemptId] ${decision.reason}")
+            val benchmarkChanged = stats.inputFps > 0f && !stats.waitingForKeyFrame && !panoActive &&
+                current.videoDecoder?.isDecodingSuspended == false && automatic &&
+                current.videoBenchmarkPlan.applyBenchmark(
+                    io.github.dongshull.caro.device.DeviceProfile.current,
+                    current.bitrateController,
+                )
+            if (decision.targetBitrateBps == null && verdict == null && !benchmarkChanged) return
+            val targetBitrate = current.bitrateController.currentBitrateBps
+            val calibration = verdict?.calibration ?: profile.sample.runtimeCalibration
+            val fpsCap = when {
+                !automatic -> null
+                calibration == io.github.dongshull.caro.platform.device.DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS -> 30
+                else -> current.bitrateController.fpsCap
+            }
+            val reduceResolution = profile.manualTierOverride == null && current.bitrateController.reduceResolution
+            val formatTarget = current.videoBenchmarkPlan.targetFormat
+            if (formatTarget != null) {
+                val fps = minOf(formatTarget.fps, fpsCap ?: formatTarget.fps)
+                current.videoDecoder?.updateFrameRateHint(fps)
+            }
+            if (benchmarkChanged) Log.i(TAG, "[$attemptId] 解码基准更新当前投屏请求：$formatTarget，${targetBitrate / 1000} kbps")
+            if (decision.reason.isNotEmpty()) Log.i(TAG, "[$attemptId] ${decision.reason}")
             current.post {
-                runCatching { current.session.requestVideoBitrate(targetBitrate) }.getOrElse { emptyList() }
+                runCatching { current.session.requestVideoBitrate(targetBitrate, fpsCap, reduceResolution, formatTarget) }.getOrElse { emptyList() }
             }
         }
 
@@ -714,6 +781,8 @@ class ConnectionController(context: Context) {
                     address = null,
                     stillActive = { attempt === current && !current.finished && !current.tearingDown },
                     dropCallLink = dropCall,
+                    callActive = current.audio.callActive,
+                    canDropCallLink = { current.audio.modemCallAudioReady },
                     allowSingleConnectedFallback = true,
                 )
             }
@@ -788,6 +857,7 @@ class ConnectionController(context: Context) {
                         Log.i(TAG, "连接已在收尾，跳过启动用户态协议栈")
                         return
                     }
+                    if (current.usbRunner != null) return
                     val usbRunner = UsbSocketRunner(
                         current.session,
                         { event -> onProtocolEvent(current, event) },
@@ -802,7 +872,11 @@ class ConnectionController(context: Context) {
                         prefixLength = network.prefixLength,
                     )
                     current.usbRunner = usbRunner
-                    usbRunner.start()
+                    try {
+                        usbRunner.start()
+                    } catch (e: OutOfMemoryError) {
+                        throw IllegalStateException("用户态协议栈启动失败", e)
+                    }
                 }
                 Log.i(TAG, "用户态协议栈已启动（免 VPN 授权），开始处理手机连接")
             }
@@ -1004,9 +1078,42 @@ class ConnectionController(context: Context) {
         return gate.isOpen(now)
     }
 
-    /** 闸门关着时每半秒查一次手机在不在：用户没在连接时也查，好判断下一次插线是不是拔够了时间。 */
+    private fun disarmGate() {
+        gate.disarm()
+        handler.removeCallbacks(gatePoll)
+        gatePolling = false
+        unregisterGateReceiver()
+    }
+
+    private fun registerGateReceiver() {
+        if (gateReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+        }
+        try {
+            ContextCompat.registerReceiver(app, gateUsbReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            gateReceiverRegistered = true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "注册 USB 拔插广播失败：${e.message}")
+        }
+    }
+
+    private fun unregisterGateReceiver() {
+        if (!gateReceiverRegistered) return
+        gateReceiverRegistered = false
+        try {
+            app.unregisterReceiver(gateUsbReceiver)
+        } catch (e: RuntimeException) {
+            // 忽略。
+        }
+    }
+
+    /** 闸门关着时靠 USB 拔插广播唤醒；仅在手机已拔下、等待满 [REPLUG_ABSENT_MS] 时短间隔确认。 */
     private fun ensureGatePolling() {
-        if (gatePolling || !gate.isArmed) return
+        if (!gate.isArmed) return
+        registerGateReceiver()
+        if (gatePolling) return
         gatePolling = true
         handler.post(gatePoll)
     }
@@ -1014,19 +1121,25 @@ class ConnectionController(context: Context) {
     private val gatePoll = object : Runnable {
         override fun run() {
             gatePolling = false
-            if (!gate.isArmed) return
+            if (!gate.isArmed) {
+                unregisterGateReceiver()
+                return
+            }
             val now = SystemClock.elapsedRealtime()
             val present = phonePresent()
             gate.onPresence(present, now)
             if (gate.isOpen(now)) {
-                gate.disarm()
+                disarmGate()
                 Log.i(TAG, "手机已拔下 ${REPLUG_ABSENT_MS / 1000} 秒以上，可以重新连接")
                 if (connectionWanted && attempt == null) beginAttempt()
                 return
             }
             if (connectionWanted && attempt == null) apply(ConnectionSignal.ReplugWaiting(unplugged = !present))
-            gatePolling = true
-            handler.postDelayed(this, GATE_POLL_MS)
+            // 手机仍插着且广播已注册时无需轮询，等 USB 拔线广播唤醒；仅拔下后倒计时确认拔下时长，或广播注册失败时兜底轮询。
+            if (!present || !gateReceiverRegistered) {
+                gatePolling = true
+                handler.postDelayed(this, GATE_POLL_MS)
+            }
         }
     }
 
@@ -1043,24 +1156,20 @@ class ConnectionController(context: Context) {
     // ---------------------------------------------------------------- 前台服务
 
     private fun requestForeground(): Boolean {
-        if (wantsForeground) return true
-        // 先置位：服务起来时据此决定留在前台还是退出。
-        wantsForeground = true
+        val generation = foregroundLease.acquire() ?: return true
         return try {
             ContextCompat.startForegroundService(app, Intent(app, ConnectionService::class.java))
             true
         } catch (e: RuntimeException) {
             // 例如安卓 12 起应用在后台时不能起前台服务。
             Log.e(TAG, "起不了前台服务", e)
-            wantsForeground = false
+            foregroundLease.rollback(generation)
             false
         }
     }
 
     private fun releaseForeground() {
-        if (!wantsForeground) return
-        wantsForeground = false
-        notifyHost()
+        if (foregroundLease.release()) notifyHost()
     }
 
     private fun notifyHost() {
@@ -1083,7 +1192,13 @@ class ConnectionController(context: Context) {
     }
 
     private fun post(block: () -> Unit) {
-        handler.post(block)
+        handler.post {
+            try {
+                block()
+            } catch (e: RuntimeException) {
+                Log.e(TAG, "调度线程执行异常", e)
+            }
+        }
     }
 
     private fun WiredState.toProgress(): WiredProgress? = when (this) {

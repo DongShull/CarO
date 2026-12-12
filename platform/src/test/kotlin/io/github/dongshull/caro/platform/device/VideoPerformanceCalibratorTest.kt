@@ -1,161 +1,38 @@
 package io.github.dongshull.caro.platform.device
 
+import io.github.dongshull.caro.platform.device.DeviceProfilePolicy.RuntimeCalibration
+import io.github.dongshull.caro.platform.media.VideoStats
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class VideoPerformanceCalibratorTest {
+    private fun sample(input: Float, rendered: Float, replaced: Int = 0) = VideoStats(
+        windowMs = 1000, inputFps = input, decodedFps = input, renderedFps = rendered,
+        dropped = 0, avgDecodeLatencyMs = 5f, maxDecodeLatencyMs = 8f, pendingFrames = 0,
+        totalInput = 60, totalDecoded = 60, totalDropped = 0, width = 1920, height = 990,
+        codecName = "decoder", waitingForKeyFrame = false, replaced = replaced,
+        avgDecodeToLatchMs = 8f, maxDecodeToLatchMs = 13f, maxArrivalJitterMs = 15f,
+    )
 
     @Test
-    fun verifies60FpsAfterFiveSustainedClean60FpsWindows() {
-        val calibrator = VideoPerformanceCalibrator(verifySustainSeconds = 5, demoteSustainSeconds = 10)
-        repeat(4) {
-            assertNull(
-                calibrator.onStats(
-                    width = 1920,
-                    height = 990,
-                    inputFps = 60f,
-                    decodedFps = 60f,
-                    droppedInWindow = 0,
-                    avgDecodeLatencyMs = 7.5f,
-                    maxDecodeLatencyMs = 12f,
-                    waitingForInput = 0,
-                    maxArrivalJitterMs = 8f,
-                    panoramaActive = false,
-                ),
-            )
-        }
-        val verdict = calibrator.onStats(
-            width = 1920,
-            height = 990,
-            inputFps = 60f,
-            decodedFps = 59.5f,
-            droppedInWindow = 0,
-            avgDecodeLatencyMs = 7.2f,
-            maxDecodeLatencyMs = 11f,
-            waitingForInput = 0,
-            maxArrivalJitterMs = 8f,
-            panoramaActive = false,
-        )
-        assertNotNull(verdict)
-        assertEquals(DeviceProfilePolicy.RuntimeCalibration.VERIFIED_60FPS, verdict.calibration)
-
-        // 同一结论不重复触发落盘
-        assertNull(
-            calibrator.onStats(
-                width = 1920,
-                height = 990,
-                inputFps = 60f,
-                decodedFps = 60f,
-                droppedInWindow = 0,
-                avgDecodeLatencyMs = 7.0f,
-                maxDecodeLatencyMs = 11f,
-                waitingForInput = 0,
-                maxArrivalJitterMs = 8f,
-                panoramaActive = false,
-            ),
-        )
+    fun demotionUsesPresentationAndRequiresCooldownBeforeRecovery() {
+        val calibrator = VideoPerformanceCalibrator(verifySustainSeconds = 2, demoteSustainSeconds = 2)
+        fun stats(sample: VideoStats, now: Long) =
+            calibrator.onStats(sample, 60, false, true, now, RuntimeCalibration.NONE)?.calibration
+        assertNull(stats(sample(60f, 50f), 1000))
+        assertEquals(RuntimeCalibration.DEMOTED_30FPS, stats(sample(60f, 58f, replaced = 8), 2000))
+        assertNull(stats(sample(30f, 30f), 3000))
+        assertNull(stats(sample(30f, 30f), 62_000))
+        assertEquals(RuntimeCalibration.NONE, stats(sample(30f, 30f), 63_000))
+        assertNull(stats(sample(60f, 58f), 64_000))
+        assertEquals(RuntimeCalibration.VERIFIED_60FPS, stats(sample(60f, 58f), 65_000))
     }
 
     @Test
-    fun verifies60FpsHeadroomFromLowLatency30FpsDecode() {
-        val calibrator = VideoPerformanceCalibrator(verifySustainSeconds = 5, demoteSustainSeconds = 10)
-        var lastVerdict: VideoPerformanceCalibrator.Verdict? = null
-        repeat(5) {
-            lastVerdict = calibrator.onStats(
-                width = 1920,
-                height = 1080,
-                inputFps = 30f,
-                decodedFps = 30f,
-                droppedInWindow = 0,
-                avgDecodeLatencyMs = 6.4f,
-                maxDecodeLatencyMs = 12.0f,
-                waitingForInput = 0,
-                maxArrivalJitterMs = 10f,
-                panoramaActive = false,
-            )
-        }
-        assertNotNull(lastVerdict)
-        assertEquals(DeviceProfilePolicy.RuntimeCalibration.VERIFIED_60FPS, lastVerdict?.calibration)
-
-        // 解码延迟过高（>12.5ms）的 30fps 绝不误判具备 60fps 余量
-        calibrator.reset()
-        repeat(8) {
-            assertNull(
-                calibrator.onStats(
-                    width = 1920,
-                    height = 1080,
-                    inputFps = 30f,
-                    decodedFps = 30f,
-                    droppedInWindow = 0,
-                    avgDecodeLatencyMs = 18.0f,
-                    maxDecodeLatencyMs = 28.0f,
-                    waitingForInput = 0,
-                    maxArrivalJitterMs = 10f,
-                    panoramaActive = false,
-                ),
-            )
-        }
-    }
-
-    @Test
-    fun demotesOnlyOnSustainedCleanNetworkDecodeOverload() {
-        val calibrator = VideoPerformanceCalibrator(verifySustainSeconds = 5, demoteSustainSeconds = 6)
-
-        // 网络高抖动导致的丢帧不能怪罪车机解码器
-        repeat(10) {
-            assertNull(
-                calibrator.onStats(
-                    width = 1920,
-                    height = 1080,
-                    inputFps = 55f,
-                    decodedFps = 40f,
-                    droppedInWindow = 12,
-                    avgDecodeLatencyMs = 25f,
-                    maxDecodeLatencyMs = 40f,
-                    waitingForInput = 2,
-                    maxArrivalJitterMs = 180f,
-                    panoramaActive = false,
-                ),
-            )
-        }
-
-        // AVM 全景激活期间不误触发降级
-        repeat(10) {
-            assertNull(
-                calibrator.onStats(
-                    width = 1920,
-                    height = 1080,
-                    inputFps = 55f,
-                    decodedFps = 38f,
-                    droppedInWindow = 15,
-                    avgDecodeLatencyMs = 32f,
-                    maxDecodeLatencyMs = 45f,
-                    waitingForInput = 3,
-                    maxArrivalJitterMs = 15f,
-                    panoramaActive = true,
-                ),
-            )
-        }
-
-        // 网络干净 + 非全景下连续 6 秒 60fps 高丢帧 -> 触发保护回落 30fps
-        var demote: VideoPerformanceCalibrator.Verdict? = null
-        repeat(6) {
-            demote = calibrator.onStats(
-                width = 1920,
-                height = 1080,
-                inputFps = 58f,
-                decodedFps = 42f,
-                droppedInWindow = 14,
-                avgDecodeLatencyMs = 28f,
-                maxDecodeLatencyMs = 42f,
-                waitingForInput = 2,
-                maxArrivalJitterMs = 12f,
-                panoramaActive = false,
-            )
-        }
-        assertNotNull(demote)
-        assertEquals(DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS, demote?.calibration)
+    fun manualModeCannotBeDemotedAndMissingRenderCallbacksCannotPromote() {
+        val calibrator = VideoPerformanceCalibrator(verifySustainSeconds = 1, demoteSustainSeconds = 1)
+        assertNull(calibrator.onStats(sample(60f, 34f), 60, false, false, 1000, RuntimeCalibration.NONE))
+        assertNull(calibrator.onStats(sample(60f, -1f), 60, false, true, 2000, RuntimeCalibration.NONE))
     }
 }

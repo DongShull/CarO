@@ -144,7 +144,7 @@ class VideoStatsAndPolicyTest {
         assertEquals(16.667f, stats.maxPhoneIntervalMs, 0.01f)
         val line = stats.toString().lines()[1]
         assertEquals(
-            "上屏节拍 开（刷新 16.67 ms）：两帧同刷新 2 顺延 1 顶替 1 未对齐 1；出帧到合成 均 13.3 最大 26.0 ms，" +
+            "上屏节拍 开（刷新 16.67 ms）：两帧同刷新 2 顺延 1 顶替 1 超预算直送 0 未对齐 1；出帧到合成 均 13.3 最大 26.0 ms，" +
                 "节拍多等 均 5.6 ms；到达抖动 均 1.0 最大 1.7 ms，手机间隔 16.7～16.7 ms",
             line,
         )

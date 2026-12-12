@@ -8,6 +8,7 @@ import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.os.ParcelUuid
 import java.util.UUID
+import io.github.dongshull.caro.platform.log.notifyListener
 
 /**
  * 车机的一次 BLE 广播：[start] 之后到 [stop] 之间发同一份数据；要换数据就停掉这个、再开一个新的。
@@ -65,7 +66,7 @@ class BleBeacon(
                 s
             }
             when (previous) {
-                State.STARTING -> events.onStarted()
+                State.STARTING -> notifyListener(TAG) { events.onStarted() }
                 // 启动中被要求停：现在才真正停掉。
                 State.STOP_PENDING -> stopAdvertising()
                 else -> Unit
@@ -74,7 +75,7 @@ class BleBeacon(
 
         override fun onStartFailure(errorCode: Int) {
             val previous = synchronized(lock) { state.also { state = State.STOPPED } }
-            if (previous == State.STARTING) events.onFailed(describe(errorCode), permanent(errorCode))
+            if (previous == State.STARTING) notifyListener(TAG) { events.onFailed(describe(errorCode), permanent(errorCode)) }
         }
     }
 
@@ -153,10 +154,11 @@ class BleBeacon(
 
     private fun fail(message: String, permanent: Boolean) {
         val report = synchronized(lock) { (state == State.STARTING).also { state = State.STOPPED } }
-        if (report) events.onFailed(message, permanent)
+        if (report) notifyListener(TAG) { events.onFailed(message, permanent) }
     }
 
     companion object {
+        private const val TAG = "CarO-BleBeacon"
         /**
          * 车机能不能发 BLE 广播：没有蓝牙、蓝牙没开、系统报告不支持多广播（`isMultipleAdvertisementSupported`）都算不能。
          * 系统在蓝牙关着时一律报不支持，所以先确认蓝牙开着再问。

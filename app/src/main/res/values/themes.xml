@@ -3,5 +3,10 @@
     <style name="Theme.CarO" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/caro_splash_bg</item>
     </style>
+    <style name="Theme.CarO.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#0B0D11</item>
+        <item name="windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="postSplashScreenTheme">@style/Theme.CarO</item>
+    </style>
     <color name="caro_splash_bg">#EFF1F6</color>
 </resources>

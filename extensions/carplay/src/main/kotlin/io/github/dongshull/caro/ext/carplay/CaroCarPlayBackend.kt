@@ -52,6 +52,7 @@ import io.github.dongshull.caro.projection.api.ProjectionBackendState
 import io.github.dongshull.caro.projection.api.ProjectionInput
 import io.github.dongshull.caro.projection.api.ProjectionLogProfile
 import io.github.dongshull.caro.projection.api.ProjectionModeOption
+import io.github.dongshull.caro.projection.api.ProjectionConnectionStage
 import io.github.dongshull.caro.projection.api.ProjectionPhase
 import io.github.dongshull.caro.projection.api.ProjectionProtocol
 import io.github.dongshull.caro.projection.api.ProjectionSessionOptions
@@ -606,7 +607,8 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         )
     }
 
-    @SuppressLint("MissingPermission")
+    // The framework's state annotation is also applied to the hidden sink profile argument by lint.
+    @SuppressLint("MissingPermission", "WrongConstant")
     private fun queryConnectedSinkMacsFast(adapter: BluetoothAdapter): Set<String> {
         val result = HashSet<String>()
         for (profile in intArrayOf(PROFILE_A2DP_SINK, PROFILE_HEADSET_CLIENT)) {
@@ -1177,6 +1179,19 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
             cur.copy(
                 phase = phase,
                 statusDetail = detail,
+                connectionStage = when (status) {
+                    CarPlayStatus.ConnectingBluetooth -> ProjectionConnectionStage.AUTHENTICATION
+                    CarPlayStatus.RunningWireless,
+                    CarPlayStatus.WaitingForReenumeration,
+                    CarPlayStatus.SelectingConfiguration,
+                    CarPlayStatus.OpeningDataPaths -> ProjectionConnectionStage.NETWORK
+                    CarPlayStatus.ConnectingControl,
+                    CarPlayStatus.AttachingNetwork,
+                    CarPlayStatus.RunningControl -> ProjectionConnectionStage.NEGOTIATION
+                    CarPlayStatus.WirelessActive,
+                    CarPlayStatus.WirelessActiveFallback -> ProjectionConnectionStage.FIRST_FRAME
+                    else -> null
+                },
                 errorMessage = error,
                 mediaAudioActive = if (phase == ProjectionPhase.PROJECTING) cur.mediaAudioActive else false,
                 suggestWiredFallback = suggestWired,

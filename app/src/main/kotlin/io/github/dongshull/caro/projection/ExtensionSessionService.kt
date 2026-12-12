@@ -43,6 +43,7 @@ class ExtensionSessionService : Service() {
     private var watchJob: Job? = null
     private var inForeground = false
     private var leaving = false
+    private var latestStartId: Int? = null
     private var lastTitle: String? = null
     private var lastText: String? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -61,6 +62,8 @@ class ExtensionSessionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
+        leaving = false
         if (intent?.action == ACTION_STOP) {
             val app = application as? CaroApp
             io.github.dongshull.caro.connection.ManualStopGuard.markUserStopped(this, "通知栏停止扩展投屏")
@@ -68,7 +71,6 @@ class ExtensionSessionService : Service() {
             leave()
             return START_NOT_STICKY
         }
-        leaving = false
         val app = application as? CaroApp
         val active = app?.projectionRegistryIfCreated?.extensions?.value?.firstOrNull { it.state.isActive }
         val (title, text) = formatContent(active)
@@ -154,21 +156,20 @@ class ExtensionSessionService : Service() {
             true
         } catch (e: RuntimeException) {
             Log.e(TAG, "扩展投屏前台服务启动失败：${e.javaClass.simpleName}：${e.message}", e)
-            leaving = true
-            stopSelf()
+            leave()
             false
         }
     }
 
     private fun leave() {
-        if (leaving) return
+        val startId = latestStartId ?: return
+        if (leaving || !stopSelfResult(startId)) return
         leaving = true
         releaseLocks()
         if (inForeground) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             inForeground = false
         }
-        stopSelf()
     }
 
     private fun foregroundType(): Int {
@@ -257,6 +258,7 @@ class ExtensionSessionService : Service() {
 
     @SuppressLint("WakelockTimeout")
     private fun acquireLocks() {
+        io.github.dongshull.caro.root.RootWifi.reconcile(this)
         runCatching { if (wakeLock?.isHeld == false) wakeLock?.acquire() }
         runCatching { if (wifiLock?.isHeld == false) wifiLock?.acquire() }
     }

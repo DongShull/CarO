@@ -30,7 +30,7 @@ import io.github.dongshull.caro.core.dmsdp.AesCtr
  */
 internal class AudioDepacketizer(
     private val cipher: AesCtr,
-    private val stream: AudioStreamInfo,
+    private var stream: AudioStreamInfo,
     private val out: Output,
 ) {
     interface Output {
@@ -46,11 +46,10 @@ internal class AudioDepacketizer(
     private var mode = Mode.DETECTING
     private val trials = ArrayList<Trial>()
     private var plan: Trial? = null
-    private var payloadEncrypted = false
-    private var playable = true
-    private var payloadCodec = stream.codec
+    private var defaultDecision = PayloadDecision(stream.codec, payloadEncrypted = false, playable = true)
+    private var lockingLaneId: Long? = null
+    private val preDecidedLanes = HashMap<Long, PayloadDecision>()
     private var leadingSkipped = 0
-    private var oddPcmNoted = false
 
     /** 去掉过 12 字节头的 PCM 包数、带不上头（原样交出）的 PCM 包数。 */
     var pcmHeadersStripped = 0L
@@ -75,9 +74,8 @@ internal class AudioDepacketizer(
     private var frameScratch = ByteArray(INITIAL_SCRATCH)
     private var payloadScratch = ByteArray(INITIAL_SCRATCH)
     private val packet = AudioPacket(stream)
-    private val byteOrder = ByteOrderDetector(stream.channels)
 
-    /** 认出来之后各路的上一个序号和包数（按 [AudioBus.lane]，最多记 [MAX_TRACKED_LANES] 路）。 */
+    /** 认出来之后各路的运行状态（序号、编码、可播、PCM 字节序，按 [AudioBus.lane]，最多记 [MAX_TRACKED_LANES] 路）。 */
     private val lanes = LinkedHashMap<Long, LaneStats>()
     private var untrackedPackets = 0L
     private var notes = 0
@@ -108,7 +106,12 @@ internal class AudioDepacketizer(
             if (untrackedPackets > 0) append("、其余 $untrackedPackets 包没分路记")
         }
 
-    val pcmByteOrder: PcmByteOrder get() = byteOrder.order
+    /** 汇总展示用的 PCM 字节序：优先取锁帧那一路的结论，否则取首个已判定的 PCM 路。 */
+    val pcmByteOrder: PcmByteOrder
+        get() = lockingLaneId?.let { lanes[it]?.byteOrder?.order }
+            ?.takeIf { it != PcmByteOrder.UNDECIDED }
+            ?: lanes.values.firstOrNull { it.byteOrder.order != PcmByteOrder.UNDECIDED }?.byteOrder?.order
+            ?: PcmByteOrder.UNDECIDED
 
     init {
         // 「每帧尝试解密」排在前面；同一种帧头下两种解释不会同时连续命中。
@@ -137,6 +140,20 @@ internal class AudioDepacketizer(
                     buffer.append(data, offset, length)
                     drain()
                 }
+            }
+        }
+    }
+
+    /** 数据会话中途变更采样参数时同步更新，后续音频包及各路声道/整帧判断立即按新参数生效。 */
+    fun updateStream(updated: AudioStreamInfo) {
+        val layoutChanged = updated.channels != stream.channels || updated.bitsPerSample != stream.bitsPerSample
+        stream = updated
+        packet.stream = updated
+        if (layoutChanged) {
+            for (stats in lanes.values) {
+                stats.byteOrder = ByteOrderDetector(updated.channels)
+                stats.oddPcmNoted = false
+                stats.pcmTailLength = 0
             }
         }
     }
@@ -197,64 +214,159 @@ internal class AudioDepacketizer(
                 null
             }
         }
-        decidePayload(payloads)
-        val shown = payloads.map { if (payloadEncrypted) decryptPayloadCopy(it) ?: it else it }
+        val lockDecision = decidePayload(payloads, emitNotes = true)
+        defaultDecision = lockDecision
+        val shown = payloads.map { if (lockDecision.payloadEncrypted) decryptPayloadCopy(it) ?: it else it }
+        preDecidedLanes.clear()
+        val grouped = LinkedHashMap<Long, MutableList<ByteArray>>()
+        for (i in payloads.indices) {
+            val inspected = shown[i]
+            val tb = PayloadHeader.trailerBus(inspected, 0, inspected.size)
+            val laneId = AudioBus.lane(lane.ssrc, tb)
+            grouped.getOrPut(laneId) { ArrayList() } += payloads[i]
+        }
+        if (grouped.size == 1) {
+            val onlyId = grouped.keys.first()
+            lockingLaneId = onlyId
+            preDecidedLanes[onlyId] = lockDecision
+        } else {
+            lockingLaneId = grouped.maxByOrNull { it.value.size }?.key
+            for ((id, list) in grouped) {
+                if (list.size >= 2) preDecidedLanes[id] = decidePayload(list, emitNotes = false)
+            }
+        }
         val framing = AudioFraming(
             frame = trial.frame.label,
             frameEncrypted = trial.sealed,
-            payloadEncrypted = payloadEncrypted,
-            payloadCodec = payloadCodec,
+            payloadEncrypted = lockDecision.payloadEncrypted,
+            payloadCodec = lockDecision.codec,
             leadingFrames = trial.leading,
             payloadType = lane.payloadType,
             ssrc = lane.ssrc,
             rtpHeader = header,
             payloadLengths = shown.map { it.size },
-            playable = playable,
+            playable = lockDecision.playable,
             head = head.copyOf(headLength),
             payloadHead = shown.firstOrNull()?.let { it.copyOf(minOf(it.size, HEAD_BYTES)) } ?: ByteArray(0),
         )
-        conclusion = "分帧=${trial.label}，载荷 ${payloadCodec.label}" + (if (payloadEncrypted) "，载荷再解一层" else "") +
-            (if (playable) "" else "，载荷像噪声（静音）")
+        conclusion = "分帧=${trial.label}，载荷 ${lockDecision.codec.label}" +
+            (if (lockDecision.payloadEncrypted) "，载荷再解一层" else "") +
+            (if (lockDecision.playable) "" else "，载荷像噪声（静音）")
         out.onFraming(framing)
-        note("手机实际发的是 ${payloadCodec.label}（按载荷判断；车机要的是 ${stream.codec.label}）")
+        note("手机实际发的是 ${lockDecision.codec.label}（按载荷判断；车机要的是 ${stream.codec.label}）")
         drain()
     }
 
     /**
      * 定载荷这一层（按识别用的几包多数决定，个别包例外不影响），依次看：原样是 ADTS → 去掉前 16 字节当 IV 解开后
-     * 是 ADTS（都算 AAC；ADTS 帧前带 12 字节头的也算，见 [PayloadHeader.adtsLength]）→ 原样像 PCM → 解开后像 PCM
-     * （都算 PCM）。像不像 PCM 至少要有一包够长才判断。
-     * 都不中时按车机要的编码走：载荷都太短、判断不了就照常放；判断过、两头都不像时，要的是 AAC 就原样送解码器，
-     * 要的是 PCM 就判为不能放（多半还有一层没解开的封装，免得放出噪声）。
+     * 是 ADTS（都算 AAC；ADTS 帧前带 12 字节头或包尾路号的也算）→ 原样像 PCM → 解开后像 PCM（都算 PCM）。
+     * 像不像 PCM 至少要有一包够长才判断。都不中时按车机要的编码走：载荷都太短、判断不了就照常放；判断过、两头都
+     * 不像时，要的是 AAC 就原样送解码器，要的是 PCM 就判为不能放（多半还有一层没解开的封装，免得放出噪声）。
      */
-    private fun decidePayload(payloads: List<ByteArray>) {
-        payloadEncrypted = false
-        playable = true
-        payloadCodec = stream.codec
-        if (payloads.isEmpty()) return
-        val decrypted = payloads.map { decryptPayloadCopy(it) }
-        val allDecrypted = if (decrypted.all { it != null }) decrypted.filterNotNull() else null
-        fun majority(list: List<ByteArray>, test: (ByteArray) -> Boolean) = list.count(test) * 2 > list.size
-        val adts = { p: ByteArray -> Adts.looksLike(p, 0, p.size) || PayloadHeader.adtsLength(p, 0, p.size) >= 0 }
-        val pcm ={ p: ByteArray -> PcmProbe.looksLikePcm(p, 0, p.size, stream.channels) }
-        val judgeable = { list: List<ByteArray> -> list.any { PcmProbe.canJudge(it.size, stream.channels) } }
-        when {
-            majority(payloads, adts) -> payloadCodec = AudioCodec.AAC
-            allDecrypted != null && majority(allDecrypted, adts) -> {
-                payloadCodec = AudioCodec.AAC
-                payloadEncrypted = true
+    private fun decidePayload(payloads: List<ByteArray>, emitNotes: Boolean): PayloadDecision {
+        if (payloads.isEmpty()) return PayloadDecision(stream.codec, payloadEncrypted = false, playable = true)
+        var adtsPlain = 0
+        var adtsEnc = 0
+        var pcmPlain = 0
+        var pcmEnc = 0
+        var judgeablePlain = false
+        var judgeableEnc = false
+        var allEncryptedEligible = true
+        for (p in payloads) {
+            if (looksLikeAdtsPayload(p, 0, p.size)) adtsPlain++
+            if (canJudgePcmPayload(p, 0, p.size)) {
+                judgeablePlain = true
+                if (looksLikePcmPayload(p, 0, p.size)) pcmPlain++
             }
-            judgeable(payloads) && majority(payloads, pcm) -> payloadCodec = AudioCodec.PCM
-            allDecrypted != null && judgeable(allDecrypted) && majority(allDecrypted, pcm) -> {
-                payloadCodec = AudioCodec.PCM
-                payloadEncrypted = true
-            }
-            !judgeable(payloads) -> note("载荷太短、判断不了是不是 PCM，按车机要的 ${stream.codec.label} 处理")
-            else -> {
-                note("载荷既不像 ADTS 也不像 PCM，按车机要的 ${stream.codec.label} 处理")
-                playable = stream.codec != AudioCodec.PCM
+            val dec = decryptPayloadCopy(p)
+            if (dec == null) {
+                allEncryptedEligible = false
+            } else {
+                if (looksLikeAdtsPayload(dec, 0, dec.size)) adtsEnc++
+                if (canJudgePcmPayload(dec, 0, dec.size)) {
+                    judgeableEnc = true
+                    if (looksLikePcmPayload(dec, 0, dec.size)) pcmEnc++
+                }
             }
         }
+        return resolveDecision(
+            count = payloads.size,
+            adtsPlain = adtsPlain,
+            adtsEnc = adtsEnc,
+            pcmPlain = pcmPlain,
+            pcmEnc = pcmEnc,
+            judgeablePlain = judgeablePlain,
+            judgeableEnc = judgeableEnc,
+            allEncryptedEligible = allEncryptedEligible,
+            emitNotes = emitNotes,
+        )
+    }
+
+    private fun resolveDecision(
+        count: Int,
+        adtsPlain: Int,
+        adtsEnc: Int,
+        pcmPlain: Int,
+        pcmEnc: Int,
+        judgeablePlain: Boolean,
+        judgeableEnc: Boolean,
+        allEncryptedEligible: Boolean,
+        emitNotes: Boolean,
+    ): PayloadDecision = when {
+        adtsPlain * 2 > count -> PayloadDecision(AudioCodec.AAC, payloadEncrypted = false, playable = true)
+        allEncryptedEligible && adtsEnc * 2 > count -> PayloadDecision(AudioCodec.AAC, payloadEncrypted = true, playable = true)
+        stream.bitsPerSample != PCM_BITS && stream.codec == AudioCodec.PCM -> {
+            if (emitNotes) note("PCM 位深为 ${stream.bitsPerSample} 位，只支持 $PCM_BITS 位，静音不放")
+            PayloadDecision(AudioCodec.PCM, payloadEncrypted = false, playable = false)
+        }
+        judgeablePlain && pcmPlain * 2 > count -> PayloadDecision(AudioCodec.PCM, payloadEncrypted = false, playable = true)
+        allEncryptedEligible && judgeableEnc && pcmEnc * 2 > count ->
+            PayloadDecision(AudioCodec.PCM, payloadEncrypted = true, playable = true)
+        !judgeablePlain -> {
+            if (emitNotes) note("载荷太短、判断不了是不是 PCM，按车机要的 ${stream.codec.label} 处理")
+            PayloadDecision(stream.codec, payloadEncrypted = false, playable = true)
+        }
+        else -> {
+            if (emitNotes) note("载荷既不像 ADTS 也不像 PCM，按车机要的 ${stream.codec.label} 处理")
+            PayloadDecision(stream.codec, payloadEncrypted = false, playable = stream.codec != AudioCodec.PCM)
+        }
+    }
+
+    private fun looksLikeAdtsPayload(data: ByteArray, offset: Int, length: Int): Boolean {
+        if (Adts.looksLike(data, offset, length) || PayloadHeader.adtsLength(data, offset, length) >= 0) return true
+        if (PayloadHeader.trailerBus(data, offset, length) >= 0) {
+            val bodyLength = length - PayloadHeader.SIZE - PayloadHeader.TRAILER_BUS_BYTES
+            return Adts.looksLike(data, offset + PayloadHeader.SIZE, bodyLength)
+        }
+        return false
+    }
+
+    private fun canJudgePcmPayload(data: ByteArray, offset: Int, length: Int): Boolean {
+        if (stream.bitsPerSample != PCM_BITS) return false
+        val bodyLength = pcmProbeLength(data, offset, length)
+        return PcmProbe.canJudge(bodyLength, stream.channels)
+    }
+
+    private fun looksLikePcmPayload(data: ByteArray, offset: Int, length: Int): Boolean {
+        if (stream.bitsPerSample != PCM_BITS) return false
+        val (bodyOffset, bodyLength) = pcmProbeSlice(data, offset, length)
+        return PcmProbe.looksLikePcm(data, bodyOffset, bodyLength, stream.channels)
+    }
+
+    private fun pcmProbeLength(data: ByteArray, offset: Int, length: Int): Int {
+        if (PayloadHeader.trailerBus(data, offset, length) >= 0) {
+            return length - PayloadHeader.SIZE - PayloadHeader.TRAILER_BUS_BYTES
+        }
+        val declared = PayloadHeader.pcmLength(data, offset, length)
+        return if (declared >= 0) declared else length
+    }
+
+    private fun pcmProbeSlice(data: ByteArray, offset: Int, length: Int): Pair<Int, Int> {
+        if (PayloadHeader.trailerBus(data, offset, length) >= 0) {
+            return (offset + PayloadHeader.SIZE) to (length - PayloadHeader.SIZE - PayloadHeader.TRAILER_BUS_BYTES)
+        }
+        val declared = PayloadHeader.pcmLength(data, offset, length)
+        return if (declared >= 0) (offset + PayloadHeader.SIZE) to declared else offset to length
     }
 
     private fun decryptPayloadCopy(payload: ByteArray): ByteArray? {
@@ -325,36 +437,203 @@ internal class AudioDepacketizer(
             return
         }
 
-        var payload = rtp.data
-        var from = rtp.payloadStart
-        var length = rtp.payloadEnd - rtp.payloadStart
-        if (payloadEncrypted) {
-            if (length <= AesCtr.IV_BYTES) {
-                badFrames++
-                noteLimited("载荷只有 $length 字节，装不下 IV，跳过")
-                return
-            }
-            length -= AesCtr.IV_BYTES
-            if (payloadScratch.size < length) payloadScratch = ByteArray(grow(length))
-            cipher.transformWithIvAt(payload, from, payload, from + AesCtr.IV_BYTES, length, payloadScratch, 0)
-            payload = payloadScratch
-            from = 0
+        val rawPayload = rtp.data
+        val rawFrom = rtp.payloadStart
+        val rawLength = rtp.payloadEnd - rtp.payloadStart
+        var decryptedReady = false
+        var decryptedLength = 0
+
+        fun ensureDecrypted(): Boolean {
+            if (decryptedReady) return true
+            if (rawLength <= AesCtr.IV_BYTES) return false
+            val decLen = rawLength - AesCtr.IV_BYTES
+            if (payloadScratch.size < decLen) payloadScratch = ByteArray(grow(decLen))
+            cipher.transformWithIvAt(rawPayload, rawFrom, rawPayload, rawFrom + AesCtr.IV_BYTES, decLen, payloadScratch, 0)
+            decryptedLength = decLen
+            decryptedReady = true
+            return true
         }
+
+        val rawTrailerBus = PayloadHeader.trailerBus(rawPayload, rawFrom, rawLength)
+        var lane = AudioBus.lane(rtp.ssrc, rawTrailerBus)
+        var trailerBus = rawTrailerBus
+        var payload = rawPayload
+        var from = rawFrom
+        var length = rawLength
+        var stats = lookupLane(lane)
+
+        if (stats != null && stats.decided) {
+            if (stats.payloadEncrypted) {
+                if (!ensureDecrypted()) {
+                    badFrames++
+                    noteLimited("载荷只有 $rawLength 字节，装不下 IV，跳过")
+                    return
+                }
+                payload = payloadScratch
+                from = 0
+                length = decryptedLength
+                trailerBus = PayloadHeader.trailerBus(payload, from, length)
+                val decLane = AudioBus.lane(rtp.ssrc, trailerBus)
+                if (decLane != lane) {
+                    lane = decLane
+                    stats = lookupLane(lane)
+                }
+            }
+            if (stats != null) {
+                advanceLane(lane, stats, rtp.ssrc, rtp.sequence)
+            } else {
+                // 解密后才露出包尾路号的新路：按解密后载荷归类并注册。
+                val preDecided = preDecidedLanes.remove(lane)
+                if (preDecided != null) {
+                    stats = registerNewLane(lane, rtp.ssrc, rtp.sequence, trailerBus, preDecided, decided = true)
+                } else {
+                    val isAdtsEnc = looksLikeAdtsPayload(payload, from, length)
+                    val canJudgeEnc = canJudgePcmPayload(payload, from, length)
+                    val isPcmEnc = canJudgeEnc && looksLikePcmPayload(payload, from, length)
+                    val initial = resolveDecision(
+                        count = 1,
+                        adtsPlain = 0,
+                        adtsEnc = if (isAdtsEnc) 1 else 0,
+                        pcmPlain = 0,
+                        pcmEnc = if (isPcmEnc) 1 else 0,
+                        judgeablePlain = false,
+                        judgeableEnc = canJudgeEnc,
+                        allEncryptedEligible = true,
+                        emitNotes = false,
+                    )
+                    stats = registerNewLane(lane, rtp.ssrc, rtp.sequence, trailerBus, initial, decided = false)
+                    stats?.recordInitialVotes(
+                        isAdtsPlain = false,
+                        canJudgePlain = false,
+                        isPcmPlain = false,
+                        canDecrypt = true,
+                        isAdtsEnc = isAdtsEnc,
+                        canJudgeEnc = canJudgeEnc,
+                        isPcmEnc = isPcmEnc,
+                    )
+                }
+            }
+        } else {
+            // 新出现或尚未定型的路：如明文未见包尾路号但解密后可见包尾路号（二层加密 + 包尾路号），先按解密后路号归类。
+            if (stats == null && rawTrailerBus < 0 && ensureDecrypted()) {
+                val decTrailerBus = PayloadHeader.trailerBus(payloadScratch, 0, decryptedLength)
+                if (decTrailerBus >= 0) {
+                    val decLane = AudioBus.lane(rtp.ssrc, decTrailerBus)
+                    val plainLooksValid = looksLikeAdtsPayload(rawPayload, rawFrom, rawLength) ||
+                        (canJudgePcmPayload(rawPayload, rawFrom, rawLength) && looksLikePcmPayload(rawPayload, rawFrom, rawLength))
+                    if (!plainLooksValid || decLane in preDecidedLanes || lookupLane(decLane) != null) {
+                        lane = decLane
+                        stats = lookupLane(lane)
+                    }
+                }
+            }
+            if (stats == null) {
+                val preDecided = preDecidedLanes.remove(lane)
+                if (preDecided != null) {
+                    if (preDecided.payloadEncrypted) {
+                        if (!ensureDecrypted()) {
+                            badFrames++
+                            noteLimited("载荷只有 $rawLength 字节，装不下 IV，跳过")
+                            return
+                        }
+                        payload = payloadScratch
+                        from = 0
+                        length = decryptedLength
+                        trailerBus = PayloadHeader.trailerBus(payload, from, length)
+                    }
+                    stats = registerNewLane(lane, rtp.ssrc, rtp.sequence, trailerBus, preDecided, decided = true)
+                } else {
+                    val isAdtsPlain = looksLikeAdtsPayload(rawPayload, rawFrom, rawLength)
+                    val canJudgePlain = canJudgePcmPayload(rawPayload, rawFrom, rawLength)
+                    val isPcmPlain = canJudgePlain && looksLikePcmPayload(rawPayload, rawFrom, rawLength)
+                    val canDecrypt = ensureDecrypted()
+                    val isAdtsEnc = canDecrypt && looksLikeAdtsPayload(payloadScratch, 0, decryptedLength)
+                    val canJudgeEnc = canDecrypt && canJudgePcmPayload(payloadScratch, 0, decryptedLength)
+                    val isPcmEnc = canJudgeEnc && looksLikePcmPayload(payloadScratch, 0, decryptedLength)
+                    val initial = resolveDecision(
+                        count = 1,
+                        adtsPlain = if (isAdtsPlain) 1 else 0,
+                        adtsEnc = if (isAdtsEnc) 1 else 0,
+                        pcmPlain = if (isPcmPlain) 1 else 0,
+                        pcmEnc = if (isPcmEnc) 1 else 0,
+                        judgeablePlain = canJudgePlain,
+                        judgeableEnc = canJudgeEnc,
+                        allEncryptedEligible = canDecrypt,
+                        emitNotes = false,
+                    )
+                    if (initial.payloadEncrypted) {
+                        payload = payloadScratch
+                        from = 0
+                        length = decryptedLength
+                        trailerBus = PayloadHeader.trailerBus(payload, from, length)
+                        lane = AudioBus.lane(rtp.ssrc, trailerBus)
+                    }
+                    val existingAfterDecrypt = lookupLane(lane)
+                    if (existingAfterDecrypt != null) {
+                        stats = existingAfterDecrypt
+                        advanceLane(lane, stats, rtp.ssrc, rtp.sequence)
+                        if (!stats.decided) {
+                            sampleLane(lane, stats, isAdtsPlain, canJudgePlain, isPcmPlain, canDecrypt, isAdtsEnc, canJudgeEnc, isPcmEnc)
+                        }
+                    } else {
+                        stats = registerNewLane(lane, rtp.ssrc, rtp.sequence, trailerBus, initial, decided = false)
+                        if (stats != null) {
+                            stats.recordInitialVotes(
+                                isAdtsPlain, canJudgePlain, isPcmPlain, canDecrypt, isAdtsEnc, canJudgeEnc, isPcmEnc,
+                            )
+                            if (initial != defaultDecision) {
+                                note(
+                                    "${AudioBus.laneLabel(lane)} 实际载荷为 ${initial.codec.label}" +
+                                        (if (initial.payloadEncrypted) "（载荷再解一层）" else "") +
+                                        (if (initial.playable) "" else "（像噪声，静音）"),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                advanceLane(lane, stats, rtp.ssrc, rtp.sequence)
+                if (!stats.decided) {
+                    val isAdtsPlain = looksLikeAdtsPayload(rawPayload, rawFrom, rawLength)
+                    val canJudgePlain = canJudgePcmPayload(rawPayload, rawFrom, rawLength)
+                    val isPcmPlain = canJudgePlain && looksLikePcmPayload(rawPayload, rawFrom, rawLength)
+                    val canDecrypt = ensureDecrypted()
+                    val isAdtsEnc = canDecrypt && looksLikeAdtsPayload(payloadScratch, 0, decryptedLength)
+                    val canJudgeEnc = canDecrypt && canJudgePcmPayload(payloadScratch, 0, decryptedLength)
+                    val isPcmEnc = canJudgeEnc && looksLikePcmPayload(payloadScratch, 0, decryptedLength)
+                    sampleLane(lane, stats, isAdtsPlain, canJudgePlain, isPcmPlain, canDecrypt, isAdtsEnc, canJudgeEnc, isPcmEnc)
+                }
+                if (stats.payloadEncrypted) {
+                    if (!ensureDecrypted()) {
+                        badFrames++
+                        noteLimited("载荷只有 $rawLength 字节，装不下 IV，跳过")
+                        return
+                    }
+                    payload = payloadScratch
+                    from = 0
+                    length = decryptedLength
+                    trailerBus = PayloadHeader.trailerBus(payload, from, length)
+                }
+            }
+        }
+
+        val laneCodec = stats?.codec ?: defaultDecision.codec
+        val lanePlayable = stats?.playable ?: defaultDecision.playable
+
         // 带包尾路号的包（AAC、PCM 一样）：去掉头和包尾，中间全是数据。
-        val trailerBus = PayloadHeader.trailerBus(payload, from, length)
         if (trailerBus >= 0) {
-            onTrailerBus(payload, from, length)
+            onTrailerBus(payload, from, length, laneCodec)
             from += PayloadHeader.SIZE
             length -= PayloadHeader.SIZE + PayloadHeader.TRAILER_BUS_BYTES
-        } else if (payloadCodec == AudioCodec.AAC) {
-            // 带头的只交出头后的那个 ADTS 帧（包尾多出的几个字节丢掉）；不带头的原样交出。
+        } else if (laneCodec == AudioCodec.AAC) {
+            // 带头的只交出声明范围内的 ADTS 数据；不带头的原样交出。
             val declared = PayloadHeader.adtsLength(payload, from, length)
             if (declared >= 0) {
                 onAacHeader()
                 from += PayloadHeader.SIZE
                 length = declared
             }
-        } else if (payloadCodec == AudioCodec.PCM) {
+        } else if (laneCodec == AudioCodec.PCM) {
             val declared = PayloadHeader.pcmLength(payload, from, length)
             if (declared >= 0) {
                 onPcmHeader(payload, from)
@@ -372,16 +651,60 @@ internal class AudioDepacketizer(
                 }
             }
         }
-        if (payloadCodec == AudioCodec.PCM) {
-            if (byteOrder.offer(payload, from, length)) note("PCM 字节序判断为${byteOrder.order.label}")
-            val frameBytes = 2 * stream.channels.coerceAtLeast(1)
-            if (length % frameBytes != 0 && !oddPcmNoted) {
-                oddPcmNoted = true
-                note("PCM 载荷 $length 字节不是整帧（$frameBytes 字节）的倍数：播放时每包的尾巴会被丢掉，可能错位成噪声")
+        if (laneCodec == AudioCodec.AAC && stats != null && !stats.adtsRateMismatchNoted) {
+            val coreRate = Adts.sampleRate(payload, from, length)
+            if (coreRate > 0 && coreRate != stream.sampleRate) {
+                stats.adtsRateMismatchNoted = true
+                note("${AudioBus.laneLabel(lane)} ADTS 核心率 ${coreRate}Hz 与 ParaAudio ${stream.sampleRate}Hz 不同，以解码器输出格式播放")
             }
         }
-        val lane = AudioBus.lane(rtp.ssrc, trailerBus)
-        trackLane(lane, rtp.ssrc, rtp.sequence, trailerBus)
+        if (stats != null && laneCodec == AudioCodec.PCM && stream.bitsPerSample == PCM_BITS) {
+            val frameBytes = stream.frameBytes
+            val prefix = if (stats.pcmPayloadType == rtp.payloadType &&
+                isNextSequence(stats.pcmSequence, rtp.sequence)
+            ) stats.pcmTailLength else 0
+            stats.pcmPayloadType = rtp.payloadType
+            stats.pcmSequence = rtp.sequence
+            val remainder = (prefix + length) % frameBytes
+            if (prefix > 0) {
+                val total = prefix + length
+                if (stats.pcmJoined.size < total) stats.pcmJoined = ByteArray(total)
+                stats.pcmTail.copyInto(stats.pcmJoined, endIndex = prefix)
+                payload.copyInto(stats.pcmJoined, prefix, from, from + length)
+                payload = stats.pcmJoined
+                from = 0
+                length = total
+            }
+            if (remainder > 0) {
+                if (stats.pcmTail.size < frameBytes - 1) stats.pcmTail = ByteArray(frameBytes - 1)
+                payload.copyInto(stats.pcmTail, startIndex = from + length - remainder, endIndex = from + length)
+                if (!stats.oddPcmNoted) {
+                    stats.oddPcmNoted = true
+                    note("${AudioBus.laneLabel(lane)} PCM 载荷不是整帧（${frameBytes} 字节）的倍数，保留 ${remainder} 字节等下一连续包")
+                }
+            }
+            stats.pcmTailLength = remainder
+            length -= remainder
+            if (length == 0) return
+        } else if (stats != null) {
+            stats.pcmTailLength = 0
+            if (laneCodec == AudioCodec.PCM && length % stream.frameBytes != 0 && !stats.oddPcmNoted) {
+                stats.oddPcmNoted = true
+                note("${AudioBus.laneLabel(lane)} PCM 载荷不是整帧（${stream.frameBytes} 字节）的倍数")
+            }
+        }
+        val laneOrder = if (laneCodec == AudioCodec.PCM) {
+            if (stats != null) {
+                if (stream.bitsPerSample == PCM_BITS && stats.byteOrder.offer(payload, from, length)) {
+                    note("${AudioBus.laneLabel(lane)} PCM 字节序判断为${stats.byteOrder.order.label}")
+                }
+                stats.byteOrder.order
+            } else {
+                PcmByteOrder.UNDECIDED
+            }
+        } else {
+            PcmByteOrder.UNDECIDED
+        }
         packet.sequence = rtp.sequence
         packet.timestamp = rtp.timestamp
         packet.ssrc = rtp.ssrc
@@ -393,11 +716,63 @@ internal class AudioDepacketizer(
         packet.data = payload
         packet.offset = from
         packet.length = length
-        packet.byteOrder = byteOrder.order
-        packet.playable = playable
-        packet.codec = payloadCodec
+        packet.byteOrder = laneOrder
+        packet.playable = lanePlayable
+        packet.codec = laneCodec
         packets++
         out.onPacket(packet)
+    }
+
+    private fun sampleLane(
+        lane: Long,
+        stats: LaneStats,
+        isAdtsPlain: Boolean,
+        canJudgePlain: Boolean,
+        isPcmPlain: Boolean,
+        canDecrypt: Boolean,
+        isAdtsEnc: Boolean,
+        canJudgeEnc: Boolean,
+        isPcmEnc: Boolean,
+    ) {
+        stats.sampleCount++
+        if (isAdtsPlain) stats.adtsPlainVotes++
+        if (isAdtsEnc) stats.adtsEncryptedVotes++
+        if (isPcmPlain) stats.pcmPlainVotes++
+        if (isPcmEnc) stats.pcmEncryptedVotes++
+        if (canJudgePlain) stats.judgeablePlain = true
+        if (canJudgeEnc) stats.judgeableEncrypted = true
+        if (!canDecrypt) stats.allEncryptedEligible = false
+        val previous = PayloadDecision(stats.codec, stats.payloadEncrypted, stats.playable)
+        val updated = resolveDecision(
+            count = stats.sampleCount,
+            adtsPlain = stats.adtsPlainVotes,
+            adtsEnc = stats.adtsEncryptedVotes,
+            pcmPlain = stats.pcmPlainVotes,
+            pcmEnc = stats.pcmEncryptedVotes,
+            judgeablePlain = stats.judgeablePlain,
+            judgeableEnc = stats.judgeableEncrypted,
+            allEncryptedEligible = stats.allEncryptedEligible,
+            emitNotes = false,
+        )
+        if (updated != previous) {
+            if (updated.codec != previous.codec) {
+                stats.byteOrder = ByteOrderDetector(stream.channels)
+                stats.oddPcmNoted = false
+                stats.pcmTailLength = 0
+            }
+            stats.codec = updated.codec
+            stats.payloadEncrypted = updated.payloadEncrypted
+            stats.playable = updated.playable
+            note(
+                "${AudioBus.laneLabel(lane)} 载荷判定更新为 ${updated.codec.label}" +
+                    (if (updated.payloadEncrypted) "（载荷再解一层）" else "") +
+                    (if (updated.playable) "" else "（像噪声，静音）"),
+            )
+        }
+        val enoughEvidence = stats.judgeablePlain || stats.adtsPlainVotes > 0 || stats.adtsEncryptedVotes > 0 || stats.judgeableEncrypted
+        if ((stats.sampleCount >= LOCK_PACKETS && enoughEvidence) || stats.sampleCount >= MAX_LANE_DECIDE_PACKETS) {
+            stats.decided = true
+        }
     }
 
     /**
@@ -409,33 +784,50 @@ internal class AudioDepacketizer(
     private var cachedLane1 = Long.MIN_VALUE
     private var cachedStats1: LaneStats? = null
 
-    private fun trackLane(lane: Long, ssrc: Long, sequence: Int, trailerBus: Long) {
-        val stats = when {
-            lane == cachedLane0 && cachedStats0 != null -> cachedStats0
-            lane == cachedLane1 && cachedStats1 != null -> cachedStats1
-            else -> lanes[lane]
+    private fun lookupLane(lane: Long): LaneStats? = when {
+        lane == cachedLane0 && cachedStats0 != null -> cachedStats0
+        lane == cachedLane1 && cachedStats1 != null -> cachedStats1
+        else -> lanes[lane]
+    }
+
+    private fun registerNewLane(
+        lane: Long,
+        ssrc: Long,
+        sequence: Int,
+        trailerBus: Long,
+        decision: PayloadDecision,
+        decided: Boolean,
+    ): LaneStats? {
+        if (lanes.size >= MAX_TRACKED_LANES) {
+            untrackedPackets++
+            return null
         }
-        if (stats == null) {
-            if (lanes.size >= MAX_TRACKED_LANES) {
-                untrackedPackets++
-                return
-            }
-            val created = LaneStats(sequence, AudioBus.keyOf(ssrc))
-            lanes[lane] = created
-            cachedLane1 = cachedLane0
-            cachedStats1 = cachedStats0
-            cachedLane0 = lane
-            cachedStats0 = created
-            if (trailerBus >= 0) {
-                note(
-                    "出现一路：${AudioBus.laneLabel(lane)}（包尾路号 $trailerBus；SSRC $ssrc，SSRC 里是" +
-                        "${AudioBus.label(AudioBus.of(ssrc))}），按包尾分路",
-                )
-            } else if (lanes.size > 1) {
-                note("这条连接上出现了新的一路：${AudioBus.laneLabel(lane)}（SSRC $ssrc），各路分开计序号")
-            }
-            return
+        val created = LaneStats(
+            lastSequence = sequence,
+            key = AudioBus.keyOf(ssrc),
+            codec = decision.codec,
+            payloadEncrypted = decision.payloadEncrypted,
+            playable = decision.playable,
+            decided = decided,
+            channels = stream.channels,
+        )
+        lanes[lane] = created
+        cachedLane1 = cachedLane0
+        cachedStats1 = cachedStats0
+        cachedLane0 = lane
+        cachedStats0 = created
+        if (trailerBus >= 0) {
+            note(
+                "出现一路：${AudioBus.laneLabel(lane)}（包尾路号 $trailerBus；SSRC $ssrc，SSRC 里是" +
+                    "${AudioBus.label(AudioBus.of(ssrc))}），按包尾分路",
+            )
+        } else if (lanes.size > 1) {
+            note("这条连接上出现了新的一路：${AudioBus.laneLabel(lane)}（SSRC $ssrc），各路分开计序号")
         }
+        return created
+    }
+
+    private fun advanceLane(lane: Long, stats: LaneStats, ssrc: Long, sequence: Int) {
         if (lane != cachedLane0) {
             cachedLane1 = cachedLane0
             cachedStats1 = cachedStats0
@@ -458,7 +850,7 @@ internal class AudioDepacketizer(
     }
 
     /** 带包尾路号的包：规则只记一次；头里声明的长度和实际数据长度对不上时也记一次（按实际长度放）。 */
-    private fun onTrailerBus(payload: ByteArray, from: Int, length: Int) {
+    private fun onTrailerBus(payload: ByteArray, from: Int, length: Int, laneCodec: AudioCodec) {
         trailerBusPackets++
         val data = length - PayloadHeader.SIZE - PayloadHeader.TRAILER_BUS_BYTES
         if (trailerBusPackets == 1L) {
@@ -468,7 +860,7 @@ internal class AudioDepacketizer(
                     "按包尾路号分路，SSRC 里的路号不算（序号 ${rtp.sequence}，载荷 $length 字节）",
             )
         }
-        if (payloadCodec == AudioCodec.PCM && trailerBusPackets <= HEADER_SAMPLES) {
+        if (laneCodec == AudioCodec.PCM && trailerBusPackets <= HEADER_SAMPLES) {
             note("PCM 头（第 ${packets + 1} 包，序号 ${rtp.sequence}）：${payload.copyOfRange(from, from + PayloadHeader.SIZE).toHex()}")
         }
         val declared = PayloadHeader.declaredField(payload, from)
@@ -538,10 +930,67 @@ internal class AudioDepacketizer(
         return size
     }
 
-    /** 认出来之后一路的统计。 */
-    private class LaneStats(var lastSequence: Int, val key: Long) {
+    private data class PayloadDecision(
+        val codec: AudioCodec,
+        val payloadEncrypted: Boolean,
+        val playable: Boolean,
+    ) {
+        // API 23 兼容：Boolean.hashCode(boolean) 是 API 24 才有的，手写值与原生成结果一致。
+        override fun hashCode(): Int {
+            var result = codec.hashCode()
+            result = 31 * result + if (payloadEncrypted) 1231 else 1237
+            result = 31 * result + if (playable) 1231 else 1237
+            return result
+        }
+    }
+
+    /** 认出来之后一路的状态：序号、载荷编码/加密/可播结论以及独立的 PCM 字节序检测器。 */
+    private class LaneStats(
+        var lastSequence: Int,
+        val key: Long,
+        var codec: AudioCodec,
+        var payloadEncrypted: Boolean,
+        var playable: Boolean,
+        var decided: Boolean,
+        channels: Int,
+    ) {
         var packets = 1L
         var keyChangeNoted = false
+        var oddPcmNoted = false
+        var pcmTailLength = 0
+        var pcmSequence = -1
+        var pcmPayloadType = -1
+        var pcmTail = ByteArray(0)
+        var pcmJoined = ByteArray(0)
+        var byteOrder = ByteOrderDetector(channels)
+        var sampleCount = 0
+        var adtsRateMismatchNoted = false
+        var adtsPlainVotes = 0
+        var adtsEncryptedVotes = 0
+        var pcmPlainVotes = 0
+        var pcmEncryptedVotes = 0
+        var judgeablePlain = false
+        var judgeableEncrypted = false
+        var allEncryptedEligible = true
+
+        fun recordInitialVotes(
+            isAdtsPlain: Boolean,
+            canJudgePlain: Boolean,
+            isPcmPlain: Boolean,
+            canDecrypt: Boolean,
+            isAdtsEnc: Boolean,
+            canJudgeEnc: Boolean,
+            isPcmEnc: Boolean,
+        ) {
+            sampleCount = 1
+            if (isAdtsPlain) adtsPlainVotes = 1
+            if (isAdtsEnc) adtsEncryptedVotes = 1
+            if (isPcmPlain) pcmPlainVotes = 1
+            if (isPcmEnc) pcmEncryptedVotes = 1
+            judgeablePlain = canJudgePlain
+            judgeableEncrypted = canJudgeEnc
+            allEncryptedEligible = canDecrypt
+        }
     }
 
     /** 识别期间一路（一个 SSRC）的进度。 */
@@ -632,6 +1081,9 @@ internal class AudioDepacketizer(
 
         /** 识别窗口（本机限制）：攒到这么多字节还认不出就放弃。 */
         const val DETECT_LIMIT = 256 * 1024
+
+        private const val PCM_BITS = 16
+        private const val MAX_LANE_DECIDE_PACKETS = 8
 
         const val HEAD_BYTES = 32
         private const val MAX_NOTES = 20
@@ -724,13 +1176,20 @@ internal object PayloadHeader {
     }
 
     /**
-     * 带头的 AAC：头后是一个 ADTS 帧、且帧长正好等于头里声明的长度时返回这个长度，否则返回 -1。
-     * 要求两个长度相等，免得把凑巧以 `FF Fx` 接在头后的 PCM 当成 AAC。ADTS 帧长可以是奇数。
+     * 带头的 AAC：声明范围须恰好容纳一个或多个完整的 ADTS 帧。
+     * 逐帧校验，避免把头后偶然出现同步字的 PCM 当成 AAC。
      */
     fun adtsLength(data: ByteArray, offset: Int, length: Int): Int {
         val declared = declaredLength(data, offset, length)
         if (declared <= 0) return -1
-        return if (Adts.frameLength(data, offset + SIZE, declared) == declared) declared else -1
+        val body = offset + SIZE
+        var parsed = 0
+        while (parsed < declared) {
+            val frame = Adts.frameLength(data, body + parsed, declared - parsed)
+            if (frame < 0) return -1
+            parsed += frame
+        }
+        return declared
     }
 
     /** 包尾路号占的字节数。 */
@@ -787,7 +1246,11 @@ internal object Adts {
 
     private const val HEADER = 7
     private const val HEADER_WITH_CRC = 9
-    private const val MAX_SAMPLE_RATE_INDEX = 12
+    private val SAMPLE_RATES = intArrayOf(96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
+    private val MAX_SAMPLE_RATE_INDEX = SAMPLE_RATES.lastIndex
+
+    fun sampleRate(data: ByteArray, offset: Int, length: Int): Int =
+        if (frameLength(data, offset, length) < 0) -1 else SAMPLE_RATES[(data[offset + 2].toInt() ushr 2) and 0x0F]
 }
 
 /** 按 RFC 3550 解析的 RTP 头；也认 RTCP（第二字节 200～204）。 */

@@ -1,6 +1,8 @@
 package io.github.dongshull.caro.ui
 
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -11,17 +13,19 @@ class ThemeScaleTest {
 
     @Test
     fun brandAccentUnifiedToLogoBlue() {
-        val originalDark = Palette.dark
+        val snapshot = Snapshot.takeMutableSnapshot()
         try {
-            for (dark in listOf(true, false)) {
-                Palette.dark = dark
-                assertEquals(Color(0xFF4D6BFE), Palette.Accent, "dark=$dark Accent 应统一为 #4D6BFE")
-                assertEquals(Color(0xFF60A5FA), Palette.BrandStart, "dark=$dark BrandStart 应为 #60A5FA")
-                assertEquals(Color(0xFF2E54D4), Palette.BrandInner, "dark=$dark BrandInner 应为 #2E54D4")
-                assertEquals(Color(0xFF4D6BFE), Palette.On, "dark=$dark 主按钮色应统一为 #4D6BFE")
+            snapshot.enter {
+                for (dark in listOf(true, false)) {
+                    Palette.dark = dark
+                    assertEquals(Color(0xFF4D6BFE), Palette.Accent, "dark=$dark Accent 应统一为 #4D6BFE")
+                    assertEquals(Color(0xFF60A5FA), Palette.BrandStart, "dark=$dark BrandStart 应为 #60A5FA")
+                    assertEquals(Color(0xFF2E54D4), Palette.BrandInner, "dark=$dark BrandInner 应为 #2E54D4")
+                    assertEquals(Color(0xFF4D6BFE), Palette.On, "dark=$dark 主按钮色应统一为 #4D6BFE")
+                }
             }
         } finally {
-            Palette.dark = originalDark
+            snapshot.dispose()
         }
     }
 
@@ -68,5 +72,34 @@ class ThemeScaleTest {
         assertTrue(UiType.heroTitle(tiny).fontSize.value >= 24f)
         assertTrue(UiType.heroBody(tiny).fontSize.value >= 12f)
         assertTrue(UiType.aux(tiny).fontSize.value >= 11f)
+    }
+
+    @Test
+    fun faintTextMeetsWcagAaContrastInBothThemes() {
+        fun contrast(fg: Color, bg: Color): Float {
+            val l1 = fg.luminance()
+            val l2 = bg.luminance()
+            val hi = maxOf(l1, l2)
+            val lo = minOf(l1, l2)
+            return (hi + 0.05f) / (lo + 0.05f)
+        }
+
+        val snapshot = Snapshot.takeMutableSnapshot()
+        try {
+            snapshot.enter {
+                for (dark in listOf(true, false)) {
+                    Palette.dark = dark
+                    for (surface in listOf(Palette.Background, Palette.Card, Palette.CardElevated)) {
+                        val ratio = contrast(Palette.Faint, surface)
+                        assertTrue(
+                            ratio >= 4.5f,
+                            "dark=$dark Palette.Faint 对比度应达到 WCAG AA >=4.5:1，实际 ${"%.2f".format(ratio)}",
+                        )
+                    }
+                }
+            }
+        } finally {
+            snapshot.dispose()
+        }
     }
 }

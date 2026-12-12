@@ -218,7 +218,8 @@ object PhoneAudioRoute {
     @Synchronized
     private fun syncWatcher(context: Context) {
         // The recording and playback callbacks the watcher relies on arrive with Android 8.
-        val wantWatcher = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && BydOutputSettings.phoneAudioRouteApps(context)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val wantWatcher = BydOutputSettings.phoneAudioRouteApps(context)
         if (wantWatcher && watcher == null) {
             watcher = VoipCallWatcher(context) { active -> voipApp(active) }.also { it.start() }
             Log.i(TAG, "watching for voice-over-IP calls in other apps")

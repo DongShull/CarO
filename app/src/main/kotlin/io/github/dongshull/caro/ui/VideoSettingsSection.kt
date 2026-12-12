@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
 internal fun PerformanceTierSetting(settings: AppSettings) {
     val context = LocalContext.current
     val profile = LocalDeviceProfile.current
+    val benchmarkRunning by DeviceProfile.isBenchmarkRunning.collectAsState()
     var overrideTier by remember(profile.manualTierOverride) {
         mutableStateOf(profile.manualTierOverride ?: settings.performanceTierOverride)
     }
@@ -87,12 +89,17 @@ internal fun PerformanceTierSetting(settings: AppSettings) {
         overrideTier = chosen
         DeviceProfile.applyManualTierOverride(context, chosen)
     }
+    ActionButton(
+        text = stringResource(if (benchmarkRunning) R.string.settings_decode_benchmark_running else R.string.settings_decode_benchmark_retry),
+        enabled = !benchmarkRunning,
+        onClick = { DeviceProfile.ensureDecodeBenchmark(context, force = true) },
+    )
 }
 
 /** 帧率：自动（按屏幕刷新率）或固定几档。 */
 @Composable
 internal fun FpsSetting(screen: ScreenSpec, fps: Int, onChange: (Int) -> Unit) {
-    val values = listOf(0) + DisplayPlan.FPS_CHOICES
+    val values = (listOf(0) + DisplayPlan.FPS_CHOICES + fps).distinct()
     ChoiceRow(
         title = stringResource(R.string.settings_fps),
         summary = stringResource(R.string.settings_fps_summary),
@@ -112,7 +119,7 @@ internal fun FpsSetting(screen: ScreenSpec, fps: Int, onChange: (Int) -> Unit) {
 @Composable
 internal fun UiScaleSetting(settings: AppSettings) {
     var percent by remember { mutableIntStateOf(settings.uiScalePercent) }
-    val values = DisplayPlan.UI_SCALE_CHOICES
+    val values = (DisplayPlan.UI_SCALE_CHOICES + percent).distinct()
     ChoiceRow(
         title = stringResource(R.string.settings_ui_scale),
         summary = stringResource(R.string.settings_ui_scale_summary),

@@ -75,24 +75,65 @@ internal class SpeakerSession(
     /** 这次连接里「应答了 TCP 的 SETUP、却一直不连数据端口」的数据会话数（见 [end]）。 */
     private var answeredNoConnect = 0
 
-    /** 控制连接上的一路声音：各用各的播放端会话号和包。 */
-    private class ControlStream(val info: AudioStreamInfo, val packet: AudioPacket) {
-        var groups = 0L
-        var lastRoute: AudioRoute? = null
-        var lastSsrc = -1L
+    /** 按服务类型或流号记住的数据会话采样格式。 */
+    private data class ControlFormat(val sampleRate: Int, val channels: Int, val bitsPerSample: Int) {
+        // API 23 兼容：避免 Kotlin 为 Int 字段生成 API 24 才有的 Integer.hashCode(int)。
+        override fun hashCode(): Int {
+            var result = sampleRate
+            result = 31 * result + channels
+            result = 31 * result + bitsPerSample
+            return result
+        }
+    }
+
+    private data class FormatBinding(val sessionId: String, val format: ControlFormat) {
+        override fun hashCode(): Int {
+            var result = sessionId.hashCode()
+            result = 31 * result + format.hashCode()
+            return result
+        }
+    }
+
+    /** 控制连接音频的分桶键：命中 DataSessionID 绑定的按 (service, stream) 隔离；未命中的按 service 归组以兼容老鸿蒙轮换流号。 */
+    private sealed interface ControlBucketKey {
+        val service: Int
+
+        data class ByService(override val service: Int) : ControlBucketKey {
+            override fun hashCode(): Int = service
+        }
+
+        data class ByStream(override val service: Int, val stream: Long) : ControlBucketKey {
+            // Long.hashCode(long) 同样是 API 24 才有的。
+            override fun hashCode(): Int {
+                var result = service
+                result = 31 * result + (stream xor (stream ushr 32)).toInt()
+                return result
+            }
+        }
+    }
+
+    /** 控制连接上一个分桶的运行态：保存当前会话信息、复用包、按路路由记录和单调递增序号。 */
+    private class ControlBucket(var info: AudioStreamInfo) {
+        val packet = AudioPacket(info)
+        val routed = HashMap<Long, Pair<AudioRoute, Long>>()
+        val sequences = HashMap<Long, Long>()
+        val seenStreams = HashSet<Long>()
     }
 
     /** 已经写过说明的「认得出、但含义不确定」的服务类型。 */
     private val controlServicesNoted = HashSet<Int>(2)
 
-    /** 控制连接上的各路声音，键是片头里的流号。 */
-    private val controlStreams = LinkedHashMap<Long, ControlStream>()
+    /** 控制连接上的各分桶状态（按 service 或 (service, stream) 隔离）。 */
+    private val controlBuckets = LinkedHashMap<ControlBucketKey, ControlBucket>()
+    private var controlSessionSerial = 0
 
-    /** 控制连接上的声音在播放端的会话信息，所有流号共用。 */
-    private var controlInfo: AudioStreamInfo? = null
-    private var latestDataInfo: AudioStreamInfo? = null
+    /** 按服务类型记住的音频格式（例如 3 扬声器、10 通话扬声器）。 */
+    private val formatByService = HashMap<Int, FormatBinding>()
 
-    private inner class Stream(val info: AudioStreamInfo) {
+    /** 按流号（DataSessionID 低 32 位）记住的音频格式，多路并发时互不污染。 */
+    private val formatByStream = LinkedHashMap<Long, FormatBinding>()
+
+    private inner class Stream(var info: AudioStreamInfo, val serviceType: Int) {
         /** 数据端口；0 表示还没开好（SETUP 还没发）。 */
         var port = 0
         var pendingSetupCSeq: String? = null
@@ -127,6 +168,10 @@ internal class SpeakerSession(
         fun feed(data: ByteArray, offset: Int, length: Int) {
             if (finished || broken) return
             parse { depacketizer.feed(data, offset, length) }
+        }
+
+        fun updateStream(updated: AudioStreamInfo) {
+            depacketizer.updateStream(updated)
         }
 
         /** 拆包器本身出错（程序缺陷）：这条连接之后不再拆包，原始字节照常交出。 */
@@ -311,29 +356,122 @@ internal class SpeakerSession(
     }
 
     /**
-     * 这个流号对应的拼组状态。所有流号共用同一个播放端会话号（[controlInfo]）：老鸿蒙每隔几秒换一次流号，声音却是连着的，
-     * 要接着用同一个播放器；同时放的几路（导航、音乐）靠组头里的路号拼出不同的 SSRC，在播放端各用各的播放器。
+     * 这个 `(service, stream)` 对应的控制连接分桶：
+     * - 命中流号绑定的按 `(service, stream)` 独立保存格式与会话标识，两路不同格式（如 48k 音乐与 16k 通话/导航）交替时不互相覆盖；
+     * - 未命中流号绑定的按 `service` 归组（兼容老鸿蒙每隔几秒轮换流号但声音连续的场景）；
+     * - 同一分桶格式变化时生成新的控制会话标识并交出 [AudioEvent.ParametersChanged]，序号单调延续不重置。
      */
-    private fun controlStreamFor(stream: Long): ControlStream {
-        // 采样参数按手机最近一次声音请求（ParaAudio）；还没请求过时按实机的 48 kHz 双声道 16 位。
-        val sampleRate = latestDataInfo?.sampleRate ?: CONTROL_SAMPLE_RATE
-        val channels = latestDataInfo?.channels ?: CONTROL_CHANNELS
-        val previous = controlInfo
-        val info = if (previous?.sampleRate == sampleRate && previous.channels == channels) {
-            previous
-        } else {
-            controlStreams.clear()
-            AudioStreamInfo(
-                CONTROL_SESSION_ID, sampleRate, channels, PCM_BITS,
-                null, AudioCodec.PCM, AudioTransport.TCP, "经控制连接",
-            ).also {
-                controlInfo = it
-                note(it, "手机经控制连接送声音（没走音频数据连接），按 ${it.sampleRate}Hz / ${it.channels} 声道 / 16 位小端 PCM 放")
+    private fun controlBucketFor(service: Int, stream: Long): ControlBucket {
+        val streamBinding = formatByStream[stream]
+        val streamKey = ControlBucketKey.ByStream(service, stream)
+        val serviceKey = ControlBucketKey.ByService(service)
+        val key: ControlBucketKey = when {
+            streamKey in controlBuckets -> streamKey
+            streamBinding != null -> {
+                // 若先前无流号绑定时落在 ByService 且仅见过当前这一流号，迁移到 ByStream 保留会话与单调序号。
+                val onlyThisStream = controlBuckets[serviceKey]?.let { stream in it.seenStreams && it.seenStreams.size == 1 } == true
+                if (onlyThisStream) {
+                    controlBuckets.remove(serviceKey)?.let { controlBuckets[streamKey] = it }
+                }
+                streamKey
+            }
+            else -> serviceKey
+        }
+        val format = (streamBinding ?: formatByService[service])?.format
+            ?: ControlFormat(CONTROL_SAMPLE_RATE, CONTROL_CHANNELS, PCM_BITS)
+        val existing = controlBuckets[key]
+        if (existing != null) {
+            if (existing.seenStreams.size < MAX_SEEN_STREAMS) existing.seenStreams += stream
+            val previous = existing.info
+            if (previous.sampleRate == format.sampleRate &&
+                previous.channels == format.channels &&
+                previous.bitsPerSample == format.bitsPerSample
+            ) {
+                return existing
+            }
+            val updated = AudioStreamInfo(
+                nextControlSessionId(),
+                format.sampleRate,
+                format.channels,
+                format.bitsPerSample,
+                null,
+                AudioCodec.PCM,
+                AudioTransport.TCP,
+                "经控制连接（服务 $service）",
+            )
+            existing.info = updated
+            existing.packet.stream = updated
+            existing.routed.clear()
+            note(
+                updated,
+                "控制连接声音格式变更（服务 $service），按 ${updated.sampleRate}Hz / ${updated.channels} 声道 / ${updated.bitsPerSample} 位小端 PCM 重建",
+            )
+            emit(AudioEvent.ParametersChanged(updated, previous))
+            return existing
+        }
+        if (controlBuckets.size >= MAX_CONTROL_BUCKETS) controlBuckets.remove(controlBuckets.keys.first())
+        val info = AudioStreamInfo(
+            nextControlSessionId(),
+            format.sampleRate,
+            format.channels,
+            format.bitsPerSample,
+            null,
+            AudioCodec.PCM,
+            AudioTransport.TCP,
+            "经控制连接（服务 $service）",
+        )
+        note(
+            info,
+            "手机经控制连接送声音（没走音频数据连接，服务 $service），按 ${info.sampleRate}Hz / ${info.channels} 声道 / ${info.bitsPerSample} 位小端 PCM 放",
+        )
+        return ControlBucket(info).also {
+            it.seenStreams += stream
+            controlBuckets[key] = it
+        }
+    }
+
+    private fun nextControlSessionId(): String {
+        controlSessionSerial++
+        return if (controlSessionSerial == 1) CONTROL_SESSION_ID else "$CONTROL_SESSION_ID-$controlSessionSerial"
+    }
+
+    private fun recordDataFormat(serviceType: Int, info: AudioStreamInfo) {
+        val binding = FormatBinding(info.dataSessionId, ControlFormat(info.sampleRate, info.channels, info.bitsPerSample))
+        formatByService[serviceType] = binding
+        streamKeyOf(info.dataSessionId)?.let { key ->
+            formatByStream.remove(key)
+            if (formatByStream.size >= MAX_TRACKED_FORMATS) formatByStream.remove(formatByStream.keys.first())
+            formatByStream[key] = binding
+        }
+    }
+
+    private fun clearDataFormatOnEnd(stream: Stream, reason: AudioEndReason) {
+        if (reason == AudioEndReason.REPLACED) {
+            // 新触发马上写入自身格式；仅清理已连接过数据端口且不再由控制连接使用的旧流号。
+            if (stream.data != null) {
+                streamKeyOf(stream.info.dataSessionId)?.let { key ->
+                    if (ControlBucketKey.ByStream(stream.serviceType, key) !in controlBuckets &&
+                        formatByStream[key]?.sessionId == stream.info.dataSessionId
+                    ) {
+                        formatByStream.remove(key)
+                    }
+                }
+            }
+            return
+        }
+        val controlActiveForService = controlBuckets.keys.any { it.service == stream.serviceType }
+        if (stream.data != null || !controlActiveForService) {
+            if (formatByService[stream.serviceType]?.sessionId == stream.info.dataSessionId) {
+                formatByService.remove(stream.serviceType)
             }
         }
-        controlStreams[stream]?.let { return it }
-        if (controlStreams.size >= ControlChannelAudio.MAX_STREAMS) controlStreams.remove(controlStreams.keys.first())
-        return ControlStream(info, AudioPacket(info)).also { controlStreams[stream] = it }
+        streamKeyOf(stream.info.dataSessionId)?.let { key ->
+            if (stream.data != null || ControlBucketKey.ByStream(stream.serviceType, key) !in controlBuckets) {
+                if (formatByStream[key]?.sessionId == stream.info.dataSessionId) {
+                    formatByStream.remove(key)
+                }
+            }
+        }
     }
 
     /**
@@ -341,8 +479,7 @@ internal class SpeakerSession(
      * （高 16 位用途、低 16 位 1000 + 路号），导航、音乐等各走各的通道；没带时当媒体。通话扬声器的声音一律放通话通道。
      */
     private fun emitControlPcm(group: ControlChannelAudio.Group) {
-        val control = controlStreamFor(group.stream)
-        control.groups++
+        val control = controlBucketFor(group.service, group.stream)
         val info = control.info
         val packet = control.packet
         val data = group.data
@@ -357,12 +494,19 @@ internal class SpeakerSession(
         packet.lane = if (group.bus == AudioBus.UNKNOWN) 0L else CONTROL_SSRC_BASE + group.bus
         router.onBus(packet.bus)?.let { note(info, it) }
         val route = if (group.service == ControlChannelAudio.SERVICE_CALL_SPEAKER) AudioRoute.CALL else router.route(packet.bus, packet.usage)
-        if (control.lastRoute != route || control.lastSsrc != packet.ssrc) {
-            control.lastRoute = route
-            control.lastSsrc = packet.ssrc
+        val routePair = route to packet.ssrc
+        if (control.routed[packet.lane] != routePair) {
+            if (control.routed.size < MAX_ROUTED_STREAMS || packet.lane in control.routed) {
+                control.routed[packet.lane] = routePair
+            }
             emit(AudioEvent.StreamRouted(info, packet.ssrc, packet.bus, packet.usage, route))
         }
-        packet.sequence = control.groups.toInt()
+        val nextSeq = (control.sequences[packet.lane] ?: 0L) + 1L
+        if (control.sequences.size < MAX_ROUTED_STREAMS || packet.lane in control.sequences) {
+            control.sequences[packet.lane] = nextSeq
+        }
+        packet.sequence = nextSeq.toInt()
+        packet.timestamp = group.timestamp
         packet.codec = AudioCodec.PCM
         packet.playable = true
         packet.byteOrder = PcmByteOrder.LITTLE_ENDIAN
@@ -383,9 +527,11 @@ internal class SpeakerSession(
     /** 整个设备会话结束：当前的数据会话随之结束（资源由调用方统一关闭），PCM 有没有出声在这时下最后的结论。 */
     fun close(nowMillis: Long, out: DmsdpSession.Outputs) = using(out) {
         current?.let { end(it, AudioEndReason.SESSION_CLOSED, nowMillis) }
-        controlStreams.clear()
-        controlInfo = null
-        latestDataInfo = null
+        controlBuckets.clear()
+        controlServicesNoted.clear()
+        controlSessionSerial = 0
+        formatByService.clear()
+        formatByStream.clear()
         check?.onClose(nowMillis)?.let { verdict(it) }
     }
 
@@ -415,19 +561,43 @@ internal class SpeakerSession(
             note(null, "手机要求非 simple 流程（Simple=${simple?.take(8)}），没有实现，没有应答")
             return
         }
+        val rawPara = message.header(PARA_AUDIO) ?: ""
+        val active = current
+        val sameSession = active != null && active.info.dataSessionId == sessionId
+        val parsed = when (val result = parseParaAudio(rawPara, base = if (sameSession && rawPara.isBlank()) active!!.info else null)) {
+            is ParaAudioResult.Ok -> result.value
+            is ParaAudioResult.Invalid -> {
+                note(
+                    active?.info,
+                    "手机要的扬声器参数非法或不支持（${result.reason}；ParaAudio=${rawPara.take(MAX_PARAMETER_CHARS)}），" +
+                        "只支持 ${MIN_SAMPLE_RATE}..${MAX_SAMPLE_RATE}Hz / ${PCM_BITS} 位 / ${MIN_CHANNELS}..${MAX_CHANNELS} 声道，没有应答",
+                )
+                return
+            }
+        }
         reply(sessionId, cseq)
         val codec = plan().codec
         check?.onTrigger()
-        val active = current
-        if (active != null && active.info.dataSessionId == sessionId) {
-            note(active.info, "手机重复触发同一个数据会话，已回 200" + if (active.port != 0) "，重发 SETUP" else "")
-            if (active.port != 0) sendSetup(active, nowMillis)
-            return
+        if (sameSession) {
+            val currentInfo = active!!.info
+            val candidate = parsed.toStreamInfo(sessionId, currentInfo.transport, codec)
+            if (candidate.sameFormat(currentInfo)) {
+                note(currentInfo, "手机重复触发同一个数据会话，已回 200" + if (active.port != 0) "，重发 SETUP" else "")
+                if (active.port != 0) sendSetup(active, nowMillis)
+                return
+            }
+            note(
+                currentInfo,
+                "手机重复触发同一个数据会话 $sessionId 但音频格式变化" +
+                    "（${currentInfo.sampleRate}Hz/${currentInfo.channels}声道 → ${parsed.sampleRate}Hz/${parsed.channels}声道），" +
+                    "替换会话并重建",
+            )
         }
         if (active != null) end(active, AudioEndReason.REPLACED, nowMillis)
-        val stream = Stream(streamInfo(sessionId, message.header(PARA_AUDIO) ?: "", transport(), codec))
+        val serviceType = parseServiceType(message)
+        val stream = Stream(parsed.toStreamInfo(sessionId, transport(), codec), serviceType)
         current = stream
-        latestDataInfo = stream.info
+        recordDataFormat(serviceType, stream.info)
         emit(AudioEvent.Requested(stream.info))
         out?.add(DmsdpAction.OpenAudioListeners(stream.info.transport))
     }
@@ -444,13 +614,39 @@ internal class SpeakerSession(
         }
     }
 
-    /** 不带触发字段、只带 AudioParameter 的参数更新：回 200（这类消息还没在真机上见过，回 200 免得手机等应答）。 */
+    /** 不带触发字段、只带 AudioParameter 的参数更新：回 200，参数合法且属于当前会话时应用并通知播放端重建。 */
     private fun onAudioParameter(message: DmsdpMessage) {
         val cseq = validCSeq(message) ?: return
+        val active = current
         val sessionId = message.header(DATA_SESSION_ID)?.takeIf { SESSION_ID.matches(it) }
-            ?: current?.info?.dataSessionId ?: "0"
+            ?: active?.info?.dataSessionId ?: "0"
         reply(sessionId, cseq)
-        note(current?.info, "手机发来音频参数「${message.header(AUDIO_PARAMETER)?.take(120)}」，已回 200")
+        val raw = message.header(AUDIO_PARAMETER) ?: ""
+        if (active == null || active.info.dataSessionId != sessionId) {
+            note(active?.info, "手机给不是当前的扬声器会话 $sessionId 设参「${raw.take(120)}」，已回 200")
+            return
+        }
+        val previous = active.info
+        val parsed = when (val result = parseParaAudio(raw, base = previous)) {
+            is ParaAudioResult.Ok -> result.value
+            is ParaAudioResult.Invalid -> {
+                note(
+                    previous,
+                    "手机发来的扬声器参数非法或不支持（${result.reason}；AudioParameter=${raw.take(MAX_PARAMETER_CHARS)}），" +
+                        "已回 200 但未应用",
+                )
+                return
+            }
+        }
+        val updated = parsed.toStreamInfo(sessionId, previous.transport, previous.codec)
+        if (updated.sameFormat(previous)) {
+            note(previous, "手机重发了相同的扬声器参数，已回 200")
+            return
+        }
+        active.info = updated
+        recordDataFormat(active.serviceType, updated)
+        active.data?.updateStream(updated)
+        emit(AudioEvent.ParametersChanged(updated, previous))
     }
 
     private fun onSetupAnswer(message: DmsdpMessage, nowMillis: Long) {
@@ -550,6 +746,7 @@ internal class SpeakerSession(
         }
         stream.data?.finish()
         if (current === stream) current = null
+        clearDataFormatOnEnd(stream, reason)
         if (reason != AudioEndReason.SESSION_CLOSED) out?.add(DmsdpAction.CloseAudioTransport)
         out?.event(DmsdpEvent.AudioSessionTornDown(stream.info.dataSessionId, reason.label))
         emit(AudioEvent.Ended(stream.info, reason, summary(stream)))
@@ -677,6 +874,16 @@ internal class SpeakerSession(
 
         /** 一条连接上最多分别记几路的通道（本机限制，路数正常是一两路）。 */
         private const val MAX_ROUTED_STREAMS = 16
+        private const val MAX_CONTROL_BUCKETS = 16
+        private const val MAX_TRACKED_FORMATS = 16
+        private const val MAX_SEEN_STREAMS = 8
+
+        private fun parseServiceType(message: DmsdpMessage): Int =
+            message.header(SERVICE_TYPE)?.trim()?.takeIf { it.length in 1..4 && isAsciiDecimal(it) }?.toInt()
+                ?: ControlChannelAudio.SERVICE_SPEAKER
+
+        private fun streamKeyOf(sessionId: String): Long? =
+            sessionId.toLongOrNull()?.let { it and 0xFFFF_FFFFL }
 
         /** 手机自报的名字最多留这么多字（只给应用显示用）。 */
         private const val MAX_NAME_CHARS = 40
@@ -733,27 +940,87 @@ internal class SpeakerSession(
             return message.header(TRIGGER_FIELD)
         }
 
-        /** ParaAudio 是 `名=值` 用分号隔开（也接受逗号）；缺的或不合理的按 48kHz、双声道、16 位。 */
-        fun streamInfo(sessionId: String, parameters: String, transport: AudioTransport, codec: AudioCodec): AudioStreamInfo {
-            val values = HashMap<String, String>()
-            for (part in parameters.split(';', ',')) {
-                val eq = part.indexOf('=')
-                if (eq > 0) values[part.substring(0, eq).trim().lowercase()] = part.substring(eq + 1).trim()
+        /** 解析后的音频格式参数（纯值，不含传输/声明副作用）。 */
+        internal data class ParsedParaAudio(
+            val sampleRate: Int,
+            val channels: Int,
+            val bitsPerSample: Int,
+            val requestedCodec: Int?,
+            val parameters: String,
+        ) {
+            // API 23 兼容：避免 Kotlin 为 Int/Int? 字段生成 API 24 才有的 Integer.hashCode(int)。
+            override fun hashCode(): Int {
+                var result = sampleRate
+                result = 31 * result + channels
+                result = 31 * result + bitsPerSample
+                result = 31 * result + (requestedCodec ?: 0)
+                result = 31 * result + parameters.hashCode()
+                return result
             }
-            fun number(name: String, range: IntRange): Int? =
-                values[name]?.takeIf { it.length in 1..6 && isAsciiDecimal(it) }?.toInt()?.takeIf { it in range }
-            return AudioStreamInfo(
-                dataSessionId = sessionId,
-                sampleRate = number("samplerate", 8_000..192_000) ?: DEFAULT_SAMPLE_RATE,
-                channels = number("channelnum", 1..8) ?: DEFAULT_CHANNELS,
-                bitsPerSample = number("format", 8..32) ?: DEFAULT_BITS,
-                requestedCodec = number("codec", 0..99),
-                codec = codec,
-                transport = transport,
-                parameters = parameters.take(MAX_PARAMETER_CHARS),
+
+            fun toStreamInfo(sessionId: String, transport: AudioTransport, codec: AudioCodec): AudioStreamInfo =
+                AudioStreamInfo(sessionId, sampleRate, channels, bitsPerSample, requestedCodec, codec, transport, parameters)
+        }
+
+        /** ParaAudio / AudioParameter 解析结果：区分缺失（按默认值）与非法/不支持（拒绝并附原因）。 */
+        internal sealed class ParaAudioResult {
+            class Ok(val value: ParsedParaAudio) : ParaAudioResult()
+            class Invalid(val reason: String) : ParaAudioResult()
+        }
+
+        /**
+         * ParaAudio / AudioParameter 是 `名=值` 用分号隔开（也接受逗号）：
+         * - 缺失的键沿用 [base]（没有时默认 48kHz、双声道、16 位）；
+         * - 出现但无法解析或超出支持范围的值直接拒绝（只支持 8000..192000Hz、1..2 声道、16 位，与拆包及播放端一致），
+         *   不静默回退到 48kHz。
+         */
+        fun parseParaAudio(parameters: String, base: AudioStreamInfo? = null): ParaAudioResult {
+            val values = parseAudioParameterFields(parameters) {
+                return ParaAudioResult.Invalid("无法识别的参数片段「${it.take(32)}」")
+            }
+            fun parseIntField(name: String, defaultValue: Int, range: IntRange, label: String): Pair<Int?, String?> {
+                val raw = values[name] ?: return defaultValue to null
+                val parsed = raw.takeIf { it.length in 1..6 && isAsciiDecimal(it) }?.toInt()
+                    ?: return null to "$label=${raw.take(24)} 不是有效整数"
+                if (parsed !in range) return null to "$label=$parsed 超出支持范围（${range.first}..${range.last}）"
+                return parsed to null
+            }
+            val (sampleRate, srError) = parseIntField(
+                "samplerate", base?.sampleRate ?: DEFAULT_SAMPLE_RATE, MIN_SAMPLE_RATE..MAX_SAMPLE_RATE, "SampleRate",
+            )
+            if (srError != null) return ParaAudioResult.Invalid(srError)
+            val (channels, chError) = parseIntField(
+                "channelnum", base?.channels ?: DEFAULT_CHANNELS, MIN_CHANNELS..MAX_CHANNELS, "ChannelNum",
+            )
+            if (chError != null) return ParaAudioResult.Invalid(chError)
+            val (bits, bitsError) = parseIntField(
+                "format", base?.bitsPerSample ?: DEFAULT_BITS, PCM_BITS..PCM_BITS, "Format",
+            )
+            if (bitsError != null) return ParaAudioResult.Invalid(bitsError)
+            val requestedCodec = if ("codec" in values) {
+                val raw = values.getValue("codec")
+                val parsed = raw.takeIf { it.length in 1..6 && isAsciiDecimal(it) }?.toInt()
+                    ?: return ParaAudioResult.Invalid("Codec=${raw.take(24)} 不是有效整数")
+                if (parsed !in 0..99) return ParaAudioResult.Invalid("Codec=$parsed 超出支持范围（0..99）")
+                parsed
+            } else {
+                base?.requestedCodec
+            }
+            return ParaAudioResult.Ok(
+                ParsedParaAudio(
+                    sampleRate = sampleRate!!,
+                    channels = channels!!,
+                    bitsPerSample = bits!!,
+                    requestedCodec = requestedCodec,
+                    parameters = parameters.take(MAX_PARAMETER_CHARS),
+                ),
             )
         }
 
+        private const val MIN_SAMPLE_RATE = 8_000
+        private const val MAX_SAMPLE_RATE = 192_000
+        private const val MIN_CHANNELS = 1
+        private const val MAX_CHANNELS = 2
         private const val DEFAULT_SAMPLE_RATE = 48_000
         private const val DEFAULT_CHANNELS = 2
         private const val DEFAULT_BITS = 16

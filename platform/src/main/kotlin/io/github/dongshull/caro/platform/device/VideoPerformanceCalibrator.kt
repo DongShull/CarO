@@ -1,159 +1,63 @@
 package io.github.dongshull.caro.platform.device
 
-import java.util.Locale
+import io.github.dongshull.caro.platform.media.VideoStats
 
-/**
- * 真实投屏解码性能自校准器（0.3.53 改进 1，纯 JVM 可单测）：
- * 复用现网每秒 `VideoStats` 遥测（零额外解码器开销、绝不与倒车影像抢 OMX 实例、绝不中途重建解码器）：
- * - **60fps 能力实测确认**：连续 5 秒 1080p 级画面在 60fps 零丢帧稳定解码，或在 30fps 下平均解码延迟 ≤12.5ms、
- *   最大解码延迟 ≤22ms、零丢帧零积压（明确具备 60fps 16.6ms 预算余量）→ 产出 [DeviceProfilePolicy.RuntimeCalibration.VERIFIED_60FPS]；
- * - **60fps 真机过载保护**：在链路无明显网络抖动（到达抖动 ≤60ms）且非 AVM 全景激活时，60fps 输入下连续 10 秒解码丢帧率 ≥15%
- *   → 产出 [DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS]，后续会话保守回到 30fps，避免真老中配车机持续掉帧。
- */
+/** 按连续有效采样判断实际呈现能力。30fps 恢复结论仅允许试跑，HIGH 仍须通过 60fps 实测。 */
 class VideoPerformanceCalibrator(
-    private val verifySustainSeconds: Int = DEFAULT_VERIFY_SUSTAIN_SECONDS,
-    private val demoteSustainSeconds: Int = DEFAULT_DEMOTE_SUSTAIN_SECONDS,
+    private val verifySustainSeconds: Int = 8,
+    private val demoteSustainSeconds: Int = 10,
+    private val recoveryCooldownMs: Long = 60_000,
 ) {
-    data class Verdict(
-        val calibration: DeviceProfilePolicy.RuntimeCalibration,
-        val reason: String,
-    )
+    data class Verdict(val calibration: DeviceProfilePolicy.RuntimeCalibration, val reason: String)
 
-    private var consecutiveHealthyFor60: Int = 0
-    private var consecutiveOverloadAt60: Int = 0
-    private var emittedCalibration: DeviceProfilePolicy.RuntimeCalibration? = null
+    private var healthy60 = 0
+    private var healthy30 = 0
+    private var overloaded = 0
+    private var lastDemotionMs: Long? = null
+    private var emitted: DeviceProfilePolicy.RuntimeCalibration? = null
 
-    /**
-     * 每收到一条 1 秒窗口解码统计调用。仅在首次达成结论或结论发生翻转时返回非空 [Verdict]。
-     */
     fun onStats(
-        width: Int,
-        height: Int,
-        inputFps: Float,
-        decodedFps: Float,
-        droppedInWindow: Int,
-        avgDecodeLatencyMs: Float,
-        maxDecodeLatencyMs: Float,
-        waitingForInput: Int,
-        maxArrivalJitterMs: Float,
+        stats: VideoStats,
+        targetFps: Int,
         panoramaActive: Boolean,
+        automatic: Boolean,
+        nowMs: Long,
+        previous: DeviceProfilePolicy.RuntimeCalibration,
     ): Verdict? {
-        if (panoramaActive) {
-            consecutiveHealthyFor60 = 0
-            consecutiveOverloadAt60 = 0
-            return null
-        }
-        val longSide = maxOf(width, height)
-        if (longSide < MIN_LONG_SIDE_PX || inputFps < 20f) {
-            // 低分辨率或静止画面不作为 1080p60 实测样本
-            consecutiveHealthyFor60 = 0
-            consecutiveOverloadAt60 = 0
-            return null
-        }
-
-        // 1. 实测 60fps 达标路径：
-        //    路径 A：当前已跑 60fps（输入>=48、解码>=48、0 丢帧、无积压）；
-        //    路径 B：当前跑 30fps（输入>=24、解码>=24、0 丢帧、0 待送），且真实硬件解码延迟 <=12.5ms（远低于 16.6ms 60fps 帧间隔）。
-        val clean60Active = inputFps >= 48f &&
-            decodedFps >= 48f &&
-            droppedInWindow == 0 &&
-            waitingForInput <= 1
-        val clean30With60Headroom = inputFps >= 24f &&
-            decodedFps >= 24f &&
-            droppedInWindow == 0 &&
-            waitingForInput == 0 &&
-            avgDecodeLatencyMs in 0.1f..MAX_AVG_DECODE_MS_FOR_60 &&
-            (maxDecodeLatencyMs < 0f || maxDecodeLatencyMs <= MAX_PEAK_DECODE_MS_FOR_60)
-
-        if (clean60Active || clean30With60Headroom) {
-            consecutiveHealthyFor60++
-            consecutiveOverloadAt60 = 0
-            if (consecutiveHealthyFor60 >= verifySustainSeconds &&
-                emittedCalibration != DeviceProfilePolicy.RuntimeCalibration.VERIFIED_60FPS
-            ) {
-                emittedCalibration = DeviceProfilePolicy.RuntimeCalibration.VERIFIED_60FPS
-                val summary = if (clean60Active) {
-                    String.format(
-                        Locale.ROOT,
-                        "投屏实测连续 %ds 满帧稳定（%dx%d，输入 %.1f / 解码 %.1f fps，丢 0）",
-                        consecutiveHealthyFor60,
-                        width,
-                        height,
-                        inputFps,
-                        decodedFps,
-                    )
-                } else {
-                    String.format(
-                        Locale.ROOT,
-                        "投屏实测连续 %ds 解码余量充沛（%dx%d，解码 %.1f fps，均延迟 %.1fms / 最大 %.1fms，丢 0）",
-                        consecutiveHealthyFor60,
-                        width,
-                        height,
-                        decodedFps,
-                        avgDecodeLatencyMs,
-                        maxDecodeLatencyMs,
-                    )
-                }
-                return Verdict(DeviceProfilePolicy.RuntimeCalibration.VERIFIED_60FPS, summary)
-            }
-            return null
+        val active = automatic && !panoramaActive && !stats.waitingForKeyFrame && stats.inputFps >= 20f
+        val frames = stats.decodedFps * stats.windowMs / 1000f
+        val replacementRate = stats.replaced / maxOf(1f, frames)
+        val budgetOk = stats.avgDecodeToLatchMs in 0.1f..13f && stats.maxDecodeToLatchMs in 0.1f..16.71f
+        val clean = active && stats.dropped == 0 && stats.replaced == 0 && stats.waitingForInput == 0 &&
+            stats.maxArrivalJitterMs in 0f..40f && budgetOk
+        val at60 = targetFps >= 55 && stats.inputFps >= 45f
+        val bad = active && at60 && ((stats.renderedFps >= 0f && stats.renderedFps < 55f) ||
+            replacementRate >= 0.10f || stats.dropped >= 8)
+        overloaded = if (bad) overloaded + 1 else 0
+        if (overloaded >= demoteSustainSeconds && emitted != DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS) {
+            lastDemotionMs = nowMs
+            healthy60 = 0
+            healthy30 = 0
+            return verdict(DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS, "持续上屏不足或顶替过多：${stats.renderedFps}fps，顶替率 ${replacementRate}")
         }
 
-        // 2. 实测 60fps 过载降级路径：仅在 60fps 流 + 网络抖动低（排除 Wi-Fi 丢包干扰）+ 解码持续高丢帧时触发。
-        val windowTotal = droppedInWindow + decodedFps.toInt().coerceAtLeast(0)
-        val dropRate = if (droppedInWindow > 0 && windowTotal >= 8) {
-            droppedInWindow.toFloat() / windowTotal.toFloat()
-        } else {
-            0f
+        val demoted = (emitted ?: previous) == DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS
+        if (demoted && lastDemotionMs == null) lastDemotionMs = nowMs
+        val cooldownPassed = lastDemotionMs?.let { nowMs - it >= recoveryCooldownMs } ?: true
+        val stable60 = clean && at60 && stats.inputFps >= 58f && stats.renderedFps >= 57f
+        val headroom30 = clean && stats.inputFps in 28f..32f && stats.renderedFps >= 28f
+        healthy60 = if (cooldownPassed && stable60) healthy60 + 1 else 0
+        healthy30 = if (cooldownPassed && demoted && headroom30) healthy30 + 1 else 0
+        return when {
+            healthy60 >= verifySustainSeconds -> verdict(DeviceProfilePolicy.RuntimeCalibration.VERIFIED_60FPS, "60fps 上屏与解码合成预算连续达标")
+            healthy30 >= verifySustainSeconds -> verdict(DeviceProfilePolicy.RuntimeCalibration.NONE, "30fps 连续稳定且冷却结束，允许重新试跑")
+            else -> null
         }
-        val cleanNetwork = maxArrivalJitterMs < 0f || maxArrivalJitterMs <= MAX_CLEAN_NETWORK_JITTER_MS
-        val decodeOverloadedAt60 = inputFps >= 40f &&
-            cleanNetwork &&
-            (dropRate >= OVERLOAD_DROP_RATE_THRESHOLD || (avgDecodeLatencyMs >= OVERLOAD_DECODE_LATENCY_MS && waitingForInput >= 2))
-
-        if (decodeOverloadedAt60) {
-            consecutiveOverloadAt60++
-            consecutiveHealthyFor60 = 0
-            if (consecutiveOverloadAt60 >= demoteSustainSeconds &&
-                emittedCalibration != DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS
-            ) {
-                emittedCalibration = DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS
-                return Verdict(
-                    DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS,
-                    String.format(
-                        Locale.ROOT,
-                        "投屏实测 60fps 连续 %ds 解码过载（%dx%d，输入 %.1f / 解码 %.1f fps，丢帧率 %.0f%%，均延迟 %.1fms），后续会话自动保护上限 30fps",
-                        consecutiveOverloadAt60,
-                        width,
-                        height,
-                        inputFps,
-                        decodedFps,
-                        dropRate * 100f,
-                        avgDecodeLatencyMs,
-                    ),
-                )
-            }
-        } else {
-            consecutiveHealthyFor60 = 0
-            consecutiveOverloadAt60 = 0
-        }
-        return null
     }
 
-    fun reset() {
-        consecutiveHealthyFor60 = 0
-        consecutiveOverloadAt60 = 0
-        emittedCalibration = null
-    }
-
-    companion object {
-        const val DEFAULT_VERIFY_SUSTAIN_SECONDS = 5
-        const val DEFAULT_DEMOTE_SUSTAIN_SECONDS = 10
-        const val MIN_LONG_SIDE_PX = 900
-        const val MAX_AVG_DECODE_MS_FOR_60 = 12.5f
-        const val MAX_PEAK_DECODE_MS_FOR_60 = 22.0f
-        const val MAX_CLEAN_NETWORK_JITTER_MS = 60.0f
-        const val OVERLOAD_DROP_RATE_THRESHOLD = 0.15f
-        const val OVERLOAD_DECODE_LATENCY_MS = 30.0f
+    private fun verdict(value: DeviceProfilePolicy.RuntimeCalibration, reason: String): Verdict? {
+        if (emitted == value) return null
+        emitted = value
+        return Verdict(value, reason)
     }
 }

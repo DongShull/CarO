@@ -1,6 +1,14 @@
 package io.github.dongshull.caro.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -22,10 +30,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbManager
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,7 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.IdentityLoader
 import io.github.dongshull.caro.R
@@ -47,6 +53,7 @@ import io.github.dongshull.caro.settings.AudioPreferences
 import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.wireless.AutoHold
+import io.github.dongshull.caro.wireless.WirelessNotice
 import io.github.dongshull.caro.wireless.WirelessPhase
 import io.github.dongshull.caro.wireless.WirelessRecoveryStatus
 import io.github.dongshull.caro.wireless.WirelessUiState
@@ -64,17 +71,8 @@ internal class HomeActions(
 )
 
 /** 首页卡片与布局的宽度阈值。 */
-private val WIDE_CARD_MIN = 640.dp
-private val TOP_BADGE_MIN = 560.dp
-private val NARROW_TOPBAR_MAX = 520.dp
+private val WIDE_CARD_MIN = 680.dp
 
-/**
- * 首页：对照优化版 14 的「左侧 0.3.40 连接卡 + 底部彩色渐变磁贴与车机信息控制坞」旗舰座舱布局：
- * - 顶栏：无背景双弧 Logo + CarO + 副标题 + 状态胶囊 | 多手机入口 + 昼夜切换 + 设置；
- * - 左侧主卡 [PrimaryCockpitCard]：0.3.40 车机×手机八态主视觉 + 状态标题/说明 + 底部主/次操作按钮；
- * - 底部控制坞 [CockpitControlDock]：标准/大平板 1×4 单行磁贴、矮宽屏/小车机屏 2×2 四宫格磁贴 + 车机信息可折叠玻璃条；
- * - 常规折叠态（屏高 ≥ 500dp）一屏零滚动全览；展开车机信息、出现警告横幅或超矮屏时自动平滑滚动兜底。
- */
 @Composable
 internal fun HomeScreen(
     wired: ConnectionUiState,
@@ -92,7 +90,6 @@ internal fun HomeScreen(
 ) {
     val context = LocalContext.current
     val prefs = remember(context) { WirelessPreferences(context) }
-    val appSettings = remember(context) { AppSettings(context) }
     val audioPrefs = remember(context) { AudioPreferences(context) }
     val identityLoaded = identity is IdentityLoader.Result.Loaded
     // 设置是在设置页里改的，回到首页时首页重新组合，这里每次读到的都是新值。
@@ -130,153 +127,107 @@ internal fun HomeScreen(
         wireless.phase == WirelessPhase.PROJECTING ||
         enabledExtensions.any { it.state.isProjecting }
 
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            .cockpitBackdrop()
-            .systemBarsPadding(),
-    ) {
-        val uiScale = UiScale.from(maxWidth.value, maxHeight.value)
-        val compact = uiScale.compact
-        val side = Dimens.pageSide(uiScale)
+    val wirelessSettings = rememberWirelessSettingsState()
+    val autoReconnect = !wiredOnly && wirelessSettings.connectOnBluetooth
+    val manualStop by ManualStopGuard.state.collectAsStateWithLifecycle()
+    val wiredMessage = wiredState.notice?.let { noticeText(it) }
+    val wirelessMessage = wireless.notice
+        ?.takeUnless { wiredOnly || it == WirelessNotice.WiredOnly }
+        ?.let { wirelessNoticeText(it) }
+    val holdMessage = wireless.autoHold
+        ?.takeIf { !wiredOnly && it.needsAction() && it != AutoHold.IDENTITY_MISSING }
+        ?.let { wirelessAutoHoldText(it) }
+    val notices = listOfNotNull(
+        switchingProtocolMessage?.takeIf { it.isNotBlank() },
+        activeExt?.state?.errorMessage,
+        wiredMessage,
+        wirelessMessage,
+        holdMessage,
+        wiredState.decoderProblem,
+        wireless.projection.decoderProblem,
+    ).distinct()
+
+    BoxWithConstraints(Modifier.fillMaxSize().cockpitBackdrop().systemBarsPadding()) {
+        val scale = UiScale.from(maxWidth.value, maxHeight.value)
+        val side = Dimens.pageSide(scale)
         val contentWidth = maxWidth - side * 2
         val wide = contentWidth >= WIDE_CARD_MIN
-        val narrowBar = contentWidth < NARROW_TOPBAR_MAX
-        // 常规桌面/车机屏（高度 ≥ 500dp）且车机信息卡折叠时，主舞台弹性撑满剩余高度实现一屏零滚动全览。
-        // 手机横屏（844×390 等）不再强行钉满：卡片保留 260dp 最小高度，主按钮可见，整页可滚动兜底。
-        val canPinFullScreen = wide && (maxHeight >= 500.dp ||
-            (maxHeight >= 430.dp && uiScale.tier == ScreenTier.ULTRA_WIDE_SHORT))
-        val gap = when (uiScale.tier) {
-            ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
-            ScreenTier.COMPACT_CAR -> 8.dp
-            ScreenTier.STANDARD -> Dimens.SpaceMd
-            ScreenTier.LARGE_TABLET -> Dimens.SpaceXl
+        val gap = scale.dp(14f, minDp = 8f, maxDp = 22f)
+        val noticeWidth = when {
+            contentWidth >= 1000.dp -> 300.dp
+            contentWidth >= 640.dp -> 200.dp
+            contentWidth >= 320.dp -> 112.dp
+            else -> 72.dp
         }
-        val showTopBadge = contentWidth >= TOP_BADGE_MIN
-        val autoProtocolActive = enabledExtensions.isNotEmpty() && protocolMode == AppSettings.PROTOCOL_MODE_AUTO
-        var hwExpanded by rememberSaveable { mutableStateOf(false) }
-
-        CompositionLocalProvider(
-            LocalCompact provides compact,
-            LocalUiScale provides uiScale,
-        ) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = side),
-            ) {
+        CompositionLocalProvider(LocalCompact provides scale.compact, LocalUiScale provides scale) {
+            Column(Modifier.fillMaxSize().padding(horizontal = side)) {
                 HomeTopBar(
-                    wired = wiredState,
-                    wireless = wireless,
-                    wiredOnly = wiredOnly,
-                    activeExt = activeExt,
-                    showBadge = showTopBadge,
-                    compactActions = narrowBar,
-                    isSessionActive = isAnyProjecting,
+                    autoReconnect = autoReconnect,
+                    manualStopped = manualStop.suppressed && !isSessionActive,
+                    notices = notices,
+                    noticeWidth = noticeWidth,
+                    narrow = contentWidth < 640.dp,
                     onOpenSettings = onOpenSettings,
-                    modifier = Modifier.padding(
-                        top = when (uiScale.tier) {
-                            ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
-                            ScreenTier.COMPACT_CAR -> 6.dp
-                            ScreenTier.STANDARD -> Dimens.SpaceMd
-                            ScreenTier.LARGE_TABLET -> Dimens.SpaceLg
-                        },
-                    ),
+                    modifier = Modifier.padding(vertical = gap),
                 )
 
-                val onToggleBoot: () -> Unit = {
-                    BootStart.setEnabled(context, !bootOn)
-                    bootOn = BootStart.isEnabled(context)
+                val connection: @Composable (Modifier) -> Unit = { modifier ->
+                    PrimaryCockpitCard(
+                        wired = wiredState,
+                        wireless = wireless,
+                        identityLoaded = identityLoaded,
+                        wiredOnly = wiredOnly,
+                        plugged = plugged,
+                        actions = actions,
+                        wirelessActions = wirelessActions,
+                        onShowProjection = onShowProjection,
+                        fillHeight = false,
+                        wide = contentWidth >= 500.dp,
+                        activeExt = activeExt,
+                        extensionActions = extensionActions,
+                        applePlugged = applePlugged,
+                        autoProtocolActive = enabledExtensions.isNotEmpty() && protocolMode == AppSettings.PROTOCOL_MODE_AUTO,
+                        modifier = modifier.heightIn(min = scale.dp(330f, minDp = 240f, maxDp = 520f)),
+                    )
                 }
-
-                val hasExplicitBanner = !switchingProtocolMessage.isNullOrBlank() ||
-                    identity !is IdentityLoader.Result.Loaded ||
-                    (activeExt != null && (!activeExt.credentialsReady || (!activeExt.state.isActive && activeExt.state.errorMessage != null))) ||
-                    (activeExt == null && wiredState.phase == Phase.IDLE && wireless.phase == WirelessPhase.IDLE && (
-                        wiredState.notice != null ||
-                            wireless.notice?.takeUnless { wiredOnly || it == io.github.dongshull.caro.wireless.WirelessNotice.WiredOnly } != null ||
-                            wireless.autoHold?.takeIf { !wiredOnly && it.needsAction() && it != AutoHold.IDENTITY_MISSING } != null
-                        ))
-
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    val bottomPad = when (uiScale.tier) {
-                        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
-                        ScreenTier.COMPACT_CAR -> 8.dp
-                        ScreenTier.STANDARD -> 14.dp
-                        ScreenTier.LARGE_TABLET -> Dimens.Space2Xl
-                    }
-                    val pinToViewport = canPinFullScreen && !hwExpanded && !hasExplicitBanner
-                    val minPrimaryHeight = when (uiScale.tier) {
-                        ScreenTier.ULTRA_WIDE_SHORT -> 260.dp
-                        ScreenTier.COMPACT_CAR -> 320.dp
-                        ScreenTier.STANDARD -> 420.dp
-                        ScreenTier.LARGE_TABLET -> 560.dp
-                    }
-
-                    val bodyModifier = if (pinToViewport) {
-                        Modifier
-                            .fillMaxSize()
-                            .padding(top = gap, bottom = bottomPad)
+                val controls: @Composable (Modifier) -> Unit = { modifier ->
+                    CockpitControlDock(
+                        audioPrefs = audioPrefs,
+                        wirelessSettings = wirelessSettings,
+                        bootOn = bootOn,
+                        onToggleBoot = {
+                            BootStart.setEnabled(context, !bootOn)
+                            bootOn = BootStart.isEnabled(context)
+                        },
+                        isSessionActive = isSessionActive,
+                        wired = wiredState,
+                        wireless = wireless,
+                        extensionView = activeExt?.state?.takeIf { it.isProjecting }?.view,
+                        modifier = modifier,
+                    )
+                }
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = gap),
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    if (activeExt != null) {
+                        ExtensionHomeBanners(activeExt, onOpenSettings)
                     } else {
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(top = gap, bottom = bottomPad)
+                        IdentityHomeNotice(identity)
+                        WifiRestoreCard()
+                        HomeBanners(wiredState, wireless, wiredOnly, bootOn, wirelessActions, Modifier, showNoticeText = false)
                     }
+                    AdbAuthWaitingBanner()
+                    HomeMultiDeviceBar(isAnyProjectionActive = isAnyProjecting)
 
-                    Column(
-                        modifier = bodyModifier,
-                        verticalArrangement = Arrangement.spacedBy(gap),
-                    ) {
-                        if (!switchingProtocolMessage.isNullOrBlank()) {
-                            WarnBanner(switchingProtocolMessage)
+                    if (wide) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                            connection(Modifier.weight(0.54f))
+                            controls(Modifier.weight(0.46f))
                         }
-                        if (activeExt != null) {
-                            ExtensionHomeBanners(activeExt, onOpenSettings)
-                        } else {
-                            IdentityHomeNotice(identity)
-                            WifiRestoreCard()
-                            HomeBanners(wiredState, wireless, wiredOnly, bootOn, wirelessActions, Modifier)
-                        }
-                        AdbAuthWaitingBanner()
-                        HomeMultiDeviceBar(isAnyProjectionActive = isAnyProjecting)
-
-                        PrimaryCockpitCard(
-                            wired = wiredState,
-                            wireless = wireless,
-                            identityLoaded = identityLoaded,
-                            wiredOnly = wiredOnly,
-                            plugged = plugged,
-                            actions = actions,
-                            wirelessActions = wirelessActions,
-                            onShowProjection = onShowProjection,
-                            fillHeight = pinToViewport,
-                            wide = wide,
-                            activeExt = activeExt,
-                            extensionActions = extensionActions,
-                            applePlugged = applePlugged,
-                            autoProtocolActive = autoProtocolActive,
-                            modifier = if (pinToViewport) {
-                                Modifier.weight(1f).fillMaxWidth()
-                            } else {
-                                Modifier.fillMaxWidth().heightIn(min = minPrimaryHeight)
-                            },
-                        )
-
-                        CockpitControlDock(
-                            appSettings = appSettings,
-                            audioPrefs = audioPrefs,
-                            bootOn = bootOn,
-                            onToggleBoot = onToggleBoot,
-                            isSessionActive = isSessionActive,
-                            onOpenSettings = onOpenSettings,
-                            fillHeight = false,
-                            narrowStrip = narrowBar,
-                            usbTick = usbTick,
-                            hwExpandedOverride = hwExpanded,
-                            onHwExpandedChange = { hwExpanded = it },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                    } else {
+                        connection(Modifier.fillMaxWidth())
+                        controls(Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -284,81 +235,70 @@ internal fun HomeScreen(
     }
 }
 
-/** 首页顶栏：品牌与状态、常用操作和设置入口。 */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun HomeTopBar(
-    wired: ConnectionUiState,
-    wireless: WirelessUiState,
-    wiredOnly: Boolean,
-    activeExt: ExtensionUiSnapshot?,
-    showBadge: Boolean,
-    compactActions: Boolean,
-    isSessionActive: Boolean,
+    autoReconnect: Boolean,
+    manualStopped: Boolean,
+    notices: List<String>,
+    noticeWidth: Dp,
+    narrow: Boolean,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val manualStopState by ManualStopGuard.state.collectAsState()
-    val manualStopped = remember(context, manualStopState.suppressed) {
-        ManualStopGuard.ensureLoaded(context).suppressed
-    }
-    val (badgeText, badgeTone) = if (!isSessionActive && manualStopped) {
-        stringResource(R.string.home_badge_manual_stopped) to BadgeTone.WARN
-    } else if (activeExt != null) {
-        extensionStatusBadge(activeExt)
-    } else {
-        topStatusBadge(wired, wireless, wiredOnly)
-    }
-    val scale = LocalUiScale.current
-    TopBar(
-        start = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm),
-            ) {
-                AppMark()
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+    var showNotices by remember { mutableStateOf(false) }
+    val badgeText = stringResource(
+        when {
+            manualStopped -> R.string.home_badge_manual_stopped
+            autoReconnect -> R.string.home_reconnect_ready
+            else -> R.string.home_reconnect_off
+        },
+    )
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (!narrow) AppMark()
+            Text(
+                stringResource(R.string.app_name),
+                style = UiType.brandTitle(LocalUiScale.current),
+                color = Palette.Text,
+                maxLines = 1,
+            )
+            if (!narrow) StatusBadge(badgeText, if (autoReconnect && !manualStopped) BadgeTone.POSITIVE else BadgeTone.NEUTRAL)
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.width(noticeWidth)) {
+                if (notices.isNotEmpty()) {
+                    val shape = RoundedCornerShape(20.dp)
                     Text(
-                        text = stringResource(R.string.app_name),
-                        style = UiType.brandTitle(scale),
-                        color = Palette.Text,
+                        notices.joinToString("  ·  "),
+                        modifier = Modifier.fillMaxWidth().clip(shape).background(Palette.WarnBackground)
+                            .clickable { showNotices = true }.padding(horizontal = 10.dp, vertical = 8.dp)
+                            .basicMarquee(),
+                        color = Palette.Warn,
+                        style = UiType.aux(LocalUiScale.current),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
-                    if (!compactActions && scale.tier != ScreenTier.ULTRA_WIDE_SHORT) {
-                        Text(
-                            text = stringResource(R.string.home_brand_subtitle),
-                            style = UiType.aux(scale).copy(fontSize = scale.sp(0.92f, minSp = 10.5f, maxSp = 13.5f)),
-                            color = Palette.Muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 }
             }
-            if (showBadge) {
-                StatusBadge(badgeText, badgeTone)
-            }
-        },
-        end = {
-            MultiDeviceTopBarButton(
-                isAnyProjectionActive = isSessionActive,
-                compactActions = compactActions,
-                onOpenSettings = onOpenSettings,
-            )
-            ThemeToggle(compactSingleButton = compactActions)
-            TopBarButton(
-                text = stringResource(R.string.action_settings),
-                onClick = onOpenSettings,
-                glyph = Glyphs.SettingsMenu,
-                iconOnly = compactActions,
-            )
-        },
-        modifier = modifier,
-    )
+            ThemeToggle(compactSingleButton = true)
+            TopBarButton(stringResource(R.string.action_settings), onOpenSettings, glyph = Glyphs.SettingsMenu, iconOnly = true)
+        }
+        if (narrow) StatusBadge(badgeText, if (autoReconnect && !manualStopped) BadgeTone.POSITIVE else BadgeTone.NEUTRAL)
+    }
+    if (showNotices && notices.isNotEmpty()) {
+        DialogCard(
+            title = stringResource(R.string.home_current_notices),
+            onDismiss = { showNotices = false },
+            buttons = { ActionButton(stringResource(R.string.action_close), onClick = { showNotices = false }) },
+        ) {
+            notices.forEach { DialogText(it) }
+        }
+    }
 }
 
-/** 顶栏状态胶囊的资源 ID 与色调纯映射（对齐原型 14 态胶囊色，供 JVM 单测覆盖）。 */
 internal fun resolveTopStatusBadge(
     wired: ConnectionUiState,
     wireless: WirelessUiState,
@@ -375,11 +315,11 @@ internal fun resolveTopStatusBadge(
     wireless.phase == WirelessPhase.WAITING_FOR_SCAN ->
         R.string.home_badge_scanning to BadgeTone.WARN
     wired.phase == Phase.WAITING_USB_PERMISSION ->
-        R.string.link_status_usb_perm to BadgeTone.WARN
+        R.string.bridge_status_usb_perm to BadgeTone.WARN
     wired.phase == Phase.CONFIRM_ON_PHONE ->
-        R.string.link_status_confirm_phone to BadgeTone.WARN
+        R.string.bridge_status_confirm_phone to BadgeTone.WARN
     wired.phase == Phase.PAIRING ->
-        R.string.link_status_pairing to BadgeTone.WARN
+        R.string.bridge_status_pairing to BadgeTone.WARN
     wired.phase == Phase.STOPPING || wireless.phase == WirelessPhase.STOPPING ->
         R.string.phase_stopping to BadgeTone.NEUTRAL
     wired.phase == Phase.WAITING_FOR_PHONE ->

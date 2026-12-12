@@ -74,6 +74,10 @@ class VideoStats(
     /** 本窗口手机时间戳间隔的最小、最大值（毫秒），没有为 -1。 */
     val minPhoneIntervalMs: Float = -1f,
     val maxPhoneIntervalMs: Float = -1f,
+    val maxInterFrameJitterMs: Float = maxArrivalJitterMs,
+    val budgetBypassed: Int = 0,
+    val avgDecodeToLatchMs: Float = -1f,
+    val maxDecodeToLatchMs: Float = -1f,
 ) {
     /** 两行：第一行是解码与上屏，第二行是上屏节拍和到达抖动。 */
     override fun toString(): String = String.format(
@@ -105,10 +109,14 @@ class VideoStats(
         }
         append("：两帧同刷新 ").append(sameLatch)
         if (framePacing) append(" 顺延 ").append(deferred).append(" 顶替 ").append(replaced)
+        if (framePacing) append(" 超预算直送 ").append(budgetBypassed)
         if (unpaced > 0) append(" 未对齐 ").append(unpaced)
         if (avgLatchDelayMs >= 0) {
             append("；出帧到合成 均 ").append(ms(avgLatchDelayMs)).append(" 最大 ").append(ms(maxLatchDelayMs)).append(" ms")
             if (framePacing) append("，节拍多等 均 ").append(ms(avgExtraDelayMs)).append(" ms")
+        }
+        if (avgDecodeToLatchMs >= 0) {
+            append("；送解码到合成 均 ").append(ms(avgDecodeToLatchMs)).append(" 最大 ").append(ms(maxDecodeToLatchMs)).append(" ms")
         }
         if (avgArrivalJitterMs >= 0) {
             append("；到达抖动 均 ").append(ms(avgArrivalJitterMs)).append(" 最大 ").append(ms(maxArrivalJitterMs)).append(" ms")
@@ -147,11 +155,17 @@ internal class VideoStatsCounter {
     private var unpaced = 0
     private var latchDelaySumNs = 0L
     private var latchDelayMaxNs = -1L
+    private var budgetBypassed = 0
     private var extraSumNs = 0L
     private var shown = 0
+    private var pipelineCount = 0
+    private var pipelineSumNs = 0L
+    private var pipelineMaxNs = -1L
 
     // 到达抖动：上一帧的到达时刻和手机时间戳跨窗口保留，其余按窗口清零。
     private var lastArrivalNs = NONE
+    private var previousWasKeyFrame = false
+    private var interFrameJitterMaxNs = -1L
     private var lastPhonePtsUs = -1L
     private var jitterSumNs = 0L
     private var jitterMaxNs = -1L
@@ -240,7 +254,9 @@ internal class VideoStatsCounter {
      * （画面不动时手机不发帧）的那一对不算。
      */
     @Synchronized
-    fun onArrival(nowNs: Long, phonePtsUs: Long) {
+    fun onArrival(nowNs: Long, phonePtsUs: Long, keyFrame: Boolean = false) {
+        val interFrameSample = !keyFrame && !previousWasKeyFrame
+        previousWasKeyFrame = keyFrame
         val previousArrival = lastArrivalNs
         val previousPts = lastPhonePtsUs
         lastArrivalNs = nowNs
@@ -252,6 +268,7 @@ internal class VideoStatsCounter {
         jitterSumNs += jitter
         jitterSamples++
         if (jitter > jitterMaxNs) jitterMaxNs = jitter
+        if (interFrameSample && jitter > interFrameJitterMaxNs) interFrameJitterMaxNs = jitter
         if (phoneNs < phoneMinNs) phoneMinNs = phoneNs
         if (phoneNs > phoneMaxNs) phoneMaxNs = phoneNs
     }
@@ -267,9 +284,18 @@ internal class VideoStatsCounter {
         if (unpaced) this.unpaced++
     }
 
+    @Synchronized
+    fun onBudgetBypass() { budgetBypassed++ }
+
     /** 一帧送去显示：出帧到被合成器取走 [latchDelayNs]（推算），其中节拍多等了 [extraNs]。 */
     @Synchronized
-    fun onShown(latchDelayNs: Long, extraNs: Long) {
+    fun onShown(latchDelayNs: Long, extraNs: Long, decodeUs: Long = -1) {
+        if (decodeUs >= 0) {
+            val pipelineNs = decodeUs * 1000L + latchDelayNs
+            pipelineSumNs += pipelineNs
+            pipelineCount++
+            pipelineMaxNs = maxOf(pipelineMaxNs, pipelineNs)
+        }
         shown++
         latchDelaySumNs += latchDelayNs
         if (latchDelayNs > latchDelayMaxNs) latchDelayMaxNs = latchDelayNs
@@ -324,12 +350,16 @@ internal class VideoStatsCounter {
             deferred = deferred,
             replaced = replaced,
             unpaced = unpaced,
+            budgetBypassed = budgetBypassed,
+            avgDecodeToLatchMs = if (pipelineCount > 0) pipelineSumNs / 1e6f / pipelineCount else -1f,
+            maxDecodeToLatchMs = if (pipelineCount > 0) pipelineMaxNs / 1e6f else -1f,
             avgLatchDelayMs = if (shown > 0) latchDelaySumNs / 1e6f / shown else -1f,
             maxLatchDelayMs = if (shown > 0) latchDelayMaxNs / 1e6f else -1f,
             avgExtraDelayMs = if (shown > 0) extraSumNs / 1e6f / shown else -1f,
             avgArrivalJitterMs = if (jitterSamples > 0) jitterSumNs / 1e6f / jitterSamples else -1f,
             maxArrivalJitterMs = if (jitterSamples > 0) jitterMaxNs / 1e6f else -1f,
             minPhoneIntervalMs = if (jitterSamples > 0) phoneMinNs / 1e6f else -1f,
+            maxInterFrameJitterMs = if (interFrameJitterMaxNs >= 0) interFrameJitterMaxNs / 1e6f else -1f,
             maxPhoneIntervalMs = if (jitterSamples > 0) phoneMaxNs / 1e6f else -1f,
         )
         windowStartMs = nowMs
@@ -345,10 +375,14 @@ internal class VideoStatsCounter {
         deferred = 0
         replaced = 0
         unpaced = 0
+        budgetBypassed = 0
         latchDelaySumNs = 0
         latchDelayMaxNs = -1
         extraSumNs = 0
         shown = 0
+        pipelineCount = 0
+        pipelineSumNs = 0L
+        pipelineMaxNs = -1L
         jitterSumNs = 0
         jitterMaxNs = -1
         jitterSamples = 0

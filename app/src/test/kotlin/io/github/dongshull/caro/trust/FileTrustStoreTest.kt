@@ -63,8 +63,22 @@ class FileTrustStoreTest {
 
         assertNotNull(FileTrustStore.setAside(dir, wallClockMillis = 1_000))
         assertNull(wired.findPeer(service, phoneA))
+        assertFailsWith<IllegalStateException> {
+            wired.getOrCreateLocalIdentity(service, carId) { error("已清空的实例不应再生成身份") }
+        }
         assertFailsWith<IOException> { wireless.commitPairing(reused, peer(phoneB)) }
         assertEquals(0, FileTrustStore.openShared(dir).peerCount)
+    }
+
+    @Test
+    fun reservedIdentitySurvivesReopenWithoutExternalStrongReference() {
+        val reservedKey = FileTrustStore.openShared(dir)
+            .getOrCreateLocalIdentity(service, carId, ::identity)
+            .publicKey
+        System.gc()
+        val reused = FileTrustStore.openShared(dir)
+            .getOrCreateLocalIdentity(service, carId) { error("应沿用已保留的本机身份") }
+        assertContentEquals(reservedKey, reused.publicKey)
     }
 
     @Test
@@ -104,14 +118,16 @@ class FileTrustStoreTest {
     }
 
     @Test
-    fun leftoverTempFileFromAnInterruptedWriteIsIgnoredAndPreserved() {
+    fun leftoverTempFilesFromInterruptedWritesAreCleanedOnColdOpen() {
         dir.mkdirs()
         val temp = File(dir, ".${FileTrustStore.FILE_NAME}.tmp.other")
-        val bytes = byteArrayOf(1, 2, 3)
-        temp.writeBytes(bytes)
+        val legacyTemp = File(dir, ".${FileTrustStore.FILE_NAME}.tmp")
+        temp.writeBytes(byteArrayOf(1, 2, 3))
+        legacyTemp.writeBytes(byteArrayOf(4, 5, 6))
 
         assertEquals(0, FileTrustStore.open(dir).peerCount)
-        assertContentEquals(bytes, temp.readBytes())
+        assertFalse(temp.exists(), "冷打开应清理崩溃残留的临时文件")
+        assertFalse(legacyTemp.exists(), "冷打开应清理旧格式临时文件")
     }
 
     @Test
@@ -216,6 +232,16 @@ class FileTrustStoreTest {
         assertFalse(second == kept)
         assertContentEquals(bad, kept.readBytes())
         assertNull(FileTrustStore.setAside(dir, wallClockMillis = 2_000), "没有文件时什么都不做")
+
+        // 连续归档超过上限时，只保留最新的 MAX_SET_ASIDE_BACKUPS 份，避免 .bad-* 无限累积。
+        for (ts in 3_000L..6_000L step 1_000L) {
+            File(dir, FileTrustStore.FILE_NAME).writeBytes(byteArrayOf(ts.toByte()))
+            assertNotNull(FileTrustStore.setAside(dir, wallClockMillis = ts))
+        }
+        val badFiles = names().filter { it.startsWith("${FileTrustStore.FILE_NAME}.bad-") }
+        assertEquals(FileTrustStore.MAX_SET_ASIDE_BACKUPS, badFiles.size)
+        assertTrue(badFiles.contains("${FileTrustStore.FILE_NAME}.bad-6000"))
+        assertFalse(kept.exists(), "最早的归档备份应被清理")
     }
 
     @Test

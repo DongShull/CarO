@@ -15,9 +15,9 @@ internal class RfcommWriteQueue(
     private var queuedBytes = 0
     private var closed = false
 
-    /** 队列满时返回 false，以便调用方记录丢包。 */
+    /** 已关闭或队列满时返回 false。 */
     fun offer(bytes: ByteArray): Boolean = lock.withLock {
-        if (closed) return true
+        if (closed) return false
         if (frames.size >= maxFrames || bytes.size > maxBytes - queuedBytes) return false
         frames.addLast(bytes.copyOf())
         queuedBytes += bytes.size

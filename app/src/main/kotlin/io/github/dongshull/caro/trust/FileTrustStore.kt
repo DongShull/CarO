@@ -11,7 +11,7 @@ import io.github.dongshull.caro.core.common.MalformedMessageException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 
 /** 信任库文件内容损坏或版本不认识。不当成空库：里面有本机长期身份，悄悄换掉会让所有已配对的手机都要重新配对。 */
 class TrustStoreCorruptException(message: String) : IOException(message)
@@ -41,8 +41,10 @@ class FileTrustStore private constructor(
         memory.findLocalIdentity(serviceId, authId)
 
     @Synchronized
-    override fun getOrCreateLocalIdentity(serviceId: ServiceId, authId: ByteArray, generate: () -> LocalIdentity) =
-        memory.getOrCreateLocalIdentity(serviceId, authId, generate)
+    override fun getOrCreateLocalIdentity(serviceId: ServiceId, authId: ByteArray, generate: () -> LocalIdentity): LocalIdentity {
+        if (cleared) throw IllegalStateException("信任库已重置")
+        return memory.getOrCreateLocalIdentity(serviceId, authId, generate)
+    }
 
     @Synchronized
     override fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer? = memory.findPeer(serviceId, authId)
@@ -63,28 +65,35 @@ class FileTrustStore private constructor(
 
     companion object {
         const val FILE_NAME = "trust-store.bin"
+        private const val TEMP_PREFIX = ".$FILE_NAME.tmp"
         private const val SET_ASIDE_PREFIX = "$FILE_NAME.bad-"
-        private val sharedStores = mutableMapOf<File, WeakReference<FileTrustStore>>()
+        internal const val MAX_SET_ASIDE_BACKUPS = 3
+        private val dirLocks = Array(32) { Any() }
+        private val sharedStores = ConcurrentHashMap<File, FileTrustStore>()
+
+        private fun lockFor(canonicalDir: File): Any =
+            dirLocks[(canonicalDir.hashCode() and Int.MAX_VALUE) % dirLocks.size]
 
         /** 有线和无线共用同一份内存状态。 */
         fun openShared(dir: File): FileTrustStore = open(dir)
 
         /**
-         * 按规范路径复用进程内的信任库；目录不存在就新建，文件不存在就当空库。
-         * 仅读取正式文件，保留其他写入留下的临时文件。
+         * 按规范路径强引用复用进程内的信任库（保留未落盘的预留本机身份）；目录不存在就新建，文件不存在就当空库。
+         * 仅按目录加锁读盘，避免阻塞其他目录；冷打开时清理上次崩溃残留的临时文件（可能含私钥）。
          *
          * @throws TrustStoreCorruptException 文件内容损坏或版本不认识，见 [setAside]。
          * @throws IOException 读不了（目录建不了、不是普通文件、读出错）。
          */
         @Throws(IOException::class)
-        @Synchronized
         fun open(dir: File): FileTrustStore {
             val canonicalDir = dir.canonicalFile
-            sharedStores.entries.removeAll { it.value.get() == null }
-            return sharedStores[canonicalDir]?.get() ?: run {
+            return synchronized(lockFor(canonicalDir)) {
+                val existing = sharedStores[canonicalDir]
+                if (existing != null) return@synchronized existing
                 if (!canonicalDir.isDirectory && !canonicalDir.mkdirs() && !canonicalDir.isDirectory) {
                     throw IOException("建不了信任库目录 ${canonicalDir.path}")
                 }
+                cleanTempFiles(canonicalDir)
                 val file = File(canonicalDir, FILE_NAME)
                 val snapshot = try {
                     when {
@@ -95,27 +104,42 @@ class FileTrustStore private constructor(
                 } catch (e: MalformedMessageException) {
                     throw TrustStoreCorruptException("信任库文件无法解析：${e.message}")
                 }
-                FileTrustStore(file, snapshot).also {
-                    sharedStores[canonicalDir] = WeakReference(it)
+                FileTrustStore(file, snapshot).also { created ->
+                    sharedStores[canonicalDir] = created
                 }
             }
         }
 
         /**
-         * 用户确认清除时：把损坏的信任库文件改名留存（`trust-store.bin.bad-时间`，排查用），之后 [open] 得到空库。
-         * 已打开的实例会清空并禁止提交，即使没有文件可归档（返回 null）。
+         * 用户确认清除时：把损坏的信任库文件改名留存（`trust-store.bin.bad-时间`，最多保留最近 [MAX_SET_ASIDE_BACKUPS] 份），
+         * 之后 [open] 得到空库。已打开的实例会清空并禁止生成身份与提交，即使没有文件可归档（返回 null）。
          */
         @Throws(IOException::class)
-        @Synchronized
         fun setAside(dir: File, wallClockMillis: Long): File? {
             val canonicalDir = dir.canonicalFile
-            val shared = sharedStores[canonicalDir]?.get() ?: return moveAside(canonicalDir, wallClockMillis)
-            return synchronized(shared) {
-                val moved = moveAside(canonicalDir, wallClockMillis)
-                shared.memory = InMemoryTrustStore(TrustStoreSnapshot.EMPTY)
-                shared.cleared = true
-                sharedStores.remove(canonicalDir)
-                moved
+            return synchronized(lockFor(canonicalDir)) {
+                val shared = sharedStores[canonicalDir]
+                if (shared == null) {
+                    cleanTempFiles(canonicalDir)
+                    return@synchronized moveAside(canonicalDir, wallClockMillis)
+                }
+                synchronized(shared) {
+                    cleanTempFiles(canonicalDir)
+                    val moved = moveAside(canonicalDir, wallClockMillis)
+                    shared.memory = InMemoryTrustStore(TrustStoreSnapshot.EMPTY)
+                    shared.cleared = true
+                    sharedStores.remove(canonicalDir)
+                    moved
+                }
+            }
+        }
+
+        private fun cleanTempFiles(dir: File) {
+            val files = dir.listFiles() ?: return
+            for (f in files) {
+                if (f.isFile && (f.name == TEMP_PREFIX || f.name.startsWith("$TEMP_PREFIX."))) {
+                    f.delete()
+                }
             }
         }
 
@@ -126,7 +150,36 @@ class FileTrustStore private constructor(
             var n = 1
             while (target.exists()) target = File(dir, SET_ASIDE_PREFIX + wallClockMillis + "-" + n++)
             if (!file.renameTo(target)) throw IOException("把 ${file.name} 改名为 ${target.name} 失败")
+            pruneOldSetAsideFiles(dir, keep = target)
             return target
+        }
+
+        private fun pruneOldSetAsideFiles(dir: File, keep: File) {
+            val backups = dir.listFiles { f -> f.isFile && f.name.startsWith(SET_ASIDE_PREFIX) } ?: return
+            if (backups.size <= MAX_SET_ASIDE_BACKUPS) return
+            val sorted = backups.sortedWith(
+                compareBy<File>({ parseBackupTimestamp(it.name) }, { parseBackupIndex(it.name) }, { it.name }),
+            )
+            var excess = sorted.size - MAX_SET_ASIDE_BACKUPS
+            for (candidate in sorted) {
+                if (excess <= 0) break
+                if (candidate == keep) continue
+                if (candidate.delete()) excess--
+            }
+        }
+
+        private fun parseBackupTimestamp(name: String): Long {
+            val suffix = name.removePrefix(SET_ASIDE_PREFIX)
+            val dash = suffix.indexOf('-')
+            val head = if (dash >= 0) suffix.substring(0, dash) else suffix
+            return head.toLongOrNull() ?: Long.MIN_VALUE
+        }
+
+        private fun parseBackupIndex(name: String): Int {
+            val suffix = name.removePrefix(SET_ASIDE_PREFIX)
+            val dash = suffix.indexOf('-')
+            if (dash < 0) return 0
+            return suffix.substring(dash + 1).toIntOrNull() ?: Int.MAX_VALUE
         }
 
         /**

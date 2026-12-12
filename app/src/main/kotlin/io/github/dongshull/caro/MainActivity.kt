@@ -1,5 +1,6 @@
 package io.github.dongshull.caro
 
+import io.github.dongshull.caro.root.RootOptions
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -9,6 +10,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -21,7 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,7 +33,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import io.github.dongshull.caro.startup.LaunchAnimation
+import io.github.dongshull.caro.audio.AudioOutput
 import io.github.dongshull.caro.audio.MicPermission
+import io.github.dongshull.caro.core.dmsdp.audio.AudioRoute
 import io.github.dongshull.caro.connection.CarHome
 import io.github.dongshull.caro.connection.ConnectionController
 import io.github.dongshull.caro.connection.DeviceInfo
@@ -83,6 +89,8 @@ import io.github.dongshull.caro.ui.HomeActions
 import io.github.dongshull.caro.ui.HomeScreen
 import io.github.dongshull.caro.ui.LauncherIconController
 import io.github.dongshull.caro.ui.CaroTheme
+import io.github.dongshull.caro.ui.LocalUpdateState
+import io.github.dongshull.caro.ui.currentUpdateState
 import io.github.dongshull.caro.ui.Palette
 import io.github.dongshull.caro.ui.ProjectionScreen
 import io.github.dongshull.caro.ui.ReconnectReminderDialog
@@ -203,6 +211,7 @@ class MainActivity : ComponentActivity() {
 
     private var lastCarUiModeNight: Boolean? = null
     private var carUiModeLive: Boolean? = null
+    private val handledCallVolumeKeys = mutableSetOf<Int>()
     private var lastVolumeHintToastAtMs: Long = 0L
 
     override fun onResume() {
@@ -246,6 +255,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        handledCallVolumeKeys.clear()
         CarHome.detach(this)
         super.onPause()
     }
@@ -266,25 +276,29 @@ class MainActivity : ComponentActivity() {
         val action = event.action
         if (action == android.view.KeyEvent.ACTION_DOWN || action == android.view.KeyEvent.ACTION_UP) {
             val down = action == android.view.KeyEvent.ACTION_DOWN
-            if (down &&
-                (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) &&
-                isAnyProjectionActive()
-            ) {
-                val route = io.github.dongshull.caro.audio.AudioOutput.activeSoundingRoute
-                io.github.dongshull.caro.audio.AudioOutput.notifyUserVolumeKey(route)
+            val volumeDirection = when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_VOLUME_UP -> AudioManager.ADJUST_RAISE
+                android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> AudioManager.ADJUST_LOWER
+                else -> null
+            }
+            if (!down && handledCallVolumeKeys.remove(event.keyCode)) return true
+            if (down && volumeDirection != null && isAnyProjectionActive()) {
+                val route = AudioOutput.activeSoundingRoute
+                AudioOutput.notifyUserVolumeKey(route)
+                if (route == AudioRoute.CALL || AudioOutput.isCallActiveForVolumeKey()) {
+                    val audio = getSystemService(AudioManager::class.java)
+                    if (audio != null && runCatching {
+                            audio.adjustStreamVolume(AudioManager.STREAM_VOICE_CALL, volumeDirection, AudioManager.FLAG_SHOW_UI)
+                        }.isSuccess
+                    ) {
+                        handledCallVolumeKeys += event.keyCode
+                        return true
+                    }
+                }
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastVolumeHintToastAtMs >= 1_800L) {
-                    val hintRes = when (route) {
-                        io.github.dongshull.caro.core.dmsdp.audio.AudioRoute.CALL,
-                        io.github.dongshull.caro.core.dmsdp.audio.AudioRoute.RINGTONE,
-                        -> R.string.audio_volume_key_toast_call
-                        io.github.dongshull.caro.core.dmsdp.audio.AudioRoute.NAVIGATION -> R.string.audio_volume_key_toast_nav
-                        else -> null
-                    }
-                    if (hintRes != null) {
-                        lastVolumeHintToastAtMs = now
-                        Toast.makeText(this, hintRes, Toast.LENGTH_SHORT).show()
-                    }
+                if (route == AudioRoute.NAVIGATION && now - lastVolumeHintToastAtMs >= 1_800L) {
+                    lastVolumeHintToastAtMs = now
+                    Toast.makeText(this, R.string.audio_volume_key_toast_nav, Toast.LENGTH_SHORT).show()
                 }
             }
             if (io.github.dongshull.caro.input.MediaKeys.onWindowKey(event)) return true
@@ -360,11 +374,14 @@ class MainActivity : ComponentActivity() {
         val fullScreen = settings.fullScreen
         io.github.dongshull.caro.connection.DisplayArea.activeFullScreen = fullScreen
         val screenSpec = io.github.dongshull.caro.connection.DisplayArea.screenFor(this, fullScreen)
+        io.github.dongshull.caro.device.DeviceProfile.ensureDecodeBenchmark(this)
         val display = try {
             DisplayPlan.capByTier(
                 DisplayPlan.resolve(screenSpec, ResolutionChoice.Auto, settings.fps, settings.uiScalePercent),
                 ActiveDeviceTier.hardwareTier,
                 ActiveDeviceTier.allow60Fps,
+                manualFps = settings.fps.takeIf { it > 0 },
+                benchmarkLimits = io.github.dongshull.caro.device.DeviceProfile.current.manualTierOverride == null,
             )
         } catch (_: IllegalArgumentException) {
             null
@@ -391,7 +408,7 @@ class MainActivity : ComponentActivity() {
                 audioNavigationStream = audioPrefs.navigationStream,
                 audioNavigationGainDb = audioPrefs.navigationGainDb,
                 audioDelayMillis = audioPrefs.delayMillis,
-                wifiBandPreference = settings.projectionWifiBand,
+                wifiBandPreference = RootOptions.projectionWifiBand(this, settings),
             ),
         )
         (application as? CaroApp)?.localAdbManager?.checkAuthBeforeProjection(ext.protocol.displayName)
@@ -424,7 +441,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        val savedStart = savedInstanceState?.getString(STATE_PENDING_START)
+        pendingStart = StartKind.entries.firstOrNull { it.name == savedStart }
+        pendingExtensionId = savedInstanceState?.getString(STATE_PENDING_EXTENSION)
         settings = AppSettings(this)
         val launchSource = authorizeLaunch(intent)
         syncTheme()
@@ -444,11 +465,13 @@ class MainActivity : ComponentActivity() {
             phonePlugged = { controller.phonePlugged() },
         )
         setContent {
-            val deviceProfile by DeviceProfile.snapshot.collectAsState()
+            val deviceProfile by DeviceProfile.snapshot.collectAsStateWithLifecycle()
+            val updateState = currentUpdateState()
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                 val rootCompact = maxHeight < io.github.dongshull.caro.ui.Dimens.CompactHeight
                 CompositionLocalProvider(
                     LocalDeviceProfile provides deviceProfile,
+                    LocalUpdateState provides updateState,
                     io.github.dongshull.caro.ui.LocalCompact provides rootCompact,
                 ) {
                     CaroTheme {
@@ -469,6 +492,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+        splash.setOnExitAnimationListener { provider ->
+            if (savedInstanceState == null && intent?.action == Intent.ACTION_MAIN) {
+                val content = findViewById<android.view.ViewGroup>(android.R.id.content)
+                content.addView(
+                    LaunchAnimation(this, Palette.dark),
+                    android.view.ViewGroup.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+            provider.remove()
         }
         if (savedInstanceState == null) handleLaunch(intent, launchSource)
     }
@@ -766,7 +802,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_PENDING_START, pendingStart?.name)
+        outState.putString(STATE_PENDING_EXTENSION, pendingExtensionId)
+    }
+
     private companion object {
+        const val STATE_PENDING_START = "pendingStart"
+        const val STATE_PENDING_EXTENSION = "pendingExtension"
         const val TAG = "CarO-App"
         const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
         const val APPLE_USB_VENDOR_ID = 1452
@@ -788,9 +832,9 @@ private fun AppRoot(
     activityForeground: Boolean,
     isAnyProjectionActive: () -> Boolean,
 ) {
-    val state by controller.state.collectAsState()
-    val wState by wireless.state.collectAsState()
-    val allExtensions by registry.extensions.collectAsState()
+    val state by controller.state.collectAsStateWithLifecycle()
+    val wState by wireless.state.collectAsStateWithLifecycle()
+    val allExtensions by registry.extensions.collectAsStateWithLifecycle()
     val enabledExtensions = remember(allExtensions) { allExtensions.filter { it.enabled } }
     val wirelessProjecting = wState.phase == WirelessPhase.PROJECTING
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
@@ -1095,7 +1139,7 @@ private fun AppRoot(
             val screenSpec = remember(configuration, settings.fullScreen) {
                 io.github.dongshull.caro.connection.DisplayArea.screenFor(context, settings.fullScreen)
             }
-            val liveBluetooth by DeviceInfo.bluetoothAddressFlow.collectAsState()
+            val liveBluetooth by DeviceInfo.bluetoothAddressFlow.collectAsStateWithLifecycle()
             val systemBluetooth = liveBluetooth ?: remember(context) { DeviceInfo.systemBluetoothAddress(context) }
             SettingsScreen(
                 settings,
@@ -1155,8 +1199,8 @@ private fun AppRoot(
                 )
             }
         } else if (projectionWireless) {
-            val wDecoder by wireless.decoder.collectAsState()
-            val wTouchResets by wireless.touchResets.collectAsState()
+            val wDecoder by wireless.decoder.collectAsStateWithLifecycle()
+            val wTouchResets by wireless.touchResets.collectAsStateWithLifecycle()
             ProjectionScreen(
                 state = wState.projection.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
                 decoder = wDecoder,
@@ -1177,8 +1221,8 @@ private fun AppRoot(
                 } else null,
             )
         } else {
-            val decoder by controller.decoder.collectAsState()
-            val touchResets by controller.touchResets.collectAsState()
+            val decoder by controller.decoder.collectAsStateWithLifecycle()
+            val touchResets by controller.touchResets.collectAsStateWithLifecycle()
             ProjectionScreen(
                 state = state.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
                 decoder = decoder,

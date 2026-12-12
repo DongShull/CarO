@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,7 +97,7 @@ internal fun wirelessNetworkText(state: WirelessUiState): String {
 internal fun WifiRestoreCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val wireless = (context.applicationContext as? CaroApp)?.wirelessIfCreated ?: return
-    val needed by wireless.wifiRestore.needsUser.collectAsState()
+    val needed by wireless.wifiRestore.needsUser.collectAsStateWithLifecycle()
     if (!needed) return
     WarnBanner(
         title = stringResource(R.string.wireless_restore_title),

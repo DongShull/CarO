@@ -9,6 +9,7 @@ import java.io.Closeable
 import java.io.IOException
 import java.util.UUID
 import io.github.dongshull.caro.platform.log.Log
+import io.github.dongshull.caro.platform.log.notifyListener
 
 /**
  * 经典蓝牙 RFCOMM 客户端：主动连手机的 RFCOMM 服务（默认不加密、不要求认证），用于车机主动回连，和 [RfcommServer] 相对。
@@ -33,12 +34,15 @@ class RfcommClient(
     private val channel: Int? = null,
     /** 是否要求加密链路（默认不加密；只认加密链路的手机在不加密失败后改用 true 重试一次）。 */
     private val secure: Boolean = false,
+    private val requireDirectChannel: Boolean = false,
 ) : RfcommEndpoint {
 
     /** 主动连接的事件，在连接线程上按顺序回调，回调里不要阻塞。 */
     interface Events {
         /** 连上了。 */
         fun onConnected()
+
+        fun onConnected(channel: Int?) = onConnected()
 
         /** 没连上（地址不对、对端没在听、没权限、SDP 查不到服务等）。 */
         fun onConnectFailed(message: String)
@@ -81,7 +85,9 @@ class RfcommClient(
 
     /** 把 [bytes] 按顺序写到连接上；已关闭时丢掉，还没连上时排队等连上再写。 */
     override fun write(bytes: ByteArray) {
-        if (!writes.offer(bytes)) Log.w("CarO-Rfcomm", "写队列已满，丢弃 ${bytes.size} 字节")
+        if (writes.offer(bytes) || isClosed()) return
+        close()
+        notifyListener(TAG) { events.onConnectionError("RFCOMM 无法排队写入 ${bytes.size} 字节") }
     }
 
     /** 客户端没有监听，什么都不做。 */
@@ -131,7 +137,11 @@ class RfcommClient(
             // 安卓 12 起查扫描状态与停扫描要扫描权限；没有就不停，只是连得慢些。
         }
         val client = try {
-            openByChannel(device) ?: openBySdp(device)
+            openByChannel(device) ?: if (requireDirectChannel && channel != null) {
+                return failConnect("系统无法按 RFCOMM 通道号直连")
+            } else {
+                openBySdp(device)
+            }
         } catch (e: IOException) {
             return failConnect("建 socket 失败：${describe(e)}")
         } catch (e: SecurityException) {
@@ -159,7 +169,7 @@ class RfcommClient(
         }
         if (!keep) return closeQuietly(client)
         daemon("$threadName-write") { writeLoop(client) }
-        if (!isClosed()) events.onConnected()
+        if (!isClosed()) notifyListener(TAG) { events.onConnected(channel?.takeIf { requireDirectChannel } ?: RfcommChannel.read(client)) }
         readLoop(client)
     }
 
@@ -200,14 +210,16 @@ class RfcommClient(
             while (true) {
                 val n = input.read(buffer)
                 if (n < 0) {
-                    if (!isClosed()) events.onClosed()
+                    if (!isClosed()) notifyListener(TAG) { events.onClosed() }
                     return
                 }
-                if (n > 0 && !isClosed()) events.onData(buffer.copyOf(n))
+                if (n > 0 && !isClosed()) notifyListener(TAG) { events.onData(buffer.copyOf(n)) }
             }
         } catch (e: IOException) {
             if (isClosed()) return
-            if (e.message?.contains(PEER_CLOSED_TEXT) == true) events.onClosed() else events.onConnectionError("读失败：${describe(e)}")
+            notifyListener(TAG) {
+                if (e.message?.contains(PEER_CLOSED_TEXT) == true) events.onClosed() else events.onConnectionError("读失败：${describe(e)}")
+            }
         } finally {
             close()
         }
@@ -225,7 +237,7 @@ class RfcommClient(
             val sinceWrite = SystemClock.elapsedRealtime() - lastWriteAt
             if (lastWriteAt != 0L && sinceWrite < LINGER_MS) sleepQuietly(LINGER_MS - sinceWrite)
         } catch (e: IOException) {
-            if (!isClosed()) events.onConnectionError("写失败：${describe(e)}")
+            if (!isClosed()) notifyListener(TAG) { events.onConnectionError("写失败：${describe(e)}") }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         } finally {
@@ -241,22 +253,25 @@ class RfcommClient(
             connecting = null
             if (closed) return
         }
-        events.onConnectFailed(message)
+        notifyListener(TAG) { events.onConnectFailed(message) }
     }
 
     private fun note(message: String) {
-        if (!isClosed()) events.onNote(message)
+        if (!isClosed()) notifyListener(TAG) { events.onNote(message) }
     }
 
     private fun isClosed() = synchronized(lock) { closed }
 
-    private companion object {
+    companion object {
+        val supportsDirectChannel: Boolean get() = insecureRfcommMethod != null
+
+        private const val TAG = "CarO-RfcommClient"
         const val FLUSH_LIMIT_MS = 1_500L
         const val LINGER_MS = 200L
         const val READ_BUFFER_BYTES = 4096
         const val PEER_CLOSED_TEXT = "read return: -1"
 
-        val insecureRfcommMethod: java.lang.reflect.Method? by lazy { resolveInsecureRfcommMethod() }
+        private val insecureRfcommMethod: java.lang.reflect.Method? by lazy { resolveInsecureRfcommMethod() }
 
         @android.annotation.SuppressLint("BlockedPrivateApi", "SoonBlockedPrivateApi", "DiscouragedPrivateApi", "PrivateApi")
         private fun resolveInsecureRfcommMethod(): java.lang.reflect.Method? = try {

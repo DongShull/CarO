@@ -7,11 +7,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** 媒体深缓冲软化丢弃、运行时阈值平滑切换与视频活跃度滞回判定单测。 */
+/** 媒体深缓冲软化丢弃、运行时阈值切换与视频活跃度滞回判定单测。 */
 class AudioDeepBufferAndVideoActivityTest {
 
     @Test
-    fun softOverflowDropsOnlyMinimumExcessAndUpdateThresholdsPreservesBufferedAudio() {
+    fun softOverflowAndLowerThresholdDropOldestWholeChunks() {
         val queue = AudioJitterQueue(
             startFrames = 480,
             targetFrames = 800,
@@ -22,21 +22,21 @@ class AudioDeepBufferAndVideoActivityTest {
         // 连续入队 12 块各 100 帧（共 1200 帧，超出上限 1000 帧 200 帧）。
         var totalDropped = 0L
         repeat(12) {
-            totalDropped += queue.offer(ByteArray(400), frames = 100)
+            totalDropped += queue.offer(byteArrayOf(it.toByte()), frames = 100)
         }
         // 软化模式只丢弃超限的 200 帧压回 1000 帧，绝不一口气砍回 targetFrames(800)。
         assertEquals(200L, totalDropped)
         assertEquals(1_000L, queue.bufferedFrames)
 
-        // 运行时从深缓冲切回较小同步上限（如 9000ms -> 2000ms）：不立即丢弃既有音频，交由自然播放/追赶消化。
+        // 切换时只丢弃超出新上限的最旧数据，保留最新的六块。
         queue.updateThresholds(start = 320, target = 480, max = 600)
         assertEquals(320, queue.startFrames)
         assertEquals(480, queue.targetFrames)
         assertEquals(600, queue.maxFrames)
-        assertEquals(1_000L, queue.bufferedFrames)
-        queue.take(0)
+        assertEquals(600L, queue.bufferedFrames)
+        assertEquals(600L, queue.droppedFrames)
+        assertEquals(6, queue.take(0)?.data?.single()?.toInt())
         assertEquals(0L, queue.offer(ByteArray(400), frames = 100))
-        repeat(4) { queue.take(0) }
         assertEquals(100L, queue.offer(ByteArray(400), frames = 100))
     }
 
@@ -66,8 +66,34 @@ class AudioDeepBufferAndVideoActivityTest {
         assertEquals(5, queue.take(0)?.data?.single()?.toInt())
         assertEquals(20L, queue.trimmedFrames)
         assertEquals(0L, queue.droppedFrames)
-        assertTrue(tuning.catchUpRateFor(AudioUsage.MEDIA, 1_000, 90) > 1.0)
+        assertEquals(1.0, tuning.catchUpRateFor(AudioUsage.MEDIA, 1_000, 200))
+        assertTrue(tuning.catchUpRateFor(AudioUsage.MEDIA, 1_000, 201) > 1.0)
         assertNull(AudioTuning.forTier(PerformanceTier.LOW, audioOnly = true).excessTrimMillis)
+    }
+
+    @Test
+    fun updateThresholdsPreservesAboveSinceWhileStillAboveWatermark() {
+        var now = 0L
+        val queue = AudioJitterQueue(
+            startFrames = 400,
+            targetFrames = 600,
+            maxFrames = 2_000,
+            trimHoldMillis = 500,
+            trimSpacingMillis = 100,
+            trimStepFrames = 20,
+            steadyTrimEnabled = false,
+            excessTrimFrames = 200,
+            clockNanos = { now },
+        )
+        repeat(100) { queue.offer(byteArrayOf(it.toByte()), frames = 10) }
+        // 首次 take 后 buffered=990 > 600+200，开始记录 aboveSince=0。
+        assertEquals(0, queue.take(0)?.data?.single()?.toInt())
+        now = 300_000_000L
+        // 期间反复动态调参（仍满足 buffered > target+excessTrim），不应把 aboveSince 清零推迟削峰。
+        queue.updateThresholds(start = 400, target = 600, max = 1_800, excessTrim = 200)
+        now = 500_000_000L
+        assertEquals(1, queue.take(0)?.data?.single()?.toInt())
+        assertEquals(20L, queue.trimmedFrames, "持续高于削峰水位期间调参不应重置 aboveSince 计时")
     }
 
     @Test

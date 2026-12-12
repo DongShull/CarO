@@ -8,8 +8,6 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -84,7 +82,7 @@ internal fun AudioSettingsSection() {
         micPermGranted = granted
         prefs.micPermissionAsked = true
     }
-    DisposableEffect(context) {
+    if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -220,18 +218,19 @@ internal fun AudioSettingsSection() {
                     }
                 }
                 Column(Modifier.fillMaxWidth()) {
+                    val delayChoices = (delays + delay).distinct()
                     ChoiceRow(
                         title = stringResource(R.string.settings_audio_delay),
                         summary = stringResource(R.string.settings_audio_delay_summary),
-                        options = delays.map {
+                        options = delayChoices.map {
                             if (it == 0) stringResource(R.string.settings_audio_delay_min) else stringResource(R.string.settings_audio_delay_plus, it)
                         },
-                        selected = delays.indexOf(delay),
+                        selected = delayChoices.indexOf(delay),
                         description = stringResource(R.string.settings_audio_delay_hint),
                         iconSpec = SettingsItemSpec.AUDIO_DELAY,
                     ) { index ->
-                        delay = delays[index]
-                        prefs.delayMillis = delays[index]
+                        delay = delayChoices[index]
+                        prefs.delayMillis = delayChoices[index]
                     }
                     StreamRow(
                         title = stringResource(R.string.settings_audio_navigation_stream),
@@ -278,7 +277,7 @@ internal fun AacFallbackDiagnostics() {
     val prefs = remember(context) { AudioPreferences(context) }
     var fallbacks by remember(prefs) { mutableStateOf(prefs.pcmFallbacks().records.filter { it.useAac }) }
     val title = stringResource(R.string.settings_audio_fallback_title)
-    if (fallbacks.isNotEmpty() && settingsMatch(title, "AAC PCM 音频回退")) {
+    if (fallbacks.isNotEmpty() && settingsMatch(SettingsItemSpec.DIAG_AAC_FALLBACK, title, "AAC PCM 音频回退")) {
         IconGroupRow(iconSpec = SettingsItemSpec.DIAG_AAC_FALLBACK) {
             RowHeader(title, stringResource(R.string.settings_audio_fallback_help))
             for (record in fallbacks) {
@@ -330,7 +329,7 @@ private fun StreamRow(
     iconSpec: SettingsItemSpec,
     onSelect: (Int) -> Unit,
 ) {
-    if (!settingsMatch(title, summary, description)) return
+    if (!settingsMatch(iconSpec, title, summary, description)) return
     val appContext = LocalContext.current.applicationContext
     val main = remember { Handler(Looper.getMainLooper()) }
     var previewing by remember { mutableStateOf(false) }
@@ -380,7 +379,7 @@ private fun VolumeBaselineSliderRow(
     onValueChange: (Int) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
-    if (!settingsMatch(title, summary)) return
+    if (!settingsMatch(iconSpec, title, summary)) return
     val compact = LocalCompact.current
     val safeMax = max.coerceAtLeast(1)
     IconGroupRow(iconSpec = iconSpec) {
@@ -426,7 +425,7 @@ private fun GainRow(
     onValueChange: (Int) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
-    if (!settingsMatch(title, summary, description)) return
+    if (!settingsMatch(iconSpec, title, summary, description)) return
     val compact = LocalCompact.current
     val max = AudioTuning.MAX_NAVIGATION_GAIN_DB
     IconGroupRow(iconSpec = iconSpec) {
@@ -493,14 +492,14 @@ private fun StreamChips(selected: Int, onSelect: (Int) -> Unit) {
             val on = value == selected
             val chipShape = RoundedCornerShape(Dimens.RadiusXs)
             val interactionSource = remember { MutableInteractionSource() }
-            val chipBg by animateColorAsState(
+            val chipBg = uiAnimateColor(
                 targetValue = if (on) Palette.SegmentSelected else Color.Transparent,
-                animationSpec = tween(150),
+                durationMillis = 150,
                 label = "stream_chip_bg",
             )
-            val chipFg by animateColorAsState(
+            val chipFg = uiAnimateColor(
                 targetValue = if (on) Palette.Text else Palette.Text2,
-                animationSpec = tween(150),
+                durationMillis = 150,
                 label = "stream_chip_fg",
             )
             Box(

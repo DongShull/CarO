@@ -11,15 +11,14 @@ package io.github.dongshull.caro.platform.net.tcp
  * ```
  * `[una, nxt)` 已发出待确认，`[nxt, end)` 已排队待发送。末尾为 SYN/FIN 预留的序号不占数组空间。
  *
- * 缓冲是环形的：确认推进后 `[una, ...)` 的空间可以复用。为简化实现，**不做环形复用**，
- * 而是用一块定长数组加"已确认就整体前移"的策略——投屏场景下窗口很小（几十 KB），前移开销可忽略，
- * 换来的是实现简单、不易出边界错。
+ * 确认推进环形缓冲的读起点，无需移动未确认数据。
  *
  * 线程：本类不做同步，由 [TcpConnection] 在自己的锁里调用。
  */
 class SendBuffer(private val capacity: Int) {
 
-    private var data = ByteArray(capacity)
+    private val data = ByteArray(capacity)
+    private var head = 0
 
     /** 缓冲里第一个字节的序号。 */
     var una: Int = 0
@@ -48,6 +47,7 @@ class SendBuffer(private val capacity: Int) {
 
     /** 初始化起始序号（建连接时用）。 */
     fun reset(startSeq: Int) {
+        head = 0
         una = startSeq
         nxt = startSeq
         end = startSeq
@@ -63,13 +63,10 @@ class SendBuffer(private val capacity: Int) {
         val room = writable
         if (room <= 0 || length <= 0) return 0
         val count = minOf(room, length)
-        // 写入位置在缓冲数组里的下标：缓冲总长 capacity，已用 outstanding 字节。
-        val tail = outstanding
-        if (tail + count > capacity) {
-            // 理论上不会发生：writable 已经保证 outstanding + count <= capacity。
-            return 0
-        }
-        System.arraycopy(source, offset, data, tail, count)
+        val tail = indexAt(outstanding)
+        val first = minOf(count, capacity - tail)
+        System.arraycopy(source, offset, data, tail, first)
+        if (first < count) System.arraycopy(source, offset + first, data, 0, count - first)
         end += count
         return count
     }
@@ -85,14 +82,25 @@ class SendBuffer(private val capacity: Int) {
     fun peekPending(out: ByteArray, outOffset: Int, maxLength: Int): Int {
         val count = minOf(pendingLength(), maxLength)
         if (count <= 0) return 0
-        System.arraycopy(data, Seq.minus(nxt, una), out, outOffset, count)
+        copyOut(indexAt(Seq.minus(nxt, una)), out, outOffset, count)
         return count
     }
 
     /** 复制最老的已发送载荷，保留 [nxt] 以便继续接收累计 ACK。 */
     fun peekUnacknowledged(maxLength: Int): ByteArray {
         val count = minOf(maxLength, inFlight, outstanding - reserved)
-        return data.copyOf(count)
+        return ByteArray(count).also { if (count > 0) copyOut(head, it, 0, count) }
+    }
+
+    private fun indexAt(distance: Int): Int {
+        val untilWrap = capacity - head
+        return if (distance < untilWrap) head + distance else distance - untilWrap
+    }
+
+    private fun copyOut(start: Int, out: ByteArray, offset: Int, count: Int) {
+        val first = minOf(count, capacity - start)
+        System.arraycopy(data, start, out, offset, first)
+        if (first < count) System.arraycopy(data, 0, out, offset + first, count - first)
     }
 
     /** 已把 [count] 字节发出去，推进 [nxt]。 */
@@ -111,12 +119,10 @@ class SendBuffer(private val capacity: Int) {
         if (!Seq.after(ack, una)) return false
         if (Seq.after(ack, nxt)) return false
         val acked = Seq.minus(ack, una)
-        // 整体前移：把未确认的部分挪到数组开头，腾出尾部空间。
-        val remaining = outstanding - reserved - acked
-        if (remaining > 0) {
-            System.arraycopy(data, acked, data, 0, remaining)
-        }
-        if (remaining < 0) reserved += remaining
+        val dataBytes = outstanding - reserved
+        val consumed = minOf(acked, dataBytes)
+        if (consumed > 0) head = indexAt(consumed)
+        reserved -= acked - consumed
         una = ack
         // nxt 不会早于 una。
         if (Seq.before(nxt, una)) nxt = una

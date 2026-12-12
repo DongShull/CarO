@@ -1,7 +1,7 @@
 package io.github.dongshull.caro.wireless
 
 /**
- * 无线前台服务租约状态（纯 JVM，线程安全）：
+ * 有线与无线共用的前台服务租约状态（纯 JVM，线程安全）：
  * - 服务销毁或启动失败时由主线程同步清除 [wantsForeground] 与 [serviceInForeground]，并返回该事件所属代次（generation）；
  * - 调度线程发起新连接或新重试时通过 [acquire] 递增代次并重新拉起前台服务；
  * - 排入调度线程的旧销毁/失败回调通过 [isCurrent] 核对代次，忽略过期回调，既避免误杀新连接，也避免新连接无前台服务裸奔。

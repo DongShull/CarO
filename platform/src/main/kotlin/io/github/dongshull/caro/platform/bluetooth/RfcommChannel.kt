@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.platform.bluetooth
 
 import android.bluetooth.BluetoothServerSocket
+import android.bluetooth.BluetoothSocket
 import android.os.Build
 import java.lang.reflect.Field
 
@@ -26,6 +27,10 @@ object RfcommChannel {
         }
         return public?.takeIf { isValid(it) } ?: 0
     }
+
+    fun read(socket: BluetoothSocket): Int? = runCatching {
+        field(socket.javaClass, "mPort")?.getInt(socket)
+    }.getOrNull()?.takeIf(::isValid)
 
     fun isValid(channel: Int): Boolean = channel in MIN..MAX
 

@@ -88,7 +88,7 @@ internal object ManualStopGuard {
         synchronized(this) {
             loadedFromDisk = true
             coldStartResolved = true
-            prefs(app).edit {
+            prefs(app).edit(commit = true) {
                 putBoolean(KEY_USER_STOPPED, true)
                 putString(KEY_PROCESS_TOKEN, currentProcessToken)
                 putLong(KEY_STOPPED_AT, now)

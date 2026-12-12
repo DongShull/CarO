@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.core.session
 
+import io.github.dongshull.caro.core.hisight.VideoFormatTarget
 import io.github.dongshull.caro.core.auth.AccessoryAuthenticatorFactory
 import io.github.dongshull.caro.core.auth.HiCarAuthAction
 import io.github.dongshull.caro.core.auth.HiCarAuthSession
@@ -57,7 +58,7 @@ internal sealed class NearbyOutput {
 internal interface NearbyLayer {
     val nextTickAtMillis: Long?
     fun start(nowMillis: Long): List<NearbyOutput>
-    fun feed(data: ByteArray, offset: Int, length: Int): List<NearbyOutput>
+    fun feed(data: ByteArray, offset: Int, length: Int, nowMillis: Long = 0L): List<NearbyOutput>
     fun onTick(nowMillis: Long): List<NearbyOutput>
     fun accept(request: NearbyOutput.SocketRequest, port: Int): List<NearbyOutput>
     fun reject(request: NearbyOutput.SocketRequest): List<NearbyOutput>
@@ -90,6 +91,10 @@ internal interface DmsdpLayer {
     /** 麦克风数据端口开不了。 */
     fun micListenerFailed(reason: String): List<DmsdpOutput> = emptyList()
 
+    fun modemPortReady(uplink: Boolean, port: Int): List<DmsdpOutput> = emptyList()
+    fun modemPortClosed(uplink: Boolean): List<DmsdpOutput> = emptyList()
+    fun feedModemSpeaker(data: ByteArray, offset: Int, length: Int): List<DmsdpOutput> = emptyList()
+
     /** 送一块车机麦克风的声音。 */
     fun sendMicAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<DmsdpOutput> = emptyList()
 
@@ -107,6 +112,7 @@ internal interface DmsdpLayer {
 }
 
 internal interface HiSightLayer {
+    val negotiationProgress: Int get() = 0
     fun start(): List<HiSightOutput>
     fun feedControl(data: ByteArray, offset: Int, length: Int, wallClockMillis: Long): List<HiSightOutput>
     fun onControlClosed(): List<HiSightOutput>
@@ -119,7 +125,13 @@ internal interface HiSightLayer {
     fun sendInput(input: HiSightInput): List<HiSightOutput>
     fun keepAlive(wallClockMillis: Long): List<HiSightOutput> = emptyList()
     fun requestRecovery(wallClockMillis: Long): List<HiSightOutput> = emptyList()
-    fun requestBitrate(bitrateBps: Int, wallClockMillis: Long): List<HiSightOutput> = emptyList()
+    fun requestBitrate(
+        bitrateBps: Int,
+        wallClockMillis: Long,
+        fpsCap: Int? = null,
+        reduceResolution: Boolean = false,
+        targetFormat: VideoFormatTarget? = null,
+    ): List<HiSightOutput> = emptyList()
     fun shutdown(): List<HiSightOutput>
 }
 
@@ -160,6 +172,10 @@ internal class ProductionLayers(
             override fun audioListenersFailed(reason: String) = session.audioListenersFailed(reason)
             override fun micListenerReady(port: Int) = session.micListenerReady(port)
             override fun micListenerFailed(reason: String) = session.micListenerFailed(reason)
+            override fun modemPortReady(uplink: Boolean, port: Int) = session.modemPortReady(uplink, port)
+            override fun modemPortClosed(uplink: Boolean) = session.modemPortClosed(uplink)
+            override fun feedModemSpeaker(data: ByteArray, offset: Int, length: Int) =
+                session.feedModemSpeaker(data, offset, length)
             override fun sendMicAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long) =
                 session.sendMicAudio(data, offset, length, nowMillis)
             override fun sendAudioFocus(change: CarAudioFocus) = session.sendAudioFocus(change)
@@ -173,6 +189,7 @@ internal class ProductionLayers(
     override fun hisight(sessionKey: ByteArray, sink: AccessUnitSink): HiSightLayer {
         val receiver = HiSightReceiver(sessionKey, config.hisightConfig(), config.random, sink, config.timeZone)
         return object : HiSightLayer {
+            override val negotiationProgress: Int get() = receiver.negotiationProgress
             override fun start() = receiver.start()
             override fun feedControl(data: ByteArray, offset: Int, length: Int, wallClockMillis: Long) =
                 receiver.feedControl(data, offset, length, wallClockMillis)
@@ -187,8 +204,13 @@ internal class ProductionLayers(
             override fun sendInput(input: HiSightInput) = receiver.sendInput(input)
             override fun keepAlive(wallClockMillis: Long) = receiver.keepAlive(wallClockMillis)
             override fun requestRecovery(wallClockMillis: Long) = receiver.requestRecovery(wallClockMillis)
-            override fun requestBitrate(bitrateBps: Int, wallClockMillis: Long) =
-                receiver.requestBitrate(bitrateBps, wallClockMillis)
+            override fun requestBitrate(
+                bitrateBps: Int,
+                wallClockMillis: Long,
+                fpsCap: Int?,
+                reduceResolution: Boolean,
+                targetFormat: VideoFormatTarget?,
+            ) = receiver.requestBitrate(bitrateBps, wallClockMillis, fpsCap, reduceResolution, targetFormat)
             override fun shutdown() = receiver.shutdown()
         }
     }
@@ -200,7 +222,8 @@ internal class NearbyAdapter(private val session: NearbySession) : NearbyLayer {
 
     override fun start(nowMillis: Long) = convert(session.start(nowMillis))
 
-    override fun feed(data: ByteArray, offset: Int, length: Int) = convert(session.feed(data, offset, length))
+    override fun feed(data: ByteArray, offset: Int, length: Int, nowMillis: Long) =
+        convert(session.feed(data, offset, length, nowMillis))
 
     override fun onTick(nowMillis: Long) = convert(session.onTick(nowMillis))
 

@@ -1,24 +1,17 @@
 package io.github.dongshull.caro.platform.media
 
-/**
- * 拥塞 / 全景共存时的**纯码率渐进自适应控制器**（纯 JVM 逻辑，不引用安卓类，方便单测）。
- *
- * 严格约束：
- * - **永不改变分辨率与帧率**，只输出新的目标码率（bit/s）；
- * - **默认保持满画质码率**，仅在实测发生断流/高抖动/积压（或在 AVM 全景激活期间出现网络抖动）时，
- *   按阶梯温和降码率（每步降 20%，下限不低于满码率的 40% 且不低于 [MIN_FLOOR_BPS]）；
- * - **拥塞/全景退出且流恢复健康后立刻恢复满码率**，避免持续糊画质。
- */
+/** 连续拥塞时降低发送负载，持续恢复后回到协商档位。 */
 class CongestionBitrateController(
     fullBitrateBps: Int = DEFAULT_FULL_BITRATE_BPS,
     private val stepDownCooldownMs: Long = DEFAULT_STEP_DOWN_COOLDOWN_MS,
     private val restoreHoldMs: Long = DEFAULT_RESTORE_HOLD_MS,
 ) {
     /** 满画质目标码率（bit/s）。 */
-    val fullBitrateBps: Int = fullBitrateBps.coerceIn(MIN_FLOOR_BPS, MAX_BITRATE_BPS)
+    var fullBitrateBps: Int = fullBitrateBps.coerceIn(MIN_FLOOR_BPS, MAX_BITRATE_BPS)
+        private set
 
     /** 允许降到的最低码率（满码率的 40%，且不低于 2 Mbps，保证文字清晰可读）。 */
-    val floorBitrateBps: Int = maxOf(MIN_FLOOR_BPS, ((this.fullBitrateBps.toLong() * 40L) / 100L).toInt())
+    val floorBitrateBps: Int get() = maxOf(MIN_FLOOR_BPS, ((this.fullBitrateBps.toLong() * 40L) / 100L).toInt())
 
     /** 当前生效的目标码率（bit/s）。 */
     var currentBitrateBps: Int = this.fullBitrateBps
@@ -26,8 +19,9 @@ class CongestionBitrateController(
 
     private var lastChangeAtMs: Long = Long.MIN_VALUE / 2
     private var healthySinceMs: Long = -1L
-    private var consecutiveZeroInput: Int = 0
+    private var consecutiveLowInput: Int = 0
     private var consecutiveHighDrop: Int = 0
+    private var consecutivePressure = 0
     private var reducedByPanorama: Boolean = false
 
     /** 一次评估的结果。 */
@@ -48,6 +42,8 @@ class CongestionBitrateController(
      * @param maxArrivalJitterMs 本窗口最大到达抖动（ms，未知为 -1）。
      * @param panoramaActive 车机 360 AVM 全景当前是否激活。
      * @param nowMillis 当前单调时钟毫秒。
+     * @param wirelessSignalWeak 投屏对应的 Wi-Fi 网络信号较弱。
+     * @param suspended 解码因没有视图而主动暂停。
      */
     fun onStats(
         inputFps: Float,
@@ -58,8 +54,23 @@ class CongestionBitrateController(
         droppedInWindow: Int = 0,
         decodedFps: Float = 0f,
         tierParams: io.github.dongshull.caro.platform.device.DeviceTierParams = io.github.dongshull.caro.platform.device.ActiveDeviceTier.effectiveParams(),
+        suspended: Boolean = false,
+        waitingForKeyFrame: Boolean = false,
+        wirelessSignalWeak: Boolean = false,
     ): Decision {
-        if (inputFps < 1.0f) consecutiveZeroInput++ else consecutiveZeroInput = 0
+        if (suspended || waitingForKeyFrame || inputFps <= 0f || maxArrivalJitterMs < 0f) {
+            healthySinceMs = -1L
+            consecutiveLowInput = 0
+            consecutiveHighDrop = 0
+            consecutivePressure = 0
+            return Decision(null)
+        }
+        val lowInputThreshold = if (panoramaActive) 12f else 1f
+        consecutiveLowInput = if (inputFps < lowInputThreshold) {
+            (consecutiveLowInput + 1).coerceAtMost(LOW_INPUT_WINDOWS)
+        } else {
+            0
+        }
         // 丢帧率判定（沿用首帧/静止画面保护：仅在有持续视频帧输入 >=3fps 且总帧数>=4 时才计算丢帧率）。
         val windowTotal = droppedInWindow + decodedFps.toInt().coerceAtLeast(0)
         val dropRate = if (inputFps >= 3.0f && droppedInWindow > 0 && windowTotal >= 4) {
@@ -74,11 +85,12 @@ class CongestionBitrateController(
         }
         val sustainedDropPressure = consecutiveHighDrop >= tierParams.dropRateSustainSeconds
 
-        // 非全景场景下仅单个 1 秒窗口 0 帧可能是静态画面停顿；连续 2 个窗口无输入、积压/高抖动或持续超阈值丢帧才判拥塞。
-        val sustainedZeroInput = consecutiveZeroInput >= 2
-        val severeStall = sustainedZeroInput || waitingForInput >= 4 || maxArrivalJitterMs >= 150.0f || sustainedDropPressure
-        val panoramaPressure = panoramaActive && (inputFps < 12.0f || waitingForInput >= 2 || maxArrivalJitterMs >= 80.0f)
-        val congested = severeStall || panoramaPressure
+        val sustainedLowInput = consecutiveLowInput >= LOW_INPUT_WINDOWS
+        val pressure = wirelessSignalWeak || waitingForInput >= 4 || maxArrivalJitterMs >= 150f ||
+            (panoramaActive && (waitingForInput >= 2 || maxArrivalJitterMs >= 80f))
+        consecutivePressure = if (pressure) minOf(consecutivePressure + 1, 2) else 0
+        val congested = sustainedLowInput || consecutivePressure >= 2 || sustainedDropPressure
+        if (pressure) healthySinceMs = -1L
 
         if (congested) {
             healthySinceMs = -1L
@@ -93,20 +105,24 @@ class CongestionBitrateController(
             if (next >= currentBitrateBps) return Decision(null)
             currentBitrateBps = next
             lastChangeAtMs = nowMillis
+            val highDropWindows = consecutiveHighDrop
+            consecutiveHighDrop = 0
+            consecutivePressure = 0
             val cause = when {
                 panoramaActive -> "AVM 全景并发高负载"
-                sustainedDropPressure -> "解码连续 ${consecutiveHighDrop}s 丢帧率过高（${"%.0f".format(java.util.Locale.ROOT, dropRate * 100f)}%）"
+                sustainedDropPressure -> "解码连续 ${highDropWindows}s 丢帧率过高（${"%.0f".format(java.util.Locale.ROOT, dropRate * 100f)}%）"
+                wirelessSignalWeak -> "投屏 Wi-Fi 信号较弱"
                 else -> "视频链路拥塞/抖动"
             }
             return Decision(
                 targetBitrateBps = next,
                 restored = false,
-                reason = "$cause（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps，待送 $waitingForInput，最大抖动 ${"%.0f".format(java.util.Locale.ROOT, maxArrivalJitterMs)} ms），温和降码率至 ${next / 1000} kbps（分辨率不变）",
+                reason = "$cause（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps，待送 $waitingForInput，最大抖动 ${"%.0f".format(java.util.Locale.ROOT, maxArrivalJitterMs)} ms），温和降码率至 ${next / 1000} kbps",
             )
         }
 
         // 未拥塞：如果之前降过码率，且全景已退出、输入帧率健康无积压，尽快恢复满码率。
-        if (currentBitrateBps < fullBitrateBps && !panoramaActive && inputFps >= 5.0f && waitingForInput == 0) {
+        if (currentBitrateBps < fullBitrateBps && !pressure && !panoramaActive && inputFps >= 5.0f && waitingForInput == 0) {
             if (healthySinceMs < 0L) {
                 healthySinceMs = nowMillis
             }
@@ -129,22 +145,37 @@ class CongestionBitrateController(
         return Decision(null)
     }
 
+    fun updateFullBitrate(bitrateBps: Int) {
+        val next = bitrateBps.coerceIn(MIN_FLOOR_BPS, MAX_BITRATE_BPS)
+        val scaled = (currentBitrateBps.toLong() * next / fullBitrateBps).toInt()
+        fullBitrateBps = next
+        currentBitrateBps = scaled.coerceIn(floorBitrateBps, fullBitrateBps)
+    }
+
+    /** 首次降码率同步降帧率，深度降档再收紧分辨率。 */
+    val fpsCap: Int? get() = 30.takeIf { currentBitrateBps < fullBitrateBps }
+    val reduceResolution: Boolean get() = currentBitrateBps.toLong() * 100 <= fullBitrateBps.toLong() * 65 &&
+        currentBitrateBps < fullBitrateBps
+
     /** 会话重置时恢复满码率状态。 */
     fun reset() {
         currentBitrateBps = fullBitrateBps
         lastChangeAtMs = Long.MIN_VALUE / 2
         healthySinceMs = -1L
-        consecutiveZeroInput = 0
+        consecutiveLowInput = 0
         consecutiveHighDrop = 0
+        consecutivePressure = 0
         reducedByPanorama = false
     }
 
     companion object {
+        private const val LOW_INPUT_WINDOWS = 2
+
         /** 未显式声明清晰度时按 9 Mbps 作为满码率基准（与手机默认目标码率一致）。 */
         const val DEFAULT_FULL_BITRATE_BPS = 9_000_000
         const val MIN_FLOOR_BPS = 2_000_000
         const val MAX_BITRATE_BPS = 20_000_000
-        const val DEFAULT_STEP_DOWN_COOLDOWN_MS = 2_000L
-        const val DEFAULT_RESTORE_HOLD_MS = 1_000L
+        const val DEFAULT_STEP_DOWN_COOLDOWN_MS = 5_000L
+        const val DEFAULT_RESTORE_HOLD_MS = 20_000L
     }
 }

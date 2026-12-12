@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.multidevice
 
+import io.github.dongshull.caro.root.RootOptions
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
@@ -8,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.connection.DisplayArea
@@ -23,6 +25,7 @@ import io.github.dongshull.caro.settings.AudioPreferences
 import io.github.dongshull.caro.settings.MediaKeyPreferences
 import io.github.dongshull.caro.ui.Palette
 import io.github.dongshull.caro.wifi.ScanPausePreferences
+import io.github.dongshull.caro.wireless.BluetoothBroadcastHold
 import io.github.dongshull.caro.wireless.BluetoothConnectionReceiver
 import io.github.dongshull.caro.wireless.BluetoothTrigger
 import io.github.dongshull.caro.wireless.WirelessPermissions
@@ -55,14 +58,16 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
     private var currentIndex: Int = -1
     private var currentTarget: SavedPhoneProfile? = null
     private var remainingSec: Int = 0
+    private var candidateDeadlineMs = 0L
     private var downgradeNote: String? = null
     private var waitingForIdleBeforeNext: Boolean = false
     private var launchGeneration: Long = 0L
     private var activeLaunch: CandidateAttemptTracker? = null
     private var graceRunnable: Runnable? = null
     private var idleWaitRetries: Int = 0
-    private var heldBroadcast: BroadcastReceiver.PendingResult? = null
-    private var heldBroadcastTimeout: Runnable? = null
+    private val bluetoothBroadcast = BluetoothBroadcastHold(handler)
+    /** 自动学习内存节流：key = "MAC|protocolId"，1 小时内跳过避免主线程反复读/写 prefs JSON。 */
+    private val lastLearnedAtMs = HashMap<String, Long>()
 
     private val tickRunnable = object : Runnable {
         override fun run() {
@@ -72,14 +77,15 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
                 onTargetConnected(target)
                 return
             }
-            remainingSec = (remainingSec - 1).coerceAtLeast(0)
+            val remainingMs = (candidateDeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0)
+            remainingSec = ((remainingMs + 999L) / 1_000L).toInt()
             if (remainingSec <= 0) {
                 Log.i(TAG, "多手机降级：#${currentIndex + 1} 超时未连上，准备降级下一设备")
                 advanceToNext("连接超时")
                 return
             }
             publishTryingState()
-            handler.postDelayed(this, 1_000L)
+            handler.postDelayed(this, minOf(remainingMs, 1_000L))
         }
     }
 
@@ -120,12 +126,26 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         }
         val availableProtocols = availableProtocolIds()
         val paired = runCatching { adapter.bondedDevices.orEmpty() }.getOrDefault(emptySet())
-        val refreshedOnline = LinkedHashSet<String>()
+        val pairedMacs = HashSet<String>(paired.size)
+        var anyKnown = false
         val result = paired.mapNotNull { device ->
             val mac = MultiDeviceLogic.normalizeMac(device.address) ?: return@mapNotNull null
+            pairedMacs += mac
             val name = runCatching { device.name }.getOrNull()?.trim().orEmpty().ifEmpty { mac }
-            val connected = isBluetoothDeviceConnected(device)
-            if (connected) refreshedOnline += mac
+            val queried = queryBluetoothDeviceConnected(device)
+            val connected = when (queried) {
+                true -> {
+                    anyKnown = true
+                    connectedBtSet += mac
+                    true
+                }
+                false -> {
+                    anyKnown = true
+                    connectedBtSet -= mac
+                    false
+                }
+                null -> mac in connectedBtSet
+            }
             PairedBluetoothCandidate(
                 address = mac,
                 name = name,
@@ -133,8 +153,9 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
                 suggestedProtocolId = MultiDeviceLogic.guessProtocolId(name, availableProtocols),
             )
         }.sortedWith(compareByDescending<PairedBluetoothCandidate> { it.connected }.thenBy { it.name })
-        connectedBtSet.clear()
-        connectedBtSet.addAll(refreshedOnline)
+        if (anyKnown) {
+            connectedBtSet.retainAll(pairedMacs)
+        }
         syncState()
         return result
     }
@@ -144,7 +165,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
     fun setEnabled(enabled: Boolean) = handler.post {
         prefs.enabled = enabled
         syncBluetoothReceiverState()
-        if (!enabled) cancelLocked("已关闭多手机优先级调度")
+        if (!enabled) cancelCurrentCandidate("已关闭多手机优先级调度")
         syncState()
     }
 
@@ -193,12 +214,13 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
 
     fun removeProfile(id: String) = handler.post {
         prefs.profiles = prefs.profiles.filterNot { it.id == id }
-        if (currentTarget?.id == id) cancelLocked("当前目标手机已从列表移除")
+        if (currentTarget?.id == id) cancelCurrentCandidate("当前目标手机已从列表移除")
         syncState()
     }
 
     fun setProfileEnabled(id: String, enabled: Boolean) = handler.post {
         prefs.profiles = prefs.profiles.map { if (it.id == id) it.copy(enabled = enabled) else it }
+        if (!enabled && currentTarget?.id == id) cancelCurrentCandidate("当前目标手机已禁用")
         syncState()
     }
 
@@ -276,15 +298,18 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
             if (route == MultiDeviceLogic.BluetoothAclRoute.PRIORITY && profile != null) {
                 val matched = profile
                 val priorityIdx = prefs.profiles.filter { it.enabled }.indexOfFirst { it.id == matched.id }
-                holdBroadcastResult(pendingResult)
                 if (currentTarget != null) {
                     val curIdx = prefs.profiles.filter { it.enabled }.indexOfFirst { it.id == currentTarget?.id }
                     if (priorityIdx in 0 until curIdx) {
+                        bluetoothBroadcast.hold(pendingResult)
                         Log.i(TAG, "更高优先级手机蓝牙上线，终止低优先级等待并抢先尝试")
                         startPrioritySequenceLocked("高优先级蓝牙上线")
+                    } else {
+                        runCatching { pendingResult?.finish() }
                     }
                     return@post
                 }
+                bluetoothBroadcast.hold(pendingResult)
                 if (priorityIdx <= 0) {
                     Log.i(TAG, "首选手机（${matched.protocolId}）蓝牙已连上，立即启动连接")
                     startPrioritySequenceLocked("首选手机蓝牙上线")
@@ -296,7 +321,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
                         if (!app.hasAnyProjectionActive() && currentTarget == null) {
                             startPrioritySequenceLocked("备选手机蓝牙上线")
                         } else {
-                            releaseHeldBroadcast()
+                            bluetoothBroadcast.finish()
                         }
                     }
                     graceRunnable = runnable
@@ -320,7 +345,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
             )
             if (targetProto == MultiDeviceLogic.PROTOCOL_CARPLAY && MultiDeviceLogic.PROTOCOL_CARPLAY in available) {
                 Log.i(TAG, "蓝牙自动路由至 CarPlay（设备=${mac?.let(MultiDeviceLogic::maskMac) ?: "未知地址"}，iAP2=$hasIap2，策略=${settings.protocolMode}）")
-                holdBroadcastResult(pendingResult)
+                bluetoothBroadcast.hold(pendingResult)
                 val failReason = startSingleProtocolWithMac(
                     protocolId = MultiDeviceLogic.PROTOCOL_CARPLAY,
                     bluetoothAddress = mac,
@@ -330,7 +355,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
                 if (failReason != null) {
                     Log.w(TAG, "蓝牙拉起 CarPlay 未执行：$failReason")
                 }
-                releaseHeldBroadcast()
+                bluetoothBroadcast.finish()
                 return@post
             }
 
@@ -386,7 +411,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
     private fun startPrioritySequenceLocked(reason: String) {
         if (app.hasAnyProjectionActive()) {
             Log.i(TAG, "当前已有手机正在投屏，跳过多手机优先级启动（$reason）")
-            releaseHeldBroadcast()
+            bluetoothBroadcast.finish()
             return
         }
         cancelGraceLocked()
@@ -399,7 +424,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         )
         if (candidates.isEmpty()) {
             Log.i(TAG, "多手机优先级队列为空，未启动（$reason）")
-            releaseHeldBroadcast()
+            bluetoothBroadcast.finish()
             syncState(statusMessage = "请先在「设置 → 多手机优先级」添加手机")
             return
         }
@@ -444,6 +469,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         currentTarget = target
         activeLaunch = CandidateAttemptTracker(myLaunchGen, target.protocolId, baselineAttempt)
         remainingSec = prefs.failoverTimeoutSec
+        candidateDeadlineMs = SystemClock.elapsedRealtime() + remainingSec * 1_000L
         publishTryingState()
         Log.i(
             TAG,
@@ -455,7 +481,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
             displayName = target.displayName,
             disableInternalAutoReconnect = queue.size > 1,
         )
-        releaseHeldBroadcast()
+        bluetoothBroadcast.finish()
         // Dispatchers.Main.immediate 下后端启动可能同步触发 collect 并推进或结束当前代次，若已变化不再覆写。
         if (launchGeneration != myLaunchGen || currentTarget !== target) return
         if (immediateFailure != null) {
@@ -552,7 +578,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
     private fun onTargetConnected(target: SavedPhoneProfile) {
         handler.removeCallbacks(tickRunnable)
         handler.removeCallbacks(idlePollRunnable)
-        releaseHeldBroadcast()
+        bluetoothBroadcast.finish()
         waitingForIdleBeforeNext = false
         val note = downgradeNote
         launchGeneration++
@@ -572,7 +598,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
     private fun onAllCandidatesExhausted(lastReason: String? = null) {
         handler.removeCallbacks(tickRunnable)
         handler.removeCallbacks(idlePollRunnable)
-        releaseHeldBroadcast()
+        bluetoothBroadcast.finish()
         waitingForIdleBeforeNext = false
         val tried = queue.size
         launchGeneration++
@@ -591,7 +617,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
 
     private fun cancelLocked(reason: String) {
         cancelGraceLocked()
-        releaseHeldBroadcast()
+        bluetoothBroadcast.finish()
         handler.removeCallbacks(tickRunnable)
         handler.removeCallbacks(idlePollRunnable)
         waitingForIdleBeforeNext = false
@@ -609,21 +635,21 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         graceRunnable = null
     }
 
-    private fun holdBroadcastResult(result: BroadcastReceiver.PendingResult?) {
-        if (result == null) return
-        releaseHeldBroadcast()
-        heldBroadcast = result
-        val timeout = Runnable { releaseHeldBroadcast() }
-        heldBroadcastTimeout = timeout
-        handler.postDelayed(timeout, BROADCAST_HOLD_LIMIT_MS)
-    }
 
-    private fun releaseHeldBroadcast() {
-        heldBroadcastTimeout?.let(handler::removeCallbacks)
-        heldBroadcastTimeout = null
-        val held = heldBroadcast ?: return
-        heldBroadcast = null
-        runCatching { held.finish() }
+
+    private fun cancelCurrentCandidate(reason: String) {
+        val launch = activeLaunch
+        cancelLocked(reason)
+        if (launch == null) return
+        if (launch.protocolId == MultiDeviceLogic.PROTOCOL_HICAR) {
+            app.wirelessIfCreated?.abortForMultiDevice(reason, afterAttempt = launch.baselineAttempt)
+        } else {
+            val registry = app.projectionRegistryIfCreated ?: return
+            val state = registry.backend(launch.protocolId)?.state ?: return
+            if (state.isActive && !state.isProjecting && state.attempt >= launch.baselineAttempt) {
+                registry.stopExtension(launch.protocolId)
+            }
+        }
     }
 
     private fun stopAllProtocols(includeProjecting: Boolean) {
@@ -735,14 +761,23 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
     }
 
     private fun recordLearnedPhone(protocolId: String, mac: String, name: String?) {
+        val normalizedMac = MultiDeviceLogic.normalizeMac(mac) ?: return
+        val nowMs = System.currentTimeMillis()
+        val key = "$normalizedMac|$protocolId"
+        val prev = lastLearnedAtMs[key]
+        if (prev != null && nowMs - prev in 0L until MultiDeviceLogic.LEARN_TOUCH_MIN_INTERVAL_MS) {
+            return
+        }
+        val current = prefs.profiles
         val updated = MultiDeviceLogic.upsertLearnedPhone(
-            profiles = prefs.profiles,
+            profiles = current,
             protocolId = protocolId,
-            bluetoothAddress = mac,
+            bluetoothAddress = normalizedMac,
             displayName = name,
-            nowMs = System.currentTimeMillis(),
+            nowMs = nowMs,
         )
-        if (updated != prefs.profiles) {
+        lastLearnedAtMs[key] = nowMs
+        if (updated != current) {
             prefs.profiles = updated
             syncState()
         }
@@ -767,12 +802,15 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         val scanPausePrefs = ScanPausePreferences(app)
         val fullScreen = settings.fullScreen
         val screenSpec = DisplayArea.screenFor(app, fullScreen)
+        io.github.dongshull.caro.device.DeviceProfile.ensureDecodeBenchmark(app)
         val display = try {
             val raw = DisplayPlan.resolve(screenSpec, ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
             DisplayPlan.capByTier(
                 raw,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
+                manualFps = settings.fps.takeIf { it > 0 },
+                benchmarkLimits = io.github.dongshull.caro.device.DeviceProfile.current.manualTierOverride == null,
             )
         } catch (_: IllegalArgumentException) {
             null
@@ -797,7 +835,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
             audioNavigationGainDb = audioPrefs.navigationGainDb,
             audioDelayMillis = audioPrefs.delayMillis,
             disableInternalAutoReconnect = disableInternalAutoReconnect,
-            wifiBandPreference = settings.projectionWifiBand,
+            wifiBandPreference = RootOptions.projectionWifiBand(app, settings),
         )
     }
 
@@ -831,10 +869,10 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         val paired = runCatching { adapter.bondedDevices.orEmpty() }.getOrDefault(emptySet())
         for (dev in paired) {
             val mac = MultiDeviceLogic.normalizeMac(dev.address) ?: continue
-            if (isBluetoothDeviceConnected(dev)) {
-                connectedBtSet += mac
-            } else {
-                connectedBtSet -= mac
+            when (queryBluetoothDeviceConnected(dev)) {
+                true -> connectedBtSet += mac
+                false -> connectedBtSet -= mac
+                null -> Unit // 隐藏接口不可用时未知状态不误当断开，保留 ACL 广播维护的在线记录
             }
         }
     }
@@ -850,10 +888,15 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         return runCatching { adapter.getRemoteDevice(mac)?.name }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
     }
 
-    private fun isBluetoothDeviceConnected(device: BluetoothDevice): Boolean = runCatching {
+    /** 三态查询经典蓝牙连接状态：true=已连、false=未连、null=隐藏 API 不可用/未知。 */
+    private fun queryBluetoothDeviceConnected(device: BluetoothDevice): Boolean? = try {
         val method = device.javaClass.getMethod("isConnected")
-        method.invoke(device) as? Boolean ?: false
-    }.getOrDefault(false)
+        method.invoke(device) as? Boolean
+    } catch (_: ReflectiveOperationException) {
+        null
+    } catch (_: RuntimeException) {
+        null
+    }
 
     private fun publishTryingState() {
         val target = currentTarget ?: return
@@ -899,6 +942,5 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         private const val TAG = "CarO-MultiDevice"
         private const val IDLE_POLL_INTERVAL_MS = MultiDeviceLogic.IDLE_POLL_INTERVAL_MS
         private const val MAX_IDLE_WAIT_RETRIES = MultiDeviceLogic.MAX_IDLE_WAIT_RETRIES // 最多等 15 秒旧协议彻底释放
-        private const val BROADCAST_HOLD_LIMIT_MS = 7_500L
     }
 }

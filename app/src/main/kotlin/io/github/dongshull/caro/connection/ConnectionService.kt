@@ -5,7 +5,6 @@ import android.app.Notification
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -17,6 +16,7 @@ import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.AppIntents
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.audio.startAudioForeground
 import io.github.dongshull.caro.platform.log.Log
 
 /**
@@ -81,15 +81,11 @@ class ConnectionService : Service() {
     private fun enterForeground(): Boolean {
         val content = NotificationContent.of(controller.state.value)
         return try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, build(content), foregroundType())
+            startAudioForeground(NOTIFICATION_ID, build(content), TAG)
             inForeground = true
             controller.serviceInForeground = true
             lastNotification = content
-            try {
-                if (wakeLock?.isHeld == false) wakeLock?.acquire()
-            } catch (e: RuntimeException) {
-                Log.w(TAG, "申请有线 WakeLock 失败：${e.message}")
-            }
+            syncWakeLock(controller.state.value.phase)
             true
         } catch (e: RuntimeException) {
             // 安卓 12 起后台启动被拒（ForegroundServiceStartNotAllowedException）、安卓 14 起前置条件不满足（SecurityException）。
@@ -107,7 +103,9 @@ class ConnectionService : Service() {
             return
         }
         if (!inForeground) return
-        val content = NotificationContent.of(controller.state.value)
+        val state = controller.state.value
+        syncWakeLock(state.phase)
+        val content = NotificationContent.of(state)
         if (content == lastNotification) return
         lastNotification = content
         // 安卓 13 起没有通知权限时通知不显示，前台服务照常运行。
@@ -133,6 +131,33 @@ class ConnectionService : Service() {
         }
         // 只在没有更新的启动请求时才真的停：调度刚放手又马上要求前台时，新的请求还排在后面。
         stopSelf(lastStartId)
+    }
+
+    private fun syncWakeLock(phase: Phase) {
+        val shouldHold = when (phase) {
+            Phase.IDLE,
+            Phase.WAITING_FOR_PHONE,
+            Phase.REPLUG_REQUIRED,
+            -> false
+            Phase.PREPARING,
+            Phase.WAITING_USB_PERMISSION,
+            Phase.USB_DEBUGGING_ON,
+            Phase.CONNECTING,
+            Phase.CONFIRM_ON_PHONE,
+            Phase.PAIRING,
+            Phase.PROJECTING,
+            Phase.STOPPING,
+            -> true
+        }
+        if (shouldHold) {
+            try {
+                if (wakeLock?.isHeld == false) wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "申请有线 WakeLock 失败：${e.message}")
+            }
+        } else {
+            releaseWakeLock()
+        }
     }
 
     private fun releaseWakeLock() {
@@ -164,9 +189,6 @@ class ConnectionService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
 
-    private fun foregroundType(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
-
     /** 通知显示的两行文字（字符串资源 id）。 */
     private data class NotificationContent(val title: Int, val text: Int) {
         companion object {
@@ -187,5 +209,8 @@ class ConnectionService : Service() {
         const val TAG = "CarO-Connection"
         const val CHANNEL_ID = "connection"
         const val NOTIFICATION_ID = 1
+
+        /** WakeLock 兜底超时（4 小时），防止异常情况下永久持有。 */
+        const val WAKELOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L
     }
 }

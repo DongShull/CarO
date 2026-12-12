@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.platform.net.tcp
 
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -54,6 +55,25 @@ class SeqTest {
 
 /** 发送缓冲：确认推进、重传回退、缓冲容量。 */
 class SendBufferTest {
+
+    @Test
+    fun `环形空间回绕后仍按序发送和重传`() {
+        val buffer = SendBuffer(6)
+        buffer.reset(-4)
+        val source = ByteArray(10) { it.toByte() }
+        buffer.write(source, 0, 6)
+        buffer.advanceSent(6)
+        assertTrue(buffer.acknowledge(0))
+        assertEquals(4, buffer.write(source, 6, 4))
+        val pending = ByteArray(4)
+        assertEquals(4, buffer.peekPending(pending, 0, pending.size))
+        assertContentEquals(source.copyOfRange(6, 10), pending)
+        buffer.advanceSent(4)
+        buffer.reserveSequence(1)
+        assertContentEquals(source.copyOfRange(4, 10), buffer.peekUnacknowledged(7))
+        assertTrue(buffer.acknowledge(7))
+        assertEquals(6, buffer.writable)
+    }
 
     @Test
     fun `写入并发出后推进 nxt`() {

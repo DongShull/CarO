@@ -1,0 +1,155 @@
+package io.github.dongshull.caro.device
+
+import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
+import android.media.MediaDataSource
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import io.github.dongshull.caro.platform.device.PerformanceTier
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.LockSupport
+
+/** 按样片时间戳送入硬解，统计实际出帧数及入队到出帧的耗时。 */
+internal object DecodeBenchmark {
+    private const val TAG = "DecodeBenchmark"
+    private const val TIMEOUT_MS = 4_000L
+    private const val WARMUP_FRAMES = 6
+
+    private data class Sample(val tier: PerformanceTier, val name: String, val frames: Int, val fps: Int)
+    // 2 秒无 B 帧样片，由 FFmpeg testsrc2 合成，分别以 AVC/HEVC 编码。
+    private val candidates = listOf(
+        Sample(PerformanceTier.HIGH, "high", 120, 60),
+        Sample(PerformanceTier.MID, "mid", 60, 30),
+        Sample(PerformanceTier.LOW, "low", 60, 30),
+    )
+
+    fun run(context: Context): PerformanceTier {
+        val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { !it.isEncoder && it.isHardwareDecoder() }
+        val avc = measureTier(context, decoders, "video/avc", "avc") ?: PerformanceTier.LOW
+        val hevc = measureTier(context, decoders, "video/hevc", "hevc")
+        return if (hevc != null && hevc.rank < avc.rank) hevc else avc
+    }
+
+    private fun measureTier(
+        context: Context,
+        decoders: List<MediaCodecInfo>,
+        mime: String,
+        suffix: String,
+    ): PerformanceTier? {
+        val matching = decoders.filter { info -> info.supportedTypes.any { it.equals(mime, ignoreCase = true) } }
+        if (matching.isEmpty()) return null
+        for (sample in candidates) {
+            val bytes = context.assets.open("decode-benchmark/${sample.name}-$suffix.mp4").use { it.readBytes() }
+            for (info in matching) {
+                val passed = try {
+                    measure(bytes, info.name, sample)
+                } catch (e: MediaCodec.CodecException) {
+                    if (e.isTransient || e.errorCode == MediaCodec.CodecException.ERROR_INSUFFICIENT_RESOURCE ||
+                        e.errorCode == MediaCodec.CodecException.ERROR_RECLAIMED
+                    ) throw e
+                    Log.i(TAG, "${info.name} ${sample.name} 档不适用", e)
+                    false
+                } catch (e: IllegalArgumentException) {
+                    Log.i(TAG, "${info.name} ${sample.name} 档解码基准未完成", e)
+                    false
+                }
+                if (passed) return sample.tier
+            }
+        }
+        return PerformanceTier.LOW
+    }
+
+    private fun measure(bytes: ByteArray, name: String, sample: Sample): Boolean {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(object : MediaDataSource() {
+                override fun getSize(): Long = bytes.size.toLong()
+                override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                    if (size == 0) return 0
+                    if (position >= bytes.size) return -1
+                    val start = position.toInt()
+                    val count = minOf(size, bytes.size - start)
+                    bytes.copyInto(buffer, offset, start, start + count)
+                    return count
+                }
+                override fun close() = Unit
+            })
+            val format = extractor.getTrackFormat(0)
+            extractor.selectTrack(0)
+            format.setInteger(MediaFormat.KEY_PRIORITY, 0)
+            if (Build.VERSION.SDK_INT >= 30) format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            val codec = MediaCodec.createByCodecName(name)
+            try {
+                codec.configure(format, null, null, 0)
+                codec.start()
+                return decode(codec, extractor, sample)
+            } finally {
+                codec.release()
+            }
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private data class InputFrame(val number: Int, val queuedNs: Long)
+
+    private fun decode(codec: MediaCodec, extractor: MediaExtractor, sample: Sample): Boolean {
+        val pending = HashMap<Long, InputFrame>()
+        val latenciesUs = ArrayList<Long>()
+        val bufferInfo = MediaCodec.BufferInfo()
+        val startedNs = System.nanoTime()
+        val deadline = SystemClock.elapsedRealtime() + TIMEOUT_MS
+        var submitted = 0
+        var outputCount = 0
+        var eosSent = false
+        var eosReceived = false
+        while (!eosReceived && SystemClock.elapsedRealtime() < deadline) {
+            val ptsUs = extractor.sampleTime
+            if (!eosSent && (ptsUs < 0 || System.nanoTime() - startedNs >= ptsUs * 1000L)) {
+                val index = codec.dequeueInputBuffer(0)
+                if (index >= 0) {
+                    val buffer = checkNotNull(codec.getInputBuffer(index))
+                    val size = extractor.readSampleData(buffer, 0)
+                    if (size < 0) {
+                        codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        eosSent = true
+                    } else {
+                        pending[ptsUs] = InputFrame(submitted++, System.nanoTime())
+                        codec.queueInputBuffer(index, 0, size, ptsUs, 0)
+                        extractor.advance()
+                    }
+                }
+            }
+            val output = codec.dequeueOutputBuffer(bufferInfo, 1_000)
+            if (output >= 0) {
+                if (bufferInfo.size > 0 && bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                    pending.remove(bufferInfo.presentationTimeUs)?.let { input ->
+                        outputCount++
+                        if (input.number >= WARMUP_FRAMES) latenciesUs += (System.nanoTime() - input.queuedNs) / 1_000L
+                    }
+                }
+                eosReceived = bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                codec.releaseOutputBuffer(output, false)
+            } else if (output == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                LockSupport.parkNanos(TimeUnit.MICROSECONDS.toNanos(250))
+            }
+        }
+        latenciesUs.sort()
+        val p95Us = latenciesUs.getOrNull((latenciesUs.size - 1).coerceAtLeast(0) * 95 / 100)
+        val budgetUs = if (sample.fps == 60) 13_000 else 28_000
+        val dropped = sample.frames - outputCount
+        Log.i(TAG, "${codec.name} ${sample.name} ${sample.fps}fps：解码 $outputCount/${sample.frames}，丢帧 $dropped，P95 ${p95Us}µs")
+        return eosReceived && submitted == sample.frames && dropped == 0 && p95Us != null && p95Us <= budgetUs
+    }
+
+    private fun MediaCodecInfo.isHardwareDecoder(): Boolean =
+        if (Build.VERSION.SDK_INT >= 29) isHardwareAccelerated && !isAlias
+        else name.startsWith("OMX.", ignoreCase = true) &&
+            !name.startsWith("OMX.google.", ignoreCase = true) && !name.startsWith("OMX.ffmpeg.", ignoreCase = true)
+}

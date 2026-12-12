@@ -115,13 +115,18 @@ class AudioTuning(
      * - 通话、语音、导航与提示音采用更紧容差（40ms）与更积极斜率（每 100ms +8%，上限仍 1.20x），快速压低对话积压延迟。
      */
     fun catchUpRateFor(usage: AudioUsage, sampleRate: Int, excessFrames: Long): Double {
+        if (usage == AudioUsage.CALL && maxCatchUpRate == 1.0) return 1.0
         if (usage == AudioUsage.MEDIA) return catchUpRate(sampleRate, excessFrames)
         val excessMillis = AudioTuning.millisFor(sampleRate, excessFrames.coerceAtLeast(0))
-        val tolerance = minOf(catchUpToleranceMillis, VOICE_CALL_CATCH_UP_TOLERANCE_MILLIS)
+        val tolerance = catchUpToleranceFor(usage)
         val above = excessMillis - tolerance
         if (above <= 0) return 1.0
         return minOf(MAX_CATCH_UP, 1.0 + above / 100.0 * VOICE_CALL_CATCH_UP_SLOPE)
     }
+
+    internal fun catchUpToleranceFor(usage: AudioUsage): Int =
+        if (usage == AudioUsage.MEDIA) catchUpToleranceMillis
+        else minOf(catchUpToleranceMillis, VOICE_CALL_CATCH_UP_TOLERANCE_MILLIS)
 
     fun trimStepFrames(sampleRate: Int): Int = framesFor(sampleRate, trimStepMillis)
 
@@ -153,11 +158,13 @@ class AudioTuning(
         /** 帧换算成毫秒（向下取整）。 */
         fun millisFor(sampleRate: Int, frames: Long): Long = frames * 1000 / sampleRate
 
+        private const val VIDEO_DECODE_AND_COMPOSE_MARGIN_MS = 40
+
         /**
          * 按车机性能档位查表生成 [AudioTuning]（0.3.50 DeviceProfile 统一参数表）：
          * - LOW 档：音画同步加宽抗抖动缓冲（420/640/2800ms），纯音频深缓冲封顶 5.5s（防视频切回时整段砍过长积压）；
          * - MID 档：标准平衡缓冲（320/480/2000ms，纯音频 7.5s）；
-         * - HIGH 档：完整深缓冲与激进追帧（280/420/2000ms，纯音频 9s）；
+         * - HIGH 档：完整深缓冲与激进追帧（280/380/2000ms，纯音频 9s）；
          * - [memoryTrimmed] 为真（运行时 `onTrimMemory` 压力）时，适度收紧上限缓冲释放内存。
          */
         fun forTier(
@@ -168,11 +175,14 @@ class AudioTuning(
         ): AudioTuning {
             val p = io.github.dongshull.caro.platform.device.DeviceTierParams.forTier(tier)
             val start = if (audioOnly) p.audioOnlyStartMs else p.videoAudioStartMs
-            val target = if (audioOnly) p.audioOnlyTargetMs else p.videoAudioTargetMs
+            val target = if (audioOnly) p.audioOnlyTargetMs else maxOf(
+                p.videoAudioTargetMs,
+                VideoPlayoutClock.MAX_DELAY_MS.toInt() + VIDEO_DECODE_AND_COMPOSE_MARGIN_MS,
+            )
             val rawMax = if (audioOnly) p.audioOnlyMaxMs else p.videoAudioMaxMs
             val max = if (memoryTrimmed) maxOf(target + 600, rawMax / 2) else rawMax
             val catchUp = if (audioOnly) p.audioOnlyCatchUpRate else p.videoAudioCatchUpRate
-            val tolerance = if (audioOnly) 2_200 else minOf(base.catchUpToleranceMillis, 40)
+            val tolerance = if (audioOnly) 2_200 else 200
             return AudioTuning(
                 startMillis = start,
                 targetMillis = target,
@@ -181,9 +191,9 @@ class AudioTuning(
                 trimSpacingMillis = base.trimSpacingMillis,
                 trimStepMillis = base.trimStepMillis,
                 startWindowMillis = base.startWindowMillis,
-                trackMillis = 200,
+                trackMillis = if (!audioOnly && tier == io.github.dongshull.caro.platform.device.PerformanceTier.HIGH) 140 else 200,
                 extraDelayMillis = base.extraDelayMillis,
-                cushionMillis = base.cushionMillis,
+                cushionMillis = if (audioOnly) base.cushionMillis else 0,
                 catchUpToleranceMillis = tolerance,
                 lowLatency = false,
                 mediaStream = base.mediaStream,

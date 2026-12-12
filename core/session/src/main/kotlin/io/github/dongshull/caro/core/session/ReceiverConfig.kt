@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.core.session
 
 import io.github.dongshull.caro.core.auth.HiCarAuthConfig
+import io.github.dongshull.caro.core.auth.PinCodes
 import io.github.dongshull.caro.core.auth.PinPairingBudget
 import io.github.dongshull.caro.core.auth.TrustStore
 import io.github.dongshull.caro.core.common.identity.IdentityAssets
@@ -78,6 +79,7 @@ class ReceiverConfig(
      */
     val mic: MicSettings? = null,
     val usbPairingArmed: Boolean = false,
+    val virtualModem: Boolean = false,
 ) {
     /** 本机 deviceId（64 位大写十六进制）：认证里的本机身份、设备会话里的本机标识都用它。 */
     val deviceId: String = NearbySession.deviceId(identity.host, bluetoothAddress)
@@ -85,7 +87,11 @@ class ReceiverConfig(
     /** 设备会话里报给手机的蓝牙地址文本：大写、冒号分隔；取不到时与 nearby 层一样用 `02:00:00:00:00:00`。 */
     val bluetoothText: String = normalizeBluetooth(bluetoothAddress)
 
-    private val pinBudget = PinPairingBudget(pin)
+    /** 有线配对码预算使用的单调时钟（毫秒），测试可替换以验证首次使用计时与失效轮换。 */
+    internal var pinClockMillis: () -> Long = { System.nanoTime() / 1_000_000 }
+
+    private var currentPin: String? = pin
+    private var pinBudget: PinPairingBudget = createPinBudget(pin)
 
     init {
         require(controlPort in 1..65535) { "控制端口必须在 1～65535 之间，实际 $controlPort" }
@@ -98,14 +104,39 @@ class ReceiverConfig(
         hisightConfig()
     }
 
+    private fun createPinBudget(code: String?): PinPairingBudget {
+        lateinit var created: PinPairingBudget
+        created = PinPairingBudget.startOnFirstUse(code, { pinClockMillis() }) {
+            rotatePinBudget(created, code)
+        }
+        return created
+    }
+
+    @Synchronized
+    private fun rotatePinBudget(expired: PinPairingBudget, expiredCode: String?) {
+        if (pinBudget !== expired) return
+        val nextPin = if (expiredCode == null) {
+            null
+        } else {
+            var candidate: String
+            do {
+                candidate = PinCodes.random(random)
+            } while (candidate == expiredCode)
+            candidate
+        }
+        currentPin = nextPin
+        pinBudget = createPinBudget(nextPin)
+    }
+
     /**
      * 生成这份配置对应的 91 字节 carInfo（经 USB 控制传输发给手机）。[localIp] 必须正好 14 个字符，
      * 例如 `192.168.66.100`～`192.168.66.253`，见 [NearbySession.carInfo]。
      */
     fun carInfo(): ByteArray = NearbySession.carInfo(identity.host, bluetoothAddress, localIp, controlPort)
 
+    @Synchronized
     internal fun authConfig(): HiCarAuthConfig =
-        HiCarAuthConfig(identity.authService, deviceId, authEnvelopeVersion, pin, usbPairingArmed = usbPairingArmed, pinBudget = pinBudget)
+        HiCarAuthConfig(identity.authService, deviceId, authEnvelopeVersion, currentPin, usbPairingArmed = usbPairingArmed, pinBudget = pinBudget)
 
     internal fun dmsdpConfig(phoneIp: String, phoneVersion: String? = null): DmsdpConfig = DmsdpConfig(
         host = identity.host,
@@ -124,6 +155,9 @@ class ReceiverConfig(
         ),
         speaker = audio?.let { DmsdpConfig.Speaker(it.transport, it.codec, it.multiBus, it.aacPhones, it.udpPhones) },
         mic = mic?.let { DmsdpConfig.Mic(it.profile) },
+        virtualModem = virtualModem && audio != null && mic != null,
+        // 文件分享仅在 core:dmsdp 协议层保留状态机实现，core:session 与应用层尚未接通，固定关闭（管理消息走 UnhandledDeviceData）。
+        fileShare = null,
         phoneVersion = phoneVersion,
     )
 

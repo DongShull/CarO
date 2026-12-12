@@ -3,6 +3,8 @@ package io.github.dongshull.caro.core.session
 import io.github.dongshull.caro.core.auth.AuthFailure
 import io.github.dongshull.caro.core.auth.AuthMode
 import io.github.dongshull.caro.core.auth.HiCarAuthAction
+import io.github.dongshull.caro.core.auth.PinCodes
+import io.github.dongshull.caro.core.auth.PinPairingBudget
 import io.github.dongshull.caro.core.common.hexToBytes
 import io.github.dongshull.caro.core.common.toHex
 import io.github.dongshull.caro.core.hisight.AccessUnitSink
@@ -293,6 +295,36 @@ class RealLayersFlowTest {
             info.mapValues { it.value.jsonPrimitive.content },
         )
         assertEquals(listOf("CONNECT_ABILITY_KEY", "CAR_MODE_ID", "CAR_BRAND"), info.keys.toList())
+    }
+
+    @Test
+    fun wiredPinBudgetStartsTimerOnFirstUseAndRotatesWhenInvalidated() {
+        var now = 0L
+        val config = Synthetic.config(pin = "123456", usbPairingArmed = true)
+        config.pinClockMillis = { now }
+        // 构造配置后等待 10 分钟才接到手机，有线配对码不应提前过期。
+        now = 600_000L
+        val auth1 = ProductionLayers(config).auth()
+        val handshake = """{"version":"X","oper_type":1,"data":"{\"deviceId\":\"${"F".repeat(64)}\",\"has_pin\":true,\"usb_connection\":true}"}"""
+        val answered1 = auth1.feed(handshake.bytes(), 0, handshake.bytes().size)
+            .filterIsInstance<HiCarAuthAction.HandshakeAnswered>().single()
+        assertEquals("123456", answered1.pinCode)
+
+        // 从首次使用起满 5 分钟后再次验证：当前认证因失效结束，且配置侧通过 onInvalidated 轮换为新码新预算。
+        now = 600_000L + PinPairingBudget.LIFETIME_MILLIS
+        val hiChain = """{"version":"X","oper_type":3,"data":"{}"}""".bytes()
+        val failed = auth1.feed(hiChain, 0, hiChain.size)
+            .filterIsInstance<HiCarAuthAction.Failed>().single()
+        assertEquals(AuthFailure.PairingPinUnavailable, failed.failure)
+
+        // 轮换后的新预算同样首次使用才计时：再空等 10 分钟后新会话仍可用，且换出了不同于旧码的新连接码。
+        now += 600_000L
+        val auth2 = ProductionLayers(config).auth()
+        val answered2 = auth2.feed(handshake.bytes(), 0, handshake.bytes().size)
+            .filterIsInstance<HiCarAuthAction.HandshakeAnswered>().single()
+        val rotatedPin = answered2.pinCode!!
+        assertTrue(PinCodes.isValid(rotatedPin))
+        assertTrue(rotatedPin != "123456")
     }
 
     @Test
