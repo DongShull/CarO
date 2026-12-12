@@ -29,7 +29,7 @@ import io.github.dongshull.caro.root.RootAccess
 @Composable
 internal fun RootSettingsSection() {
     val available by RootAccess.available.collectAsState()
-    if (!settingsMatch(null, "Root 增强", "Root 状态", "Wi-Fi 5 GHz", "电池白名单 保活", "关闭 Wi-Fi 省电", "Wi-Fi 链路统计", "蓝牙连接参数 RSSI")) return
+    if (!settingsMatch(null, "Root 增强", "Root 状态", "Wi-Fi 5 GHz", "电池白名单 保活", "关闭 Wi-Fi 省电", "Wi-Fi 链路统计", "蓝牙连接参数 RSSI", "系统日志")) return
     SettingsGroup("Root 增强") {
         Text(
             when (available) {
@@ -46,6 +46,10 @@ internal fun RootSettingsSection() {
             }
             RootDiagnosticRow("wifi_link_stats", "Wi-Fi 链路统计", "读取无线接口信号、速率及重传计数", RootWifi::linkStats)
             RootDiagnosticRow("bluetooth_link_stats", "蓝牙连接参数与 RSSI", "读取系统蓝牙服务提供的链路指标", RootBluetooth::linkStats)
+            RootDiagnosticRow("system_logs", "系统日志辅助诊断", "读取系统缓冲区内无线、蓝牙和电源相关日志") {
+                RootAccess.run("logcat -b system -d -t 100 -s WifiClientModeImpl WifiService BluetoothManagerService DeviceIdleController")
+                    ?.takeIf { it.lineSequence().any { line -> line.isNotBlank() && !line.startsWith("---------") } }
+            }
             RootOptionRow(RootBattery.OPTION, "电池白名单保活", "关闭时撤销由 CarO 添加的电池白名单") {
                 RootBattery.reconcile(context)
             }
