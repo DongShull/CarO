@@ -159,6 +159,7 @@ class AudioTuning(
         fun millisFor(sampleRate: Int, frames: Long): Long = frames * 1000 / sampleRate
 
         private const val VIDEO_DECODE_AND_COMPOSE_MARGIN_MS = 40
+        private const val WIRED_AUDIO_MIN_TARGET_MS = 120
 
         /**
          * 按车机性能档位查表生成 [AudioTuning]（0.3.50 DeviceProfile 统一参数表）：
@@ -172,13 +173,27 @@ class AudioTuning(
             audioOnly: Boolean = false,
             memoryTrimmed: Boolean = false,
             base: AudioTuning = AudioTuning(),
+            wireless: Boolean = true,
         ): AudioTuning {
             val p = io.github.dongshull.caro.platform.device.DeviceTierParams.forTier(tier)
-            val start = if (audioOnly) p.audioOnlyStartMs else p.videoAudioStartMs
-            val target = if (audioOnly) p.audioOnlyTargetMs else maxOf(
-                p.videoAudioTargetMs,
-                VideoPlayoutClock.MAX_DELAY_MS.toInt() + VIDEO_DECODE_AND_COMPOSE_MARGIN_MS,
-            )
+            // 有线视频没有 310ms 的无线抖动缓冲，音频目标必须相应减去这段，否则声音会比画面晚约 300ms。
+            val wiredVideo = !audioOnly && !wireless
+            val target = when {
+                audioOnly -> p.audioOnlyTargetMs
+                wiredVideo -> maxOf(
+                    WIRED_AUDIO_MIN_TARGET_MS,
+                    p.videoAudioTargetMs - VideoPlayoutClock.BASE_DELAY_MS.toInt(),
+                )
+                else -> maxOf(
+                    p.videoAudioTargetMs,
+                    VideoPlayoutClock.MAX_DELAY_MS.toInt() + VIDEO_DECODE_AND_COMPOSE_MARGIN_MS,
+                )
+            }
+            val start = when {
+                audioOnly -> p.audioOnlyStartMs
+                wiredVideo -> minOf(p.videoAudioStartMs, target)
+                else -> p.videoAudioStartMs
+            }
             val rawMax = if (audioOnly) p.audioOnlyMaxMs else p.videoAudioMaxMs
             val max = if (memoryTrimmed) maxOf(target + 600, rawMax / 2) else rawMax
             val catchUp = if (audioOnly) p.audioOnlyCatchUpRate else p.videoAudioCatchUpRate

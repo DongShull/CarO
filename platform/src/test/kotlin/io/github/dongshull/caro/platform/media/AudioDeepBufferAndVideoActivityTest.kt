@@ -185,4 +185,14 @@ class AudioDeepBufferAndVideoActivityTest {
         assertTrue(highTrimmed.maxMillis < AudioTuning.forTier(PerformanceTier.HIGH, audioOnly = true).maxMillis)
         assertTrue(highTrimmed.maxMillis >= highTrimmed.targetMillis + 600)
     }
+
+    @Test
+    fun wiredVideoAudioTargetDropsWirelessPlayoutBuffer() {
+        val wirelessHigh = AudioTuning.forTier(PerformanceTier.HIGH, wireless = true)
+        val wiredHigh = AudioTuning.forTier(PerformanceTier.HIGH, wireless = false)
+        assertEquals(380, wirelessHigh.targetMillis)
+        assertEquals(120, wiredHigh.targetMillis, "有线没有 310ms 视频缓冲，音频目标要跟着减")
+        assertTrue(wiredHigh.startMillis <= wiredHigh.targetMillis)
+        assertEquals(330, AudioTuning.forTier(PerformanceTier.LOW, wireless = false).targetMillis)
+    }
 }
