@@ -108,6 +108,21 @@ class AppUpdaterTest {
     }
 
     @Test
+    fun realGiteeManifestShapeDetectsUpdateOnTestingChannelOnly() {
+        // 与 Gitee 线上 latest.json 同字段结构（实测 2026-12-13，raw 302 到 raw.giteeusercontent.com）。
+        val body = """
+            {"versionName":"0.3.62","versionCode":362,"tagName":"v0.3.62",
+             "title":"CarO 0.3.62（测试预发布版）","notes":"测试预发布版",
+             "apkName":"CarO-0.3.62.apk","apkSizeBytes":12345678,
+             "sha256":"${sha256}","prerelease":true,"publishedAt":"2026-12-12T14:30:53+08:00"}
+        """.trimIndent()
+        val release = checkNotNull(AppUpdateLogic.parseGiteeManifestJson(body, includePrereleases = true))
+        assertTrue(AppUpdateLogic.isUpdateAvailable("0.3.0", release, includePrereleases = true), "测试渠道应检测到 0.3.62")
+        assertFalse(AppUpdateLogic.isUpdateAvailable("0.3.0", release, includePrereleases = false), "稳定渠道不推预发布版")
+        assertTrue(AppUpdateLogic.isUpdateAvailable("0.3.61", release, includePrereleases = true))
+    }
+
+    @Test
     fun giteeChecksumRedirectToOfficialContentCdnIsAccepted() {
         val contacted = mutableListOf<String>()
         val expected = AppUpdater.fetchExpectedChecksum(giteeChecksumUrl, release.apkName) { url ->
