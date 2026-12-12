@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.diagnostics.DiagnosticsLogPipeline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withContext
 import io.github.dongshull.caro.root.RootOptions
 import io.github.dongshull.caro.root.RootBattery
@@ -57,10 +59,21 @@ internal fun RootSettingsSection() {
             }
         }
         if (available == true) {
+            val iwAvailable by produceState<Boolean?>(null) {
+                value = withContext(Dispatchers.IO) { RootWifi.iwAvailable() }
+            }
             RootOptionRow(RootOptions.WIFI_5_GHZ, "投屏优先 5 GHz", "强制 5 GHz 并清除劣化回退；硬件不支持时仍回退 2.4 GHz") { enabled ->
                 if (enabled) WifiFiveGhzProbe.clearDegradation()
             }
-            RootOptionRow(RootWifi.POWER_OPTION, "关闭 Wi-Fi 省电", "对 managed / AP / P2P 接口生效；多数 ROM 无 iw 时会明确提示未读到") {
+            RootOptionRow(
+                RootWifi.POWER_OPTION,
+                "关闭 Wi-Fi 省电",
+                when (iwAvailable) {
+                    true -> "对 managed / AP / P2P 接口生效"
+                    false -> "本机没有 iw，开关会保存但无法实际关闭省电（已检测）"
+                    null -> "正在检测 iw 是否可用…"
+                },
+            ) {
                 RootWifi.reconcile(context)
             }
             RootDiagnosticRow("wifi_link_stats", "Wi-Fi 链路统计", "读取无线接口信号、速率及重传计数", RootWifi::linkStats)

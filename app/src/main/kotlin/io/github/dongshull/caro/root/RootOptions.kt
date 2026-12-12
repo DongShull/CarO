@@ -2,6 +2,7 @@ package io.github.dongshull.caro.root
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.github.dongshull.caro.platform.wifi.WifiFiveGhzProbe
 import io.github.dongshull.caro.projection.api.ProjectionWifiBand
 import io.github.dongshull.caro.settings.AppSettings
 
@@ -18,6 +19,10 @@ internal object RootOptions {
     fun hasEnabledOption(context: Context): Boolean =
         preferences(context).all.values.any { it == true }
 
-    fun projectionWifiBand(context: Context, settings: AppSettings = AppSettings(context)): Int =
-        if (enabled(context, WIFI_5_GHZ)) ProjectionWifiBand.BAND_5_GHZ else settings.projectionWifiBand
+    fun projectionWifiBand(context: Context, settings: AppSettings = AppSettings(context)): Int {
+        if (!enabled(context, WIFI_5_GHZ)) return settings.projectionWifiBand
+        // Root 开关语义是“锁 5 GHz”：每次决策前清掉劣化回退，硬件明确不支持时才由探测层回退 2.4 GHz。
+        WifiFiveGhzProbe.clearDegradation()
+        return ProjectionWifiBand.BAND_5_GHZ
+    }
 }
