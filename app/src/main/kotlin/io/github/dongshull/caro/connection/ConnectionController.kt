@@ -657,16 +657,25 @@ class ConnectionController(context: Context) {
     }
 
     private fun prepareDecoder(current: Attempt, video: VideoParameters) {
-        val decoder = synchronized(current.decoderLock) {
-            if (current.tearingDown) return
-            current.videoDecoder ?: VideoDecoder(DecoderListener(current.id), current.videoOptions).also {
-                current.videoDecoder = it
-                current.sink.target = it
-                mutableDecoder.value = it
+        try {
+            val decoder = synchronized(current.decoderLock) {
+                if (current.tearingDown) return
+                current.videoDecoder ?: VideoDecoder(DecoderListener(current.id), current.videoOptions).also {
+                    current.videoDecoder = it
+                    current.sink.target = it
+                    mutableDecoder.value = it
+                }
+            }
+            current.audio.onVideoActive(true)
+            decoder.prepare(video.width, video.height, video.fps)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "[${current.id}] 准备视频解码器失败", e)
+            post {
+                if (attempt === current && !current.tearingDown && !current.finished) {
+                    apply(ConnectionSignal.DecoderProblem("准备视频解码器失败：${e.message ?: e.javaClass.simpleName}"))
+                }
             }
         }
-        current.audio.onVideoActive(true)
-        decoder.prepare(video.width, video.height, video.fps)
     }
 
     private val panoramaMonitor = BydPanoramaMonitor(app)

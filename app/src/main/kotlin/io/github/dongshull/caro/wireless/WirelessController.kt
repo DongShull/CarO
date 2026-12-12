@@ -1769,19 +1769,28 @@ class WirelessController(
     }
 
     private fun prepareDecoder(current: Attempt, video: VideoParameters) {
-        synchronized(current.decoderLock) {
-            if (current.tearingDown) return
-            val decoder = current.videoDecoder ?: VideoDecoder(
-                DecoderListener(current.id),
-                current.videoOptions,
-            ).also {
-                current.videoDecoder = it
-                current.sink.target = it
-                mutableDecoder.value = it
+        try {
+            synchronized(current.decoderLock) {
+                if (current.tearingDown) return
+                val decoder = current.videoDecoder ?: VideoDecoder(
+                    DecoderListener(current.id),
+                    current.videoOptions,
+                ).also {
+                    current.videoDecoder = it
+                    current.sink.target = it
+                    mutableDecoder.value = it
+                }
+                decoder.prepare(video.width, video.height, video.fps)
             }
-            decoder.prepare(video.width, video.height, video.fps)
+            if (!current.tearingDown) current.audio.onVideoActive(true)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "[${current.id}] 准备视频解码器失败", e)
+            post {
+                if (attempt === current && !current.tearingDown && !current.finished) {
+                    apply(WirelessSignal.DecoderProblem("准备视频解码器失败：${e.message ?: e.javaClass.simpleName}"))
+                }
+            }
         }
-        if (!current.tearingDown) current.audio.onVideoActive(true)
     }
 
     private inner class DecoderListener(private val attemptId: Int) : VideoDecoder.Listener {
