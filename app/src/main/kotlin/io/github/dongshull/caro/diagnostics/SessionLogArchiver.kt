@@ -58,6 +58,9 @@ internal object SessionLogArchiver {
     )
 
     private val lock = Any()
+    private val syncLock = Any()
+    // 仅持有 syncLock 时访问，轮转前已经排队的快照也要复用同一条 MediaStore 记录。
+    private val mediaUris = LinkedHashMap<String, Uri>()
     private val _status = MutableStateFlow(ArchiveStatus())
     val status: StateFlow<ArchiveStatus> = _status.asStateFlow()
 
@@ -87,7 +90,6 @@ internal object SessionLogArchiver {
     private val channelCounts = LinkedHashMap<String, Int>()
     private val recentAnomalies = ArrayDeque<String>(MAX_ANOMALY_SUMMARY_ITEMS)
     private var dirty = false
-    private var publicMediaUri: Uri? = null
     private var publicDirectFile: File? = null
     private var resolvedDirectoryLabel = "下载/${DiagnosticsReport.FOLDER}/$SUBFOLDER"
 
@@ -147,14 +149,7 @@ internal object SessionLogArchiver {
     }
 
     /** 立即把当前运行时间段的完整中文日志（含顶部异常汇总）同步到公共「文件管理」目录（文件 I/O 在锁外执行，不阻塞日志写线程）。 */
-    fun syncNow() {
-        val app = appContext ?: return
-        val snap = synchronized(lock) {
-            if (!started) return
-            prepareSyncSnapshotLocked()
-        } ?: return
-        performSyncOutsideLock(app, snap)
-    }
+    fun syncNow() = syncCurrent(onlyDirty = false)
 
     /** 退后台 / 投屏结束时异步触发一次落盘刷新，不阻塞主线程。 */
     fun syncNowAsync() {
@@ -162,12 +157,13 @@ internal object SessionLogArchiver {
         syncScheduler.execute { runCatching { syncNow() } }
     }
 
-    private fun syncIfDirty() {
-        val app = appContext ?: return
+    private fun syncIfDirty() = syncCurrent(onlyDirty = true)
+
+    private fun syncCurrent(onlyDirty: Boolean) = synchronized(syncLock) {
+        val app = appContext ?: return@synchronized
         val snap = synchronized(lock) {
-            if (!started || !dirty) return
-            prepareSyncSnapshotLocked()
-        } ?: return
+            if (started && (!onlyDirty || dirty)) prepareSyncSnapshotLocked() else null
+        } ?: return@synchronized
         performSyncOutsideLock(app, snap)
     }
 
@@ -175,7 +171,8 @@ internal object SessionLogArchiver {
         val fileName: String,
         val header: String,
         val bodyFile: File,
-        val mediaUri: Uri?,
+        val bodyLength: Long,
+        val lines: Int,
         val directFile: File?,
     )
 
@@ -199,7 +196,8 @@ internal object SessionLogArchiver {
             fileName = segmentFileName,
             header = header,
             bodyFile = bodyFile,
-            mediaUri = publicMediaUri,
+            bodyLength = bodyFile.length(),
+            lines = totalLines,
             directFile = publicDirectFile,
         )
     }
@@ -246,7 +244,7 @@ internal object SessionLogArchiver {
         if (synced) {
             synchronized(lock) {
                 if (segmentFileName == snap.fileName) {
-                    dirty = false
+                    dirty = totalLines != snap.lines
                     publishStatusLocked(syncedAtMillis = System.currentTimeMillis())
                 }
             }
@@ -274,7 +272,6 @@ internal object SessionLogArchiver {
         envNoiseCount = 0
         channelCounts.clear()
         recentAnomalies.clear()
-        publicMediaUri = null
         publicDirectFile = null
         dirty = false
 
@@ -293,14 +290,16 @@ internal object SessionLogArchiver {
 
     private fun flushAndSyncLocked(app: Context) {
         val snap = prepareSyncSnapshotLocked() ?: return
-        syncScheduler.execute { runCatching { performSyncOutsideLock(app, snap) } }
+        syncScheduler.execute {
+            runCatching { synchronized(syncLock) { performSyncOutsideLock(app, snap) } }
+        }
     }
 
     @TargetApi(Build.VERSION_CODES.Q)
     private fun writeToDownloadsQ(app: Context, snap: SyncSnapshot): Boolean {
         val resolver = app.contentResolver
         val relPath = "${Environment.DIRECTORY_DOWNLOADS}/${DiagnosticsReport.FOLDER}/$SUBFOLDER"
-        var uri = snap.mediaUri
+        var uri = mediaUris[snap.fileName]
         if (uri == null) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, snap.fileName)
@@ -309,9 +308,10 @@ internal object SessionLogArchiver {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
             }
             uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+            mediaUris[snap.fileName] = uri
+            if (mediaUris.size > MAX_KEEP_SEGMENTS) mediaUris.remove(mediaUris.keys.first())
             synchronized(lock) {
                 if (segmentFileName == snap.fileName) {
-                    publicMediaUri = uri
                     resolvedDirectoryLabel = "下载/${DiagnosticsReport.FOLDER}/$SUBFOLDER"
                 }
             }
@@ -320,12 +320,10 @@ internal object SessionLogArchiver {
             resolver.openOutputStream(uri, "wt")
         } catch (_: Throwable) {
             // 若用户手动删掉了文件管理器里的原文件，自动重新建一个
-            synchronized(lock) {
-                if (segmentFileName == snap.fileName) publicMediaUri = null
-            }
+            mediaUris.remove(snap.fileName)
             null
         } ?: return false
-        stream.use { out -> writeCombined(out, snap.header, snap.bodyFile) }
+        stream.use { out -> writeCombined(out, snap) }
         return true
     }
 
@@ -366,18 +364,20 @@ internal object SessionLogArchiver {
                 resolvedDirectoryLabel = dir.absolutePath
             }
         }
-        FileOutputStream(target, false).use { out -> writeCombined(out, snap.header, snap.bodyFile) }
+        FileOutputStream(target, false).use { out -> writeCombined(out, snap) }
         return true
     }
 
-    private fun writeCombined(out: OutputStream, header: String, bodyFile: File) {
-        out.write(header.toByteArray(Charsets.UTF_8))
-        bodyFile.inputStream().use { input ->
+    private fun writeCombined(out: OutputStream, snap: SyncSnapshot) {
+        out.write(snap.header.toByteArray(Charsets.UTF_8))
+        snap.bodyFile.inputStream().use { input ->
             val buf = ByteArray(16 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
+            var remaining = snap.bodyLength
+            while (remaining > 0) {
+                val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+                if (n < 0) throw IOException("日志段正文提前结束")
                 out.write(buf, 0, n)
+                remaining -= n
             }
         }
         out.flush()
