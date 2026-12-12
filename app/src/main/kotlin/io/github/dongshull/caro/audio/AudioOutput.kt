@@ -991,6 +991,8 @@ internal class AudioOutput(
         internal var activeSoundingRoute: AudioRoute? = null
             private set
 
+        internal fun isCallActiveForVolumeKey(): Boolean = activeInstance?.callActive == true
+
         /** 投屏前台用户按下音量键时通知当前音频出口：立即中止爬升并触发稳态基线学习。 */
         internal fun notifyUserVolumeKey(route: AudioRoute?) {
             if (route != AudioRoute.NAVIGATION) {

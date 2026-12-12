@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -33,7 +34,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import io.github.dongshull.caro.startup.LaunchAnimation
+import io.github.dongshull.caro.audio.AudioOutput
 import io.github.dongshull.caro.audio.MicPermission
+import io.github.dongshull.caro.core.dmsdp.audio.AudioRoute
 import io.github.dongshull.caro.connection.CarHome
 import io.github.dongshull.caro.connection.ConnectionController
 import io.github.dongshull.caro.connection.DeviceInfo
@@ -207,6 +210,7 @@ class MainActivity : ComponentActivity() {
 
     private var lastCarUiModeNight: Boolean? = null
     private var carUiModeLive: Boolean? = null
+    private val handledCallVolumeKeys = mutableSetOf<Int>()
     private var lastVolumeHintToastAtMs: Long = 0L
 
     override fun onResume() {
@@ -250,6 +254,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        handledCallVolumeKeys.clear()
         CarHome.detach(this)
         super.onPause()
     }
@@ -270,25 +275,29 @@ class MainActivity : ComponentActivity() {
         val action = event.action
         if (action == android.view.KeyEvent.ACTION_DOWN || action == android.view.KeyEvent.ACTION_UP) {
             val down = action == android.view.KeyEvent.ACTION_DOWN
-            if (down &&
-                (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) &&
-                isAnyProjectionActive()
-            ) {
-                val route = io.github.dongshull.caro.audio.AudioOutput.activeSoundingRoute
-                io.github.dongshull.caro.audio.AudioOutput.notifyUserVolumeKey(route)
+            val volumeDirection = when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_VOLUME_UP -> AudioManager.ADJUST_RAISE
+                android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> AudioManager.ADJUST_LOWER
+                else -> null
+            }
+            if (!down && handledCallVolumeKeys.remove(event.keyCode)) return true
+            if (down && volumeDirection != null && isAnyProjectionActive()) {
+                val route = AudioOutput.activeSoundingRoute
+                AudioOutput.notifyUserVolumeKey(route)
+                if (route == AudioRoute.CALL || AudioOutput.isCallActiveForVolumeKey()) {
+                    val audio = getSystemService(AudioManager::class.java)
+                    if (audio != null && runCatching {
+                            audio.adjustStreamVolume(AudioManager.STREAM_VOICE_CALL, volumeDirection, AudioManager.FLAG_SHOW_UI)
+                        }.isSuccess
+                    ) {
+                        handledCallVolumeKeys += event.keyCode
+                        return true
+                    }
+                }
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastVolumeHintToastAtMs >= 1_800L) {
-                    val hintRes = when (route) {
-                        io.github.dongshull.caro.core.dmsdp.audio.AudioRoute.CALL,
-                        io.github.dongshull.caro.core.dmsdp.audio.AudioRoute.RINGTONE,
-                        -> R.string.audio_volume_key_toast_call
-                        io.github.dongshull.caro.core.dmsdp.audio.AudioRoute.NAVIGATION -> R.string.audio_volume_key_toast_nav
-                        else -> null
-                    }
-                    if (hintRes != null) {
-                        lastVolumeHintToastAtMs = now
-                        Toast.makeText(this, hintRes, Toast.LENGTH_SHORT).show()
-                    }
+                if (route == AudioRoute.NAVIGATION && now - lastVolumeHintToastAtMs >= 1_800L) {
+                    lastVolumeHintToastAtMs = now
+                    Toast.makeText(this, R.string.audio_volume_key_toast_nav, Toast.LENGTH_SHORT).show()
                 }
             }
             if (io.github.dongshull.caro.input.MediaKeys.onWindowKey(event)) return true
