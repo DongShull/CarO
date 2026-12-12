@@ -15,6 +15,9 @@ internal object P2pOwnership {
         isOwner && !ssid.isNullOrBlank() &&
             (ssid == recorded || (ssid.startsWith(prefix) &&
                 ssid.removePrefix(prefix).matches(Regex("[A-Za-z0-9]{4}"))))
+
+    fun canRemoveCreatedGroup(isOwner: Boolean, ssid: String?, expected: String?, allowUnobserved: Boolean): Boolean =
+        isOwner && !ssid.isNullOrBlank() && (ssid == expected || (expected == null && allowUnobserved))
 }
 
 class P2pResetRequiredException : IOException("An existing Wi-Fi Direct connection needs a reset")

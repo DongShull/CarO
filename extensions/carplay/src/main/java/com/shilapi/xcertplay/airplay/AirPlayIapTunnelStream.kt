@@ -17,6 +17,7 @@ internal class AirPlayIapTunnelStream(
     private val sendCommand: (ByteArray, Long) -> Boolean = { data, timeoutMillis ->
         session.sendIapMessage(data, timeoutMillis)
     },
+    private val onTunnelClosed: () -> Unit = { session.close() },
 ) : BlockingDuplexByteStream {
     private val lock = Object()
     private val pending = ArrayDeque<ByteArray>()
@@ -46,7 +47,7 @@ internal class AirPlayIapTunnelStream(
                         "${cause?.message ?: "no detail"}",
                 )
                 val shouldCloseSession = markFailed(cause)
-                if (shouldCloseSession) session.close()
+                if (shouldCloseSession) onTunnelClosed()
             }
         },
     )

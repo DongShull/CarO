@@ -304,6 +304,7 @@ class AndroidMediaSink(
         callAttenuationDb = NavigationAudioGain.clamp(db)
         audioRenderers.values.forEach { it.setCallAttenuationDb(callAttenuationDb) }
     }
+    @Volatile private var closed = false
     private val microphoneUplinks = ConcurrentHashMap<AudioStreamId, MicrophoneUplink>()
     private val audioModeLock = Any()
     private var communicationModeStream: AudioStreamId? = null
@@ -384,14 +385,18 @@ class AndroidMediaSink(
         val requests = ArrayList<SurfaceDetachRequest>()
         val steps = ArrayList<() -> Boolean>()
         synchronized(videoOwnershipLock) {
-            surfaces.entries.removeIf { it.value === surface } // future workers must not start on it
+            surfaces.entries.removeAll { it.value === surface } // future workers must not start on it
             if (defaultSurface === surface) defaultSurface = null
             for ((type, decoder) in videoDecoders.entries.toList()) {
                 val request = decoder.requestDetach(surface, park = parkMain && type == MAIN_SCREEN_TYPE)
+                if (request == null) {
+                    retire(type, decoder)
+                    continue
+                }
                 requests += request
                 steps += { settleDetach(type, decoder, request, deadline) }
             }
-            closingVideoDecoders.removeIf { it.exited }
+            closingVideoDecoders.removeAll { it.exited }
             closingVideoDecoders.toList().forEach { closing -> steps += { closing.awaitExitUntil(deadline + detachGraceNanos) } }
         }
         return SurfaceDetach(requests, steps)
@@ -528,8 +533,13 @@ class AndroidMediaSink(
         synchronized(videoOwnershipLock) {
             if (videoClosed) return
             val codec = pendingVideoCodec[type] ?: VideoCodec.H264
+            val previous = lastVideoConfig[type]
+            if (previous?.first == codec && previous.second.contentEquals(codecData)) return
             lastVideoConfig[type] = codec to codecData
-            videoDecoder(type).configure(codec, codecData)
+            val existing = videoDecoders[type]
+            // A newly created decoder loads lastVideoConfig before starting.
+            if (existing == null) videoDecoder(type)
+            else existing.configure(codec, codecData)
             mirrorDecoders(type).forEach { it.configure(codec, codecData) }
         }
     }
@@ -572,20 +582,23 @@ class AndroidMediaSink(
         }
     }
 
+    @Synchronized
     override fun onAudioStarted(id: AudioStreamId, format: AudioFormat, firstSample: Int) {
-        audioRenderer(id, format).start()
+        if (closed) return
+        audioRenderer(id, format, start = true) ?: return
         if (format.audioType == "media") updateMediaAudio(id, true)
     }
 
     override fun onAudioRtp(id: AudioStreamId, format: AudioFormat, rtp: ByteArray, sample: Int) {
-        audioRenderer(id, format).submit(rtp, sample)
+        if (closed) return
+        audioRenderer(id, format)?.submit(rtp, sample)
     }
 
+    @Synchronized
     override fun onAudioStopped(id: AudioStreamId) {
-        synchronized(this) {
-            audioRenderers.remove(id)?.close()
-            callEchoReferences.remove(id)
-        }
+        if (closed) return
+        audioRenderers.remove(id)?.close()
+        callEchoReferences.remove(id)
         updateMediaAudio(id, false)
     }
 
@@ -598,7 +611,9 @@ class AndroidMediaSink(
         if (before != after) onMediaAudioChanged(after)
     }
 
+    @Synchronized
     override fun onMicrophoneStarted(id: AudioStreamId, config: MicrophoneConfig) {
+        if (closed) return
         // This callback runs on the downlink thread; microphone failures must not stop playback.
         try {
             val speakerphoneCall = config.audioType == "telephony" && callPlaysAsMedia()
@@ -620,7 +635,9 @@ class AndroidMediaSink(
         }
     }
 
+    @Synchronized
     override fun onMicrophoneStopped(id: AudioStreamId) {
+        if (closed) return
         try {
             microphoneUplinks.remove(id)?.close()
         } finally {
@@ -706,6 +723,17 @@ class AndroidMediaSink(
     }
 
     fun close() {
+        val renderers: List<AudioRenderer>
+        val uplinks: List<MicrophoneUplink>
+        synchronized(this) {
+            if (closed) return
+            closed = true
+            renderers = audioRenderers.values.toList()
+            audioRenderers.clear()
+            callEchoReferences.clear()
+            uplinks = microphoneUplinks.values.toList()
+            microphoneUplinks.clear()
+        }
         AmbientMusicController.closeSink(ambientSinkToken)
         synchronized(videoOwnershipLock) {
             videoClosed = true
@@ -727,15 +755,12 @@ class AndroidMediaSink(
         // Audio workers close asynchronously; none may reacquire focus after their sink closes.
         audioFocusCoordinator.close()
         navigationPromptFocus.close()
-        audioRenderers.values.forEach(AudioRenderer::close)
-        audioRenderers.clear()
-        callEchoReferences.clear()
+        renderers.forEach(AudioRenderer::close)
         val hadMedia = synchronized(mediaAudioTypes) { mediaAudioTypes.isNotEmpty().also { mediaAudioTypes.clear() } }
         if (hadMedia) onMediaAudioChanged(false)
         try {
-            microphoneUplinks.values.forEach(MicrophoneUplink::close)
+            uplinks.forEach(MicrophoneUplink::close)
         } finally {
-            microphoneUplinks.clear()
             restoreAudioMode(null)
         }
     }
@@ -773,9 +798,17 @@ class AndroidMediaSink(
     ).also { if (startImmediately) it.start() }
 
     @Synchronized
-    private fun audioRenderer(id: AudioStreamId, format: AudioFormat): AudioRenderer {
+    private fun audioRenderer(id: AudioStreamId, format: AudioFormat, start: Boolean = false): AudioRenderer? {
+        if (closed) return null
         val existing = audioRenderers[id]
-        if (existing?.format == format) return existing
+        val failedAt = existing?.takeIf { it.format == format }?.failedAtNanos
+        if (existing?.format == format) {
+            if (failedAt == null) {
+                if (start) existing.start()
+                return existing
+            }
+            if (System.nanoTime() - failedAt < AUDIO_RENDERER_RETRY_NANOS) return null
+        }
         existing?.close()
         // A replacement owns a fresh ring: the old worker can still finish a blocking write.
         // The car's phone audio state cancels the echo itself; a second canceller would work against it.
@@ -807,6 +840,7 @@ class AndroidMediaSink(
             it.setCallAttenuationDb(callAttenuationDb)
             if (format.audioType == TELEPHONY_AUDIO_TYPE) it.onRoutedToEarpiece = { moveCallToLoudspeaker(id) }
             audioRenderers[id] = it
+            if (start || failedAt != null) it.start()
             // Cover a Settings change made while this renderer was being prepared.
             it.setNavigationAttenuationDb(navigationAttenuationDb)
             it.setCallAttenuationDb(callAttenuationDb)
@@ -825,6 +859,7 @@ class AndroidMediaSink(
     }
 
     private companion object {
+        const val AUDIO_RENDERER_RETRY_NANOS = 1_000_000_000L
         const val TELEPHONY_AUDIO_TYPE = "telephony"
     }
 }
@@ -1080,9 +1115,10 @@ private class VideoDecoder(
     }
 
     /** Asks the worker to stop rendering to [surface], parking the codec when [park]. */
-    fun requestDetach(surface: Surface, park: Boolean): SurfaceDetachRequest {
+    fun requestDetach(surface: Surface, park: Boolean): SurfaceDetachRequest? {
         check(Thread.currentThread() !== thread) { "detach from the decoder worker" }
-        return SurfaceDetachRequest(surface, park).also { queue.offer(VideoJob.DetachSurface(it)) }
+        val request = SurfaceDetachRequest(surface, park)
+        return request.takeIf { queue.offer(VideoJob.DetachSurface(it)) }
     }
 
     /** True once [request] is confirmed or the worker has exited; false when [deadlineNanos] passed first. */
@@ -1864,6 +1900,8 @@ private class AudioRenderer(
     private var lostFramesFilled = 0L
     @Volatile private var running = true
     @Volatile private var started = false
+    @Volatile var failedAtNanos: Long? = null
+        private set
     private var codec: MediaCodec? = null
     @Volatile private var track: AudioTrack? = null
     @Volatile private var navigationAttenuationDb = 0
@@ -1955,6 +1993,7 @@ private class AudioRenderer(
     }
 
     fun submit(rtp: ByteArray, sample: Int) {
+        if (!running) return
         val now = System.nanoTime()
         if (started) {
             packetsReceived.incrementAndGet()
@@ -2025,6 +2064,7 @@ private class AudioRenderer(
 
     private fun run() {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) }
+        var failed = false
         try {
             runCatching { report("Audio: starting api=${Build.VERSION.SDK_INT} " +
                 "audioType=${format.audioType} codec=${format.codec} rate=${format.sampleRate} channels=${format.channels} " +
@@ -2058,9 +2098,10 @@ private class AudioRenderer(
                 logStatsIfDue()
             }
         } catch (_: InterruptedException) {
-            // Worker shut down.
+            failed = running
         } catch (error: Exception) {
             if (running) {
+                failed = true
                 Log.e(TAG, "audio renderer worker failed", error)
                 reportFailure(error)
             }
@@ -2069,9 +2110,15 @@ private class AudioRenderer(
             if (running) reportFailure(error)
             throw error
         } finally {
+            running = false
+            queue.clear()
             runCatching { reportMediaStart(force = true) }
             runCatching { logStatsIfDue(force = true) }
-            release()
+            try {
+                release()
+            } finally {
+                if (failed) failedAtNanos = System.nanoTime()
+            }
         }
     }
 
@@ -2130,7 +2177,7 @@ private class AudioRenderer(
             runCatching { report("Audio: track unavailable api=${Build.VERSION.SDK_INT} stage=$diagnosticStage " +
                 "audioType=${format.audioType} codec=${format.codec} rate=${format.sampleRate} " +
                 "channels=${format.channels} minBufferResult=$minBuffer") }
-            return
+            error("AudioTrack buffer size unavailable: $minBuffer")
         }
         val selection = mappedSelection()
         mappedChannel = selection.channel
@@ -2178,6 +2225,10 @@ private class AudioRenderer(
                 },
             )
         }
+        check(built.state == AudioTrack.STATE_INITIALIZED) {
+            runCatching { built.release() }
+            "AudioTrack was not initialized"
+        }
         track = built
         if (mappedChannel == AudioChannel.PHONE) {
             val listener = AudioRouting.OnRoutingChangedListener { routing -> checkCallRoute(routing.routedDevice) }
@@ -2204,11 +2255,11 @@ private class AudioRenderer(
                 "usage=${trackAttributes?.usage} contentType=${trackAttributes?.contentType} " +
                 "attributesSource=${if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "track" else "configured"}"
         }.getOrDefault("api=${Build.VERSION.SDK_INT} trackMetadata=unavailable")
-        report("Audio: ready audioType=${format.audioType} codec=${format.codec} " +
+        runCatching { report("Audio: ready audioType=${format.audioType} codec=${format.codec} " +
             "rate=${format.sampleRate} channels=${format.channels} " +
             "route=$routeLabel " +
             "bufferMs=${capacityBytes * 1000L / bytesPerSecond} startMs=${startThresholdBytes * 1000L / bytesPerSecond} " +
-            trackMetadata)
+            trackMetadata) }
         Log.i(
             TAG,
             "audio track prepared type=${format.payloadType} audioType=${format.audioType} " +

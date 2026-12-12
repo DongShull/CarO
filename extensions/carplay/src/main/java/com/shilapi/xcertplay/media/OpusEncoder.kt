@@ -21,13 +21,18 @@ internal class OpusEncoder(bitrate: Int) : MicrophoneOpusEncoder {
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MAX_INPUT_BYTES)
         }
         MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS).also {
-            it.configure(
-                format,
-                null,
-                null,
-                MediaCodec.CONFIGURE_FLAG_ENCODE,
-            )
-            it.start()
+            try {
+                it.configure(
+                    format,
+                    null,
+                    null,
+                    MediaCodec.CONFIGURE_FLAG_ENCODE,
+                )
+                it.start()
+            } catch (error: Exception) {
+                runCatching { it.release() }
+                throw error
+            }
             Log.i(TAG, "Opus microphone encoder started bitrate=$bitrate")
         }
     } catch (error: Exception) {
@@ -36,7 +41,7 @@ internal class OpusEncoder(bitrate: Int) : MicrophoneOpusEncoder {
     }
     private val bufferInfo = MediaCodec.BufferInfo()
     private var presentationTimeUs = 0L
-    private var closed = false
+    @Volatile private var closed = false
     private var outputPackets = 0
 
     override val available: Boolean get() = codec != null && !closed
@@ -44,15 +49,22 @@ internal class OpusEncoder(bitrate: Int) : MicrophoneOpusEncoder {
     /**
      * Queues one 20 ms PCM frame and returns all Opus access units made available by the codec.
      */
+    @Synchronized
     override fun encode(pcm: ByteArray): List<ByteArray> {
         val codec = codec ?: return emptyList()
         if (closed) return emptyList()
-        val inputIndex = try {
-            codec.dequeueInputBuffer(INPUT_TIMEOUT_US)
+        return try {
+            queueInput(codec, pcm)
+            drain(codec)
         } catch (error: Exception) {
-            Log.w(TAG, "Opus microphone input dequeue failed", error)
-            return emptyList()
+            close()
+            Log.w(TAG, "Opus microphone encoder failed", error)
+            emptyList()
         }
+    }
+
+    private fun queueInput(codec: MediaCodec, pcm: ByteArray) {
+        val inputIndex = codec.dequeueInputBuffer(INPUT_TIMEOUT_US)
         if (inputIndex >= 0) {
             val input = codec.getInputBuffer(inputIndex)
             if (input == null || pcm.size > input.remaining()) {
@@ -70,50 +82,44 @@ internal class OpusEncoder(bitrate: Int) : MicrophoneOpusEncoder {
                 presentationTimeUs += INPUT_DURATION_US
             }
         }
-        return drain()
     }
 
-    private fun drain(): List<ByteArray> {
-        val codec = codec ?: return emptyList()
+    private fun drain(codec: MediaCodec): List<ByteArray> {
         val output = ArrayList<ByteArray>()
         while (!closed) {
-            val index = try {
-                codec.dequeueOutputBuffer(bufferInfo, 0)
-            } catch (error: Exception) {
-                Log.w(TAG, "Opus microphone output dequeue failed", error)
-                return output
-            }
+            val index = codec.dequeueOutputBuffer(bufferInfo, 0)
             when {
                 index == MediaCodec.INFO_TRY_AGAIN_LATER -> return output
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> continue
                 index >= 0 -> {
-                    if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                        codec.releaseOutputBuffer(index, false)
-                        continue
-                    }
-                    val buffer = codec.getOutputBuffer(index)
-                    if (buffer != null && bufferInfo.size > 0) {
-                        val bytes = ByteArray(bufferInfo.size)
-                        buffer.position(bufferInfo.offset)
-                        buffer.limit(bufferInfo.offset + bufferInfo.size)
-                        buffer.get(bytes)
-                        output.add(bytes)
-                        outputPackets++
-                        if (outputPackets <= FIRST_PACKET_LOG_COUNT) {
-                            Log.i(
-                                TAG,
-                                "Opus microphone packet=$outputPackets bytes=${bytes.size} " +
-                                    "head=${bytes.copyOf(minOf(bytes.size, 16)).toHexString()}",
-                            )
+                    try {
+                        if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) continue
+                        val buffer = codec.getOutputBuffer(index)
+                        if (buffer != null && bufferInfo.size > 0) {
+                            val bytes = ByteArray(bufferInfo.size)
+                            buffer.position(bufferInfo.offset)
+                            buffer.limit(bufferInfo.offset + bufferInfo.size)
+                            buffer.get(bytes)
+                            output.add(bytes)
+                            outputPackets++
+                            if (outputPackets <= FIRST_PACKET_LOG_COUNT) {
+                                Log.i(
+                                    TAG,
+                                    "Opus microphone packet=$outputPackets bytes=${bytes.size} " +
+                                        "head=${bytes.copyOf(minOf(bytes.size, 16)).toHexString()}",
+                                )
+                            }
                         }
+                    } finally {
+                        codec.releaseOutputBuffer(index, false)
                     }
-                    codec.releaseOutputBuffer(index, false)
                 }
             }
         }
         return output
     }
 
+    @Synchronized
     override fun close() {
         if (closed) return
         closed = true

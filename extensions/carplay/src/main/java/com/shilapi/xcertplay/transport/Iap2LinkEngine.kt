@@ -403,7 +403,7 @@ class Iap2LinkEngine(
         }
         if (!rearmed) receiveAcknowledgementDeadlineMillis = null
 
-        while (sequenceDistance(sentSequence, lastSentAcknowledged) < peerSynchronization.maxOutgoing) {
+        while (hasSendWindow()) {
             val packet = queued.pollFirst() ?: break
             sendPacket(packet, nowMillis)
             setWritable(true)
@@ -474,10 +474,13 @@ class Iap2LinkEngine(
         }
     }
 
+    private fun hasSendWindow(): Boolean {
+        val acknowledged = lastSentAcknowledged ?: return unacknowledged.isEmpty()
+        return sequenceDistance(sentSequence, acknowledged) < peerSynchronization.maxOutgoing
+    }
+
     private fun sendPacket(packet: Packet, nowMillis: Long) {
-        if (state != State.NORMAL ||
-            sequenceDistance(sentSequence, lastSentAcknowledged) > peerSynchronization.maxOutgoing
-        ) {
+        if (state != State.NORMAL || !hasSendWindow()) {
             if (queued.size >= config.maximumQueuedPackets) {
                 die("iAP2 outbound queue limit exceeded")
             } else {

@@ -14,6 +14,7 @@ import com.shilapi.xcertplay.airplay.MicrophoneConfig
 import com.shilapi.xcertplay.airplay.MicrophoneCounters
 import com.shilapi.xcertplay.airplay.MicrophonePacketizer
 import java.io.Closeable
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -340,6 +341,7 @@ internal class MicrophoneUplink(
         val frame = ByteArray(config.frameBytes)
         val readBuffer = ByteArray(maxOf(frame.size, MIN_READ_BYTES))
         val counters = MicrophoneCounters()
+        val sendFailures = MicrophoneSendFailures()
         var current = initial
         val routeInfo = { current.routedDeviceType() }
         val silence = audioManager?.let { manager -> { silenceDetail(manager, current.audioSessionId) } }
@@ -446,7 +448,7 @@ internal class MicrophoneUplink(
                             }
                         }
                         stats.level(frame)
-                        sendFrame(socket, counters, frame)
+                        sendFrame(socket, counters, frame, sendFailures)
                         filled = 0
                     }
                 }
@@ -701,7 +703,12 @@ internal class MicrophoneUplink(
         false
     }
 
-    private fun sendFrame(socket: DatagramSocket, counters: MicrophoneCounters, frame: ByteArray) {
+    private fun sendFrame(
+        socket: DatagramSocket,
+        counters: MicrophoneCounters,
+        frame: ByteArray,
+        sendFailures: MicrophoneSendFailures,
+    ) {
         val bodies = if (config.codec == AudioCodecKind.OPUS) {
             opusEncoder?.encode(frame).orEmpty()
         } else {
@@ -714,6 +721,7 @@ internal class MicrophoneUplink(
                 counters = counters,
                 body = body,
                 samples = config.rtpSamplesPerPacket,
+                sendFailures = sendFailures,
             )
         }
     }
@@ -723,6 +731,7 @@ internal class MicrophoneUplink(
         counters: MicrophoneCounters,
         body: ByteArray,
         samples: Int,
+        sendFailures: MicrophoneSendFailures,
     ) {
         val packet = MicrophonePacketizer.sealPacket(
             key = config.key,
@@ -733,10 +742,11 @@ internal class MicrophoneUplink(
         )
         try {
             socket.send(DatagramPacket(packet, packet.size, config.host, config.port))
+            sendFailures.sent()
             stats.sent()
-        } catch (error: Exception) {
+        } catch (error: IOException) {
             stats.sendFailed()
-            if (running.get()) throw error
+            if (running.get() && sendFailures.failed(System.nanoTime())) throw error
         }
     }
 
@@ -963,4 +973,18 @@ private class PlatformMicrophoneRecorder(private val record: AudioRecord) : Micr
             record.getTimestamp(into, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS
 
     override fun release() = record.release()
+}
+
+
+internal class MicrophoneSendFailures {
+    private var firstFailureNs: Long? = null
+
+    fun sent() {
+        firstFailureNs = null
+    }
+
+    fun failed(nowNs: Long): Boolean {
+        val start = firstFailureNs ?: nowNs.also { firstFailureNs = it }
+        return nowNs - start >= 5_000_000_000L
+    }
 }

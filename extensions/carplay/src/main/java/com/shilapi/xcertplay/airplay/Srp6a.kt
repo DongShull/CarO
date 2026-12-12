@@ -1,7 +1,9 @@
 package com.shilapi.xcertplay.airplay
 
 import java.math.BigInteger
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * SRP-6a server (RFC 5054 3072-bit group, SHA-512), the AirPlay pair-setup variant.
@@ -60,7 +62,8 @@ object Srp6a {
             "7602733EC86A64521F2B18177B200CBBE117577A615D6C770988C0BAD946E208" +
             "E24FA074E5AB3143DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF"
 
-    private const val N_BYTES = 384
+    internal const val N_BYTES = 384
+    internal const val PROOF_BYTES = 64
     private val COLON = byteArrayOf(':'.code.toByte())
 }
 
@@ -77,9 +80,15 @@ class Srp6aSession internal constructor(
     private val verifier: BigInteger,
     private val privateExponent: BigInteger,
 ) {
+    private val verified = AtomicBoolean(false)
+
     val publicKey: ByteArray get() = Srp6a.pad(publicKeyB)
 
     fun verify(publicKeyA: ByteArray, clientProof: ByteArray): Srp6aResult {
+        if (!verified.compareAndSet(false, true)) return Srp6aResult(false)
+        if (publicKeyA.size != Srp6a.N_BYTES || clientProof.size != Srp6a.PROOF_BYTES) {
+            return Srp6aResult(false)
+        }
         val a = Srp6a.toBigInt(publicKeyA)
         val n = Srp6a.modulus()
         if (a.mod(n).signum() == 0) return Srp6aResult(false)
@@ -102,7 +111,7 @@ class Srp6aSession internal constructor(
             Srp6a.pad(publicKeyB),
             sessionKey,
         )
-        if (!expected.contentEquals(clientProof)) return Srp6aResult(false)
+        if (!MessageDigest.isEqual(expected, clientProof)) return Srp6aResult(false)
 
         val serverProof = AirPlayCrypto.sha512(Srp6a.pad(a), clientProof, sessionKey)
         return Srp6aResult(true, sessionKey, serverProof)

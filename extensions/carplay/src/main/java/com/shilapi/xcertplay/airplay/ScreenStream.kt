@@ -45,6 +45,7 @@ class ScreenStream(
     private var socket: Socket? = null
     private var thread: Thread? = null
     @Volatile private var listener: Listener = object : Listener {}
+    internal var acceptTimeoutMillis: Long = DEFAULT_ACCEPT_TIMEOUT_MS
 
     fun listen(listener: Listener): Int {
         this.listener = listener
@@ -65,16 +66,29 @@ class ScreenStream(
 
     private fun accept(bound: ServerSocket) {
         try {
-            val accepted = bound.acceptFrom(expectedPeer) { onDiagnostic("Video: rejected sender outside the control session") }
+            val accepted = bound.acceptFrom(
+                expectedPeer,
+                timeoutMillis = acceptTimeoutMillis,
+                isCancelled = closed::get,
+            ) { onDiagnostic("Video: rejected sender outside the control session") }
+            safeClose(bound)
+            if (server === bound) server = null
+            if (closed.get()) {
+                safeClose(accepted)
+                return
+            }
             socket = accepted
             run(accepted)
         } catch (error: Exception) {
+            safeClose(bound)
+            if (server === bound) server = null
             if (!closed.get()) listener.onClosed(error)
         }
     }
 
     private fun run(sock: Socket) {
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
+        runCatching { com.shilapi.xcertplay.network.TcpLiveness.configure(sock, onDiagnostic) }
         runCatching {
             sock.receiveBufferSize = 1024 * 1024
             sock.tcpNoDelay = true

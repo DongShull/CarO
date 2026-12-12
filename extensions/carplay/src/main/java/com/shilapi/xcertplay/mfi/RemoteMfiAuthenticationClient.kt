@@ -287,22 +287,112 @@ class RemoteMfiAuthenticationClient(
          * Decides from the text alone and never resolves a name. A single-label or .local name is trusted by its
          * text, so a search domain or hosts entry can still point it at a public address.
          * A dotted quad with a leading zero is not a literal: libc may read 010 as octal.
-         * A single label needs a letter and must not look like hex, so 134744072 and 0x08080808 are refused.
+         * A single label needs a letter, must not look like hex, and must not contain ':' (so unbracketed IPv6
+         * literals returned by URL.getHost() can never bypass the private-network check).
          */
         internal fun isPrivateNetworkHost(host: String?): Boolean {
             if (host == null) return false
-            val literal = host.startsWith("[") || IPV4_LITERAL.matches(host)
-            if (!literal) {
-                val singleLabel = '.' !in host && host.any { it.isLetter() } && !host.startsWith("0x")
-                return host == "localhost" || singleLabel || host.endsWith(".local")
+            val normalized = host.lowercase()
+            if (normalized.isEmpty()) return false
+            if (normalized.startsWith("[") || normalized.endsWith("]") || ':' in normalized) {
+                val bytes = parseIpv6Literal(normalized) ?: return false
+                val address = runCatching { java.net.InetAddress.getByAddress(bytes) }.getOrNull() ?: return false
+                return isPrivateAddress(address)
             }
-            val address = runCatching { java.net.InetAddress.getByName(host) }.getOrNull() ?: return false
+            if (IPV4_LITERAL.matches(normalized)) {
+                val bytes = parseIpv4Literal(normalized) ?: return false
+                val address = runCatching { java.net.InetAddress.getByAddress(bytes) }.getOrNull() ?: return false
+                return isPrivateAddress(address)
+            }
+            val singleLabel = '.' !in normalized && ':' !in normalized &&
+                normalized.any { it.isLetter() } && !normalized.startsWith("0x")
+            return normalized == "localhost" || singleLabel || normalized.endsWith(".local")
+        }
+
+        private fun isPrivateAddress(address: java.net.InetAddress): Boolean {
             val bytes = address.address
             val carrierGradeNat = bytes.size == 4 &&
                 (bytes[0].toInt() and 0xff) == 100 && (bytes[1].toInt() and 0xc0) == 0x40
             val uniqueLocalV6 = bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc
             return address.isLoopbackAddress || address.isSiteLocalAddress ||
                 address.isLinkLocalAddress || carrierGradeNat || uniqueLocalV6
+        }
+
+        private fun parseIpv4Literal(text: String): ByteArray? {
+            if (!IPV4_LITERAL.matches(text)) return null
+            val parts = text.split('.')
+            if (parts.size != 4) return null
+            val bytes = ByteArray(4)
+            for (index in 0 until 4) {
+                val octet = parts[index].toIntOrNull() ?: return null
+                if (octet !in 0..255) return null
+                bytes[index] = octet.toByte()
+            }
+            return bytes
+        }
+
+        private fun parseIpv6Literal(text: String): ByteArray? {
+            val unwrapped = when {
+                text.startsWith("[") -> {
+                    if (!text.endsWith("]")) return null
+                    text.substring(1, text.length - 1)
+                }
+                text.endsWith("]") -> return null
+                else -> text
+            }
+            val percent = unwrapped.indexOf('%')
+            val ip = if (percent >= 0) {
+                val zone = unwrapped.substring(percent + 1)
+                if (zone.isEmpty() || zone.any { it.isWhitespace() }) return null
+                unwrapped.substring(0, percent)
+            } else {
+                unwrapped
+            }
+            if (':' !in ip) return null
+            val doubleColon = ip.indexOf("::")
+            val groups: List<Int> = if (doubleColon >= 0) {
+                if (ip.indexOf("::", doubleColon + 2) >= 0) return null
+                val left = parseIpv6Groups(ip.substring(0, doubleColon), allowTrailingIpv4 = false) ?: return null
+                val right = parseIpv6Groups(ip.substring(doubleColon + 2), allowTrailingIpv4 = true) ?: return null
+                val missing = 8 - left.size - right.size
+                if (missing <= 0) return null
+                ArrayList<Int>(8).apply {
+                    addAll(left)
+                    repeat(missing) { add(0) }
+                    addAll(right)
+                }
+            } else {
+                val parsed = parseIpv6Groups(ip, allowTrailingIpv4 = true) ?: return null
+                if (parsed.size != 8) return null
+                parsed
+            }
+            val bytes = ByteArray(16)
+            for (index in 0 until 8) {
+                val group = groups[index]
+                bytes[index * 2] = ((group ushr 8) and 0xff).toByte()
+                bytes[index * 2 + 1] = (group and 0xff).toByte()
+            }
+            return bytes
+        }
+
+        private fun parseIpv6Groups(part: String, allowTrailingIpv4: Boolean): List<Int>? {
+            if (part.isEmpty()) return emptyList()
+            val tokens = part.split(':')
+            val groups = ArrayList<Int>(tokens.size + 1)
+            for (index in tokens.indices) {
+                val token = tokens[index]
+                if (token.isEmpty()) return null
+                if ('.' in token) {
+                    if (!allowTrailingIpv4 || index != tokens.lastIndex) return null
+                    val v4 = parseIpv4Literal(token) ?: return null
+                    groups.add(((v4[0].toInt() and 0xff) shl 8) or (v4[1].toInt() and 0xff))
+                    groups.add(((v4[2].toInt() and 0xff) shl 8) or (v4[3].toInt() and 0xff))
+                } else {
+                    if (token.length !in 1..4 || token.any { it !in '0'..'9' && it !in 'a'..'f' }) return null
+                    groups.add(token.toInt(16))
+                }
+            }
+            return groups
         }
 
         private const val CERTIFICATE_PATH = "/mfi/certificate"

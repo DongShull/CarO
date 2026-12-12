@@ -23,7 +23,6 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
-import java.net.Socket
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -282,15 +281,26 @@ class CarPlayVpnService : VpnService() {
         generation: Int,
         server: ServerSocket,
     ) {
-        try {
-            while (active.get()) {
-                val socket: Socket = server.accept()
+        while (active.get()) {
+            val socket = try {
+                server.accept()
+            } catch (error: IOException) {
+                val listener = synchronized(this) {
+                    attachment?.listener?.takeIf {
+                        active.get() && !server.isClosed && generation == attachGeneration
+                    }
+                }
+                listener?.let { onTransportError(generation, it, error) }
+                return
+            }
+            var session: AirPlaySession? = null
+            try {
                 val acceptedAtNanos = System.nanoTime()
                 Log.i(TAG, "airplay connection accepted from ${socket.remoteSocketAddress}")
                 socket.tcpNoDelay = true
                 socket.keepAlive = true
                 socket.setSoLinger(true, 0)
-                val session = synchronized(this) {
+                session = synchronized(this) {
                     if (!active.get() || generation != attachGeneration ||
                         (serverSocket !== server && additionalServers.none { it === server })) {
                         socket.close()
@@ -300,6 +310,11 @@ class CarPlayVpnService : VpnService() {
                     if (current == null) {
                         socket.close()
                         return
+                    }
+                    // All listener threads admit sessions under this service's monitor.
+                    if (synchronized(sessionsLock) { sessions.size >= MAX_SESSIONS }) {
+                        runCatching { socket.close() }
+                        return@synchronized null
                     }
                     val internalPeer = isInternalAirPlayPeer(socket.inetAddress, socket.localAddress)
                     current.listenerIdentity?.let { owner ->
@@ -341,11 +356,14 @@ class CarPlayVpnService : VpnService() {
                         media = current.media,
                     ).also(::addSession)
                 }
-                session.start()
-            }
-        } catch (error: IOException) {
-            if (active.get()) {
-                attachment?.listener?.let { onTransportError(generation, it, error) }
+                session?.start()
+            } catch (error: Exception) {
+                runCatching { socket.close() }
+                session?.let {
+                    runCatching { it.close() }
+                    removeSession(it)
+                }
+                Log.w(TAG, "AirPlay connection setup failed", error)
             }
         }
     }
@@ -415,6 +433,7 @@ class CarPlayVpnService : VpnService() {
     }
 
     companion object {
+        private const val MAX_SESSIONS = 4
         private const val TAG = "xcertplay-usb"
         private const val LINK_PREFIX = 64
         private const val LINK_LOCAL_ROUTE = "fe80::"

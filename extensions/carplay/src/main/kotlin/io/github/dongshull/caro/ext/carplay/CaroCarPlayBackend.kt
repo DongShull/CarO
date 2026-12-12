@@ -60,10 +60,12 @@ import io.github.dongshull.caro.projection.api.ProjectionTransport
 import io.github.dongshull.caro.projection.api.ProjectionViewState
 import io.github.dongshull.caro.projection.api.ProjectionWifiBand
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * CarO 可拔插 CarPlay 后端：
@@ -432,33 +434,48 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
             return
         }
 
-        synchronized(lock) {
+        val startGen = synchronized(lock) {
             cancelRetryLocked()
             cancelPresenceGateLocked()
             consecutiveRetries = 0
+            generation.incrementAndGet()
         }
         val mode = prefs.modeId
-        val wireless = mode != CarPlayPreferences.MODE_WIRED_USB
-        if (wireless) {
-            val gateDecision = evaluateWirelessPresenceGate()
-            if (gateDecision is WirelessPresenceGatePolicy.Decision.WaitForIphone) {
-                enterWirelessPresenceWait(gateDecision.statusDetail)
-                return
-            } else if (gateDecision is WirelessPresenceGatePolicy.Decision.ProceedImmediately) {
-                Log.i(TAG, "无线 CarPlay 触发门控放行：${gateDecision.reason}")
+        if (mode == CarPlayPreferences.MODE_WIRED_USB) {
+            launchNewGeneration(detail = "正在初始化 CarPlay…", expectedGen = startGen)
+            return
+        }
+        // 在等待蓝牙结果时也要让宿主能停止本轮启动或切换协议。
+        updateStateIfGen(startGen) { cur ->
+            if (cur.isActive) cur else cur.copy(
+                phase = ProjectionPhase.PREPARING,
+                statusDetail = "正在检查 iPhone 蓝牙连接…",
+                errorMessage = null,
+            )
+        }
+        // ServiceListener 由主线程回调，等待 profile 代理必须在后台执行。
+        controlWorker.execute {
+            if (generation.get() != startGen || !prefs.enabled) return@execute
+            when (val decision = evaluateWirelessPresenceGate()) {
+                is WirelessPresenceGatePolicy.Decision.WaitForIphone -> {
+                    enterWirelessPresenceWait(decision.statusDetail, expectedGen = startGen)
+                }
+                is WirelessPresenceGatePolicy.Decision.ProceedImmediately -> {
+                    Log.i(TAG, "无线 CarPlay 触发门控放行：${decision.reason}")
+                    launchNewGeneration(detail = "正在初始化 CarPlay…", expectedGen = startGen)
+                }
             }
         }
-        launchNewGeneration(detail = "正在初始化 CarPlay…")
     }
 
-    private fun enterWirelessPresenceWait(detail: String, expectedGen: Int? = null) {
+    private fun enterWirelessPresenceWait(detail: String, expectedGen: Int) {
         val waitGen = synchronized(lock) {
-            if (expectedGen != null && generation.get() != expectedGen) return
+            if (generation.get() != expectedGen || !prefs.enabled) return
             cancelRetryLocked()
             cancelPresenceGateLocked()
             generation.incrementAndGet()
         }
-        teardownControllerOnly()
+        teardownControllerOnly(waitGen)
         Log.i(TAG, "无线 CarPlay 进入 iPhone 蓝牙在场门控等待（不空跑热点、不消耗退避次数）：$detail")
         updateStateIfGen(waitGen) { cur ->
             cur.copy(
@@ -473,17 +490,7 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action != BluetoothDevice.ACTION_ACL_CONNECTED) return
-                if (generation.get() != waitGen || !prefs.enabled) return
-                val decision = evaluateWirelessPresenceGate()
-                if (decision is WirelessPresenceGatePolicy.Decision.ProceedImmediately) {
-                    Log.i(TAG, "门控期间检测到 iPhone 蓝牙连上，立即放行连接：${decision.reason}")
-                    synchronized(lock) {
-                        if (generation.get() != waitGen) return
-                        cancelPresenceGateLocked()
-                        consecutiveRetries = 0
-                    }
-                    launchNewGeneration(detail = "检测到 iPhone 蓝牙已连接，正在发起 CarPlay…")
-                }
+                controlWorker.execute { checkWirelessPresenceWhileWaiting(waitGen) }
             }
         }
         synchronized(lock) {
@@ -498,23 +505,25 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 presenceReceiver = receiver
             }
             presencePollTask = retryScheduler.scheduleWithFixedDelay(
-                {
-                    if (generation.get() != waitGen || !prefs.enabled) return@scheduleWithFixedDelay
-                    val decision = evaluateWirelessPresenceGate()
-                    if (decision is WirelessPresenceGatePolicy.Decision.ProceedImmediately) {
-                        Log.i(TAG, "在场门控巡检检测到 iPhone 蓝牙就绪，立即连接：${decision.reason}")
-                        synchronized(lock) {
-                            if (generation.get() != waitGen) return@scheduleWithFixedDelay
-                            cancelPresenceGateLocked()
-                            consecutiveRetries = 0
-                        }
-                        launchNewGeneration(detail = "检测到 iPhone 蓝牙已连接，正在发起 CarPlay…")
-                    }
-                },
+                { checkWirelessPresenceWhileWaiting(waitGen) },
                 PRESENCE_POLL_MS,
                 PRESENCE_POLL_MS,
                 TimeUnit.MILLISECONDS,
             )
+        }
+    }
+
+    private fun checkWirelessPresenceWhileWaiting(waitGen: Int) {
+        if (generation.get() != waitGen || !prefs.enabled) return
+        val decision = evaluateWirelessPresenceGate()
+        if (decision is WirelessPresenceGatePolicy.Decision.ProceedImmediately) {
+            synchronized(lock) {
+                if (generation.get() != waitGen || !prefs.enabled) return
+                cancelPresenceGateLocked()
+                consecutiveRetries = 0
+            }
+            Log.i(TAG, "检测到 iPhone 蓝牙就绪，立即放行连接：${decision.reason}")
+            launchNewGeneration(detail = "检测到 iPhone 蓝牙已连接，正在发起 CarPlay…", expectedGen = waitGen)
         }
     }
 
@@ -599,19 +608,20 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
 
     @SuppressLint("MissingPermission")
     private fun queryConnectedSinkMacsFast(adapter: BluetoothAdapter): Set<String> {
-        val result = java.util.Collections.synchronizedSet(HashSet<String>())
+        val result = HashSet<String>()
         for (profile in intArrayOf(PROFILE_A2DP_SINK, PROFILE_HEADSET_CLIENT)) {
             val stateConnected = runCatching {
                 adapter.getProfileConnectionState(profile) == BluetoothProfile.STATE_CONNECTED
             }.getOrDefault(false)
             if (!stateConnected) continue
-            val latch = java.util.concurrent.CountDownLatch(1)
+            val latch = CountDownLatch(1)
+            val profileMacs = AtomicReference<List<String>>(emptyList())
             val listener = object : BluetoothProfile.ServiceListener {
                 override fun onServiceConnected(profileId: Int, proxy: BluetoothProfile) {
                     try {
-                        proxy.connectedDevices.orEmpty().forEach { d ->
-                            runCatching { d.address }.getOrNull()?.uppercase(Locale.US)?.let { result += it }
-                        }
+                        profileMacs.set(proxy.connectedDevices.orEmpty().mapNotNull { device ->
+                            runCatching { device.address }.getOrNull()?.uppercase(Locale.US)
+                        })
                     } catch (_: Throwable) {
                     } finally {
                         runCatching { adapter.closeProfileProxy(profileId, proxy) }
@@ -624,7 +634,12 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 }
             }
             if (runCatching { adapter.getProfileProxy(appContext, listener, profile) }.getOrDefault(false)) {
-                runCatching { latch.await(800L, TimeUnit.MILLISECONDS) }
+                try {
+                    if (latch.await(800L, TimeUnit.MILLISECONDS)) result.addAll(profileMacs.get())
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
             }
         }
         return result
@@ -647,8 +662,11 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         }
     }
 
-    private fun launchNewGeneration(detail: String) {
-        val gen = synchronized(lock) { generation.incrementAndGet() }
+    private fun launchNewGeneration(detail: String, expectedGen: Int) {
+        val gen = synchronized(lock) {
+            if (generation.get() != expectedGen || !prefs.enabled) return
+            generation.incrementAndGet()
+        }
         teardownAndTransition(
             nextPhase = ProjectionPhase.PREPARING,
             detail = detail,
@@ -886,7 +904,8 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                     val lastedMs: Long
                     synchronized(lock) {
                         if (generation.get() != gen) return
-                        if (activeSession === session) activeSession = null
+                        if (activeSession != null && activeSession !== session) return
+                        activeSession = null
                         lastedMs = if (sessionStartedElapsedMs > 0L) {
                             SystemClock.elapsedRealtime() - sessionStartedElapsedMs
                         } else {
@@ -953,7 +972,13 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 pairings = pairings,
                 listener = sessionListener,
                 media = mediaEngine,
-                reportStatus = { status -> onControllerStatus(gen, status, videoW, videoH, wireless) },
+                reportStatus = { status ->
+                    if (wireless && status is CarPlayStatus.Failed) {
+                        controlWorker.execute { onControllerStatus(gen, status, videoW, videoH, wireless) }
+                    } else {
+                        onControllerStatus(gen, status, videoW, videoH, wireless)
+                    }
+                },
                 loadPairRecord = { key -> CarPlayStorage.loadLockdownRecord(appContext, key) },
                 loadNewestPairRecord = { CarPlayStorage.loadNewestLockdownRecord(appContext) },
                 savePairRecord = { record -> CarPlayStorage.saveLockdownRecord(appContext, record) },
@@ -961,24 +986,20 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 locationProvider = locationProvider,
             )
 
-            val surfaceAttachedDuringStart: Surface?
+            val startupSurfaceDetach: AndroidMediaSink.SurfaceDetach?
             synchronized(lock) {
                 if (generation.get() != gen) {
                     runCatching { nextController.close() }
                     runCatching { sink.close() }
                     return
                 }
+                val latestSurface = attachedSurface
+                // 在发布 sink 前对账，避免随后的 attachSurface 被启动时的快照覆盖。
+                startupSurfaceDetach = reconcileStartupSurface(sink, initialSurface, latestSurface)
                 mediaSink = sink
                 controller = nextController
-                surfaceAttachedDuringStart = attachedSurface
             }
-            // 若在 startSerialized 创建 sink 期间主线程调用了 attachSurface，补绑定最新 Surface，彻底杜绝竞态黑屏。
-            if (surfaceAttachedDuringStart != null && surfaceAttachedDuringStart !== initialSurface) {
-                runCatching {
-                    sink.setSurface(MAIN_SCREEN_TYPE, surfaceAttachedDuringStart)
-                    sink.refreshPicture(MAIN_SCREEN_TYPE)
-                }
-            }
+            startupSurfaceDetach?.await()
             nextController.start()
             Log.i(
                 TAG,
@@ -1189,11 +1210,11 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
             Log.i(TAG, "安排无线 CarPlay 第 ${retryIndex + 1} 次自动重连（${sec}s 后）：$reason")
             retryTask = retryScheduler.schedule({
                 if (generation.get() != retryGen || !prefs.enabled) return@schedule
-                launchNewGeneration("正在自动重连 CarPlay（第 ${retryIndex + 1} 次）…")
+                launchNewGeneration("正在自动重连 CarPlay（第 ${retryIndex + 1} 次）…", expectedGen = retryGen)
             }, delayMs, TimeUnit.MILLISECONDS)
         }
         val sec = (delayMs / 1000L).coerceAtLeast(1L)
-        teardownControllerOnly()
+        teardownControllerOnly(retryGen)
         updateStateIfGen(retryGen) { cur ->
             cur.copy(
                 phase = ProjectionPhase.WAITING,
@@ -1211,10 +1232,11 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         retryTask = null
     }
 
-    private fun teardownControllerOnly() {
+    private fun teardownControllerOnly(expectedGen: Int) {
         val oldController: CarPlayController?
         val oldSink: AndroidMediaSink?
         synchronized(lock) {
+            if (generation.get() != expectedGen) return
             activeSession = null
             sessionActive = false
             sessionStartedElapsedMs = 0L
@@ -1431,7 +1453,6 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         private const val TOGGLE_AUTO_APPEARANCE = "auto_appearance"
         private const val TOGGLE_BYD_NAV_OUTPUT = "byd_nav_output"
         private const val TOGGLE_BYD_CLUSTER_SONG = "byd_cluster_song"
-        private const val MAIN_SCREEN_TYPE = 110
         private const val DEFAULT_WIDTH = 1280
         private const val DEFAULT_HEIGHT = 720
         private const val PRESENCE_POLL_MS = 3_000L
@@ -1467,4 +1488,19 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
             logProfile = LOG_PROFILE,
         )
     }
+}
+
+internal const val MAIN_SCREEN_TYPE = 110
+
+internal fun reconcileStartupSurface(
+    sink: AndroidMediaSink,
+    initialSurface: Surface?,
+    attachedSurface: Surface?,
+): AndroidMediaSink.SurfaceDetach? {
+    if (attachedSurface === initialSurface) return null
+    if (attachedSurface != null) {
+        sink.setSurface(MAIN_SCREEN_TYPE, attachedSurface)
+        return null
+    }
+    return initialSurface?.let { sink.beginSurfaceDetach(it, parkMain = true) }
 }
