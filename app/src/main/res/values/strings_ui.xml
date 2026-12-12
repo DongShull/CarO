@@ -386,6 +386,7 @@
     <string name="home_reconnect">自动回连</string>
     <string name="home_reconnect_ready">自动回连就绪</string>
     <string name="home_reconnect_off">自动回连关闭</string>
+    <string name="home_quality">画质档位</string>
     <string name="home_current_notices">连接提示</string>
     <string name="hw_caro_title">车机信息</string>
     <string name="hw_caro_memory">内存（可用 / 总量）</string>

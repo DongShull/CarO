@@ -957,10 +957,13 @@ internal fun HomeBanners(
     bootEnabled: Boolean,
     actions: WirelessActions,
     modifier: Modifier,
+    showNoticeText: Boolean = true,
 ) {
     if (wired.phase != Phase.IDLE || wireless.phase != WirelessPhase.IDLE) return
-    val wiredNotice = wired.notice?.let { noticeText(it) }
-    val wirelessNotice = wireless.notice?.takeUnless { wiredOnly || it == WirelessNotice.WiredOnly }?.let { wirelessNoticeText(it) }
+    val wiredNotice = if (showNoticeText) wired.notice?.let { noticeText(it) } else null
+    val wirelessNotice = if (showNoticeText) {
+        wireless.notice?.takeUnless { wiredOnly || it == WirelessNotice.WiredOnly }?.let { wirelessNoticeText(it) }
+    } else null
     // 缺身份参数由上面的身份提示卡片说，不重复。
     val hold = wireless.autoHold?.takeIf { !wiredOnly && it.needsAction() && it != AutoHold.IDENTITY_MISSING }
     val holdText = hold?.let { wirelessAutoHoldText(it) }
@@ -1005,7 +1008,7 @@ internal fun HomeBanners(
                 AutoHold.PERMISSIONS_MISSING -> stringResource(R.string.wireless_action_grant) to actions.onStart
                 else -> null to null
             }
-            WarnBanner(holdText, action = label, onAction = onAction)
+            if (showNoticeText || label != null) WarnBanner(holdText, action = label, onAction = onAction)
         }
     }
 }

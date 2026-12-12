@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -46,6 +46,7 @@ import io.github.dongshull.caro.connection.ConnectionUiState
 import io.github.dongshull.caro.device.DeviceProfile
 import io.github.dongshull.caro.device.LocalDeviceProfile
 import io.github.dongshull.caro.platform.device.PerformanceTier
+import io.github.dongshull.caro.projection.api.ProjectionViewState
 import io.github.dongshull.caro.wireless.WirelessUiState
 import io.github.dongshull.caro.settings.AudioPreferences
 
@@ -72,6 +73,7 @@ internal fun CockpitControlDock(
     isSessionActive: Boolean,
     wired: ConnectionUiState,
     wireless: WirelessUiState,
+    extensionView: ProjectionViewState?,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -89,33 +91,63 @@ internal fun CockpitControlDock(
         },
     )
     val gap = LocalUiScale.current.dp(10f, minDp = 6f, maxDp = 16f)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
+    val reconnect: @Composable (Modifier) -> Unit = { tile ->
         DockSwitch(
             Glyphs.AutoLink, Palette.TileBlue, stringResource(R.string.home_reconnect),
-            wirelessSettings.connectOnBluetooth, enabled = !wirelessSettings.wiredOnly,
+            wirelessSettings.connectOnBluetooth && !wirelessSettings.wiredOnly, tile,
+            enabled = !wirelessSettings.wiredOnly,
         ) { wirelessSettings.changeConnectOnBluetooth(!wirelessSettings.connectOnBluetooth) }
-        DockSwitch(Glyphs.Speaker, Palette.TileAmber, stringResource(R.string.home_tile_audio), audioOn) {
+    }
+    val audio: @Composable (Modifier) -> Unit = { tile ->
+        DockSwitch(
+            if (audioOn) Glyphs.Speaker else Glyphs.SpeakerOff,
+            Palette.TileAmber, stringResource(R.string.home_tile_audio), audioOn, tile,
+        ) {
             audioOn = !audioOn
             audioPrefs.enabled = audioOn
             if (isSessionActive) Toast.makeText(context, nextConnect, Toast.LENGTH_SHORT).show()
         }
+    }
+    val quality: @Composable (Modifier) -> Unit = { tile ->
         QuickControlTile(
             glyph = Glyphs.UiScale,
             gradient = Palette.TilePurple,
-            title = stringResource(R.string.settings_perf_tier_title),
+            title = stringResource(R.string.home_quality),
             subtitle = tierLabel,
             active = tierIndex != 0,
             role = Role.Button,
             stateText = tierLabel,
-            trailing = { TierBars(level = tierIndex + 1, total = tiers.size) },
+            trailing = {},
             onClick = {
                 DeviceProfile.applyManualTierOverride(context, tiers[(tierIndex + 1) % tiers.size])
                 if (isSessionActive) Toast.makeText(context, nextConnect, Toast.LENGTH_SHORT).show()
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = tile,
         )
-        DockSwitch(Glyphs.Power, Palette.TileGreen, stringResource(R.string.home_tile_boot), bootOn, onClick = onToggleBoot)
-        HardwareInfoCard(wired, wireless)
+    }
+    val boot: @Composable (Modifier) -> Unit = { tile ->
+        DockSwitch(Glyphs.Power, Palette.TileGreen, stringResource(R.string.home_tile_boot), bootOn, tile, onClick = onToggleBoot)
+    }
+
+    BoxWithConstraints(modifier) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
+            if (maxWidth >= 326.dp) {
+                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    reconnect(Modifier.weight(1f))
+                    audio(Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    quality(Modifier.weight(1f))
+                    boot(Modifier.weight(1f))
+                }
+            } else {
+                reconnect(Modifier.fillMaxWidth())
+                audio(Modifier.fillMaxWidth())
+                quality(Modifier.fillMaxWidth())
+                boot(Modifier.fillMaxWidth())
+            }
+            HardwareInfoCard(wired, wireless, extensionView)
+        }
     }
 }
 
@@ -125,6 +157,7 @@ private fun DockSwitch(
     gradient: TileGradient,
     title: String,
     checked: Boolean,
+    modifier: Modifier,
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
@@ -139,7 +172,7 @@ private fun DockSwitch(
         stateText = state,
         trailing = { PillSwitch(checked, compactOverride = true) },
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         enabled = enabled,
     )
 }
@@ -207,8 +240,8 @@ private fun QuickControlTile(
     val iconSize = scale.dp(34f, minDp = 30f, maxDp = 46f)
     val iconRadius = if (scale.tier == ScreenTier.LARGE_TABLET) Dimens.RadiusLg else Dimens.RadiusMd
     val titleStyle = UiType.rowTitle(scale.tier == ScreenTier.ULTRA_WIDE_SHORT).copy(
-        fontSize = scale.sp(1.30f, minSp = 13.5f, maxSp = 19f),
-        fontWeight = FontWeight.Bold,
+        fontSize = scale.sp(1.10f, minSp = 12f, maxSp = 16f),
+        fontWeight = FontWeight.SemiBold,
     )
     val subStyle = UiType.aux(scale).copy(
         fontSize = scale.sp(0.98f, minSp = 11f, maxSp = 14.5f),
@@ -276,23 +309,5 @@ private fun QuickControlTile(
             )
         }
         trailing()
-    }
-}
-
-/** 界面缩放四段式紧凑指示条。 */
-@Composable
-private fun TierBars(level: Int, total: Int) {
-    val scale = LocalUiScale.current
-    val barW = if (scale.tier == ScreenTier.LARGE_TABLET) 11.dp else 8.dp
-    val barH = if (scale.tier == ScreenTier.LARGE_TABLET) 6.dp else 5.dp
-    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-        for (i in 1..total) {
-            Box(
-                Modifier
-                    .size(width = barW, height = barH)
-                    .clip(CircleShape)
-                    .background(if (i <= level) Palette.Accent else Palette.Muted.copy(alpha = 0.28f)),
-            )
-        }
     }
 }

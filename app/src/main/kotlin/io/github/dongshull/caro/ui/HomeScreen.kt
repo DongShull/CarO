@@ -71,7 +71,7 @@ internal class HomeActions(
 )
 
 /** 首页卡片与布局的宽度阈值。 */
-private val WIDE_CARD_MIN = 760.dp
+private val WIDE_CARD_MIN = 680.dp
 
 @Composable
 internal fun HomeScreen(
@@ -128,7 +128,7 @@ internal fun HomeScreen(
         enabledExtensions.any { it.state.isProjecting }
 
     val wirelessSettings = rememberWirelessSettingsState()
-    val autoReconnect = !wiredOnly && (wirelessSettings.connectOnBluetooth || wirelessSettings.bluetoothSilentMode)
+    val autoReconnect = !wiredOnly && wirelessSettings.connectOnBluetooth
     val manualStop by ManualStopGuard.state.collectAsStateWithLifecycle()
     val wiredMessage = wiredState.notice?.let { noticeText(it) }
     val wirelessMessage = wireless.notice
@@ -156,7 +156,8 @@ internal fun HomeScreen(
         val noticeWidth = when {
             contentWidth >= 1000.dp -> 300.dp
             contentWidth >= 640.dp -> 200.dp
-            else -> 112.dp
+            contentWidth >= 320.dp -> 112.dp
+            else -> 72.dp
         }
         CompositionLocalProvider(LocalCompact provides scale.compact, LocalUiScale provides scale) {
             Column(Modifier.fillMaxSize().padding(horizontal = side)) {
@@ -201,6 +202,7 @@ internal fun HomeScreen(
                         isSessionActive = isSessionActive,
                         wired = wiredState,
                         wireless = wireless,
+                        extensionView = activeExt?.state?.takeIf { it.isProjecting }?.view,
                         modifier = modifier,
                     )
                 }
@@ -213,15 +215,15 @@ internal fun HomeScreen(
                     } else {
                         IdentityHomeNotice(identity)
                         WifiRestoreCard()
-                        HomeBanners(wiredState, wireless, wiredOnly, bootOn, wirelessActions, Modifier)
+                        HomeBanners(wiredState, wireless, wiredOnly, bootOn, wirelessActions, Modifier, showNoticeText = false)
                     }
                     AdbAuthWaitingBanner()
                     HomeMultiDeviceBar(isAnyProjectionActive = isAnyProjecting)
 
                     if (wide) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                            connection(Modifier.weight(0.58f))
-                            controls(Modifier.weight(0.42f))
+                            connection(Modifier.weight(0.54f))
+                            controls(Modifier.weight(0.46f))
                         }
                     } else {
                         connection(Modifier.fillMaxWidth())

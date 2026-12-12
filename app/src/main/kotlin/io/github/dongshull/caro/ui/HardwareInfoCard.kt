@@ -30,6 +30,7 @@ import io.github.dongshull.caro.device.DeviceProfile
 import io.github.dongshull.caro.device.LocalDeviceProfile
 import io.github.dongshull.caro.platform.bluetooth.BluetoothStatus
 import io.github.dongshull.caro.platform.device.DeviceProfilePolicy
+import io.github.dongshull.caro.projection.api.ProjectionViewState
 import io.github.dongshull.caro.wireless.WirelessPhase
 import io.github.dongshull.caro.wireless.WirelessUiState
 import kotlinx.coroutines.Dispatchers
@@ -48,7 +49,7 @@ private data class HardwareReadings(
 )
 
 @Composable
-internal fun HardwareInfoCard(wired: ConnectionUiState, wireless: WirelessUiState) {
+internal fun HardwareInfoCard(wired: ConnectionUiState, wireless: WirelessUiState, extension: ProjectionViewState?) {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scale = LocalUiScale.current
@@ -63,11 +64,11 @@ internal fun HardwareInfoCard(wired: ConnectionUiState, wireless: WirelessUiStat
             }
         }
     }
-    val cpu = listOfNotNull(
+    val cpu = if (profile.sampled) listOfNotNull(
         profile.socDisplayName.ifBlank { sample.socModel.ifBlank { sample.hardware } }.takeIf { it.isNotBlank() },
         sample.cpuCores.takeIf { it > 0 }?.let { stringResource(R.string.hw_caro_cpu_cores, it) },
-    ).joinToString(" · ").ifBlank { null }
-    val screen = if (sample.screenWidthPx > 0 && sample.screenHeightPx > 0) {
+    ).joinToString(" · ").ifBlank { null } else null
+    val screen = if (profile.sampled && sample.screenWidthPx > 0 && sample.screenHeightPx > 0) {
         "${sample.screenWidthPx}×${sample.screenHeightPx}" +
             if (sample.refreshRateHz > 0) " @ ${sample.refreshRateHz.toInt()} Hz" else ""
     } else null
@@ -76,8 +77,9 @@ internal fun HardwareInfoCard(wired: ConnectionUiState, wireless: WirelessUiStat
         wired.phase == Phase.PROJECTING -> wired
         else -> null
     }
-    val dimensions = projectionState?.takeIf { it.videoWidth > 0 && it.videoHeight > 0 }
-        ?.let { "${it.videoWidth}×${it.videoHeight}" }
+    val width = extension?.videoWidth ?: projectionState?.videoWidth ?: 0
+    val height = extension?.videoHeight ?: projectionState?.videoHeight ?: 0
+    val dimensions = if (width > 0 && height > 0) "${width}×$height" else null
     val projection = if (telemetry.active && telemetry.fps > 0) {
         val bitrate = String.format(Locale.ROOT, "%.1f Mbps", telemetry.bitrateBps / 1_000_000f)
         listOfNotNull(dimensions, "${telemetry.fps} fps", bitrate).joinToString(" · ")
