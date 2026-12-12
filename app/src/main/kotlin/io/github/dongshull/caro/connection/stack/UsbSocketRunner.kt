@@ -143,7 +143,9 @@ class UsbSocketRunner(
     private class PendingConnect(val id: Int, val tuple: TcpTuple, val startedAt: Long)
 
     private val endpoint = EthernetEndpoint(carAddress, options.carMac, prefixLength)
-    private val stack = UserSpaceStack(carAddress, prefixLength = prefixLength)
+    private val stack = UserSpaceStack(
+        carAddress, options = UserSpaceStack.Options(ackDelayMillis = 5), prefixLength = prefixLength,
+    )
 
     private val lock = Any()
     private val resources = LinkedHashMap<Int, Resource>()

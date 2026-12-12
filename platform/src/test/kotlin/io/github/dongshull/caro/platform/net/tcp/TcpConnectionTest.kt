@@ -21,10 +21,10 @@ class TcpConnectionTest {
     private val localPort = 8000
     private val remotePort = 50000
 
-    private fun newConnection(iss: Int = 1000): TcpConnection = TcpConnection(
+    private fun newConnection(iss: Int = 1000, ackDelayMillis: Long = 0): TcpConnection = TcpConnection(
         TcpTuple(localIp, localPort, remoteIp, remotePort),
         iss,
-        TcpConnection.Options(sendBufferBytes = 8192, receiveBufferBytes = 8192, mss = 1460),
+        TcpConnection.Options(sendBufferBytes = 8192, receiveBufferBytes = 8192, mss = 1460, ackDelayMillis = ackDelayMillis),
     )
 
     /** 构造一个 TCP 段（只有头，无选项）。 */
@@ -105,8 +105,8 @@ class TcpConnectionTest {
     // ---------------------------------------------------------------- 数据收发
 
     /** 把连接推进到 ESTABLISHED。 */
-    private fun established(iss: Int = 1000, peerSeq: Int = 5000): TcpConnection {
-        val connection = newConnection(iss)
+    private fun established(iss: Int = 1000, peerSeq: Int = 5000, ackDelayMillis: Long = 0): TcpConnection {
+        val connection = newConnection(iss, ackDelayMillis)
         connection.listen()
         val (syn, synLen) = synWithMss(seq = peerSeq)
         connection.onSegment(syn, 0, synLen, 0)
@@ -115,6 +115,53 @@ class TcpConnectionTest {
         connection.onSegment(ack, 0, ackLen, 10)
         connection.takeOutgoing()
         return connection
+    }
+
+    @Test
+    fun `第三个重复 ACK 仅快重传一次且保留累计确认范围`() {
+        val connection = established()
+        val payload = ByteArray(1600) { it.toByte() }
+        connection.write(payload, 0, payload.size, 20)
+        val sent = connection.takeOutgoing()
+        assertEquals(2, sent.size)
+        val (duplicate, length) = segment(5001, 1001, TcpHeader.FLAG_ACK)
+        repeat(2) {
+            connection.onSegment(duplicate, 0, length, 30L + it)
+            assertTrue(connection.takeOutgoing().isEmpty())
+        }
+        connection.onSegment(duplicate, 0, length, 32)
+        val retransmit = single(connection)
+        assertEquals(sent.first().seq, retransmit.seq)
+        assertContentEquals(sent.first().payload, retransmit.payload)
+        connection.onSegment(duplicate, 0, length, 33)
+        assertTrue(connection.takeOutgoing().isEmpty())
+        val (ack, ackLength) = segment(5001, 2601, TcpHeader.FLAG_ACK)
+        connection.onSegment(ack, 0, ackLength, 34)
+        assertNull(connection.nextTimeoutMillis())
+    }
+
+    @Test
+    fun `延迟 ACK 在第二段或截止时发出`() {
+        val connection = established(ackDelayMillis = 5)
+        for (seq in 5001..5003) {
+            val (data, length) = segment(seq, 1001, TcpHeader.FLAG_ACK, byteArrayOf(1))
+            connection.onSegment(data, 0, length, 20L + seq - 5001)
+            if (seq == 5002) assertEquals(5003, single(connection).ack)
+            else assertTrue(connection.takeOutgoing().isEmpty())
+        }
+        assertEquals(27L, connection.nextTimeoutMillis())
+        assertTrue(connection.takeOutgoing(26).isEmpty())
+        assertEquals(5004, connection.takeOutgoing(27).single().ack)
+    }
+
+    @Test
+    fun `同一发包批次的顺序数据只发最终累计 ACK`() {
+        val connection = established()
+        for (seq in 5001..5002) {
+            val (data, length) = segment(seq, 1001, TcpHeader.FLAG_ACK, byteArrayOf(1))
+            connection.onSegment(data, 0, length, 20)
+        }
+        assertEquals(5003, single(connection).ack)
     }
 
     @Test
