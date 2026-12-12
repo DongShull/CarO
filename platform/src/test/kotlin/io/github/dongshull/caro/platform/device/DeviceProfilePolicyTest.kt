@@ -116,9 +116,9 @@ class DeviceProfilePolicyTest {
                 refreshRateHz = 60f,
             ),
         )
-        assertEquals(PerformanceTier.HIGH, dilink662.tier)
-        assertEquals(DeviceProfilePolicy.ClassificationSource.HARDWARE_CALIBRATED, dilink662.source)
-        assertTrue(dilink662.allow60Fps)
+        assertEquals(PerformanceTier.MID, dilink662.tier)
+        assertEquals(DeviceProfilePolicy.ClassificationSource.WHITELIST, dilink662.source)
+        assertFalse(dilink662.allow60Fps)
         assertEquals(93, dilink662.score)
 
         // 即使某 ROM 未上报 areSizeAndRateSupported(1080p60)，静态硬件证据（7.4G + 1080p硬解 + 60Hz + 非弱GPU + 93分）仍应校准升档 HIGH
@@ -137,9 +137,9 @@ class DeviceProfilePolicyTest {
                 refreshRateHz = 60f,
             ),
         )
-        assertEquals(PerformanceTier.HIGH, dilink662NoRateFlag.tier)
-        assertEquals(DeviceProfilePolicy.ClassificationSource.HARDWARE_CALIBRATED, dilink662NoRateFlag.source)
-        assertTrue(dilink662NoRateFlag.allow60Fps)
+        assertEquals(PerformanceTier.MID, dilink662NoRateFlag.tier)
+        assertEquals(DeviceProfilePolicy.ClassificationSource.WHITELIST, dilink662NoRateFlag.source)
+        assertFalse(dilink662NoRateFlag.allow60Fps)
 
         // 若某台 3GB 中配车机硬件解码器明确上限仅 30fps，MID 档保守封顶 30fps
         val midCodec30Only = DeviceProfilePolicy.classify(

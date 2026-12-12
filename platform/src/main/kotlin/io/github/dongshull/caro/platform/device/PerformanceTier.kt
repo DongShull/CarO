@@ -169,7 +169,7 @@ object ActiveDeviceTier {
 
     /** 当前硬件/实测校准是否允许协商 60fps（LOW 档、硬解明确不支持 1080p60 或投屏实测持续丢帧降级时为 false，封顶 30fps）。 */
     @Volatile
-    var allow60Fps: Boolean = true
+    var allow60Fps: Boolean = false
 
     /** 当前是否处于 `onTrimMemory` 内存紧张临时收紧缓冲状态。 */
     @Volatile

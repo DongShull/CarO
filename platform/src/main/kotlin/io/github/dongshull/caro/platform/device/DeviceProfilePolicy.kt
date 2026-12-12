@@ -96,6 +96,8 @@ object DeviceProfilePolicy {
         "rk3399", "rk3566", "rk3568", "uis7862", "ums512", "sc9863",
     )
 
+    private val CONSERVATIVE_MID_CHIPS = setOf("trinket", "sm6115", "bengal")
+
     private val LOW_CHIPS = listOf(
         "rk3228", "rk3229", "rk3128", "rk3126", "rk3188", "rk3326", "rk3328",
         "a33", "sun8i", "sun50i", "allwinner",
@@ -221,7 +223,6 @@ object DeviceProfilePolicy {
         val ramKnown = sample.totalMemBytes > 0L
         val ramBelow2G = ramKnown && sample.totalMemBytes < LOW_RAM_THRESHOLD_BYTES
         val hasMidRam = ramKnown && sample.totalMemBytes >= MID_RAM_THRESHOLD_BYTES
-        val hasHighRam = ramKnown && sample.totalMemBytes >= HIGH_RAM_CALIBRATION_BYTES
         val runtimeDemoted = sample.runtimeCalibration == RuntimeCalibration.DEMOTED_30FPS
         val runtimeVerified60 = sample.runtimeCalibration == RuntimeCalibration.VERIFIED_60FPS
         val codecExplicitlyCaps30 = sample.hardware1080pMaxFps in 1..54 && !sample.hasHardware1080p60Avc
@@ -278,28 +279,8 @@ object DeviceProfilePolicy {
                         reason = "初始参考中配（$chipLabel），经真实投屏解码实测 60fps 零压力，自动校准升档 HIGH",
                     )
                 }
-                val refresh60 = sample.refreshRateHz >= 58f
-                val staticHardwarePromotes = sample.hasHardware1080pAvc &&
-                    !weakGpu &&
-                    refresh60 &&
-                    (
-                        (hasHighRam && score >= 80) ||
-                            (sample.hasHardware1080p60Avc && hasMidRam && sample.cpuCores >= 6 && score >= 76)
-                        )
-                if (staticHardwarePromotes) {
-                    val codecTag = if (sample.hasHardware1080p60Avc) "1080p@60硬解" else "1080p硬解"
-                    return ClassificationResult(
-                        tier = PerformanceTier.HIGH,
-                        source = ClassificationSource.HARDWARE_CALIBRATED,
-                        score = score,
-                        matchedChip = hit,
-                        disableHeavyGpuEffects = false,
-                        allow60Fps = true,
-                        reason = "初始参考中配（$chipLabel），实测硬件达标（$codecTag/内存${formatMemoryGb(sample.totalMemBytes)}/${sample.refreshRateHz.toInt()}Hz/评分$score），自动校准升档 HIGH",
-                    )
-                }
-                val midAllow60 = codecAllows60
-                val fpsNote = if (midAllow60) "支持 60fps（丢帧自动降码率）" else "硬解 1080p 上限 ${sample.hardware1080pMaxFps}fps，保守封顶 30fps"
+                val midAllow60 = codecAllows60 && hit !in CONSERVATIVE_MID_CHIPS
+                val fpsNote = if (midAllow60) "允许试跑 60fps" else "保守封顶 30fps"
                 return ClassificationResult(
                     tier = PerformanceTier.MID,
                     source = ClassificationSource.WHITELIST,

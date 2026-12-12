@@ -37,7 +37,7 @@ internal data class DeviceProfileSnapshot(
     /** 用户手动覆盖档位（null 表示自动）。 */
     val manualTierOverride: PerformanceTier? = null,
     /** 是否允许协商 60fps（受硬件硬解能力、投屏实测校准与手动覆盖共同决定）。 */
-    val allow60Fps: Boolean = true,
+    val allow60Fps: Boolean = false,
     val memoryPressureTrimmed: Boolean = false,
     val disableHeavyGpuEffects: Boolean = false,
     val source: DeviceProfilePolicy.ClassificationSource = DeviceProfilePolicy.ClassificationSource.HEURISTIC,
