@@ -650,6 +650,13 @@ internal class AudioDepacketizer(
                 }
             }
         }
+        if (laneCodec == AudioCodec.AAC && stats != null && !stats.adtsRateMismatchNoted) {
+            val coreRate = Adts.sampleRate(payload, from, length)
+            if (coreRate > 0 && coreRate != stream.sampleRate) {
+                stats.adtsRateMismatchNoted = true
+                note("${AudioBus.laneLabel(lane)} ADTS 核心率 ${coreRate}Hz 与 ParaAudio ${stream.sampleRate}Hz 不同，以解码器输出格式播放")
+            }
+        }
         val laneOrder = if (laneCodec == AudioCodec.PCM) {
             if (stats != null) {
                 if (stream.bitsPerSample == PCM_BITS && stats.byteOrder.offer(payload, from, length)) {
@@ -912,6 +919,7 @@ internal class AudioDepacketizer(
         var oddPcmNoted = false
         var byteOrder = ByteOrderDetector(channels)
         var sampleCount = 0
+        var adtsRateMismatchNoted = false
         var adtsPlainVotes = 0
         var adtsEncryptedVotes = 0
         var pcmPlainVotes = 0
@@ -1193,7 +1201,11 @@ internal object Adts {
 
     private const val HEADER = 7
     private const val HEADER_WITH_CRC = 9
-    private const val MAX_SAMPLE_RATE_INDEX = 12
+    private val SAMPLE_RATES = intArrayOf(96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
+    private val MAX_SAMPLE_RATE_INDEX = SAMPLE_RATES.lastIndex
+
+    fun sampleRate(data: ByteArray, offset: Int, length: Int): Int =
+        if (frameLength(data, offset, length) < 0) -1 else SAMPLE_RATES[(data[offset + 2].toInt() ushr 2) and 0x0F]
 }
 
 /** 按 RFC 3550 解析的 RTP 头；也认 RTCP（第二字节 200～204）。 */
