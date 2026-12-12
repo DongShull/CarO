@@ -5,7 +5,6 @@ import android.app.Notification
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -17,6 +16,7 @@ import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.AppIntents
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.audio.startAudioForeground
 import io.github.dongshull.caro.platform.log.Log
 
 /**
@@ -81,7 +81,7 @@ class ConnectionService : Service() {
     private fun enterForeground(): Boolean {
         val content = NotificationContent.of(controller.state.value)
         return try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, build(content), foregroundType())
+            startAudioForeground(NOTIFICATION_ID, build(content), TAG)
             inForeground = true
             controller.serviceInForeground = true
             lastNotification = content
@@ -188,9 +188,6 @@ class ConnectionService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
-
-    private fun foregroundType(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
 
     /** 通知显示的两行文字（字符串资源 id）。 */
     private data class NotificationContent(val title: Int, val text: Int) {

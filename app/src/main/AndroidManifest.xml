@@ -252,13 +252,13 @@
         <service
             android:name=".connection.ConnectionService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|microphone" />
 
         <!-- 无线投屏的前台服务：只由本应用自己启动。 -->
         <service
             android:name=".wireless.WirelessService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|microphone" />
 
         <!-- 可拔插扩展协议（如 CarPlay）统一前台保活服务：防后台被杀、保活切后台麦克风/GPS 转发与划掉任务强清理。 -->
         <service

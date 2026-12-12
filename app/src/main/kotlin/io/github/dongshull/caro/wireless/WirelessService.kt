@@ -5,7 +5,6 @@ import android.app.Notification
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -19,6 +18,7 @@ import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.AppIntents
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.audio.startAudioForeground
 import io.github.dongshull.caro.platform.log.Log
 import java.util.concurrent.Executors
 
@@ -91,7 +91,7 @@ class WirelessService : Service() {
     private fun enterForeground(): Boolean {
         val content = Content.of(controller.state.value, controller.autoRetryPending)
         return try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, build(content), foregroundType())
+            startAudioForeground(NOTIFICATION_ID, build(content), TAG)
             inForeground = true
             controller.serviceInForeground = true
             lastNotification = content
@@ -214,9 +214,6 @@ class WirelessService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
-
-    private fun foregroundType(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
 
     /** 通知的两行文字（字符串资源 id）。 */
     private data class Content(val title: Int, val text: Int) {
