@@ -73,8 +73,6 @@ class AudioJitterQueue(
 
     @Volatile
     private var buffered = 0L
-    // 切换到较低上限时，暂时保留切换时已有的水位，播放后逐步收紧。
-    private var overflowLimit = maxFrames
     private var releasing = false
     private var closed = false
     private var waiters = 0
@@ -121,8 +119,7 @@ class AudioJitterQueue(
     val target: Int get() = targetFrames
 
     /**
-     * 运行时平滑切换缓冲阈值（如纯听歌深缓冲 9000ms ↔ 播视频同步 2000ms）：
-     * 仅更新阈值，绝不立刻丢弃队列内既有音频，让既有水位随正常播放/微速追赶自然过渡，无听感跳变。
+     * 运行时切换缓冲阈值。降低上限时按完整音频块丢弃最早的积压，保留最新的音频。
      */
     fun updateThresholds(start: Int, target: Int, max: Int, excessTrim: Int? = excessTrimFrames) {
         require(start > 0) { "起播门槛必须为正" }
@@ -130,8 +127,8 @@ class AudioJitterQueue(
         lock.withLock {
             startFrames = start
             targetFrames = target
+            if (max < maxFrames) dropped += dropOldestToLocked(max)
             maxFrames = max
-            overflowLimit = if (softOverflowDrop) maxOf(max, buffered.toInt()) else max
             excessTrimFrames = excessTrim
             aboveSince = null
             if (!releasing && buffered >= startFrames) {
@@ -246,17 +243,12 @@ class AudioJitterQueue(
         chunks.addLast(chunk)
         val frames = chunk.frames
         buffered += frames
-        if (buffered > overflowLimit) {
+        if (buffered > maxFrames) {
             // 软化模式仅丢弃压回 maxFrames 以内所需的最小必要量，其余交由快放追赶平滑排空；
             // 默认模式仍丢到不超过 targetFrames（保持既有协议/语音行为兼容）。
-            val dropTarget = if (softOverflowDrop) overflowLimit else targetFrames
-            while (buffered > dropTarget && chunks.size > 1) {
-                val old = chunks.removeFirst()
-                buffered -= old.frames
-                droppedNow += old.frames
-                returnBufferLocked(old)
-            }
-            if (overflowLimit == maxFrames && burstSettleMillis > 0 && droppedNow > 0) {
+            val dropTarget = if (softOverflowDrop) maxFrames else targetFrames
+            droppedNow += dropOldestToLocked(dropTarget)
+            if (burstSettleMillis > 0 && droppedNow > 0) {
                 if (burstFirstOverflowAt == null) burstFirstOverflowAt = now
                 burstLastOverflowAt = now
             }
@@ -269,6 +261,16 @@ class AudioJitterQueue(
         }
         if (waiters > 0 && (releasing || (wasEmpty && tailFlushMillis > 0))) ready.signalAll()
         return droppedNow
+    }
+
+    private fun dropOldestToLocked(limit: Int): Long {
+        val before = buffered
+        while (buffered > limit && chunks.size > 1) {
+            val oldest = chunks.removeFirst()
+            buffered -= oldest.frames
+            returnBufferLocked(oldest)
+        }
+        return before - buffered
     }
 
     /**
@@ -298,7 +300,7 @@ class AudioJitterQueue(
                             burstLastOverflowAt = null
                             // 收敛窗口期间新到达的尾包可能已把队列再次垫高：软化模式仅压回 maxFrames 以内，
                             // 禁止整段丢回 targetFrames；默认模式对齐回 targetFrames。
-                            val settleTarget = if (softOverflowDrop) overflowLimit else targetFrames
+                            val settleTarget = if (softOverflowDrop) maxFrames else targetFrames
                             while (chunks.size > 1 && buffered - chunks.first.frames >= settleTarget) {
                                 val old = chunks.removeFirst()
                                 buffered -= old.frames
@@ -312,14 +314,9 @@ class AudioJitterQueue(
                         if (steadyTrimEnabled) trimStartBurst()
                         val chunk = chunks.removeFirst()
                         buffered -= chunk.frames
-                        val beforeTrim = trimmed
                         val trimExcess = minOf(excessTrimFrames ?: Int.MAX_VALUE, fallbackTrimFrames ?: Int.MAX_VALUE)
                         if (steadyTrimEnabled || trimExcess != Int.MAX_VALUE) {
                             trimIfStuckHigh(if (trimExcess == Int.MAX_VALUE) 0 else trimExcess)
-                        }
-                        if (overflowLimit > maxFrames) {
-                            overflowLimit = if (buffered <= maxFrames) maxFrames
-                            else maxOf(maxFrames, overflowLimit - (trimmed - beforeTrim).toInt())
                         }
                         return chunk
                     }

@@ -82,12 +82,12 @@ class AudioLatencyTuningTest {
     }
 
     @Test
-    fun catchUpRateQuantizesIntoCoarseStepsToAvoidThrashing() {
+    fun catchUpRateAllowsSmallCorrectionsWithinLimit() {
         assertEquals(1.0, AudioPlayer.quantizeCatchUpRate(1.0))
-        assertEquals(1.0, AudioPlayer.quantizeCatchUpRate(1.004))
-        assertEquals(1.02, AudioPlayer.quantizeCatchUpRate(1.012))
-        assertEquals(1.02, AudioPlayer.quantizeCatchUpRate(1.019))
-        assertEquals(1.04, AudioPlayer.quantizeCatchUpRate(1.038))
+        assertEquals(1.001, AudioPlayer.quantizeCatchUpRate(1.0012))
+        assertEquals(1.012, AudioPlayer.quantizeCatchUpRate(1.012))
+        assertEquals(1.019, AudioPlayer.quantizeCatchUpRate(1.019))
+        assertEquals(1.039, AudioPlayer.quantizeCatchUpRate(1.0387))
         assertEquals(AudioTuning.MAX_CATCH_UP, AudioPlayer.quantizeCatchUpRate(1.25))
     }
 

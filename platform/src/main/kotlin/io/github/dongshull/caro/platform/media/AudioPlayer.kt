@@ -725,7 +725,8 @@ class AudioPlayer(
         if (!playing || !pitchPreservingCatchUp) return
         val excess = queue.bufferedFrames - queue.target
         val raw = tuning.catchUpRateFor(usage, format.sampleRate, excess)
-        val wanted = quantizeCatchUpRate(raw)
+        val limit = if (usage == AudioUsage.MEDIA) tuning.maxCatchUpRate else AudioTuning.MAX_CATCH_UP
+        val wanted = quantizeCatchUpRate(raw).coerceAtMost(limit)
         if (wanted == catchUp) return
         val now = System.nanoTime()
         if (wanted > 1.0 && catchUp > 1.0 && now - lastCatchUpUpdateNanos < CATCH_UP_MIN_UPDATE_NANOS) return
@@ -965,12 +966,9 @@ class AudioPlayer(
         private const val CATCH_UP_MIN_UPDATE_NANOS = 250_000_000L
         private const val CATCH_UP_LOG_INTERVAL_NANOS = 3_000_000_000L
 
-        /** 把连续快放倍率按 0.02 步进量化，避免微弱水位变化高频改写 AudioTrack 采样率。 */
-        internal fun quantizeCatchUpRate(raw: Double): Double {
-            if (raw <= 1.005) return 1.0
-            val steps = kotlin.math.round((raw - 1.0) / 0.02).toInt().coerceAtLeast(1)
-            return minOf(AudioTuning.MAX_CATCH_UP, 1.0 + steps * 0.02)
-        }
+        /** 千分之一倍率步进配合更新节流，允许轻微积压用小倍率追赶。 */
+        internal fun quantizeCatchUpRate(raw: Double): Double =
+            kotlin.math.round(raw.coerceIn(1.0, AudioTuning.MAX_CATCH_UP) * 1_000) / 1_000
 
         /** AudioTrack 里剩下不到这么多毫秒、队列又空着，就算放空。 */
         private const val LOW_WATER_MILLIS = 2L
