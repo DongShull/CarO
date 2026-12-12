@@ -12,6 +12,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
@@ -99,6 +102,8 @@ internal object AppUpdater {
     private const val MAX_REDIRECTS = 6
     private const val PROGRESS_INTERVAL_MS = 120L
     private const val MAX_META_BYTES = 512 * 1024
+    private const val CHECK_BACKOFF_INITIAL_MS = 5_000L
+    private const val CHECK_BACKOFF_MAX_MS = 5 * 60_000L
     internal const val MAX_APK_DOWNLOAD_BYTES = 300L * 1024L * 1024L
     internal const val MAX_DOWNLOAD_DURATION_MS = 5L * 60L * 1000L
 
@@ -117,7 +122,11 @@ internal object AppUpdater {
     private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = mutableState.asStateFlow()
 
+    // checking 覆盖等待期与执行期，保证多次点击只排一轮检查。
     private val checking = AtomicBoolean(false)
+    private val checkHandler by lazy { Handler(Looper.getMainLooper()) }
+    private var checkBackoffMs = 0L
+    private var nextCheckAtMs = 0L
     private val downloading = AtomicBoolean(false)
     private val sessionInstalling = AtomicBoolean(false)
 
@@ -136,10 +145,30 @@ internal object AppUpdater {
         if (!BuildConfig.INCLUDE_UPDATER) return
         if (downloading.get()) return
         if (!checking.compareAndSet(false, true)) return
+        val delayMs = nextCheckAtMs - SystemClock.elapsedRealtime()
+        if (delayMs > 0L) {
+            Log.i(TAG, "更新检查将在 ${delayMs}ms 后重试")
+            if (!checkHandler.postDelayed({ startCheck() }, delayMs)) checking.set(false)
+        } else {
+            startCheck()
+        }
+    }
+
+    private fun startCheck() {
+        if (downloading.get()) {
+            checking.set(false)
+            return
+        }
         mutableState.value = UpdateState.Checking
         Thread({
             try {
-                performCheck()
+                if (performCheck()) {
+                    checkBackoffMs = 0L
+                    nextCheckAtMs = 0L
+                } else {
+                    checkBackoffMs = (checkBackoffMs * 2).coerceIn(CHECK_BACKOFF_INITIAL_MS, CHECK_BACKOFF_MAX_MS)
+                    nextCheckAtMs = SystemClock.elapsedRealtime() + checkBackoffMs
+                }
             } finally {
                 checking.set(false)
             }
@@ -580,7 +609,7 @@ internal object AppUpdater {
 
     // ---------------------------------------------------------------- 网络执行
 
-    private fun performCheck() {
+    private fun performCheck(): Boolean {
         val includePrereleases = BuildConfig.BETA_COEXIST
         var lastError = "无法连接 GitHub"
         var lastFilteredRoute: DownloadRoute? = null
@@ -602,7 +631,7 @@ internal object AppUpdater {
                     } else {
                         UpdateState.UpToDate(current, release.versionName, System.currentTimeMillis(), candidate.route)
                     }
-                    return
+                    return true
                 }
                 if (!includePrereleases) {
                     val filteredPrerelease = when (candidate.format) {
@@ -623,9 +652,10 @@ internal object AppUpdater {
             val current = BuildConfig.VERSION_NAME
             Log.i(TAG, "版本检查完成（$lastFilteredRoute）：当前 $current，暂无正式版更新（已忽略预发布测试版）")
             mutableState.value = UpdateState.UpToDate(current, current, System.currentTimeMillis(), lastFilteredRoute)
-        } else {
-            mutableState.value = UpdateState.Failed("检查更新失败：$lastError")
+            return true
         }
+        mutableState.value = UpdateState.Failed("检查更新失败：$lastError")
+        return false
     }
 
     private fun performDownload(app: Context, release: ReleaseInfo, cancel: AtomicBoolean) {
