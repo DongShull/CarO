@@ -115,6 +115,15 @@ class EthernetEndpointTest {
     }
 
     @Test
+    fun dropsTunnelPacketAddressedToAnotherPeer() {
+        handle(TestFrames.arpRequest(PHONE_MAC, PHONE_IP, CAR_IP))
+        val packet = TestFrames.tcpSyn(CAR_IP, OTHER_IP, 30000, 40000)
+        val buffer = ByteArray(14 + packet.size)
+        packet.copyInto(buffer, 14)
+        assertEquals(Outbound.DROPPED, endpoint.wrapForPhone(buffer, 14, packet.size))
+    }
+
+    @Test
     fun dropsNonIpv4FromTunnel() {
         handle(TestFrames.arpRequest(PHONE_MAC, PHONE_IP, CAR_IP))
         val buffer = ByteArray(100)

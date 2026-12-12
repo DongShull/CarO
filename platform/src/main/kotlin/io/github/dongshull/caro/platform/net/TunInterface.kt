@@ -113,14 +113,15 @@ internal class TunInterface(private val descriptor: ParcelFileDescriptor) : Pack
     }
 
     override fun write(buffer: ByteArray, offset: Int, length: Int): Boolean {
-        var waits = 0
+        var waited = false
         while (!woken) {
             try {
+                // TUN 每次 write 是一个包，短写时重送余下字节会变成第二个包。
                 return Os.write(fd, buffer, offset, length) == length
             } catch (e: ErrnoException) {
                 if (e.errno == OsConstants.EINTR) continue
-                if (e.errno != OsConstants.EAGAIN || waits >= MAX_WRITE_WAITS) return false
-                waits++
+                if (e.errno != OsConstants.EAGAIN || waited) return false
+                waited = true
                 tunWritePoll.revents = 0
                 wakeWritePoll.revents = 0
                 try {
@@ -128,7 +129,9 @@ internal class TunInterface(private val descriptor: ParcelFileDescriptor) : Pack
                 } catch (pe: ErrnoException) {
                     if (pe.errno != OsConstants.EINTR) return false
                 }
-                if (woken || wakeWritePoll.revents.toInt() != 0) return false
+                if (woken || wakeWritePoll.revents.toInt() != 0 ||
+                    tunWritePoll.revents.toInt() and OsConstants.POLLOUT == 0
+                ) return false
             } catch (e: InterruptedIOException) {
                 return false
             }
@@ -178,7 +181,6 @@ internal class TunInterface(private val descriptor: ParcelFileDescriptor) : Pack
     private companion object {
         const val POLL_TIMEOUT_MS = 1000
         const val WRITE_WAIT_MS = 5
-        const val MAX_WRITE_WAITS = 6
         val WAKE_BYTE = byteArrayOf(1)
     }
 }
