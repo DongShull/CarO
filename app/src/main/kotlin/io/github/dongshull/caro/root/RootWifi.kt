@@ -10,11 +10,16 @@ internal object RootWifi {
     private val interfaceLine = Regex("""^\s*Interface (\S+)\s*$""", RegexOption.MULTILINE)
     private val worker = Executors.newSingleThreadExecutor()
 
-    fun interfaces(): List<String> {
+    private fun interfaces(): List<String> {
         val output = RootAccess.run("iw dev") ?: return emptyList()
         return interfaceLine.findAll(output).map { it.groupValues[1] }
             .filter { validInterface.matches(it) }.distinct().toList()
     }
+
+    fun linkStats(): String? = interfaces().take(3).mapNotNull { name ->
+        val stats = RootAccess.run("iw dev $name station dump")?.trim()
+        stats?.takeIf { it.isNotEmpty() }?.let { "$name\n$it" }
+    }.joinToString("\n\n").ifBlank { null }
 
     fun reconcile(context: Context) {
         val app = context.applicationContext
