@@ -270,7 +270,8 @@ class CarPlayController(
     @Volatile private var mfiSession: MfiSession? = null
     @Volatile private var mux: Iap2UsbMuxHost? = null
     @Volatile private var csm: Iap2Session? = null
-    @Volatile private var activeSession: AirPlaySession? = null
+    private val activeSessionRef = AtomicReference<AirPlaySession?>()
+    private val activeSession: AirPlaySession? get() = activeSessionRef.get()
     @Volatile private var requestedDashboardUrl: String? = airPlayConfig.cluster?.initialUrl
     /** The iPhone this controller opened the wireless iAP2 link to, for [CarMusicLinkDrop]. */
     @Volatile private var wirelessIphoneAddress: String? = null
@@ -428,7 +429,7 @@ class CarPlayController(
                     debugLog("video in car session allowed=${VideoInCar.allowed} delivery=$delivery")
                 }
             }
-            activeSession = session
+            activeSessionRef.set(session)
             val btPrefs = appContext.getSharedPreferences("xcertplay_airplay", android.content.Context.MODE_PRIVATE)
             if (btPrefs.getBoolean("bt_suspend_during_carplay", false)) {
                 // close() marks [closed], and a closing session marks itself before onSessionEnded
@@ -459,23 +460,21 @@ class CarPlayController(
 
         override fun onSessionEnded(session: AirPlaySession) {
             if (currentCornerMask?.session === session) currentCornerMask = null
-            if (activeSession === session) {
-                activeSession = null
-                finishRouteGuidance()
-                synchronized(albumReplayLock) { initialArtworkReplay = null }
-                BydNavigationOutputs.endNow(preserveTurnOverlay = !closed && config.transport == CarPlayTransport.WIRELESS)
-                BydBluetoothSuspend.resume(appContext, this@CarPlayController) { debugLog(it) }
-                // Marked as connection diagnostics: the restore lands after the session, and the report keeps those.
-                CarMusicLinkDrop.stop(appContext, this@CarPlayController) { connectionDiagnostic(it) }
-                com.shilapi.xcertplay.glance.CarPlayGlance.setConnected(false)
-                videoListener?.onVideoSessionEnded()
-                synchronized(playbackStatus) {
-                    val wasPlaying = playbackStatus.playing
-                    playbackStatus.clearAll()?.let { it to wasPlaying }
-                }?.let { (cleared, wasPlaying) ->
-                    nowPlayingListener?.invoke(cleared)
-                    if (wasPlaying) playbackListener?.invoke(false)
-                }
+            if (!activeSessionRef.compareAndSet(session, null)) return
+            finishRouteGuidance()
+            synchronized(albumReplayLock) { initialArtworkReplay = null }
+            BydNavigationOutputs.endNow(preserveTurnOverlay = !closed && config.transport == CarPlayTransport.WIRELESS)
+            BydBluetoothSuspend.resume(appContext, this@CarPlayController) { debugLog(it) }
+            // Marked as connection diagnostics: the restore lands after the session, and the report keeps those.
+            CarMusicLinkDrop.stop(appContext, this@CarPlayController) { connectionDiagnostic(it) }
+            com.shilapi.xcertplay.glance.CarPlayGlance.setConnected(false)
+            videoListener?.onVideoSessionEnded()
+            synchronized(playbackStatus) {
+                val wasPlaying = playbackStatus.playing
+                playbackStatus.clearAll()?.let { it to wasPlaying }
+            }?.let { (cleared, wasPlaying) ->
+                nowPlayingListener?.invoke(cleared)
+                if (wasPlaying) playbackListener?.invoke(false)
             }
             debugLog("AirPlay session ended peer=${session.host}")
             uiListener?.onSessionEnded(session)
@@ -2004,8 +2003,9 @@ class CarPlayController(
                 if (isStaleWirelessRun(generation)) return
                 val wasActive = activeSession === session
                 wirelessConnectionProof.end(generation, session)
-                sessionListener.onSessionEnded(session)
-                if (!wasActive) {
+                if (wasActive) {
+                    sessionListener.onSessionEnded(session)
+                } else {
                     failSetupKeepAliveIfWaiting(
                         generation,
                         "Wireless CarPlay AirPlay control connection closed before the session",

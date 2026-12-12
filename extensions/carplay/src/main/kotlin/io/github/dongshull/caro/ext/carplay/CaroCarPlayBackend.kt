@@ -886,7 +886,8 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                     val lastedMs: Long
                     synchronized(lock) {
                         if (generation.get() != gen) return
-                        if (activeSession === session) activeSession = null
+                        if (activeSession != null && activeSession !== session) return
+                        activeSession = null
                         lastedMs = if (sessionStartedElapsedMs > 0L) {
                             SystemClock.elapsedRealtime() - sessionStartedElapsedMs
                         } else {
