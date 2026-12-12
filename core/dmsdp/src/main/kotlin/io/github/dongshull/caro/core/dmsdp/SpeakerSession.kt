@@ -75,24 +75,41 @@ internal class SpeakerSession(
     /** 这次连接里「应答了 TCP 的 SETUP、却一直不连数据端口」的数据会话数（见 [end]）。 */
     private var answeredNoConnect = 0
 
-    /** 控制连接上的一路声音：各用各的播放端会话号和包。 */
-    private class ControlStream(val info: AudioStreamInfo, val packet: AudioPacket) {
-        var groups = 0L
-        var lastRoute: AudioRoute? = null
-        var lastSsrc = -1L
+    /** 按服务类型或流号记住的数据会话采样格式。 */
+    private data class ControlFormat(val sampleRate: Int, val channels: Int, val bitsPerSample: Int)
+
+    private data class FormatBinding(val sessionId: String, val format: ControlFormat)
+
+    /** 控制连接音频的分桶键：命中 DataSessionID 绑定的按 (service, stream) 隔离；未命中的按 service 归组以兼容老鸿蒙轮换流号。 */
+    private sealed interface ControlBucketKey {
+        val service: Int
+
+        data class ByService(override val service: Int) : ControlBucketKey
+        data class ByStream(override val service: Int, val stream: Long) : ControlBucketKey
+    }
+
+    /** 控制连接上一个分桶的运行态：保存当前会话信息、复用包、按路路由记录和单调递增序号。 */
+    private class ControlBucket(var info: AudioStreamInfo) {
+        val packet = AudioPacket(info)
+        val routed = HashMap<Long, Pair<AudioRoute, Long>>()
+        val sequences = HashMap<Long, Long>()
+        val seenStreams = HashSet<Long>()
     }
 
     /** 已经写过说明的「认得出、但含义不确定」的服务类型。 */
     private val controlServicesNoted = HashSet<Int>(2)
 
-    /** 控制连接上的各路声音，键是片头里的流号。 */
-    private val controlStreams = LinkedHashMap<Long, ControlStream>()
+    /** 控制连接上的各分桶状态（按 service 或 (service, stream) 隔离）。 */
+    private val controlBuckets = LinkedHashMap<ControlBucketKey, ControlBucket>()
+    private var controlSessionSerial = 0
 
-    /** 控制连接上的声音在播放端的会话信息，所有流号共用。 */
-    private var controlInfo: AudioStreamInfo? = null
-    private var latestDataInfo: AudioStreamInfo? = null
+    /** 按服务类型记住的音频格式（例如 3 扬声器、10 通话扬声器）。 */
+    private val formatByService = HashMap<Int, FormatBinding>()
 
-    private inner class Stream(var info: AudioStreamInfo) {
+    /** 按流号（DataSessionID 低 32 位）记住的音频格式，多路并发时互不污染。 */
+    private val formatByStream = LinkedHashMap<Long, FormatBinding>()
+
+    private inner class Stream(var info: AudioStreamInfo, val serviceType: Int) {
         /** 数据端口；0 表示还没开好（SETUP 还没发）。 */
         var port = 0
         var pendingSetupCSeq: String? = null
@@ -315,29 +332,122 @@ internal class SpeakerSession(
     }
 
     /**
-     * 这个流号对应的拼组状态。所有流号共用同一个播放端会话号（[controlInfo]）：老鸿蒙每隔几秒换一次流号，声音却是连着的，
-     * 要接着用同一个播放器；同时放的几路（导航、音乐）靠组头里的路号拼出不同的 SSRC，在播放端各用各的播放器。
+     * 这个 `(service, stream)` 对应的控制连接分桶：
+     * - 命中流号绑定的按 `(service, stream)` 独立保存格式与会话标识，两路不同格式（如 48k 音乐与 16k 通话/导航）交替时不互相覆盖；
+     * - 未命中流号绑定的按 `service` 归组（兼容老鸿蒙每隔几秒轮换流号但声音连续的场景）；
+     * - 同一分桶格式变化时生成新的控制会话标识并交出 [AudioEvent.ParametersChanged]，序号单调延续不重置。
      */
-    private fun controlStreamFor(stream: Long): ControlStream {
-        // 采样参数按手机最近一次声音请求（ParaAudio）；还没请求过时按实机的 48 kHz 双声道 16 位。
-        val sampleRate = latestDataInfo?.sampleRate ?: CONTROL_SAMPLE_RATE
-        val channels = latestDataInfo?.channels ?: CONTROL_CHANNELS
-        val previous = controlInfo
-        val info = if (previous?.sampleRate == sampleRate && previous.channels == channels) {
-            previous
-        } else {
-            controlStreams.clear()
-            AudioStreamInfo(
-                CONTROL_SESSION_ID, sampleRate, channels, PCM_BITS,
-                null, AudioCodec.PCM, AudioTransport.TCP, "经控制连接",
-            ).also {
-                controlInfo = it
-                note(it, "手机经控制连接送声音（没走音频数据连接），按 ${it.sampleRate}Hz / ${it.channels} 声道 / 16 位小端 PCM 放")
+    private fun controlBucketFor(service: Int, stream: Long): ControlBucket {
+        val streamBinding = formatByStream[stream]
+        val streamKey = ControlBucketKey.ByStream(service, stream)
+        val serviceKey = ControlBucketKey.ByService(service)
+        val key: ControlBucketKey = when {
+            streamKey in controlBuckets -> streamKey
+            streamBinding != null -> {
+                // 若先前无流号绑定时落在 ByService 且仅见过当前这一流号，迁移到 ByStream 保留会话与单调序号。
+                val onlyThisStream = controlBuckets[serviceKey]?.let { stream in it.seenStreams && it.seenStreams.size == 1 } == true
+                if (onlyThisStream) {
+                    controlBuckets.remove(serviceKey)?.let { controlBuckets[streamKey] = it }
+                }
+                streamKey
+            }
+            else -> serviceKey
+        }
+        val format = (streamBinding ?: formatByService[service])?.format
+            ?: ControlFormat(CONTROL_SAMPLE_RATE, CONTROL_CHANNELS, PCM_BITS)
+        val existing = controlBuckets[key]
+        if (existing != null) {
+            if (existing.seenStreams.size < MAX_SEEN_STREAMS) existing.seenStreams += stream
+            val previous = existing.info
+            if (previous.sampleRate == format.sampleRate &&
+                previous.channels == format.channels &&
+                previous.bitsPerSample == format.bitsPerSample
+            ) {
+                return existing
+            }
+            val updated = AudioStreamInfo(
+                nextControlSessionId(),
+                format.sampleRate,
+                format.channels,
+                format.bitsPerSample,
+                null,
+                AudioCodec.PCM,
+                AudioTransport.TCP,
+                "经控制连接（服务 $service）",
+            )
+            existing.info = updated
+            existing.packet.stream = updated
+            existing.routed.clear()
+            note(
+                updated,
+                "控制连接声音格式变更（服务 $service），按 ${updated.sampleRate}Hz / ${updated.channels} 声道 / ${updated.bitsPerSample} 位小端 PCM 重建",
+            )
+            emit(AudioEvent.ParametersChanged(updated, previous))
+            return existing
+        }
+        if (controlBuckets.size >= MAX_CONTROL_BUCKETS) controlBuckets.remove(controlBuckets.keys.first())
+        val info = AudioStreamInfo(
+            nextControlSessionId(),
+            format.sampleRate,
+            format.channels,
+            format.bitsPerSample,
+            null,
+            AudioCodec.PCM,
+            AudioTransport.TCP,
+            "经控制连接（服务 $service）",
+        )
+        note(
+            info,
+            "手机经控制连接送声音（没走音频数据连接，服务 $service），按 ${info.sampleRate}Hz / ${info.channels} 声道 / ${info.bitsPerSample} 位小端 PCM 放",
+        )
+        return ControlBucket(info).also {
+            it.seenStreams += stream
+            controlBuckets[key] = it
+        }
+    }
+
+    private fun nextControlSessionId(): String {
+        controlSessionSerial++
+        return if (controlSessionSerial == 1) CONTROL_SESSION_ID else "$CONTROL_SESSION_ID-$controlSessionSerial"
+    }
+
+    private fun recordDataFormat(serviceType: Int, info: AudioStreamInfo) {
+        val binding = FormatBinding(info.dataSessionId, ControlFormat(info.sampleRate, info.channels, info.bitsPerSample))
+        formatByService[serviceType] = binding
+        streamKeyOf(info.dataSessionId)?.let { key ->
+            formatByStream.remove(key)
+            if (formatByStream.size >= MAX_TRACKED_FORMATS) formatByStream.remove(formatByStream.keys.first())
+            formatByStream[key] = binding
+        }
+    }
+
+    private fun clearDataFormatOnEnd(stream: Stream, reason: AudioEndReason) {
+        if (reason == AudioEndReason.REPLACED) {
+            // 新触发马上写入自身格式；仅清理已连接过数据端口且不再由控制连接使用的旧流号。
+            if (stream.data != null) {
+                streamKeyOf(stream.info.dataSessionId)?.let { key ->
+                    if (ControlBucketKey.ByStream(stream.serviceType, key) !in controlBuckets &&
+                        formatByStream[key]?.sessionId == stream.info.dataSessionId
+                    ) {
+                        formatByStream.remove(key)
+                    }
+                }
+            }
+            return
+        }
+        val controlActiveForService = controlBuckets.keys.any { it.service == stream.serviceType }
+        if (stream.data != null || !controlActiveForService) {
+            if (formatByService[stream.serviceType]?.sessionId == stream.info.dataSessionId) {
+                formatByService.remove(stream.serviceType)
             }
         }
-        controlStreams[stream]?.let { return it }
-        if (controlStreams.size >= ControlChannelAudio.MAX_STREAMS) controlStreams.remove(controlStreams.keys.first())
-        return ControlStream(info, AudioPacket(info)).also { controlStreams[stream] = it }
+        streamKeyOf(stream.info.dataSessionId)?.let { key ->
+            if (stream.data != null || ControlBucketKey.ByStream(stream.serviceType, key) !in controlBuckets) {
+                if (formatByStream[key]?.sessionId == stream.info.dataSessionId) {
+                    formatByStream.remove(key)
+                }
+            }
+        }
     }
 
     /**
@@ -345,8 +455,7 @@ internal class SpeakerSession(
      * （高 16 位用途、低 16 位 1000 + 路号），导航、音乐等各走各的通道；没带时当媒体。通话扬声器的声音一律放通话通道。
      */
     private fun emitControlPcm(group: ControlChannelAudio.Group) {
-        val control = controlStreamFor(group.stream)
-        control.groups++
+        val control = controlBucketFor(group.service, group.stream)
         val info = control.info
         val packet = control.packet
         val data = group.data
@@ -361,12 +470,19 @@ internal class SpeakerSession(
         packet.lane = if (group.bus == AudioBus.UNKNOWN) 0L else CONTROL_SSRC_BASE + group.bus
         router.onBus(packet.bus)?.let { note(info, it) }
         val route = if (group.service == ControlChannelAudio.SERVICE_CALL_SPEAKER) AudioRoute.CALL else router.route(packet.bus, packet.usage)
-        if (control.lastRoute != route || control.lastSsrc != packet.ssrc) {
-            control.lastRoute = route
-            control.lastSsrc = packet.ssrc
+        val routePair = route to packet.ssrc
+        if (control.routed[packet.lane] != routePair) {
+            if (control.routed.size < MAX_ROUTED_STREAMS || packet.lane in control.routed) {
+                control.routed[packet.lane] = routePair
+            }
             emit(AudioEvent.StreamRouted(info, packet.ssrc, packet.bus, packet.usage, route))
         }
-        packet.sequence = control.groups.toInt()
+        val nextSeq = (control.sequences[packet.lane] ?: 0L) + 1L
+        if (control.sequences.size < MAX_ROUTED_STREAMS || packet.lane in control.sequences) {
+            control.sequences[packet.lane] = nextSeq
+        }
+        packet.sequence = nextSeq.toInt()
+        packet.timestamp = group.timestamp
         packet.codec = AudioCodec.PCM
         packet.playable = true
         packet.byteOrder = PcmByteOrder.LITTLE_ENDIAN
@@ -387,9 +503,11 @@ internal class SpeakerSession(
     /** 整个设备会话结束：当前的数据会话随之结束（资源由调用方统一关闭），PCM 有没有出声在这时下最后的结论。 */
     fun close(nowMillis: Long, out: DmsdpSession.Outputs) = using(out) {
         current?.let { end(it, AudioEndReason.SESSION_CLOSED, nowMillis) }
-        controlStreams.clear()
-        controlInfo = null
-        latestDataInfo = null
+        controlBuckets.clear()
+        controlServicesNoted.clear()
+        controlSessionSerial = 0
+        formatByService.clear()
+        formatByStream.clear()
         check?.onClose(nowMillis)?.let { verdict(it) }
     }
 
@@ -452,9 +570,10 @@ internal class SpeakerSession(
             )
         }
         if (active != null) end(active, AudioEndReason.REPLACED, nowMillis)
-        val stream = Stream(parsed.toStreamInfo(sessionId, transport(), codec))
+        val serviceType = parseServiceType(message)
+        val stream = Stream(parsed.toStreamInfo(sessionId, transport(), codec), serviceType)
         current = stream
-        latestDataInfo = stream.info
+        recordDataFormat(serviceType, stream.info)
         emit(AudioEvent.Requested(stream.info))
         out?.add(DmsdpAction.OpenAudioListeners(stream.info.transport))
     }
@@ -501,7 +620,7 @@ internal class SpeakerSession(
             return
         }
         active.info = updated
-        latestDataInfo = updated
+        recordDataFormat(active.serviceType, updated)
         active.data?.updateStream(updated)
         emit(AudioEvent.ParametersChanged(updated, previous))
     }
@@ -603,6 +722,7 @@ internal class SpeakerSession(
         }
         stream.data?.finish()
         if (current === stream) current = null
+        clearDataFormatOnEnd(stream, reason)
         if (reason != AudioEndReason.SESSION_CLOSED) out?.add(DmsdpAction.CloseAudioTransport)
         out?.event(DmsdpEvent.AudioSessionTornDown(stream.info.dataSessionId, reason.label))
         emit(AudioEvent.Ended(stream.info, reason, summary(stream)))
@@ -730,6 +850,16 @@ internal class SpeakerSession(
 
         /** 一条连接上最多分别记几路的通道（本机限制，路数正常是一两路）。 */
         private const val MAX_ROUTED_STREAMS = 16
+        private const val MAX_CONTROL_BUCKETS = 16
+        private const val MAX_TRACKED_FORMATS = 16
+        private const val MAX_SEEN_STREAMS = 8
+
+        private fun parseServiceType(message: DmsdpMessage): Int =
+            message.header(SERVICE_TYPE)?.trim()?.takeIf { it.length in 1..4 && isAsciiDecimal(it) }?.toInt()
+                ?: ControlChannelAudio.SERVICE_SPEAKER
+
+        private fun streamKeyOf(sessionId: String): Long? =
+            sessionId.toLongOrNull()?.let { it and 0xFFFF_FFFFL }
 
         /** 手机自报的名字最多留这么多字（只给应用显示用）。 */
         private const val MAX_NAME_CHARS = 40

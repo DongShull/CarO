@@ -132,11 +132,19 @@ internal fun encryptedSession(
 
 /** 合成的控制连接声音：组头和分片（格式见 ControlChannelAudio）。值都是编的。 */
 internal object ControlAudioFrames {
-    /** 一组：[header] 字节组头（第 0 字节是服务类型，18 字节时 6～9 是用途、10～13 是路号，最后 4 字节是整组长度）+ [pcm]。 */
-    fun group(pcm: ByteArray, header: Int = 14, service: Int = 3, usage: Int = 1, bus: Int = 8): ByteArray {
+    /** 一组：[header] 字节组头（第 0 字节是服务类型，2～5 是 90kHz 时间戳，18 字节时 6～9 是用途、10～13 是路号，最后 4 字节是整组长度）+ [pcm]。 */
+    fun group(
+        pcm: ByteArray,
+        header: Int = 14,
+        service: Int = 3,
+        usage: Int = 1,
+        bus: Int = 8,
+        timestamp: Long? = null,
+    ): ByteArray {
         val total = header + pcm.size
         val head = ByteArray(header) { (it + 0x30).toByte() }
         head[0] = service.toByte()
+        if (timestamp != null) putU32(head, 2, timestamp)
         if (header == 18) {
             putU32(head, 6, usage.toLong())
             putU32(head, 10, bus.toLong())

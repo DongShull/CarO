@@ -12,11 +12,11 @@ import kotlin.test.assertTrue
 /** 控制连接上的声音：分片的识别、按组拼接、组头校验。数据都是合成的。 */
 class ControlChannelAudioTest {
 
-    /** 拼出的一组：流号、服务类型、用途、路号和 PCM。 */
-    private data class Out(val stream: Long, val service: Int, val usage: Int, val bus: Int, val pcm: ByteArray)
+    /** 拼出的一组：流号、服务类型、时间戳、用途、路号和 PCM。 */
+    private data class Out(val stream: Long, val service: Int, val timestamp: Long, val usage: Int, val bus: Int, val pcm: ByteArray)
 
     private fun sink(out: MutableList<Out>): (ControlChannelAudio.Group) -> Unit = { g ->
-        out += Out(g.stream, g.service, g.usage, g.bus, g.data.copyOfRange(g.offset, g.offset + g.length))
+        out += Out(g.stream, g.service, g.timestamp, g.usage, g.bus, g.data.copyOfRange(g.offset, g.offset + g.length))
     }
 
     private fun collect(audio: ControlChannelAudio, input: List<ByteArray>): List<Out> {
@@ -29,10 +29,17 @@ class ControlChannelAudioTest {
     fun threeFragmentsWithShortGroupHeaderMakeOneGroupOfPcm() {
         val audio = ControlChannelAudio()
         val expected = listOf(pcm(1024, 1), pcm(1024, 2))
-        val out = collect(audio, expected.withIndex().flatMap { (seq, samples) -> fragments(seq.toLong(), group(samples), 3) })
+        val timestamps = listOf(0x0001_5F90L, 0x8000_1234L)
+        val out = collect(
+            audio,
+            expected.withIndex().flatMap { (seq, samples) ->
+                fragments(seq.toLong(), group(samples, timestamp = timestamps[seq]), 3)
+            },
+        )
         assertEquals(2, out.size)
         assertContentEquals(expected[0], out[0].pcm)
         assertContentEquals(expected[1], out[1].pcm)
+        assertEquals(timestamps, out.map { it.timestamp }, "组头 2～5 字节是无符号 32 位 90kHz 时间戳")
         // 14 字节组头不带用途和路号。
         assertEquals(0, out[0].usage)
         assertEquals(AudioBus.UNKNOWN, out[0].bus)

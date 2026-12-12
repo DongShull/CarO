@@ -624,7 +624,7 @@ internal class AudioOutput(
     }
 
     private fun unsupportedKey(info: AudioStreamInfo): String =
-        if (info.dataSessionId == AudioStreamInfo.CONTROL_SESSION_ID) "${info.dataSessionId}:${info.channels}" else info.dataSessionId
+        if (info.dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID)) "${info.dataSessionId}:${info.channels}" else info.dataSessionId
 
     private fun unsupported(stream: AudioStreamInfo, why: String): Stream? {
         unsupportedSessions.add(unsupportedKey(stream))
@@ -634,7 +634,7 @@ internal class AudioOutput(
 
     private fun stopSession(dataSessionId: String, why: String) {
         val stopped = synchronized(lock) {
-            if (dataSessionId == AudioStreamInfo.CONTROL_SESSION_ID) {
+            if (dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID)) {
                 unsupportedSessions.removeWithPrefix("$dataSessionId:")
             } else {
                 unsupportedSessions.remove(dataSessionId)

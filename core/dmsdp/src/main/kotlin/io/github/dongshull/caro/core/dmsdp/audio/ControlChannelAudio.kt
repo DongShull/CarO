@@ -33,6 +33,10 @@ internal class ControlChannelAudio {
         var service = 0
             internal set
 
+        /** 组头里的 90 kHz 时间戳（组头第 2～5 字节，无符号 32 位大端）。 */
+        var timestamp = 0L
+            internal set
+
         /** 用途号：18 字节组头里带的；14 字节组头或值不合理时为 0（没带）。 */
         var usage = 0
             internal set
@@ -137,6 +141,7 @@ internal class ControlChannelAudio {
         groups++
         group.stream = stream
         group.service = service
+        group.timestamp = u32(whole, TIMESTAMP_AT)
         group.header = header
         group.data = whole
         group.offset = header
@@ -181,6 +186,7 @@ internal class ControlChannelAudio {
         const val MAX_STREAMS = 4
 
         private const val STREAM_AT = 1
+        private const val TIMESTAMP_AT = 2
         private const val LONG_GROUP_HEADER = 18
         private const val USAGE_AT = 6
         private const val BUS_AT = 10
