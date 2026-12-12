@@ -15,7 +15,7 @@
 | 启动动画 | 系统启动屏 + 双弧汇聚 1.6s、流光/圆点/涟漪、低内存/省电降级、浅色启动不闪深色 | 是 |
 | Root 标识 | Logo 中环变绿 #30D158，外环/中心保持品牌蓝；桌面 Root 别名随检测结果同步 | 是 |
 | 二维码/配对码 | 二维码 4 模块标准静区、按可用尺寸铺满；六位码放大到 72dp 级别 | 是 |
-| 旧 UI 清理 | 删除 `BridgeHero.kt`/`CockpitGlass.kt` 与 Bridge 色板/字符串；`grep BridgeHero|BridgeScene|CockpitGlass` 无残留 | 是 |
+| 旧 UI 清理 | 删除 `BridgeHero.kt`/`CockpitGlass.kt`、Bridge 色板/字符串与旧 Bridge 命名的扫描/配对覆盖层；`grep Bridge` 无残留 | 2dfadb46 |
 
 说明：本轮为代码级对版与编译/单测验证，未真机截图；视觉像素级验收仍需在 1280×720、1024×600、844×390 三种车机屏上复核。
 
@@ -67,7 +67,7 @@
 
 ## C. 验证
 
-- `./gradlew test :app:lintDebug :app:assembleDebug -Pcaro.allowDebugSignedRelease=true`：全量单测通过，Lint 通过（163 warning 均非 error，baseline 过滤 40），Debug APK 产出。
+- `./gradlew test :app:lintDebug :app:assembleDebug -Pcaro.allowDebugSignedRelease=true`：全量单测通过，Lint 0 error / 163 warning（baseline 过滤 39），Debug APK 产出（28MB）。
 - Gitee 重定向实测：`gitee.com/DongShul/openhc-releases/raw/{main,beta}/latest.json` 均 302 → `raw.giteeusercontent.com` → 200。
 - latest.json 真实字段形状单测：稳定渠道不推预发布，测试渠道能检测到 0.3.62。
 - 代码级对版清单见 A 节；未真机截图，未 push/合并 main/发版。
