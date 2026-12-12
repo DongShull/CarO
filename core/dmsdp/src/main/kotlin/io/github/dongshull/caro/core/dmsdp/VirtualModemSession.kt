@@ -220,6 +220,8 @@ internal class VirtualModemSession(
             onMicEvent(MicEvent.Stopped(p, reason, summary))
         }
         stream.downlink?.let(::closeDownlink)
+        // 下行流结束即“双向通话就绪”失效，第二通 Modem 没建起来时 HFP 门控不能继续当成已就绪。
+        if (direction == ModemDirection.SPEAKER) callAudioReady = false
     }
 
     fun close(out: DmsdpSession.Outputs) {
@@ -247,8 +249,10 @@ internal class VirtualModemSession(
 
     private fun openDownlink(p: MicParameters): Downlink = Downlink(
         AudioStreamInfo(
-            "modem-${++playbackId}", p.sampleRate, p.channels, p.bitsPerSample, p.codec.paraValue,
-            if (p.codec == MicCodec.AAC) AudioCodec.AAC else AudioCodec.PCM, AudioTransport.UDP, p.parameters,
+            // speaker 方向 SETUP 始终宣告 AAC（compressedFlag=1），解码器必须同样按 AAC 建，
+            // 不能跟随手机参数里的 codec 声明，否则宣告与解码不一致会出现整通下行噪声/无声。
+            "modem-${++playbackId}", p.sampleRate, p.channels, p.bitsPerSample, MicCodec.AAC.paraValue,
+            AudioCodec.AAC, AudioTransport.UDP, p.parameters,
         ),
     )
 

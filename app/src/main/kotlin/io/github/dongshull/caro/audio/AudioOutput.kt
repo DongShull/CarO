@@ -77,6 +77,7 @@ internal class AudioOutput(
             audioOnly = !activeVideo,
             memoryTrimmed = trimmed,
             base = base,
+            wireless = wireless,
         )
     }
 
@@ -279,6 +280,8 @@ internal class AudioOutput(
         if (!inferredCall) return emptyList()
         inferredCall = false
         voiceFocusRequested = false
+        // 本次 Modem 通话已结束：下次通话必须重新看到真实下行包才算就绪，不能粘滞到下一通。
+        modemCallAudioReady = false
         callHandler.removeCallbacks(inferredCallTimeout)
         updateCallModeLocked(false)
         focusController()?.callStateChanged(focusPhase(callPhase))
@@ -882,7 +885,10 @@ internal class AudioOutput(
             if (closed) return
             if (phase == callPhase && (phase != PhoneCallPhase.IDLE || !inferredCall)) return
             val wasActive = callActive || callPhase == PhoneCallPhase.RINGING
-            if (phase == PhoneCallPhase.IDLE) voiceFocusRequested = false
+            if (phase == PhoneCallPhase.IDLE) {
+                voiceFocusRequested = false
+                modemCallAudioReady = false
+            }
             callPhase = phase
             inferredCall = false
             callHandler.removeCallbacks(inferredCallTimeout)

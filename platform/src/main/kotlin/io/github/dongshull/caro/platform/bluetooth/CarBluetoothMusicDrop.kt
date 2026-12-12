@@ -231,6 +231,9 @@ object CarBluetoothMusicDrop {
     private const val MAX_DROPS_PER_WINDOW = 5
     private const val DROP_WINDOW_MILLIS = 60_000L
 
+/** 等虚拟 Modem 建流的最长时间；超过后按失败处理，放行 HFP 隔离。 */
+private const val MODEM_FALLBACK_MILLIS = 12_000L
+
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val ioWorker by lazy {
         Executors.newSingleThreadExecutor { r ->
@@ -255,6 +258,10 @@ object CarBluetoothMusicDrop {
     private var activeProfiles: Set<CarBtProfile> = emptySet()
     private var activeCheck: () -> Boolean = { false }
     private var callLinkCheck: () -> Boolean = { true }
+    // 虚拟 Modem 迟迟没建起来时的 HFP 隔离放行时刻：到点仍未有双向通话就按“Modem 失败”处理，
+    // 恢复“投屏期间断 HFP、通话走 DMSDP”的旧行为，避免双路 HFP 回音。
+    private var callDropFallbackAt = 0L
+    private var callFallbackLogged = false
     private var activeLog: (String) -> Unit = {}
     private var receiver: BroadcastReceiver? = null
     private var appContext: Context? = null
@@ -349,6 +356,8 @@ object CarBluetoothMusicDrop {
             activeProfiles = profiles
             activeCheck = stillActive
             callLinkCheck = canDropCallLink
+            callDropFallbackAt = if (dropCallLink) now + MODEM_FALLBACK_MILLIS else 0L
+            callFallbackLogged = false
             activeLog = log
             appContext = app
             for (rt in runtimes.values) {
@@ -373,9 +382,25 @@ object CarBluetoothMusicDrop {
     fun callAudioReady(owner: Any) {
         synchronized(lock) {
             if (activeOwner !== owner || CarBtProfile.HEADSET_CLIENT !in activeProfiles) return
+            callDropFallbackAt = 0L
             val app = appContext ?: return
             scheduleDrop(app, owner, sessionEpoch, activeAddress, CarBtProfile.HEADSET_CLIENT, 0L, "投屏双向通话就绪")
         }
+    }
+
+    /** HFP 是否允许断开：Modem 已就绪，或等待超时后按 Modem 失败放行。 */
+    private fun callDropAllowedLocked(profile: CarBtProfile, log: (String) -> Unit): Boolean {
+        if (profile != CarBtProfile.HEADSET_CLIENT) return true
+        if (callLinkCheck()) return true
+        val now = SystemClock.elapsedRealtime()
+        if (callDropFallbackAt > 0L && now >= callDropFallbackAt) {
+            if (!callFallbackLogged) {
+                callFallbackLogged = true
+                emit(log, "虚拟 Modem ${MODEM_FALLBACK_MILLIS / 1000} 秒内未建立双向通话，按 Modem 失败处理，放行 HFP 隔离")
+            }
+            return true
+        }
+        return false
     }
 
     /** 入通话时补查 HFP，覆盖车机漏发回连广播的情况。设置和隔离熔断仍然生效。 */
@@ -410,6 +435,8 @@ object CarBluetoothMusicDrop {
         activeProfiles = emptySet()
         activeCheck = { false }
         callLinkCheck = { true }
+        callDropFallbackAt = 0L
+        callFallbackLogged = false
         activeLog = {}
         for (rt in runtimes.values) {
             rt.pendingDrop?.let { main.removeCallbacks(it) }
@@ -466,7 +493,7 @@ object CarBluetoothMusicDrop {
                     return@Runnable
                 }
                 rt.pendingDrop = null
-                if (profile == CarBtProfile.HEADSET_CLIENT && !callLinkCheck()) return@Runnable
+                if (!callDropAllowedLocked(profile, activeLog)) return@Runnable
                 val now = SystemClock.elapsedRealtime()
                 if (now - rt.dropWindowStart > DROP_WINDOW_MILLIS) {
                     rt.dropWindowStart = now
@@ -492,7 +519,7 @@ object CarBluetoothMusicDrop {
                 // 异步绑定 proxy 完成后再次核验会话代次与活跃状态，彻底杜绝 stop() 后残留滞后断开。
                 val stillValid = synchronized(lock) {
                     sessionEpoch == epoch && activeOwner === owner && profile in activeProfiles && !rt.refusedForSession &&
-                        activeCheck() && (profile != CarBtProfile.HEADSET_CLIENT || callLinkCheck())
+                        activeCheck() && callDropAllowedLocked(profile, log)
                 }
                 if (!stillValid) return@withProfileProxy
                 val journal = prefsJournal(app, profile)
