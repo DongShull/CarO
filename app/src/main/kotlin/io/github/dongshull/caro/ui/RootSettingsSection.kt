@@ -10,12 +10,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.dongshull.caro.root.RootOptions
 import io.github.dongshull.caro.root.RootBattery
+import io.github.dongshull.caro.root.RootWifi
 import io.github.dongshull.caro.root.RootAccess
 
 @Composable
 internal fun RootSettingsSection() {
     val available by RootAccess.available.collectAsState()
-    if (!settingsMatch(null, "Root 增强", "Root 状态", "Wi-Fi 5 GHz", "电池白名单 保活")) return
+    if (!settingsMatch(null, "Root 增强", "Root 状态", "Wi-Fi 5 GHz", "电池白名单 保活", "关闭 Wi-Fi 省电")) return
     SettingsGroup("Root 增强") {
         Text(
             when (available) {
@@ -27,6 +28,9 @@ internal fun RootSettingsSection() {
         if (available == true) {
             RootOptionRow(RootOptions.WIFI_5_GHZ, "投屏优先 5 GHz", "下次建立投屏热点或直连时生效，设备不支持时自动回退")
             val context = LocalContext.current
+            RootOptionRow(RootWifi.POWER_OPTION, "关闭 Wi-Fi 省电", "支持 iw 的车机可使用，关闭开关后恢复原设置") {
+                RootWifi.reconcile(context)
+            }
             RootOptionRow(RootBattery.OPTION, "电池白名单保活", "关闭时撤销由 CarO 添加的电池白名单") {
                 RootBattery.reconcile(context)
             }

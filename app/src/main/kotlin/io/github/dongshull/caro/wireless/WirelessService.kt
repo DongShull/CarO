@@ -161,6 +161,7 @@ class WirelessService : Service() {
     }
 
     private fun acquireLocks() {
+        io.github.dongshull.caro.root.RootWifi.reconcile(this)
         try {
             if (wifiLock?.isHeld == false) wifiLock?.acquire()
         } catch (e: RuntimeException) {

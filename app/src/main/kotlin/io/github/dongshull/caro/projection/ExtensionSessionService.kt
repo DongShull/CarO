@@ -258,6 +258,7 @@ class ExtensionSessionService : Service() {
 
     @SuppressLint("WakelockTimeout")
     private fun acquireLocks() {
+        io.github.dongshull.caro.root.RootWifi.reconcile(this)
         runCatching { if (wakeLock?.isHeld == false) wakeLock?.acquire() }
         runCatching { if (wifiLock?.isHeld == false) wifiLock?.acquire() }
     }
