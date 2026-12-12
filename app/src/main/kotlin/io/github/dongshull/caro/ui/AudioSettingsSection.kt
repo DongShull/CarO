@@ -220,18 +220,19 @@ internal fun AudioSettingsSection() {
                     }
                 }
                 Column(Modifier.fillMaxWidth()) {
+                    val delayChoices = (delays + delay).distinct()
                     ChoiceRow(
                         title = stringResource(R.string.settings_audio_delay),
                         summary = stringResource(R.string.settings_audio_delay_summary),
-                        options = delays.map {
+                        options = delayChoices.map {
                             if (it == 0) stringResource(R.string.settings_audio_delay_min) else stringResource(R.string.settings_audio_delay_plus, it)
                         },
-                        selected = delays.indexOf(delay),
+                        selected = delayChoices.indexOf(delay),
                         description = stringResource(R.string.settings_audio_delay_hint),
                         iconSpec = SettingsItemSpec.AUDIO_DELAY,
                     ) { index ->
-                        delay = delays[index]
-                        prefs.delayMillis = delays[index]
+                        delay = delayChoices[index]
+                        prefs.delayMillis = delayChoices[index]
                     }
                     StreamRow(
                         title = stringResource(R.string.settings_audio_navigation_stream),

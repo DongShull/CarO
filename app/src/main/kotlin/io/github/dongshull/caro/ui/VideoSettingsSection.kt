@@ -92,7 +92,7 @@ internal fun PerformanceTierSetting(settings: AppSettings) {
 /** 帧率：自动（按屏幕刷新率）或固定几档。 */
 @Composable
 internal fun FpsSetting(screen: ScreenSpec, fps: Int, onChange: (Int) -> Unit) {
-    val values = listOf(0) + DisplayPlan.FPS_CHOICES
+    val values = (listOf(0) + DisplayPlan.FPS_CHOICES + fps).distinct()
     ChoiceRow(
         title = stringResource(R.string.settings_fps),
         summary = stringResource(R.string.settings_fps_summary),
@@ -112,7 +112,7 @@ internal fun FpsSetting(screen: ScreenSpec, fps: Int, onChange: (Int) -> Unit) {
 @Composable
 internal fun UiScaleSetting(settings: AppSettings) {
     var percent by remember { mutableIntStateOf(settings.uiScalePercent) }
-    val values = DisplayPlan.UI_SCALE_CHOICES
+    val values = (DisplayPlan.UI_SCALE_CHOICES + percent).distinct()
     ChoiceRow(
         title = stringResource(R.string.settings_ui_scale),
         summary = stringResource(R.string.settings_ui_scale_summary),
