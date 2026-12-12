@@ -310,7 +310,10 @@ class CaroApp : Application() {
                     is Set<*> -> editor.putStringSet(k, v.filterIsInstance<String>().toSet())
                 }
             }
-            editor.commit()
+            if (!editor.commit()) {
+                Log.w(TAG, "旧版设置迁移写盘失败，下次启动重试：$oldName")
+                return
+            }
         }
         marker.edit().putBoolean("migrated_openhc_prefs_v1", true).commit()
     }
