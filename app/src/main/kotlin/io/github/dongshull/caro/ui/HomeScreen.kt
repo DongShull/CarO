@@ -69,9 +69,9 @@ private val TOP_BADGE_MIN = 560.dp
 private val NARROW_TOPBAR_MAX = 520.dp
 
 /**
- * 首页：对照原型 v15 的「全宽桥梁大舞台 + 底部彩色渐变磁贴与车机信息控制坞」旗舰座舱布局：
+ * 首页：对照优化版 14 的「左侧 0.3.40 连接卡 + 底部彩色渐变磁贴与车机信息控制坞」旗舰座舱布局：
  * - 顶栏：无背景双弧 Logo + CarO + 副标题 + 状态胶囊 | 多手机入口 + 昼夜切换 + 设置；
- * - 中央全宽主卡 [PrimaryCockpitCard]：14 状态悬索桥主视觉 + 横排状态行 + 底部主/次操作按钮；
+ * - 左侧主卡 [PrimaryCockpitCard]：0.3.40 车机×手机八态主视觉 + 状态标题/说明 + 底部主/次操作按钮；
  * - 底部控制坞 [CockpitControlDock]：标准/大平板 1×4 单行磁贴、矮宽屏/小车机屏 2×2 四宫格磁贴 + 车机信息可折叠玻璃条；
  * - 常规折叠态（屏高 ≥ 500dp）一屏零滚动全览；展开车机信息、出现警告横幅或超矮屏时自动平滑滚动兜底。
  */
@@ -143,8 +143,9 @@ internal fun HomeScreen(
         val wide = contentWidth >= WIDE_CARD_MIN
         val narrowBar = contentWidth < NARROW_TOPBAR_MAX
         // 常规桌面/车机屏（高度 ≥ 500dp）且车机信息卡折叠时，主舞台弹性撑满剩余高度实现一屏零滚动全览。
+        // 手机横屏（844×390 等）不再强行钉满：卡片保留 260dp 最小高度，主按钮可见，整页可滚动兜底。
         val canPinFullScreen = wide && (maxHeight >= 500.dp ||
-            (maxHeight >= 380.dp && uiScale.tier == ScreenTier.ULTRA_WIDE_SHORT))
+            (maxHeight >= 430.dp && uiScale.tier == ScreenTier.ULTRA_WIDE_SHORT))
         val gap = when (uiScale.tier) {
             ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
             ScreenTier.COMPACT_CAR -> 8.dp
@@ -374,11 +375,11 @@ internal fun resolveTopStatusBadge(
     wireless.phase == WirelessPhase.WAITING_FOR_SCAN ->
         R.string.home_badge_scanning to BadgeTone.WARN
     wired.phase == Phase.WAITING_USB_PERMISSION ->
-        R.string.bridge_status_usb_perm to BadgeTone.WARN
+        R.string.link_status_usb_perm to BadgeTone.WARN
     wired.phase == Phase.CONFIRM_ON_PHONE ->
-        R.string.bridge_status_confirm_phone to BadgeTone.WARN
+        R.string.link_status_confirm_phone to BadgeTone.WARN
     wired.phase == Phase.PAIRING ->
-        R.string.bridge_status_pairing to BadgeTone.WARN
+        R.string.link_status_pairing to BadgeTone.WARN
     wired.phase == Phase.STOPPING || wireless.phase == WirelessPhase.STOPPING ->
         R.string.phase_stopping to BadgeTone.NEUTRAL
     wired.phase == Phase.WAITING_FOR_PHONE ->

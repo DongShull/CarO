@@ -21,8 +21,8 @@ import io.github.dongshull.caro.device.LocalDeviceProfile
 internal fun Modifier.cockpitBackdrop(): Modifier {
     val base = Palette.Background
     if (!LocalDeviceProfile.current.enableUiEffects) return background(base)
-    val primaryGlow = Palette.BridgeGlow
-    val secondaryGlow = Palette.BridgeGlowSecondary
+    val primaryGlow = Palette.LinkGlow
+    val secondaryGlow = Palette.LinkGlowSecondary
     return drawWithCache {
         val centerLight = Brush.radialGradient(
             colors = listOf(primaryGlow, Color.Transparent),

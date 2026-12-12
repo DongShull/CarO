@@ -125,18 +125,6 @@ private object ThemeTokens {
     val DarkMoon = Color(0xFFFBBF24)
     val LightCelestial = Color(0xFFB45309)
 
-    // 桥梁与设备轮廓色（对照原型 v15 深浅双套）
-    val DarkBridgeDeck = Color(0xFF8FB8E8)
-    val LightBridgeDeck = Color(0xFF5B84B8)
-    val DarkBridgeTower = Color(0xFFC7DCF5)
-    val LightBridgeTower = Color(0xFF33506E)
-    val DarkBridgeStroke = Color(0xFFA7B2C4)
-    val LightBridgeStroke = Color(0xFF55637A)
-    val DarkBridgeNodeIdle = Color(0xFF232B3C)
-    val LightBridgeNodeIdle = Color(0xFFE2E8F0)
-    val DarkBridgeScrim = Color(0xEB0E1422)
-    val LightBridgeScrim = Color(0xF7FFFFFF)
-
     // 磁贴与设置行彩色渐变图标方块（对照原型 v15 彩色渐变方块，单一收口零业务硬编码）
     val TileBlueStart = Color(0xFF4FC3FF)
     val TileBlueEnd = Color(0xFF2E7CF6)
@@ -317,21 +305,10 @@ internal object Palette {
     val QrForeground get() = ThemeTokens.QrInk
     val ProjectionCanvas get() = ThemeTokens.PureBlack
 
-    // ------------------------------------------------------------------ 桥梁主视觉色板
-    val BridgeDeck get() = pick(ThemeTokens.DarkBridgeDeck, ThemeTokens.LightBridgeDeck)
-    val BridgeTower get() = pick(ThemeTokens.DarkBridgeTower, ThemeTokens.LightBridgeTower)
-    val BridgeGlow get() = pick(ThemeTokens.BrandBlue.copy(alpha = 0.30f), ThemeTokens.BrandBlue.copy(alpha = 0.16f))
-    val BridgeGlowSecondary get() = pick(ThemeTokens.BrandBlueStart.copy(alpha = 0.18f), ThemeTokens.BrandBlueStart.copy(alpha = 0.14f))
-    val BridgeLaneUp get() = pick(ThemeTokens.BrandBlueStart, ThemeTokens.BrandBlue)
-    val BridgeLaneDown get() = pick(ThemeTokens.DarkPositive, ThemeTokens.LightLanePositive)
-    /** 琥珀警告塔灯与设备呼吸圈专用高饱和琥珀色（深色 #FFB340 / 浅色 #B86B00）。 */
-    val BridgeWarnLamp get() = pick(ThemeTokens.DarkWarnAccent, ThemeTokens.LightWarnAccent)
-    val BridgeDeviceFill get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.06f), ThemeTokens.PureWhite.copy(alpha = 0.78f))
-    val BridgeDeviceCard get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.10f), ThemeTokens.PureWhite)
-    val BridgeDeviceStroke get() = pick(ThemeTokens.DarkBridgeStroke, ThemeTokens.LightBridgeStroke)
-    val BridgeDeviceLine get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.12f), ThemeTokens.LightHairline.copy(alpha = 0.10f))
-    val BridgeNodeIdle get() = pick(ThemeTokens.DarkBridgeNodeIdle, ThemeTokens.LightBridgeNodeIdle)
-    val BridgeScrim get() = pick(ThemeTokens.DarkBridgeScrim, ThemeTokens.LightBridgeScrim)
+    // ------------------------------------------------------------------ 首页连接卡环境光
+    /** 首页/投屏页玻璃背景的品牌蓝环境光，深色更亮、浅色更柔。 */
+    val LinkGlow get() = pick(ThemeTokens.BrandBlue.copy(alpha = 0.30f), ThemeTokens.BrandBlue.copy(alpha = 0.16f))
+    val LinkGlowSecondary get() = pick(ThemeTokens.BrandBlueStart.copy(alpha = 0.18f), ThemeTokens.BrandBlueStart.copy(alpha = 0.14f))
 
     // ------------------------------------------------------------------ 彩色渐变图标方块 Token（对照原型 v15）
     val TileBlue = TileGradient(ThemeTokens.TileBlueStart, ThemeTokens.TileBlueEnd)
@@ -385,7 +362,7 @@ private val LightGlass = CockpitGlassColors(
     depth = listOf(
         0f to ThemeTokens.PureWhite.copy(alpha = 0.25f),
         0.46f to ThemeTokens.PureWhite.copy(alpha = 0f),
-        1f to ThemeTokens.LightBridgeDeck.copy(alpha = 0.10f),
+        1f to ThemeTokens.BrandBlue.copy(alpha = 0.10f),
     ),
     reflection = listOf(
         0f to ThemeTokens.PureWhite.copy(alpha = 0.65f),
@@ -394,8 +371,8 @@ private val LightGlass = CockpitGlassColors(
     ),
     rim = listOf(
         0f to ThemeTokens.PureWhite,
-        0.48f to ThemeTokens.LightBridgeDeck.copy(alpha = 0.28f),
-        1f to ThemeTokens.LightBridgeDeck.copy(alpha = 0.24f),
+        0.48f to ThemeTokens.BrandBlue.copy(alpha = 0.28f),
+        1f to ThemeTokens.BrandBlue.copy(alpha = 0.24f),
     ),
 )
 
@@ -483,23 +460,6 @@ internal data class UiScale(
 }
 
 /** 公共尺寸 Token（统一圆角与间距阶梯，禁止在 ui/ 业务文件里散落硬编码圆角）。 */
-/** Corner radii in the v15 phone (120×244) and car screen (300×196) drawing viewports. */
-internal object BridgeViewportRadii {
-    const val PhoneGlow = 28f
-    const val PhoneShell = 26f
-    const val PhoneSpeaker = 4.5f
-    const val PhoneTile = 6f
-    const val PhonePanel = 10f
-    const val PhoneRoute = 8f
-    const val PhoneIndicator = 2.25f
-    const val CarGlow = 22f
-    const val CarShell = 20f
-    const val CarDisplay = 12f
-    const val CarTile = 5f
-    const val CarIndicator = 4f
-    const val CarRoute = 9f
-    const val CarButton = 3.5f
-}
 
 internal object Dimens {
     /** 页面左右留白；窄屏（宽不到 [WIDE_PAGE_MIN]）收成 [PageSideNarrow]。 */
@@ -618,6 +578,31 @@ internal object UiType {
     )
 
     fun cardHeader(compact: Boolean) = base.copy(fontSize = if (compact) 13.sp else 15.sp, fontWeight = FontWeight.SemiBold)
+
+    // 首页连接卡（0.3.40 八态）：以 1280dp 设计稿 26sp 标题 / 15sp 正文为基准等比缩放，最小字号不缩小。
+    fun linkTitle(scale: UiScale) = base.copy(
+        fontSize = scale.sp(2.05f, minSp = 22f, maxSp = 36f),
+        fontWeight = FontWeight.ExtraBold,
+        lineHeight = 1.12.em,
+    )
+
+    fun linkBody(scale: UiScale) = base.copy(
+        fontSize = scale.sp(1.17f, minSp = 13.5f, maxSp = 19f),
+        fontWeight = FontWeight.Normal,
+        lineHeight = 1.5.em,
+    )
+
+    fun linkStepTitle(scale: UiScale) = base.copy(
+        fontSize = scale.sp(1.25f, minSp = 13f, maxSp = 18f),
+        fontWeight = FontWeight.SemiBold,
+        lineHeight = 1.3.em,
+    )
+
+    fun linkStepDesc(scale: UiScale) = base.copy(
+        fontSize = scale.sp(1.02f, minSp = 11.5f, maxSp = 15f),
+        fontWeight = FontWeight.Normal,
+        lineHeight = 1.4.em,
+    )
     val status = base.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold)
     val hint = base.copy(fontSize = 14.sp, lineHeight = 1.5.em)
     fun message(compact: Boolean) = base.copy(fontSize = if (compact) 17.sp else 19.sp, lineHeight = 1.5.em)
