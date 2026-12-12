@@ -137,6 +137,18 @@ private object ThemeTokens {
     val DarkBridgeScrim = Color(0xEB0E1422)
     val LightBridgeScrim = Color(0xF7FFFFFF)
 
+    // 磁贴与设置行彩色渐变图标方块（对照原型 v15 彩色渐变方块，单一收口零业务硬编码）
+    val TileBlueStart = Color(0xFF4FC3FF)
+    val TileBlueEnd = Color(0xFF2E7CF6)
+    val TilePurpleStart = Color(0xFFB18CFF)
+    val TilePurpleEnd = Color(0xFF7C5CF6)
+    val TileGreenStart = Color(0xFF3DDC97)
+    val TileGreenEnd = Color(0xFF0E9F5A)
+    val TileAmberStart = Color(0xFFFFC65C)
+    val TileAmberEnd = Color(0xFFF08A1D)
+    val TileTealStart = Color(0xFF7FE0C3)
+    val TileTealEnd = Color(0xFF12A594)
+
     // 边框与半透明发丝基色
     val DarkHairline = PureWhite
     val LightHairline = Color(0xFF0F172A)
@@ -235,9 +247,9 @@ internal object Palette {
     val SwitchOff get() = pick(ThemeTokens.DarkSwitchOff, ThemeTokens.LightSwitchOff)
     val SwitchKnob get() = ThemeTokens.PureWhite
 
-    /** 次要按钮（「设置」「返回」「停止」、行内小按钮）。 */
+    /** 次要按钮（「设置」「返回」「停止」、行内小按钮；描边对齐原型 --line）。 */
     val Button get() = pick(ThemeTokens.DarkButton, ThemeTokens.LightButton)
-    val ButtonBorder get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.05f), ThemeTokens.LightHairline.copy(alpha = 0.06f))
+    val ButtonBorder get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.14f), ThemeTokens.LightHairline.copy(alpha = 0.12f))
     val ButtonText get() = pick(ThemeTokens.DarkText, ThemeTokens.LightText)
 
     /** 分段选择器底槽与中性高亮滑块。 */
@@ -282,13 +294,26 @@ internal object Palette {
     val BridgeGlowSecondary get() = pick(ThemeTokens.BrandBlueStart.copy(alpha = 0.18f), ThemeTokens.BrandBlueStart.copy(alpha = 0.14f))
     val BridgeLaneUp get() = pick(ThemeTokens.BrandBlueStart, ThemeTokens.BrandBlue)
     val BridgeLaneDown get() = pick(ThemeTokens.DarkPositive, ThemeTokens.LightLanePositive)
+    /** 琥珀警告塔灯与设备呼吸圈专用高饱和琥珀色（深色 #FFB340 / 浅色 #B86B00）。 */
+    val BridgeWarnLamp get() = pick(ThemeTokens.DarkWarnAccent, ThemeTokens.LightWarnAccent)
     val BridgeDeviceFill get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.06f), ThemeTokens.PureWhite.copy(alpha = 0.78f))
     val BridgeDeviceCard get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.10f), ThemeTokens.PureWhite)
     val BridgeDeviceStroke get() = pick(ThemeTokens.DarkBridgeStroke, ThemeTokens.LightBridgeStroke)
     val BridgeDeviceLine get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.12f), ThemeTokens.LightHairline.copy(alpha = 0.10f))
     val BridgeNodeIdle get() = pick(ThemeTokens.DarkBridgeNodeIdle, ThemeTokens.LightBridgeNodeIdle)
     val BridgeScrim get() = pick(ThemeTokens.DarkBridgeScrim, ThemeTokens.LightBridgeScrim)
+
+    // ------------------------------------------------------------------ 彩色渐变图标方块 Token（对照原型 v15）
+    val TileBlue = TileGradient(ThemeTokens.TileBlueStart, ThemeTokens.TileBlueEnd)
+    val TilePurple = TileGradient(ThemeTokens.TilePurpleStart, ThemeTokens.TilePurpleEnd)
+    val TileGreen = TileGradient(ThemeTokens.TileGreenStart, ThemeTokens.TileGreenEnd)
+    val TileAmber = TileGradient(ThemeTokens.TileAmberStart, ThemeTokens.TileAmberEnd)
+    val TileTeal = TileGradient(ThemeTokens.TileTealStart, ThemeTokens.TileTealEnd)
 }
+
+/** 彩色渐变图标方块起止色对（150° 斜向渐变）。 */
+@Immutable
+internal data class TileGradient(val start: Color, val end: Color)
 
 /** The glass colors carry their opacity so each layer composites over the one below it. */
 internal data class CockpitGlassColors(

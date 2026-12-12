@@ -564,9 +564,9 @@ private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.COMMON -> Glyphs.Gear
     SettingsCategory.CONNECTION -> Glyphs.Wifi
     SettingsCategory.CAR -> Glyphs.Wheel
-    SettingsCategory.TOOLS -> Glyphs.Document
+    SettingsCategory.TOOLS -> Glyphs.Wrench
     SettingsCategory.LOGS -> Glyphs.Document
-    SettingsCategory.UPDATE -> Glyphs.Chevron
+    SettingsCategory.UPDATE -> Glyphs.UpdateArrow
 }
 
 @Composable

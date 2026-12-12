@@ -85,6 +85,49 @@ internal object Glyphs {
                 "M6.4 6.6C4 8.3 2 12 2 12s3.8 6.5 10 6.5c1.5 0 2.9-.3 4.2-.9",
         )
     }
+    /** 全屏显示四角展开图标（首页全屏磁贴专属，避免与回到投屏的 Monitor 重复）。 */
+    val FullScreen by lazy {
+        stroke(
+            "full_screen",
+            "M8 3H5a2 2 0 0 0-2 2v3 M16 3h3a2 2 0 0 1 2 2v3 M8 21H5a2 2 0 0 1-2-2v-3 M16 21h3a2 2 0 0 0 2-2v-3",
+        )
+    }
+    /** 界面缩放双框比例图标（首页界面缩放磁贴专属，替换旧 AutoLink 图标）。 */
+    val UiScale by lazy {
+        stroke(
+            "ui_scale",
+            "M4 8V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2 M4 12h8v8H4z M13 11l4-4 M14 7h3v3",
+        )
+    }
+    /** 车机硬件芯片图标（车机信息卡标题专属）。 */
+    val CarChip by lazy {
+        stroke(
+            "car_chip",
+            "M7 7h10v10H7z M10 10h4v4h-4z M9 3v4 M15 3v4 M9 17v4 M15 17v4 M3 9h4 M3 15h4 M17 9h4 M17 15h4",
+        )
+    }
+    /** 调校滑块图标（车机信息卡「更多设置」入口专属，避免与顶栏 Gear 重复）。 */
+    val Sliders by lazy {
+        stroke(
+            "sliders",
+            "M4 7h4 M12 7h8 M10 5a2 2 0 1 0 0 4a2 2 0 1 0 0-4z " +
+                "M4 17h10 M18 17h2 M16 15a2 2 0 1 0 0 4a2 2 0 1 0 0-4z",
+        )
+    }
+    /** 扳手图标（设置页「维护」分类专属，消除与「日志」共用 Document）。 */
+    val Wrench by lazy {
+        stroke(
+            "wrench",
+            "M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18v3h3l5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3 3.7-3.7z",
+        )
+    }
+    /** 版本更新下载箭头图标（设置页「更新」分类专属，替换旧 Chevron）。 */
+    val UpdateArrow by lazy {
+        stroke(
+            "update_arrow",
+            "M12 3v12 M7 10l5 5 5-5 M4 21h16",
+        )
+    }
 
     private fun stroke(name: String, path: String): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)

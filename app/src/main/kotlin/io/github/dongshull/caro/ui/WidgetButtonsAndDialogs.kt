@@ -109,7 +109,7 @@ import kotlin.math.roundToInt
 
 // ------------------------------------------------------------------ 按钮
 
-/** 大胶囊按钮：主操作采用纯色品牌蓝，次要操作采用哑光中性按钮底，带按压微缩反馈。 */
+/** 大胶囊按钮：主操作采用品牌蓝渐变 + 顶部微光高光，次要操作采用哑光玻璃底 + 清晰描边（对照原型 .primary / .primary.ghost）。 */
 @Composable
 internal fun PillButton(
     text: String,
@@ -121,17 +121,40 @@ internal fun PillButton(
     glyph: ImageVector? = null,
 ) {
     val compact = LocalCompact.current
+    val scale = LocalUiScale.current
     val shape = CircleShape
     val interactionSource = remember { MutableInteractionSource() }
     val bgModifier = if (primary) {
-        Modifier.background(Brush.linearGradient(listOf(Palette.BrandStart, Palette.BrandPrimary)))
+        Modifier
+            .background(Brush.linearGradient(listOf(Palette.BrandStart, Palette.BrandPrimary)))
+            .topEdgeSheen(Dimens.RadiusXl)
     } else {
-        Modifier.background(Palette.Button)
+        Modifier
+            .background(Palette.Button)
+            .border(1.dp, Palette.ButtonBorder, shape)
     }
+    val minWidth = if (wide) {
+        scale.dp(256f, minDp = 200f, maxDp = 310f)
+    } else {
+        scale.dp(156f, minDp = 128f, maxDp = 196f)
+    }
+    val minHeight = when (scale.tier) {
+        ScreenTier.ULTRA_WIDE_SHORT -> 44.dp
+        ScreenTier.COMPACT_CAR -> 46.dp
+        ScreenTier.STANDARD -> 50.dp
+        ScreenTier.LARGE_TABLET -> scale.dp(54f, minDp = 50f, maxDp = 62f)
+    }
+    val padH = when (scale.tier) {
+        ScreenTier.ULTRA_WIDE_SHORT -> 20.dp
+        ScreenTier.COMPACT_CAR -> 22.dp
+        ScreenTier.STANDARD -> 26.dp
+        ScreenTier.LARGE_TABLET -> 32.dp
+    }
+    val fontSize = scale.sp(1.32f, minSp = 15f, maxSp = 20f)
     Row(
         modifier
-            .widthIn(min = if (wide) (if (compact) 220.dp else 272.dp) else if (compact) 132.dp else 160.dp)
-            .heightIn(min = if (compact) 46.dp else 52.dp)
+            .widthIn(min = minWidth)
+            .heightIn(min = minHeight)
             .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .pressScale(interactionSource, enabled = enabled, pressedScale = 0.965f)
             .clip(shape)
@@ -144,7 +167,7 @@ internal fun PillButton(
                 role = Role.Button,
                 onClick = onClick,
             )
-            .padding(horizontal = 24.dp, vertical = 6.dp),
+            .padding(horizontal = padH, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
@@ -154,9 +177,10 @@ internal fun PillButton(
         }
         Text(
             text,
-            style = UiType.pill.copy(fontSize = if (compact) 16.sp else 17.sp),
+            style = UiType.pill.copy(fontSize = fontSize),
             color = fg,
             textAlign = TextAlign.Center,
+            maxLines = 1,
         )
     }
 }
