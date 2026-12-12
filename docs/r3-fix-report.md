@@ -184,7 +184,7 @@
 - CarPlay Lint：**0 error / 84 warning**
 - Debug APK：`app/build/outputs/apk/debug/app-debug.apk`
   - 28,593,602 字节
-  - SHA-256 `8d3083556c1643f5b2d7ad7f22c28ecc0ff748b5d6ae6262cc78e6b0571db001`
+  - SHA-256 `d43745d585ec26df420555c3c2bf4ba193a554418cd5bd54f38d913bf5a3848c`
 
 ### 模拟器截图（未完成，如实说明）
 
