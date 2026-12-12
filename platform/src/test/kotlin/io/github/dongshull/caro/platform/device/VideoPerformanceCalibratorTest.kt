@@ -12,7 +12,7 @@ class VideoPerformanceCalibratorTest {
         dropped = 0, avgDecodeLatencyMs = 5f, maxDecodeLatencyMs = 8f, pendingFrames = 0,
         totalInput = 60, totalDecoded = 60, totalDropped = 0, width = 1920, height = 990,
         codecName = "decoder", waitingForKeyFrame = false, replaced = replaced,
-        avgLatchDelayMs = 3f, maxLatchDelayMs = 5f, maxArrivalJitterMs = 15f,
+        avgDecodeToLatchMs = 8f, maxDecodeToLatchMs = 13f, maxArrivalJitterMs = 15f,
     )
 
     @Test

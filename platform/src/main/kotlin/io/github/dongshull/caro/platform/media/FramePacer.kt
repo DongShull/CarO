@@ -95,7 +95,7 @@ internal class FramePacer {
             return SHOW_NOW
         }
         // 分到的那一拍：最早能赶上的，和上一帧那一拍的下一拍，取较晚的。
-        val slot = if (earliest - last >= period / 2) earliest else latchAtOrAfter(grid, deadlineNs, last + period / 2)
+        val slot = slotFor(earliest, last, grid, deadlineNs)
         if (slot - earliest >= period + period / 2 || queued == MAX_QUEUED) {
             if (queued > 0) {
                 // 要晚两拍以上（或者已经扣满）：顶替队尾，接替它的那一拍和送出时刻。
@@ -139,6 +139,20 @@ internal class FramePacer {
         if (latch > lastSlotNs || lastSlotNs == NONE) lastSlotNs = latch
         markShown(output, latch, earliest)
     }
+
+    /** 晚到帧直接放行，防止节拍把此后的帧持续顺延。 */
+    fun exceedsBudget(nowNs: Long, grid: VsyncGrid, deadlineNs: Long, decodeNs: Long, budgetNs: Long): Boolean {
+        if (decodeNs < 0) return false
+        if (decodeNs >= budgetNs) return true
+        if (lastSlotNs == NONE || !grid.isUsable(nowNs)) return false
+        val earliest = latchAtOrAfter(grid, deadlineNs, nowNs)
+        val nextSlot = slotFor(earliest, lastSlotNs, grid, deadlineNs)
+        return nextSlot > earliest && decodeNs + nextSlot - nowNs > budgetNs
+    }
+
+    private fun slotFor(earliest: Long, last: Long, grid: VsyncGrid, deadlineNs: Long): Long =
+        if (earliest - last >= grid.periodNs / 2) earliest
+        else latchAtOrAfter(grid, deadlineNs, last + grid.periodNs / 2)
 
     /** 扣着的帧全部作废（解码器 flush 了、换了，输出切到看不见的地方）：忘掉它们，节拍从头来。 */
     fun reset() {

@@ -26,10 +26,7 @@ class VideoPerformanceCalibrator(
         val active = automatic && !panoramaActive && !stats.waitingForKeyFrame && stats.inputFps >= 20f
         val frames = stats.decodedFps * stats.windowMs / 1000f
         val replacementRate = stats.replaced / maxOf(1f, frames)
-        val budgetOk = stats.avgDecodeLatencyMs > 0f && stats.avgLatchDelayMs >= 0f &&
-            stats.avgDecodeLatencyMs + stats.avgLatchDelayMs <= 13f &&
-            stats.maxDecodeLatencyMs > 0f && stats.maxLatchDelayMs >= 0f &&
-            stats.maxDecodeLatencyMs + stats.maxLatchDelayMs <= 16.71f
+        val budgetOk = stats.avgDecodeToLatchMs in 0.1f..13f && stats.maxDecodeToLatchMs in 0.1f..16.71f
         val clean = active && stats.dropped == 0 && stats.replaced == 0 && stats.waitingForInput == 0 &&
             stats.maxArrivalJitterMs in 0f..40f && budgetOk
         val at60 = targetFps >= 55 && stats.inputFps >= 45f

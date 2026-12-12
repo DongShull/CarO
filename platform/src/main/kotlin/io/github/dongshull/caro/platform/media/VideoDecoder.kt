@@ -247,6 +247,7 @@ class VideoDecoder @JvmOverloads constructor(
     private var placeholder: ImageReader? = null
     private var waitNotified = false
     private var maxInputSize = 0
+    @Volatile
     private var hintFps = 0
     private val params = ParameterSets()
     private var sawBSlice = false
@@ -289,9 +290,11 @@ class VideoDecoder @JvmOverloads constructor(
 
     private val vsyncGrid = VsyncGrid()
     private val pacer = FramePacer()
+    private var outputDecodeUs = -1L
 
     /** [pacer] 扣着的输出序号（属于 [outputCodec]），和 pacer 里的队列一一对应、顺序相同。 */
     private val heldIndices = IntArray(FramePacer.MAX_QUEUED)
+    private val heldDecodeUs = LongArray(FramePacer.MAX_QUEUED)
     private var choreographer: Choreographer? = null
     private var choreographerUnavailable = false
     private var vsyncRequested = false
@@ -867,17 +870,22 @@ class VideoDecoder @JvmOverloads constructor(
         val now = System.nanoTime()
         lastShowNs = now
         requestVsync()
-        val paced = framePacing
+        val requestedPacing = framePacing
+        val frameBudgetNs = 1_000_000_000L / hintFps.coerceAtLeast(30)
+        val bypass = requestedPacing && pacer.exceedsBudget(now, vsyncGrid, deadlineNs(), outputDecodeUs * 1000, frameBudgetNs)
+        if (bypass) stats.onBudgetBypass()
+        val paced = requestedPacing && !bypass
         // 到点还没送的先送（定时器晚了）；刚把节拍关掉就全部送掉。顺序不乱。
         while (pacer.queued > 0 && (!paced || pacer.nextReleaseAtNs <= now)) releaseHead(now)
         when (pacer.onFrame(now, vsyncGrid, deadlineNs(), paced)) {
             FramePacer.SHOW_NOW -> {
                 releaseNow(index, true)
                 stats.onPacing(pacer.sameLatch, replaced = false, unpaced = false)
-                stats.onShown(pacer.shownLatchNs - pacer.shownOutputNs, pacer.shownExtraNs)
+                stats.onShown(pacer.shownLatchNs - pacer.shownOutputNs, pacer.shownExtraNs, outputDecodeUs)
             }
             FramePacer.HOLD -> {
                 heldIndices[pacer.queued - 1] = index
+                heldDecodeUs[pacer.queued - 1] = outputDecodeUs
                 stats.onPacing(pacer.sameLatch, replaced = false, unpaced = false)
                 scheduleHeadRelease(now)
             }
@@ -886,6 +894,7 @@ class VideoDecoder @JvmOverloads constructor(
                 val tail = pacer.queued - 1
                 releaseNow(heldIndices[tail], false)
                 heldIndices[tail] = index
+                heldDecodeUs[tail] = outputDecodeUs
                 stats.onPacing(pacer.sameLatch, replaced = true, unpaced = false)
             }
             else -> {
@@ -922,13 +931,17 @@ class VideoDecoder @JvmOverloads constructor(
     /** 送出队首扣着的帧：输出不在视图 Surface 上就不上屏；解码器已经换了、正在 flush 就只出队、不送。 */
     private fun releaseHead(nowNs: Long) {
         val index = heldIndices[0]
-        for (i in 1 until pacer.queued) heldIndices[i - 1] = heldIndices[i]
+        val decodeUs = heldDecodeUs[0]
+        for (i in 1 until pacer.queued) {
+            heldIndices[i - 1] = heldIndices[i]
+            heldDecodeUs[i - 1] = heldDecodeUs[i]
+        }
         pacer.onHeadDue(nowNs, vsyncGrid, deadlineNs())
         val c = outputCodec
         if (c == null || c !== codec || flushing) return
         val visible = !outputOnPlaceholder
         releaseNow(index, visible)
-        if (visible) stats.onShown(pacer.shownLatchNs - pacer.shownOutputNs, pacer.shownExtraNs)
+        if (visible) stats.onShown(pacer.shownLatchNs - pacer.shownOutputNs, pacer.shownExtraNs, decodeUs)
     }
 
     /**
@@ -1478,16 +1491,18 @@ class VideoDecoder @JvmOverloads constructor(
                 holdTimeoutScheduled = false
                 handler.removeCallbacks(holdTimeout)
             }
-            if (presenter.onOutput(index, kind, visible)) {
+            val latencyUs = if (kind != ReplayTracker.FRESH || options.useStreamTimestamps) -1L
+                else System.nanoTime() / 1000 - info.presentationTimeUs
+            outputDecodeUs = latencyUs
+            val held = presenter.onOutput(index, kind, visible)
+            outputDecodeUs = -1L
+            if (held) {
                 holdTimeoutScheduled = true
                 handler.postDelayed(holdTimeout, DecoderTiming.REPLAY_HOLD_MS)
             }
             when (kind) {
                 ReplayTracker.FRESH -> {
                     if (visible) freshFramesShown++
-                    // 用手机时间戳对照时算不出入队到出帧的时间，延迟记为无效值（统计里不计入）。
-                    val latencyUs =
-                        if (options.useStreamTimestamps) -1L else System.nanoTime() / 1000 - info.presentationTimeUs
                     stats.onDecoded(latencyUs)
                 }
                 ReplayTracker.REPLAY_LAST -> {
