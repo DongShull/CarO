@@ -4,6 +4,8 @@ import io.github.dongshull.caro.core.common.MalformedMessageException
 import io.github.dongshull.caro.core.common.codec.JsonCodec
 import io.github.dongshull.caro.core.dmsdp.audio.AudioStreamListener
 import io.github.dongshull.caro.core.dmsdp.audio.CarAudioFocus
+import io.github.dongshull.caro.core.dmsdp.audio.MicEvent
+import io.github.dongshull.caro.core.dmsdp.audio.MicParameters
 import io.github.dongshull.caro.core.dmsdp.audio.MicStreamListener
 import io.github.dongshull.caro.core.dmsdp.audio.PhoneAudioFocus
 import io.github.dongshull.caro.core.dmsdp.audio.PhoneStateMessages
@@ -63,8 +65,34 @@ class DmsdpSession(
     private val speaker = config.speaker?.let {
         SpeakerSession(it, cipher, audioListener, ::sendSpeakerText) { nextCSeq++ }
     }
+    private var mediaCapture: MicParameters? = null
+    private var modemOwnsCapture = false
+    private val mediaMicListener = object : MicStreamListener {
+        override fun onMicEvent(event: MicEvent) {
+            when (event) {
+                is MicEvent.Started -> mediaCapture = event.parameters
+                is MicEvent.ParametersChanged -> if (mediaCapture != null) mediaCapture = event.parameters
+                is MicEvent.Stopped -> mediaCapture = null
+                else -> Unit
+            }
+            if (!modemOwnsCapture) micListener.onMicEvent(event)
+        }
+    }
     private val mic = config.mic?.let {
-        MicSession(it, cipher, random, micListener, ::sendSpeakerText, { nextCSeq++ }, ::phoneClockUs)
+        MicSession(it, cipher, random, mediaMicListener, ::sendSpeakerText, { nextCSeq++ }, ::phoneClockUs)
+    }
+    private val modem = if (config.virtualModem) {
+        VirtualModemSession(cipher, random, audioListener, { event ->
+            modemOwnsCapture = event !is MicEvent.Stopped
+            val resume = mediaCapture
+            if (event is MicEvent.Stopped && resume != null) {
+                micListener.onMicEvent(MicEvent.Started(resume))
+            } else {
+                micListener.onMicEvent(event)
+            }
+        }, ::sendSpeakerText, { nextCSeq++ }, ::phoneClockUs)
+    } else {
+        null
     }
 
     /** 最近一次时间同步请求里手机的单调时钟（微秒）和收到它的本机时间；麦克风时间戳用。 */
@@ -105,12 +133,11 @@ class DmsdpSession(
             } else {
                 null
             }
-            val fileDeadline = files?.nextDeadlineMillis
-            return when {
-                keepAlive == null -> fileDeadline
-                fileDeadline == null -> keepAlive
-                else -> minOf(keepAlive, fileDeadline)
-            }
+            return minOf(
+                keepAlive ?: Long.MAX_VALUE,
+                files?.nextDeadlineMillis ?: Long.MAX_VALUE,
+                modem?.nextDeadline ?: Long.MAX_VALUE,
+            ).takeUnless { it == Long.MAX_VALUE }
         }
 
     /** 喂入 [channel] 上收到的一段字节（半包、粘包都可以）。 */
@@ -189,6 +216,7 @@ class DmsdpSession(
                 controlState = ControlState.CLOSED
                 tcpKeepAlive = null
                 udpKeepAlive = null
+                audioQuietly(out) { modem?.close(out) }
                 if (partial) fatalOnError { throw MalformedMessageException("控制连接关闭时留下不完整的帧") }
             }
             DmsdpChannel.FILE_CONTROL, DmsdpChannel.FILE_DATA -> files?.onClosed(channel, out)
@@ -220,6 +248,7 @@ class DmsdpSession(
         lastNowMillis = nowMillis
         val out = Outputs()
         files?.tick(nowMillis, out)
+        audioQuietly(out) { modem?.tick(nowMillis, out) }
         if (controlState != ControlState.ENCRYPTED) return out.list
         tcpKeepAlive?.let { keepAlive ->
             when (keepAlive.tick(nowMillis)) {
@@ -286,7 +315,30 @@ class DmsdpSession(
         checkRange(data, offset, length)
         if (failed || closed) return emptyList()
         val out = Outputs()
-        audioQuietly(out) { mic?.sendAudio(data, offset, length, out) }
+        audioQuietly(out) {
+            if (modem?.micActive == true) modem.sendMic(data, offset, length, out)
+            else mic?.sendAudio(data, offset, length, out)
+        }
+        return out.list
+    }
+
+    fun modemPortReady(uplink: Boolean, port: Int): List<DmsdpOutput> = modemOutput {
+        modem?.portReady(if (uplink) ModemDirection.MIC else ModemDirection.SPEAKER, port, it)
+    }
+
+    fun modemPortClosed(uplink: Boolean): List<DmsdpOutput> = modemOutput {
+        modem?.stop(if (uplink) ModemDirection.MIC else ModemDirection.SPEAKER, it)
+    }
+
+    fun feedModemSpeaker(data: ByteArray, offset: Int, length: Int): List<DmsdpOutput> = modemOutput {
+        checkRange(data, offset, length)
+        modem?.feed(data, offset, length)
+    }
+
+    private inline fun modemOutput(block: (Outputs) -> Unit): List<DmsdpOutput> {
+        if (failed || closed) return emptyList()
+        val out = Outputs()
+        audioQuietly(out) { block(out) }
         return out.list
     }
 
@@ -369,6 +421,7 @@ class DmsdpSession(
         if (!failed) files?.close(out)
         speaker?.let { audio -> audioQuietly(out) { audio.close(lastNowMillis, out) } }
         mic?.let { m -> audioQuietly(out) { m.close(out) } }
+        audioQuietly(out) { modem?.close(out) }
         closed = true
         tcpKeepAlive = null
         udpKeepAlive = null
@@ -512,6 +565,7 @@ class DmsdpSession(
                     ),
                 )
             }
+            modem?.accepts(message) == true -> audioQuietly(out) { modem.handle(message, nowMillis, out) }
             speaker != null && speaker.accepts(message) -> audioQuietly(out) { speaker.onMessage(message, nowMillis, out) }
             mic != null && mic.accepts(message) -> audioQuietly(out) { mic.onMessage(message, nowMillis, out) }
             else -> out.event(DmsdpEvent.UnhandledControlMessage(message))
@@ -555,6 +609,14 @@ class DmsdpSession(
     private fun isReplyCSeq(cseq: String): Boolean = cseq.length in 1..9 && isAsciiDecimal(cseq)
 
     private fun onDeviceRecord(record: DeviceRecord, nowMillis: Long, out: Outputs) {
+        if (modem != null && record.module == VirtualModemSession.CAPABILITY_MODULE &&
+            record.type == VirtualModemSession.CAPABILITY_TYPE
+        ) {
+            VirtualModemSession.capabilityReply(record.data, config.host.fullModel)?.let {
+                sendRecord(record.module, record.type, it, out)
+                return
+            }
+        }
         val deviceData = record.type == DeviceMessageHandler.TYPE_DEVICE_DATA
         when {
             deviceData && record.module == DeviceMessageHandler.MODULE_DEVICE -> devices.handle(

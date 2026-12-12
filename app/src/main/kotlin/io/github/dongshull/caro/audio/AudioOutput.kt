@@ -52,6 +52,7 @@ internal class AudioOutput(
     private val mediaFocusChanged: (Boolean) -> Unit = {},
     /** 把车机的焦点变化告诉手机（实现方投到协议线程上发）。 */
     private val callActiveChanged: (Boolean) -> Unit = {},
+    private val modemAudioReady: () -> Unit = {},
     private val tellPhone: (CarAudioFocus) -> Unit,
 ) : AudioStreamListener, Closeable {
     private val app: Context = context.applicationContext ?: context
@@ -123,6 +124,9 @@ internal class AudioOutput(
 
     /** 手机当前通话状态；挂断后关掉通话/铃声播放器并忽略延迟残留包，防止车机持续被当成通话中静音。 */
     private var callPhase = PhoneCallPhase.IDLE
+    @Volatile
+    internal var modemCallAudioReady = false
+        private set
     @Volatile
     internal var callActive = false
         private set
@@ -359,6 +363,10 @@ internal class AudioOutput(
         Log.i(TAG, "[$attemptId] $event")
         capture()?.onEvent(event)
         when (event) {
+            AudioEvent.ModemCallAudioReady -> {
+                modemCallAudioReady = true
+                modemAudioReady()
+            }
             is AudioEvent.PhoneFocus -> onPhoneFocus(event.message)
             is AudioEvent.PhoneCallState -> {
                 event.phase?.let(::handleCallPhase)

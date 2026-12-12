@@ -56,6 +56,8 @@ class DmsdpConfig(
     val platform: Int = 0,
     /** 认证时手机报的 HiCar 版本（没有为 null）：扬声器按手机记的传输方式时连版本一起比对，手机升级后重新试。 */
     val phoneVersion: String? = null,
+    /** 虚拟 Modem 的通话上行与下行成对启用。 */
+    val virtualModem: Boolean = false,
 ) {
     val bluetoothMac: String = bluetoothMac.uppercase()
 
@@ -70,6 +72,10 @@ class DmsdpConfig(
         display?.let { ids += DISPLAY_SERVICE_ID }
         speaker?.let { ids += SPEAKER_SERVICE_ID }
         mic?.let { ids += MIC_SERVICE_ID }
+        if (virtualModem) {
+            ids += MODEM_MIC_ID
+            ids += MODEM_SPEAKER_ID
+        }
         for (service in additionalServices) require(ids.add(service.serviceId)) { "服务 ID 重复: ${service.serviceId}" }
     }
 
@@ -204,6 +210,11 @@ class DmsdpConfig(
     }
 
     internal companion object {
+        const val MODEM_MIC_TYPE = 256
+        const val MODEM_SPEAKER_TYPE = 512
+        const val MODEM_MIC_ID = "virmodemmic1"
+        const val MODEM_SPEAKER_ID = "virmodemspeaker1"
+
         const val SERVICE_TYPE_DISPLAY = 8
         const val DISPLAY_SERVICE_ID = "display1"
 

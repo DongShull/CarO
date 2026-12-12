@@ -79,6 +79,7 @@ class ReceiverConfig(
      */
     val mic: MicSettings? = null,
     val usbPairingArmed: Boolean = false,
+    val virtualModem: Boolean = false,
 ) {
     /** 本机 deviceId（64 位大写十六进制）：认证里的本机身份、设备会话里的本机标识都用它。 */
     val deviceId: String = NearbySession.deviceId(identity.host, bluetoothAddress)
@@ -154,6 +155,7 @@ class ReceiverConfig(
         ),
         speaker = audio?.let { DmsdpConfig.Speaker(it.transport, it.codec, it.multiBus, it.aacPhones, it.udpPhones) },
         mic = mic?.let { DmsdpConfig.Mic(it.profile) },
+        virtualModem = virtualModem && audio != null && mic != null,
         // 文件分享仅在 core:dmsdp 协议层保留状态机实现，core:session 与应用层尚未接通，固定关闭（管理消息走 UnhandledDeviceData）。
         fileShare = null,
         phoneVersion = phoneVersion,

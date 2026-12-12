@@ -136,7 +136,7 @@ class UsbSocketRunner(
         class Listen(id: Int, val channel: SessionChannel, val port: Int, val acceptId: Int) : Resource(id)
 
         /** 一个 UDP 绑定。 */
-        class Udp(id: Int, val port: Int) : Resource(id)
+        class Udp(id: Int, val port: Int, val expectedRemote: Int? = null) : Resource(id)
     }
 
     /** 主动连接，等协议栈把它推进到 ESTABLISHED。 */
@@ -708,13 +708,14 @@ class UsbSocketRunner(
         val datagrams = stack.takeDatagrams()
         if (datagrams.isEmpty()) return
         for (datagram in datagrams) {
-            val id = findUdpIdByPort(datagram.destinationPort)
-            if (id == null) {
+            val udp = findUdpByPort(datagram.destinationPort)
+            if (udp == null) {
                 onUnboundDatagram(datagram.destinationPort)
                 continue
             }
+            if (udp.expectedRemote != null && udp.expectedRemote != datagram.sourceAddress) continue
             datagramCount.incrementAndGet()
-            execute(session.onDatagram(id, datagram.payload, 0, datagram.payload.size, nowMillis))
+            execute(session.onDatagram(udp.id, datagram.payload, 0, datagram.payload.size, nowMillis))
         }
     }
 
@@ -726,8 +727,8 @@ class UsbSocketRunner(
     }
 
     /** 按本地端口找 UDP 端点 id。 */
-    private fun findUdpIdByPort(port: Int): Int? = synchronized(lock) {
-        resources.values.filterIsInstance<Resource.Udp>().firstOrNull { udp -> udp.port == port }?.id
+    private fun findUdpByPort(port: Int): Resource.Udp? = synchronized(lock) {
+        resources.values.filterIsInstance<Resource.Udp>().firstOrNull { udp -> udp.port == port }
     }
 
     /** 主动连接建立或超时。 */
@@ -908,14 +909,15 @@ class UsbSocketRunner(
 
     private fun bindUdp(action: SessionAction.BindUdp) {
         val port = stack.bindUdp(action.localPort)
-        synchronized(lock) { resources[action.id] = Resource.Udp(action.id, port) }
+        val expectedRemote = action.expectedRemoteHost?.let(::ipv4ToInt)
+        synchronized(lock) { resources[action.id] = Resource.Udp(action.id, port, expectedRemote) }
         options.log("绑 UDP 端口 ${action.localHost}:$port（${action.channel.name}）")
         execute(session.onListening(action.id, port, now()))
     }
 
     private fun sendDatagram(action: SessionAction.SendDatagram) {
         val resource = synchronized(lock) { resources[action.id] } as? Resource.Udp ?: return
-        val target = remoteUdpTargets[action.id]
+        val target = action.remoteHost?.let { it to action.remotePort } ?: remoteUdpTargets[action.id]
         if (target == null) {
             options.log("UDP 发送缺少目标地址（id=${action.id}）")
             return
@@ -930,7 +932,7 @@ class UsbSocketRunner(
         when (resource) {
             is Resource.Listen -> stack.stopListening(resource.port)
             is Resource.Tcp -> stack.closeTcp(resource.tuple, now())
-            is Resource.Udp -> if (findUdpIdByPort(resource.port) == null) stack.unbindUdp(resource.port)
+            is Resource.Udp -> if (findUdpByPort(resource.port) == null) stack.unbindUdp(resource.port)
         }
         synchronized(lock) { pendingConnects.remove(id) }
         remoteUdpTargets.remove(id)

@@ -119,6 +119,8 @@ class ReceiverSession internal constructor(
     /** 这次音频数据会话走 UDP（数据端口收数据报，不 accept）；收到过第一个数据报。 */
     private var audioUdp = false
     private var audioUdpHeard = false
+    private var modemSpeaker: Endpoint? = null
+    private var modemMic: Endpoint? = null
 
     /** 麦克风数据会话的监听；它接受的连接（手机连进来）是 [Endpoint.accept]。 */
     private var micListener: Endpoint? = null
@@ -234,7 +236,7 @@ class ReceiverSession internal constructor(
 
     override fun onListening(id: Int, port: Int, nowMillis: Long): List<SessionOutput> = session { out ->
         val ep = endpoints[id] ?: return@session
-        val bound = ep.kind == Kind.LISTENER || (ep.kind == Kind.UDP && ep === audioListener)
+        val bound = ep.kind == Kind.LISTENER || (ep.kind == Kind.UDP && (ep === audioListener || isModem(ep)))
         if (!bound || ep.state != State.OPENING) return@session
         ep.state = State.OPEN
         ep.port = port
@@ -247,6 +249,10 @@ class ReceiverSession internal constructor(
                 handleDmsdp(call(SessionLayer.DMSDP) { layer.controlListenerReady(port) }, out, nowMillis)
             }
             audioListener -> onAudioListening(nowMillis, out)
+            modemMic, modemSpeaker -> {
+                val layer = dmsdp ?: return@session
+                handleDmsdp(layer.modemPortReady(ep === modemMic, port), out, nowMillis)
+            }
             micListener -> {
                 val layer = dmsdp ?: return@session
                 handleDmsdp(call(SessionLayer.DMSDP) { layer.micListenerReady(port) }, out, nowMillis)
@@ -364,6 +370,7 @@ class ReceiverSession internal constructor(
             if (ep.state != State.OPEN) return@session
             val layer = checkNotNull(dmsdp)
             when {
+                ep === modemSpeaker -> handleDmsdp(layer.feedModemSpeaker(data, offset, length), out, nowMillis)
                 ep === keepAlive -> handleDmsdp(call(SessionLayer.DMSDP) { layer.onDatagram(data, offset, length, nowMillis) }, out, nowMillis)
                 ep === audioListener && ep.kind == Kind.UDP -> {
                     // UDP 没有「连上」：第一个数据报到达就当手机开始发了，之后每个数据报是完整的一帧，按到达顺序喂。
@@ -419,6 +426,13 @@ class ReceiverSession internal constructor(
         if (ep.state == State.CLOSED) return@session
         if (isAudio(ep)) {
             onAudioIoError(ep, message, nowMillis, out)
+            return@session
+        }
+        if (isModem(ep)) {
+            val uplink = ep === modemMic
+            closeModem(uplink, out)
+            diag(SessionLayer.DMSDP, "${ep.channel.label}出错：$message", out)
+            dmsdp?.let { handleDmsdp(it.modemPortClosed(uplink), out, nowMillis) }
             return@session
         }
         if (isMic(ep)) {
@@ -523,8 +537,7 @@ class ReceiverSession internal constructor(
     fun sendMicAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<SessionOutput> {
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()
-        val conn = micListener?.accept ?: return emptyList()
-        if (conn.state != State.OPEN) return emptyList()
+        if (micListener?.accept?.state != State.OPEN && modemMic?.state != State.OPEN) return emptyList()
         val out = Out()
         try {
             handleDmsdp(layer.sendMicAudio(data, offset, length, nowMillis), out)
@@ -753,6 +766,20 @@ class ReceiverSession internal constructor(
                 DmsdpAction.CloseAudioTransport -> closeAudio(out)
                 DmsdpAction.OpenMicListener -> openMicListener(out)
                 DmsdpAction.CloseMicTransport -> closeMic(out)
+                is DmsdpAction.BindModemAudio -> {
+                    closeModem(o.uplink, out)
+                    val channel = if (o.uplink) SessionChannel.MODEM_MIC else SessionChannel.MODEM_SPEAKER
+                    val ep = bindUdp(channel, config.localIp, 0, out, dmsdpControl?.remoteHost)
+                    if (o.uplink) modemMic = ep else modemSpeaker = ep
+                }
+                is DmsdpAction.CloseModemAudio -> closeModem(o.uplink, out)
+                is DmsdpAction.SendModemMic -> {
+                    val mic = modemMic
+                    val phone = dmsdpControl?.remoteHost
+                    if (mic?.state == State.OPEN && phone != null) {
+                        out.add(SessionAction.SendDatagram(mic.id, o.bytes, phone, o.remotePort))
+                    }
+                }
                 is DmsdpEvent.EncryptionEnabled -> out.add(SessionEvent.DeviceSessionReady(o.keepAliveMode))
                 is DmsdpEvent.KeepAliveTimeout -> finish(EndReason.KeepAliveTimeout(o.mode), out)
                 is DmsdpEvent.DisplayPortAnnounced -> beginHiSight(o.port, nowMillis, out)
@@ -780,6 +807,18 @@ class ReceiverSession internal constructor(
         udp.remoteHost = phone
         keepAlive = udp
         out.add(SessionAction.OpenUdp(udp.id, SessionChannel.KEEPALIVE, config.localIp, phone, remotePort))
+    }
+
+    private fun isModem(ep: Endpoint): Boolean = ep === modemMic || ep === modemSpeaker
+
+    private fun closeModem(uplink: Boolean, out: Out) {
+        if (uplink) {
+            close(modemMic, out)
+            modemMic = null
+        } else {
+            close(modemSpeaker, out)
+            modemSpeaker = null
+        }
     }
 
     private fun dmsdpEndpoint(channel: DmsdpChannel): Endpoint? = when (channel) {
@@ -1051,7 +1090,7 @@ class ReceiverSession internal constructor(
         for (ep in listOf(
             hisightControl, video, remote,
             audioListener?.accept, audioListener,
-            micListener?.accept, micListener,
+            micListener?.accept, micListener, modemMic, modemSpeaker,
             keepAlive, dmsdpControl, dmsdpControlListener, dmsdpConn, dmsdpListener,
             authConn, authListener,
             control, controlListener,
@@ -1113,9 +1152,9 @@ class ReceiverSession internal constructor(
         return listener
     }
 
-    private fun bindUdp(channel: SessionChannel, host: String, port: Int, out: Out): Endpoint {
+    private fun bindUdp(channel: SessionChannel, host: String, port: Int, out: Out, expectedRemoteHost: String? = null): Endpoint {
         val ep = newEndpoint(channel, Kind.UDP)
-        out.add(SessionAction.BindUdp(ep.id, channel, host, port))
+        out.add(SessionAction.BindUdp(ep.id, channel, host, port, expectedRemoteHost))
         return ep
     }
 

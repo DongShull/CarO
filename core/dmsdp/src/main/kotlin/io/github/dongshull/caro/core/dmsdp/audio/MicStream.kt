@@ -70,6 +70,7 @@ class MicParameters(
     val codec: MicCodec,
     /** `ParaAudio` 原文（只有采样参数，不含标识）。 */
     val parameters: String,
+    val callAudio: Boolean = false,
 ) {
     /** 一个采样帧（所有声道）的字节数。 */
     val frameBytes: Int get() = channels * bitsPerSample / 8

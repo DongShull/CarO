@@ -447,6 +447,7 @@ class ConnectionController(context: Context) {
                 mediaKeyInput = MediaKeyPreferences(app).anyEnabled,
                 audio = audio,
                 mic = mic,
+                virtualModem = true,
                 usbPairingArmed = armPairing,
             )
         } catch (e: IllegalArgumentException) {
@@ -535,6 +536,7 @@ class ConnectionController(context: Context) {
             app, id,
             mediaFocusChanged = { held -> MediaKeys.mediaFocus(keys, held) },
             callActiveChanged = { active -> CarBluetoothMusicDrop.callStateChanged(this, active) },
+            modemAudioReady = { CarBluetoothMusicDrop.callAudioReady(this) },
         ) { change ->
             post { session.sendAudioFocus(change) }
         }
@@ -585,10 +587,10 @@ class ConnectionController(context: Context) {
         }
 
         init {
-            mic.attach { bytes, done ->
+            mic.attach { bytes, done, isCurrent ->
                 post(droppable = true, onDrop = done) { now ->
                     done()
-                    session.sendMicAudio(bytes, 0, bytes.size, now)
+                    if (isCurrent()) session.sendMicAudio(bytes, 0, bytes.size, now) else emptyList()
                 }
             }
         }
@@ -780,6 +782,7 @@ class ConnectionController(context: Context) {
                     stillActive = { attempt === current && !current.finished && !current.tearingDown },
                     dropCallLink = dropCall,
                     callActive = current.audio.callActive,
+                    canDropCallLink = { current.audio.modemCallAudioReady },
                     allowSingleConnectedFallback = true,
                 )
             }

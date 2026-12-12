@@ -466,6 +466,7 @@ class SocketRunner(
         val socket: DatagramSocket,
         buffers: Int,
         size: Int,
+        val expectedRemote: InetAddress? = null,
     ) : Resource(id) {
         val pool = BufferPool(buffers, size)
         val recvPacket = DatagramPacket(ByteArray(0), 0)
@@ -799,7 +800,9 @@ class SocketRunner(
 
     private fun bindUdp(action: SessionAction.BindUdp) {
         val socket: DatagramSocket
+        val expectedRemote: InetAddress?
         try {
+            expectedRemote = action.expectedRemoteHost?.let { InetAddress.getByName(it) }
             socket = DatagramSocket(InetSocketAddress(InetAddress.getByName(action.localHost), action.localPort))
             applyDatagramQos(socket, action.channel)
             applyDatagramReceiveBuffer(socket, action.channel)
@@ -808,7 +811,9 @@ class SocketRunner(
             immediate.add { session.onIoError(action.id, message, now()) }
             return
         }
-        val udp = UdpResource(action.id, action.channel, socket, udpBuffersFor(action.channel), udpBufferSizeFor(action.channel))
+        val udp = UdpResource(
+            action.id, action.channel, socket, udpBuffersFor(action.channel), udpBufferSizeFor(action.channel), expectedRemote,
+        )
         val thread = newThread(action.channel, action.id) { udpLoop(udp) }
         if (!register(udp, thread)) {
             closeQuietly(socket)
@@ -822,7 +827,12 @@ class SocketRunner(
     private fun sendDatagram(action: SessionAction.SendDatagram) {
         val udp = lookup(action.id) as? UdpResource ?: return
         try {
-            udp.socket.send(DatagramPacket(action.bytes, action.bytes.size))
+            val packet = DatagramPacket(action.bytes, action.bytes.size)
+            action.remoteHost?.let { host ->
+                packet.address = udp.expectedRemote ?: InetAddress.getByName(host)
+                packet.port = action.remotePort
+            }
+            udp.socket.send(packet)
         } catch (e: IOException) {
             if (!udp.closed.get()) {
                 val message = "发 UDP 数据报失败：${describe(e)}"
@@ -1005,7 +1015,12 @@ class SocketRunner(
                 if (!udp.closed.get()) post(Input.Failed(udp.id, "收 UDP 失败：${describe(e)}"), udp.channel)
                 return
             }
-            post(Input.Datagram(udp.id, buffer, packet.length, udp.pool, now(), udp.channel == SessionChannel.AUDIO), udp.channel)
+            if (udp.expectedRemote != null && packet.address != udp.expectedRemote) {
+                udp.pool.give(buffer)
+                continue
+            }
+            val audio = udp.channel == SessionChannel.AUDIO || udp.channel == SessionChannel.MODEM_SPEAKER
+            post(Input.Datagram(udp.id, buffer, packet.length, udp.pool, now(), audio), udp.channel)
         }
     }
 
@@ -1037,7 +1052,7 @@ class SocketRunner(
     private fun udpBuffersFor(channel: SessionChannel): Int {
         if (!isDefaultBuffering()) return options.buffersPerConnection
         return when (channel) {
-            SessionChannel.AUDIO -> 32
+            SessionChannel.AUDIO, SessionChannel.MODEM_SPEAKER -> 32
             else -> buffersFor(channel)
         }
     }
@@ -1045,8 +1060,8 @@ class SocketRunner(
     private fun udpBufferSizeFor(channel: SessionChannel): Int {
         if (!isDefaultBuffering()) return options.readBufferBytes
         return when (channel) {
-            SessionChannel.KEEPALIVE -> 1024
-            SessionChannel.AUDIO -> 16 * 1024
+            SessionChannel.KEEPALIVE, SessionChannel.MODEM_MIC -> 1024
+            SessionChannel.AUDIO, SessionChannel.MODEM_SPEAKER -> 16 * 1024
             else -> DEFAULT_READ_BUFFER_BYTES
         }
     }
@@ -1094,7 +1109,7 @@ class SocketRunner(
     }
 
     private fun trafficClassFor(channel: SessionChannel): Int = when (channel) {
-        SessionChannel.AUDIO,
+        SessionChannel.AUDIO, SessionChannel.MODEM_SPEAKER, SessionChannel.MODEM_MIC,
         SessionChannel.REMOTE_CONTROL,
         SessionChannel.CONTROL,
         SessionChannel.DMSDP_CONTROL,

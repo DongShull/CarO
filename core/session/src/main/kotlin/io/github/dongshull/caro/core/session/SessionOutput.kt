@@ -42,6 +42,8 @@ enum class SessionChannel(val label: String) {
 
     /** 麦克风数据 TCP：手机连车机为麦克风 SETUP 开的端口；车机往上写声音。 */
     MIC("麦克风数据连接"),
+    MODEM_SPEAKER("虚拟 Modem 通话下行"),
+    MODEM_MIC("虚拟 Modem 通话上行"),
 }
 
 /** 出事件或出错的那一层。 */
@@ -112,12 +114,18 @@ sealed class SessionAction : SessionOutput {
         val channel: SessionChannel,
         val localHost: String,
         val localPort: Int,
+        val expectedRemoteHost: String? = null,
     ) : SessionAction() {
         override fun toString() = "BindUdp($id, ${channel.name}, $localHost:$localPort)"
     }
 
     /** 经 UDP socket [id] 发一个数据报（已是完整的线上字节）。 */
-    class SendDatagram(override val id: Int, val bytes: ByteArray) : SessionAction() {
+    class SendDatagram(
+        override val id: Int,
+        val bytes: ByteArray,
+        val remoteHost: String? = null,
+        val remotePort: Int = 0,
+    ) : SessionAction() {
         override fun toString() = "SendDatagram($id, ${bytes.size} 字节)"
     }
 }

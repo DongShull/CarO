@@ -108,6 +108,10 @@ sealed class DmsdpAction : DmsdpOutput {
     object CloseMicTransport : DmsdpAction() {
         override fun toString() = "CloseMicTransport"
     }
+
+    class BindModemAudio(val uplink: Boolean) : DmsdpAction()
+    class CloseModemAudio(val uplink: Boolean) : DmsdpAction()
+    class SendModemMic(val remotePort: Int, val bytes: ByteArray) : DmsdpAction()
 }
 
 /** 协议事件。toString 不输出设备标识、JSON 正文或文件内容。 */

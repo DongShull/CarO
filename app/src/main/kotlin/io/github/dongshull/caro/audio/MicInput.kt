@@ -44,7 +44,7 @@ internal class MicInput(
 
     /** 投递函数：把一块声音交到协议线程上送出，送完调第二个参数。 */
     @Volatile
-    private var submit: ((ByteArray, () -> Unit) -> Unit)? = null
+    private var submit: ((ByteArray, () -> Unit, () -> Boolean) -> Unit)? = null
 
     @Volatile
     private var closed = false
@@ -60,21 +60,38 @@ internal class MicInput(
     @Volatile
     private var captureGeneration = 0L
 
+    @Volatile
+    private var requestGeneration = 0L
+    private var activeRequest = 0L
+
+    // 在协议线程上更新，防止过期采集块进入切换后的编码通路。
+    private var captureRequested = false
+
     private val inFlight = AtomicInteger()
     private val sent = AtomicLong()
     private val dropped = AtomicLong()
 
     /** 会话建好之后交进投递函数（会话要先拿到本对象当回调，所以分两步）。 */
-    fun attach(submit: (ByteArray, () -> Unit) -> Unit) {
+    fun attach(submit: (ByteArray, () -> Unit, () -> Boolean) -> Unit) {
         this.submit = submit
     }
 
     override fun onMicEvent(event: MicEvent) {
         Log.i(TAG, "[$attemptId] $event")
         when (event) {
-            is MicEvent.Started -> post(createIfNeeded = true) { begin(event.parameters) }
-            is MicEvent.ParametersChanged -> post(createIfNeeded = false) { if (current != null) begin(event.parameters) }
+            is MicEvent.Started -> {
+                captureRequested = true
+                val request = ++requestGeneration
+                post(createIfNeeded = true) { begin(event.parameters, request) }
+            }
+            is MicEvent.ParametersChanged -> {
+                if (!captureRequested) return
+                val request = ++requestGeneration
+                post(createIfNeeded = true) { begin(event.parameters, request) }
+            }
             is MicEvent.Stopped -> {
+                captureRequested = false
+                requestGeneration++
                 if (callActive()) Log.w(TAG, "[$attemptId] 通话中麦克风会话被拆除，原因=${event.reason.label}")
                 post(createIfNeeded = false) { stop("麦克风会话结束（${event.reason.label}）") }
             }
@@ -126,8 +143,9 @@ internal class MicInput(
         }
     }
 
-    private fun begin(parameters: MicParameters) {
-        if (closed) return
+    private fun begin(parameters: MicParameters, request: Long) {
+        if (closed || request != requestGeneration) return
+        activeRequest = request
         current = parameters
         recoveryAttempts = 0
         start(parameters)
@@ -142,8 +160,8 @@ internal class MicInput(
 
     private fun checkCapture() {
         val parameters = current ?: return
-        if (closed || !MicPermission.granted(app)) return
-        if (capturingCall != callActive()) {
+        if (closed || activeRequest != requestGeneration || !MicPermission.granted(app)) return
+        if (capturingCall != (parameters.callAudio || callActive())) {
             recoveryAttempts = 0
             start(parameters)
             return
@@ -167,9 +185,11 @@ internal class MicInput(
 
     private fun start(parameters: MicParameters) {
         val generation = ++captureGeneration
+        val request = activeRequest
+        val isCurrent = { !closed && generation == captureGeneration && request == requestGeneration }
         pipeline.stop()
         captureStartedAt = SystemClock.elapsedRealtime()
-        capturingCall = callActive()
+        capturingCall = parameters.callAudio || callActive()
         if (closed) return
         if (!MicPermission.granted(app)) {
             Log.w(TAG, "[$attemptId] 没有录音权限，车机麦克风不开（手机那头会听不到）")
@@ -185,16 +205,16 @@ internal class MicInput(
             createEncoder = {
                 when (parameters.codec) {
                     MicCodec.PCM -> null
-                    MicCodec.AAC -> MicAacEncoder(parameters.sampleRate, parameters.channels) { frame -> if (generation == captureGeneration && !closed) send(frame) }.also {
+                    MicCodec.AAC -> MicAacEncoder(parameters.sampleRate, parameters.channels) { frame -> if (isCurrent()) send(frame, isCurrent) }.also {
                         Log.i(TAG, "[$attemptId] 手机要 AAC，建编码器：$it")
                     }
                 }
             },
             createCapture = { enc ->
                 val sink: MicCapture.Sink = if (enc != null) {
-                    MicCapture.Sink { data, length -> if (generation == captureGeneration && !closed) enc.encode(data, length) }
+                    MicCapture.Sink { data, length -> if (isCurrent()) enc.encode(data, length) }
                 } else {
-                    MicCapture.Sink { data, length -> if (generation == captureGeneration && !closed) send(data.copyOf(length)) }
+                    MicCapture.Sink { data, length -> if (isCurrent()) send(data.copyOf(length), isCurrent) }
                 }
                 MicCapture(format, sink, callCapture = capturingCall) { event -> Log.i(TAG, "[$attemptId] $event") }
             },
@@ -230,14 +250,14 @@ internal class MicInput(
     }
 
     /** 采集线程上：投递到协议线程。在途太多就丢这一块。 */
-    private fun send(bytes: ByteArray) {
+    private fun send(bytes: ByteArray, isCurrent: () -> Boolean) {
         val target = submit ?: return
         if (inFlight.get() >= MAX_IN_FLIGHT) {
             if (dropped.incrementAndGet() % DROP_LOG_EVERY == 1L) Log.w(TAG, "[$attemptId] 协议线程处理不过来，丢掉麦克风声音（累计 ${dropped.get()} 块）")
             return
         }
         inFlight.incrementAndGet()
-        target(bytes) { inFlight.decrementAndGet() }
+        target(bytes, { inFlight.decrementAndGet() }, isCurrent)
         val count = sent.incrementAndGet()
         if (count % STATS_EVERY == 0L) Log.i(TAG, "[$attemptId] 已交出 $count 块麦克风声音（丢 ${dropped.get()}）")
     }

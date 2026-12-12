@@ -91,6 +91,10 @@ internal interface DmsdpLayer {
     /** 麦克风数据端口开不了。 */
     fun micListenerFailed(reason: String): List<DmsdpOutput> = emptyList()
 
+    fun modemPortReady(uplink: Boolean, port: Int): List<DmsdpOutput> = emptyList()
+    fun modemPortClosed(uplink: Boolean): List<DmsdpOutput> = emptyList()
+    fun feedModemSpeaker(data: ByteArray, offset: Int, length: Int): List<DmsdpOutput> = emptyList()
+
     /** 送一块车机麦克风的声音。 */
     fun sendMicAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long): List<DmsdpOutput> = emptyList()
 
@@ -168,6 +172,10 @@ internal class ProductionLayers(
             override fun audioListenersFailed(reason: String) = session.audioListenersFailed(reason)
             override fun micListenerReady(port: Int) = session.micListenerReady(port)
             override fun micListenerFailed(reason: String) = session.micListenerFailed(reason)
+            override fun modemPortReady(uplink: Boolean, port: Int) = session.modemPortReady(uplink, port)
+            override fun modemPortClosed(uplink: Boolean) = session.modemPortClosed(uplink)
+            override fun feedModemSpeaker(data: ByteArray, offset: Int, length: Int) =
+                session.feedModemSpeaker(data, offset, length)
             override fun sendMicAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long) =
                 session.sendMicAudio(data, offset, length, nowMillis)
             override fun sendAudioFocus(change: CarAudioFocus) = session.sendAudioFocus(change)

@@ -254,6 +254,7 @@ object CarBluetoothMusicDrop {
     private var activeCall = false
     private var activeProfiles: Set<CarBtProfile> = emptySet()
     private var activeCheck: () -> Boolean = { false }
+    private var callLinkCheck: () -> Boolean = { true }
     private var activeLog: (String) -> Unit = {}
     private var receiver: BroadcastReceiver? = null
     private var appContext: Context? = null
@@ -320,6 +321,7 @@ object CarBluetoothMusicDrop {
         dropCallLink: Boolean = false,
         allowSingleConnectedFallback: Boolean = false,
         callActive: Boolean = false,
+        canDropCallLink: () -> Boolean = { true },
         log: (String) -> Unit = {},
     ) {
         val app = context.applicationContext
@@ -346,6 +348,7 @@ object CarBluetoothMusicDrop {
             activeCall = callActive
             activeProfiles = profiles
             activeCheck = stillActive
+            callLinkCheck = canDropCallLink
             activeLog = log
             appContext = app
             for (rt in runtimes.values) {
@@ -363,6 +366,15 @@ object CarBluetoothMusicDrop {
         // 首帧刚切换进投屏页时略延 1.5s 再做蓝牙 Profile 断开；若刚恢复过蓝牙则遵守 10 秒防抖锁定。
         for (profile in profiles) {
             scheduleDrop(app, owner, epoch, normalized, profile, delayMillis = INITIAL_DROP_DELAY_MILLIS, reason = "投屏开始初始隔离")
+        }
+    }
+
+    /** 投屏确认替代通话链路可用后，重新检查待隔离的 HFP。 */
+    fun callAudioReady(owner: Any) {
+        synchronized(lock) {
+            if (activeOwner !== owner || CarBtProfile.HEADSET_CLIENT !in activeProfiles) return
+            val app = appContext ?: return
+            scheduleDrop(app, owner, sessionEpoch, activeAddress, CarBtProfile.HEADSET_CLIENT, 0L, "投屏双向通话就绪")
         }
     }
 
@@ -397,6 +409,7 @@ object CarBluetoothMusicDrop {
         activeCall = false
         activeProfiles = emptySet()
         activeCheck = { false }
+        callLinkCheck = { true }
         activeLog = {}
         for (rt in runtimes.values) {
             rt.pendingDrop?.let { main.removeCallbacks(it) }
@@ -453,6 +466,7 @@ object CarBluetoothMusicDrop {
                     return@Runnable
                 }
                 rt.pendingDrop = null
+                if (profile == CarBtProfile.HEADSET_CLIENT && !callLinkCheck()) return@Runnable
                 val now = SystemClock.elapsedRealtime()
                 if (now - rt.dropWindowStart > DROP_WINDOW_MILLIS) {
                     rt.dropWindowStart = now
@@ -477,7 +491,8 @@ object CarBluetoothMusicDrop {
             }) { link ->
                 // 异步绑定 proxy 完成后再次核验会话代次与活跃状态，彻底杜绝 stop() 后残留滞后断开。
                 val stillValid = synchronized(lock) {
-                    sessionEpoch == epoch && activeOwner === owner && profile in activeProfiles && !rt.refusedForSession && activeCheck()
+                    sessionEpoch == epoch && activeOwner === owner && profile in activeProfiles && !rt.refusedForSession &&
+                        activeCheck() && (profile != CarBtProfile.HEADSET_CLIENT || callLinkCheck())
                 }
                 if (!stillValid) return@withProfileProxy
                 val journal = prefsJournal(app, profile)
