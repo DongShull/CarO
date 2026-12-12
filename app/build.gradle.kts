@@ -91,11 +91,6 @@ val updateRepo: String = (
         ?: providers.environmentVariable("CARO_UPDATE_REPO").orNull
     )?.trim()?.takeIf { it.isNotEmpty() } ?: "DongShull/CarO"
 
-val updateProxyOrigin: String = (
-    providers.gradleProperty("caro.updateProxyOrigin").orNull
-        ?: providers.environmentVariable("CARO_UPDATE_PROXY_ORIGIN").orNull
-    )?.trim()?.takeIf { it.isNotEmpty() } ?: "https://ghfast.top"
-
 val giteeMirrorOwner: String = (
     providers.gradleProperty("caro.giteeOwner").orNull
         ?: providers.environmentVariable("GITEE_OWNER").orNull
@@ -204,7 +199,6 @@ android {
         buildConfigField("String", "REPORT_TOKEN", "\"${escapeBuildConfigString(if (diagnosticsEnabled) diagnosticsToken else "")}\"")
         buildConfigField("String", "REPORT_OWNER", "\"$diagnosticsOwner\"")
         buildConfigField("String", "REPORT_REPO", "\"$diagnosticsRepo\"")
-        buildConfigField("String", "UPDATE_PROXY_ORIGIN", "\"${escapeBuildConfigString(updateProxyOrigin)}\"")
         buildConfigField("String", "GITEE_MIRROR_OWNER", "\"${escapeBuildConfigString(giteeMirrorOwner)}\"")
         buildConfigField("String", "GITEE_MIRROR_REPO", "\"${escapeBuildConfigString(giteeMirrorRepo)}\"")
         buildConfigField("String", "ENABLED_EXTENSIONS", "\"${escapeBuildConfigString(enabledExtensions.joinToString(","))}\"")

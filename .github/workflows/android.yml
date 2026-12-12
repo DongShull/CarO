@@ -65,10 +65,6 @@ on:
         type: boolean
         required: false
         default: false
-      update_proxy_origin:
-        description: "可选：GitHub 加速代理域名（留空默认 https://ghfast.top，代理失效时网页直接更换）"
-        required: false
-        default: ""
       target_sha:
         description: "可选：指定要构建的提交 SHA（留空取当前分支最新提交）"
         required: false
@@ -138,8 +134,6 @@ jobs:
           VAR_CREDITS: ${{ vars.OPENHC_INCLUDE_CREDITS }}
           INPUT_CARPLAY: ${{ inputs.include_carplay }}
           VAR_CARPLAY: ${{ vars.OPENHC_INCLUDE_CARPLAY }}
-          INPUT_PROXY: ${{ inputs.update_proxy_origin }}
-          VAR_PROXY: ${{ vars.OPENHC_UPDATE_PROXY_ORIGIN }}
         run: |
           set -euo pipefail
           DRY_RUN="false"
@@ -183,14 +177,6 @@ jobs:
             ENABLED_EXTENSIONS=""
           fi
 
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_PROXY" ]; then
-            UPDATE_PROXY_ORIGIN="$INPUT_PROXY"
-          elif [ -n "$VAR_PROXY" ]; then
-            UPDATE_PROXY_ORIGIN="$VAR_PROXY"
-          else
-            UPDATE_PROXY_ORIGIN="https://ghfast.top"
-          fi
-
           if [ "$BETA_COEXIST" = "true" ]; then
             EXPECTED_PKG="io.github.dongshull.caro.beta"
             REL_APK_NAME="CarO-${VER_NAME}-beta.apk"
@@ -220,7 +206,7 @@ jobs:
           else
             MODE_ZH="仅上传产物"
           fi
-          SUMMARY="模式=${MODE_ZH} · 产物=${DBG_ZH} · 应用内更新=${UPD_ZH} · 开源致谢=${CRD_ZH} · 扩展协议=${EXT_ZH} · Beta共存=${BETA_ZH} · 代理=${UPDATE_PROXY_ORIGIN}"
+          SUMMARY="模式=${MODE_ZH} · 产物=${DBG_ZH} · 应用内更新=${UPD_ZH} · 开源致谢=${CRD_ZH} · 扩展协议=${EXT_ZH} · Beta共存=${BETA_ZH}"
 
           {
             echo "release_apk_name=$REL_APK_NAME"
@@ -232,7 +218,6 @@ jobs:
             echo "beta_coexist=$BETA_COEXIST"
             echo "build_debug_apk=$BUILD_DEBUG_APK"
             echo "skip_checks=$SKIP_CHECKS"
-            echo "update_proxy_origin=$UPDATE_PROXY_ORIGIN"
             echo "build_summary=$SUMMARY"
             echo "should_publish=$SHOULD_PUBLISH"
             echo "should_sync_gitee=$SHOULD_SYNC_GITEE"
@@ -298,7 +283,6 @@ jobs:
           BUILD_DEBUG_APK: ${{ steps.cfg.outputs.build_debug_apk }}
           SKIP_CHECKS: ${{ steps.cfg.outputs.skip_checks }}
           CARO_REPORT_TOKEN: ${{ secrets.CARO_REPORT_TOKEN }}
-          UPDATE_PROXY_ORIGIN: ${{ steps.cfg.outputs.update_proxy_origin }}
           UPDATE_REPO: ${{ vars.OPENHC_UPDATE_REPO || github.repository }}
           GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
           GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
@@ -345,7 +329,6 @@ jobs:
             "-Pcaro.includeUpdater=$INCLUDE_UPDATER" \
             "-Pcaro.extensions=$ENABLED_EXTENSIONS" \
             "-Pcaro.betaCoexist=$BETA_COEXIST" \
-            "-Pcaro.updateProxyOrigin=$UPDATE_PROXY_ORIGIN" \
             "-Pcaro.updateRepo=$UPDATE_REPO" \
             "-Pcaro.giteeOwner=$GITEE_OWNER" \
             "-Pcaro.giteeRepo=$GITEE_REPO" \

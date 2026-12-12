@@ -1,8 +1,6 @@
 package io.github.dongshull.caro.update
 
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -12,17 +10,13 @@ import kotlinx.serialization.json.longOrNull
 
 /**
  * 版本检查与下载纯逻辑（JVM 可单测）：
- * - 线上主链路只查 Gitee `latest.json`，稳定/测试双渠道按分支区分；
- * - GitHub Releases JSON / Atom 与 ghfast 代理解析为历史兼容代码，仅供旧单测/迁移参考，主链路不再调用；
+ * - 只查 Gitee `latest.json`，稳定/测试双渠道按分支区分；
  * - 支持 Gitee 清单字段解析与 SHA-256 完整性校验。
  */
 internal object AppUpdateLogic {
     const val REPO_OWNER = "DongShull"
     const val REPO_NAME = "CarO"
     const val RELEASES_PAGE_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
-    const val RELEASES_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=10"
-    const val RELEASES_ATOM_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases.atom"
-    const val PROXY_BASE = "https://ghfast.top"
 
     const val GITEE_OWNER = "DongShul"
     const val GITEE_REPO = "openhc-releases"
@@ -35,7 +29,6 @@ internal object AppUpdateLogic {
     data class ChannelConfig(
         val repoOwner: String = REPO_OWNER,
         val repoName: String = REPO_NAME,
-        val proxyBase: String = PROXY_BASE,
         val giteeOwner: String = GITEE_OWNER,
         val giteeRepo: String = GITEE_REPO,
     ) {
@@ -51,25 +44,17 @@ internal object AppUpdateLogic {
     /** 解析编译期传入的更新通道参数，非法或留空时安全回退到默认地址。 */
     fun parseChannelConfig(
         repo: String?,
-        proxyOrigin: String?,
         giteeOwner: String?,
         giteeRepo: String?,
     ): ChannelConfig {
         val repoParts = repo?.trim().orEmpty().split('/').map { it.trim() }.filter { it.isNotEmpty() }
         val owner = repoParts.getOrNull(0)?.takeIf { repoParts.size == 2 } ?: REPO_OWNER
         val name = repoParts.getOrNull(1)?.takeIf { repoParts.size == 2 } ?: REPO_NAME
-        val rawProxy = proxyOrigin?.trim()?.trimEnd('/').orEmpty()
-        val proxy = if (rawProxy.startsWith("https://", ignoreCase = true) || rawProxy.startsWith("http://", ignoreCase = true)) {
-            rawProxy
-        } else {
-            PROXY_BASE
-        }
         val gOwner = giteeOwner?.trim()?.takeIf { it.isNotEmpty() && !it.contains('/') } ?: GITEE_OWNER
         val gRepo = giteeRepo?.trim()?.takeIf { it.isNotEmpty() && !it.contains('/') } ?: GITEE_REPO
         return ChannelConfig(
             repoOwner = owner,
             repoName = name,
-            proxyBase = proxy,
             giteeOwner = gOwner,
             giteeRepo = gRepo,
         )
@@ -140,44 +125,6 @@ internal object AppUpdateLogic {
         return remote.version > current
     }
 
-    /** 拼接 ghfast.top 代理加速地址；已包含代理前缀时不重复拼接。 */
-    fun proxiedUrl(originalUrl: String, proxyBase: String = PROXY_BASE): String {
-        val cleanBase = proxyBase.trimEnd('/')
-        if (originalUrl.startsWith("$cleanBase/")) return originalUrl
-        return "$cleanBase/$originalUrl"
-    }
-
-    /**
-     * 通用下载候选地址：先测原始 GitHub 地址，连接不上再回退到 https://ghfast.top 代理加速地址。
-     */
-    fun downloadCandidates(originalUrl: String, proxyBase: String = PROXY_BASE): List<Pair<DownloadRoute, String>> =
-        listOf(
-            DownloadRoute.DIRECT to originalUrl,
-            DownloadRoute.PROXY to proxiedUrl(originalUrl, proxyBase),
-        )
-
-    /**
-     * 安装包三级下载候选地址：
-     * 1. GitHub 原始直链；
-     * 2. https://ghfast.top 代理加速；
-     * 3. Gitee 国内纯安装包镜像兜底（免登录 raw/main 直链）。
-     */
-    fun releaseDownloadCandidates(
-        release: ReleaseInfo,
-        proxyBase: String = PROXY_BASE,
-    ): List<Pair<DownloadRoute, String>> {
-        val list = ArrayList<Pair<DownloadRoute, String>>(3)
-        if (release.apkUrl.isNotBlank()) {
-            list += DownloadRoute.DIRECT to release.apkUrl
-            list += DownloadRoute.PROXY to proxiedUrl(release.apkUrl, proxyBase)
-        }
-        val gitee = release.giteeApkUrl?.takeIf { it.isNotBlank() }
-        if (gitee != null && list.none { it.second == gitee }) {
-            list += DownloadRoute.GITEE to gitee
-        }
-        return list
-    }
-
     fun manifestUrl(config: ChannelConfig, channel: MirrorChannel): String =
         "${config.giteePageUrl}/raw/${channel.branch}/latest.json"
 
@@ -225,122 +172,6 @@ internal object AppUpdateLogic {
             giteeApkUrl = giteeRawUrl(apkName, config.giteeRawBase),
             expectedSha256 = sha,
         )
-    }
-
-    /** 解析 GitHub Releases API JSON 数组，跳过 draft 与（默认）prerelease，选出带正式签名 APK 且版本号最高的一条。 */
-    fun parseLatestReleaseJson(
-        jsonText: String,
-        config: ChannelConfig = ChannelConfig(),
-        includePrereleases: Boolean = false,
-    ): ReleaseInfo? {
-        val array: JsonArray = try {
-            Json.parseToJsonElement(jsonText).jsonArray
-        } catch (_: Exception) {
-            return null
-        }
-        var best: ReleaseInfo? = null
-        for (element in array) {
-            val obj = element as? JsonObject ?: continue
-            if (obj["draft"]?.jsonPrimitive?.booleanOrNull == true) continue
-            val prerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull == true
-            if (prerelease && !includePrereleases) continue
-            val tag = obj["tag_name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            val version = SemanticVersion.parse(tag) ?: continue
-            val assets = (obj["assets"] as? JsonArray) ?: continue
-
-            var apkName: String? = null
-            var apkUrl: String? = null
-            var apkSize = 0L
-            var checksumUrl: String? = null
-
-            for (assetEl in assets) {
-                val asset = assetEl as? JsonObject ?: continue
-                val name = asset["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                val url = asset["browser_download_url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                if (name.isEmpty() || url.isEmpty()) continue
-                val lower = name.lowercase()
-                when {
-                    lower.endsWith(".apk") && !lower.contains("debug") -> {
-                        val safeName = sanitizeApkFileName(name) ?: continue
-                        apkName = safeName
-                        apkUrl = url
-                        apkSize = asset["size"]?.jsonPrimitive?.longOrNull ?: 0L
-                    }
-                    lower == "checksums.txt" || lower.endsWith(".sha256") -> {
-                        checksumUrl = url
-                    }
-                }
-            }
-            if (apkName == null || apkUrl == null) continue
-
-            val title = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: "CarO $version"
-            val htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                ?: "${config.releasesPageUrl}/tag/$tag"
-            val body = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
-
-            val candidate = ReleaseInfo(
-                version = version,
-                versionName = version.toString(),
-                tagName = tag,
-                title = title,
-                notes = summarizeReleaseNotes(body),
-                htmlUrl = htmlUrl,
-                apkName = apkName,
-                apkUrl = apkUrl,
-                apkSizeBytes = apkSize,
-                checksumUrl = checksumUrl,
-                prerelease = prerelease,
-                giteeApkUrl = giteeRawUrl(apkName, config.giteeRawBase),
-            )
-            if (best == null || candidate.version > best.version) best = candidate
-        }
-        return best
-    }
-
-    /**
-     * 解析 GitHub `releases.atom` XML（当 api.github.com 直连不可达时使用），默认跳过预发布测试版（patch > 0）。
-     * 按仓库固定发布规范拼接正式签名包 `CarO-<version>.apk` 与 `checksums.txt` 下载地址，并提取更新日志。
-     */
-    fun parseLatestReleaseAtom(
-        atomXml: String,
-        config: ChannelConfig = ChannelConfig(),
-        includePrereleases: Boolean = false,
-    ): ReleaseInfo? {
-        val entryRegex = Regex("""<entry>([\s\S]*?)</entry>""")
-        val linkTagRegex = Regex("""/releases/tag/([^"'<\s]+)""")
-        val titleRegex = Regex("""<title[^>]*>(.*?)</title>""")
-        val contentRegex = Regex("""<content[^>]*>([\s\S]*?)</content>""")
-        var best: ReleaseInfo? = null
-
-        for (match in entryRegex.findAll(atomXml)) {
-            val block = match.groupValues[1]
-            val tag = linkTagRegex.find(block)?.groupValues?.get(1)?.trim() ?: continue
-            val version = SemanticVersion.parse(tag) ?: continue
-            val prerelease = version.patch > 0
-            if (prerelease && !includePrereleases) continue
-            val rawTitle = titleRegex.find(block)?.groupValues?.get(1)?.trim().orEmpty()
-            val title = decodeXmlEntities(rawTitle).ifEmpty { "CarO $version" }
-            val rawContent = contentRegex.find(block)?.groupValues?.get(1).orEmpty()
-            val notes = summarizeHtmlReleaseNotes(rawContent)
-            val apkName = "CarO-$version.apk"
-            val baseDownload = "https://github.com/${config.repoOwner}/${config.repoName}/releases/download/$tag"
-            val candidate = ReleaseInfo(
-                version = version,
-                versionName = version.toString(),
-                tagName = tag,
-                title = title,
-                notes = notes,
-                htmlUrl = "${config.releasesPageUrl}/tag/$tag",
-                apkName = apkName,
-                apkUrl = "$baseDownload/$apkName",
-                apkSizeBytes = 0L,
-                checksumUrl = "$baseDownload/checksums.txt",
-                prerelease = prerelease,
-                giteeApkUrl = giteeRawUrl(apkName, config.giteeRawBase),
-            )
-            if (best == null || candidate.version > best.version) best = candidate
-        }
-        return best
     }
 
     /** 从 `checksums.txt`（`sha256  filename` 格式）中提取指定文件名的 64 位小写十六进制 SHA-256。 */
@@ -403,6 +234,15 @@ internal object AppUpdateLogic {
         return lines.joinToString("\n").take(900)
     }
 
+    /** 只允许安全文件名，防止清单里的 apkName 带路径穿越。 */
+    internal fun sanitizeApkFileName(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.contains("..") || trimmed.contains('/') || trimmed.contains('\\')) return null
+        return if (SAFE_APK_NAME_REGEX.matches(trimmed)) trimmed else null
+    }
+
+    private val SAFE_APK_NAME_REGEX = Regex("^[A-Za-z0-9._-]+\\.[Aa][Pp][Kk]$")
+
     /** 提取更新日志里的首条实际变更说明（用于侧边栏卡片单行预览）。 */
     fun firstChangeLine(notes: String): String {
         if (notes.isBlank()) return ""
@@ -415,38 +255,4 @@ internal object AppUpdateLogic {
         return notes.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
     }
 
-    private fun summarizeHtmlReleaseNotes(rawHtml: String): String {
-        if (rawHtml.isBlank()) return ""
-        val decoded = decodeXmlEntities(rawHtml)
-        val withoutDetails = decoded.replace(Regex("""<details[\s\S]*?</details>""", RegexOption.IGNORE_CASE), "")
-        val withoutTables = withoutTablesBlock(withoutDetails)
-        val asMarkdown = withoutTables
-            .replace(Regex("""<h3[^>]*>""", RegexOption.IGNORE_CASE), "\n### ")
-            .replace(Regex("""<h4[^>]*>""", RegexOption.IGNORE_CASE), "\n#### ")
-            .replace(Regex("""<li[^>]*>""", RegexOption.IGNORE_CASE), "\n- ")
-            .replace(Regex("""<blockquote[^>]*>[\s\S]*?</blockquote>""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""<br\s*/?>|</p>|</div>|</li>|</h3>|</h4>""", RegexOption.IGNORE_CASE), "\n")
-            .replace(Regex("""<[^>]+>"""), "")
-        return summarizeReleaseNotes(asMarkdown)
-    }
-
-    private fun withoutTablesBlock(html: String): String =
-        html.replace(Regex("""<table[\s\S]*?</table>""", RegexOption.IGNORE_CASE), "")
-
-    private fun decodeXmlEntities(text: String): String = text
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&nbsp;", " ")
-
-    /** 严格校验外部更新清单返回的 APK 文件名，拒绝路径分隔符与 `..` 路径穿越。 */
-    internal fun sanitizeApkFileName(raw: String): String? {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty() || trimmed.contains("..") || trimmed.contains('/') || trimmed.contains('\\')) return null
-        return if (SAFE_APK_NAME_REGEX.matches(trimmed)) trimmed else null
-    }
-
-    private val SAFE_APK_NAME_REGEX = Regex("^[A-Za-z0-9._-]+\\.[Aa][Pp][Kk]$")
 }
