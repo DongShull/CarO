@@ -1136,7 +1136,7 @@ class WirelessReceiverSessionTest {
     }
 
     @Test
-    fun controlErrorWhileAwaitingAuthReplacesOldDeadline() {
+    fun controlErrorAfterHandshakeEndsReconnectWithoutRetry() {
         val d = Driver()
         d.startReconnect()
         d.btConnected(WirelessChannel.BLUETOOTH_CONTROL)
@@ -1144,11 +1144,9 @@ class WirelessReceiverSessionTest {
         val oldDeadline = d.now + d.config.timeouts.reconnectAnswerMillis
         d.now = oldDeadline - 1
         d.btError(WirelessChannel.BLUETOOTH_CONTROL)
-        val retryDeadline = d.now + d.config.timeouts.dialConnectMillis
-        assertEquals(retryDeadline, d.session.nextTickAtMillis)
-        assertTrue(d.tick(oldDeadline).isEmpty())
-        d.tick(retryDeadline)
+        assertNull(d.session.nextTickAtMillis)
         assertIs<WirelessEndReason.ReconnectFailed>(d.ended())
+        assertTrue(d.tick(oldDeadline).isEmpty())
     }
 
     @Test
