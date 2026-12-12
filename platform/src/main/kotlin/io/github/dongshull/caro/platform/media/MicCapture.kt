@@ -11,6 +11,9 @@ import android.media.audiofx.AutomaticGainControl
 import android.os.SystemClock
 import io.github.dongshull.caro.platform.log.Log
 import java.io.Closeable
+import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 车机麦克风采集：AudioRecord 单声道 16 位。音源优先 `VOICE_COMMUNICATION`（系统按通话处理，常自带回声消除），
@@ -20,7 +23,8 @@ import java.io.Closeable
  * 依次试，用能开的采、重采样到要的（[PcmResampler]）；要双声道时把单声道复制成两个声道。
  *
  * 线程：[start] 在调用线程上开 AudioRecord（要几十毫秒，别在协议线程上调），之后在自己的线程上阻塞读；
- * [Sink] 和采集事件在采集线程上回调，打开失败在调用 [start] 的线程上回调；交出的数组会复用，要留就复制。[close] 可以在任意线程调用，等采集线程退出。
+ * [Sink] 由独立线程顺序调用。采集线程交付给有界队列，积压时丢最旧的 PCM。
+ * [close] 可以在任意线程调用，有界等待退出并报告清理超时。
  * 要有录音权限（调用方先检查）；没有时 [start] 返回 false。
  */
 class MicCapture(
@@ -44,7 +48,7 @@ class MicCapture(
         override fun toString() = "${sampleRate}Hz/${channels}声道/16位"
     }
 
-    /** 一块 20ms 的 PCM：`data[0, length)`，数组会复用。 */
+    /** 一块 20ms 的 PCM：`data[0, length)`。 */
     fun interface Sink {
         fun onPcm(data: ByteArray, length: Int)
     }
@@ -96,15 +100,21 @@ class MicCapture(
                 String.format(java.util.Locale.ROOT, "RMS=%.1f min=%d max=%d DC=%+.1f", rms, min, max, dc)
         }
 
+        class CloseTimedOut(val recordingReleased: Boolean) : Event() {
+            override fun toString() = if (recordingReleased) "麦克风已释放，等待工作线程退出超时"
+                else "关闭麦克风超时，录音资源尚未释放"
+        }
+
         class Stopped(
             val chunks: Long,
             val readErrors: Long,
             val sinkErrors: Long,
             val peak: Int,
             val silentChunks: Long,
+            val droppedChunks: Long = 0,
         ) : Event() {
             override fun toString() = "麦克风停止：交出 $chunks 块（${chunks * 1000 / CHUNKS_PER_SECOND}ms），读错 $readErrors 次，" +
-                "下游出错 $sinkErrors 次；全程峰值 ${describePeak(peak)}，全零的块 $silentChunks"
+                "队列溢出丢弃 $droppedChunks 块，下游出错 $sinkErrors 次；全程峰值 ${describePeak(peak)}，全零的块 $silentChunks"
         }
 
         internal fun effect(state: Boolean?) = when (state) {
@@ -141,7 +151,25 @@ class MicCapture(
     private var echo: AudioEffect? = null
     private var noise: AudioEffect? = null
     private var agc: AudioEffect? = null
+    @Volatile
     private var thread: Thread? = null
+
+    @Volatile
+    private var ownsRecord = false
+    private val pendingPcm = LinkedBlockingDeque<ByteArray>(SINK_QUEUE_CHUNKS)
+    private val sentChunks = AtomicLong()
+    private val sinkErrors = AtomicLong()
+    private var droppedChunks = 0L
+    private val sender = Thread(::sendLoop, "CarO-MicSink")
+    private val stopRequested = AtomicBoolean()
+    private val stopper = Thread({
+        synchronized(lock) {
+            if (running) {
+                running = false
+                cleanup("停止录音") { record?.stop() }
+            }
+        }
+    }, "CarO-MicStop")
     private var started = false
     @Volatile
     private var closed = false
@@ -152,6 +180,10 @@ class MicCapture(
             check(!started) { "start 只能调用一次" }
             started = true
             if (closed) return false
+            if (!recordInUse.compareAndSet(false, true)) {
+                return@synchronized Event.OpenFailed("上一次录音尚未释放")
+            }
+            ownsRecord = true
             try {
                 val failures = ArrayList<String>()
                 val opened = open(failures) ?: return@synchronized if (closed) null else Event.OpenFailed(failures.joinToString("；"))
@@ -180,35 +212,47 @@ class MicCapture(
                 lastReadAtMillis = now
                 lastSignalAtMillis = now
                 running = true
-                worker.start()
+                sender.start()
                 thread = worker
+                worker.start()
                 return true
             } catch (e: RuntimeException) {
+                thread = null
                 Event.OpenFailed("开麦克风失败：${e.javaClass.simpleName}：${e.message}")
             } finally {
-                if (thread == null) releaseRecordLocked()
+                if (thread == null) {
+                    releaseRecordLocked()
+                    sender.interrupt()
+                }
             }
         }
         failure?.let { emit(it) }
         return false
     }
 
-    /** 停止采集，等待开麦结束，再等采集线程退出（最多 [JOIN_MILLIS]）。可以重复调用。 */
+    /** 停止采集并有界等待清理。可以重复调用，也可以从采集或投递回调调用。 */
     override fun close() {
         closed = true
-        val worker = synchronized(lock) {
-            if (running) {
-                running = false
-                cleanup("停止录音") { record?.stop() }
-            }
-            thread
+        // OEM 的 stop 可能阻塞。让它在后台打断 read，调用方仍能收到超时结果。
+        if (stopRequested.compareAndSet(false, true)) stopper.start()
+        val caller = Thread.currentThread()
+        if (sender !== caller) sender.interrupt()
+        if (thread === caller || sender === caller) return
+
+        val deadline = SystemClock.elapsedRealtime() + JOIN_MILLIS
+        fun waitFor(worker: Thread?) {
+            val remaining = deadline - SystemClock.elapsedRealtime()
+            if (worker != null && remaining > 0) worker.join(remaining)
         }
-        if (worker != null && worker !== Thread.currentThread()) {
-            try {
-                worker.join(JOIN_MILLIS)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
+        try {
+            waitFor(stopper)
+            waitFor(thread)
+            waitFor(sender)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        if (ownsRecord || stopper.isAlive || thread?.isAlive == true || sender.isAlive) {
+            emit(Event.CloseTimedOut(recordingReleased = !ownsRecord))
         }
     }
 
@@ -287,7 +331,7 @@ class MicCapture(
 
     private fun releaseRecordLocked() {
         running = false
-        val rec = record ?: return
+        val rec = record
         record = null
         cleanup("释放回声消除") { echo?.release() }
         echo = null
@@ -295,7 +339,11 @@ class MicCapture(
         noise = null
         cleanup("释放自动增益") { agc?.release() }
         agc = null
-        cleanup("释放麦克风") { rec.release() }
+        cleanup("释放麦克风") { rec?.release() }
+        if (ownsRecord) {
+            ownsRecord = false
+            recordInUse.set(false)
+        }
     }
 
     private inline fun cleanup(action: String, block: () -> Unit) {
@@ -318,8 +366,6 @@ class MicCapture(
         var chunks = 0L
         var readErrors = 0L
         var consecutiveReadErrors = 0
-        var sinkErrors = 0L
-        var consecutiveSinkErrors = 0
         var peak = 0
         var silent = 0L
         var windowChunks = 0L
@@ -335,10 +381,9 @@ class MicCapture(
             // 重采样后每次产出的帧数不固定，攒够 20ms 再交出。
             val pending = ShortArray(chunkFrames + converted.size)
             var pendingFrames = 0
-            val out = ByteArray(format.chunkBytes)
             val gain = if (callCapture) CallMicGain(opened.automaticGain == true, opened.echoCanceler == true) else null
             if (!closed) emit(opened)
-            capture@ while (running && !closed) {
+            while (running && !closed) {
                 val n = rec.read(input, 0, inputFrames)
                 if (n < 0) {
                     readErrors++
@@ -370,17 +415,11 @@ class MicCapture(
                     if (chunkPeak > peak) peak = chunkPeak
                     windowChunks++
                     gain?.apply(pending, chunkFrames)
+                    val out = ByteArray(format.chunkBytes)
                     PcmResampler.toLittleEndian(pending, chunkFrames, format.channels, out, 0)
-                    try {
-                        sink.onPcm(out, format.chunkBytes)
-                        consecutiveSinkErrors = 0
-                    } catch (e: RuntimeException) {
-                        sinkErrors++
-                        consecutiveSinkErrors++
-                        if (consecutiveSinkErrors >= MAX_CONSECUTIVE_SINK_ERRORS) {
-                            emit(Event.SinkFailed(consecutiveSinkErrors, "${e.javaClass.simpleName}：${e.message}"))
-                            break@capture
-                        }
+                    if (!pendingPcm.offerLast(out)) {
+                        if (pendingPcm.pollFirst() != null) droppedChunks++
+                        pendingPcm.addLast(out)
                     }
                     System.arraycopy(pending, chunkFrames, pending, 0, pendingFrames - chunkFrames)
                     pendingFrames -= chunkFrames
@@ -404,7 +443,33 @@ class MicCapture(
                 releaseRecordLocked()
                 thread = null
             }
-            emit(Event.Stopped(chunks, readErrors, sinkErrors, peak, silent))
+            sender.interrupt()
+            pendingPcm.clear()
+            emit(Event.Stopped(sentChunks.get(), readErrors, sinkErrors.get(), peak, silent, droppedChunks))
+        }
+    }
+
+    private fun sendLoop() {
+        var consecutiveErrors = 0
+        try {
+            while (running && !closed) {
+                val pcm = pendingPcm.takeFirst()
+                if (!running || closed) break
+                try {
+                    sink.onPcm(pcm, pcm.size)
+                    sentChunks.incrementAndGet()
+                    consecutiveErrors = 0
+                } catch (e: RuntimeException) {
+                    sinkErrors.incrementAndGet()
+                    if (++consecutiveErrors >= MAX_CONSECUTIVE_SINK_ERRORS) {
+                        close()
+                        emit(Event.SinkFailed(consecutiveErrors, "${e.javaClass.simpleName}：${e.message}"))
+                        return
+                    }
+                }
+            }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
         }
     }
 
@@ -431,7 +496,9 @@ class MicCapture(
         )
 
         /** AudioRecord 缓冲至少放得下这么多块（20ms 一块）。 */
-        private const val BUFFER_CHUNKS = 4
+        private const val BUFFER_CHUNKS = 10
+        private const val SINK_QUEUE_CHUNKS = 5
+        private val recordInUse = AtomicBoolean()
         private const val TAG = "CarO-MicCapture"
         private const val MAX_CONSECUTIVE_SINK_ERRORS = 5
         private const val MAX_CONSECUTIVE_READ_ERRORS = 50
