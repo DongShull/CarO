@@ -962,24 +962,20 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 locationProvider = locationProvider,
             )
 
-            val surfaceAttachedDuringStart: Surface?
+            val startupSurfaceDetach: AndroidMediaSink.SurfaceDetach?
             synchronized(lock) {
                 if (generation.get() != gen) {
                     runCatching { nextController.close() }
                     runCatching { sink.close() }
                     return
                 }
+                val latestSurface = attachedSurface
+                // 在发布 sink 前对账，避免随后的 attachSurface 被启动时的快照覆盖。
+                startupSurfaceDetach = reconcileStartupSurface(sink, initialSurface, latestSurface)
                 mediaSink = sink
                 controller = nextController
-                surfaceAttachedDuringStart = attachedSurface
             }
-            // 若在 startSerialized 创建 sink 期间主线程调用了 attachSurface，补绑定最新 Surface，彻底杜绝竞态黑屏。
-            if (surfaceAttachedDuringStart != null && surfaceAttachedDuringStart !== initialSurface) {
-                runCatching {
-                    sink.setSurface(MAIN_SCREEN_TYPE, surfaceAttachedDuringStart)
-                    sink.refreshPicture(MAIN_SCREEN_TYPE)
-                }
-            }
+            startupSurfaceDetach?.await()
             nextController.start()
             Log.i(
                 TAG,
@@ -1432,7 +1428,6 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         private const val TOGGLE_AUTO_APPEARANCE = "auto_appearance"
         private const val TOGGLE_BYD_NAV_OUTPUT = "byd_nav_output"
         private const val TOGGLE_BYD_CLUSTER_SONG = "byd_cluster_song"
-        private const val MAIN_SCREEN_TYPE = 110
         private const val DEFAULT_WIDTH = 1280
         private const val DEFAULT_HEIGHT = 720
         private const val PRESENCE_POLL_MS = 3_000L
@@ -1468,4 +1463,19 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
             logProfile = LOG_PROFILE,
         )
     }
+}
+
+internal const val MAIN_SCREEN_TYPE = 110
+
+internal fun reconcileStartupSurface(
+    sink: AndroidMediaSink,
+    initialSurface: Surface?,
+    attachedSurface: Surface?,
+): AndroidMediaSink.SurfaceDetach? {
+    if (attachedSurface === initialSurface) return null
+    if (attachedSurface != null) {
+        sink.setSurface(MAIN_SCREEN_TYPE, attachedSurface)
+        return null
+    }
+    return initialSurface?.let { sink.beginSurfaceDetach(it, parkMain = true) }
 }
