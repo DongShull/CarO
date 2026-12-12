@@ -24,7 +24,14 @@ subprojects {
         extensions.configure<KotlinJvmProjectExtension> {
             compilerOptions.jvmTarget.set(JvmTarget.JVM_11)
         }
-        tasks.withType<Test>().configureEach { useJUnit() }
+        val parallelProtocolTests = parent?.name == "core" && name != "session" &&
+            providers.environmentVariable("CI").orNull == "true" &&
+            Runtime.getRuntime().availableProcessors() >= 4
+        tasks.withType<Test>().configureEach {
+            useJUnit()
+            // 仅在多核 CI 上并行纯 JVM 协议单测，保留套接字会话及 Android 测试的执行方式。
+            if (parallelProtocolTests) maxParallelForks = 2
+        }
         dependencies { "testImplementation"(catalog.kotlin.test) }
     }
 
