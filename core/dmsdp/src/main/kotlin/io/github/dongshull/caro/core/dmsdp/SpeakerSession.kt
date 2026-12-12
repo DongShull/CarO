@@ -76,16 +76,40 @@ internal class SpeakerSession(
     private var answeredNoConnect = 0
 
     /** 按服务类型或流号记住的数据会话采样格式。 */
-    private data class ControlFormat(val sampleRate: Int, val channels: Int, val bitsPerSample: Int)
+    private data class ControlFormat(val sampleRate: Int, val channels: Int, val bitsPerSample: Int) {
+        // API 23 兼容：避免 Kotlin 为 Int 字段生成 API 24 才有的 Integer.hashCode(int)。
+        override fun hashCode(): Int {
+            var result = sampleRate
+            result = 31 * result + channels
+            result = 31 * result + bitsPerSample
+            return result
+        }
+    }
 
-    private data class FormatBinding(val sessionId: String, val format: ControlFormat)
+    private data class FormatBinding(val sessionId: String, val format: ControlFormat) {
+        override fun hashCode(): Int {
+            var result = sessionId.hashCode()
+            result = 31 * result + format.hashCode()
+            return result
+        }
+    }
 
     /** 控制连接音频的分桶键：命中 DataSessionID 绑定的按 (service, stream) 隔离；未命中的按 service 归组以兼容老鸿蒙轮换流号。 */
     private sealed interface ControlBucketKey {
         val service: Int
 
-        data class ByService(override val service: Int) : ControlBucketKey
-        data class ByStream(override val service: Int, val stream: Long) : ControlBucketKey
+        data class ByService(override val service: Int) : ControlBucketKey {
+            override fun hashCode(): Int = service
+        }
+
+        data class ByStream(override val service: Int, val stream: Long) : ControlBucketKey {
+            // Long.hashCode(long) 同样是 API 24 才有的。
+            override fun hashCode(): Int {
+                var result = service
+                result = 31 * result + (stream xor (stream ushr 32)).toInt()
+                return result
+            }
+        }
     }
 
     /** 控制连接上一个分桶的运行态：保存当前会话信息、复用包、按路路由记录和单调递增序号。 */
@@ -924,6 +948,16 @@ internal class SpeakerSession(
             val requestedCodec: Int?,
             val parameters: String,
         ) {
+            // API 23 兼容：避免 Kotlin 为 Int/Int? 字段生成 API 24 才有的 Integer.hashCode(int)。
+            override fun hashCode(): Int {
+                var result = sampleRate
+                result = 31 * result + channels
+                result = 31 * result + bitsPerSample
+                result = 31 * result + (requestedCodec ?: 0)
+                result = 31 * result + parameters.hashCode()
+                return result
+            }
+
             fun toStreamInfo(sessionId: String, transport: AudioTransport, codec: AudioCodec): AudioStreamInfo =
                 AudioStreamInfo(sessionId, sampleRate, channels, bitsPerSample, requestedCodec, codec, transport, parameters)
         }

@@ -934,7 +934,15 @@ internal class AudioDepacketizer(
         val codec: AudioCodec,
         val payloadEncrypted: Boolean,
         val playable: Boolean,
-    )
+    ) {
+        // API 23 兼容：Boolean.hashCode(boolean) 是 API 24 才有的，手写值与原生成结果一致。
+        override fun hashCode(): Int {
+            var result = codec.hashCode()
+            result = 31 * result + if (payloadEncrypted) 1231 else 1237
+            result = 31 * result + if (playable) 1231 else 1237
+            return result
+        }
+    }
 
     /** 认出来之后一路的状态：序号、载荷编码/加密/可播结论以及独立的 PCM 字节序检测器。 */
     private class LaneStats(
