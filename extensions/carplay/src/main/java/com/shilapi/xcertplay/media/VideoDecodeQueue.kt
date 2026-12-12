@@ -54,7 +54,24 @@ internal class VideoDecodeQueue(
         return Backlog(frames, newest)
     }
 
-    @Synchronized fun offer(job: VideoJob) {
+    @Synchronized fun offer(job: VideoJob): Boolean {
+        when (job) {
+            is VideoJob.Config, is VideoJob.SurfaceChanged -> {
+                val replaced = removePending { it.javaClass == job.javaClass }
+                if (replaced) {
+                    // Frames may depend on the superseded config or precede the new surface.
+                    discardFrames()
+                    jobs.offer(VideoJob.Resync)
+                }
+            }
+            VideoJob.RefreshPicture, VideoJob.Resync -> removePending { it === job }
+            is VideoJob.DetachSurface -> {
+                // Four other control kinds each occupy at most one slot. Never evict a detach:
+                // if its slots fill, the caller retires this decoder instead.
+                if (jobs.count { it is VideoJob.DetachSurface } >= MAX_PENDING_DETACHES) return false
+            }
+            is VideoJob.Frame -> Unit
+        }
         if (job is VideoJob.Frame) {
             var frames = 0
             var bytes = job.nalus.size.toLong()
@@ -74,9 +91,9 @@ internal class VideoDecodeQueue(
                 jobs.offer(VideoJob.Resync)
             }
             // A single oversized frame is also a lost reference chain.
-            if (job.nalus.size > maxBytes) return
+            if (maxFrames <= 0 || job.nalus.size > maxBytes) return false
         }
-        jobs.offer(job)
+        return jobs.offer(job)
     }
 
     /** Drop only the invalidated chain; the next config/surface owns later frames. */
@@ -91,13 +108,29 @@ internal class VideoDecodeQueue(
     }
 
     @Synchronized fun discardFrames() {
-        jobs.removeIf { it is VideoJob.Frame || it is VideoJob.Resync }
+        removePending { it is VideoJob.Frame || it is VideoJob.Resync }
+    }
+
+    private fun removePending(predicate: (VideoJob) -> Boolean): Boolean {
+        var removed = false
+        val iterator = jobs.iterator()
+        while (iterator.hasNext()) {
+            if (predicate(iterator.next())) {
+                iterator.remove()
+                removed = true
+            }
+        }
+        return removed
     }
 
     fun poll(timeoutMillis: Long): VideoJob? = jobs.poll(timeoutMillis, TimeUnit.MILLISECONDS)
 
     /** Removes and returns every queued job, for a worker that is shutting down. */
     @Synchronized fun drain(): List<VideoJob> = ArrayList<VideoJob>().also { jobs.drainTo(it) }
+
+    private companion object {
+        const val MAX_PENDING_DETACHES = 4
+    }
 }
 
 /** Drain output while waiting for input: full output buffers can otherwise starve input forever. Video and audio decoders share it. */

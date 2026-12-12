@@ -389,6 +389,10 @@ class AndroidMediaSink(
             if (defaultSurface === surface) defaultSurface = null
             for ((type, decoder) in videoDecoders.entries.toList()) {
                 val request = decoder.requestDetach(surface, park = parkMain && type == MAIN_SCREEN_TYPE)
+                if (request == null) {
+                    retire(type, decoder)
+                    continue
+                }
                 requests += request
                 steps += { settleDetach(type, decoder, request, deadline) }
             }
@@ -529,8 +533,13 @@ class AndroidMediaSink(
         synchronized(videoOwnershipLock) {
             if (videoClosed) return
             val codec = pendingVideoCodec[type] ?: VideoCodec.H264
+            val previous = lastVideoConfig[type]
+            if (previous?.first == codec && previous.second.contentEquals(codecData)) return
             lastVideoConfig[type] = codec to codecData
-            videoDecoder(type).configure(codec, codecData)
+            val existing = videoDecoders[type]
+            // A newly created decoder loads lastVideoConfig before starting.
+            if (existing == null) videoDecoder(type)
+            else existing.configure(codec, codecData)
             mirrorDecoders(type).forEach { it.configure(codec, codecData) }
         }
     }
@@ -1097,9 +1106,10 @@ private class VideoDecoder(
     }
 
     /** Asks the worker to stop rendering to [surface], parking the codec when [park]. */
-    fun requestDetach(surface: Surface, park: Boolean): SurfaceDetachRequest {
+    fun requestDetach(surface: Surface, park: Boolean): SurfaceDetachRequest? {
         check(Thread.currentThread() !== thread) { "detach from the decoder worker" }
-        return SurfaceDetachRequest(surface, park).also { queue.offer(VideoJob.DetachSurface(it)) }
+        val request = SurfaceDetachRequest(surface, park)
+        return request.takeIf { queue.offer(VideoJob.DetachSurface(it)) }
     }
 
     /** True once [request] is confirmed or the worker has exited; false when [deadlineNanos] passed first. */
