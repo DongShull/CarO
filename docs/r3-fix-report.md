@@ -1,0 +1,90 @@
+# R3 全修与前端 UI 整体重构记录（v0.3.63 前置）
+
+基线：`origin/main` 241d3cf4（v0.3.63）。工作分支从上一会话分支合并 v0.3.63 后继续，未 push、未合并 main、未发版。
+
+## A. 前端 UI 对版（ui-final.html 为唯一视觉标准）
+
+| 页面/状态 | 落地内容 | 代码级对版 |
+|---|---|---|
+| 顶栏 | 双弧 Logo + CarO + 自动回连徽章 + 琥珀提示胶囊（超长跑马灯，点击看全文）+ 主题单图标 + 设置 | 是 |
+| 首页左卡 | 0.3.40 八态主视觉 `LinkTotem/LinkHero`：空闲、插线、扫码（二维码+放大六位码）、连接中三步、配对、投屏、警告、断开、恢复 | 是 |
+| 首页右栏 | 自动回连/车机声音/画质档位/开机自启四紧凑开关 + 车机信息面板（设备/显示与投屏/无线网络/蓝牙 四组两列） | 是 |
+| 配色 | 墨蓝炭黑底、品牌蓝 #4D6BFE、语义状态色、深浅双主题、低饱和图标磁贴、径向环境光 | 是 |
+| 设置页 | 五分类（通用/连接/车辆/维护/日志）+ 侧栏图标磁贴 + 搜索图标展开 + 侧栏更新卡双渠道（稳定/测试，仅 Gitee） | 是 |
+| 日志页 | 详情区撑满、标题栏右侧来源/筛选/工具下拉、一键上报、脱敏开关不关菜单 | 是 |
+| 启动动画 | 系统启动屏 + 双弧汇聚 1.6s、流光/圆点/涟漪、低内存/省电降级、浅色启动不闪深色 | 是 |
+| Root 标识 | Logo 中环变绿 #30D158，外环/中心保持品牌蓝；桌面 Root 别名随检测结果同步 | 是 |
+| 二维码/配对码 | 二维码 4 模块标准静区、按可用尺寸铺满；六位码放大到 72dp 级别 | 是 |
+| 旧 UI 清理 | 删除 `BridgeHero.kt`/`CockpitGlass.kt` 与 Bridge 色板/字符串；`grep BridgeHero|BridgeScene|CockpitGlass` 无残留 | 是 |
+
+说明：本轮为代码级对版与编译/单测验证，未真机截图；视觉像素级验收仍需在 1280×720、1024×600、844×390 三种车机屏上复核。
+
+## B. r3-audit 逐项
+
+### P0
+
+| 问题 | 修法 | 提交 | 验证 |
+|---|---|---|---|
+| VideoStats `interFrameJitterMaxNs` 不清零，一次抖动后码率/帧率/分辨率永久锁死 | 窗口重置补清零；补窗口重置单测 | 54582332 + 03611d22 | `VideoStatsAndPolicyTest` 通过 |
+
+### P1
+
+| 问题 | 修法 | 提交 | 验证 |
+|---|---|---|---|
+| UI 左卡仍是桥梁 | 删除 BridgeHero，八态连接卡重做 | 624ca9ff | 代码级对版；旧组件 grep 无残留 |
+| 更新元数据白名单只有 gitee.com，raw 302 到 CDN 被拒 | 白名单补 `raw.giteeusercontent.com`（实测 302 host），清单/安装包/校验和共用；报错区分用途 | 5309e1d3、9d298d8d | `AppUpdaterTest` 覆盖 CDN 302、拒绝陌生 host；curl 实测 main/beta 均 302 到该 host 后 200 |
+| 通话尾音抑制被持续包刷新，整通静默 | 抑制窗从置位时刻起算，包不再刷新；16k 单声道仅在语音焦点下判通话 | 4d592e26 | `AudioOutputLimitsTest` 通过 |
+| HFP 隔离被虚拟 Modem ready 永久门控 | Modem 12s 未就绪按失败放行 HFP；就绪态在通话/下行结束复位 | 76976412 | 平台编译 + HFP 既有单测通过 |
+| 5GHz Root 开关在 AUTO 下等价无-op | 开关真正忽略劣化、每次决策清劣化；硬件不支持仍回退 | e47491ee | 代码级；设置文案明示 |
+| 弱信号降档匹配不到热点/直连链路 | Root 读 `iw station dump` 的 RSSI 兜底，10s 刷新；仍保留客户端 Network 匹配 | 33538128 | `ProjectionWifiQualityTest` 通过 |
+| Root 64KB 输出上限 bug 使大命令整单失败 | 超限后继续读并丢弃，不再负长度 write；多 su 候选逐个尝试 | 33538128 | `RootPolicyTest` 通过；编译 |
+| WiFi 省电只认 managed、依赖 iw 无反馈 | 支持 managed/AP/P2P；设置页回显 iw 是否可用 | 33538128、e47491ee | 编译；文案反馈 |
+| Root 检测每冷启动弹授权 | 仅曾开过 Root 选项才冷启动探测；进设置页才懒检测；加“重新检测” | 33538128 | 代码级 |
+| 有线音画被无线 380ms 下限拖偏 | `forTier(wireless=false)` 减去 310ms 缓冲，HIGH 目标 120ms；补单测 | 08de3ef8 | `AudioDeepBufferAndVideoActivityTest` 通过 |
+| 回连扫描无总期限 | 扫描 60s 总预算，超时 ReconnectFailed；加密 SDP 通道也学习 | 2e0e53da | `WirelessReceiverSessionTest` 新增用例通过 |
+| 麦克风看门狗不换源/3 次封顶/无退避/异常停摆 | 全零轮换 VOICE_COMMUNICATION/MIC；退避 0.5→8s；30s 后重置额度；异常捕获 | 019db31b | `MicWatchdogPolicyTest` 通过 |
+| 扬声器/通信设备选择未做 | 通话时 API31+ 选 TYPE_BUILTIN_SPEAKER，老系统 isSpeakerphoneOn，退出恢复 | d5ce3f84 | 编译；既有音频单测 |
+| 基准合成 P95 误杀 / HEVC 拖累 HiCar | P95 容差 1.5x 且要求全帧；HiCar 只按 AVC 定档；排除 .secure | 1f8c9c3f | `DecodeBenchmarkPolicyTest` 通过 |
+| 批9 跳过 2 项 | AES-CTR 已在 core:common 复用 ECB/密钥流缓冲，无每包分配；身份驻留快照涉及认证状态机重构，未强改（见下） | — | 代码复核 |
+
+### P2 / 新 bug（已修）
+
+| 问题 | 修法 | 提交 |
+|---|---|---|
+| 通话退出无条件踩回旧 mode | 仅仍处于 IN_COMMUNICATION 时恢复 | d5ce3f84 |
+| 通话模式每秒重设日志 | 已在通信模式时直接返回，不重复 set/log | d5ce3f84 |
+| AGC 句间停顿增益泵动吞字 | 下降也限速 0.02/块，峰值仍由 coerce 限幅 | 51d4cd14 |
+| AGC 录音后挂载可能不生效 | AGC 提前到 startRecording 前创建 | 5db2caab |
+| 虚拟 Modem ready 粘滞 / speaker 宣告与解码不一致 | 下行停止复位 ready；speaker 统一 AAC 解码 | 76976412 |
+| 铃声态音量键调到媒体流 | RINGTONE 未接通调 STREAM_RING | 20690cdf |
+| 手动 60fps 仍被降分辨率 | reduceResolution 仅在 automatic 时生效 | d3c519c9 |
+| Surface A→B 切换黑屏等关键帧 | 优先 switchOutput 无缝切换，失败才 teardown | ef7092c1 |
+| 更新退避期手动重试/渠道切换静默 | 手动检查立即执行；切渠道作废旧检查并立即重查；失败自动排下一次；退避字段 volatile | 9a618cdf |
+| 浅色冷启动闪深色 / 启动动画 alpha 串扰 | Starting 主题引用主题色；drawArc 重置 alpha | 29a83e49 |
+| 日志脱敏开关关闭菜单 | 切换后保持菜单 | 4a6f1579 |
+| Root 绿环桌面图标不同步 | 检测完成即同步别名 | 51f2d022 |
+| 更新报错都叫“元数据” | 按清单/安装包/校验和区分 | 9d298d8d |
+
+## C. 验证
+
+- `./gradlew test :app:lintDebug :app:assembleDebug -Pcaro.allowDebugSignedRelease=true`：全量单测通过，Lint 通过（163 warning 均非 error，baseline 过滤 40），Debug APK 产出。
+- Gitee 重定向实测：`gitee.com/DongShul/openhc-releases/raw/{main,beta}/latest.json` 均 302 → `raw.giteeusercontent.com` → 200。
+- latest.json 真实字段形状单测：稳定渠道不推预发布，测试渠道能检测到 0.3.62。
+- 代码级对版清单见 A 节；未真机截图，未 push/合并 main/发版。
+
+## D. 明确未做/设计债务（不假报全修）
+
+1. **大类拆分**：WirelessController 仍约 2318 行、ConnectionController 约 1256 行、SettingsScreen 约 1254 行。拆分涉及状态所有权与协程作用域迁移，风险高于本轮收益，保留。
+2. **collectAsState → collectAsStateWithLifecycle 全量迁移**：仍有约 69 处，涉及所有设置分区；逐文件迁移可与后续 UI 迭代一起做。
+3. **FGS 共享租约、Palette 单例、轮询分散**：属架构级重构，未动。
+4. **批9 待配对身份驻留快照**：需要认证状态机安全释放信号，改动面大；本轮未强改。
+5. **AES-CTR 小包热路径**：`core:common` 已复用 4KB 密钥流/计数器缓冲，未发现每包分配；未新增真机基准。
+6. **HFP 熔断后本会话不再隔离、verify 循环**：超时放行已缓解，熔断语义保留。
+7. **AEC 不可用时软件增益恒 1、NS 压人声**：产品取舍，未改。
+8. **虚拟 Modem portReady 端口未绑定时不回复、feed 未校验来源 IP**：协议边界改动风险高，未动。
+9. **回连 startWithDial 次路径、离线误判 Stale、扫描撞 PBAP/MAP/HFP**：主回连路径已加总预算，次路径与蓝牙栈行为未改。
+10. **批13 P2**：拥塞恢复仍一步回满；校准多次降档冷却未拉长；设置页重测未做投屏中互斥；无线 310ms 抖动缓冲固定；CarPlay 扩展未接校准/拥塞。均为大改或需真机数据。
+11. **CarPlay 弱信号降档、API<29**：未接入。
+12. **Root 5GHz 非系统级锁频**：仅强制偏好并清劣化，不做分区/系统配置修改（保持可逆、无不可逆系统改动）。
+13. **Root 蓝牙 dumpsys/系统日志**：可读性取决于 ROM，已加“未读到”提示，但无法保证各车机有数据。
+14. **UI 像素级**：未真机截图；布局阈值与文案已按原型对版，实际字体/裁切需三档车机屏复核。
