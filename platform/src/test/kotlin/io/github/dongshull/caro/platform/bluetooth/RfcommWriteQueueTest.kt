@@ -17,7 +17,7 @@ class RfcommWriteQueueTest {
         assertFalse(queue.offer(byteArrayOf()))
 
         queue.close(drain = true)
-        queue.offer(byteArrayOf(4))
+        assertFalse(queue.offer(byteArrayOf(4)))
         assertContentEquals(byteArrayOf(1, 2), queue.take())
         assertContentEquals(byteArrayOf(3, 2), queue.take())
         assertNull(queue.take())

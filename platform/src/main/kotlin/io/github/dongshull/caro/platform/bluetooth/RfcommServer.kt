@@ -53,7 +53,9 @@ class RfcommServer(
     }
 
     override fun write(bytes: ByteArray) {
-        if (!writes.offer(bytes)) Log.w("CarO-Rfcomm", "写队列已满，丢弃 ${bytes.size} 字节")
+        if (writes.offer(bytes) || isConnectionClosed()) return
+        closeConnection()
+        notifyListener(TAG) { events.onConnectionError("RFCOMM 无法排队写入 ${bytes.size} 字节") }
     }
 
     override fun closeListener() {
