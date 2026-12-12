@@ -171,7 +171,8 @@ internal fun HomeScreen(
                     activeExt = activeExt,
                     showBadge = showTopBadge,
                     compactActions = narrowBar,
-                    isSessionActive = isAnyProjecting,
+                    isSessionActive = isSessionActive,
+                    isAnyProjecting = isAnyProjecting,
                     onOpenSettings = onOpenSettings,
                     modifier = Modifier.padding(
                         top = when (uiScale.tier) {
@@ -293,6 +294,7 @@ private fun HomeTopBar(
     showBadge: Boolean,
     compactActions: Boolean,
     isSessionActive: Boolean,
+    isAnyProjecting: Boolean,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -341,7 +343,7 @@ private fun HomeTopBar(
         },
         end = {
             MultiDeviceTopBarButton(
-                isAnyProjectionActive = isSessionActive,
+                isAnyProjectionActive = isAnyProjecting,
                 compactActions = compactActions,
                 onOpenSettings = onOpenSettings,
             )
