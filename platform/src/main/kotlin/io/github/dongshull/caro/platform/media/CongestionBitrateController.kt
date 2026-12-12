@@ -7,10 +7,11 @@ class CongestionBitrateController(
     private val restoreHoldMs: Long = DEFAULT_RESTORE_HOLD_MS,
 ) {
     /** 满画质目标码率（bit/s）。 */
-    val fullBitrateBps: Int = fullBitrateBps.coerceIn(MIN_FLOOR_BPS, MAX_BITRATE_BPS)
+    var fullBitrateBps: Int = fullBitrateBps.coerceIn(MIN_FLOOR_BPS, MAX_BITRATE_BPS)
+        private set
 
     /** 允许降到的最低码率（满码率的 40%，且不低于 2 Mbps，保证文字清晰可读）。 */
-    val floorBitrateBps: Int = maxOf(MIN_FLOOR_BPS, ((this.fullBitrateBps.toLong() * 40L) / 100L).toInt())
+    val floorBitrateBps: Int get() = maxOf(MIN_FLOOR_BPS, ((this.fullBitrateBps.toLong() * 40L) / 100L).toInt())
 
     /** 当前生效的目标码率（bit/s）。 */
     var currentBitrateBps: Int = this.fullBitrateBps
@@ -139,6 +140,13 @@ class CongestionBitrateController(
             healthySinceMs = -1L
         }
         return Decision(null)
+    }
+
+    fun updateFullBitrate(bitrateBps: Int) {
+        val next = bitrateBps.coerceIn(MIN_FLOOR_BPS, MAX_BITRATE_BPS)
+        val scaled = (currentBitrateBps.toLong() * next / fullBitrateBps).toInt()
+        fullBitrateBps = next
+        currentBitrateBps = scaled.coerceIn(floorBitrateBps, fullBitrateBps)
     }
 
     /** 首次降码率同步降帧率，深度降档再收紧分辨率。 */

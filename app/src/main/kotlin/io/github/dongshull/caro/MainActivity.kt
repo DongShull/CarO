@@ -362,12 +362,14 @@ class MainActivity : ComponentActivity() {
         val fullScreen = settings.fullScreen
         io.github.dongshull.caro.connection.DisplayArea.activeFullScreen = fullScreen
         val screenSpec = io.github.dongshull.caro.connection.DisplayArea.screenFor(this, fullScreen)
+        io.github.dongshull.caro.device.DeviceProfile.ensureDecodeBenchmark(this)
         val display = try {
             DisplayPlan.capByTier(
                 DisplayPlan.resolve(screenSpec, ResolutionChoice.Auto, settings.fps, settings.uiScalePercent),
                 ActiveDeviceTier.hardwareTier,
                 ActiveDeviceTier.allow60Fps,
                 manualFps = settings.fps.takeIf { it > 0 },
+                benchmarkLimits = io.github.dongshull.caro.device.DeviceProfile.current.manualTierOverride == null,
             )
         } catch (_: IllegalArgumentException) {
             null

@@ -30,12 +30,14 @@ import io.github.dongshull.caro.connection.BluetoothSource
 import io.github.dongshull.caro.connection.CarHome
 import io.github.dongshull.caro.connection.DeviceInfo
 import io.github.dongshull.caro.connection.DisplayPlan
+import io.github.dongshull.caro.connection.VideoBenchmarkSessionPlan
 import io.github.dongshull.caro.connection.VideoClarity
 import io.github.dongshull.caro.core.common.identity.HostIdentity
 import io.github.dongshull.caro.core.hisight.AccessUnit
 import io.github.dongshull.caro.core.hisight.AccessUnitSink
 import io.github.dongshull.caro.core.hisight.HiSightInput
 import io.github.dongshull.caro.core.nearby.BleAdvertisement
+import io.github.dongshull.caro.core.session.DisplaySettings
 import io.github.dongshull.caro.core.session.SessionEvent
 import io.github.dongshull.caro.core.session.SocketRunner
 import io.github.dongshull.caro.core.session.VideoParameters
@@ -758,18 +760,21 @@ class WirelessController(
             return blocked(kind, WirelessNotice.StartFailed("没有配对过的手机"), AutoHold.NO_PAIRED_PHONE)
         }
         val fullScreen = settings.fullScreen
+        io.github.dongshull.caro.device.DeviceProfile.ensureDecodeBenchmark(app)
+        val rawDisplay: DisplaySettings
         val display = try {
-            val raw = DisplayPlan.resolve(
+            rawDisplay = DisplayPlan.resolve(
                 io.github.dongshull.caro.connection.DisplayArea.screenFor(app, fullScreen),
                 io.github.dongshull.caro.connection.ResolutionChoice.Auto,
                 settings.fps,
                 settings.uiScalePercent,
             )
             DisplayPlan.capByTier(
-                raw,
+                rawDisplay,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
                 manualFps = settings.fps.takeIf { it > 0 },
+                benchmarkLimits = io.github.dongshull.caro.device.DeviceProfile.current.manualTierOverride == null,
             )
         } catch (e: IllegalArgumentException) {
             return blocked(kind, WirelessNotice.StartFailed("屏幕参数不对：${e.message}"), AutoHold.START_FAILED)
@@ -826,7 +831,7 @@ class WirelessController(
         val carHotspotAutoOpen = carHotspot != null && CarHotspotAutoPreferences(app).enabled
         val current = Attempt(
             ++attemptCounter, kind, config, adapter, identity.host, beacon, bluetoothTrigger, reconnect, resumeWiredAfter, directGroup,
-            carHotspot, carHotspotAutoOpen, dial, silentBackground, recoveryAttempt,
+            carHotspot, carHotspotAutoOpen, dial, silentBackground, recoveryAttempt, rawDisplay,
         )
         // 已开始连接（并已申请前台服务），可以安全释放 ACL_CONNECTED 广播保活句柄。
         bluetoothBroadcast.finish()
@@ -1475,6 +1480,7 @@ class WirelessController(
         /** 是否由「蓝牙触发静默运行」发起的后台静默连接（失败时允许单次冷却后自动重拨）。 */
         val silentBackground: Boolean = false,
         val recoveryAttempt: Int = 0,
+        rawDisplay: DisplaySettings,
     ) {
         /** 投屏开始过。 */
         var projected = false
@@ -1567,6 +1573,7 @@ class WirelessController(
         val bitrateController = CongestionBitrateController(
             config.display.bitrate ?: CongestionBitrateController.DEFAULT_FULL_BITRATE_BPS,
         )
+        val videoBenchmarkPlan = VideoBenchmarkSessionPlan(rawDisplay, config.display)
         val performanceCalibrator = io.github.dongshull.caro.platform.device.VideoPerformanceCalibrator()
         val videoActivity = io.github.dongshull.caro.platform.media.VideoActivityDetector()
         val causes = WirelessEndTracker()
@@ -1773,6 +1780,8 @@ class WirelessController(
             current.videoActivity.onStats(stats.inputFps)?.let { active ->
                 current.audio.onVideoActive(active)
             }
+            val profile = io.github.dongshull.caro.device.DeviceProfile.current
+            val automatic = AppSettings(app).fps == 0 && profile.manualTierOverride == null
             val decision = current.bitrateController.onStats(
                 inputFps = stats.inputFps,
                 waitingForInput = stats.waitingForInput,
@@ -1794,12 +1803,9 @@ class WirelessController(
                 },
             )
             io.github.dongshull.caro.widget.CaroWidgetUpdater.updateTelemetryThrottled(app)
-            val manualFps = AppSettings(app).fps
-            val profile = io.github.dongshull.caro.device.DeviceProfile.snapshot.value
-            val automatic = manualFps == 0 && profile.manualTierOverride == null
             val verdict = current.performanceCalibrator.onStats(
                 stats = stats,
-                targetFps = current.targetFps,
+                targetFps = current.videoBenchmarkPlan.targetFormat?.fps ?: current.targetFps,
                 panoramaActive = panoActive,
                 automatic = automatic && current.videoDecoder?.isDecodingSuspended == false,
                 nowMs = SystemClock.elapsedRealtime(),
@@ -1808,7 +1814,13 @@ class WirelessController(
             if (verdict != null) {
                 io.github.dongshull.caro.device.DeviceProfile.recordRuntimeCalibration(app, verdict.calibration, verdict.reason)
             }
-            if (decision.targetBitrateBps == null && verdict == null) return
+            val benchmarkChanged = stats.inputFps > 0f && !stats.waitingForKeyFrame && !panoActive &&
+                current.videoDecoder?.isDecodingSuspended == false && automatic &&
+                current.videoBenchmarkPlan.applyBenchmark(
+                    io.github.dongshull.caro.device.DeviceProfile.current,
+                    current.bitrateController,
+                )
+            if (decision.targetBitrateBps == null && verdict == null && !benchmarkChanged) return
             val targetBitrate = current.bitrateController.currentBitrateBps
             val calibration = verdict?.calibration ?: profile.sample.runtimeCalibration
             val fpsCap = when {
@@ -1817,7 +1829,13 @@ class WirelessController(
                 else -> current.bitrateController.fpsCap
             }
             val reduceResolution = profile.manualTierOverride == null && current.bitrateController.reduceResolution
-            Log.i(TAG, "[$attemptId] ${decision.reason}")
+            val formatTarget = current.videoBenchmarkPlan.targetFormat
+            if (formatTarget != null) {
+                val fps = minOf(formatTarget.fps, fpsCap ?: formatTarget.fps)
+                current.videoDecoder?.updateFrameRateHint(fps)
+            }
+            if (benchmarkChanged) Log.i(TAG, "[$attemptId] 解码基准更新当前投屏请求：$formatTarget，${targetBitrate / 1000} kbps")
+            if (decision.reason.isNotEmpty()) Log.i(TAG, "[$attemptId] ${decision.reason}")
             if (targetBitrate <= current.bitrateController.floorBitrateBps &&
                 stats.maxArrivalJitterMs >= 350f &&
                 AppSettings(app).projectionWifiBand == io.github.dongshull.caro.projection.api.ProjectionWifiBand.AUTO &&
@@ -1837,7 +1855,7 @@ class WirelessController(
                 }
             }
             current.runner.submit {
-                runCatching { current.bridge.requestVideoBitrate(targetBitrate, fpsCap, reduceResolution) }.getOrElse { emptyList() }
+                runCatching { current.bridge.requestVideoBitrate(targetBitrate, fpsCap, reduceResolution, formatTarget) }.getOrElse { emptyList() }
             }
         }
 

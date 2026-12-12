@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.core.session
 
+import io.github.dongshull.caro.core.hisight.VideoFormatTarget
 import io.github.dongshull.caro.core.auth.AccessoryAuthenticatorFactory
 import io.github.dongshull.caro.core.auth.HiCarAuthAction
 import io.github.dongshull.caro.core.auth.HiCarAuthSession
@@ -125,6 +126,7 @@ internal interface HiSightLayer {
         wallClockMillis: Long,
         fpsCap: Int? = null,
         reduceResolution: Boolean = false,
+        targetFormat: VideoFormatTarget? = null,
     ): List<HiSightOutput> = emptyList()
     fun shutdown(): List<HiSightOutput>
 }
@@ -199,7 +201,8 @@ internal class ProductionLayers(
                 wallClockMillis: Long,
                 fpsCap: Int?,
                 reduceResolution: Boolean,
-            ) = receiver.requestBitrate(bitrateBps, wallClockMillis, fpsCap, reduceResolution)
+                targetFormat: VideoFormatTarget?,
+            ) = receiver.requestBitrate(bitrateBps, wallClockMillis, fpsCap, reduceResolution, targetFormat)
             override fun shutdown() = receiver.shutdown()
         }
     }

@@ -27,6 +27,7 @@ import io.github.dongshull.caro.core.nearby.NearbySession
 import io.github.dongshull.caro.core.session.EndReason
 import io.github.dongshull.caro.core.session.ReceiverConfig
 import io.github.dongshull.caro.core.session.ReceiverSession
+import io.github.dongshull.caro.core.session.DisplaySettings
 import io.github.dongshull.caro.core.session.SessionEvent
 import io.github.dongshull.caro.core.session.SessionOutput
 import io.github.dongshull.caro.core.session.SocketRunner
@@ -410,13 +411,16 @@ class ConnectionController(context: Context) {
         }
         val bluetooth = BluetoothAddressPolicy.choose(DeviceInfo.systemBluetoothAddress(app), settings.manualBluetoothAddress)
         val fullScreen = settings.fullScreen
+        io.github.dongshull.caro.device.DeviceProfile.ensureDecodeBenchmark(app)
+        val rawDisplay: DisplaySettings
         val display = try {
-            val raw = DisplayPlan.resolve(DisplayArea.screenFor(app, fullScreen), ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
+            rawDisplay = DisplayPlan.resolve(DisplayArea.screenFor(app, fullScreen), ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
             DisplayPlan.capByTier(
-                raw,
+                rawDisplay,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
                 manualFps = settings.fps.takeIf { it > 0 },
+                benchmarkLimits = io.github.dongshull.caro.device.DeviceProfile.current.manualTierOverride == null,
             )
         } catch (e: IllegalArgumentException) {
             return block(Notice.StartFailed("屏幕参数不对：${e.message}"))
@@ -453,7 +457,7 @@ class ConnectionController(context: Context) {
         val grace = UsbAutoConnectPolicy.permissionGraceMs(UsbAutoConnect.isEnabled(app), settings.usbAttachAccepted)
         var current: Attempt? = null
         try {
-            val created = Attempt(++attemptCounter, identity, config, grace)
+            val created = Attempt(++attemptCounter, identity, config, grace, rawDisplay)
             current = created
             attempt = created
             inputTarget = created
@@ -508,6 +512,7 @@ class ConnectionController(context: Context) {
         val identity: IdentityAssets,
         val config: ReceiverConfig,
         val permissionGraceMs: Long,
+        rawDisplay: DisplaySettings,
     ) {
         val sink = ForwardingSink()
 
@@ -557,6 +562,7 @@ class ConnectionController(context: Context) {
         val bitrateController = CongestionBitrateController(
             config.display.bitrate ?: CongestionBitrateController.DEFAULT_FULL_BITRATE_BPS,
         )
+        val videoBenchmarkPlan = VideoBenchmarkSessionPlan(rawDisplay, config.display)
         val performanceCalibrator = io.github.dongshull.caro.platform.device.VideoPerformanceCalibrator()
         val videoActivity = io.github.dongshull.caro.platform.media.VideoActivityDetector()
 
@@ -686,6 +692,8 @@ class ConnectionController(context: Context) {
             current.videoActivity.onStats(stats.inputFps)?.let { active ->
                 current.audio.onVideoActive(active)
             }
+            val profile = io.github.dongshull.caro.device.DeviceProfile.current
+            val automatic = AppSettings(app).fps == 0 && profile.manualTierOverride == null
             val decision = current.bitrateController.onStats(
                 inputFps = stats.inputFps,
                 waitingForInput = stats.waitingForInput,
@@ -703,12 +711,9 @@ class ConnectionController(context: Context) {
                 linkSummary = "有线 USB",
             )
             io.github.dongshull.caro.widget.CaroWidgetUpdater.updateTelemetryThrottled(app)
-            val manualFps = AppSettings(app).fps
-            val profile = io.github.dongshull.caro.device.DeviceProfile.snapshot.value
-            val automatic = manualFps == 0 && profile.manualTierOverride == null
             val verdict = current.performanceCalibrator.onStats(
                 stats = stats,
-                targetFps = current.config.display.fps,
+                targetFps = current.videoBenchmarkPlan.targetFormat?.fps ?: current.config.display.fps,
                 panoramaActive = panoActive,
                 automatic = automatic && current.videoDecoder?.isDecodingSuspended == false,
                 nowMs = SystemClock.elapsedRealtime(),
@@ -717,7 +722,13 @@ class ConnectionController(context: Context) {
             if (verdict != null) {
                 io.github.dongshull.caro.device.DeviceProfile.recordRuntimeCalibration(app, verdict.calibration, verdict.reason)
             }
-            if (decision.targetBitrateBps == null && verdict == null) return
+            val benchmarkChanged = stats.inputFps > 0f && !stats.waitingForKeyFrame && !panoActive &&
+                current.videoDecoder?.isDecodingSuspended == false && automatic &&
+                current.videoBenchmarkPlan.applyBenchmark(
+                    io.github.dongshull.caro.device.DeviceProfile.current,
+                    current.bitrateController,
+                )
+            if (decision.targetBitrateBps == null && verdict == null && !benchmarkChanged) return
             val targetBitrate = current.bitrateController.currentBitrateBps
             val calibration = verdict?.calibration ?: profile.sample.runtimeCalibration
             val fpsCap = when {
@@ -726,9 +737,15 @@ class ConnectionController(context: Context) {
                 else -> current.bitrateController.fpsCap
             }
             val reduceResolution = profile.manualTierOverride == null && current.bitrateController.reduceResolution
-            Log.i(TAG, "[$attemptId] ${decision.reason}")
+            val formatTarget = current.videoBenchmarkPlan.targetFormat
+            if (formatTarget != null) {
+                val fps = minOf(formatTarget.fps, fpsCap ?: formatTarget.fps)
+                current.videoDecoder?.updateFrameRateHint(fps)
+            }
+            if (benchmarkChanged) Log.i(TAG, "[$attemptId] 解码基准更新当前投屏请求：$formatTarget，${targetBitrate / 1000} kbps")
+            if (decision.reason.isNotEmpty()) Log.i(TAG, "[$attemptId] ${decision.reason}")
             current.post {
-                runCatching { current.session.requestVideoBitrate(targetBitrate, fpsCap, reduceResolution) }.getOrElse { emptyList() }
+                runCatching { current.session.requestVideoBitrate(targetBitrate, fpsCap, reduceResolution, formatTarget) }.getOrElse { emptyList() }
             }
         }
 

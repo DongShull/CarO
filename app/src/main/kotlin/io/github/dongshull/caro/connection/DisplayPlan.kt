@@ -126,11 +126,14 @@ object DisplayPlan {
         tier: io.github.dongshull.caro.platform.device.PerformanceTier,
         allow60Fps: Boolean = true,
         manualFps: Int? = null,
+        benchmarkLimits: Boolean = false,
     ): DisplaySettings {
         val params = io.github.dongshull.caro.platform.device.DeviceTierParams.forTier(tier)
         val landscape = display.width >= display.height
-        val maxW = if (landscape) params.maxVideoLongSide else params.maxVideoShortSide
-        val maxH = if (landscape) params.maxVideoShortSide else params.maxVideoLongSide
+        val longSide = if (benchmarkLimits) minOf(params.maxVideoLongSide, 1920) else params.maxVideoLongSide
+        val shortSide = if (benchmarkLimits) minOf(params.maxVideoShortSide, 1080) else params.maxVideoShortSide
+        val maxW = if (landscape) longSide else shortSide
+        val maxH = if (landscape) shortSide else longSide
         val scale = minOf(1.0, maxW.toDouble() / display.width, maxH.toDouble() / display.height)
         val width = if (scale < 1.0) even((display.width * scale).roundToInt()) else display.width
         val height = if (scale < 1.0) even((display.height * scale).roundToInt()) else display.height
@@ -138,9 +141,10 @@ object DisplayPlan {
         val maxAllowedFps = if (allow60Fps) params.maxFps else minOf(params.maxFps, 30)
         val fps = manualFps ?: minOf(display.fps, maxAllowedFps)
         val existingBitrate = display.bitrate
+        val bitrateLimit = if (benchmarkLimits) minOf(params.maxBitrateBps, 12_000_000) else params.maxBitrateBps
         val cappedBitrate = when {
-            existingBitrate != null -> minOf(existingBitrate, params.maxBitrateBps)
-            tier != io.github.dongshull.caro.platform.device.PerformanceTier.HIGH -> params.maxBitrateBps
+            existingBitrate != null -> minOf(existingBitrate, bitrateLimit)
+            benchmarkLimits || tier != io.github.dongshull.caro.platform.device.PerformanceTier.HIGH -> bitrateLimit
             else -> null
         }
         return DisplaySettings(

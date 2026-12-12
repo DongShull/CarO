@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.core.session
 
+import io.github.dongshull.caro.core.hisight.VideoFormatTarget
 import io.github.dongshull.caro.core.auth.AuthMode
 import io.github.dongshull.caro.core.auth.HiCarAuthAction
 import io.github.dongshull.caro.core.auth.PinCodes
@@ -614,8 +615,8 @@ class WirelessReceiverSession internal constructor(
         routeWired(nowMillis) { it.requestVideoRecovery(nowMillis) }
 
     /** 拥塞/全景共存时的视频码率和可选帧率提示，规则同 [ReceiverSession.requestVideoBitrate]。 */
-    fun requestVideoBitrate(bitrateBps: Int, fpsCap: Int? = null, reduceResolution: Boolean = false): List<WirelessOutput> =
-        routeWired(0) { it.requestVideoBitrate(bitrateBps, fpsCap, reduceResolution) }
+    fun requestVideoBitrate(bitrateBps: Int, fpsCap: Int? = null, reduceResolution: Boolean = false, targetFormat: VideoFormatTarget? = null): List<WirelessOutput> =
+        routeWired(0) { it.requestVideoBitrate(bitrateBps, fpsCap, reduceResolution, targetFormat) }
 
     // ---------------- 蓝牙控制通道 ----------------
 

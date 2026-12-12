@@ -30,20 +30,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal data class DeviceProfileSnapshot(
     val sampled: Boolean = false,
     val fromCache: Boolean = false,
-    val hardwareTier: PerformanceTier = PerformanceTier.MID,
-    val effectiveTier: PerformanceTier = PerformanceTier.MID,
+    val hardwareTier: PerformanceTier = PerformanceTier.LOW,
+    val effectiveTier: PerformanceTier = PerformanceTier.LOW,
     /** 自动判档结果（不含手动覆盖），供设置页「自动（当前：X）」展示。 */
-    val autoTier: PerformanceTier = PerformanceTier.MID,
+    val autoTier: PerformanceTier = PerformanceTier.LOW,
     /** 用户手动覆盖档位（null 表示自动）。 */
     val manualTierOverride: PerformanceTier? = null,
     /** 是否允许协商 60fps（受硬件硬解能力、投屏实测校准与手动覆盖共同决定）。 */
     val allow60Fps: Boolean = false,
     val memoryPressureTrimmed: Boolean = false,
     val disableHeavyGpuEffects: Boolean = false,
-    val source: DeviceProfilePolicy.ClassificationSource = DeviceProfilePolicy.ClassificationSource.HEURISTIC,
+    val source: DeviceProfilePolicy.ClassificationSource = DeviceProfilePolicy.ClassificationSource.CONSERVATIVE_DEFAULT,
     val score: Int = 50,
-    val matchedChip: String? = null,
-    val reason: String = "等待后台硬件画像采样…",
+    val reason: String = "等待后台解码基准…",
     val sample: DeviceProfilePolicy.HardwareSample = DeviceProfilePolicy.HardwareSample(),
 ) {
     val hardwareParams: DeviceTierParams get() = DeviceTierParams.forTier(hardwareTier)
@@ -126,7 +125,7 @@ internal object DeviceProfile {
     private const val KEY_SCREEN_W = "screen_w"
     private const val KEY_SCREEN_H = "screen_h"
     private const val KEY_REFRESH_HZ = "refresh_hz"
-    private const val KEY_RUNTIME_CALIBRATION = "runtime_calibration"
+    private const val KEY_RUNTIME_CALIBRATION = "runtime_calibration_presentation_v2"
     private const val KEY_RUNTIME_CALIBRATION_FP = "runtime_calibration_fp"
 
     private data class HardwareCodecProbe(
@@ -135,8 +134,12 @@ internal object DeviceProfile {
         val max1080pFps: Int,
     )
 
+    private const val BENCHMARK_CACHE_KEY = "decode_benchmark_v1"
+    private val benchmarkRunning = MutableStateFlow(false)
+    val isBenchmarkRunning: StateFlow<Boolean> = benchmarkRunning.asStateFlow()
+
     private val warmed = AtomicBoolean(false)
-    private val controller = DynamicTierController(hardwareTier = PerformanceTier.MID)
+    private val controller = DynamicTierController(hardwareTier = PerformanceTier.LOW)
     private val dynamicListeners = CopyOnWriteArraySet<() -> Unit>()
 
     private val _snapshot = MutableStateFlow(DeviceProfileSnapshot())
@@ -177,16 +180,19 @@ internal object DeviceProfile {
             val cached = loadCachedSample(app)
             val fromCache = cached != null
             val baseSample = cached ?: sampleHardwareOnBackground(app).also { saveCachedSample(app, it) }
-            val calibration = loadRuntimeCalibration(app)
-            val sample = baseSample.copy(runtimeCalibration = calibration)
-            val manualOverride = AppSettings(app).performanceTierOverride
-
-            applyClassificationLocked(
-                sample = sample,
-                manualOverride = manualOverride,
-                fromCache = fromCache,
-                sampled = true,
-            )
+            val sample = synchronized(this) {
+                val merged = baseSample.copy(
+                    benchmarkTier = _snapshot.value.sample.benchmarkTier,
+                    runtimeCalibration = loadRuntimeCalibration(app),
+                )
+                applyClassificationLocked(
+                    sample = merged,
+                    manualOverride = AppSettings(app).performanceTierOverride,
+                    fromCache = fromCache,
+                    sampled = true,
+                )
+                merged
+            }
 
             val snap = _snapshot.value
             val fpsCapNote = if (sample.hardware1080pMaxFps > 0) "，上限=${sample.hardware1080pMaxFps}fps" else ""
@@ -204,6 +210,39 @@ internal object DeviceProfile {
                     "判档依据：${snap.reason}",
             )
         }
+    }
+
+    /** 启动、连接入口和设置共用一个后台实例。成功后即时发布新档位。 */
+    fun ensureDecodeBenchmark(context: Context, force: Boolean = false) {
+        if (!force && _snapshot.value.sample.benchmarkTier != null) return
+        if (!benchmarkRunning.compareAndSet(false, true)) return
+        val app = context.applicationContext ?: context
+        Thread({
+            try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val cachedKey = prefs.getString(BENCHMARK_CACHE_KEY, null)
+                val cached = PerformanceTier.entries.firstOrNull { cachedKey == "${Build.FINGERPRINT}:${it.name}" }
+                val tier = if (!force && cached != null) cached else DecodeBenchmark.run(app).also {
+                    prefs.edit().putString(BENCHMARK_CACHE_KEY, "${Build.FINGERPRINT}:${it.name}").apply()
+                }
+                synchronized(this) {
+                    val current = _snapshot.value
+                    applyClassificationLocked(
+                        sample = current.sample.copy(benchmarkTier = tier, runtimeCalibration = loadRuntimeCalibration(app)),
+                        manualOverride = AppSettings(app).performanceTierOverride,
+                        fromCache = current.fromCache,
+                        sampled = current.sampled,
+                    )
+                }
+                Log.i(TAG, "视频解码基准档位：${tier.label}")
+                notifyDynamicListeners()
+            } catch (e: Exception) {
+                Log.w(TAG, "视频解码基准未完成", e)
+            } finally {
+                benchmarkRunning.value = false
+            }
+        }, "CarO-DecodeBenchmark").apply { isDaemon = true }.start()
     }
 
     /**
@@ -250,7 +289,7 @@ internal object DeviceProfile {
 
     /**
      * 投屏解码实测校准回调（由 `VideoPerformanceCalibrator` 触发）：
-     * 按 `Build.FINGERPRINT` 持久化实测能力结论并刷新画像（绝不重建当前会话的视频解码器，下次连接起生效）。
+     * 按 `Build.FINGERPRINT` 持久化结论并刷新档位，供运行期视频提示及新连接协商使用。
      */
     @Synchronized
     fun recordRuntimeCalibration(
@@ -276,7 +315,7 @@ internal object DeviceProfile {
             TAG,
             "投屏性能实测校准已落盘：${calibration.label}（$detail）；" +
                 "基线档位 ${prevTier.label}(60fps=$prevAllow60) -> ${next.hardwareTier.label}(60fps=${next.allow60Fps})，" +
-                "来源=${next.source.label}（下次连接生效）",
+                "来源=${next.source.label}",
         )
         if (prevTier != next.hardwareTier) {
             notifyDynamicListeners()
@@ -353,7 +392,6 @@ internal object DeviceProfile {
             disableHeavyGpuEffects = effectiveResult.disableHeavyGpuEffects,
             source = effectiveResult.source,
             score = effectiveResult.score,
-            matchedChip = effectiveResult.matchedChip,
             reason = effectiveResult.reason,
             sample = sample,
         )

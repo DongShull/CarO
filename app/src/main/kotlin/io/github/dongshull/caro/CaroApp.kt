@@ -215,6 +215,7 @@ class CaroApp : Application() {
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
         }
+        io.github.dongshull.caro.device.DeviceProfile.ensureDecodeBenchmark(this)
         // 启动恢复检查、硬件性能画像采样、身份参数缓存预读与曲线预计算全部挪到后台守护线程，不阻塞主线程冷启动首帧。
         Thread({
             try {

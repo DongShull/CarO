@@ -801,6 +801,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         val scanPausePrefs = ScanPausePreferences(app)
         val fullScreen = settings.fullScreen
         val screenSpec = DisplayArea.screenFor(app, fullScreen)
+        io.github.dongshull.caro.device.DeviceProfile.ensureDecodeBenchmark(app)
         val display = try {
             val raw = DisplayPlan.resolve(screenSpec, ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
             DisplayPlan.capByTier(
@@ -808,6 +809,7 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.hardwareTier,
                 io.github.dongshull.caro.platform.device.ActiveDeviceTier.allow60Fps,
                 manualFps = settings.fps.takeIf { it > 0 },
+                benchmarkLimits = io.github.dongshull.caro.device.DeviceProfile.current.manualTierOverride == null,
             )
         } catch (_: IllegalArgumentException) {
             null

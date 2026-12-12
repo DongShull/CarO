@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.core.session
 
+import io.github.dongshull.caro.core.hisight.VideoFormatTarget
 import io.github.dongshull.caro.core.auth.HiCarAuthAction
 import io.github.dongshull.caro.core.common.MalformedMessageException
 import io.github.dongshull.caro.core.dmsdp.DmsdpAction
@@ -579,13 +580,13 @@ class ReceiverSession internal constructor(
     }
 
     /** 拥塞/全景共存时的视频码率和可选帧率提示；未进入投屏或控制通道不可用时返回空列表。 */
-    fun requestVideoBitrate(bitrateBps: Int, fpsCap: Int? = null, reduceResolution: Boolean = false): List<SessionOutput> {
+    fun requestVideoBitrate(bitrateBps: Int, fpsCap: Int? = null, reduceResolution: Boolean = false, targetFormat: VideoFormatTarget? = null): List<SessionOutput> {
         if (ended || hisightEnded || !playAccepted || bitrateBps <= 0) return emptyList()
         val hs = hisight ?: return emptyList()
         if (hisightControl?.state != State.OPEN) return emptyList()
         return session { out ->
             val wallClock = config.wallClock()
-            handleHiSight(call(SessionLayer.HISIGHT) { hs.requestBitrate(bitrateBps, wallClock, fpsCap, reduceResolution) }, out)
+            handleHiSight(call(SessionLayer.HISIGHT) { hs.requestBitrate(bitrateBps, wallClock, fpsCap, reduceResolution, targetFormat) }, out)
         }
     }
 

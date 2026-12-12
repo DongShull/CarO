@@ -354,12 +354,16 @@ class VideoDecoder @JvmOverloads constructor(
      */
     fun prepare(width: Int, height: Int, fps: Int) {
         if (closed) return
-        lock.withLock { if (fps > 0) hintFps = fps }
+        updateFrameRateHint(fps)
         if (width > 0 && height > 0) {
             handler.post {
                 if (!closed) DecoderCatalog.candidates(width, height)
             }
         }
+    }
+
+    fun updateFrameRateHint(fps: Int) {
+        if (fps > 0) hintFps = fps
     }
 
     /**
