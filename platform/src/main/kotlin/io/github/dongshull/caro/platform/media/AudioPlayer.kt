@@ -5,6 +5,7 @@ import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.media.PlaybackParams
 import android.os.Build
 import android.os.Process
 import java.io.Closeable
@@ -196,7 +197,7 @@ class AudioPlayer(
     /** 当前快放追赶倍率（1.0 = 原速）；高于追赶目标时 >1.0，追平后回 1.0。 */
     @Volatile
     private var catchUp = 1.0
-    private var appliedPlaybackRate = 0
+    private var pitchPreservingCatchUp = true
     private var lastCatchUpUpdateNanos = 0L
     private var lastCatchUpLogNanos = 0L
     /** 上次观测到的播放头位置及卡住起始时间（解决部分车机快放空时读头停在离尾部几毫秒不动导致导航焦点不放）。 */
@@ -301,7 +302,7 @@ class AudioPlayer(
             // AAC 先把解码器建起来，首包攒够时立即送解，省掉首包才开解码器的几十毫秒冷启动。
             if (format.encoding == Encoding.AAC && !dead) createDecoder(null)
             while (!closed && !dead) {
-                val chunk = queue.take(pollTimeoutMillis())
+                val chunk = takeChunk(pollTimeoutMillis())
                 applyVolume(false)
                 reportDrops()
                 if (chunk == null) {
@@ -357,9 +358,21 @@ class AudioPlayer(
             trackBuildFailed("系统不支持 ${sampleRate}Hz/$channels 声道的 16 位 PCM（getMinBufferSize=$minimum）")
             return null
         }
-        val requested = tuning.trackBytes(sampleRate, frameBytes, minimum)
+        // 变速时系统要求音轨缓冲大于最低缓冲乘以最高倍率，并对齐到整帧。
+        val speedBuffer = ((minimum * AudioTuning.MAX_CATCH_UP).toLong() / frameBytes + 1) * frameBytes
+        val normalBytes = tuning.trackBytes(sampleRate, frameBytes, minimum)
+        var requested = if (pitchPreservingCatchUp) maxOf(normalBytes, speedBuffer.toInt()) else normalBytes
         val built = try {
-            buildTrackWithBufferReserve(sampleRate, mask, frameBytes, requested)
+            try {
+                buildTrackWithBufferReserve(sampleRate, mask, frameBytes, requested)
+            } catch (e: RuntimeException) {
+                if (requested == normalBytes) throw e
+                requested = normalBytes
+                buildTrackWithBufferReserve(sampleRate, mask, frameBytes, requested).also {
+                    pitchPreservingCatchUp = false
+                    emit(Event.Failed("音轨拒绝保调所需的缓冲，改用原速和小步削峰：${e.message}", fatal = false))
+                }
+            }
         } catch (e: Exception) {
             trackBuildFailed("建不起 AudioTrack：${e.javaClass.simpleName}：${e.message}")
             return null
@@ -370,7 +383,6 @@ class AudioPlayer(
         framesWritten = 0
         playing = false
         catchUp = 1.0
-        appliedPlaybackRate = sampleRate
         lastCatchUpUpdateNanos = 0L
         lastCatchUpLogNanos = 0L
         lastHead = -1L
@@ -500,7 +512,7 @@ class AudioPlayer(
                 if (allowExtraPrefill && done >= length && format.encoding == Encoding.PCM_16 && gain == 1f) {
                     var extraChunks = 0
                     while (extraChunks < MAX_PREFILL_CHUNKS && !closed && !dead) {
-                        val next = queue.take(0) ?: break
+                        val next = takeChunk(0) ?: break
                         val w = t.write(next.data, 0, next.length, AudioTrack.WRITE_NON_BLOCKING)
                         if (w == ERROR_DEAD_OBJECT) {
                             queue.recycle(next)
@@ -665,11 +677,7 @@ class AudioPlayer(
         }
         framesWritten = 0
         playing = false
-        if (catchUp != 1.0 && trackRate > 0) {
-            runCatching { t.playbackRate = trackRate }
-        }
-        catchUp = 1.0
-        appliedPlaybackRate = trackRate
+        if (catchUp != 1.0) applyPlaybackSpeed(t, 1.0)
         lastCatchUpUpdateNanos = 0L
         lastCatchUpLogNanos = 0L
         lastHead = -1L
@@ -678,33 +686,55 @@ class AudioPlayer(
         emit(Event.Starved(queue.starvations))
     }
 
-    /**
-     * 队列高出追赶目标时不丢块，改由 AudioTrack 微速快放（上限 1.20x）平滑追赶，追平后回原速。
-     * 倍率按 0.02 步进量化并带更新节流，避免每包 5ms 反复触发 AudioTrack.setPlaybackRate IPC 与日志刷屏。
-     */
+    private fun takeChunk(timeoutMillis: Long): AudioJitterQueue.Chunk? {
+        val fallbackTrim = if (pitchPreservingCatchUp) null else {
+            AudioTuning.framesFor(format.sampleRate, tuning.catchUpToleranceFor(usage))
+        }
+        return queue.take(timeoutMillis, fallbackTrim)
+    }
+
+    /** 优先保调快放。设备拒绝时切回原速，持续积压交给队列小步削峰。 */
+    private fun applyPlaybackSpeed(track: AudioTrack, speed: Double): Boolean {
+        fun setSpeed(value: Double) {
+            track.playbackParams = PlaybackParams()
+                .setAudioFallbackMode(PlaybackParams.AUDIO_FALLBACK_MODE_FAIL)
+                .setPitch(1f)
+                .setSpeed(value.toFloat())
+        }
+        try {
+            setSpeed(speed)
+        } catch (e: RuntimeException) {
+            pitchPreservingCatchUp = false
+            emit(Event.Failed("音轨拒绝保调追赶，改用原速和小步削峰：${e.message}", fatal = false))
+            if (catchUp != 1.0) {
+                try {
+                    setSpeed(1.0)
+                } catch (_: RuntimeException) {
+                    rebuildTrack("音轨无法恢复原速")
+                }
+            }
+            catchUp = 1.0
+            return false
+        }
+        catchUp = speed
+        return true
+    }
+
     private fun applyCatchUp() {
         val t = track ?: return
-        if (!playing || trackRate <= 0) return
-        val frames = queuedFramesAtTrackRate()
-        val target = queue.target.toLong()
-        val raw = if (frames > target) tuning.catchUpRateFor(usage, trackRate, frames - target) else 1.0
+        if (!playing || !pitchPreservingCatchUp) return
+        val excess = queue.bufferedFrames - queue.target
+        val raw = tuning.catchUpRateFor(usage, format.sampleRate, excess)
         val wanted = quantizeCatchUpRate(raw)
-        val rate = (trackRate * wanted).toInt().coerceIn(trackRate / 2, trackRate * 2)
-        if (rate == appliedPlaybackRate) return
+        if (wanted == catchUp) return
         val now = System.nanoTime()
-        // 非回原速调整做 250ms 节流，防止水位在台阶边界来回抖动。
         if (wanted > 1.0 && catchUp > 1.0 && now - lastCatchUpUpdateNanos < CATCH_UP_MIN_UPDATE_NANOS) return
         val wasCatchingUp = catchUp > 1.0
-        catchUp = wanted
-        appliedPlaybackRate = rate
+        if (!applyPlaybackSpeed(t, wanted)) return
         lastCatchUpUpdateNanos = now
-        try {
-            t.playbackRate = rate
-        } catch (_: IllegalStateException) {
-        }
         if (wanted > 1.0 && (!wasCatchingUp || now - lastCatchUpLogNanos >= CATCH_UP_LOG_INTERVAL_NANOS)) {
             lastCatchUpLogNanos = now
-            emit(Event.CatchUp(AudioTuning.millisFor(trackRate, frames - target), wanted))
+            emit(Event.CatchUp(AudioTuning.millisFor(format.sampleRate, excess), wanted))
         }
     }
 

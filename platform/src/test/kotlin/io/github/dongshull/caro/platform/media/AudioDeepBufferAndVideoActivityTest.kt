@@ -66,7 +66,8 @@ class AudioDeepBufferAndVideoActivityTest {
         assertEquals(5, queue.take(0)?.data?.single()?.toInt())
         assertEquals(20L, queue.trimmedFrames)
         assertEquals(0L, queue.droppedFrames)
-        assertTrue(tuning.catchUpRateFor(AudioUsage.MEDIA, 1_000, 90) > 1.0)
+        assertEquals(1.0, tuning.catchUpRateFor(AudioUsage.MEDIA, 1_000, 200))
+        assertTrue(tuning.catchUpRateFor(AudioUsage.MEDIA, 1_000, 201) > 1.0)
         assertNull(AudioTuning.forTier(PerformanceTier.LOW, audioOnly = true).excessTrimMillis)
     }
 

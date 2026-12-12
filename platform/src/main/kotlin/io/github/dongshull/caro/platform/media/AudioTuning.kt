@@ -117,11 +117,15 @@ class AudioTuning(
     fun catchUpRateFor(usage: AudioUsage, sampleRate: Int, excessFrames: Long): Double {
         if (usage == AudioUsage.MEDIA) return catchUpRate(sampleRate, excessFrames)
         val excessMillis = AudioTuning.millisFor(sampleRate, excessFrames.coerceAtLeast(0))
-        val tolerance = minOf(catchUpToleranceMillis, VOICE_CALL_CATCH_UP_TOLERANCE_MILLIS)
+        val tolerance = catchUpToleranceFor(usage)
         val above = excessMillis - tolerance
         if (above <= 0) return 1.0
         return minOf(MAX_CATCH_UP, 1.0 + above / 100.0 * VOICE_CALL_CATCH_UP_SLOPE)
     }
+
+    internal fun catchUpToleranceFor(usage: AudioUsage): Int =
+        if (usage == AudioUsage.MEDIA) catchUpToleranceMillis
+        else minOf(catchUpToleranceMillis, VOICE_CALL_CATCH_UP_TOLERANCE_MILLIS)
 
     fun trimStepFrames(sampleRate: Int): Int = framesFor(sampleRate, trimStepMillis)
 
@@ -172,7 +176,7 @@ class AudioTuning(
             val rawMax = if (audioOnly) p.audioOnlyMaxMs else p.videoAudioMaxMs
             val max = if (memoryTrimmed) maxOf(target + 600, rawMax / 2) else rawMax
             val catchUp = if (audioOnly) p.audioOnlyCatchUpRate else p.videoAudioCatchUpRate
-            val tolerance = if (audioOnly) 2_200 else minOf(base.catchUpToleranceMillis, 40)
+            val tolerance = if (audioOnly) 2_200 else 200
             return AudioTuning(
                 startMillis = start,
                 targetMillis = target,

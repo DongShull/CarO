@@ -275,7 +275,7 @@ class AudioJitterQueue(
      * 取下一块：还在攒数据或暂时没有数据时最多等 [timeoutMillis]，等不到返回 null。
      * [timeoutMillis] 为 0 时不等。关闭后返回 null。
      */
-    fun take(timeoutMillis: Long): Chunk? {
+    fun take(timeoutMillis: Long, fallbackTrimFrames: Int? = null): Chunk? {
         lock.withLock {
             var waitNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis.coerceAtLeast(0))
             val tailFlushNanos = TimeUnit.MILLISECONDS.toNanos(tailFlushMillis)
@@ -313,7 +313,10 @@ class AudioJitterQueue(
                         val chunk = chunks.removeFirst()
                         buffered -= chunk.frames
                         val beforeTrim = trimmed
-                        if (steadyTrimEnabled || excessTrimFrames != null) trimIfStuckHigh()
+                        val trimExcess = minOf(excessTrimFrames ?: Int.MAX_VALUE, fallbackTrimFrames ?: Int.MAX_VALUE)
+                        if (steadyTrimEnabled || trimExcess != Int.MAX_VALUE) {
+                            trimIfStuckHigh(if (trimExcess == Int.MAX_VALUE) 0 else trimExcess)
+                        }
                         if (overflowLimit > maxFrames) {
                             overflowLimit = if (buffered <= maxFrames) maxFrames
                             else maxOf(maxFrames, overflowLimit - (trimmed - beforeTrim).toInt())
@@ -398,8 +401,8 @@ class AudioJitterQueue(
     }
 
     /** 取走一块之后：长期高于目标就从最旧的丢起，每次最多约 [trimStepFrames]（至少留一块）。只在持锁时调用。 */
-    private fun trimIfStuckHigh() {
-        val trimWatermark = targetFrames.toLong() + (excessTrimFrames ?: 0)
+    private fun trimIfStuckHigh(excessFrames: Int) {
+        val trimWatermark = targetFrames.toLong() + excessFrames
         if (buffered <= trimWatermark) {
             aboveSince = null
             return
