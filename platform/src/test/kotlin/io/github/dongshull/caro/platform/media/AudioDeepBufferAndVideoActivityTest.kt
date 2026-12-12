@@ -34,6 +34,40 @@ class AudioDeepBufferAndVideoActivityTest {
         assertEquals(480, queue.targetFrames)
         assertEquals(600, queue.maxFrames)
         assertEquals(1_000L, queue.bufferedFrames)
+        queue.take(0)
+        assertEquals(0L, queue.offer(ByteArray(400), frames = 100))
+        repeat(4) { queue.take(0) }
+        assertEquals(100L, queue.offer(ByteArray(400), frames = 100))
+    }
+
+    @Test
+    fun syncQueueTrimsOnlySustainedExcessInSmallSteps() {
+        var now = 0L
+        val tuning = AudioTuning.forTier(PerformanceTier.LOW)
+        val queue = AudioJitterQueue(
+            startFrames = 420,
+            targetFrames = 640,
+            maxFrames = 2_800,
+            trimHoldMillis = tuning.trimHoldMillis.toLong(),
+            trimSpacingMillis = 200,
+            trimStepFrames = 20,
+            steadyTrimEnabled = false,
+            excessTrimFrames = tuning.excessTrimMillis,
+            clockNanos = { now },
+        )
+        repeat(100) { queue.offer(byteArrayOf(it.toByte()), frames = 10) }
+        assertEquals(0, queue.take(0)?.data?.single()?.toInt())
+        now = 499_000_000L
+        assertEquals(1, queue.take(0)?.data?.single()?.toInt())
+        assertEquals(0L, queue.trimmedFrames)
+        now = 500_000_000L
+        assertEquals(2, queue.take(0)?.data?.single()?.toInt())
+        assertEquals(20L, queue.trimmedFrames)
+        assertEquals(5, queue.take(0)?.data?.single()?.toInt())
+        assertEquals(20L, queue.trimmedFrames)
+        assertEquals(0L, queue.droppedFrames)
+        assertTrue(tuning.catchUpRateFor(AudioUsage.MEDIA, 1_000, 90) > 1.0)
+        assertNull(AudioTuning.forTier(PerformanceTier.LOW, audioOnly = true).excessTrimMillis)
     }
 
     @Test

@@ -42,6 +42,8 @@ class AudioTuning(
     val navigationGainDb: Int = 0,
     /** 快放追赶倍率上限（1.0～[MAX_CATCH_UP]）：纯听歌深缓冲或视频同步可单独限定柔和追赶上限。 */
     val maxCatchUpRate: Double = MAX_CATCH_UP,
+    /** 音画同步模式持续超过目标这么久的音频水位时，允许小步丢旧块。 */
+    val excessTrimMillis: Int? = null,
 ) {
     init {
         require(startMillis > 0 && startMillis <= targetMillis && targetMillis <= maxMillis) { "要求 0 < 起播 ≤ 削峰目标 ≤ 上限" }
@@ -92,7 +94,7 @@ class AudioTuning(
         require(extraHeadroomMillis in 0..MAX_EXTRA_DELAY_MILLIS) { "突发裕量超出范围: $extraHeadroomMillis" }
         return AudioTuning(
             startMillis, targetMillis, maxMillis + extraHeadroomMillis, trimHoldMillis, trimSpacingMillis, trimStepMillis, startWindowMillis,
-            trackMillis, extraDelayMillis, millis, catchUpToleranceMillis, lowLatency, mediaStream, navigationStream, navigationGainDb, maxCatchUpRate,
+            trackMillis, extraDelayMillis, millis, catchUpToleranceMillis, lowLatency, mediaStream, navigationStream, navigationGainDb, maxCatchUpRate, excessTrimMillis,
         )
     }
 
@@ -170,12 +172,12 @@ class AudioTuning(
             val rawMax = if (audioOnly) p.audioOnlyMaxMs else p.videoAudioMaxMs
             val max = if (memoryTrimmed) maxOf(target + 600, rawMax / 2) else rawMax
             val catchUp = if (audioOnly) p.audioOnlyCatchUpRate else p.videoAudioCatchUpRate
-            val tolerance = if (audioOnly) 2_200 else base.catchUpToleranceMillis
+            val tolerance = if (audioOnly) 2_200 else minOf(base.catchUpToleranceMillis, 40)
             return AudioTuning(
                 startMillis = start,
                 targetMillis = target,
                 maxMillis = max,
-                trimHoldMillis = base.trimHoldMillis,
+                trimHoldMillis = if (audioOnly) base.trimHoldMillis else 500,
                 trimSpacingMillis = base.trimSpacingMillis,
                 trimStepMillis = base.trimStepMillis,
                 startWindowMillis = base.startWindowMillis,
@@ -188,6 +190,7 @@ class AudioTuning(
                 navigationStream = base.navigationStream,
                 navigationGainDb = base.navigationGainDb,
                 maxCatchUpRate = catchUp,
+                excessTrimMillis = if (audioOnly) null else 250,
             )
         }
     }

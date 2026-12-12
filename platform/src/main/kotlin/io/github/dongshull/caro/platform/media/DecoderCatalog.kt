@@ -23,7 +23,7 @@ internal object DecoderCatalog {
         val maxOperatingRate: Int = 0,
     )
 
-    private class Entry(val info: MediaCodecInfo, val capabilities: MediaCodecInfo.CodecCapabilities)
+    private class Entry(val info: MediaCodecInfo, val capabilities: MediaCodecInfo.CodecCapabilities?)
 
     /** 解码器清单第一次查要几十毫秒，查一次缓存起来（运行中不会变）。 */
     private val decoders: List<Entry> by lazy {
@@ -39,9 +39,15 @@ internal object DecoderCatalog {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && info.isAlias) return@mapNotNull null
                 // 加密内容专用的解码器要配 MediaCrypto，用不上。
                 if (info.name.lowercase(Locale.ROOT).endsWith(".secure")) return@mapNotNull null
-                Entry(info, info.getCapabilitiesForType(MIME))
+                val capabilities = try {
+                    info.getCapabilitiesForType(MIME)
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "读取能力表失败，仍尝试配置解码器", e)
+                    null
+                }
+                Entry(info, capabilities)
             } catch (e: RuntimeException) {
-                Log.w(TAG, "跳过读取能力失败的解码器", e)
+                Log.w(TAG, "跳过读取基本信息失败的解码器", e)
                 null
             }
         }
@@ -55,12 +61,12 @@ internal object DecoderCatalog {
         .mapNotNull { entry ->
             try {
                 val sizeSupported = try {
-                    entry.capabilities.videoCapabilities?.isSizeSupported(width, height) ?: false
+                    entry.capabilities?.videoCapabilities?.isSizeSupported(width, height) ?: false
                 } catch (e: RuntimeException) {
                     false
                 }
                 val maxOperatingRate = try {
-                    entry.capabilities.videoCapabilities?.supportedFrameRates?.upper ?: 0
+                    entry.capabilities?.videoCapabilities?.supportedFrameRates?.upper ?: 0
                 } catch (e: RuntimeException) {
                     0
                 }
@@ -68,12 +74,13 @@ internal object DecoderCatalog {
                     name = entry.info.name,
                     hardware = isHardware(entry.info),
                     sizeSupported = sizeSupported,
-                    lowLatency = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                        entry.capabilities.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency),
+                    lowLatency = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && runCatching {
+                        entry.capabilities?.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency) == true
+                    }.getOrDefault(false),
                     maxOperatingRate = maxOperatingRate,
                 )
             } catch (e: RuntimeException) {
-                Log.w(TAG, "跳过读取特性失败的解码器", e)
+                Log.w(TAG, "跳过读取基本信息失败的解码器", e)
                 null
             }
         }

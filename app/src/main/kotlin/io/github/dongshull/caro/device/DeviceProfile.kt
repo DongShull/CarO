@@ -540,7 +540,7 @@ internal object DeviceProfile {
             supports1080p60 = supports1080p60 || max1080pFps >= 58,
             max1080pFps = max1080pFps,
         )
-    }.getOrDefault(HardwareCodecProbe(supports1080p = true, supports1080p60 = false, max1080pFps = 0))
+    }.getOrDefault(HardwareCodecProbe(supports1080p = false, supports1080p60 = false, max1080pFps = 0))
 
     @Suppress("DEPRECATION")
     private fun readDisplaySpec(app: Context): Triple<Int, Int, Float> {

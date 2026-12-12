@@ -142,10 +142,10 @@ class AudioPlayer(
         // 连续媒体启用突发溢出静默收敛：遇到数秒断流后 TCP 集中补包时，一次性对齐到最新实时位置，杜绝 10 倍速快进听感。
         burstSettleMillis = if (usage == AudioUsage.MEDIA) BURST_SETTLE_MILLIS else 0L,
         burstMaxHoldMillis = if (usage == AudioUsage.MEDIA) BURST_MAX_HOLD_MILLIS else 0L,
-        // 正常高水位不再靠丢块削峰，改由 AudioTrack 微速快放平滑追赶，彻底消除跳秒/咔哒听感；
-        // 媒体流同步启用超限惩罚软化，避免单次突发洪峰整段丢弃数十秒音频。
+        // 常规高水位用快放追赶；音画同步时允许持续异常高水位小步削峰。
         steadyTrimEnabled = false,
         softOverflowDrop = (usage == AudioUsage.MEDIA),
+        excessTrimFrames = tuning.excessTrimMillis?.let { AudioTuning.framesFor(format.sampleRate, it) },
     )
 
     /** 运行时平滑更新缓冲与追赶参数（例如纯听歌 9000ms 深缓冲 ↔ 视频同步 2000ms 之间自动切换）。 */
@@ -156,6 +156,7 @@ class AudioPlayer(
             start = newTuning.startFramesFor(usage, format.sampleRate),
             target = newTuning.targetFramesFor(usage, format.sampleRate),
             max = newTuning.maxFrames(format.sampleRate),
+            excessTrim = newTuning.excessTrimMillis?.let { AudioTuning.framesFor(format.sampleRate, it) },
         )
     }
 
@@ -175,6 +176,7 @@ class AudioPlayer(
     private var trackFrameBytes = format.frameBytes
     private val trackBuildRetry = TrackBuildRetry()
     private var framesWritten = 0L
+    private var bufferGrowth: AudioTrackBufferGrowth? = null
     private var playing = false
     private var started = false
     private var dead = false
@@ -357,7 +359,7 @@ class AudioPlayer(
         }
         val requested = tuning.trackBytes(sampleRate, frameBytes, minimum)
         val built = try {
-            PcmTrack.build(usage, tuning.streamFor(usage), sampleRate, mask, requested, tuning.lowLatency)
+            buildTrackWithBufferReserve(sampleRate, mask, frameBytes, requested)
         } catch (e: Exception) {
             trackBuildFailed("建不起 AudioTrack：${e.javaClass.simpleName}：${e.message}")
             return null
@@ -399,6 +401,35 @@ class AudioPlayer(
         }
     }
 
+    private fun buildTrackWithBufferReserve(
+        sampleRate: Int,
+        mask: Int,
+        frameBytes: Int,
+        requested: Int,
+    ): PcmTrack.Built {
+        fun build(bytes: Int) =
+            PcmTrack.build(usage, tuning.streamFor(usage), sampleRate, mask, bytes, tuning.lowLatency)
+
+        bufferGrowth = null
+        trackUnderruns = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && usage in RESIZABLE_USAGES) {
+            val initialFrames = (requested + frameBytes - 1) / frameBytes
+            val capacity = initialFrames + AudioTuning.framesFor(sampleRate, 80)
+            val reserved = runCatching { build(capacity * frameBytes) }.getOrNull()
+            if (reserved != null) {
+                val t = reserved.track
+                val actual = runCatching { t.setBufferSizeInFrames(initialFrames) }.getOrDefault(-1)
+                if (actual in 1..initialFrames) {
+                    val limit = runCatching { t.bufferCapacityInFrames }.getOrDefault(actual)
+                    bufferGrowth = AudioTrackBufferGrowth(actual, minOf(capacity, limit), AudioTuning.framesFor(sampleRate, 20))
+                    return reserved
+                }
+                t.release()
+            }
+        }
+        return build(requested)
+    }
+
     /**
      * 约每 250ms 算一次延迟拆分。硬件部分用 `getTimestamp`：它给出某一时刻正在输出的帧，按经过的时间推到此刻；
      * 没在播放或拿不到时间戳就记为未知，不估。
@@ -421,7 +452,14 @@ class AudioPlayer(
             timestampNanos = if (stamped) timestamp.nanoTime else 0L,
             nowNanos = System.nanoTime(),
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) trackUnderruns = t.underrunCount
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val underruns = runCatching { t.underrunCount }.getOrNull() ?: return
+            trackUnderruns = underruns
+            val growth = bufferGrowth ?: return
+            val desired = growth.onUnderruns(underruns) ?: return
+            val actual = runCatching { t.setBufferSizeInFrames(desired) }.getOrDefault(-1)
+            growth.onResize(actual)
+        }
     }
 
     /** 队列里的帧按输入采样率计；解码输出的采样率和输入不同时换算到音轨的采样率。 */
@@ -919,7 +957,8 @@ class AudioPlayer(
         private const val MAX_TRACK_REBUILDS = 5
         private const val MAX_ZERO_WRITES = 20
         private const val ZERO_WRITE_SLEEP_MS = 5L
-        private const val MAX_PREFILL_CHUNKS = 12
+        private const val MAX_PREFILL_CHUNKS = 64
+        private val RESIZABLE_USAGES = setOf(AudioUsage.MEDIA, AudioUsage.NAVIGATION)
         /** 等同于 AudioTrack.ERROR_DEAD_OBJECT（API 24 公开，值固定为 -6，兼容 minSdk 23）。 */
         private const val ERROR_DEAD_OBJECT = -6
         private const val PCM_SCRATCH = 16 * 1024

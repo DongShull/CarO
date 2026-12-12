@@ -166,6 +166,41 @@ class DiagnosticsLogPipelineTest {
     }
 
     @Test
+    fun demotesAnonymousBluetoothServiceAccessButKeepsCallbackTimeout() {
+        val notice = DiagnosticsLogPipeline.parseLine(
+            "12-11 19:58:10.874  3210  3250 W BluetoothAdapter: getBluetoothService() called with no BluetoothManagerCallback",
+            allProfiles,
+        )
+        assertEquals('D', notice.level)
+        assertTrue(notice.isEnvNoise)
+        assertFalse(notice.isAnomaly)
+        val timeout = DiagnosticsLogPipeline.parseLine(
+            "12-11 19:58:11.874  3210  3250 W BluetoothAdapter: BluetoothManagerCallback timed out",
+            allProfiles,
+        )
+        assertEquals('W', timeout.level)
+        assertTrue(timeout.isAnomaly)
+    }
+
+    @Test
+    fun demotesVendorTrackSessionNoticesButKeepsActualErrors() {
+        for (operation in listOf("start", "pause", "stop")) {
+            val line = DiagnosticsLogPipeline.parseLine(
+                "12-11 20:36:29.698  3210  3250 E AudioTrack: $operation():  notifyTrackSessionId 209",
+                allProfiles,
+            )
+            assertEquals('D', line.level)
+            assertTrue(line.isEnvNoise)
+        }
+        val failed = DiagnosticsLogPipeline.parseLine(
+            "12-11 20:36:29.698  3210  3250 E AudioTrack: start(): notifyTrackSessionId failed",
+            allProfiles,
+        )
+        assertEquals('E', failed.level)
+        assertTrue(failed.isAnomaly)
+    }
+
+    @Test
     fun classifiesLogcatEofAndAudioFrameworkRoutineNoticesAsEnvNoise() {
         val eofMarker = DiagnosticsLogPipeline.parseLine(
             "===== 12-06 18:30:00.000 CarO 诊断记录：读系统日志的 logcat 退出了（系统日志管道中断（EOF）），5 秒后重连 =====",
