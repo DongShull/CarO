@@ -9,7 +9,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,10 +22,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,10 +44,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.R
-import io.github.dongshull.caro.connection.DisplayPlan
+import io.github.dongshull.caro.connection.ConnectionUiState
+import io.github.dongshull.caro.device.DeviceProfile
 import io.github.dongshull.caro.device.LocalDeviceProfile
-import io.github.dongshull.caro.platform.log.Log
-import io.github.dongshull.caro.settings.AppSettings
+import io.github.dongshull.caro.platform.device.PerformanceTier
+import io.github.dongshull.caro.wireless.WirelessUiState
 import io.github.dongshull.caro.settings.AudioPreferences
 
 /** 底部快捷磁贴排列模式：标准/大平板宽屏 1×4 单行，矮宽屏/小车机屏/窄屏 2×2 四宫格。 */
@@ -67,211 +65,85 @@ internal fun resolveDockTileLayout(scale: UiScale, availableWidthDp: Float): Doc
     ScreenTier.COMPACT_CAR, ScreenTier.ULTRA_WIDE_SHORT -> DockTileLayout.GRID_2X2
 }
 
-/**
- * 首页底部快捷磁贴与车机信息控制坞（对齐原型 v15 卡片语言）：
- * - 4 个快捷磁贴升级为「彩色渐变图标方块 + 标题 + 一句说明 + 精致开关/档位条」，四入口各自独立专属图标零复用；
- * - 标准 1280×720 与大平板 1920×1200 采用 1×4 单行舒展排布（大平板按 [UiScale] 等比放大留白）；
- * - 思域 1024×600 与超矮横屏 844×390 采用 2×2 网格，不挤字、不截断、热区 ≥ 48dp；
- * - 下方完整保留 [HardwareInfoCard] 车机信息可折叠玻璃条与「更多设置」入口（含更新红点）。
- */
 @Composable
 internal fun CockpitControlDock(
-    appSettings: AppSettings,
     audioPrefs: AudioPreferences,
+    wirelessSettings: WirelessSettingsState,
     bootOn: Boolean,
     onToggleBoot: () -> Unit,
     isSessionActive: Boolean,
-    onOpenSettings: () -> Unit,
-    fillHeight: Boolean,
-    narrowStrip: Boolean,
-    usbTick: Int = 0,
-    hwExpandedOverride: Boolean? = null,
-    onHwExpandedChange: ((Boolean) -> Unit)? = null,
+    wired: ConnectionUiState,
+    wireless: WirelessUiState,
     modifier: Modifier = Modifier,
 ) {
-    val scale = LocalUiScale.current
     val context = LocalContext.current
-    val nextConnectToast = stringResource(R.string.home_tile_next_connect_toast)
-
-    var fullScreenOn by remember(appSettings, isSessionActive) { mutableStateOf(appSettings.fullScreen) }
-    var audioOn by remember(audioPrefs, isSessionActive) { mutableStateOf(audioPrefs.enabled) }
-    var scalePercent by remember(appSettings, isSessionActive) { mutableIntStateOf(appSettings.uiScalePercent) }
-
-    val scaleChoices = DisplayPlan.UI_SCALE_CHOICES
-    val scaleLevel = (scaleChoices.indexOf(scalePercent).takeIf { it >= 0 } ?: 0) + 1
-    val scaleLabel = if (scalePercent == DisplayPlan.DEFAULT_UI_SCALE) {
-        stringResource(R.string.settings_ui_scale_default)
-    } else {
-        "$scalePercent%"
-    }
-
-    val tileGap = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
-        ScreenTier.COMPACT_CAR -> 8.dp
-        ScreenTier.STANDARD -> Dimens.SpaceMd
-        ScreenTier.LARGE_TABLET -> Dimens.SpaceLg
-    }
-    val sectionGap = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
-        ScreenTier.COMPACT_CAR -> 6.dp
-        ScreenTier.STANDARD -> 10.dp
-        ScreenTier.LARGE_TABLET -> Dimens.SpaceMd
-    }
-
-    var localHwExpanded by rememberSaveable(fillHeight) { mutableStateOf(false) }
-    val hwExpanded = hwExpandedOverride ?: localHwExpanded
-    val updateHwExpanded: (Boolean) -> Unit = { next ->
-        if (onHwExpandedChange != null) onHwExpandedChange(next) else localHwExpanded = next
-    }
-
-    val fullScreenTile: @Composable (Modifier) -> Unit = { m ->
-        QuickControlTile(
-            glyph = Glyphs.FullScreen,
-            gradient = Palette.TileBlue,
-            title = stringResource(R.string.home_tile_fullscreen_title),
-            subtitle = stringResource(
-                if (fullScreenOn) R.string.home_tile_fullscreen_on_sub else R.string.home_tile_fullscreen_off_sub,
-            ),
-            active = fullScreenOn,
-            role = Role.Switch,
-            stateText = stringResource(if (fullScreenOn) R.string.home_tile_state_on else R.string.home_tile_state_off),
-            trailing = {
-                PillSwitch(
-                    checked = fullScreenOn,
-                    compactOverride = scale.tier == ScreenTier.COMPACT_CAR || scale.tier == ScreenTier.ULTRA_WIDE_SHORT,
-                )
-            },
-            onClick = {
-                val next = !fullScreenOn
-                fullScreenOn = next
-                appSettings.fullScreen = next
-                Log.i("CarO-App", "首页快捷开关：全屏显示改为 ${if (next) "开启" else "关闭"}")
-                if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
-            },
-            modifier = m,
-        )
-    }
-    val audioTile: @Composable (Modifier) -> Unit = { m ->
-        QuickControlTile(
-            glyph = if (audioOn) Glyphs.Speaker else Glyphs.SpeakerOff,
-            gradient = Palette.TileAmber,
-            title = stringResource(R.string.home_tile_audio),
-            subtitle = stringResource(if (audioOn) R.string.home_tile_audio_car else R.string.home_tile_audio_phone),
-            active = audioOn,
-            role = Role.Switch,
-            stateText = stringResource(if (audioOn) R.string.home_tile_state_on else R.string.home_tile_state_off),
-            trailing = {
-                PillSwitch(
-                    checked = audioOn,
-                    compactOverride = scale.tier == ScreenTier.COMPACT_CAR || scale.tier == ScreenTier.ULTRA_WIDE_SHORT,
-                )
-            },
-            onClick = {
-                val next = !audioOn
-                audioOn = next
-                audioPrefs.enabled = next
-                Log.i("CarO-App", "首页快捷开关：车机声音改为 ${if (next) "开启" else "关闭"}")
-                if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
-            },
-            modifier = m,
-        )
-    }
-    val scaleTile: @Composable (Modifier) -> Unit = { m ->
+    val profile = LocalDeviceProfile.current
+    val nextConnect = stringResource(R.string.home_tile_next_connect_toast)
+    var audioOn by remember(audioPrefs) { mutableStateOf(audioPrefs.enabled) }
+    val tiers = listOf(null, PerformanceTier.HIGH, PerformanceTier.MID, PerformanceTier.LOW)
+    val tierIndex = tiers.indexOf(profile.manualTierOverride).coerceAtLeast(0)
+    val tierLabel = stringResource(
+        when (profile.manualTierOverride) {
+            PerformanceTier.HIGH -> R.string.settings_perf_tier_opt_high
+            PerformanceTier.MID -> R.string.settings_perf_tier_opt_mid
+            PerformanceTier.LOW -> R.string.settings_perf_tier_opt_low
+            null -> R.string.settings_perf_tier_opt_auto
+        },
+    )
+    val gap = LocalUiScale.current.dp(10f, minDp = 6f, maxDp = 16f)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
+        DockSwitch(
+            Glyphs.AutoLink, Palette.TileBlue, stringResource(R.string.home_reconnect),
+            wirelessSettings.connectOnBluetooth, enabled = !wirelessSettings.wiredOnly,
+        ) { wirelessSettings.changeConnectOnBluetooth(!wirelessSettings.connectOnBluetooth) }
+        DockSwitch(Glyphs.Speaker, Palette.TileAmber, stringResource(R.string.home_tile_audio), audioOn) {
+            audioOn = !audioOn
+            audioPrefs.enabled = audioOn
+            if (isSessionActive) Toast.makeText(context, nextConnect, Toast.LENGTH_SHORT).show()
+        }
         QuickControlTile(
             glyph = Glyphs.UiScale,
             gradient = Palette.TilePurple,
-            title = stringResource(R.string.home_tile_scale_title),
-            subtitle = stringResource(R.string.home_tile_scale_value_sub, scaleLabel),
-            active = true,
-            highlightCard = scalePercent != DisplayPlan.DEFAULT_UI_SCALE,
+            title = stringResource(R.string.settings_perf_tier_title),
+            subtitle = tierLabel,
+            active = tierIndex != 0,
             role = Role.Button,
-            stateText = scaleLabel,
-            trailing = { TierBars(level = scaleLevel, total = scaleChoices.size) },
+            stateText = tierLabel,
+            trailing = { TierBars(level = tierIndex + 1, total = tiers.size) },
             onClick = {
-                val idx = scaleChoices.indexOf(scalePercent).coerceAtLeast(0)
-                val next = scaleChoices[(idx + 1) % scaleChoices.size]
-                scalePercent = next
-                appSettings.uiScalePercent = next
-                Log.i("CarO-App", "首页快捷开关：界面缩放改为 $next%")
-                if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
+                DeviceProfile.applyManualTierOverride(context, tiers[(tierIndex + 1) % tiers.size])
+                if (isSessionActive) Toast.makeText(context, nextConnect, Toast.LENGTH_SHORT).show()
             },
-            modifier = m,
-        )
-    }
-    val bootTile: @Composable (Modifier) -> Unit = { m ->
-        QuickControlTile(
-            glyph = Glyphs.Power,
-            gradient = Palette.TileGreen,
-            title = stringResource(R.string.home_tile_boot),
-            subtitle = stringResource(if (bootOn) R.string.home_tile_boot_on_sub else R.string.home_tile_boot_off_sub),
-            active = bootOn,
-            positiveTone = true,
-            role = Role.Switch,
-            stateText = stringResource(if (bootOn) R.string.home_tile_state_on else R.string.home_tile_state_off),
-            trailing = {
-                PillSwitch(
-                    checked = bootOn,
-                    compactOverride = scale.tier == ScreenTier.COMPACT_CAR || scale.tier == ScreenTier.ULTRA_WIDE_SHORT,
-                )
-            },
-            onClick = onToggleBoot,
-            modifier = m,
-        )
-    }
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(sectionGap),
-    ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val layout = if (narrowStrip) {
-                DockTileLayout.GRID_2X2
-            } else {
-                resolveDockTileLayout(scale, maxWidth.value)
-            }
-            when (layout) {
-                DockTileLayout.ROW_4 -> Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(tileGap),
-                ) {
-                    fullScreenTile(Modifier.weight(1f))
-                    audioTile(Modifier.weight(1f))
-                    scaleTile(Modifier.weight(1f))
-                    bootTile(Modifier.weight(1f))
-                }
-
-                DockTileLayout.GRID_2X2 -> Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(tileGap),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(tileGap),
-                    ) {
-                        fullScreenTile(Modifier.weight(1f))
-                        audioTile(Modifier.weight(1f))
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(tileGap),
-                    ) {
-                        scaleTile(Modifier.weight(1f))
-                        bootTile(Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-
-        HardwareInfoCard(
-            usbTick = usbTick,
-            isSessionActive = isSessionActive,
-            onOpenSettings = onOpenSettings,
-            fillHeight = fillHeight,
-            expandedOverride = hwExpanded,
-            onExpandedChange = updateHwExpanded,
             modifier = Modifier.fillMaxWidth(),
         )
+        DockSwitch(Glyphs.Power, Palette.TileGreen, stringResource(R.string.home_tile_boot), bootOn, onClick = onToggleBoot)
+        HardwareInfoCard(wired, wireless)
     }
+}
+
+@Composable
+private fun DockSwitch(
+    glyph: ImageVector,
+    gradient: TileGradient,
+    title: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val state = stringResource(if (checked) R.string.home_tile_state_on else R.string.home_tile_state_off)
+    QuickControlTile(
+        glyph = glyph,
+        gradient = gradient,
+        title = title,
+        subtitle = "",
+        active = checked,
+        role = Role.Switch,
+        stateText = state,
+        trailing = { PillSwitch(checked, compactOverride = true) },
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        enabled = enabled,
+    )
 }
 
 /**
@@ -364,30 +236,10 @@ private fun QuickControlTile(
     val bg by animateColorAsState(targetValue = targetBg, animationSpec = tween(animMs), label = "tile_bg")
     val border by animateColorAsState(targetValue = targetBorder, animationSpec = tween(animMs), label = "tile_border")
 
-    val minHeight = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> 48.dp
-        ScreenTier.COMPACT_CAR -> 52.dp
-        ScreenTier.STANDARD -> 70.dp
-        ScreenTier.LARGE_TABLET -> scale.dp(84f, minDp = 78f, maxDp = 96f)
-    }
-    val padH = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> 10.dp
-        ScreenTier.COMPACT_CAR -> 12.dp
-        ScreenTier.STANDARD -> 14.dp
-        ScreenTier.LARGE_TABLET -> 18.dp
-    }
-    val padV = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> 6.dp
-        ScreenTier.COMPACT_CAR -> 6.dp
-        ScreenTier.STANDARD -> 11.dp
-        ScreenTier.LARGE_TABLET -> 14.dp
-    }
-    val iconSize = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> 34.dp
-        ScreenTier.COMPACT_CAR -> 36.dp
-        ScreenTier.STANDARD -> 42.dp
-        ScreenTier.LARGE_TABLET -> scale.dp(46f, minDp = 44f, maxDp = 54f)
-    }
+    val minHeight = scale.dp(48f, minDp = 48f, maxDp = 64f)
+    val padH = scale.dp(10f, minDp = 8f, maxDp = 18f)
+    val padV = 5.dp
+    val iconSize = scale.dp(34f, minDp = 30f, maxDp = 46f)
     val iconRadius = if (scale.tier == ScreenTier.LARGE_TABLET) Dimens.RadiusLg else Dimens.RadiusMd
     val titleStyle = UiType.rowTitle(scale.tier == ScreenTier.ULTRA_WIDE_SHORT).copy(
         fontSize = scale.sp(1.30f, minSp = 13.5f, maxSp = 19f),
@@ -450,7 +302,7 @@ private fun QuickControlTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
+            if (subtitle.isNotEmpty()) Text(
                 text = subtitle,
                 style = subStyle,
                 color = if (active) Palette.Text2 else Palette.Muted,

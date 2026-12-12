@@ -156,12 +156,7 @@ internal fun ThemeToggle(
             when (mode) {
                 AppSettings.THEME_LIGHT -> Icon(Glyphs.Sun, contentDescription = desc, tint = Palette.Sun, modifier = Modifier.size(19.dp))
                 AppSettings.THEME_DARK -> Icon(Glyphs.Moon, contentDescription = desc, tint = Palette.Moon, modifier = Modifier.size(19.dp))
-                else -> Text(
-                    text = stringResource(R.string.theme_auto),
-                    style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
-                    color = Palette.Text,
-                    maxLines = 1,
-                )
+                else -> Icon(Glyphs.AutomaticAppearance, contentDescription = desc, tint = Palette.Accent, modifier = Modifier.size(19.dp))
             }
         }
         return

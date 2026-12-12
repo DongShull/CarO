@@ -385,4 +385,13 @@
     <string name="update_notes_idle_body">点击上方「检查更新」可获取最新发布说明，版本清单和安装包由 Gitee 镜像提供。</string>
     <string name="update_notes_latest_body">当前已是最新可用版本（构建号 %1$d）。如需查阅完整历史变更记录，可打开 Gitee 镜像页。</string>
     <string name="settings_diag_report_inline_action">一键上报</string>
+    <string name="home_reconnect">自动回连</string>
+    <string name="home_reconnect_ready">自动回连就绪</string>
+    <string name="home_reconnect_off">自动回连关闭</string>
+    <string name="home_current_notices">连接提示</string>
+    <string name="hw_caro_title">车机信息</string>
+    <string name="hw_caro_memory">内存（可用 / 总量）</string>
+    <string name="hw_caro_storage">存储（可用 / 总量）</string>
+    <string name="hw_caro_projection">投屏参数</string>
+    <string name="hw_caro_cpu_cores">%1$d 核</string>
 </resources>
