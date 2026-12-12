@@ -62,6 +62,10 @@ class SocketRunner(
         val onThreadStart: (String) -> Unit = {},
         /** 执行器已彻底结束（全部资源与线程收尾完毕）后的可选通知回调，省去外部单独阻塞等待守护线程。 */
         val onTerminated: () -> Unit = {},
+        /** 不可丢通道单条 TCP 连接的异步写队列字节上限（默认 512KB），避免大载荷积压撑爆内存。 */
+        val maxWriteQueueBytes: Int = DEFAULT_MAX_WRITE_QUEUE_BYTES,
+        /** 可丢通道（麦克风音频上行）的异步写队列字节上限（默认 128KB），满时优先丢弃最老帧背压而非断开连接。 */
+        val micWriteQueueBytes: Int = DEFAULT_MIC_WRITE_QUEUE_BYTES,
     ) {
         init {
             require(connectTimeoutMillis > 0) { "connectTimeoutMillis 必须为正" }
@@ -69,6 +73,8 @@ class SocketRunner(
             require(buffersPerConnection >= 1) { "buffersPerConnection 至少 1" }
             require(listenBacklog >= 1) { "listenBacklog 至少 1" }
             require(stopGraceMillis > 0) { "stopGraceMillis 必须为正" }
+            require(maxWriteQueueBytes >= 1024) { "maxWriteQueueBytes 至少 1024" }
+            require(micWriteQueueBytes >= 1024) { "micWriteQueueBytes 至少 1024" }
         }
     }
 
@@ -168,9 +174,145 @@ class SocketRunner(
         }
     }
 
-    private sealed class WriteItem {
-        class Bytes(val data: ByteArray) : WriteItem()
-        object End : WriteItem()
+    /**
+     * 单条 TCP 连接的异步写队列：同时按条数与字节数设上界。
+     * - [dropOldest] 为 true（实时可丢通道，如麦克风）：满条数或满字节时循环淘汰队头最老帧为新帧腾出空间，
+     *   单条大于 [maxBytes] 时直接丢弃该帧，不强关连接；
+     * - [dropOldest] 为 false（不可丢控制/回控通道）：空队列且无在途写时放行单条帧，有积压时严格校验条数与
+     *   「排队+在途」字节上限，超限时拒绝入队由上层收尾。
+     */
+    internal class WriteQueue(
+        private val maxItems: Int,
+        private val maxBytes: Int,
+        private val dropOldest: Boolean,
+    ) {
+        enum class EnqueueStatus { ENQUEUED, DROPPED_OLDEST, DROPPED_NEW, REJECTED_FULL }
+
+        class EnqueueOutcome(
+            val status: EnqueueStatus,
+            val droppedTotal: Long,
+            val queuedBytes: Long,
+            val queuedItems: Int,
+        )
+
+        private val lock = ReentrantLock()
+        private val notEmpty = lock.newCondition()
+        private val queue = java.util.ArrayDeque<ByteArray>()
+        private var queuedBytes = 0L
+        private var inFlightBytes = 0L
+        private var ended = false
+        private var droppedCount = 0L
+
+        fun enqueue(bytes: ByteArray): EnqueueOutcome {
+            lock.lock()
+            try {
+                if (ended) return EnqueueOutcome(EnqueueStatus.ENQUEUED, droppedCount, queuedBytes, queue.size)
+                val size = bytes.size.toLong()
+                if (dropOldest) {
+                    if (size > maxBytes.toLong()) {
+                        droppedCount++
+                        return EnqueueOutcome(EnqueueStatus.DROPPED_NEW, droppedCount, queuedBytes, queue.size)
+                    }
+                    var dropped = false
+                    while (queue.isNotEmpty() && (queue.size >= maxItems || queuedBytes + size > maxBytes.toLong())) {
+                        val oldest = queue.removeFirst()
+                        queuedBytes -= oldest.size.toLong()
+                        droppedCount++
+                        dropped = true
+                    }
+                    val wasEmpty = queue.isEmpty()
+                    queue.addLast(bytes)
+                    queuedBytes += size
+                    if (wasEmpty) notEmpty.signal()
+                    val status = if (dropped) EnqueueStatus.DROPPED_OLDEST else EnqueueStatus.ENQUEUED
+                    return EnqueueOutcome(status, droppedCount, queuedBytes, queue.size)
+                }
+                val totalBytes = queuedBytes + inFlightBytes
+                val fitsItems = queue.size < maxItems
+                val fitsBytes = totalBytes + size <= maxBytes.toLong() || (queue.isEmpty() && inFlightBytes == 0L)
+                if (!fitsItems || !fitsBytes) {
+                    return EnqueueOutcome(EnqueueStatus.REJECTED_FULL, droppedCount, totalBytes, queue.size)
+                }
+                val wasEmpty = queue.isEmpty()
+                queue.addLast(bytes)
+                queuedBytes += size
+                if (wasEmpty) notEmpty.signal()
+                return EnqueueOutcome(EnqueueStatus.ENQUEUED, droppedCount, queuedBytes, queue.size)
+            } finally {
+                lock.unlock()
+            }
+        }
+
+        /** 优雅关闭标记：写线程排空现存数据后返回 null，满队列时也不会阻塞或丢失关闭标记。 */
+        fun markEnd() {
+            lock.lock()
+            try {
+                if (!ended) {
+                    ended = true
+                    notEmpty.signalAll()
+                }
+            } finally {
+                lock.unlock()
+            }
+        }
+
+        /** 强制关闭：丢弃全部未写数据并唤醒写线程退出。 */
+        fun clearAndEnd() {
+            lock.lock()
+            try {
+                queue.clear()
+                queuedBytes = 0L
+                inFlightBytes = 0L
+                ended = true
+                notEmpty.signalAll()
+            } finally {
+                lock.unlock()
+            }
+        }
+
+        @Throws(InterruptedException::class)
+        fun takeNext(coalesceMaxBytes: Int, lengthOut: IntArray, coalesceBufProvider: () -> ByteArray): ByteArray? {
+            lock.lock()
+            try {
+                while (queue.isEmpty()) {
+                    if (ended) return null
+                    notEmpty.await()
+                }
+                val first = queue.removeFirst()
+                queuedBytes -= first.size.toLong()
+                val next = queue.peekFirst()
+                if (next == null || first.size + next.size > coalesceMaxBytes) {
+                    inFlightBytes = first.size.toLong()
+                    lengthOut[0] = first.size
+                    return first
+                }
+                val buf = coalesceBufProvider()
+                System.arraycopy(first, 0, buf, 0, first.size)
+                var filled = first.size
+                while (true) {
+                    val peeked = queue.peekFirst() ?: break
+                    if (filled + peeked.size > coalesceMaxBytes) break
+                    queue.removeFirst()
+                    queuedBytes -= peeked.size.toLong()
+                    System.arraycopy(peeked, 0, buf, filled, peeked.size)
+                    filled += peeked.size
+                }
+                inFlightBytes = filled.toLong()
+                lengthOut[0] = filled
+                return buf
+            } finally {
+                lock.unlock()
+            }
+        }
+
+        fun onWriteFinished() {
+            lock.lock()
+            try {
+                inFlightBytes = 0L
+            } finally {
+                lock.unlock()
+            }
+        }
     }
 
     private abstract inner class Resource(val id: Int) {
@@ -204,8 +346,11 @@ class SocketRunner(
         size: Int,
     ) : Resource(id) {
         val pool = BufferPool(buffers, size)
-        // 给关闭标记留一个位置，让满队列也有机会在宽限期内写完。
-        private val writeQueue = ArrayBlockingQueue<WriteItem>(writeQueueCapacityFor(channel) + 1)
+        private val writeQueue = WriteQueue(
+            maxItems = writeQueueCapacityFor(channel),
+            maxBytes = writeQueueMaxBytesFor(channel),
+            dropOldest = isDroppableWriteChannel(channel),
+        )
         private var writer: Thread? = null // 仅由协议线程启动和读取。
         private var closeDeadline: ScheduledFuture<*>? = null // 由 runner 的 lock 保护。
 
@@ -222,7 +367,19 @@ class SocketRunner(
                 writer = thread
                 thread.start()
             }
-            return writeQueue.remainingCapacity() > 1 && writeQueue.offer(WriteItem.Bytes(bytes))
+            val outcome = writeQueue.enqueue(bytes)
+            when (outcome.status) {
+                WriteQueue.EnqueueStatus.ENQUEUED -> return true
+                WriteQueue.EnqueueStatus.DROPPED_OLDEST, WriteQueue.EnqueueStatus.DROPPED_NEW -> {
+                    val total = outcome.droppedTotal
+                    if (total == 1L || total % WRITE_DROP_LOG_EVERY == 0L) {
+                        val kind = if (outcome.status == WriteQueue.EnqueueStatus.DROPPED_NEW) "超长帧" else "最老帧"
+                        options.log("${channel.label}发送队列背压，已丢弃$kind（累计 $total 条，当前积压 ${outcome.queuedBytes} 字节）")
+                    }
+                    return true
+                }
+                WriteQueue.EnqueueStatus.REJECTED_FULL -> return false
+            }
         }
 
         override fun close() {
@@ -230,11 +387,10 @@ class SocketRunner(
             if (!abandoned && thread != null) {
                 synchronized(lock) {
                     if (closed.get() || closeDeadline != null) return
-                    if (writeQueue.offer(WriteItem.End)) {
-                        pendingWrites[this] = thread
-                        closeDeadline = closeScheduler.schedule({ forceClose() }, options.stopGraceMillis, TimeUnit.MILLISECONDS)
-                        return
-                    }
+                    writeQueue.markEnd()
+                    pendingWrites[this] = thread
+                    closeDeadline = closeScheduler.schedule({ forceClose() }, options.stopGraceMillis, TimeUnit.MILLISECONDS)
+                    return
                 }
             }
             forceClose()
@@ -247,8 +403,7 @@ class SocketRunner(
                 pendingWrites.remove(this)
             }
             pool.close()
-            writeQueue.clear()
-            writeQueue.offer(WriteItem.End)
+            writeQueue.clearAndEnd()
         }
 
         private fun writeLoop() {
@@ -260,43 +415,29 @@ class SocketRunner(
                 return
             }
             var coalesceBuf: ByteArray? = null
+            val lengthOut = IntArray(1)
             while (!abandoned && !closed.get()) {
-                val item = try {
-                    writeQueue.take()
+                val payload = try {
+                    writeQueue.takeNext(WRITE_COALESCE_BYTES, lengthOut) {
+                        coalesceBuf ?: ByteArray(WRITE_COALESCE_BYTES).also { coalesceBuf = it }
+                    }
                 } catch (e: InterruptedException) {
                     break
+                } ?: break
+                val payloadLen = lengthOut[0]
+                if (closed.get()) {
+                    writeQueue.onWriteFinished()
+                    break
                 }
-                when (item) {
-                    is WriteItem.Bytes -> {
-                        if (closed.get()) break
-                        val first = item.data
-                        val next = writeQueue.peek() as? WriteItem.Bytes
-                        var payload = first
-                        var payloadLen = first.size
-                        if (next != null && first.size + next.data.size <= WRITE_COALESCE_BYTES) {
-                            val buf = coalesceBuf ?: ByteArray(WRITE_COALESCE_BYTES).also { coalesceBuf = it }
-                            System.arraycopy(first, 0, buf, 0, first.size)
-                            var filled = first.size
-                            while (true) {
-                                val peeked = writeQueue.peek() as? WriteItem.Bytes ?: break
-                                if (filled + peeked.data.size > WRITE_COALESCE_BYTES) break
-                                writeQueue.poll()
-                                System.arraycopy(peeked.data, 0, buf, filled, peeked.data.size)
-                                filled += peeked.data.size
-                            }
-                            payload = buf
-                            payloadLen = filled
-                        }
-                        try {
-                            out.write(payload, 0, payloadLen)
-                        } catch (e: IOException) {
-                            if (!closed.get()) {
-                                post(Input.Failed(id, "写 $payloadLen 字节失败：${describe(e)}"), channel)
-                            }
-                            break
-                        }
+                try {
+                    out.write(payload, 0, payloadLen)
+                } catch (e: IOException) {
+                    if (!closed.get()) {
+                        post(Input.Failed(id, "写 $payloadLen 字节失败：${describe(e)}"), channel)
                     }
-                    WriteItem.End -> break
+                    break
+                } finally {
+                    writeQueue.onWriteFinished()
                 }
             }
             forceClose()
@@ -899,6 +1040,14 @@ class SocketRunner(
         else -> MAX_QUEUED_WRITES
     }
 
+    private fun writeQueueMaxBytesFor(channel: SessionChannel): Int = when (channel) {
+        SessionChannel.MIC -> options.micWriteQueueBytes
+        SessionChannel.REMOTE_CONTROL -> minOf(options.maxWriteQueueBytes, REMOTE_CONTROL_WRITE_QUEUE_BYTES)
+        else -> options.maxWriteQueueBytes
+    }
+
+    private fun isDroppableWriteChannel(channel: SessionChannel): Boolean = channel == SessionChannel.MIC
+
     private fun applyDatagramReceiveBuffer(socket: DatagramSocket, channel: SessionChannel) {
         if (!isDefaultBuffering() || channel != SessionChannel.AUDIO) return
         try {
@@ -988,6 +1137,10 @@ class SocketRunner(
         const val CONTROL_TCP_RCVBUF_BYTES = 256 * 1024
         const val MAX_QUEUED_WRITES = 128
         const val REMOTE_CONTROL_QUEUED_WRITES = 256
+        const val DEFAULT_MAX_WRITE_QUEUE_BYTES = 512 * 1024
+        const val REMOTE_CONTROL_WRITE_QUEUE_BYTES = 128 * 1024
+        const val DEFAULT_MIC_WRITE_QUEUE_BYTES = 128 * 1024
+        const val WRITE_DROP_LOG_EVERY = 50L
         const val WRITE_COALESCE_BYTES = 8 * 1024
         const val MAX_DRAIN_BURST = 16
         const val TOS_VOICE_EXPEDITED = 0xB8
