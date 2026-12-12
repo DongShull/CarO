@@ -193,6 +193,14 @@ internal fun SettingsScreen(
             }
         }
 
+        val categoryScrollStates = remember {
+            SettingsCategory.entries.associateWith { ScrollState(0) }
+        }
+        val searchScrollState = rememberScrollState()
+        LaunchedEffect(searching) {
+            if (searching) searchScrollState.scrollTo(0)
+        }
+
         CompositionLocalProvider(
             LocalCompact provides compact,
             LocalUiScale provides uiScale,
@@ -287,12 +295,15 @@ internal fun SettingsScreen(
                                     }
                                     return@AnimatedContent
                                 }
-                                val categoryScroll = rememberScrollState()
-                                val searchScroll = remember(trimmedQuery) { ScrollState(0) }
+                                val paneScroll = if (targetCategory == null) {
+                                    searchScrollState
+                                } else {
+                                    categoryScrollStates.getValue(targetCategory)
+                                }
                                 Column(
                                     Modifier
                                         .fillMaxSize()
-                                        .verticalScroll(if (targetCategory == null) searchScroll else categoryScroll)
+                                        .verticalScroll(paneScroll)
                                         .padding(start = hPad, end = hPad, bottom = bottomPad),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
@@ -386,12 +397,15 @@ internal fun SettingsScreen(
                             )
                             return@AnimatedContent
                         }
-                        val categoryScroll = rememberScrollState()
-                        val searchScroll = remember(trimmedQuery) { ScrollState(0) }
+                        val paneScroll = if (targetCategory == null) {
+                            searchScrollState
+                        } else {
+                            categoryScrollStates.getValue(targetCategory)
+                        }
                         Column(
                             Modifier
                                 .fillMaxSize()
-                                .verticalScroll(if (targetCategory == null) searchScroll else categoryScroll)
+                                .verticalScroll(paneScroll)
                                 .padding(top = 12.dp, bottom = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
