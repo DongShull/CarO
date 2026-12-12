@@ -763,12 +763,21 @@ private fun HelpButton(shown: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** 滑动开关：开 = 纯色品牌蓝轨道；关 = 哑光中性灰轨道，无多余描边。 */
+/** 滑动开关：开 = 品牌蓝渐变轨道；关 = 哑光中性灰轨道，支持按 ScreenTier 等比微调。 */
 @Composable
-internal fun PillSwitch(checked: Boolean) {
-    val compact = LocalCompact.current
-    val knob = if (compact) 22.dp else 25.dp
-    val trackWidth = if (compact) 46.dp else 52.dp
+internal fun PillSwitch(checked: Boolean, compactOverride: Boolean? = null) {
+    val scale = LocalUiScale.current
+    val compact = compactOverride ?: LocalCompact.current
+    val knob = when {
+        compact -> 19.dp
+        scale.tier == ScreenTier.LARGE_TABLET -> 26.dp
+        else -> 22.dp
+    }
+    val trackWidth = when {
+        compact -> 40.dp
+        scale.tier == ScreenTier.LARGE_TABLET -> 52.dp
+        else -> 46.dp
+    }
     val inset = 3.dp
     val x by animateDpAsState(if (checked) trackWidth - knob - inset else inset, label = "开关圆点")
     val shape = CircleShape

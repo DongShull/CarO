@@ -197,36 +197,59 @@ internal fun HardwareInfoCard(
     val toastMacFull = stringResource(R.string.hw_card_toast_mac_full)
     val toastMacMasked = stringResource(R.string.hw_card_toast_mac_masked)
 
-    val shape = RoundedCornerShape(Dimens.SubCardRadius)
+    val scale = LocalUiScale.current
+    val shape = RoundedCornerShape(if (scale.tier == ScreenTier.LARGE_TABLET) Dimens.CardRadius else Dimens.SubCardRadius)
+    val padH = when (scale.tier) {
+        ScreenTier.ULTRA_WIDE_SHORT -> 10.dp
+        ScreenTier.COMPACT_CAR -> 12.dp
+        ScreenTier.STANDARD -> 14.dp
+        ScreenTier.LARGE_TABLET -> 18.dp
+    }
+    val padV = when (scale.tier) {
+        ScreenTier.ULTRA_WIDE_SHORT -> 5.dp
+        ScreenTier.COMPACT_CAR -> 4.dp
+        ScreenTier.STANDARD -> 7.dp
+        ScreenTier.LARGE_TABLET -> 10.dp
+    }
+    val chipIconSize = when (scale.tier) {
+        ScreenTier.ULTRA_WIDE_SHORT -> 30.dp
+        ScreenTier.COMPACT_CAR -> 32.dp
+        ScreenTier.STANDARD -> 36.dp
+        ScreenTier.LARGE_TABLET -> 42.dp
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(Palette.Card)
-            .topEdgeSheen(Dimens.SubCardRadius)
-            .border(1.dp, Palette.CardBorder, shape)
-            .padding(horizontal = 14.dp, vertical = if (compact) 8.dp else 10.dp),
+            .cockpitGlass(shape)
+            .padding(horizontal = padH, vertical = padV),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // 头部：左侧（两行摘要点击展开/收起，≥48dp 热区）+ 右侧合并的「更多设置」齿轮按钮（≥48dp 热区）
+        // 头部：彩色渐变芯片图标 + 两行摘要点击展开/收起（≥48dp 热区）+ 右侧合并的「更多设置」滑块按钮（≥48dp 热区）
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (scale.tier == ScreenTier.LARGE_TABLET) Dimens.SpaceMd else 10.dp),
         ) {
+            GradientIconBadge(
+                glyph = Glyphs.CarChip,
+                gradient = Palette.TileTeal,
+                active = true,
+                size = chipIconSize,
+                cornerRadius = Dimens.RadiusSm,
+            )
             val toggleShape = RoundedCornerShape(Dimens.ChipRadius)
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = if (scale.tier == ScreenTier.COMPACT_CAR) 44.dp else 48.dp)
                     .clip(toggleShape)
                     .dpadFocusRing(toggleShape)
                     .semantics {
                         stateDescription = expandStateDesc
                     }
                     .clickable(role = Role.Button) { toggleExpanded() }
-                    .padding(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                    .padding(vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -281,11 +304,11 @@ internal fun HardwareInfoCard(
                 val settingsInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(if (scale.tier == ScreenTier.COMPACT_CAR) 44.dp else 48.dp)
                         .pressScale(settingsInteraction, pressedScale = 0.94f)
                         .clip(CircleShape)
                         .background(Palette.CardElevated)
-                        .border(1.dp, Palette.CardBorder, CircleShape)
+                        .border(1.dp, Palette.ButtonBorder, CircleShape)
                         .dpadFocusRing(CircleShape)
                         .clickable(
                             interactionSource = settingsInteraction,
@@ -296,7 +319,7 @@ internal fun HardwareInfoCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Glyphs.Gear,
+                        imageVector = Glyphs.Sliders,
                         contentDescription = stringResource(R.string.home_dock_more_settings),
                         tint = Palette.Text,
                         modifier = Modifier.size(19.dp),

@@ -4,10 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -25,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,17 +62,17 @@ internal class HomeActions(
     val phonePlugged: () -> Boolean,
 )
 
-/** 首页卡片与双栏布局的宽度阈值。 */
+/** 首页卡片与布局的宽度阈值。 */
 private val WIDE_CARD_MIN = 640.dp
-private val DUAL_PANE_MIN = 780.dp
 private val TOP_BADGE_MIN = 560.dp
 private val NARROW_TOPBAR_MAX = 520.dp
 
 /**
- * 首页：横竖屏统一的旗舰极简新能源车机座舱布局（主舞台见 [HomeCockpitCards.kt]，快捷控制坞见 [HomeControlDock.kt]）。
- * - 顶栏：品牌与实时状态、快捷操作；连接提醒排在顶栏下方。
- * - 横屏宽屏：左侧「连接手机」主舞台卡片（华为 HiCar / 苹果 CarPlay 共用，扫码二维码与配对码也留在卡片内不割裂），右侧「座舱快捷控制坞」；
- * - 竖屏 / 窄屏：完全保留同一套共用座舱主卡与快捷控制坞，由左右双栏自动转为上下单列平滑滚动。
+ * 首页：对照原型 v15 的「全宽桥梁大舞台 + 底部彩色渐变磁贴与车机信息控制坞」旗舰座舱布局：
+ * - 顶栏：无背景双弧 Logo + CarO + 副标题 + 状态胶囊 | 多手机入口 + 昼夜切换 + 设置；
+ * - 中央全宽主卡 [PrimaryCockpitCard]：14 状态悬索桥主视觉 + 横排状态行 + 底部主/次操作按钮；
+ * - 底部控制坞 [CockpitControlDock]：标准/大平板 1×4 单行磁贴、矮宽屏/小车机屏 2×2 四宫格磁贴 + 车机信息可折叠玻璃条；
+ * - 常规折叠态（屏高 ≥ 500dp）一屏零滚动全览；展开车机信息、出现警告横幅或超矮屏时自动平滑滚动兜底。
  */
 @Composable
 internal fun HomeScreen(
@@ -141,17 +141,17 @@ internal fun HomeScreen(
         val contentWidth = maxWidth - side * 2
         val wide = contentWidth >= WIDE_CARD_MIN
         val narrowBar = contentWidth < NARROW_TOPBAR_MAX
-        // U5：矮屏（<500dp，含手机横屏 844×390）回落单列布局，保证桥梁主卡与主按钮完整展示不裁切。
-        val fill = maxHeight >= 500.dp && wide
-        val dualPane = fill && contentWidth >= DUAL_PANE_MIN
+        // 常规桌面/车机屏（高度 ≥ 500dp）且车机信息卡折叠时，主舞台弹性撑满剩余高度实现一屏零滚动全览。
+        val canPinFullScreen = maxHeight >= 500.dp && wide
         val gap = when (uiScale.tier) {
             ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceSm
-            ScreenTier.COMPACT_CAR -> Dimens.SpaceMd
-            ScreenTier.STANDARD -> Dimens.SpaceLg
+            ScreenTier.COMPACT_CAR -> 8.dp
+            ScreenTier.STANDARD -> Dimens.SpaceMd
             ScreenTier.LARGE_TABLET -> Dimens.SpaceXl
         }
         val showTopBadge = contentWidth >= TOP_BADGE_MIN
         val autoProtocolActive = enabledExtensions.isNotEmpty() && protocolMode == AppSettings.PROTOCOL_MODE_AUTO
+        var hwExpanded by rememberSaveable { mutableStateOf(false) }
 
         CompositionLocalProvider(
             LocalCompact provides compact,
@@ -171,7 +171,14 @@ internal fun HomeScreen(
                     compactActions = narrowBar,
                     isSessionActive = isAnyProjecting,
                     onOpenSettings = onOpenSettings,
-                    modifier = Modifier.padding(top = if (compact) Dimens.SpaceSm else Dimens.SpaceLg),
+                    modifier = Modifier.padding(
+                        top = when (uiScale.tier) {
+                            ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
+                            ScreenTier.COMPACT_CAR -> 6.dp
+                            ScreenTier.STANDARD -> Dimens.SpaceMd
+                            ScreenTier.LARGE_TABLET -> Dimens.SpaceLg
+                        },
+                    ),
                 )
 
                 val onToggleBoot: () -> Unit = {
@@ -179,20 +186,43 @@ internal fun HomeScreen(
                     bootOn = BootStart.isEnabled(context)
                 }
 
+                val hasExplicitBanner = !switchingProtocolMessage.isNullOrBlank() ||
+                    identity !is IdentityLoader.Result.Loaded ||
+                    (activeExt != null && (!activeExt.credentialsReady || (!activeExt.state.isActive && activeExt.state.errorMessage != null))) ||
+                    (activeExt == null && wiredState.phase == Phase.IDLE && wireless.phase == WirelessPhase.IDLE && (
+                        wiredState.notice != null ||
+                            wireless.notice?.takeUnless { wiredOnly || it == io.github.dongshull.caro.wireless.WirelessNotice.WiredOnly } != null ||
+                            wireless.autoHold?.takeIf { !wiredOnly && it.needsAction() && it != AutoHold.IDENTITY_MISSING } != null
+                        ))
+
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val bottomPad = when (uiScale.tier) {
                         ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceSm
-                        ScreenTier.COMPACT_CAR -> Dimens.SpaceMd
-                        ScreenTier.STANDARD -> Dimens.SpaceXl
+                        ScreenTier.COMPACT_CAR -> 8.dp
+                        ScreenTier.STANDARD -> 14.dp
                         ScreenTier.LARGE_TABLET -> Dimens.Space2Xl
                     }
-                    // Keep the wide cards bounded without subtracting the height of the banners above them.
-                    val paneHeight = (maxHeight - gap - bottomPad).coerceAtLeast(0.dp)
-                    Column(
+                    val pinToViewport = canPinFullScreen && !hwExpanded && !hasExplicitBanner
+                    val minPrimaryHeight = when (uiScale.tier) {
+                        ScreenTier.ULTRA_WIDE_SHORT -> 260.dp
+                        ScreenTier.COMPACT_CAR -> 320.dp
+                        ScreenTier.STANDARD -> 420.dp
+                        ScreenTier.LARGE_TABLET -> 560.dp
+                    }
+
+                    val bodyModifier = if (pinToViewport) {
+                        Modifier
+                            .fillMaxSize()
+                            .padding(top = gap, bottom = bottomPad)
+                    } else {
                         Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(top = gap, bottom = bottomPad),
+                            .padding(top = gap, bottom = bottomPad)
+                    }
+
+                    Column(
+                        modifier = bodyModifier,
                         verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
                         if (!switchingProtocolMessage.isNullOrBlank()) {
@@ -208,52 +238,42 @@ internal fun HomeScreen(
                         AdbAuthWaitingBanner()
                         HomeMultiDeviceBar(isAnyProjectionActive = isAnyProjecting)
 
-                        val primaryCard: @Composable (Modifier) -> Unit = { cardModifier ->
-                            PrimaryCockpitCard(
-                                wired = wiredState,
-                                wireless = wireless,
-                                identityLoaded = identityLoaded,
-                                wiredOnly = wiredOnly,
-                                plugged = plugged,
-                                actions = actions,
-                                wirelessActions = wirelessActions,
-                                onShowProjection = onShowProjection,
-                                fillHeight = dualPane,
-                                wide = wide,
-                                activeExt = activeExt,
-                                extensionActions = extensionActions,
-                                applePlugged = applePlugged,
-                                autoProtocolActive = autoProtocolActive,
-                                modifier = cardModifier,
-                            )
-                        }
-                        val controlDock: @Composable (Modifier) -> Unit = { dockModifier ->
-                            CockpitControlDock(
-                                appSettings = appSettings,
-                                audioPrefs = audioPrefs,
-                                bootOn = bootOn,
-                                onToggleBoot = onToggleBoot,
-                                isSessionActive = isSessionActive,
-                                onOpenSettings = onOpenSettings,
-                                fillHeight = dualPane,
-                                narrowStrip = !dualPane && narrowBar,
-                                usbTick = usbTick,
-                                modifier = dockModifier,
-                            )
-                        }
-                        if (dualPane) {
-                            val primaryWeight = if (uiScale.tier == ScreenTier.COMPACT_CAR) 1.58f else 1.68f
-                            Row(
-                                Modifier.fillMaxWidth().height(paneHeight),
-                                horizontalArrangement = Arrangement.spacedBy(gap),
-                            ) {
-                                primaryCard(Modifier.weight(primaryWeight).fillMaxHeight())
-                                controlDock(Modifier.weight(1f).fillMaxHeight())
-                            }
-                        } else {
-                            primaryCard(Modifier.fillMaxWidth())
-                            controlDock(Modifier.fillMaxWidth())
-                        }
+                        PrimaryCockpitCard(
+                            wired = wiredState,
+                            wireless = wireless,
+                            identityLoaded = identityLoaded,
+                            wiredOnly = wiredOnly,
+                            plugged = plugged,
+                            actions = actions,
+                            wirelessActions = wirelessActions,
+                            onShowProjection = onShowProjection,
+                            fillHeight = pinToViewport,
+                            wide = wide,
+                            activeExt = activeExt,
+                            extensionActions = extensionActions,
+                            applePlugged = applePlugged,
+                            autoProtocolActive = autoProtocolActive,
+                            modifier = if (pinToViewport) {
+                                Modifier.weight(1f).fillMaxWidth()
+                            } else {
+                                Modifier.fillMaxWidth().heightIn(min = minPrimaryHeight)
+                            },
+                        )
+
+                        CockpitControlDock(
+                            appSettings = appSettings,
+                            audioPrefs = audioPrefs,
+                            bootOn = bootOn,
+                            onToggleBoot = onToggleBoot,
+                            isSessionActive = isSessionActive,
+                            onOpenSettings = onOpenSettings,
+                            fillHeight = false,
+                            narrowStrip = narrowBar,
+                            usbTick = usbTick,
+                            hwExpandedOverride = hwExpanded,
+                            onHwExpandedChange = { hwExpanded = it },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
