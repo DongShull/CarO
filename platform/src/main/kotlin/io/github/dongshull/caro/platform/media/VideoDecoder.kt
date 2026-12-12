@@ -987,7 +987,11 @@ class VideoDecoder @JvmOverloads constructor(
                 } else {
                     emptyList()
                 }
-                val tiers = if (vendorKeys.isEmpty()) TIERS_WITHOUT_VENDOR else TIERS
+                val tiers = when {
+                    candidate != null && !candidate.capabilitiesKnown -> TIERS_BARE_ONLY
+                    vendorKeys.isEmpty() -> TIERS_WITHOUT_VENDOR
+                    else -> TIERS
+                }
                 for (tier in tiers) {
                     if (lock.withLock { closed || configGeneration != gen }) return
                     val format = buildFormat(candidate, tier, sps, csd0, csd1, inputSize, fpsHint, vendorKeys, tierParams)
@@ -1524,6 +1528,7 @@ class VideoDecoder @JvmOverloads constructor(
         const val TIER_BARE = 3
         val TIERS = intArrayOf(TIER_FULL, TIER_STANDARD, TIER_INPUT_SIZE, TIER_BARE)
         val TIERS_WITHOUT_VENDOR = intArrayOf(TIER_STANDARD, TIER_INPUT_SIZE, TIER_BARE)
+        val TIERS_BARE_ONLY = intArrayOf(TIER_BARE)
 
         /** 输入缓冲至少这么大：画面很小时，关键帧也可能比按像素数估的大。 */
         const val MIN_INPUT_SIZE = 512 * 1024
