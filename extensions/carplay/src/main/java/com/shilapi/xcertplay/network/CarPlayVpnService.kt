@@ -311,6 +311,11 @@ class CarPlayVpnService : VpnService() {
                         socket.close()
                         return
                     }
+                    // All listener threads admit sessions under this service's monitor.
+                    if (synchronized(sessionsLock) { sessions.size >= MAX_SESSIONS }) {
+                        runCatching { socket.close() }
+                        return@synchronized null
+                    }
                     val internalPeer = isInternalAirPlayPeer(socket.inetAddress, socket.localAddress)
                     current.listenerIdentity?.let { owner ->
                         current.listener.onTcpAccepted(AirPlayTcpAccepted(
@@ -351,7 +356,7 @@ class CarPlayVpnService : VpnService() {
                         media = current.media,
                     ).also(::addSession)
                 }
-                session.start()
+                session?.start()
             } catch (error: Exception) {
                 runCatching { socket.close() }
                 session?.let {
@@ -428,6 +433,7 @@ class CarPlayVpnService : VpnService() {
     }
 
     companion object {
+        private const val MAX_SESSIONS = 4
         private const val TAG = "xcertplay-usb"
         private const val LINK_PREFIX = 64
         private const val LINK_LOCAL_ROUTE = "fe80::"

@@ -40,6 +40,23 @@ class CarPlayVpnServiceTest {
         }
     }
 
+    @Test fun rejectsFifthSessionWhileFourConnectionsRemainOpen() {
+        val service = attach(object : AirPlaySessionListener {})
+        val clients = mutableListOf<Socket>()
+        try {
+            repeat(4) {
+                val socket = connect(service)
+                clients += socket
+                assertOptionsResponds(socket)
+            }
+            connect(service).use(::assertClosedByPeer)
+            assertTrue(service.isAttached())
+        } finally {
+            clients.forEach { it.close() }
+            service.detach()
+        }
+    }
+
     private fun attach(listener: AirPlaySessionListener): CarPlayVpnService {
         val service = CarPlayVpnService()
         val result = service.attachWireless(
