@@ -386,6 +386,23 @@ internal fun UnifiedWifiBandSetting(settings: AppSettings) {
 @Composable
 internal fun WirelessModeSetting(state: WirelessSettingsState) {
     if (!WirelessPreferences.wifiDirectSupported) return
+    val detailSearchResources = buildList {
+        if (state.wifiDirect || state.carHotspot) {
+            add(R.string.settings_scan_pause)
+            add(R.string.settings_scan_pause_summary)
+            add(R.string.settings_scan_pause_hint)
+        }
+        if (state.carHotspot) {
+            add(R.string.settings_car_hotspot_name)
+            add(R.string.settings_car_hotspot_password)
+            add(R.string.settings_car_hotspot_band)
+            add(R.string.settings_car_hotspot_band_summary)
+            add(R.string.settings_car_hotspot_auto)
+            add(R.string.settings_car_hotspot_auto_summary)
+            add(R.string.settings_car_hotspot_auto_hint)
+        }
+    }
+    val detailSearchTerms = detailSearchResources.map { stringResource(it) }
     CardChoiceRow(
         title = stringResource(R.string.settings_wireless_mode),
         summary = stringResource(R.string.settings_wireless_mode_summary),
@@ -399,8 +416,9 @@ internal fun WirelessModeSetting(state: WirelessSettingsState) {
             state.wifiDirect -> 1
             else -> 0
         },
-        description = stringResource(R.string.settings_wireless_mode_hint) + " 可编辑车机热点名称与密码。",
+        description = stringResource(R.string.settings_wireless_mode_hint),
         iconSpec = SettingsItemSpec.WIRELESS_MODE,
+        detailSearchTerms = detailSearchTerms,
         // 选中的方式自己的设置放在卡片下面的面板里（见 CardChoiceRow）。
         detail = { mode ->
             when (mode) {

@@ -463,7 +463,7 @@ private fun SettingsSidebar(
         ScreenTier.STANDARD -> 22.dp
         ScreenTier.LARGE_TABLET -> 28.dp
     }
-    val logoRes = if (Palette.dark) R.drawable.ic_launcher_symbol_dark else R.drawable.ic_launcher_symbol
+    val logoRes = R.drawable.ic_launcher_symbol
     val logoH = when (scale.tier) {
         ScreenTier.ULTRA_WIDE_SHORT -> 24.dp
         ScreenTier.COMPACT_CAR -> 32.dp
@@ -934,7 +934,6 @@ private fun CrossCategorySearchResults(
     onJumpCategory: (SettingsCategory) -> Unit,
 ) {
     val scale = LocalUiScale.current
-    val groupGap = if (scale.tier == ScreenTier.ULTRA_WIDE_SHORT) 10.dp else 16.dp
     Layout(
         modifier = Modifier.fillMaxWidth(),
         content = {
@@ -977,7 +976,7 @@ private fun CrossCategorySearchResults(
             // 1: 跨六分类汇总结果
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(groupGap),
+                verticalArrangement = Arrangement.Top,
             ) {
                 for (resultCategory in SettingsCategory.entries) {
                     androidx.compose.runtime.key(resultCategory) {
@@ -985,7 +984,11 @@ private fun CrossCategorySearchResults(
                             SettingsCategory.LOGS -> {
                                 val title = stringResource(resultCategory.labelRes)
                                 val sub = stringResource(resultCategory.paneSubtitleRes)
-                                if (settingsMatch(title, sub, "诊断 日志 脱敏 导出 清屏 暂停 上报 文件 log")) {
+                                if (settingsMatch(
+                                    title, sub,
+                                    stringResource(R.string.settings_log_privacy_note),
+                                    *SettingsItemSpec.LIVE_LOGS_PAGE.searchTerms.toTypedArray(),
+                                )) {
                                     SettingsGroup(title) {
                                         ActionSettingRow(
                                             title = title,
@@ -1000,7 +1003,11 @@ private fun CrossCategorySearchResults(
                             SettingsCategory.UPDATE -> {
                                 val title = stringResource(resultCategory.labelRes)
                                 val sub = stringResource(resultCategory.paneSubtitleRes)
-                                if (settingsMatch(title, sub, "检查更新 版本 发布说明 下载 正式版 预发布版 update")) {
+                                if (settingsMatch(
+                                    title, sub,
+                                    stringResource(R.string.update_channel_policy_release),
+                                    *SettingsItemSpec.VERSION_UPDATE_PAGE.searchTerms.toTypedArray(),
+                                )) {
                                     SettingsGroup(title) {
                                         ActionSettingRow(
                                             title = title,
@@ -1075,7 +1082,7 @@ private fun CategoryContent(
     }
     Column(
         Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(if (LocalSettingsQuery.current.isBlank()) sectionGap else 12.dp),
+        verticalArrangement = if (LocalSettingsQuery.current.isBlank()) Arrangement.spacedBy(sectionGap) else Arrangement.Top,
     ) {
         when (category) {
             SettingsCategory.COMMON -> {

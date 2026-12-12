@@ -531,6 +531,10 @@ internal object Glyphs {
     /** 播放三角形（日志继续按钮）。 */
     val Play by lazy { stroke("play", "M7 5l12 7-12 7z") }
     /** 暂停双竖（日志暂停按钮）。 */
+    val LiveLog by lazy { stroke("live_log", "M3 4h18v16H3z M6 12h3l2-4 2 8 2-4h3") }
+
+    val DownloadTray by lazy { stroke("download_tray", "M12 3v12 M8 11l4 4 4-4 M4 16v4h16v-4") }
+
     val Pause by lazy { stroke("pause", "M8 5v14 M16 5v14") }
     /** 清空垃圾桶（日志清空按钮）。 */
     val Trash by lazy {

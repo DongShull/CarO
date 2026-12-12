@@ -330,7 +330,7 @@ private fun StreamRow(
     iconSpec: SettingsItemSpec,
     onSelect: (Int) -> Unit,
 ) {
-    if (!settingsMatch(title, summary)) return
+    if (!settingsMatch(title, summary, description)) return
     val appContext = LocalContext.current.applicationContext
     val main = remember { Handler(Looper.getMainLooper()) }
     var previewing by remember { mutableStateOf(false) }
@@ -426,7 +426,7 @@ private fun GainRow(
     onValueChange: (Int) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
-    if (!settingsMatch(title, summary)) return
+    if (!settingsMatch(title, summary, description)) return
     val compact = LocalCompact.current
     val max = AudioTuning.MAX_NAVIGATION_GAIN_DB
     IconGroupRow(iconSpec = iconSpec) {

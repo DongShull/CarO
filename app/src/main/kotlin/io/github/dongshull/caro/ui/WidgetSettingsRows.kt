@@ -484,10 +484,12 @@ internal fun CardChoiceRow(
     iconSpec: SettingsItemSpec? = null,
     iconGlyph: ImageVector? = null,
     iconGradient: TileGradient? = null,
+    detailSearchTerms: List<String> = emptyList(),
     detail: (Int) -> (@Composable ColumnScope.() -> Unit)? = { null },
     onSelect: (Int) -> Unit,
 ) {
-    if (!settingsMatch(title, summary, description, *options.map { it.title }.toTypedArray(), *options.map { it.text }.toTypedArray())) {
+    val searchableTerms = options.flatMap { listOf(it.title, it.text) } + detailSearchTerms
+    if (!settingsMatch(title, summary, description, *searchableTerms.toTypedArray())) {
         return
     }
     val scale = LocalUiScale.current

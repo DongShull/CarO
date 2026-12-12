@@ -624,14 +624,14 @@ internal enum class SettingsItemSpec(
         SettingsCategory.LOGS,
         "logs",
         SettingIconTone.PINK,
-        { Glyphs.Document },
+        { Glyphs.LiveLog },
         listOf("实时日志", "日志", "脱敏", "清屏", "暂停", "导出", "log"),
     ),
     VERSION_UPDATE_PAGE(
         SettingsCategory.UPDATE,
         "update",
         SettingIconTone.TEAL,
-        { Glyphs.UpdateArrow },
+        { Glyphs.DownloadTray },
         listOf("更新", "版本更新", "检查更新", "发布说明", "版本", "下载", "update"),
     ),
     ;

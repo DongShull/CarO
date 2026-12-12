@@ -70,6 +70,42 @@ class SettingsCatalogTest {
     }
 
     @Test
+    fun fullInventoryKeepsItsGroupSizesAndUsesDifferentGlyphsFromNavigation() {
+        val groups = SettingsItemSpec.entries.groupingBy { it.category.key to it.groupKey }.eachCount()
+        assertEquals(
+            mapOf(
+                ("common" to "appearance") to 4,
+                ("common" to "startup") to 8,
+                ("common" to "audio") to 11,
+                ("conn" to "wireless") to 9,
+                ("conn" to "wired") to 2,
+                ("conn" to "multidevice") to 5,
+                ("car" to "car_auth") to 1,
+                ("car" to "byd") to 5,
+                ("car" to "keys") to 7,
+                ("car" to "picture") to 2,
+                ("tools" to "diagnostics") to 6,
+                ("tools" to "repair") to 4,
+                ("tools" to "extensions") to 3,
+                ("tools" to "about") to 1,
+                ("logs" to "logs") to 1,
+                ("update" to "update") to 1,
+            ),
+            groups,
+        )
+        val glyphs = SettingsCategory.entries.map { it.glyph().name } +
+            SettingsItemSpec.entries.map { it.glyph().name }
+        assertEquals(glyphs.size, glyphs.toSet().size)
+    }
+
+    @Test
+    fun searchMatchesTermsFromDifferentPartsOfOneSetting() {
+        assertTrue(SettingsSearch.matches("授权 码率", "车机功能授权", "诊断码率"))
+        assertFalse(SettingsSearch.matches("授权 蓝牙", "车机功能授权", "诊断码率"))
+        assertFalse(SettingsSearch.matches("unlikely-no-match", null, ""))
+    }
+
+    @Test
     fun searchFiltersAcrossCategoriesWithAliasesAndMultiWordAnd() {
         // 空白查询返回全量
         assertEquals(SettingsItemSpec.entries.size, SettingsSearch.filterCatalog("   ").size)

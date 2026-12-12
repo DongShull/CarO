@@ -157,7 +157,7 @@ internal fun VersionUpdatePage(
         is UpdateState.Failed -> stringResource(R.string.update_hero_sub_failed, channelLabel)
     }
 
-    val logoRes = if (Palette.dark) R.drawable.ic_launcher_symbol_dark else R.drawable.ic_launcher_symbol
+    val logoRes = R.drawable.ic_launcher_symbol
     val logoHeight = when (scale.tier) {
         ScreenTier.ULTRA_WIDE_SHORT -> 46.dp
         ScreenTier.COMPACT_CAR -> 54.dp

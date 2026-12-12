@@ -169,10 +169,11 @@ internal fun MediaKeySettingsSection() {
             MediaKeys.syncPreferences(context)
         }
 
-        if (!settingsMatch(stringResource(R.string.settings_wheel_service_title), "按键 映射 学习 无障碍")) return@SettingsGroup
-
         // 可选全局方向盘物理按键无障碍服务（U7：上下结构 + FlowRow 防止窄屏挤压按钮与徽章）。
-        IconGroupRow(iconSpec = SettingsItemSpec.WHEEL_ACCESSIBILITY_SERVICE, spacing = 8.dp) {
+        if (settingsMatch(
+            stringResource(R.string.settings_wheel_service_title),
+            *SettingsItemSpec.WHEEL_ACCESSIBILITY_SERVICE.searchTerms.toTypedArray(),
+        )) IconGroupRow(iconSpec = SettingsItemSpec.WHEEL_ACCESSIBILITY_SERVICE, spacing = 8.dp) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -250,7 +251,11 @@ internal fun MediaKeySettingsSection() {
         // 自定义方向盘物理按键学习与映射（HiCar 与 CarPlay 共用）。
         val customCount = bindings.size
         var confirmResetAll by remember { mutableStateOf(false) }
-        ExpandableAdvancedSection(
+        if (settingsMatch(
+            stringResource(R.string.settings_wheel_map_title),
+            stringResource(R.string.settings_wheel_map_summary),
+            *WheelAction.entries.map { it.title }.toTypedArray(),
+        )) ExpandableAdvancedSection(
             title = stringResource(R.string.settings_wheel_map_title),
             summary = stringResource(R.string.settings_wheel_map_summary),
             badge = if (customCount > 0) {

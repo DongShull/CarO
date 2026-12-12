@@ -165,7 +165,6 @@ internal fun BootStartSettingsSection(
         }
         if (wireless.bluetoothSilentMode) BluetoothSilentSettingDetails(wireless)
         SettingsFold(stringResource(R.string.settings_fold_startup)) {
-            if (!settingsMatch("启动 开机 自启 后台 保活 悬浮窗 安装 通知 权限")) return@SettingsFold
             // 开机静默连接还没在车上验证过，暂时不显示（见 BootStart.SILENT_AVAILABLE）。
             if (BootStart.SILENT_AVAILABLE) SwitchRow(
                 title = stringResource(R.string.settings_boot_silent),
@@ -222,7 +221,12 @@ internal fun BootStartSettingsSection(
             val allPermissionsReady = (!overlayRequired || overlay) &&
                 (!unknownSourcesNeeded || unknownStatus != AppUpdater.UnknownInstallStatus.MISSING)
             val permissionRows: @Composable () -> Unit = {
-                IconGroupRow(iconSpec = SettingsItemSpec.OVERLAY_PERMISSION) {
+                if (settingsMatch(
+                    stringResource(R.string.settings_boot_overlay_title),
+                    stringResource(R.string.settings_boot_overlay_granted),
+                    stringResource(R.string.settings_boot_overlay_missing),
+                    stringResource(R.string.settings_boot_overlay_missing_silent),
+                )) IconGroupRow(iconSpec = SettingsItemSpec.OVERLAY_PERMISSION) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Row(
@@ -262,7 +266,12 @@ internal fun BootStartSettingsSection(
                         }
                     }
                 }
-                if (unknownSourcesNeeded) {
+                if (unknownSourcesNeeded && settingsMatch(
+                    stringResource(R.string.update_perm_title),
+                    stringResource(R.string.update_perm_granted_hint),
+                    stringResource(R.string.update_perm_byd_hint),
+                    stringResource(R.string.update_perm_missing_hint),
+                )) {
                     IconGroupRow(iconSpec = SettingsItemSpec.INSTALL_UNKNOWN_PERMISSION) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -381,6 +390,10 @@ private fun BydAutostartRow(onOpen: () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BydAdbRepairRow(onRepaired: () -> Unit) {
+    if (!settingsMatch(
+        stringResource(R.string.settings_boot_adb_repair_title),
+        stringResource(R.string.settings_boot_adb_repair_summary),
+    )) return
     val context = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var running by remember { mutableStateOf(false) }
