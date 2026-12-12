@@ -63,6 +63,8 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
     private var idleWaitRetries: Int = 0
     private var heldBroadcast: BroadcastReceiver.PendingResult? = null
     private var heldBroadcastTimeout: Runnable? = null
+    /** 自动学习内存节流：key = "MAC|protocolId"，1 小时内跳过避免主线程反复读/写 prefs JSON。 */
+    private val lastLearnedAtMs = HashMap<String, Long>()
 
     private val tickRunnable = object : Runnable {
         override fun run() {
@@ -735,14 +737,23 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
     }
 
     private fun recordLearnedPhone(protocolId: String, mac: String, name: String?) {
+        val normalizedMac = MultiDeviceLogic.normalizeMac(mac) ?: return
+        val nowMs = System.currentTimeMillis()
+        val key = "$normalizedMac|$protocolId"
+        val prev = lastLearnedAtMs[key]
+        if (prev != null && nowMs - prev in 0L until MultiDeviceLogic.LEARN_TOUCH_MIN_INTERVAL_MS) {
+            return
+        }
+        val current = prefs.profiles
         val updated = MultiDeviceLogic.upsertLearnedPhone(
-            profiles = prefs.profiles,
+            profiles = current,
             protocolId = protocolId,
-            bluetoothAddress = mac,
+            bluetoothAddress = normalizedMac,
             displayName = name,
-            nowMs = System.currentTimeMillis(),
+            nowMs = nowMs,
         )
-        if (updated != prefs.profiles) {
+        lastLearnedAtMs[key] = nowMs
+        if (updated != current) {
             prefs.profiles = updated
             syncState()
         }
