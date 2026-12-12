@@ -356,6 +356,15 @@ sealed class AudioEvent {
         override fun toString() = "手机语音助手状态：${if (active) "在用" else "空闲"}（voiceState $state，module $module）"
     }
 
+    /** 手机通过 `AudioParameter` 或控制连接参数切换改了音频格式：播放端应按新参数重建播放器。 */
+    class ParametersChanged(
+        val stream: AudioStreamInfo,
+        /** 变更前的会话信息；会话标识变化时播放端可同时关闭旧标识对应的播放器。 */
+        val previous: AudioStreamInfo? = null,
+    ) : AudioEvent() {
+        override fun toString() = "音频参数变更：$stream，ParaAudio=${stream.parameters}"
+    }
+
     /** 不影响流程的信息：PCM 字节序、载荷不像声音、序号跳变、失步转原始模式、没实现的请求等。 */
     class Note(val stream: AudioStreamInfo?, val message: String) : AudioEvent() {
         override fun toString() = message

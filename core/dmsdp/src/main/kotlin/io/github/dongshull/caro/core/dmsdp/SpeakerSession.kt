@@ -92,7 +92,7 @@ internal class SpeakerSession(
     private var controlInfo: AudioStreamInfo? = null
     private var latestDataInfo: AudioStreamInfo? = null
 
-    private inner class Stream(val info: AudioStreamInfo) {
+    private inner class Stream(var info: AudioStreamInfo) {
         /** 数据端口；0 表示还没开好（SETUP 还没发）。 */
         var port = 0
         var pendingSetupCSeq: String? = null
@@ -127,6 +127,10 @@ internal class SpeakerSession(
         fun feed(data: ByteArray, offset: Int, length: Int) {
             if (finished || broken) return
             parse { depacketizer.feed(data, offset, length) }
+        }
+
+        fun updateStream(updated: AudioStreamInfo) {
+            depacketizer.updateStream(updated)
         }
 
         /** 拆包器本身出错（程序缺陷）：这条连接之后不再拆包，原始字节照常交出。 */
@@ -467,13 +471,39 @@ internal class SpeakerSession(
         }
     }
 
-    /** 不带触发字段、只带 AudioParameter 的参数更新：回 200（这类消息还没在真机上见过，回 200 免得手机等应答）。 */
+    /** 不带触发字段、只带 AudioParameter 的参数更新：回 200，参数合法且属于当前会话时应用并通知播放端重建。 */
     private fun onAudioParameter(message: DmsdpMessage) {
         val cseq = validCSeq(message) ?: return
+        val active = current
         val sessionId = message.header(DATA_SESSION_ID)?.takeIf { SESSION_ID.matches(it) }
-            ?: current?.info?.dataSessionId ?: "0"
+            ?: active?.info?.dataSessionId ?: "0"
         reply(sessionId, cseq)
-        note(current?.info, "手机发来音频参数「${message.header(AUDIO_PARAMETER)?.take(120)}」，已回 200")
+        val raw = message.header(AUDIO_PARAMETER) ?: ""
+        if (active == null || active.info.dataSessionId != sessionId) {
+            note(active?.info, "手机给不是当前的扬声器会话 $sessionId 设参「${raw.take(120)}」，已回 200")
+            return
+        }
+        val previous = active.info
+        val parsed = when (val result = parseParaAudio(raw, base = previous)) {
+            is ParaAudioResult.Ok -> result.value
+            is ParaAudioResult.Invalid -> {
+                note(
+                    previous,
+                    "手机发来的扬声器参数非法或不支持（${result.reason}；AudioParameter=${raw.take(MAX_PARAMETER_CHARS)}），" +
+                        "已回 200 但未应用",
+                )
+                return
+            }
+        }
+        val updated = parsed.toStreamInfo(sessionId, previous.transport, previous.codec)
+        if (updated.sameFormat(previous)) {
+            note(previous, "手机重发了相同的扬声器参数，已回 200")
+            return
+        }
+        active.info = updated
+        latestDataInfo = updated
+        active.data?.updateStream(updated)
+        emit(AudioEvent.ParametersChanged(updated, previous))
     }
 
     private fun onSetupAnswer(message: DmsdpMessage, nowMillis: Long) {

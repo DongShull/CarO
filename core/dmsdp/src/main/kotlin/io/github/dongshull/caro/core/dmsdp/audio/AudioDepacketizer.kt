@@ -30,7 +30,7 @@ import io.github.dongshull.caro.core.dmsdp.AesCtr
  */
 internal class AudioDepacketizer(
     private val cipher: AesCtr,
-    private val stream: AudioStreamInfo,
+    private var stream: AudioStreamInfo,
     private val out: Output,
 ) {
     interface Output {
@@ -75,7 +75,7 @@ internal class AudioDepacketizer(
     private var frameScratch = ByteArray(INITIAL_SCRATCH)
     private var payloadScratch = ByteArray(INITIAL_SCRATCH)
     private val packet = AudioPacket(stream)
-    private val byteOrder = ByteOrderDetector(stream.channels)
+    private var byteOrder = ByteOrderDetector(stream.channels)
 
     /** 认出来之后各路的上一个序号和包数（按 [AudioBus.lane]，最多记 [MAX_TRACKED_LANES] 路）。 */
     private val lanes = LinkedHashMap<Long, LaneStats>()
@@ -138,6 +138,17 @@ internal class AudioDepacketizer(
                     drain()
                 }
             }
+        }
+    }
+
+    /** 数据会话中途变更采样参数时同步更新，后续音频包及声道/整帧判断立即按新参数生效。 */
+    fun updateStream(updated: AudioStreamInfo) {
+        val layoutChanged = updated.channels != stream.channels || updated.bitsPerSample != stream.bitsPerSample
+        stream = updated
+        packet.stream = updated
+        if (layoutChanged) {
+            byteOrder = ByteOrderDetector(updated.channels)
+            oddPcmNoted = false
         }
     }
 

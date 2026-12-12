@@ -247,6 +247,11 @@ internal class AudioOutput(
                     if (since > CONTROL_AUDIO_ACTIVE_MS) synchronized(lock) { focus }?.dataSessionEnded()
                 }
             }
+            is AudioEvent.ParametersChanged -> {
+                event.previous?.dataSessionId?.takeIf { it != event.stream.dataSessionId }
+                    ?.let { stopSession(it, "音频参数变更") }
+                stopSession(event.stream.dataSessionId, "音频参数变更")
+            }
             is AudioEvent.PeerClosed -> stopSession(event.stream.dataSessionId, "数据连接断开")
             else -> Unit
         }
