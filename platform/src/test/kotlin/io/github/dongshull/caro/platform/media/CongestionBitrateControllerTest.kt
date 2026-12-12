@@ -11,6 +11,24 @@ import kotlin.test.assertTrue
 class CongestionBitrateControllerTest {
 
     @Test
+    fun isolatedJitterKeyFrameRecoveryAndNoInputCannotStackDowngrades() {
+        val c = CongestionBitrateController(fullBitrateBps = 10_000_000)
+        assertNull(c.onStats(60f, 0, 287f, false, 1000).targetBitrateBps)
+        assertNull(c.onStats(60f, 4, 260f, false, 2000, waitingForKeyFrame = true).targetBitrateBps)
+        assertNull(c.onStats(60f, 0, 250f, false, 3000).targetBitrateBps)
+        assertEquals(8_000_000, c.onStats(60f, 0, 250f, false, 4000).targetBitrateBps)
+        assertEquals(30, c.fpsCap)
+        assertFalse(c.reduceResolution)
+        repeat(20) {
+            assertNull(c.onStats(0f, 4, 287f, false, 5000L + it * 1000).targetBitrateBps)
+        }
+        assertEquals(8_000_000, c.currentBitrateBps)
+        assertNull(c.onStats(30f, 0, 287f, false, 26_000).targetBitrateBps)
+        assertEquals(6_400_000, c.onStats(30f, 0, 287f, false, 27_000).targetBitrateBps)
+        assertTrue(c.reduceResolution)
+    }
+
+    @Test
     fun healthyStreamKeepsFullBitrate() {
         val c = CongestionBitrateController(fullBitrateBps = 10_000_000)
         val d = c.onStats(inputFps = 60f, waitingForInput = 0, maxArrivalJitterMs = 15f, panoramaActive = false, nowMillis = 1_000L)
@@ -55,7 +73,7 @@ class CongestionBitrateControllerTest {
 
     @Test
     fun invalidOrSuspendedWindowsBreakLowInputStreak() {
-        val c = CongestionBitrateController(fullBitrateBps = 9_000_000)
+        val c = CongestionBitrateController(fullBitrateBps = 9_000_000, restoreHoldMs = 1_000L)
         assertNull(c.onStats(0.8f, 0, 5f, false, 100L).targetBitrateBps)
         assertNull(c.onStats(0f, 0, -1f, true, 200L).targetBitrateBps)
         assertNull(c.onStats(0f, 0, -1f, true, 300L).targetBitrateBps)

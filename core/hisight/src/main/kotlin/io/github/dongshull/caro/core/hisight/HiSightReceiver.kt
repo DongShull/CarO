@@ -69,6 +69,7 @@ class HiSightReceiver(
     private val advisoryPending = LinkedHashMap<Int, String>()
     private val evictedAdvisory = LinkedHashSet<Int>()
     private var lastBitrateHint: Int? = null
+    private var lastReduceResolution = false
     private var lastFpsHint: Int? = null
     private var lastBitrateHintAt = 0L
     private val carryOver = ArrayList<HiSightOutput>()
@@ -302,13 +303,13 @@ class HiSightReceiver(
      * 通过 `SET_PARAMETER his_video_formats` 携带分辨率、目标帧率与新 `bitrate`（bit/s），
      * 属于建议性请求：即便手机不支持运行期调码率或返回非 200，也只记日志、不影响当前投屏。
      */
-    fun requestBitrate(bitrateBps: Int, wallClockMillis: Long, fpsCap: Int? = null): List<HiSightOutput> {
+    fun requestBitrate(bitrateBps: Int, wallClockMillis: Long, fpsCap: Int? = null, reduceResolution: Boolean = false): List<HiSightOutput> {
         require(bitrateBps > 0) { "bitrateBps 必须是正整数" }
         synchronized(controlLock) {
             if (!isStreamingReadyLocked()) return emptyList()
             val sel = setup?.selection ?: return emptyList()
             val previous = lastBitrateHint
-            if (fpsCap == lastFpsHint && previous != null && (bitrateBps == previous ||
+            if (fpsCap == lastFpsHint && reduceResolution == lastReduceResolution && previous != null && (bitrateBps == previous ||
                     (bitrateBps > previous && wallClockMillis - lastBitrateHintAt in 0 until BITRATE_HINT_COOLDOWN_MS))
             ) return emptyList()
             val items = ArrayList<String>(9)
@@ -317,14 +318,18 @@ class HiSightReceiver(
             items += "fps $fps"
             config.gop?.let { items += "gop ${maxOf(1, it * fps / sel.fps)}" }
             items += "bitrate $bitrateBps"
-            items += "dpi ${config.dpi}"
+            val longSide = maxOf(sel.width, sel.height)
+            val shortSide = minOf(sel.width, sel.height)
+            val scale = if (reduceResolution) minOf(1.0, 1280.0 / longSide, 720.0 / shortSide) else 1.0
+            items += "dpi ${maxOf(1, (config.dpi * scale).toInt())}"
             items += "scr-w ${config.screenWidth}"
             items += "scr-h ${config.screenHeight}"
-            items += "width ${sel.width}"
-            items += "height ${sel.height}"
+            items += "width ${if (scale == 1.0) sel.width else maxOf(2, (sel.width * scale).toInt() and -2)}"
+            items += "height ${if (scale == 1.0) sel.height else maxOf(2, (sel.height * scale).toInt() and -2)}"
             val body = "his_video_formats: ${items.joinToString(";")}\r\n"
             val cseq = nextCseq()
             recordAdvisoryLocked(cseq, BITRATE_HINT)
+            lastReduceResolution = reduceResolution
             lastFpsHint = fpsCap
             lastBitrateHint = bitrateBps
             lastBitrateHintAt = wallClockMillis

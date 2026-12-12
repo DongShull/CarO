@@ -500,7 +500,7 @@ class VideoDecoder @JvmOverloads constructor(
         return lock.withLock {
             if (closed) return false
             scan.scan(data, offset, length)
-            if (scan.sliceCount > 0) stats.onArrival(System.nanoTime(), streamPtsUs)
+            if (scan.sliceCount > 0) stats.onArrival(System.nanoTime(), streamPtsUs, keyFrame = scan.isSyncPoint)
             if (!options.wirelessPlayoutBuffer || (!options.decodeWithoutSurface && viewSurface?.isValid != true)) {
                 return@withLock feedSafelyLocked(data, offset, length, streamPtsUs, afterGap)
             }

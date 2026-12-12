@@ -74,6 +74,7 @@ class VideoStats(
     /** 本窗口手机时间戳间隔的最小、最大值（毫秒），没有为 -1。 */
     val minPhoneIntervalMs: Float = -1f,
     val maxPhoneIntervalMs: Float = -1f,
+    val maxInterFrameJitterMs: Float = maxArrivalJitterMs,
 ) {
     /** 两行：第一行是解码与上屏，第二行是上屏节拍和到达抖动。 */
     override fun toString(): String = String.format(
@@ -152,6 +153,8 @@ internal class VideoStatsCounter {
 
     // 到达抖动：上一帧的到达时刻和手机时间戳跨窗口保留，其余按窗口清零。
     private var lastArrivalNs = NONE
+    private var previousWasKeyFrame = false
+    private var interFrameJitterMaxNs = -1L
     private var lastPhonePtsUs = -1L
     private var jitterSumNs = 0L
     private var jitterMaxNs = -1L
@@ -240,7 +243,9 @@ internal class VideoStatsCounter {
      * （画面不动时手机不发帧）的那一对不算。
      */
     @Synchronized
-    fun onArrival(nowNs: Long, phonePtsUs: Long) {
+    fun onArrival(nowNs: Long, phonePtsUs: Long, keyFrame: Boolean = false) {
+        val interFrameSample = !keyFrame && !previousWasKeyFrame
+        previousWasKeyFrame = keyFrame
         val previousArrival = lastArrivalNs
         val previousPts = lastPhonePtsUs
         lastArrivalNs = nowNs
@@ -252,6 +257,7 @@ internal class VideoStatsCounter {
         jitterSumNs += jitter
         jitterSamples++
         if (jitter > jitterMaxNs) jitterMaxNs = jitter
+        if (interFrameSample && jitter > interFrameJitterMaxNs) interFrameJitterMaxNs = jitter
         if (phoneNs < phoneMinNs) phoneMinNs = phoneNs
         if (phoneNs > phoneMaxNs) phoneMaxNs = phoneNs
     }
@@ -330,6 +336,7 @@ internal class VideoStatsCounter {
             avgArrivalJitterMs = if (jitterSamples > 0) jitterSumNs / 1e6f / jitterSamples else -1f,
             maxArrivalJitterMs = if (jitterSamples > 0) jitterMaxNs / 1e6f else -1f,
             minPhoneIntervalMs = if (jitterSamples > 0) phoneMinNs / 1e6f else -1f,
+            maxInterFrameJitterMs = if (interFrameJitterMaxNs >= 0) interFrameJitterMaxNs / 1e6f else -1f,
             maxPhoneIntervalMs = if (jitterSamples > 0) phoneMaxNs / 1e6f else -1f,
         )
         windowStartMs = nowMs

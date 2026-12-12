@@ -614,8 +614,8 @@ class WirelessReceiverSession internal constructor(
         routeWired(nowMillis) { it.requestVideoRecovery(nowMillis) }
 
     /** 拥塞/全景共存时的视频码率和可选帧率提示，规则同 [ReceiverSession.requestVideoBitrate]。 */
-    fun requestVideoBitrate(bitrateBps: Int, fpsCap: Int? = null): List<WirelessOutput> =
-        routeWired(0) { it.requestVideoBitrate(bitrateBps, fpsCap) }
+    fun requestVideoBitrate(bitrateBps: Int, fpsCap: Int? = null, reduceResolution: Boolean = false): List<WirelessOutput> =
+        routeWired(0) { it.requestVideoBitrate(bitrateBps, fpsCap, reduceResolution) }
 
     // ---------------- 蓝牙控制通道 ----------------
 

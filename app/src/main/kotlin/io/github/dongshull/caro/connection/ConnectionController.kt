@@ -689,12 +689,13 @@ class ConnectionController(context: Context) {
             val decision = current.bitrateController.onStats(
                 inputFps = stats.inputFps,
                 waitingForInput = stats.waitingForInput,
-                maxArrivalJitterMs = stats.maxArrivalJitterMs,
+                maxArrivalJitterMs = stats.maxInterFrameJitterMs,
                 panoramaActive = panoActive,
                 nowMillis = SystemClock.elapsedRealtime(),
                 droppedInWindow = stats.dropped,
                 decodedFps = stats.decodedFps,
                 suspended = current.videoDecoder?.isDecodingSuspended != false,
+                waitingForKeyFrame = stats.waitingForKeyFrame,
             )
             io.github.dongshull.caro.device.DeviceProfile.updateProjectionTelemetry(
                 fps = stats.decodedFps.toInt().takeIf { it > 0 } ?: stats.inputFps.toInt(),
@@ -719,12 +720,15 @@ class ConnectionController(context: Context) {
             if (decision.targetBitrateBps == null && verdict == null) return
             val targetBitrate = current.bitrateController.currentBitrateBps
             val calibration = verdict?.calibration ?: profile.sample.runtimeCalibration
-            val fpsCap = 30.takeIf {
-                automatic && calibration == io.github.dongshull.caro.platform.device.DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS
+            val fpsCap = when {
+                !automatic -> null
+                calibration == io.github.dongshull.caro.platform.device.DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS -> 30
+                else -> current.bitrateController.fpsCap
             }
+            val reduceResolution = profile.manualTierOverride == null && current.bitrateController.reduceResolution
             Log.i(TAG, "[$attemptId] ${decision.reason}")
             current.post {
-                runCatching { current.session.requestVideoBitrate(targetBitrate, fpsCap) }.getOrElse { emptyList() }
+                runCatching { current.session.requestVideoBitrate(targetBitrate, fpsCap, reduceResolution) }.getOrElse { emptyList() }
             }
         }
 
