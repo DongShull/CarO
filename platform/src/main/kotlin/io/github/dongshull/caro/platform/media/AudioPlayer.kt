@@ -175,6 +175,7 @@ class AudioPlayer(
     private var trackChannels = 0
     private var trackFrameBytes = 4
     private var framesWritten = 0L
+    private var bufferGrowth: AudioTrackBufferGrowth? = null
     private var playing = false
     private var started = false
     private var dead = false
@@ -352,7 +353,7 @@ class AudioPlayer(
         }
         val requested = tuning.trackBytes(sampleRate, frameBytes, minimum)
         val built = try {
-            PcmTrack.build(usage, tuning.streamFor(usage), sampleRate, mask, requested, tuning.lowLatency)
+            buildTrackWithBufferReserve(sampleRate, mask, frameBytes, requested)
         } catch (e: Exception) {
             fatal("建不起 AudioTrack：${e.javaClass.simpleName}：${e.message}")
             return null
@@ -388,6 +389,35 @@ class AudioPlayer(
         return created
     }
 
+    private fun buildTrackWithBufferReserve(
+        sampleRate: Int,
+        mask: Int,
+        frameBytes: Int,
+        requested: Int,
+    ): PcmTrack.Built {
+        fun build(bytes: Int) =
+            PcmTrack.build(usage, tuning.streamFor(usage), sampleRate, mask, bytes, tuning.lowLatency)
+
+        bufferGrowth = null
+        trackUnderruns = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && usage in RESIZABLE_USAGES) {
+            val initialFrames = (requested + frameBytes - 1) / frameBytes
+            val capacity = initialFrames + AudioTuning.framesFor(sampleRate, 80)
+            val reserved = runCatching { build(capacity * frameBytes) }.getOrNull()
+            if (reserved != null) {
+                val t = reserved.track
+                val actual = runCatching { t.setBufferSizeInFrames(initialFrames) }.getOrDefault(-1)
+                if (actual in 1..initialFrames) {
+                    val limit = runCatching { t.bufferCapacityInFrames }.getOrDefault(actual)
+                    bufferGrowth = AudioTrackBufferGrowth(actual, minOf(capacity, limit), AudioTuning.framesFor(sampleRate, 20))
+                    return reserved
+                }
+                t.release()
+            }
+        }
+        return build(requested)
+    }
+
     /**
      * 约每 250ms 算一次延迟拆分。硬件部分用 `getTimestamp`：它给出某一时刻正在输出的帧，按经过的时间推到此刻；
      * 没在播放或拿不到时间戳就记为未知，不估。
@@ -410,7 +440,14 @@ class AudioPlayer(
             timestampNanos = if (stamped) timestamp.nanoTime else 0L,
             nowNanos = System.nanoTime(),
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) trackUnderruns = t.underrunCount
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val underruns = runCatching { t.underrunCount }.getOrNull() ?: return
+            trackUnderruns = underruns
+            val growth = bufferGrowth ?: return
+            val desired = growth.onUnderruns(underruns) ?: return
+            val actual = runCatching { t.setBufferSizeInFrames(desired) }.getOrDefault(-1)
+            growth.onResize(actual)
+        }
     }
 
     /** 队列里的帧按输入采样率计；解码输出的采样率和输入不同时换算到音轨的采样率。 */
@@ -886,7 +923,8 @@ class AudioPlayer(
         private const val MAX_TRACK_REBUILDS = 5
         private const val MAX_ZERO_WRITES = 20
         private const val ZERO_WRITE_SLEEP_MS = 5L
-        private const val MAX_PREFILL_CHUNKS = 12
+        private const val MAX_PREFILL_CHUNKS = 64
+        private val RESIZABLE_USAGES = setOf(AudioUsage.MEDIA, AudioUsage.NAVIGATION)
         /** 等同于 AudioTrack.ERROR_DEAD_OBJECT（API 24 公开，值固定为 -6，兼容 minSdk 23）。 */
         private const val ERROR_DEAD_OBJECT = -6
         private const val PCM_SCRATCH = 16 * 1024
