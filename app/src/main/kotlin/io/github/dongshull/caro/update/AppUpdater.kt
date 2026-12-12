@@ -104,7 +104,9 @@ internal object AppUpdater {
 
     private val trustedUpdateHosts = setOf(
         "api.github.com", "github.com", "release-assets.githubusercontent.com",
-        "objects.githubusercontent.com", "gitee.com",
+        "objects.githubusercontent.com",
+        // Gitee raw 链接会 302 到自己的静态内容 CDN；只信任 Gitee 官方域名，不放开任意 *.giteeusercontent.com。
+        "gitee.com", "raw.giteeusercontent.com",
     )
 
     private val channelConfig: AppUpdateLogic.ChannelConfig = AppUpdateLogic.parseChannelConfig(

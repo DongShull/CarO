@@ -93,6 +93,68 @@ class AppUpdaterTest {
     }
 
     @Test
+    fun giteeMetadataRedirectToOfficialContentCdnIsTrusted() {
+        val contacted = mutableListOf<String>()
+        val conn = AppUpdater.openWithRedirects(
+            startUrl = "https://gitee.com/DongShul/openhc-releases/raw/main/latest.json",
+            connectTimeoutMs = 1_000,
+            readTimeoutMs = 1_000,
+            accept = "text/plain",
+            trustedHostsOnly = true,
+        ) { url ->
+            contacted += url.host
+            if (url.host == "gitee.com") {
+                response(
+                    url,
+                    302,
+                    location = "https://raw.giteeusercontent.com/DongShul/openhc-releases/raw/main/latest.json?signature=test",
+                )
+            } else {
+                response(url, 200, body = """{"versionName":"0.3.63"}""")
+            }
+        }
+
+        assertEquals(200, conn.responseCode)
+        assertEquals(listOf("gitee.com", "raw.giteeusercontent.com"), contacted)
+    }
+
+    @Test
+    fun giteeChecksumRedirectToOfficialContentCdnIsAccepted() {
+        val contacted = mutableListOf<String>()
+        val expected = AppUpdater.fetchExpectedChecksum(release.checksumUrl, release.apkName) { url ->
+            contacted += url.host
+            when (url.host) {
+                "github.com" -> response(url, 503)
+                "gitee.com" -> response(
+                    url,
+                    302,
+                    location = "https://raw.giteeusercontent.com/DongShul/openhc-releases/raw/main/checksums.txt?signature=test",
+                )
+                else -> response(url, 200, body = "$sha256  ${release.apkName}")
+            }
+        }
+
+        assertEquals(listOf("github.com", "gitee.com", "raw.giteeusercontent.com"), contacted)
+        assertEquals(sha256, expected)
+    }
+
+    @Test
+    fun rejectsUntrustedRedirectHostForMetadata() {
+        val ex = assertFailsWith<IOException> {
+            AppUpdater.openWithRedirects(
+                startUrl = "https://gitee.com/DongShul/openhc-releases/raw/main/latest.json",
+                connectTimeoutMs = 1_000,
+                readTimeoutMs = 1_000,
+                accept = "text/plain",
+                trustedHostsOnly = true,
+            ) { url ->
+                response(url, 302, location = "https://evil.example/latest.json")
+            }
+        }
+        assertContains(ex.message.orEmpty(), "evil.example")
+    }
+
+    @Test
     fun rejectsHttpBeforeOpeningInitialUrlOrDowngradeRedirect() {
         val contacted = mutableListOf<String>()
         val open: (URL) -> HttpURLConnection = {
