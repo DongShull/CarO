@@ -10,7 +10,8 @@ class VideoPerformanceCalibrator(
 ) {
     data class Verdict(val calibration: DeviceProfilePolicy.RuntimeCalibration, val reason: String)
 
-    private var healthy = 0
+    private var healthy60 = 0
+    private var healthy30 = 0
     private var overloaded = 0
     private var lastDemotionMs: Long? = null
     private var emitted: DeviceProfilePolicy.RuntimeCalibration? = null
@@ -35,7 +36,8 @@ class VideoPerformanceCalibrator(
         overloaded = if (bad) overloaded + 1 else 0
         if (overloaded >= demoteSustainSeconds && emitted != DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS) {
             lastDemotionMs = nowMs
-            healthy = 0
+            healthy60 = 0
+            healthy30 = 0
             return verdict(DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS, "持续上屏不足或顶替过多：${stats.renderedFps}fps，顶替率 ${replacementRate}")
         }
 
@@ -44,10 +46,13 @@ class VideoPerformanceCalibrator(
         val cooldownPassed = lastDemotionMs?.let { nowMs - it >= recoveryCooldownMs } ?: true
         val stable60 = clean && at60 && stats.inputFps >= 58f && stats.renderedFps >= 57f
         val headroom30 = clean && stats.inputFps in 28f..32f && stats.renderedFps >= 28f
-        healthy = if (cooldownPassed && (stable60 || (demoted && headroom30))) healthy + 1 else 0
-        if (healthy < verifySustainSeconds) return null
-        return if (stable60) verdict(DeviceProfilePolicy.RuntimeCalibration.VERIFIED_60FPS, "60fps 上屏与解码合成预算连续达标")
-        else verdict(DeviceProfilePolicy.RuntimeCalibration.NONE, "30fps 连续稳定且冷却结束，允许重新试跑")
+        healthy60 = if (cooldownPassed && stable60) healthy60 + 1 else 0
+        healthy30 = if (cooldownPassed && demoted && headroom30) healthy30 + 1 else 0
+        return when {
+            healthy60 >= verifySustainSeconds -> verdict(DeviceProfilePolicy.RuntimeCalibration.VERIFIED_60FPS, "60fps 上屏与解码合成预算连续达标")
+            healthy30 >= verifySustainSeconds -> verdict(DeviceProfilePolicy.RuntimeCalibration.NONE, "30fps 连续稳定且冷却结束，允许重新试跑")
+            else -> null
+        }
     }
 
     private fun verdict(value: DeviceProfilePolicy.RuntimeCalibration, reason: String): Verdict? {
