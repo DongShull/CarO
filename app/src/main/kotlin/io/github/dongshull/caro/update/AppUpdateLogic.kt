@@ -46,7 +46,7 @@ internal object AppUpdateLogic {
         )
     }
 
-    enum class DownloadRoute { DIRECT, PROXY, GITEE }
+    enum class DownloadRoute { DIRECT, GITEE }
 
     enum class MirrorChannel(val branch: String) {
         STABLE("main"),

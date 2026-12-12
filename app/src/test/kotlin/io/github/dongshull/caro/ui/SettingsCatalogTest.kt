@@ -155,7 +155,7 @@ class SettingsCatalogTest {
         assertFalse(SettingsUpdateIndicator.hasUpdateDot(true, UpdateState.Failed("timeout")))
 
         val available = UpdateState.Available(sampleRelease, AppUpdateLogic.DownloadRoute.DIRECT)
-        val downloading = UpdateState.Downloading(sampleRelease, 100L, 1000L, AppUpdateLogic.DownloadRoute.DIRECT, false)
+        val downloading = UpdateState.Downloading(sampleRelease, 100L, 1000L, AppUpdateLogic.DownloadRoute.DIRECT)
         val ready = UpdateState.ReadyToInstall(sampleRelease, "/tmp/a.apk", AppUpdateLogic.DownloadRoute.DIRECT, true)
 
         assertTrue(SettingsUpdateIndicator.hasUpdateDot(true, available))

@@ -60,7 +60,6 @@ internal sealed class UpdateState {
         val downloadedBytes: Long,
         val totalBytes: Long,
         val route: DownloadRoute,
-        val switchedToProxy: Boolean,
     ) : UpdateState()
 
     data class ReadyToInstall(
@@ -241,7 +240,6 @@ internal object AppUpdater {
             downloadedBytes = 0L,
             totalBytes = release.apkSizeBytes,
             route = DownloadRoute.GITEE,
-            switchedToProxy = false,
         )
         Thread({
             try {
@@ -720,7 +718,6 @@ internal object AppUpdater {
                     downloadedBytes = downloaded,
                     totalBytes = if (total > 0L) total else release.apkSizeBytes,
                     route = route,
-                    switchedToProxy = false,
                 )
             }
             val expectedSha = if (cancel.get()) null else fetchExpectedChecksum(release.checksumUrl, release.apkName)
