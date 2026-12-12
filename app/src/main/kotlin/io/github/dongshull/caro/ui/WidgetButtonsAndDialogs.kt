@@ -349,7 +349,7 @@ internal fun PinBoxes(pin: String, box: Dp, gap: Dp, modifier: Modifier = Modifi
                 Box(
                     Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 5.dp)
+                        .padding(bottom = if (box <= 38.dp) 3.dp else 5.dp)
                         .size(width = accentBarWidth, height = 2.dp)
                         .clip(CircleShape)
                         .background(Palette.Accent.copy(alpha = 0.45f)),

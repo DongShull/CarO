@@ -99,9 +99,9 @@ internal fun BridgeScanOverlay(
         ScreenTier.LARGE_TABLET -> Dimens.Space2Xl
     }
     val panelPadV = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceSm
-        ScreenTier.COMPACT_CAR -> Dimens.SpaceMd
-        ScreenTier.STANDARD -> Dimens.SpaceLg
+        ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
+        ScreenTier.COMPACT_CAR -> Dimens.SpaceSm
+        ScreenTier.STANDARD -> Dimens.SpaceMd
         ScreenTier.LARGE_TABLET -> Dimens.SpaceXl
     }
 
@@ -116,7 +116,7 @@ internal fun BridgeScanOverlay(
             ScreenTier.LARGE_TABLET -> minOf(availW * 0.84f, 760f)
             ScreenTier.STANDARD -> minOf(availW * 0.90f, 640f)
             ScreenTier.ULTRA_WIDE_SHORT -> minOf(availW * 0.82f, 580f)
-            ScreenTier.COMPACT_CAR -> minOf(availW * 0.94f, 560f)
+            ScreenTier.COMPACT_CAR -> minOf(availW * 0.94f, 580f)
         }.coerceAtLeast(240f)
 
         Box(
@@ -130,17 +130,18 @@ internal fun BridgeScanOverlay(
         ) {
             if (horizontal) {
                 val innerW = (maxPanelW - panelPadH.value * 2f).coerceAtLeast(200f)
-                val innerH = (availH - panelPadV.value * 2f - 8f).coerceAtLeast(110f)
+                val innerH = (availH - panelPadV.value * 2f - 4f).coerceAtLeast(100f)
+                val tightHeight = innerH < 146f
                 val gapDp = when (scale.tier) {
                     ScreenTier.ULTRA_WIDE_SHORT -> 12f
                     ScreenTier.COMPACT_CAR -> 14f
                     else -> 18f
                 }
-                val qrMaxByHeight = (innerH * 0.92f).coerceIn(QrPinLayout.FLOOR_QR, QrPinLayout.MAX_QR)
+                val qrMaxByHeight = (innerH * 0.96f).coerceIn(QrPinLayout.FLOOR_QR, QrPinLayout.MAX_QR)
                 val qrMaxByWidth = (innerW * 0.34f).coerceIn(QrPinLayout.FLOOR_QR, QrPinLayout.MAX_QR)
                 val qrSize = minOf(qrMaxByHeight, qrMaxByWidth)
                 val sideW = (innerW - qrSize - gapDp).coerceAtLeast(140f)
-                val showStepDesc = innerH >= 198f && scale.tier != ScreenTier.ULTRA_WIDE_SHORT
+                val showStepDesc = innerH >= 204f && scale.tier != ScreenTier.ULTRA_WIDE_SHORT
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -149,30 +150,43 @@ internal fun BridgeScanOverlay(
                     QrCodeCard(qr = qr, qrSizeDp = qrSize)
                     Column(
                         modifier = Modifier.widthIn(max = sideW.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (compact || scale.tier == ScreenTier.ULTRA_WIDE_SHORT) 5.dp else 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(
+                            when {
+                                tightHeight -> 3.dp
+                                compact || scale.tier == ScreenTier.ULTRA_WIDE_SHORT -> 5.dp
+                                else -> 8.dp
+                            },
+                        ),
                     ) {
                         Text(
                             text = stringResource(R.string.bridge_scan_card_title),
                             style = UiType.rowTitle(compact).copy(
-                                fontSize = scale.sp(1.55f, minSp = 14f, maxSp = 22f),
+                                fontSize = if (tightHeight) {
+                                    scale.sp(1.38f, minSp = 13f, maxSp = 17f)
+                                } else {
+                                    scale.sp(1.55f, minSp = 14f, maxSp = 22f)
+                                },
                                 fontWeight = FontWeight.ExtraBold,
                             ),
                             color = Palette.Text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        CompactScanSteps(showDesc = showStepDesc)
+                        CompactScanSteps(showDesc = showStepDesc, tight = tightHeight)
                         if (pin != null) {
-                            val maxPinBox = when (scale.tier) {
-                                ScreenTier.ULTRA_WIDE_SHORT -> 38f
-                                ScreenTier.COMPACT_CAR -> 44f
+                            val maxPinByTier = when (scale.tier) {
+                                ScreenTier.ULTRA_WIDE_SHORT -> 34f
+                                ScreenTier.COMPACT_CAR -> 42f
                                 ScreenTier.STANDARD -> 52f
                                 ScreenTier.LARGE_TABLET -> 62f
                             }
+                            // 依据实际可用高度严守六位码垂直预算，防止 1024×600 等矮屏底边裁切连接码
+                            val reservedTop = if (showStepDesc) 128f else if (tightHeight) 74f else 92f
+                            val maxPinByHeight = (innerH - reservedTop).coerceIn(28f, maxPinByTier)
                             val (pinBox, pinGap) = QrPinLayout.pinRow(
                                 width = sideW,
                                 digits = pin.length,
-                                maxBox = maxPinBox,
+                                maxBox = minOf(maxPinByTier, maxPinByHeight),
                             )
                             if (pinBox >= 26f) {
                                 PinBoxes(
@@ -263,36 +277,44 @@ internal fun BridgePinOverlay(
 
 /** 扫码浮层右侧三步走（内容对齐现有 home_scan_step1~3）。 */
 @Composable
-private fun CompactScanSteps(showDesc: Boolean) {
+private fun CompactScanSteps(showDesc: Boolean, tight: Boolean = false) {
     val scale = LocalUiScale.current
     val stepTitleStyle = UiType.aux(scale).copy(
-        fontSize = scale.sp(1.08f, minSp = 11.5f, maxSp = 15f),
+        fontSize = if (tight) {
+            scale.sp(0.96f, minSp = 10.5f, maxSp = 12.5f)
+        } else {
+            scale.sp(1.08f, minSp = 11.5f, maxSp = 15f)
+        },
         fontWeight = FontWeight.SemiBold,
     )
     val stepDescStyle = UiType.aux(scale).copy(
         fontSize = scale.sp(0.95f, minSp = 10.5f, maxSp = 13f),
     )
+    val badgeSize = if (tight) 15.dp else 18.dp
     val steps = listOf(
         Triple("1", stringResource(R.string.home_scan_step1_title), stringResource(R.string.home_scan_step1_desc)),
         Triple("2", stringResource(R.string.home_scan_step2_title), stringResource(R.string.home_scan_step2_desc)),
         Triple("3", stringResource(R.string.home_scan_step3_title), stringResource(R.string.home_scan_step3_desc)),
     )
-    Column(verticalArrangement = Arrangement.spacedBy(if (showDesc) 5.dp else 3.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (showDesc) 5.dp else if (tight) 1.5.dp else 3.dp)) {
         steps.forEach { (num, title, desc) ->
             Row(
                 verticalAlignment = if (showDesc) Alignment.Top else Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceSm),
+                horizontalArrangement = Arrangement.spacedBy(if (tight) 6.dp else Dimens.SpaceSm),
             ) {
                 Box(
                     Modifier
-                        .size(18.dp)
+                        .size(badgeSize)
                         .clip(CircleShape)
                         .background(Palette.Tint),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = num,
-                        style = UiType.footer(true).copy(fontWeight = FontWeight.Bold),
+                        style = UiType.footer(true).copy(
+                            fontSize = if (tight) scale.sp(0.82f, minSp = 9.5f, maxSp = 11f) else UiType.footer(true).fontSize,
+                            fontWeight = FontWeight.Bold,
+                        ),
                         color = Palette.AccentBright,
                         maxLines = 1,
                     )

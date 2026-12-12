@@ -584,7 +584,7 @@ internal fun BridgeHero(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .padding(horizontal = Dimens.SpaceSm, vertical = Dimens.SpaceXs),
+                        .padding(horizontal = Dimens.SpaceSm),
                     contentAlignment = Alignment.Center,
                     content = centerOverlay,
                 )
@@ -1005,6 +1005,7 @@ private fun SuspensionBridgeCanvas(
             text = laneUpText,
             style = TextStyle(fontSize = laneFontSize, fontWeight = FontWeight.Bold),
             maxLines = 1,
+            softWrap = false,
         )
     }
     val laneDownLayout = remember(laneDownText, laneFontSize) {
@@ -1012,6 +1013,7 @@ private fun SuspensionBridgeCanvas(
             text = laneDownText,
             style = TextStyle(fontSize = laneFontSize, fontWeight = FontWeight.Bold),
             maxLines = 1,
+            softWrap = false,
         )
     }
     val stageLabelLayouts = remember(stageLabels, stageLabelFontSize) {
@@ -1020,6 +1022,7 @@ private fun SuspensionBridgeCanvas(
                 text = label,
                 style = TextStyle(fontSize = stageLabelFontSize, fontWeight = FontWeight.Bold),
                 maxLines = 1,
+                softWrap = false,
             )
         }
     }
@@ -1029,6 +1032,7 @@ private fun SuspensionBridgeCanvas(
                 text = anchor.badgeText,
                 style = TextStyle(fontSize = stageBadgeFontSize, fontWeight = FontWeight.ExtraBold),
                 maxLines = 1,
+                softWrap = false,
             )
         }
     }
@@ -1037,6 +1041,7 @@ private fun SuspensionBridgeCanvas(
             text = "✓",
             style = TextStyle(fontSize = stageBadgeFontSize, fontWeight = FontWeight.ExtraBold),
             maxLines = 1,
+            softWrap = false,
         )
     }
 
@@ -1045,29 +1050,33 @@ private fun SuspensionBridgeCanvas(
         val sx = size.width / BridgeGeometry.VIEW_WIDTH
         val sy = size.height / BridgeGeometry.VIEW_HEIGHT
         val uniform = minOf(sx, sy)
-        val ox = (size.width - BridgeGeometry.VIEW_WIDTH * uniform) * 0.5f
-        val oy = (size.height - BridgeGeometry.VIEW_HEIGHT * uniform) * 0.5f
+        // 宽跨车机屏允许桥梁横向适度舒展（≤1.48×）衔接两岸设备，同时塔灯/光包/站圆在屏幕坐标下保持正圆不变形。
+        val scaleY = uniform
+        val scaleX = if (sx > uniform) minOf(sx * 0.94f, uniform * 1.48f) else uniform
+        val ox = (size.width - BridgeGeometry.VIEW_WIDTH * scaleX) * 0.5f
+        val oy = (size.height - BridgeGeometry.VIEW_HEIGHT * scaleY) * 0.5f
 
-        fun toScreen(x: Float, y: Float): Offset = Offset(ox + x * uniform, oy + y * uniform)
+        fun toScreen(x: Float, y: Float): Offset = Offset(ox + x * scaleX, oy + y * scaleY)
 
         // 1. 悬索桥结构（双塔、主缆、吊索、桥面、水面倒影）
         withTransform({
             translate(ox, oy)
-            scale(uniform, uniform, pivot = Offset.Zero)
+            scale(scaleX, scaleY, pivot = Offset.Zero)
         }) {
+            val strokeRatio = scaleY / scaleX
             // 双塔
             drawLine(
                 color = towerColor,
                 start = Offset(BridgeGeometry.LEFT_TOWER_X, BridgeGeometry.TOWER_TOP_Y),
                 end = Offset(BridgeGeometry.LEFT_TOWER_X, BridgeGeometry.TOWER_BOTTOM_Y),
-                strokeWidth = 6f,
+                strokeWidth = 6f * strokeRatio,
                 cap = StrokeCap.Round,
             )
             drawLine(
                 color = towerColor,
                 start = Offset(BridgeGeometry.RIGHT_TOWER_X, BridgeGeometry.TOWER_TOP_Y),
                 end = Offset(BridgeGeometry.RIGHT_TOWER_X, BridgeGeometry.TOWER_BOTTOM_Y),
-                strokeWidth = 6f,
+                strokeWidth = 6f * strokeRatio,
                 cap = StrokeCap.Round,
             )
 
@@ -1089,7 +1098,7 @@ private fun SuspensionBridgeCanvas(
                     color = deckColor.copy(alpha = 0.45f),
                     start = Offset(hx, topY),
                     end = Offset(hx, botY),
-                    strokeWidth = 1.4f,
+                    strokeWidth = 1.4f * strokeRatio,
                 )
             }
 
@@ -1129,64 +1138,6 @@ private fun SuspensionBridgeCanvas(
                 style = Stroke(width = 2.4f, cap = StrokeCap.Round, pathEffect = if (spec.flowActive) null else dashedGuide),
             )
 
-            // 双向闭环光包流（上行蓝光包向右，下行绿光包向左）
-            if (spec.flowActive) {
-                drawBidirectionalLightPackets(
-                    flowPhase = flowPhase,
-                    upColor = laneUpColor,
-                    downColor = laneDownColor,
-                )
-            }
-
-            // 连接推进中的桥面脉冲光包（对照原型 #packet & #packetGlow）
-            if (spec.activeStageIndex in 0 until BridgeGeometry.STAGE_COUNT) {
-                val targetT = BridgeGeometry.stageProgress(spec.activeStageIndex)
-                val travelT = if (animationsEnabled) {
-                    (packetPhase * (targetT.coerceAtLeast(0.18f))).coerceIn(0.02f, 0.98f)
-                } else {
-                    targetT
-                }
-                val pt = BridgeGeometry.deckPoint(travelT)
-                val edgeFade = sin(packetPhase * PI).toFloat().coerceIn(0.25f, 1f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(brandStart.copy(alpha = 0.45f * edgeFade), Color.Transparent),
-                        center = Offset(pt.x, pt.y),
-                        radius = 22f,
-                    ),
-                    radius = 22f,
-                    center = Offset(pt.x, pt.y),
-                )
-                drawCircle(
-                    color = brandStart.copy(alpha = 0.95f * edgeFade),
-                    radius = 7.5f,
-                    center = Offset(pt.x, pt.y),
-                )
-            }
-
-            // 左右塔顶灯（正在准备蓝灯左右反相交替闪，琥珀警告双塔同相齐闪）
-            val rightLampPhase = if (spec.rightLamp == TowerLampMode.BLINK_ACCENT) (pulsePhase + 0.5f) % 1f else pulsePhase
-            drawTowerLamp(
-                center = Offset(BridgeGeometry.LEFT_TOWER_X, BridgeGeometry.LAMP_Y),
-                mode = spec.leftLamp,
-                pulsePhase = pulsePhase,
-                faintColor = faintColor,
-                accentColor = brandStart,
-                positiveColor = laneDownColor,
-                warnColor = warnColor,
-                highlightCore = onAccentColor,
-            )
-            drawTowerLamp(
-                center = Offset(BridgeGeometry.RIGHT_TOWER_X, BridgeGeometry.LAMP_Y),
-                mode = spec.rightLamp,
-                pulsePhase = rightLampPhase,
-                faintColor = faintColor,
-                accentColor = brandStart,
-                positiveColor = laneDownColor,
-                warnColor = warnColor,
-                highlightCore = onAccentColor,
-            )
-
             // 水面倒影（opacity 0.14，对照原型 lines 569-573）
             reflectDeckPath.rewind()
             reflectDeckPath.moveTo(2f, 252f)
@@ -1200,27 +1151,85 @@ private fun SuspensionBridgeCanvas(
                 color = towerColor.copy(alpha = 0.14f),
                 start = Offset(BridgeGeometry.LEFT_TOWER_X, 246f),
                 end = Offset(BridgeGeometry.LEFT_TOWER_X, 282f),
-                strokeWidth = 5f,
+                strokeWidth = 5f * strokeRatio,
                 cap = StrokeCap.Round,
             )
             drawLine(
                 color = towerColor.copy(alpha = 0.14f),
                 start = Offset(BridgeGeometry.RIGHT_TOWER_X, 246f),
                 end = Offset(BridgeGeometry.RIGHT_TOWER_X, 282f),
-                strokeWidth = 5f,
+                strokeWidth = 5f * strokeRatio,
                 cap = StrokeCap.Round,
             )
         }
 
-        // 2. 双向车道文案（在屏幕坐标下绘制，字号保持锐利不失真）
-        val upAnchor = toScreen(320f, if (spec.showStages) 106f else 138f)
+        // 1.5 屏幕坐标下绘制正圆光包流、连接推进光包与双塔顶灯（不因横向舒展变成椭圆）
+        if (spec.flowActive) {
+            drawBidirectionalLightPacketsScreen(
+                flowPhase = flowPhase,
+                upColor = laneUpColor,
+                downColor = laneDownColor,
+                unitScale = uniform,
+                toScreen = ::toScreen,
+            )
+        }
+        if (spec.activeStageIndex in 0 until BridgeGeometry.STAGE_COUNT) {
+            val targetT = BridgeGeometry.stageProgress(spec.activeStageIndex)
+            val travelT = if (animationsEnabled) {
+                (packetPhase * (targetT.coerceAtLeast(0.18f))).coerceIn(0.02f, 0.98f)
+            } else {
+                targetT
+            }
+            val pt = BridgeGeometry.deckPoint(travelT)
+            val screenPt = toScreen(pt.x, pt.y)
+            val edgeFade = sin(packetPhase * PI).toFloat().coerceIn(0.25f, 1f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(brandStart.copy(alpha = 0.45f * edgeFade), Color.Transparent),
+                    center = screenPt,
+                    radius = 22f * uniform,
+                ),
+                radius = 22f * uniform,
+                center = screenPt,
+            )
+            drawCircle(
+                color = brandStart.copy(alpha = 0.95f * edgeFade),
+                radius = 7.5f * uniform,
+                center = screenPt,
+            )
+        }
+        val rightLampPhase = if (spec.rightLamp == TowerLampMode.BLINK_ACCENT) (pulsePhase + 0.5f) % 1f else pulsePhase
+        drawTowerLamp(
+            center = toScreen(BridgeGeometry.LEFT_TOWER_X, BridgeGeometry.LAMP_Y),
+            mode = spec.leftLamp,
+            pulsePhase = pulsePhase,
+            unitScale = uniform,
+            faintColor = faintColor,
+            accentColor = brandStart,
+            positiveColor = laneDownColor,
+            warnColor = warnColor,
+            highlightCore = onAccentColor,
+        )
+        drawTowerLamp(
+            center = toScreen(BridgeGeometry.RIGHT_TOWER_X, BridgeGeometry.LAMP_Y),
+            mode = spec.rightLamp,
+            pulsePhase = rightLampPhase,
+            unitScale = uniform,
+            faintColor = faintColor,
+            accentColor = brandStart,
+            positiveColor = laneDownColor,
+            warnColor = warnColor,
+            highlightCore = onAccentColor,
+        )
+
+        // 2. 双向车道文案（显示四站时上移至 y=82 悬空于主缆弧线上方，彻底避开主缆交叉）
+        val upAnchor = toScreen(320f, if (spec.showStages) 82f else 138f)
+        val upX = (upAnchor.x - laneUpLayout.size.width * 0.5f).coerceIn(2f, (size.width - laneUpLayout.size.width - 2f).coerceAtLeast(2f))
+        val upY = (upAnchor.y - laneUpLayout.size.height * 0.5f).coerceAtLeast(2f)
         drawText(
             textLayoutResult = laneUpLayout,
             color = laneUpColor.copy(alpha = spec.laneLabelAlpha),
-            topLeft = Offset(
-                x = (upAnchor.x - laneUpLayout.size.width * 0.5f).coerceIn(2f, (size.width - laneUpLayout.size.width - 2f).coerceAtLeast(2f)),
-                y = (upAnchor.y - laneUpLayout.size.height * 0.5f).coerceAtLeast(2f),
-            ),
+            topLeft = Offset(upX, upY),
         )
         val downAnchor = toScreen(320f, 232f)
         drawText(
@@ -1330,59 +1339,66 @@ private fun SuspensionBridgeCanvas(
     }
 }
 
-/** 绘制沿上下双向车道曲线运动的闭环光包流（上行蓝右行，下行绿左行）。 */
-private fun DrawScope.drawBidirectionalLightPackets(
+/** 在屏幕坐标下绘制沿上下双向车道曲线运动的闭环正圆光包流（上行蓝右行，下行绿左行）。 */
+private fun DrawScope.drawBidirectionalLightPacketsScreen(
     flowPhase: Float,
     upColor: Color,
     downColor: Color,
+    unitScale: Float,
+    toScreen: (Float, Float) -> Offset,
 ) {
     val packetCount = 12
+    val haloRadius = (9f * unitScale).coerceAtLeast(4f)
+    val coreRadius = (2.8f * unitScale).coerceAtLeast(1.8f)
     for (i in 0 until packetCount) {
         // 上行：左 → 右（画面 · 音频 →）
         val tUp = (i.toFloat() / packetCount + flowPhase) % 1f
         val fadeUp = (minOf(tUp, 1f - tUp) / 0.08f).coerceIn(0f, 1f)
         val pUp = BridgeGeometry.laneUpPoint(tUp)
+        val sUp = toScreen(pUp.x, pUp.y)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(upColor.copy(alpha = 0.42f * fadeUp), Color.Transparent),
-                center = Offset(pUp.x, pUp.y),
-                radius = 9f,
+                center = sUp,
+                radius = haloRadius,
             ),
-            radius = 9f,
-            center = Offset(pUp.x, pUp.y),
+            radius = haloRadius,
+            center = sUp,
         )
         drawCircle(
             color = upColor.copy(alpha = 0.96f * fadeUp),
-            radius = 2.8f,
-            center = Offset(pUp.x, pUp.y),
+            radius = coreRadius,
+            center = sUp,
         )
 
         // 下行：右 → 左（← 触控 · 车辆信息）
         val tDown = (i.toFloat() / packetCount + flowPhase) % 1f
         val fadeDown = (minOf(tDown, 1f - tDown) / 0.08f).coerceIn(0f, 1f)
         val pDown = BridgeGeometry.laneDownPoint(tDown)
+        val sDown = toScreen(pDown.x, pDown.y)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(downColor.copy(alpha = 0.40f * fadeDown), Color.Transparent),
-                center = Offset(pDown.x, pDown.y),
-                radius = 9f,
+                center = sDown,
+                radius = haloRadius,
             ),
-            radius = 9f,
-            center = Offset(pDown.x, pDown.y),
+            radius = haloRadius,
+            center = sDown,
         )
         drawCircle(
             color = downColor.copy(alpha = 0.96f * fadeDown),
-            radius = 2.8f,
-            center = Offset(pDown.x, pDown.y),
+            radius = coreRadius,
+            center = sDown,
         )
     }
 }
 
-/** 绘制单个塔顶灯（支持熄灭、品牌蓝常亮、绿常亮、品牌蓝交替闪、琥珀警告闪烁）。 */
+/** 绘制单个塔顶灯（在屏幕坐标下保持正圆，支持熄灭、品牌蓝常亮、绿常亮、品牌蓝交替闪、琥珀警告闪烁）。 */
 private fun DrawScope.drawTowerLamp(
     center: Offset,
     mode: TowerLampMode,
     pulsePhase: Float,
+    unitScale: Float,
     faintColor: Color,
     accentColor: Color,
     positiveColor: Color,
@@ -1403,22 +1419,24 @@ private fun DrawScope.drawTowerLamp(
         }
     }
     if (glowAlpha > 0.01f) {
+        val glowR = (22f * unitScale).coerceAtLeast(10f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(glowColor.copy(alpha = glowAlpha), glowColor.copy(alpha = glowAlpha * 0.3f), Color.Transparent),
                 center = center,
-                radius = 22f,
+                radius = glowR,
             ),
-            radius = 22f,
+            radius = glowR,
             center = center,
         )
     }
-    val lampRadius = if (mode == TowerLampMode.OFF) BridgeGeometry.LAMP_RADIUS else BridgeGeometry.LAMP_RADIUS + 0.6f
+    val lampRadius = ((if (mode == TowerLampMode.OFF) BridgeGeometry.LAMP_RADIUS else BridgeGeometry.LAMP_RADIUS + 0.6f) * unitScale)
+        .coerceAtLeast(3.5f)
     drawCircle(color = coreColor, radius = lampRadius, center = center)
     if (glowAlpha > 0.25f) {
         drawCircle(
             color = highlightCore.copy(alpha = (glowAlpha * 0.75f).coerceIn(0f, 0.65f)),
-            radius = 2.2f,
+            radius = (2.2f * unitScale).coerceAtLeast(1.4f),
             center = center,
         )
     }

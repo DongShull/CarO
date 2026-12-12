@@ -589,7 +589,7 @@ private fun ColumnScope.BridgeCardScaffold(
     val ultraShort = scale.tier == ScreenTier.ULTRA_WIDE_SHORT
     val gap = when (scale.tier) {
         ScreenTier.ULTRA_WIDE_SHORT -> Dimens.SpaceXs
-        ScreenTier.COMPACT_CAR -> Dimens.SpaceSm
+        ScreenTier.COMPACT_CAR -> 6.dp
         ScreenTier.STANDARD -> Dimens.SpaceMd
         ScreenTier.LARGE_TABLET -> Dimens.SpaceLg
     }
