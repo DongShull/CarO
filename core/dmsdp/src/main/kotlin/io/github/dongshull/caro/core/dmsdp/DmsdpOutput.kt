@@ -338,6 +338,11 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "FileOfferEnded($offerId, $reason)"
     }
 
+    /** 文件分享诊断，请求仍然有效。 */
+    class FileShareNote(val offerId: Long, val message: String) : DmsdpEvent() {
+        override fun toString() = "FileShareNote($offerId, $message)"
+    }
+
     /**
      * 文件分享出错（格式不对、连接断开等），两条文件连接已要求关闭，进行中的请求（[offerId]）作废。
      * 只影响文件分享，DMSDP 会话继续。

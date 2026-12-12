@@ -207,6 +207,31 @@ class MicSessionTest {
     }
 
     @Test
+    fun connectionBeforeListenerReadyKeepsTheTransportAndAnswersSetup() {
+        val session = session()
+        session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS"), now)
+        assertEquals(listOf(DmsdpAction.OpenMicListener), session.feed(DmsdpChannel.CONTROL, setup(), now))
+        session.onConnected(DmsdpChannel.MIC, now)
+
+        val ready = session.micListenerReady(41000)
+        assertTrue(ready.none { it is DmsdpAction.CloseMicTransport })
+        assertTrue("CSeq: 8\r\n" in texts(ready).single())
+        assertTrue("server_port=41000--1" in texts(ready).single())
+    }
+
+    @Test
+    fun connectionBeforeSetupStillOpensAListenerAndAnswersWithItsPort() {
+        val session = session()
+        session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS"), now)
+        session.onConnected(DmsdpChannel.MIC, now)
+
+        assertEquals(listOf(DmsdpAction.OpenMicListener), session.feed(DmsdpChannel.CONTROL, setup(), now))
+        val ready = session.micListenerReady(41000)
+        assertTrue(ready.none { it is DmsdpAction.CloseMicTransport })
+        assertTrue("server_port=41000--1" in texts(ready).single())
+    }
+
+    @Test
     fun setupForAnotherSessionOrWithoutPortIsNotAnswered() {
         val recorder = MicRecorder()
         val session = session(recorder)
@@ -374,9 +399,15 @@ class MicSessionTest {
     }
 
     @Test
-    fun repeatedTriggerResendsNegotiationOnlyBeforeSetup() {
+    fun repeatedTriggerOnlyResendsNegotiationAfterOptionsResponseAndBeforeSetup() {
         val session = session()
         session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS"), now)
+        repeat(32) { index ->
+            val duplicate = texts(session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", cseq = "${100 + index}"), now))
+            assertTrue(duplicate.single().startsWith("DMSDP/1.0 200 OK"))
+        }
+        val answer = session.feed(DmsdpChannel.CONTROL, phone.encryptedText("DMSDP/1.0 200 OK\r\nCSeq: 2\r\n\r\n"), now)
+        assertTrue(answer.events().none { it is DmsdpEvent.UnhandledControlMessage })
         val again = texts(session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", cseq = "17"), now))
         assertEquals(2, again.size)
         assertTrue(again[1].startsWith("OPTIONS * DMSDP/1.0\r\n") && "CSeq: 3\r\n" in again[1])
@@ -389,12 +420,26 @@ class MicSessionTest {
         val recorder = MicRecorder()
         val session = session(recorder)
         val wide = texts(session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", para = "SampleRate=16000;Format=24;ChannelNum=1;Codec=1"), now))
-        assertEquals(1, wide.size, "回了 200，但不发能力协商")
+        assertTrue(wide.isEmpty(), "参数不支持时不回 200，也不发能力协商")
         assertTrue(recorder.notes().any { "不支持" in it })
         assertTrue(session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", simple = "0"), now).sends(DmsdpChannel.CONTROL).isEmpty())
         assertTrue(recorder.events.none { it is MicEvent.Requested })
         val unknown = session.feed(DmsdpChannel.CONTROL, trigger("RESETUP"), now)
         assertIs<DmsdpEvent.UnhandledControlMessage>(unknown.events().single())
+    }
+
+    @Test
+    fun unsupportedReplacementLeavesTheActiveMicStreaming() {
+        val recorder = MicRecorder()
+        val session = streaming(recorder)
+        for (parameters in listOf("Format=24", "ChannelNum=3", "SampleRate=96000")) {
+            val rejected = session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", sessionId = "43", para = parameters), now)
+            assertTrue(rejected.isEmpty(), parameters)
+        }
+        assertEquals(1, recorder.events.count { it is MicEvent.Requested })
+        assertTrue(recorder.events.none { it is MicEvent.Stopped })
+        assertEquals(3, recorder.notes().count { "不支持" in it })
+        assertTrue(session.sendMicAudio(ByteArray(640), 0, 640, now).sends(DmsdpChannel.MIC).isNotEmpty())
     }
 
     @Test

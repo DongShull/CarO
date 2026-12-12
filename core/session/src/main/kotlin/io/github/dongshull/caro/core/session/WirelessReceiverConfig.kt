@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.core.session
 
+import io.github.dongshull.caro.core.auth.PinPairingBudget
 import io.github.dongshull.caro.core.auth.HiCarAuthConfig
 import io.github.dongshull.caro.core.auth.PinCodes
 import io.github.dongshull.caro.core.auth.TrustStore
@@ -92,8 +93,8 @@ class WirelessReceiverConfig(
         mic = mic,
     )
 
-    internal fun authConfig(pinCode: String): HiCarAuthConfig =
-        HiCarAuthConfig(identity.authService, deviceId, authEnvelopeVersion, pinCode, usbConnection = false)
+    internal fun authConfig(pinCode: String, pinBudget: PinPairingBudget): HiCarAuthConfig =
+        HiCarAuthConfig(identity.authService, deviceId, authEnvelopeVersion, pinCode, usbConnection = false, pinBudget = pinBudget)
 
     /** 认证握手应答里回给手机的车机信息：连接能力（只无线 1，无线和 USB 都支持 3）、完整车型编号、品牌。 */
     internal fun authDeviceInfo(): Map<String, String> = linkedMapOf(

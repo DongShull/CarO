@@ -47,6 +47,22 @@ class FileTrustStoreTest {
     private fun names(): List<String> = dir.list()!!.sorted()
 
     @Test
+    fun wiredAndWirelessShareReservedIdentityAndObserveReset() {
+        val wired = FileTrustStore.openShared(dir)
+        val wireless = FileTrustStore.openShared(dir)
+        val reserved = wired.getOrCreateLocalIdentity(service, carId, ::identity)
+        val reused = wireless.getOrCreateLocalIdentity(service, carId) { error("本机身份已经保留") }
+        assertContentEquals(reserved.publicKey, reused.publicKey)
+        wireless.commitPairing(reused, peer(phoneA))
+        assertNotNull(wired.findPeer(service, phoneA))
+
+        assertNotNull(FileTrustStore.setAside(dir, wallClockMillis = 1_000))
+        assertNull(wired.findPeer(service, phoneA))
+        assertFailsWith<IOException> { wireless.commitPairing(reused, peer(phoneB)) }
+        assertEquals(0, FileTrustStore.openShared(dir).peerCount)
+    }
+
+    @Test
     fun missingDirectoryAndFileMeanAnEmptyStore() {
         val store = FileTrustStore.open(dir)
         assertTrue(dir.isDirectory)

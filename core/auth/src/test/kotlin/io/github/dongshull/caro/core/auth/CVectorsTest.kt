@@ -41,6 +41,24 @@ class CVectorsTest {
     private fun seed(scenario: String) = Vectors.string(Vectors.scenario(scenario), "carSeed")
 
     @Test
+    fun pakeReplaysPreserveConfirmedKeysAndRespectMessageLimit() {
+        val (start, confirm, exchange) = Vectors.phoneMessages("pair")
+        val auth = KotlinAccessoryAuthenticator(carConfig(Synthetic.PIN), InMemoryTrustStore(), SequenceRandom(seed("pair")))
+        val reply = auth.onMessage(start).sent()
+        assertEquals(reply, auth.onMessage(start).sent())
+        val confirmation = auth.onMessage(confirm).sent()
+        assertEquals(reply, auth.onMessage(start).sent())
+        assertEquals(confirmation, auth.onMessage(confirm).sent())
+        assertTrue(auth.onMessage("""{"message":2,"payload":{}}""").isEmpty())
+        assertIs<AccessoryAction.Succeeded>(auth.onMessage(exchange).last())
+
+        val limited = KotlinAccessoryAuthenticator(carConfig(Synthetic.PIN), InMemoryTrustStore(), SequenceRandom(seed("pair")))
+        repeat(16) { assertEquals(reply, limited.onMessage(start).sent()) }
+        assertIs<AccessoryAction.Failed>(limited.onMessage(start).single())
+        assertTrue(limited.isFinished)
+    }
+
+    @Test
     fun pinPairingMatchesCByteForByte() {
         val store = InMemoryTrustStore()
         val random = SequenceRandom(seed("pair"))
@@ -81,6 +99,34 @@ class CVectorsTest {
         assertEquals(Vectors.string(Vectors.scenario("sts"), "sessionKey"), success.sessionKey.toHex())
         // 取随机数：X25519 32 + salt 16 + nonce 12 + 挑战 16 + nonce 12（已有长期身份，不再生成）
         assertEquals(88, random.drawn)
+    }
+
+    @Test
+    fun stsRechecksRevocationAtStartAndAtConfirmation() {
+        for (revokeBeforeStart in listOf(true, false)) {
+            val store = pairedStore()
+            val peer = store.snapshot().peers.single()
+            val auth = KotlinAccessoryAuthenticator(carConfig(null), store, SequenceRandom(seed("sts")))
+            assertTrue(auth.peerTrusted)
+            val (start, end) = Vectors.phoneMessages("sts")
+            if (!revokeBeforeStart) assertEquals(listOf(Vectors.carMessages("sts").first()), auth.onMessage(start).sent())
+            assertTrue(store.removePeer(peer.serviceId, peer.authId))
+            val failed = assertIs<AccessoryAction.Failed>(auth.onMessage(if (revokeBeforeStart) start else end).last())
+            assertEquals(if (revokeBeforeStart) HcError.SERVICE_CONFIRM_ERROR else HcError.VERIFY_PROOF_FAILED,
+                assertIs<AuthFailure.Local>(failed.failure).error)
+        }
+    }
+
+    @Test
+    fun overlappingPairingsReserveTheSameLocalIdentity() {
+        val store = InMemoryTrustStore()
+        val first = SequenceRandom(seed("pair"))
+        val second = SequenceRandom(seed("pair"))
+        KotlinAccessoryAuthenticator(carConfig(Synthetic.PIN), store, first)
+        KotlinAccessoryAuthenticator(carConfig(Synthetic.PIN), store, second)
+        assertEquals(32, first.drawn)
+        assertEquals(0, second.drawn)
+        assertTrue(store.snapshot().identities.isEmpty())
     }
 
     @Test

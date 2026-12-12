@@ -22,6 +22,17 @@ class WirelessMessagesTest {
         .toByteArray()
 
     @Test
+    fun unknownCapabilityFieldsAreBoundedWithoutLosingKnownFields() {
+        val input = ByteWriter()
+        repeat(100) { input.ea(100 + it).ea(1) }
+        input.ea(DataChannelMessages.TAG_GROUP_OWNER).ea(1)
+        val capability = DataChannelMessages.parseCapability(input.toByteArray())
+        assertEquals(32, capability.otherFields.size)
+        assertEquals(true, capability.canBeGroupOwner)
+        assertTrue(capability.toString().length < 256)
+    }
+
+    @Test
     fun capabilityStringIsParsed() {
         val cap = DataChannelMessages.parseCapability(capability)
         assertEquals(true, cap.canBeGroupOwner)
@@ -98,7 +109,7 @@ class WirelessMessagesTest {
         assertEquals(4, cap.unparsedFrom)
         assertContentEquals(bytes, cap.incompleteRaw)
         assertTrue(cap.canUse(2437))
-        assertTrue("第 4 字节起解不了，原文 ${bytes.toHex()}" in cap.toString())
+        assertTrue("第 4 字节起解不了，原文 ${bytes.size} 字节" in cap.toString())
     }
 
     @Test

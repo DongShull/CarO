@@ -48,6 +48,7 @@ internal class IncomingFileTransfer(
         val finished = HashSet<String>()
         var current: String? = null
         var remaining = 0L
+        var trailingDataNoted = false
     }
 
     private var capabilityAnnounced = false
@@ -63,10 +64,10 @@ internal class IncomingFileTransfer(
     private var offer: Offer? = null
 
     /**
-     * 接受请求后等手机的一次 106。两条 TCP 没有先后，106 可能晚于全部数据、甚至晚于请求结束才到，
-     * 所以这个标记不随请求结束清掉，只在收到 106 时消费。
+     * 每次接受请求都等手机的一次 106。两条 TCP 没有先后，106 可能晚于请求结束才到，
+     * 所以控制连接仍有效时，结束请求也保留未收到的通知数。
      */
-    private var expectStart = false
+    private var expectedStarts = 0
 
     val nextDeadlineMillis: Long?
         get() {
@@ -186,8 +187,15 @@ internal class IncomingFileTransfer(
                 controlBuffer.append(data, offset, length)
                 readControl(nowMillis, out)
             } else {
-                dataBuffer.append(data, offset, length)
-                readData(nowMillis, out)
+                val current = offer ?: throw MalformedMessageException("没有文件请求时收到数据")
+                when (current.stage) {
+                    Stage.OFFERED -> Unit // 接受前的数据不属于已授权的接收，直接丢弃。
+                    Stage.RECEIVING -> {
+                        dataBuffer.append(data, offset, length)
+                        readData(current, nowMillis, out)
+                    }
+                    Stage.COMPLETING -> if (length > 0) noteTrailingData(current, out)
+                }
             }
         } catch (e: MalformedMessageException) {
             channelError(e.message ?: "文件分享数据格式不对", out)
@@ -209,10 +217,15 @@ internal class IncomingFileTransfer(
             val content = (message["cmdContent"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             if (code == null || content == null) throw MalformedMessageException("文件控制消息缺少 cmdType 或 cmdContent")
             when (code.toInt()) {
-                CMD_OFFER -> onOffer(content, nowMillis, out)
+                CMD_OFFER -> {
+                    if (content.toByteArray(Charsets.UTF_8).size > MAX_MANIFEST_BYTES) {
+                        throw MalformedMessageException("文件清单过长")
+                    }
+                    onOffer(content, nowMillis, out)
+                }
                 CMD_PEER_STARTED -> {
-                    if (!expectStart) throw MalformedMessageException("文件分享开始通知来得不对")
-                    expectStart = false
+                    if (expectedStarts == 0) throw MalformedMessageException("文件分享开始通知来得不对")
+                    expectedStarts--
                     offer?.takeIf { it.stage == Stage.RECEIVING }?.lastActivity = nowMillis
                 }
                 CMD_PEER_TIMEOUT -> offer?.let { endOffer(DmsdpEvent.FileOfferEnded.Reason.PEER_TIMEOUT, out) }
@@ -227,7 +240,7 @@ internal class IncomingFileTransfer(
 
     private fun onOffer(content: String, nowMillis: Long, out: DmsdpSession.Outputs) {
         if (offer != null) throw MalformedMessageException("上一个文件请求还没结束")
-        val list = JsonCodec.parse(content, "文件清单") as? JsonArray ?: throw MalformedMessageException("文件清单不是数组")
+        val list = JsonCodec.parse(content, "文件清单", maxNodes = 4096) as? JsonArray ?: throw MalformedMessageException("文件清单不是数组")
         if (list.size !in 1..MAX_FILES) throw MalformedMessageException("文件清单要有 1～$MAX_FILES 个文件")
         val files = LinkedHashMap<String, Long>()
         val folded = HashSet<String>()
@@ -258,11 +271,7 @@ internal class IncomingFileTransfer(
 
     // ---------------- 文件数据 TCP ----------------
 
-    private fun readData(nowMillis: Long, out: DmsdpSession.Outputs) {
-        val current = offer
-        if (current == null || current.stage != Stage.RECEIVING) {
-            throw MalformedMessageException("用户接受之前或收齐之后又收到文件数据")
-        }
+    private fun readData(current: Offer, nowMillis: Long, out: DmsdpSession.Outputs) {
         while (dataBuffer.size > 0 || (current.current != null && current.remaining == 0L)) {
             var name = current.current
             if (name == null) {
@@ -294,12 +303,21 @@ internal class IncomingFileTransfer(
             current.current = null
             out.event(DmsdpEvent.FileFinished(current.id, name))
             if (current.finished.size == current.files.size) {
-                if (dataBuffer.size > 0) throw MalformedMessageException("清单里的文件都收齐了，后面还有多余数据")
                 current.stage = Stage.COMPLETING
                 out.event(DmsdpEvent.FileOfferReceived(current.id))
+                if (dataBuffer.size > 0) {
+                    dataBuffer.clear()
+                    noteTrailingData(current, out)
+                }
                 return
             }
         }
+    }
+
+    private fun noteTrailingData(current: Offer, out: DmsdpSession.Outputs) {
+        if (current.trailingDataNoted) return
+        current.trailingDataNoted = true
+        out.event(DmsdpEvent.FileShareNote(current.id, "清单里的文件都收齐了，已丢弃尾随数据"))
     }
 
     // ---------------- 用户操作 ----------------
@@ -309,7 +327,7 @@ internal class IncomingFileTransfer(
         sendControl(CMD_ACCEPT, out)
         current.stage = Stage.RECEIVING
         current.lastActivity = nowMillis
-        expectStart = true
+        expectedStarts++
     }
 
     fun reject(offerId: Long, insufficientSpace: Boolean, out: DmsdpSession.Outputs) {
@@ -372,6 +390,7 @@ internal class IncomingFileTransfer(
     private fun channelError(reason: String, out: DmsdpSession.Outputs) {
         val id = offer?.id
         offer = null
+        expectedStarts = 0
         controlBuffer.clear()
         dataBuffer.clear()
         if (controlLink != Link.NONE) {
@@ -414,7 +433,10 @@ internal class IncomingFileTransfer(
         private val KNOWN_COMMANDS = setOf("1", "2", "7", "8", "9")
 
         /** 本机限制（不是协议规定）：控制消息长度、单个文件名、清单文件数、总长度。 */
-        const val MAX_CONTROL_BYTES = 5_242_879L
+        // 清单最多 20 个文件，文件名最多 255 UTF-8 字节。32 KiB 容纳所有文件名按
+        // 每字节 6 字符转义的清单及字段，64 KiB 再为外层 JSON 字符串的转义留余量。
+        const val MAX_CONTROL_BYTES = 64 * 1024L
+        const val MAX_MANIFEST_BYTES = 32 * 1024
         const val MAX_NAME_BYTES = 255L
         const val MAX_FILES = 20
         const val MAX_TOTAL_BYTES = 10L * 1024 * 1024 * 1024

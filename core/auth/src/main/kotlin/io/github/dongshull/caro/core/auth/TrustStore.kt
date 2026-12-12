@@ -110,6 +110,9 @@ class TrustedPeer(
 interface TrustStore {
     fun findLocalIdentity(serviceId: ServiceId, authId: ByteArray): LocalIdentity?
 
+    /** 在同一个存储实例内原子地保留本机身份，供并发配对共享。 */
+    fun getOrCreateLocalIdentity(serviceId: ServiceId, authId: ByteArray, generate: () -> LocalIdentity): LocalIdentity
+
     fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer?
 
     /**
@@ -151,10 +154,20 @@ class TrustStoreSnapshot(identities: List<LocalIdentity>, peers: List<TrustedPee
 class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY) : TrustStore {
     private val identities = initial.identities.toMutableList()
     private val peers = initial.peers.toMutableList()
+    private val pendingIdentities = mutableListOf<LocalIdentity>()
 
     @Synchronized
     override fun findLocalIdentity(serviceId: ServiceId, authId: ByteArray): LocalIdentity? =
         identities.firstOrNull { it.matches(serviceId, authId) }
+
+    @Synchronized
+    override fun getOrCreateLocalIdentity(serviceId: ServiceId, authId: ByteArray, generate: () -> LocalIdentity): LocalIdentity =
+        findLocalIdentity(serviceId, authId)
+            ?: pendingIdentities.firstOrNull { it.matches(serviceId, authId) }
+            ?: generate().also {
+                require(it.matches(serviceId, authId)) { "生成的本机身份不匹配" }
+                pendingIdentities.add(it)
+            }
 
     @Synchronized
     override fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer? =
@@ -162,8 +175,10 @@ class InMemoryTrustStore(initial: TrustStoreSnapshot = TrustStoreSnapshot.EMPTY)
 
     @Synchronized
     override fun commitPairing(identity: LocalIdentity, peer: TrustedPeer) {
-        identities.removeAll { it.matches(identity.serviceId, identity.authId) }
-        identities.add(identity)
+        val existing = getOrCreateLocalIdentity(identity.serviceId, identity.authId) { identity }
+        if (!existing.publicKey.contentEquals(identity.publicKey)) throw IOException("本机长期身份已变化")
+        if (findLocalIdentity(identity.serviceId, identity.authId) == null) identities.add(identity)
+        pendingIdentities.removeAll { it.matches(identity.serviceId, identity.authId) }
         peers.removeAll { it.matches(peer.serviceId, peer.authId) }
         peers.add(peer)
     }

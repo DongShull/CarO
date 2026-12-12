@@ -1,5 +1,7 @@
 package io.github.dongshull.caro.core.session
 
+import io.github.dongshull.caro.core.dmsdp.audio.CarAudioFocus
+import io.github.dongshull.caro.core.auth.PinPairingBudget
 import io.github.dongshull.caro.core.hisight.AccessUnitSink
 import io.github.dongshull.caro.core.hisight.HiSightInput
 import io.github.dongshull.caro.core.nearby.NearbySession
@@ -185,6 +187,20 @@ class WirelessReceiverSessionTest {
     private val subchannelUuid = NearbySession.DEFAULT_SUBCHANNEL_UUID.toString()
 
     @Test
+    fun idlePairingCodeIsRefreshedWhenItExpires() {
+        val d = Driver()
+        d.start()
+        d.btListening(WirelessChannel.BLUETOOTH_CONTROL, 0)
+        val first = assertIs<WirelessEvent.PairingReady>(d.outputs.last())
+        val expiry = d.session.nextTickAtMillis!!
+        assertTrue(d.tick(expiry - 1).isEmpty())
+        d.tick(expiry)
+        val refreshed = assertIs<WirelessEvent.PairingReady>(d.outputs.last())
+        assertTrue(first.pinCode != refreshed.pinCode)
+        assertEquals(d.config.qrCode(refreshed.pinCode), refreshed.qrCode)
+    }
+
+    @Test
     fun handoffOrder() {
         val d = Driver()
         // 蓝牙：开监听 → 显示二维码 → 手机连上 → 控制握手 → 认证子通道 → 认证。这些步骤里都不开热点。
@@ -325,9 +341,9 @@ class WirelessReceiverSessionTest {
         val d = Driver()
         d.start()
         d.btListening(WirelessChannel.BLUETOOTH_CONTROL, 0)
-        // 一直没有手机：建网的计时也不会开始。
-        assertNull(d.session.nextTickAtMillis)
-        assertEquals(emptyList(), d.tick(d.now + 3_600_000))
+        // 一直没有手机：只有二维码刷新，没有建网动作。
+        assertEquals(d.now + PinPairingBudget.LIFETIME_MILLIS, d.session.nextTickAtMillis)
+        assertEquals(listOf("event PairingReady(内容不显示)"), d.tick(d.now + 3_600_000))
         // 停掉时也没有要拆的网络（还没连上的那条蓝牙连接照常发关闭，平台当空操作）。
         assertEquals(
             listOf("rfcomm-close BLUETOOTH_CONTROL", "rfcomm-close BLUETOOTH_CONTROL.listener", "event Ended(本机停止)"),
@@ -662,6 +678,24 @@ class WirelessReceiverSessionTest {
     }
 
     @Test
+    fun directAudioFocusFailureClosesWirelessSession() {
+        val d = Driver()
+        d.toWifiConnected()
+        d.data(SessionChannel.CONTROL, "dmsdp?")
+        d.listening(SessionChannel.DMSDP_SESSION, 40101)
+        d.accepted(SessionChannel.DMSDP_SESSION)
+        d.layers.wifi.dmsdp.audioFocusFailure = IllegalStateException("焦点发送失败")
+
+        val outputs = d.session.sendAudioFocus(CarAudioFocus.LOST_TRANSIENT)
+        d.record(outputs)
+        assertTrue(d.session.isEnded)
+        assertIs<WirelessEndReason.Wired>(d.ended())
+        assertTrue(outputs.any { it is WirelessAction.RfcommClose })
+        assertIs<WirelessAction.StopWifiNetwork>(outputs[outputs.lastIndex - 1])
+        assertTrue(outputs.none { it is WirelessOutput.Common && it.output is SessionEvent.Ended })
+    }
+
+    @Test
     fun wifiPhaseEndingEndsEverything() {
         val d = Driver()
         d.toWifiConnected()
@@ -726,7 +760,7 @@ class WirelessReceiverSessionTest {
         assertEquals("1", WirelessSynthetic.config(supportsUsb = false).authDeviceInfo()["CONNECT_ABILITY_KEY"])
         assertTrue(config.qrCode(WirelessSynthetic.PIN).endsWith("&pin=${WirelessSynthetic.PIN}&ability=6"))
         assertTrue(WirelessSynthetic.config(supportsUsb = false).qrCode("000000").endsWith("&ability=4"))
-        assertFalse(config.authConfig(WirelessSynthetic.PIN).usbConnection)
+        assertFalse(config.authConfig(WirelessSynthetic.PIN, PinPairingBudget(WirelessSynthetic.PIN)).usbConnection)
         val base = WirelessSynthetic.config()
         assertFailsWith<IllegalArgumentException> {
             WirelessReceiverConfig(Synthetic.IDENTITY, "02:00:00:00:00:00", base.display, base.trustStore)
@@ -1085,6 +1119,38 @@ class WirelessReceiverSessionTest {
     }
 
     @Test
+    fun secureRetryGetsFullConnectTimeout() {
+        for (withScan in listOf(false, true)) {
+            val d = Driver()
+            if (withScan) d.startWithDial() else d.startReconnect()
+            val timeout = d.config.timeouts.dialConnectMillis
+            d.now += timeout - 1
+            d.btConnectError(WirelessChannel.BLUETOOTH_CONTROL)
+            assertTrue(d.rfcommConnects.getValue(WirelessChannel.BLUETOOTH_CONTROL).secure)
+            assertEquals(d.now + timeout, d.session.nextTickAtMillis)
+            assertTrue(d.tick(d.now + 1).isEmpty())
+            d.tick(d.now + timeout)
+            assertEquals(!withScan, d.session.isEnded)
+        }
+    }
+
+    @Test
+    fun controlErrorWhileAwaitingAuthReplacesOldDeadline() {
+        val d = Driver()
+        d.startReconnect()
+        d.btConnected(WirelessChannel.BLUETOOTH_CONTROL)
+        d.btData(WirelessChannel.BLUETOOTH_CONTROL, "hs")
+        val oldDeadline = d.now + d.config.timeouts.reconnectAnswerMillis
+        d.now = oldDeadline - 1
+        d.btError(WirelessChannel.BLUETOOTH_CONTROL)
+        val retryDeadline = d.now + d.config.timeouts.dialConnectMillis
+        assertEquals(retryDeadline, d.session.nextTickAtMillis)
+        assertTrue(d.tick(oldDeadline).isEmpty())
+        d.tick(retryDeadline)
+        assertIs<WirelessEndReason.ReconnectFailed>(d.ended())
+    }
+
+    @Test
     fun reconnectTimesOutWhenBluetoothConnectHangs() {
         val d = Driver()
         d.startReconnect()
@@ -1106,7 +1172,7 @@ class WirelessReceiverSessionTest {
         assertEquals(deadline, d.session.nextTickAtMillis)
         assertEquals(listOf("rfcomm-close BLUETOOTH_CONTROL", "diag"), d.tick(deadline))
         assertTrue(d.outputs.none { it is WirelessEvent.Ended }, "拨号超时不应终止扫码等待")
-        assertNull(d.session.nextTickAtMillis)
+        assertEquals(d.now + PinPairingBudget.LIFETIME_MILLIS, d.session.nextTickAtMillis)
         assertEquals(
             listOf("event PhoneBluetoothConnected(地址不显示)", "rfcomm-write BLUETOOTH_CONTROL bt-connect-id"),
             d.btAccepted(WirelessChannel.BLUETOOTH_CONTROL),

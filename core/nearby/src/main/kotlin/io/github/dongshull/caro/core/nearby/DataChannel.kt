@@ -3,7 +3,6 @@ package io.github.dongshull.caro.core.nearby
 import io.github.dongshull.caro.core.common.ByteReader
 import io.github.dongshull.caro.core.common.ByteWriter
 import io.github.dongshull.caro.core.common.MalformedMessageException
-import io.github.dongshull.caro.core.common.toHex
 
 /**
  * 手机在数据通道协商请求（资源层命令 1）里报的 WiFi 能力。能力串是一串 `EA(tag) EA(值)`，没有长度字段：
@@ -66,9 +65,9 @@ class WifiCapability(
 
     override fun toString(): String {
         val head = "WifiCapability(组主=$canBeGroupOwner, 组成员=$canBeGroupClient, 2.4G=$supports2g, 5G=$supports5g, " +
-            "5G 信道=${channels5g}, 双频=$dualBand, 当前频率=$connectedFrequencyMhz, 其他 tag=$otherFields"
+            "5G 信道=${channels5g}, 双频=$dualBand, 当前频率=$connectedFrequencyMhz, 其他 tag 数=${otherFields.size}"
         val at = unparsedFrom ?: return "$head)"
-        return "$head，第 $at 字节起解不了，原文 ${raw?.toHex()})"
+        return "$head，第 $at 字节起解不了，原文 ${raw?.size} 字节)"
     }
 }
 
@@ -110,6 +109,7 @@ internal object DataChannelMessages {
     const val TAG_CHANNEL_BITMAP = 5
     const val TAG_DUAL_BAND = 6
     const val TAG_CONNECTED_FREQUENCY = 7
+    private const val MAX_OTHER_FIELDS = 32
 
     /** 信道位图最多读这么多字节（63 位），再长按格式错误处理。 */
     private const val MAX_BITMAP_BYTES = 9
@@ -131,6 +131,7 @@ internal object DataChannelMessages {
     fun parseCapability(bytes: ByteArray): WifiCapability {
         val r = ByteReader(bytes)
         val values = LinkedHashMap<Int, Long>()
+        var otherFields = 0
         var bitmap: Long? = null
         var stoppedAt: Int? = null
         while (r.remaining > 0) {
@@ -138,7 +139,14 @@ internal object DataChannelMessages {
             try {
                 val tag = r.ea()
                 val value = readBitmap(r)
-                if (tag == TAG_CHANNEL_BITMAP) bitmap = value else values[tag] = value
+                when {
+                    tag == TAG_CHANNEL_BITMAP -> bitmap = value
+                    tag in TAG_GROUP_OWNER..TAG_CONNECTED_FREQUENCY || tag in values -> values[tag] = value
+                    otherFields < MAX_OTHER_FIELDS -> {
+                        values[tag] = value
+                        otherFields++
+                    }
+                }
             } catch (e: MalformedMessageException) {
                 stoppedAt = start
                 break

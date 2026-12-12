@@ -67,7 +67,7 @@ internal class MicSession(
     private var current: Stream? = null
 
     /** 本机发出、还没收到应答的 OPTIONS 的 CSeq。 */
-    private val pendingOptions = HashSet<String>()
+    private var pendingOptionsCSeq: String? = null
 
     /** 当前这次调用的输出列表：深处的回调要往里放事件。 */
     private var out: DmsdpSession.Outputs? = null
@@ -75,7 +75,7 @@ internal class MicSession(
 
     /** 这条加密的文本消息归不归麦克风管：请求看 ServiceID，响应看 CSeq 是不是本机发出的 OPTIONS。 */
     fun accepts(message: DmsdpMessage): Boolean = if (message.isResponse) {
-        message.header(CSEQ)?.let { it in pendingOptions } == true
+        message.header(CSEQ)?.let { it == pendingOptionsCSeq } == true
     } else {
         message.header(SERVICE_ID) == DmsdpConfig.MIC_SERVICE_ID
     }
@@ -92,7 +92,7 @@ internal class MicSession(
             return@using
         }
         stream.serverPort = port
-        stream.state = State.LISTENING
+        stream.state = if (stream.connected) State.STREAMING else State.LISTENING
         sendText(setupReply(stream, port), out)
         emit(MicEvent.SetupAnswered(stream.parameters, port))
     }
@@ -109,8 +109,12 @@ internal class MicSession(
             note(null, "没有麦克风会话时手机连上了麦克风数据端口，忽略")
             return@using
         }
-        if (stream.state != State.LISTENING) note(stream.parameters, "手机在回 200 之前就连上了麦克风数据端口")
-        stream.state = State.STREAMING
+        if (stream.state == State.LISTENING) {
+            stream.state = State.STREAMING
+        } else if (stream.state != State.STREAMING) {
+            // 提前连上时，仍按原进度等待 SETUP 或监听端口。
+            note(stream.parameters, "手机在回 200 之前就连上了麦克风数据端口")
+        }
         stream.connected = true
         // 时间戳尽量落在手机的时钟上（与发送方的做法一致）；手机还没做时间同步时用本机时钟。
         val startUs = phoneClockUs(nowMillis) ?: (nowMillis * 1000)
@@ -179,7 +183,7 @@ internal class MicSession(
     /** 整个设备会话结束：当前的麦克风会话随之结束（资源由调用方统一关闭）。 */
     fun close(out: DmsdpSession.Outputs) = using(out) {
         current?.let { end(it, MicEndReason.SESSION_CLOSED) }
-        pendingOptions.clear()
+        pendingOptionsCSeq = null
     }
 
     // ---------------- 请求 ----------------
@@ -212,10 +216,11 @@ internal class MicSession(
             note(null, "手机要求非 simple 的麦克风流程（Simple=${simple?.take(8)}），没有实现，没有应答")
             return
         }
+        val parameters = parse(sessionId, message.header(PARA_AUDIO)) ?: return
         reply(sessionId, cseq)
         val active = current
         if (active != null && active.parameters.dataSessionId == sessionId) {
-            if (active.state == State.NEGOTIATING) {
+            if (active.state == State.NEGOTIATING && pendingOptionsCSeq == null) {
                 note(active.parameters, "手机重复触发同一个麦克风会话，已回 200，重发能力协商")
                 sendOptions(active)
             } else {
@@ -224,7 +229,6 @@ internal class MicSession(
             return
         }
         if (active != null) end(active, MicEndReason.REPLACED)
-        val parameters = parse(sessionId, message.header(PARA_AUDIO)) ?: return
         val stream = Stream(parameters)
         current = stream
         emit(MicEvent.Requested(parameters))
@@ -247,7 +251,7 @@ internal class MicSession(
         stream.setupCSeq = cseq
         stream.clientRtpPort = ports.first
         stream.clientRtcpPort = ports.second
-        pendingOptions.clear()
+        pendingOptionsCSeq = null
         when (stream.state) {
             State.NEGOTIATING -> {
                 stream.state = State.SETTING_UP
@@ -299,7 +303,8 @@ internal class MicSession(
 
     private fun onResponse(message: DmsdpMessage) {
         val cseq = message.header(CSEQ) ?: return
-        pendingOptions.remove(cseq)
+        if (cseq != pendingOptionsCSeq) return
+        pendingOptionsCSeq = null
         note(current?.parameters, "手机应答了麦克风能力协商：${message.startLine}；头部 ${describeHeaders(message.headers)}")
     }
 
@@ -308,7 +313,7 @@ internal class MicSession(
     private fun sendOptions(stream: Stream) {
         val target = out ?: return
         val cseq = nextCSeq()
-        pendingOptions += cseq.toString()
+        pendingOptionsCSeq = cseq.toString()
         sendText(optionsMessage(stream.parameters.dataSessionId, cseq, stream.parameters.codec), target)
     }
 
@@ -332,7 +337,7 @@ internal class MicSession(
 
     private fun end(stream: Stream, reason: MicEndReason) {
         if (current === stream) current = null
-        pendingOptions.clear()
+        pendingOptionsCSeq = null
         if (reason != MicEndReason.SESSION_CLOSED) out?.add(DmsdpAction.CloseMicTransport)
         out?.event(DmsdpEvent.MicSessionTornDown(stream.parameters.dataSessionId, reason.label))
         val summary = MicSummary(

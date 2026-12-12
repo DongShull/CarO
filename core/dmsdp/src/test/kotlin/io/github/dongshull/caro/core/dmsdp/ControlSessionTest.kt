@@ -159,6 +159,32 @@ class ControlSessionTest {
     }
 
     @Test
+    fun cryptoSelectionRejectsOversizedCSeqAsProtocolError() {
+        val session = DmsdpSession(Synthetic.config(), Synthetic.KEY, SequenceRandom())
+        session.onConnected(DmsdpChannel.CONTROL, 0)
+        val template = CRYPTO_SELECT.replace("CSeq: 1", "CSeq: ") + "\r\n"
+        val digits = "1".repeat(ControlFrames.MAX_PAYLOAD - template.length)
+        val request = phone.plainFrame(template.replace("CSeq: ", "CSeq: $digits"))
+        assertFailsWith<MalformedMessageException> { session.feed(DmsdpChannel.CONTROL, request) }
+    }
+
+    @Test
+    fun timeSyncIgnoresOversizedCSeqAndRepliesToNextRequestInSameBatch() {
+        val (session, _) = encryptedSession()
+        fun request(cseq: String) = phone.encryptedText(
+            "SET_PARAMETER * DMSDP/1.0\r\nCSeq: $cseq\r\nTimeServerPort: 1\r\nTimeUsHigh: 2\r\nTimeUsLow: 3\r\n\r\n",
+        )
+        val out = session.feed(DmsdpChannel.CONTROL, request("1".repeat(65_400)) + request("000000007"))
+        val ignored = assertIs<DmsdpEvent.UnhandledControlMessage>(out.events().first())
+        assertEquals(65_400, ignored.message.header("CSeq")?.length)
+        assertIs<DmsdpEvent.TimeSyncRequested>(out.events().last())
+        assertEquals(
+            "DMSDP/1.0 200 OK\r\nCSeq: 000000007\r\n\r\n",
+            String(phone.openControlFrame(out.sends(DmsdpChannel.CONTROL).single())),
+        )
+    }
+
+    @Test
     fun controlFramesSurviveSplitAndStickyDelivery() {
         val session = DmsdpSession(Synthetic.config(), Synthetic.KEY, SequenceRandom())
         session.onConnected(DmsdpChannel.CONTROL, 0)

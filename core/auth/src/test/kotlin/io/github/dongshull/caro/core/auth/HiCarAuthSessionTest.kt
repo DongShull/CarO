@@ -30,8 +30,10 @@ class HiCarAuthSessionTest {
         seed: String,
         pin: String? = Synthetic.PIN,
         info: (PhoneHandshake) -> Map<String, String> = { carInfo },
+        armed: Boolean = true,
+        budget: PinPairingBudget = PinPairingBudget(pin),
     ) = HiCarAuthSession(
-        HiCarAuthConfig(Synthetic.SERVICE, Synthetic.CAR_ID, env["version"]!!.jsonPrimitive.content, pin),
+        HiCarAuthConfig(Synthetic.SERVICE, Synthetic.CAR_ID, env["version"]!!.jsonPrimitive.content, pin, usbPairingArmed = armed, pinBudget = budget),
         KotlinAccessoryAuthenticator.factory(store, SequenceRandom(seed)),
         SecureRandom(),
         info,
@@ -88,6 +90,15 @@ class HiCarAuthSessionTest {
     }
 
     @Test
+    fun pinPairingRejectsStsEvenForTrustedPhone() {
+        val s = session(pairedStore(), Vectors.string(Vectors.scenario("sts"), "carSeed"))
+        s.feed(bytes(handshake(true)))
+        val actions = s.feed(bytes(phoneEnvelope(3, Vectors.phoneMessages("sts").first())))
+        val failure = assertIs<HiCarAuthAction.Failed>(actions.last()).failure
+        assertEquals(HcError.SERVICE_CONFIRM_ERROR, assertIs<AuthFailure.Local>(failure).error)
+    }
+
+    @Test
     fun trustedReconnectThroughEnvelopes() {
         val store = pairedStore()
         val s = session(store, Vectors.string(Vectors.scenario("sts"), "carSeed"), pin = null)
@@ -105,6 +116,46 @@ class HiCarAuthSessionTest {
         }
         assertEquals(Vectors.strings(env["wrapped"]!!.jsonObject["sts"]), sent)
         assertEquals(Vectors.string(Vectors.scenario("sts"), "sessionKey"), assertIs<HiCarAuthAction.Succeeded>(last).sessionKey.toHex())
+    }
+
+    @Test
+    fun usbOnlyDisclosesPinWhenArmed() {
+        val seed = Vectors.string(Vectors.scenario("pair"), "carSeed")
+        val unarmed = session(InMemoryTrustStore(), seed, armed = false)
+        assertTrue("pin_code" !in unarmed.feed(bytes(handshake(true))).sentText().single())
+        val armed = session(InMemoryTrustStore(), seed)
+        assertTrue("pin_code" in armed.feed(bytes(handshake(true))).sentText().single())
+    }
+
+    @Test
+    fun wrongPinBudgetIsSharedAcrossConnections() {
+        var invalidated = 0
+        val budget = PinPairingBudget(Synthetic.PIN, { 0 }) { invalidated++ }
+        val seed = Vectors.string(Vectors.scenario("wrongPin"), "carSeed")
+        repeat(5) { index ->
+            val s = session(InMemoryTrustStore(), seed, budget = budget)
+            assertIs<HiCarAuthAction.HandshakeAnswered>(s.feed(bytes(handshake(true))).last())
+            val failure = Vectors.phoneMessages("wrongPin").flatMap { s.feed(bytes(phoneEnvelope(3, it))) }
+                .filterIsInstance<HiCarAuthAction.Failed>().single().failure
+            if (index < 4) assertEquals(HcError.VERIFY_PROOF_FAILED, assertIs<AuthFailure.Local>(failure).error)
+            else assertEquals(AuthFailure.PairingPinUnavailable, failure)
+        }
+        val next = session(InMemoryTrustStore(), seed, budget = budget)
+        assertEquals(AuthFailure.PairingPinUnavailable, assertIs<HiCarAuthAction.Failed>(next.feed(bytes(handshake(true))).last()).failure)
+        assertEquals(1, invalidated)
+    }
+
+    @Test
+    fun expiredPinCannotConfirmAStartedPairing() {
+        var now = 0L
+        val budget = PinPairingBudget(Synthetic.PIN, { now })
+        val s = session(InMemoryTrustStore(), Vectors.string(Vectors.scenario("pair"), "carSeed"), budget = budget)
+        s.feed(bytes(handshake(true)))
+        val (start, confirm) = Vectors.phoneMessages("pair")
+        s.feed(bytes(phoneEnvelope(3, start)))
+        now = 300_000
+        val actions = s.feed(bytes(phoneEnvelope(3, confirm)))
+        assertEquals(AuthFailure.PairingPinUnavailable, assertIs<HiCarAuthAction.Failed>(actions.single()).failure)
     }
 
     @Test
@@ -197,10 +248,11 @@ class HiCarAuthSessionTest {
     fun handshakeRepeatedBeforeAuthDataIsAnsweredAgain() {
         val store = InMemoryTrustStore()
         val seed = Vectors.string(Vectors.scenario("pair"), "carSeed")
-        // 每个认证器都从同一个种子取随机数（重发握手会新建认证器），向量才对得上。
+        // 重发握手的新认证器复用第一轮保留的身份，随机源继续取向量中的后续字节。
+        val random = SequenceRandom(seed)
         val s = HiCarAuthSession(
-            HiCarAuthConfig(Synthetic.SERVICE, Synthetic.CAR_ID, env["version"]!!.jsonPrimitive.content, Synthetic.PIN),
-            AccessoryAuthenticatorFactory { config -> KotlinAccessoryAuthenticator.factory(store, SequenceRandom(seed)).create(config) },
+            HiCarAuthConfig(Synthetic.SERVICE, Synthetic.CAR_ID, env["version"]!!.jsonPrimitive.content, Synthetic.PIN, usbPairingArmed = true),
+            KotlinAccessoryAuthenticator.factory(store, random),
             SecureRandom(),
         ) { carInfo }
         val first = s.feed(bytes(handshake(true)))

@@ -14,15 +14,55 @@ import kotlinx.serialization.json.JsonObject
  * 用 kotlinx.serialization 的默认 [Json] 实例，线程安全。
  */
 object JsonCodec {
+    private const val MAX_DEPTH = 64
+    private const val MAX_CONTROL_NODES = 1024
     /**
      * 解析一段 JSON 文本（对象、数组、标量都可以）。
      *
-     * @throws MalformedMessageException 不是合法 JSON，信息为「`what` 不是合法 JSON」。
+     * @throws MalformedMessageException 不是合法 JSON，或超出嵌套深度、节点数限制。
      */
-    fun parse(text: String, what: String): JsonElement = try {
-        Json.parseToJsonElement(text)
-    } catch (e: Exception) {
-        throw MalformedMessageException("$what 不是合法 JSON")
+    fun parse(text: String, what: String, maxNodes: Int = MAX_CONTROL_NODES): JsonElement {
+        checkStructure(text, what, maxNodes)
+        return try {
+            Json.parseToJsonElement(text)
+        } catch (e: Exception) {
+            throw MalformedMessageException("$what 不是合法 JSON")
+        }
+    }
+
+    private fun checkStructure(text: String, what: String, maxNodes: Int) {
+        var depth = 0
+        var nodes = 0
+        var inString = false
+        var escaped = false
+        var expectingNode = true
+        for (char in text) {
+            if (inString) {
+                if (escaped) escaped = false
+                else if (char == '\\') escaped = true
+                else if (char == '"') inString = false
+                continue
+            }
+            when (char) {
+                ' ', '\t', '\r', '\n' -> continue
+                '}', ']' -> {
+                    if (--depth < 0) throw MalformedMessageException("$what 不是合法 JSON")
+                    expectingNode = false
+                }
+                ',' -> expectingNode = true
+                else -> {
+                    // 对象成员从键名开始计数，冒号后的值不重复计数。
+                    if (expectingNode && ++nodes > maxNodes) {
+                        throw MalformedMessageException("$what 的 JSON 节点数超过 $maxNodes")
+                    }
+                    expectingNode = char == '{' || char == '['
+                    if (expectingNode && ++depth > MAX_DEPTH) {
+                        throw MalformedMessageException("$what 的 JSON 嵌套深度超过 $MAX_DEPTH")
+                    }
+                    if (char == '"') inString = true
+                }
+            }
+        }
     }
 
     /**

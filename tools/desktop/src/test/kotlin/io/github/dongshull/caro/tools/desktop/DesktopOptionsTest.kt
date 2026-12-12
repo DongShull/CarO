@@ -13,6 +13,13 @@ class DesktopOptionsTest {
     )
 
     @Test
+    fun usbPairingRequiresExplicitOptIn() {
+        assertEquals(false, DesktopOptions.parse(required).usbPairingArmed)
+        assertEquals(true, DesktopOptions.parse(required + arrayOf("--usb-pairing", "on")).usbPairingArmed)
+        assertFailsWith<UsageException> { DesktopOptions.parse(required + arrayOf("--usb-pairing", "maybe")) }
+    }
+
+    @Test
     fun requiredOnlyUsesDefaults() {
         val o = DesktopOptions.parse(required)
         assertEquals(Paths.get("/tmp/id.json"), o.identity)

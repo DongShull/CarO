@@ -6,6 +6,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
+import java.net.SocketTimeoutException
+import java.util.concurrent.TimeUnit
 import java.security.KeyPair
 import java.security.interfaces.RSAPrivateKey
 import java.security.interfaces.RSAPublicKey
@@ -43,12 +45,13 @@ class AdbClient(
     private var nextLocalId = 1
 
     fun connect(mayAsk: Boolean): Access {
+        val deadline = deadlineAfter(if (mayAsk) 60 else 8)
         var signed = false
         var offered = false
         return try {
             send(AdbMessage(AdbMessage.CNXN, AdbMessage.VERSION, AdbMessage.MAX_PAYLOAD, "host::\u0000".toByteArray()))
-            while (true) {
-                val m = read()
+            for (i in 0 until MAX_CONNECT_MESSAGES) {
+                val m = read(deadline)
                 when (m.command) {
                     AdbMessage.CNXN -> return Access.READY
                     AdbMessage.STLS -> return Access.TLS_ONLY
@@ -57,12 +60,12 @@ class AdbClient(
                         when {
                             !signed -> {
                                 signed = true
-                                val signature = AdbAuth.sign(m.payload, keys.private as RSAPrivateKey)
+                                val signature = AdbAuth.sign(m.payload, keys.private as? RSAPrivateKey ?: return Access.FAILED)
                                 send(AdbMessage(AdbMessage.AUTH, AdbMessage.AUTH_SIGNATURE, 0, signature))
                             }
                             mayAsk && !offered -> {
                                 offered = true
-                                val key = AdbAuth.publicKey(keys.public as RSAPublicKey, comment)
+                                val key = AdbAuth.publicKey(keys.public as? RSAPublicKey ?: return Access.FAILED, comment)
                                 send(AdbMessage(AdbMessage.AUTH, AdbMessage.AUTH_RSAPUBLICKEY, 0, key))
                             }
                             else -> return Access.NOT_APPROVED
@@ -71,7 +74,6 @@ class AdbClient(
                     else -> Unit
                 }
             }
-            @Suppress("UNREACHABLE_CODE")
             Access.FAILED
         } catch (e: InterruptedIOException) {
             // 读超时：已经请求了授权就是车主没点允许；签名后车机不回也按没授权算。
@@ -90,17 +92,19 @@ class AdbClient(
      * 抛 [IOException]。只能在 [connect] 返回 [Access.READY] 之后调用。
      */
     fun shell(command: String): String {
+        val deadline = deadlineAfter(20)
         val local = nextLocalId++
         var remote = 0
         val out = java.io.ByteArrayOutputStream()
         send(AdbMessage(AdbMessage.OPEN, local, 0, "shell:$command\u0000".toByteArray(Charsets.UTF_8)))
-        while (true) {
-            val m = read()
+        for (i in 0 until MAX_SHELL_MESSAGES) {
+            val m = read(deadline)
             if (m.arg1 != local) continue
             when (m.command) {
                 AdbMessage.OKAY -> if (remote == 0) remote = m.arg0
                 AdbMessage.WRTE -> {
                     if (remote == 0) remote = m.arg0
+                    if (m.payload.size > MAX_SHELL_OUTPUT - out.size()) throw IOException("ADB shell 输出超过 4 MiB")
                     out.write(m.payload)
                     send(AdbMessage(AdbMessage.OKAY, local, remote))
                 }
@@ -111,6 +115,7 @@ class AdbClient(
                 else -> Unit
             }
         }
+        throw IOException("ADB shell 消息数超限")
     }
 
     private fun send(message: AdbMessage) {
@@ -118,21 +123,36 @@ class AdbClient(
         output.flush()
     }
 
-    private fun read(): AdbMessage {
-        val head = readFully(AdbMessage.HEADER)
+    private fun read(deadline: Long): AdbMessage {
+        val head = readFully(AdbMessage.HEADER, deadline)
         val h = AdbMessage.parseHeader(head)
-        val payload = if (h.length == 0) ByteArray(0) else readFully(h.length)
+        val payload = if (h.length == 0) ByteArray(0) else readFully(h.length, deadline)
+        if (AdbMessage.checksum(payload) != h.checksum) throw MalformedMessageException("ADB 载荷校验和不匹配")
         return AdbMessage(h.command, h.arg0, h.arg1, payload)
     }
 
-    private fun readFully(n: Int): ByteArray {
+    private fun readFully(n: Int, deadline: Long): ByteArray {
         val buf = ByteArray(n)
         var got = 0
         while (got < n) {
+            checkDeadline(deadline)
             val r = input.read(buf, got, n - got)
             if (r < 0) throw EOFException("ADB 连接被对端关闭")
             got += r
         }
+        checkDeadline(deadline)
         return buf
+    }
+
+    private fun checkDeadline(deadline: Long) {
+        if (System.nanoTime() - deadline >= 0) throw SocketTimeoutException("ADB 操作超时")
+    }
+
+    private companion object {
+        const val MAX_CONNECT_MESSAGES = 64
+        const val MAX_SHELL_MESSAGES = 8192
+        const val MAX_SHELL_OUTPUT = 4 * 1024 * 1024
+
+        fun deadlineAfter(seconds: Long): Long = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
     }
 }

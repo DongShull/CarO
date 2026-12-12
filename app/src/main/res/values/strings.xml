@@ -98,6 +98,7 @@
     <string name="end_wired_error">意外错误</string>
     <string name="end_session_handshake_timeout">手机没有按时完成握手</string>
     <string name="end_session_auth_closed">配对没有完成：手机断开了认证（在手机上取消了，或者连接码输错了）</string>
+    <string name="end_pairing_pin_unavailable">配对码已失效，请重新开始配对以获取新码。</string>
     <string name="end_session_not_trusted">手机要求免码回连，但车机上没有它的配对记录。请在手机上删除这台车机，再重新连接配对。</string>
     <string name="end_session_auth_failed">认证失败（%1$s）</string>
     <string name="end_session_keepalive">手机没有响应（保活超时）</string>

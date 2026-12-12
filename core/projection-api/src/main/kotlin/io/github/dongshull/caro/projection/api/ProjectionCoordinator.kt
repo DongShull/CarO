@@ -23,6 +23,8 @@ class ProjectionCoordinator {
     }
 
     private val lock = Any()
+    // 后端方法可同步回调监听器，预留期间不持锁调用它们。
+    private var transitioning: ProjectionProtocol? = null
     private val backends = LinkedHashMap<String, ProjectionBackend>()
     private val backendListeners = LinkedHashMap<String, (ProjectionBackendState) -> Unit>()
     private val hostListeners = LinkedHashSet<() -> Unit>()
@@ -40,16 +42,22 @@ class ProjectionCoordinator {
         notifyHostListeners()
     }
 
-    /** 注销并停止某个协议后端（用于运行时卸载或测试切割）。返回是否确实移除了该协议。 */
+    /** 注销并停止某个协议后端（用于运行时卸载或测试切割）。有切换或停止操作在进行时返回 false。 */
     fun unregister(protocolId: String): Boolean {
         val removed: ProjectionBackend
         val stateListener: ((ProjectionBackendState) -> Unit)?
         synchronized(lock) {
+            if (transitioning != null) return false
             removed = backends.remove(protocolId) ?: return false
+            transitioning = removed.protocol
             stateListener = backendListeners.remove(protocolId)
         }
-        if (stateListener != null) removed.removeStateListener(stateListener)
-        if (removed.state.isActive) removed.stop()
+        try {
+            if (stateListener != null) removed.removeStateListener(stateListener)
+            if (removed.state.isActive) removed.stop()
+        } finally {
+            synchronized(lock) { transitioning = null }
+        }
         notifyHostListeners()
         return true
     }
@@ -95,6 +103,8 @@ class ProjectionCoordinator {
         synchronized(lock) {
             target = backends[protocolId] ?: return ActivateResult.NotFound(protocolId)
             if (!target.enabled) return ActivateResult.Disabled(target.protocol)
+            transitioning?.let { return ActivateResult.Busy(it) }
+            if (target.state.isActive) return ActivateResult.Started
             val others = backends.values.filter { it.protocol.id != protocolId && it.state.isActive }
             if (!forceSwitch) {
                 // 另一协议正在连接或投屏时严禁自动打断，必须等待对方停止或用户显式强制切换。
@@ -104,18 +114,32 @@ class ProjectionCoordinator {
                 if (busy != null) return ActivateResult.Busy(busy.protocol)
             }
             toStop = others
+            transitioning = target.protocol
         }
-        for (other in toStop) {
-            if (forceSwitch) other.stop() else other.yieldToOtherProtocol()
+        try {
+            for (other in toStop) {
+                if (forceSwitch) other.stop() else other.yieldToOtherProtocol()
+            }
+            target.start()
+            return ActivateResult.Started
+        } finally {
+            synchronized(lock) { transitioning = null }
         }
-        target.start()
-        return ActivateResult.Started
     }
 
-    /** 停止全部处于活动状态的协议。 */
+    /** 停止全部处于活动状态的协议。有切换或停止操作在进行时跳过。 */
     fun stopAll() {
-        val active = synchronized(lock) { backends.values.filter { it.state.isActive } }
-        for (backend in active) backend.stop()
+        val active = synchronized(lock) {
+            if (transitioning != null) return
+            val snapshot = backends.values.filter { it.state.isActive }
+            transitioning = snapshot.firstOrNull()?.protocol ?: return
+            snapshot
+        }
+        try {
+            for (backend in active) backend.stop()
+        } finally {
+            synchronized(lock) { transitioning = null }
+        }
     }
 
     fun addListener(listener: () -> Unit) {

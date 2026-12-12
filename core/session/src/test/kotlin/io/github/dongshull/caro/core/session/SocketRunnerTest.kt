@@ -148,6 +148,39 @@ class SocketRunnerTest {
     }
 
     @Test
+    fun closesBlockedWriterWithoutEndingSession() {
+        ServerSocket().use { phone ->
+            phone.receiveBufferSize = 1024
+            phone.bind(InetSocketAddress("127.0.0.1", 0))
+            val session = ScriptedSession()
+            val connected = Box<Unit>()
+            session.onStart = { listOf(SessionAction.Connect(1, SessionChannel.AUDIO, "127.0.0.1", phone.localPort)) }
+            session.onConnect = { id ->
+                connected.set(Unit)
+                listOf(SessionAction.Write(id, ByteArray(16 * 1024 * 1024)), SessionAction.Close(id))
+            }
+            val runner = runner(session, SocketRunner.Options(threadName = prefix, stopGraceMillis = 250))
+            phone.soTimeout = 5000
+            phone.accept().use {
+                connected.get()
+                val processed = Box<Unit>()
+                runner.submit {
+                    processed.set(Unit)
+                    emptyList()
+                }
+                processed.get()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (Thread.getAllStackTraces().keys.any { t -> t.name == "$prefix-audio-1" }) {
+                    assertTrue(System.nanoTime() < deadline, "发送和接收线程应在宽限期后退出")
+                    Thread.sleep(10)
+                }
+                assertTrue(!runner.isTerminated)
+                assertNull(runner.failure)
+            }
+        }
+    }
+
+    @Test
     fun connectsWritesAndClosesOnLocalStop() {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { phone ->
             val session = ScriptedSession()

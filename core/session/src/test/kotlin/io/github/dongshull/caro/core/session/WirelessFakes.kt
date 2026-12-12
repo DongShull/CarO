@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.core.session
 
+import io.github.dongshull.caro.core.auth.PinPairingBudget
 import io.github.dongshull.caro.core.nearby.WifiMode
 import io.github.dongshull.caro.core.auth.InMemoryTrustStore
 import io.github.dongshull.caro.core.nearby.DataChannelRefusal
@@ -177,7 +178,7 @@ internal class FakeWirelessLayers : WirelessLayers {
         return bluetooth
     }
 
-    override fun auth(pinCode: String): AuthLayer {
+    override fun auth(pinCode: String, pinBudget: PinPairingBudget): AuthLayer {
         calls += "auth.create"
         authPin = pinCode
         return auth

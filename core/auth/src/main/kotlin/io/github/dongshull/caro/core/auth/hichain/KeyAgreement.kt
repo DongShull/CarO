@@ -41,23 +41,17 @@ internal enum class ProtocolState { UNINIT, INIT, START_REQUEST, START_RESPONSE,
 internal class ProtocolBase {
     var state = ProtocolState.INIT
         private set
-    var lastState = ProtocolState.INIT
-        private set
-
     fun setState(next: ProtocolState) {
         if (state == ProtocolState.TIMEOUT || state == ProtocolState.ERROR || state == ProtocolState.FINISH) return
         if (next.ordinal < state.ordinal) return
-        if (state != next) {
-            lastState = state
-            state = next
-        }
+        state = next
     }
 
-    /** 服务端能否处理「开始」请求：首次，或已应答过一次（对端重发）。 */
-    fun canSendStartResponse() = state == ProtocolState.INIT || lastState == ProtocolState.INIT
+    /** 服务端能否处理「开始」请求：首次；重发只能走缓存。 */
+    fun canSendStartResponse() = state == ProtocolState.INIT
 
     /** 服务端能否处理「结束」请求：已应答过开始请求。 */
-    fun canSendEndResponse() = state == ProtocolState.START_RESPONSE || lastState == ProtocolState.START_RESPONSE
+    fun canSendEndResponse() = state == ProtocolState.START_RESPONSE
 }
 
 internal object KeyAgreementConst {
@@ -130,23 +124,26 @@ internal class PakeServer(
     var serviceKey = ByteArray(0)
         private set
 
+    private var cachedStartResponse: String? = null
+    private var confirmedRequest: PakeEndRequest? = null
+    private var cachedEndResponse: String? = null
+
     fun startResponse(request: PakeStartRequest): String {
-        if (!base.canSendStartResponse()) throw HcFailure(HcError.PROTOCOL_STATE_ERROR)
         if (!KeyAgreementVersion.isPeerSupported(request.current, request.minimum)) {
             base.setState(ProtocolState.ERROR)
             throw HcFailure(HcError.VERSION_UNSUPPORT)
         }
-        // 只在首次生成 salt、挑战和私有指数；对端重发请求时沿用，回出同一条应答。
-        if (base.state == ProtocolState.INIT) {
-            salt = random.draw(KeyAgreementConst.SALT_LENGTH)
-            selfChallenge = random.draw(KeyAgreementConst.CHALLENGE_LENGTH)
-            esk = random.draw(KeyAgreementConst.PAKE_ESK_LENGTH)
-        }
+        cachedStartResponse?.let { return it }
+        if (!base.canSendStartResponse()) throw HcFailure(HcError.PROTOCOL_STATE_ERROR)
+        salt = random.draw(KeyAgreementConst.SALT_LENGTH)
+        selfChallenge = random.draw(KeyAgreementConst.CHALLENGE_LENGTH)
+        esk = random.draw(KeyAgreementConst.PAKE_ESK_LENGTH)
         val secret = Hkdf.sha256(pin, salt, KeyAgreementConst.SPEKE_BASE_INFO, KeyAgreementConst.HKDF_SECRET_LENGTH)
         val epk = Modp.modPowTwiceExponent(secret, esk, KeyAgreementConst.PRIME_LENGTH)
         Arrays.fill(secret, 0)
         val text = HiChainBuild.pakeResponse(selfChallenge, salt, epk)
         base.setState(ProtocolState.START_RESPONSE)
+        cachedStartResponse = text
         return text
     }
 
@@ -175,7 +172,16 @@ internal class PakeServer(
         serviceKey = Hkdf.sha256(sessionKey, salt, KeyAgreementConst.RETURN_KEY_INFO, keyLength)
         val proof = HmacSha256.mac(hmacKey, selfChallenge.padded16() + peerChallenge.padded16())
         base.setState(ProtocolState.FINISH)
-        return HiChainBuild.pakeServerConfirm(proof)
+        confirmedRequest = request
+        return HiChainBuild.pakeServerConfirm(proof).also { cachedEndResponse = it }
+    }
+
+    fun replayEndResponse(request: PakeEndRequest): String? {
+        val confirmed = confirmedRequest ?: return null
+        return cachedEndResponse?.takeIf {
+            confirmed.challenge.contentEquals(request.challenge) && confirmed.epk.contentEquals(request.epk) &&
+                MessageDigest.isEqual(confirmed.kcf, request.kcf)
+        }
     }
 
     fun wipe() {

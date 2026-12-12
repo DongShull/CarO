@@ -1,5 +1,8 @@
 package io.github.dongshull.caro.projection.api
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -12,6 +15,7 @@ class ProjectionCoordinatorTest {
 
     private class FakeBackend(
         override val protocol: ProjectionProtocol,
+        private val beforeStart: () -> Unit = {},
     ) : ProjectionBackend {
         private val listeners = LinkedHashSet<(ProjectionBackendState) -> Unit>()
         var startCount = 0
@@ -42,6 +46,7 @@ class ProjectionCoordinatorTest {
         }
 
         override fun start() {
+            beforeStart()
             startCount++
             emitPhase(ProjectionPhase.WAITING)
         }
@@ -71,6 +76,38 @@ class ProjectionCoordinatorTest {
         transports = setOf(ProjectionTransport.WIRELESS),
         builtIn = false,
     )
+
+    @Test
+    fun reservesActivationUntilStartReturns() {
+        val coordinator = ProjectionCoordinator()
+        val starting = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val hiCar = FakeBackend(hiCarProtocol()) {
+            starting.countDown()
+            check(resume.await(5, TimeUnit.SECONDS))
+        }
+        val carPlay = FakeBackend(extProtocol("carplay", "苹果 CarPlay"))
+        coordinator.register(hiCar)
+        coordinator.register(carPlay)
+
+        val activation = thread { coordinator.activate("hicar") }
+        try {
+            assertTrue(starting.await(5, TimeUnit.SECONDS))
+            assertEquals(ProjectionCoordinator.ActivateResult.Busy(hiCar.protocol), coordinator.activate("carplay", true))
+            assertFalse(coordinator.unregister("hicar"))
+            coordinator.stopAll()
+        } finally {
+            resume.countDown()
+            activation.join(5000)
+        }
+
+        assertEquals(0, carPlay.startCount)
+        hiCar.emitPhase(ProjectionPhase.PROJECTING)
+        assertEquals(ProjectionCoordinator.ActivateResult.Started, coordinator.activate("hicar"))
+        assertEquals(1, hiCar.startCount)
+        coordinator.stopAll()
+        assertEquals(1, hiCar.stopCount)
+    }
 
     @Test
     fun registersCoreAndExtensionsAndSeparatesExtensionList() {

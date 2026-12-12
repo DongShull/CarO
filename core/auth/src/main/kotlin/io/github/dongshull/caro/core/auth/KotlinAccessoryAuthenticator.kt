@@ -56,7 +56,7 @@ import java.security.SecureRandom
  * [HcError.SAVE_LTPK_FAILED] 处理。失败的会话不改动存储。非线程安全：同一实例只能在一个线程里喂消息。
  */
 class KotlinAccessoryAuthenticator(
-    config: AccessoryAuthConfig,
+    private val config: AccessoryAuthConfig,
     private val trustStore: TrustStore,
     private val random: SecureRandom,
 ) : AccessoryAuthenticator {
@@ -66,11 +66,11 @@ class KotlinAccessoryAuthenticator(
     private val peerId = config.peerAuthId.toByteArray(Charsets.US_ASCII)
     private val pin: ByteArray? = config.pin
     private val identity: LocalIdentity
-    private val initialPeer: TrustedPeer?
     override val peerTrusted: Boolean
 
     private var state = State.INIT
     private var lastState = State.INIT
+    private var messages = 0
     private var operationCode = HcOperation.NO_OPERATION
     private var pake: PakeServer? = null
     private var sts: StsServer? = null
@@ -81,15 +81,19 @@ class KotlinAccessoryAuthenticator(
         private set
 
     init {
-        identity = trustStore.findLocalIdentity(serviceId, selfId)
-            ?: LocalIdentity(serviceId, selfId, random.draw(Ed25519Keys.KEY_LENGTH))
-        initialPeer = trustStore.findPeer(serviceId, peerId)
-        peerTrusted = initialPeer != null
+        identity = trustStore.getOrCreateLocalIdentity(serviceId, selfId) {
+            LocalIdentity(serviceId, selfId, random.draw(Ed25519Keys.KEY_LENGTH))
+        }
+        peerTrusted = trustStore.findPeer(serviceId, peerId) != null
     }
 
     @Throws(MalformedMessageException::class)
     override fun onMessage(message: String): List<AccessoryAction> {
         if (isFinished) return emptyList()
+        if (++messages > MAX_MESSAGES) {
+            finish()
+            return listOf(AccessoryAction.Failed(AuthFailure.Local(HcError.PROTOCOL_STATE_ERROR)))
+        }
         val root: JsonObject
         val code: Int
         try {
@@ -118,6 +122,9 @@ class KotlinAccessoryAuthenticator(
         try {
             // 认证库按不区分大小写的字段名重新读 message（与入口处的区分大小写检查各自独立）。
             val code = root.field("message").numberAsInt() ?: -1
+            if (state == State.OPERATION && code == HiChainCode.PAKE_CLIENT_CONFIRM) {
+                return replayPakeConfirmation(root)
+            }
             val parsed = deserialize(code, root)
             receivedCode = code
             val nav = navigate(code)
@@ -141,6 +148,17 @@ class KotlinAccessoryAuthenticator(
         actions += AccessoryAction.Send(reply!!)
         setResult(receivedCode, actions)
         return actions
+    }
+
+    /** 原样补发已确认的应答；改过的载荷不能影响等待交换的配对。 */
+    private fun replayPakeConfirmation(root: JsonObject): List<AccessoryAction> {
+        val parsed = try {
+            deserialize(HiChainCode.PAKE_CLIENT_CONFIRM, root) as Parsed.PakeEnd
+        } catch (failure: HcFailure) {
+            return emptyList()
+        }
+        val response = pake?.replayEndResponse(parsed.request) ?: return emptyList()
+        return listOf(AccessoryAction.Send(response), AccessoryAction.Progress(HcResult.KEY_AGREEMENT_END))
     }
 
     // ---------------------------------------------------------------- 解析与分发
@@ -232,8 +250,8 @@ class KotlinAccessoryAuthenticator(
 
     /** 放行规则（见类说明）。 */
     private fun confirm(op: Int): Boolean = when (op) {
-        HcOperation.BIND -> pin != null
-        HcOperation.AUTHENTICATE -> peerTrusted
+        HcOperation.BIND -> config.allowBind && pin != null
+        HcOperation.AUTHENTICATE -> config.allowAuthenticate && trustStore.findPeer(serviceId, peerId) != null
         else -> false
     }
 
@@ -260,7 +278,7 @@ class KotlinAccessoryAuthenticator(
                 if (sts == null) {
                     if (pake != null || pakeClientBuilt) throw HcFailure(HcError.REPEATED_REFERENCE)
                     sts = StsServer(selfId, peerId, SESSION_KEY_LENGTH, identity, random) {
-                        (initialPeer ?: trustStore.findPeer(serviceId, peerId))?.publicKey
+                        trustStore.findPeer(serviceId, peerId)?.publicKey
                     }
                 }
             } else {
@@ -273,7 +291,14 @@ class KotlinAccessoryAuthenticator(
 
     private fun process(parsed: Parsed): String = when (parsed) {
         is Parsed.PakeStart -> pake!!.startResponse(parsed.request)
-        is Parsed.PakeEnd -> pake!!.endResponse(parsed.request).also { sessionKey = pake!!.serviceKey.copyOf() }
+        is Parsed.PakeEnd -> {
+            val server = pake!!
+            val budget = config.pinBudget
+            val response = if (budget == null) server.endResponse(parsed.request)
+                else budget.verify { server.endResponse(parsed.request) }
+            sessionKey = server.serviceKey.copyOf()
+            response
+        }
         is Parsed.Exchange -> exchange(parsed.request)
         is Parsed.StsStart -> sts!!.startResponse(parsed.request)
         is Parsed.StsEnd -> sts!!.endResponse(parsed.request).also { sessionKey = sts!!.serviceKey.copyOf() }
@@ -289,6 +314,7 @@ class KotlinAccessoryAuthenticator(
     private fun exchange(request: ExchangeMessage): String {
         val server = pake ?: throw HcFailure(HcError.PAKE_OBJECT_ERROR)
         val result = ExchangeServer.respond(server, request, identity, random)
+        if (!result.peerAuthId.contentEquals(peerId)) throw HcFailure(HcError.VERIFY_EXCHANGE_FAILED)
         val peer = try {
             TrustedPeer(serviceId, result.peerAuthId, result.peerPublicKey)
         } catch (e: IllegalArgumentException) {
@@ -303,6 +329,7 @@ class KotlinAccessoryAuthenticator(
     }
 
     private fun setResult(receivedCode: Int, actions: MutableList<AccessoryAction>) {
+        if (state == State.OPERATION && receivedCode == HiChainCode.PAKE_REQUEST) return
         val (mapped, target) = when (receivedCode) {
             HiChainCode.PAKE_REQUEST, HiChainCode.AUTH_START_REQUEST -> HcResult.KEY_AGREEMENT_PROCESSING to State.KEY_AGREEMENT
             HiChainCode.PAKE_CLIENT_CONFIRM, HiChainCode.AUTH_ACK_REQUEST -> HcResult.KEY_AGREEMENT_END to State.OPERATION
@@ -355,6 +382,7 @@ class KotlinAccessoryAuthenticator(
         /** 会话密钥长度（字节）。 */
         const val SESSION_KEY_LENGTH = 16
 
+        private const val MAX_MESSAGES = 16
         private const val INVALID_OPERATION = -1
         private val STS_OPERATIONS = setOf(
             HcOperation.AUTHENTICATE, HcOperation.ADD_AUTHINFO, HcOperation.REMOVE_AUTHINFO,

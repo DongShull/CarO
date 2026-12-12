@@ -76,7 +76,7 @@ class DmsdpSession(
 
     private val sessionDecoder = SessionFrameDecoder()
     private var controlPort = 0
-    private var pendingNegotiations = 0
+    private var negotiationReplyPending = false
     private var listenerRequested = false
 
     private val controlDecoder = ControlFrameDecoder()
@@ -145,8 +145,10 @@ class DmsdpSession(
         check(controlPort == 0 || controlPort == port) { "控制监听端口不能更换" }
         controlPort = port
         val out = Outputs()
-        repeat(pendingNegotiations) { out.send(DmsdpChannel.SESSION, SessionFrames.negotiationReply(port)) }
-        pendingNegotiations = 0
+        if (negotiationReplyPending) {
+            out.send(DmsdpChannel.SESSION, SessionFrames.negotiationReply(port))
+            negotiationReplyPending = false
+        }
         return out.list
     }
 
@@ -388,7 +390,7 @@ class DmsdpSession(
             if (controlPort != 0) {
                 out.send(DmsdpChannel.SESSION, SessionFrames.negotiationReply(controlPort))
             } else {
-                pendingNegotiations++
+                negotiationReplyPending = true
                 if (!listenerRequested) {
                     listenerRequested = true
                     out.add(DmsdpAction.OpenControlListener)
@@ -438,7 +440,7 @@ class DmsdpSession(
             throw MalformedMessageException("手机选择了不支持的加密方式")
         }
         val cseq = message.header(CSEQ)
-        if (cseq == null || !isAsciiDecimal(cseq)) throw MalformedMessageException("加密选择请求缺少有效 CSeq")
+        if (cseq == null || !isReplyCSeq(cseq)) throw MalformedMessageException("加密选择请求缺少有效 CSeq")
         val mode = when (message.header("UdpKA")) {
             null, "0" -> KeepAliveMode.TCP
             "1" -> KeepAliveMode.UDP
@@ -547,8 +549,10 @@ class DmsdpSession(
             return false
         }
         val cseq = message.header(CSEQ) ?: return false
-        return isAsciiDecimal(cseq) && message.contentLengthMatches() && !message.hasDuplicateHeaders()
+        return isReplyCSeq(cseq) && message.contentLengthMatches() && !message.hasDuplicateHeaders()
     }
+
+    private fun isReplyCSeq(cseq: String): Boolean = cseq.length in 1..9 && isAsciiDecimal(cseq)
 
     private fun onDeviceRecord(record: DeviceRecord, nowMillis: Long, out: Outputs) {
         val deviceData = record.type == DeviceMessageHandler.TYPE_DEVICE_DATA
