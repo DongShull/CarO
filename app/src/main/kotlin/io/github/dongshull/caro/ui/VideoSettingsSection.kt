@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
 internal fun PerformanceTierSetting(settings: AppSettings) {
     val context = LocalContext.current
     val profile = LocalDeviceProfile.current
+    val benchmarkRunning by DeviceProfile.isBenchmarkRunning.collectAsState()
     var overrideTier by remember(profile.manualTierOverride) {
         mutableStateOf(profile.manualTierOverride ?: settings.performanceTierOverride)
     }
@@ -87,6 +89,11 @@ internal fun PerformanceTierSetting(settings: AppSettings) {
         overrideTier = chosen
         DeviceProfile.applyManualTierOverride(context, chosen)
     }
+    ActionButton(
+        text = stringResource(if (benchmarkRunning) R.string.settings_decode_benchmark_running else R.string.settings_decode_benchmark_retry),
+        enabled = !benchmarkRunning,
+        onClick = { DeviceProfile.ensureDecodeBenchmark(context, force = true) },
+    )
 }
 
 /** 帧率：自动（按屏幕刷新率）或固定几档。 */
