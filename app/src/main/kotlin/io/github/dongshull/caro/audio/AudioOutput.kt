@@ -716,7 +716,8 @@ internal class AudioOutput(
      * 编码或真实声道变了的旧播放器从表里拿掉并经 [onReplaced] 交给调用方在锁外关闭。
      */
     private fun AudioPlayer.Format.matches(info: AudioStreamInfo, encoding: AudioPlayer.Encoding): Boolean =
-        this.encoding == encoding && sampleRate == info.sampleRate && channels == info.channels
+        this.encoding == encoding && sampleRate == info.sampleRate && channels == info.channels &&
+            (encoding != AudioPlayer.Encoding.PCM_16 || info.bitsPerSample == 16)
 
     private inline fun streamFor(
         packet: AudioPacket,
@@ -744,14 +745,14 @@ internal class AudioOutput(
             onReplaced(existing)
         }
         if (route == AudioRoute.CALL && callPlayerRetries[laneKey]?.let { nowMillis < it.retryAt } == true) return null
-        if (unsupportedKey(info) in unsupportedSessions) return null
+        if (unsupportedKey(info, encoding) in unsupportedSessions) return null
         if (encoding == AudioPlayer.Encoding.PCM_16 && info.bitsPerSample != 16) {
-            return unsupported(info, "只支持 16 位 PCM，手机给的是 ${info.bitsPerSample} 位")
+            return unsupported(info, encoding, "只支持 16 位 PCM，手机给的是 ${info.bitsPerSample} 位")
         }
         val format = try {
             AudioPlayer.Format(info.sampleRate, info.channels, encoding)
         } catch (e: IllegalArgumentException) {
-            return unsupported(info, e.message ?: "格式不支持")
+            return unsupported(info, encoding, e.message ?: "格式不支持")
         }
         val usage = usageOf(route)
         val stream = Stream(laneKey.copy(route = route), usage)
@@ -789,22 +790,18 @@ internal class AudioOutput(
         return stream
     }
 
-    private fun unsupportedKey(info: AudioStreamInfo): String =
-        if (info.dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID)) "${info.dataSessionId}:${info.channels}" else info.dataSessionId
+    private fun unsupportedKey(info: AudioStreamInfo, encoding: AudioPlayer.Encoding): String =
+        "${info.dataSessionId}|${info.sampleRate}|${info.channels}|${info.bitsPerSample}|${encoding.name}"
 
-    private fun unsupported(stream: AudioStreamInfo, why: String): Stream? {
-        unsupportedSessions.add(unsupportedKey(stream))
+    private fun unsupported(stream: AudioStreamInfo, encoding: AudioPlayer.Encoding, why: String): Stream? {
+        unsupportedSessions.add(unsupportedKey(stream, encoding))
         Log.w(TAG, "[$attemptId] 放不了这次的声音：$why")
         return null
     }
 
     private fun stopSession(dataSessionId: String, why: String) {
         val stopped = synchronized(lock) {
-            if (dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID)) {
-                unsupportedSessions.removeWithPrefix("$dataSessionId:")
-            } else {
-                unsupportedSessions.remove(dataSessionId)
-            }
+            unsupportedSessions.removeWithPrefix("$dataSessionId|")
             callPlayerRetries.keys.removeAll { it.dataSessionId == dataSessionId }
             val gone = streams.entries.filter { it.value.key.dataSessionId == dataSessionId }
             for ((k, stream) in gone) {
