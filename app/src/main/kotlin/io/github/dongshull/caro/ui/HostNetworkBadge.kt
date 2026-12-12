@@ -122,7 +122,7 @@ internal fun HostNetworkBadge(
 
 @Composable
 private fun networkPresentation(kind: HostNetworkKind): Pair<ImageVector, String> = when (kind) {
-    HostNetworkKind.WIFI -> Glyphs.Wifi to stringResource(R.string.host_net_wifi)
+    HostNetworkKind.WIFI -> Glyphs.NetworkWifi to stringResource(R.string.host_net_wifi)
     HostNetworkKind.ETHERNET -> Glyphs.Ethernet to stringResource(R.string.host_net_ethernet)
     HostNetworkKind.CELLULAR_5G -> Glyphs.Signal to stringResource(R.string.host_net_5g)
     HostNetworkKind.CELLULAR_4G -> Glyphs.Signal to stringResource(R.string.host_net_4g)

@@ -484,7 +484,7 @@ internal fun ScanMetaLines(state: WirelessUiState) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Icon(Glyphs.Wifi, contentDescription = null, tint = Palette.Accent, modifier = Modifier.size(14.dp))
+            Icon(Glyphs.ScanNetwork, contentDescription = null, tint = Palette.Accent, modifier = Modifier.size(14.dp))
             Text(wirelessNetworkText(state), style = UiType.footer(compact), color = Palette.Text2)
         }
         if (beaconText != null) {
@@ -610,13 +610,13 @@ internal fun WirelessIdleButtons(
     when (val notice = state.notice) {
         is WirelessNotice.PermissionsDenied -> if (notice.permanently) {
             PillButton(stringResource(R.string.wireless_action_app_settings), actions.onOpenAppSettings, modifier = primaryModifier)
-            PillButton(start, actions.onStart, primary = false, glyph = Glyphs.Wifi)
+            PillButton(start, actions.onStart, primary = false, glyph = Glyphs.StartWireless)
         } else {
             PillButton(stringResource(R.string.wireless_action_grant), actions.onStart, modifier = primaryModifier)
         }
         WirelessNotice.BluetoothOff -> {
             PillButton(stringResource(R.string.wireless_action_enable_bt), actions.onEnableBluetooth, modifier = primaryModifier)
-            PillButton(start, actions.onStart, primary = false, glyph = Glyphs.Wifi)
+            PillButton(start, actions.onStart, primary = false, glyph = Glyphs.StartWireless)
         }
         WirelessNotice.BluetoothAddressMissing ->
             PillButton(stringResource(R.string.wireless_action_fill_bt), actions.onOpenSettings, modifier = primaryModifier)
@@ -650,22 +650,22 @@ internal fun WirelessIdleButtons(
                         },
                         modifier = primaryModifier,
                     )
-                    PillButton(start, actions.onStart, primary = false, enabled = identityLoaded, glyph = Glyphs.Wifi)
+                    PillButton(start, actions.onStart, primary = false, enabled = identityLoaded, glyph = Glyphs.StartWireless)
                 }
                 WirelessErrorMapper.QuickAction.REQUEST_PERMISSIONS -> {
                     PillButton(stringResource(R.string.wireless_action_grant), actions.onStart, modifier = primaryModifier)
                 }
                 WirelessErrorMapper.QuickAction.OPEN_APP_DETAILS -> {
                     PillButton(stringResource(R.string.wireless_action_app_settings), actions.onOpenAppSettings, modifier = primaryModifier)
-                    PillButton(start, actions.onStart, primary = false, enabled = identityLoaded, glyph = Glyphs.Wifi)
+                    PillButton(start, actions.onStart, primary = false, enabled = identityLoaded, glyph = Glyphs.StartWireless)
                 }
                 WirelessErrorMapper.QuickAction.OPEN_CARO_SETTINGS -> {
                     PillButton(stringResource(R.string.home_banner_open_settings), actions.onOpenSettings, modifier = primaryModifier)
-                    PillButton(start, actions.onStart, primary = false, enabled = identityLoaded, glyph = Glyphs.Wifi)
+                    PillButton(start, actions.onStart, primary = false, enabled = identityLoaded, glyph = Glyphs.StartWireless)
                 }
-                null -> PillButton(start, actions.onStart, modifier = primaryModifier, enabled = identityLoaded, wide = true, glyph = Glyphs.Wifi)
+                null -> PillButton(start, actions.onStart, modifier = primaryModifier, enabled = identityLoaded, wide = true, glyph = Glyphs.StartWireless)
             }
         }
-        else -> PillButton(start, actions.onStart, modifier = primaryModifier, enabled = identityLoaded, wide = true, glyph = Glyphs.Wifi)
+        else -> PillButton(start, actions.onStart, modifier = primaryModifier, enabled = identityLoaded, wide = true, glyph = Glyphs.StartWireless)
     }
 }

@@ -55,18 +55,6 @@ internal fun ExtensionsSettingsSection() {
         }
     }
 
-    val dynamicToggleGlyphs = remember {
-        listOf(
-            Glyphs.Globe,
-            Glyphs.CarChip,
-            Glyphs.Compass,
-            Glyphs.Tune,
-            Glyphs.Sun,
-            Glyphs.Monitor,
-            Glyphs.Check,
-            Glyphs.Alert,
-        )
-    }
     val dynamicTones = SettingIconTone.entries
 
     for (item in snapshots) {
@@ -128,7 +116,7 @@ internal fun ExtensionsSettingsSection() {
                                 checked = toggle.checked,
                                 note = toggle.note,
                                 noteWarn = toggle.noteWarn,
-                                iconGlyph = dynamicToggleGlyphs[idx % dynamicToggleGlyphs.size],
+                                iconGlyph = extensionToggleGlyph(item.protocol.id, toggle.id),
                                 iconGradient = dynamicTones[idx % dynamicTones.size].gradient(),
                             ) { checked ->
                                 Log.i("CarO-App", "设置变更：${item.protocol.displayName} 功能「${toggle.title}」设为 ${if (checked) "开启" else "关闭"}")
@@ -152,7 +140,7 @@ internal fun ExtensionsSettingsSection() {
                                 checked = toggle.checked,
                                 note = toggle.note,
                                 noteWarn = toggle.noteWarn,
-                                iconGlyph = dynamicToggleGlyphs[offset % dynamicToggleGlyphs.size],
+                                iconGlyph = extensionToggleGlyph(item.protocol.id, toggle.id),
                                 iconGradient = dynamicTones[offset % dynamicTones.size].gradient(),
                             ) { checked ->
                                 Log.i("CarO-App", "设置变更：${item.protocol.displayName} 功能「${toggle.title}」设为 ${if (checked) "开启" else "关闭"}")
@@ -170,3 +158,20 @@ internal fun ExtensionsSettingsSection() {
         }
     }
 }
+
+private fun extensionToggleGlyph(protocolId: String, toggleId: String) =
+    if (protocolId == "carplay") {
+        when (toggleId) {
+            "smooth_video" -> Glyphs.VideoCadence
+            "auto_reconnect" -> Glyphs.ReconnectRadio
+            "hevc" -> Glyphs.VideoCodec
+            "nav_audio_focus" -> Glyphs.NavigationDucking
+            "gps_forwarding" -> Glyphs.GpsForwarding
+            "phone_audio_route" -> Glyphs.CallAudioRoute
+            "auto_appearance" -> Glyphs.AutomaticAppearance
+            "byd_nav_output" -> Glyphs.NavigationHud
+            else -> null
+        }
+    } else {
+        null
+    }

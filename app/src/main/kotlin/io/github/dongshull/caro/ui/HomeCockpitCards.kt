@@ -529,7 +529,7 @@ private fun ColumnScope.ExtensionPrimaryContent(
                     modifier = Modifier.focusRequester(primaryFocus),
                     enabled = snapshot.credentialsReady,
                     wide = !showWiredFallback,
-                    glyph = if (isWired) Glyphs.Plug else Glyphs.Wifi,
+                    glyph = if (isWired) Glyphs.StartCable else Glyphs.JoinWireless,
                 )
                 if (showWiredFallback) {
                     PillButton(
@@ -542,7 +542,7 @@ private fun ColumnScope.ExtensionPrimaryContent(
                         },
                         primary = false,
                         enabled = snapshot.credentialsReady,
-                        glyph = Glyphs.Plug,
+                        glyph = Glyphs.SwitchToCable,
                     )
                 }
             },
@@ -988,7 +988,7 @@ private fun IdleButtons(
                     modifier = if (wiredOnly) primaryModifier else Modifier,
                     primary = wiredOnly,
                     wide = wiredOnly,
-                    glyph = Glyphs.Plug,
+                    glyph = Glyphs.WiredReady,
                 )
             } else if (wiredOnly) {
                 PillButton(
@@ -997,14 +997,14 @@ private fun IdleButtons(
                     modifier = primaryModifier,
                     primary = false,
                     wide = true,
-                    glyph = Glyphs.Plug,
+                    glyph = Glyphs.WiredWaiting,
                 )
             } else if (suggestWired) {
                 PillButton(
                     stringResource(R.string.home_connect_wired_fallback_btn),
                     actions.onStart,
                     primary = false,
-                    glyph = Glyphs.Plug,
+                    glyph = Glyphs.SwitchToCable,
                 )
             }
             if (!wiredOnly) WirelessIdleButtons(wireless, identityLoaded, wirelessActions, primaryModifier)

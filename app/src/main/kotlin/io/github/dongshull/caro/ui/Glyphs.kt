@@ -1,6 +1,5 @@
 package io.github.dongshull.caro.ui
 
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -9,7 +8,7 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
 /**
- * 界面上的线条图标：24×24 的画布、2 单位粗的圆头线，颜色由使用处着色。都是简单几何图形，在这里直接画，不用图标库。
+ * 界面上的线条图标：24×24 的画布、2.1 单位粗的圆头线，颜色由使用处着色。都是简单几何图形，在这里直接画，不用图标库。
  */
 internal object Glyphs {
     val Search by lazy { stroke("search", "M17 10a7 7 0 1 1-14 0a7 7 0 0 1 14 0z M15 15l6 6") }
@@ -544,12 +543,42 @@ internal object Glyphs {
         )
     }
 
+    val NetworkWifi by lazy { stroke("network_wifi", "M3 10a14 14 0 0 1 18 0 M6 13a9 9 0 0 1 12 0 M9 16a4.5 4.5 0 0 1 6 0 M12 20h0.01") }
+    val ScanNetwork by lazy { stroke("scan_network", "M8 4H4v4 M16 4h4v4 M8 20H4v-4 M16 20h4v-4 M8 11a6 6 0 0 1 8 0 M12 15h0.01") }
+    val SettingsMenu by lazy { stroke("settings_menu", "M4 6h5 M13 6h7 M11 4v4 M4 12h10 M18 12h2 M16 10v4 M4 18h2 M10 18h10 M8 16v4") }
+    val Appearance by lazy { stroke("appearance", "M12 3a9 9 0 1 0 0 18z M12 3a9 9 0 0 1 0 18") }
+    val ImmersiveScreen by lazy { stroke("immersive_screen", "M3 5h18v14H3z M7 9h3 M7 9v3 M17 15h-3 M17 15v-3") }
+    val DisplayDensity by lazy { stroke("display_density", "M3 5h18v14H3z M7 9h2 M12 9h2 M17 9h0.01 M7 14h2 M12 14h2 M17 14h0.01") }
+    val BootLaunch by lazy { stroke("boot_launch", "M3 5h18v14H3z M10 9l5 3-5 3z") }
+    val MediaRouting by lazy { stroke("media_routing", "M4 8h3l4-4v16l-4-4H4z M15 9h6 M18 12h3 M15 15h6") }
+    val StartWireless by lazy { stroke("start_wireless", "M2.5 8a15 15 0 0 1 19 0 M6 11.5a10 10 0 0 1 12 0 M10 14l5 3.5-5 3.5z") }
+    val JoinWireless by lazy { stroke("join_wireless", "M4 8a13 13 0 0 1 16 0 M7 11a8 8 0 0 1 10 0 M12 14v7 M8.5 17.5h7") }
+    val StartCable by lazy { stroke("start_cable", "M9 3v4 M15 3v4 M7 7h10v3a5 5 0 0 1-10 0z M12 15v3a3 3 0 0 0 3 3h4") }
+    val SwitchToCable by lazy { stroke("switch_to_cable", "M5 3v4 M11 3v4 M3 7h10v3a5 5 0 0 1-10 0z M8 15v5h12 M17 17l3 3-3 2") }
+    val WiredReady by lazy { stroke("wired_ready", "M6 3v4 M12 3v4 M4 7h10v3a5 5 0 0 1-10 0z M9 15v6 M14 17l2.5 2.5L21 15") }
+    val WiredWaiting by lazy { stroke("wired_waiting", "M7 3v4 M13 3v4 M5 7h10v3a5 5 0 0 1-10 0z M10 15v6 M19 8v4 M19 16h0.01") }
+    val WiredMode by lazy { stroke("wired_mode", "M8 3h8v5H8z M6 8h12v6a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3z M12 17v4") }
+    val SignalThreshold by lazy { stroke("signal_threshold", "M4 19v-2 M9 19v-5 M14 19V11 M19 19V8 M3 6h18") }
+    val WiredNetworkSetup by lazy { stroke("wired_network_setup", "M4 5h16v9H4z M8 9h0.01 M12 9h0.01 M16 9h0.01 M12 14v5H7") }
+    val AdbConsole by lazy { stroke("adb_console", "M3 5h18v14H3z M7 9l3 3-3 3 M14 10h3 M14 14h3") }
+    val VehicleTuning by lazy { stroke("vehicle_tuning", "M3 7h18 M3 17h18 M8 4v6 M16 14v6") }
+    val PasswordVisible by lazy { stroke("password_visible", "M3 5h18v14H3z M6 12h3 M12 12h6") }
+    val PasswordHidden by lazy { stroke("password_hidden", "M3 5h18v14H3z M7 11l3 3 M10 11l-3 3 M14 11l3 3 M17 11l-3 3") }
+    val VideoCadence by lazy { stroke("video_cadence", "M3 6h18v12H3z M6 13h2l2-4 3 6 2-4h3") }
+    val ReconnectRadio by lazy { stroke("reconnect_radio", "M4 11a11 11 0 0 1 16-2 M7 14a7 7 0 0 1 9-1 M11 17a4 4 0 1 0 7-2 M19 12v4h-4") }
+    val VideoCodec by lazy { stroke("video_codec", "M3 6h13v12H3z M16 10l5-3v10l-5-3 M7 10h5 M7 14h5") }
+    val NavigationDucking by lazy { stroke("navigation_ducking", "M3 10h3l4-4v12l-4-4H3z M14 13l4 4 4-4 M18 6v11") }
+    val GpsForwarding by lazy { stroke("gps_forwarding", "M12 21s-6-5-6-10a6 6 0 1 1 12 0c0 5-6 10-6 10z M10 11h4 M12 9v4") }
+    val CallAudioRoute by lazy { stroke("call_audio_route", "M4 5h4l2 5-2 1a9 9 0 0 0 4 4l1-2 5 2v4a1 1 0 0 1-1 1A14 14 0 0 1 3 6a1 1 0 0 1 1-1z M15 5l4 4 M19 5l-4 4") }
+    val AutomaticAppearance by lazy { stroke("automatic_appearance", "M4 14a8 8 0 0 1 10-10 6 6 0 0 0 6 9v1 M4 18h16 M9 14a3 3 0 0 1 6 0") }
+    val NavigationHud by lazy { stroke("navigation_hud", "M4 7h16l2 11H2z M12 15V10 M9 13l3-3 3 3") }
+
     private fun stroke(name: String, path: String): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
             .addPath(
                 pathData = addPathNodes(path),
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                stroke = SolidColor(Palette.PureBlack),
+                strokeLineWidth = 2.1f,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
             )

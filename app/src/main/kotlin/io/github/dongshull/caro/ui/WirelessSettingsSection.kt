@@ -637,7 +637,7 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
                     trailingIcon = {
                         androidx.compose.material3.IconButton(onClick = { showHotspotPassword = !showHotspotPassword }) {
                             androidx.compose.material3.Icon(
-                                imageVector = if (showHotspotPassword) Glyphs.EyeOff else Glyphs.Eye,
+                                imageVector = if (showHotspotPassword) Glyphs.PasswordVisible else Glyphs.PasswordHidden,
                                 contentDescription = stringResource(
                                     if (showHotspotPassword) R.string.settings_password_hide else R.string.settings_password_show,
                                 ),

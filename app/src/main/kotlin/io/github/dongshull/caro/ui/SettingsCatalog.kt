@@ -120,21 +120,21 @@ internal enum class SettingsItemSpec(
         SettingsCategory.COMMON,
         "appearance",
         SettingIconTone.BLUE,
-        { Glyphs.Moon },
+        { Glyphs.Appearance },
         listOf("深浅色", "主题", "外观", "自动", "日出日落", "深色", "浅色", "夜间"),
     ),
     FULL_SCREEN(
         SettingsCategory.COMMON,
         "appearance",
         SettingIconTone.PURPLE,
-        { Glyphs.FullScreen },
+        { Glyphs.ImmersiveScreen },
         listOf("全屏显示", "全屏投屏", "导航栏", "状态栏", "外观"),
     ),
     UI_SCALE(
         SettingsCategory.COMMON,
         "appearance",
         SettingIconTone.TEAL,
-        { Glyphs.UiScale },
+        { Glyphs.DisplayDensity },
         listOf("界面大小", "界面缩放", "DPI", "字体", "图标大小"),
     ),
     DYNAMIC_LAUNCHER_ICON(
@@ -150,7 +150,7 @@ internal enum class SettingsItemSpec(
         SettingsCategory.COMMON,
         "startup",
         SettingIconTone.GREEN,
-        { Glyphs.Power },
+        { Glyphs.BootLaunch },
         listOf("启动方式", "开机自启", "开机自动打开", "蓝牙唤醒静默", "全手动"),
     ),
     BOOT_SILENT(
@@ -208,7 +208,7 @@ internal enum class SettingsItemSpec(
         SettingsCategory.COMMON,
         "audio",
         SettingIconTone.PINK,
-        { Glyphs.Speaker },
+        { Glyphs.MediaRouting },
         listOf("把手机的声音放到车机上", "投屏声音", "车机声音", "音频输出"),
     ),
     AUDIO_CALL_VOL_MANAGE(
@@ -336,7 +336,7 @@ internal enum class SettingsItemSpec(
         SettingsCategory.CONNECTION,
         "wireless",
         SettingIconTone.TEAL,
-        { Glyphs.Signal },
+        { Glyphs.SignalThreshold },
         listOf("投屏 Wi-Fi 频段", "2.4 GHz", "5 GHz", "无线频段"),
     ),
     BLUETOOTH_ADDRESS(
@@ -352,7 +352,7 @@ internal enum class SettingsItemSpec(
         SettingsCategory.CONNECTION,
         "wired",
         SettingIconTone.AMBER,
-        { Glyphs.Plug },
+        { Glyphs.WiredMode },
         listOf("只用数据线连接", "USB 有线投屏", "关闭无线"),
     ),
     WIRED_MODE(
@@ -562,7 +562,7 @@ internal enum class SettingsItemSpec(
         SettingsCategory.TOOLS,
         "repair",
         SettingIconTone.AMBER,
-        { Glyphs.Terminal },
+        { Glyphs.AdbConsole },
         listOf("本机网络 ADB 授权", "ADB 配对", "重配钥匙", "保活心跳"),
     ),
     ADB_SENTINEL(
@@ -583,7 +583,7 @@ internal enum class SettingsItemSpec(
         SettingsCategory.TOOLS,
         "repair",
         SettingIconTone.TEAL,
-        { Glyphs.Ethernet },
+        { Glyphs.WiredNetworkSetup },
         listOf("退出后恢复车机 WiFi", "退出恢复 Wi-Fi", "自动恢复网络"),
     ),
 
@@ -606,7 +606,7 @@ internal enum class SettingsItemSpec(
         SettingsCategory.TOOLS,
         "extensions",
         SettingIconTone.AMBER,
-        { Glyphs.Sliders },
+        { Glyphs.VehicleTuning },
         listOf("扩展连接方式", "扩展管理", "CarPlay 模式"),
     ),
 

@@ -347,7 +347,7 @@ private fun HomeTopBar(
             TopBarButton(
                 text = stringResource(R.string.action_settings),
                 onClick = onOpenSettings,
-                glyph = Glyphs.Gear,
+                glyph = Glyphs.SettingsMenu,
                 iconOnly = compactActions,
             )
         },
