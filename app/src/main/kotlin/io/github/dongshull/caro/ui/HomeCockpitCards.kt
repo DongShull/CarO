@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -102,7 +103,8 @@ internal fun PrimaryCockpitCard(
                     statusPulsing = true,
                     title = stringResource(R.string.home_badge_recovering),
                     subtitle = stringResource(R.string.projection_recovering),
-                    spec = BridgeHeroSpec.forScene(BridgeScene.RECOVERING),
+                    subtitleColor = Palette.Warn,
+                    spec = wirelessBridgeSpec(wireless),
                     buttons = {
                         PillButton(
                             stringResource(R.string.action_cancel_recovery),
@@ -161,14 +163,17 @@ private fun ColumnScope.IdlePrimaryContent(
         }
     }
 
-    val scene = if (wiredOnly && !plugged) BridgeScene.WAIT_PLUG else BridgeScene.IDLE
+    val waitingPlug = wiredOnly && !plugged
+    val scene = if (waitingPlug) BridgeScene.WAIT_PLUG else BridgeScene.IDLE
+    val statusLabel = stringResource(if (waitingPlug) R.string.bridge_status_wired_wait else R.string.bridge_status_waiting)
+    val title = stringResource(if (waitingPlug) R.string.phase_waiting_for_phone else R.string.home_connect_status_idle)
     val subtitle = stringResource(if (wiredOnly) R.string.home_hero_subtitle_wired else R.string.home_hero_subtitle_both)
 
     BridgeCardScaffold(
         fillHeight = fillHeight,
-        statusLabel = stringResource(R.string.bridge_status_waiting),
+        statusLabel = statusLabel,
         statusTone = if (plugged) BadgeTone.ACCENT else BadgeTone.NEUTRAL,
-        title = stringResource(R.string.home_connect_title),
+        title = title,
         subtitle = subtitle,
         spec = BridgeHeroSpec.forScene(scene),
         buttons = {
@@ -210,6 +215,7 @@ private fun ColumnScope.WirelessPrimaryContent(
             fillHeight = fillHeight,
             statusLabel = stringResource(R.string.bridge_status_scan),
             statusTone = BadgeTone.WARN,
+            statusPulsing = true,
             title = wirelessPhaseTitle(wireless),
             subtitle = wirelessHint(wireless),
             spec = BridgeHeroSpec.forScene(BridgeScene.WAITING_FOR_SCAN),
@@ -252,6 +258,11 @@ private fun ColumnScope.WirelessPrimaryContent(
     } else {
         emptyList()
     }
+    val title = if (projecting) {
+        stringResource(R.string.bridge_title_connected)
+    } else {
+        wirelessPhaseTitle(wireless)
+    }
     val subtitle = if (projecting) {
         "${stringResource(R.string.bridge_sub_projecting)} · ${wirelessHint(wireless)}"
     } else {
@@ -264,7 +275,7 @@ private fun ColumnScope.WirelessPrimaryContent(
         statusLabel = statusLabel,
         statusTone = statusTone,
         statusPulsing = wireless.phase == WirelessPhase.CONNECTING || preparing,
-        title = wirelessPhaseTitle(wireless),
+        title = title,
         subtitle = subtitle,
         metrics = metrics,
         spec = spec,
@@ -305,25 +316,34 @@ private fun ColumnScope.WiredPrimaryContent(
         wired.step == Step.PHONE_SWITCH_SLOW
     val projecting = wired.phase == Phase.PROJECTING
     val stopping = wired.phase == Phase.STOPPING
+    val needsUserAction = wired.phase == Phase.WAITING_USB_PERMISSION ||
+        wired.phase == Phase.CONFIRM_ON_PHONE ||
+        wired.phase == Phase.PAIRING
     val spec = wiredBridgeSpec(wired)
     val statusLabel = stringResource(
         when {
             warning -> R.string.bridge_status_attention
             projecting -> R.string.bridge_status_projecting_wired
             stopping -> R.string.bridge_status_stopping
-            wired.phase == Phase.WAITING_FOR_PHONE -> R.string.bridge_status_waiting
+            wired.phase == Phase.WAITING_FOR_PHONE -> R.string.bridge_status_wired_wait
+            wired.phase == Phase.WAITING_USB_PERMISSION -> R.string.bridge_status_usb_perm
+            wired.phase == Phase.CONFIRM_ON_PHONE -> R.string.bridge_status_confirm_phone
+            wired.phase == Phase.PAIRING -> R.string.bridge_status_pairing
             wired.phase == Phase.PREPARING -> R.string.bridge_status_preparing
             else -> R.string.bridge_status_connecting
         },
     )
     val statusTone = when {
-        warning -> BadgeTone.WARN
+        warning || needsUserAction -> BadgeTone.WARN
         projecting -> BadgeTone.POSITIVE
         stopping || wired.phase == Phase.WAITING_FOR_PHONE -> BadgeTone.NEUTRAL
-        wired.phase == Phase.WAITING_USB_PERMISSION ||
-            wired.phase == Phase.CONFIRM_ON_PHONE ||
-            wired.phase == Phase.PAIRING -> BadgeTone.WARN
         else -> BadgeTone.ACCENT
+    }
+    val title = when {
+        projecting -> stringResource(R.string.bridge_title_connected)
+        wired.phase == Phase.WAITING_USB_PERMISSION -> stringResource(R.string.bridge_title_usb_perm)
+        wired.phase == Phase.PAIRING -> stringResource(R.string.bridge_title_pairing)
+        else -> phaseTitle(wired.phase)
     }
     val video = wired.video
     val metrics = if (projecting && video != null && video.width > 0 && video.height > 0) {
@@ -345,8 +365,8 @@ private fun ColumnScope.WiredPrimaryContent(
         fillHeight = fillHeight,
         statusLabel = statusLabel,
         statusTone = statusTone,
-        statusPulsing = wired.phase == Phase.CONNECTING || wired.phase == Phase.PREPARING,
-        title = phaseTitle(wired.phase),
+        statusPulsing = wired.phase == Phase.CONNECTING || wired.phase == Phase.PREPARING || needsUserAction || warning,
+        title = title,
         titleColor = if (warning) Palette.Warn else Palette.Text,
         subtitle = subtitle,
         subtitleColor = if (warning) Palette.Warn else Palette.Text2,
@@ -410,40 +430,48 @@ private fun ColumnScope.ExtensionPrimaryContent(
 
     if (state.isActive) {
         val warning = state.errorMessage != null
-        val spec = when {
-            warning -> BridgeHeroSpec.forScene(BridgeScene.WARN_REPLUG)
-            state.isProjecting -> BridgeHeroSpec.forScene(if (isWired) BridgeScene.WIRED_PROJECTING else BridgeScene.PROJECTING)
-            state.phase == ProjectionPhase.STOPPING -> BridgeHeroSpec.forScene(BridgeScene.STOPPING)
-            state.phase == ProjectionPhase.PREPARING -> BridgeHeroSpec.forScene(BridgeScene.PREPARING)
-            else -> BridgeHeroSpec.forScene(BridgeScene.CONNECTING, activeStage = extensionStepIndex(state.phase).coerceAtLeast(0))
-        }
+        val spec = extensionBridgeSpec(snapshot, applePlugged)
         val statusLabel = stringResource(
             when {
                 warning -> R.string.bridge_status_attention
                 state.isProjecting -> if (isWired) R.string.bridge_status_projecting_wired else R.string.bridge_status_projecting
                 state.phase == ProjectionPhase.STOPPING -> R.string.bridge_status_stopping
+                state.phase == ProjectionPhase.PREPARING -> R.string.bridge_status_preparing
+                state.phase == ProjectionPhase.PAIRING -> R.string.bridge_status_pairing
+                state.phase == ProjectionPhase.WAITING -> if (isWired) R.string.bridge_status_wired_wait else R.string.bridge_status_waiting
                 else -> R.string.bridge_status_connecting
             },
         )
         val statusTone = when {
-            warning -> BadgeTone.WARN
+            warning || state.phase == ProjectionPhase.PAIRING || state.phase == ProjectionPhase.WAITING -> BadgeTone.WARN
             state.isProjecting -> BadgeTone.POSITIVE
             state.phase == ProjectionPhase.STOPPING -> BadgeTone.NEUTRAL
             else -> BadgeTone.ACCENT
+        }
+        val title = when {
+            state.isProjecting -> stringResource(R.string.bridge_title_connected)
+            state.phase == ProjectionPhase.PAIRING -> stringResource(R.string.bridge_title_pairing)
+            else -> extensionPhaseTitle(state.phase)
         }
         val metrics = if (state.isProjecting && state.view.videoWidth > 0 && state.view.videoHeight > 0) {
             listOf(BridgeMetric("${state.view.videoWidth}×${state.view.videoHeight}", stringResource(R.string.bridge_stat_video)))
         } else {
             emptyList()
         }
+        val stopLabel = when {
+            state.isProjecting -> R.string.action_disconnect_projection
+            state.phase == ProjectionPhase.STOPPING -> R.string.action_stopping
+            else -> R.string.action_cancel_connection
+        }
         BridgeCardScaffold(
             fillHeight = fillHeight,
             statusLabel = statusLabel,
             statusTone = statusTone,
-            statusPulsing = !state.isProjecting && state.phase != ProjectionPhase.STOPPING && !warning,
-            title = extensionPhaseTitle(state.phase),
+            statusPulsing = !state.isProjecting && state.phase != ProjectionPhase.STOPPING,
+            title = title,
             titleColor = if (warning) Palette.Warn else Palette.Text,
             subtitle = state.statusDetail ?: snapshot.protocol.summary,
+            subtitleColor = if (warning) Palette.Warn else Palette.Text2,
             metrics = metrics,
             spec = spec,
             auxContent = {
@@ -461,7 +489,7 @@ private fun ColumnScope.ExtensionPrimaryContent(
                     )
                 }
                 PillButton(
-                    stringResource(if (state.isProjecting) R.string.action_disconnect_projection else R.string.action_cancel_connection),
+                    stringResource(stopLabel),
                     { actions.onStop(protocolId) },
                     primary = false,
                     enabled = state.phase != ProjectionPhase.STOPPING,
@@ -479,14 +507,17 @@ private fun ColumnScope.ExtensionPrimaryContent(
         val ctx = LocalContext.current
         val manualStop by ManualStopGuard.state.collectAsState()
         val suppressed = remember(ctx, manualStop.suppressed) { ManualStopGuard.ensureLoaded(ctx).suppressed }
-        val spec = BridgeHeroSpec.forScene(
-            if (!snapshot.credentialsReady) BridgeScene.WARN_REPLUG
-            else if (isWired && !applePlugged) BridgeScene.WAIT_PLUG
-            else BridgeScene.IDLE,
+        val spec = extensionBridgeSpec(snapshot, applePlugged)
+        val statusLabel = stringResource(
+            when {
+                !snapshot.credentialsReady -> R.string.bridge_status_attention
+                isWired && !applePlugged -> R.string.bridge_status_wired_wait
+                else -> R.string.bridge_status_waiting
+            },
         )
         BridgeCardScaffold(
             fillHeight = fillHeight,
-            statusLabel = stringResource(if (snapshot.credentialsReady) R.string.bridge_status_waiting else R.string.bridge_status_attention),
+            statusLabel = statusLabel,
             statusTone = if (snapshot.credentialsReady) BadgeTone.NEUTRAL else BadgeTone.WARN,
             title = snapshot.protocol.displayName,
             subtitle = snapshot.selectedMode?.description?.takeIf { it.isNotBlank() } ?: snapshot.protocol.summary,
@@ -563,47 +594,27 @@ private fun ColumnScope.BridgeCardScaffold(
         ScreenTier.LARGE_TABLET -> Dimens.SpaceLg
     }
 
-    // 1. 顶部状态栏（对照原型 .statusline：状态胶囊 + 3 倍字阶大标题 + 副文案 + 可选投屏指标）
-    if (ultraShort) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd),
-        ) {
-            StatusBadge(text = statusLabel, tone = statusTone, pulsing = statusPulsing)
-            Text(
-                text = title,
-                style = UiType.heroTitle(scale),
-                color = titleColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                style = UiType.heroBody(scale),
-                color = subtitleColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (metrics.isNotEmpty()) {
-                MetricsStrip(metrics, scale)
+    // 1. 顶部状态栏（对照原型 .statusline：宽横屏左「胶囊+3倍大标题」+ 中「副文案底对齐」+ 右「投屏指标」，窄屏自动竖排）
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val horizontalHeader = !ultraShort && maxWidth >= 660.dp
+        val titleStyle = UiType.heroTitle(scale).let { base ->
+            // 长标题（如 10 字「请在手机上点「连接」」）在紧凑横屏下适度微调字号，保证单行零截断且给副文案留足空间
+            if (title.length >= 8 && scale.tier == ScreenTier.COMPACT_CAR) {
+                base.copy(fontSize = base.fontSize * 0.84f)
+            } else {
+                base
             }
         }
-    } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceLg),
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(if (scale.tier == ScreenTier.COMPACT_CAR) 4.dp else 6.dp),
+        when {
+            ultraShort -> Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceMd),
             ) {
                 StatusBadge(text = statusLabel, tone = statusTone, pulsing = statusPulsing)
                 Text(
                     text = title,
-                    style = UiType.heroTitle(scale),
+                    style = titleStyle,
                     color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -614,11 +625,80 @@ private fun ColumnScope.BridgeCardScaffold(
                     color = subtitleColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 520.dp),
+                    modifier = Modifier.weight(1f),
                 )
+                if (metrics.isNotEmpty()) {
+                    MetricsStrip(metrics, scale)
+                }
             }
-            if (metrics.isNotEmpty()) {
-                MetricsStrip(metrics, scale)
+
+            horizontalHeader -> Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(
+                    when (scale.tier) {
+                        ScreenTier.COMPACT_CAR -> Dimens.SpaceLg
+                        ScreenTier.LARGE_TABLET -> Dimens.Space2Xl
+                        else -> Dimens.SpaceXl
+                    },
+                ),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(if (scale.tier == ScreenTier.COMPACT_CAR) 4.dp else 6.dp),
+                ) {
+                    StatusBadge(text = statusLabel, tone = statusTone, pulsing = statusPulsing)
+                    Text(
+                        text = title,
+                        style = titleStyle,
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = subtitle,
+                    style = UiType.heroBody(scale),
+                    color = subtitleColor,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(bottom = if (scale.tier == ScreenTier.COMPACT_CAR) 2.dp else 4.dp),
+                )
+                if (metrics.isNotEmpty()) {
+                    MetricsStrip(metrics, scale)
+                }
+            }
+
+            else -> Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.SpaceLg),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    StatusBadge(text = statusLabel, tone = statusTone, pulsing = statusPulsing)
+                    Text(
+                        text = title,
+                        style = titleStyle,
+                        color = titleColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = UiType.heroBody(scale),
+                        color = subtitleColor,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 560.dp),
+                    )
+                }
+                if (metrics.isNotEmpty()) {
+                    MetricsStrip(metrics, scale)
+                }
             }
         }
     }
@@ -747,17 +827,53 @@ internal fun wiredBridgeStageIndex(state: ConnectionUiState): Int = when (state.
 }
 
 /** 无线状态机 → [BridgeHeroSpec]。 */
-internal fun wirelessBridgeSpec(state: WirelessUiState): BridgeHeroSpec = when (state.phase) {
-    WirelessPhase.IDLE -> BridgeHeroSpec.forScene(BridgeScene.IDLE)
-    WirelessPhase.PREPARING -> BridgeHeroSpec.forScene(BridgeScene.PREPARING)
-    WirelessPhase.WAITING_FOR_SCAN -> BridgeHeroSpec.forScene(BridgeScene.WAITING_FOR_SCAN)
-    WirelessPhase.CONNECTING -> BridgeHeroSpec.forScene(
+internal fun wirelessBridgeSpec(state: WirelessUiState): BridgeHeroSpec = when {
+    state.recoveryStatus == WirelessRecoveryStatus.RECOVERING && state.phase == WirelessPhase.IDLE ->
+        BridgeHeroSpec.forScene(BridgeScene.RECOVERING)
+
+    state.phase == WirelessPhase.IDLE -> BridgeHeroSpec.forScene(BridgeScene.IDLE)
+    state.phase == WirelessPhase.PREPARING -> BridgeHeroSpec.forScene(BridgeScene.PREPARING)
+    state.phase == WirelessPhase.WAITING_FOR_SCAN -> BridgeHeroSpec.forScene(BridgeScene.WAITING_FOR_SCAN)
+    state.phase == WirelessPhase.CONNECTING -> BridgeHeroSpec.forScene(
         scene = BridgeScene.CONNECTING,
         activeStage = wirelessBridgeStageIndex(state).coerceAtLeast(0),
-    )
+    ).let { base ->
+        if (state.step == WirelessStep.CONFIRM_ON_PHONE) base.copy(phonePulseWarn = true) else base
+    }
 
-    WirelessPhase.PROJECTING -> BridgeHeroSpec.forScene(BridgeScene.PROJECTING)
-    WirelessPhase.STOPPING -> BridgeHeroSpec.forScene(BridgeScene.STOPPING)
+    state.phase == WirelessPhase.PROJECTING -> BridgeHeroSpec.forScene(BridgeScene.PROJECTING)
+    state.phase == WirelessPhase.STOPPING -> BridgeHeroSpec.forScene(BridgeScene.STOPPING)
+    else -> BridgeHeroSpec.forScene(BridgeScene.IDLE)
+}
+
+/** 扩展协议（CarPlay 等）状态机 → [BridgeHeroSpec]（与无线/有线同构复用桥梁视觉）。 */
+internal fun extensionBridgeSpec(
+    snapshot: ExtensionUiSnapshot,
+    applePlugged: Boolean = false,
+): BridgeHeroSpec {
+    val state = snapshot.state
+    val isWired = snapshot.isWiredMode
+    if (!state.isActive) {
+        return BridgeHeroSpec.forScene(
+            when {
+                !snapshot.credentialsReady -> BridgeScene.WARN_REPLUG
+                isWired && !applePlugged -> BridgeScene.WAIT_PLUG
+                else -> BridgeScene.IDLE
+            },
+        )
+    }
+    return when {
+        state.errorMessage != null -> BridgeHeroSpec.forScene(BridgeScene.WARN_REPLUG)
+        state.isProjecting -> BridgeHeroSpec.forScene(if (isWired) BridgeScene.WIRED_PROJECTING else BridgeScene.PROJECTING)
+        state.phase == ProjectionPhase.STOPPING -> BridgeHeroSpec.forScene(BridgeScene.STOPPING)
+        state.phase == ProjectionPhase.PREPARING -> BridgeHeroSpec.forScene(BridgeScene.PREPARING)
+        state.phase == ProjectionPhase.PAIRING -> BridgeHeroSpec.forScene(BridgeScene.PAIRING)
+        state.phase == ProjectionPhase.WAITING -> BridgeHeroSpec.forScene(if (isWired) BridgeScene.WAIT_PLUG else BridgeScene.WAITING_FOR_SCAN)
+        else -> BridgeHeroSpec.forScene(
+            scene = BridgeScene.CONNECTING,
+            activeStage = extensionStepIndex(state.phase).coerceAtLeast(0),
+        )
+    }
 }
 
 /** 有线状态机 → [BridgeHeroSpec]。 */
@@ -904,8 +1020,13 @@ private fun WiredButtons(state: ConnectionUiState, actions: HomeActions, onShowP
     if (state.phase == Phase.REPLUG_REQUIRED) {
         PillButton(stringResource(R.string.action_retry_now), actions.onRetryNow)
     }
+    val stopLabel = when (state.phase) {
+        Phase.PROJECTING -> R.string.action_disconnect_projection
+        Phase.STOPPING -> R.string.action_stopping
+        else -> R.string.action_cancel_connection
+    }
     PillButton(
-        stringResource(if (state.phase == Phase.PROJECTING) R.string.action_disconnect_projection else R.string.action_cancel_connection),
+        stringResource(stopLabel),
         actions.onStop,
         primary = false,
         enabled = state.phase != Phase.STOPPING,

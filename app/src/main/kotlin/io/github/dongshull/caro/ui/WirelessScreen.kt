@@ -174,7 +174,7 @@ internal fun BridgeScanOverlay(
                                 digits = pin.length,
                                 maxBox = maxPinBox,
                             )
-                            if (pinBox >= QrPinLayout.MIN_PIN * 0.85f) {
+                            if (pinBox >= 26f) {
                                 PinBoxes(
                                     pin = pin,
                                     box = pinBox.dp,
@@ -557,14 +557,19 @@ internal fun Line(text: String, color: Color) {
     )
 }
 
-/** 无线连接中的按钮：投屏时「回到投屏画面」，加上「停止」。 */
+/** 无线连接中的按钮：投屏时「回到投屏画面」+「断开投屏」，断开中显示「断开中…」。 */
 @Composable
 internal fun WirelessActiveButtons(state: WirelessUiState, actions: WirelessActions) {
     if (state.phase == WirelessPhase.PROJECTING) {
         PillButton(stringResource(R.string.action_show_projection), actions.onShowProjection, glyph = Glyphs.Monitor)
     }
+    val stopLabel = when (state.phase) {
+        WirelessPhase.PROJECTING -> R.string.action_disconnect_projection
+        WirelessPhase.STOPPING -> R.string.action_stopping
+        else -> R.string.action_cancel_connection
+    }
     PillButton(
-        stringResource(if (state.phase == WirelessPhase.PROJECTING) R.string.action_disconnect_projection else R.string.action_cancel_connection),
+        stringResource(stopLabel),
         actions.onStop,
         primary = false,
         enabled = state.phase != WirelessPhase.STOPPING,

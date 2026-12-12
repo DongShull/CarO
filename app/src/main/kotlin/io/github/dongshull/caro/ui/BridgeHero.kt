@@ -257,8 +257,8 @@ internal data class BridgeHeroSpec(
                 flowActive = true,
                 flowSpeed = 1.8f,
                 showStages = false,
-                leftLamp = TowerLampMode.BLINK_ACCENT,
-                rightLamp = TowerLampMode.BLINK_ACCENT,
+                leftLamp = TowerLampMode.WARN_AMBER_BLINK,
+                rightLamp = TowerLampMode.WARN_AMBER_BLINK,
                 laneLabelAlpha = 0.90f,
             )
 
@@ -540,7 +540,9 @@ internal fun BridgeHero(
             }
 
             Row(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(0.dp),
             ) {
@@ -607,9 +609,9 @@ private fun PhoneShore(
     val cardFill = Palette.BridgeDeviceCard
     val strokeColor = Palette.BridgeDeviceStroke
     val lineColor = Palette.BridgeDeviceLine
-    val routeColor = Palette.BridgeLaneUp
-    val dotColor = Palette.BridgeLaneDown
-    val warnColor = Palette.Warn
+    val routeColor = if (dimmed) lerp(Palette.BridgeLaneUp, strokeColor, 0.72f) else Palette.BridgeLaneUp
+    val dotColor = if (dimmed) lerp(Palette.BridgeLaneDown, strokeColor, 0.72f) else Palette.BridgeLaneDown
+    val warnColor = Palette.BridgeWarnLamp
     val routePath = remember { Path() }
 
     Column(
@@ -628,14 +630,26 @@ private fun PhoneShore(
             val oy = (size.height - 244f * s) * 0.5f
 
             if (pulseWarn) {
-                val ringAlpha = 0.20f + 0.72f * (0.5f - 0.5f * cos(pulsePhase * 2.0 * PI)).toFloat()
-                val pad = 4.dp.toPx()
+                val breath = (0.5f - 0.5f * cos(pulsePhase * 2.0 * PI)).toFloat()
+                val ringAlpha = 0.42f + 0.58f * breath
+                val pad = 5.dp.toPx()
+                val cr = CornerRadius(28f * s + pad, 28f * s + pad)
+                val ringTopLeft = Offset(-pad, -pad)
+                val ringSize = Size(size.width + pad * 2f, size.height + pad * 2f)
+                // 外层柔和琥珀光晕，确保呼吸圈在深浅双模式下都醒目
+                drawRoundRect(
+                    color = warnColor.copy(alpha = 0.24f * ringAlpha),
+                    topLeft = ringTopLeft,
+                    size = ringSize,
+                    cornerRadius = cr,
+                    style = Stroke(width = 6.5.dp.toPx()),
+                )
                 drawRoundRect(
                     color = warnColor.copy(alpha = ringAlpha),
-                    topLeft = Offset(-pad, -pad),
-                    size = Size(size.width + pad * 2f, size.height + pad * 2f),
-                    cornerRadius = CornerRadius(28f * s + pad, 28f * s + pad),
-                    style = Stroke(width = 2.2.dp.toPx()),
+                    topLeft = ringTopLeft,
+                    size = ringSize,
+                    cornerRadius = cr,
+                    style = Stroke(width = 2.4.dp.toPx()),
                 )
             }
 
@@ -757,7 +771,7 @@ private fun CarScreenShore(
     val lineColor = Palette.BridgeDeviceLine
     val routeColor = Palette.BridgeLaneUp
     val dotColor = Palette.BridgeLaneDown
-    val warnColor = Palette.Warn
+    val warnColor = Palette.BridgeWarnLamp
     val routePath = remember { Path() }
     val arrowPath = remember { Path() }
     val mountPath = remember { Path() }
@@ -774,14 +788,25 @@ private fun CarScreenShore(
             val oy = (size.height - 196f * s) * 0.5f
 
             if (pulseWarn) {
-                val ringAlpha = 0.20f + 0.72f * (0.5f - 0.5f * cos(pulsePhase * 2.0 * PI)).toFloat()
-                val pad = 4.dp.toPx()
+                val breath = (0.5f - 0.5f * cos(pulsePhase * 2.0 * PI)).toFloat()
+                val ringAlpha = 0.42f + 0.58f * breath
+                val pad = 5.dp.toPx()
+                val cr = CornerRadius(22f * s + pad, 22f * s + pad)
+                val ringTopLeft = Offset(-pad, -pad)
+                val ringSize = Size(size.width + pad * 2f, size.height + pad * 2f)
+                drawRoundRect(
+                    color = warnColor.copy(alpha = 0.24f * ringAlpha),
+                    topLeft = ringTopLeft,
+                    size = ringSize,
+                    cornerRadius = cr,
+                    style = Stroke(width = 6.5.dp.toPx()),
+                )
                 drawRoundRect(
                     color = warnColor.copy(alpha = ringAlpha),
-                    topLeft = Offset(-pad, -pad),
-                    size = Size(size.width + pad * 2f, size.height + pad * 2f),
-                    cornerRadius = CornerRadius(22f * s + pad, 22f * s + pad),
-                    style = Stroke(width = 2.2.dp.toPx()),
+                    topLeft = ringTopLeft,
+                    size = ringSize,
+                    cornerRadius = cr,
+                    style = Stroke(width = 2.4.dp.toPx()),
                 )
             }
 
@@ -955,7 +980,7 @@ private fun SuspensionBridgeCanvas(
     val laneDownColor = Palette.BridgeLaneDown
     val brandStart = Palette.BrandStart
     val brandPrimary = Palette.BrandPrimary
-    val warnColor = Palette.Warn
+    val warnColor = Palette.BridgeWarnLamp
     val faintColor = Palette.Faint
     val mutedColor = Palette.Muted
     val textColor = Palette.Text
@@ -1068,13 +1093,13 @@ private fun SuspensionBridgeCanvas(
                 )
             }
 
-            // 桥面光晕与桥面主线
+            // 桥面光晕与桥面主线（断开中随 ambientAlpha 收弱）
             deckPath.rewind()
             deckPath.moveTo(2f, 190f)
             deckPath.quadraticTo(320f, 172f, 638f, 190f)
             drawPath(
                 path = deckPath,
-                color = laneUpColor.copy(alpha = 0.14f),
+                color = laneUpColor.copy(alpha = 0.14f * spec.ambientAlpha),
                 style = Stroke(width = 11f, cap = StrokeCap.Round),
             )
             drawPath(
@@ -1139,7 +1164,8 @@ private fun SuspensionBridgeCanvas(
                 )
             }
 
-            // 左右塔顶灯（独立模式 + 右灯交替相位偏移 0.5）
+            // 左右塔顶灯（正在准备蓝灯左右反相交替闪，琥珀警告双塔同相齐闪）
+            val rightLampPhase = if (spec.rightLamp == TowerLampMode.BLINK_ACCENT) (pulsePhase + 0.5f) % 1f else pulsePhase
             drawTowerLamp(
                 center = Offset(BridgeGeometry.LEFT_TOWER_X, BridgeGeometry.LAMP_Y),
                 mode = spec.leftLamp,
@@ -1148,15 +1174,17 @@ private fun SuspensionBridgeCanvas(
                 accentColor = brandStart,
                 positiveColor = laneDownColor,
                 warnColor = warnColor,
+                highlightCore = onAccentColor,
             )
             drawTowerLamp(
                 center = Offset(BridgeGeometry.RIGHT_TOWER_X, BridgeGeometry.LAMP_Y),
                 mode = spec.rightLamp,
-                pulsePhase = (pulsePhase + 0.5f) % 1f,
+                pulsePhase = rightLampPhase,
                 faintColor = faintColor,
                 accentColor = brandStart,
                 positiveColor = laneDownColor,
                 warnColor = warnColor,
+                highlightCore = onAccentColor,
             )
 
             // 水面倒影（opacity 0.14，对照原型 lines 569-573）
@@ -1350,7 +1378,7 @@ private fun DrawScope.drawBidirectionalLightPackets(
     }
 }
 
-/** 绘制单个塔顶灯（支持熄灭、品牌蓝常亮、绿常亮、品牌蓝闪烁、琥珀警告闪烁）。 */
+/** 绘制单个塔顶灯（支持熄灭、品牌蓝常亮、绿常亮、品牌蓝交替闪、琥珀警告闪烁）。 */
 private fun DrawScope.drawTowerLamp(
     center: Offset,
     mode: TowerLampMode,
@@ -1359,30 +1387,39 @@ private fun DrawScope.drawTowerLamp(
     accentColor: Color,
     positiveColor: Color,
     warnColor: Color,
+    highlightCore: Color,
 ) {
     val blink = (0.5f - 0.5f * cos(pulsePhase * 2.0 * PI)).toFloat()
     val (coreColor, glowColor, glowAlpha) = when (mode) {
         TowerLampMode.OFF -> Triple(faintColor, Color.Transparent, 0f)
-        TowerLampMode.ACTIVE_ACCENT -> Triple(accentColor, accentColor, 0.55f)
-        TowerLampMode.DONE_POSITIVE -> Triple(positiveColor, positiveColor, 0.50f)
+        TowerLampMode.ACTIVE_ACCENT -> Triple(accentColor, accentColor, 0.62f)
+        TowerLampMode.DONE_POSITIVE -> Triple(positiveColor, positiveColor, 0.56f)
         TowerLampMode.BLINK_ACCENT -> {
-            Triple(lerp(faintColor, accentColor, blink), accentColor, 0.62f * blink)
+            Triple(lerp(faintColor, accentColor, blink), accentColor, 0.72f * blink)
         }
         TowerLampMode.WARN_AMBER_BLINK -> {
-            val intensity = 0.35f + 0.65f * blink
-            Triple(warnColor.copy(alpha = intensity), warnColor, 0.65f * intensity)
+            val intensity = 0.50f + 0.50f * blink
+            Triple(warnColor.copy(alpha = intensity), warnColor, 0.76f * intensity)
         }
     }
     if (glowAlpha > 0.01f) {
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(glowColor.copy(alpha = glowAlpha), Color.Transparent),
+                colors = listOf(glowColor.copy(alpha = glowAlpha), glowColor.copy(alpha = glowAlpha * 0.3f), Color.Transparent),
                 center = center,
-                radius = 18f,
+                radius = 22f,
             ),
-            radius = 18f,
+            radius = 22f,
             center = center,
         )
     }
-    drawCircle(color = coreColor, radius = BridgeGeometry.LAMP_RADIUS, center = center)
+    val lampRadius = if (mode == TowerLampMode.OFF) BridgeGeometry.LAMP_RADIUS else BridgeGeometry.LAMP_RADIUS + 0.6f
+    drawCircle(color = coreColor, radius = lampRadius, center = center)
+    if (glowAlpha > 0.25f) {
+        drawCircle(
+            color = highlightCore.copy(alpha = (glowAlpha * 0.75f).coerceIn(0f, 0.65f)),
+            radius = 2.2f,
+            center = center,
+        )
+    }
 }

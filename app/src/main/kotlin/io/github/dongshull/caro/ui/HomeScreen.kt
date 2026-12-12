@@ -335,30 +335,52 @@ private fun HomeTopBar(
     )
 }
 
+/** 顶栏状态胶囊的资源 ID 与色调纯映射（对齐原型 14 态胶囊色，供 JVM 单测覆盖）。 */
+internal fun resolveTopStatusBadge(
+    wired: ConnectionUiState,
+    wireless: WirelessUiState,
+    wiredOnly: Boolean,
+): Pair<Int, BadgeTone> = when {
+    wired.phase == Phase.PROJECTING || wireless.phase == WirelessPhase.PROJECTING ->
+        R.string.home_badge_projecting to BadgeTone.POSITIVE
+    wired.phase == Phase.USB_DEBUGGING_ON ||
+        wired.phase == Phase.REPLUG_REQUIRED ||
+        wired.step == io.github.dongshull.caro.connection.Step.PHONE_SWITCH_SLOW ->
+        R.string.home_badge_attention to BadgeTone.WARN
+    wireless.recoveryStatus == WirelessRecoveryStatus.RECOVERING ->
+        R.string.home_badge_recovering to BadgeTone.WARN
+    wireless.phase == WirelessPhase.WAITING_FOR_SCAN ->
+        R.string.home_badge_scanning to BadgeTone.WARN
+    wired.phase == Phase.WAITING_USB_PERMISSION ->
+        R.string.bridge_status_usb_perm to BadgeTone.WARN
+    wired.phase == Phase.CONFIRM_ON_PHONE ->
+        R.string.bridge_status_confirm_phone to BadgeTone.WARN
+    wired.phase == Phase.PAIRING ->
+        R.string.bridge_status_pairing to BadgeTone.WARN
+    wired.phase == Phase.STOPPING || wireless.phase == WirelessPhase.STOPPING ->
+        R.string.phase_stopping to BadgeTone.NEUTRAL
+    wired.phase == Phase.WAITING_FOR_PHONE ->
+        R.string.phase_waiting_for_phone to BadgeTone.NEUTRAL
+    wired.phase != Phase.IDLE || wireless.phase != WirelessPhase.IDLE ->
+        R.string.home_badge_connecting to BadgeTone.ACCENT
+    wiredOnly ->
+        R.string.home_badge_wired_only to BadgeTone.NEUTRAL
+    wireless.autoHold?.needsAction() == true ->
+        R.string.home_badge_attention to BadgeTone.WARN
+    wireless.autoHold == AutoHold.READY ->
+        R.string.home_badge_ready to BadgeTone.POSITIVE
+    else ->
+        R.string.home_badge_idle to BadgeTone.NEUTRAL
+}
+
 @Composable
 private fun topStatusBadge(
     wired: ConnectionUiState,
     wireless: WirelessUiState,
     wiredOnly: Boolean,
-): Pair<String, BadgeTone> = when {
-    wired.phase == Phase.PROJECTING || wireless.phase == WirelessPhase.PROJECTING ->
-        stringResource(R.string.home_badge_projecting) to BadgeTone.POSITIVE
-    wired.phase == Phase.USB_DEBUGGING_ON || wired.phase == Phase.REPLUG_REQUIRED ->
-        stringResource(R.string.home_badge_attention) to BadgeTone.WARN
-    wireless.recoveryStatus == WirelessRecoveryStatus.RECOVERING ->
-        stringResource(R.string.home_badge_recovering) to BadgeTone.ACCENT
-    wireless.phase == WirelessPhase.WAITING_FOR_SCAN ->
-        stringResource(R.string.home_badge_scanning) to BadgeTone.ACCENT
-    wired.phase != Phase.IDLE || wireless.phase != WirelessPhase.IDLE ->
-        stringResource(R.string.home_badge_connecting) to BadgeTone.ACCENT
-    wiredOnly ->
-        stringResource(R.string.home_badge_wired_only) to BadgeTone.NEUTRAL
-    wireless.autoHold?.needsAction() == true ->
-        stringResource(R.string.home_badge_attention) to BadgeTone.WARN
-    wireless.autoHold == AutoHold.READY ->
-        stringResource(R.string.home_badge_ready) to BadgeTone.POSITIVE
-    else ->
-        stringResource(R.string.home_badge_idle) to BadgeTone.NEUTRAL
+): Pair<String, BadgeTone> {
+    val (resId, tone) = resolveTopStatusBadge(wired, wireless, wiredOnly)
+    return stringResource(resId) to tone
 }
 
 private const val APPLE_USB_VID = 0x05AC

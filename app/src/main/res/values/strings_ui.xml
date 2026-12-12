@@ -334,6 +334,7 @@
     <string name="bridge_stage_3">投屏协商</string>
     <string name="bridge_stage_4">开始投屏</string>
     <string name="bridge_status_waiting">等待上桥</string>
+    <string name="bridge_status_wired_wait">有线连接 · 等待上桥</string>
     <string name="bridge_status_preparing">正在准备 · 准备架桥</string>
     <string name="bridge_status_scan">等待扫码 · 等待上桥</string>
     <string name="bridge_status_connecting">正在架桥</string>
@@ -341,7 +342,17 @@
     <string name="bridge_status_projecting_wired">投屏中 · 有线通行</string>
     <string name="bridge_status_stopping">正在断开 · 桥面关闭</string>
     <string name="bridge_status_recovering">正在恢复 · 加速重连</string>
+    <string name="bridge_status_usb_perm">等待 USB 授权</string>
+    <string name="bridge_status_confirm_phone">等待手机确认</string>
+    <string name="bridge_status_pairing">配对中</string>
     <string name="bridge_status_attention">需要处理</string>
+    <string name="bridge_title_connected">已连接</string>
+    <string name="bridge_title_usb_perm">请点允许</string>
+    <string name="bridge_title_pairing">输入连接码</string>
+    <string name="action_stopping">断开中…</string>
+    <string name="home_tile_boot_on_sub">车机启动后自动打开</string>
+    <string name="home_tile_boot_off_sub">需手动打开 CarO</string>
+    <string name="home_tile_scale_value_sub">投屏比例 %1$s · 点击切换</string>
     <string name="bridge_sub_projecting">手机的内容，正在过桥到车机</string>
     <string name="bridge_stat_video">画面</string>
     <string name="bridge_stat_fps">帧率</string>
