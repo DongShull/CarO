@@ -228,7 +228,12 @@ class CaroApp : Application() {
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
         }
-        io.github.dongshull.caro.device.DeviceProfile.ensureDecodeBenchmark(this)
+        // 解码基准挪到冷启动 2 分钟后且避开投屏，避免和首帧/投屏解码抢硬解资源。
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (!io.github.dongshull.caro.device.DeviceProfile.telemetry.value.active) {
+                io.github.dongshull.caro.device.DeviceProfile.ensureDecodeBenchmark(this)
+            }
+        }, 120_000L)
         // 启动恢复检查、硬件性能画像采样、身份参数缓存预读与曲线预计算全部挪到后台守护线程，不阻塞主线程冷启动首帧。
         Thread({
             try {
