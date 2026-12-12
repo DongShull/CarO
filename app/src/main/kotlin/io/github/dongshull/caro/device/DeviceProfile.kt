@@ -214,6 +214,10 @@ internal object DeviceProfile {
 
     /** 启动、连接入口和设置共用一个后台实例。成功后即时发布新档位。 */
     fun ensureDecodeBenchmark(context: Context, force: Boolean = false) {
+        if (force && _telemetry.value.active) {
+            Log.w(TAG, "投屏中不重测解码基准，避免第二路硬解与投屏抢资源")
+            return
+        }
         if (!force && _snapshot.value.sample.benchmarkTier != null) return
         if (!benchmarkRunning.compareAndSet(false, true)) return
         val app = context.applicationContext ?: context

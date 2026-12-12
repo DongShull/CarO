@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.dongshull.caro.R
@@ -62,6 +63,7 @@ internal fun PerformanceTierSetting(settings: AppSettings) {
     val context = LocalContext.current
     val profile = LocalDeviceProfile.current
     val benchmarkRunning by DeviceProfile.isBenchmarkRunning.collectAsState()
+    val telemetry by DeviceProfile.telemetry.collectAsState()
     var overrideTier by remember(profile.manualTierOverride) {
         mutableStateOf(profile.manualTierOverride ?: settings.performanceTierOverride)
     }
@@ -92,7 +94,13 @@ internal fun PerformanceTierSetting(settings: AppSettings) {
     ActionButton(
         text = stringResource(if (benchmarkRunning) R.string.settings_decode_benchmark_running else R.string.settings_decode_benchmark_retry),
         enabled = !benchmarkRunning,
-        onClick = { DeviceProfile.ensureDecodeBenchmark(context, force = true) },
+        onClick = {
+            if (telemetry.active) {
+                Toast.makeText(context, R.string.settings_decode_benchmark_busy, Toast.LENGTH_SHORT).show()
+            } else {
+                DeviceProfile.ensureDecodeBenchmark(context, force = true)
+            }
+        },
     )
 }
 
