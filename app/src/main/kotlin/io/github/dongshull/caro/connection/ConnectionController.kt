@@ -458,30 +458,44 @@ class ConnectionController(context: Context) {
         if (!requestForeground()) return block(Notice.StartFailed(FOREGROUND_FAILED))
 
         val grace = UsbAutoConnectPolicy.permissionGraceMs(UsbAutoConnect.isEnabled(app), settings.usbAttachAccepted)
-        val current = Attempt(++attemptCounter, identity, config, grace)
-        attempt = current
-        inputTarget = current
-        Log.i(
-            TAG,
-            "第 ${current.id} 次连接：蓝牙地址来源 ${bluetooth.source}，deviceId ${config.deviceId.take(4)}…，" +
-                "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}（界面大小 ${settings.uiScalePercent}%）GOP ${display.gop}" +
-                "（全屏${if (DisplayArea.activeFullScreen) "开" else "关，让出底部导航栏 ${DisplayArea.navigationBarHeight(app)} 像素"}），控制端口 $port，" +
-                "已配对手机 ${trustStore.peerCount} 台，USB 授权宽限 ${grace}ms",
-        )
-        Log.i(TAG, "第 ${current.id} 次连接的声音设置：${audio ?: "关（不声明扬声器）"}")
-        Log.i(
-            TAG,
-            "第 ${current.id} 次连接的车机麦克风：" +
-                (mic?.toString() ?: if (micGranted) "关（设置里关了，不声明麦克风）" else "不声明（没有录音权限）"),
-        )
-        apply(ConnectionSignal.AttemptStarted(current.id))
-        current.route = wiredRoute
-        current.userStackMode = wiredRoute.userStack
-        if (current.userStackMode) {
-            // 用户态协议栈模式没有内核监听，直接发 carInfo 推起有线流程，待 USB 网卡就绪后启动 UsbSocketRunner。
-            startWired(current, port)
-        } else {
-            current.runner.start()
+        var current: Attempt? = null
+        try {
+            val created = Attempt(++attemptCounter, identity, config, grace)
+            current = created
+            attempt = created
+            inputTarget = created
+            Log.i(
+                TAG,
+                "第 ${created.id} 次连接：蓝牙地址来源 ${bluetooth.source}，deviceId ${config.deviceId.take(4)}…，" +
+                    "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}（界面大小 ${settings.uiScalePercent}%）GOP ${display.gop}" +
+                    "（全屏${if (DisplayArea.activeFullScreen) "开" else "关，让出底部导航栏 ${DisplayArea.navigationBarHeight(app)} 像素"}），控制端口 $port，" +
+                    "已配对手机 ${trustStore.peerCount} 台，USB 授权宽限 ${grace}ms",
+            )
+            Log.i(TAG, "第 ${created.id} 次连接的声音设置：${audio ?: "关（不声明扬声器）"}")
+            Log.i(
+                TAG,
+                "第 ${created.id} 次连接的车机麦克风：" +
+                    (mic?.toString() ?: if (micGranted) "关（设置里关了，不声明麦克风）" else "不声明（没有录音权限）"),
+            )
+            apply(ConnectionSignal.AttemptStarted(created.id))
+            created.route = wiredRoute
+            created.userStackMode = wiredRoute.userStack
+            if (created.userStackMode) {
+                // 用户态协议栈模式没有内核监听，直接发 carInfo 推起有线流程，待 USB 网卡就绪后启动 UsbSocketRunner。
+                startWired(created, port)
+            } else {
+                created.runner.start()
+            }
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "启动连接失败", e)
+            if (current != null) {
+                if (attempt === current) attempt = null
+                if (inputTarget === current) inputTarget = null
+                runCatching { current.runner.close() }
+                runCatching { current.audio.close() }
+                runCatching { current.mic.close() }
+            }
+            block(Notice.StartFailed("${e.javaClass.simpleName}：${e.message}"))
         }
     }
 
@@ -1144,7 +1158,13 @@ class ConnectionController(context: Context) {
     }
 
     private fun post(block: () -> Unit) {
-        handler.post(block)
+        handler.post {
+            try {
+                block()
+            } catch (e: RuntimeException) {
+                Log.e(TAG, "调度线程执行异常", e)
+            }
+        }
     }
 
     private fun WiredState.toProgress(): WiredProgress? = when (this) {
