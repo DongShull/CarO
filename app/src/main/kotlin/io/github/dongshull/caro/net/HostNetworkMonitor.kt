@@ -120,6 +120,7 @@ internal object HostNetworkMonitor {
             mutableState.value = kind
         }
         if (triggerUpdateIfOnline && kind.isConnected && BuildConfig.INCLUDE_UPDATER) {
+            AppUpdater.loadChannel(app)
             AppUpdater.checkIfNeeded()
         }
         return kind

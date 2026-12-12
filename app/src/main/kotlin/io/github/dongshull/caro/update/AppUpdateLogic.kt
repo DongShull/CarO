@@ -41,6 +41,7 @@ internal object AppUpdateLogic {
         val releasesPageUrl: String get() = "https://github.com/$repoOwner/$repoName/releases"
         val releasesApiUrl: String get() = "https://api.github.com/repos/$repoOwner/$repoName/releases?per_page=10"
         val releasesAtomUrl: String get() = "https://github.com/$repoOwner/$repoName/releases.atom"
+        val giteePageUrl: String get() = "https://gitee.com/$giteeOwner/$giteeRepo"
         val giteeRawBase: String get() = "https://gitee.com/$giteeOwner/$giteeRepo/raw/main"
         val giteeManifestUrl: String get() = "$giteeRawBase/latest.json"
         val giteeChecksumUrl: String get() = "$giteeRawBase/checksums.txt"

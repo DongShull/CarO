@@ -58,7 +58,7 @@ import java.util.Locale
  * 设置页「更新」分类专属整页内容（对照原型 v15 大 Logo 版本卡 + 更新说明分组卡 + 渠道说明）：
  * - 顶部大 Logo 版本卡：大号无背景双弧 Logo + 当前版本号 + 实时检查/下载/安装状态 + 品牌蓝渐变主操作按钮；
  * - 下载进度、SHA-256 校验、比亚迪文件管理导出兜底、未知应用安装权限提示全部无缝内嵌，复用 [AppUpdater] 既有逻辑；
- * - 下方「更新说明」分组卡呈现最新/当前版本说明与 GitHub 发布页入口；
+ * - 下方「更新说明」分组卡呈现最新/当前版本说明与 Gitee 镜像入口；
  * - 底部标注正式版与预发布版渠道隔离说明（与 `AppUpdater.performCheck` 严格一致）。
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -71,12 +71,14 @@ internal fun VersionUpdatePage(
     val scale = LocalUiScale.current
     val compact = LocalCompact.current
     val state = stateOverride ?: currentUpdateState()
+    val testing by AppUpdater.testingChannel.collectAsStateWithLifecycle()
     val network by HostNetworkMonitor.state.collectAsStateWithLifecycle()
     var canInstall by remember(context) { mutableStateOf(AppUpdater.canInstallPackages(context)) }
     val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
 
     LaunchedEffect(stateOverride, network.isConnected) {
         if (stateOverride == null && BuildConfig.INCLUDE_UPDATER && network.isConnected) {
+            AppUpdater.loadChannel(context)
             AppUpdater.checkIfNeeded()
         }
     }
@@ -121,7 +123,7 @@ internal fun VersionUpdatePage(
     val channelLabel = stringResource(
         when {
             !BuildConfig.INCLUDE_UPDATER -> R.string.update_hero_channel_offline
-            BuildConfig.BETA_COEXIST -> R.string.update_hero_channel_beta
+            testing -> R.string.update_hero_channel_beta
             else -> R.string.update_hero_channel_release
         },
     )
@@ -471,7 +473,6 @@ internal fun VersionUpdatePage(
             is UpdateState.Failed -> state.release
             else -> null
         }
-        val releaseUrl = activeRelease?.htmlUrl ?: AppUpdateLogic.RELEASES_PAGE_URL
         SettingsGroup(stringResource(R.string.settings_group_release_notes)) {
             GroupRow(spacing = 8.dp) {
                 if (activeRelease != null) {
@@ -524,9 +525,9 @@ internal fun VersionUpdatePage(
                             modifier = Modifier.weight(1f),
                         )
                         ActionButton(
-                            text = stringResource(R.string.update_action_github),
+                            text = stringResource(R.string.update_action_gitee),
                             onClick = {
-                                if (!AppUpdater.openReleasesPage(context, releaseUrl)) {
+                                if (!AppUpdater.openReleasesPage(context)) {
                                     Toast.makeText(context, noBrowserMsg, Toast.LENGTH_LONG).show()
                                 }
                             },
@@ -541,7 +542,7 @@ internal fun VersionUpdatePage(
             text = stringResource(
                 when {
                     !BuildConfig.INCLUDE_UPDATER -> R.string.update_channel_policy_offline
-                    BuildConfig.BETA_COEXIST -> R.string.update_channel_policy_beta
+                    testing -> R.string.update_channel_policy_beta
                     else -> R.string.update_channel_policy_release
                 },
             ),
