@@ -389,7 +389,7 @@ internal class BydCallPopupController(context: Context) {
             } catch (_: PackageManager.NameNotFoundException) {
                 false
             } catch (_: RuntimeException) {
-                false
+                return false
             }
             candidateCache = detected
             return detected
