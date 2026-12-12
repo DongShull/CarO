@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
     <application>
         <!--
             有线连接用的 VpnService：只为了得到一块地址由自己定的 TUN 网卡，只路由手机所在网段、只对本应用生效。

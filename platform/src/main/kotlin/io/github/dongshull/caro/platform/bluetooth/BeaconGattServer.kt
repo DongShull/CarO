@@ -190,7 +190,13 @@ class BeaconGattServer(
                 if (!responder.connected(address)) {
                     log("GATT：客户端已满，拒绝 ${MacText.mask(address)}")
                     val activeServer = synchronized(lock) { server }
-                    runCatching { activeServer?.cancelConnection(device) }
+                    try {
+                        activeServer?.cancelConnection(device)
+                    } catch (e: SecurityException) {
+                        log("GATT：拒绝客户端时缺少蓝牙权限：${describe(e)}")
+                    } catch (e: RuntimeException) {
+                        log("GATT：拒绝客户端失败：${describe(e)}")
+                    }
                     return
                 }
                 log("GATT：${MacText.mask(address)} 连上了（状态 $status）")
