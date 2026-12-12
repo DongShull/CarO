@@ -566,7 +566,7 @@ internal object DeviceProfile {
         if (p.getInt(KEY_CACHE_VERSION, 0) != CACHE_SCHEMA_VERSION) return null
         val sampledAt = p.getLong(KEY_SAMPLED_AT, 0L)
         if (sampledAt <= 0L) return null
-        if ((System.currentTimeMillis() - sampledAt) > DeviceProfilePolicy.CACHE_TTL_MS) return null
+        if ((System.currentTimeMillis() - sampledAt) !in 0L..DeviceProfilePolicy.CACHE_TTL_MS) return null
         if (p.getString(KEY_FINGERPRINT, null) != Build.FINGERPRINT) return null
         val cores = p.getInt(KEY_CPU_CORES, 0)
         if (cores <= 0) return null
