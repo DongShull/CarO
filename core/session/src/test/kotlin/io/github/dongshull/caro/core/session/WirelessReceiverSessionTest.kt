@@ -1,7 +1,8 @@
 package io.github.dongshull.caro.core.session
 
-import io.github.dongshull.caro.core.dmsdp.audio.CarAudioFocus
+import io.github.dongshull.caro.core.auth.PinCodes
 import io.github.dongshull.caro.core.auth.PinPairingBudget
+import io.github.dongshull.caro.core.dmsdp.audio.CarAudioFocus
 import io.github.dongshull.caro.core.hisight.AccessUnitSink
 import io.github.dongshull.caro.core.hisight.HiSightInput
 import io.github.dongshull.caro.core.nearby.NearbySession
@@ -1177,5 +1178,66 @@ class WirelessReceiverSessionTest {
             listOf("event PhoneBluetoothConnected(地址不显示)", "rfcomm-write BLUETOOTH_CONTROL bt-connect-id"),
             d.btAccepted(WirelessChannel.BLUETOOTH_CONTROL),
         )
+    }
+
+    @Test
+    fun pinBudgetInvalidationDuringAuthRotatesPinAndRefreshesPairingReady() {
+        val config = WirelessSynthetic.config()
+        val fake = FakeWirelessLayers()
+        val real = ProductionWirelessLayers(config)
+        val hybrid = object : WirelessLayers by fake {
+            override fun auth(pinCode: String, pinBudget: PinPairingBudget): AuthLayer = real.auth(pinCode, pinBudget)
+        }
+        val session = WirelessReceiverSession(config, AccessUnitSink { }, hybrid)
+        var now = 1_000L
+        val controlListen = session.start(now).filterIsInstance<WirelessAction.ListenRfcomm>().single()
+        val firstPairing = session.onListening(controlListen.id, 0, now).filterIsInstance<WirelessEvent.PairingReady>().single()
+        assertEquals(WirelessSynthetic.PIN, firstPairing.pinCode)
+
+        // 手机在 4 分 50 秒时连上控制通道（清除 pinRefreshAt），随后连上认证子通道。
+        now += PinPairingBudget.LIFETIME_MILLIS - 10_000L
+        session.onAccepted(controlListen.acceptId, WirelessSynthetic.PHONE_BLUETOOTH, now)
+        val authListen = session.onData(controlListen.acceptId, "hello".bytes(), 0, 5, now)
+            .filterIsInstance<WirelessAction.ListenRfcomm>().single()
+        session.onListening(authListen.id, 5, now)
+        session.onAccepted(authListen.acceptId, WirelessSynthetic.PHONE_BLUETOOTH, now)
+
+        // 满 5 分钟后收到配对握手：预算失效并触发 onInvalidated，自动轮换新码并发出 PairingReady 刷新显示。
+        now = 1_000L + PinPairingBudget.LIFETIME_MILLIS
+        val handshake = """{"version":"X","oper_type":1,"data":"{\"deviceId\":\"${"F".repeat(64)}\",\"has_pin\":true,\"usb_connection\":false}"}"""
+        val out = session.onData(authListen.acceptId, handshake.bytes(), 0, handshake.bytes().size, now)
+        assertTrue(out.none { it is WirelessEvent.Ended })
+        val listener = out.filterIsInstance<WirelessAction.ListenRfcomm>().single()
+        val refreshed = session.onListening(listener.id, 0, now).filterIsInstance<WirelessEvent.PairingReady>().single()
+        assertTrue(PinCodes.isValid(refreshed.pinCode))
+        assertTrue(refreshed.pinCode != firstPairing.pinCode)
+        assertEquals(config.qrCode(refreshed.pinCode), refreshed.qrCode)
+        assertEquals(refreshed.pinCode, session.pinCode)
+    }
+
+    @Test
+    fun startReconnectAtHighMonotonicTimeDoesNotFalselyExpirePinBudget() {
+        val config = WirelessSynthetic.config()
+        val fake = FakeWirelessLayers()
+        val real = ProductionWirelessLayers(config)
+        val hybrid = object : WirelessLayers by fake {
+            override fun auth(pinCode: String, pinBudget: PinPairingBudget): AuthLayer = real.auth(pinCode, pinBudget)
+        }
+        val session = WirelessReceiverSession(config, AccessUnitSink { }, hybrid)
+        // 开机超过 5 分钟后发起主动回连：未展示过二维码的预算不应按 pinClockMillis=0 提前判过期。
+        val now = 600_000L
+        val controlConnect = session.startReconnect(WirelessSynthetic.PHONE_BLUETOOTH, "Phone", now)
+            .filterIsInstance<WirelessAction.ConnectRfcomm>().single()
+        session.onConnected(controlConnect.id, now)
+        session.onData(controlConnect.id, "hs".bytes(), 0, 2, now)
+        val authConnect = session.onData(controlConnect.id, "cmd4-ok".bytes(), 0, 7, now)
+            .filterIsInstance<WirelessAction.ConnectRfcomm>().single()
+        session.onConnected(authConnect.id, now)
+
+        val handshake = """{"version":"X","oper_type":1,"data":"{\"deviceId\":\"${"F".repeat(64)}\",\"has_pin\":true,\"usb_connection\":false}"}"""
+        val out = session.onData(authConnect.id, handshake.bytes(), 0, handshake.bytes().size, now)
+        assertTrue(out.none { it is WirelessEvent.PairingReady }, "主动回连不展示二维码")
+        val ended = assertIs<WirelessEndReason.ReconnectFailed>(out.filterIsInstance<WirelessEvent.Ended>().single().reason)
+        assertTrue(ended.needsPairing)
     }
 }

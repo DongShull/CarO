@@ -8,13 +8,20 @@ import java.security.SecureRandom
  * 失效后由调用方用新码创建新预算。[onInvalidated] 在首次发现失效时同步调用。
  * [clockMillis] 必须是单调时钟。
  */
-class PinPairingBudget(
+class PinPairingBudget private constructor(
     pin: String?,
-    private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000 },
-    private val onInvalidated: () -> Unit = {},
+    private val clockMillis: () -> Long,
+    private val onInvalidated: () -> Unit,
+    startTimerOnFirstUse: Boolean,
 ) {
+    constructor(
+        pin: String?,
+        clockMillis: () -> Long = { System.nanoTime() / 1_000_000 },
+        onInvalidated: () -> Unit = {},
+    ) : this(pin, clockMillis, onInvalidated, startTimerOnFirstUse = false)
+
     private var code = pin
-    private var issuedAt = pin?.let { clockMillis() }
+    private var issuedAt = if (startTimerOnFirstUse) null else pin?.let { clockMillis() }
     private var failures = 0
     private var invalid = false
 
@@ -25,10 +32,9 @@ class PinPairingBudget(
     @Synchronized
     internal fun pin(random: SecureRandom): String? {
         if (!isAvailable()) return null
-        return code ?: PinCodes.random(random).also {
-            code = it
-            issuedAt = clockMillis()
-        }
+        val current = code ?: PinCodes.random(random).also { code = it }
+        if (issuedAt == null) issuedAt = clockMillis()
+        return current
     }
 
     @Synchronized
@@ -45,6 +51,7 @@ class PinPairingBudget(
     @Synchronized
     internal fun verify(block: () -> String): String {
         if (!isAvailable()) throw HcFailure(HcError.SERVICE_CONFIRM_ERROR)
+        if (issuedAt == null) issuedAt = clockMillis()
         try {
             return block()
         } catch (failure: HcFailure) {
@@ -59,5 +66,15 @@ class PinPairingBudget(
     companion object {
         private const val MAX_FAILURES = 5
         const val LIFETIME_MILLIS = 5 * 60 * 1000L
+
+        /**
+         * 构造「首次使用才开始计时」的配对码预算：即使提前指定了连接码，在首次取码（[pin]）或首次验证之前
+         * 也不开始 [LIFETIME_MILLIS] 计时。用于有线配对等构造配置时尚未向用户展示连接码的场景。
+         */
+        fun startOnFirstUse(
+            pin: String?,
+            clockMillis: () -> Long = { System.nanoTime() / 1_000_000 },
+            onInvalidated: () -> Unit = {},
+        ): PinPairingBudget = PinPairingBudget(pin, clockMillis, onInvalidated, startTimerOnFirstUse = true)
     }
 }

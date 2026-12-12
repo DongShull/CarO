@@ -45,6 +45,7 @@ internal object Synthetic {
         wallMillis: Long = 1_767_312_000_000L,
         audio: AudioSettings? = null,
         usbPairingArmed: Boolean = false,
+        pin: String? = null,
     ) = ReceiverConfig(
         identity = IDENTITY,
         bluetoothAddress = BLUETOOTH,
@@ -59,6 +60,7 @@ internal object Synthetic {
         timeZone = TimeZone.getTimeZone("UTC"),
         audio = audio,
         usbPairingArmed = usbPairingArmed,
+        pin = pin,
     )
 
     fun authRequest() = NearbyOutput.SocketRequest(19, 6, "hicarAuth", null)

@@ -115,8 +115,10 @@ class WirelessReceiverSession internal constructor(
         private set
 
     private var pinClockMillis = 0L
-    private var pinBudget = PinPairingBudget(pinCode, { pinClockMillis })
+    // 构造时还未向用户展示连接码，延迟到 showPairingCode 展示时再立刻计时（主动回连场景则首次使用时才计时，避免 pinClockMillis=0 误判过期）。
+    private var pinBudget = createPinBudget(startOnFirstUse = true)
     private var pinRefreshAt: Long? = null
+    private var pinInvalidated = false
 
     private var authSucceeded = false
 
@@ -482,8 +484,46 @@ class WirelessReceiverSession internal constructor(
             }
         }
 
+    private fun createPinBudget(startOnFirstUse: Boolean): PinPairingBudget {
+        lateinit var created: PinPairingBudget
+        val callback: () -> Unit = { onPinBudgetInvalidated(created) }
+        created = if (startOnFirstUse) {
+            PinPairingBudget.startOnFirstUse(pinCode, { pinClockMillis }, callback)
+        } else {
+            PinPairingBudget(pinCode, { pinClockMillis }, callback)
+        }
+        return created
+    }
+
+    private fun rotatePinCode() {
+        val previous = pinCode
+        do {
+            pinCode = PinCodes.random(config.random)
+        } while (pinCode == previous)
+    }
+
+    private fun onPinBudgetInvalidated(expired: PinPairingBudget) {
+        if (pinBudget === expired) pinInvalidated = true
+    }
+
+    private fun reopenPairing(out: Out) {
+        for (ep in listOf(authConn, authListener, control, controlListener)) close(ep, out)
+        authConn = null
+        authListener = null
+        auth = null
+        nearby = null
+        authDeadline = null
+        authAcceptDeadline = null
+        pendingAuthRequests.clear()
+        pinInvalidated = false
+        rotatePinCode()
+        val listener = listenRfcomm(WirelessChannel.BLUETOOTH_CONTROL, NearbySession.BLUETOOTH_SERVICE_UUID, false, out)
+        controlListener = listener
+        control = listener.accept
+    }
+
     private fun showPairingCode(nowMillis: Long, out: Out) {
-        pinBudget = PinPairingBudget(pinCode, { pinClockMillis })
+        pinBudget = createPinBudget(startOnFirstUse = false)
         pinRefreshAt = nowMillis + PinPairingBudget.LIFETIME_MILLIS
         out.add(WirelessEvent.PairingReady(config.qrCode(pinCode), pinCode))
     }
@@ -491,10 +531,7 @@ class WirelessReceiverSession internal constructor(
     /** 推进定时任务。可以早调、晚调。 */
     fun onTick(nowMillis: Long): List<WirelessOutput> = session(nowMillis) { out ->
         if (due(pinRefreshAt, nowMillis)) {
-            val previous = pinCode
-            do {
-                pinCode = PinCodes.random(config.random)
-            } while (pinCode == previous)
+            rotatePinCode()
             showPairingCode(nowMillis, out)
         }
         val n = nearby
@@ -796,7 +833,11 @@ class WirelessReceiverSession internal constructor(
                     // 没通过认证的连接都不该付这个代价；手机约 1 秒后才发协商请求，到时还没开好就等开好再回。
                     if (network == null) startNetwork(nowMillis, out)
                 }
-                is HiCarAuthAction.Failed -> finish(WirelessEndReason.AuthFailed(a.failure), nowMillis, out)
+                is HiCarAuthAction.Failed -> {
+                    if (pinInvalidated && reconnect == null && !authSucceeded) reopenPairing(out)
+                    else finish(WirelessEndReason.AuthFailed(a.failure), nowMillis, out)
+                    return
+                }
                 is HiCarAuthAction.Note -> diag(SessionLayer.AUTH, a.text, out)
             }
         }
@@ -987,6 +1028,7 @@ class WirelessReceiverSession internal constructor(
         wipeKey()
         pendingAuthRequests.clear()
         pendingDataChannel = null
+        pinRefreshAt = null
         dialDeadline = null
         reconnectDeadline = null
         authAcceptDeadline = null
