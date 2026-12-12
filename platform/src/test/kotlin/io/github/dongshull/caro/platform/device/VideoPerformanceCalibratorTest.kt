@@ -30,6 +30,21 @@ class VideoPerformanceCalibratorTest {
     }
 
     @Test
+    fun repeatedDemotionsStretchRecoveryCooldown() {
+        val calibrator = VideoPerformanceCalibrator(verifySustainSeconds = 1, demoteSustainSeconds = 1)
+        fun verdict(stats: VideoStats, now: Long, previous: RuntimeCalibration) =
+            calibrator.onStats(stats, 60, false, true, now, previous)?.calibration
+
+        assertEquals(RuntimeCalibration.DEMOTED_30FPS, verdict(sample(60f, 58f, replaced = 8), 1_000, RuntimeCalibration.NONE))
+        // 第一次降档后 60s 允许 30fps 试跑恢复。
+        assertEquals(RuntimeCalibration.NONE, verdict(sample(30f, 30f), 61_000, RuntimeCalibration.DEMOTED_30FPS))
+        // 第二次降档：冷却拉长到 120s，60s 时不能恢复，120s 后才能。
+        assertEquals(RuntimeCalibration.DEMOTED_30FPS, verdict(sample(60f, 58f, replaced = 8), 62_000, RuntimeCalibration.NONE))
+        assertNull(verdict(sample(30f, 30f), 122_000, RuntimeCalibration.DEMOTED_30FPS))
+        assertEquals(RuntimeCalibration.NONE, verdict(sample(30f, 30f), 182_100, RuntimeCalibration.DEMOTED_30FPS))
+    }
+
+    @Test
     fun manualModeCannotBeDemotedAndMissingRenderCallbacksCannotPromote() {
         val calibrator = VideoPerformanceCalibrator(verifySustainSeconds = 1, demoteSustainSeconds = 1)
         assertNull(calibrator.onStats(sample(60f, 34f), 60, false, false, 1000, RuntimeCalibration.NONE))

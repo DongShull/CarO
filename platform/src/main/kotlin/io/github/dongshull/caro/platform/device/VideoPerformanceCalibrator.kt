@@ -14,6 +14,7 @@ class VideoPerformanceCalibrator(
     private var healthy30 = 0
     private var overloaded = 0
     private var lastDemotionMs: Long? = null
+    private var demotionCount = 0
     private var emitted: DeviceProfilePolicy.RuntimeCalibration? = null
 
     fun onStats(
@@ -36,6 +37,7 @@ class VideoPerformanceCalibrator(
         overloaded = if (bad) overloaded + 1 else 0
         if (overloaded >= demoteSustainSeconds && emitted != DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS) {
             lastDemotionMs = nowMs
+            demotionCount++
             healthy60 = 0
             healthy30 = 0
             return verdict(DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS, "持续上屏不足或顶替过多：${stats.renderedFps}fps，顶替率 ${replacementRate}")
@@ -43,13 +45,18 @@ class VideoPerformanceCalibrator(
 
         val demoted = (emitted ?: previous) == DeviceProfilePolicy.RuntimeCalibration.DEMOTED_30FPS
         if (demoted && lastDemotionMs == null) lastDemotionMs = nowMs
-        val cooldownPassed = lastDemotionMs?.let { nowMs - it >= recoveryCooldownMs } ?: true
+        // 反复降档的设备拉长冷却，避免“降档→试跑→再降档”每 78 秒振荡一次。
+        val cooldown = recoveryCooldownMs * (1L shl (demotionCount - 1).coerceIn(0, 2))
+        val cooldownPassed = lastDemotionMs?.let { nowMs - it >= cooldown } ?: true
         val stable60 = clean && at60 && stats.inputFps >= 58f && stats.renderedFps >= 57f
         val headroom30 = clean && stats.inputFps in 28f..32f && stats.renderedFps >= 28f
         healthy60 = if (cooldownPassed && stable60) healthy60 + 1 else 0
         healthy30 = if (cooldownPassed && demoted && headroom30) healthy30 + 1 else 0
         return when {
-            healthy60 >= verifySustainSeconds -> verdict(DeviceProfilePolicy.RuntimeCalibration.VERIFIED_60FPS, "60fps 上屏与解码合成预算连续达标")
+            healthy60 >= verifySustainSeconds -> {
+                demotionCount = 0
+                verdict(DeviceProfilePolicy.RuntimeCalibration.VERIFIED_60FPS, "60fps 上屏与解码合成预算连续达标")
+            }
             healthy30 >= verifySustainSeconds -> verdict(DeviceProfilePolicy.RuntimeCalibration.NONE, "30fps 连续稳定且冷却结束，允许重新试跑")
             else -> null
         }
