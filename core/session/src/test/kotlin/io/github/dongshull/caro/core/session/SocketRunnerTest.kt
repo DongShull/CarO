@@ -9,6 +9,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -462,7 +463,10 @@ class SocketRunnerTest {
         val audioPort = Box<Int>()
         val firstVideoEntered = CountDownLatch(1)
         val allowFirstVideoFinish = CountDownLatch(1)
-        val allProcessed = CountDownLatch(5)
+        val secondVideoProcessed = CountDownLatch(1)
+        val videoReader = Box<Thread>()
+        val audioReader = Box<Thread>()
+        val startedReaders = ConcurrentHashMap.newKeySet<String>()
         val processedOrder = Collections.synchronizedList(ArrayList<String>())
         session.onStart = {
             listOf(
@@ -474,53 +478,57 @@ class SocketRunnerTest {
             if (id == 1) videoPort.set(p) else audioPort.set(p)
             emptyList()
         }
-        var videoCalls = 0
         session.onBytes = { id, data ->
-            if (id == 2) {
-                videoCalls++
-                if (videoCalls == 1) {
-                    firstVideoEntered.countDown()
-                    assertTrue(allowFirstVideoFinish.await(5, TimeUnit.SECONDS))
-                }
+            val text = data.text()
+            if (id == 2 && text == "1") {
+                firstVideoEntered.countDown()
+                assertTrue(allowFirstVideoFinish.await(5, TimeUnit.SECONDS))
             }
-            processedOrder += "$id:${data.text()}"
-            allProcessed.countDown()
+            processedOrder += "$id:$text"
+            if (id == 2 && text == "2") secondVideoProcessed.countDown()
             emptyList()
         }
-        val runner = runner(session)
+        val runner = runner(session, SocketRunner.Options(threadName = prefix, onThreadStart = { name ->
+            // 原始监听线程负责读取首条连接；它之后还会启动一个同名线程拒绝多余连接。
+            if (startedReaders.add(name)) {
+                when (name) {
+                    "$prefix-video-1" -> videoReader.set(Thread.currentThread())
+                    "$prefix-audio-3" -> audioReader.set(Thread.currentThread())
+                }
+            }
+        }))
         Socket("127.0.0.1", videoPort.get()).use { videoClient ->
             Socket("127.0.0.1", audioPort.get()).use { audioClient ->
-                videoClient.tcpNoDelay = true
-                audioClient.tcpNoDelay = true
-                // 触发第一块 VIDEO 进入协议线程并暂停，模拟视频 I 帧耗时解码/拷贝期间队列积压。
-                videoClient.getOutputStream().write("v1".bytes())
+                videoClient.getOutputStream().write("1".bytes())
                 assertTrue(firstVideoEntered.await(5, TimeUnit.SECONDS))
-                videoClient.getOutputStream().write("v2".bytes())
-                Thread.sleep(30)
-                audioClient.getOutputStream().write("a1".bytes())
-                Thread.sleep(30)
-                runner.submit {
-                    processedOrder += "task"
-                    allProcessed.countDown()
-                    emptyList()
+                try {
+                    videoClient.getOutputStream().write("2".bytes())
+                    audioClient.getOutputStream().write("ab".bytes())
+                    // 半关闭使读取线程在所有数据已入队后退出，协议线程仍停在第一块视频。
+                    videoClient.shutdownOutput()
+                    audioClient.shutdownOutput()
+                    for (reader in listOf(videoReader.get(), audioReader.get())) {
+                        reader.join(2_000)
+                        assertTrue(!reader.isAlive, "读取线程应已把数据全部入队")
+                    }
+                    runner.submit {
+                        processedOrder += "task"
+                        emptyList()
+                    }
+                } finally {
+                    allowFirstVideoFinish.countDown()
                 }
-                audioClient.getOutputStream().write("a2".bytes())
-                Thread.sleep(30)
-                allowFirstVideoFinish.countDown()
-                assertTrue(allProcessed.await(5, TimeUnit.SECONDS))
+                assertTrue(secondVideoProcessed.await(5, TimeUnit.SECONDS))
             }
         }
         runner.close()
         assertTrue(runner.isTerminated)
         assertNull(runner.failure)
-        val v2Index = processedOrder.indexOf("2:v2")
-        val a1Index = processedOrder.indexOf("4:a1")
-        val a2Index = processedOrder.indexOf("4:a2")
-        val taskIndex = processedOrder.indexOf("task")
-        assertTrue(a1Index in 1 until v2Index, "音频包应优先于排队中的视频数据：$processedOrder")
-        assertTrue(a2Index in 1 until v2Index, "后续音频包也应优先于视频：$processedOrder")
-        assertTrue(taskIndex in 1 until v2Index, "控制/触控任务应优先于视频：$processedOrder")
-        assertTrue(a1Index < a2Index, "同一音频通道内仍须严格保持先后顺序：$processedOrder")
+        val v2Index = processedOrder.indexOf("2:2")
+        val audioBeforeVideo = processedOrder.take(v2Index).filter { it.startsWith("4:") }
+        // TCP 读取可能分段或合并，按最终字节顺序验证。
+        assertEquals("ab", audioBeforeVideo.joinToString("") { it.substringAfter(':') })
+        assertTrue(processedOrder.indexOf("task") in 1 until v2Index, "控制/触控任务应优先于视频：$processedOrder")
     }
 
     @Test
