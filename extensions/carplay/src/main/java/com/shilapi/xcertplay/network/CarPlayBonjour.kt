@@ -149,10 +149,9 @@ class CarPlayBonjour(
             .getSystemService(Context.NSD_SERVICE) as? NsdManager
             ?: throw IOException("Android NSD service is unavailable")
     }
-    private val services = LinkedBlockingQueue<NsdServiceInfo>(SERVICE_QUEUE_CAPACITY)
-    private val interfaceServices = LinkedBlockingQueue<Pair<CarPlayBonjourEndpoint, InetAddress>>(SERVICE_QUEUE_CAPACITY)
+    private val services = BonjourDiscoveryQueue<NsdServiceInfo>()
+    private val interfaceServices = BonjourDiscoveryQueue<Pair<CarPlayBonjourEndpoint, InetAddress>>()
     private val discoveryEvents = LinkedBlockingQueue<CarPlayBonjourEvent.Discovery>(DISCOVERY_EVENT_CAPACITY)
-    private val seenServices = LinkedHashSet<String>()
     private val lifecycleLock = Any()
     private val localAdvertisedAddress = advertisedHostAddress()
     private val advertisedAddresses = (listOfNotNull(localAdvertisedAddress) + additionalAddresses).distinct()
@@ -185,21 +184,6 @@ class CarPlayBonjour(
     private var activeSocket: Socket? = null
     private val interfaceMdns = mutableListOf<JmDNS>()
 
-    private fun enqueueService(key: String, offer: () -> Boolean) = synchronized(seenServices) {
-        if (closed || key in seenServices || !offer()) return@synchronized
-        if (seenServices.size == SEEN_SERVICE_CAPACITY) {
-            val oldest = seenServices.iterator()
-            oldest.next()
-            oldest.remove()
-        }
-        seenServices.add(key)
-        Unit
-    }
-
-    private fun forgetService(key: String) {
-        synchronized(seenServices) { seenServices.remove(key) }
-    }
-
     private val interfaceListener = object : ServiceListener {
         override fun serviceAdded(event: ServiceEvent) {
             if (!closed) {
@@ -209,7 +193,7 @@ class CarPlayBonjour(
         }
 
         override fun serviceRemoved(event: ServiceEvent) {
-            forgetService("${event.name}|${event.dns.inetAddress is Inet4Address}")
+            interfaceServices.forget("${event.name}|${event.dns.inetAddress is Inet4Address}")
         }
 
         override fun serviceResolved(event: ServiceEvent) {
@@ -233,7 +217,7 @@ class CarPlayBonjour(
                 event.name, address.hostAddress ?: return, info.port,
                 info.getPropertyString("id"),
             )
-            enqueueService("${event.name}|${address is Inet4Address}") { interfaceServices.offer(endpoint to address) }
+            interfaceServices.offer("${event.name}|${address is Inet4Address}", endpoint to address)
         }
     }
 
@@ -269,13 +253,13 @@ class CarPlayBonjour(
             val name = serviceInfo.serviceName ?: return
             val type = serviceInfo.serviceType ?: CARPLAY_CONTROL_SERVICE_TYPE
             val key = "$type|$name"
-            enqueueService(key) { services.offer(serviceInfo) }
+            services.offer(key, serviceInfo)
         }
 
         override fun onServiceLost(serviceInfo: NsdServiceInfo) {
             val name = serviceInfo.serviceName ?: return
             val type = serviceInfo.serviceType ?: CARPLAY_CONTROL_SERVICE_TYPE
-            forgetService("$type|$name")
+            services.forget("$type|$name")
         }
     }
 
@@ -327,6 +311,8 @@ class CarPlayBonjour(
                 }
             } catch (error: Exception) {
                 closed = true
+                services.close()
+                interfaceServices.close()
                 if (registrationRequested) {
                     registrationRequested = false
                     runCatching { nsdManager.unregisterService(registrationListener) }
@@ -362,11 +348,8 @@ class CarPlayBonjour(
             }
             activeSocket?.let { socket -> runCatching { socket.close() } }
             activeSocket = null
-            synchronized(seenServices) {
-                services.clear()
-                interfaceServices.clear()
-                seenServices.clear()
-            }
+            services.close()
+            interfaceServices.close()
             discoveryEvents.clear()
             dnsToClose = interfaceMdns.toList()
             interfaceMdns.clear()
@@ -419,11 +402,9 @@ class CarPlayBonjour(
             if (useInterfaceMdns) {
                 try {
                     for (index in 0 until DISCOVERY_EVENT_CAPACITY) emit(discoveryEvents.poll() ?: break)
-                    val (endpoint, address) = interfaceServices.poll(
-                        WORKER_POLL_MILLIS, TimeUnit.MILLISECONDS,
-                    ) ?: continue
-                    emit(CarPlayBonjourEvent.Resolved(endpoint))
-                    probe(endpoint, address)?.let(::emit)
+                    interfaceServices.processNext(WORKER_POLL_MILLIS) { (endpoint, address) ->
+                        probeService(endpoint, address)
+                    }
                 } catch (_: InterruptedException) {
                     return
                 } catch (error: Exception) {
@@ -431,14 +412,8 @@ class CarPlayBonjour(
                 }
                 continue
             }
-            val service = try {
-                services.poll(WORKER_POLL_MILLIS, TimeUnit.MILLISECONDS)
-            } catch (_: InterruptedException) {
-                return
-            } ?: continue
-            if (closed) return
             try {
-                handleService(service)
+                services.processNext(WORKER_POLL_MILLIS, ::handleService)
             } catch (_: InterruptedException) {
                 return
             } catch (error: Exception) {
@@ -447,13 +422,13 @@ class CarPlayBonjour(
         }
     }
 
-    private fun handleService(service: NsdServiceInfo) {
-        val resolved = resolveWithRetry(service) ?: return
-        val address = preferredAddress(resolved) ?: return
+    private fun handleService(service: NsdServiceInfo): Boolean {
+        val resolved = resolveWithRetry(service) ?: return false
+        val address = preferredAddress(resolved) ?: return false
         val port = resolved.port
-        if (port !in 1..65535) return
-        val serviceName = resolved.serviceName ?: service.serviceName ?: return
-        val host = address.hostAddress ?: return
+        if (port !in 1..65535) return false
+        val serviceName = resolved.serviceName ?: service.serviceName ?: return false
+        val host = address.hostAddress ?: return false
         val bluetoothId = resolved.attributes
             ?.get("id")
             ?.let(::decodeTxtValue)
@@ -464,8 +439,14 @@ class CarPlayBonjour(
             port = port,
             bluetoothId = bluetoothId,
         )
+        return probeService(endpoint, address)
+    }
+
+    private fun probeService(endpoint: CarPlayBonjourEndpoint, address: InetAddress): Boolean {
         emit(CarPlayBonjourEvent.Resolved(endpoint))
-        probe(endpoint, address)?.let(::emit)
+        val result = probe(endpoint, address) ?: return false
+        emit(result)
+        return (probeStatus(result.statusLine) ?: 0) in 200..299
     }
 
     @Suppress("DEPRECATION")
@@ -640,7 +621,7 @@ class CarPlayBonjour(
             }
             is CarPlayBonjourEvent.ProbeFailed -> lastProbe.set("failed_after_${event.stage}_${event.error.javaClass.simpleName}")
             is CarPlayBonjourEvent.Probed -> {
-                val status = event.statusLine?.let { Regex("^HTTP/\\d(?:\\.\\d)? (\\d{3})(?: |$)").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+                val status = probeStatus(event.statusLine)
                 if (status != null && status in 200..299) successfulProbeCount.incrementAndGet()
                 if (event.error == null) lastProbe.set("status_${status ?: "unknown"}")
             }
@@ -651,6 +632,9 @@ class CarPlayBonjour(
             Log.w(TAG, "CarPlay Bonjour event callback failed", error)
         }
     }
+
+    private fun probeStatus(statusLine: String?): Int? =
+        statusLine?.let { HTTP_STATUS.find(it)?.groupValues?.get(1)?.toIntOrNull() }
 
     private fun decodeTxtValue(value: ByteArray): String =
         String(value, StandardCharsets.UTF_8).trimEnd('\u0000')
@@ -677,9 +661,8 @@ class CarPlayBonjour(
         const val PROBE_RETRY_DELAY_MILLIS = 1_500L
         const val CONNECT_TIMEOUT_MILLIS = 3_000
         const val PROBE_TIMEOUT_MILLIS = 6_000L
-        const val SERVICE_QUEUE_CAPACITY = 16
         const val DISCOVERY_EVENT_CAPACITY = 32
-        const val SEEN_SERVICE_CAPACITY = 64
+        val HTTP_STATUS = Regex("""^HTTP/\d(?:\.\d)? (\d{3})(?: |$)""")
         const val JOIN_TIMEOUT_MILLIS = 2_000L
         const val FAILURE_NONE = -1
     }
