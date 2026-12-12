@@ -2,7 +2,8 @@ package io.github.dongshull.caro.ui
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -96,41 +97,41 @@ internal fun MultiDeviceTopBarButton(
     val isConnected = state.phase == MultiDevicePhase.CONNECTED && state.activeProfile != null
     val highlighted = isTrying || isConnected
 
-    val bgColor by animateColorAsState(
+    val bgColor = uiAnimateColor(
         targetValue = when {
             isTrying -> Palette.Tint
             isConnected -> Palette.PositiveBackground
             else -> Palette.SegmentBackground
         },
-        animationSpec = tween(220),
+        durationMillis = 220,
         label = "md_pill_bg",
     )
-    val borderColor by animateColorAsState(
+    val borderColor = uiAnimateColor(
         targetValue = when {
             isTrying -> Palette.TintBorder
             isConnected -> Palette.PositiveBorder
             else -> Palette.CardBorder
         },
-        animationSpec = tween(220),
+        durationMillis = 220,
         label = "md_pill_border",
     )
-    val dotColor by animateColorAsState(
+    val dotColor = uiAnimateColor(
         targetValue = when {
             isTrying -> Palette.Accent
             isConnected || onlineCount > 0 -> Palette.Positive
             state.enabled -> Palette.Accent
             else -> Palette.Muted
         },
-        animationSpec = tween(220),
+        durationMillis = 220,
         label = "md_pill_dot",
     )
-    val iconColor by animateColorAsState(
+    val iconColor = uiAnimateColor(
         targetValue = when {
             isTrying -> Palette.Accent
             isConnected -> Palette.Positive
             else -> Palette.Text
         },
-        animationSpec = tween(220),
+        durationMillis = 220,
         label = "md_pill_icon",
     )
 
@@ -220,7 +221,10 @@ internal fun MultiDeviceTopBarButton(
         if (!compactActions || highlighted) {
             AnimatedContent(
                 targetState = dynamicLabel,
-                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                transitionSpec = {
+                    if (animationsEnabled) fadeIn(tween(150)) togetherWith fadeOut(tween(100))
+                    else EnterTransition.None togetherWith ExitTransition.None
+                },
                 label = "md_pill_label",
             ) { text ->
                 Text(

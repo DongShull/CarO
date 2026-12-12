@@ -1,11 +1,8 @@
 package io.github.dongshull.caro.ui
 
 import android.widget.Toast
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -181,8 +178,8 @@ internal fun ThemeToggle(
     }
     val targetWidth = if (mode == AppSettings.THEME_AUTO) autoWidth else iconWidth
     val springSpec = spring<Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-    val slideX by animateDpAsState(targetValue = targetOffset, animationSpec = springSpec, label = "theme_slide_x")
-    val slideW by animateDpAsState(targetValue = targetWidth, animationSpec = springSpec, label = "theme_slide_w")
+    val slideX = uiAnimateDp(targetValue = targetOffset, animationSpec = springSpec, label = "theme_slide_x")
+    val slideW = uiAnimateDp(targetValue = targetWidth, animationSpec = springSpec, label = "theme_slide_w")
 
     Box(
         modifier
@@ -238,9 +235,9 @@ private fun ThemeTextChoice(
     compact: Boolean,
     onClick: () -> Unit,
 ) {
-    val textColor by animateColorAsState(
+    val textColor = uiAnimateColor(
         targetValue = if (selected) Palette.Text else Palette.Muted,
-        animationSpec = tween(160),
+        durationMillis = 160,
         label = "theme_text_color",
     )
     Box(
@@ -270,9 +267,9 @@ private fun ThemeChoice(
     height: Dp,
     onClick: () -> Unit,
 ) {
-    val tint by animateColorAsState(
+    val tint = uiAnimateColor(
         targetValue = if (selected) selectedTint else Palette.Muted,
-        animationSpec = tween(160),
+        durationMillis = 160,
         label = "theme_icon_tint",
     )
     Box(

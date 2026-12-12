@@ -5,7 +5,6 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -322,7 +321,7 @@ internal fun VersionUpdatePage(
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (state.totalBytes > 0L) {
                         val fraction = (state.downloadedBytes.toFloat() / state.totalBytes.toFloat()).coerceIn(0.02f, 1f)
-                        val animated by animateFloatAsState(fraction, tween(150), label = "page_dl_prog")
+                        val animated = uiAnimateFloat(fraction, tween(150), label = "page_dl_prog")
                         Box(
                             Modifier
                                 .fillMaxWidth()

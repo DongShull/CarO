@@ -2,14 +2,18 @@ package io.github.dongshull.caro.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -151,7 +155,41 @@ internal fun Modifier.topEdgeSheen(cornerRadius: Dp): Modifier = drawWithCache {
     }
 }
 
-/** 克制的按压微缩物理反馈：放在 clip / border / dpadFocusRing 之前，保证描边与焦点框同步缩放。 */
+@Composable
+internal fun uiAnimationsEnabled(): Boolean =
+    io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations
+
+@Composable
+internal fun uiAnimateColor(targetValue: Color, durationMillis: Int = 160, label: String): Color =
+    if (uiAnimationsEnabled()) {
+        animateColorAsState(targetValue = targetValue, animationSpec = tween(durationMillis), label = label).value
+    } else {
+        targetValue
+    }
+
+@Composable
+internal fun uiAnimateDp(
+    targetValue: Dp,
+    animationSpec: AnimationSpec<Dp> = spring(),
+    label: String,
+): Dp = if (uiAnimationsEnabled()) {
+    animateDpAsState(targetValue = targetValue, animationSpec = animationSpec, label = label).value
+} else {
+    targetValue
+}
+
+@Composable
+internal fun uiAnimateFloat(
+    targetValue: Float,
+    animationSpec: AnimationSpec<Float> = spring(),
+    label: String,
+): Float = if (uiAnimationsEnabled()) {
+    animateFloatAsState(targetValue = targetValue, animationSpec = animationSpec, label = label).value
+} else {
+    targetValue
+}
+
+/** 克制的按压微缩物理反馈。 */
 @Composable
 internal fun Modifier.pressScale(
     interactionSource: MutableInteractionSource,

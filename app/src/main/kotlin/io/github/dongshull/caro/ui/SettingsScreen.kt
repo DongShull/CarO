@@ -2,9 +2,9 @@ package io.github.dongshull.caro.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -273,10 +273,14 @@ internal fun SettingsScreen(
                                 ScreenTier.STANDARD -> 26.dp
                                 ScreenTier.LARGE_TABLET -> 34.dp
                             }
+                            val paneAnim = uiAnimationsEnabled()
                             AnimatedContent(
                                 targetState = if (searching) null else selected,
                                 modifier = Modifier.fillMaxSize(),
-                                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
+                                transitionSpec = {
+                                    if (paneAnim) fadeIn(tween(150)) togetherWith fadeOut(tween(90))
+                                    else EnterTransition.None togetherWith ExitTransition.None
+                                },
                                 label = "settings_category_pane",
                             ) { targetCategory ->
                                 if (targetCategory == SettingsCategory.LOGS) {
@@ -384,10 +388,14 @@ internal fun SettingsScreen(
                             )
                         }
                     }
+                    val narrowAnim = uiAnimationsEnabled()
                     AnimatedContent(
                         targetState = if (searching) null else selected,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
+                        transitionSpec = {
+                            if (narrowAnim) fadeIn(tween(150)) togetherWith fadeOut(tween(90))
+                            else EnterTransition.None togetherWith ExitTransition.None
+                        },
                         label = "settings_category_narrow",
                     ) { targetCategory ->
                         if (targetCategory == SettingsCategory.LOGS) {
@@ -732,19 +740,19 @@ private fun NavCategoryItem(
     }
     val shape = RoundedCornerShape(radius)
     val interactionSource = remember { MutableInteractionSource() }
-    val bgColor by animateColorAsState(
+    val bgColor = uiAnimateColor(
         targetValue = if (selected) Palette.NavSelected else Color.Transparent,
-        animationSpec = tween(160),
+        durationMillis = 160,
         label = "nav_bg",
     )
-    val borderColor by animateColorAsState(
+    val borderColor = uiAnimateColor(
         targetValue = if (selected) Palette.NavSelectedBorder else Color.Transparent,
-        animationSpec = tween(160),
+        durationMillis = 160,
         label = "nav_border",
     )
-    val titleColor by animateColorAsState(
+    val titleColor = uiAnimateColor(
         targetValue = if (selected) Palette.NavSelectedText else Palette.Text2,
-        animationSpec = tween(160),
+        durationMillis = 160,
         label = "nav_title",
     )
     val targetIndicatorH = when {
@@ -754,7 +762,7 @@ private fun NavCategoryItem(
         scale.tier == ScreenTier.LARGE_TABLET -> 36.dp
         else -> 30.dp
     }
-    val indicatorHeight by animateDpAsState(
+    val indicatorHeight = uiAnimateDp(
         targetValue = targetIndicatorH,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "nav_indicator",
@@ -908,10 +916,14 @@ private fun PaneHeader(
         }
         return
     }
+    val headAnim = uiAnimationsEnabled()
     AnimatedContent(
         targetState = category,
         modifier = Modifier.fillMaxWidth(),
-        transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(80)) },
+        transitionSpec = {
+            if (headAnim) fadeIn(tween(140)) togetherWith fadeOut(tween(80))
+            else EnterTransition.None togetherWith ExitTransition.None
+        },
         label = "settings_pane_head",
     ) { current ->
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1176,14 +1188,14 @@ private fun CompactCategoryPill(
     val compact = LocalCompact.current
     val shape = CircleShape
     val interactionSource = remember { MutableInteractionSource() }
-    val bgColor by animateColorAsState(
+    val bgColor = uiAnimateColor(
         targetValue = if (selected) Palette.NavSelected else Palette.Card,
-        animationSpec = tween(160),
+        durationMillis = 160,
         label = "pill_bg",
     )
-    val textColor by animateColorAsState(
+    val textColor = uiAnimateColor(
         targetValue = if (selected) Palette.NavSelectedText else Palette.Text2,
-        animationSpec = tween(160),
+        durationMillis = 160,
         label = "pill_text",
     )
     Row(

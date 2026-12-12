@@ -8,8 +8,6 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -494,14 +492,14 @@ private fun StreamChips(selected: Int, onSelect: (Int) -> Unit) {
             val on = value == selected
             val chipShape = RoundedCornerShape(Dimens.RadiusXs)
             val interactionSource = remember { MutableInteractionSource() }
-            val chipBg by animateColorAsState(
+            val chipBg = uiAnimateColor(
                 targetValue = if (on) Palette.SegmentSelected else Color.Transparent,
-                animationSpec = tween(150),
+                durationMillis = 150,
                 label = "stream_chip_bg",
             )
-            val chipFg by animateColorAsState(
+            val chipFg = uiAnimateColor(
                 targetValue = if (on) Palette.Text else Palette.Text2,
-                animationSpec = tween(150),
+                durationMillis = 150,
                 label = "stream_chip_fg",
             )
             Box(

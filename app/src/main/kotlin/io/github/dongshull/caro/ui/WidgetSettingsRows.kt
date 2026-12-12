@@ -2,11 +2,10 @@ package io.github.dongshull.caro.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -300,10 +299,11 @@ internal fun SwitchRow(
                 RowNote(note, warn = noteWarn, onClick = onNoteClick)
             }
         }
+        val helpAnim = uiAnimationsEnabled()
         AnimatedVisibility(
             visible = helpDetail != null && helpExpanded,
-            enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-            exit = shrinkVertically(tween(150)) + fadeOut(tween(110)),
+            enter = if (helpAnim) expandVertically(tween(180)) + fadeIn(tween(150)) else EnterTransition.None,
+            exit = if (helpAnim) shrinkVertically(tween(150)) + fadeOut(tween(110)) else ExitTransition.None,
         ) {
             if (helpDetail != null) {
                 HelpDetailBox(
@@ -451,10 +451,11 @@ internal fun ChoiceRow(
         if (note != null) {
             Box(Modifier.padding(top = 4.dp)) { RowNote(note, warn = true) }
         }
+        val choiceHelpAnim = uiAnimationsEnabled()
         AnimatedVisibility(
             visible = helpDetail != null && helpExpanded,
-            enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-            exit = shrinkVertically(tween(150)) + fadeOut(tween(110)),
+            enter = if (choiceHelpAnim) expandVertically(tween(180)) + fadeIn(tween(150)) else EnterTransition.None,
+            exit = if (choiceHelpAnim) shrinkVertically(tween(150)) + fadeOut(tween(110)) else ExitTransition.None,
         ) {
             if (helpDetail != null) {
                 HelpDetailBox(text = helpDetail, modifier = Modifier.padding(top = 8.dp))
@@ -503,7 +504,7 @@ internal fun CardChoiceRow(
     val resolvedGradient = iconGradient ?: iconSpec?.gradient()
     val inlineSummary = summary?.takeIf { it.isNotBlank() } ?: description?.takeIf { it.length <= 44 }
     val valueText = currentValue ?: options.getOrNull(selected)?.title.orEmpty()
-    val chevronRotation by animateFloatAsState(
+    val chevronRotation = uiAnimateFloat(
         targetValue = if (expanded) 90f else 0f,
         animationSpec = tween(180),
         label = "card_choice_chevron",
@@ -570,10 +571,11 @@ internal fun CardChoiceRow(
                 RowNote(note, warn = true)
             }
         }
+        val cardAnim = uiAnimationsEnabled()
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(tween(200)) + fadeIn(tween(160)),
-            exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+            enter = if (cardAnim) expandVertically(tween(200)) + fadeIn(tween(160)) else EnterTransition.None,
+            exit = if (cardAnim) shrinkVertically(tween(180)) + fadeOut(tween(120)) else ExitTransition.None,
         ) {
             Column(
                 Modifier
@@ -607,7 +609,7 @@ internal fun CardChoiceRow(
                             }
                         }
                         val caretTarget = if (across) cardWidth * (selected + 0.5f) + gap * selected else CARET_HALF_WIDTH + 24.dp
-                        val caretX by animateDpAsState(caretTarget, label = "选项面板尖角")
+                        val caretX = uiAnimateDp(caretTarget, label = "选项面板尖角")
                         val panel = remember { BringIntoViewRequester() }
                         var panelSize by remember { mutableStateOf(IntSize.Zero) }
                         val margin = with(LocalDensity.current) { DETAIL_SCROLL_MARGIN.toPx() }
@@ -625,8 +627,12 @@ internal fun CardChoiceRow(
                                 .bringIntoViewRequester(panel)
                                 .onSizeChanged { panelSize = it },
                             transitionSpec = {
-                                fadeIn(tween(DETAIL_FADE_IN_MS, delayMillis = DETAIL_FADE_OUT_MS)) togetherWith
-                                    fadeOut(tween(DETAIL_FADE_OUT_MS)) using SizeTransform(clip = true)
+                                if (cardAnim) {
+                                    fadeIn(tween(DETAIL_FADE_IN_MS, delayMillis = DETAIL_FADE_OUT_MS)) togetherWith
+                                        fadeOut(tween(DETAIL_FADE_OUT_MS)) using SizeTransform(clip = true)
+                                } else {
+                                    EnterTransition.None togetherWith ExitTransition.None
+                                }
                             },
                             label = "选项面板",
                         ) { index ->
@@ -713,14 +719,14 @@ private fun OptionCard(option: CardOption, selected: Boolean, modifier: Modifier
     val compact = LocalCompact.current
     val shape = RoundedCornerShape(Dimens.SubCardRadius)
     val interactionSource = remember { MutableInteractionSource() }
-    val bgColor by animateColorAsState(
+    val bgColor = uiAnimateColor(
         targetValue = if (selected) Palette.TileActive else Palette.CardElevated,
-        animationSpec = tween(160),
+        durationMillis = 160,
         label = "option_bg",
     )
-    val borderColor by animateColorAsState(
+    val borderColor = uiAnimateColor(
         targetValue = if (selected) Palette.Accent else Palette.CardBorder,
-        animationSpec = tween(160),
+        durationMillis = 160,
         label = "option_border",
     )
     Column(
@@ -897,10 +903,11 @@ internal fun ValueRow(
                 RowNote(note, warn = true)
             }
         }
+        val helpAnim = uiAnimationsEnabled()
         AnimatedVisibility(
             visible = helpDetail != null && helpExpanded,
-            enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-            exit = shrinkVertically(tween(150)) + fadeOut(tween(110)),
+            enter = if (helpAnim) expandVertically(tween(180)) + fadeIn(tween(150)) else EnterTransition.None,
+            exit = if (helpAnim) shrinkVertically(tween(150)) + fadeOut(tween(110)) else ExitTransition.None,
         ) {
             if (helpDetail != null) {
                 HelpDetailBox(
@@ -1049,7 +1056,7 @@ internal fun ExpandableAdvancedSection(
     val resolvedGlyph = iconGlyph ?: iconSpec?.glyph()
     val resolvedGradient = iconGradient ?: iconSpec?.gradient()
     val interactionSource = remember { MutableInteractionSource() }
-    val chevronRotation by animateFloatAsState(
+    val chevronRotation = uiAnimateFloat(
         targetValue = if (expanded) 90f else 0f,
         animationSpec = tween(180),
         label = "advanced_chevron",
@@ -1109,10 +1116,11 @@ internal fun ExpandableAdvancedSection(
                     .rotate(chevronRotation),
             )
         }
+        val advAnim = uiAnimationsEnabled()
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(tween(200)) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+            enter = if (advAnim) expandVertically(tween(200)) + fadeIn(tween(180)) else EnterTransition.None,
+            exit = if (advAnim) shrinkVertically(tween(180)) + fadeOut(tween(120)) else ExitTransition.None,
         ) {
             Column(Modifier.fillMaxWidth(), content = content)
         }
@@ -1195,10 +1203,11 @@ internal fun RowHeader(title: String, help: String?, modifier: Modifier = Modifi
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
+        val rowHelpAnim = uiAnimationsEnabled()
         AnimatedVisibility(
             visible = help != null && shown,
-            enter = expandVertically(tween(180)) + fadeIn(tween(160)),
-            exit = shrinkVertically(tween(150)) + fadeOut(tween(110)),
+            enter = if (rowHelpAnim) expandVertically(tween(180)) + fadeIn(tween(160)) else EnterTransition.None,
+            exit = if (rowHelpAnim) shrinkVertically(tween(150)) + fadeOut(tween(110)) else ExitTransition.None,
         ) {
             if (help != null) {
                 HelpDetailBox(help, Modifier.padding(top = 8.dp))
@@ -1257,7 +1266,7 @@ internal fun PillSwitch(checked: Boolean, compactOverride: Boolean? = null) {
         else -> 46.dp
     }
     val inset = 3.dp
-    val x by animateDpAsState(if (checked) trackWidth - knob - inset else inset, label = "开关圆点")
+    val x = uiAnimateDp(if (checked) trackWidth - knob - inset else inset, label = "开关圆点")
     val shape = CircleShape
     val trackBg = if (checked) {
         Modifier.background(Brush.linearGradient(listOf(Palette.BrandStart, Palette.BrandPrimary)))
@@ -1296,7 +1305,7 @@ internal fun Segmented(
     val troughShape = RoundedCornerShape(Dimens.RadiusMd)
     val itemShape = RoundedCornerShape(Dimens.RadiusSm)
     val hasSelection = selected in options.indices
-    val slideIndex by animateFloatAsState(
+    val slideIndex = uiAnimateFloat(
         targetValue = if (hasSelection) selected.toFloat() else 0f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "segment_slide",
@@ -1335,9 +1344,9 @@ internal fun Segmented(
             }
             options.forEachIndexed { index, label ->
                 val on = index == selected
-                val textColor by animateColorAsState(
+                val textColor = uiAnimateColor(
                     targetValue = if (on) Palette.OnAccent else Palette.Muted,
-                    animationSpec = tween(160),
+                    durationMillis = 160,
                     label = "segment_text",
                 )
                 Box(
