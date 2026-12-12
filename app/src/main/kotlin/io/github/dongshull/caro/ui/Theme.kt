@@ -190,6 +190,7 @@ internal object Palette {
     val BrandStart: Color get() = ThemeTokens.BrandBlueStart
     val BrandPrimary: Color get() = ThemeTokens.BrandBlue
     val BrandInner: Color get() = ThemeTokens.BrandBlueInner
+    val VectorInk: Color get() = ThemeTokens.PureBlack
 
     /** 页面底色：深邃碳黑石墨 / 柔和陶瓷浅灰。 */
     val Background get() = pick(ThemeTokens.DarkBg, ThemeTokens.LightBg)

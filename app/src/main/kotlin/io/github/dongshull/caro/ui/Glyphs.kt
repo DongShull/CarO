@@ -563,7 +563,7 @@ internal object Glyphs {
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
             .addPath(
                 pathData = addPathNodes(path),
-                stroke = SolidColor(Palette.PureBlack),
+                stroke = SolidColor(Palette.VectorInk),
                 strokeLineWidth = 2.1f,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
