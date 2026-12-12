@@ -16,7 +16,7 @@ internal object RootAccess {
     @Volatile
     private var executable: String? = null
 
-    fun start() {
+    fun start(onDetected: () -> Unit) {
         if (!started.compareAndSet(false, true)) return
         thread(name = "CarO-root-check", isDaemon = true) {
             val pathCandidates = System.getenv("PATH").orEmpty().split(File.pathSeparatorChar)
@@ -29,6 +29,7 @@ internal object RootAccess {
             val result = execute(binary, "id", 3_000L)
             executable = binary.takeIf { result != null && uidZero.containsMatchIn(result) }
             mutableAvailable.value = executable != null
+            if (executable != null) onDetected()
         }
     }
 
