@@ -492,7 +492,7 @@ class AudioPlayer(
             sourceOffset = 0
         }
         var done = 0
-        var zeroWrites = 0
+        var noWriteSinceNs = 0L
         while (done < length && !closed && !dead) {
             if (!playing) {
                 // 停着时先非阻塞预填：PCM 单块仅 ~5ms，顺带把队列里已就绪的块也尽量填满音轨缓冲再 play()，避免首拍欠载。
@@ -567,7 +567,9 @@ class AudioPlayer(
                 }
                 if (done >= length) break
             }
-            val n = t.write(source, sourceOffset + done, length - done, AudioTrack.WRITE_BLOCKING)
+            // 非阻塞写让 close 无需跨线程操作音轨。音轨缓冲写满时短暂等待，再检查关闭状态。
+            val n = t.write(source, sourceOffset + done, length - done, AudioTrack.WRITE_NON_BLOCKING)
+            if (closed) return
             if (n == ERROR_DEAD_OBJECT) {
                 t = rebuildTrack("AudioTrack.write 返回 ERROR_DEAD_OBJECT") ?: return
                 continue
@@ -577,10 +579,11 @@ class AudioPlayer(
                 return
             }
             if (n == 0) {
-                zeroWrites++
-                if (zeroWrites >= MAX_ZERO_WRITES) {
+                val nowNs = System.nanoTime()
+                if (noWriteSinceNs == 0L) noWriteSinceNs = nowNs
+                if (nowNs - noWriteSinceNs >= WRITE_STALL_TIMEOUT_NS) {
                     t = rebuildTrack("AudioTrack.write 连续返回 0（音轨可能被系统路由挂起）") ?: return
-                    zeroWrites = 0
+                    noWriteSinceNs = 0L
                     continue
                 }
                 if (t.playState != AudioTrack.PLAYSTATE_PLAYING) {
@@ -588,7 +591,7 @@ class AudioPlayer(
                         t.play()
                     } catch (e: IllegalStateException) {
                         t = rebuildTrack("AudioTrack 恢复播放异常（${e.message}）") ?: return
-                        zeroWrites = 0
+                        noWriteSinceNs = 0L
                         continue
                     }
                 }
@@ -600,7 +603,7 @@ class AudioPlayer(
                 }
                 continue
             }
-            zeroWrites = 0
+            noWriteSinceNs = 0L
             done += n
             framesWritten += n / trackFrameBytes
             if (done >= length) trackRebuilds = 0
@@ -609,6 +612,7 @@ class AudioPlayer(
 
     /** 车机开门提示音或音频路由切换导致 AudioTrack 失效时，原地重建音轨继续播，不永久断流。 */
     private fun rebuildTrack(reason: String): AudioTrack? {
+        if (closed) return null
         if (trackRebuilds >= MAX_TRACK_REBUILDS) {
             fatal("$reason（重建音轨已达上限 $MAX_TRACK_REBUILDS 次）")
             return null
@@ -983,7 +987,7 @@ class AudioPlayer(
         private const val OUTPUT_WAIT_BURST_US = 1_000L
         private const val MAX_DECODER_ERRORS = 5
         private const val MAX_TRACK_REBUILDS = 5
-        private const val MAX_ZERO_WRITES = 20
+        private const val WRITE_STALL_TIMEOUT_NS = 500_000_000L
         private const val ZERO_WRITE_SLEEP_MS = 5L
         private const val MAX_PREFILL_CHUNKS = 64
         private val RESIZABLE_USAGES = setOf(AudioUsage.MEDIA, AudioUsage.NAVIGATION)
