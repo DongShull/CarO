@@ -341,7 +341,12 @@ class CarPlayController(
     @Volatile private var wirelessDiagnostics: WirelessStartupDiagnostics? = null
     @Volatile private var bluetoothSocket: BluetoothSocket? = null
     @Volatile private var bluetoothStream: BluetoothRfcommDuplexStream? = null
-    @Volatile private var wirelessTunnelChannel: Iap2Session? = null
+    private val wirelessTunnel = WirelessTunnelControl(
+        wirelessResourceLock,
+        tunnelExecutor,
+        isCurrent = { generation -> !closed && generation == wirelessGeneration.get() },
+        closeChannel = { channel -> closeBestEffort("tunneled iAP2 link") { channel.close() } },
+    )
     @Volatile private var wirelessRuntimeIdentification: Iap2IdentificationConfig? = null
     @Volatile private var wirelessAirPlayEndpoint: Iap2WirelessCarPlayEndpoint? = null
     @Volatile private var vpnService: CarPlayVpnService? = null
@@ -1034,7 +1039,7 @@ class CarPlayController(
                 if (activeSession == null) { result = InitialAlbumRefreshResult.INACTIVE_SESSION; return@run }
                 if (!stillNeeded()) return@run
                 // The RFCOMM bootstrap is not the runtime metadata channel after wireless handoff.
-                val channel = if (config.transport == CarPlayTransport.WIRELESS) wirelessTunnelChannel else csm
+                val channel = if (config.transport == CarPlayTransport.WIRELESS) wirelessTunnel.channel else csm
                 if (channel == null) {
                     result = InitialAlbumRefreshResult.CHANNEL_UNAVAILABLE
                     debugLog("album recovery skipped channel=unavailable")
@@ -1761,7 +1766,7 @@ class CarPlayController(
                     "family=${if (publishedHost is Inet6Address) "IPv6" else "IPv4"} " +
                     "port=${endpoint.airPlayPort} channel=${endpoint.channel} security=${endpoint.security}",
             )
-            media.setIapTunnelHandler(::startWirelessTunnelControl)
+            media.setIapTunnelHandler { stream -> startWirelessTunnelControl(stream, generation) }
 
             onStatus(CarPlayStatus.RunningWireless)
             debugLog(
@@ -1806,7 +1811,7 @@ class CarPlayController(
                     if (!wirelessActiveReported.get()) {
                         val handoffInProgress = isWirelessHandoffInProgress(
                             handoffRequested = wirelessHandoffRequested.get(),
-                            tunnelActive = wirelessTunnelChannel != null,
+                            tunnelActive = wirelessTunnel.channel != null,
                             sessionActive = activeSession != null,
                         ) || wirelessAirPlayHandshake.hasSentStartSession(generation)
                         if (!handoffInProgress) {
@@ -1885,8 +1890,8 @@ class CarPlayController(
         }
     }
 
-    private fun startWirelessTunnelControl(stream: BlockingDuplexByteStream): Boolean {
-        if (closed || config.transport != CarPlayTransport.WIRELESS) return false
+    private fun startWirelessTunnelControl(stream: BlockingDuplexByteStream, generation: Int): Boolean {
+        if (closed || generation != wirelessGeneration.get() || config.transport != CarPlayTransport.WIRELESS) return false
         val identification = wirelessRuntimeIdentification ?: return false
         val endpoint = wirelessAirPlayEndpoint ?: return false
         val mfi = mfiSession?.client ?: return false
@@ -1902,15 +1907,13 @@ class CarPlayController(
             debugLog("Could not open the tunneled iAP2 link", error)
             return false
         }
-        wirelessTunnelChannel = channel
-        val generation = wirelessGeneration.get()
         debugLog(
             "wireless iAP2 runtime tunnel control starting " +
                 "location=${identification.locationInformationEnabled} " +
                 "vehicleStatus=${identification.vehicleStatusEnabled}",
         )
         return try {
-            tunnelExecutor.execute {
+            wirelessTunnel.start(channel, generation) { ownsTunnel ->
                 try {
                     val result = Iap2WirelessControlClient(
                         session = channel,
@@ -1922,35 +1925,31 @@ class CarPlayController(
                         locationProvider = locationProvider,
                         vehicleStatusProvider = vehicleStatusProvider,
                         onReady = {
-                            onWirelessTunnelReady(generation)
+                            onWirelessTunnelReady(generation, channel)
                         },
-                        onIncoming = ::onRouteFrame,
+                        onIncoming = { frame -> if (ownsTunnel()) onRouteFrame(frame) },
                         onProgress = { message -> debugLog("iAP tunnel $message") },
                     )
-                    if (closed || generation != wirelessGeneration.get()) return@execute
+                    if (!ownsTunnel()) return@start
                     when (result.terminal) {
                         Iap2WirelessControlTerminal.TIMED_OUT ->
-                            onStatus(CarPlayStatus.ControlEnded)
+                            onStatus(CarPlayStatus.ControlEnded, generation)
                         Iap2WirelessControlTerminal.CHANNEL_CLOSED ->
-                            onStatus(CarPlayStatus.Failed("Wireless iAP2 tunnel closed"))
+                            onStatus(CarPlayStatus.Failed("Wireless iAP2 tunnel closed"), generation)
                     }
                 } catch (error: Throwable) {
-                    if (!closed && generation == wirelessGeneration.get()) {
+                    if (ownsTunnel()) {
                         debugLog("tunneled iAP2 control failed", error)
                         onStatus(
                             CarPlayStatus.Failed(
                                 error.message ?: error.javaClass.simpleName,
                             ),
+                            generation,
                         )
                     }
-                } finally {
-                    if (wirelessTunnelChannel === channel) wirelessTunnelChannel = null
                 }
             }
-            true
         } catch (error: Throwable) {
-            if (wirelessTunnelChannel === channel) wirelessTunnelChannel = null
-            closeBestEffort("tunneled iAP2 link") { channel.close() }
             debugLog("iAP2 tunnel executor rejected the link", error)
             false
         }
@@ -2039,10 +2038,10 @@ class CarPlayController(
                 sessionListener.onVideoPlaybackUiRequested(session)
         }
 
-    private fun onWirelessTunnelReady(generation: Int) {
+    private fun onWirelessTunnelReady(generation: Int, channel: Iap2Session) {
         synchronized(wirelessResourceLock) {
             if (closed || phase != Phase.WIRELESS || generation != wirelessGeneration.get() ||
-                wirelessFailureReported.get()) return
+                wirelessFailureReported.get() || wirelessTunnel.channel !== channel) return
             wirelessTunnelReady.set(true)
         }
         wirelessConnectionProof.authenticated(generation)
@@ -3235,9 +3234,7 @@ class CarPlayController(
             wirelessAirPlayHandshake.clear()
             cancelSetupKeepAlive()
             media.setIapTunnelHandler(null)
-            val activeTunnel = wirelessTunnelChannel
-            wirelessTunnelChannel = null
-            if (activeTunnel != null) closeBestEffort("tunneled iAP2 link") { activeTunnel.close() }
+            wirelessTunnel.close()
 
             closeBluetoothBootstrapTransport()
 
