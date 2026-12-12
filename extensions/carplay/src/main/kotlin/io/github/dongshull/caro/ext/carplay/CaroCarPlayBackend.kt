@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.VpnService
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
@@ -38,6 +39,7 @@ import com.shilapi.xcertplay.network.WifiP2pChannels
 import com.shilapi.xcertplay.network.WifiScanPause
 import com.shilapi.xcertplay.orchestration.CarPlayController
 import com.shilapi.xcertplay.orchestration.CarPlayRuntimeConfig
+import io.github.dongshull.caro.platform.device.ActiveDeviceTier
 import com.shilapi.xcertplay.orchestration.CarPlayStatus
 import com.shilapi.xcertplay.orchestration.CarPlayTransport
 import com.shilapi.xcertplay.orchestration.MfiTarget
@@ -696,9 +698,26 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
             val hostMac = deviceId.split(":").map { it.toInt(16).toByte() }.toByteArray()
             val realBtMac = readLocalBluetoothMac(appContext) ?: deviceId
             val opts = sessionOptions
-            val (videoW, videoH) = CarPlayBackendHelpers.negotiatedSize(opts)
+            var (videoW, videoH) = CarPlayBackendHelpers.negotiatedSize(opts)
+            val weakWifi = runCatching {
+                (appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
+                    ?.connectionInfo?.rssi?.takeIf { it in -126..-1 }?.let { it <= -80 }
+            }.getOrNull() == true
+            if (weakWifi && maxOf(videoW, videoH) > 1280) {
+                // 弱信号时把分辨率压到 720p 级别，和 HiCar 的弱信号降档保持同一策略。
+                val scale = 1280f / maxOf(videoW, videoH)
+                videoW = (videoW * scale).toInt().coerceAtLeast(640)
+                videoH = (videoH * scale).toInt().coerceAtLeast(360)
+            }
             val (widthMm, heightMm) = CarPlayBackendHelpers.physicalMm(videoW, videoH, opts.dpi)
-            val targetFps = opts.fps.takeIf { it in 24..60 } ?: 60
+            // 接入手车硬件/实测档位：LOW 或未允许 60fps 时封顶 30fps；弱 Wi-Fi 再压到 30fps。
+            val tierMaxFps = ActiveDeviceTier.effectiveMaxFpsFor()
+            val targetFps = minOf(opts.fps.takeIf { it in 24..60 } ?: 60, tierMaxFps, if (weakWifi) 30 else 60)
+            Log.i(
+                TAG,
+                "CarPlay 画质预算：tier=${ActiveDeviceTier.effectiveTier.label}，allow60=${ActiveDeviceTier.allow60Fps}，" +
+                    "weakWifi=$weakWifi，分辨率=${videoW}x$videoH，fps=$targetFps",
+            )
 
             val gpsPermGranted = ContextCompat.checkSelfPermission(
                 appContext,
