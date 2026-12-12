@@ -425,6 +425,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val savedStart = savedInstanceState?.getString(STATE_PENDING_START)
+        pendingStart = StartKind.entries.firstOrNull { it.name == savedStart }
+        pendingExtensionId = savedInstanceState?.getString(STATE_PENDING_EXTENSION)
         settings = AppSettings(this)
         val launchSource = authorizeLaunch(intent)
         syncTheme()
@@ -766,7 +769,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_PENDING_START, pendingStart?.name)
+        outState.putString(STATE_PENDING_EXTENSION, pendingExtensionId)
+    }
+
     private companion object {
+        const val STATE_PENDING_START = "pendingStart"
+        const val STATE_PENDING_EXTENSION = "pendingExtension"
         const val TAG = "CarO-App"
         const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
         const val APPLE_USB_VENDOR_ID = 1452
