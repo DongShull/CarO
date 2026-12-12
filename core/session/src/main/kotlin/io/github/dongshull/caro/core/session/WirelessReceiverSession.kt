@@ -149,6 +149,9 @@ class WirelessReceiverSession internal constructor(
     /** 主动回连：等手机应答（或等手机上的确认）的截止时间。 */
     private var reconnectDeadline: Long? = null
 
+    /** 回连扫描通道的总预算：避免 30 个通道逐个耗满拨号+握手超时，让 UI 几分钟都停在“连接中”。 */
+    private var reconnectScanDeadline: Long? = null
+
     /** 主动回连：手机暂时拒绝过、正在等手机上的确认。 */
     private var awaitingPhone = false
 
@@ -191,6 +194,7 @@ class WirelessReceiverSession internal constructor(
             min = minDeadline(min, pinRefreshAt)
             min = minDeadline(min, dialDeadline)
             min = minDeadline(min, reconnectDeadline)
+            min = minDeadline(min, reconnectScanDeadline)
             min = minDeadline(min, authAcceptDeadline)
             min = minDeadline(min, authDeadline)
             min = minDeadline(min, networkDeadline)
@@ -237,6 +241,7 @@ class WirelessReceiverSession internal constructor(
         started = true
         reconnect = ReconnectTarget(address, phoneName.toByteArray(Charsets.UTF_8))
         scanControlChannels = scanChannels
+        if (scanChannels) reconnectScanDeadline = nowMillis + RECONNECT_SCAN_BUDGET_MILLIS
         rememberedControlChannel = rememberedChannel?.takeIf { it in 1..NearbySession.MAX_RFCOMM_CHANNEL }
         return session(nowMillis) { out -> dialControl(rememberedControlChannel, false, nowMillis, out) }
     }
@@ -338,7 +343,8 @@ class WirelessReceiverSession internal constructor(
         ep.state = State.OPEN
         when (ep) {
             control -> {
-                confirmedControlChannel = (rfcommChannel ?: directControlChannel).takeUnless { secureRetried }
+                // 加密链路上的 SDP 通道号同样是有效信息：不学习会让这类手机每次回连都先白失败一轮。
+            confirmedControlChannel = rfcommChannel ?: directControlChannel
                 dialDeadline = null
                 diag(
                     SessionLayer.NEARBY,
@@ -578,6 +584,15 @@ class WirelessReceiverSession internal constructor(
         if (due(reconnectDeadline, nowMillis)) {
             finish(WirelessEndReason.ReconnectFailed(if (awaitingPhone) "手机上一直没确认" else "手机一直没回应"), nowMillis, out)
         }
+        if (due(reconnectScanDeadline, nowMillis)) {
+            reconnectScanDeadline = null
+            finish(
+                WirelessEndReason.ReconnectFailed(
+                    "蓝牙回连扫描超过 ${RECONNECT_SCAN_BUDGET_MILLIS / 1000} 秒，请确认手机蓝牙已打开且在附近",
+                ),
+                nowMillis, out,
+            )
+        }
         if (due(authAcceptDeadline, nowMillis)) {
             val detail = if (authListener == null) {
                 "车机 ${config.timeouts.reconnectAuthConnectMillis} 毫秒内没连上手机的认证子通道"
@@ -689,6 +704,7 @@ class WirelessReceiverSession internal constructor(
                 return
             }
             reconnectDeadline = null
+            reconnectScanDeadline = null
         }
         val listener = authListener
         when {
@@ -1152,6 +1168,9 @@ class WirelessReceiverSession internal constructor(
         "WirelessReceiverSession(已结束=$ended, 认证=$authSucceeded, 频率=$negotiatedFrequency, WiFi 已接上=$phoneOnWifi)"
 
     internal companion object {
+        /** 回连扫描通道总预算（含 SDP 重试与 30 个通道握手）。 */
+        const val RECONNECT_SCAN_BUDGET_MILLIS = 60_000L
+
         /**
          * 手机在这么短的时间里就拒绝开认证子通道，算「当场拒绝」（没弹框）。手机开着热点、弹框问用户时约 10 秒后才回拒绝；
          * 不认这辆车时不到 1 秒（实车 2026-11）。

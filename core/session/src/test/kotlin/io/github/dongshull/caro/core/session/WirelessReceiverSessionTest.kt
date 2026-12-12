@@ -830,6 +830,16 @@ class WirelessReceiverSessionTest {
     }
 
     @Test
+    fun reconnectScanStopsAfterTotalBudget() {
+        val d = Driver()
+        d.session.startReconnect(WirelessSynthetic.PHONE_BLUETOOTH, "Phone", d.now, scanChannels = true)
+        // 30 个通道逐个超时不再把 UI 挂在“连接中”几分钟：总预算到点直接失败并给出可行动提示。
+        d.tick(d.now + WirelessReceiverSession.RECONNECT_SCAN_BUDGET_MILLIS + 1)
+        val reason = assertIs<WirelessEndReason.ReconnectFailed>(d.ended())
+        assertTrue(reason.detail.contains("扫描超过 60 秒"), reason.detail)
+    }
+
+    @Test
     fun reconnectUsesUuidFromAnswerForSdpFallback() {
         val d = Driver()
         d.startReconnect()
