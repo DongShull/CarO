@@ -151,6 +151,7 @@ internal object AppUpdater {
     private var downloadCancel: AtomicBoolean? = null
 
     /** 进入设置页时若尚未检查过，后台自动静默查一次。 */
+    @Synchronized
     fun checkIfNeeded() {
         if (!BuildConfig.INCLUDE_UPDATER) return
         if (mutableState.value !is UpdateState.Idle) return
@@ -199,8 +200,13 @@ internal object AppUpdater {
     /** 下载 Gitee 镜像中的指定版本。 */
     @Synchronized
     fun download(context: Context, release: ReleaseInfo) {
-        if (!BuildConfig.INCLUDE_UPDATER) return
-        if (!downloading.compareAndSet(false, true)) return
+        if (!BuildConfig.INCLUDE_UPDATER || checking.get()) return
+        val currentRelease = when (val state = mutableState.value) {
+            is UpdateState.Available -> state.release
+            is UpdateState.Failed -> state.release
+            else -> null
+        }
+        if (currentRelease != release || !downloading.compareAndSet(false, true)) return
         val app = context.applicationContext ?: context
         val cancel = AtomicBoolean(false)
         downloadCancel = cancel
@@ -417,7 +423,7 @@ internal object AppUpdater {
         exportReadyApkToDownloads(context, reasonPrefix = reason)
     }
 
-    /** 用系统浏览器打开 Gitee Releases 页面；无浏览器车机返回 false。 */
+    /** 用系统浏览器打开 Gitee 镜像页；无浏览器车机返回 false。 */
     fun openReleasesPage(context: Context): Boolean =
         SystemIntents.openUrl(context, channelConfig.giteePageUrl)
 

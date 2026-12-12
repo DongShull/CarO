@@ -418,7 +418,8 @@ internal fun DiagnosticsLogPage(
                     )
                 }
                 if (previewLines == null) {
-                    LogMenu(stringResource(R.string.log_source), Glyphs.Document) { close ->
+                    val labelTools = scale.widthDp >= 980f
+                    LogMenu(stringResource(R.string.log_source), Glyphs.Document, labelTools) { close ->
                         for (tab in channelTabs) {
                             val label = stringResource(R.string.settings_diag_channel_count, tab.badge, channelCounts[tab.id] ?: 0)
                             LogMenuItem(label, selected = selectedChannelId == tab.id) {
@@ -428,7 +429,7 @@ internal fun DiagnosticsLogPage(
                             }
                         }
                     }
-                    LogMenu(stringResource(R.string.log_filter), Glyphs.Search) { close ->
+                    LogMenu(stringResource(R.string.log_filter), Glyphs.Search, labelTools) { close ->
                         val levels = listOf(
                             LogLevel.ALL to R.string.log_filter_all,
                             LogLevel.WARNINGS to R.string.settings_diag_live_warn_only,
@@ -449,7 +450,7 @@ internal fun DiagnosticsLogPage(
                             close()
                         }
                     }
-                    LogMenu(stringResource(R.string.log_tools), Glyphs.SettingsMenu) { close ->
+                    LogMenu(stringResource(R.string.log_tools), Glyphs.SettingsMenu, labelTools) { close ->
                         LogMenuItem(stringResource(if (paused) R.string.settings_diag_live_resume else R.string.settings_diag_live_pause)) {
                             togglePause()
                             close()
@@ -493,7 +494,7 @@ internal fun DiagnosticsLogPage(
                             if (reporting) R.string.settings_diag_report_sending else R.string.settings_diag_report_inline_action,
                         )
                         TerminalActionChip(
-                            label = "",
+                            label = if (labelTools) label else "",
                             glyph = Glyphs.UploadCloud,
                             contentDesc = label,
                             tint = Palette.TerminalAccent,
@@ -739,12 +740,13 @@ private fun TerminalActionChip(
 private fun LogMenu(
     title: String,
     glyph: ImageVector,
+    showLabel: Boolean,
     content: @Composable (() -> Unit) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         TerminalActionChip(
-            label = "",
+            label = if (showLabel) title else "",
             glyph = glyph,
             contentDesc = title,
             tint = Palette.TerminalText,
