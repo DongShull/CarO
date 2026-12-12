@@ -360,4 +360,119 @@
     <string name="bridge_pairing_card_title">在手机上输入连接码</string>
     <string name="bridge_cd_stage">手机与车机互联桥梁，当前状态：%1$s</string>
     <string name="home_usb_remember_checkbox">插线时不再询问（系统授权框中请选择始终用 CarO 打开）</string>
+
+    <!-- 设置页六分类重排（对照原型 v15） -->
+    <string name="settings_brand_subtitle">CarO · 手机与车机之间的桥</string>
+    <string name="settings_rail_ver_line">CarO %1$s · %2$s</string>
+    <string name="settings_rail_ver_channel_release">正式版</string>
+    <string name="settings_rail_ver_channel_beta">测试版</string>
+    <string name="settings_rail_ver_channel_offline">离线版</string>
+    <string name="settings_rail_repo_line">开源 · DongShull/CarO</string>
+    <string name="settings_search_empty_title">没有匹配的设置</string>
+    <string name="settings_search_empty_hint">试试其他关键词，例如：全屏、声音、蓝牙、高德、日志</string>
+    <string name="settings_search_result_title">搜索结果</string>
+    <string name="settings_search_result_sub">关键词「%1$s」 · 跨分类实时过滤</string>
+
+    <string name="settings_cat_common">通用</string>
+    <string name="settings_cat_common_rail">外观 · 启动 · 声音</string>
+    <string name="settings_cat_common_pane">外观、启动与声音</string>
+    <string name="settings_cat_conn">连接</string>
+    <string name="settings_cat_conn_rail">无线 · 有线 · 蓝牙</string>
+    <string name="settings_cat_conn_pane">无线、有线与蓝牙</string>
+    <string name="settings_cat_car">车辆</string>
+    <string name="settings_cat_car_rail">比亚迪适配 · 按键</string>
+    <string name="settings_cat_car_pane">与这台车相关的适配</string>
+    <string name="settings_cat_tools">维护</string>
+    <string name="settings_cat_tools_rail">诊断 · 扩展</string>
+    <string name="settings_cat_tools_pane">诊断、扩展与小组件</string>
+    <string name="settings_cat_logs">日志</string>
+    <string name="settings_cat_logs_rail">实时运行日志</string>
+    <string name="settings_cat_logs_pane">实时运行日志</string>
+    <string name="settings_cat_update">更新</string>
+    <string name="settings_cat_update_rail">版本与发布说明</string>
+    <string name="settings_cat_update_rail_new">有新版本</string>
+    <string name="settings_cat_update_rail_ready">可立即安装</string>
+    <string name="settings_cat_update_pane">版本与发布说明</string>
+
+    <!-- 设置页语义分组标题 -->
+    <string name="settings_group_appearance">外观</string>
+    <string name="settings_group_wireless_conn">无线连接</string>
+    <string name="settings_group_wired_conn">有线连接</string>
+    <string name="settings_group_car_auth">车机授权</string>
+    <string name="settings_group_byd_short">比亚迪</string>
+    <string name="settings_group_keys">方向盘与按键</string>
+    <string name="settings_group_repair">连接修复</string>
+    <string name="settings_group_about">关于与开源</string>
+    <string name="settings_group_release_notes">更新说明</string>
+
+    <!-- 外观：深浅色设置行 -->
+    <string name="settings_theme_title">深浅色</string>
+    <string name="settings_theme_summary">自动按日出日落切换</string>
+    <string name="settings_theme_hint">自动模式优先跟随车机系统夜间模式，老车机则按定位或时区自动在日出日落切换深浅色。</string>
+
+    <!-- 启动与连接等既有项收编至资源 -->
+    <string name="settings_boot_mode_title">启动方式</string>
+    <string name="settings_boot_mode_auto">开机自启</string>
+    <string name="settings_boot_mode_bt_silent">蓝牙唤醒静默</string>
+    <string name="settings_boot_mode_manual">全手动</string>
+    <string name="settings_boot_mode_summary">选择 CarO 何时自动启动</string>
+    <string name="settings_boot_mode_desc">选择 CarO 何时启动。自动连接手机可在「连接」中单独设置。</string>
+    <string name="settings_boot_mode_wired_only_note">仅有线模式下无法使用蓝牙唤醒静默</string>
+    <string name="settings_perf_tier_summary_suffix">%1$s · 清晰度和码率随档位调整</string>
+    <string name="settings_wireless_recovery_title">无线 HiCar 断线恢复</string>
+    <string name="settings_wireless_recovery_summary">投屏意外断开时自动退避重试</string>
+    <string name="settings_wireless_recovery_desc">投屏意外断开时，按 2、5、10 秒退避间隔尝试恢复，最多三次。</string>
+    <string name="settings_wired_mode_auto_user_stack">自动 · 免 VPN</string>
+    <string name="settings_wired_mode_auto_tun">自动 · TUN</string>
+    <string name="settings_restore_wifi_tool_title">恢复车机 Wi-Fi</string>
+    <string name="settings_restore_wifi_tool_summary">投屏结束车机 Wi-Fi 未自动打开时，一键直达系统 Wi-Fi 开关</string>
+    <string name="settings_restore_wifi_tool_action">打开 Wi-Fi</string>
+    <string name="settings_wheel_voice_preset_title">语音键唤醒预设</string>
+    <string name="settings_wheel_voice_preset_summary">选择车机语音键的唤醒手势</string>
+    <string name="settings_wheel_voice_preset_single">单击</string>
+    <string name="settings_wheel_voice_preset_double">双击</string>
+    <string name="settings_wheel_voice_preset_long">长按</string>
+    <string name="settings_wheel_voice_preset_double_long">双击长按键</string>
+    <string name="settings_value_modify">修改</string>
+    <string name="settings_row_expanded">已展开</string>
+    <string name="settings_row_collapsed">已收起</string>
+
+    <!-- 维护：诊断工具 -->
+    <string name="settings_diag_report_toggle_title">允许诊断上报</string>
+    <string name="settings_diag_report_toggle_summary">手动上报时才发送，已脱敏</string>
+    <string name="settings_diag_report_toggle_desc">上报只在点击按钮后发生，发送当前运行段的脱敏日志，包含车型、版本和运行记录。</string>
+    <string name="settings_diag_report_now_title">一键上报日志</string>
+    <string name="settings_diag_report_now_summary">把最近脱敏日志发给开发者排查问题</string>
+    <string name="settings_diag_report_now_action">上报</string>
+    <string name="settings_diag_report_sending">正在上报…</string>
+    <string name="settings_diag_export_row_title">导出诊断日志</string>
+    <string name="settings_diag_export_row_summary">打包当前运行记录保存到下载目录，默认遵循脱敏设置</string>
+    <string name="settings_diag_open_dir_title">打开日志目录</string>
+    <string name="settings_diag_open_dir_summary">在文件管理中查看自动落盘与导出的日志文件</string>
+    <string name="settings_boot_last_title">上次开机结果</string>
+
+    <!-- 更新页大 Logo 版本卡（对照原型 v15） -->
+    <string name="update_hero_title">CarO %1$s</string>
+    <string name="update_hero_channel_release">正式版</string>
+    <string name="update_hero_channel_beta">测试预发布版</string>
+    <string name="update_hero_channel_offline">纯离线版</string>
+    <string name="update_hero_sub_idle">%1$s · 点击检查新版本</string>
+    <string name="update_hero_sub_checking">%1$s · 正在检查新版本…</string>
+    <string name="update_hero_sub_latest">%1$s · 已是最新版本</string>
+    <string name="update_hero_sub_available">%1$s · 有新版本 %2$s</string>
+    <string name="update_hero_sub_downloading">%1$s · 正在下载 %2$s（%3$d%%）</string>
+    <string name="update_hero_sub_downloading_indet">%1$s · 正在下载 %2$s…</string>
+    <string name="update_hero_sub_ready">%1$s · %2$s 已就绪，可立即安装</string>
+    <string name="update_hero_sub_failed">%1$s · 检查或下载未完成</string>
+    <string name="update_hero_sub_offline">%1$s · 当前安装包未内置联网检查更新</string>
+    <string name="update_hero_btn_now">立即更新</string>
+    <string name="update_hero_btn_checking">检查中…</string>
+    <string name="update_hero_btn_retry">重试</string>
+    <string name="update_channel_policy_release">正式版用户只会收到正式版更新，预发布版不会误推。</string>
+    <string name="update_channel_policy_beta">当前为测试共存版，可接收预发布测试版与正式版更新；正式版用户只会收到正式版更新，预发布版不会误推。</string>
+    <string name="update_channel_policy_offline">当前为纯离线构建版本，不含联网检查更新功能。</string>
+    <string name="update_notes_current_title">当前版本 %1$s</string>
+    <string name="update_notes_idle_body">点击上方「检查更新」可获取最新发布说明，支持 GitHub 直连、代理加速与 Gitee 国内镜像自动回退。</string>
+    <string name="update_notes_latest_body">当前已是最新可用版本（构建号 %1$d）。如需查阅完整历史变更记录，可打开 GitHub 发布页。</string>
+    <string name="settings_diag_report_inline_action">一键上报</string>
 </resources>

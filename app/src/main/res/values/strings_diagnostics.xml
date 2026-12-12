@@ -54,4 +54,11 @@
     <string name="settings_log_copy_failed">复制失败，可尝试导出文件</string>
     <string name="settings_log_cleared">已清屏，归档文件仍保留</string>
     <string name="settings_log_details">归档与隐私</string>
+    <string name="settings_log_terminal_redact_on">脱敏中</string>
+    <string name="settings_log_terminal_redact_off">原始日志</string>
+    <string name="settings_log_terminal_clear">清空</string>
+    <string name="settings_log_privacy_note">日志默认脱敏，手机号、设备标识不会明文显示。</string>
+    <string name="settings_log_privacy_note_raw">当前已关闭脱敏，屏幕与本地导出显示原始日志；在线上报仍始终脱敏。</string>
+    <string name="settings_log_paused_banner">实时刷新已暂停，点击右上角「继续」恢复更新</string>
+    <string name="settings_log_paused_empty">实时刷新已暂停，当前暂无日志记录</string>
 </resources>

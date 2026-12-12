@@ -146,8 +146,20 @@ private object ThemeTokens {
     val TileGreenEnd = Color(0xFF0E9F5A)
     val TileAmberStart = Color(0xFFFFC65C)
     val TileAmberEnd = Color(0xFFF08A1D)
+    val TilePinkStart = Color(0xFFFF9A8B)
+    val TilePinkEnd = Color(0xFFFF6A88)
     val TileTealStart = Color(0xFF7FE0C3)
     val TileTealEnd = Color(0xFF12A594)
+
+    // 设置页深色终端日志卡专用阶梯（对照原型 v15 .log-card，深浅双套保持高对比终端质感）
+    val DarkTerminalBg = Color(0xC805080D)
+    val LightTerminalBg = Color(0xFF10151F)
+    val DarkTerminalHeader = Color(0xFF0B1019)
+    val LightTerminalHeader = Color(0xFF161E2D)
+    val TerminalTitle = Color(0xFFE8EEF7)
+    val TerminalText = Color(0xFFD7E3F4)
+    val TerminalBody = Color(0xFFB9C9DE)
+    val TerminalMuted = Color(0xFF8FA3BC)
 
     // 边框与半透明发丝基色
     val DarkHairline = PureWhite
@@ -267,9 +279,26 @@ internal object Palette {
     /** 弹出框底色。 */
     val Raised get() = pick(ThemeTokens.DarkRaised, ThemeTokens.PureWhite)
 
-    /** 设置页左侧导航栏选中项。 */
-    val NavSelected get() = pick(ThemeTokens.DarkNavSelected, ThemeTokens.LightNavSelected)
+    /** 设置页左侧导航栏选中项与搜索框。 */
+    val NavSelected get() = pick(ThemeTokens.DarkNavSelected, ThemeTokens.PureWhite)
+    val NavSelectedBorder get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.12f), ThemeTokens.LightHairline.copy(alpha = 0.09f))
     val NavSelectedText get() = pick(ThemeTokens.DarkText, ThemeTokens.LightText)
+    val SearchFieldBg get() = pick(ThemeTokens.DarkCardElevated, ThemeTokens.PureWhite)
+    val SearchFieldBorder get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.10f), ThemeTokens.LightHairline.copy(alpha = 0.10f))
+
+    // ------------------------------------------------------------------ 日志深色终端卡专用色板
+    val TerminalBg get() = pick(ThemeTokens.DarkTerminalBg, ThemeTokens.LightTerminalBg)
+    val TerminalHeader get() = pick(ThemeTokens.DarkTerminalHeader, ThemeTokens.LightTerminalHeader)
+    val TerminalBorder get() = pick(ThemeTokens.DarkHairline.copy(alpha = 0.10f), ThemeTokens.LightHairline.copy(alpha = 0.16f))
+    val TerminalDivider get() = ThemeTokens.PureWhite.copy(alpha = 0.09f)
+    val TerminalActionBg get() = ThemeTokens.PureWhite.copy(alpha = 0.09f)
+    val TerminalTitle get() = ThemeTokens.TerminalTitle
+    val TerminalText get() = ThemeTokens.TerminalText
+    val TerminalBody get() = ThemeTokens.TerminalBody
+    val TerminalMuted get() = ThemeTokens.TerminalMuted
+    val TerminalPositive get() = ThemeTokens.DarkPositive
+    val TerminalWarn get() = ThemeTokens.DarkWarnAccent
+    val TerminalAccent get() = ThemeTokens.BrandBlueStart
 
     /** 太阳、月亮选中时的颜色。 */
     val Sun get() = pick(ThemeTokens.DarkSun, ThemeTokens.LightCelestial)
@@ -308,6 +337,7 @@ internal object Palette {
     val TilePurple = TileGradient(ThemeTokens.TilePurpleStart, ThemeTokens.TilePurpleEnd)
     val TileGreen = TileGradient(ThemeTokens.TileGreenStart, ThemeTokens.TileGreenEnd)
     val TileAmber = TileGradient(ThemeTokens.TileAmberStart, ThemeTokens.TileAmberEnd)
+    val TilePink = TileGradient(ThemeTokens.TilePinkStart, ThemeTokens.TilePinkEnd)
     val TileTeal = TileGradient(ThemeTokens.TileTealStart, ThemeTokens.TileTealEnd)
 }
 
@@ -574,7 +604,73 @@ internal object UiType {
     fun message(compact: Boolean) = base.copy(fontSize = if (compact) 17.sp else 19.sp, lineHeight = 1.5.em)
     fun footer(compact: Boolean) = base.copy(fontSize = if (compact) 12.sp else 14.sp, lineHeight = 1.4.em)
 
-    // 设置页
+    // 设置页（对照原型 v15 cqw 等比缩放字阶）
+    fun settingsBrandTitle(scale: UiScale) = base.copy(
+        fontSize = scale.sp(2.2f, minSp = 17f, maxSp = 30f),
+        fontWeight = FontWeight.ExtraBold,
+        lineHeight = 1.1.em,
+    )
+
+    fun settingsBrandSub(scale: UiScale) = base.copy(
+        fontSize = scale.sp(0.95f, minSp = 9.5f, maxSp = 14f),
+        fontWeight = FontWeight.Medium,
+        lineHeight = 1.25.em,
+    )
+
+    fun settingsPaneTitle(scale: UiScale) = base.copy(
+        fontSize = scale.sp(2.75f, minSp = 21f, maxSp = 38f),
+        fontWeight = FontWeight.ExtraBold,
+        lineHeight = 1.08.em,
+    )
+
+    fun settingsPaneSub(scale: UiScale) = base.copy(
+        fontSize = scale.sp(1.18f, minSp = 11.5f, maxSp = 17f),
+        fontWeight = FontWeight.Medium,
+        lineHeight = 1.35.em,
+    )
+
+    fun settingsGroupHeading(scale: UiScale) = base.copy(
+        fontSize = scale.sp(1.06f, minSp = 11f, maxSp = 15f),
+        fontWeight = FontWeight.Bold,
+        lineHeight = 1.3.em,
+    )
+
+    fun settingsNavTitle(scale: UiScale) = base.copy(
+        fontSize = scale.sp(1.38f, minSp = 12.5f, maxSp = 19f),
+        fontWeight = FontWeight.Bold,
+        lineHeight = 1.15.em,
+    )
+
+    fun settingsNavSub(scale: UiScale) = base.copy(
+        fontSize = scale.sp(0.96f, minSp = 9.5f, maxSp = 13.5f),
+        fontWeight = FontWeight.Medium,
+        lineHeight = 1.2.em,
+    )
+
+    fun settingsRowTitle(scale: UiScale) = base.copy(
+        fontSize = scale.sp(1.42f, minSp = 13.5f, maxSp = 20f),
+        fontWeight = FontWeight.SemiBold,
+        lineHeight = 1.25.em,
+    )
+
+    fun settingsRowSub(scale: UiScale) = base.copy(
+        fontSize = scale.sp(1.05f, minSp = 11f, maxSp = 15f),
+        fontWeight = FontWeight.Normal,
+        lineHeight = 1.4.em,
+    )
+
+    fun settingsTerminal(scale: UiScale) = base.copy(
+        fontSize = scale.sp(1.14f, minSp = 11.5f, maxSp = 15.5f),
+        fontFamily = FontFamily.Monospace,
+        lineHeight = 1.65.em,
+    )
+
+    fun settingsUpdateTitle(scale: UiScale) = base.copy(
+        fontSize = scale.sp(1.9f, minSp = 17f, maxSp = 26f),
+        fontWeight = FontWeight.ExtraBold,
+        lineHeight = 1.15.em,
+    )
+
     fun groupTitle(compact: Boolean) = base.copy(fontSize = if (compact) 13.sp else 14.sp, fontWeight = FontWeight.SemiBold)
     fun nav(compact: Boolean) = base.copy(fontSize = if (compact) 15.sp else 16.sp)
     fun rowTitle(compact: Boolean) = base.copy(fontSize = if (compact) 15.sp else 16.sp, fontWeight = FontWeight.Medium)

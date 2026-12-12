@@ -190,7 +190,7 @@ internal fun SettingsScreen(
                     SettingsSearchBlock(title = stringResource(R.string.settings_search_empty), showTitleWhenEmpty = true) {
                         for (resultCategory in SettingsCategory.entries) {
                             androidx.compose.runtime.key(resultCategory) {
-                                SettingsSearchBlock(title = stringResource(resultCategory.label)) {
+                                SettingsSearchBlock(title = stringResource(resultCategory.labelRes)) {
                                     when (resultCategory) {
                                         SettingsCategory.LOGS, SettingsCategory.UPDATE -> {
                                             val keywords = if (resultCategory == SettingsCategory.LOGS) {
@@ -198,7 +198,7 @@ internal fun SettingsScreen(
                                             } else {
                                                 "检查更新 版本 关于 下载 update"
                                             }
-                                            val title = stringResource(resultCategory.label)
+                                            val title = stringResource(resultCategory.labelRes)
                                             if (settingsMatch(title, keywords)) {
                                                 if (rail && resultCategory == SettingsCategory.UPDATE) {
                                                     VersionUpdateCard(compact = true)
@@ -381,8 +381,8 @@ internal fun SettingsScreen(
                                 onJumpAutomation = { selected = SettingsCategory.COMMON },
                             )
                             val subtitleText = when (category) {
-                                SettingsCategory.TOOLS, SettingsCategory.LOGS, SettingsCategory.UPDATE -> stringResource(category.subtitle)
-                                else -> stringResource(category.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
+                                SettingsCategory.TOOLS, SettingsCategory.LOGS, SettingsCategory.UPDATE -> stringResource(category.paneSubtitleRes)
+                                else -> stringResource(category.paneSubtitleRes) + " · " + stringResource(R.string.settings_apply_hint)
                             }
                             Text(
                                 text = subtitleText,
@@ -495,16 +495,16 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
         ) { current ->
             Column(Modifier.fillMaxWidth()) {
                 Text(
-                    stringResource(current.label),
+                    stringResource(current.labelRes),
                     style = UiType.title(compact).copy(fontSize = if (compact) 22.sp else 26.sp),
                     color = Palette.Text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 val subtitleText = if (current == SettingsCategory.TOOLS || current == SettingsCategory.LOGS) {
-                    stringResource(current.subtitle)
+                    stringResource(current.paneSubtitleRes)
                 } else {
-                    stringResource(current.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
+                    stringResource(current.paneSubtitleRes) + " · " + stringResource(R.string.settings_apply_hint)
                 }
                 Text(
                     subtitleText,
@@ -549,24 +549,6 @@ private fun SettingsSearchBlock(
             rows.placeRelative(0, headingHeight)
         }
     }
-}
-
-private enum class SettingsCategory(val label: Int, val subtitle: Int) {
-    COMMON(R.string.settings_tab_common, R.string.settings_tab_common_summary),
-    CONNECTION(R.string.settings_group_connection, R.string.settings_tab_connection_summary),
-    CAR(R.string.settings_tab_car, R.string.settings_tab_car_summary),
-    TOOLS(R.string.settings_tab_maintenance, R.string.settings_tab_maintenance_summary),
-    LOGS(R.string.settings_diag_live, R.string.settings_log_summary),
-    UPDATE(R.string.settings_update_tab, R.string.settings_update_summary),
-}
-
-private fun SettingsCategory.glyph(): ImageVector = when (this) {
-    SettingsCategory.COMMON -> Glyphs.Gear
-    SettingsCategory.CONNECTION -> Glyphs.Wifi
-    SettingsCategory.CAR -> Glyphs.Wheel
-    SettingsCategory.TOOLS -> Glyphs.Wrench
-    SettingsCategory.LOGS -> Glyphs.Document
-    SettingsCategory.UPDATE -> Glyphs.UpdateArrow
 }
 
 @Composable
@@ -716,7 +698,7 @@ private fun NavItem(category: SettingsCategory, selected: Boolean, onClick: () -
             modifier = Modifier.size(19.dp),
         )
         Text(
-            stringResource(category.label),
+            stringResource(category.labelRes),
             style = UiType.nav(compact).copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
             color = textColor,
             maxLines = 1,
@@ -775,7 +757,7 @@ private fun CompactCategoryPill(
             modifier = Modifier.size(16.dp),
         )
         Text(
-            stringResource(category.label),
+            stringResource(category.labelRes),
             style = UiType.action(compact).copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
             color = textColor,
             maxLines = 1,
