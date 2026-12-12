@@ -133,32 +133,11 @@
     <string name="settings_dynamic_icon_hint">在返回车机桌面（且未处于投屏画面）时自动同步桌面图标，不影响当前界面与投屏。</string>
 
     <!-- 侧边栏版本与 GitHub 更新卡片 -->
-    <string name="update_card_version">v%1$s</string>
-    <string name="update_badge_idle">检查更新</string>
-    <string name="settings_update_tab">版本更新</string>
     <string name="settings_update_summary">查看当前版本，检查更新和下载进度</string>
-    <string name="update_badge_checking">检查中</string>
-    <string name="update_badge_latest">最新</string>
     <string name="update_badge_available">有更新</string>
-    <string name="update_badge_downloading">%1$d%%</string>
     <string name="update_badge_downloading_indet">下载中</string>
     <string name="update_badge_ready">可安装</string>
-    <string name="update_badge_failed">重试</string>
-    <string name="update_badge_offline_build">纯离线版</string>
     <string name="update_sub_offline_build">当前安装包未内置联网检查更新</string>
-    <string name="update_sub_idle">点击检查 GitHub 新版本</string>
-    <string name="update_sub_checking">正在连接 GitHub 检查…</string>
-    <string name="update_sub_latest">已是最新版本 · GitHub</string>
-    <string name="update_sub_available">发现 v%1$s · 点击下载安装</string>
-    <string name="update_sub_downloading_direct">GitHub 直连下载中…</string>
-    <string name="update_sub_downloading_proxy">ghfast.top 加速下载中…</string>
-    <string name="update_sub_downloading_gitee">Gitee 国内镜像下载中…</string>
-    <string name="update_sub_ready">v%1$s 已就绪 · 点击覆盖安装</string>
-    <string name="update_sub_failed">检查或下载失败 · 点击重试</string>
-    <string name="update_dialog_title">版本与更新</string>
-    <string name="update_dialog_current">当前版本</string>
-    <string name="update_dialog_latest">最新版本</string>
-    <string name="update_dialog_changelog_title">本次更新内容</string>
     <string name="update_dialog_changelog_empty">暂无更新说明，可点击「打开 GitHub」查看完整发布日志。</string>
     <string name="update_dialog_route_hint">下载策略：GitHub 直连 → ghfast.top 代理 → Gitee 国内镜像兜底</string>
     <string name="update_dialog_route_direct">当前通道：GitHub 原始地址直连</string>
@@ -174,7 +153,6 @@
     <string name="update_perm_byd_hint">比亚迪车机系统不支持单独打开「安装未知应用」页面，下载完成后直接点「立即覆盖安装」即可拉起车机软件安装器。</string>
     <string name="update_perm_open_failed">这台车机屏蔽了系统授权页，可直接点击下方「存到下载目录」并用比亚迪自带「文件管理」安装。</string>
     <string name="update_action_check">检查更新</string>
-    <string name="update_action_download">下载更新</string>
     <string name="update_action_install">安装更新</string>
     <string name="update_action_installing">正在调起安装…</string>
     <string name="update_action_grant_install">去允许安装</string>
@@ -182,7 +160,6 @@
     <string name="update_action_open_file_manager">打开文件管理</string>
     <string name="update_action_cancel">取消下载</string>
     <string name="update_action_github">打开 GitHub</string>
-    <string name="update_action_close">关闭</string>
     <string name="update_no_browser">车机未找到可用浏览器，请直接在应用内下载安装</string>
     <string name="update_no_file_manager">未找到可直达的文件管理器，请从桌面打开车机自带「文件管理」进入「%1$s」安装</string>
     <string name="update_install_failed">车机限制了应用内直装，已尝试导出安装包到「下载/CarO」目录，请用车机自带「文件管理」点击安装</string>

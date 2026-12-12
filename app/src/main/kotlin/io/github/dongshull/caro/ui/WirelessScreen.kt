@@ -11,42 +11,32 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -342,44 +332,6 @@ private fun CompactScanSteps(showDesc: Boolean, tight: Boolean = false) {
     }
 }
 
-/**
- * 等扫码旧签名兼容入口：内部仍保留供需要整卡扫码态直接渲染时复用。
- */
-@Composable
-internal fun ColumnScope.WirelessScanContent(
-    state: WirelessUiState,
-    qr: String,
-    actions: WirelessActions,
-    fillHeight: Boolean,
-    wide: Boolean,
-) {
-    val compact = LocalCompact.current
-    val stopFocus = remember { FocusRequester() }
-    val view = LocalView.current
-    LaunchedEffect(Unit) {
-        if (!view.isInTouchMode) {
-            runCatching { stopFocus.requestFocus() }
-        }
-    }
-    Column(
-        modifier = if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(if (compact) Dimens.SpaceSm else Dimens.SpaceMd),
-    ) {
-        BridgeHero(
-            spec = BridgeHeroSpec.forScene(BridgeScene.WAITING_FOR_SCAN),
-            modifier = if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
-            statusAccessibilityLabel = wirelessPhaseTitle(state),
-        ) {
-            BridgeScanOverlay(state = state, qr = qr)
-        }
-        CompositionLocalProvider(LocalCenteredText provides true) {
-            ScanMetaLines(state)
-        }
-        StopButton(state, actions, Modifier.focusRequester(stopFocus))
-    }
-}
-
 @Composable
 internal fun StopButton(state: WirelessUiState, actions: WirelessActions, modifier: Modifier = Modifier) {
     PillButton(
@@ -514,27 +466,6 @@ internal fun ScanMetaLines(state: WirelessUiState) {
 /** 二维码外面补的白边占边长的比例（收紧留白同时保证可扫静区）。 */
 private const val QR_EXTRA_QUIET = 0.03f
 
-/** 无线连接中（没有二维码时）的正文：现在在做什么，连接码（手机连上蓝牙、还没认证完时还留着），要注意的事。 */
-@Composable
-internal fun WirelessStatusBody(state: WirelessUiState) {
-    val compact = LocalCompact.current
-    BodyText(wirelessHint(state))
-    Line(wirelessNetworkText(state), Palette.Muted)
-    state.pinCode?.let { pin ->
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 14.dp)) {
-            val (box, gap) = QrPinLayout.pinRow(
-                maxWidth.value,
-                pin.length,
-                if (compact) QrPinLayout.PIN_BOX_COMPACT else QrPinLayout.PIN_BOX,
-            )
-            PinBoxes(pin, box.dp, gap.dp, Modifier.fillMaxWidth(), description = stringResource(R.string.home_pin_description, pin))
-        }
-    }
-    if (state.addressMismatch) Line(stringResource(R.string.wireless_warning_manual_address), Palette.Warn)
-    state.notice?.let { Line(wirelessNoticeText(it), Palette.Warn) }
-    state.beacon?.let { wirelessBeaconText(it) }?.let { Line(it, Palette.Muted) }
-}
-
 /** 空闲时自动连接没在等的原因里只是说明的那些（要车主处理的在首页上方的提示条里，见 [needsAction]）。 */
 @Composable
 internal fun WirelessIdleLines(state: WirelessUiState) {
@@ -552,19 +483,6 @@ internal fun AutoHold.needsAction(): Boolean = when (this) {
 
 /** 首页卡片里文字是否居中（状态页居中，宽屏等扫码时右栏靠左）。 */
 internal val LocalCenteredText = compositionLocalOf { false }
-
-/** 卡片里的一两句正文。 */
-@Composable
-internal fun BodyText(text: String, color: Color = Palette.Text2) {
-    val center = LocalCenteredText.current
-    Text(
-        text,
-        style = UiType.cardText(LocalCompact.current),
-        color = color,
-        textAlign = if (center) TextAlign.Center else TextAlign.Start,
-        modifier = if (center) Modifier.fillMaxWidth() else Modifier,
-    )
-}
 
 /** 卡片里的一行小字（说明、提醒）。 */
 @Composable

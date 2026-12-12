@@ -513,20 +513,6 @@ internal object Glyphs {
             "M10 4h4v2a2 2 0 1 0 4 0V4h2v6h-2a2 2 0 1 0 0 4h2v6h-6v-2a2 2 0 1 0-4 0v2H4v-6h2a2 2 0 1 0 0-4H4V4h6z",
         )
     }
-    /** 指南针（扩展动态功能图标池备用）。 */
-    val Compass by lazy {
-        stroke(
-            "compass",
-            "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M15.5 8.5l-2 5-5 2 2-5z",
-        )
-    }
-    /** 滤镜调校（扩展动态功能图标池备用）。 */
-    val Tune by lazy {
-        stroke(
-            "tune",
-            "M4 6h16 M7 12h10 M10 18h4",
-        )
-    }
     /** 播放三角形（日志继续按钮）。 */
     val Play by lazy { stroke("play", "M7 5l12 7-12 7z") }
     /** 暂停双竖（日志暂停按钮）。 */
