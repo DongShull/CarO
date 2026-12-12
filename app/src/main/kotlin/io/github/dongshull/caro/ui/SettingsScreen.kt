@@ -463,7 +463,7 @@ private fun SettingsSidebar(
         ScreenTier.STANDARD -> 22.dp
         ScreenTier.LARGE_TABLET -> 28.dp
     }
-    val logoRes = R.drawable.ic_launcher_symbol
+    val logoRes = if (Palette.dark) R.drawable.ic_launcher_symbol_dark else R.drawable.ic_launcher_symbol
     val logoH = when (scale.tier) {
         ScreenTier.ULTRA_WIDE_SHORT -> 24.dp
         ScreenTier.COMPACT_CAR -> 32.dp
