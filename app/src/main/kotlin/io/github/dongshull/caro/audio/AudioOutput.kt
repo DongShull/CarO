@@ -172,9 +172,20 @@ internal class AudioOutput(
             when (event) {
                 is AudioPlayer.Event.Started, is AudioPlayer.Event.Resumed -> sound(true)
                 is AudioPlayer.Event.Starved -> sound(false)
-                is AudioPlayer.Event.Failed -> if (event.fatal) sound(false)
+                is AudioPlayer.Event.Failed -> if (event.fatal) detachFailedStream()
                 else -> Unit
             }
+        }
+
+        private fun detachFailedStream() {
+            sound(false)
+            synchronized(lock) {
+                // 播放线程可能在构造完成前就报错。等注册结束，只摘除仍指向自己的条目。
+                val laneKey = StreamKey(key.dataSessionId, key.lane)
+                if (streams[laneKey] === this) streams.remove(laneKey)
+                clearFastStream(this)
+            }
+            finish()
         }
 
         /**
