@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,9 +42,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -135,8 +135,8 @@ internal fun MultiDeviceTopBarButton(
     )
 
     val animationsEnabled = io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations
-    val pulseScale: Float
-    val pulseAlpha: Float
+    val pulseScale: State<Float>?
+    val pulseAlpha: State<Float>?
     if (isTrying && animationsEnabled) {
         val pulseTransition = rememberInfiniteTransition(label = "md_pulse")
         pulseScale = pulseTransition.animateFloat(
@@ -147,7 +147,7 @@ internal fun MultiDeviceTopBarButton(
                 repeatMode = RepeatMode.Reverse,
             ),
             label = "md_pulse_scale",
-        ).value
+        )
         pulseAlpha = pulseTransition.animateFloat(
             initialValue = 0.45f,
             targetValue = 1.0f,
@@ -156,10 +156,10 @@ internal fun MultiDeviceTopBarButton(
                 repeatMode = RepeatMode.Reverse,
             ),
             label = "md_pulse_alpha",
-        ).value
+        )
     } else {
-        pulseScale = 1f
-        pulseAlpha = 1f
+        pulseScale = null
+        pulseAlpha = null
     }
 
     val activeProfile = state.activeProfile
@@ -202,8 +202,12 @@ internal fun MultiDeviceTopBarButton(
         Box(
             Modifier
                 .size(7.dp)
-                .scale(if (isTrying) pulseScale else 1f)
-                .alpha(if (isTrying) pulseAlpha else 1f)
+                .graphicsLayer {
+                    val scale = pulseScale?.value ?: 1f
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = pulseAlpha?.value ?: 1f
+                }
                 .clip(CircleShape)
                 .background(dotColor),
         )

@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -445,15 +446,14 @@ internal fun DiagnosticsLogPage(
         val livePulseEnabled = !paused && loaded && LocalDeviceProfile.current.enableUiAnimations
         val dotAlpha = if (livePulseEnabled) {
             val transition = rememberInfiniteTransition(label = "log_live_dot")
-            val a by transition.animateFloat(
+            transition.animateFloat(
                 initialValue = 1f,
                 targetValue = 0.25f,
                 animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
                 label = "log_dot_alpha",
             )
-            a
         } else {
-            1f
+            null
         }
         val dotColor = when {
             paused -> Palette.TerminalWarn
@@ -485,7 +485,7 @@ internal fun DiagnosticsLogPage(
                 Box(
                     Modifier
                         .size(if (scale.tier == ScreenTier.LARGE_TABLET) 10.dp else 8.dp)
-                        .alpha(dotAlpha)
+                        .graphicsLayer { alpha = dotAlpha?.value ?: 1f }
                         .clip(CircleShape)
                         .background(dotColor),
                 )

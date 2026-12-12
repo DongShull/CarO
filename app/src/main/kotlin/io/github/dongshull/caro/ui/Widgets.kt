@@ -66,7 +66,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
@@ -335,15 +334,14 @@ internal fun StatusBadge(
     val animationsEnabled = io.github.dongshull.caro.device.LocalDeviceProfile.current.enableUiAnimations
     val dotAlpha = if (pulsing && animationsEnabled) {
         val transition = rememberInfiniteTransition(label = "badge_pulse")
-        val a by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 1f,
             targetValue = 0.28f,
             animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
             label = "badge_dot_alpha",
         )
-        a
     } else {
-        1f
+        null
     }
     val shape = CircleShape
     Row(
@@ -358,7 +356,7 @@ internal fun StatusBadge(
         Box(
             Modifier
                 .size(7.dp)
-                .alpha(dotAlpha)
+                .graphicsLayer { alpha = dotAlpha?.value ?: 1f }
                 .clip(CircleShape)
                 .background(dot),
         )
