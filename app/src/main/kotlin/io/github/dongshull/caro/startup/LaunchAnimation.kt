@@ -9,6 +9,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
 import android.os.PowerManager
@@ -28,6 +30,14 @@ internal class LaunchAnimation(context: Context, dark: Boolean) : View(context) 
     private val subtitleColor = (if (dark) "#AEB8CA" else "#4F5665").toColorInt()
     private val blue = "#4D6BFE".toColorInt()
     private val innerBlue = "#2E54D4".toColorInt()
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(
+            0f, 0f, 270f,
+            intArrayOf((if (dark) "#484D6BFE" else "#254D6BFE").toColorInt(), blue and 0x00FFFFFF),
+            null,
+            Shader.TileMode.CLAMP,
+        )
+    }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeCap = Paint.Cap.ROUND
         textAlign = Paint.Align.CENTER
@@ -37,11 +47,12 @@ internal class LaunchAnimation(context: Context, dark: Boolean) : View(context) 
     private val inner = arc(64f, -48f, -264f)
     private val segment = Path()
     private val title = context.getString(R.string.app_name)
-    private val subtitle = context.getString(R.string.home_brand_subtitle)
+    private val subtitle = context.getString(R.string.splash_subtitle)
+    private val flowColor = "#B9C6FF".toColorInt()
     private val reducedMotion =
         context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true ||
             context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true ||
-            !DeviceProfile.current.enableUiAnimations ||
+            DeviceProfile.current.let { it.sampled && !it.enableUiAnimations } ||
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled())
     private var timeMs = if (reducedMotion) 1220f else 0f
     private var animator: ValueAnimator? = null
@@ -90,10 +101,28 @@ internal class LaunchAnimation(context: Context, dark: Boolean) : View(context) 
         canvas.translate(width / 2f, height / 2f - 54f * scale)
         canvas.scale(scale, scale)
         val logoScale = 0.78f
+        if (!reducedMotion) {
+            glow.alpha = (255 * progress(50f, 900f)).toInt()
+            canvas.drawCircle(0f, 0f, 270f, glow)
+        }
         canvas.save()
         canvas.scale(logoScale, logoScale)
         drawArc(canvas, outer, 36f, blue, progress(100f, 680f))
         drawArc(canvas, inner, 26f, innerBlue, progress(280f, 580f))
+
+        val sweep = progress(720f, 550f)
+        if (!reducedMotion && sweep > 0f && sweep < 1f) {
+            val end = (sweep * 1.14f).coerceAtMost(1f) * outer.length
+            val start = (sweep * 1.14f - 0.14f).coerceIn(0f, 1f) * outer.length
+            segment.rewind()
+            if (outer.getSegment(start, end, segment, true)) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 36f
+                paint.color = flowColor
+                paint.alpha = (220 * minOf(sweep * 5f, 1f - sweep)).toInt()
+                canvas.drawPath(segment, paint)
+            }
+        }
 
         val pop = ((timeMs - 740f) / 1000f).coerceAtLeast(0f)
         val radius = 22f * (1f - exp(-15f * pop) * cos(20f * pop))

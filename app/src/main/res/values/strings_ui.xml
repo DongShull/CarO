@@ -395,4 +395,5 @@
     <string name="hw_caro_cpu_cores">%1$d 核</string>
     <string name="update_channel_stable">稳定版</string>
     <string name="update_channel_testing">测试版</string>
+    <string name="splash_subtitle">开源车载投屏接收端</string>
 </resources>

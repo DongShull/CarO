@@ -273,8 +273,7 @@ internal fun SettingsScreen(
                             ScreenTier.LARGE_TABLET -> 24.dp
                         }
 
-                        // 右栏顶部分类大标题 + 一句说明（搜索态切换为搜索结果标题）
-                        Box(
+                        if (selected != SettingsCategory.LOGS || searching) Box(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(start = hPad, end = hPad, top = topPad, bottom = headBottom),
@@ -313,7 +312,7 @@ internal fun SettingsScreen(
                                     Box(
                                         Modifier
                                             .fillMaxSize()
-                                            .padding(start = hPad, end = hPad, bottom = bottomPad),
+                                            .padding(start = hPad, end = hPad, top = topPad, bottom = bottomPad),
                                         contentAlignment = Alignment.TopCenter,
                                     ) {
                                         DiagnosticsLogPage(
