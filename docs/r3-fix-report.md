@@ -88,3 +88,64 @@
 12. **Root 5GHz 非系统级锁频**：仅强制偏好并清劣化，不做分区/系统配置修改（保持可逆、无不可逆系统改动）。
 13. **Root 蓝牙 dumpsys/系统日志**：可读性取决于 ROM，已加“未读到”提示，但无法保证各车机有数据。
 14. **UI 像素级**：未真机截图；布局阈值与文案已按原型对版，实际字体/裁切需三档车机屏复核。
+
+## E. r3-audit 逐项完整矩阵（P0/P1/P2）
+
+状态：FIXED=已修并验证；PARTIAL=部分修复；DOC=明确未修并说明原因。
+
+| ID | 问题 | 修法/结论 | 提交 | 验证 |
+|---|---|---|---|---|
+| P0-1 | VideoStats `interFrameJitterMaxNs` 不清零 | 窗口重置清零 + 单测 | 54582332, 03611d22 | VideoStatsAndPolicyTest |
+| P1-1 | 首页左卡仍是桥梁 | 八态连接卡替换并删除 BridgeHero | 624ca9ff, 2dfadb46 | 代码级对版；grep |
+| P1-2 | 更新元数据 CDN 被拒 | 白名单补 raw.giteeusercontent.com；错误分用途 | 5309e1d3, 9d298d8d | AppUpdaterTest + curl 302 |
+| P1-3 | 通话尾音抑制自我延续 | 抑制窗固定从置位起算 | 4d592e26 | AudioOutputLimitsTest |
+| P1-4 | HFP 被 Modem ready 永久门控 | 12s 超时放行；ready 复位 | 76976412 | 编译 + HFP 逻辑 |
+| P1-5 | 5GHz Root 开关 AUTO 下无-op | 强制 5GHz 并清劣化；硬件不支持仍回退 | 33538128, e47491ee | 代码级 |
+| P1-6 | 弱信号匹配不到热点/直连 | Root station dump 兜底 | 33538128, 5035d9c4 | ProjectionWifiQualityTest |
+| P1-7 | Root 64KB 输出上限 bug | drain-and-discard，禁止负长度 write | 33538128 | RootPolicyTest |
+| P1-8 | WiFi 省电只认 managed/依赖 iw | 支持 managed/AP/P2P；回显 iw；读回校验 | 33538128, e47491ee, c3ac6ace | 编译 + 文案 |
+| P1-9 | Root 单候选/每冷启动弹授权 | 多候选、曾开过才冷启动、懒检测、重新检测 | 33538128 | RootPolicyTest |
+| P1-10 | 有线音画被 380ms 下限拖偏 | 有线减 310ms，HIGH 目标 120ms | 08de3ef8 | AudioDeepBufferAndVideoActivityTest |
+| P1-11 | 回连扫描无总期限 | 60s 总预算；加密 SDP 学习 | 2e0e53da | WirelessReceiverSessionTest |
+| P1-12 | 麦克风看门狗不换源/封顶/退避/异常 | 换源、0.5→8s 退避、30s 重置、异常捕获 | 019db31b | MicWatchdogPolicyTest |
+| P1-13 | 扬声器通信设备选择未做 | API31+ 通信设备，老系统 speakerphone | d5ce3f84 | 编译 + 既有音频单测 |
+| P1-14 | 基准合成 P95 误杀/HEVC 拖累 | 1.5x 容差、只按 AVC、排除 secure | 1f8c9c3f | DecodeBenchmarkPolicyTest |
+| P1-15 | 批9 待配对身份驻留快照 | DOC：需认证状态机安全释放信号，未强改 | — | — |
+| P1-16 | 批9 AES-CTR 小包密钥流分配 | 复核 core:common 已复用缓冲，无每包分配；未加真机基准 | — | 代码复核 |
+| B1 | 通话退出无条件踩回旧 mode | 仅仍为 IN_COMMUNICATION 时恢复 | d5ce3f84 | 编译 |
+| B2 | 通话模式每秒刷日志 | 重试保留，日志限频 10s | 52c7c1ef | 编译 |
+| B3 | 尾音抑制 | 同 P1-3 | 4d592e26 | 单测 |
+| B4 | 16k 单声道媒体误判通话 | 仅语音焦点下判通话 | 4d592e26 | 单测 |
+| B5 | HFP 门控 | 同 P1-4 | 76976412 | 编译 |
+| B6 | 麦克风自愈 | 同 P1-12 | 019db31b | 单测 |
+| B7 | AGC 泵动吞字 | 下降限速 0.02/块 | 51d4cd14 | CallMicGainTest |
+| B8 | Modem ready 粘滞 | 通话/下行结束复位；HFP 超时放行 | 76976412 | 编译 |
+| B8b | portReady port=0 / feed 来源校验 | DOC：协议边界改动风险高，未改 | — | — |
+| B9 | 回连扫描最坏 4~6 分钟 | 同 P1-11；加密通道学习 | 2e0e53da | 单测 |
+| B9b | startWithDial 次路径/离线 Stale/撞 profile | DOC：主回连已覆盖，次路径未改 | — | — |
+| B10 | 铃声态音量键调错流 | RINGTONE 调 STREAM_RING | 20690cdf | 编译 |
+| B11 | Surface A→B 切换黑屏 | 优先无缝 switchOutput | ef7092c1 | 编译 |
+| B12 | 更新退避期手动/渠道静默 | 手动立即、切渠道作废旧检查、自动重试 | 9a618cdf | AppUpdaterTest |
+| C3 | 校准反复降档振荡 | 降档次数拉长冷却 60/120/240s | 890463c8 | VideoPerformanceCalibratorTest |
+| C4 | 设置页重测可在投屏中跑 | DOC：需全局会话互斥，未改 | — | — |
+| C5 | 基准三处偏差 | AVC/HEVC、secure 已修；“任一解码器过档”保留 | 1f8c9c3f | 单测 |
+| C6 | 拥塞恢复一步跳满 | DOC：分步会延长 30fps；手动 60fps 降分辨率已修 | d3c519c9 | 编译 |
+| C7 | 无线抖动缓冲固定 310ms | DOC：自适应需真机数据，未改 | — | — |
+| C8 | 扩展协议未接校准/拥塞 | DOC：CarPlay 独立路径，未改 | — | — |
+| D1 | 更新 CDN host | 同 P1-2 | 5309e1d3 | 单测 + curl |
+| D2 | 退避期渠道/手动 | 同 B12 | 9a618cdf | 单测 |
+| D3 | loadChannel 竞态 | 只读一次，检查先于 load 不丢偏好 | 9a618cdf | 编译 |
+| D4 | 浅色启动闪深色 | Starting 主题引用主题色 | 29a83e49 | 资源检查 |
+| D5 | 启动动画 alpha 串扰 | drawArc 重置 alpha | 29a83e49 | 编译 |
+| D6 | 顶栏提示区恒占固定宽 | 保留：与 ui-final 固定宽度一致，避免布局跳动 | — | — |
+| D7 | 注释/死代码滞后 | 设置注释、更新链注释已改；GitHub 旧解析保留供单测 | 624ca9ff, 259a0f0a | grep |
+| D8 | 日志脱敏开关关菜单 | 保持菜单 | 4a6f1579 | 编译 |
+| E1 | Root 诊断失败零反馈/remember 无 key | 未读到提示 + key | 33538128 | 编译 |
+| E2 | 桌面绿环图标不同步 | 检测完成即同步 | 51f2d022 | 编译 |
+| E3 | 保活/省电失败无 UI 状态 | PARTIAL：读回校验失败回滚所有权；未加 Toast | c3ac6ace | 编译 |
+| E4 | root/弱信号零单测 | RootPolicyTest/ProjectionWifiQualityTest | 33538128, 5035d9c4 | 单测 |
+| E5 | 基准样片 12.6MB + 启动即跑 | DOC：未压缩/未延后，保留现状 | — | — |
+| E6 | lint baseline 沉底 | DOC：baseline 保留，本轮新增代码无 error | — | lint |
+| E7 | carplay CI 不跑 lint | 加入 :extensions:carplay:lintDebug | 259a0f0a | CI 配置 |
+| E8 | 弱信号 null RSSI/IPv6/Handler | 保留旧样本、去 scope、主线程 Handler | 5035d9c4 | 编译 |
+| F1-F7 | 大类拆分/collectAsState/FGS 租约/Palette 单例/轮询 | DOC：架构级重构，未动 | — | — |
