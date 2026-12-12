@@ -341,20 +341,40 @@ class UsbSocketRunner(
         }
         stop()
         if (Thread.currentThread() === loopThread) return
-        if (!awaitTermination(options.stopGraceMillis)) options.log("协议线程没有按时结束")
+        // 先中断阻塞在 sleep/队列上的收发线程，并以单一总截止时间收尾，避免三段串行 join 累加阻塞。
+        receiver?.interrupt()
+        sender?.interrupt()
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(options.stopGraceMillis.coerceAtLeast(0L))
+        fun remainingMillis(): Long =
+            TimeUnit.NANOSECONDS.toMillis((deadlineNanos - System.nanoTime()).coerceAtLeast(0L))
+
+        val protocolWait = remainingMillis()
+        if (protocolWait == 0L && !isTerminated) {
+            loopThread?.interrupt()
+            options.log("协议线程没有按时结束")
+        } else if (!awaitTermination(protocolWait)) {
+            loopThread?.interrupt()
+            options.log("协议线程没有按时结束")
+        }
         receiver?.let { thread ->
-            try {
-                thread.join(options.stopGraceMillis)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
+            val rem = remainingMillis()
+            if (rem > 0L && thread.isAlive) {
+                try {
+                    thread.join(rem)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
             }
         }
         // 发送线程阻塞等待队列并由停止毒丸立即唤醒退出（零空闲轮询）。
         sender?.let { thread ->
-            try {
-                thread.join(options.stopGraceMillis)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
+            val rem = remainingMillis()
+            if (rem > 0L && thread.isAlive) {
+                try {
+                    thread.join(rem)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
             }
         }
         outboundBlocks.clear()
