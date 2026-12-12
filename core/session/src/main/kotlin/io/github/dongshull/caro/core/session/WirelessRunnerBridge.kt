@@ -68,6 +68,9 @@ class WirelessRunnerBridge(
 
     override fun onConnected(id: Int, nowMillis: Long) = route(session.onConnected(id, nowMillis))
 
+    fun onRfcommConnected(id: Int, channel: Int?, nowMillis: Long) =
+        route(session.onConnected(id, nowMillis, channel))
+
     override fun onData(id: Int, data: ByteArray, offset: Int, length: Int, nowMillis: Long) =
         route(session.onData(id, data, offset, length, nowMillis))
 

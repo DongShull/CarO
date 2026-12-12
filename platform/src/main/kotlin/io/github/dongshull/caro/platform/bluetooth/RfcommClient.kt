@@ -34,12 +34,15 @@ class RfcommClient(
     private val channel: Int? = null,
     /** 是否要求加密链路（默认不加密；只认加密链路的手机在不加密失败后改用 true 重试一次）。 */
     private val secure: Boolean = false,
+    private val requireDirectChannel: Boolean = false,
 ) : RfcommEndpoint {
 
     /** 主动连接的事件，在连接线程上按顺序回调，回调里不要阻塞。 */
     interface Events {
         /** 连上了。 */
         fun onConnected()
+
+        fun onConnected(channel: Int?) = onConnected()
 
         /** 没连上（地址不对、对端没在听、没权限、SDP 查不到服务等）。 */
         fun onConnectFailed(message: String)
@@ -134,7 +137,11 @@ class RfcommClient(
             // 安卓 12 起查扫描状态与停扫描要扫描权限；没有就不停，只是连得慢些。
         }
         val client = try {
-            openByChannel(device) ?: openBySdp(device)
+            openByChannel(device) ?: if (requireDirectChannel && channel != null) {
+                return failConnect("系统无法按 RFCOMM 通道号直连")
+            } else {
+                openBySdp(device)
+            }
         } catch (e: IOException) {
             return failConnect("建 socket 失败：${describe(e)}")
         } catch (e: SecurityException) {
@@ -162,7 +169,7 @@ class RfcommClient(
         }
         if (!keep) return closeQuietly(client)
         daemon("$threadName-write") { writeLoop(client) }
-        if (!isClosed()) notifyListener(TAG) { events.onConnected() }
+        if (!isClosed()) notifyListener(TAG) { events.onConnected(channel?.takeIf { requireDirectChannel } ?: RfcommChannel.read(client)) }
         readLoop(client)
     }
 
@@ -255,14 +262,16 @@ class RfcommClient(
 
     private fun isClosed() = synchronized(lock) { closed }
 
-    private companion object {
+    companion object {
+        val supportsDirectChannel: Boolean get() = insecureRfcommMethod != null
+
         private const val TAG = "CarO-RfcommClient"
         const val FLUSH_LIMIT_MS = 1_500L
         const val LINGER_MS = 200L
         const val READ_BUFFER_BYTES = 4096
         const val PEER_CLOSED_TEXT = "read return: -1"
 
-        val insecureRfcommMethod: java.lang.reflect.Method? by lazy { resolveInsecureRfcommMethod() }
+        private val insecureRfcommMethod: java.lang.reflect.Method? by lazy { resolveInsecureRfcommMethod() }
 
         @android.annotation.SuppressLint("BlockedPrivateApi", "SoonBlockedPrivateApi", "DiscouragedPrivateApi", "PrivateApi")
         private fun resolveInsecureRfcommMethod(): java.lang.reflect.Method? = try {

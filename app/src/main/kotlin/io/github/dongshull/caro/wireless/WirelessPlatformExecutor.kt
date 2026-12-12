@@ -28,6 +28,7 @@ internal interface WirelessResults {
 
     /** 车机主动连手机的蓝牙连接连上了（车机主动回连）。 */
     fun onConnected(id: Int)
+    fun onRfcommConnected(id: Int, channel: Int?) = onConnected(id)
     fun onData(id: Int, data: ByteArray)
     fun onClosed(id: Int)
     fun onIoError(id: Int, message: String)
@@ -44,6 +45,9 @@ internal class RunnerResults : WirelessResults {
     override fun onAccepted(id: Int, remote: String) = runner.submit { now -> bridge.onAccepted(id, remote, now) }
 
     override fun onConnected(id: Int) = runner.submit { now -> bridge.onConnected(id, now) }
+
+    override fun onRfcommConnected(id: Int, channel: Int?) =
+        runner.submit { now -> bridge.onRfcommConnected(id, channel, now) }
 
     override fun onData(id: Int, data: ByteArray) = runner.submit { now -> bridge.onData(id, data, 0, data.size, now) }
 
@@ -210,9 +214,11 @@ internal class WirelessPlatformExecutor(
         val link = if (action.secure) "，加密链路" else ""
         log("$label：车机去连手机（${MacText.mask(action.address)}，$how$link）")
         val events = object : RfcommClient.Events {
-            override fun onConnected() = ifConnected(action.id) {
+            override fun onConnected() = onConnected(null)
+
+            override fun onConnected(channel: Int?) = ifConnected(action.id) {
                 log("$label：连上手机了")
-                results.onConnected(action.id)
+                results.onRfcommConnected(action.id, channel)
             }
 
             override fun onConnectFailed(message: String) = ifConnected(action.id) {

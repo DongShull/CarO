@@ -303,6 +303,7 @@ object WirelessReducer {
             // 手机连上了，二维码没用了；连接码留着，手机万一要求手输时还看得到。
             is WirelessEvent.PhoneBluetoothConnected ->
                 connecting(state, WirelessStep.BLUETOOTH_HANDSHAKE).copy(qrCode = null, phoneConnected = true)
+            is WirelessEvent.ReconnectChannelLearned, is WirelessEvent.ReconnectChannelStale -> state
             is WirelessEvent.BluetoothHandshakeCompleted -> connecting(state, WirelessStep.WAITING_AUTH)
             is WirelessEvent.ReconnectAwaitingPhone -> connecting(state, WirelessStep.CONFIRM_ON_PHONE)
             // 热点开好了才会回协商应答：协商完直接发网络信息。

@@ -135,6 +135,9 @@ sealed class WirelessEvent : WirelessOutput {
     }
 
     /** 蓝牙控制通道握手完成。 */
+    class ReconnectChannelLearned(val address: String, val channel: Int) : WirelessEvent()
+    class ReconnectChannelStale(val address: String, val channel: Int) : WirelessEvent()
+
     class BluetoothHandshakeCompleted(val encrypted: Boolean) : WirelessEvent() {
         override fun toString() = "BluetoothHandshakeCompleted(加密=$encrypted)"
     }

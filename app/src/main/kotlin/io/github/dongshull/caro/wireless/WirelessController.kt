@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.wireless
 
+import io.github.dongshull.caro.core.nearby.NearbySession
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
@@ -43,6 +44,7 @@ import io.github.dongshull.caro.core.session.SocketRunner
 import io.github.dongshull.caro.core.session.VideoParameters
 import io.github.dongshull.caro.core.session.WirelessEndReason
 import io.github.dongshull.caro.core.session.WirelessEvent
+import io.github.dongshull.caro.core.session.WirelessOutput
 import io.github.dongshull.caro.core.session.WirelessReceiverConfig
 import io.github.dongshull.caro.core.session.WirelessReceiverSession
 import io.github.dongshull.caro.core.session.WirelessRunnerBridge
@@ -1524,7 +1526,10 @@ class WirelessController(
             dialRfcomm = { address, uuid, channel, secure, events ->
                 val byChannel = channel.takeUnless { DebugOverrides.forceRfcommSdp }
                 if (channel != null && byChannel == null) Log.i(TAG, "[$id] 调试开关：认证子通道改按 SDP 查")
-                RfcommClient(adapter, address, uuid, events, "CarO-Wireless-$id-dial", byChannel, secure)
+                RfcommClient(
+                    adapter, address, uuid, events, "CarO-Wireless-$id-dial", byChannel, secure,
+                    requireDirectChannel = uuid == NearbySession.BLUETOOTH_SERVICE_UUID,
+                )
             },
             // 会话在手机认证通过后才要热点；无线开着时热点已经先开好留着，这里直接接手。之前排的「恢复车机 WiFi」作废。
             startHotspot = { events ->
@@ -1555,7 +1560,14 @@ class WirelessController(
         )
         val bridge: WirelessRunnerBridge = WirelessRunnerBridge(
             session,
-            reconnect?.let { target -> { now: Long -> session.startReconnect(target.address, target.name, now) } }
+            reconnect?.let { target ->
+                val direct = RfcommClient.supportsDirectChannel && !DebugOverrides.forceRfcommSdp
+                val remembered = if (direct) reconnectChannels.getInt(target.address.uppercase(), 0) else null
+                val start: (Long) -> List<WirelessOutput> = { now ->
+                    session.startReconnect(target.address, target.name, now, remembered, scanChannels = direct)
+                }
+                start
+            }
                 ?: dial?.let { target -> { now: Long -> session.startWithDial(target.address, target.name, now) } }
                 ?: session::start,
         ) { output -> executor.execute(output) }
@@ -1647,6 +1659,10 @@ class WirelessController(
         post { onSessionEvent(current, event) }
     }
 
+    private val reconnectChannels by lazy {
+        app.getSharedPreferences("hicar_rfcomm_channels", android.content.Context.MODE_PRIVATE)
+    }
+
     /** 无线事件，在协议线程上（经执行器转来）。 */
     private fun onWirelessEvent(current: Attempt, event: WirelessEvent) {
         Log.i(TAG, "[${current.id}] $event")
@@ -1661,6 +1677,13 @@ class WirelessController(
                     current.phoneSeen = true
                     current.phoneAddress = event.address
                     current.beacon?.stop("手机经蓝牙连上了")
+                }
+                is WirelessEvent.ReconnectChannelLearned ->
+                    reconnectChannels.edit().putInt(event.address, event.channel).apply()
+                is WirelessEvent.ReconnectChannelStale -> {
+                    if (reconnectChannels.getInt(event.address, 0) == event.channel) {
+                        reconnectChannels.edit().remove(event.address).apply()
+                    }
                 }
                 is WirelessEvent.Ended -> current.beacon?.stop("连接结束")
                 else -> Unit

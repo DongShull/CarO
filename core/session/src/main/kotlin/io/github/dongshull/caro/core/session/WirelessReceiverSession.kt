@@ -93,6 +93,13 @@ class WirelessReceiverSession internal constructor(
 
     /** 主动回连不加密失败后是否已改用加密链路重试过（只试一次）。 */
     private var secureRetried = false
+    private var scanControlChannels = false
+    private var rememberedControlChannel: Int? = null
+    private var directControlChannel: Int? = null
+    private var confirmedControlChannel: Int? = null
+    private var controlHandshakeCompleted = false
+    private var nextScanChannel = 1
+    private var rejectedControlChannel: Int? = null
 
     private val ids = IdSource()
     private val endpoints = HashMap<Int, Endpoint>()
@@ -217,20 +224,21 @@ class WirelessReceiverSession internal constructor(
      * [phoneName] 是请手机开认证子通道时的业务标签（手机的设备名；实车只验证过和手机蓝牙名一致的情况）。
      * 认证要输码（手机不认这台车了）就以 [WirelessEndReason.ReconnectFailed]（要重新配对）结束，因为这时没有二维码可显示。
      */
-    fun startReconnect(phoneAddress: String, phoneName: String, nowMillis: Long): List<WirelessOutput> {
+    fun startReconnect(
+        phoneAddress: String,
+        phoneName: String,
+        nowMillis: Long,
+        rememberedChannel: Int? = null,
+        scanChannels: Boolean = false,
+    ): List<WirelessOutput> {
         check(!started) { "start 只能调用一次" }
         require(phoneName.isNotBlank()) { "手机名不能为空" }
         val address = BluetoothAddress.format(BluetoothAddress.parse(phoneAddress))
         started = true
         reconnect = ReconnectTarget(address, phoneName.toByteArray(Charsets.UTF_8))
-        return session(nowMillis) { out ->
-            val ep = newEndpoint(WirelessChannel.BLUETOOTH_CONTROL, listener = false)
-            control = ep
-            dialDeadline = nowMillis + config.timeouts.dialConnectMillis
-            out.add(
-                WirelessAction.ConnectRfcomm(ep.id, WirelessChannel.BLUETOOTH_CONTROL, address, NearbySession.BLUETOOTH_SERVICE_UUID, null),
-            )
-        }
+        scanControlChannels = scanChannels
+        rememberedControlChannel = rememberedChannel?.takeIf { it in 1..NearbySession.MAX_RFCOMM_CHANNEL }
+        return session(nowMillis) { out -> dialControl(rememberedControlChannel, false, nowMillis, out) }
     }
 
     /**
@@ -314,13 +322,14 @@ class WirelessReceiverSession internal constructor(
     }
 
     /** 主动发起的连接已连上：车机主动回连时的蓝牙控制通道、认证子通道，以及 WiFi 阶段的投屏连接（TCP）。 */
-    fun onConnected(id: Int, nowMillis: Long): List<WirelessOutput> = session(nowMillis) { out ->
+    fun onConnected(id: Int, nowMillis: Long, rfcommChannel: Int? = null): List<WirelessOutput> = session(nowMillis) { out ->
         val ep = endpoints[id]
         if (ep == null) {
             routeWired(nowMillis, out) { it.onConnected(id, nowMillis) }
             return@session
         }
         if (ep === dialEndpoint) {
+            confirmedControlChannel = rfcommChannel.takeUnless { dialSecureRetried }
             onDialConnected(ep, nowMillis, out)
             return@session
         }
@@ -329,6 +338,7 @@ class WirelessReceiverSession internal constructor(
         ep.state = State.OPEN
         when (ep) {
             control -> {
+                confirmedControlChannel = (rfcommChannel ?: directControlChannel).takeUnless { secureRetried }
                 dialDeadline = null
                 diag(
                     SessionLayer.NEARBY,
@@ -361,7 +371,13 @@ class WirelessReceiverSession internal constructor(
             when (ep) {
                 control -> {
                     val layer = checkNotNull(nearby)
-                    handleBluetooth(call(WirelessStep.BLUETOOTH) { layer.feed(data, offset, length, nowMillis) }, nowMillis, out)
+                    val messages = try {
+                        call(WirelessStep.BLUETOOTH) { layer.feed(data, offset, length, nowMillis) }
+                    } catch (e: MalformedMessageException) {
+                        if (directControlChannel != null && retryControl("收到非 Nearby 数据", nowMillis, out)) return@session
+                        throw e
+                    }
+                    handleBluetooth(messages, nowMillis, out)
                 }
                 authConn -> {
                     val layer = checkNotNull(auth)
@@ -386,6 +402,9 @@ class WirelessReceiverSession internal constructor(
         if (ep.listener || ep.state != State.OPEN) return@session
         when (ep) {
             control -> {
+                if ((directControlChannel != null || scanControlChannels) &&
+                    retryControl("握手前手机关闭通道", nowMillis, out)
+                ) return@session
                 close(ep, out)
                 when {
                     phoneOnWifi -> diag(SessionLayer.SESSION, "蓝牙控制通道被手机关闭（WiFi 已接上，会话继续）", out)
@@ -451,7 +470,7 @@ class WirelessReceiverSession internal constructor(
             }
             ep === control && reconnect != null && !authSucceeded -> {
                 val what = if (ep.state == State.OPENING) "连不上手机" else "蓝牙控制通道出错"
-                if (!retrySecureControl(what, nowMillis, out)) {
+                if (!retryControl(what, nowMillis, out)) {
                     finish(WirelessEndReason.ReconnectFailed("$what：$message"), nowMillis, out)
                 }
             }
@@ -547,7 +566,9 @@ class WirelessReceiverSession internal constructor(
                 dialEndpoint = null
                 pendingDial = null
                 diag(SessionLayer.SESSION, "车机拨手机 ${config.timeouts.dialConnectMillis} 毫秒内没连上，接着等扫码", out)
-            } else if (control?.state == State.OPENING && reconnect != null) {
+            } else if (control?.state == State.OPENING && reconnect != null &&
+                !((scanControlChannels || directControlChannel != null) && retryControl("蓝牙连接超时", nowMillis, out))
+            ) {
                 finish(
                     WirelessEndReason.ReconnectFailed("连不上手机：${config.timeouts.dialConnectMillis} 毫秒内蓝牙连接超时"),
                     nowMillis, out,
@@ -626,10 +647,14 @@ class WirelessReceiverSession internal constructor(
             when (o) {
                 is BluetoothOutput.Send -> write(control, o.bytes, out)
                 is BluetoothOutput.HandshakeCompleted -> {
+                    controlHandshakeCompleted = true
+                    val address = reconnect?.address
+                    val channel = confirmedControlChannel
+                    if (address != null && channel != null) out.add(WirelessEvent.ReconnectChannelLearned(address, channel))
                     out.add(WirelessEvent.BluetoothHandshakeCompleted(o.encrypted))
                     if (reconnect != null) requestAuthChannel(nowMillis, out)
                 }
-                BluetoothOutput.HandshakeTimedOut -> if (!retrySecureControl("握手超时", nowMillis, out)) {
+                BluetoothOutput.HandshakeTimedOut -> if (!retryControl("握手超时", nowMillis, out)) {
                     finish(
                         WirelessEndReason.Failed(WirelessStep.BLUETOOTH, "连上后 ${NearbySession.HANDSHAKE_TIMEOUT_MILLIS / 1000} 秒内握手没完成"),
                         nowMillis, out,
@@ -709,28 +734,47 @@ class WirelessReceiverSession internal constructor(
 
     // ---------------- 车机主动回连 ----------------
 
-    /**
-     * 车机主动回连时，控制通道在不加密链路上失败了：改用加密链路再连一次（只试一次）。
-     * 返回 true 表示已经重新发起连接，调用方不要再结束会话。
-     */
-    private fun retrySecureControl(why: String, nowMillis: Long, out: Out): Boolean {
+    /** 握手前才换控制通道。认证和手机确认仍由原来的回连流程接管。 */
+    private fun retryControl(why: String, nowMillis: Long, out: Out): Boolean {
         val target = reconnect ?: return false
-        if (secureRetried) return false
-        val ep = control ?: return false
-        secureRetried = true
+        if (controlHandshakeCompleted || authConn != null || awaitingPhone) return false
+        val direct = directControlChannel
+        if (direct != null && direct == rememberedControlChannel) {
+            out.add(WirelessEvent.ReconnectChannelStale(target.address, direct))
+            rememberedControlChannel = null
+            rejectedControlChannel = direct
+            dialControl(null, false, nowMillis, out)
+            return true
+        }
+        if (direct == null && !secureRetried) {
+            diag(SessionLayer.SESSION, "蓝牙控制通道不加密链路上失败（$why），改用加密链路再连一次", out)
+            dialControl(null, true, nowMillis, out)
+            return true
+        }
+        if (!scanControlChannels) return false
+        while (nextScanChannel == rejectedControlChannel) nextScanChannel++
+        if (nextScanChannel > NearbySession.MAX_RFCOMM_CHANNEL) return false
+        val channel = nextScanChannel++
+        diag(SessionLayer.NEARBY, "蓝牙控制通道握手前失败（$why），试通道 $channel", out)
+        dialControl(channel, false, nowMillis, out)
+        return true
+    }
+
+    private fun dialControl(channel: Int?, secure: Boolean, nowMillis: Long, out: Out) {
+        val target = checkNotNull(reconnect)
+        close(control, out)
+        nearby = null
+        directControlChannel = channel
+        confirmedControlChannel = null
+        secureRetried = secure
         dialDeadline = nowMillis + config.timeouts.dialConnectMillis
-        reconnectDeadline = null
-        awaitingPhone = false
-        diag(SessionLayer.SESSION, "蓝牙控制通道不加密链路上失败（$why），改用加密链路再连一次", out)
-        close(ep, out)
         val next = newEndpoint(WirelessChannel.BLUETOOTH_CONTROL, listener = false)
         control = next
         out.add(
             WirelessAction.ConnectRfcomm(
-                next.id, WirelessChannel.BLUETOOTH_CONTROL, target.address, NearbySession.BLUETOOTH_SERVICE_UUID, null, secure = true,
+                next.id, WirelessChannel.BLUETOOTH_CONTROL, target.address, NearbySession.BLUETOOTH_SERVICE_UUID, channel, secure,
             ),
         )
-        return true
     }
 
     /**
