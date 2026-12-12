@@ -196,14 +196,15 @@ class MicCapture(
                 if (closed) return false
                 echo = createEffect("AEC", AcousticEchoCanceler.isAvailable(), rec.audioSessionId, AcousticEchoCanceler::create)
                 noise = createEffect("NS", NoiseSuppressor.isAvailable(), rec.audioSessionId, NoiseSuppressor::create)
-                rec.startRecording()
-                check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                    "开始录音后状态不对（多半被别的应用占着）"
-                }
+                // AGC 必须在 startRecording 之前挂到 session 上：部分 HAL 对录音中途挂载的 effect 不生效。
                 // 避免在没有 AEC 的路径上由 HAL 自动放大回声。
                 val requestAgc = callCapture && readEffect("AEC", echo, rec.audioSessionId, report = false)
                 if (requestAgc) {
                     agc = createEffect("AGC", AutomaticGainControl.isAvailable(), rec.audioSessionId, AutomaticGainControl::create)
+                }
+                rec.startRecording()
+                check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    "开始录音后状态不对（多半被别的应用占着）"
                 }
                 val event = Event.Opened(
                     opened.source, opened.rate, opened.bufferBytes,
