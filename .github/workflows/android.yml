@@ -628,7 +628,7 @@ jobs:
           SYNCED=0
           for attempt in 1 2 3 4 5 6; do
             BODY=$(curl -fsSL --max-time 20 "$GITEE_URL/raw/main/latest.json?t=$(date +%s)-$attempt" 2>/dev/null || true)
-            if printf '%s' "$BODY" | grep -q "\"versionName\": \"$VER_NAME\""; then
+            if grep -Fq "\"versionName\": \"$VER_NAME\"" <<<"$BODY"; then
               SYNCED=1
               break
             fi
