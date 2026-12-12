@@ -566,3 +566,50 @@ internal val LocalUpdateState = androidx.compose.runtime.compositionLocalOf<Upda
 @Composable
 internal fun currentUpdateState(): UpdateState =
     LocalUpdateState.current ?: AppUpdater.state.collectAsStateWithLifecycle().value
+
+@Composable
+internal fun SettingsUpdateCard(
+    state: UpdateState,
+    statusRes: Int,
+    hasUpdate: Boolean,
+    onOpen: () -> Unit,
+) {
+    CardBox(Modifier.fillMaxWidth(), contentPadding = 10.dp) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("v${BuildConfig.VERSION_NAME}", color = Palette.Text, style = UiType.rowTitle(true))
+            HostNetworkBadge(showOffline = true, compactBadge = true)
+        }
+        ActionButton(
+            text = stringResource(statusRes),
+            modifier = Modifier.fillMaxWidth(),
+            kind = if (hasUpdate) ActionKind.PRIMARY else ActionKind.NORMAL,
+            onClick = onOpen,
+        )
+        UpdateChannelButtons(state)
+    }
+}
+
+@Composable
+internal fun UpdateChannelButtons(state: UpdateState) {
+    if (!BuildConfig.INCLUDE_UPDATER) return
+    val context = LocalContext.current
+    val testing by AppUpdater.testingChannel.collectAsStateWithLifecycle()
+    val busy = state is UpdateState.Checking || state is UpdateState.Downloading ||
+        state is UpdateState.ReadyToInstall && state.installingViaSession
+    LaunchedEffect(context) { AppUpdater.loadChannel(context) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(false to R.string.update_channel_stable, true to R.string.update_channel_testing).forEach { (isTesting, label) ->
+            ActionButton(
+                text = stringResource(label),
+                modifier = Modifier.weight(1f),
+                enabled = !busy,
+                kind = if (testing == isTesting) ActionKind.ACTIVE else ActionKind.NORMAL,
+                onClick = { AppUpdater.selectChannel(context, isTesting) },
+            )
+        }
+    }
+}

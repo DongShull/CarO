@@ -58,6 +58,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -139,17 +141,29 @@ internal fun SettingsScreen(
         val compact = uiScale.compact
         val rail = maxWidth >= RAIL_MIN
         val narrowBack = maxWidth < 460.dp
-        var selected by rememberSaveable(initialCategory) { mutableStateOf(initialCategory) }
+        var showUpdate by rememberSaveable(initialCategory) { mutableStateOf(initialCategory == SettingsCategory.UPDATE) }
+        val categories = SettingsCategory.entries.filter { it != SettingsCategory.UPDATE }
+        var selected by rememberSaveable(initialCategory) {
+            mutableStateOf(if (initialCategory == SettingsCategory.UPDATE) SettingsCategory.COMMON else initialCategory)
+        }
         var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
+        var searchOpen by rememberSaveable(initialQuery) { mutableStateOf(initialQuery.isNotBlank()) }
         val trimmedQuery = query.trim()
         val searching = trimmedQuery.isNotEmpty()
         val keyboard = LocalSoftwareKeyboardController.current
 
         val clearSearch: () -> Unit = {
             query = ""
+            searchOpen = false
             keyboard?.hide()
         }
-        BackHandler(enabled = searching, onBack = clearSearch)
+        val toggleSearch: () -> Unit = {
+            if (searchOpen) clearSearch() else searchOpen = true
+        }
+        BackHandler(enabled = searchOpen, onBack = clearSearch)
+        val updateCard: @Composable () -> Unit = {
+            SettingsUpdateCard(effectiveUpdateState, updateRailSubRes, showUpdateDot) { showUpdate = true }
+        }
 
         val protocolSetting: @Composable () -> Unit = {
             UnifiedProtocolModeSetting(protocolMode, protocolSwitchMessage, onProtocolModeChange)
@@ -185,7 +199,7 @@ internal fun SettingsScreen(
                         onClearSearch = clearSearch,
                         onJumpCategory = { target ->
                             clearSearch()
-                            selected = target
+                            if (target == SettingsCategory.UPDATE) showUpdate = true else selected = target
                         },
                     )
                 }
@@ -206,6 +220,16 @@ internal fun SettingsScreen(
             LocalAdvancedSettings provides false,
             LocalUpdateState provides effectiveUpdateState,
         ) {
+            if (showUpdate) {
+                DialogCard(
+                    title = stringResource(R.string.settings_cat_update),
+                    onDismiss = { showUpdate = false },
+                    buttons = { ActionButton(stringResource(R.string.action_close), onClick = { showUpdate = false }) },
+                ) {
+                    UpdateChannelButtons(effectiveUpdateState)
+                    VersionUpdatePage(stateOverride = updateStateOverride)
+                }
+            }
             if (rail) {
                 Row(Modifier.fillMaxSize()) {
                     SettingsSidebar(
@@ -214,12 +238,14 @@ internal fun SettingsScreen(
                             if (searching) clearSearch()
                             selected = it
                         },
-                        onBack = { if (searching) clearSearch() else onBack() },
+                        onBack = { if (searchOpen) clearSearch() else onBack() },
                         query = query,
                         onQueryChange = { query = it },
                         onClearQuery = clearSearch,
-                        showUpdateDot = showUpdateDot,
-                        updateRailSubRes = updateRailSubRes,
+                        searchOpen = searchOpen,
+                        onToggleSearch = toggleSearch,
+                        categories = categories,
+                        updateCard = updateCard,
                         maxHeightDp = uiScale.heightDp,
                     )
                     Column(
@@ -340,7 +366,7 @@ internal fun SettingsScreen(
                 val side = Dimens.PageSideNarrow
                 val stripState = rememberLazyListState()
                 LaunchedEffect(selected) {
-                    val idx = SettingsCategory.entries.indexOf(selected)
+                    val idx = categories.indexOf(selected)
                     if (idx >= 0) stripState.animateScrollToItem(idx)
                 }
                 Column(
@@ -352,17 +378,23 @@ internal fun SettingsScreen(
                         start = {
                             TopBarButton(
                                 text = stringResource(R.string.action_back),
-                                onClick = { if (searching) clearSearch() else onBack() },
+                                onClick = { if (searchOpen) clearSearch() else onBack() },
                                 glyph = Glyphs.Back,
                                 iconOnly = narrowBack,
                             )
                             PageTitle(stringResource(R.string.settings_title))
                         },
-                        end = {},
+                        end = {
+                            SettingsSearchButton(searchOpen, toggleSearch)
+                            TopBarButton(
+                                stringResource(R.string.settings_cat_update), { showUpdate = true },
+                                glyph = Glyphs.UpdateArrow, iconOnly = true,
+                            )
+                        },
                         modifier = Modifier.padding(top = 10.dp),
                     )
                     Spacer(Modifier.height(10.dp))
-                    SettingsSearchField(
+                    if (searchOpen) SettingsSearchField(
                         query = query,
                         onQueryChange = { query = it },
                         onClear = clearSearch,
@@ -376,11 +408,11 @@ internal fun SettingsScreen(
                             .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(SettingsCategory.entries, key = { it.name }) { category ->
+                        items(categories, key = { it.name }) { category ->
                             CompactCategoryPill(
                                 category = category,
                                 selected = !searching && category == selected,
-                                showDot = category == SettingsCategory.UPDATE && showUpdateDot,
+                                showDot = false,
                                 onClick = {
                                     if (searching) clearSearch()
                                     selected = category
@@ -458,13 +490,14 @@ private fun SettingsSidebar(
     query: String,
     onQueryChange: (String) -> Unit,
     onClearQuery: () -> Unit,
-    showUpdateDot: Boolean,
-    updateRailSubRes: Int,
+    searchOpen: Boolean,
+    onToggleSearch: () -> Unit,
+    categories: List<SettingsCategory>,
+    updateCard: @Composable () -> Unit,
     maxHeightDp: Float,
 ) {
     val scale = LocalUiScale.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val backInteraction = remember { MutableInteractionSource() }
     val ultraShort = scale.tier == ScreenTier.ULTRA_WIDE_SHORT || maxHeightDp < 440f
 
     val railWidth = when (scale.tier) {
@@ -485,14 +518,6 @@ private fun SettingsSidebar(
         ScreenTier.STANDARD -> 22.dp
         ScreenTier.LARGE_TABLET -> 28.dp
     }
-    val logoRes = if (Palette.dark) R.drawable.ic_launcher_symbol_dark else R.drawable.ic_launcher_symbol
-    val logoH = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> 24.dp
-        ScreenTier.COMPACT_CAR -> 32.dp
-        ScreenTier.STANDARD -> 40.dp
-        ScreenTier.LARGE_TABLET -> 48.dp
-    }
-    val logoW = logoH * (244f / 280f)
     val navGap = when (scale.tier) {
         ScreenTier.ULTRA_WIDE_SHORT -> 2.dp
         ScreenTier.COMPACT_CAR -> 4.dp
@@ -505,7 +530,7 @@ private fun SettingsSidebar(
         Modifier
             .width(railWidth)
             .fillMaxHeight()
-            .background(Palette.Glass.body)
+            .background(Palette.RailBackground)
             .drawBehind {
                 drawRect(
                     color = borderColor,
@@ -515,132 +540,64 @@ private fun SettingsSidebar(
             }
             .padding(horizontal = padH, vertical = padV),
     ) {
-        // 顶部品牌头：无背景双弧 Logo +「设置」+ 副标题 + 返回钮
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 2.dp),
+            Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (ultraShort) 7.dp else 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Image(
-                painter = painterResource(logoRes),
-                contentDescription = null,
-                modifier = Modifier.size(width = logoW, height = logoH),
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_title),
-                    style = UiType.settingsBrandTitle(scale),
-                    color = Palette.Text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = stringResource(R.string.settings_brand_subtitle),
-                    style = UiType.settingsBrandSub(scale),
-                    color = Palette.Muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            val backSize = if (ultraShort) 32.dp else 38.dp
-            Box(
-                Modifier
-                    .size(backSize)
-                    .pressScale(backInteraction, pressedScale = 0.93f)
-                    .clip(CircleShape)
-                    .background(Palette.Button)
-                    .border(0.75.dp, Palette.ButtonBorder, CircleShape)
-                    .dpadFocusRing(CircleShape)
-                    .clickable(
-                        interactionSource = backInteraction,
-                        indication = LocalIndication.current,
-                        role = Role.Button,
-                        onClick = onBack,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Glyphs.Back,
-                    contentDescription = stringResource(R.string.action_back),
-                    tint = Palette.ButtonText,
-                    modifier = Modifier.size(if (ultraShort) 16.dp else 18.dp),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(if (ultraShort) 6.dp else if (scale.tier == ScreenTier.COMPACT_CAR) 10.dp else 16.dp))
-
-        // 常驻搜索框
-        SettingsSearchField(
-            query = query,
-            onQueryChange = onQueryChange,
-            onClear = onClearQuery,
-            onDone = { keyboard?.hide() },
-        )
-
-        Spacer(Modifier.height(if (ultraShort) 5.dp else if (scale.tier == ScreenTier.COMPACT_CAR) 10.dp else 14.dp))
-
-        // 六分类导航：在 844×390 / 1024×600 / 1280×720 / 1920×1200 全完整显示不裁切；仅极端 < 340dp 高时兜底滚动
-        val navContainerModifier = if (maxHeightDp < 340f) {
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).selectableGroup()
-        } else {
-            Modifier.weight(1f).fillMaxWidth().selectableGroup()
-        }
-        Column(
-            modifier = navContainerModifier,
-            verticalArrangement = Arrangement.spacedBy(navGap),
-        ) {
-            for (category in SettingsCategory.entries) {
-                val isUpdate = category == SettingsCategory.UPDATE
-                NavCategoryItem(
-                    category = category,
-                    subtitleRes = if (isUpdate) updateRailSubRes else category.railSubtitleRes,
-                    selected = query.isBlank() && category == selected,
-                    showRedDot = isUpdate && showUpdateDot,
-                    highlightSubtitle = isUpdate && showUpdateDot,
-                    ultraShort = ultraShort,
-                    modifier = if (ultraShort && maxHeightDp >= 340f) Modifier.weight(1f) else Modifier,
-                    onClick = { onSelect(category) },
-                )
-            }
-        }
-
-        // 底部简洁版本信息（对照原型 .rail .ver）
-        Spacer(Modifier.height(if (ultraShort) 4.dp else 10.dp))
-        val channelText = stringResource(
-            when {
-                !BuildConfig.INCLUDE_UPDATER -> R.string.settings_rail_ver_channel_offline
-                BuildConfig.BETA_COEXIST -> R.string.settings_rail_ver_channel_beta
-                else -> R.string.settings_rail_ver_channel_release
-            },
-        )
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
+            TopBarButton(stringResource(R.string.action_back), onBack, glyph = Glyphs.Back, iconOnly = true)
             Text(
-                text = stringResource(R.string.settings_rail_ver_line, BuildConfig.VERSION_NAME, channelText),
-                style = UiType.settingsBrandSub(scale),
-                color = Palette.Faint,
+                stringResource(R.string.settings_title),
+                Modifier.weight(1f),
+                style = UiType.settingsBrandTitle(scale),
+                color = Palette.Text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!ultraShort) {
-                Text(
-                    text = stringResource(R.string.settings_rail_repo_line),
-                    style = UiType.settingsBrandSub(scale),
-                    color = Palette.Faint,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            SettingsSearchButton(searchOpen, onToggleSearch)
         }
+        if (searchOpen) {
+            SettingsSearchField(
+                query = query,
+                onQueryChange = onQueryChange,
+                onClear = onClearQuery,
+                onDone = { keyboard?.hide() },
+            )
+        }
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = navGap),
+            verticalArrangement = Arrangement.spacedBy(navGap),
+        ) {
+            Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(navGap)) {
+                for (category in categories) {
+                    NavCategoryItem(
+                        category = category,
+                        subtitleRes = category.railSubtitleRes,
+                        selected = query.isBlank() && category == selected,
+                        showRedDot = false,
+                        highlightSubtitle = false,
+                        ultraShort = ultraShort,
+                        onClick = { onSelect(category) },
+                    )
+                }
+            }
+            if (ultraShort) updateCard()
+        }
+        if (!ultraShort) updateCard()
     }
 }
 
-/** 左栏常驻搜索框（对照原型 `.search`）。 */
+@Composable
+private fun SettingsSearchButton(expanded: Boolean, onClick: () -> Unit) {
+    TopBarButton(
+        stringResource(if (expanded) R.string.settings_search_clear else R.string.settings_search),
+        onClick,
+        glyph = if (expanded) Glyphs.Close else Glyphs.Search,
+        iconOnly = true,
+    )
+}
+
+
 @Composable
 private fun SettingsSearchField(
     query: String,
@@ -649,6 +606,8 @@ private fun SettingsSearchField(
     onDone: () -> Unit,
 ) {
     val scale = LocalUiScale.current
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
     val shape = RoundedCornerShape(Dimens.RadiusMd)
     val height = when (scale.tier) {
         ScreenTier.ULTRA_WIDE_SHORT -> 32.dp
@@ -696,7 +655,7 @@ private fun SettingsSearchField(
                 cursorBrush = SolidColor(Palette.Accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onDone() }),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         }
         if (query.isNotEmpty()) {

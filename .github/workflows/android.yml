@@ -93,6 +93,7 @@ jobs:
       build_debug_apk: ${{ steps.cfg.outputs.build_debug_apk }}
       should_publish: ${{ steps.cfg.outputs.should_publish }}
       should_sync_gitee: ${{ steps.cfg.outputs.should_sync_gitee }}
+      beta_coexist: ${{ steps.cfg.outputs.beta_coexist }}
       artifact_name: ${{ steps.cfg.outputs.artifact_name }}
     steps:
       - uses: actions/checkout@v4
@@ -204,11 +205,7 @@ jobs:
           if [ "$FROM_RELEASE_KICK" = "true" ] && [ "$DRY_RUN" != "true" ]; then
             SHOULD_PUBLISH="true"
           fi
-          # Beta 共存测试包不覆盖正式通道的 Gitee latest.json，避免普通车主误收到 .beta 包推送。
           SHOULD_SYNC_GITEE="$SHOULD_PUBLISH"
-          if [ "$BETA_COEXIST" = "true" ]; then
-            SHOULD_SYNC_GITEE="false"
-          fi
 
           UPD_ZH=$([ "$INCLUDE_UPDATER" = "true" ] && echo "开" || echo "关(纯离线)")
           CRD_ZH=$([ "$INCLUDE_CREDITS" = "true" ] && echo "开" || echo "关")
@@ -532,7 +529,7 @@ jobs:
           printf '🚀 **已发布 %s**：%s\n' "$TITLE" "$URL" >> "$GITHUB_STEP_SUMMARY"
 
   sync_gitee:
-    name: 3. 同步 Gitee 国内兜底镜像
+    name: 3. 同步 Gitee 更新镜像
     needs: [build, release_github]
     if: needs.build.outputs.should_sync_gitee == 'true'
     runs-on: ubuntu-latest
@@ -543,7 +540,7 @@ jobs:
           name: ${{ needs.build.outputs.artifact_name }}
           path: dist
 
-      - name: 同步正式安装包与版本清单到 Gitee 兜底仓库（仅 APK 与 latest.json，不含源码）
+      - name: 同步安装包与渠道清单到 Gitee 镜像（仅 APK 与 latest.json，不含源码）
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
@@ -553,12 +550,20 @@ jobs:
           TAG: ${{ needs.build.outputs.release_tag }}
           TITLE: ${{ needs.build.outputs.release_title }}
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          BETA_COEXIST: ${{ needs.build.outputs.beta_coexist }}
           REL_NAME: ${{ needs.build.outputs.release_apk_name }}
         run: |
           set -euo pipefail
           if [ -z "${GITEE_TOKEN:-}" ]; then
             echo "未配置 GITEE_TOKEN，跳过 Gitee 兜底仓库同步"
             exit 0
+          fi
+
+          MIRROR_BRANCH=main
+          if [ "$BETA_COEXIST" = "true" ]; then
+            MIRROR_BRANCH=beta-coexist
+          elif [ "$PRERELEASE" = "true" ]; then
+            MIRROR_BRANCH=beta
           fi
 
           SYNC_DIR="$RUNNER_TEMP/gitee-release-mirror"
@@ -587,7 +592,6 @@ jobs:
               "sha256": sha256,
               "prerelease": os.environ.get("PRERELEASE", "false").lower() == "true",
               "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-              "githubHtmlUrl": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/tag/{os.environ['TAG']}",
           }
           with open(os.path.join(repo_dir, "latest.json"), "w", encoding="utf-8") as f:
               json.dump(manifest, f, ensure_ascii=False, indent=2)
@@ -604,7 +608,7 @@ jobs:
           EOF
           chmod 700 "$ASKPASS"
 
-          git -C "$SYNC_DIR/repo" init -b main
+          git -C "$SYNC_DIR/repo" init -b "$MIRROR_BRANCH"
           git -C "$SYNC_DIR/repo" config user.name "CarO Release Bot"
           git -C "$SYNC_DIR/repo" config user.email "noreply@caro.local"
           git -C "$SYNC_DIR/repo" add "$REL_NAME" checksums.txt latest.json
@@ -614,7 +618,7 @@ jobs:
           for attempt in 1 2 3; do
             if GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git -C "$SYNC_DIR/repo" \
               -c http.version=HTTP/1.1 -c http.postBuffer=52428800 \
-              push --force gitee main; then
+              push --force gitee "$MIRROR_BRANCH"; then
               PUSHED=1
               break
             fi
@@ -627,7 +631,7 @@ jobs:
           GITEE_URL="https://gitee.com/$GITEE_OWNER/$GITEE_REPO"
           SYNCED=0
           for attempt in 1 2 3 4 5 6; do
-            BODY=$(curl -fsSL --max-time 20 "$GITEE_URL/raw/main/latest.json?t=$(date +%s)-$attempt" 2>/dev/null || true)
+            BODY=$(curl -fsSL --max-time 20 "$GITEE_URL/raw/$MIRROR_BRANCH/latest.json?t=$(date +%s)-$attempt" 2>/dev/null || true)
             if grep -Fq "\"versionName\": \"$VER_NAME\"" <<<"$BODY"; then
               SYNCED=1
               break
