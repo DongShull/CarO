@@ -519,7 +519,7 @@ internal fun LinkPinPanel(
             .padding(top = scale.dp(16f, minDp = 10f, maxDp = 22f)),
         contentAlignment = Alignment.Center,
     ) {
-        val maxBox = scale.dp(72f, minDp = 42f, maxDp = 84f).value
+        val maxBox = scale.dp(80f, minDp = 46f, maxDp = 92f).value
         val (box, gap) = QrPinLayout.pinRow(maxWidth.value, pin.length, maxBox)
         PinBoxes(
             pin = pin,
@@ -559,7 +559,7 @@ internal fun ColumnScope.LinkScanPanel(
         val canSplit = !ultraShort && boundedHeight && (wide || maxWidth >= 520.dp) &&
             maxWidth >= 460.dp && availableHeight >= 250f
         val qrMax = scale.dp(210f, minDp = 120f, maxDp = 240f).value
-        val pinTarget = scale.dp(36f, minDp = 24f, maxDp = 44f).value
+        val pinTarget = scale.dp(40f, minDp = 26f, maxDp = 48f).value
         if (ultraShort) {
             // 超矮横屏（如 844×390）：二维码 + 精简三步标题 + 连接码/停止按钮三栏并排，一屏放得下且字号不缩小。
             val gap = scale.dp(12f, minDp = 8f, maxDp = 16f)
@@ -591,7 +591,7 @@ internal fun ColumnScope.LinkScanPanel(
                             modifier = Modifier.fillMaxWidth(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            val (box, pinGap) = QrPinLayout.pinRow(maxWidth.value, pin.length, 28f)
+                            val (box, pinGap) = QrPinLayout.pinRow(maxWidth.value, pin.length, 30f)
                             PinBoxes(
                                 pin = pin,
                                 box = box.dp,
@@ -725,7 +725,7 @@ private fun LinkScanPin(pin: String?, maxBox: Float) {
 private fun LinkQrCard(qr: String, qrSizeDp: Float) {
     val sizeDp = qrSizeDp.coerceAtLeast(72f)
     val qrCorner = Dimens.RadiusLg
-    val qrPad = 8.dp
+    val qrPad = 6.dp
     val qrShape = RoundedCornerShape(qrCorner)
     val bracketColor = Palette.Accent.copy(alpha = 0.72f)
     Box(
@@ -755,8 +755,7 @@ private fun LinkQrCard(qr: String, qrSizeDp: Float) {
                 .padding(qrPad)
                 .clip(qrShape)
                 .background(Palette.QrBackground)
-                .border(1.dp, Palette.CardBorder, qrShape)
-                .padding((sizeDp * 0.03f).dp),
+                .border(1.dp, Palette.CardBorder, qrShape),
         )
     }
 }

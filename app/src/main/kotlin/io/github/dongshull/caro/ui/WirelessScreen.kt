@@ -104,9 +104,6 @@ internal fun ScanMetaLines(state: WirelessUiState) {
     state.notice?.let { Line(wirelessNoticeText(it), Palette.Warn) }
 }
 
-/** 二维码外面补的白边占边长的比例（收紧留白同时保证可扫静区）。 */
-private const val QR_EXTRA_QUIET = 0.03f
-
 /** 空闲时自动连接没在等的原因里只是说明的那些（要车主处理的在首页上方的提示条里，见 [needsAction]）。 */
 @Composable
 internal fun WirelessIdleLines(state: WirelessUiState) {
