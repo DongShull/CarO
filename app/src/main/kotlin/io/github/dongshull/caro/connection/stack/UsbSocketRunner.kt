@@ -118,6 +118,13 @@ class UsbSocketRunner(
          * 满时丢弃最老帧（投屏丢帧优于 OOM），触摸/麦克风等控制任务走独立高优先级队列不受影响。
          */
         val maxInboundFrames: Int = DEFAULT_MAX_INBOUND_FRAMES,
+        /**
+         * 高优先级待执行任务队列上限（[submit] 任务数）。
+         *
+         * 协议线程短暂卡住时，麦克风音频块等任务会持续入队；超过上限时优先丢弃最老的可丢弃任务（如麦克风），
+         * 防止无限堆积耗尽内存。
+         */
+        val maxPendingTasks: Int = DEFAULT_MAX_PENDING_TASKS,
     )
 
     /** 一个 [SessionAction] 分配的 id 对应什么。 */
@@ -149,8 +156,13 @@ class UsbSocketRunner(
     private val inboundLock = ReentrantLock()
     private val inboundReady = inboundLock.newCondition()
 
-    /** 高优先级任务队列（触摸、麦克风、按键等 [submit] 任务），每轮优先于数据帧执行且不因帧满而丢弃。 */
-    private val pendingTasks = ArrayDeque<(Long) -> List<SessionOutput>>()
+    /** 高优先级任务队列（触摸、麦克风、按键等 [submit] 任务），每轮优先于数据帧执行；容量受 [Options.maxPendingTasks] 限制。 */
+    private val pendingTasks = ArrayDeque<PendingTask>(options.maxPendingTasks.coerceAtLeast(1))
+
+    /** 待执行任务队列满时丢弃的任务累计计数。 */
+    private val droppedPendingTasks = AtomicLong()
+
+    internal val droppedPendingTaskCount: Long get() = droppedPendingTasks.get()
 
     /** 收到的以太网帧（接收线程 → 协议线程），容量受 [Options.maxInboundFrames] 限制。 */
     private val inboundFrames = ArrayDeque<Frame>(options.maxInboundFrames.coerceAtLeast(1))
@@ -184,6 +196,13 @@ class UsbSocketRunner(
     private class Frame(
         val data: ByteArray,
         val length: Int,
+    )
+
+    /** 一项提交到协议线程的高优先级任务。 */
+    private class PendingTask(
+        val run: (Long) -> List<SessionOutput>,
+        val droppable: Boolean,
+        val onDrop: (() -> Unit)?,
     )
 
     /** 协议线程一次取到的待处理工作项：优先任务，其次数据帧。 */
@@ -260,13 +279,43 @@ class UsbSocketRunner(
      * 在协议线程上执行 [task]（例如 `session.sendInput(…)`），执行它返回的动作。参数是当前单调时钟毫秒。
      *
      * 进入独立高优先级队列：每轮协议循环先执行提交任务再处理积压数据帧，避免触摸/麦克风被视频帧压后。
+     * 队列满（[Options.maxPendingTasks]）时优先丢弃最老的 [droppable] 任务（例如麦克风音频帧），
+     * 防止协议线程短暂卡住时内存无限增长；被丢弃任务的 [onDrop] 会在锁外调用。
      * 和 [SocketRunner.submit] 同义：上层按当前走的是 TUN 还是用户态协议栈，挑一个执行器投任务即可。
      */
-    fun submit(task: (Long) -> List<SessionOutput>) {
+    fun submit(
+        droppable: Boolean = false,
+        onDrop: (() -> Unit)? = null,
+        task: (Long) -> List<SessionOutput>,
+    ) {
+        val max = options.maxPendingTasks.coerceAtLeast(1)
+        var droppedCallback: (() -> Unit)? = null
+        var droppedTotal = 0L
         inboundLock.withLock {
-            if (!running.get()) return
-            pendingTasks.addLast(task)
-            inboundReady.signal()
+            if (!running.get()) {
+                droppedCallback = onDrop
+            } else {
+                if (pendingTasks.size >= max) {
+                    val droppableIndex = pendingTasks.indexOfFirst { it.droppable }
+                    if (droppableIndex >= 0) {
+                        droppedCallback = pendingTasks.removeAt(droppableIndex).onDrop
+                        pendingTasks.addLast(PendingTask(task, droppable, onDrop))
+                    } else if (droppable) {
+                        droppedCallback = onDrop
+                    } else {
+                        droppedCallback = pendingTasks.removeFirst().onDrop
+                        pendingTasks.addLast(PendingTask(task, droppable, onDrop))
+                    }
+                    droppedTotal = droppedPendingTasks.incrementAndGet()
+                } else {
+                    pendingTasks.addLast(PendingTask(task, droppable, onDrop))
+                }
+                inboundReady.signal()
+            }
+        }
+        droppedCallback?.let { runCatching(it) }
+        if (droppedTotal == 1L || (droppedTotal > 0L && droppedTotal % PENDING_TASK_DROP_LOG_EVERY == 0L)) {
+            options.log("待执行任务队列已满（上限 $max），已丢弃累计 $droppedTotal 条任务")
         }
     }
 
@@ -459,7 +508,7 @@ class UsbSocketRunner(
         inboundLock.withLock {
             while (true) {
                 if (!running.get()) return null
-                if (pendingTasks.isNotEmpty()) return InboundWork.Task(pendingTasks.removeFirst())
+                if (pendingTasks.isNotEmpty()) return InboundWork.Task(pendingTasks.removeFirst().run)
                 if (inboundFrames.isNotEmpty()) return InboundWork.DataFrame(inboundFrames.removeFirst())
                 if (remainingNanos <= 0L) return null
                 remainingNanos = try {
@@ -865,8 +914,14 @@ class UsbSocketRunner(
         /** 默认入站帧队列上限。 */
         const val DEFAULT_MAX_INBOUND_FRAMES = 256
 
+        /** 默认待执行任务队列上限。 */
+        const val DEFAULT_MAX_PENDING_TASKS = 256
+
         /** 入站帧丢弃日志限频：首帧必打，之后每满这么多帧打一条。 */
         private const val INBOUND_DROP_LOG_EVERY = 100L
+
+        /** 待执行任务丢弃日志限频：首条必打，之后每满这么多条打一条。 */
+        private const val PENDING_TASK_DROP_LOG_EVERY = 50L
 
         /** 未知 UDP 端口数据报丢弃日志限频：首包必打，之后每满这么多包打一条。 */
         private const val UNBOUND_UDP_LOG_EVERY = 500L

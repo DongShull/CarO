@@ -537,17 +537,26 @@ class ConnectionController(context: Context) {
         val videoActivity = io.github.dongshull.caro.platform.media.VideoActivityDetector()
 
         /** 统一把任务投到当前真正在跑的协议执行器（TUN → runner，免 VPN → usbRunner）。 */
-        fun post(task: (Long) -> List<SessionOutput>) {
+        fun post(
+            droppable: Boolean = false,
+            onDrop: (() -> Unit)? = null,
+            task: (Long) -> List<SessionOutput>,
+        ) {
             if (!userStackMode) {
                 runner.submit(task)
                 return
             }
-            (usbRunner ?: return).submit(task)
+            val u = usbRunner
+            if (u == null) {
+                onDrop?.invoke()
+                return
+            }
+            u.submit(droppable = droppable, onDrop = onDrop, task = task)
         }
 
         init {
             mic.attach { bytes, done ->
-                post { now ->
+                post(droppable = true, onDrop = done) { now ->
                     done()
                     session.sendMicAudio(bytes, 0, bytes.size, now)
                 }
