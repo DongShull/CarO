@@ -265,7 +265,7 @@ internal object AppUpdater {
 
     /**
      * 四级兼容调起安装：
-     * 1) `ACTION_VIEW` + FileProvider（附带 ClipData 与显式 URI 授权）；
+     * 1) `ACTION_VIEW` + FileProvider（通过 ClipData 向实际接收方授权）；
      * 2) `ACTION_INSTALL_PACKAGE` + FileProvider；
      * 3) `PackageInstaller.Session` 官方会话接口（不依赖 `ACTION_VIEW` / `FileProvider`）；
      * 4) 若三路均被车机拦截，自动导出 APK 到公共「下载/CarO」目录，供车机自带文件管理点击安装。
@@ -294,7 +294,7 @@ internal object AppUpdater {
                 clipData = ClipData.newRawUri("apk", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            if (tryStartInstallerIntent(context, viewIntent, uri, "ACTION_VIEW")) {
+            if (tryStartInstallerIntent(context, viewIntent, "ACTION_VIEW")) {
                 updateReadyState { it.copy(installHint = null) }
                 return true
             }
@@ -308,7 +308,7 @@ internal object AppUpdater {
                 putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, app.packageName)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            if (tryStartInstallerIntent(context, installIntent, uri, "ACTION_INSTALL_PACKAGE")) {
+            if (tryStartInstallerIntent(context, installIntent, "ACTION_INSTALL_PACKAGE")) {
                 updateReadyState { it.copy(installHint = null) }
                 return true
             }
@@ -373,7 +373,7 @@ internal object AppUpdater {
     fun openReleasesPage(context: Context, url: String = channelConfig.releasesPageUrl): Boolean =
         SystemIntents.openUrl(context, url)
 
-    private fun tryStartInstallerIntent(context: Context, intent: Intent, uri: Uri, label: String): Boolean {
+    private fun tryStartInstallerIntent(context: Context, intent: Intent, label: String): Boolean {
         val pm = context.packageManager
         val handlers = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -389,14 +389,6 @@ internal object AppUpdater {
         if (handlers.isEmpty()) {
             Log.i(TAG, "车机未注册 $label 安装器，切换下一通道")
             return false
-        }
-        for (info in handlers) {
-            val targetPkg = info.activityInfo?.packageName ?: continue
-            try {
-                context.grantUriPermission(targetPkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Exception) {
-                // 个别 ROM 不需要或禁止显式 grant，Intent 本身已带 FLAG_GRANT_READ_URI_PERMISSION。
-            }
         }
         return try {
             context.startActivity(intent)
