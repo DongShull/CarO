@@ -19,7 +19,10 @@ class VideoPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_FRAME_PACING, value) }
 
     /** 下一次连接的解码器选项。 */
-    fun decoderOptions(): VideoDecoder.Options = VideoDecoder.Options(framePacing = framePacing)
+    fun decoderOptions(): VideoDecoder.Options = VideoDecoder.Options(
+        framePacing = framePacing,
+        decodeWithoutSurface = false,
+    )
 
     private companion object {
         const val FILE = "caro-video"

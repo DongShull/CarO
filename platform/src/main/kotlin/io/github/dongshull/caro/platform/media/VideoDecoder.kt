@@ -237,6 +237,10 @@ class VideoDecoder @JvmOverloads constructor(
     private val freeInputs = ArrayDeque<Int>()
     private var viewSurface: Surface? = null
 
+    /** 暂停模式下无有效视图时，只读取参数集，保持协议接收。 */
+    val isDecodingSuspended: Boolean
+        get() = lock.withLock { !options.decodeWithoutSurface && viewSurface?.isValid != true }
+
     /** 视图 Surface 每换一次加一：排着的重放据此判断还算不算数。 */
     private var surfaceGeneration = 0
     private var placeholder: ImageReader? = null
@@ -393,6 +397,17 @@ class VideoDecoder @JvmOverloads constructor(
                 if (configuringSurface === previous) configGeneration++
                 if (activeConfigSurface === previous) awaitConfigIdleLocked(SURFACE_DESTROY_WAIT_MS, activeConfigGeneration)
             }
+            if (!options.decodeWithoutSurface) {
+                if (target == null) {
+                    // 清掉参考帧和待送队列。恢复时从新关键帧开始，避免追解隐藏期间的画面。
+                    teardownLocked(null)
+                } else {
+                    if (previous != null) teardownLocked(null)
+                    waitNotified = false
+                    requireSyncLocked(ResyncReason.SURFACE_LOST)
+                }
+                return@withLock
+            }
             val c = codec ?: return@withLock
             if (target != null) {
                 if (switchOutputLocked(c, target)) {
@@ -407,7 +422,7 @@ class VideoDecoder @JvmOverloads constructor(
             }
             if (outputOnPlaceholder) return@withLock
             val sps = codecSps
-            if (options.decodeWithoutSurface && sps != null) {
+            if (sps != null) {
                 val placeholderSurface = placeholderLocked(sps.width, sps.height)
                 if (placeholderSurface != null) {
                     // 先标记再切：切换过程中出的帧直接还给解码器，不往占位 Surface 上送。
@@ -495,15 +510,18 @@ class VideoDecoder @JvmOverloads constructor(
 
     private fun feedLocked(data: ByteArray, offset: Int, length: Int, streamPtsUs: Long, afterGap: Boolean): Boolean {
         // 断档后的第一帧不是关键帧就等关键帧（不释放解码器）。放在最前面：这一帧哪怕被下面的提前返回挡掉，也已经开始等了。
-        if (afterGap && !scan.isSyncPoint) requireSyncLocked(ResyncReason.STREAM_GAP)
-        if (scan.nalCount == 0) return drop(ResyncReason.BAD_STREAM)
+        val suspended = !options.decodeWithoutSurface && viewSurface?.isValid != true
+        if (!suspended && afterGap && !scan.isSyncPoint) requireSyncLocked(ResyncReason.STREAM_GAP)
+        if (scan.nalCount == 0) return if (suspended) false else drop(ResyncReason.BAD_STREAM)
         try {
             if (scan.spsStart >= 0) params.updateSps(data, scan.spsStart, scan.spsEnd)
             for (i in 0 until scan.ppsCount) params.updatePps(data, scan.ppsStart(i), scan.ppsEnd(i))
         } catch (e: MalformedMessageException) {
+            if (suspended) return false
             Log.w(TAG, "参数集格式不对：${e.message}")
             return drop(ResyncReason.BAD_STREAM)
         }
+        if (suspended) return false
         if (scan.hasBSlice && !sawBSlice) {
             sawBSlice = true
             Log.i(TAG, "码流里有 B 条带")
