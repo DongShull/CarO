@@ -108,6 +108,7 @@ class ExistingWifiManager(
                 var apBssid: ByteArray? = null
                 var networkNameReadable = false
                 var observedSecurity = "unread"
+                var wirelessSecurity = Iap2WirelessSecurity.WPA_WPA2
                 if (configured == null) {
                     val capabilities = connectivity.getNetworkCapabilities(network)
                     val networkInfo = if (Build.VERSION.SDK_INT >= 31) capabilities?.transportInfo as? WifiInfo else null
@@ -126,12 +127,14 @@ class ExistingWifiManager(
                     channel = frequency?.let(::wifiFrequencyMhzToChannel) ?: 0
                     apBssid = accessPointAddress(info?.bssid)
                     if (Build.VERSION.SDK_INT >= 31 && info != null) {
-                        observedSecurity = when (info.currentSecurityType) {
-                            WifiInfo.SECURITY_TYPE_OPEN -> throw needsPassword("Existing Wi-Fi is open")
-                            WifiInfo.SECURITY_TYPE_PSK -> "PSK"
+                        val securityType = info.currentSecurityType
+                        if (securityType == WifiInfo.SECURITY_TYPE_OPEN) throw needsPassword("Existing Wi-Fi is open")
+                        wirelessSecurity = existingWifiWirelessSecurity(securityType)
+                            ?: throw IOException("Existing Wi-Fi requires a WPA2 or WPA3 Personal network")
+                        observedSecurity = when (securityType) {
                             WifiInfo.SECURITY_TYPE_SAE -> "SAE"
-                            WifiInfo.SECURITY_TYPE_UNKNOWN -> "UNKNOWN"
-                            else -> throw IOException("Existing Wi-Fi requires a WPA2-Personal network")
+                            WifiInfo.SECURITY_TYPE_PSK -> "PSK"
+                            else -> "UNKNOWN"
                         }
                     }
                 }
@@ -160,7 +163,7 @@ class ExistingWifiManager(
                 onDiagnostic("Existing Wi-Fi attached iface=$name host=${address.hostAddress} " +
                     "networkNameReadable=$networkNameReadable channel=$channel security=$observedSecurity " +
                     "receiverIdentity=saved" + if (configured != null) " configuredInterface=$configured" else "")
-                return WirelessHotspotInfo(ssid, passphrase, Iap2WirelessSecurity.WPA_WPA2, channel, frequency,
+                return WirelessHotspotInfo(ssid, passphrase, wirelessSecurity, channel, frequency,
                     // The router's BSSID is not this receiver's AirPlay device identity.
                     null, name, address, when {
                         frequency == null -> "Auto"
@@ -238,4 +241,11 @@ class ExistingWifiManager(
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED)
         }
+}
+
+
+internal fun existingWifiWirelessSecurity(securityType: Int): Iap2WirelessSecurity? = when (securityType) {
+    WifiInfo.SECURITY_TYPE_SAE -> Iap2WirelessSecurity.WPA3_ONLY
+    WifiInfo.SECURITY_TYPE_PSK, WifiInfo.SECURITY_TYPE_UNKNOWN -> Iap2WirelessSecurity.WPA_WPA2
+    else -> null
 }
