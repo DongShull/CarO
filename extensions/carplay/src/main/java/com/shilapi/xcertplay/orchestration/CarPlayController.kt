@@ -820,14 +820,13 @@ class CarPlayController(
             wirelessGeneration.incrementAndGet()
             dashboardMapOutputVisible = false
         }
-        // A wired setup step can fail after disconnect. Still run the remaining cleanup.
+        // Cleanup failures on either transport must leave the remaining steps runnable.
         fun closeSetupStep(name: String, close: () -> Unit) {
             try {
                 close()
             } catch (error: Throwable) {
-                if (!isWiredTransport) throw error
-                debugLog("$name teardown failed", error)
-                connectionDiagnostic("teardown resource=$name completed=false")
+                runCatching { debugLog("$name teardown failed", error) }
+                runCatching { connectionDiagnostic("teardown resource=$name completed=false") }
             }
         }
 
@@ -839,7 +838,7 @@ class CarPlayController(
         closeSetupStep("startup timer") { startupTimer.shutdownNow() }
         closeSetupStep("manual hotspot") { (hotspot as? ManualHotspotManager)?.close() }
         val teardownStarted = System.nanoTime()
-        connectionDiagnostic("teardown begin transport=${config.transport}")
+        closeSetupStep("teardown diagnostics") { connectionDiagnostic("teardown begin transport=${config.transport}") }
         closeSetupStep("video gate") { videoGate?.close() }
         closeSetupStep("Wi-Fi station watch") {
             wifiStationWatch?.close()
@@ -879,21 +878,24 @@ class CarPlayController(
                     wirelessAirPlayEndpoint = null
                     closeBestEffort("location provider") { locationProvider?.close() }
                 } finally {
-                    executor.shutdownNow()
-                    val executorTerminated = try {
-                        executor.awaitTermination(
-                            if (isWiredTransport) wiredCloseTimeoutMillis else EXECUTOR_CLOSE_TIMEOUT_MILLIS,
-                            TimeUnit.MILLISECONDS,
+                    try {
+                        executor.shutdownNow()
+                        val executorTerminated = try {
+                            executor.awaitTermination(
+                                if (isWiredTransport) wiredCloseTimeoutMillis else EXECUTOR_CLOSE_TIMEOUT_MILLIS,
+                                TimeUnit.MILLISECONDS,
+                            )
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            false
+                        }
+                        connectionDiagnostic(
+                            "teardown end elapsedMs=${elapsedMillis(teardownStarted)} " +
+                                "executorTerminated=$executorTerminated",
                         )
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        false
+                    } finally {
+                        teardownComplete.countDown()
                     }
-                    connectionDiagnostic(
-                        "teardown end elapsedMs=${elapsedMillis(teardownStarted)} " +
-                            "executorTerminated=$executorTerminated",
-                    )
-                    teardownComplete.countDown()
                 }
             },
             "xcertplay-controller-teardown",
