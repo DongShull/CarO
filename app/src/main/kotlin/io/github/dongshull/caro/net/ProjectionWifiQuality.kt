@@ -8,6 +8,8 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import io.github.dongshull.caro.root.RootAccess
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -42,12 +44,14 @@ internal object ProjectionWifiQuality {
                 }
                 val rssi = wifiRssi ?: capabilities.signalStrength.takeIf { it in -126..-1 }
                 synchronized(samples) {
-                    samples[network] = (samples[network] ?: Sample()).copy(rssi = rssi)
+                    val old = samples[network] ?: Sample()
+                    // 回调偶尔带 null RSSI；不能用 null 覆盖上一笔好样本，否则弱信号判断会丢证据。
+                    samples[network] = old.copy(rssi = rssi ?: old.rssi)
                 }
             }
 
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
-                val addresses = properties.linkAddresses.mapNotNull { it.address.hostAddress }.toSet()
+                val addresses = properties.linkAddresses.mapNotNull { it.address.hostAddress?.substringBefore('%') }.toSet()
                 synchronized(samples) {
                     samples[network] = (samples[network] ?: Sample()).copy(localAddresses = addresses)
                 }
@@ -57,7 +61,9 @@ internal object ProjectionWifiQuality {
                 synchronized(samples) { samples.remove(network) }
             }
         }
-        if (manager == null || runCatching { manager.registerNetworkCallback(request, callback) }.isFailure) {
+        if (manager == null ||
+            runCatching { manager.registerNetworkCallback(request, callback, Handler(Looper.getMainLooper())) }.isFailure
+        ) {
             started.set(false)
         }
         startRootStationProbe()
@@ -100,8 +106,9 @@ internal object ProjectionWifiQuality {
 
     fun isWeak(localAddress: String?): Boolean {
         if (localAddress == null) return false
+        val normalized = localAddress.substringBefore('%')
         val signals = synchronized(samples) {
-            samples.values.filter { localAddress in it.localAddresses }.mapNotNull { it.rssi }
+            samples.values.filter { normalized in it.localAddresses }.mapNotNull { it.rssi }
         }
         if (signals.isNotEmpty()) return isWeakSignal(signals)
         // 热点/直连模式：本地地址通常不在客户端 Network 的 LinkProperties 里，用 Root station dump 兜底。
