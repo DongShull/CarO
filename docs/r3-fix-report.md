@@ -149,3 +149,48 @@
 | E7 | carplay CI 不跑 lint | 加入 :extensions:carplay:lintDebug | 259a0f0a | CI 配置 |
 | E8 | 弱信号 null RSSI/IPv6/Handler | 保留旧样本、去 scope、主线程 Handler | 5035d9c4 | 编译 |
 | F1-F7 | 大类拆分/collectAsState/FGS 租约/Palette 单例/轮询 | DOC：架构级重构，未动 | — | — |
+
+## F. 二轮追加修复（覆盖前文“未修”条目）
+
+| 项 | 问题 | 修法 | 提交 | 验证 |
+|---|---|---|---|---|
+| B8b | 虚拟 Modem 本地端口未就绪仍发 OPTIONS/SETUP；下行不校验来源端口 | `portReady` 对 port=0 直接返回；SocketRunner 把 UDP 来源端口带到 `DmsdpSession`/`VirtualModemSession`；SETUP 200 记住手机 `client_port`，`feed` 只接受该端口（非协商端口只记一次并丢弃） | `4549c1bc` | `test` 全绿；Modem 单测通过 |
+| B9b | startWithDial 次路径不用记住通道；蓝牙离线也把通道误判 Stale | startWithDial 支持 `rememberedChannel`，失败后仍走 SDP/加密回退；`ReconnectChannelStale` 仅在蓝牙开启时删通道 | `c3dba64e` | `WirelessReceiverSessionTest.startWithDialUsesRememberedChannelBeforeSdpFallback` 通过 |
+| 批9 | 待配对身份驻留内存、不进快照、无安全释放信号 | TrustStore 增加 `releasePendingIdentity`，待配对身份按引用计数共享；认证会话 `finish()`（成功/失败）释放，最后一个会话结束即丢弃 | `8b20182b` | `PendingIdentityReleaseTest` 2 例通过 |
+| C4 | 设置页重测可在投屏中跑，第二路硬解抢资源 | `ensureDecodeBenchmark(force=true)` 在 telemetry.active 时拒绝；设置页 Toast 提示 | `ebb59737` | 编译 + 单测 |
+| C8 | CarPlay 未接设备档位/校准/弱信号 | 用 `ActiveDeviceTier.effectiveMaxFpsFor()` 与 `allow60Fps` 封顶 fps；弱 Wi-Fi（RSSI≤-80）压到 30fps、分辨率压到 1280 级别 | `5583680f` | CarPlay 扩展编译 + 97 单测 |
+| C8 限制 | AirPlay 码率由手机控制，未做运行中拥塞降码率 | 仅在会话建立时按档位/信号定 fps+分辨率，运行中不做 AirPlay 私有参数协商 | — | 明确保留 |
+| D7 | 更新链仍保留 GitHub API/Atom/ghfast 死代码与代理构建参数 | 删除解析/代理/候选函数、常量与对应单测；删除 `caro.updateProxyOrigin` 构建参数与 CI 输入 | `1bae8bab` | 更新链单测通过；grep 无 `ghfast`/`GitHub Releases` 主链路 |
+| E5 | 基准样片 12.6MB、启动即跑抢硬解 | 6 个样片重编码 CRF30/32（保持 1080p60/1080p30/720p30 与 120/60 帧），13MB→3.1MB；启动改为 2 分钟后且避开投屏 | `584761ad` | ffprobe 核对分辨率/帧数；APK 减小 |
+| AEC | AEC 不可用时软件增益恒 1，对方听不清 | 无 AGC 且无 AEC 时允许 1.6x 有界增益，噪声门+峰值限幅保留 | `ba740f98` | `CallMicGainTest.aecUnavailableStillGetsBoundedSoftwareGain` 通过 |
+| F1-F7 | 大类过大、职责混杂 | 最小安全拆分：设置左栏 `NavCategoryItem` → `SettingsRail.kt`；`pickControlPort` → `ControlPortPicker.kt`；`phoneName` → `WirelessBluetoothQuery.kt`，行为不变 | `f5a08a9e` | 全量测试通过 |
+| F1-F7 限制 | WirelessController/ConnectionController/SettingsScreen 主体、collectAsState 全量迁移、FGS 租约、Palette 单例、轮询分散 | 仍属大重构，本轮只做无行为变化的最小拆分 | — | 明确保留 |
+
+## G. 二轮最终验证
+
+```bash
+./gradlew test :app:lintDebug :app:assembleDebug \
+  --console=plain -Pcaro.extensions=carplay -Pcaro.allowDebugSignedRelease=true
+./gradlew :extensions:carplay:lintDebug -Pcaro.extensions=carplay
+```
+
+- 全量单测：**1807 例，0 失败/0 错误/0 跳过**
+  - app 478
+  - platform 480
+  - core 742
+  - carplay 97
+  - tools 10
+- app Lint：**0 error / 163 warning**（baseline 过滤 39 + 1 hint）
+- CarPlay Lint：**0 error / 84 warning**
+- Debug APK：`app/build/outputs/apk/debug/app-debug.apk`
+  - 28,593,602 字节
+  - SHA-256 `25721d405cbf27927ccfd7fe263ecb95b72128333e33662bdbb2986e6fb7fe73`
+
+### 模拟器截图（未完成，如实说明）
+
+按要求尝试了 1280×720 / 1024×600 / 844×390 三档模拟器截图，但本机模拟器不稳定：
+- KVM 模式能启动到 `sys.boot_completed=1`，随后 QEMU CPU/main loop 线程挂死并崩溃；
+- TCG 软件模式长时间停留在 `device offline`；
+- 按“不要耗时间”的指示停止尝试，**未生成截图，也未声称已做像素级裁切核对**。
+
+因此 UI 验收仍为代码级对版 + 编译/单测；真机/模拟器三档截图需在稳定模拟器环境补做。
