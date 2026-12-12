@@ -241,7 +241,6 @@ class HiSightReceiver(
      * 两者都不改变已按下的状态。返回的包必须按顺序发出；发送失败时调用 [onRemoteControlClosed]。
      */
     fun sendInput(input: HiSightInput): List<HiSightOutput> {
-        check(config.touchInput || config.keyInput || config.mediaKeyInput || config.textInput) { "配置没有启用任何输入" }
         synchronized(inputLock) {
             val enc = encoder
             if (enc == null || !remoteOpen || ended) return emptyList()

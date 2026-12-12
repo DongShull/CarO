@@ -498,18 +498,21 @@ class ReceiverSession internal constructor(
     fun sendInput(input: HiSightInput): List<SessionOutput> {
         if (ended || hisightEnded) return emptyList()
         val hs = hisight ?: return emptyList()
-        val outputs = hs.sendInput(input)
-        if (outputs.isEmpty()) return emptyList()
-        if (outputs.size == 1) {
-            val single = outputs[0]
-            if (single is HiSightOutput.Send) {
-                val ep = hisightEndpoint(single.channel)
-                return if (ep != null && ep.state == State.OPEN) listOf(SessionAction.Write(ep.id, single.bytes)) else emptyList()
+        var invalidInput: RuntimeException? = null
+        val result = session { out ->
+            val outputs = try {
+                call(SessionLayer.HISIGHT) { hs.sendInput(input) }
+            } catch (e: IllegalArgumentException) {
+                invalidInput = e
+                return@session
+            } catch (e: IllegalStateException) {
+                invalidInput = e
+                return@session
             }
+            for (o in outputs) if (o is HiSightOutput.Send) write(hisightEndpoint(o.channel), o.bytes, out)
         }
-        val out = Out()
-        for (o in outputs) if (o is HiSightOutput.Send) write(hisightEndpoint(o.channel), o.bytes, out)
-        return out.list
+        invalidInput?.let { throw it }
+        return result
     }
 
     /**

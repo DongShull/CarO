@@ -172,7 +172,7 @@ class HiSightReceiverTest {
         assertTrue(out.filterIsInstance<HiSightOutput.Note>().any { "回控端口" in it.text })
         assertEquals(false, out.filterIsInstance<HiSightOutput.StreamNegotiated>().single().touchInput)
         assertTrue(out.none { it is HiSightOutput.Connect && it.channel == HiSightChannel.REMOTE_CONTROL })
-        assertFailsWith<IllegalStateException> { session().sendInput(HiSightInput.Text("A")) }
+        assertTrue(session().sendInput(HiSightInput.Text("A")).isEmpty())
     }
 
     @Test
