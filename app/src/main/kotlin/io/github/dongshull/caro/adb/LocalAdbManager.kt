@@ -316,8 +316,30 @@ internal class LocalAdbManager(context: Context) {
     ) {
         worker.execute {
             prefs.edit().putBoolean(KEY_SENTINEL_ENABLED, true).apply()
-            val (ok, msg) = ensureSentinelInjectedInternal(reason = reason, ask = ask, forceRestart = forceRestart)
-            onComplete(ok, msg)
+            if (!ask) {
+                val (ok, msg) = ensureSentinelInjectedInternal(reason, ask = false, forceRestart = forceRestart)
+                onComplete(ok, msg)
+                return@execute
+            }
+            val (access, _) = runShellSilent(
+                AdbBluetoothSentinelPolicy.buildStatusCheckCommand(app.packageName),
+                "蓝牙哨兵/$reason",
+            )
+            if (access != AdbSwitchResult.NOT_APPROVED) {
+                val (ok, msg) = ensureSentinelInjectedInternal(reason, ask = true, forceRestart = forceRestart)
+                onComplete(ok, msg)
+                return@execute
+            }
+            requestAuthorization(reason = "注入蓝牙哨兵/$reason") { result, message ->
+                if (result != AdbSwitchResult.DONE) {
+                    onComplete(false, message)
+                } else {
+                    worker.execute {
+                        val (ok, msg) = ensureSentinelInjectedInternal(reason, ask = true, forceRestart = forceRestart)
+                        onComplete(ok, msg)
+                    }
+                }
+            }
         }
     }
 
@@ -509,23 +531,9 @@ internal class LocalAdbManager(context: Context) {
         val pkg = app.packageName
         _sentinelStatus.value = _sentinelStatus.value.copy(busy = true, watchedMacCount = macs.size)
 
-        // 先检测当前授权与存活态；若 ask=true 且未授权，先走完整交互授权流程（含 60s 倒计时条与失败状态复原）再继续注入。
         val checkCmd = AdbBluetoothSentinelPolicy.buildStatusCheckCommand(pkg)
-        var (checkRes, checkOut) = runShellSilent(checkCmd, "蓝牙哨兵/$reason")
-        if (checkRes == AdbSwitchResult.NOT_APPROVED && ask) {
-            val myGen = authCancellation.nextGenerationAndCancel()
-            val approved = runInteractiveApprovalOnce("注入蓝牙哨兵/$reason", myGen)
-            if (approved == AdbSwitchResult.DONE) {
-                val recheck = runShellSilent(checkCmd, "蓝牙哨兵授权后/$reason")
-                checkRes = recheck.first
-                checkOut = recheck.second
-            } else {
-                checkRes = approved
-                reportExternalResult(approved, "手动注入蓝牙哨兵")
-            }
-        } else {
-            reportExternalResult(checkRes, "蓝牙哨兵/$reason")
-        }
+        val (checkRes, checkOut) = runShellSilent(checkCmd, "蓝牙哨兵/$reason")
+        reportExternalResult(checkRes, "蓝牙哨兵/$reason")
 
         if (checkRes != AdbSwitchResult.DONE) {
             val isByd = io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(app)
