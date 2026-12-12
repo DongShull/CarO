@@ -83,7 +83,7 @@ internal fun BootStartSettingsSection(
         notifications = notificationsGranted(context)
         canInstallUnknownApps = AppUpdater.canInstallPackages(context)
     }
-    DisposableEffect(context) {
+    if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -408,7 +408,7 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
     var returnedFromA11y by remember { mutableStateOf(false) }
 
     // 从系统无障碍开关页返回时轮询复核真实 Bound 状态（Enabled ≠ Bound），最长覆盖 10 秒并避免重复累积任务。
-    DisposableEffect(context) {
+    if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
         val pollDelays = longArrayOf(0L, 500L, 1_500L, 3_000L, 6_000L, 10_000L)
         val scheduled = ArrayList<Runnable>()

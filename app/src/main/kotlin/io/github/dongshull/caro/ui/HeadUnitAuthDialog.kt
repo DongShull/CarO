@@ -511,13 +511,14 @@ internal fun HeadUnitAuthCheckSettingRow() {
     val context = LocalContext.current
     val compact = LocalCompact.current
     val app = context.applicationContext as? CaroApp
-    val accessibilityState = rememberAccessibilityBindState()
+    val observeSettings = LocalSettingsQuery.current.isBlank()
+    val accessibilityState = rememberAccessibilityBindState(observeSettings)
     val adbAuth by (app?.localAdbManager?.authSnapshot?.collectAsState()
         ?: remember { mutableStateOf(AdbAuthSnapshot()) })
     var refreshTick by remember { mutableIntStateOf(0) }
     var showDialog by remember { mutableStateOf(false) }
 
-    DisposableEffect(context) {
+    if (observeSettings) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) refreshTick++

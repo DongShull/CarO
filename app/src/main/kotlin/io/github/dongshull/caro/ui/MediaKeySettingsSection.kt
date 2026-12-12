@@ -71,7 +71,7 @@ internal fun MediaKeySettingsSection() {
     val adbFailText = stringResource(R.string.settings_wheel_service_adb_fail)
     val noA11yPageTip = stringResource(R.string.settings_boot_a11y_manual_tip)
 
-    DisposableEffect(context) {
+    if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
         val pollDelays = longArrayOf(0L, 500L, 1_500L, 3_000L, 6_000L, 10_000L)
         val scheduled = ArrayList<Runnable>()
@@ -91,8 +91,10 @@ internal fun MediaKeySettingsSection() {
             owner?.lifecycle?.removeObserver(observer)
             for (task in scheduled) mainHandler.removeCallbacks(task)
             scheduled.clear()
-            MediaKeys.cancelLearning()
         }
+    }
+    DisposableEffect(Unit) {
+        onDispose { MediaKeys.cancelLearning() }
     }
 
     SettingsGroup(stringResource(R.string.settings_group_keys)) {

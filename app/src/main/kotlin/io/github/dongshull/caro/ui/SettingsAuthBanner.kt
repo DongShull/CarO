@@ -250,11 +250,11 @@ private fun AuthIssueRow(
 
 /** Keep enabled-list changes and the actual service connection in sync with settings UI. */
 @Composable
-internal fun rememberAccessibilityBindState(): CaroWheelKeyService.BindState {
+internal fun rememberAccessibilityBindState(observeSettings: Boolean = true): CaroWheelKeyService.BindState {
     val context = LocalContext.current
     val connected by CaroWheelKeyService.connected.collectAsState()
     var refresh by remember(context) { mutableIntStateOf(0) }
-    DisposableEffect(context) {
+    if (observeSettings) DisposableEffect(context) {
         val resolver = context.contentResolver
         val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {

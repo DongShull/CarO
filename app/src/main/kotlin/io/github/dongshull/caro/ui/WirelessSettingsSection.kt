@@ -223,7 +223,7 @@ internal fun BluetoothSilentSettingDetails(state: WirelessSettingsState) {
     val scope = rememberCoroutineScope()
     val a11yConnected by CaroWheelKeyService.connected.collectAsState()
     var bindState by remember(context, a11yConnected) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
-    DisposableEffect(context) {
+    if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
         var pollJob: kotlinx.coroutines.Job? = null
         val observer = LifecycleEventObserver { _, event ->
@@ -464,7 +464,7 @@ private fun CarHotspotFields(state: WirelessSettingsState) {
         }
     }
     // 切入「车机自带热点」且尚未有完整凭据时，自动在 IO 线程静默尝试读取系统热点配置（不弹窗）。
-    LaunchedEffect(Unit) {
+    if (LocalSettingsQuery.current.isBlank()) LaunchedEffect(Unit) {
         if (state.carHotspotName.isEmpty() || state.carHotspotPassword.isEmpty()) {
             val res = withContext(Dispatchers.IO) {
                 AdbDeviceAutoReader.probeCarHotspotSync(context, "设置页打开车机自带热点", overwriteExisting = true)

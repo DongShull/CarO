@@ -84,7 +84,7 @@ internal fun AudioSettingsSection() {
         micPermGranted = granted
         prefs.micPermissionAsked = true
     }
-    DisposableEffect(context) {
+    if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
