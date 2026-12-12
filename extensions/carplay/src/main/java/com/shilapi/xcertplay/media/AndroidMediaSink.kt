@@ -304,6 +304,7 @@ class AndroidMediaSink(
         callAttenuationDb = NavigationAudioGain.clamp(db)
         audioRenderers.values.forEach { it.setCallAttenuationDb(callAttenuationDb) }
     }
+    @Volatile private var closed = false
     private val microphoneUplinks = ConcurrentHashMap<AudioStreamId, MicrophoneUplink>()
     private val audioModeLock = Any()
     private var communicationModeStream: AudioStreamId? = null
@@ -572,20 +573,23 @@ class AndroidMediaSink(
         }
     }
 
+    @Synchronized
     override fun onAudioStarted(id: AudioStreamId, format: AudioFormat, firstSample: Int) {
-        audioRenderer(id, format).start()
+        if (closed) return
+        audioRenderer(id, format)?.start() ?: return
         if (format.audioType == "media") updateMediaAudio(id, true)
     }
 
     override fun onAudioRtp(id: AudioStreamId, format: AudioFormat, rtp: ByteArray, sample: Int) {
-        audioRenderer(id, format).submit(rtp, sample)
+        if (closed) return
+        audioRenderer(id, format)?.submit(rtp, sample)
     }
 
+    @Synchronized
     override fun onAudioStopped(id: AudioStreamId) {
-        synchronized(this) {
-            audioRenderers.remove(id)?.close()
-            callEchoReferences.remove(id)
-        }
+        if (closed) return
+        audioRenderers.remove(id)?.close()
+        callEchoReferences.remove(id)
         updateMediaAudio(id, false)
     }
 
@@ -598,7 +602,9 @@ class AndroidMediaSink(
         if (before != after) onMediaAudioChanged(after)
     }
 
+    @Synchronized
     override fun onMicrophoneStarted(id: AudioStreamId, config: MicrophoneConfig) {
+        if (closed) return
         // This callback runs on the downlink thread; microphone failures must not stop playback.
         try {
             val speakerphoneCall = config.audioType == "telephony" && callPlaysAsMedia()
@@ -620,7 +626,9 @@ class AndroidMediaSink(
         }
     }
 
+    @Synchronized
     override fun onMicrophoneStopped(id: AudioStreamId) {
+        if (closed) return
         try {
             microphoneUplinks.remove(id)?.close()
         } finally {
@@ -706,6 +714,17 @@ class AndroidMediaSink(
     }
 
     fun close() {
+        val renderers: List<AudioRenderer>
+        val uplinks: List<MicrophoneUplink>
+        synchronized(this) {
+            if (closed) return
+            closed = true
+            renderers = audioRenderers.values.toList()
+            audioRenderers.clear()
+            callEchoReferences.clear()
+            uplinks = microphoneUplinks.values.toList()
+            microphoneUplinks.clear()
+        }
         AmbientMusicController.closeSink(ambientSinkToken)
         synchronized(videoOwnershipLock) {
             videoClosed = true
@@ -727,15 +746,12 @@ class AndroidMediaSink(
         // Audio workers close asynchronously; none may reacquire focus after their sink closes.
         audioFocusCoordinator.close()
         navigationPromptFocus.close()
-        audioRenderers.values.forEach(AudioRenderer::close)
-        audioRenderers.clear()
-        callEchoReferences.clear()
+        renderers.forEach(AudioRenderer::close)
         val hadMedia = synchronized(mediaAudioTypes) { mediaAudioTypes.isNotEmpty().also { mediaAudioTypes.clear() } }
         if (hadMedia) onMediaAudioChanged(false)
         try {
-            microphoneUplinks.values.forEach(MicrophoneUplink::close)
+            uplinks.forEach(MicrophoneUplink::close)
         } finally {
-            microphoneUplinks.clear()
             restoreAudioMode(null)
         }
     }
@@ -773,7 +789,8 @@ class AndroidMediaSink(
     ).also { if (startImmediately) it.start() }
 
     @Synchronized
-    private fun audioRenderer(id: AudioStreamId, format: AudioFormat): AudioRenderer {
+    private fun audioRenderer(id: AudioStreamId, format: AudioFormat): AudioRenderer? {
+        if (closed) return null
         val existing = audioRenderers[id]
         if (existing?.format == format) return existing
         existing?.close()
