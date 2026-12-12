@@ -209,7 +209,6 @@ class VideoStatsAndPolicyTest {
         assertEquals(listOf("vendor.rk-low-latency.enable" to 1), VendorLowLatency.keys("OMX.rk.video_decoder.avc", true))
         assertEquals(emptyList(), VendorLowLatency.keys("c2.android.avc.decoder", true))
     }
-}
 
     @Test
     fun interFrameJitterMaxResetsEveryWindow() {
@@ -226,3 +225,5 @@ class VideoStatsAndPolicyTest {
         val clean = counter.snapshot(2_000, 0, 0, null, false)
         assertEquals(33.333f, clean.maxInterFrameJitterMs, 0.01f)
     }
+
+}
