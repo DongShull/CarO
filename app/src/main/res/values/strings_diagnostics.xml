@@ -44,4 +44,8 @@
     <string name="settings_log_privacy_note_raw">当前已关闭脱敏，屏幕与本地导出显示原始日志；在线上报仍始终脱敏。</string>
     <string name="settings_log_paused_banner">实时刷新已暂停，点击右上角「继续」恢复更新</string>
     <string name="settings_log_paused_empty">实时刷新已暂停，当前暂无日志记录</string>
+    <string name="log_source">日志来源</string>
+    <string name="log_filter">筛选日志</string>
+    <string name="log_filter_all">全部级别</string>
+    <string name="log_tools">日志工具</string>
 </resources>
