@@ -65,6 +65,7 @@ import io.github.dongshull.caro.platform.wifi.CarHotspotSettings
 import io.github.dongshull.caro.platform.wifi.CarHotspotSwitch
 import io.github.dongshull.caro.platform.wifi.LocalHotspotOwner
 import io.github.dongshull.caro.platform.wifi.MacText
+import io.github.dongshull.caro.platform.wifi.WifiBand
 import io.github.dongshull.caro.platform.wifi.WifiDirectGroupOwner
 import io.github.dongshull.caro.platform.wifi.WifiStatus
 import io.github.dongshull.caro.settings.AppSettings
@@ -80,6 +81,7 @@ import io.github.dongshull.caro.trust.FileTrustStore
 import io.github.dongshull.caro.trust.TrustStoreCorruptException
 import io.github.dongshull.caro.wifi.CarHotspotAuto
 import io.github.dongshull.caro.wifi.CarHotspotAutoPreferences
+import io.github.dongshull.caro.wifi.HostHotspotProvisioner
 import io.github.dongshull.caro.wifi.ScanPause
 import io.github.dongshull.caro.wifi.hotspotOpenFailure
 import java.io.File
@@ -157,6 +159,7 @@ class WirelessController(
     /** 「连接时暂停车机 WiFi 扫描」；单元测试里没有应用对象时为 null。 */
     private val scanPause: ScanPause? get() = caroApp?.scanPause
     private val carHotspotAuto: CarHotspotAuto? get() = caroApp?.carHotspotAuto
+    private val hostHotspotProvisioner by lazy { HostHotspotProvisioner(app) }
     private val settings = AppSettings(app)
     private val worker = HandlerThread("CarO-Wireless").also { it.start() }
     private val handler = Handler(worker.looper)
@@ -722,6 +725,9 @@ class WirelessController(
         if (kind == Kind.AUTO && beacon == null) {
             return blocked(kind, WirelessNotice.StartFailed("发不了 BLE 广播"), AutoHold.ADVERTISING_UNSUPPORTED)
         }
+        val useCarHotspot = wirelessPrefs.carHotspot
+        val carHotspotBand = wirelessPrefs.carHotspotBand
+        val manualCarHotspot = wirelessPrefs.carHotspotSettings()
         val config = try {
             WirelessReceiverConfig(
                 identity = identity,
@@ -731,7 +737,7 @@ class WirelessController(
                 supportsUsb = true,
                 touchInput = true,
                 mediaKeyInput = MediaKeyPreferences(app).anyEnabled,
-                timeouts = WirelessNetworkPlan.timeouts(),
+                timeouts = WirelessNetworkPlan.timeouts(carHotspot = useCarHotspot),
                 audio = audio,
                 mic = mic,
             )
@@ -742,18 +748,14 @@ class WirelessController(
             return blocked(kind, WirelessNotice.StartFailed(FOREGROUND_FAILED), AutoHold.FOREGROUND_UNAVAILABLE)
         }
 
-        val carHotspot = wirelessPrefs.carHotspotSettings()
-        if (wirelessPrefs.carHotspot && carHotspot == null) {
-            return blocked(kind, WirelessNotice.StartFailed(CAR_HOTSPOT_MISSING), AutoHold.START_FAILED)
-        }
         cancelAutoRetry()
         cancelPendingBluetoothDial()
-        val directGroup = carHotspot == null && wirelessPrefs.usesWifiDirect
+        val directGroup = !useCarHotspot && wirelessPrefs.usesWifiDirect
         // 和其他「下次连接生效」的设置一样，开始时读定。
-        val carHotspotAutoOpen = carHotspot != null && CarHotspotAutoPreferences(app).enabled
+        val carHotspotAutoOpen = useCarHotspot && CarHotspotAutoPreferences(app).enabled
         val current = Attempt(
             ++attemptCounter, kind, config, adapter, identity.host, beacon, bluetoothTrigger, reconnect, resumeWiredAfter, directGroup,
-            carHotspot, carHotspotAutoOpen, dial, silentBackground,
+            useCarHotspot, carHotspotBand, manualCarHotspot, carHotspotAutoOpen, dial, silentBackground,
         )
         // 已开始连接（并已申请前台服务），可以安全释放 ACL_CONNECTED 广播保活句柄。
         finishHeldBroadcast()
@@ -766,7 +768,7 @@ class WirelessController(
             "第 ${current.id} 次无线连接（${when (kind) { Kind.AUTO -> "等已配对的手机回连"; Kind.RECONNECT -> "车机主动回连"; Kind.MANUAL -> "用户开始" }}）：" +
                 "蓝牙地址来源 ${bluetooth.source}，deviceId ${config.deviceId.take(4)}…，" +
                 "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}（界面大小 ${settings.uiScalePercent}%），系统 ${Build.VERSION.SDK_INT}，$wifi，" +
-                "已配对手机 ${trustStore.peerCount} 台，声音 ${audio ?: "关"}，手机加入的网络 ${when { carHotspot != null -> "车机自带热点（$carHotspot${if (carHotspotAutoOpen) "，自动打开" else ""}）"; directGroup -> "WiFi 直连组"; else -> "本地热点" }}，" +
+                "已配对手机 ${trustStore.peerCount} 台，声音 ${audio ?: "关"}，手机加入的网络 ${when { useCarHotspot -> "车机自带热点（自动探测复用/默认配置，期望频段 ${carHotspotBand.label}${if (manualCarHotspot != null) "，已填手动回退" else ""}${if (carHotspotAutoOpen) "，自动打开" else ""}）"; directGroup -> "WiFi 直连组"; else -> "本地热点" }}，" +
                 "广播 ${beacon?.let { "开（重新发布 ${it.republishMillis / 1000} 秒，GATT ${if (it.gatt) "开" else "关"}${if (it.declareRandomAddress) "，声明随机地址" else ""}）" } ?: "不发"}" +
                 (dial?.let { "，同时车机拨手机（${MacText.mask(it.address)}）" } ?: ""),
         )
@@ -1346,8 +1348,12 @@ class WirelessController(
         val resumeWiredAfter: Boolean = false,
         /** 这次不开本地热点，改建 WiFi 直连组（设置里「无线方式」选了直连）。 */
         val directGroup: Boolean = false,
-        /** 这次不开本地热点，用车主已经打开的车机自带热点（设置里「无线方式」选了车机自带热点）。 */
-        val carHotspot: CarHotspotSettings? = null,
+        /** 这次不开本地热点，使用车机自带热点（多路探测复用已有或自动配置 CarO）。 */
+        val useCarHotspot: Boolean = false,
+        /** 车机自带热点期望频段。 */
+        val carHotspotBand: WifiBand = WifiBand.GHZ_5,
+        /** 设置页手动填写的车机自带热点配置（仅作系统探测受限时的只读回退，不覆盖系统热点）。 */
+        val manualCarHotspot: CarHotspotSettings? = null,
         /** 车机自带热点没开着时经车机本机 ADB 自动打开、结束时关掉（设置里「自动打开车机热点」）。 */
         val carHotspotAutoOpen: Boolean = false,
         /** 扫码等待时同时由车机去拨的手机（[Kind.MANUAL] 点「开始」时），其他为 null。 */
@@ -1398,10 +1404,23 @@ class WirelessController(
             },
             // 会话在手机认证通过后才要热点；无线开着时热点已经先开好留着，这里直接接手。之前排的「恢复车机 WiFi」作废。
             startHotspot = { events ->
-                val car = carHotspot
-                if (car != null) {
-                    // 车机自带热点是车主开的：不开本地热点，也不排「恢复车机 WiFi」。
-                    CarHotspot(app, car, events, if (carHotspotAutoOpen) hotspotSwitch(id) else null) {
+                if (useCarHotspot) {
+                    // 车机自带热点走七路探测 + 交叉验证（复用已有 / 自动配置 CarO）：不开本地热点，也不排「恢复车机 WiFi」。
+                    CarHotspot(
+                        context = app,
+                        initialSettings = manualCarHotspot,
+                        events = events,
+                        switch = if (carHotspotAutoOpen) hotspotSwitch(id) else null,
+                        prepare = { cancelled ->
+                            hostHotspotProvisioner.prepare(
+                                preferredBand = carHotspotBand,
+                                canOpen = { carHotspotAuto?.canOpenQuietly()?.hotspotOpenFailure() ?: "自动打开车机热点不可用" },
+                                allowAutoOpen = carHotspotAutoOpen,
+                                cancelled = cancelled,
+                                manualFallback = manualCarHotspot,
+                            )
+                        },
+                    ) {
                         Log.i(TAG, "[$id] 车机热点：$it")
                     }
                 } else {
@@ -1552,8 +1571,8 @@ class WirelessController(
                 current.projected = true
                 // 直连投屏期间车机 WiFi 没连网络、系统会定时扫描；用车机自带热点时，有的车机自己的 WiFi 还开着、没连网络，
                 // 也会一边开热点一边搜（多数车机开热点时 WiFi 是关的，就不用管）。设置打开时暂停（见 [ScanPause]）。
-                val searchingBesideHotspot = current.carHotspot != null && WifiStatus.clientSearching(app)
-                if (current.carHotspot != null) {
+                val searchingBesideHotspot = current.useCarHotspot && WifiStatus.clientSearching(app)
+                if (current.useCarHotspot) {
                     Log.i(TAG, "[${current.id}] 投屏开始：车机自己的 WiFi${if (searchingBesideHotspot) "开着、没连网络（会一直搜）" else "没在搜"}")
                 }
                 if (current.directGroup || searchingBesideHotspot) scanPause?.sessionStarted(current.id)
@@ -1859,7 +1878,7 @@ class WirelessController(
         // 车机主动回连要等车机连上手机的蓝牙控制通道才开：手机不在旁边时不顶掉车机自己的 WiFi。
         // 建直连组的连接不开热点（开热点会停掉车机 WiFi，组就建不起来了）。
         // 用车机自带热点的连接也不开：开本地热点会把车主开的热点挤掉。
-        val wanted = current != null && !current.directGroup && current.carHotspot == null &&
+        val wanted = current != null && !current.directGroup && !current.useCarHotspot &&
             (current.kind != Kind.RECONNECT || current.phoneSeen) &&
             !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()
         if (wanted == hotspotStandby) return
@@ -1879,9 +1898,6 @@ class WirelessController(
     }
 
     private companion object {
-        /** 选了车机自带热点却没填名称密码。 */
-        const val CAR_HOTSPOT_MISSING = "无线方式选了「车机自带热点」，但还没在设置里填热点名和密码"
-
         /** 收到手机经典蓝牙连上广播后先等待链路稳定这么久再发起 RFCOMM，避开解锁瞬间车机 HFP/A2DP 建链冲突。 */
         const val BLUETOOTH_SETTLE_MS = 2_500L
 

@@ -108,7 +108,11 @@ internal object DiagnosticsLogPipeline {
         val cleanMsg = stripDuplicateBadge(parts.message, channelBadge)
         val customZh = customTranslator?.invoke(channelId, parts.tag, cleanMsg)?.takeIf { it.isNotBlank() }
         val localizedMsg = customZh ?: translateMessage(parts.tag, cleanMsg)
-        val anomaly = if (parts.level == 'I' && parts.tag == "CarO-BtAddress" && cleanMsg.startsWith("蓝牙MAC探测：")) {
+        val anomaly = if (parts.level == 'I' && (
+                (parts.tag == "CarO-BtAddress" && cleanMsg.startsWith("蓝牙MAC探测：")) ||
+                    (parts.tag == "CarO-HostHotspot" && cleanMsg.startsWith("设备热点探测："))
+                )
+        ) {
             AnomalyLevel.NONE
         } else {
             detectAnomaly(level = parts.level, rawLine = rawLine, message = "$cleanMsg $localizedMsg")

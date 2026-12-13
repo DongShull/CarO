@@ -14,20 +14,25 @@ internal object SystemHotspotConfig {
         val config = api.invoke(manager) ?: return null
         if (config is WifiConfiguration) {
             val band = optional { config.javaClass.getField("apBand").getInt(config) }
+            val ssid = config.SSID?.removeSurrounding("\"")?.takeIf { it.isNotEmpty() }
+            val passphrase = config.preSharedKey?.removeSurrounding("\"")?.takeIf { it.isNotEmpty() }
+            val secured = !config.allowedKeyManagement.get(WifiConfiguration.KeyMgmt.NONE)
+            if (ssid.isNullOrBlank() && passphrase.isNullOrBlank() && !secured) return null
             return Saved(
-                config.SSID?.removeSurrounding("\""), config.preSharedKey?.removeSurrounding("\""),
-                !config.allowedKeyManagement.get(WifiConfiguration.KeyMgmt.NONE),
+                ssid, passphrase, secured,
                 when (band) { 0 -> WifiBand.GHZ_2; 1 -> WifiBand.GHZ_5; else -> null },
             )
         }
-        val ssid = optional {
+        val ssid = (optional {
             val value = config.javaClass.getMethod("getWifiSsid").invoke(config) ?: return@optional null
             (value.javaClass.getMethod("getBytes").invoke(value) as? ByteArray)?.toString(Charsets.UTF_8)
-        } ?: optional { config.javaClass.getMethod("getSsid").invoke(config) as? String }
-        val password = config.javaClass.getMethod("getPassphrase").invoke(config) as? String
+        } ?: optional { config.javaClass.getMethod("getSsid").invoke(config) as? String })?.takeIf { it.isNotEmpty() }
+        val password = (config.javaClass.getMethod("getPassphrase").invoke(config) as? String)?.takeIf { it.isNotEmpty() }
         val security = optional { config.javaClass.getMethod("getSecurityType").invoke(config) as? Int }
+        val secured = security?.let { it != 0 }
+        if (ssid.isNullOrBlank() && password.isNullOrBlank() && secured != true) return null
         val mask = optional { config.javaClass.getMethod("getBand").invoke(config) as? Int }
-        return Saved(ssid, password, security?.let { it != 0 },
+        return Saved(ssid, password, secured,
             when (mask) { 1 -> WifiBand.GHZ_2; 2 -> WifiBand.GHZ_5; else -> null })
     }
 

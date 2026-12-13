@@ -102,6 +102,25 @@ class CarHotspotAuto(
         update(if (owner != null) Phase.OPEN else Phase.IDLE, result)
     }
 
+    /** 后台静默检查自动打开通道是否可用（绝不弹授权框，不开热点），用于写入默认热点配置前预检。 */
+    fun canOpenQuietly(waitMillis: Long = CHECK_WAIT_MILLIS): AdbSwitchResult {
+        val done = CountDownLatch(1)
+        val state = AtomicInteger(QUEUED)
+        var result = AdbSwitchResult.FAILED
+        worker.execute {
+            if (!state.compareAndSet(QUEUED, RUNNING)) return@execute
+            try {
+                result = runner.run(HotspotSwitchMain.CHECK, ask = false)
+                log("静默预检「自动打开车机热点」：$result")
+            } finally {
+                done.countDown()
+            }
+        }
+        if (done.await(waitMillis, TimeUnit.MILLISECONDS)) return result
+        state.compareAndSet(QUEUED, ABANDONED)
+        return AdbSwitchResult.FAILED
+    }
+
     private fun openNow(id: Int): AdbSwitchResult {
         cancelRetries()
         val hadPending = journal.pending
@@ -180,6 +199,9 @@ class CarHotspotAuto(
 
         /** 连 ADB（几秒）+ 小程序最多 10 秒，再留一点。 */
         const val OPEN_WAIT_MILLIS = 14_000L
+
+        /** 静默预检通道可用性的最长等待时间。 */
+        const val CHECK_WAIT_MILLIS = 5_000L
 
         private const val QUEUED = 0
         private const val RUNNING = 1

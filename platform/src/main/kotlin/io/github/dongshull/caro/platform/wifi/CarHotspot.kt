@@ -45,9 +45,10 @@ interface CarHotspotSwitch {
  */
 class CarHotspot(
     context: Context,
-    private val settings: CarHotspotSettings,
+    private val initialSettings: CarHotspotSettings?,
     private val events: LocalHotspotEvents,
     private val switch: CarHotspotSwitch? = null,
+    private val prepare: ((cancelled: () -> Boolean) -> CarHotspotPreparation)? = null,
     private val log: (String) -> Unit,
 ) : LocalHotspotHandle {
     private val app: Context = context.applicationContext ?: context
@@ -59,6 +60,8 @@ class CarHotspot(
     private var cleanedUp = false
     private var deadline = 0L
     private var ready: LocalHotspot? = null
+    private var activeSettings: CarHotspotSettings? = initialSettings
+    private var openedBySwitch = false
 
     /** 自动打开前的网卡快照：打开后新出现的地址最像热点。 */
     private var before: Map<String, Set<String>> = emptyMap()
@@ -71,8 +74,44 @@ class CarHotspot(
     override fun start() {
         handler.post {
             if (stopped) return@post
-            log("用车机自带热点（$settings）：${if (switch != null) "没开着就自动打开，再" else ""}找开着的热点网卡")
-            switch?.let { open(it) }
+            val preparation = prepare?.invoke { stopped }
+                ?: initialSettings?.let { CarHotspotPreparation.Ready(it, alreadyOn = false) }
+                ?: CarHotspotPreparation.Blocked("未提供车机热点配置")
+            if (stopped) {
+                cleanup()
+                return@post
+            }
+            when (preparation) {
+                is CarHotspotPreparation.Blocked -> {
+                    log("车机自带热点准备中止：${preparation.reason}")
+                    stopped = true
+                    events.onFailed(preparation.reason)
+                    cleanup()
+                    return@post
+                }
+                is CarHotspotPreparation.Ready -> {
+                    activeSettings = preparation.settings
+                    when {
+                        preparation.alreadyOn ->
+                            log("车机自带热点已开启（${preparation.settings}），直接沿用，不重复开关")
+                        switch != null -> {
+                            log("用车机自带热点（${preparation.settings}）：没开着就自动打开，再找开着的热点网卡")
+                            open(switch)
+                            if (stopped) {
+                                cleanup()
+                                return@post
+                            }
+                            if (preparation.strictOpen && switchFailure != null) {
+                                stopped = true
+                                events.onFailed("已配置默认车机热点，但自动打开失败：$switchFailure")
+                                cleanup()
+                                return@post
+                            }
+                        }
+                        else -> log("用车机自带热点（${preparation.settings}）：找开着的热点网卡")
+                    }
+                }
+            }
             if (stopped) {
                 cleanup()
                 return@post
@@ -92,18 +131,20 @@ class CarHotspot(
         if (cleanedUp) return
         cleanedUp = true
         handler.removeCallbacksAndMessages(null)
-        switch?.close()
+        if (openedBySwitch) switch?.close()
         thread.quitSafely()
     }
 
     private fun open(switch: CarHotspotSwitch) {
         before = InterfaceAddresses.ipv4Snapshot()
+        openedBySwitch = true
         switchFailure = switch.open()
         switchFailure?.let { log("没能自动打开车机热点：$it；车主也可能自己开着，照样找") }
     }
 
     private fun find() {
         if (stopped || ready != null) return
+        val settings = activeSettings ?: return
         val picked = LocalHotspotRules.pickInterface(before, InterfaceAddresses.ipv4Snapshot(), stationIpv4())
         if (picked == null) {
             if (now() < deadline) {

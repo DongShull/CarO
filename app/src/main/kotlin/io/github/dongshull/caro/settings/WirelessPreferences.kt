@@ -75,13 +75,16 @@ class WirelessPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_CAR_HOTSPOT_5G, true)
         set(value) = prefs.edit { putBoolean(KEY_CAR_HOTSPOT_5G, value) }
 
-    /** 下一次无线连接用的车机自带热点；没选这种方式、或名称密码没填时为 null。 */
+    /** 车机自带热点偏好的频段（默认 5 GHz）。 */
+    val carHotspotBand: WifiBand get() = if (carHotspotFiveGhz) WifiBand.GHZ_5 else WifiBand.GHZ_2
+
+    /** 下一次无线连接手动填写的车机自带热点；没选这种方式、或名称密码没填时为 null（留空时由系统热点探测自动复用或配置）。 */
     fun carHotspotSettings(): CarHotspotSettings? {
         if (!carHotspot) return null
         val name = carHotspotName
         val password = carHotspotPassword
         if (name.isEmpty() || password.isEmpty()) return null
-        return CarHotspotSettings(name, password, if (carHotspotFiveGhz) WifiBand.GHZ_5 else WifiBand.GHZ_2)
+        return CarHotspotSettings(name, password, carHotspotBand)
     }
 
     /** 用无线连成功过（投屏开始过）的手机的蓝牙地址（大写），最近连成功的在最后。「自动连接手机」只拨这些手机。 */

@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.wifi.CarHotspotPreparation
+import io.github.dongshull.caro.platform.wifi.CarHotspotSettings
 import io.github.dongshull.caro.platform.wifi.WifiBand
 import java.io.File
 import java.io.FileNotFoundException
@@ -25,6 +26,7 @@ internal class HostHotspotProvisioner(private val app: Context) {
         canOpen: () -> String?,
         allowAutoOpen: Boolean,
         cancelled: () -> Boolean,
+        manualFallback: CarHotspotSettings? = null,
     ): CarHotspotPreparation {
         val started = SystemClock.elapsedRealtime()
         val readings = readAll()
@@ -34,7 +36,8 @@ internal class HostHotspotProvisioner(private val app: Context) {
         val result = when (decision) {
             is HostHotspotDecision.Reuse -> {
                 val why = if (decision.votes > 1) "多路一致" else "单路合法配置"
-                notes += "结论=复用系统热点（$why，${decision.votes} 票）" +
+                notes += "结论=复用系统热点（$why，${decision.votes} 票，SSID=${HostHotspotPolicy.displayName(decision.settings.networkName)}，" +
+                    "热点${if (decision.active) "已开启，直接沿用不重复开关" else "未开启"}）" +
                     if (decision.settings.networkName == "AndroidAP") "，默认名称有合法密码，作为已保存配置处理" else ""
                 when {
                     cancelled() -> CarHotspotPreparation.Blocked("已取消热点准备")
@@ -44,8 +47,15 @@ internal class HostHotspotProvisioner(private val app: Context) {
                 }
             }
             is HostHotspotDecision.Blocked -> {
-                notes += "结论=不确定，保留系统配置；${decision.reason}"
-                CarHotspotPreparation.Blocked(decision.reason)
+                val fallback = HostHotspotPolicy.fallbackToManual(decision, manualFallback)
+                if (fallback != null && !cancelled()) {
+                    val active = readings.any { it.active == true }
+                    notes += "结论=系统探测受限，保留系统配置不覆盖；回退使用设置页手动填写配置（SSID=${HostHotspotPolicy.displayName(fallback.networkName)}）"
+                    CarHotspotPreparation.Ready(fallback, alreadyOn = active, strictOpen = false)
+                } else {
+                    notes += "结论=不确定，保留系统配置；${decision.reason}"
+                    CarHotspotPreparation.Blocked(decision.reason)
+                }
             }
             is HostHotspotDecision.Configure -> {
                 notes += "结论=确认没有保存配置且热点已关闭，可以自动设置"

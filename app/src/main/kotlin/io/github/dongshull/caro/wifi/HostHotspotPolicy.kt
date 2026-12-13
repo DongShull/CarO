@@ -44,7 +44,7 @@ internal class HotspotReading(
 internal sealed interface HostHotspotDecision {
     data class Reuse(val settings: CarHotspotSettings, val active: Boolean, val votes: Int) : HostHotspotDecision
     data class Configure(val settings: CarHotspotSettings) : HostHotspotDecision
-    data class Blocked(val reason: String) : HostHotspotDecision
+    data class Blocked(val reason: String, val allowManualFallback: Boolean = false) : HostHotspotDecision
 }
 
 internal object HostHotspotPolicy {
@@ -77,7 +77,10 @@ internal object HostHotspotPolicy {
                 return HostHotspotDecision.Blocked("多路热点安全配置冲突，请在系统设置中核对")
             }
             val password = passwords.singleOrNull()
-                ?: return HostHotspotDecision.Blocked("已发现系统热点，但无法确认可用的 WPA 明文密码，请在系统设置中检查热点密码")
+                ?: return HostHotspotDecision.Blocked(
+                    "已发现系统热点，但无法确认可用的 WPA 明文密码，请在系统设置中检查热点密码",
+                    allowManualFallback = true,
+                )
             val bands = matching.filter { it.trustedPassword && it.password == password }.mapNotNull { it.band }.distinct()
             if (bands.size > 1) return HostHotspotDecision.Blocked("多路热点频段冲突，请在系统设置中核对")
             val votes = matching.map { it.route }.distinct().size
@@ -87,15 +90,22 @@ internal object HostHotspotPolicy {
             return HostHotspotDecision.Blocked("热点配置不完整或名称为占位值，无法确认可安全设置")
         }
         if (active || radioStates.singleOrNull() != false || readings.none { it.confirmsAbsent }) {
-            return HostHotspotDecision.Blocked("无法确认系统热点已关闭且没有保存配置，请检查权限或在系统设置中配置热点")
+            val allUnreadable = observations.isEmpty() && radioStates.isEmpty()
+            return HostHotspotDecision.Blocked(
+                "无法确认系统热点已关闭且没有保存配置，请检查权限或在系统设置中配置热点",
+                allowManualFallback = allUnreadable || (!active && radioStates.size <= 1),
+            )
         }
         return HostHotspotDecision.Configure(CarHotspotSettings(DEFAULT_SSID, DEFAULT_PASSWORD, preferredBand))
     }
 
-    /** 必须回读到预期凭据，且重新走一遍冲突检查，才可把配置交给手机。 */
+    /** 探测因权限受限或无法读取明文而中止（且无多路冲突）时，才允许回退到用户手动填写的配置；绝不覆盖系统热点。 */
+    fun fallbackToManual(decision: HostHotspotDecision.Blocked, manual: CarHotspotSettings?): CarHotspotSettings? =
+        manual?.takeIf { decision.allowManualFallback }
+
+    /** 必须回读到预期凭据，且重新走一遍冲突检查，才可把配置交给手机；频段以系统实际回读为准（未返回时沿用期望频段）。 */
     fun verify(readings: List<HotspotReading>, expected: CarHotspotSettings): HostHotspotDecision.Reuse? =
         (decide(readings, expected.band) as? HostHotspotDecision.Reuse)?.takeIf {
-            it.settings.networkName == expected.networkName && it.settings.passphrase == expected.passphrase &&
-                it.settings.band == expected.band
+            it.settings.networkName == expected.networkName && it.settings.passphrase == expected.passphrase
         }
 }

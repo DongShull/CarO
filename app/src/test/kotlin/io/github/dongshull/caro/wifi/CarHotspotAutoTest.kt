@@ -210,6 +210,19 @@ class CarHotspotAutoTest {
     }
 
     @Test
+    fun canOpenQuietlyChecksWithoutAskingOrLeavingPendingMark() {
+        results.addLast(AdbSwitchResult.READY)
+        assertEquals(AdbSwitchResult.READY, auto.canOpenQuietly())
+        assertEquals(listOf("check"), calls)
+        assertFalse(journal.pending)
+
+        results.addLast(AdbSwitchResult.NOT_APPROVED)
+        assertEquals(AdbSwitchResult.NOT_APPROVED, auto.canOpenQuietly())
+        assertEquals(listOf("check", "check"), calls)
+        assertFalse(journal.pending)
+    }
+
+    @Test
     fun failureTextOnlyWhenNotOpen() {
         assertNull(AdbSwitchResult.DONE.hotspotOpenFailure())
         assertNull(AdbSwitchResult.ALREADY_ON.hotspotOpenFailure())

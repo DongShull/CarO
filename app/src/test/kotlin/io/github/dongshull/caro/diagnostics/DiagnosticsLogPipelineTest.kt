@@ -34,6 +34,23 @@ class DiagnosticsLogPipelineTest {
     }
 
     @Test
+    fun hostHotspotProbeDenialAndFailureAreInformationalAndRedactSsid() {
+        val denied = DiagnosticsLogPipeline.parseLine(
+            "11-30 09:00:01.050  1200  1201 I CarO-HostHotspot: 设备热点探测：第5路 /data/misc/wifi/SoftAp.conf：无权限，密码状态未知",
+            allProfiles,
+        )
+        assertFalse(denied.isAnomaly)
+
+        val reuse = DiagnosticsLogPipeline.parseLine(
+            "11-30 09:00:01.060  1200  1201 I CarO-HostHotspot: 设备热点探测：第1路 WifiManager 系统热点配置：有候选或状态，SSID=MyHomeAP，取得密码（14 字符）",
+            allProfiles,
+        )
+        assertFalse(reuse.isAnomaly)
+        assertFalse("MyHomeAP" in reuse.formatted(redact = true))
+        assertTrue("MyHomeAP" in reuse.formatted(redact = false))
+    }
+
+    @Test
     fun channelTabsDynamicallyIncludeFutureProtocolsLikeCarLink() {
         val tabs = DiagnosticsLogPipeline.channelTabs(allProfiles)
         assertEquals(listOf("all", "app", "hicar", "carplay", "carlink"), tabs.map { it.id })
