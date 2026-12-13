@@ -70,9 +70,13 @@ class ProjectionRegistryIsolationTest {
             goodProto,
             ProjectionBackendState(goodProto.id, phase = ProjectionPhase.PROJECTING),
         )
+        var stateFails = false
         val badState = object : FakeBackend(badStateProto) {
             override val state: ProjectionBackendState
-                get() = throw IllegalStateException("state boom")
+                get() {
+                    check(!stateFails) { "state boom" }
+                    return super.state
+                }
         }
         val badEnabled = object : FakeBackend(badEnabledProto) {
             override val enabled: Boolean
@@ -92,6 +96,7 @@ class ProjectionRegistryIsolationTest {
         coordinator.register(badEnabled)
         coordinator.register(badCreds)
         coordinator.register(badModes)
+        stateFails = true
 
         val refresher = ExtensionSnapshotRefresher()
         val failedIds = ArrayList<String>()
