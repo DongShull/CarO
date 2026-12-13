@@ -482,27 +482,32 @@ class WifiDirectGroupOwner(
                 try {
                     ch.close()
                 } catch (e: RuntimeException) {
-                    // 关不掉也无妨：进程退出时系统会清掉。
+                    log("关闭直连系统通道失败（${describe(e)}）")
                 }
             }
             thread.quitSafely()
+        }
+        val finishUnpin = Runnable {
+            log("恢复直连工作信道超时，关闭系统通道")
+            finish.run()
+        }
+        fun startUnpin() {
+            handler.postDelayed(finishUnpin, UNPIN_WAIT_MS)
+            unpin(m, ch) {
+                handler.removeCallbacks(finishUnpin)
+                handler.post(finish)
+            }
         }
         // 拆完组再把指定过的信道设回不限制（没指定过就直接收尾）。
         var removed = false
         val afterRemove = Runnable {
             if (removed) return@Runnable
             removed = true
-            if (pinned) {
-                handler.postDelayed(finish, UNPIN_WAIT_MS)
-                unpin(m, ch) { handler.post(finish) }
-            } else {
-                finish.run()
-            }
+            if (pinned) startUnpin() else finish.run()
         }
         if (!removeActiveGroup) {
             if (pinned) {
-                handler.postDelayed(finish, UNPIN_WAIT_MS)
-                unpin(m, ch) { handler.post(finish) }
+                startUnpin()
             } else {
                 finish.run()
             }
@@ -522,11 +527,13 @@ class WifiDirectGroupOwner(
                     }
 
                     override fun onFailure(reason: Int) {
+                        log("收尾拆组被系统拒绝（${reasonText(reason)}）")
                         handler.post(afterRemove)
                     }
                 },
             )
         } catch (e: RuntimeException) {
+            log("收尾拆组失败（${describe(e)}）")
             afterRemove.run()
         }
     }
