@@ -111,3 +111,35 @@
 | UI、app、core 未随附件提供的细项 | 附件 UI P2 引用子报告，app 标题写 19 条要点，core 写 18 组 P2。当前附件只有摘要和示例，仓库 r4 矩阵已列出能识别的条目 | 未修（明细缺失） | — | 无子报告、组名或符号，无法建立其余原项的逐一映射 |
 | 真机和截图闭环 | 布局、焦点、工况与截图须在运行界面核对 | 未修（验证待执行） | — | 本轮约束为只做源码及静态差异检查，集中构建和设备验证待后续 |
 | 批次并行及集中编译问题 | 本轮串行提交，检查 `git log`、`git diff --check`、源码调用和已删引用 | 已修（本轮交付流程） | 见本轮各代码提交 | 按要求保留集中构建，运行验证仍待安排 |
+
+## DiLink3 日志修复与集中验证
+
+本节叠加在静态复核链尖 `b1610f64`。以上 75 条为前四批的静态核实记录。本节的日志现象取自 2026-12-13 DiLink3 摘要。有线日志 1121 中，0.3.62 为 HIGH 1920×990@60、9,000 kbps，0.3.63 为 LOW 1280×660@30、4,000 kbps。
+
+| 问题 | 根因及生产调用链 | 修法 | 提交 | 验证方式及边界 |
+| --- | --- | --- | --- | --- |
+| 首页 Dock 编译失败 | `HomeScreen → CockpitControlDock` 的内层 Column 作用域屏蔽外层布局约束 | 在 `BoxWithConstraints` 中取实际宽度，供内层磁贴布局使用 | `ab5a7f68` | Debug Kotlin 编译与 lint |
+| CarPlay 认证后超时单测偶发失败 | 环回测试收到首条配对响应前已经用完 250ms 测试时限 | 预生成客户端密钥，给握手留出 2s，认证成功后仍等待超过该门限 | `9fce4644` | `AirPlayTimeoutsTest` 全量执行 |
+| P0 长期锁 LOW | `DeviceProfile.ensureDecodeBenchmark → DecodeBenchmark.run → DeviceProfilePolicy.classify`。无结果曾被当作 LOW，缺少基准时也强制保守档 | 15 秒超时并丢弃迟到结果，按历史实测或硬件能力估档。测量值按指纹和时间校验，空结果与 LOW 不进入持久基准缓存。设置入口重测成功后即时发布 | `3cb80e1d` | 判档、校准保留、缓存时效单测。DiLink3 的实际测量值与帧率待运行确认 |
+| 无线投屏中插 USB 无法切有线 | `MainActivity → ConnectionController.checkPlug` 确认接入后曾拒绝切换无线会话 | 实际插线走 `WirelessController.handoffToWired → maybeFinish → ConnectionController.onUsbAttached`。重枚举沿用拔插闸门，清除已有手动停止需确认实际插线，调度前复查同一 USB 设备仍存在 | `6ffef66c` | 闸门单测。HiCar 真机拔插、重枚举和权限流程待验证。Apple/扩展协议的交接仍使用既有路径 |
+| 有线 Surface 反复重建 | `ProjectionView → VideoDecoder.setSurface`。有线设置也禁用了占位输出，视图销毁会立即拆解码器。焦点恢复可重复设置已隐藏的系统栏 | 有线启用占位输出和热换。热换失败先撤销无效输出，合并重建并在新 Surface 稳定 150ms 后请求关键帧，解码器沿用既有卡死恢复。焦点恢复时按栏可见性处理 | `f403d914`、`cf22c8ff` | 恢复回调代次、解码与重放策略单测。新热换路径需真车验证，90px 导航栏和昼夜变更与具体销毁事件的对应关系需要运行时追踪 |
+| 通话 AGC 读回无效 | `MicCapture → CallMicGain → PCM` 已有软件补偿，旧日志只说硬件未启用，过峰时会硬削波形 | 读回后记录实际 AGC 路径，复用现有软件算法。软件 RMS 目标 -20dBFS，无 AEC 时增益封顶 1.6×，瞬态整块衰减到 -3dBFS | `79b561ec` | 增益曲线、瞬态波形比例、两极限幅单测 |
+| 虚拟 Modem 建流失败信息不足 | `VirtualModemSession → ReceiverSession`。绑定、请求、响应与两路音频状态缺少统一记录 | 记录 256/512 通道、阶段、响应码及绑定与协商超时原因。关超时通道，等待手机新 OPTIONS 重新建流。分类进入 `DiagnosticsReporter` 摘要 | `1ee32ca7` | DMSDP 建流与超时分类单测。HFP 等待超时后按原策略放行，手机是否重发与本次通话能否恢复待真车验证 |
+| 普通延迟统计被标异常 | `AudioOutput → DiagnosticsLogPipeline`。周期统计带累计欠载，文本分类每次重复标异常 | 保留周期 I 级统计。新增丢弃达到 40ms 或新增欠载达到 1 次发 W，放空与播放器失败仍发 W | `e303d241` | 诊断分类单测覆盖历史累计值和 W 级日志 |
+| Choreographer Slow dispatch | `HardwareInfoCard.produceState → readHardware` 的五秒采样本来就在 IO。旧实现仍在 Compose 或主线程格式化部分读数并写采样失败日志 | 把本次采样的信道、运行时长格式化和异常日志放进 IO。主线程发布读数 | `c703e20a` | 源码复核主线程边界。13 次 Slow dispatch 的来源需要帧追踪，现有日志摘要无法归因给车机信息卡 |
+| 扩展快照隔离单测在注册时退出 | `ProjectionCoordinator.register` 现在会先验证状态，测试在夹具注册前就抛异常 | 测试夹具注册成功后再启用故障，继续验证生产刷新器隔离故障后端 | `048052b9` | `ProjectionRegistryIsolationTest` |
+| HiSight API 23 签名检查失败 | 待应答记录的 Kotlin 数据类生成 `Long.hashCode(long)`，该静态方法需要 API 24 | 用普通私有类保存应答类别和截止时间，调用方只使用字段 | `9050a417` | `:core:hisight:animalsnifferMain` 与 HiSight 单测 |
+
+
+### 未完成项
+
+- DiLink3 真机拔插、Surface 热换、AGC 听感、通话关键阶段和 60fps 上屏验证待执行。没有提供带栈或线程时间线的原始 trace，无法把 13 次 Slow dispatch 或 20 次 Surface 丢失逐次对应到导航栏、焦点或昼夜事件。
+- 本批插线接管覆盖 HiCar。有线 CarPlay 与其他扩展协议仍遵循各自现有的互斥策略。
+- 四批静态矩阵仍保留全仓异常、授权回调及附件未提供细目等未闭环项。真机和截图由后续批次验收。
+
+### 最终集中验证结果
+
+- 代码链尖 `9050a417`，以 `b1610f64` 为本批起点。最终 Gradle 调用成功。全量 JVM 与 Android Debug 单测实际执行，1,819/1,819 通过，0 跳过。包含 CarPlay、桌面工具及蓝牙探针两种 Debug 风味。
+- Android CI 对应的 Debug lint（app、platform、CarPlay）合计 0 error，现有 baseline 保留。7 个 core 模块的 AnimalSniffer API 23 签名检查全部通过。
+- `assembleDebug` 成功。启用 CarPlay 的 `app/build/outputs/apk/debug/app-debug.apk` 为 23,238,513 字节（22.16 MiB），使用仓库默认调试版本元数据 0.3.0/300。
+- 矩阵 86 行（前四批 75 行，本批 11 行），118 个去重提交引用均可从本批历史到达。本地分支完成交付，未推送、未合并、未发版。
