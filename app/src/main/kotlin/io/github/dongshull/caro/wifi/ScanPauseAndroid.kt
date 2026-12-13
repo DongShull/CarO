@@ -7,6 +7,7 @@ import io.github.dongshull.caro.platform.log.Log
 /** 「连接时暂停车机 WiFi 扫描」的开关和待恢复记号（单独一个 SharedPreferences 文件）。 */
 class ScanPausePreferences(context: Context) : PendingJournal {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    internal val preferenceStore get() = prefs
 
     /** 设置开关，默认关。 */
     var enabled: Boolean

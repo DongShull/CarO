@@ -23,7 +23,7 @@ internal fun ScanPauseSetting() {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
     val prefs = remember(context) { ScanPausePreferences(context) }
-    var enabled by remember { mutableStateOf(prefs.enabled) }
+    val enabled = observePreference(prefs.preferenceStore) { prefs.enabled }
     var confirming by remember { mutableStateOf(false) }
     val status by app.scanPause.status.collectAsStateWithLifecycle()
     val note = when (status.phase) {
@@ -56,7 +56,6 @@ internal fun ScanPauseSetting() {
         if (it) {
             confirming = true
         } else {
-            enabled = false
             prefs.enabled = false
             app.scanPause.settingChanged(false)
         }
@@ -68,7 +67,6 @@ internal fun ScanPauseSetting() {
             onCancel = { confirming = false },
             onConfirm = {
                 confirming = false
-                enabled = true
                 prefs.enabled = true
                 app.scanPause.check()
             },
