@@ -39,6 +39,7 @@ import io.github.dongshull.caro.wireless.LePairingNames
 import io.github.dongshull.caro.wireless.WirelessPermissions
 import io.github.dongshull.caro.wifi.CarHotspotAuto
 import io.github.dongshull.caro.wifi.CarHotspotAutoPreferences
+import io.github.dongshull.caro.wifi.HostHotspotPolicy
 import io.github.dongshull.caro.wifi.HostHotspotProvisioner
 import io.github.dongshull.caro.wifi.ScanPause
 import io.github.dongshull.caro.wifi.createCarHotspotAuto
@@ -301,12 +302,7 @@ class CaroApp : Application() {
             allowAutoOpen = allowAutoOpen,
             manualFallback = wirelessPrefs.carHotspotSettings(),
         )
-        return when (result) {
-            is io.github.dongshull.caro.platform.wifi.CarHotspotPreparation.Ready ->
-                "就绪(已开启=${result.alreadyOn},自动写入=${result.strictOpen})"
-            is io.github.dongshull.caro.platform.wifi.CarHotspotPreparation.Blocked ->
-                "未就绪(${result.reason})"
-        }
+        return HostHotspotPolicy.formatPreparationSummary(result)
     }
 
     private fun logStartupSnapshot(identityLoaded: Boolean, registry: ProjectionRegistry) {

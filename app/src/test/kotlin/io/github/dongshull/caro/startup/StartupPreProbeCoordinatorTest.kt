@@ -1,5 +1,13 @@
 package io.github.dongshull.caro.startup
 
+import io.github.dongshull.caro.connection.BluetoothProbeSnapshot
+import io.github.dongshull.caro.connection.BluetoothProbeStatus
+import io.github.dongshull.caro.connection.BluetoothTrustTier
+import io.github.dongshull.caro.diagnostics.DiagnosticsLogPipeline
+import io.github.dongshull.caro.platform.wifi.CarHotspotPreparation
+import io.github.dongshull.caro.platform.wifi.CarHotspotSettings
+import io.github.dongshull.caro.platform.wifi.WifiBand
+import io.github.dongshull.caro.wifi.HostHotspotPolicy
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -91,5 +99,49 @@ class StartupPreProbeCoordinatorTest {
         gate.countDown()
         assertTrue(coordinator.awaitInFlight(2_000L))
         assertEquals(1, runs.get())
+    }
+
+    @Test
+    fun completionSummaryCarriesFullValuesAndRedactsCleanlyInPipeline() {
+        val logs = mutableListOf<String>()
+        val coordinator = StartupPreProbeCoordinator(
+            totalTimeoutMillis = 2_000L,
+            log = { synchronized(logs) { logs += it } },
+        )
+        val btSnap = BluetoothProbeSnapshot(
+            address = "8C:11:22:33:44:55",
+            status = BluetoothProbeStatus.VERIFIED,
+            score = 100,
+            topTier = BluetoothTrustTier.T0,
+        )
+        val hotspotPrep = CarHotspotPreparation.Ready(
+            settings = CarHotspotSettings("东叔 CarO 5G", "Key With Space!", WifiBand.GHZ_5),
+            alreadyOn = true,
+            strictOpen = false,
+        )
+        coordinator.ensureStarted(
+            trigger = "首帧就绪",
+            probeBluetooth = { btSnap.formatPreProbeSummary() },
+            probeHotspot = { HostHotspotPolicy.formatPreparationSummary(hotspotPrep) },
+        )
+        assertTrue(coordinator.awaitInFlight(2_000L))
+        val doneLine = synchronized(logs) { logs.first { "启动预探测全部完成" in it } }
+        val parsed = DiagnosticsLogPipeline.parseLine(
+            "12-14 00:40:00.000  1200  1201 I CarO-Diag: 决策记录：$doneLine",
+            emptyList(),
+        )
+
+        val raw = parsed.formatted(redact = false)
+        assertTrue("8C:11:22:33:44:55" in raw)
+        assertTrue("东叔 CarO 5G" in raw)
+        assertTrue("Key With Space!" in raw)
+
+        val redacted = parsed.formatted(redact = true)
+        assertFalse("8C:11:22:33:44:55" in redacted)
+        assertFalse("东叔 CarO 5G" in redacted)
+        assertFalse("Key With Space!" in redacted)
+        assertTrue("8C:**:**:**:44:55" in redacted)
+        assertTrue("""SSID="<已脱敏>"""" in redacted)
+        assertTrue("""密码="<已脱敏>"""" in redacted)
     }
 }

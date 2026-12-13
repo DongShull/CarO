@@ -7,7 +7,15 @@ import io.github.dongshull.caro.platform.wifi.WifiBand
 /** 同一套配置解释与校验供应用侧和已授权的 shell 小程序调用。 */
 @Suppress("DEPRECATION")
 internal object SystemHotspotConfig {
-    class Saved(val ssid: String?, val passphrase: String?, val secured: Boolean?, val band: WifiBand?)
+    class Saved(
+        val ssid: String?,
+        val passphrase: String?,
+        val secured: Boolean?,
+        val band: WifiBand?,
+        val securityType: String? = null,
+        val bssid: String? = null,
+        val channel: Int? = null,
+    )
 
     fun read(manager: Any): Saved? {
         val api = reader(manager)
@@ -33,13 +41,27 @@ internal object SystemHotspotConfig {
     private fun parseConfig(config: Any): Saved? {
         if (config is WifiConfiguration) {
             val band = optional { config.javaClass.getField("apBand").getInt(config) }
+            val channel = optional { config.javaClass.getField("apChannel").getInt(config) }?.takeIf { it > 0 }
             val ssid = config.SSID?.removeSurrounding("\"")?.takeIf { it.isNotEmpty() }
             val passphrase = config.preSharedKey?.removeSurrounding("\"")?.takeIf { it.isNotEmpty() }
             val secured = !config.allowedKeyManagement.get(WifiConfiguration.KeyMgmt.NONE)
             if (ssid.isNullOrBlank() && passphrase.isNullOrBlank() && !secured) return null
+            val securityType = when {
+                config.allowedKeyManagement.get(WifiConfiguration.KeyMgmt.NONE) -> "OPEN"
+                config.allowedKeyManagement.get(WifiConfiguration.KeyMgmt.WPA2_PSK) -> "WPA2_PSK"
+                config.allowedKeyManagement.get(WifiConfiguration.KeyMgmt.WPA_PSK) -> "WPA_PSK"
+                secured -> "WPA_PSK"
+                else -> "OPEN"
+            }
+            val bssid = config.BSSID?.trim()?.takeIf { it.isNotEmpty() }
             return Saved(
-                ssid, passphrase, secured,
-                when (band) { 0 -> WifiBand.GHZ_2; 1 -> WifiBand.GHZ_5; else -> null },
+                ssid = ssid,
+                passphrase = passphrase,
+                secured = secured,
+                band = when (band) { 0 -> WifiBand.GHZ_2; 1 -> WifiBand.GHZ_5; else -> null },
+                securityType = securityType,
+                bssid = bssid,
+                channel = channel,
             )
         }
         val ssid = (optional {
@@ -51,8 +73,27 @@ internal object SystemHotspotConfig {
         val secured = security?.let { it != 0 }
         if (ssid.isNullOrBlank() && password.isNullOrBlank() && secured != true) return null
         val mask = optional { config.javaClass.getMethod("getBand").invoke(config) as? Int }
-        return Saved(ssid, password, secured,
-            when (mask) { 1 -> WifiBand.GHZ_2; 2 -> WifiBand.GHZ_5; else -> null })
+        val securityType = when (security) {
+            0 -> "OPEN"
+            1 -> "WPA2_PSK"
+            2 -> "WPA3_SAE_TRANSITION"
+            3 -> "WPA3_SAE"
+            4 -> "WPA3_OWE_TRANSITION"
+            5 -> "WPA3_OWE"
+            null -> null
+            else -> "TYPE_$security"
+        }
+        val bssid = optional { config.javaClass.getMethod("getBssid").invoke(config)?.toString() }?.trim()?.takeIf { it.isNotEmpty() }
+        val channel = optional { config.javaClass.getMethod("getChannel").invoke(config) as? Int }?.takeIf { it > 0 }
+        return Saved(
+            ssid = ssid,
+            passphrase = password,
+            secured = secured,
+            band = when (mask) { 1 -> WifiBand.GHZ_2; 2 -> WifiBand.GHZ_5; else -> null },
+            securityType = securityType,
+            bssid = bssid,
+            channel = channel,
+        )
     }
 
     fun active(manager: Any): Boolean? {

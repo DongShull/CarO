@@ -19,14 +19,16 @@ internal class HostHotspotAdb(private val app: Context) {
             readings += parse(client.shell(helper(DeviceAdbReadMain.CMD_SOFTAP)), route = 5, source = "ADB IWifiManager/SoftAp")
             val wifi = client.shell("dumpsys -t 1 wifi | grep -Ei 'SoftApManager|mApState|SoftApConfiguration|mWifiApState' | head -n 16")
             val tether = client.shell("dumpsys -t 1 tethering | grep -Ei 'wlan|ap0|softap' | head -n 16")
-            val active = (wifi + "\n" + tether).lineSequence().any {
-                Regex("""\b(?:ap0|wlan\d+|softap\d*)\b.*\bTetheredState\b""", RegexOption.IGNORE_CASE).containsMatchIn(it)
-            }
+            val tetherRegex = Regex("""\b(ap0|wlan\d+|softap\d*)\b.*\bTetheredState\b""", RegexOption.IGNORE_CASE)
+            val matchedIface = (wifi + "\n" + tether).lineSequence()
+                .firstNotNullOfOrNull { tetherRegex.find(it)?.groupValues?.get(1) }
+            val active = matchedIface != null
             readings += HotspotReading(
                 5,
                 "ADB dumpsys wifi/tethering",
                 if (active) HotspotReadStatus.FOUND else HotspotReadStatus.EMPTY,
                 active = true.takeIf { active },
+                interfaceName = matchedIface,
                 detail = if (active) "共享网卡旁证" else "未取得可确认的共享网卡状态",
             )
             val cmdOut = client.shell("cmd wifi status | head -n 8")
@@ -113,9 +115,19 @@ internal class HostHotspotAdb(private val app: Context) {
         }
         return when (field(1)) {
             "SOFTAP" -> HotspotReading(
-                route, source, HotspotReadStatus.FOUND, decode(2), decode(3), field(4)?.toBooleanStrictOrNull(),
-                WifiBand.entries.firstOrNull { it.name == field(5) }, field(6)?.toBooleanStrictOrNull(),
-                trustedPassword = true, authoritativeState = true,
+                route = route,
+                source = source,
+                status = HotspotReadStatus.FOUND,
+                ssid = decode(2),
+                password = decode(3),
+                secured = field(4)?.toBooleanStrictOrNull(),
+                band = WifiBand.entries.firstOrNull { it.name == field(5) },
+                active = field(6)?.toBooleanStrictOrNull(),
+                trustedPassword = true,
+                authoritativeState = true,
+                securityType = field(7)?.takeUnless { it.isBlank() || it == "-" },
+                bssid = field(8)?.takeUnless { it.isBlank() || it == "-" },
+                channel = field(9)?.toIntOrNull()?.takeIf { it > 0 },
             )
             "SOFTAP_EMPTY" -> HotspotReading(route, source, HotspotReadStatus.EMPTY, active = field(2)?.toBooleanStrictOrNull(),
                 confirmsAbsent = field(2) == "false", authoritativeState = true, detail = "系统接口确认未保存配置")

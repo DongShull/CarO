@@ -10,6 +10,7 @@ import io.github.dongshull.caro.diagnostics.RetryCounter
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.wifi.CarHotspotPreparation
 import io.github.dongshull.caro.platform.wifi.CarHotspotSettings
+import io.github.dongshull.caro.platform.wifi.MacText
 import io.github.dongshull.caro.platform.wifi.WifiBand
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,8 +18,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.FileNotFoundException
 import java.lang.reflect.InvocationTargetException
 import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
+import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -150,11 +153,10 @@ internal class HostHotspotProvisioner(private val app: Context) {
         val result = when (decision) {
             is HostHotspotDecision.Reuse -> {
                 val why = if (decision.votes > 1) "多路一致" else "单路权威配置"
-                val secLabel = if (decision.openNetwork) "开放网络" else "已验证明文密码"
                 val isAlreadyCarO = decision.settings.networkName == HostHotspotPolicy.DEFAULT_SSID &&
                     decision.settings.passphrase == HostHotspotPolicy.DEFAULT_PASSWORD
                 notes += "决策=复用系统已有热点（状态=${decision.state.label}，$why，${decision.votes} 票，" +
-                    "SSID=${HostHotspotPolicy.displayName(decision.settings.networkName)}，$secLabel，" +
+                    "${HostHotspotPolicy.formatCredentials(decision.settings, openNetwork = decision.openNetwork)}，" +
                     "热点${if (decision.active) "已开启，直接沿用不重复开关" else "未开启"}" +
                     (if (isAlreadyCarO) "，已是 CarO 默认配置直接幂等复用" else "") + "）"
                 mutableUiNotice.value = HotspotProbeUiNotice(
@@ -179,7 +181,7 @@ internal class HostHotspotProvisioner(private val app: Context) {
                 if (fallback != null && !cancelled()) {
                     val active = readings.any { it.active == true }
                     notes += "决策=不覆盖系统配置（状态=${decision.state.label}，${decision.reason}）；" +
-                        "回退使用设置页手动填写配置（SSID=${HostHotspotPolicy.displayName(fallback.networkName)}）"
+                        "回退使用设置页手动填写配置（${HostHotspotPolicy.formatCredentials(fallback)}）"
                     CarHotspotPreparation.Ready(fallback, alreadyOn = active, strictOpen = false)
                 } else {
                     notes += "决策=不动系统配置，提示手动设置（状态=${decision.state.label}，理由=${decision.reason}）"
@@ -187,7 +189,7 @@ internal class HostHotspotProvisioner(private val app: Context) {
                 }
             }
             is HostHotspotDecision.Configure -> {
-                notes += "决策=确证无配置且无 AP 运行，尝试自动设置 CarO（默认密码不打印）"
+                notes += "决策=确证无配置且无 AP 运行，尝试自动设置热点（目标 ${HostHotspotPolicy.formatCredentials(decision.settings)}）"
                 val nowMs = SystemClock.elapsedRealtime()
                 val writeGate = writeRetryCounter.canAttempt(nowMs)
                 val blocked = when {
@@ -230,7 +232,7 @@ internal class HostHotspotProvisioner(private val app: Context) {
                         if (adbOk && verified != null && !cancelled()) {
                             autoConfigured = true
                             val cleared = writeRetryCounter.onSuccess()
-                            notes += "自动设置回读校验通过：SSID=CarO，已设置默认密码" +
+                            notes += "自动设置回读校验通过：${HostHotspotPolicy.formatCredentials(verified.settings)}" +
                                 (if (cleared > 0) "（历史写入失败计数 $cleared 已清零）" else "")
                             mutableUiNotice.value = HotspotProbeUiNotice(
                                 state = HostHotspotState.REUSABLE,
@@ -244,7 +246,7 @@ internal class HostHotspotProvisioner(private val app: Context) {
                                 nowMillis = SystemClock.elapsedRealtime(),
                                 retryable = true,
                             )
-                            notes += "自动设置回读校验失败，绝不假装成功；${describeRetry(retryDecision)}"
+                            notes += "自动设置回读校验失败（目标 ${HostHotspotPolicy.formatCredentials(decision.settings)}），绝不假装成功；${describeRetry(retryDecision)}"
                             val manualMsg = "系统热点写入未通过回读验证，请到系统设置手动配置并开启热点（或在此手动填写）"
                             mutableUiNotice.value = HotspotProbeUiNotice(HostHotspotState.UNKNOWN_OR_CONFLICT, manualMsg, warn = true)
                             CarHotspotPreparation.Blocked(manualMsg)
@@ -334,8 +336,17 @@ internal class HostHotspotProvisioner(private val app: Context) {
                 )
             } else {
                 HotspotReading(
-                    1, "WifiManager.getWifiApConfiguration", HotspotReadStatus.FOUND,
-                    saved.ssid, saved.passphrase, saved.secured, saved.band, trustedPassword = true,
+                    route = 1,
+                    source = "WifiManager.getWifiApConfiguration",
+                    status = HotspotReadStatus.FOUND,
+                    ssid = saved.ssid,
+                    password = saved.passphrase,
+                    secured = saved.secured,
+                    band = saved.band,
+                    trustedPassword = true,
+                    securityType = saved.securityType,
+                    bssid = saved.bssid,
+                    channel = saved.channel,
                 )
             }
         })
@@ -354,11 +365,14 @@ internal class HostHotspotProvisioner(private val app: Context) {
             val manager = app.getSystemService(ConnectivityManager::class.java)
                 ?: return@readRouteBounded unsupported(2, "ConnectivityManager 共享接口")
             val values = manager.javaClass.getMethod("getTetheredIfaces").invoke(manager) as? Array<*>
-            val ap = values.orEmpty().filterIsInstance<String>().any(::looksLikeAp)
+            val apIfaces = values.orEmpty().filterIsInstance<String>().filter(::looksLikeAp)
+            val ap = apIfaces.isNotEmpty()
             HotspotReading(
-                2, "ConnectivityManager 共享接口",
-                if (ap) HotspotReadStatus.FOUND else HotspotReadStatus.EMPTY,
+                route = 2,
+                source = "ConnectivityManager 共享接口",
+                status = if (ap) HotspotReadStatus.FOUND else HotspotReadStatus.EMPTY,
                 active = true.takeIf { ap },
+                interfaceName = apIfaces.firstOrNull(),
                 detail = "共享接口状态旁证",
             )
         })
@@ -379,8 +393,17 @@ internal class HostHotspotProvisioner(private val app: Context) {
                 )
             } else {
                 HotspotReading(
-                    4, "SoftApConfiguration(Android 11+)", HotspotReadStatus.FOUND,
-                    saved.ssid, saved.passphrase, saved.secured, saved.band, trustedPassword = true,
+                    route = 4,
+                    source = "SoftApConfiguration(Android 11+)",
+                    status = HotspotReadStatus.FOUND,
+                    ssid = saved.ssid,
+                    password = saved.passphrase,
+                    secured = saved.secured,
+                    band = saved.band,
+                    trustedPassword = true,
+                    securityType = saved.securityType,
+                    bssid = saved.bssid,
+                    channel = saved.channel,
                 )
             }
         })
@@ -409,9 +432,22 @@ internal class HostHotspotProvisioner(private val app: Context) {
                     iface.inetAddresses.toList().any { it is Inet4Address && it.isSiteLocalAddress }
             }
             if (matched != null) {
+                val addrs = matched.inetAddresses.toList()
+                val ipv4 = addrs.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress
+                val hwMac = runCatching { MacText.of(matched.hardwareAddress) }.getOrNull()
+                val linkLocalMac = addrs.firstNotNullOfOrNull { addr ->
+                    (addr as? Inet6Address)?.address?.let(MacText::fromLinkLocal)
+                }
+                val bssid = (hwMac ?: linkLocalMac)?.uppercase(Locale.ROOT)
                 HotspotReading(
-                    7, "AP 网卡与 IPv4", HotspotReadStatus.FOUND,
-                    active = true, detail = "活跃接口=${matched.name}",
+                    route = 7,
+                    source = "AP 网卡与 IPv4",
+                    status = HotspotReadStatus.FOUND,
+                    active = true,
+                    bssid = bssid,
+                    ipAddress = ipv4,
+                    interfaceName = matched.name,
+                    detail = "活跃 AP 网卡运行态旁证",
                 )
             } else {
                 HotspotReading(
@@ -536,12 +572,8 @@ internal class HostHotspotProvisioner(private val app: Context) {
         return if (apIfaceUp) true else null
     }
 
-    private fun describePreparation(preparation: CarHotspotPreparation): String = when (preparation) {
-        is CarHotspotPreparation.Ready ->
-            "就绪（SSID=${HostHotspotPolicy.displayName(preparation.settings.networkName)}，频段=${preparation.settings.band.label}，" +
-                "已开启=${preparation.alreadyOn}，严格开启=${preparation.strictOpen}）"
-        is CarHotspotPreparation.Blocked -> "中止（${preparation.reason}）"
-    }
+    private fun describePreparation(preparation: CarHotspotPreparation): String =
+        HostHotspotPolicy.formatPreparationSummary(preparation)
 
     private fun describeRetry(decision: RetryCounter.Decision): String = when (decision) {
         is RetryCounter.Decision.Retry -> decision.describe()
@@ -572,7 +604,7 @@ internal class HostHotspotProvisioner(private val app: Context) {
     private fun summarize(readings: List<HotspotReading>, state: HostHotspotState): String {
         val candidates = readings.filter { it.ssid?.let(HostHotspotPolicy::validSsid) == true }.groupBy { it.ssid.orEmpty() }
         val votes = candidates.entries.joinToString("；") { (ssid, group) ->
-            "${HostHotspotPolicy.displayName(ssid)} ${group.map { it.route }.distinct().size} 票" +
+            "SSID=${HostHotspotPolicy.formatLogValue(ssid)} ${group.map { it.route }.distinct().size} 票" +
                 "［${group.joinToString("、") { "第${it.route}路 ${it.source}" }}］"
         }
         val excluded = readings.filter { it.ssid?.let { name -> !HostHotspotPolicy.validSsid(name) } == true }

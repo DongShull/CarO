@@ -1,5 +1,7 @@
 package io.github.dongshull.caro.wifi
 
+import io.github.dongshull.caro.diagnostics.DiagnosticsLogPipeline
+import io.github.dongshull.caro.platform.wifi.CarHotspotPreparation
 import io.github.dongshull.caro.platform.wifi.CarHotspotSettings
 import io.github.dongshull.caro.platform.wifi.WifiBand
 
@@ -28,7 +30,7 @@ internal enum class HostHotspotState(val label: String) {
     UNKNOWN_OR_CONFLICT("证据冲突或无权限（状态未知）"),
 }
 
-/** 密码只在内存里用于验证与连接；诊断只能访问 [describe]。 */
+/** 热点探测单路读数；[describe] 按结构化字段输出完整探测值，由诊断日志脱敏管线按开关控制显示或遮掩。 */
 internal class HotspotReading(
     val route: Int,
     val source: String,
@@ -42,21 +44,35 @@ internal class HotspotReading(
     val trustedPassword: Boolean = false,
     val authoritativeState: Boolean = false,
     val detail: String? = null,
+    val securityType: String? = null,
+    val bssid: String? = null,
+    val ipAddress: String? = null,
+    val interfaceName: String? = null,
+    val channel: Int? = null,
+    val frequencyMhz: Int? = null,
 ) {
     fun describe(): String = buildString {
         append(status.label)
-        ssid?.let { append("，SSID=").append(HostHotspotPolicy.displayName(it)) }
+        ssid?.let { append("，SSID=").append(HostHotspotPolicy.formatLogValue(it)) }
         append("，")
         append(
             when {
-                password != null -> "取得密码（${password.length} 字符）"
-                secured == true -> "已设密码，未取得明文"
+                !password.isNullOrEmpty() -> "密码=${HostHotspotPolicy.formatLogValue(password)}"
+                password != null && secured == false -> "开放网络（无密码）"
+                password != null -> "密码为空"
+                secured == true -> "已设密码（未取得明文）"
                 secured == false -> "开放网络（无密码）"
                 else -> "密码状态未知"
             },
         )
+        securityType?.takeIf { it.isNotBlank() }?.let { append("，安全类型=").append(it) }
         active?.let { append(if (it) "，热点开启或正在开启" else "，热点已关闭") }
-        band?.let { append("，").append(it.label) }
+        band?.let { append("，频段=").append(it.label) }
+        frequencyMhz?.takeIf { it > 0 }?.let { append("，频率=").append(it).append("MHz") }
+        channel?.takeIf { it > 0 }?.let { append("，信道=").append(it) }
+        bssid?.takeIf { it.isNotBlank() }?.let { append("，BSSID=").append(it) }
+        ipAddress?.takeIf { it.isNotBlank() }?.let { append("，IP=").append(it) }
+        interfaceName?.takeIf { it.isNotBlank() }?.let { append("，接口=").append(it) }
         detail?.let { append("，").append(it) }
     }
 
@@ -101,6 +117,27 @@ internal object HostHotspotPolicy {
 
     fun displayName(text: String): String = text.filterNot { Character.isISOControl(it) }.take(32)
         .ifBlank { "〈无效名称〉" }
+
+    /** 用于探测日志的结构化加引号值（自动转义引号/反斜杠/换行），确保脱敏开时整段遮掩、关时完整可见。 */
+    fun formatLogValue(text: String): String = DiagnosticsLogPipeline.quoteFieldValue(text)
+
+    /** 热点凭据日志摘要（原始版保留完整 SSID 与密码，脱敏开时由脱敏管线整段遮掩）。 */
+    fun formatCredentials(settings: CarHotspotSettings, openNetwork: Boolean = settings.passphrase.isEmpty()): String {
+        val ssidPart = "SSID=${formatLogValue(settings.networkName)}"
+        val passPart = if (openNetwork || settings.passphrase.isEmpty()) {
+            "开放网络（无密码）"
+        } else {
+            "密码=${formatLogValue(settings.passphrase)}"
+        }
+        return "$ssidPart，$passPart，频段=${settings.band.label}"
+    }
+
+    /** 热点准备/预探测汇总日志文案（与脱敏管线结构化字段对齐）。 */
+    fun formatPreparationSummary(preparation: CarHotspotPreparation): String = when (preparation) {
+        is CarHotspotPreparation.Ready ->
+            "就绪（${formatCredentials(preparation.settings)}，已开启=${preparation.alreadyOn}，严格开启=${preparation.strictOpen}）"
+        is CarHotspotPreparation.Blocked -> "中止（${preparation.reason}）"
+    }
 
     fun decide(readings: List<HotspotReading>, preferredBand: WifiBand): HostHotspotDecision {
         val observations = readings.filter { it.status == HotspotReadStatus.FOUND }
@@ -181,7 +218,7 @@ internal object HostHotspotPolicy {
                 )
             }
             return HostHotspotDecision.Blocked(
-                reason = "已发现系统热点「${displayName(name)}」，但无法读取明文密码；不覆盖原配置，请到系统设置查看或手动填写热点名和密码",
+                reason = "已发现系统热点（SSID=${formatLogValue(name)}），但无法读取明文密码；不覆盖原配置，请到系统设置查看或手动填写热点名和密码",
                 state = HostHotspotState.EXISTING_UNREADABLE_PASSWORD,
                 allowManualFallback = true,
             )

@@ -1,5 +1,7 @@
 package io.github.dongshull.caro.wifi
 
+import io.github.dongshull.caro.diagnostics.DiagnosticsLogPipeline
+import io.github.dongshull.caro.platform.wifi.CarHotspotPreparation
 import io.github.dongshull.caro.platform.wifi.CarHotspotSettings
 import io.github.dongshull.caro.platform.wifi.WifiBand
 import kotlin.test.Test
@@ -208,11 +210,77 @@ class HostHotspotPolicyTest {
     }
 
     @Test
-    fun readingDescriptionNeverLeaksPlaintextPassword() {
-        val reading = found(5, "CarO", HostHotspotPolicy.DEFAULT_PASSWORD, secured = true, band = WifiBand.GHZ_5, active = true)
-        val text = reading.toString()
-        assertFalse(HostHotspotPolicy.DEFAULT_PASSWORD in text, "诊断文本绝不能包含明文密码")
-        assertTrue("SSID=CarO" in text)
-        assertTrue("取得密码（${HostHotspotPolicy.DEFAULT_PASSWORD.length} 字符）" in text)
+    fun readingDescriptionIncludesFullFieldsAndRedactsCleanlyThroughPipeline() {
+        val rawSsid = """车机 热点 "5G" 客厅"""
+        val rawPass = """pass word "1" \2, !@#"""
+        val reading = HotspotReading(
+            route = 5,
+            source = "ADB IWifiManager/SoftAp",
+            status = HotspotReadStatus.FOUND,
+            ssid = rawSsid,
+            password = rawPass,
+            secured = true,
+            band = WifiBand.GHZ_5,
+            active = true,
+            securityType = "WPA2_PSK",
+            bssid = "AA:BB:CC:DD:EE:FF",
+            ipAddress = "192.168.43.1",
+            interfaceName = "ap0",
+            channel = 149,
+            frequencyMhz = 5745,
+        )
+        val raw = reading.toString()
+        assertTrue("""SSID="车机 热点 \"5G\" 客厅"""" in raw)
+        assertTrue("""密码="pass word \"1\" \\2, !@#"""" in raw)
+        assertTrue("安全类型=WPA2_PSK" in raw)
+        assertTrue("频段=5 GHz" in raw)
+        assertTrue("频率=5745MHz" in raw)
+        assertTrue("信道=149" in raw)
+        assertTrue("BSSID=AA:BB:CC:DD:EE:FF" in raw)
+        assertTrue("IP=192.168.43.1" in raw)
+        assertTrue("接口=ap0" in raw)
+
+        val redacted = DiagnosticsLogPipeline.redactSensitive(raw)
+        assertFalse("车机 热点" in redacted)
+        assertFalse("客厅" in redacted)
+        assertFalse("pass word" in redacted)
+        assertFalse("!@#" in redacted)
+        assertFalse("AA:BB:CC:DD:EE:FF" in redacted)
+        assertFalse("192.168.43.1" in redacted)
+        assertTrue("""SSID="<已脱敏>"""" in redacted)
+        assertTrue("""密码="<已脱敏>"""" in redacted)
+        assertTrue("BSSID=AA:**:**:**:EE:FF" in redacted)
+        assertTrue("IP=192.168.*.*" in redacted)
+        assertTrue("安全类型=WPA2_PSK" in redacted)
+        assertTrue("接口=ap0" in redacted)
+    }
+
+    @Test
+    fun readingBoundaryStatesAndPreparationSummaryRedactCleanly() {
+        val unreadable = HotspotReading(1, "WifiManager", HotspotReadStatus.FOUND, ssid = "My Home AP", secured = true)
+        assertTrue("已设密码（未取得明文）" in unreadable.toString())
+        val redactedUnreadable = DiagnosticsLogPipeline.redactSensitive(unreadable.toString())
+        assertFalse("My Home AP" in redactedUnreadable)
+        assertTrue("已设密码（未取得明文）" in redactedUnreadable)
+
+        val openReading = HotspotReading(4, "SoftAp", HotspotReadStatus.FOUND, ssid = "Open AP", secured = false)
+        assertTrue("开放网络（无密码）" in openReading.toString())
+        assertFalse("Open AP" in DiagnosticsLogPipeline.redactSensitive(openReading.toString()))
+
+        val readySummary = HostHotspotPolicy.formatPreparationSummary(
+            CarHotspotPreparation.Ready(CarHotspotSettings("CarO 5G", "CarO pass!@#", WifiBand.GHZ_5), alreadyOn = true),
+        )
+        assertTrue("CarO 5G" in readySummary)
+        assertTrue("CarO pass!@#" in readySummary)
+        val redactedSummary = DiagnosticsLogPipeline.redactSensitive(readySummary)
+        assertFalse("CarO 5G" in redactedSummary)
+        assertFalse("CarO pass!@#" in redactedSummary)
+        assertTrue("""SSID="<已脱敏>"""" in redactedSummary)
+        assertTrue("""密码="<已脱敏>"""" in redactedSummary)
+
+        val blockedDecision = assertIs<HostHotspotDecision.Blocked>(decide(found(3, "Owner Space AP")))
+        val blockedSummary = HostHotspotPolicy.formatPreparationSummary(CarHotspotPreparation.Blocked(blockedDecision.reason))
+        assertTrue("Owner Space AP" in blockedSummary)
+        assertFalse("Owner Space AP" in DiagnosticsLogPipeline.redactSensitive(blockedSummary))
     }
 }

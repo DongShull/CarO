@@ -62,7 +62,10 @@ public final class DeviceAdbReadMain {
         Boolean active = api.active(wifi);
         if (saved == null) return HEADER + "|SOFTAP_EMPTY|" + active;
         return HEADER + "|SOFTAP|" + encode(saved.getSsid()) + "|" + encode(saved.getPassphrase()) +
-            "|" + saved.getSecured() + "|" + (saved.getBand() == null ? "-" : saved.getBand().name()) + "|" + active;
+            "|" + saved.getSecured() + "|" + (saved.getBand() == null ? "-" : saved.getBand().name()) + "|" + active +
+            "|" + (saved.getSecurityType() == null ? "-" : saved.getSecurityType()) +
+            "|" + (saved.getBssid() == null ? "-" : saved.getBssid()) +
+            "|" + (saved.getChannel() == null ? "-" : saved.getChannel());
     }
 
     private static String encode(String value) {

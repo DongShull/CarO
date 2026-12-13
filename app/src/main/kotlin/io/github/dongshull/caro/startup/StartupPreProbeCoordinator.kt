@@ -118,8 +118,8 @@ internal class StartupPreProbeCoordinator(
                 ).joinToString("，")
                 log("启动预探测全部完成（来源=$trigger）：$parts，总耗时 ${totalElapsed} ms")
             } finally {
-                latch.countDown()
                 inFlightLatch.compareAndSet(latch, null)
+                latch.countDown()
             }
         }
         return true
