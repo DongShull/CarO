@@ -1,6 +1,9 @@
 package io.github.dongshull.caro.audio
 
 import android.content.Context
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import io.github.dongshull.caro.core.dmsdp.audio.AudioBus
 import io.github.dongshull.caro.core.dmsdp.audio.AudioCodec
@@ -121,7 +124,68 @@ internal class AudioOutput(
 
     /** 手机当前通话状态；挂断后关掉通话/铃声播放器并忽略延迟残留包，防止车机持续被当成通话中静音。 */
     private var callPhase = PhoneCallPhase.IDLE
+    private var lastHangupAt = Long.MIN_VALUE / 2
     private var droppedCallPackets = 0L
+    private val audioManager = app.getSystemService(AudioManager::class.java)
+    private val callHandler = Handler(Looper.getMainLooper())
+    private var inferredCallUntil = 0L
+    private var callTimeoutScheduled = false
+    private var previousAudioMode: Int? = null
+    private val callTimeout = object : Runnable {
+        override fun run(): Unit = synchronized(lock) {
+            val remaining = inferredCallUntil - SystemClock.elapsedRealtime()
+            if (remaining > 0) {
+                callHandler.postDelayed(this, remaining)
+            } else {
+                callTimeoutScheduled = false
+                updateCommunicationMode(callPhase == PhoneCallPhase.ACTIVE)
+            }
+        }
+    }
+
+    // 由播放器锁串行化。仅恢复本会话实际切换过的系统模式。
+    private fun updateCommunicationMode(active: Boolean) {
+        val manager = audioManager ?: return
+        if (active && previousAudioMode != null) return
+        val restore = previousAudioMode
+        if (!active && restore == null) return
+        try {
+            val current = manager.mode
+            if (active && current == AudioManager.MODE_IN_COMMUNICATION) return
+            if (!active && current != AudioManager.MODE_IN_COMMUNICATION) {
+                previousAudioMode = null
+                return
+            }
+            val requested = if (active) AudioManager.MODE_IN_COMMUNICATION else checkNotNull(restore)
+            if (active) previousAudioMode = current
+            manager.mode = requested
+            val actual = manager.mode
+            if (!active) previousAudioMode = null
+            if (actual == requested) {
+                Log.i(TAG, "[$attemptId] 通话音频模式已确认：$current → $actual")
+            } else {
+                Log.w(TAG, "[$attemptId] 通话音频模式读回不符：请求 $requested，实际 $actual")
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "[$attemptId] 设置通话音频模式失败：${e.message}")
+        }
+    }
+
+    private fun observeCallAudio(now: Long) {
+        if (callPhase == PhoneCallPhase.ACTIVE) return
+        inferredCallUntil = now + CALL_AUDIO_TIMEOUT_MS
+        if (!callTimeoutScheduled) {
+            callTimeoutScheduled = true
+            updateCommunicationMode(true)
+            callHandler.postDelayed(callTimeout, CALL_AUDIO_TIMEOUT_MS)
+        }
+    }
+
+    private fun clearInferredCall() {
+        inferredCallUntil = 0L
+        callTimeoutScheduled = false
+        callHandler.removeCallbacks(callTimeout)
+    }
 
     /** 当前是否正在投屏视频画面（无线/有线视频就绪时置 true，让音乐改走中等厚度 [videoTuning] 保证音画同步）。 */
     @Volatile
@@ -261,9 +325,11 @@ internal class AudioOutput(
                 if (muted == 1L) Log.w(TAG, "[$attemptId] 载荷不像声音（多半还有一层没解开），静音不放；看分帧识别的日志和抓包")
                 return null to null
             }
-            // 挂断后手机还可能继续往通话/铃声那一路送数据：不再建播放器，免得车机一直当成在通话静音。
+            val now = SystemClock.elapsedRealtime()
+            // 挂断后的残留通话包短时拦截。没有通话状态上报的 VoIP 可以直接从通话包启动。
             if (callPhase == PhoneCallPhase.IDLE &&
-                (packet.route == AudioRoute.CALL || packet.route == AudioRoute.RINGTONE)
+                (packet.route == AudioRoute.RINGTONE ||
+                    (packet.route == AudioRoute.CALL && now - lastHangupAt < CALL_AUDIO_TIMEOUT_MS))
             ) {
                 droppedCallPackets++
                 if (droppedCallPackets == 1L) {
@@ -273,7 +339,6 @@ internal class AudioOutput(
             }
             val info = packet.stream
             val control = info.dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID)
-            val now = SystemClock.elapsedRealtime()
             if (control) {
                 lastControlAudioAt = now
             } else {
@@ -297,6 +362,7 @@ internal class AudioOutput(
                 }
                 return stale to null
             }
+            if (packet.route == AudioRoute.CALL) observeCallAudio(now)
             val expectedEncoding = encodingOf(packet.codec)
             var stream = matchFastStream(info.dataSessionId, packet.lane)
             if (stream != null) {
@@ -349,6 +415,8 @@ internal class AudioOutput(
         val all = synchronized(lock) {
             if (closed) return
             closed = true
+            clearInferredCall()
+            updateCommunicationMode(false)
             fastStream0 = null
             fastStream1 = null
             streams.values.toList().also { streams.clear() }
@@ -449,11 +517,20 @@ internal class AudioOutput(
     /** 挂断时关掉通话/铃声播放器，避免残留 voice communication 音轨导致车机一直处于通话静音状态。 */
     private fun handleCallPhase(phase: PhoneCallPhase?) {
         val stale = synchronized(lock) {
+            if (closed) return
+            val wasInCall = callPhase != PhoneCallPhase.IDLE || callTimeoutScheduled
             callPhase = phase ?: callPhase
+            if (phase == PhoneCallPhase.ACTIVE) {
+                clearInferredCall()
+                updateCommunicationMode(true)
+            }
             if (phase != PhoneCallPhase.IDLE) {
                 droppedCallPackets = 0L
                 return
             }
+            if (wasInCall) lastHangupAt = SystemClock.elapsedRealtime()
+            clearInferredCall()
+            updateCommunicationMode(false)
             val matched = streams.entries.filter {
                 it.value.key.route == AudioRoute.CALL || it.value.key.route == AudioRoute.RINGTONE
             }
@@ -574,6 +651,7 @@ internal class AudioOutput(
 
     companion object {
         private const val TAG = "CarO-Audio"
+        private const val CALL_AUDIO_TIMEOUT_MS = 2_000L
 
         /** 最近一次活跃媒体播放器的抗抖动健康汇总，供诊断报告页/导出摘要直接展示。 */
         @Volatile
