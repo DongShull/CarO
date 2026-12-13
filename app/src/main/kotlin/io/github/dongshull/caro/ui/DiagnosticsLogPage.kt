@@ -707,7 +707,8 @@ private fun TerminalActionChip(
     val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
-            .heightIn(min = if (scale.tier == ScreenTier.ULTRA_WIDE_SHORT) 32.dp else 36.dp)
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
             .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .pressScale(interaction, enabled = enabled, pressedScale = 0.96f)
             .clip(shape)

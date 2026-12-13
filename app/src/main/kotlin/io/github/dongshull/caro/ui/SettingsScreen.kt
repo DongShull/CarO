@@ -660,7 +660,7 @@ private fun SettingsSearchField(
         if (query.isNotEmpty()) {
             Box(
                 Modifier
-                    .size(scale.dp(30f, minDp = 24f))
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(Palette.Button)
                     .dpadFocusRing(CircleShape)

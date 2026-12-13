@@ -1216,14 +1216,14 @@ internal fun RowHeader(title: String, help: String?, modifier: Modifier = Modifi
     }
 }
 
-/** 标题旁低调小巧的「?」帮助按钮（视觉 20dp 圆点、点击区 34dp 不挤占行高）。 */
+/** 标题旁低调小巧的「?」帮助按钮（保留小图标，触控区 48dp）。 */
 @Composable
 private fun InlineHelpDot(shown: Boolean, onClick: () -> Unit) {
     val label = stringResource(R.string.row_help)
     val state = stringResource(if (shown) R.string.row_help_shown else R.string.row_help_hidden)
     Box(
         Modifier
-            .size(32.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .dpadFocusRing(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
@@ -1310,12 +1310,7 @@ internal fun Segmented(
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "segment_slide",
     )
-    val segHeight = when (scale.tier) {
-        ScreenTier.ULTRA_WIDE_SHORT -> 34.dp
-        ScreenTier.COMPACT_CAR -> 38.dp
-        ScreenTier.STANDARD -> 42.dp
-        ScreenTier.LARGE_TABLET -> 46.dp
-    }
+    val segHeight = 48.dp
     val minSlot = when (scale.tier) {
         ScreenTier.ULTRA_WIDE_SHORT -> 48.dp
         ScreenTier.COMPACT_CAR -> 56.dp
