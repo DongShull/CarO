@@ -153,6 +153,8 @@ internal object AppUpdater {
     private val downloading = AtomicBoolean(false)
     private val exporting = AtomicBoolean(false)
     private var exportRetryAtMs = 0L
+    @Volatile private var downloadRetryAtMs = 0L
+    private var retryDownloadRelease: ReleaseInfo? = null
     private val sessionInstalling = AtomicBoolean(false)
     @Volatile private var activeInstallId: Int? = null
 
@@ -240,6 +242,11 @@ internal object AppUpdater {
             else -> null
         }
         if (currentRelease != release || !downloading.compareAndSet(false, true)) return
+        val remaining = downloadRetryAtMs - SystemClock.elapsedRealtime()
+        if (remaining > 0 && retryDownloadRelease == release) {
+            downloading.set(false)
+            return
+        }
         val app = context.applicationContext ?: context
         val cancel = AtomicBoolean(false)
         downloadCancel = cancel
@@ -692,17 +699,23 @@ internal object AppUpdater {
                 cleanupOldApks(dir, keepName = targetFile.name)
                 Log.i(TAG, "Gitee 安装包下载完成（${targetFile.length()} 字节，SHA-256 校验通过）")
             }
-            mutableState.value = result
+            mutableState.value = if (result is UpdateState.Failed) deferDownload(release, result.message) else result
         } catch (e: Exception) {
             partFile.delete()
             mutableState.value = if (cancel.get()) {
                 UpdateState.Available(release, route)
             } else {
                 val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-                Log.w(TAG, "Gitee 下载失败：$reason")
-                UpdateState.Failed("Gitee 下载失败：$reason", release)
+                deferDownload(release, "Gitee 下载失败：$reason")
             }
         }
+    }
+
+    private fun deferDownload(release: ReleaseInfo, message: String): UpdateState.Failed {
+        retryDownloadRelease = release
+        downloadRetryAtMs = SystemClock.elapsedRealtime() + 5_000L
+        Log.w(TAG, message)
+        return UpdateState.Failed("$message 请在 5 秒后重试。", release)
     }
 
     internal fun completeDownload(
