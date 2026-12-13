@@ -246,4 +246,17 @@ class AppUpdateLogicTest {
         assertEquals(AppUpdateLogic.GITEE_OWNER, fallback.giteeOwner)
         assertEquals(AppUpdateLogic.GITEE_REPO, fallback.giteeRepo)
     }
+
+    @Test
+    fun classifiesRetryableVsPermanentDownloadErrors() {
+        assertTrue(AppUpdateLogic.isRetryableDownloadError("SocketTimeoutException"))
+        assertTrue(AppUpdateLogic.isRetryableDownloadError("HTTP 503"))
+        assertTrue(AppUpdateLogic.isRetryableDownloadError("HTTP 408"))
+        assertTrue(AppUpdateLogic.isRetryableDownloadError("HTTP 429"))
+        assertFalse(AppUpdateLogic.isRetryableDownloadError("HTTP 404"))
+        assertFalse(AppUpdateLogic.isRetryableDownloadError("HTTP 403"))
+        assertFalse(AppUpdateLogic.isRetryableDownloadError("返回内容不是有效 APK 安装包"))
+        assertFalse(AppUpdateLogic.isRetryableDownloadError("安装包 SHA-256 校验不一致"))
+        assertFalse(AppUpdateLogic.isRetryableDownloadError("已取消"))
+    }
 }

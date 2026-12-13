@@ -450,5 +450,16 @@ internal object AppUpdateLogic {
         return if (SAFE_APK_NAME_REGEX.matches(trimmed)) trimmed else null
     }
 
+    /** 判断一次同线路下载失败是否值得在退避后重试（4xx 永久拒绝、非 APK 响应、取消与校验不匹配直接切下一线路不原地重试）。 */
+    internal fun isRetryableDownloadError(message: String?): Boolean {
+        val text = message?.trim().orEmpty()
+        if (text.isEmpty()) return true
+        if ("已取消" in text || "不是有效 APK" in text || "SHA-256" in text) return false
+        val code = HTTP_STATUS_REGEX.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (code != null && code in 400..499 && code != 408 && code != 429) return false
+        return true
+    }
+
     private val SAFE_APK_NAME_REGEX = Regex("^[A-Za-z0-9._-]+\\.[Aa][Pp][Kk]$")
+    private val HTTP_STATUS_REGEX = Regex("""HTTP\s+(\d{3})""")
 }

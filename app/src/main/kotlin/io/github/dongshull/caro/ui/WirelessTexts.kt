@@ -175,5 +175,8 @@ internal fun wirelessAutoHoldText(hold: AutoHold): String? = when (hold) {
     AutoHold.ADVERTISING_UNSUPPORTED -> stringResource(R.string.wireless_auto_hold_unsupported)
     AutoHold.BLUETOOTH_ADDRESS_MISSING -> stringResource(R.string.wireless_auto_hold_address)
     AutoHold.FOREGROUND_UNAVAILABLE -> stringResource(R.string.wireless_auto_hold_foreground)
+    AutoHold.AUTH_RETRY_EXHAUSTED -> stringResource(R.string.wireless_auto_hold_auth_exhausted)
+    AutoHold.HOTSPOT_RETRY_EXHAUSTED -> stringResource(R.string.wireless_auto_hold_hotspot_exhausted)
+    AutoHold.RETRY_EXHAUSTED -> stringResource(R.string.wireless_auto_hold_retry_exhausted)
     AutoHold.START_FAILED -> stringResource(R.string.wireless_auto_hold_failed)
 }

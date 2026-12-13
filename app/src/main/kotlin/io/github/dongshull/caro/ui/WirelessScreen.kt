@@ -412,7 +412,8 @@ internal fun WirelessIdleLines(state: WirelessUiState) {
 internal fun AutoHold.needsAction(): Boolean = when (this) {
     AutoHold.OVERLAY_MISSING, AutoHold.UI_NOT_SHOWN, AutoHold.HOTSPOT_UNSUPPORTED, AutoHold.IDENTITY_MISSING,
     AutoHold.BLUETOOTH_OFF, AutoHold.PERMISSIONS_MISSING, AutoHold.ADVERTISING_UNSUPPORTED,
-    AutoHold.BLUETOOTH_ADDRESS_MISSING, AutoHold.START_FAILED,
+    AutoHold.BLUETOOTH_ADDRESS_MISSING, AutoHold.AUTH_RETRY_EXHAUSTED, AutoHold.HOTSPOT_RETRY_EXHAUSTED,
+    AutoHold.START_FAILED,
     -> true
     else -> false
 }

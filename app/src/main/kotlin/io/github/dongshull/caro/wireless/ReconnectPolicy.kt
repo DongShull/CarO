@@ -55,6 +55,15 @@ enum class AutoHold {
     /** 应用在后台，系统不让起前台服务；回到界面时再试。 */
     FOREGROUND_UNAVAILABLE,
 
+    /** 认证连续失败达上限或配对失效：停止自动回连，请手动重新扫码配对。 */
+    AUTH_RETRY_EXHAUSTED,
+
+    /** 热点连续开启失败达上限：暂停自动回连，请检查热点设置后手动重试。 */
+    HOTSPOT_RETRY_EXHAUSTED,
+
+    /** 本轮蓝牙回连/拨号连续失败达上限：暂停自动回连，等待下次重新连接蓝牙或手动开始。 */
+    RETRY_EXHAUSTED,
+
     /** 其他原因开始不了（见日志）。 */
     START_FAILED,
 }

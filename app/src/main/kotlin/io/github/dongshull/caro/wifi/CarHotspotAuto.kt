@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.wifi
 
+import io.github.dongshull.caro.diagnostics.RetryCounter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,7 +49,19 @@ class CarHotspotAuto(
 
     // 下面的状态只在 worker 线程上读写。
     private var owner: Int? = null
-    private var retries = 0
+    private val openRetryCounter = RetryCounter(
+        name = "车机热点开启",
+        maxRetries = OPEN_RETRY_LIMIT,
+        baseDelayMillis = OPEN_RETRY_BASE_MILLIS,
+        maxDelayMillis = OPEN_RETRY_MAX_MILLIS,
+    )
+    private val closeRetryCounter = RetryCounter(
+        name = "车机热点关闭",
+        maxRetries = RETRY_LIMIT,
+        baseDelayMillis = RETRY_MILLIS,
+        maxDelayMillis = RETRY_MILLIS,
+        backoffMultiplier = 1,
+    )
     private var cancelRetry: (() -> Unit)? = null
 
     /**
@@ -130,23 +143,33 @@ class CarHotspotAuto(
         when (result) {
             AdbSwitchResult.DONE -> {
                 owner = id
-                log("已自动打开车机热点，这次连接结束时关掉")
+                val cleared = openRetryCounter.onSuccess()
+                log(
+                    if (cleared > 0) "已自动打开车机热点（历史失败计数 $cleared 已清零），这次连接结束时关掉"
+                    else "已自动打开车机热点，这次连接结束时关掉",
+                )
             }
-            AdbSwitchResult.ALREADY_ON -> if (hadPending) {
-                owner = id
-                log("车机热点开着，是之前自动打开、还没关的：这次用完关掉")
-            } else {
-                journal.pending = false
-                log("车机热点本来就开着（不是 CarO 开的），用完不关")
+            AdbSwitchResult.ALREADY_ON -> {
+                val cleared = openRetryCounter.onSuccess()
+                if (cleared > 0) log("重试计数[车机热点开启]：热点已开启，清零失败计数（原 $cleared 次）")
+                if (hadPending) {
+                    owner = id
+                    log("车机热点开着，是之前自动打开、还没关的：这次用完关掉")
+                } else {
+                    journal.pending = false
+                    log("车机热点本来就开着（不是 CarO 开的），用完不关")
+                }
             }
             AdbSwitchResult.FAILED -> {
                 owner = id
-                log("自动打开车机热点结果不明（$result），结束时照样关")
+                val decision = openRetryCounter.onFailure(result.name, retryable = true)
+                log("自动打开车机热点结果不明（$result），结束时照样关；${describeRetry(decision)}")
             }
             else -> {
                 // 什么都没改；之前留下的待关记号保留。
                 if (!hadPending) journal.pending = false
-                log("没能自动打开车机热点：$result")
+                val decision = openRetryCounter.onFailure(result.name, retryable = false)
+                log("没能自动打开车机热点：$result；${describeRetry(decision)}")
             }
         }
         update(if (owner == id) Phase.OPEN else Phase.IDLE, result)
@@ -155,33 +178,45 @@ class CarHotspotAuto(
 
     private fun closeNow(retry: Boolean = false) {
         cancelRetries()
-        if (!retry) retries = 0
+        if (!retry) closeRetryCounter.reset()
         update(Phase.CLOSING)
         val result = runner.run(HotspotSwitchMain.STOP, ask = false)
         when (result) {
             AdbSwitchResult.DONE -> {
                 journal.pending = false
-                log("已关掉自动打开的车机热点")
+                val cleared = closeRetryCounter.onSuccess()
+                log(
+                    if (cleared > 0) "已关掉自动打开的车机热点（经过 $cleared 次重试后成功，计数已清零）"
+                    else "已关掉自动打开的车机热点",
+                )
             }
             // 系统没有这个接口、或者不让调：之前也不可能打开，不用再试。
             AdbSwitchResult.UNSUPPORTED, AdbSwitchResult.DENIED -> {
                 journal.pending = false
-                log("关车机热点：$result，不再重试")
+                val decision = closeRetryCounter.onFailure(result.name, retryable = false)
+                log("关车机热点：$result，不再重试（${describeRetry(decision)}）")
             }
             else -> {
-                if (retries < RETRY_LIMIT) {
-                    retries++
-                    log("关车机热点没成功（$result），${RETRY_MILLIS / 1000} 秒后第 $retries 次重试")
-                    cancelRetry = worker.schedule(RETRY_MILLIS) {
-                        cancelRetry = null
-                        if (journal.pending && owner == null) closeNow(retry = true)
+                when (val decision = closeRetryCounter.onFailure(result.name, retryable = true)) {
+                    is RetryCounter.Decision.Retry -> {
+                        log("关车机热点没成功（$result），${decision.delayMillis / 1000} 秒后第 ${decision.retryNumber}/${decision.maxRetries} 次重试")
+                        cancelRetry = worker.schedule(decision.delayMillis) {
+                            cancelRetry = null
+                            if (journal.pending && owner == null) closeNow(retry = true)
+                        }
                     }
-                } else {
-                    log("关车机热点一直没成功（$result），下次开始无线连接、点火或打开应用时再试")
+                    is RetryCounter.Decision.Exhausted -> {
+                        log("关车机热点一直没成功（$result），${decision.describe()}；下次开始无线连接、点火或打开应用时再试")
+                    }
                 }
             }
         }
         update(Phase.IDLE, result)
+    }
+
+    private fun describeRetry(decision: RetryCounter.Decision): String = when (decision) {
+        is RetryCounter.Decision.Retry -> decision.describe()
+        is RetryCounter.Decision.Exhausted -> decision.describe()
     }
 
     private fun cancelRetries() {
@@ -196,6 +231,9 @@ class CarHotspotAuto(
     companion object {
         const val RETRY_MILLIS = 15_000L
         const val RETRY_LIMIT = 8
+        const val OPEN_RETRY_LIMIT = 2
+        const val OPEN_RETRY_BASE_MILLIS = 3_000L
+        const val OPEN_RETRY_MAX_MILLIS = 12_000L
 
         /** 连 ADB（几秒）+ 小程序最多 10 秒，再留一点。 */
         const val OPEN_WAIT_MILLIS = 14_000L

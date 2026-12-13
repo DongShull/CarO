@@ -17,6 +17,7 @@ import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import io.github.dongshull.caro.BuildConfig
 import io.github.dongshull.caro.SystemIntents
+import io.github.dongshull.caro.diagnostics.RetryCounter
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.update.AppUpdateLogic.CheckFormat
 import io.github.dongshull.caro.update.AppUpdateLogic.DownloadRoute
@@ -97,6 +98,9 @@ internal object AppUpdater {
     private const val MAX_REDIRECTS = 6
     private const val PROGRESS_INTERVAL_MS = 120L
     private const val MAX_META_BYTES = 512 * 1024
+    private const val DOWNLOAD_ROUTE_MAX_RETRIES = 1
+    private const val DOWNLOAD_RETRY_BASE_MS = 1_000L
+    private const val DOWNLOAD_RETRY_MAX_MS = 4_000L
 
     private val channelConfig: AppUpdateLogic.ChannelConfig = AppUpdateLogic.parseChannelConfig(
         repo = BuildConfig.UPDATE_REPO,
@@ -527,6 +531,13 @@ internal object AppUpdater {
         var lastError = "下载失败"
         var switchedToProxy = false
 
+        val overallCounter = RetryCounter(
+            name = "更新下载",
+            maxRetries = 5,
+            baseDelayMillis = DOWNLOAD_RETRY_BASE_MS,
+            maxDelayMillis = DOWNLOAD_RETRY_MAX_MS,
+        )
+
         for ((route, url) in AppUpdateLogic.releaseDownloadCandidates(release, channelConfig.proxyBase)) {
             if (cancel.get()) {
                 partFile.delete()
@@ -540,64 +551,118 @@ internal object AppUpdater {
                 switchedToProxy = true
                 Log.i(TAG, "GitHub 直连与 ghfast.top 均不可达，已切换 Gitee 国内镜像兜底下载：${release.apkName}")
             }
-            mutableState.value = UpdateState.Downloading(
-                release = release,
-                downloadedBytes = 0L,
-                totalBytes = release.apkSizeBytes,
-                route = route,
-                switchedToProxy = switchedToProxy,
+            val routeCounter = RetryCounter(
+                name = "更新下载($route)",
+                maxRetries = DOWNLOAD_ROUTE_MAX_RETRIES,
+                baseDelayMillis = DOWNLOAD_RETRY_BASE_MS,
+                maxDelayMillis = DOWNLOAD_RETRY_MAX_MS,
             )
-            try {
-                val (connectMs, readMs) = timeoutsFor(route)
-                val sha256 = streamToFile(url, partFile, connectMs, readMs, cancel) { downloaded, total ->
-                    val effectiveTotal = if (total > 0L) total else release.apkSizeBytes
-                    mutableState.value = UpdateState.Downloading(
-                        release = release,
-                        downloadedBytes = downloaded,
-                        totalBytes = effectiveTotal,
-                        route = route,
-                        switchedToProxy = switchedToProxy,
-                    )
-                }
-                if (cancel.get()) {
-                    partFile.delete()
-                    mutableState.value = UpdateState.Available(release, route)
-                    return
-                }
-                // 优先使用清单内嵌 SHA-256，否则拉取 checksums.txt（同样支持直连/代理/Gitee 兜底）校验。
-                val expectedSha = release.expectedSha256
-                    ?: fetchExpectedChecksum(release.checksumUrl, release.apkName, preferredRoute = route)
-                if (expectedSha != null && !expectedSha.equals(sha256, ignoreCase = true)) {
-                    partFile.delete()
-                    lastError = "安装包 SHA-256 校验不一致"
-                    Log.w(TAG, "$lastError（route=$route，期望=${expectedSha.take(12)}，实际=${sha256.take(12)}）")
-                    continue
-                }
-                if (targetFile.exists()) targetFile.delete()
-                if (!partFile.renameTo(targetFile)) {
-                    partFile.copyTo(targetFile, overwrite = true)
-                    partFile.delete()
-                }
-                cleanupOldApks(dir, keepName = targetFile.name)
-                Log.i(TAG, "安装包下载完成（$route，${targetFile.length()} 字节，校验=${expectedSha != null}）")
-                mutableState.value = UpdateState.ReadyToInstall(
+            while (true) {
+                mutableState.value = UpdateState.Downloading(
                     release = release,
-                    apkPath = targetFile.absolutePath,
+                    downloadedBytes = 0L,
+                    totalBytes = release.apkSizeBytes,
                     route = route,
-                    verifiedSha256 = expectedSha != null,
+                    switchedToProxy = switchedToProxy,
                 )
-                return
-            } catch (e: Exception) {
-                partFile.delete()
-                if (cancel.get()) {
-                    mutableState.value = UpdateState.Available(release, route)
+                try {
+                    val (connectMs, readMs) = timeoutsFor(route)
+                    val sha256 = streamToFile(url, partFile, connectMs, readMs, cancel) { downloaded, total ->
+                        val effectiveTotal = if (total > 0L) total else release.apkSizeBytes
+                        mutableState.value = UpdateState.Downloading(
+                            release = release,
+                            downloadedBytes = downloaded,
+                            totalBytes = effectiveTotal,
+                            route = route,
+                            switchedToProxy = switchedToProxy,
+                        )
+                    }
+                    if (cancel.get()) {
+                        partFile.delete()
+                        mutableState.value = UpdateState.Available(release, route)
+                        return
+                    }
+                    // 优先使用清单内嵌 SHA-256，否则拉取 checksums.txt（同样支持直连/代理/Gitee 兜底）校验。
+                    val expectedSha = release.expectedSha256
+                        ?: fetchExpectedChecksum(release.checksumUrl, release.apkName, preferredRoute = route)
+                    if (expectedSha != null && !expectedSha.equals(sha256, ignoreCase = true)) {
+                        partFile.delete()
+                        lastError = "安装包 SHA-256 校验不一致"
+                        val decision = routeCounter.onFailure(lastError, retryable = false)
+                        overallCounter.onFailure("$route:$lastError", retryable = true)
+                        Log.w(TAG, "$lastError（route=$route，期望=${expectedSha.take(12)}，实际=${sha256.take(12)}）；${describeDecision(decision)}")
+                        break
+                    }
+                    if (targetFile.exists()) targetFile.delete()
+                    if (!partFile.renameTo(targetFile)) {
+                        partFile.copyTo(targetFile, overwrite = true)
+                        partFile.delete()
+                    }
+                    cleanupOldApks(dir, keepName = targetFile.name)
+                    routeCounter.onSuccess()
+                    val cleared = overallCounter.onSuccess()
+                    Log.i(
+                        TAG,
+                        "安装包下载完成（$route，${targetFile.length()} 字节，校验=${expectedSha != null}" +
+                            (if (cleared > 0) "，历史重试计数 $cleared 已清零" else "") + "）",
+                    )
+                    mutableState.value = UpdateState.ReadyToInstall(
+                        release = release,
+                        apkPath = targetFile.absolutePath,
+                        route = route,
+                        verifiedSha256 = expectedSha != null,
+                    )
                     return
+                } catch (e: Exception) {
+                    partFile.delete()
+                    if (cancel.get()) {
+                        mutableState.value = UpdateState.Available(release, route)
+                        return
+                    }
+                    lastError = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                    val retryable = AppUpdateLogic.isRetryableDownloadError(lastError)
+                    val routeDecision = routeCounter.onFailure(lastError, retryable = retryable)
+                    val overallDecision = overallCounter.onFailure("$route:$lastError", retryable = true)
+                    Log.w(TAG, "下载尝试失败（$route）：$lastError；${describeDecision(routeDecision)}")
+                    if (overallDecision is RetryCounter.Decision.Exhausted) {
+                        Log.w(TAG, overallDecision.describe())
+                        mutableState.value = UpdateState.Failed("下载失败（已达重试上限）：$lastError", release)
+                        return
+                    }
+                    if (routeDecision is RetryCounter.Decision.Retry) {
+                        if (!sleepWithCancel(routeDecision.delayMillis, cancel)) {
+                            mutableState.value = UpdateState.Available(release, route)
+                            return
+                        }
+                        continue
+                    }
+                    break
                 }
-                lastError = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-                Log.w(TAG, "下载尝试失败（$route）：$lastError")
             }
         }
         mutableState.value = UpdateState.Failed("下载失败（GitHub、ghfast.top 与 Gitee 兜底均不可用）：$lastError", release)
+    }
+
+    private fun sleepWithCancel(millis: Long, cancel: AtomicBoolean): Boolean {
+        if (millis <= 0L) return !cancel.get()
+        var remaining = millis
+        while (remaining > 0L) {
+            if (cancel.get()) return false
+            val step = remaining.coerceAtMost(200L)
+            try {
+                Thread.sleep(step)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+            remaining -= step
+        }
+        return !cancel.get()
+    }
+
+    private fun describeDecision(decision: RetryCounter.Decision): String = when (decision) {
+        is RetryCounter.Decision.Retry -> decision.describe()
+        is RetryCounter.Decision.Exhausted -> decision.describe()
     }
 
     private fun fetchExpectedChecksum(

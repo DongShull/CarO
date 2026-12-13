@@ -248,15 +248,17 @@ private fun connectionHomeWarnings(
     }
     if (hold != null && holdText != null) {
         val (label, onAction) = when (hold) {
-            AutoHold.OVERLAY_MISSING, AutoHold.UI_NOT_SHOWN, AutoHold.BLUETOOTH_ADDRESS_MISSING ->
+            AutoHold.OVERLAY_MISSING, AutoHold.UI_NOT_SHOWN, AutoHold.BLUETOOTH_ADDRESS_MISSING, AutoHold.HOTSPOT_RETRY_EXHAUSTED ->
                 stringResource(R.string.home_banner_open_settings) to actions.onOpenSettings
             AutoHold.BLUETOOTH_OFF -> stringResource(R.string.wireless_action_enable_bt) to actions.onEnableBluetooth
             AutoHold.PERMISSIONS_MISSING -> stringResource(R.string.wireless_action_grant) to actions.onStart
+            AutoHold.AUTH_RETRY_EXHAUSTED -> stringResource(R.string.wireless_action_rescan) to actions.onStart
             else -> null to null
         }
         val destination = when (hold) {
-            AutoHold.BLUETOOTH_ADDRESS_MISSING, AutoHold.BLUETOOTH_OFF, AutoHold.PERMISSIONS_MISSING ->
-                WarningDestination.CONNECTION
+            AutoHold.BLUETOOTH_ADDRESS_MISSING, AutoHold.BLUETOOTH_OFF, AutoHold.PERMISSIONS_MISSING,
+            AutoHold.HOTSPOT_RETRY_EXHAUSTED,
+            -> WarningDestination.CONNECTION
             AutoHold.OVERLAY_MISSING, AutoHold.UI_NOT_SHOWN, AutoHold.FOREGROUND_UNAVAILABLE ->
                 WarningDestination.AUTOMATION
             else -> null

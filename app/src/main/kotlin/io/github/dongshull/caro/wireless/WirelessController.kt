@@ -221,6 +221,9 @@ class WirelessController(
     /** 车机主动回连什么时候拨、拨谁（冷却、一次蓝牙连接只拨一次）。 */
     private val triggers = ReconnectTriggers(RECONNECT_COOLDOWN_MS)
 
+    /** 统一重试与熔断守卫：自动回连、认证失败、热点开启、蓝牙拨号四路计数/退避/上限/成功清零。 */
+    private val retryGuard = WirelessRetryGuard(log = { Log.i(TAG, it) })
+
     /** 有线在等插线时来了要拨的手机：先请有线停下，等它停好再拨（[onWiredChanged]）。 */
     private var pendingAfterWired: PendingReconnect? = null
 
@@ -297,6 +300,7 @@ class WirelessController(
      */
     fun start() = post {
         if (attempt != null) return@post
+        retryGuard.onManualStart()
         cancelAutoRetry()
         cancelPendingSurfaceDial()
         cancelPendingBluetoothDial()
@@ -849,7 +853,9 @@ class WirelessController(
         if (attempt != null) return
         lastWiredActive = wiredActive()
         var hold = ReconnectPolicy.hold(reconnectConditions())
-        if (hold == AutoHold.READY && userStopped) hold = AutoHold.PAUSED_BY_USER
+        if (hold == AutoHold.READY) {
+            hold = retryGuard.activeHold() ?: if (userStopped) AutoHold.PAUSED_BY_USER else AutoHold.READY
+        }
         if (hold != state.value.autoHold) Log.i(TAG, "自动连接手机（$why）：$hold")
         setAutoHold(hold)
         releaseForeground()
@@ -1005,6 +1011,7 @@ class WirelessController(
             }
         }
         triggers.onBluetoothDisconnected(key)
+        retryGuard.onBluetoothDisconnected()
         // 认识的手机蓝牙断开：点过的停止只管到这次蓝牙连接为止。
         if (userStopped && wirelessPrefs.knownPhones.any { it.trim().equals(key, ignoreCase = true) }) {
             userStopped = false
@@ -1053,6 +1060,14 @@ class WirelessController(
             Log.i(TAG, "不拨手机（$why）：$hold")
             setAutoHold(hold)
             return giveUp()
+        }
+        when (val gate = retryGuard.canAutoReconnect(SystemClock.elapsedRealtime())) {
+            is WirelessRetryGuard.CheckResult.Blocked -> {
+                Log.i(TAG, "重试门禁拦截自动回连（$why）：${gate.reason}")
+                gate.hold?.let { setAutoHold(it) }
+                return giveUp()
+            }
+            WirelessRetryGuard.CheckResult.Allowed -> Unit
         }
         if (wiredActive()) {
             if (preemptWired && wiredWaitingForPhone()) {
@@ -1556,8 +1571,10 @@ class WirelessController(
                 is WirelessEvent.PhoneBluetoothConnected -> {
                     current.phoneSeen = true
                     current.phoneAddress = event.address
+                    retryGuard.onPhoneBluetoothConnected()
                     current.beacon?.stop("手机经蓝牙连上了")
                 }
+                is WirelessEvent.WifiNetworkReady -> retryGuard.onWifiNetworkReady()
                 is WirelessEvent.Ended -> current.beacon?.stop("连接结束")
                 else -> Unit
             }
@@ -1580,8 +1597,10 @@ class WirelessController(
         apply(WirelessSignal.Session(event))
         when (event) {
             // 投屏开始了才算连成功：记下这台手机，之后「自动连接手机」就会拨它。
+            is SessionEvent.Authenticated -> retryGuard.onAuthenticated()
             is SessionEvent.VideoStarted -> {
                 current.projected = true
+                retryGuard.onProjectionStarted()
                 // 直连投屏期间车机 WiFi 没连网络、系统会定时扫描；用车机自带热点时，有的车机自己的 WiFi 还开着、没连网络，
                 // 也会一边开热点一边搜（多数车机开热点时 WiFi 是关的，就不用管）。设置打开时暂停（见 [ScanPause]）。
                 val searchingBesideHotspot = current.useCarHotspot && WifiStatus.clientSearching(app)
@@ -1785,6 +1804,13 @@ class WirelessController(
         }
         // 点「开始」时车机拨通了手机、手机却没跟着连（没确认、要输码……）：再亮一次二维码等扫码，这次不拨，不会来回重复。
         val reason = (current.causes.result() as? WirelessEndCause.Session)?.reason
+        val retryDecision = retryGuard.onAttemptEnded(
+            reason = reason,
+            projected = current.projected,
+            stoppedByUser = lastEndByUser || current.stopReason != null,
+            automatic = current.kind != Kind.MANUAL,
+            nowMillis = SystemClock.elapsedRealtime(),
+        )
         if (current.dial != null && current.stopReason == null && !current.projected && reason is WirelessEndReason.ReconnectFailed &&
             !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()
         ) {
@@ -1796,19 +1822,25 @@ class WirelessController(
             silentRetriedAddress = null
         } else if (current.silentBackground && current.stopReason == null && current.phoneAddress != null &&
             !silentRetriedAddress.equals(current.phoneAddress, ignoreCase = true) &&
+            retryDecision !is io.github.dongshull.caro.diagnostics.RetryCounter.Decision.Exhausted &&
+            retryGuard.activeHold() == null &&
             !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()
         ) {
             val retryAddr = current.phoneAddress!!
             silentRetriedAddress = retryAddr
-            scheduleSilentRetry(retryAddr)
+            val delayMs = maxOf(
+                SILENT_RETRY_DELAY_MS,
+                (retryDecision as? io.github.dongshull.caro.diagnostics.RetryCounter.Decision.Retry)?.delayMillis ?: 0L,
+            )
+            scheduleSilentRetry(retryAddr, delayMs)
         }
         refreshIdleStatus("上一次连接结束")
     }
 
-    /** 蓝牙触发静默连接首次失败后（非用户停止），遵守全局冷却 65 秒后执行单次后台自动重拨。 */
-    private fun scheduleSilentRetry(address: String) {
+    /** 蓝牙触发静默连接首次失败后（非用户停止且未触达重试上限），遵守退避与全局冷却后执行单次后台自动重拨。 */
+    private fun scheduleSilentRetry(address: String, delayMillis: Long = SILENT_RETRY_DELAY_MS) {
         cancelAutoRetry()
-        Log.i(TAG, "蓝牙触发静默运行首拨未成，${SILENT_RETRY_DELAY_MS / 1000} 秒后执行单次自动重拨（${MacText.mask(address)}）")
+        Log.i(TAG, "蓝牙触发静默运行首拨未成，${delayMillis / 1000} 秒后执行单次自动重拨（${MacText.mask(address)}）")
         val retry = Runnable {
             autoRetry = null
             if (attempt != null || wiredActive() || otherProtocolActive() || phoneOnCable()) return@Runnable
@@ -1831,7 +1863,7 @@ class WirelessController(
             beginReconnect(address, "蓝牙静默失败后单次自动重拨", preemptWired = true, silentBackground = true)
         }
         autoRetry = retry
-        handler.postDelayed(retry, SILENT_RETRY_DELAY_MS)
+        handler.postDelayed(retry, delayMillis)
     }
 
     // ---------------------------------------------------------------- 前台服务

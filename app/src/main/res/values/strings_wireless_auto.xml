@@ -27,6 +27,10 @@
     <string name="wireless_auto_hold_unsupported">这台车机不支持 BLE 广播：配对过的手机不能自动连上，只能扫码。</string>
     <string name="wireless_auto_hold_address">读不到车机蓝牙地址，不能自动连接手机。请在「设置」里填写。</string>
     <string name="wireless_auto_hold_foreground">应用在后台时系统不让开始连接，回到本应用时再连。</string>
+    <string name="wireless_auto_hold_auth_exhausted">认证连续失败已达上限，已停止自动回连，请点击「开始连接」重新扫码配对。</string>
+    <string name="wireless_auto_hold_hotspot_exhausted">热点连续开启失败已达上限，已暂停自动回连，请检查热点设置后手动点击「开始连接」。</string>
+    <string name="wireless_auto_hold_retry_exhausted">自动回连连续失败已达上限，已暂停本轮重试，请手动点击「开始连接」或重新连接蓝牙。</string>
+    <string name="wireless_action_rescan">重新扫码</string>
     <string name="wireless_auto_hold_failed">这次没能开始连接（原因见日志）。</string>
     <string name="wireless_auto_hold_ready">上车手机蓝牙连上车机、或打开 CarO 时，会自动连用无线连过的手机。</string>
     <string name="wireless_auto_hold_no_known">还没有用无线连过的手机：点「开始连接」扫码连一次，以后上车就会自动连上。</string>

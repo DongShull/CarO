@@ -5,6 +5,7 @@ import android.os.Build
 import android.util.Base64
 import io.github.dongshull.caro.BuildConfig
 import io.github.dongshull.caro.CaroApp
+import io.github.dongshull.caro.platform.log.Log
 import java.io.IOException
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -16,16 +17,30 @@ import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
 internal object DiagnosticsReporter {
+    private const val TAG = "CarO-DiagReport"
+    private const val MAX_UPLOAD_RETRIES = 2
+    private const val RETRY_BASE_DELAY_MS = 1_000L
+    private const val RETRY_MAX_DELAY_MS = 4_000L
+
     data class Result(val message: String, val success: Boolean = false, val localCopy: String? = null)
 
     private val sending = AtomicBoolean()
     val enabled: Boolean get() = BuildConfig.REPORT_ENABLED
 
+    /** 仅对临时服务端错误（5xx）和请求超时（408）重试；鉴权/限流/过大等 4xx 立即停止不重试。 */
+    internal fun isRetryableStatus(httpCode: Int): Boolean = httpCode == 408 || httpCode in 500..599
+
     fun send(context: Context): Result {
         if (!enabled || BuildConfig.REPORT_TOKEN.isBlank()) return Result("当前安装包未配置诊断上报")
         if (!sending.compareAndSet(false, true)) return Result("正在上报，请稍候")
         var localCopy: String? = null
-        return try {
+        val retryCounter = RetryCounter(
+            name = "日志上报",
+            maxRetries = MAX_UPLOAD_RETRIES,
+            baseDelayMillis = RETRY_BASE_DELAY_MS,
+            maxDelayMillis = RETRY_MAX_DELAY_MS,
+        )
+        try {
             val app = context.applicationContext
             LogRecorder.flush()
             val segment = SessionLogArchiver.snapshotForReport() ?: return Result("当前没有可上报的日志")
@@ -50,34 +65,91 @@ internal object DiagnosticsReporter {
                 .put("message", DiagnosticsLogPipeline.redactSensitive(summary))
                 .toString().toByteArray(Charsets.UTF_8)
             val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/logs/$day/$name")
-            val connection = url.openConnection() as HttpsURLConnection
-            try {
-                connection.requestMethod = "POST"
-                connection.instanceFollowRedirects = false
-                connection.connectTimeout = 5_000
-                connection.readTimeout = 10_000
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                connection.setFixedLengthStreamingMode(payload.size)
-                connection.outputStream.use { it.write(payload) }
-                when (val code = connection.responseCode) {
-                    201 -> Result("上报成功，已保存同一份脱敏日志副本", success = true)
-                    401, 403 -> Result("上报服务拒绝访问（HTTP $code）")
-                    404 -> Result("上报失败：诊断仓库不可访问（HTTP 404）")
-                    413 -> Result("上报失败：日志超过接收平台大小限制（HTTP 413）")
-                    429 -> Result("上报过于频繁，请稍后重试（HTTP 429）")
-                    else -> Result("诊断仓库拒绝或未能处理上报（HTTP $code）")
+
+            while (true) {
+                try {
+                    val code = postPayload(url, payload)
+                    if (code == 201) {
+                        val cleared = retryCounter.onSuccess()
+                        Log.i(
+                            TAG,
+                            "诊断日志上报成功（HTTP 201，${segment.content.size} 字节" +
+                                (if (cleared > 0) "，历史重试计数 $cleared 已清零" else "") + "）",
+                        )
+                        return Result("上报成功，已保存同一份脱敏日志副本", success = true, localCopy = localCopy)
+                    }
+                    val retryable = isRetryableStatus(code)
+                    val decision = retryCounter.onFailure("HTTP $code", retryable = retryable)
+                    when (decision) {
+                        is RetryCounter.Decision.Retry -> {
+                            Log.w(TAG, decision.describe())
+                            if (!sleepQuietly(decision.delayMillis)) {
+                                return Result("上报被中断，已保留脱敏日志副本", localCopy = localCopy)
+                            }
+                            continue
+                        }
+                        is RetryCounter.Decision.Exhausted -> {
+                            Log.w(TAG, decision.describe())
+                            val msg = when (code) {
+                                401, 403 -> "上报服务拒绝访问（HTTP $code）"
+                                404 -> "上报失败：诊断仓库不可访问（HTTP 404）"
+                                413 -> "上报失败：日志超过接收平台大小限制（HTTP 413）"
+                                429 -> "上报过于频繁，请稍后重试（HTTP 429）"
+                                else -> "诊断仓库拒绝或未能处理上报（HTTP $code）"
+                            }
+                            return Result(msg, localCopy = localCopy)
+                        }
+                    }
+                } catch (e: IOException) {
+                    val reason = e.javaClass.simpleName
+                    when (val decision = retryCounter.onFailure(reason, retryable = true)) {
+                        is RetryCounter.Decision.Retry -> {
+                            Log.w(TAG, decision.describe())
+                            if (!sleepQuietly(decision.delayMillis)) {
+                                return Result("上报被中断，已保留脱敏日志副本", localCopy = localCopy)
+                            }
+                            continue
+                        }
+                        is RetryCounter.Decision.Exhausted -> {
+                            Log.w(TAG, decision.describe())
+                            return Result("上报未完成，请连接网络（可开手机热点）后重试", localCopy = localCopy)
+                        }
+                    }
                 }
-                .copy(localCopy = localCopy)
-            } finally {
-                connection.disconnect()
             }
-        } catch (_: IOException) {
-            Result("上报未完成，请连接网络（可开手机热点）后重试", localCopy = localCopy)
         } catch (_: RuntimeException) {
-            Result("上报未完成，无法处理当前诊断日志", localCopy = localCopy)
+            return Result("上报未完成，无法处理当前诊断日志", localCopy = localCopy)
         } finally {
             sending.set(false)
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun postPayload(url: URL, payload: ByteArray): Int {
+        val connection = url.openConnection() as HttpsURLConnection
+        return try {
+            connection.requestMethod = "POST"
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 10_000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            connection.setFixedLengthStreamingMode(payload.size)
+            connection.outputStream.use { it.write(payload) }
+            connection.responseCode
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun sleepQuietly(millis: Long): Boolean {
+        if (millis <= 0L) return true
+        return try {
+            Thread.sleep(millis)
+            true
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
         }
     }
 }
