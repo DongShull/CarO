@@ -86,6 +86,7 @@ internal object SessionLogArchiver {
     private var privateBodyWriter: BufferedWriter? = null
     private var nextWriterRetryMs = 0L
     private var writerError: String? = null
+    private var publicationError: String? = null
     private var skippedLines = 0L
     private var bodyBytes = 0L
     private var totalLines = 0
@@ -276,21 +277,28 @@ internal object SessionLogArchiver {
     }
 
     private fun performSyncOutsideLock(app: Context, snap: SyncSnapshot) {
-        val synced = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                writeToDownloadsQ(app, snap)
-            } else {
-                writeToAppExternal(app, snap)
-            }
-        } catch (_: Throwable) {
-            runCatching { writeToAppExternal(app, snap) }.getOrDefault(false)
+        val publicTarget = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val result = runCatching {
+            val saved = if (publicTarget) writeToDownloadsQ(app, snap) else writeToAppExternal(app, snap)
+            if (!saved) throw IOException("日志归档目录不可写")
         }
-        if (synced) {
-            synchronized(lock) {
-                if (segmentFileName == snap.fileName) {
-                    dirty = totalLines != snap.lines
-                    publishStatusLocked(syncedAtMillis = System.currentTimeMillis())
+        result.onFailure { android.util.Log.w(TAG, "发布日志归档失败", it) }
+        val fallbackSaved = if (result.isFailure && publicTarget) {
+            runCatching { writeToAppExternal(app, snap) }
+                .onFailure { android.util.Log.w(TAG, "应用目录归档失败", it) }
+                .getOrDefault(false)
+        } else false
+        synchronized(lock) {
+            if (segmentFileName == snap.fileName) {
+                publicationError = when {
+                    result.isSuccess -> null
+                    fallbackSaved -> "公共目录归档失败，已保存到应用目录并等待重试"
+                    else -> "日志归档失败，正在重试"
                 }
+                dirty = result.isFailure || totalLines != snap.lines
+                val syncedAt = if (result.isSuccess || fallbackSaved) System.currentTimeMillis()
+                    else _status.value.lastSyncedAtMillis
+                publishStatusLocked(syncedAtMillis = syncedAt)
             }
         }
     }
@@ -322,7 +330,10 @@ internal object SessionLogArchiver {
         val privDir = File(app.filesDir, PRIVATE_SESSIONS_DIR).apply { mkdirs() }
         pruneOldFiles(privDir, MAX_KEEP_SEGMENTS)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            syncScheduler.execute { runCatching { pruneDownloadsQ(app) } }
+            syncScheduler.execute {
+                runCatching { pruneDownloadsQ(app) }
+                    .onFailure { android.util.Log.w(TAG, "清理旧日志归档失败", it) }
+            }
         }
         val bodyFile = File(privDir, "$segmentFileName.body")
         privateBodyFile = bodyFile
@@ -334,6 +345,7 @@ internal object SessionLogArchiver {
         val snap = prepareSyncSnapshotLocked() ?: return
         syncScheduler.execute {
             runCatching { synchronized(syncLock) { performSyncOutsideLock(app, snap) } }
+                .onFailure { android.util.Log.w(TAG, "发布轮转日志归档失败", it) }
         }
     }
 
@@ -341,31 +353,32 @@ internal object SessionLogArchiver {
     private fun writeToDownloadsQ(app: Context, snap: SyncSnapshot): Boolean {
         val resolver = app.contentResolver
         val relPath = "${Environment.DIRECTORY_DOWNLOADS}/${DiagnosticsReport.FOLDER}/$SUBFOLDER"
-        var uri = mediaUris[snap.fileName]
-        if (uri == null) {
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, snap.fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
-                put(MediaStore.MediaColumns.IS_PENDING, 0)
-            }
-            uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
-            mediaUris[snap.fileName] = uri
-            if (mediaUris.size > MAX_KEEP_SEGMENTS) mediaUris.remove(mediaUris.keys.first())
-            synchronized(lock) {
-                if (segmentFileName == snap.fileName) {
-                    resolvedDirectoryLabel = "下载/${DiagnosticsReport.FOLDER}/$SUBFOLDER"
-                }
-            }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, snap.fileName)
+            put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val stream = try {
-            resolver.openOutputStream(uri, "wt")
-        } catch (_: Throwable) {
-            // 若用户手动删掉了文件管理器里的原文件，自动重新建一个
-            mediaUris.remove(snap.fileName)
-            null
-        } ?: return false
-        stream.use { out -> writeCombined(out, snap) }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+        try {
+            val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException("无法打开归档输出流")
+            stream.use { out -> writeCombined(out, snap) }
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            if (resolver.update(uri, values, null, null) != 1) throw IOException("系统未发布日志归档")
+        } catch (e: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+                .onFailure { android.util.Log.w(TAG, "清理未发布归档失败", it) }
+            throw e
+        }
+        mediaUris.put(snap.fileName, uri)?.let { previous ->
+            runCatching { resolver.delete(previous, null, null) }
+                .onFailure { android.util.Log.w(TAG, "清理上一版归档失败", it) }
+        }
+        if (mediaUris.size > MAX_KEEP_SEGMENTS) mediaUris.remove(mediaUris.keys.first())
+        synchronized(lock) {
+            if (segmentFileName == snap.fileName) resolvedDirectoryLabel = "下载/${DiagnosticsReport.FOLDER}/$SUBFOLDER"
+        }
         return true
     }
 
@@ -391,6 +404,7 @@ internal object SessionLogArchiver {
         if (uris.size <= MAX_KEEP_SEGMENTS) return
         for (oldUri in uris.drop(MAX_KEEP_SEGMENTS)) {
             runCatching { resolver.delete(oldUri, null, null) }
+                .onFailure { android.util.Log.w(TAG, "删除旧归档失败", it) }
         }
     }
 
@@ -406,8 +420,14 @@ internal object SessionLogArchiver {
                 resolvedDirectoryLabel = dir.absolutePath
             }
         }
-        FileOutputStream(target, false).use { out -> writeCombined(out, snap) }
-        return true
+        val pending = File.createTempFile("caro-log-", ".pending", dir)
+        try {
+            FileOutputStream(pending).use { out -> writeCombined(out, snap) }
+            if (!pending.renameTo(target)) throw IOException("无法发布归档文件")
+            return true
+        } finally {
+            pending.delete()
+        }
     }
 
     private fun writeCombined(out: OutputStream, snap: SyncSnapshot) {
@@ -441,7 +461,7 @@ internal object SessionLogArchiver {
             envNoiseCount = envNoiseCount,
             lastSyncedAtMillis = syncedAtMillis,
             recentAnomalies = recentAnomalies.toList(),
-            archiveError = writerError,
+            archiveError = writerError ?: publicationError,
         )
     }
 
