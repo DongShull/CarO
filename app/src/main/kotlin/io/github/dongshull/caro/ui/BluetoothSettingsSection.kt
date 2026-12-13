@@ -59,7 +59,7 @@ import kotlinx.coroutines.withContext
 internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddress: String?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var savedManual by remember { mutableStateOf(settings.manualBluetoothAddress) }
+    val savedManual = observePreference(settings.preferenceStore) { settings.manualBluetoothAddress }
     var manualText by rememberSaveable { mutableStateOf(savedManual ?: "") }
     val current = BluetoothAddressPolicy.choose(systemBluetoothAddress, savedManual)
     var editing by rememberSaveable { mutableStateOf(current.source == BluetoothSource.UNAVAILABLE) }
@@ -241,7 +241,7 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
                 stringResource(R.string.action_save),
                 onClick = {
                     settings.manualBluetoothAddress = normalized
-                    savedManual = normalized
+
                     manualText = normalized ?: ""
                     feedback = savedMessage?.let { it to true }
                     runCatching { clearFocus.requestFocus() }
@@ -259,7 +259,7 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
                 stringResource(R.string.action_clear),
                 onClick = {
                     settings.manualBluetoothAddress = null
-                    savedManual = null
+
                     manualText = ""
                     feedback = clearedMessage to false
                     runCatching { fieldFocus.requestFocus() }
