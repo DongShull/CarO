@@ -87,6 +87,7 @@ internal object SessionLogArchiver {
     private var nextWriterRetryMs = 0L
     private var writerError: String? = null
     private var publicationError: String? = null
+    private val delayedPublications = mutableSetOf<String>()
     private var skippedLines = 0L
     private var bodyBytes = 0L
     private var totalLines = 0
@@ -307,7 +308,7 @@ internal object SessionLogArchiver {
         }
     }
 
-    private fun performSyncOutsideLock(app: Context, snap: SyncSnapshot) {
+    private fun performSyncOutsideLock(app: Context, snap: SyncSnapshot): Boolean {
         val publicTarget = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
         val result = runCatching {
             val saved = if (publicTarget) writeToDownloadsQ(app, snap) else writeToAppExternal(app, snap)
@@ -332,6 +333,7 @@ internal object SessionLogArchiver {
                 publishStatusLocked(syncedAtMillis = syncedAt)
             }
         }
+        return result.isSuccess
     }
 
     private fun shouldRotateSegmentLocked(nowMillis: Long): Boolean =
@@ -374,9 +376,20 @@ internal object SessionLogArchiver {
 
     private fun flushAndSyncLocked(app: Context) {
         val snap = prepareSyncSnapshotLocked() ?: return
-        syncScheduler.execute {
-            runCatching { synchronized(syncLock) { performSyncOutsideLock(app, snap) } }
-                .onFailure { android.util.Log.w(TAG, "发布轮转日志归档失败", it) }
+        syncScheduler.execute { publishRotated(app, snap, delaySeconds = 0L) }
+    }
+
+    private fun publishRotated(app: Context, snap: SyncSnapshot, delaySeconds: Long) {
+        val exists = snap.bodyFile.isFile
+        val saved = exists && synchronized(syncLock) { performSyncOutsideLock(app, snap) }
+        synchronized(lock) {
+            if (saved || !exists) delayedPublications.remove(snap.fileName)
+            else delayedPublications.add(snap.fileName)
+            publishStatusLocked()
+        }
+        if (!saved && exists) {
+            val nextDelay = (delaySeconds * 2).coerceIn(SYNC_INTERVAL_SECONDS, 120L)
+            syncScheduler.schedule({ publishRotated(app, snap, nextDelay) }, nextDelay, TimeUnit.SECONDS)
         }
     }
 
@@ -492,7 +505,8 @@ internal object SessionLogArchiver {
             envNoiseCount = envNoiseCount,
             lastSyncedAtMillis = syncedAtMillis,
             recentAnomalies = recentAnomalies.toList(),
-            archiveError = writerError ?: publicationError,
+            archiveError = writerError ?: publicationError
+                ?: "有历史日志段未发布，正在重试".takeIf { delayedPublications.isNotEmpty() },
         )
     }
 
