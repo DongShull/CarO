@@ -51,6 +51,7 @@ class HiSightReceiver(
     private val random: SecureRandom,
     videoSink: AccessUnitSink,
     private val timeZone: TimeZone = TimeZone.getDefault(),
+    private val monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private val key: ByteArray
 
@@ -66,8 +67,10 @@ class HiSightReceiver(
     private val capabilities = Capabilities(config)
     private val pending = HashMap<Int, String>()
     /** 车机在投屏期间发出的可选/建议性请求（保活、关键帧恢复、纯码率提示）：对端返回非 200 或带正文时不判协议错误。 */
-    private val advisoryPending = LinkedHashMap<Int, String>()
-    private val evictedAdvisory = LinkedHashSet<Int>()
+    private data class Advisory(val kind: String, val expiresAt: Long)
+
+    private val advisoryPending = LinkedHashMap<Int, Advisory>()
+    private var firstAdvisoryCseq: Int? = null
     private var lastBitrateHint: Int? = null
     private var lastTargetFormat: VideoFormatTarget? = null
     private var lastReduceResolution = false
@@ -267,10 +270,13 @@ class HiSightReceiver(
     fun keepAlive(wallClockMillis: Long): List<HiSightOutput> {
         synchronized(controlLock) {
             if (!isStreamingReadyLocked()) return emptyList()
-            if (KEEP_ALIVE in advisoryPending.values) return emptyList()
+            val out = ArrayList<HiSightOutput>(2)
+            expireAdvisoryLocked(out)
+            if (advisoryPending.values.any { it.kind == KEEP_ALIVE }) return out
             val cseq = nextCseq()
             recordAdvisoryLocked(cseq, KEEP_ALIVE)
-            return listOf(sendControl(RtspTemplates.options(cseq, date(wallClockMillis))))
+            out += sendControl(RtspTemplates.options(cseq, date(wallClockMillis)))
+            return out
         }
     }
 
@@ -282,19 +288,21 @@ class HiSightReceiver(
         synchronized(controlLock) {
             if (!isStreamingReadyLocked()) return emptyList()
             val out = ArrayList<HiSightOutput>(3)
-            if (RECOVER_IDR !in advisoryPending.values) {
+            expireAdvisoryLocked(out)
+            val notes = out.size
+            if (advisoryPending.values.none { it.kind == RECOVER_IDR }) {
                 val idrCseq = nextCseq()
                 recordAdvisoryLocked(idrCseq, RECOVER_IDR)
                 out += sendControl(
                     RtspTemplates.setParameter(idrCseq, date(wallClockMillis), "his_idr_request: true\r\n"),
                 )
             }
-            if (RECOVER_PLAY !in advisoryPending.values) {
+            if (advisoryPending.values.none { it.kind == RECOVER_PLAY }) {
                 val playCseq = nextCseq()
                 recordAdvisoryLocked(playCseq, RECOVER_PLAY)
                 out += sendControl(RtspTemplates.play(playCseq))
             }
-            if (out.isNotEmpty()) out += HiSightOutput.Note("投屏流输入中断或需同步关键帧，已发送 HiSight 恢复请求")
+            if (out.size > notes) out += HiSightOutput.Note("投屏流输入中断或需同步关键帧，已发送 HiSight 恢复请求")
             return out
         }
     }
@@ -370,7 +378,8 @@ class HiSightReceiver(
     }
 
     private fun handleResponse(message: RtspMessage, out: MutableList<HiSightOutput>) {
-        val advisory = advisoryPending.remove(message.cseq)
+        expireAdvisoryLocked(out)
+        val advisory = advisoryPending.remove(message.cseq)?.kind
         if (advisory != null) {
             if (message.firstLine != "RTSP/1.0 200 OK") {
                 out += HiSightOutput.Note("手机对车机主动请求 $advisory 返回 ${visible(message.firstLine)}，忽略并继续投屏")
@@ -624,7 +633,7 @@ class HiSightReceiver(
         val text = String(plain, Charsets.ISO_8859_1)
         if (!text.startsWith("RTSP/1.0 ")) return false
         val cseq = extractLooseCseq(text)
-        val kind = if (cseq != null) advisoryPending.remove(cseq) else null
+        val kind = if (cseq != null) advisoryPending.remove(cseq)?.kind else null
         if (kind == null) {
             if (cseq == null && advisoryPending.isEmpty()) return false
             if (cseq != null && !isEvictedAdvisory(cseq)) return false
@@ -650,17 +659,29 @@ class HiSightReceiver(
     private fun isStreamingReadyLocked(): Boolean =
         cryptoReady && playAccepted && !ended && !failed && !controlEof
 
+    // 正在等待的正式协商响应仍按严格协议解析，过期或重复的建议响应可直接忽略。
     private fun isEvictedAdvisory(cseq: Int): Boolean =
-        cseq in evictedAdvisory
+        firstAdvisoryCseq?.let { cseq in it..lastCseq && cseq !in pending } == true
+
+    private fun expireAdvisoryLocked(out: MutableList<HiSightOutput>) {
+        val now = monotonicMillis()
+        val waiting = advisoryPending.values.iterator()
+        while (waiting.hasNext()) {
+            val request = waiting.next()
+            if (now >= request.expiresAt) {
+                waiting.remove()
+                out += HiSightOutput.Note("HiSight ${request.kind} 应答超时，下次触发时可重试")
+            }
+        }
+    }
 
     private fun recordAdvisoryLocked(cseq: Int, kind: String) {
-        advisoryPending[cseq] = kind
+        if (firstAdvisoryCseq == null) firstAdvisoryCseq = cseq
+        advisoryPending[cseq] = Advisory(kind, monotonicMillis() + ADVISORY_TIMEOUT_MS)
         while (advisoryPending.size > MAX_ADVISORY_PENDING) {
-            val oldest = advisoryPending.entries.firstOrNull { it.value == BITRATE_HINT }?.key
+            val oldest = advisoryPending.entries.firstOrNull { it.value.kind == BITRATE_HINT }?.key
                 ?: advisoryPending.keys.first()
             advisoryPending.remove(oldest)
-            evictedAdvisory.add(oldest)
-            if (evictedAdvisory.size > MAX_ADVISORY_PENDING) evictedAdvisory.remove(evictedAdvisory.first())
         }
     }
 
@@ -713,6 +734,7 @@ class HiSightReceiver(
         const val RECOVER_PLAY = "RECOVER_PLAY"
         const val BITRATE_HINT = "BITRATE_HINT"
         const val BITRATE_HINT_COOLDOWN_MS = 250L
+        const val ADVISORY_TIMEOUT_MS = 3_000L
         const val MAX_ADVISORY_PENDING = 16
         const val NO_PORT = -1
     }
