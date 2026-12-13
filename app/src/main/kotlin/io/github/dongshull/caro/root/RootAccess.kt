@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.root
 
 import android.os.SystemClock
+import io.github.dongshull.caro.platform.log.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayOutputStream
@@ -9,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 internal object RootAccess {
+    private const val TAG = "CarO-Root"
     private val started = AtomicBoolean()
     private val mutableAvailable = MutableStateFlow<Boolean?>(null)
     val available = mutableAvailable.asStateFlow()
@@ -25,8 +27,12 @@ internal object RootAccess {
             val androidCandidates = listOf("/sbin/su", "/system/bin/su", "/system/xbin/su", "/debug_ramdisk/su")
                 .map(::File)
             val candidates = (pathCandidates + androidCandidates)
-                .distinctBy { runCatching { it.absolutePath }.getOrDefault(it.path) }
-                .filter { runCatching { it.isFile && it.canExecute() }.getOrDefault(false) }
+                .distinctBy { it.absolutePath }
+                .filter { candidate ->
+                    runCatching { candidate.isFile && candidate.canExecute() }
+                        .onFailure { Log.w(TAG, "读取 su 候选文件失败", it) }
+                        .getOrDefault(false)
+                }
             // 逐个候选尝试：第一个 su 可能是桩程序或被拒绝，不能因此误判整机没有 Root。
             var found: String? = null
             for (file in candidates) {
@@ -38,13 +44,18 @@ internal object RootAccess {
             }
             executable = found
             mutableAvailable.value = found != null
-            if (found != null) onDetected()
-            else io.github.dongshull.caro.platform.log.Log.w("CarO-Root", "Root 探测未取得权限，可在设置中重试")
+            if (found != null) {
+                runCatching(onDetected).onFailure { Log.w(TAG, "Root 探测后恢复失败", it) }
+            } else {
+                Log.w(TAG, "Root 探测未取得权限，可在设置中重试")
+            }
         }
     }
 
     /** 用户主动在设置页重新检测（例如刚在 Magisk 里授权）。 */
+    @Synchronized
     fun retry(onDetected: () -> Unit) {
+        if (mutableAvailable.value == null) return
         started.set(false)
         mutableAvailable.value = null
         start(onDetected)
@@ -63,7 +74,7 @@ internal object RootAccess {
     private fun execute(binary: String, command: String, timeoutMillis: Long): String? {
         val process = runCatching {
             ProcessBuilder(binary, "-c", command).redirectErrorStream(true).start()
-        }.getOrNull() ?: return null
+        }.onFailure { Log.w(TAG, "无法启动 su", it) }.getOrNull() ?: return null
         val output = ByteArrayOutputStream()
         val reader = thread(name = "CarO-root-output", isDaemon = true) {
             runCatching {
@@ -78,7 +89,7 @@ internal object RootAccess {
                         }
                     }
                 }
-            }
+            }.onFailure { Log.w(TAG, "读取 su 输出失败", it) }
         }
         return try {
             process.outputStream.close()
@@ -86,14 +97,23 @@ internal object RootAccess {
             while (SystemClock.elapsedRealtime() < deadline) {
                 val status = runCatching { process.exitValue() }.getOrNull()
                 if (status != null) {
-                    if (status != 0) return null
+                    if (status != 0) {
+                        Log.d(TAG, "su 命令拒绝或不支持（退出码 $status）")
+                        return null
+                    }
                     reader.join((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1))
                     return if (reader.isAlive) null else output.toString("UTF-8")
                 }
                 Thread.sleep(25)
             }
+            Log.w(TAG, "等待 su 命令超时")
             null
-        } catch (_: Exception) {
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            Log.w(TAG, "su 命令已取消")
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "su 命令执行失败", e)
             null
         } finally {
             process.destroy()
