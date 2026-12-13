@@ -906,8 +906,8 @@ class ConnectionController(context: Context) {
                 state.reason in TUN_FALLBACK_REASONS &&
                 WiredNetworkPreferences(app).mode == io.github.dongshull.caro.settings.WiredNetworkMode.AUTO
             ) {
-                WiredNetworkPreferences(app).autoFallbackToUserStack = true
-                Log.w(TAG, "自动档 TUN 建链失败（${state.reason}），已记住自动回退至免 VPN 用户态协议栈")
+                WiredNetworkPreferences(app).deferTunAfterFailure()
+                Log.w(TAG, "自动档 TUN 建链失败（${state.reason}），未来 60 秒回退至免 VPN 用户态协议栈")
             }
             current.wiredEnded = true
             current.replugRequired = state.replugRequired

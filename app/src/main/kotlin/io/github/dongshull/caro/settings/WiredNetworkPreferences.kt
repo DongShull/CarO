@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.settings
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.core.content.edit
 
 /**
@@ -77,14 +78,19 @@ class WiredNetworkPreferences(context: Context) {
         set(value) = prefs.edit {
             putString(KEY_MODE, value.storageValue)
             remove(KEY_AUTO_FALLBACK_USER_STACK)
+            fallbackUntilMs = 0L
         }
 
-    /** 自动档下若 TUN/VPN 曾失败，记住自动回退到免 VPN 用户态协议栈（切换模式时自动清空）。 */
-    var autoFallbackToUserStack: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_FALLBACK_USER_STACK, false)
-        set(value) = prefs.edit { putBoolean(KEY_AUTO_FALLBACK_USER_STACK, value) }
+    /** 临时回退保护同一次重连周期，冷启动或退避到期后重新探测 TUN。 */
+    val autoFallbackToUserStack: Boolean
+        get() = SystemClock.elapsedRealtime() < fallbackUntilMs
+
+    fun deferTunAfterFailure() {
+        fallbackUntilMs = SystemClock.elapsedRealtime() + 60_000L
+    }
 
     private companion object {
+        @Volatile private var fallbackUntilMs = 0L
         const val FILE = "caro-wired-network"
         const val KEY_MODE = "wired_network_mode"
         const val KEY_AUTO_FALLBACK_USER_STACK = "auto_fallback_user_stack"
