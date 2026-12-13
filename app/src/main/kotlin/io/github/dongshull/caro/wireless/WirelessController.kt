@@ -616,7 +616,11 @@ class WirelessController(
         val current = inputTarget ?: return
         if (current.tearingDown || current.finished) return
         current.runner.submit {
-            runCatching { current.bridge.sendDayNightMode(night) }.getOrElse { emptyList() }
+            runCatching { current.bridge.sendDayNightMode(night) }
+                        .getOrElse { error ->
+                            Log.w(TAG, "[${current.id}] 下发投屏昼夜模式失败", error)
+                            emptyList()
+                        }
         }
         Log.i(TAG, "[${current.id}] 同步车机昼夜模式到 HiCar 无线会话：${if (night) "夜间" else "日间"}")
     }
@@ -1754,7 +1758,11 @@ class WirelessController(
                 caroApp?.localAdbManager?.onProjectionAuthenticated("无线 HiCar #${current.id}")
                 val dark = io.github.dongshull.caro.ui.Palette.dark
                 current.runner.submit {
-                    runCatching { current.bridge.sendDayNightMode(dark) }.getOrElse { emptyList() }
+                    runCatching { current.bridge.sendDayNightMode(dark) }
+                        .getOrElse { error ->
+                            Log.w(TAG, "[${current.id}] 下发投屏昼夜模式失败", error)
+                            emptyList()
+                        }
                 }
                 Log.i(TAG, "[${current.id}] HiCar 无线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}")
             }

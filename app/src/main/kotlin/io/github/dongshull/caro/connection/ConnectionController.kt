@@ -282,7 +282,11 @@ class ConnectionController(context: Context) {
         val current = inputTarget ?: return
         if (current.tearingDown || current.finished) return
         current.post {
-            runCatching { current.session.sendDayNightMode(night) }.getOrElse { emptyList() }
+            runCatching { current.session.sendDayNightMode(night) }
+                        .getOrElse { error ->
+                            Log.w(TAG, "[${current.id}] 下发投屏昼夜模式失败", error)
+                            emptyList()
+                        }
         }
         Log.i(TAG, "[${current.id}] 同步车机昼夜模式到 HiCar 有线会话：${if (night) "夜间" else "日间"}")
     }
@@ -804,7 +808,11 @@ class ConnectionController(context: Context) {
                 }
                 val dark = io.github.dongshull.caro.ui.Palette.dark
                 current.post {
-                    runCatching { current.session.sendDayNightMode(dark) }.getOrElse { emptyList() }
+                    runCatching { current.session.sendDayNightMode(dark) }
+                        .getOrElse { error ->
+                            Log.w(TAG, "[${current.id}] 下发投屏昼夜模式失败", error)
+                            emptyList()
+                        }
                 }
                 Log.i(TAG, "[${current.id}] HiCar 有线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}")
             }
