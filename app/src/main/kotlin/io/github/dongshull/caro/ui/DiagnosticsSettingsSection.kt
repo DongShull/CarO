@@ -41,6 +41,7 @@ internal fun DiagnosticsSettingsSection() {
     val noFileManagerText = stringResource(R.string.update_no_file_manager, archive.directoryLabel)
 
     SettingsGroup(stringResource(R.string.settings_group_diagnostics)) {
+        archive.archiveError?.let { message -> GroupRow { DetailNote(message, warn = true) } }
         if (DiagnosticsReporter.enabled) {
             SwitchRow(
                 title = stringResource(R.string.settings_diag_report_toggle_title),

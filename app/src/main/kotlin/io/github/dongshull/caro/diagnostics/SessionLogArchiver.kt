@@ -38,6 +38,7 @@ import java.util.concurrent.TimeUnit
  * - 单次运行超过 2 小时或正文超过 3 MB 自动切新时间段文件，并自动清理超限历史文件防止占满存储。
  */
 internal object SessionLogArchiver {
+    private const val TAG = "CarO-Archive"
     const val SUBFOLDER = "logs"
     private const val PRIVATE_SESSIONS_DIR = "diagnostics/sessions"
     private const val SEGMENT_MAX_DURATION_MS = 2L * 60 * 60 * 1000
@@ -55,6 +56,7 @@ internal object SessionLogArchiver {
         val envNoiseCount: Int = 0,
         val lastSyncedAtMillis: Long = 0L,
         val recentAnomalies: List<String> = emptyList(),
+        val archiveError: String? = null,
     )
 
     private val lock = Any()
@@ -82,6 +84,9 @@ internal object SessionLogArchiver {
     private var segmentFileName = ""
     private var privateBodyFile: File? = null
     private var privateBodyWriter: BufferedWriter? = null
+    private var nextWriterRetryMs = 0L
+    private var writerError: String? = null
+    private var skippedLines = 0L
     private var bodyBytes = 0L
     private var totalLines = 0
     private var anomalyCount = 0
@@ -102,7 +107,7 @@ internal object SessionLogArchiver {
             startNewSegmentLocked(app, System.currentTimeMillis())
         }
         syncScheduler.scheduleWithFixedDelay(
-            { runCatching { syncIfDirty() } },
+            { syncSafely(onlyDirty = true) },
             SYNC_INTERVAL_SECONDS,
             SYNC_INTERVAL_SECONDS,
             TimeUnit.SECONDS,
@@ -134,14 +139,23 @@ internal object SessionLogArchiver {
             } else if (parsed.isEnvNoise) {
                 envNoiseCount++
             }
-            try {
-                val w = privateBodyWriter
-                if (w != null) {
-                    w.write(archivedLine)
-                    w.write("\n")
+            if (privateBodyWriter == null) reopenWriterLocked()
+            val writer = privateBodyWriter
+            if (writer == null) {
+                skippedLines++
+            } else {
+                try {
+                    if (skippedLines > 0) {
+                        writer.write("归档写入中断，跳过 $skippedLines 行（可另行导出原始诊断日志）\n")
+                        skippedLines = 0
+                    }
+                    writer.write(archivedLine)
+                    writer.write("\n")
                     bodyBytes += archivedLine.length * 2L + 1L
+                } catch (e: IOException) {
+                    skippedLines++
+                    writerFailedLocked(e)
                 }
-            } catch (_: IOException) {
             }
             dirty = true
             publishStatusLocked()
@@ -154,10 +168,34 @@ internal object SessionLogArchiver {
     /** 退后台 / 投屏结束时异步触发一次落盘刷新，不阻塞主线程。 */
     fun syncNowAsync() {
         if (!started) return
-        syncScheduler.execute { runCatching { syncNow() } }
+        syncScheduler.execute { syncSafely(onlyDirty = false) }
     }
 
-    private fun syncIfDirty() = syncCurrent(onlyDirty = true)
+    private fun syncSafely(onlyDirty: Boolean) {
+        runCatching { syncCurrent(onlyDirty) }
+            .onFailure { android.util.Log.w(TAG, "同步日志归档失败", it) }
+    }
+
+    private fun reopenWriterLocked() {
+        val file = privateBodyFile ?: return
+        if (android.os.SystemClock.elapsedRealtime() < nextWriterRetryMs) return
+        try {
+            file.parentFile?.mkdirs()
+            privateBodyWriter = BufferedWriter(OutputStreamWriter(FileOutputStream(file, true), Charsets.UTF_8))
+            writerError = null
+            nextWriterRetryMs = 0L
+        } catch (e: IOException) {
+            writerFailedLocked(e)
+        }
+    }
+
+    private fun writerFailedLocked(e: IOException) {
+        android.util.Log.w(TAG, "归档正文写入失败，15 秒后重试", e)
+        writerError = "归档正文写入失败，正在重试"
+        nextWriterRetryMs = android.os.SystemClock.elapsedRealtime() + SYNC_INTERVAL_SECONDS * 1000
+        closePrivateWriterLocked()
+        publishStatusLocked()
+    }
 
     private fun syncCurrent(onlyDirty: Boolean) = synchronized(syncLock) {
         val app = appContext ?: return@synchronized
@@ -177,7 +215,13 @@ internal object SessionLogArchiver {
     )
 
     private fun prepareSyncSnapshotLocked(): SyncSnapshot? {
-        runCatching { privateBodyWriter?.flush() }
+        if (privateBodyWriter == null) reopenWriterLocked()
+        try {
+            privateBodyWriter?.flush()
+        } catch (e: IOException) {
+            writerFailedLocked(e)
+            return null
+        }
         val bodyFile = privateBodyFile ?: return null
         if (!bodyFile.isFile) return null
         val header = buildArchiveHeader(
@@ -282,9 +326,7 @@ internal object SessionLogArchiver {
         }
         val bodyFile = File(privDir, "$segmentFileName.body")
         privateBodyFile = bodyFile
-        privateBodyWriter = runCatching {
-            BufferedWriter(OutputStreamWriter(FileOutputStream(bodyFile, false), Charsets.UTF_8))
-        }.getOrNull()
+        reopenWriterLocked()
         publishStatusLocked()
     }
 
@@ -385,6 +427,7 @@ internal object SessionLogArchiver {
 
     private fun closePrivateWriterLocked() {
         runCatching { privateBodyWriter?.close() }
+            .onFailure { android.util.Log.w(TAG, "关闭归档正文失败", it) }
         privateBodyWriter = null
     }
 
@@ -398,6 +441,7 @@ internal object SessionLogArchiver {
             envNoiseCount = envNoiseCount,
             lastSyncedAtMillis = syncedAtMillis,
             recentAnomalies = recentAnomalies.toList(),
+            archiveError = writerError,
         )
     }
 

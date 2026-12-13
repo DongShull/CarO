@@ -322,6 +322,7 @@ internal object LogRecorder {
         ensureWriterLocked()
         liveListeners.dispatch(line)
         runCatching { SessionLogArchiver.onRawLine(line) }
+            .onFailure { android.util.Log.w(TAG, "日志归档处理失败", it) }
         if (writer == null) {
             if (android.os.SystemClock.elapsedRealtime() < nextWriterRetryAt) return
             nextWriterRetryAt = android.os.SystemClock.elapsedRealtime() + 5_000L
