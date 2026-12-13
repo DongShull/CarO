@@ -1,7 +1,5 @@
 package io.github.dongshull.caro.ui
 
-import android.os.Handler
-import android.os.Looper
 import android.widget.Toast
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.horizontalScroll
@@ -14,21 +12,18 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -40,7 +35,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,7 +43,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -60,7 +53,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -68,12 +60,9 @@ import androidx.compose.ui.unit.sp
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.SystemIntents
-import io.github.dongshull.caro.diagnostics.DiagnosticsExport
-import io.github.dongshull.caro.diagnostics.DiagnosticsLanShareLogic
-import io.github.dongshull.caro.diagnostics.DiagnosticsLanShareServer
+import io.github.dongshull.caro.diagnostics.DiagnosticsReporter
 import io.github.dongshull.caro.diagnostics.DiagnosticsLogPipeline
 import io.github.dongshull.caro.diagnostics.DiagnosticsReport
-import io.github.dongshull.caro.diagnostics.LanShareState
 import io.github.dongshull.caro.diagnostics.LiveLogBuffer
 import io.github.dongshull.caro.diagnostics.LogRecorder
 import io.github.dongshull.caro.diagnostics.SessionLogArchiver
@@ -85,10 +74,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 /**
- * 设置页「诊断」一组：合并后的单一「运行日志」卡片（实时滚动查看 + 自动按时间段落盘状态 + 下拉筛选菜单 + 扫码取日志 + 文件管理）。
+ * 设置页「诊断」一组：合并后的单一「运行日志」卡片（实时滚动查看 + 自动按时间段落盘状态 + 下拉筛选菜单 + 一键上报 + 文件管理）。
  */
 @Composable
 internal fun DiagnosticsSettingsSection() {
@@ -97,13 +85,6 @@ internal fun DiagnosticsSettingsSection() {
 
 private const val LIVE_THROTTLE_MS = 350L
 
-private data class ExportNotice(
-    val text: String,
-    val warn: Boolean,
-    val savedLocation: String? = null,
-)
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UnifiedLogCard() {
     val context = LocalContext.current
@@ -129,9 +110,9 @@ private fun UnifiedLogCard() {
     var redactLogs by remember(appSettings) { mutableStateOf(appSettings.redactLogs) }
     var following by remember { mutableStateOf(true) }
     var jumpRequest by remember { mutableIntStateOf(0) }
-    var exporting by remember { mutableStateOf(false) }
-    var showQrDialog by remember { mutableStateOf(false) }
-    var exportNote by remember { mutableStateOf<ExportNotice?>(null) }
+    var reporting by remember { mutableStateOf(false) }
+    var reportResult by remember { mutableStateOf<DiagnosticsReporter.Result?>(null) }
+    val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val noFileManagerText = stringResource(R.string.update_no_file_manager, archive.directoryLabel)
 
@@ -223,31 +204,6 @@ private fun UnifiedLogCard() {
         else -> stringResource(R.string.settings_diag_live_following, entries.size)
     }
 
-    val onExportFallback: () -> Unit = {
-        exporting = true
-        exportNote = null
-        val app = context.applicationContext
-        val redactNow = redactLogs
-        val main = Handler(Looper.getMainLooper())
-        Thread({
-            val result = DiagnosticsExport.export(app, redact = redactNow)
-            main.post {
-                exporting = false
-                exportNote = when (result) {
-                    is DiagnosticsExport.Result.Saved -> ExportNotice(
-                        text = app.getString(R.string.settings_diag_saved, result.location),
-                        warn = false,
-                        savedLocation = result.location,
-                    )
-                    is DiagnosticsExport.Result.Failed -> ExportNotice(
-                        text = app.getString(R.string.settings_diag_failed, result.reason),
-                        warn = true,
-                    )
-                }
-            }
-        }, "CarO-DiagExport").start()
-    }
-
     val filterControls: @Composable () -> Unit = {
         LogFilterDropdown(
             channelTabs = channelTabs,
@@ -283,9 +239,19 @@ private fun UnifiedLogCard() {
 
     val actionControls: @Composable () -> Unit = {
         ActionButton(
-            text = stringResource(R.string.settings_diag_qr_button),
+            text = stringResource(if (reporting) R.string.settings_diag_report_sending else R.string.settings_diag_report),
             kind = ActionKind.PRIMARY,
-            onClick = { showQrDialog = true },
+            enabled = !reporting,
+            onClick = {
+                reporting = true
+                scope.launch {
+                    try {
+                        reportResult = withContext(Dispatchers.IO) { DiagnosticsReporter.send(context) }
+                    } finally {
+                        reporting = false
+                    }
+                }
+            },
         )
         ActionButton(
             text = stringResource(R.string.settings_diag_open_files),
@@ -335,11 +301,6 @@ private fun UnifiedLogCard() {
             }
         }
 
-        exportNote?.let { notice ->
-            RowNote(notice.text, notice.warn)
-        }
-
-        val scope = rememberCoroutineScope()
         val boxShape = RoundedCornerShape(12.dp)
         val lineStyle = remember(compact) {
             UiType.value(compact).copy(
@@ -433,14 +394,17 @@ private fun UnifiedLogCard() {
         }
     }
 
-    if (showQrDialog) {
-        LanLogShareDialog(
-            redact = redactLogs,
-            onDismiss = { showQrDialog = false },
-            onFallbackExport = {
-                showQrDialog = false
-                if (!exporting) onExportFallback()
+    reportResult?.let { result ->
+        AlertDialog(
+            onDismissRequest = { reportResult = null },
+            title = { Text(stringResource(if (result.success) R.string.settings_diag_report_success else R.string.settings_diag_report_failed)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(result.message)
+                    result.localCopy?.let { Text(stringResource(R.string.settings_diag_saved, it)) }
+                }
             },
+            confirmButton = { ActionButton(stringResource(android.R.string.ok), onClick = { reportResult = null }) },
         )
     }
 }
@@ -577,211 +541,5 @@ private fun RedactEyeToggleButton(
             style = UiType.action(compact).copy(fontWeight = FontWeight.SemiBold),
             color = fg,
         )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LanLogShareDialog(
-    redact: Boolean,
-    onDismiss: () -> Unit,
-    onFallbackExport: () -> Unit,
-) {
-    val context = LocalContext.current
-    val compact = LocalCompact.current
-    val server = remember { DiagnosticsLanShareServer() }
-    val state by server.state.collectAsState()
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-
-    DisposableEffect(server, redact) {
-        server.startOrRefresh(context, redact = redact)
-        onDispose { server.stop(context) }
-    }
-
-    val activeState = state as? LanShareState.Active
-    LaunchedEffect(activeState?.expiresAtMillis) {
-        if (activeState == null) return@LaunchedEffect
-        while (true) {
-            nowMillis = System.currentTimeMillis()
-            if (nowMillis >= activeState.expiresAtMillis) break
-            delay(1_000L)
-        }
-    }
-
-    DialogCard(
-        title = stringResource(R.string.settings_diag_qr_title),
-        onDismiss = onDismiss,
-        dismissOnClickOutside = true,
-        buttons = {
-            when (val s = state) {
-                is LanShareState.Active -> {
-                    ActionButton(
-                        text = stringResource(R.string.settings_diag_qr_refresh),
-                        onClick = { server.startOrRefresh(context, redact = redact) },
-                    )
-                    ActionButton(
-                        text = stringResource(R.string.settings_diag_qr_close),
-                        kind = ActionKind.PRIMARY,
-                        onClick = onDismiss,
-                    )
-                }
-                is LanShareState.Error -> {
-                    if (s.noLan) {
-                        ActionButton(
-                            text = stringResource(R.string.settings_diag_qr_fallback_export),
-                            onClick = onFallbackExport,
-                        )
-                    }
-                    ActionButton(
-                        text = stringResource(R.string.settings_diag_qr_retry),
-                        kind = ActionKind.PRIMARY,
-                        onClick = { server.startOrRefresh(context, redact = redact) },
-                    )
-                    ActionButton(
-                        text = stringResource(R.string.settings_diag_qr_close),
-                        onClick = onDismiss,
-                    )
-                }
-                else -> {
-                    ActionButton(
-                        text = stringResource(R.string.settings_diag_qr_close),
-                        onClick = onDismiss,
-                    )
-                }
-            }
-        },
-    ) {
-        when (val s = state) {
-            LanShareState.Idle, LanShareState.Preparing -> {
-                DialogText(stringResource(R.string.settings_diag_qr_preparing), color = Palette.Text2)
-            }
-            is LanShareState.Error -> {
-                DialogText(s.message, color = Palette.Warn)
-            }
-            is LanShareState.Active -> {
-                val remainSec = ((s.expiresAtMillis - nowMillis) / 1000L).coerceAtLeast(0L)
-                val countdown = String.format(Locale.US, "%d:%02d", remainSec / 60L, remainSec % 60L)
-                val qrBox: @Composable () -> Unit = {
-                    val qrShape = RoundedCornerShape(14.dp)
-                    Box(
-                        Modifier
-                            .size(if (compact) 168.dp else 188.dp)
-                            .clip(qrShape)
-                            .background(Color.White)
-                            .border(1.dp, Palette.CardBorder, qrShape)
-                            .padding(10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        QrCodeImage(content = s.url, modifier = Modifier.fillMaxSize())
-                    }
-                }
-                val infoColumn: @Composable (Modifier) -> Unit = { colModifier ->
-                    Column(colModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = stringResource(R.string.settings_diag_qr_guide),
-                            style = UiType.rowSummary(compact),
-                            color = Palette.Text2,
-                        )
-                        val sizeLine = stringResource(
-                            R.string.settings_diag_qr_size_line,
-                            DiagnosticsLanShareLogic.formatBytes(s.zipBytes),
-                            DiagnosticsLanShareLogic.formatBytes(s.txtBytes),
-                            s.warningCount,
-                        )
-                        Text(sizeLine, style = UiType.footer(compact), color = Palette.Muted)
-                        val statusText = if (s.downloadCount > 0) {
-                            stringResource(R.string.settings_diag_qr_downloaded, s.downloadCount)
-                        } else {
-                            stringResource(R.string.settings_diag_qr_waiting)
-                        }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = statusText,
-                                style = UiType.footer(compact).copy(fontWeight = FontWeight.SemiBold),
-                                color = if (s.downloadCount > 0) Palette.Positive else Palette.Accent,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (s.downloadCount > 0) Palette.PositiveBackground else Palette.Tint)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                            Text(
-                                text = stringResource(if (s.redacted) R.string.settings_diag_redact_on else R.string.settings_diag_redact_off),
-                                style = UiType.footer(compact).copy(fontWeight = FontWeight.SemiBold),
-                                color = if (s.redacted) Palette.Accent else Palette.Warn,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (s.redacted) Palette.Tint else Palette.Warn.copy(alpha = 0.14f))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_diag_qr_countdown, countdown),
-                                style = UiType.footer(compact),
-                                color = Palette.Muted,
-                                modifier = Modifier.padding(vertical = 4.dp),
-                            )
-                        }
-                        val urlShape = RoundedCornerShape(10.dp)
-                        Text(
-                            text = s.url,
-                            style = UiType.footer(compact).copy(fontFamily = FontFamily.Monospace),
-                            color = Palette.Text,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(urlShape)
-                                .background(Palette.SegmentBackground)
-                                .border(1.dp, Palette.Divider, urlShape)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                        )
-                    }
-                }
-
-                val wideDialog = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 640 && !compact
-                if (wideDialog) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        qrBox()
-                        infoColumn(Modifier.weight(1f))
-                    }
-                } else {
-                    Column(
-                        Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        qrBox()
-                        infoColumn(Modifier.fillMaxWidth())
-                    }
-                }
-
-                if (s.endpoints.size > 1) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = stringResource(R.string.settings_diag_qr_switch_ip),
-                        style = UiType.footer(compact),
-                        color = Palette.Muted,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        s.endpoints.forEachIndexed { idx, ep ->
-                            ActionButton(
-                                text = "${ep.label} · ${ep.ipAddress}",
-                                kind = if (idx == s.selectedIndex) ActionKind.ACTIVE else ActionKind.NORMAL,
-                                onClick = { server.selectEndpoint(idx) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
