@@ -55,7 +55,6 @@ internal fun PrimaryCockpitCard(
     wirelessActions: WirelessActions,
     onShowProjection: () -> Unit,
     fillHeight: Boolean,
-    wide: Boolean,
     modifier: Modifier,
     activeExt: ExtensionUiSnapshot? = null,
     extensionActions: ExtensionHomeActions = ExtensionHomeActions(),
@@ -109,7 +108,6 @@ internal fun PrimaryCockpitCard(
                 wireless = wireless,
                 wirelessActions = wirelessActions,
                 fillHeight = fillHeight,
-                wide = wide,
             )
 
             else -> IdlePrimaryContent(
@@ -202,17 +200,10 @@ private fun ColumnScope.WirelessPrimaryContent(
     wireless: WirelessUiState,
     wirelessActions: WirelessActions,
     fillHeight: Boolean,
-    wide: Boolean,
 ) {
     val qr = wireless.qrCode.takeIf { wireless.phase == WirelessPhase.WAITING_FOR_SCAN }
     if (qr != null) {
-        LinkScanPanel(
-            state = wireless,
-            qr = qr,
-            actions = wirelessActions,
-            fillHeight = fillHeight,
-            wide = wide,
-        )
+        LinkScanPanel(state = wireless, qr = qr, actions = wirelessActions)
         return
     }
 

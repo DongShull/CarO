@@ -530,140 +530,64 @@ internal fun LinkPinPanel(
     }
 }
 
-/**
- * 等待扫码：左侧二维码 + 配对连接码，右侧标题/状态徽章、三步说明、网络胶囊与停止按钮。
- * 卡片窄或屏幕矮时自动改为纵向堆叠并允许滚动，字号不缩小。
- */
+/** 宽卡在二维码旁显示操作指南，连接码使用卡片全宽。首页负责垂直滚动。 */
 @Composable
-internal fun ColumnScope.LinkScanPanel(
-    state: WirelessUiState,
-    qr: String,
-    actions: WirelessActions,
-    fillHeight: Boolean,
-    wide: Boolean,
-) {
+internal fun LinkScanPanel(state: WirelessUiState, qr: String, actions: WirelessActions) {
     val scale = LocalUiScale.current
     val stopFocus = remember { FocusRequester() }
     val view = LocalView.current
     LaunchedEffect(Unit) {
         if (!view.isInTouchMode) {
-            runCatching { stopFocus.requestFocus() }
+            runCatching { stopFocus.requestFocus() }.onFailure {
+                android.util.Log.w("HomeLinkCard", "无法聚焦停止扫码按钮", it)
+            }
         }
     }
-    val boxModifier = if (fillHeight) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth()
-    BoxWithConstraints(boxModifier) {
-        val boundedHeight = constraints.hasBoundedHeight
-        val availableWidth = maxWidth.value
-        val availableHeight = if (boundedHeight) maxHeight.value else 420f
-        val ultraShort = boundedHeight && availableHeight < 190f
-        val canSplit = !ultraShort && boundedHeight && (wide || maxWidth >= 520.dp) &&
-            maxWidth >= 460.dp && availableHeight >= 250f
-        val qrMax = scale.dp(210f, minDp = 120f, maxDp = 240f).value
-        val pinTarget = scale.dp(40f, minDp = 26f, maxDp = 48f).value
-        if (ultraShort) {
-            // 超矮横屏（如 844×390）：二维码 + 精简三步标题 + 连接码/停止按钮三栏并排，一屏放得下且字号不缩小。
-            val gap = scale.dp(12f, minDp = 8f, maxDp = 16f)
-            val qrSize = minOf(availableHeight - 8f, 110f, availableWidth * 0.2f).coerceAtLeast(72f)
-            val pinColumnWidth = minOf(availableWidth * 0.26f, 220f).coerceAtLeast(150f)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                LinkQrCard(qr = qr, qrSizeDp = qrSize)
-                Column(modifier = Modifier.weight(1f)) {
-                    LinkScanHeader()
-                    Spacer(Modifier.height(scale.dp(6f, minDp = 3f, maxDp = 10f)))
-                    LinkScanGuide(showDesc = false, compact = true)
-                }
-                Column(
-                    modifier = Modifier.width(pinColumnWidth.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    state.pinCode?.let { pin ->
-                        Text(
-                            text = stringResource(R.string.home_scan_pin_label),
-                            style = UiType.linkStepDesc(scale),
-                            color = Palette.Muted,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        BoxWithConstraints(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val (box, pinGap) = QrPinLayout.pinRow(maxWidth.value, pin.length, 30f)
-                            PinBoxes(
-                                pin = pin,
-                                box = box.dp,
-                                gap = pinGap.dp,
-                                description = stringResource(R.string.home_pin_description, pin),
-                            )
-                        }
-                        Spacer(Modifier.height(scale.dp(8f, minDp = 4f, maxDp = 10f)))
-                    }
-                    StopButton(state, actions, Modifier.focusRequester(stopFocus))
-                }
-            }
-        } else if (canSplit) {
-            val gap = scale.dp(18f, minDp = 10f, maxDp = 24f)
-            val labelReserve = scale.dp(34f, minDp = 24f, maxDp = 44f).value
-            val qrByHeight = (availableHeight - labelReserve - pinTarget - 24f).coerceAtLeast(96f)
-            val qrSize = minOf(maxWidth.value * 0.42f, qrByHeight, qrMax).coerceAtLeast(96f)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (boundedHeight) Modifier.fillMaxHeight() else Modifier),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(0.92f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    LinkQrCard(qr = qr, qrSizeDp = qrSize)
-                    LinkScanPin(pin = state.pinCode, maxBox = pinTarget)
-                }
-                Spacer(Modifier.width(gap))
-                Column(
-                    modifier = Modifier
-                        .weight(1.08f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    LinkScanHeader()
-                    Spacer(Modifier.height(scale.dp(12f, minDp = 8f, maxDp = 16f)))
-                    LinkScanGuide()
-                    Spacer(Modifier.height(scale.dp(12f, minDp = 8f, maxDp = 16f)))
-                    ScanMetaLines(state)
-                    Spacer(Modifier.height(scale.dp(14f, minDp = 8f, maxDp = 18f)))
-                    StopButton(state, actions, Modifier.focusRequester(stopFocus))
-                }
-            }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = maxWidth.value
+        val pin = state.pinCode
+        val digits = pin?.length ?: 0
+        val split = width >= 460f
+        val gap = scale.dp(18f, minDp = 10f, maxDp = 24f)
+        val qrColumnWidth = (width - gap.value) * 0.42f
+        val plan = if (split) {
+            QrPinLayout.planWideSplit(width, qrColumnWidth, Float.POSITIVE_INFINITY, digits, scale.compact)
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (fillHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
+            QrPinLayout.plan(width * 0.64f, Float.POSITIVE_INFINITY, digits, scale.compact)
+        }
+        val pinTarget = if (split) plan.pinBox else {
+            val target = if (scale.compact) QrPinLayout.PIN_BOX_COMPACT else QrPinLayout.PIN_BOX
+            QrPinLayout.pinRow(width, digits, target).first
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            if (split) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    Box(Modifier.weight(0.42f), contentAlignment = Alignment.Center) {
+                        LinkQrCard(qr = qr, qrSizeDp = plan.qr)
+                    }
+                    Column(Modifier.weight(0.58f), verticalArrangement = Arrangement.spacedBy(gap)) {
+                        LinkScanHeader()
+                        LinkScanGuide()
+                        ScanMetaLines(state)
+                    }
+                }
+            } else {
                 LinkScanHeader()
-                Spacer(Modifier.height(scale.dp(10f, minDp = 6f, maxDp = 14f)))
-                val qrSize = minOf(availableWidth * 0.64f, qrMax).coerceAtLeast(96f)
-                LinkQrCard(qr = qr, qrSizeDp = qrSize)
-                LinkScanPin(pin = state.pinCode, maxBox = pinTarget)
-                Spacer(Modifier.height(scale.dp(12f, minDp = 8f, maxDp = 16f)))
+                LinkQrCard(qr = qr, qrSizeDp = plan.qr)
+            }
+            LinkScanPin(pin = pin, maxBox = pinTarget)
+            if (!split) {
                 LinkScanGuide()
-                Spacer(Modifier.height(scale.dp(12f, minDp = 8f, maxDp = 16f)))
                 CompositionLocalProvider(LocalCenteredText provides true) {
                     ScanMetaLines(state)
                 }
-                Spacer(Modifier.height(scale.dp(14f, minDp = 8f, maxDp = 18f)))
-                StopButton(state, actions, Modifier.focusRequester(stopFocus))
             }
+            StopButton(state, actions, Modifier.focusRequester(stopFocus))
         }
     }
 }
