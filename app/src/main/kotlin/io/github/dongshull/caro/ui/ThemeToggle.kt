@@ -25,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -41,7 +40,6 @@ import io.github.dongshull.caro.settings.SolarThemeCalculator
 /** 统一切换深浅色档位并按日出日落/车机夜间模式生效（首页顶栏胶囊与设置页「外观 → 深浅色」共用）。 */
 internal fun applyThemeModeChoice(
     context: android.content.Context,
-    uiMode: Int,
     settings: AppSettings,
     next: Int,
 ) {
@@ -50,12 +48,14 @@ internal fun applyThemeModeChoice(
     settings.themeMode = next
     Palette.themeMode = next
     val dark = if (switchedToAuto) {
-        val systemNight = isSystemNight(uiMode)
-        val resolved = if (systemNight) true else settings.resolveSolar(context).isNight
-        val msg = if (systemNight) {
+        val liveNight = (context.findWindow()?.context as? io.github.dongshull.caro.MainActivity)?.liveCarNightMode
+        val solar = settings.resolveSolar(context)
+        val resolved = liveNight ?: solar.isNight
+        val msg = if (liveNight == true) {
             context.getString(R.string.theme_auto_toast_car_night)
+        } else if (liveNight == false) {
+            null
         } else {
-            val solar = settings.resolveSolar(context)
             val sourceLabel = context.getString(
                 when (solar.source) {
                     SolarThemeCalculator.GeoSource.LOCATION,
@@ -78,7 +78,7 @@ internal fun applyThemeModeChoice(
                 )
             }
         }
-        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        if (msg != null) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         resolved
     } else {
         settings.resolveDark(context)
@@ -91,7 +91,6 @@ internal fun applyThemeModeChoice(
 @Composable
 internal fun ThemeModeSettingRow(settings: AppSettings) {
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
     val mode = Palette.themeMode
     val selectedIdx = when (mode) {
         AppSettings.THEME_LIGHT -> 1
@@ -115,7 +114,7 @@ internal fun ThemeModeSettingRow(settings: AppSettings) {
             2 -> AppSettings.THEME_DARK
             else -> AppSettings.THEME_AUTO
         }
-        applyThemeModeChoice(context, configuration.uiMode, settings, next)
+        applyThemeModeChoice(context, settings, next)
     }
 }
 
@@ -126,11 +125,10 @@ internal fun ThemeToggle(
     compactSingleButton: Boolean = false,
 ) {
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
     val settings = remember(context) { AppSettings(context) }
     val compact = LocalCompact.current
     val mode = Palette.themeMode
-    val pick = { next: Int -> applyThemeModeChoice(context, configuration.uiMode, settings, next) }
+    val pick = { next: Int -> applyThemeModeChoice(context, settings, next) }
 
     if (compactSingleButton) {
         val nextMode = when (mode) {

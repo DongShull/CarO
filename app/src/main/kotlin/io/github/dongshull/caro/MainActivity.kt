@@ -220,7 +220,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private var lastCarUiModeNight: Boolean? = null
-    private var carUiModeLive: Boolean? = null
+    internal var liveCarNightMode: Boolean? = null
+        private set
     private val handledCallVolumeKeys = mutableSetOf<Int>()
     private var lastVolumeHintToastAtMs: Long = 0L
 
@@ -237,7 +238,7 @@ class MainActivity : ComponentActivity() {
         super.onConfigurationChanged(newConfig)
         val nightNow = io.github.dongshull.caro.ui.isSystemNight(newConfig.uiMode)
         if (lastCarUiModeNight != null && lastCarUiModeNight != nightNow) {
-            carUiModeLive = nightNow
+            liveCarNightMode = nightNow
         }
         lastCarUiModeNight = nightNow
         syncTheme()
@@ -250,7 +251,7 @@ class MainActivity : ComponentActivity() {
         val currentUiNight = io.github.dongshull.caro.ui.isSystemNight(resources.configuration.uiMode)
         if (lastCarUiModeNight == null) lastCarUiModeNight = currentUiNight
         Palette.themeMode = settings.themeMode
-        val dark = settings.resolveDark(this, carSystemNight = carUiModeLive)
+        val dark = settings.resolveDark(this, carSystemNight = liveCarNightMode)
         io.github.dongshull.caro.ui.applyDark(dark, window)
         (application as CaroApp).projectionRegistryIfCreated?.setNightMode(dark)
     }
