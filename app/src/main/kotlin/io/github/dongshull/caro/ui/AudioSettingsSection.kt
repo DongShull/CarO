@@ -76,23 +76,28 @@ internal fun AudioSettingsSection() {
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
         )
     }
-    var micRequestPending by remember(context) { mutableStateOf(false) }
-    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        micPermGranted = granted
-        if (micRequestPending) {
-            micRequestPending = false
-            prefs.micPermissionAskedAt = System.currentTimeMillis()
-            if (granted) {
-                prefs.micEnabled = true
-            } else {
-                Log.w("CarO-Audio", "未取得录音权限，麦克风设置未开启")
-                android.widget.Toast.makeText(context, R.string.mic_permission_denied, android.widget.Toast.LENGTH_LONG).show()
+    var micRequestPending by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var micRequestGeneration by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+    val requestGeneration = micRequestGeneration
+    val micPermLauncher = androidx.compose.runtime.key(requestGeneration) {
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            micPermGranted = granted
+            if (micRequestPending && requestGeneration == micRequestGeneration) {
+                micRequestPending = false
+                prefs.micPermissionAskedAt = System.currentTimeMillis()
+                if (granted) {
+                    prefs.micEnabled = true
+                } else {
+                    Log.w("CarO-Audio", "未取得录音权限，麦克风设置未开启")
+                    android.widget.Toast.makeText(context, R.string.mic_permission_denied, android.widget.Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
     androidx.compose.runtime.LaunchedEffect(micRequestPending) {
         if (micRequestPending) {
             kotlinx.coroutines.delay(30_000)
+            micRequestGeneration++
             micRequestPending = false
             Log.w("CarO-Audio", "等待录音权限回调超时")
             android.widget.Toast.makeText(context, R.string.mic_permission_denied, android.widget.Toast.LENGTH_LONG).show()
