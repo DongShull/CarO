@@ -9,14 +9,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.content.IntentCompat
 import io.github.dongshull.caro.CaroApp
-import io.github.dongshull.caro.multidevice.MultiDevicePreferences
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.settings.WirelessPreferences
 
-/**
- * 「蓝牙连上自动连接」与「多手机优先级」统一入口：手机经典蓝牙连上 / 断开车机时（系统广播 ACL_CONNECTED / ACL_DISCONNECTED），
- * 交由 [CaroApp.multiDevice] 统一路由（投屏中严禁踢人；多手机模式按优先级与蓝牙在线态调度 HiCar / CarPlay；普通模式兼容原有 HiCar 逻辑）。
- */
+/** 将手机经典蓝牙连上或断开的系统广播交给无线调度。 */
 class BluetoothConnectionReceiver : BroadcastReceiver() {
 
     @SuppressLint("MissingPermission")
@@ -38,18 +34,12 @@ class BluetoothConnectionReceiver : BroadcastReceiver() {
         } catch (_: RuntimeException) {
             null
         } ?: return
-        val deviceName = try {
-            device.name
-        } catch (_: SecurityException) {
-            null
-        }
-        val knownPhones = WirelessPreferences(context).knownPhones +
-            MultiDevicePreferences(context).profiles.map { it.bluetoothAddress }
+        val knownPhones = WirelessPreferences(context).knownPhones
         if (!BluetoothTrigger.matches(major, address, knownPhones)) return
         val app = context.applicationContext as? CaroApp ?: return
         // 手机经典蓝牙连上时用 goAsync() 保活广播窗口，避免冷启动 2.5s 稳定等待期间进程被缓存冻结或错过后台前台服务豁免期。
         val pending = if (connected) goAsync() else null
-        app.multiDevice.onBluetoothAclEvent(connected, address, deviceName, pending)
+        app.wireless.onPhoneBluetooth(connected, address, pending)
     }
 
     companion object {

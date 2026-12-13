@@ -83,7 +83,7 @@ internal object HeadUnitAuthChecker {
         items += HeadUnitAuthItem(
             id = AuthItemId.WIRELESS,
             title = "蓝牙与附近无线设备",
-            summary = "无线 HiCar / CarPlay 自动握手、多手机蓝牙优先级识别与自动降级必需",
+            summary = "无线 HiCar / CarPlay 自动握手所需",
             state = if (missingWireless.isEmpty()) AuthItemState.GRANTED else AuthItemState.MISSING,
             runtimePermissions = missingWireless,
         )

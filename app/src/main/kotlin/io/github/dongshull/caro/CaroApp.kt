@@ -15,7 +15,6 @@ import io.github.dongshull.caro.connection.ConnectionController
 import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.diagnostics.LogRecorder
 import io.github.dongshull.caro.input.MediaKeys
-import io.github.dongshull.caro.multidevice.MultiDeviceCoordinator
 import io.github.dongshull.caro.platform.bluetooth.CarBluetoothMusicDrop
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.media.MediaKeyForwarder
@@ -83,19 +82,12 @@ class CaroApp : Application() {
     internal val wirelessIfCreated: WirelessController? get() = if (wirelessLazy.isInitialized()) wireless else null
 
     private val projectionRegistryLazy = lazy { ProjectionRegistry(this) }
-    private val multiDeviceLazy = lazy { MultiDeviceCoordinator(this) }
 
     /** 多协议投屏注册中心（核心 HiCar + 按需编入的可选扩展协议）。 */
     internal val projectionRegistry: ProjectionRegistry by projectionRegistryLazy
 
     internal val projectionRegistryIfCreated: ProjectionRegistry?
         get() = if (projectionRegistryLazy.isInitialized()) projectionRegistry else null
-
-    /** App 层面多手机优先级连接与自动降级协调器（单车机支持多台华为/苹果手机按优先级自动衔接）。 */
-    internal val multiDevice: MultiDeviceCoordinator by multiDeviceLazy
-
-    internal val multiDeviceIfCreated: MultiDeviceCoordinator?
-        get() = if (multiDeviceLazy.isInitialized()) multiDevice else null
 
     private val scanPauseLazy = lazy { createScanPause(this) }
     private val carHotspotAutoLazy = lazy { createCarHotspotAuto(this) }
@@ -168,6 +160,15 @@ class CaroApp : Application() {
     override fun onCreate() {
         super.onCreate()
         migrateLegacyOpenHcPrefsIfNeeded()
+        val migration = getSharedPreferences("caro_migration", MODE_PRIVATE)
+        if (!migration.getBoolean("removed_multi_device", false)) {
+            val removed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                deleteSharedPreferences("caro_multi_device")
+            } else {
+                getSharedPreferences("caro_multi_device", MODE_PRIVATE).edit().clear().commit()
+            }
+            if (removed) migration.edit().putBoolean("removed_multi_device", true).apply()
+        }
         // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)
         Log.i(
@@ -248,6 +249,7 @@ class CaroApp : Application() {
         }.orEmpty()
         for (file in legacyFiles) {
             val oldName = file.name.removeSuffix(".xml")
+            if (oldName == "openhc_multi_device") continue
             val newName = "caro" + oldName.removePrefix("openhc")
             val oldPrefs = getSharedPreferences(oldName, MODE_PRIVATE)
             val newPrefs = getSharedPreferences(newName, MODE_PRIVATE)

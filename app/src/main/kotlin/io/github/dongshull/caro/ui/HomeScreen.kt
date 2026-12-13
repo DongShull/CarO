@@ -119,9 +119,6 @@ internal fun HomeScreen(
     val isSessionActive = wiredState.phase != Phase.IDLE ||
         wireless.phase != WirelessPhase.IDLE ||
         enabledExtensions.any { it.state.isActive }
-    val isAnyProjecting = wiredState.phase == Phase.PROJECTING ||
-        wireless.phase == WirelessPhase.PROJECTING ||
-        enabledExtensions.any { it.state.isProjecting }
 
     BoxWithConstraints(
         Modifier
@@ -158,7 +155,6 @@ internal fun HomeScreen(
                     inlineSwitcher = inlineSwitcher,
                     showBadge = showTopBadge,
                     compactActions = narrowBar,
-                    isSessionActive = isAnyProjecting,
                     onOpenSettings = onOpenSettings,
                     modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
                 )
@@ -181,10 +177,6 @@ internal fun HomeScreen(
                 }
 
                 if (dualPane) {
-                    HomeMultiDeviceBar(
-                        isAnyProjectionActive = isAnyProjecting,
-                        modifier = Modifier.padding(top = gap),
-                    )
                     if (activeExt != null) {
                         ExtensionHomeBanners(activeExt, onOpenSettings, Modifier.padding(top = gap))
                     } else {
@@ -240,7 +232,6 @@ internal fun HomeScreen(
                             .padding(top = gap, bottom = if (compact) 14.dp else 20.dp),
                         verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
-                        HomeMultiDeviceBar(isAnyProjectionActive = isAnyProjecting)
                         if (activeExt != null) {
                             ExtensionHomeBanners(activeExt, onOpenSettings)
                         } else {
@@ -282,7 +273,7 @@ internal fun HomeScreen(
     }
 }
 
-/** 顶栏：左侧品牌徽标 + 名称 + 实时状态胶囊，中间（横屏时）协议切换滑块，右侧多手机动态按钮 + 网络徽章 + 深浅色切换 + 「设置」。 */
+/** 顶栏：左侧品牌徽标 + 名称 + 实时状态胶囊，中间（横屏时）协议切换滑块，右侧网络徽章 + 深浅色切换 + 「设置」。 */
 @Composable
 private fun HomeTopBar(
     wired: ConnectionUiState,
@@ -295,7 +286,6 @@ private fun HomeTopBar(
     inlineSwitcher: Boolean,
     showBadge: Boolean,
     compactActions: Boolean,
-    isSessionActive: Boolean,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -332,10 +322,6 @@ private fun HomeTopBar(
             null
         },
         end = {
-            MultiDeviceTopBarButton(
-                isAnyProjectionActive = isSessionActive,
-                compactActions = compactActions,
-            )
             HostNetworkBadge()
             ThemeToggle()
             TopBarButton(

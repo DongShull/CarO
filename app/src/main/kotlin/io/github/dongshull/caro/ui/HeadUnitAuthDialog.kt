@@ -169,7 +169,7 @@ internal fun HeadUnitAuthDialog(
                         text = if (report.allGranted) {
                             "已解锁 CarO 完整车机体验：无线连接、通话语音、GPS 转发、方向盘按键与后台自动弹出画面均已就绪。"
                         } else {
-                            "需要全部授权才能实现完整车机体验（含无线 HiCar/CarPlay、多手机自动降级、语音通话、方向盘按键及自动弹出画面）。未授权项可点右侧按钮一键开启。"
+                            "需要全部授权才能实现完整车机体验（含无线 HiCar/CarPlay、语音通话、方向盘按键及自动弹出画面）。未授权项可点右侧按钮一键开启。"
                         },
                         style = UiType.footer(true),
                         color = Palette.Text2,

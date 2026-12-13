@@ -485,7 +485,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun tryAutoStartAppleWiredUsb(reason: String) {
-        val ext = registry.backend(io.github.dongshull.caro.multidevice.MultiDeviceLogic.PROTOCOL_CARPLAY) ?: return
+        val ext = registry.backend(PROTOCOL_CARPLAY) ?: return
         if (!ext.enabled || !ext.credentialsReady) return
         if (registry.hasActiveHiCar()) {
             Log.i(TAG, "$reason：华为 HiCar 正在运行，严格互斥不打断")
@@ -504,16 +504,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleLaunch(intent: Intent?) {
-        val caroApp = application as CaroApp
         if (BootStart.isBootLaunch(intent)) {
-            val md = caroApp.multiDevice.state.value
-            if (md.enabled && md.enabledProfiles.isNotEmpty()) {
-                Log.i(TAG, "开机自动打开：已开启多手机优先级（${md.enabledProfiles.size} 台设备），按优先级自动连接")
-                caroApp.multiDevice.startPrioritySequence("开机自动打开")
-                return
-            }
             val defaultProto = settings.defaultProtocolId
-            if (defaultProto != io.github.dongshull.caro.multidevice.MultiDeviceLogic.PROTOCOL_HICAR) {
+            if (defaultProto != AppSettings.DEFAULT_PROTOCOL_HICAR) {
                 val ext = registry.backend(defaultProto)
                 if (ext != null && ext.enabled && ext.credentialsReady) {
                     Log.i(TAG, "开机自动打开：默认协议为 ${ext.protocol.displayName}，自动开始连接")
@@ -649,6 +642,7 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val TAG = "CarO-App"
         const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
+        const val PROTOCOL_CARPLAY = "carplay"
         const val APPLE_USB_VENDOR_ID = 1452
     }
 }
