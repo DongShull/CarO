@@ -192,6 +192,8 @@ class AudioPlayer(
     private val info = MediaCodec.BufferInfo()
     private var reportedDropped = 0L
     private var decoderInputDrops = 0L
+    private var decoderInputBytes = AAC_INITIAL_INPUT_BYTES
+    private var decoderRetryAtNanos: Long? = null
     private var appliedVolume = 1f
     private val timestamp = AudioTimestamp()
     private var latencyAt = 0L
@@ -828,6 +830,15 @@ class AudioPlayer(
                 releaseDecoder()
             }
         }
+        val payloadBytes = to - from
+        if (payloadBytes > AAC_MAX_INPUT_BYTES) {
+            reportDecoderInputDrop(payloadBytes)
+            return
+        }
+        if (payloadBytes > decoderInputBytes) {
+            decoderInputBytes = Integer.highestOneBit(payloadBytes - 1) shl 1
+            releaseDecoder()
+        }
         val codec = decoder ?: createDecoder(adts) ?: return
         try {
             var queued = false
@@ -850,10 +861,7 @@ class AudioPlayer(
                         codec.queueInputBuffer(index, 0, size, presentationUs, 0)
                     }
                     if (size == 0) {
-                        decoderInputDrops++
-                        if (decoderInputDrops == 1L) {
-                            emit(Event.Failed("AAC 输入缓冲不可用或容量不足，丢弃当前帧", fatal = false))
-                        }
+                        reportDecoderInputDrop(payloadBytes)
                         return
                     }
                     val stepRate = if (decoderRate > 0) decoderRate else format.sampleRate
@@ -866,12 +874,22 @@ class AudioPlayer(
                 // 输入缓冲暂时被输出占用：先排空输出并写音轨再重试，不丢这一帧音乐。
                 drain(codec, OUTPUT_WAIT_US)
             }
-            if (!queued) return
+            if (!queued) {
+                decoderFailed("AAC 解码器在有限重试内未提供输入缓冲")
+                return
+            }
             // 队列里还有待解包时缩短等待，尽快继续喂；无后续包时多等一会儿立刻取出。
             val waitUs = if (queue.bufferedFrames > 0) OUTPUT_WAIT_BURST_US else OUTPUT_WAIT_US
             drain(codec, waitUs)
         } catch (e: Exception) {
             decoderFailed("解码出错：${e.javaClass.simpleName}：${e.message}")
+        }
+    }
+
+    private fun reportDecoderInputDrop(bytes: Int) {
+        decoderInputDrops++
+        if (decoderInputDrops == 1L || decoderInputDrops % 128L == 0L) {
+            emit(Event.Failed("AAC 输入缓冲无法容纳 $bytes 字节，累计丢弃 $decoderInputDrops 帧", fatal = false))
         }
     }
 
@@ -884,7 +902,11 @@ class AudioPlayer(
     }
 
     private fun createDecoder(adts: AacConfig.AdtsScratch?): MediaCodec? {
-        if (decoderErrors >= MAX_DECODER_ERRORS) return null
+        decoderRetryAtNanos?.let { retryAt ->
+            if (System.nanoTime() - retryAt < 0) return null
+            decoderRetryAtNanos = null
+            decoderErrors = 0
+        }
         val csd = adts?.audioSpecificConfig() ?: AacConfig.audioSpecificConfig(format.sampleRate, format.channels)
         val rate = adts?.sampleRate ?: format.sampleRate
         val channels = if (adts != null && adts.channelConfig in 1..2) adts.channelConfig else format.channels
@@ -903,7 +925,7 @@ class AudioPlayer(
 
     private fun configureAacCodec(rate: Int, channels: Int, csd: ByteArray, realtime: Boolean): MediaCodec? {
         val mediaFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, channels)
-        mediaFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8192)
+        mediaFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, decoderInputBytes)
         mediaFormat.setByteBuffer("csd-0", ByteBuffer.wrap(csd))
         if (realtime) mediaFormat.setInteger(MediaFormat.KEY_PRIORITY, 0)
         val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
@@ -963,9 +985,12 @@ class AudioPlayer(
     private fun decoderFailed(detail: String) {
         decoderErrors++
         releaseDecoder()
-        val fatal = decoderErrors >= MAX_DECODER_ERRORS
-        emit(Event.Failed(detail, fatal))
-        if (fatal) dead = true
+        if (decoderErrors >= MAX_DECODER_ERRORS) {
+            decoderRetryAtNanos = System.nanoTime() + AAC_RETRY_DELAY_NANOS
+            emit(Event.Failed("$detail，2 秒后收到新帧时尝试恢复 AAC 解码", fatal = false))
+        } else {
+            emit(Event.Failed(detail, fatal = false))
+        }
     }
 
     // ---------------- 收尾 ----------------
@@ -1048,6 +1073,9 @@ class AudioPlayer(
         private const val OUTPUT_WAIT_US = 5_000L
         private const val OUTPUT_WAIT_BURST_US = 1_000L
         private const val MAX_DECODER_ERRORS = 5
+        private const val AAC_INITIAL_INPUT_BYTES = 8 * 1024
+        private const val AAC_MAX_INPUT_BYTES = 64 * 1024
+        private const val AAC_RETRY_DELAY_NANOS = 2_000_000_000L
         private const val MAX_TRACK_REBUILDS = 5
         private const val WRITE_STALL_TIMEOUT_NS = 500_000_000L
         private const val ZERO_WRITE_SLEEP_MS = 5L
