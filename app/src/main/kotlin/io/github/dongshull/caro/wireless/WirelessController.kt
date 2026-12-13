@@ -1323,7 +1323,7 @@ class WirelessController(
                 } catch (_: RuntimeException) {
                     false
                 }
-            }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: BootStart.surfaceIntent(app)
+            }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: BootStart.appDetailsIntent(app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val pi = PendingIntent.getActivity(
                 app,
                 SILENT_A11Y_NOTIFICATION_ID,

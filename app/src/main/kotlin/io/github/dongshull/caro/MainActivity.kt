@@ -618,9 +618,13 @@ class MainActivity : ComponentActivity() {
             intent == null -> null
             intent.hasExtra(ManualStopPolicy.EXTRA_WIDGET_CONNECT) -> ManualStopPolicy.EXTRA_WIDGET_CONNECT
             intent.action == BootStartPolicy.ACTION_BOOT_LAUNCH -> BootStartPolicy.ACTION_BOOT_LAUNCH
+            intent.action == BootStartPolicy.ACTION_SHOW_PROJECTION -> BootStartPolicy.ACTION_SHOW_PROJECTION
             else -> null
         }
-        if (source != null && !ConnectionLaunchToken.consume(this, checkNotNull(intent), source)) return null
+        if (source != null && !ConnectionLaunchToken.consume(this, checkNotNull(intent), source)) {
+            Log.w(TAG, "忽略无有效令牌的内部启动动作：$source")
+            return null
+        }
         if (source == ManualStopPolicy.EXTRA_WIDGET_CONNECT) {
             ManualStopGuard.clearUserStopped(this, "桌面小组件点击连接")
             CaroWidgetUpdater.updateAll(this)
@@ -662,10 +666,11 @@ class MainActivity : ComponentActivity() {
             } else {
                 Log.i(TAG, "开机自动打开：不等插线（插线时由系统拉起本应用再开始有线），无线自动连手机")
             }
-        } else if (intent?.action == BootStartPolicy.ACTION_SHOW_PROJECTION) {
-            val source = intent.getStringExtra(io.github.dongshull.caro.startup.BluetoothSilentPolicy.EXTRA_SILENT_SOURCE)
+        } else if (launchSource == BootStartPolicy.ACTION_SHOW_PROJECTION) {
+            val trustedIntent = checkNotNull(intent)
+            val source = trustedIntent.getStringExtra(io.github.dongshull.caro.startup.BluetoothSilentPolicy.EXTRA_SILENT_SOURCE)
             if (source == io.github.dongshull.caro.startup.BluetoothSilentPolicy.SOURCE_BLUETOOTH_SILENT) {
-                val autoFullscreen = intent.getBooleanExtra(
+                val autoFullscreen = trustedIntent.getBooleanExtra(
                     io.github.dongshull.caro.startup.BluetoothSilentPolicy.EXTRA_SILENT_AUTO_FULLSCREEN,
                     true,
                 )
@@ -718,12 +723,21 @@ class MainActivity : ComponentActivity() {
             return
         }
         @Suppress("DEPRECATION")
-        val usbDev = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
-        if (usbDev?.vendorId == APPLE_USB_VENDOR_ID) {
+        val claimedDevice = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE) ?: return
+        val usb = getSystemService(UsbManager::class.java) ?: return
+        val usbDev = usb.deviceList[claimedDevice.deviceName]?.takeIf {
+            it.vendorId == claimedDevice.vendorId && it.productId == claimedDevice.productId && usb.hasPermission(it)
+        }
+        if (usbDev == null) {
+            Log.w(TAG, "忽略未核实设备及系统授权的 USB 启动动作")
+            return
+        }
+        if (usbDev.vendorId == APPLE_USB_VENDOR_ID) {
             tryAutoStartAppleWiredUsb("插线拉起 iPhone USB")
             return
         }
-        // 被「设备接入」拉起，说明用户在系统框里同意过用本应用打开手机：之后有线会话先等系统自动授权。
+        if (UsbDescriber.phoneMode(usbDev) == PhoneUsbMode.NOT_A_PHONE) return
+        // 系统已授予当前 USB 设备访问权限，说明用户在系统框里同意过用本应用打开手机：之后有线会话先等系统自动授权。
         settings.usbAttachAccepted = true
         Log.i(TAG, "插线拉起")
         // 真插线（闸门开着）按插线优先办；重新枚举照旧交给调度忽略。
