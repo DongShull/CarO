@@ -62,4 +62,5 @@
     <string name="settings_boot_overlay_missing_silent">还差悬浮窗权限：没有它，手机连上时投屏画面出不来。点这里去开；找不到的话，在车机系统设置的「应用」里找到 CarO，打开「悬浮窗」或「显示在其他应用上层」。</string>
     <string name="home_banner_byd_autostart">本次安装或更新后还没收到开机广播：比亚迪每次更新都会重新开启「禁止后台启动项」，请关掉 CarO 的开关，开机自启动与蓝牙自动重连才能生效。</string>
     <string name="home_banner_byd_autostart_action">去放行</string>
+    <string name="settings_boot_adb_repair_timeout">等待授权修复结果超时，可重新检查实际授权状态。</string>
 </resources>

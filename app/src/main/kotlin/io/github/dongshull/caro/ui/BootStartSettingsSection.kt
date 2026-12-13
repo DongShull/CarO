@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,7 @@ import io.github.dongshull.caro.startup.BootStartPolicy
 import io.github.dongshull.caro.update.AppUpdater
 import io.github.dongshull.caro.wifi.AdbSwitchResult
 import io.github.dongshull.caro.wireless.WirelessNetworkPlan
+import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 
@@ -398,7 +400,20 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
     )) return
     val context = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    var running by remember { mutableStateOf(false) }
+    var pendingRepair by remember { mutableStateOf<Any?>(null) }
+    val running = pendingRepair != null
+    var repairTimedOut by remember { mutableStateOf(false) }
+    LaunchedEffect(pendingRepair) {
+        if (pendingRepair != null) {
+            delay(120_000)
+            pendingRepair = null
+            repairTimedOut = true
+            io.github.dongshull.caro.platform.log.Log.w("CarO-BydRepair", "等待后台授权修复结果超时")
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { pendingRepair = null }
+    }
     var report by remember { mutableStateOf<BydBootRepairController.RepairReport?>(null) }
     val copiedTip = stringResource(R.string.settings_boot_adb_repair_copied)
     val noA11yPageTip = stringResource(R.string.settings_boot_a11y_manual_tip)
@@ -497,10 +512,14 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
                 kind = ActionKind.NORMAL,
                 enabled = !running,
                 onClick = {
-                    running = true
+                    val request = Any()
+                    pendingRepair = request
+                    repairTimedOut = false
+                    report = null
                     BydBootRepairController.runRepair(context) { res ->
                         mainHandler.post {
-                            running = false
+                            if (pendingRepair !== request) return@post
+                            pendingRepair = null
                             report = res
                             bindState = CaroWheelKeyService.queryBindState(context)
                             if (res.access == AdbSwitchResult.DONE) onRepaired()
@@ -514,7 +533,9 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
         } else if (returnedFromA11y && bindState == CaroWheelKeyService.BindState.DISABLED) {
             RowNote(stringResource(R.string.settings_boot_a11y_unbound_note), warn = true)
         }
-        if (!noteText.isNullOrBlank()) {
+        if (repairTimedOut) {
+            RowNote(stringResource(R.string.settings_boot_adb_repair_timeout), warn = true)
+        } else if (!noteText.isNullOrBlank()) {
             RowNote(noteText, warn = report?.allOk != true)
         }
     }
