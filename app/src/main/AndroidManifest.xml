@@ -164,7 +164,8 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="true"
-            android:launchMode="singleTop" />
+            android:launchMode="singleTop"
+            android:theme="@style/CaroLaunchTheme" />
 
         <!-- 浅色/标准桌面图标入口（安装默认启用）。 -->
         <activity-alias

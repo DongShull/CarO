@@ -1,0 +1,7 @@
+<resources>
+    <style name="CaroLaunchTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/caro_launch_window</item>
+        <item name="android:windowSplashScreenBackground">@color/caro_launch_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/caro_launch_mark</item>
+    </style>
+</resources>
