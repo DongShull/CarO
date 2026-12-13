@@ -59,6 +59,7 @@ import io.github.dongshull.caro.settings.PendingSetting
 import io.github.dongshull.caro.settings.ReconnectReminder
 import io.github.dongshull.caro.settings.WiredNetworkMode
 import io.github.dongshull.caro.settings.WiredNetworkPreferences
+import io.github.dongshull.caro.startup.LaunchAnimation
 import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.startup.BootStartPolicy
 import io.github.dongshull.caro.ui.ExtensionHomeActions
@@ -393,21 +394,27 @@ class MainActivity : ComponentActivity() {
             onResetTrustStore = { controller.resetTrustStoreAndStart() },
             phonePlugged = { controller.phonePlugged() },
         )
+        val animateLaunch = savedInstanceState == null && (intent?.action == Intent.ACTION_MAIN || intent?.action == null)
         setContent {
+            var launching by remember { mutableStateOf(animateLaunch) }
             CaroTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
-                    AppRoot(
-                        controller = controller,
-                        settings = settings,
-                        identity = identity,
-                        actions = actions,
-                        wireless = wireless,
-                        wirelessStart = wirelessStart,
-                        registry = registry,
-                        onStartExtension = ::requestStartExtension,
-                        activityForeground = activityForeground,
-                        isAnyProjectionActive = ::isAnyProjectionActive,
-                    )
+                    if (launching) {
+                        LaunchAnimation { launching = false }
+                    } else {
+                        AppRoot(
+                            controller = controller,
+                            settings = settings,
+                            identity = identity,
+                            actions = actions,
+                            wireless = wireless,
+                            wirelessStart = wirelessStart,
+                            registry = registry,
+                            onStartExtension = ::requestStartExtension,
+                            activityForeground = activityForeground,
+                            isAnyProjectionActive = ::isAnyProjectionActive,
+                        )
+                    }
                 }
             }
         }
