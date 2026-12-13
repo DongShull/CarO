@@ -118,13 +118,6 @@
         <package android:name="com.byd.systemsettings" />
         <package android:name="com.autonavi.amapauto" />
         <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:mimeType="application/vnd.android.package-archive" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.INSTALL_PACKAGE" />
-        </intent>
-        <intent>
             <action android:name="android.intent.action.VIEW_DOWNLOADS" />
         </intent>
         <intent>
@@ -357,15 +350,5 @@
                 android:resource="@xml/widget_caro_bar_info" />
         </receiver>
 
-        <!-- 仅开放应用私有 cache/updates/ 目录给系统包安装器做版本覆盖安装。 -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
     </application>
 </manifest>
