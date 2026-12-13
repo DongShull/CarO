@@ -93,31 +93,25 @@ internal class WirelessSettingsState(context: Context) {
         private set
 
     fun changeWiredOnly(value: Boolean) {
-        wiredOnly = value
         prefs.wiredOnly = value
         controller?.onWiredOnlyChanged()
     }
 
     /** 无线方式：0 车机开热点、1 直连、2 车机自带热点。下一次无线连接生效，正在进行的连接照旧。 */
     fun changeWirelessMode(mode: Int) {
-        wifiDirect = mode == 1
-        carHotspot = mode == 2
-        prefs.wifiDirect = wifiDirect
-        prefs.carHotspot = carHotspot
+        prefs.wifiDirect = mode == 1
+        prefs.carHotspot = mode == 2
     }
 
     fun changeCarHotspotName(value: String) {
-        carHotspotName = value
         prefs.carHotspotName = value
     }
 
     fun changeCarHotspotPassword(value: String) {
-        carHotspotPassword = value
         prefs.carHotspotPassword = value
     }
 
     fun changeCarHotspotFiveGhz(value: Boolean) {
-        carHotspotFiveGhz = value
         prefs.carHotspotFiveGhz = value
     }
 
@@ -129,13 +123,11 @@ internal class WirelessSettingsState(context: Context) {
     }
 
     fun changeProjectionRecovery(enabled: Boolean) {
-        recoverInterruptedProjection = enabled
         prefs.recoverInterruptedProjection = enabled
         controller?.onProjectionRecoverySettingChanged()
     }
 
     fun changeConnectOnBluetooth(value: Boolean) {
-        connectOnBluetooth = value
         prefs.connectOnBluetooth = value
         controller?.onConnectOnBluetoothChanged()
     }
@@ -150,11 +142,9 @@ internal class WirelessSettingsState(context: Context) {
             prefs.bluetoothSilentMode = value
             controller?.onBluetoothSilentModeChanged()
         }
-        bluetoothSilentMode = value
     }
 
     fun changeBluetoothSilentAutoFullscreen(value: Boolean) {
-        bluetoothSilentAutoFullscreen = value
         prefs.bluetoothSilentAutoFullscreen = value
     }
 
@@ -163,12 +153,33 @@ internal class WirelessSettingsState(context: Context) {
         bluetoothSilentAutoFullscreen = prefs.bluetoothSilentAutoFullscreen
     }
 
+    val preferenceStore get() = prefs.preferenceStore
+
+    fun syncFromPrefs() {
+        wiredOnly = prefs.wiredOnly
+        recoverInterruptedProjection = prefs.recoverInterruptedProjection
+        connectOnBluetooth = prefs.connectOnBluetooth
+        wifiDirect = prefs.wifiDirect
+        carHotspot = prefs.carHotspot
+        syncBluetoothSilentFromPrefs()
+        syncHotspotFromPrefs()
+    }
+
 }
 
 @Composable
 internal fun rememberWirelessSettingsState(): WirelessSettingsState {
     val context = LocalContext.current
-    return remember(context) { WirelessSettingsState(context) }
+    val state = remember(context) { WirelessSettingsState(context) }
+    DisposableEffect(state) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            state.syncFromPrefs()
+        }
+        state.preferenceStore.registerOnSharedPreferenceChangeListener(listener)
+        state.syncFromPrefs()
+        onDispose { state.preferenceStore.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return state
 }
 
 /** 只用数据线连接（默认关）：开着时无线关掉，提示自动连接手机不起作用。 */

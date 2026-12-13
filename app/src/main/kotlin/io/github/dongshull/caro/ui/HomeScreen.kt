@@ -50,7 +50,6 @@ import io.github.dongshull.caro.projection.ExtensionUiSnapshot
 import io.github.dongshull.caro.projection.HiCarProjectionBackend
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.AudioPreferences
-import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.wireless.AutoHold
 import io.github.dongshull.caro.wireless.WirelessNotice
@@ -89,11 +88,10 @@ internal fun HomeScreen(
     extensionActions: ExtensionHomeActions = ExtensionHomeActions(),
 ) {
     val context = LocalContext.current
-    val prefs = remember(context) { WirelessPreferences(context) }
     val audioPrefs = remember(context) { AudioPreferences(context) }
     val identityLoaded = identity is IdentityLoader.Result.Loaded
-    // 设置是在设置页里改的，回到首页时首页重新组合，这里每次读到的都是新值。
-    val wiredOnly = prefs.wiredOnly
+    val wirelessSettings = rememberWirelessSettingsState()
+    val wiredOnly = wirelessSettings.wiredOnly
     val wiredState = remember(wired) { wired.withoutIdentityNotice() }
     var usbTick by remember { mutableIntStateOf(0) }
     DisposableEffect(context) {
@@ -128,7 +126,6 @@ internal fun HomeScreen(
         wireless.phase == WirelessPhase.PROJECTING ||
         enabledExtensions.any { it.state.isProjecting }
 
-    val wirelessSettings = rememberWirelessSettingsState()
     val manualStop by ManualStopGuard.state.collectAsStateWithLifecycle()
     val wiredMessage = wiredState.notice?.let { noticeText(it) }
     val wirelessMessage = wireless.notice

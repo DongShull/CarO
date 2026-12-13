@@ -11,6 +11,7 @@ import io.github.dongshull.caro.platform.wifi.WifiBand
  */
 class WirelessPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    internal val preferenceStore get() = prefs
 
     /**
      * 只用数据线连接（默认关）：开着时完全不做无线——不发 BLE 广播、不等手机回连、不理会手机蓝牙连上，
