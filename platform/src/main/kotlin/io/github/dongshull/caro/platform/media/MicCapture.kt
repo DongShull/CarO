@@ -25,6 +25,7 @@ import java.io.Closeable
 class MicCapture(
     val format: Format,
     private val sink: Sink,
+    private val preferMic: Boolean = false,
     private val listener: Listener = Listener { },
 ) : Closeable {
 
@@ -48,6 +49,10 @@ class MicCapture(
     }
 
     sealed class Event {
+        class Unhealthy(val reason: String) : Event() {
+            override fun toString() = "麦克风看门狗：$reason"
+        }
+
         /**
          * 开好了：实际音源、实际采样率（与 [Format] 不同时要重采样）、AudioRecord 缓冲；
          * 回声消除、降噪：null 表示系统没有，true 读回已打开，false 有但没打开。
@@ -63,7 +68,7 @@ class MicCapture(
             override fun toString() = "麦克风开好：音源 $source，采 ${captureRate}Hz 单声道，缓冲 $bufferBytes 字节，" +
                 "AEC ${effect(echoCanceler)}，NS ${effect(noiseSuppressor)}，AGC ${effect(automaticGainControl)}" +
                 (if (automaticGainControl == true) "" else "，启用软件增益（峰值限幅 -3 dBFS）") +
-                (if (source == "MIC") "，已退至 MIC，车机通话音源不可用" else "")
+                (if (source == "MIC") "，当前使用 MIC 而非通话音源" else "")
         }
 
         class OpenFailed(val reason: String) : Event() {
@@ -216,7 +221,8 @@ class MicCapture(
     @SuppressLint("MissingPermission")
     private fun open(): Opened? {
         val failures = ArrayList<String>()
-        for ((source, sourceName) in SOURCES) {
+        val sources = if (preferMic) SOURCES.asReversed() else SOURCES
+        for ((source, sourceName) in sources) {
             for (rate in (listOf(format.sampleRate) + CAPTURE_RATES).distinct()) {
                 val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 if (minimum <= 0) {
@@ -282,17 +288,30 @@ class MicCapture(
         var windowPeak = 0
         var windowSilent = 0L
         var smoothedGain = 1f
+        var badReads = 0
+        var zeroFrames = 0
+        var unhealthy: String? = null
         try {
             while (running) {
                 val n = rec.read(input, 0, inputFrames)
-                if (n < 0) {
+                if (!running) break
+                if (n <= 0) {
                     readErrors++
                     if (readErrors <= MAX_READ_ERROR_EVENTS) listener.onEvent(Event.ReadFailed(n))
-                    if (n == AudioRecord.ERROR_INVALID_OPERATION || n == ERROR_DEAD_OBJECT) break
+                    badReads++
+                    if (n == AudioRecord.ERROR_INVALID_OPERATION || n == ERROR_DEAD_OBJECT || badReads >= MAX_BAD_READS) {
+                        unhealthy = "读录音失败（$n），连续 $badReads 次"
+                        break
+                    }
                     Thread.sleep(READ_ERROR_PAUSE_MILLIS)
                     continue
                 }
-                if (n == 0) continue
+                badReads = 0
+                zeroFrames = if (peakOf(input, n) == 0) zeroFrames + n else 0
+                if (zeroFrames >= captureRate * MAX_SILENT_SECONDS) {
+                    unhealthy = "原始录音连续 ${MAX_SILENT_SECONDS} 秒全零"
+                    break
+                }
                 val produced = resampler?.process(input, n, converted) ?: n
                 System.arraycopy(if (resampler != null) converted else input, 0, pending, pendingFrames, produced)
                 pendingFrames += produced
@@ -332,6 +351,8 @@ class MicCapture(
                     }
                 }
             }
+        } catch (e: RuntimeException) {
+            unhealthy = "采集异常：${e.javaClass.simpleName}：${e.message}"
         } finally {
             var toRelease: AudioRecord? = null
             synchronized(lock) {
@@ -343,6 +364,7 @@ class MicCapture(
             }
             toRelease?.let { releaseAll(it) }
             listener.onEvent(Event.Stopped(chunks, readErrors, sinkErrors, peak, silent))
+            if (running) unhealthy?.let { listener.onEvent(Event.Unhealthy(it)) }
         }
     }
 
@@ -375,6 +397,8 @@ class MicCapture(
         /** AudioRecord 缓冲至少放得下这么多块（20ms 一块）。 */
         private const val BUFFER_CHUNKS = 4
         private const val MAX_READ_ERROR_EVENTS = 3
+        private const val MAX_BAD_READS = 20
+        private const val MAX_SILENT_SECONDS = 3
         private const val READ_ERROR_PAUSE_MILLIS = 10L
         private const val JOIN_MILLIS = 1_000L
 

@@ -12,8 +12,8 @@ import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.media.MicAacEncoder
 import io.github.dongshull.caro.platform.media.MicCapture
 import java.io.Closeable
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -34,7 +34,7 @@ internal object MicPermission {
 internal class MicInput(context: Context, private val attemptId: Int) : MicStreamListener, Closeable {
     private val app: Context = context.applicationContext ?: context
     private val workerLock = Any()
-    private var worker: ExecutorService? = null
+    private var worker: ScheduledThreadPoolExecutor? = null
 
     /** 投递函数：把一块声音交到协议线程上送出，送完调第二个参数。 */
     @Volatile
@@ -47,6 +47,9 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
     private var capture: MicCapture? = null
     private var encoder: MicAacEncoder? = null
     private var current: MicParameters? = null
+    private var retry: ScheduledFuture<*>? = null
+    private var generation = 0L
+    private var retryDelay = INITIAL_RETRY_MILLIS
 
     private val inFlight = AtomicInteger()
     private val sent = AtomicLong()
@@ -61,7 +64,7 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
         Log.i(TAG, "[$attemptId] $event")
         when (event) {
             is MicEvent.Started -> post(createIfNeeded = true) { start(event.parameters) }
-            is MicEvent.ParametersChanged -> post(createIfNeeded = false) { if (capture != null) start(event.parameters) }
+            is MicEvent.ParametersChanged -> post(createIfNeeded = false) { if (current != null) start(event.parameters) }
             is MicEvent.Stopped -> post(createIfNeeded = false) { stop("麦克风会话结束（${event.reason.label}）") }
             else -> Unit
         }
@@ -95,7 +98,11 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
             worker ?: if (!createIfNeeded) {
                 return
             } else {
-                Executors.newSingleThreadExecutor { r -> Thread(r, "CarO-Mic-$attemptId") }.also { worker = it }
+                ScheduledThreadPoolExecutor(1) { r -> Thread(r, "CarO-Mic-$attemptId") }.also {
+                    it.removeOnCancelPolicy = true
+                    it.setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
+                    worker = it
+                }
             }
         }
         try {
@@ -113,6 +120,12 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
 
     private fun start(parameters: MicParameters) {
         stop(null)
+        retryDelay = INITIAL_RETRY_MILLIS
+        current = parameters
+        open(parameters, preferMic = false)
+    }
+
+    private fun open(parameters: MicParameters, preferMic: Boolean) {
         if (closed) return
         if (!MicPermission.granted(app)) {
             Log.w(TAG, "[$attemptId] 没有录音权限，车机麦克风不开（手机那头会听不到）")
@@ -138,31 +151,72 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
                 MicCapture.Sink { data, length -> created.encode(data, length) }
             }
         }
-        val created = MicCapture(format, sink) { event -> Log.i(TAG, "[$attemptId] $event") }
-        if (!created.start()) {
-            encoder?.close()
-            encoder = null
-            return
+        val token = ++generation
+        var actualMic = preferMic
+        val created = MicCapture(format, sink, preferMic) { event ->
+            Log.i(TAG, "[$attemptId] $event")
+            when (event) {
+                is MicCapture.Event.Opened -> actualMic = event.source == "MIC"
+                is MicCapture.Event.Level -> if (event.peak > 0) post(createIfNeeded = false) {
+                    if (generation == token) retryDelay = INITIAL_RETRY_MILLIS
+                }
+                is MicCapture.Event.Unhealthy -> post(createIfNeeded = false) {
+                    if (generation == token) {
+                        stopCapture()
+                        scheduleRetry(parameters, preferMic = !actualMic)
+                    }
+                }
+                else -> Unit
+            }
         }
         capture = created
-        current = parameters
+        val started = try {
+            created.start()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "[$attemptId] 启动录音异常：${e.message}")
+            false
+        }
+        if (!started) {
+            stopCapture()
+            scheduleRetry(parameters, preferMic = !actualMic)
+            return
+        }
         Log.i(TAG, "[$attemptId] 开始采集：$format，交 ${parameters.codec.label}")
     }
 
+    private fun scheduleRetry(parameters: MicParameters, preferMic: Boolean) {
+        val target = synchronized(workerLock) { if (closed) null else worker } ?: return
+        val delay = retryDelay
+        retryDelay = (delay * 2).coerceAtMost(MAX_RETRY_MILLIS)
+        val source = if (preferMic) "MIC" else "VOICE_COMMUNICATION"
+        Log.w(TAG, "[$attemptId] ${delay}ms 后重开麦克风，优先尝试 $source")
+        retry = target.schedule({
+            retry = null
+            open(parameters, preferMic)
+        }, delay, TimeUnit.MILLISECONDS)
+    }
+
     private fun stop(why: String?) {
-        val running = capture ?: return
+        generation++
+        retry?.cancel(false)
+        retry = null
+        stopCapture()
+        if (why != null && current != null) {
+            Log.i(TAG, "[$attemptId] 停止采集：$why；共交出 ${sent.get()} 块，协议线程忙丢掉 ${dropped.get()} 块（$current）")
+        }
+        current = null
+    }
+
+    private fun stopCapture() {
+        val running = capture
         capture = null
         // 先停采集（等采集线程退出），再关编码器：编码只在采集线程上调用。
-        running.close()
+        running?.close()
         encoder?.let {
             Log.i(TAG, "[$attemptId] AAC 编码：送入 ${it.chunks} 块、丢 ${it.dropped} 块、交出 ${it.frames} 帧")
             it.close()
         }
         encoder = null
-        if (why != null) {
-            Log.i(TAG, "[$attemptId] 停止采集：$why；共交出 ${sent.get()} 块，协议线程忙丢掉 ${dropped.get()} 块（${current ?: ""}）")
-        }
-        current = null
     }
 
     /** 采集线程上：投递到协议线程。在途太多就丢这一块。 */
@@ -188,5 +242,7 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
         /** 每这么多块记一行统计（PCM 约 10 秒）。 */
         const val STATS_EVERY = 500L
         const val CLOSE_WAIT_MILLIS = 2_000L
+        const val INITIAL_RETRY_MILLIS = 250L
+        const val MAX_RETRY_MILLIS = 4_000L
     }
 }
