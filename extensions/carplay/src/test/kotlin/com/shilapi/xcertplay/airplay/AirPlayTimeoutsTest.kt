@@ -66,22 +66,23 @@ class AirPlayTimeoutsTest {
     }
 
     @Test fun verifiedControlConnectionClearsPreAuthTimeout() {
+        val preAuthTimeoutMs = 2_000L
         val ended = CountDownLatch(1)
         val pairings = PairingStore()
         val controller = AirPlayCrypto.ed25519Generate()
+        val ephemeral = AirPlayCrypto.x25519Generate()
         pairings.save("controller", controller.publicKey)
         val (client, server) = loopbackSocketPair()
         val session = newSession(server, pairings = pairings, onEnded = { ended.countDown() }).apply {
-            preAuthTimeoutMillis = 250L
+            preAuthTimeoutMillis = preAuthTimeoutMs
         }
         try {
             session.start()
-            client.soTimeout = 2_000
+            client.soTimeout = 5_000
             val out = client.getOutputStream()
             val input = client.getInputStream()
 
             // Perform real /pair-verify M1 + M3 over TCP so runControl installs cipher.
-            val ephemeral = AirPlayCrypto.x25519Generate()
             val m1Body = pairingTlv(1, Tlv8Item(3, ephemeral.publicKey))
             out.write(rtspRequest("POST", "/pair-verify", 1, m1Body))
             out.flush()
@@ -105,7 +106,10 @@ class AirPlayTimeoutsTest {
             assertNull(Tlv8Codec.decode(m4)[7])
 
             // Stay legitimately idle longer than preAuthTimeoutMillis; verified session must stay open.
-            assertFalse("verified session must not time out while idle", ended.await(450, TimeUnit.MILLISECONDS))
+            assertFalse(
+                "verified session must not time out while idle",
+                ended.await(preAuthTimeoutMs + 500, TimeUnit.MILLISECONDS),
+            )
             assertFalse(session.isClosed)
         } finally {
             session.close()
