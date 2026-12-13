@@ -122,7 +122,7 @@ internal object AppUpdater {
 
     @Synchronized
     fun selectChannel(context: Context, testing: Boolean) {
-        if (!BuildConfig.INCLUDE_UPDATER || BuildConfig.BETA_COEXIST || downloading.get() ||
+        if (!BuildConfig.INCLUDE_UPDATER || BuildConfig.BETA_COEXIST || downloading.get() || exporting.get() ||
             (mutableState.value as? UpdateState.ReadyToInstall)?.installingViaSession == true || testing == testingChannel.value
         ) return
         channelLoaded.set(true)
@@ -151,6 +151,8 @@ internal object AppUpdater {
     private val channelLoaded = AtomicBoolean(false)
     private val checkGeneration = java.util.concurrent.atomic.AtomicInteger()
     private val downloading = AtomicBoolean(false)
+    private val exporting = AtomicBoolean(false)
+    private var exportRetryAtMs = 0L
     private val sessionInstalling = AtomicBoolean(false)
     @Volatile private var activeInstallId: Int? = null
 
@@ -177,7 +179,7 @@ internal object AppUpdater {
     @Synchronized
     private fun checkNowInternal(manual: Boolean) {
         if (!BuildConfig.INCLUDE_UPDATER) return
-        if (downloading.get() || sessionInstalling.get()) return
+        if (downloading.get() || sessionInstalling.get() || exporting.get()) return
         if (!checking.compareAndSet(false, true)) return
         val generation = checkGeneration.incrementAndGet()
         val delayMs = if (manual) 0L else nextCheckAtMs - SystemClock.elapsedRealtime()
@@ -351,7 +353,7 @@ internal object AppUpdater {
     @Synchronized
     fun launchInstaller(context: Context, apkPath: String): Boolean {
         val ready = mutableState.value as? UpdateState.ReadyToInstall ?: return false
-        if (checking.get() || !ready.verifiedSha256 || ready.apkPath != apkPath) return false
+        if (checking.get() || exporting.get() || !ready.verifiedSha256 || ready.apkPath != apkPath) return false
         val file = File(apkPath)
         if (!file.isFile || file.length() <= 0L) {
             updateReadyState { it.copy(installHint = "安装包文件不存在，请重新下载。") }
@@ -363,38 +365,42 @@ internal object AppUpdater {
     }
 
     /** 主动将已下载的 APK 导出到系统公共「下载/CarO」目录，方便比亚迪自带「文件管理」直接点击安装。 */
+    @Synchronized
     fun exportReadyApkToDownloads(context: Context, reasonPrefix: String? = null) {
         val ready = mutableState.value as? UpdateState.ReadyToInstall ?: return
         val file = File(ready.apkPath)
-        if (!ready.verifiedSha256 || !file.isFile || file.length() <= 0L) return
+        if (!ready.verifiedSha256 || !file.isFile || file.length() <= 0L) {
+            Log.w(TAG, "更新安装包不可导出：文件缺失或未通过校验")
+            updateReadyState { it.copy(installHint = "安装包不可导出，请重新下载。") }
+            return
+        }
+        if (exporting.get() || sessionInstalling.get()) return
+        val delay = exportRetryAtMs - SystemClock.elapsedRealtime()
+        if (delay > 0) {
+            updateReadyState { it.copy(installHint = "导出暂缓，请在 ${(delay + 999) / 1000} 秒后重试。") }
+            return
+        }
+        exporting.set(true)
         val app = context.applicationContext ?: context
         Thread({
-            if (!validateUpdateApk(app, file)) return@Thread
-            val exported = runCatching { exportApkToPublicDownloads(app, file, ready.release.apkName) }
-            val path = exported.getOrNull()
-            if (path != null) {
-                val hint = if (reasonPrefix.isNullOrBlank()) {
-                    "已保存安装包到「$path」，请点击下方「打开文件管理」或用比亚迪自带「文件管理」找到该文件点击覆盖安装。"
-                } else {
-                    "$reasonPrefix；已自动保存安装包到「$path」，请用车机自带「文件管理」找到该文件点击覆盖安装。"
+            try {
+                if (!validateUpdateApk(app, file)) return@Thread
+                val path = exportApkToPublicDownloads(app, file, ready.release.apkName)
+                val hint = listOfNotNull(reasonPrefix, "已保存到「$path」，请从文件管理打开安装包。").joinToString("。")
+                Log.i(TAG, "已导出更新安装包：$path")
+                synchronized(this) {
+                    exportRetryAtMs = 0L
+                    updateReadyState { it.copy(exportedPublicPath = path, installHint = hint) }
                 }
-                Log.i(TAG, "已导出更新安装包到公共目录：$path")
-                updateReadyState {
-                    it.copy(
-                        exportedPublicPath = path,
-                        installHint = hint,
-                        installingViaSession = false,
-                    )
+            } catch (e: Exception) {
+                val detail = e.message ?: e.javaClass.simpleName
+                Log.w(TAG, "导出更新安装包失败：$detail")
+                synchronized(this) {
+                    exportRetryAtMs = SystemClock.elapsedRealtime() + 5_000L
+                    updateReadyState { it.copy(installHint = "导出失败：$detail。请在 5 秒后重试。") }
                 }
-            } else {
-                val err = exported.exceptionOrNull()?.message ?: "写入下载目录失败"
-                val hint = if (reasonPrefix.isNullOrBlank()) {
-                    "导出到下载目录失败：$err"
-                } else {
-                    "$reasonPrefix（导出下载目录也失败：$err），可点击「打开 Gitee」手动下载安装。"
-                }
-                Log.w(TAG, "导出更新安装包失败：$err")
-                updateReadyState { it.copy(installHint = hint, installingViaSession = false) }
+            } finally {
+                exporting.set(false)
             }
         }, "CarO-ExportApk").apply {
             isDaemon = true
@@ -510,8 +516,8 @@ internal object AppUpdater {
                 "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND (${MediaStore.MediaColumns.RELATIVE_PATH}=? OR ${MediaStore.MediaColumns.RELATIVE_PATH}=?)",
                 arrayOf(apkName, relPath, "$relPath/"),
             )
-        } catch (_: Exception) {
-            // 清理失败不影响写入新副本。
+        } catch (e: Exception) {
+            Log.w(TAG, "清理旧 APK 导出失败：${e.message}")
         }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, apkName)
@@ -532,14 +538,15 @@ internal object AppUpdater {
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             if (resolver.update(uri, values, null, null) != 1) throw IOException("系统未发布导出的 APK")
+            val actual = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                ?: throw IOException("系统未返回已发布的 APK 文件名")
+            return "下载/$PUBLIC_DOWNLOAD_SUBDIR/$actual"
         } catch (e: Exception) {
-            try {
-                resolver.delete(uri, null, null)
-            } catch (_: Exception) {
-            }
+            runCatching { resolver.delete(uri, null, null) }
+                .onFailure { Log.w(TAG, "清理未完成的 APK 导出失败：${it.message}") }
             throw e
         }
-        return "下载/$PUBLIC_DOWNLOAD_SUBDIR/$apkName"
     }
 
     private fun exportViaExternalDownloads(app: Context, source: File, apkName: String): String {
@@ -548,13 +555,16 @@ internal object AppUpdater {
         val dir = File(base, PUBLIC_DOWNLOAD_SUBDIR)
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("无法创建目录 ${dir.absolutePath}")
         val target = File(dir, apkName)
-        FileInputStream(source).use { src ->
-            FileOutputStream(target).use { dst ->
-                src.copyTo(dst, bufferSize = 64 * 1024)
-                dst.flush()
+        val pending = File.createTempFile("caro-update-", ".pending", dir)
+        try {
+            FileInputStream(source).use { src ->
+                FileOutputStream(pending).use { dst -> src.copyTo(dst, bufferSize = 64 * 1024) }
             }
+            if (!pending.renameTo(target)) throw IOException("无法发布导出的 APK")
+            return target.absolutePath
+        } finally {
+            pending.delete()
         }
-        return target.absolutePath
     }
 
     @Suppress("DEPRECATION")
