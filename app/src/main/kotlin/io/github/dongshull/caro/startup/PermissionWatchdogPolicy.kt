@@ -21,7 +21,6 @@ internal object PermissionWatchdogPolicy {
     /** 完整权限分级台账（用于诊断摘要与看门狗职责划分）。 */
     val LEDGER: List<LedgerEntry> = listOf(
         LedgerEntry("accessibility_service", "方向盘无障碍服务", WatchdogLayer.LAYER3_USER_PROMPT),
-        LedgerEntry("write_secure_settings", "WRITE_SECURE_SETTINGS", WatchdogLayer.LAYER3_USER_PROMPT),
         LedgerEntry("byd_yield_consistency", "车机高德让路/恢复一致性", WatchdogLayer.LAYER1_SELF_HEAL),
         LedgerEntry("appops_background", "后台运行 appops", WatchdogLayer.LAYER3_USER_PROMPT),
         LedgerEntry("appops_write_settings", "WRITE_SETTINGS appops", WatchdogLayer.LAYER3_USER_PROMPT),

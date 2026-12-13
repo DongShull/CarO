@@ -64,29 +64,23 @@ class HeadUnitAuthCheckerTest {
     }
 
     @Test
-    fun includesOptionalAdbAndWriteSecureSettingsWithoutBlockingCoreReady() {
+    fun includesOptionalAdbWithoutBlockingCoreReady() {
         val report = HeadUnitAuthChecker.evaluate(
             sdkInt = 30,
-            hasPermission = { it != "android.permission.WRITE_SECURE_SETTINGS" },
+            hasPermission = { true },
             canDrawOverlays = true,
             accessibilityState = CaroWheelKeyService.BindState.BOUND,
             adbState = AdbAuthState.NOT_APPROVED,
-            writeSecureSettingsGranted = false,
-            packageName = "io.github.dongshull.caro",
         )
         assertTrue(report.allRequiredGranted)
         assertFalse(report.allGranted)
         assertEquals(5, report.requiredCount)
-        assertEquals(7, report.totalCount)
+        assertEquals(6, report.totalCount)
 
         val adbItem = report.items.first { it.id == AuthItemId.ADB_PAIRING }
         assertTrue(adbItem.optional)
         assertEquals(AuthItemState.MISSING, adbItem.state)
 
-        val secureItem = report.items.first { it.id == AuthItemId.WRITE_SECURE_SETTINGS }
-        assertTrue(secureItem.optional)
-        assertNotNull(secureItem.copyCommand)
-        assertTrue("pm grant io.github.dongshull.caro android.permission.WRITE_SECURE_SETTINGS" in secureItem.copyCommand!!)
     }
 
     @Test
@@ -185,16 +179,13 @@ class HeadUnitAuthCheckerTest {
             canDrawOverlays = true,
             accessibilityState = CaroWheelKeyService.BindState.DISABLED,
             adbState = AdbAuthState.ADB_OFF,
-            writeSecureSettingsGranted = false,
             accessibilitySettingsAvailable = false,
         )
         val a11y = report.items.first { it.id == AuthItemId.ACCESSIBILITY }
         val adb = report.items.first { it.id == AuthItemId.ADB_PAIRING }
-        val secure = report.items.first { it.id == AuthItemId.WRITE_SECURE_SETTINGS }
         assertEquals(AuthItemState.UNSUPPORTED, a11y.state)
         assertEquals(AuthItemState.UNSUPPORTED, adb.state)
-        assertEquals(AuthItemState.UNSUPPORTED, secure.state)
-        assertEquals(3, report.unsupportedCount)
+        assertEquals(2, report.unsupportedCount)
         assertTrue(report.allRequiredGranted)
         assertTrue(report.allGranted)
     }

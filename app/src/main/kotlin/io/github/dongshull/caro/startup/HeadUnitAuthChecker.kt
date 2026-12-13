@@ -22,7 +22,6 @@ internal enum class AuthItemId {
     UNKNOWN_APPS,
     ACCESSIBILITY,
     ADB_PAIRING,
-    WRITE_SECURE_SETTINGS,
     PRIVATE_SPACE,
 }
 
@@ -41,7 +40,6 @@ internal data class HeadUnitAuthItem(
     val state: AuthItemState,
     val runtimePermissions: List<String> = emptyList(),
     val optional: Boolean = false,
-    val copyCommand: String? = null,
     /** 为 true 时表示需先跳系统定位总开关页（Android 8～12 两步引导第 1 步）。 */
     val needsLocationSwitch: Boolean = false,
     /** Android 13+ 侧载受限设置提示：无障碍被拦截时提供「应用详情→允许受限设置」快捷跳转。 */
@@ -144,8 +142,6 @@ internal object HeadUnitAuthChecker {
             canDrawOverlays = BootStart.canDrawOverlays(app),
             accessibilityState = CaroWheelKeyService.queryBindState(app),
             adbState = adbState,
-            writeSecureSettingsGranted = hasPerm(Manifest.permission.WRITE_SECURE_SETTINGS),
-            packageName = app.packageName,
             unknownInstallStatus = AppUpdater.unknownInstallStatus(app),
             locationServiceEnabled = caps.locationServiceEnabled,
             accessibilitySettingsAvailable = caps.hasAccessibilitySettingsPage || isByd,
@@ -169,8 +165,6 @@ internal object HeadUnitAuthChecker {
         canDrawOverlays: Boolean,
         accessibilityState: CaroWheelKeyService.BindState,
         adbState: AdbAuthState? = null,
-        writeSecureSettingsGranted: Boolean? = null,
-        packageName: String = "io.github.dongshull.caro",
         unknownInstallStatus: AppUpdater.UnknownInstallStatus? = null,
         locationServiceEnabled: Boolean = true,
         accessibilitySettingsAvailable: Boolean = true,
@@ -361,31 +355,6 @@ internal object HeadUnitAuthChecker {
                 summary = adbSummary,
                 state = itemState,
                 optional = true,
-            )
-        }
-
-        // 8. WRITE_SECURE_SETTINGS 一次性命令行授权（若无障碍本身本设备不支持则同步标注不支持）
-        if (writeSecureSettingsGranted != null) {
-            val cmd = "pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
-            val secureState = when {
-                writeSecureSettingsGranted -> AuthItemState.GRANTED
-                a11yUnsupported -> AuthItemState.UNSUPPORTED
-                else -> AuthItemState.MISSING
-            }
-            items += HeadUnitAuthItem(
-                id = AuthItemId.WRITE_SECURE_SETTINGS,
-                title = "系统安全设置写入（看门狗自愈）",
-                summary = when (secureState) {
-                    AuthItemState.GRANTED ->
-                        "已授予 WRITE_SECURE_SETTINGS：看门狗可静默写回无障碍列表，车机复核清理后自动恢复"
-                    AuthItemState.UNSUPPORTED ->
-                        "本设备未开放无障碍入口，无需配置无障碍自愈写入权限"
-                    else ->
-                        "一次性经 ADB 执行下方 pm grant 命令授予后，看门狗可自动恢复被系统清理的无障碍权限"
-                },
-                state = secureState,
-                optional = true,
-                copyCommand = if (secureState == AuthItemState.MISSING) cmd else null,
             )
         }
 

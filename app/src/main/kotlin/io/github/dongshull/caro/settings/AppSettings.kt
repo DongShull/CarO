@@ -246,7 +246,7 @@ class AppSettings(context: Context) {
         const val DEFAULT_PROTOCOL_HICAR = "hicar"
         const val PROTOCOL_MODE_AUTO = "auto"
         const val PROTOCOL_MODE_CARPLAY = "carplay"
-        /** 当前授权向导清单版本号：v2 新增本机无线 ADB 一次配对与可选 WRITE_SECURE_SETTINGS 引导。 */
+        /** 当前授权向导清单版本号：v2 新增本机无线 ADB 一次配对。 */
         const val AUTH_GUIDE_CURRENT_VERSION = 2
 
         private const val FILE = "caro-settings"

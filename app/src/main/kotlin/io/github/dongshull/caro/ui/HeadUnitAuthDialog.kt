@@ -1,12 +1,8 @@
 package io.github.dongshull.caro.ui
 
-import android.Manifest
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -42,11 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import io.github.dongshull.caro.CaroApp
@@ -61,11 +55,10 @@ import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.startup.HeadUnitAuthChecker
 import io.github.dongshull.caro.startup.HeadUnitAuthItem
 import io.github.dongshull.caro.update.AppUpdater
-import io.github.dongshull.caro.wifi.AdbSwitchResult
 
 /**
  * 首次启动及设置页可随时复检的「车机功能授权检测」引导弹窗（0.3.51 改进 1 / 2 / 4 / 7）：
- * - 核心权限 + 安装未知应用（比亚迪自动放行）+ 本机无线 ADB 一次配对 + `WRITE_SECURE_SETTINGS` 命令复制/本机 ADB 自授；
+ * - 核心权限 + 安装未知应用（比亚迪自动放行）+ 本机无线 ADB 一次配对；
  * - 无障碍服务以真实绑定状态为准，车主在系统设置页确认开启；
  * - 全部 UI 文案统一走 `strings_auth.xml` 资源体系，退出时移交全权限看门狗长期守护。
  */
@@ -182,32 +175,6 @@ internal fun HeadUnitAuthDialog(
                             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                             refreshTick++
                         }
-                    }
-                }
-            }
-            AuthItemId.WRITE_SECURE_SETTINGS -> {
-                val cmd = item.copyCommand
-                if (!cmd.isNullOrBlank()) {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("CarO WRITE_SECURE_SETTINGS", cmd))
-                    val mgr = app?.localAdbManager
-                    if (mgr != null && adbAuth.state == AdbAuthState.APPROVED) {
-                        mgr.runSilentShellAsync(cmd, "向导自动授予 WRITE_SECURE_SETTINGS") { res, _ ->
-                            mainHandler.post {
-                                val grantedNow = ContextCompat.checkSelfPermission(
-                                    context.applicationContext,
-                                    Manifest.permission.WRITE_SECURE_SETTINGS,
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (res == AdbSwitchResult.DONE && grantedNow) {
-                                    refreshTick++
-                                    Toast.makeText(context, context.getString(R.string.auth_adb_granted_toast), Toast.LENGTH_LONG).show()
-                                } else {
-                                    Toast.makeText(context, context.getString(R.string.auth_copy_cmd_toast), Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }
-                    } else {
-                        Toast.makeText(context, context.getString(R.string.auth_copy_cmd_toast), Toast.LENGTH_LONG).show()
                     }
                 }
             }
@@ -401,9 +368,6 @@ private fun AuthCheckItemCard(
             AdbAuthState.KEY_STALE -> stringResource(R.string.auth_action_adb_rekey)
             else -> stringResource(R.string.auth_action_adb_pair)
         }
-        item.id == AuthItemId.WRITE_SECURE_SETTINGS -> stringResource(
-            if (adbAuth.state == AdbAuthState.APPROVED) R.string.auth_action_adb_grant_and_copy else R.string.auth_action_copy_cmd,
-        )
         else -> stringResource(R.string.auth_action_grant)
     }
 
@@ -487,20 +451,6 @@ private fun AuthCheckItemCard(
                     onClick = onOpenAppDetails,
                 )
             }
-        }
-        val cmd = item.copyCommand
-        if (!item.isResolved && !cmd.isNullOrBlank()) {
-            Text(
-                text = cmd,
-                color = Palette.Text2,
-                fontSize = 12.5.sp,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(Dimens.RadiusXs))
-                    .background(Palette.Button)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
         }
     }
 }
