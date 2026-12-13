@@ -234,10 +234,8 @@ class WirelessSessionTest {
         val request = NearbyEvent.SocketRequested(2, 2, 19, "hicarAuth".toByteArray(), 0, null)
         assertFailsWith<IllegalStateException> { wired.acceptRfcommSocket(request, 4) }
         assertFailsWith<IllegalStateException> { wired.requestWifiPeerAddress() }
-        assertFailsWith<IllegalStateException> { wired.requestWifiDisconnect() }
         val bt = bluetoothHandshaken()
         assertFailsWith<IllegalArgumentException> { bt.acceptRfcommSocket(request, 31) }
-        assertFailsWith<IllegalStateException> { bt.requestWifiDisconnect() }
         // 有线通道上外层类型 33 照旧不处理。
         assertIs<NearbyEvent.Unhandled>(wired.feed(phoneEncrypted(33, encodeTlv(5), Vectors.SEED_D)).single())
     }
@@ -281,16 +279,5 @@ class WirelessSessionTest {
         val bye = s.feed(phoneEncrypted(33, encodeTlv(5), Vectors.SEED_F))
         assertEquals(listOf("Send", "WifiDisconnectRequested"), kinds(bye))
         assertEquals("8680", open(sends(bye).single()).third.toHex())
-    }
-
-    @Test
-    fun wifiChannelCanRequestDisconnect() {
-        val s = session(NearbyLink.WIFI, Vectors.SEED_A, Vectors.SEED_B)
-        s.start(0)
-        s.feed(hex(Vectors.PHONE_FIRST))
-        val (outer, _, payload) = open(sends(s.requestWifiDisconnect()).single())
-        assertEquals(33, outer)
-        assertEquals("8580", payload.toHex())
-        assertEquals(NearbyEvent.WifiDisconnectAnswered, s.feed(phoneEncrypted(33, encodeTlv(6), Vectors.SEED_D)).single())
     }
 }

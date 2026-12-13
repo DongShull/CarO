@@ -127,9 +127,6 @@ sealed class NearbyEvent : NearbyAction {
     /** 对端请求断开数据通道（WiFi 组网层 tag 5）；会话已经自动回了断开应答（tag 6）。 */
     data object WifiDisconnectRequested : NearbyEvent()
 
-    /** 对端回了断开应答（WiFi 组网层 tag 6）。 */
-    data object WifiDisconnectAnswered : NearbyEvent()
-
     /**
      * 还没弄懂、会话不处理的条目，原样交出来（通用 TLV 访问）。
      *

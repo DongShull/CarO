@@ -87,7 +87,6 @@ class NearbySession(
     private var authRequestTag: ByteArray? = null
     private var authAnswered = false
     private var wifiPeerAddressPending = false
-    private var wifiDisconnectPending = false
 
     private class PendingSocketKey(
         val channel: Int,
@@ -289,11 +288,6 @@ class NearbySession(
     /** 发连接串（WiFi 组网层 tag 3）：手机据此加入车机的网络、连 TCP。 */
     fun sendWifiConnectionInfo(info: WifiConnectionInfo): List<NearbyAction> =
         wifiLink(NearbyLink.BLUETOOTH, encodeTlv(WifiLinkMessages.TAG_CONNECTION_INFO, info.encode().toByteArray(Charsets.UTF_8)))
-
-    /** 请求断开数据通道（WiFi 组网层 tag 5，在 WiFi 控制通道上发），对端会回 tag 6。 */
-    fun requestWifiDisconnect(): List<NearbyAction> =
-        wifiLink(NearbyLink.WIFI, encodeTlv(WifiLinkMessages.TAG_DISCONNECT))
-            .also { wifiDisconnectPending = true }
 
     private fun wifiLink(required: NearbyLink, payload: ByteArray): List<NearbyAction> {
         check(!closed) { "控制通道已作废" }
@@ -544,10 +538,7 @@ class NearbySession(
                     send(WifiLinkMessages.OUTER_TYPE, encodeTlv(WifiLinkMessages.TAG_DISCONNECT_ACK), out)
                     out.add(NearbyEvent.WifiDisconnectRequested)
                 }
-                WifiLinkMessages.TAG_DISCONNECT_ACK -> if (link == NearbyLink.WIFI && wifiDisconnectPending) {
-                    wifiDisconnectPending = false
-                    out.add(NearbyEvent.WifiDisconnectAnswered)
-                }
+                WifiLinkMessages.TAG_DISCONNECT_ACK -> Unit
                 else -> out.add(NearbyEvent.Unhandled(WifiLinkMessages.OUTER_TYPE, t.tag, t.valueView()))
             }
         }

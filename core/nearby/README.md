@@ -45,7 +45,7 @@
   或 `rejectDataChannel(request, DataChannelRefusal)`；手机的结果是 `NearbyEvent.DataChannelResult`（命令 7）。
 - `requestWifiPeerAddress()`（组网层 tag 1）→ `NearbyEvent.WifiPeerAddress` 或 `WifiPeerBusy`（tag 2）→
   `sendWifiConnectionInfo(WifiConnectionInfo)`（tag 3）。
-- WiFi 通道上对端请求断开（tag 5）时自动回 tag 6，交出 `WifiDisconnectRequested`；车机要断开用 `requestWifiDisconnect()`。
+- WiFi 通道上对端请求断开（tag 5）时自动回 tag 6，交出 `WifiDisconnectRequested`。
 
 纯函数：
 
