@@ -128,7 +128,6 @@ internal fun HomeScreen(
         enabledExtensions.any { it.state.isProjecting }
 
     val wirelessSettings = rememberWirelessSettingsState()
-    val autoReconnect = !wiredOnly && wirelessSettings.connectOnBluetooth
     val manualStop by ManualStopGuard.state.collectAsStateWithLifecycle()
     val wiredMessage = wiredState.notice?.let { noticeText(it) }
     val wirelessMessage = wireless.notice
@@ -162,8 +161,17 @@ internal fun HomeScreen(
         CompositionLocalProvider(LocalCompact provides scale.compact, LocalUiScale provides scale) {
             Column(Modifier.fillMaxSize().padding(horizontal = side)) {
                 HomeTopBar(
-                    autoReconnect = autoReconnect,
-                    manualStopped = manualStop.suppressed && !isSessionActive,
+                    badge = when {
+                        manualStop.suppressed && !isSessionActive ->
+                            stringResource(R.string.home_badge_manual_stopped) to BadgeTone.NEUTRAL
+                        runningExtension?.state?.isProjecting == true ->
+                            stringResource(R.string.home_badge_projecting) to BadgeTone.POSITIVE
+                        runningExtension?.state?.phase == io.github.dongshull.caro.projection.api.ProjectionPhase.STOPPING ->
+                            stringResource(R.string.phase_stopping) to BadgeTone.NEUTRAL
+                        runningExtension != null ->
+                            stringResource(R.string.home_badge_connecting) to BadgeTone.ACCENT
+                        else -> topStatusBadge(wiredState, wireless, wiredOnly)
+                    },
                     notices = notices,
                     noticeWidth = noticeWidth,
                     narrow = contentWidth < 640.dp,
@@ -237,8 +245,7 @@ internal fun HomeScreen(
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun HomeTopBar(
-    autoReconnect: Boolean,
-    manualStopped: Boolean,
+    badge: Pair<String, BadgeTone>,
     notices: List<String>,
     noticeWidth: Dp,
     narrow: Boolean,
@@ -246,13 +253,7 @@ private fun HomeTopBar(
     modifier: Modifier = Modifier,
 ) {
     var showNotices by remember { mutableStateOf(false) }
-    val badgeText = stringResource(
-        when {
-            manualStopped -> R.string.home_badge_manual_stopped
-            autoReconnect -> R.string.home_reconnect_ready
-            else -> R.string.home_reconnect_off
-        },
-    )
+    val (badgeText, badgeTone) = badge
     Column(modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth(),
@@ -266,7 +267,7 @@ private fun HomeTopBar(
                 color = Palette.Text,
                 maxLines = 1,
             )
-            if (!narrow) StatusBadge(badgeText, if (autoReconnect && !manualStopped) BadgeTone.POSITIVE else BadgeTone.NEUTRAL)
+            if (!narrow) StatusBadge(badgeText, badgeTone)
             Spacer(Modifier.weight(1f))
             Box(Modifier.width(noticeWidth)) {
                 if (notices.isNotEmpty()) {
@@ -285,7 +286,7 @@ private fun HomeTopBar(
             ThemeToggle(compactSingleButton = true)
             TopBarButton(stringResource(R.string.action_settings), onOpenSettings, glyph = Glyphs.SettingsMenu, iconOnly = narrow)
         }
-        if (narrow) StatusBadge(badgeText, if (autoReconnect && !manualStopped) BadgeTone.POSITIVE else BadgeTone.NEUTRAL)
+        if (narrow) StatusBadge(badgeText, badgeTone)
     }
     if (showNotices && notices.isNotEmpty()) {
         DialogCard(
