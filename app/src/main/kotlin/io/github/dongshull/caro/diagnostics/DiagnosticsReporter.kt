@@ -34,11 +34,19 @@ internal object DiagnosticsReporter {
             sending.set(false)
             return Result("诊断上报暂缓，请稍后重试")
         }
+        try {
+            return sendReport(context)
+        } finally {
+            sending.set(false)
+        }
+    }
+
+    private fun sendReport(context: Context): Result {
         var localCopy: String? = null
         val result = try {
             val app = context.applicationContext
             LogRecorder.flush()
-            val segment = SessionLogArchiver.snapshotForReport() ?: return Result("当前没有可上报的日志").also { sending.set(false) }
+            val segment = SessionLogArchiver.snapshotForReport() ?: return Result("当前没有可上报的日志")
             val start = Date(segment.startedAt)
             val end = Date(segment.endedAt)
             val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(end)
@@ -98,7 +106,6 @@ internal object DiagnosticsReporter {
             retryDelayMs = (retryDelayMs * 2).coerceIn(5_000L, 60_000L)
             nextReportAt = android.os.SystemClock.elapsedRealtime() + retryDelayMs
         }
-        sending.set(false)
         return result
     }
 }
