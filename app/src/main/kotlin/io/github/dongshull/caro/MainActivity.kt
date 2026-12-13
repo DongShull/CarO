@@ -25,6 +25,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -879,7 +882,9 @@ private fun AppRoot(
             val screenSpec = remember(configuration, settings.fullScreen) {
                 io.github.dongshull.caro.connection.DisplayArea.screenFor(context, settings.fullScreen)
             }
-            val systemBluetooth = remember(context) { DeviceInfo.systemBluetoothAddress(context) }
+            val systemBluetooth by produceState<String?>(null, context) {
+                value = withContext(Dispatchers.IO) { DeviceInfo.systemBluetoothAddress(context) }
+            }
             SettingsScreen(
                 settings, screenSpec, systemBluetooth,
                 onBack = closeSettings,

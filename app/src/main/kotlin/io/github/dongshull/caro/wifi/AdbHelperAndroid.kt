@@ -125,13 +125,7 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
             val dir = File(app.noBackupFilesDir, KEY_DIR)
             val private = File(dir, "key")
             val public = File(dir, "key.pub")
-            val factory = KeyFactory.getInstance("RSA")
-            if (private.isFile && public.isFile) {
-                return KeyPair(
-                    factory.generatePublic(X509EncodedKeySpec(public.readBytes())),
-                    factory.generatePrivate(PKCS8EncodedKeySpec(private.readBytes())),
-                )
-            }
+            loadExistingKeys(app)?.let { return@synchronized it }
             if (!dir.isDirectory && !dir.mkdirs()) throw IOException("建不了钥匙目录")
             val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(AdbAuth.KEY_BITS) }.generateKeyPair()
             private.writeBytes(pair.private.encoded)
@@ -139,6 +133,19 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
             Log.i("CarO-Adb", "生成了本应用的 ADB 钥匙")
             pair
         }
+        /** 只读取既有钥匙，供不会发起授权的后台查询使用。 */
+        internal fun loadExistingKeys(app: Context): KeyPair? = synchronized(keyLock) {
+            val dir = File(app.noBackupFilesDir, KEY_DIR)
+            val private = File(dir, "key")
+            val public = File(dir, "key.pub")
+            if (!private.isFile || !public.isFile) return@synchronized null
+            val factory = KeyFactory.getInstance("RSA")
+            KeyPair(
+                factory.generatePublic(X509EncodedKeySpec(public.readBytes())),
+                factory.generatePrivate(PKCS8EncodedKeySpec(private.readBytes())),
+            )
+        }
+
     }
 }
 
