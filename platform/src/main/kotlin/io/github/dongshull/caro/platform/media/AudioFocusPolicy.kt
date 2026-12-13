@@ -391,7 +391,11 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
 
     /** 下一次需要 [onTick] 的时间；没有等着的为 null。 */
     val nextDeadlineMillis: Long?
-        get() = (slots.values.flatMap { listOfNotNull(releaseAt(it), it.retryAt) } + listOfNotNull(assistantUntil)).minOrNull()
+        get() = (slots.values.flatMap { listOfNotNull(releaseAt(it), it.retryAt, delayedUntil(it)) } +
+            listOfNotNull(assistantUntil)).minOrNull()
+
+    private fun delayedUntil(slot: Slot): Long? =
+        if (slot.state == State.DELAYED) slot.requestedAt + DELAYED_FOCUS_TIMEOUT_MILLIS else null
 
     /**
      * 一次数据会话被手机拆掉：除了通话中钉住的通话焦点，其余放掉、音量恢复，不告诉手机。之后又回到「手机还没发过焦点消息」：
@@ -458,6 +462,13 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
             }
         }
         for (slot in slots.values) {
+            val delayedDeadline = delayedUntil(slot)
+            if (delayedDeadline != null && nowMillis >= delayedDeadline) {
+                slot.state = State.LOST
+                slot.clearSelf()
+                out += Command.Abandon(slot.usage)
+                continue
+            }
             val retryAt = slot.retryAt
             if (retryAt != null) {
                 if (!wantsRetry(slot)) {
@@ -571,6 +582,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     }
 
     companion object {
+        private const val DELAYED_FOCUS_TIMEOUT_MILLIS = 30_000L
         private val CALL_FOCUS_USAGES = setOf(AudioUsage.CALL, AudioUsage.RINGTONE)
         private const val CALL_FOCUS_RETRY_LIMIT = 4
         private const val CALL_FOCUS_RETRY_MILLIS = 250L
