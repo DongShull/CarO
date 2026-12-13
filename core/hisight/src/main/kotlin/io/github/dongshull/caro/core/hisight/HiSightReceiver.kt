@@ -67,7 +67,7 @@ class HiSightReceiver(
     private val capabilities = Capabilities(config)
     private val pending = HashMap<Int, String>()
     /** 车机在投屏期间发出的可选/建议性请求（保活、关键帧恢复、纯码率提示）：对端返回非 200 或带正文时不判协议错误。 */
-    private data class Advisory(val kind: String, val expiresAt: Long)
+    private class Advisory(val kind: String, val expiresAt: Long)
 
     private val advisoryPending = LinkedHashMap<Int, Advisory>()
     private var firstAdvisoryCseq: Int? = null
