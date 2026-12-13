@@ -148,7 +148,7 @@ private fun ColumnScope.IdlePrimaryContent(
     val view = LocalView.current
     LaunchedEffect(wiredOnly, plugged, identityLoaded) {
         if (!view.isInTouchMode) {
-            runCatching { primaryFocus.requestFocus() }
+            runCatching { primaryFocus.requestFocus() }.onFailure { android.util.Log.w("CarO-Focus", "方向键焦点移动失败", it) }
         }
     }
 
@@ -409,7 +409,7 @@ private fun ColumnScope.ExtensionPrimaryContent(
         val view = LocalView.current
         LaunchedEffect(protocolId, snapshot.credentialsReady) {
             if (!view.isInTouchMode) {
-                runCatching { primaryFocus.requestFocus() }
+                runCatching { primaryFocus.requestFocus() }.onFailure { android.util.Log.w("CarO-Focus", "方向键焦点移动失败", it) }
             }
         }
         val ctx = LocalContext.current
