@@ -87,7 +87,8 @@ internal class WirelessSettingsState(context: Context) {
     fun changeWirelessMode(mode: Int) {
         val nextDirect = mode == 1
         val nextCarHotspot = mode == 2
-        if (nextDirect != wifiDirect || nextCarHotspot != carHotspot) {
+        val changed = nextDirect != wifiDirect || nextCarHotspot != carHotspot
+        if (changed) {
             val label = when (mode) {
                 1 -> "WiFi直连"
                 2 -> "车机自带热点"
@@ -99,14 +100,24 @@ internal class WirelessSettingsState(context: Context) {
         carHotspot = nextCarHotspot
         prefs.wifiDirect = wifiDirect
         prefs.carHotspot = carHotspot
+        if (changed) {
+            (appContext as? CaroApp)?.hostHotspotProvisionerIfCreated?.invalidate("无线方式变更")
+            if (nextCarHotspot) (appContext as? CaroApp)?.launchStartupPreProbe("切换车机自带热点")
+        }
     }
 
     fun changeCarHotspotName(value: String) {
+        if (value != carHotspotName) {
+            (appContext as? CaroApp)?.hostHotspotProvisionerIfCreated?.invalidate("手动热点名变更")
+        }
         carHotspotName = value
         prefs.carHotspotName = value
     }
 
     fun changeCarHotspotPassword(value: String) {
+        if (value != carHotspotPassword) {
+            (appContext as? CaroApp)?.hostHotspotProvisionerIfCreated?.invalidate("手动热点密码变更")
+        }
         carHotspotPassword = value
         prefs.carHotspotPassword = value
     }
@@ -114,6 +125,7 @@ internal class WirelessSettingsState(context: Context) {
     fun changeCarHotspotFiveGhz(value: Boolean) {
         if (value != carHotspotFiveGhz) {
             DiagnosticDecisionLog.decision("车机自带热点频段偏好变更：${if (carHotspotFiveGhz) "5 GHz" else "2.4 GHz"} -> ${if (value) "5 GHz" else "2.4 GHz"}")
+            (appContext as? CaroApp)?.hostHotspotProvisionerIfCreated?.invalidate("车机热点频段偏好变更")
         }
         carHotspotFiveGhz = value
         prefs.carHotspotFiveGhz = value

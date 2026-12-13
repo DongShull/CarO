@@ -160,7 +160,9 @@ class WirelessController(
     /** 「连接时暂停车机 WiFi 扫描」；单元测试里没有应用对象时为 null。 */
     private val scanPause: ScanPause? get() = caroApp?.scanPause
     private val carHotspotAuto: CarHotspotAuto? get() = caroApp?.carHotspotAuto
-    private val hostHotspotProvisioner by lazy { HostHotspotProvisioner(app) }
+    private val fallbackHostHotspotProvisioner by lazy { HostHotspotProvisioner(app) }
+    private val hostHotspotProvisioner: HostHotspotProvisioner
+        get() = caroApp?.hostHotspotProvisioner ?: fallbackHostHotspotProvisioner
     private val settings = AppSettings(app)
     private val worker = HandlerThread("CarO-Wireless").also { it.start() }
     private val handler = Handler(worker.looper)

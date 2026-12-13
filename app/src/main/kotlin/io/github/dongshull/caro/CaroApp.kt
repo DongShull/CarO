@@ -7,12 +7,15 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.byd.BydAppYieldController
 import io.github.dongshull.caro.byd.BydCallPopupController
 import io.github.dongshull.caro.byd.BydClusterSongController
 import io.github.dongshull.caro.connection.ConnectionController
+import io.github.dongshull.caro.connection.DeviceInfo
 import io.github.dongshull.caro.connection.Phase
+import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.diagnostics.LogRecorder
 import io.github.dongshull.caro.input.MediaKeys
 import io.github.dongshull.caro.platform.bluetooth.CarBluetoothMusicDrop
@@ -31,9 +34,12 @@ import io.github.dongshull.caro.ui.LauncherIconController
 import io.github.dongshull.caro.wireless.LePairingNames
 import io.github.dongshull.caro.wireless.WirelessPermissions
 import io.github.dongshull.caro.wifi.CarHotspotAuto
+import io.github.dongshull.caro.wifi.CarHotspotAutoPreferences
+import io.github.dongshull.caro.wifi.HostHotspotProvisioner
 import io.github.dongshull.caro.wifi.ScanPause
 import io.github.dongshull.caro.wifi.createCarHotspotAuto
 import io.github.dongshull.caro.wifi.createScanPause
+import io.github.dongshull.caro.wifi.hotspotOpenFailure
 import io.github.dongshull.caro.wireless.WirelessController
 
 class CaroApp : Application() {
@@ -95,6 +101,7 @@ class CaroApp : Application() {
 
     private val scanPauseLazy = lazy { createScanPause(this) }
     private val carHotspotAutoLazy = lazy { createCarHotspotAuto(this) }
+    private val hostHotspotProvisionerLazy = lazy { HostHotspotProvisioner(this) }
     private val bydCallPopupLazy = lazy { BydCallPopupController(this) }
     private val bydClusterSongLazy = lazy { BydClusterSongController(this) }
     private val bydAppYieldLazy = lazy { BydAppYieldController(this) }
@@ -106,6 +113,11 @@ class CaroApp : Application() {
     /** 「自动打开车机热点」（可选，默认关）。 */
     internal val carHotspotAuto: CarHotspotAuto by carHotspotAutoLazy
     internal val carHotspotAutoIfCreated: CarHotspotAuto? get() = if (carHotspotAutoLazy.isInitialized()) carHotspotAuto else null
+
+    /** 宿主机系统热点七路探测与缓存器（进程级共享，供冷启动预探测与无线连接直接复用）。 */
+    internal val hostHotspotProvisioner: HostHotspotProvisioner by hostHotspotProvisionerLazy
+    internal val hostHotspotProvisionerIfCreated: HostHotspotProvisioner?
+        get() = if (hostHotspotProvisionerLazy.isInitialized()) hostHotspotProvisioner else null
 
     /** 「屏蔽比亚迪原生来电浮窗」（HiCar + CarPlay 通用，可选网络 ADB，默认关）。 */
     internal val bydCallPopup: BydCallPopupController by bydCallPopupLazy
@@ -203,10 +215,59 @@ class CaroApp : Application() {
                 val reg = projectionRegistry
                 io.github.dongshull.caro.core.auth.KotlinAccessoryAuthenticator.warmUp()
                 logStartupSnapshot(identity is IdentityLoader.Result.Loaded, reg)
+                launchStartupPreProbe()
             } catch (t: Throwable) {
                 Log.w(TAG, "启动预热或状态恢复异常：${t.javaClass.simpleName}：${t.message}")
             }
         }, "CarO-StartupWarmUp").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * 冷启动后立即在独立低优先级后台线程执行七路蓝牙 MAC + 七路宿主机热点预探测并缓存决策，
+     * 手机接入时直接命中缓存免等待；绝不阻塞主线程首帧与启动动画。
+     */
+    internal fun launchStartupPreProbe(trigger: String = "应用启动") {
+        Thread({
+            val totalStart = SystemClock.elapsedRealtime()
+            DiagnosticDecisionLog.decision("启动预探测开始（来源=$trigger，项目=蓝牙MAC七路+设备热点七路）")
+            try {
+                val btStart = SystemClock.elapsedRealtime()
+                val btAddress = runCatching { DeviceInfo.systemBluetoothAddress(this) }.getOrNull()
+                val btElapsed = (SystemClock.elapsedRealtime() - btStart).coerceAtLeast(0L)
+                DiagnosticDecisionLog.decision(
+                    "启动预探测—蓝牙MAC完成：结果=${if (btAddress != null) "已缓存(${DiagnosticDecisionLog.maskAddress(btAddress)})" else "未取得"}，耗时 $btElapsed ms",
+                )
+
+                val hotspotStart = SystemClock.elapsedRealtime()
+                val allowAutoOpen = wirelessPrefs.carHotspot && CarHotspotAutoPreferences(this).enabled
+                val hotspotResult = runCatching {
+                    hostHotspotProvisioner.preProbe(
+                        preferredBand = wirelessPrefs.carHotspotBand,
+                        canOpen = { carHotspotAuto.canOpenQuietly().hotspotOpenFailure() },
+                        allowAutoOpen = allowAutoOpen,
+                        manualFallback = wirelessPrefs.carHotspotSettings(),
+                    )
+                }.getOrNull()
+                val hotspotElapsed = (SystemClock.elapsedRealtime() - hotspotStart).coerceAtLeast(0L)
+                val hotspotSummary = when (hotspotResult) {
+                    is io.github.dongshull.caro.platform.wifi.CarHotspotPreparation.Ready ->
+                        "就绪(已开启=${hotspotResult.alreadyOn}，自动写入=${hotspotResult.strictOpen})"
+                    is io.github.dongshull.caro.platform.wifi.CarHotspotPreparation.Blocked ->
+                        "未就绪(${hotspotResult.reason})"
+                    null -> "探测异常"
+                }
+                val totalElapsed = (SystemClock.elapsedRealtime() - totalStart).coerceAtLeast(0L)
+                DiagnosticDecisionLog.decision(
+                    "启动预探测全部完成（来源=$trigger）：蓝牙MAC=${if (btAddress != null) "已缓存" else "未取得"}(${btElapsed}ms)，" +
+                        "设备热点=$hotspotSummary(${hotspotElapsed}ms)，总耗时 $totalElapsed ms",
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "启动后台预探测异常：${t.javaClass.simpleName}：${t.message}")
+            }
+        }, "CarO-StartupPreProbe").apply {
+            isDaemon = true
+            priority = (Thread.MIN_PRIORITY + 2).coerceAtMost(Thread.NORM_PRIORITY - 1)
+        }.start()
     }
 
     private fun logStartupSnapshot(identityLoaded: Boolean, registry: ProjectionRegistry) {

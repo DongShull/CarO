@@ -61,6 +61,7 @@ internal fun CarHotspotAutoSetting() {
             if (enabled) DiagnosticDecisionLog.decision("自动打开车机热点开关变更：true -> false")
             enabled = false
             prefs.enabled = false
+            app.hostHotspotProvisionerIfCreated?.invalidate("关闭自动打开车机热点")
         }
     }
     if (confirming) {
@@ -73,6 +74,7 @@ internal fun CarHotspotAutoSetting() {
                 if (!enabled) DiagnosticDecisionLog.decision("自动打开车机热点开关变更：false -> true（用户确认授权检查）")
                 enabled = true
                 prefs.enabled = true
+                app.hostHotspotProvisionerIfCreated?.invalidate("启用自动打开车机热点")
                 app.carHotspotAuto.check()
             },
         )

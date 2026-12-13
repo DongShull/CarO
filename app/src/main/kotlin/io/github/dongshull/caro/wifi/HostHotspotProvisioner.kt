@@ -15,10 +15,45 @@ import java.lang.reflect.InvocationTargetException
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
-/** 仅在现有车机热点路径准备开始时探测；不会进入临时热点或直连路径。 */
+/**
+ * 宿主机系统热点七路探测、决策与缓存器：
+ * - 应用启动后由后台线程调用 [preProbe] 提前完成七路探测与复用/自动设置决策并写入 [HostHotspotCache]；
+ * - 手机接入进入车机自带热点路径时，[prepare] 先轻量快查本机 AP 状态并优先命中缓存（零等待），
+ *   仅在无缓存、缓存过期、偏好/开关变化或 AP 状态变化时才触发七路重探；不会进入临时热点或直连路径。
+ */
 internal class HostHotspotProvisioner(private val app: Context) {
     private val adb = HostHotspotAdb(app)
+    private val cache = HostHotspotCache()
     private var lastReport: List<String>? = null
+    private var lastCacheHitLog: String? = null
+
+    /** 启动后台预探测：提前跑完七路探测与决策并缓存，不阻塞冷启动首帧。 */
+    @Synchronized
+    fun preProbe(
+        preferredBand: WifiBand,
+        canOpen: () -> String?,
+        allowAutoOpen: Boolean,
+        manualFallback: CarHotspotSettings? = null,
+    ): CarHotspotPreparation {
+        Log.i(TAG, "设备热点探测：启动预探测开始（期望频段=${preferredBand.label}，自动打开=$allowAutoOpen）")
+        return probeAndCache(
+            trigger = "启动预探测",
+            preferredBand = preferredBand,
+            canOpen = canOpen,
+            allowAutoOpen = allowAutoOpen,
+            cancelled = { false },
+            manualFallback = manualFallback,
+        )
+    }
+
+    /** 设置页修改热点相关选项时主动失效缓存，确保下次连接重新验证。 */
+    @Synchronized
+    fun invalidate(reason: String) {
+        if (cache.invalidate(HotspotCacheInvalidation.MANUAL_INVALIDATED)) {
+            lastCacheHitLog = null
+            Log.i(TAG, "设备热点探测：缓存已主动失效（$reason）")
+        }
+    }
 
     @Synchronized
     fun prepare(
@@ -29,10 +64,51 @@ internal class HostHotspotProvisioner(private val app: Context) {
         manualFallback: CarHotspotSettings? = null,
     ): CarHotspotPreparation {
         val started = SystemClock.elapsedRealtime()
+        val key = HotspotCacheKey(preferredBand, allowAutoOpen, HostHotspotCache.manualFingerprint(manualFallback))
+        val quickActive = quickApActive()
+        when (val lookup = cache.lookup(key, quickActive, started)) {
+            is HotspotCacheLookup.Hit -> {
+                val elapsed = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0L)
+                val summary = describePreparation(lookup.preparation)
+                val cacheSignature = "$summary|quick=$quickActive|autoCfg=${lookup.autoConfigured}"
+                if (lastCacheHitLog != cacheSignature) {
+                    lastCacheHitLog = cacheSignature
+                    Log.i(
+                        TAG,
+                        "设备热点探测：命中预探测缓存（缓存龄 ${lookup.ageMillis} ms，耗时 $elapsed ms，$summary），直接使用不等待重探",
+                    )
+                }
+                return if (cancelled()) CarHotspotPreparation.Blocked("已取消热点准备") else lookup.preparation
+            }
+            is HotspotCacheLookup.Miss -> {
+                lastCacheHitLog = null
+                Log.i(TAG, "设备热点探测：未命中缓存（${lookup.reason.label}），触发七路重探")
+                return probeAndCache(
+                    trigger = "接入重探",
+                    preferredBand = preferredBand,
+                    canOpen = canOpen,
+                    allowAutoOpen = allowAutoOpen,
+                    cancelled = cancelled,
+                    manualFallback = manualFallback,
+                )
+            }
+        }
+    }
+
+    private fun probeAndCache(
+        trigger: String,
+        preferredBand: WifiBand,
+        canOpen: () -> String?,
+        allowAutoOpen: Boolean,
+        cancelled: () -> Boolean,
+        manualFallback: CarHotspotSettings?,
+    ): CarHotspotPreparation {
+        val started = SystemClock.elapsedRealtime()
         val readings = readAll()
         val decision = HostHotspotPolicy.decide(readings, preferredBand)
         val notes = readings.map { it.toString() }.toMutableList()
         notes += summarize(readings)
+        var autoConfigured = false
         val result = when (decision) {
             is HostHotspotDecision.Reuse -> {
                 val why = if (decision.votes > 1) "多路一致" else "单路合法配置"
@@ -77,6 +153,7 @@ internal class HostHotspotProvisioner(private val app: Context) {
                     val written = HostHotspotPolicy.verify(listOf(readback), decision.settings)
                     val verified = HostHotspotPolicy.verify(after, decision.settings)
                     if (written != null && verified != null && !cancelled()) {
+                        autoConfigured = true
                         notes += "自动设置回读通过：SSID=CarO，已设置默认密码"
                         CarHotspotPreparation.Ready(verified.settings, verified.active, strictOpen = true)
                     } else {
@@ -87,12 +164,43 @@ internal class HostHotspotProvisioner(private val app: Context) {
             }
         }
         if (result is CarHotspotPreparation.Blocked) notes += "本次未准备热点：${result.reason}"
+        val finishedAt = SystemClock.elapsedRealtime()
+        val elapsed = (finishedAt - started).coerceAtLeast(0L)
+        if (!cancelled()) {
+            val key = HotspotCacheKey(preferredBand, allowAutoOpen, HostHotspotCache.manualFingerprint(manualFallback))
+            val apSnapshot = quickApActive() ?: readings.firstOrNull { it.authoritativeState }?.active
+            cache.store(key, result, apSnapshot, autoConfigured, finishedAt)
+            lastCacheHitLog = null
+        }
         if (lastReport != notes) {
             lastReport = notes.toList()
-            notes.forEach { Log.i("CarO-HostHotspot", "设备热点探测：$it") }
-            Log.i("CarO-HostHotspot", "设备热点探测：耗时 ${SystemClock.elapsedRealtime() - started} ms")
+            notes.forEach { Log.i(TAG, "设备热点探测：$it") }
+            Log.i(TAG, "设备热点探测：$trigger 完成（${describePreparation(result)}），耗时 $elapsed ms")
+        } else {
+            Log.i(TAG, "设备热点探测：$trigger 证据未变化（${describePreparation(result)}），耗时 $elapsed ms")
         }
         return result
+    }
+
+    /** 接入瞬间的本地轻量 AP 状态快查（仅本地反射与网卡，绝不走 ADB，耗时毫秒级）。 */
+    private fun quickApActive(): Boolean? {
+        val wifi = app.getSystemService(WifiManager::class.java)
+        val fromWifi = wifi?.let { runCatching { SystemHotspotConfig.active(it) }.getOrNull() }
+        if (fromWifi != null) return fromWifi
+        val apIfaceUp = runCatching {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().any { iface ->
+                looksLikeAp(iface.name) && iface.isUp &&
+                    iface.inetAddresses.toList().any { it is Inet4Address && it.isSiteLocalAddress }
+            }
+        }.getOrDefault(false)
+        return if (apIfaceUp) true else null
+    }
+
+    private fun describePreparation(preparation: CarHotspotPreparation): String = when (preparation) {
+        is CarHotspotPreparation.Ready ->
+            "就绪（SSID=${HostHotspotPolicy.displayName(preparation.settings.networkName)}，频段=${preparation.settings.band.label}，" +
+                "已开启=${preparation.alreadyOn}，严格开启=${preparation.strictOpen}）"
+        is CarHotspotPreparation.Blocked -> "中止（${preparation.reason}）"
     }
 
     private fun readAll(): List<HotspotReading> = buildList {
@@ -217,5 +325,9 @@ internal class HostHotspotProvisioner(private val app: Context) {
         val excluded = readings.filter { it.ssid?.let { name -> !HostHotspotPolicy.validSsid(name) } == true }
             .joinToString("、") { it.source }
         return "交叉验证：候选=${votes.ifBlank { "无" }}；占位或无效名称=${excluded.ifBlank { "无" }}"
+    }
+
+    private companion object {
+        const val TAG = "CarO-HostHotspot"
     }
 }
