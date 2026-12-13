@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -109,19 +108,11 @@ internal fun CockpitControlDock(
     )
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val fourAcross = maxWidth >= 360.dp
-            if (fourAcross) {
+        // 固定 2x2：两行两列，等宽等高，间距一致。
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            tiles.chunked(2).forEach { rowTiles ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    tiles.forEach { tile -> ControlTile(tile, Modifier.weight(1f)) }
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    tiles.chunked(2).forEach { rowTiles ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            rowTiles.forEach { tile -> ControlTile(tile, Modifier.weight(1f)) }
-                        }
-                    }
+                    rowTiles.forEach { tile -> ControlTile(tile, Modifier.weight(1f)) }
                 }
             }
         }
@@ -162,20 +153,20 @@ private fun ControlTile(tile: DockTile, modifier: Modifier) {
     }
     Column(
         modifier
-            .heightIn(min = 84.dp)
+            .heightIn(min = 80.dp)
             .pressScale(interactionSource)
             .clip(shape)
             .background(if (active) Palette.TileActive else Palette.Card)
             .border(1.dp, if (active) Palette.TileActiveBorder else Palette.CardBorder, shape)
             .dpadFocusRing(shape)
             .then(interaction)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
+            .padding(horizontal = 10.dp, vertical = 7.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(if (active) Palette.Accent else Palette.CardElevated),
                 contentAlignment = Alignment.Center,
             ) {
@@ -183,7 +174,7 @@ private fun ControlTile(tile: DockTile, modifier: Modifier) {
                     tile.glyph,
                     contentDescription = null,
                     tint = if (active) Palette.OnAccent else Palette.Text2,
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(15.dp),
                 )
             }
             Spacer(Modifier.weight(1f))
@@ -196,7 +187,7 @@ private fun ControlTile(tile: DockTile, modifier: Modifier) {
                 )
             }
         }
-        Spacer(Modifier.size(7.dp))
+        Spacer(Modifier.size(4.dp))
         Text(
             tile.title,
             style = UiType.footer(LocalCompact.current).copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),

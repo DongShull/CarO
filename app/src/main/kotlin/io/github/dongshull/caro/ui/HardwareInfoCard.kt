@@ -161,7 +161,7 @@ internal fun HardwareInfoCard(
             R.string.host_info_bluetooth,
             listOfNotNull(bluetooth, readings.bluetoothName).joinToString(" · ").ifBlank { null },
         ),
-        HostField(R.string.host_info_bt_mac, readings.bluetoothMac, wide = true),
+        HostField(R.string.host_info_bt_mac, readings.bluetoothMac),
     )
     val runtime = listOf(
         HostField(R.string.host_info_wifi_signal, wifiSignal),
@@ -177,15 +177,15 @@ internal fun HardwareInfoCard(
         HostInfoHeader()
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp)) {
             val twoColumns = maxWidth >= 300.dp
-            val columns = if (twoColumns) 2 else 1
-            val runtimeColumns = when {
+            // 2x2 按钮占用更多高度后，宽屏卡片改 3 列，保证 21 个字段一屏放完。
+            val columns = when {
                 maxWidth >= 420.dp -> 3
                 twoColumns -> 2
                 else -> 1
             }
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(9.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 HostInfoSection(stringResource(R.string.host_info_section_device)) {
                     HostFieldGrid(device, columns)
@@ -197,7 +197,7 @@ internal fun HardwareInfoCard(
                     HostFieldGrid(network, columns)
                 }
                 HostInfoSection(stringResource(R.string.host_info_section_runtime)) {
-                    HostFieldGrid(runtime, runtimeColumns)
+                    HostFieldGrid(runtime, columns)
                 }
                 readings.bluetoothMacWarning?.let { warning ->
                     Text(
@@ -259,7 +259,7 @@ private fun HostInfoSection(title: String, content: @Composable ColumnScope.() -
 
 @Composable
 private fun HostFieldGrid(fields: List<HostField>, columns: Int) {
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         var index = 0
         while (index < fields.size) {
             val field = fields[index]
@@ -300,7 +300,7 @@ private fun durationText(millis: Long): String {
 @Composable
 private fun HostFieldValue(field: HostField, modifier: Modifier = Modifier) {
     val compact = LocalCompact.current
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             stringResource(field.label),
             style = UiType.footer(compact).copy(fontSize = 11.5.sp),
