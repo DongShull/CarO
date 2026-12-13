@@ -36,7 +36,7 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
     }
     if (!visible) return
 
-    var enabled by remember(settings) { mutableStateOf(settings.hideBydCallPopup) }
+    val enabled = observePreference(settings.preferenceStore) { settings.hideBydCallPopup }
     var confirming by remember { mutableStateOf(false) }
     val status by app.bydCallPopup.status.collectAsStateWithLifecycle()
     val note = when (status.phase) {
@@ -69,7 +69,6 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
         if (checked) {
             confirming = true
         } else {
-            enabled = false
             settings.hideBydCallPopup = false
             app.bydCallPopup.onSettingChanged(false)
         }
@@ -82,7 +81,6 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
             onCancel = { confirming = false },
             onConfirm = {
                 confirming = false
-                enabled = true
                 settings.hideBydCallPopup = true
                 app.bydCallPopup.check()
             },
@@ -103,7 +101,7 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
     }
     if (!visible) return
 
-    var enabled by remember(settings) { mutableStateOf(settings.bydClusterSong) }
+    val enabled = observePreference(settings.preferenceStore) { settings.bydClusterSong }
     var confirming by remember { mutableStateOf(false) }
     val status by app.bydClusterSong.status.collectAsStateWithLifecycle()
     val note = when (status.phase) {
@@ -135,7 +133,6 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
         if (checked) {
             confirming = true
         } else {
-            enabled = false
             settings.bydClusterSong = false
             app.bydClusterSong.onSettingChanged(false)
             app.projectionRegistryIfCreated?.setExtensionFeatureToggle("carplay", "byd_cluster_song", false)
@@ -149,7 +146,6 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
             onCancel = { confirming = false },
             onConfirm = {
                 confirming = false
-                enabled = true
                 settings.bydClusterSong = true
                 app.bydClusterSong.check()
                 app.projectionRegistryIfCreated?.setExtensionFeatureToggle("carplay", "byd_cluster_song", true)
@@ -173,8 +169,8 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
     }
     if (!visible) return
 
-    var yieldEnabled by remember(settings) { mutableStateOf(settings.bydYieldAmapDuringProjection) }
-    var restoreEnabled by remember(settings) { mutableStateOf(settings.bydRestoreAmapOnProjectionEnd) }
+    val yieldEnabled = observePreference(settings.preferenceStore) { settings.bydYieldAmapDuringProjection }
+    val restoreEnabled = observePreference(settings.preferenceStore) { settings.bydRestoreAmapOnProjectionEnd }
     var confirmingYield by remember { mutableStateOf(false) }
     val status by app.bydAppYield.status.collectAsStateWithLifecycle()
 
@@ -199,7 +195,6 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
         if (checked) {
             confirmingYield = true
         } else {
-            yieldEnabled = false
             settings.bydYieldAmapDuringProjection = false
             app.bydAppYield.onSettingChanged(enabled = false, projecting = false)
         }
@@ -212,7 +207,6 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
             onCancel = { confirmingYield = false },
             onConfirm = {
                 confirmingYield = false
-                yieldEnabled = true
                 settings.bydYieldAmapDuringProjection = true
                 app.bydAppYield.onSettingChanged(enabled = true, projecting = app.hasAnyProjectionActive())
             },
@@ -226,7 +220,6 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
         enabled = yieldEnabled || status.disabledByCaro.isNotEmpty(),
         iconSpec = SettingsItemSpec.BYD_AMAP_RESTORE,
     ) { checked ->
-        restoreEnabled = checked
         settings.bydRestoreAmapOnProjectionEnd = checked
     }
 
