@@ -65,6 +65,7 @@ import io.github.dongshull.caro.startup.BootStartPolicy
 import io.github.dongshull.caro.ui.ExtensionHomeActions
 import io.github.dongshull.caro.ui.HeadUnitAuthDialog
 import io.github.dongshull.caro.ui.HomeActions
+import io.github.dongshull.caro.ui.currentHomeWarnings
 import io.github.dongshull.caro.ui.HomeScreen
 import io.github.dongshull.caro.ui.LauncherIconController
 import io.github.dongshull.caro.ui.CaroTheme
@@ -879,7 +880,17 @@ private fun AppRoot(
                 io.github.dongshull.caro.connection.DisplayArea.screenFor(context, settings.fullScreen)
             }
             val systemBluetooth = remember(context) { DeviceInfo.systemBluetoothAddress(context) }
-            SettingsScreen(settings, screenSpec, systemBluetooth, onBack = closeSettings)
+            SettingsScreen(
+                settings, screenSpec, systemBluetooth,
+                onBack = closeSettings,
+                warningSource = { wiredOnly, bootEnabled ->
+                    currentHomeWarnings(
+                        identity, state, wState,
+                        enabledExtensions.firstOrNull { it.protocol.id == selectedProtocolId },
+                        wiredOnly, bootEnabled, wirelessActions,
+                    )
+                },
+            )
         }
         Screen.PROJECTION -> if (projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id) {
             val extSnapshot = enabledExtensions.firstOrNull { it.protocol.id == projectionProtocolId }

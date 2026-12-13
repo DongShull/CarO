@@ -221,4 +221,9 @@
     <string name="home_warning_more">+%1$d</string>
     <string name="home_warning_count_title">提示（%1$d）</string>
     <string name="home_open_settings">打开设置</string>
+    <string name="home_warning_go_to_setting">前往处理</string>
+    <string name="settings_version_channel_debug">调试渠道</string>
+    <string name="settings_version_channel_beta">Beta 共存渠道</string>
+    <string name="settings_version_channel_preview">预发布渠道</string>
+    <string name="settings_version_channel_stable">正式渠道</string>
 </resources>

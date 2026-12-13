@@ -31,7 +31,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import io.github.dongshull.caro.IdentityLoader
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.connection.Notice
+import io.github.dongshull.caro.projection.ExtensionUiSnapshot
 import io.github.dongshull.caro.connection.ConnectionUiState
 import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.startup.BootStart
@@ -41,10 +44,13 @@ import io.github.dongshull.caro.wireless.WirelessNotice
 import io.github.dongshull.caro.wireless.WirelessPhase
 import io.github.dongshull.caro.wireless.WirelessUiState
 
+internal enum class WarningDestination { CONNECTION, AUTOMATION, DIAGNOSTICS, EXTENSIONS }
+
 internal data class HomeWarning(
     val text: String,
     val title: String? = null,
     val actions: List<Pair<String, () -> Unit>> = emptyList(),
+    val destination: WarningDestination? = null,
 )
 
 @Composable
@@ -85,7 +91,35 @@ internal fun HomeWarningChip(warnings: List<HomeWarning>, modifier: Modifier = M
 }
 
 @Composable
-internal fun HomeWarningsDialog(warnings: List<HomeWarning>, onDismiss: () -> Unit) {
+internal fun SettingsWarningBadge(warnings: List<HomeWarning>, onNavigate: (WarningDestination) -> Unit) {
+    if (warnings.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(percent = 50)
+    Row(
+        Modifier.clip(shape)
+            .background(Palette.WarnBackground)
+            .border(1.dp, Palette.WarnBorder, shape)
+            .dpadFocusRing(shape)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = stringResource(R.string.home_warning_count_title, warnings.size),
+            ) { open = true }
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(Glyphs.Alert, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(14.dp))
+        Text(warnings.size.toString(), style = UiType.footer(LocalCompact.current), color = Palette.Warn)
+    }
+    if (open) HomeWarningsDialog(warnings, onNavigate = onNavigate) { open = false }
+}
+
+@Composable
+internal fun HomeWarningsDialog(
+    warnings: List<HomeWarning>,
+    onNavigate: ((WarningDestination) -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.home_warning_count_title, warnings.size)) },
@@ -96,17 +130,33 @@ internal fun HomeWarningsDialog(warnings: List<HomeWarning>, onDismiss: () -> Un
             ) {
                 for (warning in warnings) {
                     CardBox(color = Palette.WarnBackground, border = Palette.WarnBorder, contentPadding = 12.dp) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Glyphs.Alert, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(16.dp))
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                warning.title?.let { Text(it, style = UiType.status, color = Palette.Warn) }
-                                Text(warning.text, style = UiType.hint, color = Palette.Text)
-                                for ((label, action) in warning.actions) {
-                                    ActionButton(label, onClick = {
-                                        onDismiss()
-                                        action()
-                                    })
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val destination = warning.destination
+                            val shape = RoundedCornerShape(6.dp)
+                            val target = if (destination != null && onNavigate != null) {
+                                Modifier.dpadFocusRing(shape).clickable(
+                                    role = Role.Button,
+                                    onClickLabel = stringResource(R.string.home_warning_go_to_setting),
+                                ) {
+                                    onDismiss()
+                                    onNavigate(destination)
                                 }
+                            } else Modifier
+                            Row(target, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Glyphs.Alert, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(16.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    warning.title?.let { Text(it, style = UiType.status, color = Palette.Warn) }
+                                    Text(warning.text, style = UiType.hint, color = Palette.Text)
+                                }
+                                if (destination != null && onNavigate != null) {
+                                    Icon(Glyphs.Chevron, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            for ((label, action) in if (onNavigate == null) warning.actions else emptyList()) {
+                                ActionButton(label, onClick = {
+                                    onDismiss()
+                                    action()
+                                })
                             }
                         }
                     }
@@ -118,7 +168,24 @@ internal fun HomeWarningsDialog(warnings: List<HomeWarning>, onDismiss: () -> Un
 }
 
 @Composable
-internal fun connectionHomeWarnings(
+internal fun currentHomeWarnings(
+    identity: IdentityLoader.Result,
+    wired: ConnectionUiState,
+    wireless: WirelessUiState,
+    activeExtension: ExtensionUiSnapshot?,
+    wiredOnly: Boolean,
+    bootEnabled: Boolean,
+    actions: WirelessActions,
+): List<HomeWarning> {
+    if (activeExtension != null) return extensionHomeWarnings(activeExtension, actions.onOpenSettings)
+    val identityWarning = identityHomeWarning(identity)
+    val wifiWarning = wifiRestoreWarning()
+    return listOfNotNull(identityWarning, wifiWarning) +
+        connectionHomeWarnings(wired.withoutIdentityNotice(), wireless, wiredOnly, bootEnabled, actions)
+}
+
+@Composable
+private fun connectionHomeWarnings(
     wired: ConnectionUiState,
     wireless: WirelessUiState,
     wiredOnly: Boolean,
@@ -126,8 +193,10 @@ internal fun connectionHomeWarnings(
     actions: WirelessActions,
 ): List<HomeWarning> {
     if (wired.phase != Phase.IDLE || wireless.phase != WirelessPhase.IDLE) return emptyList()
-    val wiredNotice = wired.notice?.let { noticeText(it) }
-    val wirelessNotice = wireless.notice?.takeUnless { wiredOnly || it == WirelessNotice.WiredOnly }?.let { wirelessNoticeText(it) }
+    val wiredNotice = wired.notice
+    val wiredText = wiredNotice?.let { noticeText(it) }
+    val wirelessNotice = wireless.notice?.takeUnless { wiredOnly || it == WirelessNotice.WiredOnly }
+    val wirelessText = wirelessNotice?.let { wirelessNoticeText(it) }
     // 缺身份参数由独立身份提示说明，不重复。
     val hold = wireless.autoHold?.takeIf { !wiredOnly && it.needsAction() && it != AutoHold.IDENTITY_MISSING }
     val holdText = hold?.let { wirelessAutoHoldText(it) }
@@ -143,8 +212,24 @@ internal fun connectionHomeWarnings(
         null
     }
     val notices = mutableListOf<HomeWarning>()
-    wiredNotice?.let { notices += HomeWarning(it) }
-    wirelessNotice?.let { notices += HomeWarning(it) }
+    wiredText?.let {
+        val destination = when (wiredNotice) {
+            is Notice.TrustStoreCorrupt, is Notice.TrustStoreUnavailable, Notice.VpnConsentRequired, is Notice.VpnUnavailable ->
+                WarningDestination.CONNECTION
+            is Notice.Ended, is Notice.StartFailed -> WarningDestination.DIAGNOSTICS
+            else -> null
+        }
+        notices += HomeWarning(it, destination = destination)
+    }
+    wirelessText?.let {
+        val destination = when (wirelessNotice) {
+            WirelessNotice.BluetoothAddressMissing, WirelessNotice.BluetoothOff, is WirelessNotice.PermissionsDenied,
+            is WirelessNotice.TrustStoreCorrupt, is WirelessNotice.TrustStoreUnavailable -> WarningDestination.CONNECTION
+            is WirelessNotice.StartFailed, is WirelessNotice.Ended -> WarningDestination.DIAGNOSTICS
+            else -> null
+        }
+        notices += HomeWarning(it, destination = destination)
+    }
     if (bootMissingNotice != null && bydAutostart != null) {
         val noSettingsPage = stringResource(R.string.settings_boot_no_settings_page)
         val action = stringResource(R.string.home_banner_byd_autostart_action)
@@ -159,7 +244,7 @@ internal fun connectionHomeWarnings(
             }
             if (!opened) Toast.makeText(context, noSettingsPage, Toast.LENGTH_LONG).show()
         }
-        notices += HomeWarning(bootMissingNotice, actions = listOf(action to openAutostart))
+        notices += HomeWarning(bootMissingNotice, actions = listOf(action to openAutostart), destination = WarningDestination.AUTOMATION)
     }
     if (hold != null && holdText != null) {
         val (label, onAction) = when (hold) {
@@ -169,7 +254,18 @@ internal fun connectionHomeWarnings(
             AutoHold.PERMISSIONS_MISSING -> stringResource(R.string.wireless_action_grant) to actions.onStart
             else -> null to null
         }
-        notices += HomeWarning(holdText, actions = if (label != null && onAction != null) listOf(label to onAction) else emptyList())
+        val destination = when (hold) {
+            AutoHold.BLUETOOTH_ADDRESS_MISSING, AutoHold.BLUETOOTH_OFF, AutoHold.PERMISSIONS_MISSING ->
+                WarningDestination.CONNECTION
+            AutoHold.OVERLAY_MISSING, AutoHold.UI_NOT_SHOWN, AutoHold.FOREGROUND_UNAVAILABLE ->
+                WarningDestination.AUTOMATION
+            else -> null
+        }
+        notices += HomeWarning(
+            holdText,
+            actions = if (label != null && onAction != null) listOf(label to onAction) else emptyList(),
+            destination = destination,
+        )
     }
     return notices
 }

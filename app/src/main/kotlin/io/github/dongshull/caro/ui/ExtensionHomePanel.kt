@@ -67,9 +67,10 @@ internal fun extensionHomeWarnings(
             HomeWarning(
                 stringResource(R.string.extensions_credentials_missing, it),
                 actions = listOf(stringResource(R.string.home_banner_open_settings) to onOpenSettings),
+                destination = WarningDestination.EXTENSIONS,
             )
         }
     } else null
-    val error = snapshot.state.errorMessage?.takeUnless { snapshot.state.isActive }?.let { HomeWarning(it) }
+    val error = snapshot.state.errorMessage?.takeUnless { snapshot.state.isActive }?.let { HomeWarning(it, destination = WarningDestination.DIAGNOSTICS) }
     return listOfNotNull(credentials, error)
 }

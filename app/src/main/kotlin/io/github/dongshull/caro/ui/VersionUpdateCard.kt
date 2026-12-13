@@ -125,19 +125,7 @@ internal fun VersionUpdateCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.weight(1f, fill = false),
-            ) {
-                Text(
-                    text = stringResource(R.string.update_card_version, BuildConfig.VERSION_NAME),
-                    style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
-                    color = Palette.Text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            VersionCardIdentity(compact, Modifier.weight(1f))
             Spacer(Modifier.width(6.dp))
             Text(
                 text = badgeText,
@@ -727,13 +715,7 @@ private fun OfflineVersionCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = stringResource(R.string.update_card_version, BuildConfig.VERSION_NAME),
-                style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
-                color = Palette.Text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            VersionCardIdentity(compact, Modifier.weight(1f))
             Text(
                 text = stringResource(R.string.update_badge_offline_build),
                 style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
@@ -751,6 +733,33 @@ private fun OfflineVersionCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun VersionCardIdentity(compact: Boolean, modifier: Modifier = Modifier) {
+    val channel = when {
+        BuildConfig.DEBUG -> R.string.settings_version_channel_debug
+        BuildConfig.BETA_COEXIST -> R.string.settings_version_channel_beta
+        BuildConfig.VERSION_CODE % 100 != 0 -> R.string.settings_version_channel_preview
+        else -> R.string.settings_version_channel_stable
+    }
+    Row(
+        modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        AppMark()
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                stringResource(R.string.update_card_version, BuildConfig.VERSION_NAME),
+                style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.Bold),
+                color = Palette.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(stringResource(channel), style = UiType.footer(true), color = Palette.Muted, maxLines = 1)
+        }
     }
 }
 

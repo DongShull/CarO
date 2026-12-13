@@ -81,6 +81,7 @@ internal fun wifiRestoreWarning(): HomeWarning? {
     return HomeWarning(
         text = stringResource(R.string.wireless_restore_text),
         title = stringResource(R.string.wireless_restore_title),
+        destination = WarningDestination.CONNECTION,
         actions = listOfNotNull(
             panel,
             stringResource(R.string.wireless_restore_open_settings) to { openWifi(context, panel = false) },

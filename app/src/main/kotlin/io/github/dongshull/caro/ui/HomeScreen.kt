@@ -146,14 +146,7 @@ internal fun HomeScreen(
                     .fillMaxSize()
                     .padding(horizontal = side),
             ) {
-                val warnings = if (activeExt != null) {
-                    extensionHomeWarnings(activeExt, onOpenSettings)
-                } else {
-                    val identityWarning = identityHomeWarning(identity)
-                    val wifiWarning = wifiRestoreWarning()
-                    listOfNotNull(identityWarning, wifiWarning) +
-                        connectionHomeWarnings(wiredState, wireless, wiredOnly, bootOn, wirelessActions)
-                }
+                val warnings = currentHomeWarnings(identity, wired, wireless, activeExt, wiredOnly, bootOn, wirelessActions)
                 HomeTopBar(
                     wired = wiredState,
                     wireless = wireless,

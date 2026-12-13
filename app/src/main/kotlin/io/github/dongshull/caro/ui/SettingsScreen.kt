@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -86,6 +87,7 @@ internal fun SettingsScreen(
     screen: ScreenSpec,
     systemBluetoothAddress: String?,
     onBack: () -> Unit,
+    warningSource: @Composable (wiredOnly: Boolean, bootEnabled: Boolean) -> List<HomeWarning>,
 ) {
     val wireless = rememberWirelessSettingsState()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -106,12 +108,28 @@ internal fun SettingsScreen(
         val rail = maxWidth >= RAIL_MIN
         val narrowBack = maxWidth < 460.dp
         var selected by rememberSaveable { mutableStateOf(SettingsCategory.CONNECTION) }
+        var bootEnabled by remember(context) { mutableStateOf(io.github.dongshull.caro.startup.BootStart.isEnabled(context)) }
+        var jumpToWarning by remember { mutableIntStateOf(0) }
+        val warnings = warningSource(wireless.wiredOnly, bootEnabled)
+        val warningBadge: @Composable () -> Unit = {
+            SettingsWarningBadge(warnings) { destination ->
+                selected = when (destination) {
+                    WarningDestination.CONNECTION -> SettingsCategory.CONNECTION
+                    WarningDestination.AUTOMATION -> SettingsCategory.AUTOMATION
+                    WarningDestination.DIAGNOSTICS -> SettingsCategory.DIAGNOSTICS
+                    WarningDestination.EXTENSIONS -> SettingsCategory.EXTENSIONS
+                }
+                jumpToWarning++
+            }
+        }
         val detailScroll = rememberScrollState()
-        LaunchedEffect(selected) {
+        LaunchedEffect(selected, jumpToWarning) {
             detailScroll.scrollTo(0)
         }
         val content: @Composable (SettingsCategory) -> Unit = { category ->
-            CategoryContent(category, settings, screen, systemBluetoothAddress, wireless)
+            CategoryContent(category, settings, screen, systemBluetoothAddress, wireless) {
+                bootEnabled = io.github.dongshull.caro.startup.BootStart.isEnabled(context)
+            }
         }
         CompositionLocalProvider(LocalCompact provides compact) {
             if (rail) {
@@ -126,7 +144,7 @@ internal fun SettingsScreen(
                     )
                     if (selected == SettingsCategory.DIAGNOSTICS) {
                         Box(Modifier.weight(1f).fillMaxHeight().padding(16.dp)) {
-                            DiagnosticsSettingsSection()
+                            DiagnosticsSettingsSection(headerEnd = warningBadge)
                         }
                     } else BoxWithConstraints(
                         Modifier
@@ -152,7 +170,7 @@ internal fun SettingsScreen(
                                     .heightIn(min = (minDetailHeight - verticalPad).coerceAtLeast(0.dp)),
                             ) {
                                 // ThemeToggle 固定在 AnimatedContent 之外，切分类时不闪烁。
-                                DetailHeader(selected, compact)
+                                DetailHeader(selected, compact, warningBadge)
                                 Spacer(Modifier.size(if (compact) 12.dp else 16.dp))
                                 SettingsAuthStatusBanner(
                                     wireless = wireless,
@@ -191,6 +209,7 @@ internal fun SettingsScreen(
                             PageTitle(stringResource(R.string.settings_title))
                         },
                         end = {
+                            warningBadge()
                             ThemeToggle()
                         },
                         modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
@@ -337,7 +356,7 @@ private fun SettingsSidebar(
 
 /** 右侧顶部：干净纯文字大标题（平滑切换），右侧固定常驻日夜切换胶囊不闪烁。 */
 @Composable
-private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
+private fun DetailHeader(category: SettingsCategory, compact: Boolean, warningBadge: @Composable () -> Unit) {
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -377,6 +396,7 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            warningBadge()
             ThemeToggle()
         }
     }
@@ -427,6 +447,7 @@ private fun CategoryContent(
     screen: ScreenSpec,
     systemBluetoothAddress: String?,
     wireless: WirelessSettingsState,
+    refreshBoot: () -> Unit,
 ) {
     when (category) {
         SettingsCategory.CONNECTION -> SettingsGroup(stringResource(R.string.settings_group_connection)) {
@@ -455,10 +476,16 @@ private fun CategoryContent(
             BootStartSettingsSection(
                 autoConnect = (wireless.connectOnBluetooth || wireless.bluetoothSilentMode) && !wireless.wiredOnly,
                 bootSyncKey = bootSyncKey,
-                onBootEnabledChanged = { wireless.syncBluetoothSilentFromPrefs() },
+                onBootEnabledChanged = {
+                    wireless.syncBluetoothSilentFromPrefs()
+                    refreshBoot()
+                },
             ) {
                 ConnectOnBluetoothSetting(wireless)
-                BluetoothSilentSetting(wireless) { bootSyncKey++ }
+                BluetoothSilentSetting(wireless) {
+                    bootSyncKey++
+                    refreshBoot()
+                }
             }
         }
         SettingsCategory.BYD_FEATURES -> SettingsGroup(stringResource(R.string.settings_group_byd)) {
