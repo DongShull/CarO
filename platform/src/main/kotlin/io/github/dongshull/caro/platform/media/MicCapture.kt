@@ -5,6 +5,8 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Process
 import java.io.Closeable
@@ -48,7 +50,7 @@ class MicCapture(
     sealed class Event {
         /**
          * 开好了：实际音源、实际采样率（与 [Format] 不同时要重采样）、AudioRecord 缓冲；
-         * 回声消除、降噪：null 表示系统没有，true 已打开，false 有但没打开。
+         * 回声消除、降噪：null 表示系统没有，true 读回已打开，false 有但没打开。
          */
         class Opened(
             val source: String,
@@ -56,9 +58,12 @@ class MicCapture(
             val bufferBytes: Int,
             val echoCanceler: Boolean?,
             val noiseSuppressor: Boolean?,
+            val automaticGainControl: Boolean?,
         ) : Event() {
             override fun toString() = "麦克风开好：音源 $source，采 ${captureRate}Hz 单声道，缓冲 $bufferBytes 字节，" +
-                "回声消除 ${effect(echoCanceler)}，降噪 ${effect(noiseSuppressor)}"
+                "AEC ${effect(echoCanceler)}，NS ${effect(noiseSuppressor)}，AGC ${effect(automaticGainControl)}" +
+                (if (automaticGainControl == true) "" else "，启用软件增益（峰值限幅 -3 dBFS）") +
+                (if (source == "MIC") "，已退至 MIC，车机通话音源不可用" else "")
         }
 
         class OpenFailed(val reason: String) : Event() {
@@ -70,7 +75,7 @@ class MicCapture(
         }
 
         /**
-         * 一段时间里的电平：最大的采样绝对值（0～32767）和全零的块数。开头 1 秒报一次，之后每 10 秒一次。
+         * 一段时间里的电平：最大的采样绝对值（0～32768）和全零的块数。开头 1 秒报一次，之后每 10 秒一次。
          * 一直是全零多半是被系统静音（例如应用不在前台）或麦克风被别的应用占着。
          */
         class Level(val chunks: Long, val peak: Int, val silentChunks: Long) : Event() {
@@ -112,6 +117,7 @@ class MicCapture(
     private var record: AudioRecord? = null
     private var echo: AcousticEchoCanceler? = null
     private var noise: NoiseSuppressor? = null
+    private var gainControl: AutomaticGainControl? = null
     private var thread: Thread? = null
     private var started = false
     private var closed = false
@@ -126,8 +132,13 @@ class MicCapture(
         }
         val opened = open() ?: return false
         val rec = opened.record
-        val echoState = enableEchoCanceler(rec.audioSessionId)
-        val noiseState = enableNoiseSuppressor(rec.audioSessionId)
+        val session = rec.audioSessionId
+        val hasEcho = AcousticEchoCanceler.isAvailable()
+        val hasNoise = NoiseSuppressor.isAvailable()
+        val hasGain = AutomaticGainControl.isAvailable()
+        echo = createEffect(hasEcho) { AcousticEchoCanceler.create(session) }
+        noise = createEffect(hasNoise) { NoiseSuppressor.create(session) }
+        gainControl = createEffect(hasGain) { AutomaticGainControl.create(session) }
         try {
             rec.startRecording()
         } catch (e: RuntimeException) {
@@ -140,7 +151,10 @@ class MicCapture(
             listener.onEvent(Event.OpenFailed("开始录音后状态不对（多半被别的应用占着）"))
             return false
         }
-        val worker = Thread({ loop(rec, opened.rate) }, "CarO-MicCapture")
+        val echoState = effectEnabled(hasEcho, echo)
+        val noiseState = effectEnabled(hasNoise, noise)
+        val gainState = effectEnabled(hasGain, gainControl)
+        val worker = Thread({ loop(rec, opened.rate, softwareGain = gainState != true) }, "CarO-MicCapture")
         val cancelled = synchronized(lock) {
             if (closed) {
                 true
@@ -161,7 +175,7 @@ class MicCapture(
             releaseAll(rec)
             return false
         }
-        listener.onEvent(Event.Opened(opened.source, opened.rate, opened.bufferBytes, echoState, noiseState))
+        listener.onEvent(Event.Opened(opened.source, opened.rate, opened.bufferBytes, echoState, noiseState, gainState))
         worker.start()
         return true
     }
@@ -228,37 +242,27 @@ class MicCapture(
         return null
     }
 
-    private fun enableEchoCanceler(session: Int): Boolean? {
-        if (!AcousticEchoCanceler.isAvailable()) return null
-        return try {
-            val effect = AcousticEchoCanceler.create(session) ?: return false
-            echo = effect
-            effect.setEnabled(true) == android.media.audiofx.AudioEffect.SUCCESS
-        } catch (e: RuntimeException) {
-            false
-        }
+    private inline fun <T : AudioEffect> createEffect(available: Boolean, create: () -> T?): T? {
+        if (!available) return null
+        val effect = runCatching(create).getOrNull() ?: return null
+        runCatching { effect.setEnabled(true) }
+        return effect
     }
 
-    private fun enableNoiseSuppressor(session: Int): Boolean? {
-        if (!NoiseSuppressor.isAvailable()) return null
-        return try {
-            val effect = NoiseSuppressor.create(session) ?: return false
-            noise = effect
-            effect.setEnabled(true) == android.media.audiofx.AudioEffect.SUCCESS
-        } catch (e: RuntimeException) {
-            false
-        }
-    }
+    private fun effectEnabled(available: Boolean, effect: AudioEffect?): Boolean? =
+        if (available) runCatching { effect?.enabled == true }.getOrDefault(false) else null
 
     private fun releaseAll(rec: AudioRecord) {
         echo?.release()
         echo = null
         noise?.release()
         noise = null
+        gainControl?.release()
+        gainControl = null
         rec.release()
     }
 
-    private fun loop(rec: AudioRecord, captureRate: Int) {
+    private fun loop(rec: AudioRecord, captureRate: Int, softwareGain: Boolean) {
         ThreadBoost.boostSecondaryTier("CarO-MicCapture")
         val inputFrames = captureRate / CHUNKS_PER_SECOND
         val input = ShortArray(inputFrames)
@@ -277,6 +281,7 @@ class MicCapture(
         var windowChunks = 0L
         var windowPeak = 0
         var windowSilent = 0L
+        var smoothedGain = 1f
         try {
             while (running) {
                 val n = rec.read(input, 0, inputFrames)
@@ -301,6 +306,15 @@ class MicCapture(
                     if (chunkPeak > windowPeak) windowPeak = chunkPeak
                     windowChunks++
                     PcmResampler.toLittleEndian(pending, chunkFrames, format.channels, out, 0)
+                    if (softwareGain && chunkPeak > 0) {
+                        val target = (GAIN_TARGET_PEAK / chunkPeak).coerceIn(1f, MAX_SOFTWARE_GAIN)
+                        // 静音期间保持增益，响声来时整块缩放，保留波形。
+                        if (chunkPeak >= GAIN_NOISE_FLOOR) {
+                            smoothedGain += (target - smoothedGain) * if (target < smoothedGain) 0.35f else 0.08f
+                        }
+                        val gain = minOf(smoothedGain, LIMIT_PEAK / chunkPeak)
+                        PcmGain.apply(out, 0, out.size, gain, out)
+                    }
                     try {
                         sink.onPcm(out, format.chunkBytes)
                     } catch (e: RuntimeException) {
@@ -339,12 +353,16 @@ class MicCapture(
             val a = if (v < 0) -v else v
             if (a > max) max = a
         }
-        return minOf(max, Short.MAX_VALUE.toInt())
+        return max
     }
 
     companion object {
         const val CHUNKS_PER_SECOND = 50
         private const val BYTES_PER_SAMPLE = 2
+        private const val GAIN_TARGET_PEAK = 8_192f // -12 dBFS
+        private const val MAX_SOFTWARE_GAIN = 8f
+        private const val GAIN_NOISE_FLOOR = 128
+        private const val LIMIT_PEAK = 23_197f // -3 dBFS
 
         /** 开不了要的采样率时依次试的采样率。 */
         val CAPTURE_RATES = listOf(48_000, 16_000, 44_100, 32_000, 8_000)
