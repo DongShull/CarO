@@ -244,6 +244,16 @@ class VideoDecoder @JvmOverloads constructor(
 
     /** 视图 Surface 每换一次加一：排着的重放据此判断还算不算数。 */
     private var surfaceGeneration = 0
+    private var recoveringSurface = false
+    private val recoverSurface = Runnable {
+        lock.withLock {
+            if (!closed && recoveringSurface && viewSurface?.isValid == true) {
+                recoveringSurface = false
+                waitNotified = false
+                requireSyncLocked(ResyncReason.SURFACE_LOST)
+            }
+        }
+    }
     private var placeholder: ImageReader? = null
     private var waitNotified = false
     private var maxInputSize = 0
@@ -399,6 +409,10 @@ class VideoDecoder @JvmOverloads constructor(
             clearPlayoutLocked()
             viewSurface = target
             surfaceGeneration++
+            handler.removeCallbacks(recoverSurface)
+            if (recoveringSurface && target != null) {
+                handler.postDelayed(recoverSurface, DecoderTiming.SURFACE_SETTLE_MS)
+            }
             // 排在下面的重放前面：重放出来的最后一帧按新 Surface 重新起拍。
             handler.post(pacerReset)
             if (target == null && previous != null) {
@@ -434,7 +448,7 @@ class VideoDecoder @JvmOverloads constructor(
                     Log.i(TAG, "输出切回视图 Surface")
                     scheduleReplayLocked(c)
                 } else {
-                    teardownLocked(ResyncReason.SURFACE_LOST)
+                    recoverSurfaceLocked()
                 }
                 return@withLock
             }
@@ -451,8 +465,16 @@ class VideoDecoder @JvmOverloads constructor(
                     }
                 }
             }
-            teardownLocked(ResyncReason.SURFACE_LOST)
+            recoverSurfaceLocked()
         }
+    }
+
+    private fun recoverSurfaceLocked() {
+        // SurfaceHolder 销毁后不能继续使用旧 Surface。合并后续变化，只在新视图稳定后请求关键帧。
+        teardownLocked(null)
+        recoveringSurface = true
+        handler.removeCallbacks(recoverSurface)
+        if (viewSurface?.isValid == true) handler.postDelayed(recoverSurface, DecoderTiming.SURFACE_SETTLE_MS)
     }
 
     private data class BufferedUnit(val data: ByteArray, val ptsUs: Long, val dueMs: Long)
@@ -584,7 +606,7 @@ class VideoDecoder @JvmOverloads constructor(
 
     private fun feedLocked(data: ByteArray, offset: Int, length: Int, streamPtsUs: Long, afterGap: Boolean): Boolean {
         // 断档后的第一帧不是关键帧就等关键帧（不释放解码器）。放在最前面：这一帧哪怕被下面的提前返回挡掉，也已经开始等了。
-        val suspended = !options.decodeWithoutSurface && viewSurface?.isValid != true
+        val suspended = recoveringSurface || (!options.decodeWithoutSurface && viewSurface?.isValid != true)
         if (!suspended && afterGap && !scan.isSyncPoint) requireSyncLocked(ResyncReason.STREAM_GAP)
         if (scan.nalCount == 0) return if (suspended) false else drop(ResyncReason.BAD_STREAM)
         try {

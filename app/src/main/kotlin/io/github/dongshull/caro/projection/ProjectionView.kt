@@ -184,7 +184,11 @@ class ProjectionView @JvmOverloads constructor(
         super.onWindowFocusChanged(hasWindowFocus)
         if (hasWindowFocus) {
             // 弹框、下拉通知栏之后系统可能把栏放出来，拿回焦点时再藏一次。
-            if (immersive) hideSystemBars()
+            val insets = androidx.core.view.ViewCompat.getRootWindowInsets(this)
+            if (immersive && (!barsHidden || insets == null ||
+                    insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.statusBars()) ||
+                    (fullScreen && insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.navigationBars())))
+            ) hideSystemBars()
         } else {
             releaseTouches()
         }

@@ -22,7 +22,7 @@ class VideoPreferences(context: Context) {
     fun decoderOptions(wirelessPlayoutBuffer: Boolean = false): VideoDecoder.Options = VideoDecoder.Options(
         framePacing = framePacing,
         wirelessPlayoutBuffer = wirelessPlayoutBuffer,
-        decodeWithoutSurface = false,
+        decodeWithoutSurface = !wirelessPlayoutBuffer,
     )
 
     private companion object {
