@@ -102,7 +102,8 @@ class CaroWheelKeyService : AccessibilityService() {
             if (am != null) {
                 val listed = runCatching {
                     am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-                }.getOrDefault(emptyList())
+                }.onFailure { Log.w(TAG, "读取已启用无障碍服务列表失败：${it.javaClass.simpleName}") }
+                    .getOrDefault(emptyList())
                 if (listed.any { info ->
                         val id = info.id.orEmpty()
                         id.equals(targetFull, ignoreCase = true) ||
@@ -117,7 +118,8 @@ class CaroWheelKeyService : AccessibilityService() {
             }
             val raw = runCatching {
                 Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-            }.getOrNull().orEmpty()
+            }.onFailure { Log.w(TAG, "读取无障碍系统设置失败：${it.javaClass.simpleName}") }
+                .getOrNull().orEmpty()
             return raw.split(':').any { item ->
                 val trimmed = item.trim()
                 trimmed.equals(targetFull, ignoreCase = true) || trimmed.equals(targetShort, ignoreCase = true)
@@ -146,7 +148,9 @@ class CaroWheelKeyService : AccessibilityService() {
         fun hasResolvableAccessibilitySettings(context: Context): Boolean {
             val pm = context.applicationContext.packageManager
             return accessibilitySettingsIntents(context).any { intent ->
-                runCatching { pm.resolveActivity(intent, 0) != null }.getOrDefault(false)
+                runCatching { pm.resolveActivity(intent, 0) != null }
+                    .onFailure { Log.w(TAG, "查询无障碍设置入口失败：${it.javaClass.simpleName}") }
+                    .getOrDefault(false)
             }
         }
 
