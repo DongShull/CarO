@@ -18,6 +18,18 @@ class LaneRouteStickinessTest {
     }
 
     @Test
+    fun callTakesOverTheMediaLaneDuringSettle() {
+        assertEquals(
+            AudioRoute.CALL,
+            LaneRouteStickiness.route(AudioRoute.MEDIA, AudioRoute.CALL, usage = 2, ageMillis = 1),
+        )
+        assertEquals(
+            AudioRoute.CALL,
+            LaneRouteStickiness.route(AudioRoute.MEDIA, AudioRoute.CALL, usage = 0, ageMillis = 1),
+        )
+    }
+
+    @Test
     fun sameRouteStaysPut() {
         assertEquals(
             AudioRoute.CALL,

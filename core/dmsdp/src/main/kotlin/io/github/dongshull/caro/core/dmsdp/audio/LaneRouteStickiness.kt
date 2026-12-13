@@ -8,6 +8,7 @@ package io.github.dongshull.caro.core.dmsdp.audio
  * 听感是一句话重复播放好几遍。
  *
  * 规则：
+ * - 这一包识别为通话：立即切换到通话声道，不等开场窗口；
  * - 这一包没带用途（[usage] 为 0）：沿用这一路原来的声道，不动播放器；
  * - 带了用途、算出来和原来一样：照旧；
  * - 带了用途、算出来不一样，但这一路刚建好（在 [SETTLE_MILLIS] 之内）：先不动，避开开场抖动；
@@ -26,6 +27,7 @@ object LaneRouteStickiness {
      * @param ageMillis 这一路播放器建出来多久了
      */
     fun route(currentRoute: AudioRoute, packetRoute: AudioRoute, usage: Int, ageMillis: Long): AudioRoute = when {
+        packetRoute == AudioRoute.CALL -> AudioRoute.CALL
         usage == 0 -> currentRoute
         packetRoute == currentRoute -> currentRoute
         ageMillis < SETTLE_MILLIS -> currentRoute

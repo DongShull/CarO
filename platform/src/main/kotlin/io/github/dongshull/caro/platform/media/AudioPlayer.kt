@@ -137,7 +137,11 @@ class AudioPlayer(
         trimStepFrames = tuning.trimStepFrames(format.sampleRate),
         startWindowMillis = tuning.startWindowMillis.toLong(),
         // 尾包快速排空仅用于短语音/导航/提示/通话；连续媒体必须攒足起播缓冲，防止车机扫网/开门抖动时 40～80ms 反复碎播。
-        tailFlushMillis = if (usage == AudioUsage.MEDIA) 0L else TAIL_FLUSH_MILLIS,
+        tailFlushMillis = when (usage) {
+            AudioUsage.MEDIA -> 0L
+            AudioUsage.CALL -> 20L
+            else -> TAIL_FLUSH_MILLIS
+        },
         staleDiscardMillis = STALE_DISCARD_MILLIS,
         // 连续媒体启用突发溢出静默收敛：遇到数秒断流后 TCP 集中补包时，一次性对齐到最新实时位置，杜绝 10 倍速快进听感。
         burstSettleMillis = if (usage == AudioUsage.MEDIA) BURST_SETTLE_MILLIS else 0L,

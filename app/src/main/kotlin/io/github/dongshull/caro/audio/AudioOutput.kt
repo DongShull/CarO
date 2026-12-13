@@ -132,14 +132,19 @@ internal class AudioOutput(
     private var callTimeoutScheduled = false
     private var previousAudioMode: Int? = null
     private val callTimeout = object : Runnable {
-        override fun run(): Unit = synchronized(lock) {
-            val remaining = inferredCallUntil - SystemClock.elapsedRealtime()
-            if (remaining > 0) {
-                callHandler.postDelayed(this, remaining)
-            } else {
+        override fun run() {
+            val expired = synchronized(lock) {
+                if (!callTimeoutScheduled) return
+                val remaining = inferredCallUntil - SystemClock.elapsedRealtime()
+                if (remaining > 0) {
+                    callHandler.postDelayed(this, remaining)
+                    return
+                }
                 callTimeoutScheduled = false
                 updateCommunicationMode(callPhase == PhoneCallPhase.ACTIVE)
+                removeCallStreams()
             }
+            expired.forEach { it.finish() }
         }
     }
 
@@ -362,31 +367,21 @@ internal class AudioOutput(
                 }
                 return stale to null
             }
-            if (packet.route == AudioRoute.CALL) observeCallAudio(now)
             val expectedEncoding = encodingOf(packet.codec)
-            var stream = matchFastStream(info.dataSessionId, packet.lane)
-            if (stream != null) {
-                val sameEncoding = stream.player.format.encoding == expectedEncoding
-                val stickyRoute = LaneRouteStickiness.route(
-                    currentRoute = stream.key.route,
-                    packetRoute = packet.route,
-                    usage = packet.usage,
-                    ageMillis = now - stream.bornAt,
-                )
-                if (!sameEncoding || stickyRoute != stream.key.route) {
-                    streams.remove(StreamKey(info.dataSessionId, packet.lane))
-                    clearFastStream(stream)
-                    (stale ?: ArrayList<Stream>(1).also { stale = it }).add(stream)
-                    stream = null
-                }
+            val laneKey = StreamKey(info.dataSessionId, packet.lane)
+            var stream = matchFastStream(info.dataSessionId, packet.lane) ?: streams[laneKey]
+            val route = stream?.let {
+                LaneRouteStickiness.route(it.key.route, packet.route, packet.usage, now - it.bornAt)
+            } ?: packet.route
+            if (route == AudioRoute.CALL) observeCallAudio(now)
+            if (stream != null && (stream.player.format.encoding != expectedEncoding || route != stream.key.route)) {
+                streams.remove(laneKey)
+                clearFastStream(stream)
+                (stale ?: ArrayList<Stream>(1).also { stale = it }).add(stream)
+                stream = null
             }
-            if (stream == null) {
-                val created = streamFor(packet, expectedEncoding, now) { old ->
-                    (stale ?: ArrayList<Stream>(1).also { stale = it }).add(old)
-                }
-                if (created == null) return stale to null
-                stream = created
-            }
+            stream = stream ?: streamFor(packet, expectedEncoding, route) ?: return stale to null
+            promoteFastStream(stream)
             val target = stream.player
             when (packet.codec) {
                 AudioCodec.PCM -> target.queuePcm(
@@ -531,18 +526,22 @@ internal class AudioOutput(
             if (wasInCall) lastHangupAt = SystemClock.elapsedRealtime()
             clearInferredCall()
             updateCommunicationMode(false)
-            val matched = streams.entries.filter {
-                it.value.key.route == AudioRoute.CALL || it.value.key.route == AudioRoute.RINGTONE
-            }
-            for ((k, s) in matched) {
-                streams.remove(k)
-                clearFastStream(s)
-            }
-            matched.map { it.value }
+            removeCallStreams()
         }
         for (stream in stale) {
             Log.i(TAG, "[$attemptId] 挂断，关掉${stream.label()}")
             stream.finish()
+        }
+    }
+
+    private fun removeCallStreams(): List<Stream> {
+        val matched = streams.entries.filter {
+            it.value.key.route == AudioRoute.CALL || it.value.key.route == AudioRoute.RINGTONE
+        }
+        return matched.map { (key, stream) ->
+            streams.remove(key)
+            clearFastStream(stream)
+            stream
         }
     }
 
@@ -573,32 +572,10 @@ internal class AudioOutput(
 
     /**
      * 这一路的播放器：没有就建（格式取自数据会话，编码按载荷判断）。放不了的数据会话返回 null。
-     * 编码或真实声道变了的旧播放器从表里拿掉并经 [onReplaced] 交给调用方在锁外关闭。
      */
-    private inline fun streamFor(
-        packet: AudioPacket,
-        encoding: AudioPlayer.Encoding,
-        nowMillis: Long,
-        onReplaced: (Stream) -> Unit,
-    ): Stream? {
+    private fun streamFor(packet: AudioPacket, encoding: AudioPlayer.Encoding, route: AudioRoute): Stream? {
         val info = packet.stream
         val laneKey = StreamKey(info.dataSessionId, packet.lane)
-        streams[laneKey]?.let { existing ->
-            val sameEncoding = existing.player.format.encoding == encoding
-            val stickyRoute = LaneRouteStickiness.route(
-                currentRoute = existing.key.route,
-                packetRoute = packet.route,
-                usage = packet.usage,
-                ageMillis = nowMillis - existing.bornAt,
-            )
-            if (sameEncoding && stickyRoute == existing.key.route) {
-                promoteFastStream(existing)
-                return existing
-            }
-            streams.remove(laneKey)
-            clearFastStream(existing)
-            onReplaced(existing)
-        }
         if (info.dataSessionId in unsupportedSessions) return null
         if (encoding == AudioPlayer.Encoding.PCM_16 && info.bitsPerSample != 16) {
             return unsupported(info, "只支持 16 位 PCM，手机给的是 ${info.bitsPerSample} 位")
@@ -608,10 +585,11 @@ internal class AudioOutput(
         } catch (e: IllegalArgumentException) {
             return unsupported(info, e.message ?: "格式不支持")
         }
-        val usage = usageOf(packet.route)
-        val stream = Stream(laneKey.copy(route = packet.route), usage)
+        val usage = usageOf(route)
+        val stream = Stream(laneKey.copy(route = route), usage)
         val cushioned = wireless && usage == AudioUsage.NAVIGATION
         val effectiveTuning = when {
+            usage == AudioUsage.CALL -> CALL_TUNING
             usage == AudioUsage.MEDIA -> mediaTuningFor(videoActive)
             cushioned -> tuning.withCushion(WIRELESS_CUSHION_MILLIS, WIRELESS_EXTRA_HEADROOM_MILLIS)
             else -> tuning
@@ -619,7 +597,6 @@ internal class AudioOutput(
         stream.player = AudioPlayer(format, stream, effectiveTuning, usage, effectiveTuning.gainFor(usage))
         volumes[usage]?.let { stream.player.setVolume(it) }
         streams[laneKey] = stream
-        promoteFastStream(stream)
         Log.i(
             TAG,
             "[$attemptId] 建播放器：${stream.label()}，$format，音轨用途 ${usage.label}" +
@@ -652,6 +629,10 @@ internal class AudioOutput(
     companion object {
         private const val TAG = "CarO-Audio"
         private const val CALL_AUDIO_TIMEOUT_MS = 2_000L
+        private val CALL_TUNING = AudioTuning(
+            startMillis = 30, targetMillis = 45, maxMillis = 120, trackMillis = 20,
+            trimHoldMillis = 150, catchUpToleranceMillis = 20, lowLatency = true,
+        )
 
         /** 最近一次活跃媒体播放器的抗抖动健康汇总，供诊断报告页/导出摘要直接展示。 */
         @Volatile
