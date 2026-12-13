@@ -72,7 +72,6 @@ internal fun AudioSettingsSection() {
     val context = LocalContext.current
     val prefs = remember(context) { AudioPreferences(context) }
     var enabled by remember { mutableStateOf(prefs.enabled) }
-    var micEnabled by remember { mutableStateOf(prefs.micEnabled) }
     var micPermGranted by remember(context) {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
@@ -81,6 +80,12 @@ internal fun AudioSettingsSection() {
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         micPermGranted = granted
         prefs.micPermissionAskedAt = System.currentTimeMillis()
+        if (granted) {
+            prefs.micEnabled = true
+        } else {
+            Log.w("CarO-Audio", "未取得录音权限，麦克风设置未开启")
+            android.widget.Toast.makeText(context, R.string.mic_permission_denied, android.widget.Toast.LENGTH_LONG).show()
+        }
     }
     if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
@@ -102,6 +107,7 @@ internal fun AudioSettingsSection() {
         audioRevision++
         onDispose { prefs.preferenceStore.unregisterOnSharedPreferenceChangeListener(listener) }
     }
+    val micEnabled = remember(prefs, audioRevision) { prefs.micEnabled }
     val (dropBtMusic, dropBtCall) = remember(prefs, audioRevision) {
         prefs.dropCarBluetoothMusic to prefs.dropCarBluetoothCall
     }
@@ -183,10 +189,15 @@ internal fun AudioSettingsSection() {
                 },
                 iconSpec = SettingsItemSpec.AUDIO_MIC_ENABLED,
             ) {
-                micEnabled = it
-                prefs.micEnabled = it
                 if (it && !micPermGranted) {
-                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    try {
+                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    } catch (e: RuntimeException) {
+                        Log.w("CarO-Audio", "无法申请录音权限：${e.message}")
+                        android.widget.Toast.makeText(context, R.string.mic_permission_denied, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    prefs.micEnabled = it
                 }
             }
             SwitchRow(
