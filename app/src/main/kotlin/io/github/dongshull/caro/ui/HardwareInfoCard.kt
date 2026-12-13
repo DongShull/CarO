@@ -2,14 +2,19 @@ package io.github.dongshull.caro.ui
 
 import android.Manifest
 import android.app.ActivityManager
+import android.bluetooth.BluetoothClass
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.os.SystemClock
 import android.hardware.display.DisplayManager
 import android.view.Display
 import androidx.compose.foundation.background
@@ -50,12 +55,15 @@ import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.platform.bluetooth.BluetoothStatus
 import io.github.dongshull.caro.platform.media.VideoStats
 import io.github.dongshull.caro.projection.ExtensionUiSnapshot
+import io.github.dongshull.caro.startup.RootLogoStatus
+import io.github.dongshull.caro.wifi.SystemHotspotConfig
 import io.github.dongshull.caro.wireless.WirelessPhase
 import io.github.dongshull.caro.wireless.WirelessUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.Locale
 
 private data class HostReadings(
@@ -73,6 +81,13 @@ private data class HostReadings(
     val bluetoothMacWarning: String? = null,
     val video: VideoStats? = null,
     val videoSession: Pair<Int?, Int?>? = null,
+    val wifiRssi: Int? = null,
+    val hotspotOn: Boolean? = null,
+    val rooted: Boolean? = null,
+    val uptimeMs: Long? = null,
+    val temperatureC: Float? = null,
+    val pairedPhones: Int? = null,
+    val connectionMs: Long? = null,
 )
 
 @Composable
@@ -96,7 +111,7 @@ internal fun HardwareInfoCard(
                     wiredAttempt != null -> app?.connectionIfCreated?.decoder?.value
                     else -> null
                 }
-                readHost(context, decoder?.lastStats).copy(videoSession = session)
+                readHost(context, decoder?.lastStats, session).copy(videoSession = session)
             }
             delay(5_000)
         }
@@ -118,6 +133,13 @@ internal fun HardwareInfoCard(
         readings.wifiFrequency?.let { "$it MHz" },
     ).joinToString(" · ").takeIf { it.isNotEmpty() }
     val bluetooth = readings.bluetoothOn?.let { stringResource(if (it) R.string.home_tile_state_on else R.string.home_tile_state_off) }
+    val wifiSignal = readings.wifiRssi?.let { stringResource(R.string.host_info_rssi_dbm, it) }
+    val hotspot = readings.hotspotOn?.let { stringResource(if (it) R.string.home_tile_boot_on else R.string.home_tile_boot_off) }
+    val rootState = readings.rooted?.let { stringResource(if (it) R.string.host_info_root_yes else R.string.host_info_root_no) }
+    val temperature = readings.temperatureC?.let { stringResource(R.string.host_info_temp_c, it) }
+    val pairedPhones = readings.pairedPhones?.let { stringResource(R.string.host_info_paired_count, it) }
+    val uptime = readings.uptimeMs?.let { durationText(it) }
+    val connection = readings.connectionMs?.let { durationText(it) }
     val device = listOf(
         HostField(R.string.host_info_model, model, wide = true),
         HostField(R.string.host_info_system, "Android ${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}"),
@@ -141,23 +163,41 @@ internal fun HardwareInfoCard(
         ),
         HostField(R.string.host_info_bt_mac, readings.bluetoothMac, wide = true),
     )
+    val runtime = listOf(
+        HostField(R.string.host_info_wifi_signal, wifiSignal),
+        HostField(R.string.host_info_hotspot, hotspot),
+        HostField(R.string.host_info_root, rootState),
+        HostField(R.string.host_info_uptime, uptime),
+        HostField(R.string.host_info_temperature, temperature),
+        HostField(R.string.host_info_paired_phones, pairedPhones),
+        HostField(R.string.host_info_connection_duration, connection, wide = true),
+    )
 
     CardBox(modifier.fillMaxWidth(), contentPadding = 12.dp) {
         HostInfoHeader()
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp)) {
             val twoColumns = maxWidth >= 300.dp
+            val columns = if (twoColumns) 2 else 1
+            val runtimeColumns = when {
+                maxWidth >= 420.dp -> 3
+                twoColumns -> 2
+                else -> 1
+            }
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 HostInfoSection(stringResource(R.string.host_info_section_device)) {
-                    HostFieldGrid(device, twoColumns)
+                    HostFieldGrid(device, columns)
                 }
                 HostInfoSection(stringResource(R.string.host_info_section_performance)) {
-                    HostFieldGrid(performance, twoColumns)
+                    HostFieldGrid(performance, columns)
                 }
                 HostInfoSection(stringResource(R.string.host_info_section_network)) {
-                    HostFieldGrid(network, twoColumns)
+                    HostFieldGrid(network, columns)
+                }
+                HostInfoSection(stringResource(R.string.host_info_section_runtime)) {
+                    HostFieldGrid(runtime, runtimeColumns)
                 }
                 readings.bluetoothMacWarning?.let { warning ->
                     Text(
@@ -218,23 +258,42 @@ private fun HostInfoSection(title: String, content: @Composable ColumnScope.() -
 }
 
 @Composable
-private fun HostFieldGrid(fields: List<HostField>, twoColumns: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun HostFieldGrid(fields: List<HostField>, columns: Int) {
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         var index = 0
         while (index < fields.size) {
             val field = fields[index]
-            if (!twoColumns || field.wide) {
+            if (columns <= 1 || field.wide) {
                 HostFieldValue(field, Modifier.fillMaxWidth())
                 index++
             } else {
-                val next = fields.getOrNull(index + 1)?.takeIf { !it.wide }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    HostFieldValue(field, Modifier.weight(1f))
-                    if (next != null) HostFieldValue(next, Modifier.weight(1f))
+                val row = ArrayList<HostField>(columns)
+                while (index < fields.size && row.size < columns && !fields[index].wide) {
+                    row += fields[index]
+                    index++
                 }
-                index += if (next != null) 2 else 1
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.forEach { HostFieldValue(it, Modifier.weight(1f)) }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
+    }
+}
+
+/** 把毫秒折成车上好读的「天/小时/分/秒」，最粗一级加次一级。 */
+@Composable
+private fun durationText(millis: Long): String {
+    val totalSeconds = (millis / 1000).coerceAtLeast(0)
+    val days = totalSeconds / 86_400
+    val hours = (totalSeconds % 86_400) / 3_600
+    val minutes = (totalSeconds % 3_600) / 60
+    val seconds = totalSeconds % 60
+    return when {
+        days > 0 -> stringResource(R.string.host_info_duration_days, days, hours)
+        hours > 0 -> stringResource(R.string.host_info_duration_hours, hours, minutes)
+        minutes > 0 -> stringResource(R.string.host_info_duration_minutes, minutes, seconds)
+        else -> stringResource(R.string.host_info_duration_seconds, seconds)
     }
 }
 
@@ -263,7 +322,7 @@ private fun HostFieldValue(field: HostField, modifier: Modifier = Modifier) {
 }
 
 @Suppress("DEPRECATION")
-private fun readHost(context: Context, video: VideoStats?): HostReadings {
+private fun readHost(context: Context, video: VideoStats?, session: Pair<Int?, Int?>): HostReadings {
     val memory = runCatching {
         context.getSystemService(ActivityManager::class.java)?.let { activity ->
             ActivityManager.MemoryInfo().also(activity::getMemoryInfo)
@@ -286,9 +345,16 @@ private fun readHost(context: Context, video: VideoStats?): HostReadings {
         }
     }.getOrNull()
     val bluetooth = runCatching { BluetoothStatus.adapter(context) }.getOrNull()
-    val bluetoothName = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+    val canReadBluetooth = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-    ) runCatching { readText(bluetooth?.name) }.getOrNull() else null
+    val bluetoothName = if (canReadBluetooth) runCatching { readText(bluetooth?.name) }.getOrNull() else null
+    // 只数手机类设备，耳机/遥控器不算；读不到权限时缺失显示 —。
+    val pairedPhones = if (canReadBluetooth) runCatching {
+        bluetooth?.bondedDevices?.count { it.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.PHONE }
+    }.getOrNull() else null
+    val hotspotOn = runCatching { wifi?.let { SystemHotspotConfig.active(it) } }.getOrNull()
+        ?: runCatching { apInterfaceActive() }.getOrNull()?.takeIf { it }
+    val uptime = SystemClock.elapsedRealtime()
     val cpuModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) readText(Build.SOC_MODEL) else null
     return HostReadings(
         cpu = listOfNotNull(cpuModel ?: readText(Build.HARDWARE), "${Runtime.getRuntime().availableProcessors()} 核").joinToString(" · "),
@@ -306,7 +372,53 @@ private fun readHost(context: Context, video: VideoStats?): HostReadings {
         bluetoothMac = runCatching { DeviceInfo.systemBluetoothAddress(context) }.getOrNull(),
         bluetoothMacWarning = runCatching { HostBluetoothAddress.snapshot().warningMessage }.getOrNull(),
         video = video,
+        wifiRssi = info?.rssi?.takeIf { it < 0 },
+        hotspotOn = hotspotOn,
+        rooted = RootLogoStatus.detected.value,
+        uptimeMs = uptime,
+        temperatureC = readBatteryTemperatureC(context),
+        pairedPhones = pairedPhones,
+        connectionMs = ProjectionClock.millis(session),
     )
+}
+
+private val AP_INTERFACE = Regex("(?:ap|softap|swlan)\\d+")
+
+/** 反射读不到热点开关时，用 ap0/softap0/swlan0 这类带本地 IPv4 的接口做旁证。 */
+private fun apInterfaceActive(): Boolean =
+    NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().any { iface ->
+        AP_INTERFACE.matches(iface.name) && iface.isUp &&
+            iface.inetAddresses.toList().any { it is Inet4Address && it.isSiteLocalAddress }
+    }
+
+/** 设备温度取系统电池温度（安卓车机/投影仪普遍暴露此值）；读不到返回 null。 */
+private fun readBatteryTemperatureC(context: Context): Float? {
+    val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+    val intent = runCatching {
+        ContextCompat.registerReceiver(context, null, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }.getOrNull() ?: runCatching { context.registerReceiver(null, filter) }.getOrNull()
+    val tenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+    return if (tenths > 0) tenths / 10f else null
+}
+
+/** 本次投屏会话的时长；以首页第一次看到该次投屏 attempt 起算，不伪造连接前的时长。 */
+private object ProjectionClock {
+    private var key: Pair<Int?, Int?>? = null
+    private var startedAt = 0L
+
+    @Synchronized
+    fun millis(session: Pair<Int?, Int?>): Long? {
+        if (session.first == null && session.second == null) {
+            key = null
+            startedAt = 0L
+            return null
+        }
+        if (session != key) {
+            key = session
+            startedAt = SystemClock.elapsedRealtime()
+        }
+        return (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
+    }
 }
 
 private fun readText(value: String?): String? = value?.takeUnless { it.isBlank() || it.equals("unknown", true) }
