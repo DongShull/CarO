@@ -140,13 +140,6 @@ class SendBuffer(private val capacity: Int) {
         return true
     }
 
-    /** 重传时最多回到哪里（用于超时重传只重发最老的一段，而不是整个窗口）。 */
-    fun rewindTo(target: Int): Boolean {
-        if (!Seq.before(target, nxt) || Seq.before(target, una)) return false
-        nxt = target
-        return true
-    }
-
     /** 清空（连接复位时用）。 */
     fun clear() {
         reset(0)
@@ -165,9 +158,6 @@ class SendBuffer(private val capacity: Int) {
         nxt += count
         end += count
     }
-
-    /** 调试用：当前缓冲内容的副本长度。 */
-    fun snapshotLength(): Int = outstanding
 
     override fun toString(): String =
         "SendBuffer(una=${Seq.format(una)} nxt=${Seq.format(nxt)} end=${Seq.format(end)} " +

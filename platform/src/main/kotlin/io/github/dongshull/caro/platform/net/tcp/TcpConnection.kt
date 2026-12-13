@@ -164,9 +164,6 @@ class TcpConnection(
     /** 此被动连接是否曾进入 accept 队列。 */
     internal var queuedForAccept = false
 
-    /** 接收缓冲里已收到但还没被取走的字节数，用于计算通告窗口。 */
-    fun bufferedForWindow(): Int = inboundBytes + receiveBuffer.bufferedBytes()
-
     // 乱序数据已经占据窗口内对应的序号，不能再从窗口右边界扣一次。
     internal fun receiveWindow(): Int = (options.receiveBufferBytes - inboundBytes -
         Seq.minus(receiveBuffer.rcvNxt, receiveBuffer.delivered)).coerceIn(0, 65535)

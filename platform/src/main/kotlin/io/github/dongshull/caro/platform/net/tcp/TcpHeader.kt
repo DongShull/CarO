@@ -1,7 +1,5 @@
 package io.github.dongshull.caro.platform.net.tcp
 
-import io.github.dongshull.caro.platform.net.InternetChecksum
-import io.github.dongshull.caro.platform.net.Ipv4
 import io.github.dongshull.caro.platform.net.putU16be
 import io.github.dongshull.caro.platform.net.u8
 import io.github.dongshull.caro.platform.net.u16be
@@ -183,18 +181,6 @@ class TcpHeader private constructor(
             data[offset + 1] = (value ushr 16).toByte()
             data[offset + 2] = (value ushr 8).toByte()
             data[offset + 3] = value.toByte()
-        }
-
-        /**
-         * 算并写入 TCP 校验和（含伪首部）。
-         *
-         * `packet` 里 IPv4 头在 [ipOffset]，TCP 段紧跟其后。伪首部用 IPv4 头里的源/目的地址。
-         * 算之前校验和字段必须是 0（[write] 已经填 0）。
-         */
-        fun writeChecksum(packet: ByteArray, ipOffset: Int, tcpLength: Int) {
-            val tcpOffset = ipOffset + Ipv4.MIN_HEADER_LENGTH
-            val checksum = InternetChecksum.transport(packet, ipOffset)
-            packet.putU16be(tcpOffset + 16, checksum)
         }
     }
 }
