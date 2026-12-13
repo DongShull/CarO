@@ -11,6 +11,7 @@ import io.github.dongshull.caro.connection.DisplayPlan
 @Stable
 class AppSettings(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    internal val preferenceStore get() = prefs
 
     /** 声明给手机的帧率；0 表示按屏幕刷新率。 */
     var fps: Int

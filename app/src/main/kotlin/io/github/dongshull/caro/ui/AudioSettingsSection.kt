@@ -71,7 +71,6 @@ import kotlin.math.roundToInt
 internal fun AudioSettingsSection() {
     val context = LocalContext.current
     val prefs = remember(context) { AudioPreferences(context) }
-    var enabled by remember { mutableStateOf(prefs.enabled) }
     var micPermGranted by remember(context) {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
@@ -107,6 +106,7 @@ internal fun AudioSettingsSection() {
         audioRevision++
         onDispose { prefs.preferenceStore.unregisterOnSharedPreferenceChangeListener(listener) }
     }
+    val enabled = remember(prefs, audioRevision) { prefs.enabled }
     val micEnabled = remember(prefs, audioRevision) { prefs.micEnabled }
     val (dropBtMusic, dropBtCall) = remember(prefs, audioRevision) {
         prefs.dropCarBluetoothMusic to prefs.dropCarBluetoothCall
@@ -118,17 +118,21 @@ internal fun AudioSettingsSection() {
     val callStreamMax = remember(audioMgr) {
         runCatching { audioMgr?.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) ?: 30 }.getOrDefault(30).coerceAtLeast(5)
     }
-    var callVolManage by remember { mutableStateOf(prefs.callVolumeManageEnabled) }
-    var musicBaseline by remember {
-        mutableIntStateOf(CallVolumePolicy.clampBaseline(prefs.musicVolumeBaseline, musicStreamMax))
+    val callVolManage = remember(prefs, audioRevision) { prefs.callVolumeManageEnabled }
+    val savedMusicBaseline = prefs.musicVolumeBaseline
+    val savedCallBaseline = prefs.callVolumeBaseline
+    val savedNavigationGain = prefs.navigationGainDb
+    // 滑杆拖动时保留手势草稿，结束才写偏好。外部修改已存值时丢弃旧草稿。
+    var musicBaseline by remember(prefs, savedMusicBaseline, musicStreamMax) {
+        mutableIntStateOf(CallVolumePolicy.clampBaseline(savedMusicBaseline, musicStreamMax))
     }
-    var callBaseline by remember {
-        mutableIntStateOf(CallVolumePolicy.clampBaseline(prefs.callVolumeBaseline, callStreamMax))
+    var callBaseline by remember(prefs, savedCallBaseline, callStreamMax) {
+        mutableIntStateOf(CallVolumePolicy.clampBaseline(savedCallBaseline, callStreamMax))
     }
-    var delay by remember { mutableIntStateOf(prefs.delayMillis) }
-    var navigationStream by remember { mutableIntStateOf(prefs.navigationStream) }
-    var navigationGain by remember { mutableIntStateOf(prefs.navigationGainDb) }
-    var mediaStream by remember { mutableIntStateOf(prefs.mediaStream) }
+    var navigationGain by remember(prefs, savedNavigationGain) { mutableIntStateOf(savedNavigationGain) }
+    val delay = remember(prefs, audioRevision) { prefs.delayMillis }
+    val navigationStream = remember(prefs, audioRevision) { prefs.navigationStream }
+    val mediaStream = remember(prefs, audioRevision) { prefs.mediaStream }
 
     SettingsGroup(stringResource(R.string.settings_audio)) {
         SwitchRow(
@@ -138,7 +142,6 @@ internal fun AudioSettingsSection() {
             description = stringResource(R.string.settings_audio_hint),
             iconSpec = SettingsItemSpec.AUDIO_ENABLED,
         ) {
-            enabled = it
             prefs.enabled = it
         }
         SwitchRow(
@@ -148,7 +151,6 @@ internal fun AudioSettingsSection() {
             description = stringResource(R.string.settings_audio_call_vol_manage_hint),
             iconSpec = SettingsItemSpec.AUDIO_CALL_VOL_MANAGE,
         ) {
-            callVolManage = it
             prefs.callVolumeManageEnabled = it
         }
         if (callVolManage) {
@@ -245,7 +247,6 @@ internal fun AudioSettingsSection() {
                         description = stringResource(R.string.settings_audio_delay_hint),
                         iconSpec = SettingsItemSpec.AUDIO_DELAY,
                     ) { index ->
-                        delay = delayChoices[index]
                         prefs.delayMillis = delayChoices[index]
                     }
                     StreamRow(
@@ -257,7 +258,6 @@ internal fun AudioSettingsSection() {
                         lowLatency = prefs.lowLatency,
                         iconSpec = SettingsItemSpec.AUDIO_NAV_STREAM,
                     ) {
-                        navigationStream = it
                         prefs.navigationStream = it
                     }
                     GainRow(
@@ -278,7 +278,6 @@ internal fun AudioSettingsSection() {
                         lowLatency = prefs.lowLatency,
                         iconSpec = SettingsItemSpec.AUDIO_MEDIA_STREAM,
                     ) {
-                        mediaStream = it
                         prefs.mediaStream = it
                     }
                 }

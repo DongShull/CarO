@@ -924,7 +924,14 @@ private fun AppRoot(
     var showFirstLaunchAuthGuide by remember {
         mutableStateOf(HeadUnitAuthChecker.shouldShowOnLaunch(context, settings))
     }
-    var protocolMode by remember(settings) { mutableStateOf(settings.protocolMode) }
+    var settingsRevision by remember(settings) { mutableIntStateOf(0) }
+    androidx.compose.runtime.DisposableEffect(settings) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> settingsRevision++ }
+        settings.preferenceStore.registerOnSharedPreferenceChangeListener(listener)
+        settingsRevision++
+        onDispose { settings.preferenceStore.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val protocolMode = remember(settings, settingsRevision) { settings.protocolMode }
     var switchingProtocolMessage by remember { mutableStateOf<String?>(null) }
     var pendingSwitchTargetId by remember { mutableStateOf<String?>(null) }
     var pendingTrustResetAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -945,7 +952,6 @@ private fun AppRoot(
             wState.phase != WirelessPhase.IDLE ||
             enabledExtensions.any { it.state.isActive }
         selectedProtocolId = targetId
-        protocolMode = targetId
         settings.protocolMode = targetId
         settings.defaultProtocolId = targetId
         if (wasWaitingOrActive) {
@@ -975,7 +981,6 @@ private fun AppRoot(
                     if (!ready) {
                         Log.w("CarO-App", "一键切换到 $targetLabel 超时，回退至原协议 $previousId")
                         selectedProtocolId = previousId
-                        protocolMode = previousMode
                         settings.protocolMode = previousMode
                         settings.defaultProtocolId = previousDefault
                         Toast.makeText(context, context.getString(R.string.protocol_switch_failed_toast, targetLabel), Toast.LENGTH_LONG).show()
@@ -1106,7 +1111,6 @@ private fun AppRoot(
             reminderWhileProjecting = state.phase == Phase.PROJECTING || wirelessProjecting || projectingExt != null
         }
         wireless.onSettingsClosed()
-        protocolMode = settings.protocolMode
         screen = Screen.HOME
     }
     // 返回键：设置页、投屏页都回首页；投屏时连接保持，可以再回到投屏画面。
@@ -1211,7 +1215,6 @@ private fun AppRoot(
                 protocolSwitchMessage = switchingProtocolMessage,
                 onProtocolModeChange = { next ->
                     if (next == AppSettings.PROTOCOL_MODE_AUTO) {
-                        protocolMode = next
                         settings.protocolMode = next
                     } else {
                         val hiCarActive = state.phase != Phase.IDLE || wState.phase != WirelessPhase.IDLE
@@ -1226,7 +1229,6 @@ private fun AppRoot(
                         )) {
                             ProtocolSwitchPolicy.SwitchAction.NO_OP -> {
                                 selectedProtocolId = next
-                                protocolMode = next
                                 settings.protocolMode = next
                                 settings.defaultProtocolId = next
                             }
