@@ -44,13 +44,6 @@ internal fun CarPictureSettingsSection(settings: AppSettings, screen: ScreenSpec
     }
 }
 
-/** 兼容入口：保留原有画面全量组合供预览调用。 */
-@Composable
-internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
-    AppearanceSettingsSection(settings)
-    CarPictureSettingsSection(settings, screen)
-}
-
 /** 投屏画质档位：自动（硬件+投屏实测校准）或手动覆盖高/中/低档。 */
 @Composable
 internal fun PerformanceTierSetting() {
