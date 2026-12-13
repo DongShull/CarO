@@ -39,6 +39,7 @@ internal object RootAccess {
             executable = found
             mutableAvailable.value = found != null
             if (found != null) onDetected()
+            else io.github.dongshull.caro.platform.log.Log.w("CarO-Root", "Root 探测未取得权限，可在设置中重试")
         }
     }
 

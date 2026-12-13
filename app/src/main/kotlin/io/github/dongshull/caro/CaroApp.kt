@@ -183,7 +183,10 @@ class CaroApp : Application() {
     override fun onCreate() {
         super.onCreate()
         // 只有用户开过 Root 选项才在冷启动主动执行 su，避免“从没用过 Root”也被每次开机弹授权框。
-        if (io.github.dongshull.caro.root.RootOptions.hasEnabledOption(this)) {
+        if (io.github.dongshull.caro.root.RootOptions.hasEnabledOption(this) ||
+            io.github.dongshull.caro.root.RootBattery.hasPendingRestore(this) ||
+            io.github.dongshull.caro.root.RootWifi.hasPendingRestore(this)
+        ) {
             io.github.dongshull.caro.root.RootAccess.start {
                 io.github.dongshull.caro.root.RootBattery.reconcile(this)
                 io.github.dongshull.caro.root.RootWifi.reconcile(this)

@@ -9,6 +9,9 @@ internal object RootBattery {
     private const val OWNED = "battery_whitelist_added"
     private val worker = Executors.newSingleThreadExecutor()
 
+    fun hasPendingRestore(context: Context): Boolean =
+        RootOptions.preferences(context).getBoolean(OWNED, false)
+
     fun reconcile(context: Context) {
         val app = context.applicationContext
         worker.execute { reconcileOnWorker(app) }
