@@ -76,14 +76,38 @@ internal fun AudioSettingsSection() {
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
         )
     }
+    var micRequestPending by remember(context) { mutableStateOf(false) }
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         micPermGranted = granted
-        prefs.micPermissionAskedAt = System.currentTimeMillis()
-        if (granted) {
-            prefs.micEnabled = true
-        } else {
-            Log.w("CarO-Audio", "未取得录音权限，麦克风设置未开启")
+        if (micRequestPending) {
+            micRequestPending = false
+            prefs.micPermissionAskedAt = System.currentTimeMillis()
+            if (granted) {
+                prefs.micEnabled = true
+            } else {
+                Log.w("CarO-Audio", "未取得录音权限，麦克风设置未开启")
+                android.widget.Toast.makeText(context, R.string.mic_permission_denied, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(micRequestPending) {
+        if (micRequestPending) {
+            kotlinx.coroutines.delay(30_000)
+            micRequestPending = false
+            Log.w("CarO-Audio", "等待录音权限回调超时")
             android.widget.Toast.makeText(context, R.string.mic_permission_denied, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+    val requestMicPermission: () -> Unit = {
+        if (!micRequestPending) {
+            micRequestPending = true
+            try {
+                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            } catch (e: RuntimeException) {
+                micRequestPending = false
+                Log.w("CarO-Audio", "无法申请录音权限", e)
+                android.widget.Toast.makeText(context, R.string.mic_permission_denied, android.widget.Toast.LENGTH_LONG).show()
+            }
         }
     }
     if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
@@ -113,10 +137,14 @@ internal fun AudioSettingsSection() {
     }
     val audioMgr = remember(context) { context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val musicStreamMax = remember(audioMgr) {
-        runCatching { audioMgr?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 30 }.getOrDefault(30).coerceAtLeast(5)
+        runCatching { audioMgr?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 30 }
+            .onFailure { Log.w("CarO-Audio", "无法查询媒体系统音量上限", it) }
+            .getOrDefault(30).coerceAtLeast(5)
     }
     val callStreamMax = remember(audioMgr) {
-        runCatching { audioMgr?.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) ?: 30 }.getOrDefault(30).coerceAtLeast(5)
+        runCatching { audioMgr?.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) ?: 30 }
+            .onFailure { Log.w("CarO-Audio", "无法查询通话系统音量上限", it) }
+            .getOrDefault(30).coerceAtLeast(5)
     }
     val callVolManage = remember(prefs, audioRevision) { prefs.callVolumeManageEnabled }
     val savedMusicBaseline = prefs.musicVolumeBaseline
@@ -184,23 +212,11 @@ internal fun AudioSettingsSection() {
                     null
                 },
                 noteWarn = micEnabled && !micPermGranted,
-                onNoteClick = if (micEnabled && !micPermGranted) {
-                    { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) }
-                } else {
-                    null
-                },
+                onNoteClick = if (micEnabled && !micPermGranted) requestMicPermission else null,
+                enabled = !micRequestPending,
                 iconSpec = SettingsItemSpec.AUDIO_MIC_ENABLED,
             ) {
-                if (it && !micPermGranted) {
-                    try {
-                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    } catch (e: RuntimeException) {
-                        Log.w("CarO-Audio", "无法申请录音权限：${e.message}")
-                        android.widget.Toast.makeText(context, R.string.mic_permission_denied, android.widget.Toast.LENGTH_LONG).show()
-                    }
-                } else {
-                    prefs.micEnabled = it
-                }
+                if (it && !micPermGranted) requestMicPermission() else prefs.micEnabled = it
             }
             SwitchRow(
                 title = stringResource(R.string.settings_audio_drop_bt_music),
