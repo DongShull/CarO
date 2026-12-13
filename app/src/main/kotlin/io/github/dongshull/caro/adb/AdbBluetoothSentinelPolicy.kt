@@ -132,8 +132,6 @@ internal object AdbBluetoothSentinelPolicy {
             append("    NEXT_PACKAGE_CHECK=\$((NOW + 60))\n")
             append("  fi\n")
             append("  if ! is_app_running && has_connected_phone; then\n")
-            append("    (cmd appops set \"\$PKG\" RUN_ANY_IN_BACKGROUND allow 2>/dev/null || appops set \"\$PKG\" RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true)\n")
-            append("    (cmd deviceidle whitelist +\"\$PKG\" >/dev/null 2>&1 || dumpsys deviceidle whitelist +\"\$PKG\" >/dev/null 2>&1 || true)\n")
             append("    cleanup\n")
             append("    am start -n \"\$COMP\" --ez caro_sentinel_wake true --ez from_sentinel true >/dev/null 2>&1\n")
             append("    exit 0\n")
