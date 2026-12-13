@@ -163,9 +163,6 @@ internal object SessionLogArchiver {
         }
     }
 
-    /** 立即把当前运行时间段的完整中文日志（含顶部异常汇总）同步到公共「文件管理」目录（文件 I/O 在锁外执行，不阻塞日志写线程）。 */
-    fun syncNow() = syncCurrent(onlyDirty = false)
-
     /** 退后台 / 投屏结束时异步触发一次落盘刷新，不阻塞主线程。 */
     fun syncNowAsync() {
         if (!started) return
@@ -256,24 +253,58 @@ internal object SessionLogArchiver {
         val channels: List<String>,
     )
 
-    /** 冻结当前段的正文，不向正文追加上报摘要。 */
+    /** 冻结当前段的写入边界，并收集最近两段及上次崩溃上下文。 */
     fun snapshotForReport(): ReportSegment? {
-        val snapshot = synchronized(lock) {
+        val (metadata, files) = synchronized(lock) {
             privateBodyWriter?.flush()
-            val file = privateBodyFile?.takeIf { it.isFile && it.length() > 0 } ?: return null
-            ReportSegment(
-                content = file.readBytes(),
-                startedAt = segmentStartMillis,
+            val current = privateBodyFile ?: return null
+            val previous = current.parentFile?.listFiles().orEmpty()
+                .filter { it != current && it.isFile && it.name.endsWith(".body") }
+                .sortedByDescending { it.lastModified() }
+                .take(2)
+            val metadata = ReportSegment(
+                content = ByteArray(0),
+                startedAt = previous.minOfOrNull { it.lastModified() }?.coerceAtMost(segmentStartMillis)
+                    ?: segmentStartMillis,
                 endedAt = lastLineMillis.coerceAtLeast(segmentStartMillis),
                 errors = errorCount,
                 warnings = (anomalyCount - errorCount).coerceAtLeast(0),
                 channels = channelCounts.keys.toList(),
             )
+            metadata to (listOf(current) + previous).map { it to it.length() }
         }
-        val redacted = snapshot.content.toString(Charsets.UTF_8)
-            .lineSequence()
+        val crash = LogRecorder.crashFile()
+        val sections = buildList {
+            if (crash != null) add(readReportTail(crash, crash.length(), 128 * 1024))
+            for ((file, length) in files.asReversed()) {
+                val budget = if (file == files.first().first) 1024 * 1024 else 384 * 1024
+                add(readReportTail(file, length, budget))
+            }
+        }.filter { it.isNotBlank() }
+        if (sections.isEmpty()) return null
+        val redacted = sections.joinToString("\n\n").lineSequence()
             .joinToString("\n", transform = DiagnosticsLogPipeline::redactSensitive)
-        return snapshot.copy(content = redacted.toByteArray(Charsets.UTF_8))
+        return metadata.copy(content = redacted.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun readReportTail(file: File, length: Long, budget: Int): String {
+        if (length <= 0) return ""
+        return runCatching {
+            java.io.RandomAccessFile(file, "r").use { input ->
+                val end = minOf(input.length(), length)
+                val size = minOf(end, budget.toLong()).toInt()
+                val start = end - size
+                input.seek(start)
+                val bytes = ByteArray(size)
+                input.readFully(bytes)
+                val text = bytes.toString(Charsets.UTF_8)
+                val lines = if (start == 0L) text else text.substringAfter('\n', "")
+                if (lines.isBlank()) "" else "===== ${file.name} =====\n$lines"
+            }
+        }.getOrElse {
+            android.util.Log.w(TAG, "读取上报上下文失败", it)
+            "===== ${file.name} 读取失败 ====="
+        }
     }
 
     private fun performSyncOutsideLock(app: Context, snap: SyncSnapshot) {

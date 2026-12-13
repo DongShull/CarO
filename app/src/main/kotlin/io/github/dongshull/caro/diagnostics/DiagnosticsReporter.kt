@@ -20,6 +20,8 @@ internal object DiagnosticsReporter {
     data class Result(val message: String, val success: Boolean = false, val localCopy: String? = null)
 
     private val sending = AtomicBoolean()
+    @Volatile private var nextReportAt = 0L
+    private var retryDelayMs = 0L
     val enabled: Boolean get() = BuildConfig.REPORT_ENABLED
 
     fun send(context: Context): Result {
@@ -28,11 +30,15 @@ internal object DiagnosticsReporter {
             return Result("诊断上报已关闭")
         }
         if (!sending.compareAndSet(false, true)) return Result("正在上报，请稍候")
+        if (android.os.SystemClock.elapsedRealtime() < nextReportAt) {
+            sending.set(false)
+            return Result("诊断上报暂缓，请稍后重试")
+        }
         var localCopy: String? = null
-        return try {
+        val result = try {
             val app = context.applicationContext
             LogRecorder.flush()
-            val segment = SessionLogArchiver.snapshotForReport() ?: return Result("当前没有可上报的日志")
+            val segment = SessionLogArchiver.snapshotForReport() ?: return Result("当前没有可上报的日志").also { sending.set(false) }
             val start = Date(segment.startedAt)
             val end = Date(segment.endedAt)
             val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(end)
@@ -45,9 +51,9 @@ internal object DiagnosticsReporter {
                     .joinToString("+").ifBlank { "协议未知" }
             val link = DeviceProfile.telemetry.value.linkSummary.ifBlank { "连接方式未知" }
             val summary = "[诊断] $model | ${BuildConfig.VERSION_NAME} | $protocol/$link | " +
-                "E×${segment.errors} W×${segment.warnings} | ${clock.format(start)}-${clock.format(end)}"
+                "当前段 E×${segment.errors} W×${segment.warnings} | ${clock.format(start)}-${clock.format(end)}"
             val local = DiagnosticsExport.saveReportedLog(app, name, segment.content)
-            if (local is DiagnosticsExport.Result.Failed) return Result("保存上报副本失败：${local.reason}")
+            if (local is DiagnosticsExport.Result.Failed) throw IOException("保存上报副本失败：${local.reason}")
             localCopy = (local as? DiagnosticsExport.Result.Saved)?.location
             val payload = JSONObject()
                 .put("access_token", BuildConfig.REPORT_TOKEN)
@@ -77,12 +83,22 @@ internal object DiagnosticsReporter {
             } finally {
                 connection.disconnect()
             }
-        } catch (_: IOException) {
-            Result("上报未完成，请连接网络（可开手机热点）后重试", localCopy = localCopy)
-        } catch (_: RuntimeException) {
+        } catch (e: IOException) {
+            android.util.Log.w("CarO-Report", "诊断上报读写失败", e)
+            Result("上报未完成，请检查网络或存储后重试", localCopy = localCopy)
+        } catch (e: RuntimeException) {
+            android.util.Log.w("CarO-Report", "诊断上报处理失败", e)
             Result("上报未完成，无法处理当前诊断日志", localCopy = localCopy)
-        } finally {
-            sending.set(false)
         }
+        if (result.success) {
+            retryDelayMs = 0L
+            nextReportAt = 0L
+        } else {
+            android.util.Log.w("CarO-Report", result.message)
+            retryDelayMs = (retryDelayMs * 2).coerceIn(5_000L, 60_000L)
+            nextReportAt = android.os.SystemClock.elapsedRealtime() + retryDelayMs
+        }
+        sending.set(false)
+        return result
     }
 }
