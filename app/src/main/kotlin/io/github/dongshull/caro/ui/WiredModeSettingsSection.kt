@@ -1,10 +1,7 @@
 package io.github.dongshull.caro.ui
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.dongshull.caro.R
@@ -24,8 +21,8 @@ import io.github.dongshull.caro.settings.WiredNetworkPreferences
 @Composable
 internal fun WiredModeSetting() {
     val context = LocalContext.current
-    var mode by remember(context) { mutableStateOf(WiredNetworkPreferences(context).mode) }
     val prefs = remember(context) { WiredNetworkPreferences(context) }
+    val mode = observePreference(prefs.preferenceStore) { prefs.mode }
     val route = io.github.dongshull.caro.settings.WiredRoutePolicy.decide(
         mode, VpnConsent.isGranted(context), prefs.autoFallbackToUserStack,
     )
@@ -56,7 +53,6 @@ internal fun WiredModeSetting() {
         description = stringResource(R.string.settings_wired_mode_hint),
         iconSpec = SettingsItemSpec.WIRED_MODE,
     ) { index ->
-        WiredNetworkPreferences(context).mode = modes[index]
-        mode = modes[index]
+        prefs.mode = modes[index]
     }
 }

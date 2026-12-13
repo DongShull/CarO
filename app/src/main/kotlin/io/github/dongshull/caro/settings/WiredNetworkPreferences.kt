@@ -71,6 +71,7 @@ object WiredRoutePolicy {
  */
 class WiredNetworkPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    internal val preferenceStore get() = prefs
 
     /** 设置页选的方式；默认 [WiredNetworkMode.AUTO]。切档时清除自动回退记录。 */
     var mode: WiredNetworkMode
