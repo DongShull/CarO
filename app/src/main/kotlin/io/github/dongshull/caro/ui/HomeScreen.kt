@@ -104,15 +104,22 @@ internal fun HomeScreen(
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
-        runCatching { ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED) }
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+        val registered = runCatching {
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        }.onFailure { android.util.Log.w("HomeScreen", "无法监听 USB 插拔", it) }.isSuccess
+        onDispose {
+            if (registered) {
+                runCatching { context.unregisterReceiver(receiver) }
+                    .onFailure { android.util.Log.w("HomeScreen", "无法注销 USB 插拔监听", it) }
+            }
+        }
     }
     val plugged = remember(wiredState.phase, wiredState.notice, wireless.phase, usbTick) { actions.phonePlugged() }
     val applePlugged = remember(context, usbTick) {
         runCatching {
             val mgr = context.getSystemService(Context.USB_SERVICE) as? UsbManager
             mgr?.deviceList?.values?.any { it.vendorId == APPLE_USB_VID } == true
-        }.getOrDefault(false)
+        }.onFailure { android.util.Log.w("HomeScreen", "无法查询 iPhone USB 连接", it) }.getOrDefault(false)
     }
     val bootChanges by BootStart.changes.collectAsStateWithLifecycle()
     val bootOn = remember(context, bootChanges) { BootStart.isEnabled(context) }

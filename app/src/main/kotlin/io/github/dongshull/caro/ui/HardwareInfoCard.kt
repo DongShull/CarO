@@ -65,6 +65,7 @@ private data class HardwareReadings(
     val bluetoothName: String? = null,
     val btAddress: String? = null,
     val bonded: Int? = null,
+    val unavailable: Set<String> = emptySet(),
 )
 
 @Composable
@@ -84,7 +85,12 @@ internal fun HardwareInfoCard(
     val readings by produceState(HardwareReadings(), context, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                value = withContext(Dispatchers.IO) { readHardware(context) }
+                val next = withContext(Dispatchers.IO) { readHardware(context) }
+                val newlyUnavailable = next.unavailable - value.unavailable
+                if (newlyUnavailable.isNotEmpty()) {
+                    android.util.Log.w("HardwareInfoCard", "无法读取车机指标：${newlyUnavailable.joinToString()}")
+                }
+                value = next
                 delay(5_000)
             }
         }
@@ -227,17 +233,21 @@ private fun HardwareField(label: String, value: String?, scale: UiScale) {
 @SuppressLint("MissingPermission")
 @Suppress("DEPRECATION")
 private fun readHardware(context: Context): HardwareReadings {
+    val unavailable = mutableSetOf<String>()
+    fun <T> read(label: String, query: () -> T): T? =
+        runCatching(query).onFailure { unavailable += "$label (${it.javaClass.simpleName})" }.getOrNull()
+
     val activity = context.getSystemService(ActivityManager::class.java)
-    val memory = runCatching {
+    val memory = read("内存") {
         ActivityManager.MemoryInfo().also { activity?.getMemoryInfo(it) }
-    }.getOrNull()
-    val storage = runCatching { StatFs(Environment.getDataDirectory().absolutePath) }.getOrNull()
+    }
+    val storage = read("存储") { StatFs(Environment.getDataDirectory().absolutePath) }
     val wifi = context.getSystemService(WifiManager::class.java)
-    val wifiInfo = runCatching { wifi?.connectionInfo }.getOrNull()
-    val bluetooth = runCatching { BluetoothStatus.adapter(context) }.getOrNull()
+    val wifiInfo = read("Wi-Fi 连接") { wifi?.connectionInfo }
+    val bluetooth = read("蓝牙适配器") { BluetoothStatus.adapter(context) }
     val connectivity = context.getSystemService(ConnectivityManager::class.java)
-    val ip = runCatching {
-        if (connectivity == null) return@runCatching null
+    val ip = read("IP 地址") {
+        if (connectivity == null) return@read null
         val networks = listOfNotNull(connectivity.activeNetwork) + connectivity.allNetworks
         networks.distinct().firstNotNullOfOrNull { network ->
             val capabilities = connectivity.getNetworkCapabilities(network) ?: return@firstNotNullOfOrNull null
@@ -246,22 +256,23 @@ private fun readHardware(context: Context): HardwareReadings {
                 ?.firstOrNull { it.address is Inet4Address && !it.address.isLoopbackAddress }
                 ?.address?.hostAddress
         }
-    }.getOrNull()
+    }
 
     return HardwareReadings(
         memory = memory?.takeIf { it.totalMem > 0 }?.let { capacity(it.availMem, it.totalMem) },
         storage = storage?.let { capacity(it.availableBytes, it.totalBytes) },
-        wifi5G = runCatching { wifi?.is5GHzBandSupported }.getOrNull(),
+        wifi5G = read("Wi-Fi 频段") { wifi?.is5GHzBandSupported },
         wifiFrequencyMhz = wifiInfo?.frequency?.takeIf { it > 0 },
         ip = ip,
         mac = wifiInfo?.macAddress
             ?.takeUnless { it.isBlank() || it == "02:00:00:00:00:00" || it == "00:00:00:00:00:00" },
-        bluetooth = runCatching { bluetooth?.isEnabled }.getOrNull(),
-        bluetoothName = runCatching { bluetooth?.name }.getOrNull()?.takeIf { it.isNotBlank() },
-        btAddress = runCatching {
+        bluetooth = read("蓝牙状态") { bluetooth?.isEnabled },
+        bluetoothName = read("蓝牙名称") { bluetooth?.name }?.takeIf { it.isNotBlank() },
+        btAddress = read("蓝牙地址") {
             @SuppressLint("HardwareIds") bluetooth?.address
-        }.getOrNull()?.takeUnless { it.isNullOrBlank() || it == "02:00:00:00:00:00" },
-        bonded = runCatching { bluetooth?.bondedDevices?.size }.getOrNull(),
+        }?.takeUnless { it.isNullOrBlank() || it == "02:00:00:00:00:00" },
+        bonded = read("蓝牙配对") { bluetooth?.bondedDevices?.size },
+        unavailable = unavailable,
     )
 }
 
