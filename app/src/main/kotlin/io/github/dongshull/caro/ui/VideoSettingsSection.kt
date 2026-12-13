@@ -83,7 +83,7 @@ internal fun PerformanceTierSetting(settings: AppSettings) {
             stringResource(R.string.settings_perf_tier_opt_mid),
             stringResource(R.string.settings_perf_tier_opt_low),
         ),
-        selected = values.indexOf(overrideTier).coerceAtLeast(0),
+        selected = values.indexOf(overrideTier),
         description = stringResource(R.string.settings_perf_tier_hint),
         iconSpec = SettingsItemSpec.PERFORMANCE_TIER,
     ) { index ->

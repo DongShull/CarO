@@ -52,7 +52,7 @@ internal fun WiredModeSetting() {
             stringResource(if (route.userStack) R.string.settings_wired_mode_auto_user_stack else R.string.settings_wired_mode_auto_tun)
         } else null,
         options = options,
-        selected = modes.indexOf(mode).coerceAtLeast(0),
+        selected = modes.indexOf(mode),
         description = stringResource(R.string.settings_wired_mode_hint),
         iconSpec = SettingsItemSpec.WIRED_MODE,
     ) { index ->

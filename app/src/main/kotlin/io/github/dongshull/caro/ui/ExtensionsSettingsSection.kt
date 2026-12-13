@@ -38,7 +38,7 @@ internal fun ExtensionsSettingsSection() {
                 add(ext.protocol.id to ext.protocol.displayName)
             }
         }
-        val selectedIdx = protocolChoices.indexOfFirst { it.first == defaultProtocolId }.coerceAtLeast(0)
+        val selectedIdx = protocolChoices.indexOfFirst { it.first == defaultProtocolId }
         SettingsGroup(stringResource(R.string.extensions_default_group)) {
             ChoiceRow(
                 title = stringResource(R.string.extensions_default_protocol_title),
@@ -84,7 +84,7 @@ internal fun ExtensionsSettingsSection() {
                 }
             }
             if (modes.isNotEmpty()) {
-                val selectedIdx = modes.indexOfFirst { it.id == item.selectedModeId }.coerceAtLeast(0)
+                val selectedIdx = modes.indexOfFirst { it.id == item.selectedModeId }
                 ChoiceRow(
                     title = stringResource(R.string.extensions_mode_title),
                     summary = stringResource(R.string.extensions_mode_summary),
