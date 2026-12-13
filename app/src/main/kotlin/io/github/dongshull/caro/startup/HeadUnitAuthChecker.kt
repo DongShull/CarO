@@ -152,7 +152,7 @@ internal object HeadUnitAuthChecker {
             retryableAdbOff = isByd,
             wirelessRequired = !wireless.wiredOnly,
             microphoneRequired = audio.micEnabled,
-            accessibilityRequired = keys.voiceKeysEnabled || keys.callKeysEnabled ||
+            accessibilityRequired = keys.anyEnabled ||
                 keys.blockCarVoiceDuringProjection || (wireless.bluetoothSilentMode && !wireless.wiredOnly),
             overlayNeeded = BootStart.isEnabled(app) ||
                 (!wireless.wiredOnly && (wireless.connectOnBluetooth || wireless.bluetoothSilentMode)),
