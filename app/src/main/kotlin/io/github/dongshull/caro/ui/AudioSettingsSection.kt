@@ -95,8 +95,16 @@ internal fun AudioSettingsSection() {
         owner?.lifecycle?.addObserver(observer)
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
-    var dropBtMusic by remember { mutableStateOf(prefs.dropCarBluetoothMusic) }
-    var dropBtCall by remember { mutableStateOf(prefs.dropCarBluetoothCall) }
+    var audioRevision by remember(prefs) { mutableIntStateOf(0) }
+    DisposableEffect(prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> audioRevision++ }
+        prefs.preferenceStore.registerOnSharedPreferenceChangeListener(listener)
+        audioRevision++
+        onDispose { prefs.preferenceStore.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val (dropBtMusic, dropBtCall) = remember(prefs, audioRevision) {
+        prefs.dropCarBluetoothMusic to prefs.dropCarBluetoothCall
+    }
     val audioMgr = remember(context) { context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val musicStreamMax = remember(audioMgr) {
         runCatching { audioMgr?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 30 }.getOrDefault(30).coerceAtLeast(5)
@@ -188,7 +196,6 @@ internal fun AudioSettingsSection() {
                 description = stringResource(R.string.settings_audio_drop_bt_music_hint),
                 iconSpec = SettingsItemSpec.AUDIO_DROP_BT_MUSIC,
             ) {
-                dropBtMusic = it
                 prefs.dropCarBluetoothMusic = it
             }
             val delays = AudioPreferences.DELAY_CHOICES
@@ -200,17 +207,15 @@ internal fun AudioSettingsSection() {
                 title = stringResource(R.string.settings_audio_advanced_title),
                 summary = stringResource(R.string.settings_audio_advanced_summary, delayLabel, navLabel, mediaLabel),
             ) {
-                if (dropBtMusic) {
-                    SwitchRow(
-                        title = stringResource(R.string.settings_audio_drop_bt_call),
-                        summary = stringResource(R.string.settings_audio_drop_bt_call_summary),
-                        checked = dropBtCall,
-                        description = stringResource(R.string.settings_audio_drop_bt_call_hint),
-                        iconSpec = SettingsItemSpec.AUDIO_DROP_BT_CALL,
-                    ) {
-                        dropBtCall = it
-                        prefs.dropCarBluetoothCall = it
-                    }
+                SwitchRow(
+                    title = stringResource(R.string.settings_audio_drop_bt_call),
+                    summary = stringResource(R.string.settings_audio_drop_bt_call_summary),
+                    checked = dropBtMusic && dropBtCall,
+                    enabled = dropBtMusic,
+                    description = stringResource(R.string.settings_audio_drop_bt_call_hint),
+                    iconSpec = SettingsItemSpec.AUDIO_DROP_BT_CALL,
+                ) {
+                    prefs.dropCarBluetoothCall = it
                 }
                 if (!enabled && settingsMatch("声音 音频 声道")) {
                     GroupRow {

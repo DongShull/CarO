@@ -23,6 +23,8 @@ class AudioPreferences(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
+    internal val preferenceStore get() = prefs
+
     /** 把手机的声音放到车机上（向手机声明扬声器）。默认开。 */
     var enabled: Boolean
         get() = prefs.getBoolean(KEY_ENABLED, true)

@@ -344,7 +344,7 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
         appContext.getSharedPreferences(CARPLAY_AIRPLAY_PREFS, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_CAR_MUSIC_LINK_DROP, options.dropCarBluetoothMusic)
-            .putBoolean(KEY_CAR_CALL_LINK_DROP, options.dropCarBluetoothCall && micGranted)
+            .putBoolean(KEY_CAR_CALL_LINK_DROP, options.dropCarBluetoothMusic && options.dropCarBluetoothCall && micGranted)
             // 严格与宿主「暂停车机 Wi-Fi 扫描」开关对齐，不再私自通过 ADB 修改车机扫描策略。
             .putBoolean(KEY_WIFI_DIRECT_SCAN_PAUSE, options.wifiScanPauseEnabled)
             .apply()
