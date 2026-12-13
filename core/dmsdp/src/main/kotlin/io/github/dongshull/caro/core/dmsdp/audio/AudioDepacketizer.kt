@@ -1352,18 +1352,6 @@ internal object PcmProbe {
     /** 平均绝对差高于它就当噪声：取随机数据的六成左右，两边都留了余量。 */
     const val NOISE_LEVEL = 13_000.0
 
-    /** 同一声道相邻采样差的平均绝对值；样本太少返回 NaN。 */
-    fun meanAbsDelta(data: ByteArray, offset: Int, length: Int, channels: Int, bigEndian: Boolean): Double {
-        val stride = channels.coerceIn(1, 8)
-        val samples = length / 2
-        if (samples - stride < MIN_DELTAS) return Double.NaN
-        var sum = 0L
-        for (i in stride until samples) {
-            sum += kotlin.math.abs(sample(data, offset, i, bigEndian) - sample(data, offset, i - stride, bigEndian))
-        }
-        return sum.toDouble() / (samples - stride)
-    }
-
     /** [length] 字节的 16 位 PCM 够不够做判断。 */
     fun canJudge(length: Int, channels: Int): Boolean = length / 2 - channels.coerceIn(1, 8) >= MIN_DELTAS
 
