@@ -22,7 +22,6 @@ import io.github.dongshull.caro.diagnostics.DiagnosticsLogPipeline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withContext
 import io.github.dongshull.caro.root.RootOptions
 import io.github.dongshull.caro.root.RootBattery
 import io.github.dongshull.caro.root.RootBluetooth
@@ -54,7 +53,13 @@ internal fun RootSettingsSection() {
             },
         )
         if (available == false) {
-            TextButton(onClick = { RootAccess.retry { RootBattery.reconcile(context) } }) {
+            TextButton(onClick = {
+                RootAccess.retry {
+                    RootBattery.reconcile(context)
+                    RootWifi.reconcile(context)
+                    LauncherIconController.syncForTheme(context, Palette.dark)
+                }
+            }) {
                 Text("重新检测 Root")
             }
         }
@@ -98,10 +103,18 @@ private fun RootOptionRow(
 ): Boolean {
     val context = LocalContext.current
     val prefs = remember(context) { RootOptions.preferences(context) }
-    var checked by remember(prefs, key) { mutableStateOf(prefs.getBoolean(key, false)) }
+    var revision by remember(prefs, key) { androidx.compose.runtime.mutableIntStateOf(0) }
+    androidx.compose.runtime.DisposableEffect(prefs, key) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+            if (changed == key || changed == null) revision++
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        revision++
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val checked = remember(prefs, key, revision) { prefs.getBoolean(key, false) }
     SwitchRow(title = title, summary = summary, checked = checked) { enabled ->
         prefs.edit().putBoolean(key, enabled).apply()
-        checked = enabled
         onChange(enabled)
     }
     return checked

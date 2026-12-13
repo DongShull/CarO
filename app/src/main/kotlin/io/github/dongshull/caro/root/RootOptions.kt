@@ -20,7 +20,10 @@ internal object RootOptions {
         preferences(context).all.values.any { it == true }
 
     fun projectionWifiBand(context: Context, settings: AppSettings = AppSettings(context)): Int {
-        if (!enabled(context, WIFI_5_GHZ)) return settings.projectionWifiBand
+        // 频段选择本身不执行 su。冷启动探测未完成时可直接使用用户保存的频段。
+        if (RootAccess.available.value == false || !preferences(context).getBoolean(WIFI_5_GHZ, false)) {
+            return settings.projectionWifiBand
+        }
         // Root 开关语义是“锁 5 GHz”：每次决策前清掉劣化回退，硬件明确不支持时才由探测层回退 2.4 GHz。
         WifiFiveGhzProbe.clearDegradation()
         return ProjectionWifiBand.BAND_5_GHZ
