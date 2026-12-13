@@ -3,10 +3,6 @@ package io.github.dongshull.caro.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -23,13 +19,12 @@ import io.github.dongshull.caro.settings.AppSettings
  */
 @Composable
 internal fun AppearanceSettingsSection(settings: AppSettings) {
-    var dynamicIcon by remember { mutableStateOf(settings.dynamicLauncherIcon) }
+    val dynamicIcon = observePreference(settings.preferenceStore) { settings.dynamicLauncherIcon }
     SettingsGroup(stringResource(R.string.settings_group_appearance)) {
         ThemeModeSettingRow(settings)
         FullScreenSetting(settings)
         UiScaleSetting(settings)
         DynamicLauncherIconSetting(dynamicIcon) {
-            dynamicIcon = it
             settings.dynamicLauncherIcon = it
         }
     }
@@ -40,11 +35,10 @@ internal fun AppearanceSettingsSection(settings: AppSettings) {
  */
 @Composable
 internal fun CarPictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
-    var fps by remember { mutableIntStateOf(settings.fps) }
+    val fps = observePreference(settings.preferenceStore) { settings.fps }
     SettingsGroup(stringResource(R.string.settings_group_picture)) {
-        PerformanceTierSetting(settings)
+        PerformanceTierSetting()
         FpsSetting(screen, fps) {
-            fps = it
             settings.fps = it
         }
     }
@@ -59,14 +53,12 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
 
 /** 投屏画质档位：自动（硬件+投屏实测校准）或手动覆盖高/中/低档。 */
 @Composable
-internal fun PerformanceTierSetting(settings: AppSettings) {
+internal fun PerformanceTierSetting() {
     val context = LocalContext.current
     val profile = LocalDeviceProfile.current
     val benchmarkRunning by DeviceProfile.isBenchmarkRunning.collectAsState()
     val telemetry by DeviceProfile.telemetry.collectAsState()
-    var overrideTier by remember(profile.manualTierOverride) {
-        mutableStateOf(profile.manualTierOverride ?: settings.performanceTierOverride)
-    }
+    val overrideTier = profile.manualTierOverride
     val values: List<PerformanceTier?> = listOf(null, PerformanceTier.HIGH, PerformanceTier.MID, PerformanceTier.LOW)
     val selectedOverride = overrideTier
     val baseSummary = if (selectedOverride == null) {
@@ -88,7 +80,6 @@ internal fun PerformanceTierSetting(settings: AppSettings) {
         iconSpec = SettingsItemSpec.PERFORMANCE_TIER,
     ) { index ->
         val chosen = values[index]
-        overrideTier = chosen
         DeviceProfile.applyManualTierOverride(context, chosen)
     }
     ActionButton(
@@ -126,7 +117,7 @@ internal fun FpsSetting(screen: ScreenSpec, fps: Int, onChange: (Int) -> Unit) {
 /** 界面大小：声明给手机的 DPI 按百分比缩小，大屏车机上手机界面显得太大时用。下次连接生效。 */
 @Composable
 internal fun UiScaleSetting(settings: AppSettings) {
-    var percent by remember { mutableIntStateOf(settings.uiScalePercent) }
+    val percent = observePreference(settings.preferenceStore) { settings.uiScalePercent }
     val values = (DisplayPlan.UI_SCALE_CHOICES + percent).distinct()
     ChoiceRow(
         title = stringResource(R.string.settings_ui_scale),
@@ -138,7 +129,6 @@ internal fun UiScaleSetting(settings: AppSettings) {
         description = stringResource(R.string.settings_ui_scale_hint),
         iconSpec = SettingsItemSpec.UI_SCALE,
     ) { index ->
-        percent = values[index]
         settings.uiScalePercent = values[index]
     }
 }
@@ -146,7 +136,7 @@ internal fun UiScaleSetting(settings: AppSettings) {
 /** 「全屏显示」开关：关掉后保留底部导航栏，画面让出它的位置。改动在下次连接时生效。 */
 @Composable
 internal fun FullScreenSetting(settings: AppSettings) {
-    var on by remember { mutableStateOf(settings.fullScreen) }
+    val on = observePreference(settings.preferenceStore) { settings.fullScreen }
     SwitchRow(
         title = stringResource(R.string.settings_full_screen),
         summary = stringResource(R.string.settings_full_screen_summary),
@@ -154,7 +144,6 @@ internal fun FullScreenSetting(settings: AppSettings) {
         description = stringResource(R.string.settings_full_screen_hint),
         iconSpec = SettingsItemSpec.FULL_SCREEN,
     ) {
-        on = it
         settings.fullScreen = it
     }
 }

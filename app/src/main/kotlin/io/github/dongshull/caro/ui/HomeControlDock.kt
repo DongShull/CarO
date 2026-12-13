@@ -22,9 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -79,7 +77,7 @@ internal fun CockpitControlDock(
     val context = LocalContext.current
     val profile = LocalDeviceProfile.current
     val nextConnect = stringResource(R.string.home_tile_next_connect_toast)
-    var audioOn by remember(audioPrefs) { mutableStateOf(audioPrefs.enabled) }
+    val audioOn = observePreference(audioPrefs.preferenceStore) { audioPrefs.enabled }
     val tiers = listOf(null, PerformanceTier.HIGH, PerformanceTier.MID, PerformanceTier.LOW)
     val tierIndex = tiers.indexOf(profile.manualTierOverride).coerceAtLeast(0)
     val tierLabel = stringResource(
@@ -104,8 +102,7 @@ internal fun CockpitControlDock(
             if (audioOn) Glyphs.Speaker else Glyphs.SpeakerOff,
             Palette.TileAmber, stringResource(R.string.home_tile_audio), audioOn, tile,
         ) {
-            audioOn = !audioOn
-            audioPrefs.enabled = audioOn
+            audioPrefs.enabled = !audioOn
             if (isSessionActive) Toast.makeText(context, nextConnect, Toast.LENGTH_SHORT).show()
         }
     }
