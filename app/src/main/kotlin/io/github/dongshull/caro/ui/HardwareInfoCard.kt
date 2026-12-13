@@ -52,6 +52,7 @@ import io.github.dongshull.caro.connection.ConnectionUiState
 import io.github.dongshull.caro.connection.DeviceInfo
 import io.github.dongshull.caro.connection.HostBluetoothAddress
 import io.github.dongshull.caro.connection.Phase
+import io.github.dongshull.caro.connection.WifiBandPolicy
 import io.github.dongshull.caro.platform.bluetooth.BluetoothStatus
 import io.github.dongshull.caro.platform.media.VideoStats
 import io.github.dongshull.caro.projection.ExtensionUiSnapshot
@@ -354,6 +355,14 @@ private fun readHost(context: Context, video: VideoStats?, session: Pair<Int?, I
     }.getOrNull() else null
     val hotspotOn = runCatching { wifi?.let { SystemHotspotConfig.active(it) } }.getOrNull()
         ?: runCatching { apInterfaceActive() }.getOrNull()?.takeIf { it }
+    val wifi5GRaw = runCatching { wifi?.is5GHzBandSupported }.getOrNull()
+    val wifiFrequency = info?.frequency?.takeIf { it > 0 }
+    val scanHas5G = if (wifi5GRaw != true && !WifiBandPolicy.isFiveGigahertz(wifiFrequency)) {
+        runCatching { wifi?.scanResults?.any { WifiBandPolicy.isFiveGigahertz(it.frequency) } }.getOrNull()
+    } else {
+        null
+    }
+    val wifi5G = WifiBandPolicy.supportsFiveGigahertz(wifi5GRaw, wifiFrequency, scanHas5G)
     val uptime = SystemClock.elapsedRealtime()
     val cpuModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) readText(Build.SOC_MODEL) else null
     return HostReadings(
@@ -361,8 +370,8 @@ private fun readHost(context: Context, video: VideoStats?, session: Pair<Int?, I
         memory = memory?.takeIf { it.totalMem > 0 }?.let { capacity(it.availMem, it.totalMem) },
         storage = storage?.takeIf { it.totalBytes > 0 }?.let { capacity(it.availableBytes, it.totalBytes) },
         screen = display?.let { "${it.physicalWidth}×${it.physicalHeight} · ${it.refreshRate.toInt()} Hz" },
-        wifi5G = runCatching { wifi?.is5GHzBandSupported }.getOrNull(),
-        wifiFrequency = info?.frequency?.takeIf { it > 0 },
+        wifi5G = wifi5G,
+        wifiFrequency = wifiFrequency,
         ip = ip,
         wifiMac = runCatching { DeviceInfo.systemWifiMac(context) }.getOrNull(),
         bluetoothOn = runCatching { bluetooth?.isEnabled }.getOrNull(),
