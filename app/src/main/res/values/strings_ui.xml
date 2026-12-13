@@ -219,4 +219,5 @@
     <string name="settings_byd_amap_manual_restoring">恢复中…</string>
     <string name="home_warning_details">待处理提示</string>
     <string name="home_warning_more">+%1$d</string>
+    <string name="home_warning_count_title">提示（%1$d）</string>
 </resources>

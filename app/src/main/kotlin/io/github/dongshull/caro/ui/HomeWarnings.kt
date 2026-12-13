@@ -81,34 +81,40 @@ internal fun HomeWarningChip(warnings: List<HomeWarning>, modifier: Modifier = M
         }
     }
 
-    if (open) {
-        AlertDialog(
-            onDismissRequest = { open = false },
-            title = { Text(stringResource(R.string.home_warning_details)) },
-            text = {
-                Column(
-                    Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    for (warning in warnings) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            warning.title?.let { Text(it, style = UiType.status, color = Palette.Warn) }
-                            Text(warning.text, style = UiType.hint, color = Palette.Text)
-                            for ((label, action) in warning.actions) {
-                                ActionButton(label, onClick = {
-                                    open = false
-                                    action()
-                                })
+    if (open) HomeWarningsDialog(warnings) { open = false }
+}
+
+@Composable
+internal fun HomeWarningsDialog(warnings: List<HomeWarning>, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.home_warning_count_title, warnings.size)) },
+        text = {
+            Column(
+                Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                for (warning in warnings) {
+                    CardBox(color = Palette.WarnBackground, border = Palette.WarnBorder, contentPadding = 12.dp) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Glyphs.Alert, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(16.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                warning.title?.let { Text(it, style = UiType.status, color = Palette.Warn) }
+                                Text(warning.text, style = UiType.hint, color = Palette.Text)
+                                for ((label, action) in warning.actions) {
+                                    ActionButton(label, onClick = {
+                                        onDismiss()
+                                        action()
+                                    })
+                                }
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                ActionButton(stringResource(android.R.string.ok), onClick = { open = false })
-            },
-        )
-    }
+            }
+        },
+        confirmButton = { ActionButton(stringResource(android.R.string.ok), onClick = onDismiss) },
+    )
 }
 
 @Composable
