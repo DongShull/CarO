@@ -6,12 +6,15 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.core.app.ServiceCompat
 import io.github.dongshull.caro.platform.log.Log
+import io.github.dongshull.caro.settings.AudioPreferences
 
 internal fun Service.startAudioForeground(id: Int, notification: Notification, tag: String) {
     val connected = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
     } else 0
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && MicPermission.granted(this)) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+        AudioPreferences(this).micEnabled && MicPermission.granted(this)
+    ) {
         try {
             ServiceCompat.startForeground(this, id, notification, connected or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             return
