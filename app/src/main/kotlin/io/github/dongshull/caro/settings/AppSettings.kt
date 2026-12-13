@@ -117,12 +117,7 @@ class AppSettings(context: Context) {
     fun resolveDark(context: Context, carSystemNight: Boolean? = null): Boolean = when (themeMode) {
         THEME_LIGHT -> false
         THEME_DARK -> true
-        else -> when {
-            carSystemNight != null -> carSystemNight
-            (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-                android.content.res.Configuration.UI_MODE_NIGHT_YES -> true
-            else -> resolveSolar(context).isNight
-        }
+        else -> carSystemNight ?: resolveSolar(context).isNight
     }
 
     /** 计算当前设备对应的太阳起落状态（含日出/日落时间与坐标来源）。 */
