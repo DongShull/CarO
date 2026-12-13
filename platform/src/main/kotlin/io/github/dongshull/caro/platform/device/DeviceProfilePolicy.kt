@@ -52,6 +52,7 @@ object DeviceProfilePolicy {
 
     enum class ClassificationSource(val label: String) {
         CONSERVATIVE_DEFAULT("基准测量前的保守档"),
+        HARDWARE_ESTIMATE("硬件能力估算"),
         DECODE_BENCHMARK("解码基准"),
         RUNTIME_CALIBRATED("投屏实测校准"),
         MANUAL_OVERRIDE("手动档位覆盖"),
@@ -157,26 +158,34 @@ object DeviceProfilePolicy {
         val demoted = sample.runtimeCalibration == RuntimeCalibration.DEMOTED_30FPS
         val verified = sample.runtimeCalibration == RuntimeCalibration.VERIFIED_60FPS
         val memoryLimited = sample.totalMemBytes in 1L until LOW_RAM_THRESHOLD_BYTES
-        val canProbe60 = benchmark == PerformanceTier.HIGH && sample.refreshRateHz >= 58f && !demoted && !memoryLimited
+        val hardwareCanProbe60 = sample.hasHardware1080pAvc && score >= 75 &&
+            (sample.hasHardware1080p60Avc || sample.hardware1080pMaxFps >= 60)
+        val canProbe60 = sample.refreshRateHz >= 58f && !demoted && !memoryLimited &&
+            (verified || benchmark == PerformanceTier.HIGH || (benchmark == null && hardwareCanProbe60))
         val tier = manualOverride ?: when {
-            memoryLimited || benchmark == null -> PerformanceTier.LOW
-            benchmark != PerformanceTier.HIGH -> benchmark
+            memoryLimited -> PerformanceTier.LOW
             canProbe60 && verified -> PerformanceTier.HIGH
-            else -> PerformanceTier.MID
+            demoted || verified -> PerformanceTier.MID
+            benchmark != null && benchmark != PerformanceTier.HIGH -> benchmark
+            benchmark == PerformanceTier.HIGH || hardwareCanProbe60 -> PerformanceTier.MID
+            sample.hasHardware1080pAvc && score >= 65 -> PerformanceTier.MID
+            else -> PerformanceTier.LOW
         }
         val source = when {
             manualOverride != null -> ClassificationSource.MANUAL_OVERRIDE
             memoryLimited -> ClassificationSource.RAM_FLOOR_CAP
-            benchmark == null -> ClassificationSource.CONSERVATIVE_DEFAULT
-            demoted || tier == PerformanceTier.HIGH -> ClassificationSource.RUNTIME_CALIBRATED
-            else -> ClassificationSource.DECODE_BENCHMARK
+            demoted || verified -> ClassificationSource.RUNTIME_CALIBRATED
+            benchmark != null -> ClassificationSource.DECODE_BENCHMARK
+            tier != PerformanceTier.LOW -> ClassificationSource.HARDWARE_ESTIMATE
+            else -> ClassificationSource.CONSERVATIVE_DEFAULT
         }
         val reason = when {
             manualOverride != null -> "用户手动指定画质档位"
             memoryLimited -> "内存低于 2GiB，使用保守档"
-            benchmark == null -> "等待解码基准"
             demoted -> "投屏实测过载，保护上限 30fps"
-            tier == PerformanceTier.HIGH -> "解码基准与 60fps 上屏全链实测达标"
+            verified -> "采用历史 60fps 上屏实测校准"
+            benchmark == null && tier != PerformanceTier.LOW -> "尚无可用基准，按硬解能力与评分估档"
+            benchmark == null -> "尚无可用基准，硬件能力不足以提升档位"
             canProbe60 -> "解码基准达到 1080p60，使用中档试跑"
             else -> "采用解码基准档位"
         }

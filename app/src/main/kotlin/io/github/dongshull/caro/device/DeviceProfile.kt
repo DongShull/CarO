@@ -22,6 +22,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -130,7 +133,10 @@ internal object DeviceProfile {
         val max1080pFps: Int,
     )
 
-    private const val BENCHMARK_CACHE_KEY = "decode_benchmark_v1"
+    private const val BENCHMARK_CACHE_KEY = "decode_benchmark_v2"
+    private const val BENCHMARK_CACHE_TIME = "decode_benchmark_v2_at"
+    private val benchmarkWorkerActive = AtomicBoolean(false)
+    private val benchmarkRetryAfter = java.util.concurrent.atomic.AtomicLong(0L)
     private val benchmarkRunning = MutableStateFlow(false)
     val isBenchmarkRunning: StateFlow<Boolean> = benchmarkRunning.asStateFlow()
 
@@ -215,16 +221,49 @@ internal object DeviceProfile {
             return
         }
         if (!force && _snapshot.value.sample.benchmarkTier != null) return
+        if (!force && SystemClock.elapsedRealtime() < benchmarkRetryAfter.get()) return
+        if (benchmarkWorkerActive.get()) {
+            if (force) Log.w(TAG, "上一轮基准的系统解码器仍未释放")
+            return
+        }
         if (!benchmarkRunning.compareAndSet(false, true)) return
         val app = context.applicationContext ?: context
         Thread({
             try {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                 val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                val cachedKey = prefs.getString(BENCHMARK_CACHE_KEY, null)
-                val cached = PerformanceTier.entries.firstOrNull { cachedKey == "${Build.FINGERPRINT}:${it.name}" }
-                val tier = if (!force && cached != null) cached else DecodeBenchmark.run(app).also {
-                    prefs.edit().putString(BENCHMARK_CACHE_KEY, "${Build.FINGERPRINT}:${it.name}").apply()
+                val cached = cachedBenchmarkTier(
+                    prefs.getString(BENCHMARK_CACHE_KEY, null), Build.FINGERPRINT,
+                    prefs.getLong(BENCHMARK_CACHE_TIME, 0L), System.currentTimeMillis(),
+                )
+                val tier = if (!force && cached != null) cached else {
+                    val task = FutureTask { DecodeBenchmark.run(app) }
+                    benchmarkWorkerActive.set(true)
+                    Thread({
+                        try {
+                            task.run()
+                        } finally {
+                            benchmarkWorkerActive.set(false)
+                        }
+                    }, "CarO-DecodeMeasurement").apply { isDaemon = true }.start()
+                    try {
+                        task.get(15, TimeUnit.SECONDS)
+                    } catch (e: TimeoutException) {
+                        task.cancel(true)
+                        Log.w(TAG, "视频解码基准超过 15 秒，沿用校准或硬件估档")
+                        null
+                    }
+                }
+                if (tier == null) {
+                    benchmarkRetryAfter.set(SystemClock.elapsedRealtime() + 60_000L)
+                    Log.w(TAG, "视频解码基准无结果，沿用当前校准或硬件估档")
+                    return@Thread
+                }
+                if (tier == PerformanceTier.LOW) {
+                    prefs.edit().remove(BENCHMARK_CACHE_KEY).remove(BENCHMARK_CACHE_TIME).apply()
+                } else if (force || cached == null) {
+                    prefs.edit().putString(BENCHMARK_CACHE_KEY, "${Build.FINGERPRINT}:${tier.name}")
+                        .putLong(BENCHMARK_CACHE_TIME, System.currentTimeMillis()).apply()
                 }
                 synchronized(this) {
                     val current = _snapshot.value
@@ -238,11 +277,17 @@ internal object DeviceProfile {
                 Log.i(TAG, "视频解码基准档位：${tier.label}")
                 notifyDynamicListeners()
             } catch (e: Exception) {
-                Log.w(TAG, "视频解码基准未完成", e)
+                benchmarkRetryAfter.set(SystemClock.elapsedRealtime() + 60_000L)
+                Log.w(TAG, "视频解码基准未完成，沿用当前校准或硬件估档", e)
             } finally {
                 benchmarkRunning.value = false
             }
         }, "CarO-DecodeBenchmark").apply { isDaemon = true }.start()
+    }
+
+    internal fun cachedBenchmarkTier(key: String?, fingerprint: String, savedAt: Long, now: Long): PerformanceTier? {
+        if (savedAt <= 0L || now - savedAt !in 0L..DeviceProfilePolicy.CACHE_TTL_MS) return null
+        return PerformanceTier.entries.firstOrNull { it != PerformanceTier.LOW && key == "$fingerprint:${it.name}" }
     }
 
     /**

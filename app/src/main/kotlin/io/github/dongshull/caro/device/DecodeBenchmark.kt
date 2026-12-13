@@ -28,11 +28,11 @@ internal object DecodeBenchmark {
         Sample(PerformanceTier.LOW, "low", 60, 30),
     )
 
-    fun run(context: Context): PerformanceTier {
+    fun run(context: Context): PerformanceTier? {
         val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { !it.isEncoder && it.isHardwareDecoder() && !it.name.contains(".secure", ignoreCase = true) }
         // HiCar 播放只用 AVC；HEVC 弱不代表 HiCar 档位应被压。CarPlay 扩展另有自己的解码路径。
-        return measureTier(context, decoders, "video/avc", "avc") ?: PerformanceTier.LOW
+        return measureTier(context, decoders, "video/avc", "avc")
     }
 
     private fun measureTier(
@@ -44,8 +44,10 @@ internal object DecodeBenchmark {
         val matching = decoders.filter { info -> info.supportedTypes.any { it.equals(mime, ignoreCase = true) } }
         if (matching.isEmpty()) return null
         for (sample in candidates) {
+            if (Thread.currentThread().isInterrupted) return null
             val bytes = context.assets.open("decode-benchmark/${sample.name}-$suffix.mp4").use { it.readBytes() }
             for (info in matching) {
+                if (Thread.currentThread().isInterrupted) return null
                 val passed = try {
                     measure(bytes, info.name, sample)
                 } catch (e: MediaCodec.CodecException) {
@@ -61,7 +63,7 @@ internal object DecodeBenchmark {
                 if (passed) return sample.tier
             }
         }
-        return PerformanceTier.LOW
+        return null
     }
 
     private fun measure(bytes: ByteArray, name: String, sample: Sample): Boolean {
@@ -108,7 +110,7 @@ internal object DecodeBenchmark {
         var outputCount = 0
         var eosSent = false
         var eosReceived = false
-        while (!eosReceived && SystemClock.elapsedRealtime() < deadline) {
+        while (!eosReceived && !Thread.currentThread().isInterrupted && SystemClock.elapsedRealtime() < deadline) {
             val ptsUs = extractor.sampleTime
             if (!eosSent && (ptsUs < 0 || System.nanoTime() - startedNs >= ptsUs * 1000L)) {
                 val index = codec.dequeueInputBuffer(0)

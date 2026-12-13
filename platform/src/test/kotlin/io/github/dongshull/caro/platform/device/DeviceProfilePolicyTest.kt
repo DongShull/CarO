@@ -38,6 +38,25 @@ class DeviceProfilePolicyTest {
     }
 
     @Test
+    fun missingBenchmarkUsesHardwareAndPreservesPresentationCalibration() {
+        val sample = DeviceProfilePolicy.HardwareSample(
+            cpuCores = 8, maxCpuFreqKhz = 1_900_000L,
+            totalMemBytes = 6 * DeviceProfilePolicy.ONE_GIB_BYTES,
+            gpuRenderer = "Adreno (TM) 610", hardware1080pMaxFps = 120,
+        )
+        val estimated = DeviceProfilePolicy.classify(sample)
+        assertEquals(PerformanceTier.MID, estimated.tier)
+        assertTrue(estimated.allow60Fps)
+        assertFalse(estimated.disableHeavyGpuEffects)
+
+        val calibrated = sample.copy(runtimeCalibration = DeviceProfilePolicy.RuntimeCalibration.VERIFIED_60FPS)
+        assertEquals(PerformanceTier.HIGH, DeviceProfilePolicy.classify(calibrated).tier)
+        assertEquals(PerformanceTier.HIGH, DeviceProfilePolicy.classify(
+            calibrated.copy(benchmarkTier = PerformanceTier.LOW),
+        ).tier)
+    }
+
+    @Test
     fun manualOverrideTakesHighestPriorityAndSocNamesFormatInChinese() {
         val lowSample = DeviceProfilePolicy.HardwareSample(
             hardware = "rk3228",
