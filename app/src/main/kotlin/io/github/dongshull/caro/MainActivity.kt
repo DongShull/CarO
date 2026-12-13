@@ -305,6 +305,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        clearAuthorizationTimeout()
         if (isFinishing) {
             (application as? CaroApp)?.restoreBydYieldOnExit("主界面关闭")
         }
@@ -902,11 +903,6 @@ class MainActivity : ComponentActivity() {
             StartKind.START, StartKind.BOOT -> controller.start(userInitiated = kind == StartKind.START)
             StartKind.USB_ATTACHED, StartKind.PLUGGED -> controller.onUsbAttached()
         }
-    }
-
-    override fun onDestroy() {
-        clearAuthorizationTimeout()
-        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
