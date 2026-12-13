@@ -84,7 +84,7 @@ private object ThemeTokens {
     val DarkSwitchOff = Color(0xFF2C3247)
     val DarkOutline = Color(0xFF6E7690)
     val DarkFaint = Color(0xFF7E87A0)
-    val DarkMuted = Color(0xFF6E7690)
+    val DarkMuted = Color(0xFF929DB8)
     val DarkText2 = Color(0xFFA7AEC2)
     val DarkText = Color(0xFFF2F4FA)
     val DarkHighlightText = Color(0xFFF6F8FF)
@@ -103,7 +103,7 @@ private object ThemeTokens {
     val LightSwitchOff = Color(0xFFCBD2E2)
     val LightFaint = Color(0xFF5C6473)
     val LightOutline = Color(0xFF828CA6)
-    val LightMuted = Color(0xFF828CA6)
+    val LightMuted = Color(0xFF535D75)
     val LightText2 = Color(0xFF4C5570)
     val LightText = Color(0xFF12172A)
     val LightPrimaryContainer = Color(0xFFE3EAFF)
@@ -210,7 +210,7 @@ internal object Palette {
     /** 比正文淡一档、仍清晰可读的说明文字。 */
     val Text2 get() = pick(ThemeTokens.DarkText2, ThemeTokens.LightText2)
 
-    /** 次要文字：摘要、提示、页脚（满足 WCAG AA ≥4.5:1 车机日间可读对比度）。 */
+    /** 次要文字：摘要、提示、页脚。 */
     val Muted get() = pick(ThemeTokens.DarkMuted, ThemeTokens.LightMuted)
 
     /** 更轻一级的辅助字色（统计项标签、未亮起的桥塔与站标）。 */
