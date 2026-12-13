@@ -56,10 +56,6 @@ internal data class DeviceProfileSnapshot(
     val enableUiAnimations: Boolean
         get() = effectiveParams.enableUiAnimations && !disableHeavyGpuEffects && !memoryPressureTrimmed
 
-    /** 视觉微特效（如按压微缩弹簧、边缘光泽）开关：LOW 档或低端 GPU 下关闭。 */
-    val enableUiEffects: Boolean
-        get() = effectiveParams.enableUiEffects && !disableHeavyGpuEffects
-
     /** 车主易读的芯片中文名（例如 `高通骁龙 662 / SM6115（trinket）`）。 */
     val socDisplayName: String
         get() = DeviceProfilePolicy.formatSocDisplayName(
