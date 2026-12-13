@@ -167,15 +167,21 @@ class CaroApp : Application() {
 
     /** 只有确实已创建或磁盘上留有待恢复记号时才触发恢复，避免无谓创建两条 ADB 后台线程。 */
     internal fun recoverAdbSwitchesIfNeeded(why: String) {
-        if (scanPauseLazy.isInitialized() || io.github.dongshull.caro.wifi.ScanPausePreferences(this).pending) {
-            scanPause.recover(why)
-        }
-        if (carHotspotAutoLazy.isInitialized() || io.github.dongshull.caro.wifi.CarHotspotAutoPreferences(this).pending) {
-            carHotspotAuto.recover(why)
-        }
-        if (bydAppYieldLazy.isInitialized() || BydAppYieldController.hasPendingRestore(this)) {
-            bydAppYield.recoverOnStartup(why)
-        }
+        runCatching {
+            if (scanPauseLazy.isInitialized() || io.github.dongshull.caro.wifi.ScanPausePreferences(this).pending) {
+                scanPause.recover(why)
+            }
+        }.onFailure { Log.w(TAG, "Wi-Fi 扫描状态恢复失败：${it.message}") }
+        runCatching {
+            if (carHotspotAutoLazy.isInitialized() || io.github.dongshull.caro.wifi.CarHotspotAutoPreferences(this).pending) {
+                carHotspotAuto.recover(why)
+            }
+        }.onFailure { Log.w(TAG, "热点状态恢复失败：${it.message}") }
+        runCatching {
+            if (bydAppYieldLazy.isInitialized() || BydAppYieldController.hasPendingRestore(this)) {
+                bydAppYield.recoverOnStartup(why)
+            }
+        }.onFailure { Log.w(TAG, "车机应用状态恢复失败：${it.message}") }
         // 同时触发可拔插扩展协议（如 CarPlay）的启动恢复（如上次崩溃残留的 Wi-Fi 扫描暂停租约）。
         runCatching { projectionRegistry.recoverExtensionsOnStartup() }
             .onFailure { Log.w(TAG, "扩展协议启动恢复失败：${it.message}") }
@@ -222,7 +228,7 @@ class CaroApp : Application() {
                 IntentFilter(BYD_HANGUP_ACTION),
                 ContextCompat.RECEIVER_EXPORTED,
             )
-        }
+        }.onFailure { Log.w(TAG, "注册方向盘按键广播失败：${it.message}") }
         // 进程级监听屏幕亮起：车机熄屏唤醒后第一时间加急运行一次权限看门狗自愈（不新增独立进程）。
         runCatching {
             ContextCompat.registerReceiver(
@@ -231,7 +237,7 @@ class CaroApp : Application() {
                 IntentFilter(Intent.ACTION_SCREEN_ON),
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
-        }
+        }.onFailure { Log.w(TAG, "注册亮屏广播失败：${it.message}") }
         // 解码基准挪到冷启动 2 分钟后且避开投屏，避免和首帧/投屏解码抢硬解资源。
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             if (!io.github.dongshull.caro.device.DeviceProfile.telemetry.value.active) {
