@@ -360,11 +360,18 @@ internal class AudioOutput(
         var lastActiveAt = bornAt
         lateinit var player: AudioPlayer
         var packets = 0L
+        var reportedDroppedMillis = 0L
+        var reportedUnderruns = 0
         private var sounding = false
         private var finished = false
 
         override fun onAudioPlayerEvent(event: AudioPlayer.Event) {
-            Log.i(TAG, "[$attemptId] ${label()}播放器：$event")
+            val message = "[$attemptId] ${label()}播放器：$event"
+            when (event) {
+                is AudioPlayer.Event.Starved -> Log.w(TAG, "$message（触发阈值：播放缓冲放空）")
+                is AudioPlayer.Event.Failed -> Log.w(TAG, message)
+                else -> Log.i(TAG, message)
+            }
             when (event) {
                 is AudioPlayer.Event.Started, is AudioPlayer.Event.Resumed -> sound(true)
                 is AudioPlayer.Event.Starved -> sound(false)
@@ -733,6 +740,15 @@ internal class AudioOutput(
         stream.packets++
         if (stream.packets % (if (stream.usage == AudioUsage.CALL) 100L else STATS_EVERY) == 0L) {
             val underruns = target.trackUnderruns?.let { "，音轨欠载 $it 次" } ?: ""
+            val newlyDropped = target.droppedMillis - stream.reportedDroppedMillis
+            val currentUnderruns = target.trackUnderruns
+            val newUnderruns = (currentUnderruns ?: stream.reportedUnderruns) - stream.reportedUnderruns
+            if (newlyDropped >= 40 || newUnderruns > 0) {
+                Log.w(TAG, "[$attemptId] ${stream.label()}音频健康：新增丢弃 ${newlyDropped.coerceAtLeast(0)}ms" +
+                    "（阈值 40ms），音轨新增欠载 ${newUnderruns.coerceAtLeast(0)} 次（阈值 1 次）")
+            }
+            if (newlyDropped >= 40 || newlyDropped < 0) stream.reportedDroppedMillis = target.droppedMillis
+            if (currentUnderruns != null) stream.reportedUnderruns = currentUnderruns
             val dup = if (supersededPackets > 0) "，控制连接重复丢 $supersededPackets 包" else ""
             val speed = if (target.catchUpRate > 1.0) "，快放 ${"%.2f".format(target.catchUpRate)}x" else ""
             if (stream.usage == AudioUsage.MEDIA) {

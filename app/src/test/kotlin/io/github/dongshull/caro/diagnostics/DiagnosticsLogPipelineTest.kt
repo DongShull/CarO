@@ -8,6 +8,15 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DiagnosticsLogPipelineTest {
+    @kotlin.test.Test
+    fun periodicAudioStatsDoNotRepeatOldAnomalies() {
+        val stats = "[12] 通话已送进播放器 500 包（静音 0）；延迟 54ms；突发超限丢 40ms，放空 2 次，音轨欠载 3 次"
+        kotlin.test.assertEquals(DiagnosticsLogPipeline.AnomalyLevel.NONE,
+            DiagnosticsLogPipeline.detectAnomaly('I', stats, stats))
+        kotlin.test.assertEquals(DiagnosticsLogPipeline.AnomalyLevel.WARN,
+            DiagnosticsLogPipeline.detectAnomaly('W', stats, stats))
+    }
+
 
     private val carPlayProfile = ProjectionLogProfile(
         channelId = "carplay",
