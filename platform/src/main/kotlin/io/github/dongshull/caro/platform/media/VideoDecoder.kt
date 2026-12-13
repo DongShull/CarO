@@ -245,15 +245,7 @@ class VideoDecoder @JvmOverloads constructor(
     /** 视图 Surface 每换一次加一：排着的重放据此判断还算不算数。 */
     private var surfaceGeneration = 0
     private var recoveringSurface = false
-    private val recoverSurface = Runnable {
-        lock.withLock {
-            if (!closed && recoveringSurface && viewSurface?.isValid == true) {
-                recoveringSurface = false
-                waitNotified = false
-                requireSyncLocked(ResyncReason.SURFACE_LOST)
-            }
-        }
-    }
+    private var surfaceRecoveryTask: Runnable? = null
     private var placeholder: ImageReader? = null
     private var waitNotified = false
     private var maxInputSize = 0
@@ -409,10 +401,7 @@ class VideoDecoder @JvmOverloads constructor(
             clearPlayoutLocked()
             viewSurface = target
             surfaceGeneration++
-            handler.removeCallbacks(recoverSurface)
-            if (recoveringSurface && target != null) {
-                handler.postDelayed(recoverSurface, DecoderTiming.SURFACE_SETTLE_MS)
-            }
+            scheduleSurfaceRecoveryLocked()
             // 排在下面的重放前面：重放出来的最后一帧按新 Surface 重新起拍。
             handler.post(pacerReset)
             if (target == null && previous != null) {
@@ -473,8 +462,27 @@ class VideoDecoder @JvmOverloads constructor(
         // SurfaceHolder 销毁后不能继续使用旧 Surface。合并后续变化，只在新视图稳定后请求关键帧。
         teardownLocked(null)
         recoveringSurface = true
-        handler.removeCallbacks(recoverSurface)
-        if (viewSurface?.isValid == true) handler.postDelayed(recoverSurface, DecoderTiming.SURFACE_SETTLE_MS)
+        scheduleSurfaceRecoveryLocked()
+    }
+
+    private fun scheduleSurfaceRecoveryLocked() {
+        surfaceRecoveryTask?.let(handler::removeCallbacks)
+        surfaceRecoveryTask = null
+        if (!recoveringSurface || viewSurface?.isValid != true) return
+        val generation = surfaceGeneration
+        val task = Runnable {
+            lock.withLock {
+                if (closed || !recoveringSurface ||
+                    !DecoderTiming.canRecoverSurface(generation, surfaceGeneration, viewSurface?.isValid == true)
+                ) return@withLock
+                surfaceRecoveryTask = null
+                recoveringSurface = false
+                waitNotified = false
+                requireSyncLocked(ResyncReason.SURFACE_LOST)
+            }
+        }
+        surfaceRecoveryTask = task
+        handler.postDelayed(task, DecoderTiming.SURFACE_SETTLE_MS)
     }
 
     private data class BufferedUnit(val data: ByteArray, val ptsUs: Long, val dueMs: Long)

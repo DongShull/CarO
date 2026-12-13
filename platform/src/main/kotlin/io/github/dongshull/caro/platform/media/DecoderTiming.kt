@@ -8,6 +8,9 @@ internal object DecoderTiming {
     /** 切到新 Surface 前这么久（毫秒）之内手机还发过帧，就先等 [REPLAY_GRACE_MS]，等来新画面就不用重放。 */
     const val SURFACE_SETTLE_MS = 150L
 
+    fun canRecoverSurface(scheduledGeneration: Int, currentGeneration: Int, surfaceValid: Boolean): Boolean =
+        surfaceValid && scheduledGeneration == currentGeneration
+
     const val ACTIVE_WINDOW_MS = 500L
     const val REPLAY_GRACE_MS = 100L
 

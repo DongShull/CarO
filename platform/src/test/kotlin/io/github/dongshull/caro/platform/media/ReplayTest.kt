@@ -9,6 +9,13 @@ import kotlin.test.assertTrue
 class ReplayTest {
 
     @Test
+    fun recoveringSurfaceIgnoresStaleCallbacksAndWaitsForAValidSurface() {
+        assertFalse(DecoderTiming.canRecoverSurface(7, 8, surfaceValid = true))
+        assertFalse(DecoderTiming.canRecoverSurface(8, 8, surfaceValid = false))
+        assertTrue(DecoderTiming.canRecoverSurface(9, 9, surfaceValid = true))
+    }
+
+    @Test
     fun trackerRecognizesReplayFramesAndTheLastOne() {
         val tracker = ReplayTracker()
         assertEquals(ReplayTracker.FRESH, tracker.classify(100), "没有重放时都是普通帧")
