@@ -356,7 +356,7 @@ internal fun UnifiedProtocolModeSetting(
  */
 @Composable
 internal fun UnifiedWifiBandSetting(settings: AppSettings) {
-    var band by remember(settings) { mutableIntStateOf(settings.projectionWifiBand) }
+    val band = observePreference(settings.preferenceStore) { settings.projectionWifiBand }
     val selectedIdx = when (band) {
         io.github.dongshull.caro.projection.api.ProjectionWifiBand.BAND_2_4_GHZ -> 1
         io.github.dongshull.caro.projection.api.ProjectionWifiBand.BAND_5_GHZ -> 2
@@ -388,7 +388,7 @@ internal fun UnifiedWifiBandSetting(settings: AppSettings) {
             2 -> io.github.dongshull.caro.projection.api.ProjectionWifiBand.BAND_5_GHZ
             else -> io.github.dongshull.caro.projection.api.ProjectionWifiBand.AUTO
         }
-        band = next
+
         settings.projectionWifiBand = next
     }
 }
