@@ -56,7 +56,7 @@ internal enum class DockTileLayout {
     GRID_2X2,
 }
 
-/** 按屏幕分档与可用宽度推导底部快捷磁贴排列（供 JVM 单测验证）。 */
+/** 按屏幕分档与 Dock 实际可用宽度推导底部快捷磁贴排列。 */
 internal fun resolveDockTileLayout(scale: UiScale, availableWidthDp: Float): DockTileLayout = when (scale.tier) {
     ScreenTier.STANDARD, ScreenTier.LARGE_TABLET ->
         if (availableWidthDp >= 900f) DockTileLayout.ROW_4 else DockTileLayout.GRID_2X2
@@ -90,7 +90,8 @@ internal fun CockpitControlDock(
             null -> R.string.settings_perf_tier_opt_auto
         },
     )
-    val gap = LocalUiScale.current.dp(10f, minDp = 6f, maxDp = 16f)
+    val scale = LocalUiScale.current
+    val gap = scale.dp(10f, minDp = 6f, maxDp = 16f)
     val reconnect: @Composable (Modifier) -> Unit = { tile ->
         DockSwitch(
             Glyphs.AutoLink, Palette.TileBlue, stringResource(R.string.home_reconnect),
@@ -130,9 +131,15 @@ internal fun CockpitControlDock(
     }
 
     BoxWithConstraints(modifier) {
-        val useTwoColumns = maxWidth >= 326.dp
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
-            if (useTwoColumns) {
+            if (resolveDockTileLayout(scale, maxWidth.value) == DockTileLayout.ROW_4) {
+                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    reconnect(Modifier.weight(1f))
+                    audio(Modifier.weight(1f))
+                    quality(Modifier.weight(1f))
+                    boot(Modifier.weight(1f))
+                }
+            } else if (maxWidth >= 326.dp) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                     reconnect(Modifier.weight(1f))
                     audio(Modifier.weight(1f))
