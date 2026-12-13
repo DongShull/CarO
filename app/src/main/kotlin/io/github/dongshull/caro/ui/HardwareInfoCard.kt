@@ -164,7 +164,7 @@ internal fun HardwareInfoCard(
             }
             Text(stringResource(R.string.hw_caro_title), color = Palette.Text, style = UiType.rowTitle(scale.compact))
         }
-        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(scale.dp(20f, minDp = 12f, maxDp = 30f))) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(scale.dp(20f, minDp = 12f, maxDp = 30f))) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(scale.dp(2f, minDp = 1f, maxDp = 4f))) {
                 HardwareGroup(left, scale)
                 HardwareGroup(left2, scale)
