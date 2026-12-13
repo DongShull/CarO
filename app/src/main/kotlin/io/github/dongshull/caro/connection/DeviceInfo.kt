@@ -13,6 +13,9 @@ internal object DeviceInfo {
     /** 各调用入口共用同一份探测和进程缓存。可能涉及文件或本机 ADB，须在后台调用。 */
     fun systemBluetoothAddress(context: Context): String? = HostBluetoothAddress.read(context)
 
+    /** 各调用入口共用同一份 WiFi MAC 多路探测与进程缓存。可能涉及文件或本机 ADB，须在后台调用。 */
+    fun systemWifiMac(context: Context): String? = HostWifiMac.read(context)
+
     /** 默认屏幕（车机主屏）的实际像素、DPI 和按刷新率算出的帧率。 */
     fun screen(context: Context): ScreenSpec {
         val display = (context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)?.getDisplay(Display.DEFAULT_DISPLAY)

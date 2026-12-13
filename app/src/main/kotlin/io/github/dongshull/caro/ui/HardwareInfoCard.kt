@@ -364,9 +364,7 @@ private fun readHost(context: Context, video: VideoStats?, session: Pair<Int?, I
         wifi5G = runCatching { wifi?.is5GHzBandSupported }.getOrNull(),
         wifiFrequency = info?.frequency?.takeIf { it > 0 },
         ip = ip,
-        wifiMac = runCatching { info?.macAddress }.getOrNull()?.takeUnless {
-            it.isBlank() || it.equals("02:00:00:00:00:00", true) || it.equals("00:00:00:00:00:00", true)
-        },
+        wifiMac = runCatching { DeviceInfo.systemWifiMac(context) }.getOrNull(),
         bluetoothOn = runCatching { bluetooth?.isEnabled }.getOrNull(),
         bluetoothName = bluetoothName,
         bluetoothMac = runCatching { DeviceInfo.systemBluetoothAddress(context) }.getOrNull(),
