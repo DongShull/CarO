@@ -80,6 +80,8 @@ import java.util.concurrent.atomic.AtomicReference
 internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
     private val appContext = context.applicationContext
     private val prefs = CarPlayPreferences(appContext)
+
+    override val forwardsVehicleLocation: Boolean get() = prefs.gpsForwarding
     private val lock = Any()
     private val listeners = LinkedHashSet<(ProjectionBackendState) -> Unit>()
     private val teardownWorker = Executors.newSingleThreadExecutor { r ->
@@ -723,7 +725,7 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
                 appContext,
                 Manifest.permission.ACCESS_FINE_LOCATION,
             ) == PackageManager.PERMISSION_GRANTED
-            val enableGps = prefs.gpsForwarding && gpsPermGranted
+            val enableGps = forwardsVehicleLocation && gpsPermGranted
             val locationProvider = if (enableGps) {
                 runCatching { AndroidCarPlayLocationProvider(appContext) }.getOrNull()
             } else {

@@ -74,7 +74,7 @@ class ExtensionSessionService : Service() {
         val app = application as? CaroApp
         val active = app?.projectionRegistryIfCreated?.extensions?.value?.firstOrNull { it.state.isActive }
         val (title, text) = formatContent(active)
-        if (!enterForeground(title, text)) return START_NOT_STICKY
+        if (!enterForeground(title, text, active?.protocol?.id)) return START_NOT_STICKY
         if (active == null) leave()
         return START_NOT_STICKY
     }
@@ -127,9 +127,9 @@ class ExtensionSessionService : Service() {
         }
     }
 
-    private fun enterForeground(title: String, text: String): Boolean {
+    private fun enterForeground(title: String, text: String, protocolId: String?): Boolean {
         val notification = buildNotification(title, text)
-        val fullType = foregroundType()
+        val fullType = foregroundType(protocolId)
         return try {
             try {
                 ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fullType)
@@ -172,15 +172,21 @@ class ExtensionSessionService : Service() {
         }
     }
 
-    private fun foregroundType(): Int {
+    private fun foregroundType(protocolId: String?): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
         var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+        if (protocolId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            io.github.dongshull.caro.settings.AudioPreferences(this).micEnabled &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         ) {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+        val needsLocation = protocolId?.let {
+            (application as? CaroApp)?.projectionRegistryIfCreated?.backend(it)?.forwardsVehicleLocation
+        } == true
+        if (needsLocation && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         }
         return types

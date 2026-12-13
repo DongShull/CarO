@@ -53,6 +53,9 @@ interface ProjectionBackend {
      */
     fun requiredPermissions(): List<String> = emptyList()
 
+    /** 当前设置下会在投屏期间转发车机的位置。 */
+    val forwardsVehicleLocation: Boolean get() = false
+
     /**
      * 启动前需要宿主弹窗确认的系统授权意图（例如有线模式 `VpnService.prepare(context)` 返回的 `Intent`）。
      * 返回 null 表示无需额外授权，可直接启动。
