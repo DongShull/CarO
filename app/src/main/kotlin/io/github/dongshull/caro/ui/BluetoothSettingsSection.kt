@@ -47,6 +47,7 @@ import io.github.dongshull.caro.wifi.AdbSwitchResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.dongshull.caro.platform.log.Log
 
 /**
  * 「连接方式」组里的车机蓝牙地址：一行「车机蓝牙地址 [当前地址 ›]」，说明里写来源；点它在下面展开手动填写（保存、清除）。
@@ -114,8 +115,8 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
         val moveOutDown = {
             keyboardController?.hide()
             val moved = when {
-                canSave -> runCatching { saveFocus.requestFocus(); true }.onFailure { android.util.Log.w("CarO-Focus", "方向键焦点移动失败", it) }.getOrDefault(false)
-                canClear -> runCatching { clearFocus.requestFocus(); true }.onFailure { android.util.Log.w("CarO-Focus", "方向键焦点移动失败", it) }.getOrDefault(false)
+                canSave -> runCatching { saveFocus.requestFocus(); true }.onFailure { Log.w("CarO-Focus", "方向键焦点移动失败", it) }.getOrDefault(false)
+                canClear -> runCatching { clearFocus.requestFocus(); true }.onFailure { Log.w("CarO-Focus", "方向键焦点移动失败", it) }.getOrDefault(false)
                 else -> false
             }
             if (!moved) focusManager.moveFocus(FocusDirection.Down)
@@ -244,7 +245,7 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
 
                     manualText = normalized ?: ""
                     feedback = savedMessage?.let { it to true }
-                    runCatching { clearFocus.requestFocus() }.onFailure { android.util.Log.w("CarO-Focus", "方向键焦点移动失败", it) }
+                    runCatching { clearFocus.requestFocus() }.onFailure { Log.w("CarO-Focus", "方向键焦点移动失败", it) }
                 },
                 modifier = Modifier
                     .focusRequester(saveFocus)
@@ -262,7 +263,7 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
 
                     manualText = ""
                     feedback = clearedMessage to false
-                    runCatching { fieldFocus.requestFocus() }.onFailure { android.util.Log.w("CarO-Focus", "方向键焦点移动失败", it) }
+                    runCatching { fieldFocus.requestFocus() }.onFailure { Log.w("CarO-Focus", "方向键焦点移动失败", it) }
                 },
                 modifier = Modifier
                     .focusRequester(clearFocus)

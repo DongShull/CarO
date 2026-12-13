@@ -29,6 +29,7 @@ import io.github.dongshull.caro.settings.MediaKeyPreferences
 import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.update.AppUpdater
 import kotlinx.coroutines.delay
+import io.github.dongshull.caro.platform.log.Log
 
 @Composable
 internal fun AccessibilityRebootGuide(isSessionActive: Boolean) {
@@ -87,7 +88,7 @@ private fun AccessibilityRebootGuideDialog(
                     } else {
                         pi.send()
                     }
-                }.onFailure { android.util.Log.w("AccessibilityGuide", "无法返回 CarO", it) }
+                }.onFailure { Log.w("AccessibilityGuide", "无法返回 CarO", it) }
             }
             onDismiss()
         }

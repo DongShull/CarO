@@ -38,6 +38,7 @@ import io.github.dongshull.caro.wireless.WirelessPhase
 import io.github.dongshull.caro.wireless.WirelessRecoveryStatus
 import io.github.dongshull.caro.wireless.WirelessStep
 import io.github.dongshull.caro.wireless.WirelessUiState
+import io.github.dongshull.caro.platform.log.Log
 
 /**
  * 首页主控卡片：以 0.3.40「车机 × 手机互联」八态主视觉（[LinkTotem] / [LinkHero]）为唯一渲染层，
@@ -141,7 +142,7 @@ private fun ColumnScope.IdlePrimaryContent(
     val view = LocalView.current
     LaunchedEffect(wiredOnly, plugged, identityLoaded) {
         if (!view.isInTouchMode) {
-            runCatching { primaryFocus.requestFocus() }.onFailure { android.util.Log.w("CarO-Focus", "方向键焦点移动失败", it) }
+            runCatching { primaryFocus.requestFocus() }.onFailure { Log.w("CarO-Focus", "方向键焦点移动失败", it) }
         }
     }
 
@@ -395,7 +396,7 @@ private fun ColumnScope.ExtensionPrimaryContent(
         val view = LocalView.current
         LaunchedEffect(protocolId, snapshot.credentialsReady) {
             if (!view.isInTouchMode) {
-                runCatching { primaryFocus.requestFocus() }.onFailure { android.util.Log.w("CarO-Focus", "方向键焦点移动失败", it) }
+                runCatching { primaryFocus.requestFocus() }.onFailure { Log.w("CarO-Focus", "方向键焦点移动失败", it) }
             }
         }
         val ctx = LocalContext.current

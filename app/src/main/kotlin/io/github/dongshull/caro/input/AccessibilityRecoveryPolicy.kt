@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import io.github.dongshull.caro.platform.log.Log
 
 /**
  * 车机整机重启后无障碍授权丢失的自动检测与防打扰策略（改进 4，纯 JVM 逻辑）：
@@ -55,7 +56,7 @@ internal object AccessibilityRecoveryStore {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             val bootCount = runCatching {
                 Settings.Global.getInt(context.applicationContext.contentResolver, Settings.Global.BOOT_COUNT, -1)
-            }.onFailure { android.util.Log.w("AccessibilityGuide", "无法读取开机计数", it) }.getOrDefault(-1)
+            }.onFailure { Log.w("AccessibilityGuide", "无法读取开机计数", it) }.getOrDefault(-1)
             if (bootCount >= 0) return bootCount.toLong()
         }
         return AccessibilityRecoveryPolicy.bootCycleId(System.currentTimeMillis(), SystemClock.elapsedRealtime())

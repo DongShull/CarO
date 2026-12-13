@@ -53,6 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.Inet4Address
 import java.util.Locale
+import io.github.dongshull.caro.platform.log.Log
 
 private data class HardwareReadings(
     val memory: String? = null,
@@ -88,7 +89,7 @@ internal fun HardwareInfoCard(
                 val next = withContext(Dispatchers.IO) { readHardware(context) }
                 val newlyUnavailable = next.unavailable - value.unavailable
                 if (newlyUnavailable.isNotEmpty()) {
-                    android.util.Log.w("HardwareInfoCard", "无法读取车机指标：${newlyUnavailable.joinToString()}")
+                    Log.w("HardwareInfoCard", "无法读取车机指标：${newlyUnavailable.joinToString()}")
                 }
                 value = next
                 delay(5_000)

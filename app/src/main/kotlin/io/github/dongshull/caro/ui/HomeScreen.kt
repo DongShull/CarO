@@ -57,6 +57,7 @@ import io.github.dongshull.caro.wireless.WirelessNotice
 import io.github.dongshull.caro.wireless.WirelessPhase
 import io.github.dongshull.caro.wireless.WirelessRecoveryStatus
 import io.github.dongshull.caro.wireless.WirelessUiState
+import io.github.dongshull.caro.platform.log.Log
 
 /** 首页上和有线连接有关的操作。 */
 @androidx.compose.runtime.Immutable
@@ -107,11 +108,11 @@ internal fun HomeScreen(
         }
         val registered = runCatching {
             ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
-        }.onFailure { android.util.Log.w("HomeScreen", "无法监听 USB 插拔", it) }.isSuccess
+        }.onFailure { Log.w("HomeScreen", "无法监听 USB 插拔", it) }.isSuccess
         onDispose {
             if (registered) {
                 runCatching { context.unregisterReceiver(receiver) }
-                    .onFailure { android.util.Log.w("HomeScreen", "无法注销 USB 插拔监听", it) }
+                    .onFailure { Log.w("HomeScreen", "无法注销 USB 插拔监听", it) }
             }
         }
     }
@@ -120,7 +121,7 @@ internal fun HomeScreen(
         runCatching {
             val mgr = context.getSystemService(Context.USB_SERVICE) as? UsbManager
             mgr?.deviceList?.values?.any { it.vendorId == APPLE_USB_VID } == true
-        }.onFailure { android.util.Log.w("HomeScreen", "无法查询 iPhone USB 连接", it) }.getOrDefault(false)
+        }.onFailure { Log.w("HomeScreen", "无法查询 iPhone USB 连接", it) }.getOrDefault(false)
     }
     val bootChanges by BootStart.changes.collectAsStateWithLifecycle()
     val bootOn = remember(context, bootChanges) { BootStart.isEnabled(context) }

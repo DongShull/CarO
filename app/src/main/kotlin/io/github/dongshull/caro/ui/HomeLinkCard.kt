@@ -60,6 +60,7 @@ import io.github.dongshull.caro.wireless.WirelessUiState
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import io.github.dongshull.caro.platform.log.Log
 
 // 首页左卡「车机 × 手机互联」主视觉（0.3.40 八态）：
 // 左侧车机屏、右侧手机、中央互联轨道；等待扫码时改为二维码 + 三步引导双栏布局。
@@ -522,7 +523,7 @@ internal fun LinkScanPanel(state: WirelessUiState, qr: String, actions: Wireless
     LaunchedEffect(Unit) {
         if (!view.isInTouchMode) {
             runCatching { stopFocus.requestFocus() }.onFailure {
-                android.util.Log.w("HomeLinkCard", "无法聚焦停止扫码按钮", it)
+                Log.w("HomeLinkCard", "无法聚焦停止扫码按钮", it)
             }
         }
     }
