@@ -227,6 +227,10 @@
     <string name="settings_version_channel_preview">预发布渠道</string>
     <string name="settings_version_channel_stable">正式渠道</string>
     <string name="host_info_title">宿主机信息</string>
+    <string name="host_info_refresh_hint">5 秒刷新</string>
+    <string name="host_info_section_device">设备与系统</string>
+    <string name="host_info_section_performance">性能与投屏</string>
+    <string name="host_info_section_network">网络与蓝牙</string>
     <string name="host_info_model">型号</string>
     <string name="host_info_system">系统</string>
     <string name="host_info_cpu">CPU</string>

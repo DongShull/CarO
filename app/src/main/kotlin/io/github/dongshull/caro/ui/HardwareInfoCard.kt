@@ -12,22 +12,34 @@ import android.os.Environment
 import android.os.StatFs
 import android.hardware.display.DisplayManager
 import android.view.Display
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
@@ -106,44 +118,53 @@ internal fun HardwareInfoCard(
         readings.wifiFrequency?.let { "$it MHz" },
     ).joinToString(" · ").takeIf { it.isNotEmpty() }
     val bluetooth = readings.bluetoothOn?.let { stringResource(if (it) R.string.home_tile_state_on else R.string.home_tile_state_off) }
-    val local = listOf(
-        R.string.host_info_model to model,
-        R.string.host_info_system to "Android ${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}",
-        R.string.host_info_cpu to readings.cpu,
-        R.string.host_info_memory to readings.memory,
-        R.string.host_info_storage to readings.storage,
-        R.string.host_info_screen to readings.screen,
-        R.string.host_info_video to resolution,
+    val device = listOf(
+        HostField(R.string.host_info_model, model, wide = true),
+        HostField(R.string.host_info_system, "Android ${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}"),
+        HostField(R.string.host_info_screen, readings.screen),
     )
-    val live = listOf(
-        R.string.host_info_fps to video?.let { String.format(Locale.ROOT, "%.1f fps", it.inputFps) },
-        R.string.host_info_bitrate to video?.let { String.format(Locale.ROOT, "%.2f Mb/s", it.inputBitrateBps / 1_000_000.0) },
-        R.string.host_info_wifi to wifi,
-        R.string.host_info_ip to readings.ip,
-        R.string.host_info_wifi_mac to readings.wifiMac,
-        R.string.host_info_bluetooth to listOfNotNull(bluetooth, readings.bluetoothName).joinToString(" · ").ifBlank { null },
-        R.string.host_info_bt_mac to readings.bluetoothMac,
+    val performance = listOf(
+        HostField(R.string.host_info_cpu, readings.cpu),
+        HostField(R.string.host_info_memory, readings.memory),
+        HostField(R.string.host_info_storage, readings.storage),
+        HostField(R.string.host_info_video, resolution),
+        HostField(R.string.host_info_fps, video?.let { String.format(Locale.ROOT, "%.1f fps", it.inputFps) }),
+        HostField(R.string.host_info_bitrate, video?.let { String.format(Locale.ROOT, "%.2f Mb/s", it.inputBitrateBps / 1_000_000.0) }),
+    )
+    val network = listOf(
+        HostField(R.string.host_info_wifi, wifi),
+        HostField(R.string.host_info_ip, readings.ip),
+        HostField(R.string.host_info_wifi_mac, readings.wifiMac),
+        HostField(
+            R.string.host_info_bluetooth,
+            listOfNotNull(bluetooth, readings.bluetoothName).joinToString(" · ").ifBlank { null },
+        ),
+        HostField(R.string.host_info_bt_mac, readings.bluetoothMac, wide = true),
     )
 
-    CardBox(modifier.fillMaxWidth(), contentPadding = 10.dp) {
-        Text(stringResource(R.string.host_info_title), style = UiType.rowTitle(LocalCompact.current), color = Palette.Text)
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val twoColumns = maxWidth >= 340.dp
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                if (twoColumns) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        HardwareFields(local, Modifier.weight(1f))
-                        HardwareFields(live, Modifier.weight(1f))
-                    }
-                } else {
-                    HardwareFields(local + live)
+    CardBox(modifier.fillMaxWidth(), contentPadding = 12.dp) {
+        HostInfoHeader()
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp)) {
+            val twoColumns = maxWidth >= 300.dp
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HostInfoSection(stringResource(R.string.host_info_section_device)) {
+                    HostFieldGrid(device, twoColumns)
+                }
+                HostInfoSection(stringResource(R.string.host_info_section_performance)) {
+                    HostFieldGrid(performance, twoColumns)
+                }
+                HostInfoSection(stringResource(R.string.host_info_section_network)) {
+                    HostFieldGrid(network, twoColumns)
                 }
                 readings.bluetoothMacWarning?.let { warning ->
                     Text(
                         text = warning,
                         color = Palette.Warn,
-                        style = UiType.footer(true),
-                        maxLines = 2,
+                        style = UiType.footer(LocalCompact.current).copy(fontSize = 11.5.sp),
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -152,21 +173,92 @@ internal fun HardwareInfoCard(
     }
 }
 
+/** 宿主机信息的一条字段：标签在上、值在下；[wide] 的字段独占整行，避免长值被挤成两行。 */
+private data class HostField(val label: Int, val value: String?, val wide: Boolean = false)
+
 @Composable
-private fun HardwareFields(fields: List<Pair<Int, String?>>, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        fields.forEach { (label, value) ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    stringResource(label), Modifier.weight(0.42f), color = Palette.Muted, style = UiType.footer(true),
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    value ?: "—", Modifier.weight(0.58f), color = Palette.Text, style = UiType.footer(true),
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
+private fun HostInfoHeader() {
+    val compact = LocalCompact.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.host_info_title), style = UiType.rowTitle(compact), color = Palette.Text, maxLines = 1)
+        Spacer(Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(5.dp).clip(CircleShape).background(Palette.Accent))
+            Text(
+                stringResource(R.string.host_info_refresh_hint),
+                style = UiType.footer(compact).copy(fontSize = 11.sp),
+                color = Palette.Muted,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** 分组小节：品牌蓝短竖条 + 小节名，和各字段标签拉开层级。 */
+@Composable
+private fun HostInfoSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val compact = LocalCompact.current
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+                Modifier
+                    .size(3.dp, 11.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Palette.Accent),
+            )
+            Text(
+                title,
+                style = UiType.footer(compact).copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                color = Palette.Text2,
+                maxLines = 1,
+            )
+        }
+        content()
+    }
+}
+
+@Composable
+private fun HostFieldGrid(fields: List<HostField>, twoColumns: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        var index = 0
+        while (index < fields.size) {
+            val field = fields[index]
+            if (!twoColumns || field.wide) {
+                HostFieldValue(field, Modifier.fillMaxWidth())
+                index++
+            } else {
+                val next = fields.getOrNull(index + 1)?.takeIf { !it.wide }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    HostFieldValue(field, Modifier.weight(1f))
+                    if (next != null) HostFieldValue(next, Modifier.weight(1f))
+                }
+                index += if (next != null) 2 else 1
             }
         }
+    }
+}
+
+@Composable
+private fun HostFieldValue(field: HostField, modifier: Modifier = Modifier) {
+    val compact = LocalCompact.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+            stringResource(field.label),
+            style = UiType.footer(compact).copy(fontSize = 11.5.sp),
+            color = Palette.Muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            field.value ?: "—",
+            style = UiType.footer(compact).copy(
+                fontSize = if (compact) 12.5.sp else 13.5.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = if (field.value == null) Palette.Muted else Palette.Text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
