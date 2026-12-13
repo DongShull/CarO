@@ -136,6 +136,7 @@ internal fun HomeScreen(
     val holdMessage = wireless.autoHold
         ?.takeIf { !wiredOnly && it.needsAction() && it != AutoHold.IDENTITY_MISSING }
         ?.let { wirelessAutoHoldText(it) }
+    AccessibilityRebootGuide(isSessionActive)
     val notices = listOfNotNull(
         switchingProtocolMessage?.takeIf { it.isNotBlank() },
         activeExt?.state?.errorMessage,

@@ -55,7 +55,7 @@ internal object AccessibilityRecoveryStore {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             val bootCount = runCatching {
                 Settings.Global.getInt(context.applicationContext.contentResolver, Settings.Global.BOOT_COUNT, -1)
-            }.getOrDefault(-1)
+            }.onFailure { android.util.Log.w("AccessibilityGuide", "无法读取开机计数", it) }.getOrDefault(-1)
             if (bootCount >= 0) return bootCount.toLong()
         }
         return AccessibilityRecoveryPolicy.bootCycleId(System.currentTimeMillis(), SystemClock.elapsedRealtime())

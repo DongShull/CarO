@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +25,35 @@ import io.github.dongshull.caro.AppIntents
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.input.AccessibilityRecoveryStore
 import io.github.dongshull.caro.input.CaroWheelKeyService
+import io.github.dongshull.caro.settings.MediaKeyPreferences
+import io.github.dongshull.caro.settings.WirelessPreferences
+import io.github.dongshull.caro.update.AppUpdater
+import kotlinx.coroutines.delay
+
+@Composable
+internal fun AccessibilityRebootGuide(isSessionActive: Boolean) {
+    val context = LocalContext.current
+    val connected by CaroWheelKeyService.connected.collectAsStateWithLifecycle()
+    var showGuide by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(context, isSessionActive, connected) {
+        if (isSessionActive || connected || !AppUpdater.isBydHeadUnit(context)) return@LaunchedEffect
+        delay(3_000)
+        val keys = MediaKeyPreferences(context)
+        val wireless = WirelessPreferences(context)
+        val needsService = keys.anyEnabled || keys.blockCarVoiceDuringProjection ||
+            (wireless.bluetoothSilentMode && !wireless.wiredOnly)
+        if (needsService && AccessibilityRecoveryStore.shouldPromptThisBoot(
+                context, CaroWheelKeyService.queryBindState(context),
+            )
+        ) {
+            AccessibilityRecoveryStore.markPromptedThisBoot(context)
+            showGuide = true
+        }
+    }
+    if (showGuide && !isSessionActive) {
+        AccessibilityRebootGuideDialog(onDismiss = { showGuide = false })
+    }
+}
 
 /**
  * 车机整机重启后无障碍授权丢失引导卡（U4 + U10 重构复用 [DialogCard] 与 `strings_ui.xml`）：
@@ -32,8 +62,7 @@ import io.github.dongshull.caro.input.CaroWheelKeyService
  * - 持续监听 [CaroWheelKeyService.connected] StateFlow，绑定成功后自动收起、拉回 CarO 并提示激活。
  */
 @Composable
-internal fun AccessibilityRebootGuideDialog(
-    autoLaunchSettingsOnAppear: Boolean = false,
+private fun AccessibilityRebootGuideDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -41,14 +70,6 @@ internal fun AccessibilityRebootGuideDialog(
     val connected by CaroWheelKeyService.connected.collectAsStateWithLifecycle()
     var launchedSettings by remember { mutableStateOf(false) }
     var openFailed by remember { mutableStateOf(false) }
-
-    LaunchedEffect(autoLaunchSettingsOnAppear) {
-        if (autoLaunchSettingsOnAppear && !launchedSettings) {
-            val ok = CaroWheelKeyService.openAccessibilitySettings(context)
-            launchedSettings = ok
-            if (!ok) openFailed = true
-        }
-    }
 
     LaunchedEffect(connected) {
         if (connected) {
@@ -66,9 +87,16 @@ internal fun AccessibilityRebootGuideDialog(
                     } else {
                         pi.send()
                     }
-                }
+                }.onFailure { android.util.Log.w("AccessibilityGuide", "无法返回 CarO", it) }
             }
             onDismiss()
+        }
+    }
+
+    LaunchedEffect(launchedSettings) {
+        if (launchedSettings) {
+            delay(30_000)
+            launchedSettings = false
         }
     }
 
