@@ -50,6 +50,11 @@ class HiSightReceiverTest {
 
     /** 推进到 SETUP 应答之后，返回这一步的输出。 */
     private fun negotiate(s: HiSightReceiver, phone: Phone, transport: String, uibc: String? = null, device: String? = null): List<HiSightOutput> {
+        beginSetup(s, phone, uibc, device)
+        return s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 3\r\nTransport: $transport\r\n\r\n"))
+    }
+
+    private fun beginSetup(s: HiSightReceiver, phone: Phone, uibc: String?, device: String?) {
         s.start()
         s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n") +
             phone.frame("ANNOUNCE * RTSP/1.0\r\nCSeq: 8\r\nContent-Type: text/parameters\r\nContent-Length: 55\r\n\r\nencrypt_description: encrypt_list=aes128ctr;version=1\r\n"))
@@ -62,7 +67,33 @@ class HiSightReceiverTest {
         assertEquals(listOf("RTSP/1.0 200 OK#11"), phone.read(s.feed(phone.request("SET_PARAMETER", 11, m4))))
         assertEquals(listOf("RTSP/1.0 200 OK#12", "SETUP * RTSP/1.0#3"),
             phone.read(s.feed(phone.request("SET_PARAMETER", 12, "his_trigger_method: SETUP\r\n"))))
-        return s.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 3\r\nTransport: $transport\r\n\r\n"))
+    }
+
+    @Test
+    fun repeatedSetupIsAcknowledgedBeforeAndAfterNegotiation() {
+        val phone = Phone()
+        val receiver = session()
+        beginSetup(receiver, phone, null, null)
+        val trigger = "his_trigger_method: SETUP\r\n"
+
+        val pendingDuplicate = receiver.feed(phone.request("SET_PARAMETER", 19, trigger))
+        assertEquals(listOf("RTSP/1.0 200 OK#19"), phone.read(pendingDuplicate))
+        assertEquals(2, pendingDuplicate.size)
+        assertTrue(pendingDuplicate.first() is HiSightOutput.Note)
+
+        val setup = receiver.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 3\r\nTransport: RTP/AVP/TCP;unicast;server_port=5000\r\n\r\n"))
+        assertEquals(1, setup.count { it is HiSightOutput.Connect })
+        val lateDuplicate = receiver.feed(phone.request("SET_PARAMETER", 20, trigger))
+        assertEquals(listOf("RTSP/1.0 200 OK#20"), phone.read(lateDuplicate))
+        assertEquals(2, lateDuplicate.size)
+        assertTrue(lateDuplicate.first() is HiSightOutput.Note)
+        assertEquals(listOf("PLAY * RTSP/1.0#4"), phone.read(receiver.onVideoConnected()))
+        receiver.feed(phone.frame("RTSP/1.0 200 OK\r\nCSeq: 4\r\n\r\n"))
+
+        val playingDuplicate = receiver.feed(phone.request("SET_PARAMETER", 21, trigger))
+        assertEquals(listOf("RTSP/1.0 200 OK#21"), phone.read(playingDuplicate))
+        assertEquals(2, playingDuplicate.size)
+        assertTrue(playingDuplicate.first() is HiSightOutput.Note)
     }
 
     @Test
