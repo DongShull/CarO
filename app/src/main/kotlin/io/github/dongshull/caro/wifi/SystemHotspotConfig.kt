@@ -12,6 +12,25 @@ internal object SystemHotspotConfig {
     fun read(manager: Any): Saved? {
         val api = reader(manager)
         val config = api.invoke(manager) ?: return null
+        return parseConfig(config)
+    }
+
+    /** 第 1 路：显式调用 legacy `getWifiApConfiguration`（Android 6-10 主路）。 */
+    fun readLegacyWifiApConfiguration(manager: Any): Saved? {
+        val api = manager.javaClass.getMethod("getWifiApConfiguration").apply { isAccessible = true }
+        val config = api.invoke(manager) ?: return null
+        return parseConfig(config)
+    }
+
+    /** 第 4 路：显式调用 Android 11+ `getSoftApConfiguration`。 */
+    fun readModernSoftApConfiguration(manager: Any): Saved? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) throw NoSuchMethodException("requires API 30+")
+        val api = manager.javaClass.getMethod("getSoftApConfiguration").apply { isAccessible = true }
+        val config = api.invoke(manager) ?: return null
+        return parseConfig(config)
+    }
+
+    private fun parseConfig(config: Any): Saved? {
         if (config is WifiConfiguration) {
             val band = optional { config.javaClass.getField("apBand").getInt(config) }
             val ssid = config.SSID?.removeSurrounding("\"")?.takeIf { it.isNotEmpty() }

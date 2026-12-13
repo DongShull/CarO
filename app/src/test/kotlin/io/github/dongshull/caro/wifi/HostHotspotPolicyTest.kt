@@ -12,6 +12,7 @@ import kotlin.test.assertTrue
 class HostHotspotPolicyTest {
     private val band = WifiBand.GHZ_2
     private val pass = "synthetic-key"
+
     private fun found(
         route: Int,
         ssid: String,
@@ -19,6 +20,7 @@ class HostHotspotPolicyTest {
         secured: Boolean? = null,
         band: WifiBand? = null,
         active: Boolean? = null,
+        trustedPassword: Boolean = password != null,
         authoritativeState: Boolean = false,
     ) = HotspotReading(
         route = route,
@@ -29,7 +31,16 @@ class HostHotspotPolicyTest {
         secured = secured,
         band = band,
         active = active,
-        trustedPassword = password != null,
+        trustedPassword = trustedPassword,
+        authoritativeState = authoritativeState,
+    )
+
+    private fun emptyAbsent(route: Int, active: Boolean? = null, authoritativeState: Boolean = false) = HotspotReading(
+        route = route,
+        source = "空路$route",
+        status = HotspotReadStatus.EMPTY,
+        active = active,
+        confirmsAbsent = true,
         authoritativeState = authoritativeState,
     )
 
@@ -37,85 +48,123 @@ class HostHotspotPolicyTest {
         HostHotspotPolicy.decide(readings.toList(), preferredBand)
 
     @Test
-    fun agreeingSourcesReuseAndCountIndependentRoutes() {
-        val result = assertIs<HostHotspotDecision.Reuse>(
-            decide(found(1, "My AP", pass, active = true, authoritativeState = true), found(6, "My AP"), found(6, "My AP")),
+    fun state1ReusableWithPasswordOrOpenNetworkOrAlreadyCarO() {
+        val multi = assertIs<HostHotspotDecision.Reuse>(
+            decide(found(1, "My AP", pass, active = true, authoritativeState = true), found(5, "My AP"), found(5, "My AP")),
         )
-        assertEquals(2, result.votes)
-        assertTrue(result.active, "已开启的复用热点应标记 active=true 以避免重复开关")
-        assertTrue(result.settings.passphrase == pass, "应复用同一组已读到的凭据")
+        assertEquals(HostHotspotState.REUSABLE, multi.state)
+        assertEquals(2, multi.votes)
+        assertTrue(multi.active)
+        assertFalse(multi.openNetwork)
+        assertTrue(multi.settings.passphrase == pass)
+
+        // 权威路开放网络（无密码）也允许原样复用
+        val open = assertIs<HostHotspotDecision.Reuse>(
+            decide(found(4, "OpenCarAP", password = null, secured = false, trustedPassword = true, active = true)),
+        )
+        assertEquals(HostHotspotState.REUSABLE, open.state)
+        assertTrue(open.openNetwork)
+        assertEquals("", open.settings.passphrase)
+
+        // 已是 CarO 默认配置时幂等复用，不重复写入
+        val carO = assertIs<HostHotspotDecision.Reuse>(
+            decide(found(1, HostHotspotPolicy.DEFAULT_SSID, HostHotspotPolicy.DEFAULT_PASSWORD)),
+        )
+        assertEquals(HostHotspotState.REUSABLE, carO.state)
+        assertEquals(HostHotspotPolicy.DEFAULT_SSID, carO.settings.networkName)
+
+        // 默认名 AndroidAP 配合法密码仍作已配置复用
+        val defaultName = assertIs<HostHotspotDecision.Reuse>(decide(found(1, "AndroidAP", pass)))
+        assertEquals("AndroidAP", defaultName.settings.networkName)
     }
 
     @Test
-    fun singleValidRouteReusesWithoutOverwriting() {
-        val result = assertIs<HostHotspotDecision.Reuse>(decide(found(6, "OwnerCar", pass, band = WifiBand.GHZ_5, active = false)))
-        assertEquals("OwnerCar", result.settings.networkName)
-        assertEquals(WifiBand.GHZ_5, result.settings.band)
-        assertEquals(1, result.votes)
-        assertFalse(result.active)
-    }
-
-    @Test
-    fun singleValidDefaultNameIsStillAConfiguredHotspot() {
-        val result = assertIs<HostHotspotDecision.Reuse>(decide(found(1, "AndroidAP", pass)))
-        assertEquals("AndroidAP", result.settings.networkName)
-        assertEquals(1, result.votes)
-    }
-
-    @Test
-    fun ssidOnlyOrHiddenPasswordCannotBeReusedOrOverwritten() {
-        val ssidOnly = assertIs<HostHotspotDecision.Blocked>(decide(found(1, "My AP")))
+    fun state2ExistingUnreadablePasswordNeverOverwritesAndSuggestsManual() {
+        val ssidOnly = assertIs<HostHotspotDecision.Blocked>(decide(found(3, "OwnerHotspot")))
+        assertEquals(HostHotspotState.EXISTING_UNREADABLE_PASSWORD, ssidOnly.state)
         assertTrue(ssidOnly.allowManualFallback)
-        val hidden = assertIs<HostHotspotDecision.Blocked>(decide(found(1, "My AP", secured = true)))
+        assertTrue("手动" in ssidOnly.reason)
+
+        val hidden = assertIs<HostHotspotDecision.Blocked>(decide(found(1, "OwnerHotspot", secured = true)))
+        assertEquals(HostHotspotState.EXISTING_UNREADABLE_PASSWORD, hidden.state)
         assertTrue(hidden.allowManualFallback)
-        val masked = assertIs<HostHotspotDecision.Blocked>(decide(found(1, "My AP", "********", true)))
+
+        val masked = assertIs<HostHotspotDecision.Blocked>(decide(found(1, "OwnerHotspot", "********", true)))
+        assertEquals(HostHotspotState.EXISTING_UNREADABLE_PASSWORD, masked.state)
         assertTrue(masked.allowManualFallback)
     }
 
     @Test
-    fun explicitAbsenceAndAuthoritativeOffPermitDefaultConfiguration() {
-        val absent = HotspotReading(6, "测试", HotspotReadStatus.EMPTY, confirmsAbsent = true, active = false, authoritativeState = true)
-        val decision = assertIs<HostHotspotDecision.Configure>(decide(absent))
-        assertEquals("CarO", decision.settings.networkName)
-        assertTrue(decision.settings.passphrase == HostHotspotPolicy.DEFAULT_PASSWORD, "应使用指定的默认凭据")
-        assertIs<HostHotspotDecision.Blocked>(decide(HotspotReading(6, "测试", HotspotReadStatus.EMPTY, confirmsAbsent = true)))
-        assertIs<HostHotspotDecision.Blocked>(decide(absent, HotspotReading(7, "测试", HotspotReadStatus.FOUND, active = true)))
+    fun state3ConfirmedAbsentRequiresAtLeastTwoIndependentEmptyRoutesAndNoActiveAp() {
+        val r1Empty = emptyAbsent(route = 1)
+        val r3Empty = emptyAbsent(route = 3)
+        val r2Off = HotspotReading(2, "状态", HotspotReadStatus.FOUND, active = false, authoritativeState = true)
+
+        // 两路独立空证据（第 1 路权威配置为空 + 第 3 路 Settings 为空）且热点未开 -> 允许自动配置 CarO
+        val configure = assertIs<HostHotspotDecision.Configure>(decide(r1Empty, r2Off, r3Empty))
+        assertEquals(HostHotspotState.CONFIRMED_ABSENT, configure.state)
+        assertEquals(HostHotspotPolicy.DEFAULT_SSID, configure.settings.networkName)
+        assertEquals(HostHotspotPolicy.DEFAULT_PASSWORD, configure.settings.passphrase)
+
+        // 只有单路空证据（例如第 1 路无权限，只有第 3 路 Settings 为空）-> 绝不允许自动写入
+        val singleEmpty = assertIs<HostHotspotDecision.Blocked>(
+            decide(HotspotReading(1, "无权限", HotspotReadStatus.DENIED), r3Empty),
+        )
+        assertEquals(HostHotspotState.UNKNOWN_OR_CONFLICT, singleEmpty.state)
+
+        // 虽然两路空，但第 7 路发现活跃 AP 网卡 -> 绝不覆盖
+        val apActive = assertIs<HostHotspotDecision.Blocked>(
+            decide(r1Empty, r3Empty, HotspotReading(7, "AP网卡", HotspotReadStatus.FOUND, active = true)),
+        )
+        assertEquals(HostHotspotState.UNKNOWN_OR_CONFLICT, apActive.state)
     }
 
     @Test
-    fun conflictingPathsAndPermissionFailuresNeverAuthorizeWriting() {
-        val ssidConflict = assertIs<HostHotspotDecision.Blocked>(decide(found(1, "First", pass), found(6, "Second", pass)))
-        assertFalse(ssidConflict.allowManualFallback, "多路名称冲突时绝不回退手动或覆盖")
+    fun state4ConflictsAndAllDeniedNeverAuthorizeWriting() {
+        val ssidConflict = assertIs<HostHotspotDecision.Blocked>(decide(found(1, "First", pass), found(5, "Second", pass)))
+        assertEquals(HostHotspotState.UNKNOWN_OR_CONFLICT, ssidConflict.state)
+        assertFalse(ssidConflict.allowManualFallback)
 
-        val passConflict = assertIs<HostHotspotDecision.Blocked>(decide(found(1, "First", pass), found(6, "First", "other-key")))
+        // 一路说有配置、一路权威说无配置 -> 冲突不写
+        val presentVsAbsent = assertIs<HostHotspotDecision.Blocked>(decide(found(3, "Owner", pass), emptyAbsent(1)))
+        assertEquals(HostHotspotState.UNKNOWN_OR_CONFLICT, presentVsAbsent.state)
+        assertFalse(presentVsAbsent.allowManualFallback)
+
+        val passConflict = assertIs<HostHotspotDecision.Blocked>(decide(found(1, "First", pass), found(5, "First", "other-key")))
+        assertEquals(HostHotspotState.UNKNOWN_OR_CONFLICT, passConflict.state)
         assertFalse(passConflict.allowManualFallback)
 
         val securityConflict = assertIs<HostHotspotDecision.Blocked>(
-            decide(found(1, "First", pass, secured = true), found(6, "First", secured = false)),
+            decide(found(1, "First", pass, secured = true), found(5, "First", secured = false)),
         )
+        assertEquals(HostHotspotState.UNKNOWN_OR_CONFLICT, securityConflict.state)
         assertFalse(securityConflict.allowManualFallback)
 
         val bandConflict = assertIs<HostHotspotDecision.Blocked>(
-            decide(found(1, "First", pass, band = WifiBand.GHZ_2), found(6, "First", pass, band = WifiBand.GHZ_5)),
+            decide(found(1, "First", pass, band = WifiBand.GHZ_2), found(5, "First", pass, band = WifiBand.GHZ_5)),
         )
+        assertEquals(HostHotspotState.UNKNOWN_OR_CONFLICT, bandConflict.state)
         assertFalse(bandConflict.allowManualFallback)
 
         val radioConflict = assertIs<HostHotspotDecision.Blocked>(
             decide(
-                HotspotReading(1, "测试", HotspotReadStatus.FOUND, active = true, authoritativeState = true),
-                HotspotReading(6, "测试", HotspotReadStatus.FOUND, active = false, authoritativeState = true),
+                HotspotReading(2, "测试", HotspotReadStatus.FOUND, active = true, authoritativeState = true),
+                HotspotReading(5, "测试", HotspotReadStatus.FOUND, active = false, authoritativeState = true),
             ),
         )
+        assertEquals(HostHotspotState.UNKNOWN_OR_CONFLICT, radioConflict.state)
         assertFalse(radioConflict.allowManualFallback)
 
         val allDenied = assertIs<HostHotspotDecision.Blocked>(
             decide(
                 HotspotReading(1, "测试", HotspotReadStatus.DENIED),
-                HotspotReading(5, "测试", HotspotReadStatus.DENIED),
-                HotspotReading(6, "测试", HotspotReadStatus.SKIPPED),
+                HotspotReading(4, "测试", HotspotReadStatus.UNSUPPORTED),
+                HotspotReading(5, "测试", HotspotReadStatus.SKIPPED),
+                HotspotReading(6, "测试", HotspotReadStatus.TIMEOUT),
             ),
         )
-        assertTrue(allDenied.allowManualFallback, "全无权限时绝不覆盖，但允许回退用户手填只读凭据")
+        assertEquals(HostHotspotState.UNKNOWN_OR_CONFLICT, allDenied.state)
+        assertTrue(allDenied.allowManualFallback)
     }
 
     @Test
@@ -131,17 +180,18 @@ class HostHotspotPolicyTest {
 
     @Test
     fun writeReadbackRequiresExactSsidAndPasswordAndAdoptsActualBand() {
-        val absent = HotspotReading(6, "测试", HotspotReadStatus.EMPTY, confirmsAbsent = true, active = false, authoritativeState = true)
-        val expected = assertIs<HostHotspotDecision.Configure>(decide(absent, preferredBand = WifiBand.GHZ_5)).settings
+        val expected = assertIs<HostHotspotDecision.Configure>(
+            decide(emptyAbsent(1), emptyAbsent(3), preferredBand = WifiBand.GHZ_5),
+        ).settings
         val verified = assertIs<HostHotspotDecision.Reuse>(
-            HostHotspotPolicy.verify(listOf(found(6, expected.networkName, expected.passphrase, band = WifiBand.GHZ_2)), expected),
+            HostHotspotPolicy.verify(listOf(found(5, expected.networkName, expected.passphrase, band = WifiBand.GHZ_2)), expected),
         )
-        assertEquals(WifiBand.GHZ_2, verified.settings.band, "回读返回实际频段时应采纳真实频段而非误判失败")
-        assertNull(HostHotspotPolicy.verify(listOf(found(6, expected.networkName)), expected))
-        assertNull(HostHotspotPolicy.verify(listOf(found(6, "Wrong", expected.passphrase)), expected))
+        assertEquals(WifiBand.GHZ_2, verified.settings.band)
+        assertNull(HostHotspotPolicy.verify(listOf(found(5, expected.networkName)), expected))
+        assertNull(HostHotspotPolicy.verify(listOf(found(5, "Wrong", expected.passphrase)), expected))
         assertNull(
             HostHotspotPolicy.verify(
-                listOf(found(1, expected.networkName, expected.passphrase), found(6, "Conflict", expected.passphrase)),
+                listOf(found(1, expected.networkName, expected.passphrase), found(5, "Conflict", expected.passphrase)),
                 expected,
             ),
         )
@@ -150,16 +200,16 @@ class HostHotspotPolicyTest {
     @Test
     fun fallbackToManualOnlyWhenBlockedWithoutConflict() {
         val manual = CarHotspotSettings("ManualAP", "manual-pass", WifiBand.GHZ_5)
-        val denied = HostHotspotDecision.Blocked("无权限", allowManualFallback = true)
-        val conflict = HostHotspotDecision.Blocked("冲突", allowManualFallback = false)
-        assertEquals(manual, HostHotspotPolicy.fallbackToManual(denied, manual))
-        assertNull(HostHotspotPolicy.fallbackToManual(denied, null))
+        val unreadable = HostHotspotDecision.Blocked("无明文密码", HostHotspotState.EXISTING_UNREADABLE_PASSWORD, allowManualFallback = true)
+        val conflict = HostHotspotDecision.Blocked("冲突", HostHotspotState.UNKNOWN_OR_CONFLICT, allowManualFallback = false)
+        assertEquals(manual, HostHotspotPolicy.fallbackToManual(unreadable, manual))
+        assertNull(HostHotspotPolicy.fallbackToManual(unreadable, null))
         assertNull(HostHotspotPolicy.fallbackToManual(conflict, manual))
     }
 
     @Test
     fun readingDescriptionNeverLeaksPlaintextPassword() {
-        val reading = found(6, "CarO", HostHotspotPolicy.DEFAULT_PASSWORD, secured = true, band = WifiBand.GHZ_5, active = true)
+        val reading = found(5, "CarO", HostHotspotPolicy.DEFAULT_PASSWORD, secured = true, band = WifiBand.GHZ_5, active = true)
         val text = reading.toString()
         assertFalse(HostHotspotPolicy.DEFAULT_PASSWORD in text, "诊断文本绝不能包含明文密码")
         assertTrue("SSID=CarO" in text)

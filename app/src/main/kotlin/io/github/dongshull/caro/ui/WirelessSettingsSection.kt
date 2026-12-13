@@ -301,7 +301,12 @@ internal fun WirelessModeSetting(state: WirelessSettingsState) {
                 }
                 2 -> {
                     {
+                        val app = LocalContext.current.applicationContext as? CaroApp
+                        val hotspotNotice = app?.hostHotspotProvisionerIfCreated?.uiNotice?.collectAsState()?.value
                         DetailNote(stringResource(R.string.settings_wireless_mode_car_note))
+                        if (hotspotNotice != null) {
+                            DetailNote(hotspotNotice.message, warn = hotspotNotice.warn)
+                        }
                         CarHotspotFields(state)
                         CarHotspotAutoSetting()
                         ScanPauseSetting()
