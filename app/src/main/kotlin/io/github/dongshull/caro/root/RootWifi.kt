@@ -6,6 +6,7 @@ import java.util.concurrent.Executors
 internal object RootWifi {
     const val POWER_OPTION = "wifi_disable_power_save"
     private const val OWNED_INTERFACE = "wifi_power_save_changed_interface"
+    private const val OWNED_INTERFACES = "wifi_power_save_changed_interfaces"
     private val validInterface = Regex("[A-Za-z0-9_.-]{1,15}")
     private val interfaceLine = Regex("""^\s*Interface (\S+)\s*$""", RegexOption.MULTILINE)
     private val worker = Executors.newSingleThreadExecutor()
@@ -26,41 +27,44 @@ internal object RootWifi {
         stats?.takeIf { it.isNotEmpty() }?.let { "$name\n$it" }
     }.joinToString("\n\n").ifBlank { null }
 
+    fun hasPendingRestore(context: Context): Boolean = RootOptions.preferences(context).let {
+        it.contains(OWNED_INTERFACE) || it.getStringSet(OWNED_INTERFACES, emptySet()).orEmpty().isNotEmpty()
+    }
+
     fun reconcile(context: Context) {
         val app = context.applicationContext
         val prefs = RootOptions.preferences(app)
         if (RootAccess.available.value != true ||
-            (!RootOptions.enabled(app, POWER_OPTION) && !prefs.contains(OWNED_INTERFACE))
+            (!RootOptions.enabled(app, POWER_OPTION) && !hasPendingRestore(app))
         ) return
 
         worker.execute {
-            val owned = prefs.getString(OWNED_INTERFACE, null)
+            val owned = prefs.getStringSet(OWNED_INTERFACES, emptySet()).orEmpty().toMutableSet()
+            prefs.getString(OWNED_INTERFACE, null)?.takeIf(::validInterfaceName)?.let(owned::add)
             val enabled = RootOptions.enabled(app, POWER_OPTION)
-            if (owned == null && !enabled) return@execute
-            val usable = interfaces().filter { name ->
-                val type = RootAccess.run("iw dev $name info")?.lineSequence()
-                    ?.firstOrNull { it.trim().startsWith("type ") }?.trim()?.removePrefix("type ")
-                // 投屏热点是 AP、Wi-Fi 直连是 P2P，不能只认 managed，否则恰恰投屏接口被排除。
-                type in setOf("managed", "AP", "P2P")
-            }
-            val name = owned?.takeIf { it in usable }
-                ?: usable.firstOrNull()
-                    { RootAccess.run("iw dev $it station dump")?.lineSequence()?.any { line -> line.trim().startsWith("Station ") } == true }
-                ?: usable.firstOrNull()
-                ?: return@execute
-            val power = RootAccess.run("iw dev $name get power_save")?.trim() ?: return@execute
-            if (enabled && power == "Power save: on") {
-                if (prefs.edit().putString(OWNED_INTERFACE, name).commit()) {
+            if (owned.isEmpty() && !enabled) return@execute
+            fun saveOwnership(names: Set<String>): Boolean = prefs.edit()
+                .remove(OWNED_INTERFACE)
+                .putStringSet(OWNED_INTERFACES, names.toSet())
+                .commit()
+
+            val present = interfaces()
+            for (name in present) {
+                if (!enabled && name !in owned) continue
+                val power = RootAccess.run("iw dev $name get power_save")?.trim() ?: continue
+                if (enabled && power == "Power save: on") {
+                    if (name !in owned && !saveOwnership(owned + name)) continue
+                    owned.add(name)
                     RootAccess.run("iw dev $name set power_save off")
-                    // 读回验证：命令被拒绝/接口不支持时回滚标记，避免开关显示开而实际没关。
-                    if (RootAccess.run("iw dev $name get power_save")?.contains("Power save: off") != true) {
-                        prefs.edit().remove(OWNED_INTERFACE).apply()
-                    }
+                } else if (!enabled) {
+                    if (power == "Power save: off") RootAccess.run("iw dev $name set power_save on")
+                    if (RootAccess.run("iw dev $name get power_save")?.trim() == "Power save: on" &&
+                        saveOwnership(owned - name)
+                    ) owned.remove(name)
                 }
-            } else if (!enabled && owned != null) {
-                if (power == "Power save: off") RootAccess.run("iw dev $name set power_save on")
-                if (RootAccess.run("iw dev $name get power_save")?.trim() == "Power save: on") {
-                    prefs.edit().remove(OWNED_INTERFACE).apply()
+                val expected = if (enabled) "off" else "on"
+                if (RootAccess.run("iw dev $name get power_save")?.trim() != "Power save: $expected") {
+                    io.github.dongshull.caro.platform.log.Log.w("CarO-RootWifi", "$name 省电状态未确认切换为 $expected")
                 }
             }
         }
