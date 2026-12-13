@@ -117,7 +117,6 @@ internal fun HardwareInfoCard(
     val btState = readings.bluetooth?.let { stringResource(if (it) R.string.hw_card_v_on else R.string.hw_card_v_off) }
 
     val left = listOf(
-        "设备" to null,
         "型号" to model,
         "系统" to "Android ${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}",
         "CPU" to cpu,
@@ -126,7 +125,6 @@ internal fun HardwareInfoCard(
         "运行时长" to uptime,
     )
     val right = listOf(
-        "显示与投屏" to null,
         "屏幕" to screen,
         "投屏分辨率" to dimensions,
         "投屏帧率" to fps?.let { "$it fps" },
@@ -135,7 +133,6 @@ internal fun HardwareInfoCard(
         "CarO 版本" to BuildConfig.VERSION_NAME,
     )
     val left2 = listOf(
-        "无线网络" to null,
         "频段 / 信道" to listOfNotNull(
             readings.wifi5G?.let { stringResource(if (it) R.string.hw_card_v_supported else R.string.hw_card_v_unsupported) },
             wifiChannel,
@@ -144,7 +141,6 @@ internal fun HardwareInfoCard(
         "Wi-Fi MAC" to readings.mac,
     )
     val right2 = listOf(
-        "蓝牙" to null,
         "蓝牙名称" to readings.bluetoothName,
         "蓝牙地址" to readings.btAddress,
         "已配对手机" to readings.bonded?.let { "$it 台" },
@@ -166,43 +162,27 @@ internal fun HardwareInfoCard(
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(scale.dp(20f, minDp = 12f, maxDp = 30f))) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(scale.dp(2f, minDp = 1f, maxDp = 4f))) {
-                HardwareGroup(left, scale)
-                HardwareGroup(left2, scale)
+                HardwareGroup("设备", left, scale)
+                HardwareGroup("无线网络", left2, scale)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(scale.dp(2f, minDp = 1f, maxDp = 4f))) {
-                HardwareGroup(right, scale)
-                HardwareGroup(right2, scale)
+                HardwareGroup("显示与投屏", right, scale)
+                HardwareGroup("蓝牙", right2, scale)
             }
         }
     }
 }
 
 @Composable
-private fun HardwareGroup(items: List<Pair<String, String?>>, scale: UiScale) {
+private fun HardwareGroup(title: String, items: List<Pair<String, String?>>, scale: UiScale) {
     Column(Modifier.fillMaxWidth()) {
-        items.forEach { (label, value) ->
-            if (value == null) {
-                Text(
-                    label,
-                    color = Palette.Muted,
-                    style = UiType.hardwareMetricLabel.copy(fontWeight = FontWeight.Bold),
-                    modifier = Modifier.padding(top = scale.dp(6f, minDp = 4f, maxDp = 9f), bottom = scale.dp(2f, minDp = 1f, maxDp = 4f)),
-                )
-            } else {
-                Row(Modifier.fillMaxWidth().padding(vertical = scale.dp(2.5f, minDp = 1f, maxDp = 4f)), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(label, Modifier.weight(0.42f), color = Palette.Muted, style = UiType.hardwareDetail, maxLines = 1)
-                    Text(
-                        value,
-                        Modifier.weight(0.58f),
-                        color = Palette.Text,
-                        style = UiType.hardwareDetail.copy(fontFamily = FontFamily.Monospace),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.End,
-                    )
-                }
-            }
-        }
+        Text(
+            title,
+            color = Palette.Muted,
+            style = UiType.hardwareMetricLabel.copy(fontWeight = FontWeight.Bold),
+            modifier = Modifier.padding(top = scale.dp(6f, minDp = 4f, maxDp = 9f), bottom = scale.dp(2f, minDp = 1f, maxDp = 4f)),
+        )
+        items.forEach { (label, value) -> HardwareField(label, value, scale) }
     }
 }
 
@@ -226,13 +206,21 @@ private fun formatUptime(millis: Long): String {
 }
 
 @Composable
-private fun HardwareField(label: String, value: String?) {
+private fun HardwareField(label: String, value: String?, scale: UiScale) {
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().padding(vertical = scale.dp(2.5f, minDp = 1f, maxDp = 4f)),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(label, Modifier.weight(0.35f), color = Palette.Muted, style = UiType.hardwareDetail)
-        Text(value ?: "—", Modifier.weight(0.65f), color = Palette.Text2, style = UiType.hardwareDetail)
+        Text(label, Modifier.weight(0.42f), color = Palette.Muted, style = UiType.hardwareDetail, maxLines = 1)
+        Text(
+            value ?: "—",
+            Modifier.weight(0.58f),
+            color = if (value == null) Palette.Text2 else Palette.Text,
+            style = UiType.hardwareDetail.copy(fontFamily = FontFamily.Monospace),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+        )
     }
 }
 
