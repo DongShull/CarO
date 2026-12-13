@@ -30,6 +30,12 @@ import io.github.dongshull.caro.wireless.WirelessPermissions
  *   应用自己查不到这个设置，只能按收没收到开机广播推断（[BootStartPolicy.bootSeenSinceInstall]）。
  */
 internal object BootStart {
+    private val settingsRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val changes: kotlinx.coroutines.flow.StateFlow<Long> = settingsRevision
+
+    private fun publishChange() {
+        settingsRevision.value++
+    }
 
     fun isEnabled(context: Context): Boolean = try {
         context.packageManager.getComponentEnabledSetting(receiver(context)) ==
@@ -39,7 +45,7 @@ internal object BootStart {
     }
 
     /** 关 = 回到清单里的默认（停用）。立即生效。 */
-    fun setEnabled(context: Context, enabled: Boolean) {
+    fun setEnabled(context: Context, enabled: Boolean): Boolean {
         val state = if (enabled) {
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         } else {
@@ -47,8 +53,12 @@ internal object BootStart {
         }
         try {
             context.packageManager.setComponentEnabledSetting(receiver(context), state, PackageManager.DONT_KILL_APP)
+            if (isEnabled(context) != enabled) {
+                Log.w(TAG, "开机广播接收器状态与请求不一致")
+                return false
+            }
             Log.i(TAG, "开机自动打开：${if (enabled) "开" else "关"}")
-            if (enabled && isEnabled(context)) {
+            if (enabled) {
                 val wp = WirelessPreferences(context)
                 if (wp.bluetoothSilentMode) {
                     wp.bluetoothSilentMode = false
@@ -60,7 +70,11 @@ internal object BootStart {
             }
         } catch (e: RuntimeException) {
             Log.e(TAG, "切换开机广播接收器失败", e)
+            return false
+        } finally {
+            publishChange()
         }
+        return true
     }
 
     /** 开机时打开界面的 Intent：界面已经在了就带到前台（singleTop，经 onNewIntent）。 */
@@ -94,6 +108,7 @@ internal object BootStart {
 
     fun setSilent(context: Context, silent: Boolean) {
         prefs(context).edit { putBoolean(KEY_SILENT, silent) }
+        publishChange()
         Log.i(TAG, "开机静默连接：${if (silent) "开" else "关"}")
     }
 

@@ -116,7 +116,8 @@ internal fun HomeScreen(
             mgr?.deviceList?.values?.any { it.vendorId == APPLE_USB_VID } == true
         }.getOrDefault(false)
     }
-    var bootOn by remember(context, wiredState.phase, wireless.phase) { mutableStateOf(BootStart.isEnabled(context)) }
+    val bootChanges by BootStart.changes.collectAsStateWithLifecycle()
+    val bootOn = remember(context, bootChanges) { BootStart.isEnabled(context) }
     val hiCarActive = wiredState.phase != Phase.IDLE || wireless.phase != WirelessPhase.IDLE
     val runningExtension = enabledExtensions.firstOrNull { it.state.isActive }
     val activeExt = runningExtension ?: enabledExtensions.firstOrNull {
@@ -205,7 +206,6 @@ internal fun HomeScreen(
                         bootOn = bootOn,
                         onToggleBoot = {
                             BootStart.setEnabled(context, !bootOn)
-                            bootOn = BootStart.isEnabled(context)
                         },
                         isSessionActive = isSessionActive,
                         wired = wiredState,

@@ -67,8 +67,9 @@ internal fun BootStartSettingsSection(
 ) {
     val context = LocalContext.current
     val autoConnect = (wireless.connectOnBluetooth || wireless.bluetoothSilentMode) && !wireless.wiredOnly
-    var enabled by remember(context) { mutableStateOf(BootStart.isEnabled(context)) }
-    var silent by remember(context) { mutableStateOf(BootStart.isSilent(context)) }
+    val bootChanges by BootStart.changes.collectAsStateWithLifecycle()
+    val enabled = remember(context, bootChanges) { BootStart.isEnabled(context) }
+    val silent = remember(context, bootChanges) { BootStart.isSilent(context) }
     var notifications by remember(context) { mutableStateOf(notificationsGranted(context)) }
     val vpnGranted = remember(context) { VpnConsent.isGranted(context) }
     var overlay by remember(context) { mutableStateOf(BootStart.canDrawOverlays(context)) }
@@ -157,10 +158,9 @@ internal fun BootStartSettingsSection(
             iconSpec = SettingsItemSpec.BOOT_MODE,
         ) { selected ->
             if (selected != 1 || !wireless.wiredOnly) {
-                BootStart.setEnabled(context, selected == 0)
-                enabled = BootStart.isEnabled(context)
-                if (!enabled) wireless.changeBluetoothSilentMode(selected == 1)
-                wireless.syncBluetoothSilentFromPrefs()
+                if (BootStart.setEnabled(context, selected == 0)) {
+                    wireless.changeBluetoothSilentMode(selected == 1)
+                }
             }
         }
         if (wireless.bluetoothSilentMode) BluetoothSilentSettingDetails(wireless)
@@ -181,7 +181,6 @@ internal fun BootStartSettingsSection(
                 iconSpec = SettingsItemSpec.BOOT_SILENT,
             ) {
                 BootStart.setSilent(context, it)
-                silent = it
                 if (it && !notifications) {
                     try {
                         notificationPermission.launch(POST_NOTIFICATIONS)
