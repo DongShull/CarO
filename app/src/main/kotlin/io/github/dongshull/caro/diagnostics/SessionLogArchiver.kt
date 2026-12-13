@@ -175,6 +175,7 @@ internal object SessionLogArchiver {
         val bodyFile: File,
         val mediaUri: Uri?,
         val directFile: File?,
+        val redacted: Boolean,
     )
 
     private fun prepareSyncSnapshotLocked(app: Context): SyncSnapshot? {
@@ -200,6 +201,7 @@ internal object SessionLogArchiver {
             bodyFile = bodyFile,
             mediaUri = publicMediaUri,
             directFile = publicDirectFile,
+            redacted = redact,
         )
     }
 
@@ -212,7 +214,7 @@ internal object SessionLogArchiver {
         val channels: List<String>,
     )
 
-    /** 冻结当前段的正文，不向正文追加上报摘要。 */
+    /** 冻结当前段的正文并强制全量脱敏（外发上报无视本地脱敏显示开关，始终脱敏）。 */
     fun snapshotForReport(): ReportSegment? {
         val snapshot = synchronized(lock) {
             privateBodyWriter?.flush()
@@ -226,10 +228,15 @@ internal object SessionLogArchiver {
                 channels = channelCounts.keys.toList(),
             )
         }
-        val redacted = snapshot.content.toString(Charsets.UTF_8)
+        return snapshot.copy(content = redactReportContent(snapshot.content))
+    }
+
+    /** 纯 JVM 可测：一键上报正文强制逐行脱敏（无视本地脱敏开关）。 */
+    internal fun redactReportContent(rawUtf8: ByteArray): ByteArray {
+        val redacted = rawUtf8.toString(Charsets.UTF_8)
             .lineSequence()
             .joinToString("\n", transform = DiagnosticsLogPipeline::redactSensitive)
-        return snapshot.copy(content = redacted.toByteArray(Charsets.UTF_8))
+        return redacted.toByteArray(Charsets.UTF_8)
     }
 
     private fun performSyncOutsideLock(app: Context, snap: SyncSnapshot) {
@@ -323,7 +330,7 @@ internal object SessionLogArchiver {
             }
             null
         } ?: return false
-        stream.use { out -> writeCombined(out, snap.header, snap.bodyFile) }
+        stream.use { out -> writeCombined(out, snap.header, snap.bodyFile, snap.redacted) }
         return true
     }
 
@@ -364,18 +371,34 @@ internal object SessionLogArchiver {
                 resolvedDirectoryLabel = dir.absolutePath
             }
         }
-        FileOutputStream(target, false).use { out -> writeCombined(out, snap.header, snap.bodyFile) }
+        FileOutputStream(target, false).use { out -> writeCombined(out, snap.header, snap.bodyFile, snap.redacted) }
         return true
     }
 
-    private fun writeCombined(out: OutputStream, header: String, bodyFile: File) {
+    /**
+     * 纯 JVM 可测：合并头部与正文写入公共归档文件。
+     * 当 [redacted] 为 true 时逐行兜底脱敏，防止「曾关闭脱敏后重新开启」导致早期原始行泄漏到脱敏归档中。
+     */
+    internal fun writeCombined(out: OutputStream, header: String, bodyFile: File, redacted: Boolean) {
         out.write(header.toByteArray(Charsets.UTF_8))
-        bodyFile.inputStream().use { input ->
-            val buf = ByteArray(16 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                out.write(buf, 0, n)
+        if (redacted) {
+            bodyFile.bufferedReader(Charsets.UTF_8).use { reader ->
+                val writer = OutputStreamWriter(out, Charsets.UTF_8)
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    writer.write(DiagnosticsLogPipeline.redactSensitive(line))
+                    writer.write("\n")
+                }
+                writer.flush()
+            }
+        } else {
+            bodyFile.inputStream().use { input ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                }
             }
         }
         out.flush()
@@ -464,7 +487,8 @@ internal object SessionLogArchiver {
             } else {
                 append("===== 自动识别异常汇总（共 ").append(anomalyCount).append(" 条，展示最近 ").append(anomalies.size).append(" 条）=====\n")
                 anomalies.forEachIndexed { idx, line ->
-                    append('[').append(idx + 1).append("] ").append(line).append('\n')
+                    val rendered = if (redacted) DiagnosticsLogPipeline.redactSensitive(line) else line
+                    append('[').append(idx + 1).append("] ").append(rendered).append('\n')
                 }
             }
             append("\n===== 完整运行日志（App + HiCar + CarPlay，按时间顺序）=====\n")

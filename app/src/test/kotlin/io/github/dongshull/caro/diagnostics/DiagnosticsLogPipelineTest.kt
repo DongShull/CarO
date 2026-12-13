@@ -180,6 +180,70 @@ class DiagnosticsLogPipelineTest {
     }
 
     @Test
+    fun redactsQuotedSsidPasswordChineseAndEscapedCharsCompletelyWithoutTailLeak() {
+        val rawSsid = """东叔的 车机 "5G" 热点, (测试)\A"""
+        val rawPass = """a b "c" \d, ); 密码=999"""
+        val line = "12-14 00:35:00.123  1200  1201 I CarO-HostHotspot: 设备热点探测：第4路 SoftApConfiguration：" +
+            "有候选或状态，SSID=${DiagnosticsLogPipeline.quoteFieldValue(rawSsid)}，" +
+            "密码=${DiagnosticsLogPipeline.quoteFieldValue(rawPass)}，" +
+            "安全类型=WPA2_PSK，5 GHz，BSSID=AA:BB:CC:DD:EE:FF，IP=192.168.43.1，接口=ap0"
+        val parsed = DiagnosticsLogPipeline.parseLine(line, allProfiles)
+
+        val redacted = parsed.formatted(redact = true)
+        assertFalse("东叔的" in redacted)
+        assertTrue("设备热点探测" in redacted)
+        assertFalse("5G" in redacted)
+        assertFalse("测试" in redacted)
+        assertFalse("a b" in redacted)
+        assertFalse("999" in redacted)
+        assertFalse("AA:BB:CC:DD:EE:FF" in redacted)
+        assertFalse("192.168.43.1" in redacted)
+        assertTrue("""SSID="<已脱敏>"""" in redacted)
+        assertTrue("""密码="<已脱敏>"""" in redacted)
+        assertTrue("BSSID=AA:**:**:**:EE:FF" in redacted)
+        assertTrue("IP=192.168.*.*" in redacted)
+        assertTrue("安全类型=WPA2_PSK" in redacted)
+        assertTrue("接口=ap0" in redacted)
+
+        val raw = parsed.formatted(redact = false)
+        assertTrue("东叔的" in raw)
+        assertTrue("a b" in raw)
+        assertTrue("AA:BB:CC:DD:EE:FF" in raw)
+        assertTrue("192.168.43.1" in raw)
+    }
+
+    @Test
+    fun redactsHyphenAndCompactMacChineseLabelsBracketSsidAndUnclosedQuote() {
+        val line = "MAC=8c-11-22-33-44-55 原始MAC=8C1122334455 热点名称：\"车机 热点 2.4G\" 热点密码：\"sec ret!\" " +
+            "已发现系统热点「客厅 投影仪」 未闭合SSID=\"broken tail secret"
+        val redacted = DiagnosticsLogPipeline.redactSensitive(line)
+        assertFalse("8c-11-22-33-44-55" in redacted)
+        assertFalse("8C1122334455" in redacted)
+        assertFalse("车机 热点" in redacted)
+        assertFalse("sec ret" in redacted)
+        assertFalse("客厅 投影仪" in redacted)
+        assertFalse("broken" in redacted)
+        assertFalse("secret" in redacted)
+        assertTrue("MAC=8c:**:**:**:44:55" in redacted)
+        assertTrue("原始MAC=8C:**:**:**:44:55" in redacted)
+        assertTrue("已发现系统热点「<已脱敏>」" in redacted)
+    }
+
+    @Test
+    fun preservesPlaceholderMacEmptySsidAndUnreadablePasswordStatus() {
+        val line = "12-14 00:35:01.000  1200  1201 I CarO-BtAddress: 蓝牙MAC探测：1 BluetoothAdapter：" +
+            "硬排除 MAC=02:00:00:00:00:00（系统占位），00:00:00:00:00:00，FF:FF:FF:FF:FF:FF；无SSID；已设密码（未取得明文）；密码状态未知"
+        val parsed = DiagnosticsLogPipeline.parseLine(line, allProfiles)
+        val redacted = parsed.formatted(redact = true)
+        assertTrue("02:00:00:00:00:00" in redacted)
+        assertTrue("00:00:00:00:00:00" in redacted)
+        assertTrue("FF:FF:FF:FF:FF:FF" in redacted)
+        assertTrue("无SSID" in redacted)
+        assertTrue("已设密码（未取得明文）" in redacted)
+        assertTrue("密码状态未知" in redacted)
+    }
+
+    @Test
     fun liveLogBufferExposesDualFormattedDisplayAndChannels() {
         val buf = LiveLogBuffer(maxLines = 5, profiles = allProfiles)
         buf.enqueueInitial(

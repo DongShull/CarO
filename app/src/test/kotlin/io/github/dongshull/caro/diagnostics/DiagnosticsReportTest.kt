@@ -14,11 +14,28 @@ class DiagnosticsReportTest {
 
     @Test
     fun headerListsEveryFactAndSaysWhatIsLeftOut() {
-        val header = DiagnosticsReport.header(listOf("CarO" to "0.2.0（200，release）", "固件" to ""))
-        assertTrue(header.startsWith("CarO 诊断日志\n"))
-        assertTrue("不含连接密钥和 WiFi 密码" in header)
-        assertTrue("CarO：0.2.0（200，release）\n" in header)
-        assertTrue("固件：（空）\n" in header, "空值写明是空的，免得以为漏了")
+        val facts = listOf(
+            "CarO" to "0.2.0（200，release）",
+            "固件" to "",
+            "蓝牙" to "8C:11:22:33:44:55",
+            "热点" to """SSID="My Home AP" 密码="pass word 123"""",
+        )
+        val redactedHeader = DiagnosticsReport.header(facts, redacted = true)
+        assertTrue(redactedHeader.startsWith("CarO 诊断日志\n"))
+        assertTrue("不含连接密钥和 WiFi 密码" in redactedHeader)
+        assertTrue("CarO：0.2.0（200，release）\n" in redactedHeader)
+        assertTrue("固件：（空）\n" in redactedHeader, "空值写明是空的，免得以为漏了")
+        assertFalse("8C:11:22:33:44:55" in redactedHeader)
+        assertTrue("8C:**:**:**:44:55" in redactedHeader)
+        assertFalse("My Home AP" in redactedHeader)
+        assertFalse("pass word 123" in redactedHeader)
+
+        val rawHeader = DiagnosticsReport.header(facts, redacted = false)
+        assertTrue("已关闭隐私脱敏" in rawHeader)
+        assertFalse("不含连接密钥和 WiFi 密码" in rawHeader)
+        assertTrue("8C:11:22:33:44:55" in rawHeader)
+        assertTrue("My Home AP" in rawHeader)
+        assertTrue("pass word 123" in rawHeader)
     }
 
     @Test
@@ -29,6 +46,8 @@ class DiagnosticsReportTest {
         )
         assertEquals("device 3c:**:**:**:9a:0b: bonded", DiagnosticsReport.redact("device 3c:4d:5e:6f:9a:0b: bonded"))
         assertEquals("a=10:**:**:**:50:60 b=aa:**:**:**:ee:ff", DiagnosticsReport.redact("a=10:20:30:40:50:60 b=aa:bb:cc:dd:ee:ff"))
+        assertEquals("hyphen=3C:**:**:**:9A:0B", DiagnosticsReport.redact("hyphen=3C-4D-5E-6F-9A-0B"))
+        assertEquals("keep=02-00-00-00-00-00", DiagnosticsReport.redact("keep=02-00-00-00-00-00"))
     }
 
     @Test

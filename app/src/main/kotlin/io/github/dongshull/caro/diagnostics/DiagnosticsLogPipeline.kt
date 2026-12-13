@@ -197,16 +197,46 @@ internal object DiagnosticsLogPipeline {
     }
 
     /**
+     * 将敏感结构化字段值（如 SSID、热点密码）转义并加双引号，确保单行安全且能被 [redactSensitive] 整段匹配不漏尾巴：
+     * - 反斜杠 `\` → `\\`，双引号 `"` → `\"`；
+     * - 换行/回车/制表符 → `\n` / `\r` / `\t`，其余 ISO 控制字符剔除。
+     */
+    fun quoteFieldValue(raw: String): String = buildString(raw.length + 2) {
+        append('"')
+        for (ch in raw) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (!Character.isISOControl(ch)) append(ch)
+            }
+        }
+        append('"')
+    }
+
+    /**
      * 关键信息全面脱敏（眼睛关闭/脱敏开启时启用）：
-     * - 完整 MAC / 蓝牙地址 → 首尾保留（沿用 DiagnosticsReport.redact 规则）；
+     * - 完整 MAC / BSSID / 蓝牙地址（冒号/连字符/显式标签 12 位十六进制）→ 首尾保留（保留占位地址）；
+     * - Wi-Fi SSID（带引号含空格/中文/转义引号、无引号、或 `系统热点「...」`）与密码/密钥 → 整段打码；
      * - IPv4 地址（保留 127.0.0.1 / 0.0.0.0）→ 前两段保留，后两段打码（如 192.168.*.*）；
      * - IPv6 地址 → 保留前缀并遮蔽主机段；
-     * - Wi-Fi SSID / passphrase / password / token / publicKey / usbIdentifier / 经纬度 / 11 位手机号 → 自动打码。
+     * - 公钥/序列号/Token、经纬度、11 位手机号 → 自动打码。
      */
     fun redactSensitive(text: String): String {
         var out = DiagnosticsReport.redact(text)
-        out = SSID_FIELD.replace(out) { m -> "${m.groupValues[1]}<已脱敏>${m.groupValues[3]}" }
-        out = SECRET_FIELD.replace(out) { m -> "${m.groupValues[1]}<已脱敏>${m.groupValues[3]}" }
+        out = COMPACT_MAC_FIELD.replace(out) { m ->
+            val raw = m.groupValues[2]
+            if (raw.lowercase(Locale.ROOT) in COMPACT_MAC_KEEP) {
+                m.value
+            } else {
+                "${m.groupValues[1]}${raw.substring(0, 2)}:**:**:**:${raw.substring(8, 10)}:${raw.substring(10, 12)}${m.groupValues[3]}"
+            }
+        }
+        out = SSID_FIELD.replace(out) { m -> "${m.groupValues[1]}${m.groupValues[2]}<已脱敏>${m.groupValues[3]}" }
+        out = SSID_BRACKET_FIELD.replace(out) { m -> "${m.groupValues[1]}<已脱敏>${m.groupValues[3]}" }
+        out = SECRET_FIELD.replace(out) { m -> "${m.groupValues[1]}${m.groupValues[2]}<已脱敏>${m.groupValues[3]}" }
         out = LONG_HEX_FIELD.replace(out) { m ->
             val v = m.groupValues[2]
             val masked = if (v.length >= 10) "${v.take(4)}****${v.takeLast(4)}" else "****"
@@ -597,8 +627,21 @@ internal object DiagnosticsLogPipeline {
     private val AIRPLAY_TX = Regex("""airplay tx status=(\d+)\s+cseq=(\d+)""", RegexOption.IGNORE_CASE)
     private val CARPLAY_STAGE = Regex("""stage=CarPlayStatus\$?([A-Za-z0-9_]+)""")
 
-    private val SSID_FIELD = Regex("""((?:SSID|ssid)\s*[:=]\s*"?)([^"\s,;，）)]+)("?)""")
-    private val SECRET_FIELD = Regex("""((?:passphrase|password|passwd|psk|secret|密码)\s*[:=：]\s*"?)([^"\s,;，）)]+)("?)""", RegexOption.IGNORE_CASE)
+    private val COMPACT_MAC_FIELD = Regex(
+        """((?:原始)?(?:BSSID|MAC)\s*[:=：]\s*"?)([0-9A-Fa-f]{12})(?![0-9A-Fa-f])("?)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val COMPACT_MAC_KEEP = setOf("000000000000", "020000000000", "ffffffffffff")
+    private val SSID_FIELD = Regex(
+        """((?:(?<![A-Za-z])(?:SSID|ssid)|热点名称|热点名)\s*[:=：]\s*)(?:(")(?:\\.|[^"\\\r\n])*("?)|([^\s,;，；）)】\]]+))""",
+    )
+    private val SSID_BRACKET_FIELD = Regex(
+        """((?:系统热点|热点名称?)\s*[:=：]?\s*「)([^」\r\n]+)(」)""",
+    )
+    private val SECRET_FIELD = Regex(
+        """((?:passphrase|password|passwd|psk|secret|热点密码|密码)\s*[:=：]\s*)(?:(")(?:\\.|[^"\\\r\n])*("?)|([^\s,;，；）)】\]]+))""",
+        RegexOption.IGNORE_CASE,
+    )
     private val LONG_HEX_FIELD = Regex("""((?:publicKey|usbTransportIdentifier|usbIdentifier|serialNumber|deviceId|token)\s*[:=：]\s*"?)([0-9A-Za-z_-]{12,})("?)""", RegexOption.IGNORE_CASE)
     private val SHARE_TOKEN_URL = Regex("""(/d/)[0-9a-fA-F]{16,}""")
     private val IPV4 = Regex("""(?<![0-9.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![0-9.])""")

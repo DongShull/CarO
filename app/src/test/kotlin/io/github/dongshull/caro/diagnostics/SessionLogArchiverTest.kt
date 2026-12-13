@@ -2,12 +2,17 @@ package io.github.dongshull.caro.diagnostics
 
 import io.github.dongshull.caro.projection.HiCarProjectionBackend
 import io.github.dongshull.caro.projection.api.ProjectionLogProfile
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SessionLogArchiverTest {
+    @get:Rule
+    val temp = TemporaryFolder()
     private val carPlayProfile = ProjectionLogProfile(
         channelId = "carplay",
         badge = "CarPlay",
@@ -76,5 +81,72 @@ class SessionLogArchiverTest {
         assertTrue(header.contains("App 10 行 · HiCar 20 行 · CarPlay 12 行"))
         assertTrue(header.contains("共识别 1 条异常（其中严重异常 1 条）"))
         assertTrue(header.contains("[1] 【严重异常】12-04 16:05:00.000 E [CarPlay] 解码器异常"))
+    }
+
+    @Test
+    fun archiveHeaderAndCombinedOutputRedactHistoricalRawLinesWhenRedactionIsEnabled() {
+        val rawLine = """12-14 00:30:01.000 W [App] MAC=8C:11:22:33:44:55 SSID="My Home AP" 密码="top secret 99" IP=192.168.43.1"""
+        val bodyFile = temp.newFile("segment.body").apply { writeText("$rawLine\n", Charsets.UTF_8) }
+
+        val redactedHeader = SessionLogArchiver.buildArchiveHeader(
+            startMillis = 1_733_300_000_000L,
+            endMillis = 1_733_301_800_000L,
+            appVersion = "0.3.40",
+            deviceInfo = "BYD / DiLink",
+            totalLines = 1,
+            channelCounts = mapOf("App" to 1),
+            anomalyCount = 1,
+            errorCount = 0,
+            anomalies = listOf(rawLine),
+            redacted = true,
+        )
+        val redactedOut = ByteArrayOutputStream()
+        SessionLogArchiver.writeCombined(redactedOut, redactedHeader, bodyFile, redacted = true)
+        val redactedText = redactedOut.toString(Charsets.UTF_8.name())
+        assertTrue("隐私脱敏：已开启" in redactedText)
+        assertFalse("8C:11:22:33:44:55" in redactedText)
+        assertFalse("My Home AP" in redactedText)
+        assertFalse("top secret 99" in redactedText)
+        assertFalse("192.168.43.1" in redactedText)
+        assertTrue("8C:**:**:**:44:55" in redactedText)
+        assertTrue("""SSID="<已脱敏>"""" in redactedText)
+        assertTrue("""密码="<已脱敏>"""" in redactedText)
+
+        val rawHeader = SessionLogArchiver.buildArchiveHeader(
+            startMillis = 1_733_300_000_000L,
+            endMillis = 1_733_301_800_000L,
+            appVersion = "0.3.40",
+            deviceInfo = "BYD / DiLink",
+            totalLines = 1,
+            channelCounts = mapOf("App" to 1),
+            anomalyCount = 1,
+            errorCount = 0,
+            anomalies = listOf(rawLine),
+            redacted = false,
+        )
+        val rawOut = ByteArrayOutputStream()
+        SessionLogArchiver.writeCombined(rawOut, rawHeader, bodyFile, redacted = false)
+        val rawText = rawOut.toString(Charsets.UTF_8.name())
+        assertTrue("隐私脱敏：已关闭" in rawText)
+        assertTrue("8C:11:22:33:44:55" in rawText)
+        assertTrue("My Home AP" in rawText)
+        assertTrue("top secret 99" in rawText)
+    }
+
+    @Test
+    fun reportSnapshotAlwaysForceRedactsRegardlessOfRawBody() {
+        val rawBody = """12-14 00:30:02.000 I [App] 蓝牙MAC探测：MAC=8C:11:22:33:44:55
+12-14 00:30:02.100 I [App] 设备热点探测：SSID="车机 5G 热点"，密码="pass word!@"，BSSID=AA:BB:CC:DD:EE:FF，IP=192.168.43.1"""
+        val out = SessionLogArchiver.redactReportContent(rawBody.toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8)
+        assertFalse("8C:11:22:33:44:55" in out)
+        assertFalse("车机 5G 热点" in out)
+        assertFalse("pass word!@" in out)
+        assertFalse("AA:BB:CC:DD:EE:FF" in out)
+        assertFalse("192.168.43.1" in out)
+        assertTrue("MAC=8C:**:**:**:44:55" in out)
+        assertTrue("""SSID="<已脱敏>"""" in out)
+        assertTrue("""密码="<已脱敏>"""" in out)
+        assertTrue("BSSID=AA:**:**:**:EE:FF" in out)
+        assertTrue("IP=192.168.*.*" in out)
     }
 }

@@ -87,7 +87,7 @@ internal class LiveLogBuffer(
         }
         val processed = ArrayList<Pair<String, DiagnosticsLogPipeline.ParsedLine>>(batch.size)
         for (raw in batch) {
-            val redactedCompat = DiagnosticsReport.redact(raw)
+            val redactedCompat = DiagnosticsLogPipeline.redactSensitive(raw)
             val parsed = DiagnosticsLogPipeline.parseLine(raw, profiles, customTranslator)
             processed.add(redactedCompat to parsed)
         }

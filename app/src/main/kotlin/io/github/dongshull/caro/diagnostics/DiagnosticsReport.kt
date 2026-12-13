@@ -10,41 +10,62 @@ internal object DiagnosticsReport {
     /** [timestamp] 形如 `20261122-201530`。 */
     fun fileName(timestamp: String): String = "caro-diagnostics-$timestamp.txt"
 
-    /** 文件开头：一段说明，再一行一项的摘要（项目：值）。 */
-    fun header(facts: List<Pair<String, String>>): String = buildString {
+    /** 文件开头：一段说明，再一行一项的摘要（项目：值）。[redacted] 为 true 时摘要值同步脱敏。 */
+    fun header(facts: List<Pair<String, String>>, redacted: Boolean = true): String = buildString {
         append("CarO 诊断日志\n")
-        append("只有 CarO 自己的运行记录：不含连接密钥和 WiFi 密码，手机、车机的蓝牙和网卡地址只留首尾几位。\n")
+        if (redacted) {
+            append("只有 CarO 自己的运行记录：已开启隐私脱敏，不含连接密钥和 WiFi 密码，手机、车机的蓝牙和网卡地址只留首尾几位。\n")
+        } else {
+            append("只有 CarO 自己的运行记录：已关闭隐私脱敏（含完整蓝牙地址与热点诊断信息，仍不含连接密钥），外发或分享前请注意隐私。\n")
+        }
         append("报告问题时把整个文件附上即可。\n\n")
-        for ((name, value) in facts) append(name).append("：").append(value.ifBlank { "（空）" }).append('\n')
+        for ((name, value) in facts) {
+            val rendered = if (value.isBlank()) {
+                "（空）"
+            } else if (redacted) {
+                DiagnosticsLogPipeline.redactSensitive(value)
+            } else {
+                value
+            }
+            append(name).append("：").append(rendered).append('\n')
+        }
     }
 
     fun section(title: String): String = "\n===== $title =====\n"
 
     /**
-     * 导出前逐行处理：完整的蓝牙 / 网卡地址只留首尾几位（和 CarO 自己打日志时的写法一样）。CarO 自己本来就不打完整地址，
-     * 这里兜住系统在本进程里打的日志（各家车机系统打什么不一定）。占位地址（全 0、02:00:00:00:00:00、全 f）不认人，原样留着。
+     * 脱敏前逐行处理：完整的蓝牙 / 网卡地址（冒号或连字符分隔，大小写）只留首尾几位。
+     * 占位地址（全 0、02:00:00:00:00:00、全 f）不认人，原样留着。
      */
     fun redact(line: String): String {
         if (!hasPotentialMac(line)) return line
-        return MAC.replace(line) { m ->
-            val mac = m.value
-            if (mac.lowercase(Locale.ROOT) in KEEP) mac else mac.substring(0, 2) + ":**:**:**:" + mac.substring(12)
+        var out = MAC.replace(line) { m -> maskMatchedMac(m.value) }
+        out = HYPHEN_MAC.replace(out) { m -> maskMatchedMac(m.value) }
+        return out
+    }
+
+    private fun maskMatchedMac(mac: String): String {
+        val normalized = mac.replace('-', ':').lowercase(Locale.ROOT)
+        return if (normalized in KEEP) {
+            mac
+        } else {
+            mac.substring(0, 2) + ":**:**:**:" + mac.substring(12).replace('-', ':')
         }
     }
 
-    /** 快速扫描是否存在 `XX:XX:XX:XX:XX:XX` 形态的冒号组，普通无地址日志直接跳过带双负向回顾的正则匹配。 */
+    /** 快速扫描是否存在 `XX:XX:XX:XX:XX:XX` 或 `XX-XX-XX-XX-XX-XX` 形态的分隔组，普通无地址日志直接跳过正则匹配。 */
     private fun hasPotentialMac(line: String): Boolean {
         val limit = line.length - 14
         var c = 2
         while (c < limit) {
-            val idx = line.indexOf(':', c)
-            if (idx < 0 || idx >= limit) return false
-            if (line[idx + 3] == ':' && line[idx + 6] == ':' && line[idx + 9] == ':' && line[idx + 12] == ':' &&
-                isHex(line[idx - 2]) && isHex(line[idx - 1]) && isHex(line[idx + 1])
+            val sep = line[c]
+            if ((sep == ':' || sep == '-') &&
+                line[c + 3] == sep && line[c + 6] == sep && line[c + 9] == sep && line[c + 12] == sep &&
+                isHex(line[c - 2]) && isHex(line[c - 1]) && isHex(line[c + 1])
             ) {
                 return true
             }
-            c = idx + 1
+            c++
         }
         return false
     }
@@ -178,6 +199,9 @@ internal object DiagnosticsReport {
 
     /** 冒号分隔的 6 段地址；前后紧挨着别的十六进制段的不算（例如更长的 IPv6 地址）。 */
     private val MAC = Regex("(?<![0-9A-Fa-f])(?<![0-9A-Fa-f]:)[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}(?!:?[0-9A-Fa-f])")
+
+    /** 连字符分隔的 6 段地址（部分厂商系统属性或命令行可能输出 `AA-BB-CC-DD-EE-FF`）。 */
+    private val HYPHEN_MAC = Regex("(?<![0-9A-Fa-f])(?<![0-9A-Fa-f]-)[0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5}(?!-?[0-9A-Fa-f])")
 
     private val KEEP = setOf("00:00:00:00:00:00", "02:00:00:00:00:00", "ff:ff:ff:ff:ff:ff")
 }
