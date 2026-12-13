@@ -178,6 +178,7 @@ class CaroApp : Application() {
         }
         // 同时触发可拔插扩展协议（如 CarPlay）的启动恢复（如上次崩溃残留的 Wi-Fi 扫描暂停租约）。
         runCatching { projectionRegistry.recoverExtensionsOnStartup() }
+            .onFailure { Log.w(TAG, "扩展协议启动恢复失败：${it.message}") }
     }
 
     override fun onCreate() {
@@ -237,25 +238,25 @@ class CaroApp : Application() {
                 io.github.dongshull.caro.device.DeviceProfile.ensureDecodeBenchmark(this)
             }
         }, 120_000L)
-        // 启动恢复检查、硬件性能画像采样、身份参数缓存预读与曲线预计算全部挪到后台守护线程，不阻塞主线程冷启动首帧。
-        Thread({
-            try {
-                // 设备性能画像优先走 30 天持久缓存，首次在后台采样（绝不阻塞主线程），供全模块查表取参。
-                io.github.dongshull.caro.device.DeviceProfile.warmUpOnBackgroundThread(this)
-                // 「补全手机蓝牙配对」上次没改回去的车机蓝牙名称（进程中途没了）：现在改回去，蓝牙关着就等它打开。
-                LePairingNames.restoreIfNeeded(this, "应用启动")
-                CarBluetoothMusicDrop.restoreIfNeeded(this)
-                recoverAdbSwitchesIfNeeded("应用启动")
-                localAdbManager.startBackgroundTasks("应用启动")
-                permissionWatchdog.start("应用启动")
-                val identity = IdentityLoader.load(this)
-                val reg = projectionRegistry
-                io.github.dongshull.caro.core.auth.KotlinAccessoryAuthenticator.warmUp()
-                logStartupSnapshot(identity is IdentityLoader.Result.Loaded, reg)
-            } catch (t: Throwable) {
-                Log.w(TAG, "启动预热或状态恢复异常：${t.javaClass.simpleName}：${t.message}")
-            }
-        }, "CarO-StartupWarmUp").apply { isDaemon = true }.start()
+        fun startStartupTask(name: String, work: () -> Unit) {
+            Thread({
+                try {
+                    work()
+                } catch (e: Exception) {
+                    Log.w(TAG, "启动任务 $name 失败：${e.javaClass.simpleName}：${e.message}")
+                }
+            }, "CarO-Startup-$name").apply { isDaemon = true }.start()
+        }
+        startStartupTask("Profile") { io.github.dongshull.caro.device.DeviceProfile.warmUpOnBackgroundThread(this) }
+        startStartupTask("BluetoothName") { LePairingNames.restoreIfNeeded(this, "应用启动") }
+        startStartupTask("BluetoothAudio") { CarBluetoothMusicDrop.restoreIfNeeded(this) }
+        startStartupTask("Restore") { recoverAdbSwitchesIfNeeded("应用启动") }
+        startStartupTask("Adb") { localAdbManager.startBackgroundTasks("应用启动") }
+        startStartupTask("Watchdog") { permissionWatchdog.start("应用启动") }
+        startStartupTask("Authenticator") { io.github.dongshull.caro.core.auth.KotlinAccessoryAuthenticator.warmUp() }
+        startStartupTask("Snapshot") {
+            logStartupSnapshot(IdentityLoader.load(this) is IdentityLoader.Result.Loaded, projectionRegistry)
+        }
     }
 
     override fun onTrimMemory(level: Int) {
