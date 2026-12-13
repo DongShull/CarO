@@ -95,17 +95,7 @@ internal object LogRecorder {
             appContext = app
         }
         SessionLogArchiver.start(app)
-        // 捕获未处理致命异常，第一时间同步落盘再转交系统原处理器，防止闪退丢最后关键堆栈。
-        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            try {
-                Log.e("CarO-Crash", "【致命崩溃】线程 ${thread.name} 发生未捕获异常", throwable)
-                flush()
-                SessionLogArchiver.syncNow()
-            } catch (_: Throwable) {
-            }
-            previousHandler?.uncaughtException(thread, throwable)
-        }
+        // 致命异常交给 Android 默认处理器，下一次启动从 crash 缓冲读取堆栈。
         // 先接上自己的日志，之后打的每一行都不再依赖 logcat。
         Log.sink = Log.Sink { priority, tag, message, error -> enqueue(priority, tag, message, error) }
         mark("进程 $pid 开始记录")
@@ -455,7 +445,6 @@ internal object LogRecorder {
             .joinToString("\n", transform = DiagnosticsLogPipeline::redactSensitive)
         val file = File(d, CRASH)
         if (text.isEmpty() || text.startsWith("logcat:")) {
-            file.delete()
             return
         }
         try {
