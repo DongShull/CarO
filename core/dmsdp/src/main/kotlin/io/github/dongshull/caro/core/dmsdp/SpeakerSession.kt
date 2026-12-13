@@ -118,6 +118,8 @@ internal class SpeakerSession(
         val routed = HashMap<Long, Pair<AudioRoute, Long>>()
         val sequences = HashMap<Long, Long>()
         val seenStreams = HashSet<Long>()
+        var pcmBytes = 0L
+        var packets = 0L
     }
 
     /** 已经写过说明的「认得出、但含义不确定」的服务类型。 */
@@ -402,6 +404,8 @@ internal class SpeakerSession(
             existing.info = updated
             existing.packet.stream = updated
             existing.routed.clear()
+            existing.pcmBytes = 0
+            existing.packets = 0
             note(
                 updated,
                 "控制连接声音格式变更（服务 $service），按 ${updated.sampleRate}Hz / ${updated.channels} 声道 / ${updated.bitsPerSample} 位小端 PCM 重建",
@@ -409,7 +413,10 @@ internal class SpeakerSession(
             emit(AudioEvent.ParametersChanged(updated, previous))
             return existing
         }
-        if (controlBuckets.size >= MAX_CONTROL_BUCKETS) controlBuckets.remove(controlBuckets.keys.first())
+        if (controlBuckets.size >= MAX_CONTROL_BUCKETS) {
+            val evicted = controlBuckets.remove(controlBuckets.keys.first())
+            if (evicted != null) endControl(evicted, AudioEndReason.CONTROL_BUCKET_EVICTED)
+        }
         val info = AudioStreamInfo(
             nextControlSessionId(),
             format.sampleRate,
@@ -485,6 +492,8 @@ internal class SpeakerSession(
         val data = group.data
         val offset = group.offset
         val length = group.length
+        control.pcmBytes += length
+        control.packets++
         if (group.service !in KNOWN_CONTROL_SERVICES && controlServicesNoted.add(group.service)) {
             note(info, "控制连接上来了服务类型 ${group.service} 的声音（含义未确定），按组头里的用途分路")
         }
@@ -527,6 +536,7 @@ internal class SpeakerSession(
     /** 整个设备会话结束：当前的数据会话随之结束（资源由调用方统一关闭），PCM 有没有出声在这时下最后的结论。 */
     fun close(nowMillis: Long, out: DmsdpSession.Outputs) = using(out) {
         current?.let { end(it, AudioEndReason.SESSION_CLOSED, nowMillis) }
+        controlBuckets.values.forEach { endControl(it, AudioEndReason.SESSION_CLOSED) }
         controlBuckets.clear()
         controlServicesNoted.clear()
         controlSessionSerial = 0
@@ -750,6 +760,24 @@ internal class SpeakerSession(
         if (reason != AudioEndReason.SESSION_CLOSED) out?.add(DmsdpAction.CloseAudioTransport)
         out?.event(DmsdpEvent.AudioSessionTornDown(stream.info.dataSessionId, reason.label))
         emit(AudioEvent.Ended(stream.info, reason, summary(stream)))
+    }
+
+    private fun endControl(bucket: ControlBucket, reason: AudioEndReason) {
+        val summary = AudioSummary(
+            dataSessionId = bucket.info.dataSessionId,
+            setupPort = 0,
+            setupAnswer = null,
+            dataConnected = false,
+            dataBytes = bucket.pcmBytes,
+            framing = "控制连接 PCM",
+            packets = bucket.packets,
+            rtcpPackets = 0,
+            sequenceGaps = 0,
+            badFrames = 0,
+            byteOrder = PcmByteOrder.LITTLE_ENDIAN,
+            streams = "",
+        )
+        emit(AudioEvent.Ended(bucket.info, reason, summary))
     }
 
     private fun summary(stream: Stream): AudioSummary {

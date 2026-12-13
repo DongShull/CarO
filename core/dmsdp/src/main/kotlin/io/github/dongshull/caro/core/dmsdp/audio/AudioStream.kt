@@ -217,6 +217,7 @@ enum class AudioEndReason(val label: String) {
     REPLACED("手机开了新的数据会话"),
     LISTEN_FAILED("车机开不了端口"),
     SESSION_CLOSED("整个连接结束"),
+    CONTROL_BUCKET_EVICTED("控制连接音频分桶淘汰"),
 }
 
 /** 音频数据会话的状态变化和诊断。toString 是一行中文，可以直接写日志；不含密钥和设备标识。 */
