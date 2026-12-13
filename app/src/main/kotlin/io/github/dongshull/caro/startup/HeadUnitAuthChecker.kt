@@ -88,10 +88,11 @@ internal object HeadUnitAuthChecker {
         completedVersion: Int,
         currentVersion: Int,
         adbState: AdbAuthState,
+        retryableAdbOff: Boolean = false,
     ): Boolean {
         if (completedVersion <= 0) return true
         if (completedVersion >= currentVersion) return false
-        return adbState != AdbAuthState.APPROVED && adbState != AdbAuthState.ADB_OFF
+        return adbState != AdbAuthState.APPROVED && (adbState != AdbAuthState.ADB_OFF || retryableAdbOff)
     }
 
     /** 非 Composable 入口：评估启动时是否弹窗；若老用户已满足新版要求则顺手静默升级已读版本号。 */
@@ -110,6 +111,7 @@ internal object HeadUnitAuthChecker {
             completedVersion = completed,
             currentVersion = io.github.dongshull.caro.settings.AppSettings.AUTH_GUIDE_CURRENT_VERSION,
             adbState = adbState,
+            retryableAdbOff = isBydHost(context.applicationContext),
         )
         if (!shouldShow && completed < io.github.dongshull.caro.settings.AppSettings.AUTH_GUIDE_CURRENT_VERSION) {
             settings.authGuideCompletedVersion = io.github.dongshull.caro.settings.AppSettings.AUTH_GUIDE_CURRENT_VERSION
@@ -131,8 +133,7 @@ internal object HeadUnitAuthChecker {
             ?: (app as? CaroApp)?.localAdbManager?.authSnapshot?.value?.state
             ?: AdbAuthState.UNKNOWN
         val caps = DeviceCapabilities.probe(app)
-        val isByd = AppUpdater.isBydHeadUnit(app) ||
-            io.github.dongshull.caro.byd.BydCallPopupController.isDeviceCandidate(app)
+        val isByd = isBydHost(app)
         val wireless = io.github.dongshull.caro.settings.WirelessPreferences(app)
         val keys = io.github.dongshull.caro.settings.MediaKeyPreferences(app)
         val audio = io.github.dongshull.caro.settings.AudioPreferences(app)
@@ -156,6 +157,10 @@ internal object HeadUnitAuthChecker {
             includeOptionalOverlayOnPreQ = caps.hasOverlaySettingsPage,
         )
     }
+
+    private fun isBydHost(context: Context): Boolean =
+        AppUpdater.isBydHeadUnit(context) ||
+            io.github.dongshull.caro.byd.BydCallPopupController.isDeviceCandidate(context)
 
     /** 纯 JVM 可测评估逻辑，覆盖 Android 8～16 权限矩阵、定位总开关、受限设置、私人空间与非 BYD 降级。 */
     @SuppressLint("InlinedApi")
