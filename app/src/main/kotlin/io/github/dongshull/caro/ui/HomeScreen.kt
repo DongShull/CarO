@@ -194,7 +194,6 @@ internal fun HomeScreen(
                             bootOn = bootOn,
                             onToggleBoot = onToggleBoot,
                             isSessionActive = isSessionActive,
-                            fillHeight = true,
                             modifier = Modifier
                                 .weight(0.94f)
                                 .fillMaxHeight(),
@@ -233,7 +232,6 @@ internal fun HomeScreen(
                             bootOn = bootOn,
                             onToggleBoot = onToggleBoot,
                             isSessionActive = isSessionActive,
-                            fillHeight = false,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             HardwareInfoCard(wiredState, wireless, activeExt)

@@ -1240,10 +1240,10 @@ private fun HelpButton(shown: Boolean, onClick: () -> Unit) {
 
 /** 滑动开关：开 = 纯色品牌蓝轨道；关 = 哑光中性灰轨道，无多余描边。 */
 @Composable
-private fun PillSwitch(checked: Boolean) {
-    val compact = LocalCompact.current
-    val knob = if (compact) 22.dp else 25.dp
-    val trackWidth = if (compact) 46.dp else 52.dp
+internal fun PillSwitch(checked: Boolean, compactOverride: Boolean = false) {
+    val compact = compactOverride || LocalCompact.current
+    val knob = if (compactOverride) 14.dp else if (compact) 22.dp else 25.dp
+    val trackWidth = if (compactOverride) 32.dp else if (compact) 46.dp else 52.dp
     val inset = 3.dp
     val x by animateDpAsState(if (checked) trackWidth - knob - inset else inset, label = "开关圆点")
     val shape = RoundedCornerShape(percent = 50)
