@@ -311,7 +311,7 @@ internal fun AudioSettingsSection() {
 internal fun AacFallbackDiagnostics() {
     val context = LocalContext.current
     val prefs = remember(context) { AudioPreferences(context) }
-    var fallbacks by remember(prefs) { mutableStateOf(prefs.pcmFallbacks().records.filter { it.useAac }) }
+    val fallbacks = observePreference(prefs.preferenceStore) { prefs.pcmFallbacks().records.filter { it.useAac } }
     val title = stringResource(R.string.settings_audio_fallback_title)
     if (fallbacks.isNotEmpty() && settingsMatch(SettingsItemSpec.DIAG_AAC_FALLBACK, title, "AAC PCM 音频回退")) {
         IconGroupRow(iconSpec = SettingsItemSpec.DIAG_AAC_FALLBACK) {
@@ -319,7 +319,7 @@ internal fun AacFallbackDiagnostics() {
             for (record in fallbacks) {
                 FallbackRow(record) {
                     prefs.forgetPcmFallback(record.key)
-                    fallbacks = prefs.pcmFallbacks().records.filter { it.useAac }
+
                 }
             }
         }
