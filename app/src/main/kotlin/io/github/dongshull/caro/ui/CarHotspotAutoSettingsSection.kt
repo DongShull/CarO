@@ -25,7 +25,7 @@ internal fun CarHotspotAutoSetting() {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
     val prefs = remember(context) { CarHotspotAutoPreferences(context) }
-    var enabled by remember { mutableStateOf(prefs.enabled) }
+    val enabled = observePreference(prefs.preferenceStore) { prefs.enabled }
     var confirming by remember { mutableStateOf(false) }
     val status by app.carHotspotAuto.status.collectAsStateWithLifecycle()
     LaunchedEffect(status.phase, status.last) {
@@ -68,7 +68,6 @@ internal fun CarHotspotAutoSetting() {
         if (it) {
             confirming = true
         } else {
-            enabled = false
             prefs.enabled = false
         }
     }
@@ -79,7 +78,6 @@ internal fun CarHotspotAutoSetting() {
             onCancel = { confirming = false },
             onConfirm = {
                 confirming = false
-                enabled = true
                 prefs.enabled = true
                 app.carHotspotAuto.check()
             },
