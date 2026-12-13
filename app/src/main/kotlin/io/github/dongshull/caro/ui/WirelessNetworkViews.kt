@@ -7,22 +7,14 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.settings.WirelessNetworkPreferences
@@ -77,33 +69,24 @@ internal fun wirelessNetworkText(state: WirelessUiState): String {
 /**
  * 「退出后恢复车机 WiFi」要车主自己打开 WiFi 时（安卓 10 起应用打不开）首页顶上的提示卡片；不需要时什么都不显示。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun WifiRestoreCard(modifier: Modifier = Modifier) {
+internal fun wifiRestoreWarning(): HomeWarning? {
     val context = LocalContext.current
-    val wireless = (context.applicationContext as? CaroApp)?.wirelessIfCreated ?: return
+    val wireless = (context.applicationContext as? CaroApp)?.wirelessIfCreated ?: return null
     val needed by wireless.wifiRestore.needsUser.collectAsState()
-    if (!needed) return
-    CardBox(modifier.fillMaxWidth(), color = Palette.WarnBackground, border = Palette.WarnBorder) {
-        Text(stringResource(R.string.wireless_restore_title), style = UiType.status, color = Palette.Warn)
-        Text(
-            stringResource(R.string.wireless_restore_text),
-            style = UiType.hint,
-            color = Palette.Text,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        FlowRow(
-            Modifier.padding(top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                PillButton(stringResource(R.string.wireless_restore_open_panel), { openWifi(context, panel = true) })
-            }
-            PillButton(stringResource(R.string.wireless_restore_open_settings), { openWifi(context, panel = false) }, primary = false)
-            PillButton(stringResource(R.string.wireless_restore_dismiss), { wireless.wifiRestore.dismiss() }, primary = false)
-        }
-    }
+    if (!needed) return null
+    val panel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        stringResource(R.string.wireless_restore_open_panel) to { openWifi(context, panel = true) }
+    } else null
+    return HomeWarning(
+        text = stringResource(R.string.wireless_restore_text),
+        title = stringResource(R.string.wireless_restore_title),
+        actions = listOfNotNull(
+            panel,
+            stringResource(R.string.wireless_restore_open_settings) to { openWifi(context, panel = false) },
+            stringResource(R.string.wireless_restore_dismiss) to { wireless.wifiRestore.dismiss() },
+        ),
+    )
 }
 
 /**

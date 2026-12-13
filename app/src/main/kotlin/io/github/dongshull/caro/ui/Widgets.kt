@@ -433,42 +433,6 @@ internal fun ConnectionStepBar(steps: List<String>, activeStep: Int, modifier: M
     }
 }
 
-/** 要车主处理的事：琥珀色细框的一条，左边提醒图标，右边可以带一个按钮。 */
-@Composable
-internal fun WarnBanner(text: String, modifier: Modifier = Modifier, action: String? = null, onAction: (() -> Unit)? = null) {
-    val compact = LocalCompact.current
-    val shape = RoundedCornerShape(16.dp)
-    Row(
-        modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Palette.WarnBackground)
-            .border(1.dp, Palette.WarnBorder, shape)
-            .padding(horizontal = 16.dp, vertical = if (compact) 9.dp else 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(Glyphs.Alert, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(20.dp))
-        Text(text, style = UiType.hint.copy(fontSize = if (compact) 14.sp else 15.sp), color = Palette.Text, modifier = Modifier.weight(1f))
-        if (action != null && onAction != null) {
-            val btnShape = RoundedCornerShape(percent = 50)
-            Box(
-                Modifier
-                    .heightIn(min = 38.dp)
-                    .clip(btnShape)
-                    .background(Palette.Warn.copy(alpha = 0.14f))
-                    .border(1.dp, Palette.Warn, btnShape)
-                    .dpadFocusRing(btnShape)
-                    .clickable(role = Role.Button, onClick = onAction)
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(action, style = UiType.action(compact), color = Palette.Warn, maxLines = 1)
-            }
-        }
-    }
-}
-
 // ------------------------------------------------------------------ 按钮
 
 /** 大胶囊按钮：主操作采用纯色品牌蓝，次要操作采用哑光中性按钮底，带按压微缩反馈。 */

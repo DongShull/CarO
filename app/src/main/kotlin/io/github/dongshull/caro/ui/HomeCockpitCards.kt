@@ -1,7 +1,5 @@
 package io.github.dongshull.caro.ui
 
-import android.content.ActivityNotFoundException
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -26,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -39,10 +36,7 @@ import io.github.dongshull.caro.connection.Step
 import io.github.dongshull.caro.projection.ExtensionUiSnapshot
 import io.github.dongshull.caro.projection.api.ProjectionPhase
 import io.github.dongshull.caro.projection.api.ProjectionTransport
-import io.github.dongshull.caro.startup.BootStart
-import io.github.dongshull.caro.startup.BootStartPolicy
 import io.github.dongshull.caro.wireless.AutoHold
-import io.github.dongshull.caro.wireless.WirelessNotice
 import io.github.dongshull.caro.wireless.WirelessPhase
 import io.github.dongshull.caro.wireless.WirelessStep
 import io.github.dongshull.caro.wireless.WirelessUiState
@@ -435,71 +429,6 @@ private fun StatusHead(
             activeStep = stepIndex,
             modifier = Modifier.padding(top = if (compact) 12.dp else 18.dp),
         )
-    }
-}
-
-/**
- * 空闲时要车主注意的事，放在卡片上方的琥珀色提示条里：上次连接为什么结束、为什么开始不了、自动连接缺什么、
- * 比亚迪更新后后台启动放行提醒（缺的能直接去处理时带一个按钮）。连接进行中这些写在卡片里。
- */
-@Composable
-internal fun HomeBanners(
-    wired: ConnectionUiState,
-    wireless: WirelessUiState,
-    wiredOnly: Boolean,
-    bootEnabled: Boolean,
-    actions: WirelessActions,
-    modifier: Modifier,
-) {
-    if (wired.phase != Phase.IDLE || wireless.phase != WirelessPhase.IDLE) return
-    val wiredNotice = wired.notice?.let { noticeText(it) }
-    val wirelessNotice = wireless.notice?.takeUnless { wiredOnly || it == WirelessNotice.WiredOnly }?.let { wirelessNoticeText(it) }
-    // 缺身份参数由上面的身份提示卡片说，不重复。
-    val hold = wireless.autoHold?.takeIf { !wiredOnly && it.needsAction() && it != AutoHold.IDENTITY_MISSING }
-    val holdText = hold?.let { wirelessAutoHoldText(it) }
-    val context = LocalContext.current
-    val bydAutostart = remember(context) { BootStart.bydAutostartIntent(context) }
-    val bootMissingNotice = if (
-        bootEnabled &&
-        bydAutostart != null &&
-        !BootStartPolicy.bootSeenSinceInstall(BootStart.lastRecord(context), BootStart.installedAtMillis(context))
-    ) {
-        stringResource(R.string.home_banner_byd_autostart)
-    } else {
-        null
-    }
-    if (wiredNotice == null && wirelessNotice == null && holdText == null && bootMissingNotice == null) return
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        wiredNotice?.let { WarnBanner(it) }
-        wirelessNotice?.let { WarnBanner(it) }
-        if (bootMissingNotice != null && bydAutostart != null) {
-            val noSettingsPage = stringResource(R.string.settings_boot_no_settings_page)
-            WarnBanner(
-                bootMissingNotice,
-                action = stringResource(R.string.home_banner_byd_autostart_action),
-                onAction = {
-                    val opened = listOf(bydAutostart, BootStart.appDetailsIntent(context)).any { intent ->
-                        try {
-                            context.startActivity(intent)
-                            true
-                        } catch (_: ActivityNotFoundException) {
-                            false
-                        }
-                    }
-                    if (!opened) Toast.makeText(context, noSettingsPage, Toast.LENGTH_LONG).show()
-                },
-            )
-        }
-        if (hold != null && holdText != null) {
-            val (label, onAction) = when (hold) {
-                AutoHold.OVERLAY_MISSING, AutoHold.UI_NOT_SHOWN, AutoHold.BLUETOOTH_ADDRESS_MISSING ->
-                    stringResource(R.string.home_banner_open_settings) to actions.onOpenSettings
-                AutoHold.BLUETOOTH_OFF -> stringResource(R.string.wireless_action_enable_bt) to actions.onEnableBluetooth
-                AutoHold.PERMISSIONS_MISSING -> stringResource(R.string.wireless_action_grant) to actions.onStart
-                else -> null to null
-            }
-            WarnBanner(holdText, action = label, onAction = onAction)
-        }
     }
 }
 

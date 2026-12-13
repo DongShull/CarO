@@ -1,13 +1,8 @@
 package io.github.dongshull.caro.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.projection.ExtensionUiSnapshot
 import io.github.dongshull.caro.projection.api.ProjectionPhase
@@ -61,28 +56,20 @@ internal fun extensionStepIndex(phase: ProjectionPhase): Int = when (phase) {
     else -> -1
 }
 
-/** 共用首页顶部提醒横幅（认证缺失或上次连接异常，复用同款 WarnBanner）。 */
+/** 扩展协议的认证缺失和上次连接异常。 */
 @Composable
-internal fun ExtensionHomeBanners(
+internal fun extensionHomeWarnings(
     snapshot: ExtensionUiSnapshot,
     onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val credWarn = if (!snapshot.credentialsReady) {
-        snapshot.credentialsSummary?.let { stringResource(R.string.extensions_credentials_missing, it) }
-    } else {
-        null
-    }
-    val errWarn = if (!snapshot.state.isActive) snapshot.state.errorMessage else null
-    if (credWarn == null && errWarn == null) return
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        credWarn?.let {
-            WarnBanner(
-                text = it,
-                action = stringResource(R.string.home_banner_open_settings),
-                onAction = onOpenSettings,
+): List<HomeWarning> {
+    val credentials = if (!snapshot.credentialsReady) {
+        snapshot.credentialsSummary?.let {
+            HomeWarning(
+                stringResource(R.string.extensions_credentials_missing, it),
+                actions = listOf(stringResource(R.string.home_banner_open_settings) to onOpenSettings),
             )
         }
-        errWarn?.let { WarnBanner(it) }
-    }
+    } else null
+    val error = snapshot.state.errorMessage?.takeUnless { snapshot.state.isActive }?.let { HomeWarning(it) }
+    return listOfNotNull(credentials, error)
 }

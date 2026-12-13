@@ -217,4 +217,6 @@
     <string name="settings_byd_amap_manual_restore_summary">立即执行 pm enable 恢复车机高德地图可用状态</string>
     <string name="settings_byd_amap_manual_restore_btn">恢复车机高德</string>
     <string name="settings_byd_amap_manual_restoring">恢复中…</string>
+    <string name="home_warning_details">待处理提示</string>
+    <string name="home_warning_more">+%1$d</string>
 </resources>

@@ -140,12 +140,21 @@ internal fun HomeScreen(
                     .fillMaxSize()
                     .padding(horizontal = side),
             ) {
+                val warnings = if (activeExt != null) {
+                    extensionHomeWarnings(activeExt, onOpenSettings)
+                } else {
+                    val identityWarning = identityHomeWarning(identity)
+                    val wifiWarning = wifiRestoreWarning()
+                    listOfNotNull(identityWarning, wifiWarning) +
+                        connectionHomeWarnings(wiredState, wireless, wiredOnly, bootOn, wirelessActions)
+                }
                 HomeTopBar(
                     wired = wiredState,
                     wireless = wireless,
                     wiredOnly = wiredOnly,
                     activeExt = activeExt,
                     showBadge = showTopBadge,
+                    warnings = warnings,
                     compactActions = narrowBar,
                     markModifier = markModifier,
                     onOpenSettings = onOpenSettings,
@@ -158,13 +167,6 @@ internal fun HomeScreen(
                 }
 
                 if (dualPane) {
-                    if (activeExt != null) {
-                        ExtensionHomeBanners(activeExt, onOpenSettings, Modifier.padding(top = gap))
-                    } else {
-                        IdentityHomeNotice(identity, Modifier.padding(top = gap))
-                        WifiRestoreCard(Modifier.padding(top = gap))
-                        HomeBanners(wiredState, wireless, wiredOnly, bootOn, wirelessActions, Modifier.padding(top = gap))
-                    }
                     Row(
                         Modifier
                             .weight(1f)
@@ -213,13 +215,6 @@ internal fun HomeScreen(
                             .padding(top = gap, bottom = if (compact) 14.dp else 20.dp),
                         verticalArrangement = Arrangement.spacedBy(gap),
                     ) {
-                        if (activeExt != null) {
-                            ExtensionHomeBanners(activeExt, onOpenSettings)
-                        } else {
-                            IdentityHomeNotice(identity)
-                            WifiRestoreCard()
-                            HomeBanners(wiredState, wireless, wiredOnly, bootOn, wirelessActions, Modifier)
-                        }
                         PrimaryCockpitCard(
                             wired = wiredState,
                             wireless = wireless,
@@ -262,6 +257,7 @@ private fun HomeTopBar(
     wiredOnly: Boolean,
     activeExt: ExtensionUiSnapshot?,
     showBadge: Boolean,
+    warnings: List<HomeWarning>,
     compactActions: Boolean,
     markModifier: Modifier,
     onOpenSettings: () -> Unit,
@@ -283,6 +279,9 @@ private fun HomeTopBar(
             }
             if (showBadge) {
                 StatusBadge(badgeText, badgeTone)
+            }
+            if (warnings.isNotEmpty()) {
+                HomeWarningChip(warnings, Modifier.weight(1f, fill = false))
             }
         },
         end = {
