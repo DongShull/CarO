@@ -7,10 +7,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.widget.Toast
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.WirelessPreferences
@@ -29,12 +35,35 @@ internal class WirelessStartFlow(
     private val settings by lazy { AppSettings(activity) }
     private val wirelessPrefs by lazy { WirelessPreferences(activity) }
 
+    private val main = Handler(Looper.getMainLooper())
+    private var awaitingPermissions = false
+    private var retryAtMs = 0L
+    private val permissionTimeout = Runnable {
+        awaitingPermissions = false
+        failRequest("等待无线连接授权超时，请稍后重试")
+    }
+
+    init {
+        activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                main.removeCallbacks(permissionTimeout)
+            }
+        })
+    }
+
     private val launcher = activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        if (!awaitingPermissions) return@registerForActivityResult
+        awaitingPermissions = false
+        main.removeCallbacks(permissionTimeout)
+        if (results.isEmpty()) {
+            failRequest("无线连接授权已取消，请稍后重试")
+            return@registerForActivityResult
+        }
         results[WirelessPermissions.POST_NOTIFICATIONS]?.let { granted ->
             settings.notificationPermissionAskedAt = System.currentTimeMillis()
             if (!granted) {
                 Log.w(TAG, "无线连接未获通知权限，继续申请其余权限")
-                android.widget.Toast.makeText(activity, "未获通知权限，可在系统应用详情中开启", android.widget.Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, "未获通知权限，可在系统应用详情中开启", Toast.LENGTH_LONG).show()
             }
         }
         onPermissionResult()
@@ -64,13 +93,27 @@ internal class WirelessStartFlow(
         } else {
             WirelessPermissions.toRequest(sdk, askNotifications, askAdvertise)
         }
+        if (awaitingPermissions) return
+        if (SystemClock.elapsedRealtime() < retryAtMs) {
+            controller().reportBlocked(WirelessNotice.StartFailed("请等待 5 秒后重试权限申请"))
+            return
+        }
         Log.i(TAG, "申请权限：${request.joinToString()}")
+        awaitingPermissions = true
+        main.postDelayed(permissionTimeout, 120_000L)
         try {
             launcher.launch(request.toTypedArray())
         } catch (e: RuntimeException) {
-            Log.w(TAG, "无法申请无线连接权限：${e.message}")
-            controller().reportBlocked(WirelessNotice.StartFailed("系统没有权限申请页"))
+            awaitingPermissions = false
+            main.removeCallbacks(permissionTimeout)
+            failRequest("系统无法打开无线连接权限申请页：${e.message}")
         }
+    }
+
+    private fun failRequest(reason: String) {
+        retryAtMs = SystemClock.elapsedRealtime() + 5_000L
+        Log.w(TAG, reason)
+        controller().reportBlocked(WirelessNotice.StartFailed(reason))
     }
 
     private fun onPermissionResult() {
@@ -80,6 +123,7 @@ internal class WirelessStartFlow(
         if (denied == null) {
             controller().start()
         } else {
+            retryAtMs = SystemClock.elapsedRealtime() + 5_000L
             Log.i(TAG, "权限没有给全：$denied")
             controller().reportBlocked(denied)
         }
