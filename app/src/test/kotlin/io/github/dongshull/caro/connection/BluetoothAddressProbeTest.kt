@@ -59,6 +59,12 @@ class BluetoothAddressProbeTest {
             BluetoothEvidence.PROPERTY to other, BluetoothEvidence.PROPERTY to other, BluetoothEvidence.ADB to real,
         ))
         assertTrue(real == select(BluetoothEvidence.REFLECTION to other, BluetoothEvidence.SECURE to real))
+        assertTrue(
+            real == select(BluetoothEvidence.COMMAND to other, BluetoothEvidence.ADAPTER to real),
+            "不同独立路径（第1路 ADAPTER 与第7路 COMMAND）各1票时应按可信度区分，不应判空",
+        )
+        val votingTrusts = BluetoothEvidence.entries.filter { it != BluetoothEvidence.CONFIG }.map { it.trust }
+        assertEquals(votingTrusts.size, votingTrusts.distinct().size, "七路可信度必须严格互异")
         assertNull(select(BluetoothEvidence.PROPERTY to other, BluetoothEvidence.PROPERTY to real))
     }
 

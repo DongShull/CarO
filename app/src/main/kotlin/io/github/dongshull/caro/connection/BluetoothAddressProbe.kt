@@ -4,9 +4,9 @@ import io.github.dongshull.caro.core.common.identity.BluetoothAddress
 import java.lang.reflect.InvocationTargetException
 import java.net.SocketTimeoutException
 
-/** 同一方法下的多个键或命令，至多为同一地址贡献一票。 */
+/** 同一方法下的多个键或命令，至多为同一地址贡献一票；七路各自可信度严格唯一，避免不同路径各 1 票误判平局。 */
 internal enum class BluetoothEvidence(val trust: Int, val route: Int) {
-    ADAPTER(40, 1), SECURE(60, 2), PROPERTY(50, 3), REFLECTION(30, 4),
+    ADAPTER(45, 1), SECURE(60, 2), PROPERTY(50, 3), REFLECTION(30, 4),
     SYSFS(20, 5), ADB(70, 6), COMMAND(40, 7), CONFIG(0, 5),
 }
 
