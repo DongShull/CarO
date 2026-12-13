@@ -367,6 +367,19 @@ class SocketRunner(
         )
         private var writer: Thread? = null // 仅由协议线程启动和读取。
         private var closeDeadline: ScheduledFuture<*>? = null // 由 runner 的 lock 保护。
+        @Volatile
+        var draining = false
+            private set
+        private var outputFinished = false
+        private var inputFinished = false
+
+        fun onInputFinished() {
+            val bothFinished = synchronized(lock) {
+                inputFinished = true
+                outputFinished
+            }
+            if (bothFinished) forceClose()
+        }
 
         fun enqueueWrite(bytes: ByteArray): Boolean {
             if (closed.get()) return true
@@ -401,9 +414,15 @@ class SocketRunner(
             if (!abandoned && thread != null) {
                 synchronized(lock) {
                     if (closed.get() || closeDeadline != null) return
+                    draining = true
                     writeQueue.markEnd()
                     pendingWrites[this] = thread
-                    closeDeadline = closeScheduler.schedule({ forceClose() }, options.stopGraceMillis, TimeUnit.MILLISECONDS)
+                    closeDeadline = closeScheduler.schedule({
+                        if (!synchronized(lock) { outputFinished }) {
+                            options.log("${channel.label}等待发送队列排空超时，强制关闭连接")
+                        }
+                        forceClose()
+                    }, options.stopGraceMillis, TimeUnit.MILLISECONDS)
                     return
                 }
             }
@@ -437,7 +456,23 @@ class SocketRunner(
                     }
                 } catch (e: InterruptedException) {
                     break
-                } ?: break
+                }
+                if (payload == null) {
+                    if (draining && !closed.get()) {
+                        try {
+                            socket.shutdownOutput()
+                            val bothFinished = synchronized(lock) {
+                                outputFinished = true
+                                inputFinished
+                            }
+                            if (bothFinished) forceClose()
+                            return
+                        } catch (e: IOException) {
+                            if (!closed.get()) options.log("${channel.label}关闭写方向失败：${describe(e)}")
+                        }
+                    }
+                    break
+                }
                 val payloadLen = lengthOut[0]
                 if (closed.get()) {
                     writeQueue.onWriteFinished()
@@ -564,6 +599,7 @@ class SocketRunner(
 
     private fun runLoop() {
         runCatching { options.onThreadStart(Thread.currentThread().name) }
+            .onFailure { options.log("协议线程启动回调失败：${describe(it)}") }
         try {
             execute(session.start(now()))
             drainImmediate()
@@ -996,14 +1032,16 @@ class SocketRunner(
             }
             if (n < 0) {
                 connection.pool.give(buffer)
-                if (!connection.closed.get()) post(Input.Closed(connection.id), connection.channel)
+                connection.onInputFinished()
+                if (!connection.draining && !connection.closed.get()) post(Input.Closed(connection.id), connection.channel)
                 return
             }
             if (n == 0) {
                 connection.pool.give(buffer)
                 continue
             }
-            post(Input.Data(connection.id, buffer, n, connection.pool), connection.channel)
+            if (connection.draining) connection.pool.give(buffer)
+            else post(Input.Data(connection.id, buffer, n, connection.pool), connection.channel)
         }
     }
 
@@ -1150,6 +1188,7 @@ class SocketRunner(
         val thread = Thread(
             {
                 if (critical) runCatching { options.onThreadStart(name) }
+                    .onFailure { options.log("线程 $name 启动回调失败：${describe(it)}") }
                 try {
                     body()
                 } finally {
