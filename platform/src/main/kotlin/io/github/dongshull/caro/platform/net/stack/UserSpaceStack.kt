@@ -142,7 +142,14 @@ class UserSpaceStack(
     /** 解除一个 UDP 端口绑定：丢弃已暂存的该端口数据报，后续包不再入队，临时端口可回收复用。 */
     fun unbindUdp(port: Int) {
         udpBindings.remove(port)
-        inboundDatagrams.removeAll { it.destinationPort == port }
+        val queued = inboundDatagrams.iterator()
+        while (queued.hasNext()) {
+            val datagram = queued.next()
+            if (datagram.destinationPort == port) {
+                inboundDatagramBytes -= datagram.payload.size
+                queued.remove()
+            }
+        }
     }
 
     /** 实际绑上的 UDP 端口（`bindUdp(0)` 时由本栈分配）。 */
