@@ -50,10 +50,10 @@ on:
         required: false
         default: true
       include_carplay:
-        description: "包含「CarPlay 扩展模块」（苹果有线/无线投屏；取消勾选即物理切割为纯净华为 HiCar）"
+        description: "包含「CarPlay 扩展模块」（默认仅打包华为 HiCar）"
         type: boolean
         required: false
-        default: true
+        default: false
       build_debug_apk:
         description: "同时产出 Debug 调试包（默认关闭以提速约 1 分钟；需要排查抓包时再勾选）"
         type: boolean
@@ -150,7 +150,6 @@ jobs:
           INPUT_CREDITS: ${{ inputs.include_credits }}
           VAR_CREDITS: ${{ vars.OPENHC_INCLUDE_CREDITS }}
           INPUT_CARPLAY: ${{ inputs.include_carplay }}
-          VAR_CARPLAY: ${{ vars.OPENHC_INCLUDE_CARPLAY }}
           INPUT_FEEDBACK_URL: ${{ inputs.feedback_form_url }}
           VAR_FEEDBACK_URL: ${{ vars.OPENHC_FEEDBACK_FORM_URL }}
           INPUT_FEEDBACK_LABEL: ${{ inputs.feedback_form_label }}
@@ -186,11 +185,8 @@ jobs:
             INCLUDE_CREDITS="true"
           fi
 
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_CARPLAY" ]; then
-            INCLUDE_CARPLAY="$INPUT_CARPLAY"
-          elif [ -n "$VAR_CARPLAY" ]; then
-            INCLUDE_CARPLAY="$VAR_CARPLAY"
-          else
+          INCLUDE_CARPLAY="false"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_CARPLAY" = "true" ]; then
             INCLUDE_CARPLAY="true"
           fi
           # 如果源码树里已删除 extensions/carplay 目录，则自动退回纯净 HiCar，保障切割零报错。
