@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -94,24 +93,27 @@ internal fun LinkTotem(
         ScreenTier.LARGE_TABLET -> 360.dp
     }
     val animationsEnabled = LocalDeviceProfile.current.enableUiAnimations
-    val transition = rememberInfiniteTransition(label = "link_totem")
-    val flow by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = when (mode) {
-                    LinkTotemMode.PROJECTING -> 1100
-                    LinkTotemMode.CONNECTING -> 1700
-                    else -> 2600
-                },
-                easing = LinearEasing,
+    val phase = if (animationsEnabled) {
+        val transition = rememberInfiniteTransition(label = "link_totem")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = when (mode) {
+                        LinkTotemMode.PROJECTING -> 1100
+                        LinkTotemMode.CONNECTING -> 1700
+                        else -> 2600
+                    },
+                    easing = LinearEasing,
+                ),
+                repeatMode = RepeatMode.Restart,
             ),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "link_totem_flow",
-    )
-    val phase = if (animationsEnabled) flow else 0.5f
+            label = "link_totem_flow",
+        ).value
+    } else {
+        0.5f
+    }
     val breath = (0.5f - 0.5f * cos(phase * 2.0 * PI)).toFloat()
 
     BoxWithConstraints(
