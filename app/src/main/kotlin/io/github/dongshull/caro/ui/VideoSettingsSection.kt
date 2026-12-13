@@ -11,6 +11,7 @@ import androidx.compose.ui.res.stringResource
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.connection.ScreenSpec
+import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.settings.AppSettings
 
 /**
@@ -33,10 +34,12 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
             summary = stringResource(R.string.settings_picture_advanced_summary, fpsLabel, iconLabel),
         ) {
             FpsSetting(screen, fps) {
+                if (it != fps) DiagnosticDecisionLog.decision("帧率档位变更：${if (fps == 0) "自动" else "${fps}fps"} -> ${if (it == 0) "自动" else "${it}fps"}")
                 fps = it
                 settings.fps = it
             }
             DynamicLauncherIconSetting(dynamicIcon) {
+                if (it != dynamicIcon) DiagnosticDecisionLog.decision("动态图标开关变更：$dynamicIcon -> $it")
                 dynamicIcon = it
                 settings.dynamicLauncherIcon = it
             }
@@ -76,8 +79,10 @@ internal fun UiScaleSetting(settings: AppSettings) {
         selected = values.indexOf(percent),
         description = stringResource(R.string.settings_ui_scale_hint),
     ) { index ->
-        percent = values[index]
-        settings.uiScalePercent = values[index]
+        val next = values[index]
+        if (next != percent) DiagnosticDecisionLog.decision("界面缩放档位变更：${percent}% -> ${next}%")
+        percent = next
+        settings.uiScalePercent = next
     }
 }
 
@@ -91,6 +96,7 @@ internal fun FullScreenSetting(settings: AppSettings) {
         checked = on,
         description = stringResource(R.string.settings_full_screen_hint),
     ) {
+        if (it != on) DiagnosticDecisionLog.decision("全屏显示开关变更：$on -> $it")
         on = it
         settings.fullScreen = it
     }

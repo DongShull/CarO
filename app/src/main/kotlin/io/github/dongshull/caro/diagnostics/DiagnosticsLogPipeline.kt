@@ -110,7 +110,11 @@ internal object DiagnosticsLogPipeline {
         val localizedMsg = customZh ?: translateMessage(parts.tag, cleanMsg)
         val anomaly = if (parts.level == 'I' && (
                 (parts.tag == "CarO-BtAddress" && cleanMsg.startsWith("蓝牙MAC探测：")) ||
-                    (parts.tag == "CarO-HostHotspot" && cleanMsg.startsWith("设备热点探测："))
+                    (parts.tag == "CarO-HostHotspot" && cleanMsg.startsWith("设备热点探测：")) ||
+                    (parts.tag == DiagnosticDecisionLog.TAG && (
+                        cleanMsg.startsWith(DiagnosticDecisionLog.PREFIX_STATE) ||
+                            cleanMsg.startsWith(DiagnosticDecisionLog.PREFIX_DECISION)
+                        ))
                 )
         ) {
             AnomalyLevel.NONE

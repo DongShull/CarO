@@ -47,6 +47,7 @@ import io.github.dongshull.caro.core.session.WirelessEvent
 import io.github.dongshull.caro.core.session.WirelessReceiverConfig
 import io.github.dongshull.caro.core.session.WirelessReceiverSession
 import io.github.dongshull.caro.core.session.WirelessRunnerBridge
+import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.input.MediaKeys
 import io.github.dongshull.caro.input.TouchInputCoalescer
@@ -672,6 +673,10 @@ class WirelessController(
         // 二维码、握手、认证里的车机身份都由它推出，必须是真实地址：读不到就只能让车主填。
         val systemAddress = DeviceInfo.systemBluetoothAddress(app)
         val bluetooth = BluetoothAddressPolicy.chooseForWireless(systemAddress, settings.manualBluetoothAddress)
+        DiagnosticDecisionLog.decisionIfChanged(
+            "wireless_bt_mac",
+            "无线蓝牙 MAC 决策：来源=${bluetooth.source}，地址=${DiagnosticDecisionLog.maskAddress(bluetooth.address)}",
+        )
         val address = bluetooth.address
             ?: return blocked(kind, WirelessNotice.BluetoothAddressMissing, AutoHold.BLUETOOTH_ADDRESS_MISSING)
         // 无线用系统里读到的真实地址；手填的只在读不到时用。手填的像编出来的地址时，界面提醒一句。
@@ -704,9 +709,10 @@ class WirelessController(
             return blocked(kind, WirelessNotice.StartFailed("没有配对过的手机"), AutoHold.NO_PAIRED_PHONE)
         }
         val fullScreen = settings.fullScreen
+        val screenSpec = io.github.dongshull.caro.connection.DisplayArea.screenFor(app, fullScreen)
         val display = try {
             DisplayPlan.resolve(
-                io.github.dongshull.caro.connection.DisplayArea.screenFor(app, fullScreen),
+                screenSpec,
                 io.github.dongshull.caro.connection.ResolutionChoice.Auto,
                 settings.fps,
                 settings.uiScalePercent,
@@ -728,6 +734,13 @@ class WirelessController(
         val useCarHotspot = wirelessPrefs.carHotspot
         val carHotspotBand = wirelessPrefs.carHotspotBand
         val manualCarHotspot = wirelessPrefs.carHotspotSettings()
+        DiagnosticDecisionLog.decisionIfChanged(
+            "wireless_plan",
+            "无线档位与网络决策：网络=${when { useCarHotspot -> "车机自带热点(${carHotspotBand.label})"; wirelessPrefs.usesWifiDirect -> "WiFi直连"; else -> "本地热点" }}，" +
+                "屏幕=${screenSpec.width}x${screenSpec.height}@${screenSpec.autoFps}fps/${screenSpec.densityDpi}dpi，" +
+                "画布=${display.width}x${display.height}@${display.fps}fps/dpi=${display.dpi}(缩放=${settings.uiScalePercent}%)，" +
+                "清晰度=${clarity.key}(码率=${VideoClarity.describe(clarity.bitrate)})，声音=${audio != null}，麦克风=${mic != null}(权限=$micGranted)",
+        )
         val config = try {
             WirelessReceiverConfig(
                 identity = identity,
@@ -1883,6 +1896,10 @@ class WirelessController(
             !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()
         if (wanted == hotspotStandby) return
         hotspotStandby = wanted
+        DiagnosticDecisionLog.stateIfChanged(
+            "hotspot_standby",
+            "本地热点预热状态：${if (wanted) "开启预热" else "释放预热"}（尝试=${current?.id ?: "无"}，车机热点=${current?.useCarHotspot == true}，直连=${current?.directGroup == true}）",
+        )
         if (wanted) {
             warmHotspot()
         } else {

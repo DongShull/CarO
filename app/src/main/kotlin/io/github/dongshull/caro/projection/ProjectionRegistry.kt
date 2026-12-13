@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.projection
 
 import io.github.dongshull.caro.CaroApp
+import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.MediaKeys
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.projection.api.ProjectionBackend
@@ -103,11 +104,13 @@ internal class ProjectionRegistry(private val app: CaroApp) {
             return ProjectionCoordinator.ActivateResult.Busy(hiCarBackend.protocol)
         }
         val result = coordinator.activate(protocolId, forceSwitch = false)
+        DiagnosticDecisionLog.decision("扩展协议激活决策：protocol=$protocolId，结果=$result")
         refreshSnapshots()
         return result
     }
 
     fun stopExtension(protocolId: String) {
+        DiagnosticDecisionLog.decision("扩展协议停止请求：protocol=$protocolId")
         runCatching { coordinator.backend(protocolId)?.stop() }
             .onFailure { Log.w(TAG, "停止扩展协议 $protocolId 异常：${it.message}") }
         refreshSnapshots()
@@ -128,6 +131,7 @@ internal class ProjectionRegistry(private val app: CaroApp) {
 
     fun setExtensionEnabled(protocolId: String, enabled: Boolean) {
         val ext = coordinator.backend(protocolId) ?: return
+        DiagnosticDecisionLog.decision("扩展协议开关变更：protocol=$protocolId，enabled=$enabled")
         runCatching { ext.setEnabled(enabled) }
             .onFailure { Log.w(TAG, "切换扩展协议 $protocolId 开关异常：${it.message}") }
         refreshSnapshots()
@@ -135,6 +139,7 @@ internal class ProjectionRegistry(private val app: CaroApp) {
 
     fun selectExtensionMode(protocolId: String, modeId: String) {
         val ext = coordinator.backend(protocolId) ?: return
+        DiagnosticDecisionLog.decision("扩展协议模式变更：protocol=$protocolId，mode=$modeId")
         runCatching { ext.selectMode(modeId) }
             .onFailure { Log.w(TAG, "切换扩展协议 $protocolId 模式异常：${it.message}") }
         refreshSnapshots()
@@ -142,6 +147,7 @@ internal class ProjectionRegistry(private val app: CaroApp) {
 
     fun setExtensionFeatureToggle(protocolId: String, toggleId: String, enabled: Boolean) {
         val ext = coordinator.backend(protocolId) ?: return
+        DiagnosticDecisionLog.decision("扩展协议功能开关变更：protocol=$protocolId，toggle=$toggleId，enabled=$enabled")
         runCatching { ext.setFeatureToggle(toggleId, enabled) }
             .onFailure { Log.w(TAG, "切换扩展协议 $protocolId 功能开关 $toggleId 异常：${it.message}") }
         refreshSnapshots()
@@ -206,6 +212,10 @@ internal class ProjectionRegistry(private val app: CaroApp) {
         val extActive = list.any { it.state.isActive }
         if (extActive != lastExtensionActive) {
             lastExtensionActive = extActive
+            DiagnosticDecisionLog.stateIfChanged(
+                "ext_active",
+                "扩展协议活跃状态变更：active=$extActive（协议=${activeExtensionProtocol()?.displayName ?: "无"}）",
+            )
             if (extActive) {
                 ExtensionSessionService.start(app)
             } else {

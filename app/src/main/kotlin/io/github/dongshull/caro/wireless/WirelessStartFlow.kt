@@ -11,6 +11,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.WirelessPreferences
@@ -38,6 +39,9 @@ internal class WirelessStartFlow(
         val sdk = Build.VERSION.SDK_INT
         // 只用数据线连接开着、或系统太老开不了本地热点：不用申请任何权限，交给调度直接说明原因。
         if (wirelessPrefs.wiredOnly || !WirelessNetworkPlan.hotspotSupported(sdk)) {
+            DiagnosticDecisionLog.decision(
+                "无线启动跳过权限申请：wiredOnly=${wirelessPrefs.wiredOnly}，hotspotSupported=${WirelessNetworkPlan.hotspotSupported(sdk)}，SDK=$sdk",
+            )
             controller().start()
             return
         }
@@ -48,6 +52,7 @@ internal class WirelessStartFlow(
         // 广播权限被拒过也照样再问（系统拒绝两次后自己就不再弹框）：没有它就不能自动回连。
         val askAdvertise = wirelessPrefs.autoReconnect && WirelessPermissions.advertise(sdk).any { !granted(it) }
         if (missing.isEmpty() && !askNotifications && !askAdvertise) {
+            DiagnosticDecisionLog.decisionIfChanged("wireless_perm_ready", "无线启动权限校验通过：必需权限齐全（SDK=$sdk）")
             controller().start()
             return
         }
@@ -71,9 +76,11 @@ internal class WirelessStartFlow(
             activity.shouldShowRequestPermissionRationale(it)
         }
         if (denied == null) {
+            DiagnosticDecisionLog.decision("无线权限申请回调：必需权限已全部授予，继续启动无线连接")
             controller().start()
         } else {
             Log.i(TAG, "权限没有给全：$denied")
+            DiagnosticDecisionLog.decision("无线权限申请回调：未全部授予（$denied）")
             controller().reportBlocked(denied)
         }
     }

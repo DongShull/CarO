@@ -38,6 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.startup.BootStart
@@ -76,6 +77,7 @@ internal class WirelessSettingsState(context: Context) {
         private set
 
     fun changeWiredOnly(value: Boolean) {
+        if (value != wiredOnly) DiagnosticDecisionLog.decision("仅数据线连接开关变更：$wiredOnly -> $value")
         wiredOnly = value
         prefs.wiredOnly = value
         controller?.onWiredOnlyChanged()
@@ -83,8 +85,18 @@ internal class WirelessSettingsState(context: Context) {
 
     /** 无线方式：0 车机开热点、1 直连、2 车机自带热点。下一次无线连接生效，正在进行的连接照旧。 */
     fun changeWirelessMode(mode: Int) {
-        wifiDirect = mode == 1
-        carHotspot = mode == 2
+        val nextDirect = mode == 1
+        val nextCarHotspot = mode == 2
+        if (nextDirect != wifiDirect || nextCarHotspot != carHotspot) {
+            val label = when (mode) {
+                1 -> "WiFi直连"
+                2 -> "车机自带热点"
+                else -> "本地热点"
+            }
+            DiagnosticDecisionLog.decision("无线方式变更：$label（mode=$mode）")
+        }
+        wifiDirect = nextDirect
+        carHotspot = nextCarHotspot
         prefs.wifiDirect = wifiDirect
         prefs.carHotspot = carHotspot
     }
@@ -100,11 +112,15 @@ internal class WirelessSettingsState(context: Context) {
     }
 
     fun changeCarHotspotFiveGhz(value: Boolean) {
+        if (value != carHotspotFiveGhz) {
+            DiagnosticDecisionLog.decision("车机自带热点频段偏好变更：${if (carHotspotFiveGhz) "5 GHz" else "2.4 GHz"} -> ${if (value) "5 GHz" else "2.4 GHz"}")
+        }
         carHotspotFiveGhz = value
         prefs.carHotspotFiveGhz = value
     }
 
     fun changeConnectOnBluetooth(value: Boolean) {
+        if (value != connectOnBluetooth) DiagnosticDecisionLog.decision("自动连接手机开关变更：$connectOnBluetooth -> $value")
         connectOnBluetooth = value
         prefs.connectOnBluetooth = value
         controller?.onConnectOnBluetoothChanged()
@@ -112,6 +128,9 @@ internal class WirelessSettingsState(context: Context) {
 
     /** 切换「蓝牙触发静默运行」：开启时自动关闭「开机自动打开 CarO」（严格互斥）。 */
     fun changeBluetoothSilentMode(value: Boolean) {
+        if (value != bluetoothSilentMode) {
+            DiagnosticDecisionLog.decision("蓝牙触发静默运行开关变更：$bluetoothSilentMode -> $value（当前开机自启=${BootStart.isEnabled(appContext)}）")
+        }
         bluetoothSilentMode = value
         prefs.bluetoothSilentMode = value
         if (value && BootStart.isEnabled(appContext)) {
@@ -121,6 +140,9 @@ internal class WirelessSettingsState(context: Context) {
     }
 
     fun changeBluetoothSilentAutoFullscreen(value: Boolean) {
+        if (value != bluetoothSilentAutoFullscreen) {
+            DiagnosticDecisionLog.decision("蓝牙静默自动全屏弹出变更：$bluetoothSilentAutoFullscreen -> $value")
+        }
         bluetoothSilentAutoFullscreen = value
         prefs.bluetoothSilentAutoFullscreen = value
     }

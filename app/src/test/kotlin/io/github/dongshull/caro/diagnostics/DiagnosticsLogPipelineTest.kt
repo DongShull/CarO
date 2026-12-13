@@ -51,6 +51,22 @@ class DiagnosticsLogPipelineTest {
     }
 
     @Test
+    fun diagnosticDecisionLogsAreInformationalAndNeverTriggerFalseAnomaly() {
+        val perm = DiagnosticsLogPipeline.parseLine(
+            "11-30 09:00:01.070  1200  1201 I CarO-Diag: 运行诊断：权限体检：已就绪 4/6，待处理=MICROPHONE(MISSING)，SDK=30",
+            allProfiles,
+        )
+        assertFalse(perm.isAnomaly)
+        assertEquals("app", perm.channelId)
+
+        val decision = DiagnosticsLogPipeline.parseLine(
+            "11-30 09:00:01.080  1200  1201 I CarO-Diag: 决策记录：无线权限申请回调：未全部授予（PermissionsDenied）",
+            allProfiles,
+        )
+        assertFalse(decision.isAnomaly)
+    }
+
+    @Test
     fun channelTabsDynamicallyIncludeFutureProtocolsLikeCarLink() {
         val tabs = DiagnosticsLogPipeline.channelTabs(allProfiles)
         assertEquals(listOf("all", "app", "hicar", "carplay", "carlink"), tabs.map { it.id })

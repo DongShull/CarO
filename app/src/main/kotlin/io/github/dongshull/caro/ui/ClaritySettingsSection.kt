@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.connection.VideoClarity
+import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.settings.ClarityPreferences
 
 /**
@@ -27,8 +28,14 @@ internal fun ClaritySettingsSection() {
         selected = options.indexOf(clarity),
         description = clarityLabel(clarity) + "。" + stringResource(R.string.settings_clarity_hint),
     ) { index ->
-        clarity = options[index]
-        prefs.clarity = options[index]
+        val next = options[index]
+        if (next != clarity) {
+            DiagnosticDecisionLog.decision(
+                "清晰度档位变更：${clarity.key} -> ${next.key}（声明码率=${VideoClarity.describe(next.bitrate)}）",
+            )
+        }
+        clarity = next
+        prefs.clarity = next
     }
 }
 

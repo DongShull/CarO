@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.wireless.WirelessPermissions
 
@@ -65,7 +66,15 @@ internal object HeadUnitAuthChecker {
             hasPermission = hasPerm,
             canDrawOverlays = BootStart.canDrawOverlays(app),
             accessibilityState = CaroWheelKeyService.queryBindState(app),
-        )
+        ).also { report ->
+            val missingSummary = report.items.filterNot { it.isGranted }
+                .joinToString("、") { "${it.id.name}(${it.state.name})" }
+                .ifEmpty { "无" }
+            DiagnosticDecisionLog.stateIfChanged(
+                "auth_inspect",
+                "权限体检：已就绪 ${report.grantedCount}/${report.totalCount}，待处理=$missingSummary，SDK=$sdkInt",
+            )
+        }
     }
 
     /** 纯 JVM 可测评估逻辑，便于覆盖不同 Android 版本与无障碍异常绑定态。 */

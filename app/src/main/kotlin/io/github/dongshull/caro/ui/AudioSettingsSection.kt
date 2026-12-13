@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.media.AudioPreview
 import io.github.dongshull.caro.platform.media.AudioStreamChoice
@@ -79,6 +80,7 @@ internal fun AudioSettingsSection() {
             checked = enabled,
             description = stringResource(R.string.settings_audio_hint),
         ) {
+            if (it != enabled) DiagnosticDecisionLog.decision("车机声音总开关变更：$enabled -> $it")
             enabled = it
             prefs.enabled = it
         }
@@ -88,6 +90,7 @@ internal fun AudioSettingsSection() {
             checked = dropBtMusic,
             description = stringResource(R.string.settings_audio_drop_bt_music_hint),
         ) {
+            if (it != dropBtMusic) DiagnosticDecisionLog.decision("投屏屏蔽车机蓝牙音乐变更：$dropBtMusic -> $it")
             dropBtMusic = it
             prefs.dropCarBluetoothMusic = it
         }
@@ -107,6 +110,7 @@ internal fun AudioSettingsSection() {
                     checked = dropBtCall,
                     description = stringResource(R.string.settings_audio_drop_bt_call_hint),
                 ) {
+                    if (it != dropBtCall) DiagnosticDecisionLog.decision("投屏屏蔽车机蓝牙通话变更：$dropBtCall -> $it")
                     dropBtCall = it
                     prefs.dropCarBluetoothCall = it
                 }
@@ -122,8 +126,10 @@ internal fun AudioSettingsSection() {
                     selected = delays.indexOf(delay),
                     description = stringResource(R.string.settings_audio_delay_hint),
                 ) { index ->
-                    delay = delays[index]
-                    prefs.delayMillis = delays[index]
+                    val next = delays[index]
+                    if (next != delay) DiagnosticDecisionLog.decision("声音延后档位变更：${delay}ms -> ${next}ms")
+                    delay = next
+                    prefs.delayMillis = next
                 }
                 StreamRow(
                     title = stringResource(R.string.settings_audio_navigation_stream),
@@ -133,6 +139,7 @@ internal fun AudioSettingsSection() {
                     selected = navigationStream,
                     lowLatency = prefs.lowLatency,
                 ) {
+                    if (it != navigationStream) DiagnosticDecisionLog.decision("导航声道变更：$navigationStream -> $it")
                     navigationStream = it
                     prefs.navigationStream = it
                 }
@@ -142,7 +149,10 @@ internal fun AudioSettingsSection() {
                     description = stringResource(R.string.settings_audio_navigation_gain_hint),
                     value = navigationGain,
                     onValueChange = { navigationGain = it },
-                    onValueChangeFinished = { prefs.navigationGainDb = navigationGain },
+                    onValueChangeFinished = {
+                        DiagnosticDecisionLog.decision("导航增益变更：+${navigationGain}dB")
+                        prefs.navigationGainDb = navigationGain
+                    },
                 )
                 StreamRow(
                     title = stringResource(R.string.settings_audio_media_stream),
@@ -152,6 +162,7 @@ internal fun AudioSettingsSection() {
                     selected = mediaStream,
                     lowLatency = prefs.lowLatency,
                 ) {
+                    if (it != mediaStream) DiagnosticDecisionLog.decision("媒体声道变更：$mediaStream -> $it")
                     mediaStream = it
                     prefs.mediaStream = it
                 }

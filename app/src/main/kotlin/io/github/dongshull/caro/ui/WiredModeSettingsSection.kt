@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.platform.net.VpnConsent
 import io.github.dongshull.caro.settings.WiredNetworkMode
 import io.github.dongshull.caro.settings.WiredNetworkPreferences
@@ -48,7 +49,11 @@ internal fun WiredModeSetting() {
         selected = modes.indexOf(mode).coerceAtLeast(0),
         description = stringResource(R.string.settings_wired_mode_hint),
     ) { index ->
-        WiredNetworkPreferences(context).mode = modes[index]
-        mode = modes[index]
+        val next = modes[index]
+        if (next != mode) {
+            DiagnosticDecisionLog.decision("有线连接方式变更：$mode -> $next（当前VPN授权=$vpnGranted）")
+        }
+        WiredNetworkPreferences(context).mode = next
+        mode = next
     }
 }

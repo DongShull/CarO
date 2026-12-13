@@ -41,6 +41,7 @@ import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.connection.Notice
 import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.connection.ResolutionChoice
+import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.net.HostNetworkMonitor
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.media.MediaKeyForwarder
@@ -166,10 +167,14 @@ class MainActivity : ComponentActivity() {
         }
 
     private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { askNextPermission() }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            DiagnosticDecisionLog.decision("通知权限回调：granted=$granted")
+            askNextPermission()
+        }
 
     private val micPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            DiagnosticDecisionLog.decision("麦克风录音权限回调：granted=$granted")
             if (!granted) {
                 Log.i(TAG, "用户没有给录音权限：这次不声明车机麦克风")
                 Toast.makeText(this, R.string.mic_permission_denied, Toast.LENGTH_LONG).show()
@@ -181,7 +186,9 @@ class MainActivity : ComponentActivity() {
         val kind = pendingStart
         pendingStart = null
         if (kind == null) return@registerForActivityResult
-        if (result.resultCode == RESULT_OK && VpnConsent.isGranted(this)) {
+        val granted = result.resultCode == RESULT_OK && VpnConsent.isGranted(this)
+        DiagnosticDecisionLog.decision("VPN 授权回调：kind=$kind，resultCode=${result.resultCode}，granted=$granted")
+        if (granted) {
             dispatch(kind)
         } else {
             Log.i(TAG, "用户没有同意 VPN 授权")
@@ -210,6 +217,10 @@ class MainActivity : ComponentActivity() {
         syncTheme()
         measureNavigationBar()
         val spec = io.github.dongshull.caro.connection.DisplayArea.screenFor(this, settings.fullScreen)
+        DiagnosticDecisionLog.stateIfChanged(
+            "display_config",
+            "显示配置变更：画布可用=${spec.width}x${spec.height}@${spec.autoFps}fps/${spec.densityDpi}dpi，系统夜间=$nightNow，全屏=${settings.fullScreen}",
+        )
         (application as CaroApp).projectionRegistryIfCreated?.onDisplayConfigurationChanged(spec.width, spec.height)
     }
 
@@ -218,6 +229,10 @@ class MainActivity : ComponentActivity() {
         if (lastCarUiModeNight == null) lastCarUiModeNight = currentUiNight
         Palette.themeMode = settings.themeMode
         val dark = settings.resolveDark(this, carSystemNight = carUiModeLive)
+        DiagnosticDecisionLog.stateIfChanged(
+            "theme_resolve",
+            "主题解析：模式=${settings.themeMode}，系统夜间=$carUiModeLive，结果=${if (dark) "深色" else "浅色"}",
+        )
         io.github.dongshull.caro.ui.applyDark(dark, window)
         (application as CaroApp).projectionRegistryIfCreated?.setNightMode(dark)
     }

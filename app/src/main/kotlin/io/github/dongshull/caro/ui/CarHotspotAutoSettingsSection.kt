@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.wifi.AdbSwitchResult
 import io.github.dongshull.caro.wifi.CarHotspotAuto
 import io.github.dongshull.caro.wifi.CarHotspotAutoPreferences
@@ -57,6 +58,7 @@ internal fun CarHotspotAutoSetting() {
         if (it) {
             confirming = true
         } else {
+            if (enabled) DiagnosticDecisionLog.decision("自动打开车机热点开关变更：true -> false")
             enabled = false
             prefs.enabled = false
         }
@@ -68,6 +70,7 @@ internal fun CarHotspotAutoSetting() {
             onCancel = { confirming = false },
             onConfirm = {
                 confirming = false
+                if (!enabled) DiagnosticDecisionLog.decision("自动打开车机热点开关变更：false -> true（用户确认授权检查）")
                 enabled = true
                 prefs.enabled = true
                 app.carHotspotAuto.check()

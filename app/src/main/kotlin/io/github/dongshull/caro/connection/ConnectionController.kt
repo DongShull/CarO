@@ -29,6 +29,7 @@ import io.github.dongshull.caro.core.session.SessionEvent
 import io.github.dongshull.caro.core.session.SessionOutput
 import io.github.dongshull.caro.core.session.SocketRunner
 import io.github.dongshull.caro.core.session.VideoParameters
+import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.MediaKeys
 import io.github.dongshull.caro.input.TouchInputCoalescer
 import io.github.dongshull.caro.platform.bluetooth.CarBluetoothMusicDrop
@@ -377,14 +378,26 @@ class ConnectionController(context: Context) {
             return block(Notice.TrustStoreUnavailable(e.message ?: e.javaClass.simpleName))
         }
         val bluetooth = BluetoothAddressPolicy.choose(DeviceInfo.systemBluetoothAddress(app), settings.manualBluetoothAddress)
+        DiagnosticDecisionLog.decisionIfChanged(
+            "wired_bt_mac",
+            "有线蓝牙 MAC 决策：来源=${bluetooth.source}，地址=${DiagnosticDecisionLog.maskAddress(bluetooth.address)}",
+        )
         val fullScreen = settings.fullScreen
+        val screenSpec = DisplayArea.screenFor(app, fullScreen)
         val display = try {
-            DisplayPlan.resolve(DisplayArea.screenFor(app, fullScreen), ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
+            DisplayPlan.resolve(screenSpec, ResolutionChoice.Auto, settings.fps, settings.uiScalePercent)
         } catch (e: IllegalArgumentException) {
             return block(Notice.StartFailed("屏幕参数不对：${e.message}"))
         }
         DisplayArea.activeFullScreen = fullScreen
         val clarity = ClarityPreferences(app).clarity
+        DiagnosticDecisionLog.decisionIfChanged(
+            "wired_plan",
+            "有线档位与路由决策：模式=${WiredNetworkPreferences(app).mode}(userStack=${wiredRoute.userStack})，" +
+                "屏幕=${screenSpec.width}x${screenSpec.height}@${screenSpec.autoFps}fps/${screenSpec.densityDpi}dpi，" +
+                "画布=${display.width}x${display.height}@${display.fps}fps/dpi=${display.dpi}(缩放=${settings.uiScalePercent}%)，" +
+                "清晰度=${clarity.key}(码率=${VideoClarity.describe(clarity.bitrate)})",
+        )
         val port = try {
             pickControlPort()
         } catch (e: IOException) {
