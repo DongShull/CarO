@@ -56,10 +56,11 @@ import java.util.Locale
 import io.github.dongshull.caro.platform.log.Log
 
 private data class HardwareReadings(
+    val uptime: String? = null,
+    val wifiChannel: String? = null,
     val memory: String? = null,
     val storage: String? = null,
     val wifi5G: Boolean? = null,
-    val wifiFrequencyMhz: Int? = null,
     val ip: String? = null,
     val mac: String? = null,
     val bluetooth: Boolean? = null,
@@ -86,10 +87,14 @@ internal fun HardwareInfoCard(
     val readings by produceState(HardwareReadings(), context, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                val next = withContext(Dispatchers.IO) { readHardware(context) }
-                val newlyUnavailable = next.unavailable - value.unavailable
-                if (newlyUnavailable.isNotEmpty()) {
-                    Log.w("HardwareInfoCard", "无法读取车机指标：${newlyUnavailable.joinToString()}")
+                val previouslyUnavailable = value.unavailable
+                val next = withContext(Dispatchers.IO) {
+                    readHardware(context).also { readings ->
+                        val newlyUnavailable = readings.unavailable - previouslyUnavailable
+                        if (newlyUnavailable.isNotEmpty()) {
+                            Log.w("HardwareInfoCard", "无法读取车机指标：${newlyUnavailable.joinToString()}")
+                        }
+                    }
                 }
                 value = next
                 delay(5_000)
@@ -116,11 +121,9 @@ internal fun HardwareInfoCard(
     val fps = telemetry.takeIf { it.active && it.fps > 0 }?.fps
     val bitrate = telemetry.takeIf { it.active && it.bitrateBps > 0 }
         ?.let { String.format(Locale.ROOT, "%.1f Mbps", it.bitrateBps / 1_000_000f) }
-    val wifiChannel = readings.wifiFrequencyMhz?.let(::wifiChannelLabel)
     val model = listOf(Build.MANUFACTURER, Build.MODEL)
         .filter { it.isNotBlank() && !it.equals("unknown", true) }
         .joinToString(" ").ifBlank { null }
-    val uptime = formatUptime(android.os.SystemClock.elapsedRealtime())
     val btState = readings.bluetooth?.let { stringResource(if (it) R.string.hw_card_v_on else R.string.hw_card_v_off) }
 
     val left = listOf(
@@ -129,7 +132,7 @@ internal fun HardwareInfoCard(
         "CPU" to cpu,
         "内存" to readings.memory,
         "存储" to readings.storage,
-        "运行时长" to uptime,
+        "运行时长" to readings.uptime,
     )
     val right = listOf(
         "屏幕" to screen,
@@ -142,7 +145,7 @@ internal fun HardwareInfoCard(
     val left2 = listOf(
         "频段 / 信道" to listOfNotNull(
             readings.wifi5G?.let { stringResource(if (it) R.string.hw_card_v_supported else R.string.hw_card_v_unsupported) },
-            wifiChannel,
+            readings.wifiChannel,
         ).joinToString(" · ").ifBlank { null },
         "车机 IP" to readings.ip,
         "Wi-Fi MAC" to readings.mac,
@@ -263,7 +266,8 @@ private fun readHardware(context: Context): HardwareReadings {
         memory = memory?.takeIf { it.totalMem > 0 }?.let { capacity(it.availMem, it.totalMem) },
         storage = storage?.let { capacity(it.availableBytes, it.totalBytes) },
         wifi5G = read("Wi-Fi 频段") { wifi?.is5GHzBandSupported },
-        wifiFrequencyMhz = wifiInfo?.frequency?.takeIf { it > 0 },
+        uptime = formatUptime(android.os.SystemClock.elapsedRealtime()),
+        wifiChannel = wifiInfo?.frequency?.takeIf { it > 0 }?.let(::wifiChannelLabel),
         ip = ip,
         mac = wifiInfo?.macAddress
             ?.takeUnless { it.isBlank() || it == "02:00:00:00:00:00" || it == "00:00:00:00:00:00" },
