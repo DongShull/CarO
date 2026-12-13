@@ -26,8 +26,10 @@ internal class CallMicGain(agcEnabled: Boolean, aecEnabled: Boolean) {
         } else {
             minOf(desired, currentGain + GAIN_RISE_STEP)
         }
+        // 对整块统一衰减，保留瞬态波形，避免只削掉峰顶造成硬限幅失真。
+        val blockGain = if (levels.peak == 0) currentGain else minOf(currentGain, PEAK_LIMIT.toDouble() / levels.peak)
         for (index in 0 until frames) {
-            samples[index] = (samples[index] * currentGain).roundToInt()
+            samples[index] = (samples[index] * blockGain).roundToInt()
                 .coerceIn(-PEAK_LIMIT, PEAK_LIMIT).toShort()
         }
     }

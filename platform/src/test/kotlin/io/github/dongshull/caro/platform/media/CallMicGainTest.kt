@@ -23,6 +23,17 @@ class CallMicGainTest {
     }
 
     @Test
+    fun transientLimiterScalesWholeBlockWithoutFlatteningPeak() {
+        val gain = CallMicGain(agcEnabled = false, aecEnabled = true)
+        repeat(80) { gain.apply(ShortArray(960) { 800 }, 960) }
+        val samples = shortArrayOf(30_000, 15_000, -20_000)
+        gain.apply(samples, samples.size)
+        assertEquals(23_170, samples[0].toInt())
+        assertEquals(11_585, samples[1].toInt())
+        assertEquals(-15_447, samples[2].toInt())
+    }
+
+    @Test
     fun aecUnavailableStillGetsBoundedSoftwareGain() {
         val noAec = CallMicGain(agcEnabled = false, aecEnabled = false)
         assertEquals(1.6, noAec.maxGain)

@@ -72,9 +72,11 @@ class MicCapture(
             val echoCanceler: Boolean?,
             val noiseSuppressor: Boolean?,
             val automaticGain: Boolean?,
+            val callGainPath: String = "",
         ) : Event() {
             override fun toString() = "麦克风开好：音源 $source，采 ${captureRate}Hz 单声道，缓冲 $bufferBytes 字节，" +
-                "回声消除 ${effect(echoCanceler)}，降噪 ${effect(noiseSuppressor)}，AGC ${automaticGain?.let { effect(it) } ?: "未请求"}"
+                "回声消除 ${effect(echoCanceler)}，降噪 ${effect(noiseSuppressor)}" +
+                if (callGainPath.isEmpty()) "" else "，AGC $callGainPath"
         }
 
         class OpenFailed(val reason: String) : Event() {
@@ -224,11 +226,17 @@ class MicCapture(
             check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 "开始录音后状态不对（多半被别的应用占着）"
             }
+            val aecEnabled = readEffect("AEC", echo, rec.audioSessionId)
+            val agcEnabled = if (requestAgc) readEffect("AGC", agc, rec.audioSessionId, report = false) else null
             val event = Event.Opened(
-                opened.source, opened.rate, opened.bufferBytes,
-                readEffect("AEC", echo, rec.audioSessionId),
-                readEffect("NS", noise, rec.audioSessionId),
-                if (requestAgc) readEffect("AGC", agc, rec.audioSessionId) else null,
+                opened.source, opened.rate, opened.bufferBytes, aecEnabled,
+                readEffect("NS", noise, rec.audioSessionId), agcEnabled,
+                callGainPath = when {
+                    !callCapture -> ""
+                    agcEnabled == true -> "硬件（getEnabled=true），软件仅做 -3dBFS 峰值保护"
+                    aecEnabled -> "软件（硬件未启用），目标 -20dBFS RMS，峰值 -3dBFS"
+                    else -> "软件（无硬件回声消除，增益上限 1.6×），峰值 -3dBFS"
+                },
             )
             synchronized(lock) {
                 if (closed) return
