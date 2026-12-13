@@ -5,6 +5,8 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import java.io.Closeable
 import java.io.IOException
 import java.util.UUID
@@ -67,6 +69,10 @@ class RfcommClient(
     /** 正在 connect 的 socket（还没连上）：关闭时一起关掉，免得停止之后才连上手机又马上断开。 */
     private var connecting: BluetoothSocket? = null
     private var closed = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val connectTimeout = Runnable {
+        failConnect("RFCOMM 连接等待超过 ${CONNECT_TIMEOUT_MS / 1000} 秒")
+    }
 
     private val writes = RfcommWriteQueue()
     private val writeDone = java.util.concurrent.CountDownLatch(1)
@@ -79,6 +85,8 @@ class RfcommClient(
         synchronized(lock) {
             check(!started) { "start 只能调用一次" }
             started = true
+            if (closed) return
+            handler.postDelayed(connectTimeout, CONNECT_TIMEOUT_MS)
         }
         daemon(threadName) { run() }
     }
@@ -100,8 +108,12 @@ class RfcommClient(
         val (client, pending) = synchronized(lock) {
             if (closed) return
             closed = true
+            handler.removeCallbacks(connectTimeout)
             writes.close(drain = socket != null)
-            socket to connecting
+            (socket to connecting).also {
+                socket = null
+                connecting = null
+            }
         }
         if (client == null) {
             // 还在连：关掉它，connect 会抛异常退出（关闭后不再上报失败）。
@@ -146,6 +158,8 @@ class RfcommClient(
             return failConnect("建 socket 失败：${describe(e)}")
         } catch (e: SecurityException) {
             return failConnect("没有蓝牙权限（安卓 12 起要「附近的设备」权限）：${describe(e)}")
+        } catch (e: RuntimeException) {
+            return failConnect("建 RFCOMM socket 失败：${describe(e)}")
         }
         val proceed = synchronized(lock) {
             if (!closed) connecting = client
@@ -156,15 +170,18 @@ class RfcommClient(
         try {
             client.connect()
         } catch (e: IOException) {
-            closeQuietly(client)
             return failConnect("连接失败：${describe(e)}")
         } catch (e: SecurityException) {
-            closeQuietly(client)
             return failConnect("没有蓝牙权限：${describe(e)}")
+        } catch (e: RuntimeException) {
+            return failConnect("系统 RFCOMM 连接出错：${describe(e)}")
         }
         val keep = synchronized(lock) {
             connecting = null
-            if (!closed) socket = client
+            if (!closed) {
+                handler.removeCallbacks(connectTimeout)
+                socket = client
+            }
             !closed
         }
         if (!keep) return closeQuietly(client)
@@ -248,11 +265,14 @@ class RfcommClient(
     }
 
     private fun failConnect(message: String) {
-        synchronized(lock) {
+        val pending = synchronized(lock) {
+            if (closed || socket != null) return
+            closed = true
+            handler.removeCallbacks(connectTimeout)
             writes.close(drain = false)
-            connecting = null
-            if (closed) return
+            connecting.also { connecting = null }
         }
+        pending?.let { daemon("$threadName-cancel") { closeQuietly(it) } }
         notifyListener(TAG) { events.onConnectFailed(message) }
     }
 
@@ -266,6 +286,7 @@ class RfcommClient(
         val supportsDirectChannel: Boolean get() = insecureRfcommMethod != null
 
         private const val TAG = "CarO-RfcommClient"
+        private const val CONNECT_TIMEOUT_MS = 10_000L
         const val FLUSH_LIMIT_MS = 1_500L
         const val LINGER_MS = 200L
         const val READ_BUFFER_BYTES = 4096
@@ -300,7 +321,9 @@ class RfcommClient(
             try {
                 closeable.close()
             } catch (e: IOException) {
-                // 关闭时的错误没有意义。
+                Log.w(TAG, "关闭 RFCOMM socket 失败", e)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "系统关闭 RFCOMM socket 出错", e)
             }
         }
 
