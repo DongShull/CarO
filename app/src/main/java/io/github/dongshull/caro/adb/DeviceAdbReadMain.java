@@ -1,12 +1,17 @@
 package io.github.dongshull.caro.adb;
 
 import android.os.IBinder;
+import android.util.Base64;
+import java.nio.charset.StandardCharsets;
+import io.github.dongshull.caro.wifi.SystemHotspotConfig;
 import java.lang.reflect.Method;
 
 /** 历史 DeviceAdbReadMain 的只读蓝牙子命令，仅供已授权本机 shell 调用。 */
 public final class DeviceAdbReadMain {
     public static final String HEADER = "CARO_DEV_READ";
     public static final String CMD_BT = "bt";
+    public static final String CMD_SOFTAP = "softap";
+    public static final String CMD_CONFIGURE_SOFTAP = "configure-softap";
     private static final int SHELL_UID = 2000;
     private static final String SHELL_PACKAGE = "com.android.shell";
 
@@ -29,7 +34,15 @@ public final class DeviceAdbReadMain {
                 line = HEADER + "|DENIED|-";
             } else if (args.length == 1 && CMD_BT.equals(args[0])) {
                 line = readBluetooth(SHELL_UID);
+            } else if (args.length == 1 && (CMD_SOFTAP.equals(args[0]) || CMD_CONFIGURE_SOFTAP.equals(args[0]))) {
+                line = readOrConfigureHotspot(CMD_CONFIGURE_SOFTAP.equals(args[0]));
             }
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            line = HEADER + (e.getCause() instanceof SecurityException ? "|DENIED|-" : "|FAILED|-");
+        } catch (SecurityException ignored) {
+            line = HEADER + "|DENIED|-";
+        } catch (NoSuchMethodException ignored) {
+            line = HEADER + "|UNSUPPORTED|-";
         } catch (ReflectiveOperationException | RuntimeException ignored) {
             line = HEADER + "|FAILED|-";
         } catch (Exception ignored) {
@@ -38,6 +51,22 @@ public final class DeviceAdbReadMain {
         // 标准输出是 ADB 请求的返回值，不进入应用日志。
         System.out.println(line);
         System.exit(0);
+    }
+
+    private static String readOrConfigureHotspot(boolean configure) throws Exception {
+        Object wifi = service("wifi", "android.net.wifi.IWifiManager$Stub");
+        if (wifi == null) return HEADER + "|UNSUPPORTED|-";
+        SystemHotspotConfig api = SystemHotspotConfig.INSTANCE;
+        if (configure && !api.writeDefaultIfAbsent(wifi)) return HEADER + "|FAILED|-";
+        SystemHotspotConfig.Saved saved = api.read(wifi);
+        Boolean active = api.active(wifi);
+        if (saved == null) return HEADER + "|SOFTAP_EMPTY|" + active;
+        return HEADER + "|SOFTAP|" + encode(saved.getSsid()) + "|" + encode(saved.getPassphrase()) +
+            "|" + saved.getSecured() + "|" + (saved.getBand() == null ? "-" : saved.getBand().name()) + "|" + active;
+    }
+
+    private static String encode(String value) {
+        return value == null ? "-" : Base64.encodeToString(value.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
     }
 
     private static String readBluetooth(int uid) throws Exception {

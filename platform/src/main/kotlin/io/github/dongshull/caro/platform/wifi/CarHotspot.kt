@@ -11,6 +11,12 @@ class CarHotspotSettings(val networkName: String, val passphrase: String, val ba
     override fun toString() = "CarHotspotSettings(${band.label}，网络名与密码不显示)"
 }
 
+/** 交给配对协议前已经验证的系统热点配置，或给界面显示的中止原因。 */
+sealed interface CarHotspotPreparation {
+    data class Ready(val settings: CarHotspotSettings, val alreadyOn: Boolean, val strictOpen: Boolean = false) : CarHotspotPreparation
+    data class Blocked(val reason: String) : CarHotspotPreparation
+}
+
 /**
  * 替车主打开、关掉车机自带热点（可选，应用层经车机本机的 ADB 实现）。在 [CarHotspot] 的工作线程上调用。
  */
