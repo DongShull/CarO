@@ -58,6 +58,12 @@ internal data class BluetoothProbeSnapshot(
     val conflictRetested: Boolean = false,
 ) {
     val isVerified: Boolean get() = status == BluetoothProbeStatus.VERIFIED && address != null
+
+    /** 启动预探测汇总文案（原始日志保留完整 MAC，脱敏开时由脱敏管线统一遮掩）。 */
+    fun formatPreProbeSummary(): String = when {
+        isVerified -> "已验证(MAC=$address,${score}分,${topTier?.code})"
+        else -> "${status.name}(未采用)"
+    }
 }
 
 internal enum class BluetoothProbeSkip(val label: String) {
@@ -287,9 +293,9 @@ internal class BluetoothAddressProbe(
             val effectiveTier = if (local) BluetoothTrustTier.T2 else path.evidence.tier
             val demoted = local && path.evidence.tier != BluetoothTrustTier.T2
             val tag = if (local) {
-                "拿到候选 ${masked(address)}（本地管理地址降档 ${effectiveTier.code}=${effectiveTier.weight}）"
+                "拿到候选 MAC=$address（本地管理地址降档 ${effectiveTier.code}=${effectiveTier.weight}）"
             } else {
-                "拿到候选 ${masked(address)}（${effectiveTier.code}=${effectiveTier.weight}）"
+                "拿到候选 MAC=$address（${effectiveTier.code}=${effectiveTier.weight}）"
             }
             return Reading(path, tag, Candidate(address, path, effectiveTier, demoted))
         }
@@ -300,7 +306,7 @@ internal class BluetoothAddressProbe(
             bytes.all { it == bytes[0] } -> "全同字节"
             else -> "组播地址"
         }
-        val rejected = "${masked(parsed)}（$why）"
+        val rejected = "MAC=$parsed（$why）"
         return Reading(path, "硬排除 $rejected", rejected = rejected)
     }
 
@@ -339,14 +345,14 @@ internal class BluetoothAddressProbe(
                 c.score < WIN_THRESHOLD -> "未达门槛($WIN_THRESHOLD)"
                 else -> "总分落败"
             }
-            "${masked(c.address)} 总分=${c.score}［$sources］（$verdict）"
+            "MAC=${c.address} 总分=${c.score}［$sources］（$verdict）"
         }
         val rejected = readings.mapNotNull { it.rejected?.let { address -> "${it.path.source} $address" } }
         val decision = when {
             cachePreserved ->
-                "复核未出现新的 T0 真值，保留既有缓存 ${masked(effective.address!!)}（原总分=${effective.score}，本轮状态=${fresh.status}）"
+                "复核未出现新的 T0 真值，保留既有缓存 MAC=${effective.address!!}（原总分=${effective.score}，本轮状态=${fresh.status}）"
             effective.status == BluetoothProbeStatus.VERIFIED ->
-                "加权定案采用 ${masked(effective.address!!)}（总分=${effective.score}，最高档=${effective.topTier?.code}）"
+                "加权定案采用 MAC=${effective.address!!}（总分=${effective.score}，最高档=${effective.topTier?.code}）"
             effective.status == BluetoothProbeStatus.CONFLICT ->
                 if (effective.conflictRetested) "复测仍冲突，判空并提示核对" else "多路冲突不猜测，判空待蓝牙状态变化后复测"
             effective.status == BluetoothProbeStatus.UNVERIFIED ->
@@ -362,6 +368,7 @@ internal class BluetoothAddressProbe(
         report("蓝牙MAC探测", "交叉加权：$conclusion；耗时 ${elapsed} ms")
     }
 
+    /** 仅用于首页硬件面板 UI 冲突提示，不用于探测日志。 */
     private fun masked(address: String): String = "${address.take(5)}:**:**:**:${address.takeLast(2)}"
 
     companion object {

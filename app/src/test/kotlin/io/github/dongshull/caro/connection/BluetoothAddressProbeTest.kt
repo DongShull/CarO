@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.connection
 
+import io.github.dongshull.caro.diagnostics.DiagnosticsLogPipeline
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -50,15 +51,52 @@ class BluetoothAddressProbeTest {
         assertEquals(8, reports.size)
         assertTrue(reports.all { it.first == "蓝牙MAC探测" })
         assertTrue(reports.take(7).withIndex().all { (i, row) -> row.second.startsWith("${i + 1} ") })
-        assertTrue(reports[0].second.contains("硬排除"))
-        assertTrue(reports[2].second.contains("8C:11:**:**:**:55"))
+        assertTrue(reports[0].second.contains("硬排除 MAC=02:00:00:00:00:00（系统占位）"))
+        assertTrue(reports[2].second.contains("MAC=$real"))
         assertTrue(reports[2].second.contains("T0=+100"))
+        assertTrue(reports[4].second.contains("MAC=$localWrong"))
         assertTrue(reports[4].second.contains("本地管理地址降档 T2=10"))
+        assertTrue(reports.last().second.contains("加权定案采用 MAC=$real"))
         assertTrue(reports.last().second.contains("总分=100"))
         assertTrue(reports.last().second.contains("耗时"))
-        assertTrue(reports.none { real in it.second || localWrong in it.second }, "日志绝不泄露完整 MAC")
+        // 原始日志保留完整 MAC 供关脱敏排障；经脱敏管线后全部非占位 MAC 必须遮掩，占位地址保留
+        for ((source, body) in reports) {
+            val redacted = DiagnosticsLogPipeline.redactSensitive("$source：$body")
+            assertFalse(real in redacted, "脱敏开时不得泄露完整真 MAC：$redacted")
+            assertFalse(localWrong in redacted, "脱敏开时不得泄露完整本地管理 MAC：$redacted")
+        }
+        assertTrue("02:00:00:00:00:00" in DiagnosticsLogPipeline.redactSensitive(reports[0].second))
+        assertTrue("8C:**:**:**:44:55" in DiagnosticsLogPipeline.redactSensitive(reports[2].second))
+        assertTrue("22:**:**:**:55:66" in DiagnosticsLogPipeline.redactSensitive(reports[4].second))
         assertEquals(real, probe.read(false) { error("已验证缓存应直接复用") })
         assertEquals(8, reports.size)
+    }
+
+    @Test
+    fun preProbeSummaryAndCachePreservedLogIncludeFullMacAndRedactCleanly() {
+        var now = 1_000L
+        val reports = mutableListOf<String>()
+        val probe = BluetoothAddressProbe({ now }, 60_000L, verifiedTtlMillis = 300_000L) { source, body ->
+            reports += "$source：$body"
+        }
+        assertEquals(real, probe.read(true) { sequenceOf(BluetoothAddressProbe.Path("属性", BluetoothEvidence.PROPERTY) { real }) })
+        val summary = probe.snapshot().formatPreProbeSummary()
+        assertTrue("MAC=$real" in summary)
+        val redactedSummary = DiagnosticsLogPipeline.redactSensitive("启动预探测全部完成：蓝牙MAC=$summary")
+        assertFalse(real in redactedSummary)
+        assertTrue("MAC=8C:**:**:**:44:55" in redactedSummary)
+
+        now += 300_000L
+        reports.clear()
+        probe.refresh(true, "定时复核") {
+            sequenceOf(BluetoothAddressProbe.Path("静态文件", BluetoothEvidence.STATIC_FILE) { secondGlobal })
+        }
+        assertTrue(reports.last().contains("保留既有缓存 MAC=$real"))
+        for (line in reports) {
+            val redacted = DiagnosticsLogPipeline.redactSensitive(line)
+            assertFalse(real in redacted)
+            assertFalse(secondGlobal in redacted)
+        }
     }
 
     @Test

@@ -290,10 +290,7 @@ class CaroApp : Application() {
             DeviceInfo.systemBluetoothAddress(this)
             HostBluetoothAddress.snapshot()
         }
-        return when {
-            snap.isVerified -> "已验证(${DiagnosticDecisionLog.maskAddress(snap.address)},${snap.score}分,${snap.topTier?.code})"
-            else -> "${snap.status.name}(未采用)"
-        }
+        return snap.formatPreProbeSummary()
     }
 
     private fun runHotspotPreProbe(): String {
