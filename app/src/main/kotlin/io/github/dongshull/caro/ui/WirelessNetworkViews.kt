@@ -38,7 +38,7 @@ import io.github.dongshull.caro.wireless.WirelessUiState
 internal fun RestoreWifiSetting() {
     val context = LocalContext.current
     val prefs = remember(context) { WirelessNetworkPreferences(context) }
-    var restore by remember { mutableStateOf(prefs.restoreWifiOnExit) }
+    val restore = observePreference(prefs.preferenceStore) { prefs.restoreWifiOnExit }
     SwitchRow(
         title = stringResource(R.string.settings_wireless_restore),
         summary = stringResource(R.string.settings_wireless_restore_summary),
@@ -46,7 +46,7 @@ internal fun RestoreWifiSetting() {
         description = stringResource(R.string.settings_wireless_restore_hint),
         iconSpec = SettingsItemSpec.RESTORE_WIFI_ON_EXIT,
     ) {
-        restore = it
+
         prefs.restoreWifiOnExit = it
     }
 }
