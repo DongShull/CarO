@@ -11,6 +11,9 @@ import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import java.util.UUID
 import io.github.dongshull.caro.core.nearby.NearbyGatt
 import io.github.dongshull.caro.core.nearby.NearbyGattResponder
 import io.github.dongshull.caro.platform.wifi.MacText
@@ -49,6 +52,8 @@ class BeaconGattServer(
     private val app = context.applicationContext ?: context
     private val responder = NearbyGattResponder()
     private val lock = Any()
+    private val handler = Handler(Looper.getMainLooper())
+    private var addTimeout: Runnable? = null
     private var server: BluetoothGattServer? = null
     private val pending = ArrayDeque<NearbyGatt.Service>()
     private var current: NearbyGatt.Service? = null
@@ -87,14 +92,21 @@ class BeaconGattServer(
     /** 关掉服务端（撤掉服务、断开客户端）。可重复调用。 */
     @SuppressLint("MissingPermission")
     fun close() {
+        closeOnce()
+    }
+
+    private fun closeOnce(): Boolean {
         val s = synchronized(lock) {
-            if (closed) return
+            if (closed) return false
             closed = true
             pending.clear()
             current = null
+            addTimeout?.let(handler::removeCallbacks)
+            addTimeout = null
             server.also { server = null }
-        } ?: return
-        closeQuietly(s)
+        }
+        s?.let(::closeQuietly)
+        return true
     }
 
     // ---------------------------------------------------------------- 加服务
@@ -119,16 +131,42 @@ class BeaconGattServer(
 
     @SuppressLint("MissingPermission")
     private fun add(s: BluetoothGattServer, spec: NearbyGatt.Service) {
+        val timeout = object : Runnable {
+            override fun run() {
+                if (!completeAdd(this)) return
+                fail("系统未在 ${ADD_TIMEOUT_MS / 1000} 秒内确认服务 ${NearbyGatt.short(spec.uuid)}")
+            }
+        }
+        synchronized(lock) {
+            if (closed || server !== s || current !== spec) return
+            addTimeout = timeout
+            handler.postDelayed(timeout, ADD_TIMEOUT_MS)
+        }
         val ok = try {
             s.addService(build(spec))
         } catch (e: RuntimeException) {
             log("GATT：加服务 ${NearbyGatt.short(spec.uuid)} 出错：${describe(e)}")
             false
         }
-        if (!ok) fail("加服务 ${NearbyGatt.short(spec.uuid)} 失败")
+        if (!ok && completeAdd(timeout)) fail("加服务 ${NearbyGatt.short(spec.uuid)} 失败")
     }
 
-    private fun onServiceAdded(status: Int, uuid: String) {
+    private fun completeAdd(timeout: Runnable): Boolean = synchronized(lock) {
+        if (closed || addTimeout !== timeout) return@synchronized false
+        addTimeout = null
+        handler.removeCallbacks(timeout)
+        true
+    }
+
+    private fun onServiceAdded(status: Int, serviceUuid: UUID?) {
+        val request = synchronized(lock) {
+            val spec = current ?: return
+            if (serviceUuid != null && serviceUuid != spec.uuid) return
+            val timeout = addTimeout ?: return
+            spec to timeout
+        }
+        if (!completeAdd(request.second)) return
+        val uuid = NearbyGatt.short(request.first.uuid)
         if (status == BluetoothGatt.GATT_SUCCESS) {
             log("GATT：服务 $uuid 已加上")
             addNext()
@@ -179,7 +217,7 @@ class BeaconGattServer(
     private val callback = object : BluetoothGattServerCallback() {
         override fun onServiceAdded(status: Int, service: BluetoothGattService?) {
             if (isClosed()) return
-            this@BeaconGattServer.onServiceAdded(status, service?.uuid?.let { NearbyGatt.short(it) } ?: "?")
+            this@BeaconGattServer.onServiceAdded(status, service?.uuid)
         }
 
         override fun onConnectionStateChange(device: BluetoothDevice?, status: Int, newState: Int) {
@@ -302,10 +340,9 @@ class BeaconGattServer(
     // ---------------------------------------------------------------- 工具
 
     private fun fail(message: String) {
-        val report = !isClosed()
+        if (!closeOnce()) return
         log("GATT：$message")
-        close()
-        if (report) notifyListener(TAG) { events.onFailed(message) }
+        notifyListener(TAG) { events.onFailed(message) }
     }
 
     private fun isClosed() = synchronized(lock) { closed }
@@ -314,6 +351,7 @@ class BeaconGattServer(
         private const val TAG = "CarO-BeaconGattServer"
         /** 同一个服务加失败时最多再试几次。 */
         const val MAX_ADD_RETRIES = 2
+        const val ADD_TIMEOUT_MS = 3_000L
 
         @SuppressLint("MissingPermission")
         fun closeQuietly(s: BluetoothGattServer) {
