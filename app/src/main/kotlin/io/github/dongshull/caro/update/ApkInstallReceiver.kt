@@ -18,6 +18,7 @@ internal class ApkInstallReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent == null || intent.action != ACTION_INSTALL_RESULT) return
+        if (!AppUpdater.isActiveInstall(intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1))) return
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
         when (status) {
@@ -46,11 +47,11 @@ internal class ApkInstallReceiver : BroadcastReceiver() {
             }
             PackageInstaller.STATUS_SUCCESS -> {
                 Log.i(TAG, "PackageInstaller 会话安装成功")
-                AppUpdater.onSessionConfirmationLaunched()
+                AppUpdater.finishSessionInstall("系统确认安装成功。")
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
                 Log.i(TAG, "用户取消了系统安装确认")
-                AppUpdater.onSessionConfirmationLaunched()
+                AppUpdater.finishSessionInstall("系统安装已取消，可重试。")
             }
             else -> {
                 val detail = describeStatus(status, message)

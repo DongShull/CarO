@@ -2,7 +2,6 @@ package io.github.dongshull.caro.update
 
 import android.annotation.TargetApi
 import android.app.PendingIntent
-import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -18,7 +17,6 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
-import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import io.github.dongshull.caro.BuildConfig
 import io.github.dongshull.caro.SystemIntents
@@ -81,11 +79,7 @@ internal sealed class UpdateState {
 /**
  * 应用内版本检查与覆盖安装器：
  * - 更新清单和 APK 均使用 Gitee 镜像；
- * - 下载到私有 `cache/updates/` 目录并校对 SHA-256，安装采用四级兼容通道：
- *   1. `ACTION_VIEW` + [FileProvider]（标准安卓）；
- *   2. `ACTION_INSTALL_PACKAGE` + [FileProvider]（部分旧车机 ROM 仅监听该动作）；
- *   3. `PackageInstaller.Session` 官方会话接口（绕过 `ACTION_VIEW` / `FileProvider` 限制）；
- *   4. 自动导出到公共「下载/CarO」目录并支持一键打开车机自带「文件管理」点击安装（适配比亚迪 DiLink 等禁止第三方应用直接调起安装器的车机）。
+ * - 安装包下载到私有缓存并校对 SHA-256，使用 PackageInstaller 接收系统安装结果，失败时提供导出路径。
  */
 internal object AppUpdater {
     private const val TAG = "CarO-Update"
@@ -158,6 +152,7 @@ internal object AppUpdater {
     private val checkGeneration = java.util.concurrent.atomic.AtomicInteger()
     private val downloading = AtomicBoolean(false)
     private val sessionInstalling = AtomicBoolean(false)
+    @Volatile private var activeInstallId: Int? = null
 
     @Volatile
     private var downloadCancel: AtomicBoolean? = null
@@ -182,7 +177,7 @@ internal object AppUpdater {
     @Synchronized
     private fun checkNowInternal(manual: Boolean) {
         if (!BuildConfig.INCLUDE_UPDATER) return
-        if (downloading.get()) return
+        if (downloading.get() || sessionInstalling.get()) return
         if (!checking.compareAndSet(false, true)) return
         val generation = checkGeneration.incrementAndGet()
         val delayMs = if (manual) 0L else nextCheckAtMs - SystemClock.elapsedRealtime()
@@ -352,16 +347,11 @@ internal object AppUpdater {
         false
     }
 
-    /**
-     * 四级兼容调起安装：
-     * 1) `ACTION_VIEW` + FileProvider（通过 ClipData 向实际接收方授权）；
-     * 2) `ACTION_INSTALL_PACKAGE` + FileProvider；
-     * 3) `PackageInstaller.Session` 官方会话接口（不依赖 `ACTION_VIEW` / `FileProvider`）；
-     * 4) 若三路均被车机拦截，自动导出 APK 到公共「下载/CarO」目录，供车机自带文件管理点击安装。
-     */
+    /** 提交系统安装会话，安装结果由 [ApkInstallReceiver] 回传。 */
+    @Synchronized
     fun launchInstaller(context: Context, apkPath: String): Boolean {
         val ready = mutableState.value as? UpdateState.ReadyToInstall ?: return false
-        if (!ready.verifiedSha256 || ready.apkPath != apkPath) return false
+        if (checking.get() || !ready.verifiedSha256 || ready.apkPath != apkPath) return false
         val file = File(apkPath)
         if (!file.isFile || file.length() <= 0L) {
             updateReadyState { it.copy(installHint = "安装包文件不存在，请重新下载。") }
@@ -369,43 +359,7 @@ internal object AppUpdater {
         }
         val app = context.applicationContext ?: context
         if (!validateUpdateApk(app, file)) return false
-        val uri = try {
-            FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
-        } catch (e: Exception) {
-            Log.w(TAG, "生成 FileProvider URI 失败：${e.message}")
-            null
-        }
-
-        // 通道 1：标准 ACTION_VIEW + FileProvider
-        if (uri != null) {
-            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, APK_MIME)
-                clipData = ClipData.newRawUri("apk", uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (tryStartInstallerIntent(context, viewIntent, "ACTION_VIEW")) {
-                updateReadyState { it.copy(installHint = null) }
-                return true
-            }
-
-            // 通道 2：兼容旧版/车机定制包安装器的 ACTION_INSTALL_PACKAGE
-            @Suppress("DEPRECATION")
-            val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
-                data = uri
-                clipData = ClipData.newRawUri("apk", uri)
-                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
-                putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, app.packageName)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (tryStartInstallerIntent(context, installIntent, "ACTION_INSTALL_PACKAGE")) {
-                updateReadyState { it.copy(installHint = null) }
-                return true
-            }
-        }
-
-        // 通道 3：官方 PackageInstaller.Session API（不依赖 ACTION_VIEW / FileProvider，后台写入后由系统发回确认界面）
-        startPackageInstallerSession(app, file)
-        return true
+        return startPackageInstallerSession(app, file)
     }
 
     /** 主动将已下载的 APK 导出到系统公共「下载/CarO」目录，方便比亚迪自带「文件管理」直接点击安装。 */
@@ -448,13 +402,23 @@ internal object AppUpdater {
         }
     }
 
+    internal fun isActiveInstall(id: Int): Boolean = activeInstallId == id
+
+    @Synchronized
     internal fun onSessionConfirmationLaunched() {
-        sessionInstalling.set(false)
-        updateReadyState { it.copy(installingViaSession = false) }
+        updateReadyState { it.copy(installHint = "已请求系统显示安装确认，请在系统页面完成安装。") }
     }
 
-    internal fun onSessionInstallFailed(context: Context, reason: String) {
+    @Synchronized
+    internal fun finishSessionInstall(message: String) {
+        activeInstallId = null
         sessionInstalling.set(false)
+        updateReadyState { it.copy(installingViaSession = false, installHint = message) }
+    }
+
+    @Synchronized
+    internal fun onSessionInstallFailed(context: Context, reason: String) {
+        finishSessionInstall(reason)
         exportReadyApkToDownloads(context, reasonPrefix = reason)
     }
 
@@ -462,38 +426,12 @@ internal object AppUpdater {
     fun openReleasesPage(context: Context): Boolean =
         SystemIntents.openUrl(context, channelConfig.giteePageUrl)
 
-    private fun tryStartInstallerIntent(context: Context, intent: Intent, label: String): Boolean {
-        val pm = context.packageManager
-        val handlers = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
-            } else {
-                @Suppress("DEPRECATION")
-                pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "查询 $label 安装器失败：${e.message}")
-            emptyList()
-        }
-        if (handlers.isEmpty()) {
-            Log.i(TAG, "车机未注册 $label 安装器，切换下一通道")
-            return false
-        }
-        return try {
-            context.startActivity(intent)
-            Log.i(TAG, "已通过 $label 拉起系统安装器（候选 ${handlers.size} 个）")
-            true
-        } catch (e: Exception) {
-            Log.w(TAG, "$label 启动安装器失败：${e.javaClass.simpleName}: ${e.message}")
-            false
-        }
-    }
-
-    private fun startPackageInstallerSession(app: Context, file: File) {
-        if (!sessionInstalling.compareAndSet(false, true)) return
+    private fun startPackageInstallerSession(app: Context, file: File): Boolean {
+        if (!sessionInstalling.compareAndSet(false, true)) return false
         updateReadyState { it.copy(installingViaSession = true, installHint = null) }
         Thread({
             var session: PackageInstaller.Session? = null
+            var createdId: Int? = null
             try {
                 val installer = app.packageManager.packageInstaller
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -501,6 +439,8 @@ internal object AppUpdater {
                     setSize(file.length())
                 }
                 val sessionId = installer.createSession(params)
+                createdId = sessionId
+                activeInstallId = sessionId
                 session = installer.openSession(sessionId)
                 FileInputStream(file).use { input ->
                     session.openWrite("caro_update.apk", 0L, file.length()).use { out ->
@@ -519,19 +459,26 @@ internal object AppUpdater {
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
                 val statusReceiver = PendingIntent.getBroadcast(app, sessionId, callbackIntent, flags)
+                checkHandler.postDelayed({
+                    synchronized(this) {
+                        if (!isActiveInstall(sessionId)) return@synchronized
+                        Log.w(TAG, "系统安装会话超时（sessionId=$sessionId）")
+                        onSessionInstallFailed(app, "等待系统安装结果超时")
+                        Thread({
+                            runCatching { installer.abandonSession(sessionId) }
+                                .onFailure { Log.w(TAG, "取消超时安装会话失败：${it.message}") }
+                        }, "CarO-CancelInstall").start()
+                    }
+                }, 120_000L)
                 session.commit(statusReceiver.intentSender)
                 session.close()
                 session = null
                 Log.i(TAG, "已提交 PackageInstaller 会话（sessionId=$sessionId），等待系统安装确认")
             } catch (e: Exception) {
-                try {
-                    session?.abandon()
-                } catch (_: Exception) {
-                }
-                try {
-                    session?.close()
-                } catch (_: Exception) {
-                }
+                runCatching { createdId?.let { app.packageManager.packageInstaller.abandonSession(it) } }
+                    .onFailure { Log.w(TAG, "释放失败安装会话异常：${it.message}") }
+                runCatching { session?.close() }
+                    .onFailure { Log.w(TAG, "关闭失败安装会话异常：${it.message}") }
                 val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                 Log.w(TAG, "PackageInstaller 会话失败：$reason")
                 onSessionInstallFailed(app, "车机系统不支持应用内直装（$reason）")
@@ -540,6 +487,7 @@ internal object AppUpdater {
             isDaemon = true
             start()
         }
+        return true
     }
 
     private fun exportApkToPublicDownloads(app: Context, source: File, apkName: String): String {
