@@ -16,6 +16,8 @@ import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
 import android.os.ParcelUuid
+import android.os.Handler
+import android.os.Looper
 import java.util.UUID
 import io.github.dongshull.caro.platform.log.notifyListener
 
@@ -93,6 +95,14 @@ class LePairingPeripheral(
     private var server: BluetoothGattServer? = null
     private var advertiser: BluetoothLeAdvertiser? = null
     private var advertiseState = AdvertiseState.NONE
+    private val handler = Handler(Looper.getMainLooper())
+    private val startupTimeout = Runnable {
+        val stage = synchronized(lock) {
+            if (closed || advertiseState == AdvertiseState.STARTED) return@Runnable
+            if (advertiseState == AdvertiseState.NONE) Stage.GATT else Stage.ADVERTISING
+        }
+        fail(stage, Reason.OTHER, "系统启动回调超时")
+    }
 
     /** 开服务端、加服务，加好后开广播。只能调用一次；结果经 [Events] 回来（可能在本方法里同步回调）。 */
     // 权限由调用方在开始前确认；没有时系统抛 SecurityException，下面按失败上报。
@@ -101,6 +111,8 @@ class LePairingPeripheral(
         synchronized(lock) {
             check(!started) { "open 只能调用一次" }
             started = true
+            if (closed) return
+            handler.postDelayed(startupTimeout, STARTUP_TIMEOUT_MS)
         }
         val manager = app.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             ?: return fail(Stage.GATT, Reason.UNSUPPORTED, "没有蓝牙服务")
@@ -127,26 +139,32 @@ class LePairingPeripheral(
 
     /** 停广播、关服务端（撤掉服务，系统里不再有本应用挂的这个服务）。可重复调用；之后不再回调。 */
     fun close() {
+        closeOnce()
+    }
+
+    private fun closeOnce(): Boolean {
         val stopNow: Boolean
         val s: BluetoothGattServer?
         synchronized(lock) {
-            if (closed) return
+            if (closed) return false
             closed = true
+            handler.removeCallbacks(startupTimeout)
             stopNow = when (advertiseState) {
                 AdvertiseState.STARTED -> true
-                // 还在启动中：等系统回了结果再停（启动没完成就停，部分系统版本会漏停）。
+                // 启动中先尝试取消，若稍后成功则再次停止。
                 AdvertiseState.STARTING -> {
                     advertiseState = AdvertiseState.STOP_PENDING
-                    false
+                    true
                 }
                 else -> false
             }
-            if (stopNow) advertiseState = AdvertiseState.STOPPED
+            if (advertiseState == AdvertiseState.STARTED) advertiseState = AdvertiseState.STOPPED
             s = server
             server = null
         }
         if (stopNow) stopAdvertising()
         if (s != null) closeServer(s)
+        return true
     }
 
     private fun buildService(): BluetoothGattService {
@@ -171,7 +189,7 @@ class LePairingPeripheral(
             null
         } ?: return fail(Stage.ADVERTISING, Reason.UNSUPPORTED, "系统没有提供广播接口（蓝牙没开，或车机不支持 BLE 广播）")
         synchronized(lock) {
-            if (closed) return
+            if (closed || advertiseState != AdvertiseState.NONE) return
             advertiser = le
             advertiseState = AdvertiseState.STARTING
         }
@@ -199,7 +217,10 @@ class LePairingPeripheral(
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
             val previous = synchronized(lock) {
                 val s = advertiseState
-                if (s == AdvertiseState.STARTING) advertiseState = AdvertiseState.STARTED
+                if (s == AdvertiseState.STARTING) {
+                    advertiseState = AdvertiseState.STARTED
+                    handler.removeCallbacks(startupTimeout)
+                }
                 if (s == AdvertiseState.STOP_PENDING) advertiseState = AdvertiseState.STOPPED
                 s
             }
@@ -243,7 +264,7 @@ class LePairingPeripheral(
 
     private val gattCallback = object : BluetoothGattServerCallback() {
         override fun onServiceAdded(status: Int, service: BluetoothGattService?) {
-            if (isClosed()) return
+            if (isClosed() || (service != null && service.uuid != SERVICE_UUID)) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 log("LE 配对：服务已加上")
                 startAdvertising()
@@ -287,16 +308,16 @@ class LePairingPeripheral(
 
     private fun fail(stage: Stage, reason: Reason, detail: String) {
         val failure = Failure(stage, reason, detail)
-        val report = !isClosed()
+        if (!closeOnce()) return
         log("LE 配对：$failure")
-        close()
-        if (report) notifyListener(TAG) { events.onFailed(failure) }
+        notifyListener(TAG) { events.onFailed(failure) }
     }
 
     private fun isClosed() = synchronized(lock) { closed }
 
     companion object {
         private const val TAG = "CarO-LePairingPeripheral"
+        private const val STARTUP_TIMEOUT_MS = 5_000L
         /** 蓝牙规范里的电池服务、电池电量特征（16 位 UUID 按蓝牙基础 UUID 展开）。 */
         val SERVICE_UUID: UUID = UUID.fromString("0000180F-0000-1000-8000-00805F9B34FB")
         val LEVEL_UUID: UUID = UUID.fromString("00002A19-0000-1000-8000-00805F9B34FB")
