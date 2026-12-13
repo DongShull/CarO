@@ -176,37 +176,39 @@ internal object AppUpdater {
         if (!BuildConfig.INCLUDE_UPDATER) return
         if (downloading.get()) return
         if (!checking.compareAndSet(false, true)) return
+        val generation = checkGeneration.incrementAndGet()
         val delayMs = if (manual) 0L else nextCheckAtMs - SystemClock.elapsedRealtime()
         if (delayMs > 0L) {
             Log.i(TAG, "更新检查将在 ${delayMs}ms 后自动重试")
-            if (!checkHandler.postDelayed({ startCheck() }, delayMs)) checking.set(false)
+            if (!checkHandler.postDelayed({ startCheck(generation) }, delayMs)) checking.set(false)
         } else {
-            startCheck()
+            startCheck(generation)
         }
     }
 
-    private fun startCheck() {
+    @Synchronized
+    private fun startCheck(generation: Int) {
+        if (generation != checkGeneration.get()) return
         if (downloading.get()) {
             checking.set(false)
             return
         }
-        val generation = checkGeneration.incrementAndGet()
+        val testing = testingChannel.value
         mutableState.value = UpdateState.Checking
         Thread({
-            try {
-                val ok = performCheck(generation)
+            val result = performCheck(testing)
+            synchronized(this) {
                 if (generation != checkGeneration.get()) return@Thread
-                if (ok) {
-                    checkBackoffMs = 0L
-                    nextCheckAtMs = 0L
-                } else {
+                mutableState.value = result
+                checking.set(false)
+                if (result is UpdateState.Failed) {
                     checkBackoffMs = (checkBackoffMs * 2).coerceIn(CHECK_BACKOFF_INITIAL_MS, CHECK_BACKOFF_MAX_MS)
                     nextCheckAtMs = SystemClock.elapsedRealtime() + checkBackoffMs
-                    // 失败后自己排下一次自动重试；不必等用户再次进入/点击才恢复。
-                    scheduleAutomaticRetry(checkBackoffMs)
+                    scheduleAutomaticRetry(checkBackoffMs, generation)
+                } else {
+                    checkBackoffMs = 0L
+                    nextCheckAtMs = 0L
                 }
-            } finally {
-                checking.set(false)
             }
         }, "CarO-UpdateCheck").apply {
             isDaemon = true
@@ -214,10 +216,10 @@ internal object AppUpdater {
         }
     }
 
-    private fun scheduleAutomaticRetry(delayMs: Long) {
+    private fun scheduleAutomaticRetry(delayMs: Long, generation: Int) {
         checkHandler.postDelayed({
             synchronized(this) {
-                if (nextCheckAtMs > 0L && !downloading.get()) checkNowInternal(manual = false)
+                if (generation == checkGeneration.get() && nextCheckAtMs > 0L) checkNowInternal(manual = false)
             }
         }, delayMs)
     }
@@ -658,9 +660,7 @@ internal object AppUpdater {
 
     // ---------------------------------------------------------------- 网络执行
 
-    private fun performCheck(generation: Int): Boolean {
-        if (generation != checkGeneration.get()) return false
-        val testing = testingChannel.value
+    private fun performCheck(testing: Boolean): UpdateState {
         val channel = when {
             !testing -> MirrorChannel.STABLE
             BuildConfig.BETA_COEXIST -> MirrorChannel.BETA_COEXIST
@@ -683,18 +683,15 @@ internal object AppUpdater {
                 giteeApkUrl = AppUpdateLogic.giteeRawUrl(parsed.apkName, apkBase),
                 checksumUrl = "$apkBase/checksums.txt",
             )
-            if (generation != checkGeneration.get()) return false
-            mutableState.value = if (AppUpdateLogic.isUpdateAvailable(current, release, testing)) {
+            if (AppUpdateLogic.isUpdateAvailable(current, release, testing)) {
                 UpdateState.Available(release, route)
             } else {
                 UpdateState.UpToDate(current, if (release.prerelease && !testing) current else release.versionName, System.currentTimeMillis(), route)
             }
-            true
         } catch (e: Exception) {
-            if (generation == checkGeneration.get()) {
-                mutableState.value = UpdateState.Failed("Gitee 检查更新失败：${e.message ?: e.javaClass.simpleName}")
-            }
-            false
+            val reason = "Gitee 检查更新失败：${e.message ?: e.javaClass.simpleName}"
+            Log.w(TAG, reason)
+            UpdateState.Failed(reason)
         }
     }
 
