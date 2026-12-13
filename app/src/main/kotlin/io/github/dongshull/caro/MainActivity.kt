@@ -785,6 +785,9 @@ private fun AppRoot(
             )
             reminderWhileProjecting = state.phase == Phase.PROJECTING || wirelessProjecting || projectingExt != null
         }
+        selectedProtocolId = enabledExtensions.firstOrNull { it.state.isActive }?.protocol?.id
+            ?: settings.defaultProtocolId.takeIf { preferred -> enabledExtensions.any { it.protocol.id == preferred } }
+            ?: HiCarProjectionBackend.PROTOCOL.id
         wireless.onSettingsClosed()
         screen = Screen.HOME
     }
@@ -859,12 +862,6 @@ private fun AppRoot(
             onOpenSettings = openSettings,
             enabledExtensions = enabledExtensions,
             selectedProtocolId = selectedProtocolId,
-            onSelectProtocol = { next ->
-                if (next != selectedProtocolId) {
-                    Log.i("CarO-App", "首页切换投屏协议：$selectedProtocolId -> $next")
-                    selectedProtocolId = next
-                }
-            },
             extensionActions = extensionActions,
         )
         Screen.SETTINGS -> {

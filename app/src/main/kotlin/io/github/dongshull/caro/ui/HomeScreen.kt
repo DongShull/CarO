@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -60,7 +59,6 @@ internal class HomeActions(
 /** 宽屏双栏与顶栏居中协议滑块的最小宽度阈值。 */
 private val WIDE_CARD_MIN = 640.dp
 private val DUAL_PANE_MIN = 780.dp
-private val INLINE_SWITCHER_MIN = 740.dp
 private val TOP_BADGE_MIN = 560.dp
 private val NARROW_TOPBAR_MAX = 520.dp
 
@@ -81,7 +79,6 @@ internal fun HomeScreen(
     onOpenSettings: () -> Unit,
     enabledExtensions: List<ExtensionUiSnapshot> = emptyList(),
     selectedProtocolId: String = HiCarProjectionBackend.PROTOCOL.id,
-    onSelectProtocol: (String) -> Unit = {},
     extensionActions: ExtensionHomeActions = ExtensionHomeActions(),
 ) {
     val context = LocalContext.current
@@ -115,7 +112,6 @@ internal fun HomeScreen(
     }
     var bootOn by remember(context, wiredState.phase, wireless.phase) { mutableStateOf(BootStart.isEnabled(context)) }
     val activeExt = enabledExtensions.firstOrNull { it.protocol.id == selectedProtocolId }
-    val effectiveProtocolId = activeExt?.protocol?.id ?: HiCarProjectionBackend.PROTOCOL.id
     val isSessionActive = wiredState.phase != Phase.IDLE ||
         wireless.phase != WirelessPhase.IDLE ||
         enabledExtensions.any { it.state.isActive }
@@ -136,7 +132,6 @@ internal fun HomeScreen(
         val dualPane = fill && contentWidth >= DUAL_PANE_MIN
         val gap = if (compact) 12.dp else 18.dp
         val showTopBadge = contentWidth >= TOP_BADGE_MIN
-        val inlineSwitcher = enabledExtensions.isNotEmpty() && contentWidth >= INLINE_SWITCHER_MIN
 
         CompositionLocalProvider(LocalCompact provides compact) {
             Column(
@@ -149,27 +144,11 @@ internal fun HomeScreen(
                     wireless = wireless,
                     wiredOnly = wiredOnly,
                     activeExt = activeExt,
-                    enabledExtensions = enabledExtensions,
-                    selectedProtocolId = effectiveProtocolId,
-                    onSelectProtocol = onSelectProtocol,
-                    inlineSwitcher = inlineSwitcher,
                     showBadge = showTopBadge,
                     compactActions = narrowBar,
                     onOpenSettings = onOpenSettings,
                     modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
                 )
-
-                if (enabledExtensions.isNotEmpty() && !inlineSwitcher) {
-                    ProtocolSwitcherBar(
-                        enabledExtensions = enabledExtensions,
-                        selectedProtocolId = effectiveProtocolId,
-                        onSelectProtocol = onSelectProtocol,
-                        modifier = Modifier
-                            .widthIn(max = 320.dp)
-                            .fillMaxWidth()
-                            .padding(top = if (compact) 8.dp else 10.dp),
-                    )
-                }
 
                 val onToggleBoot: () -> Unit = {
                     BootStart.setEnabled(context, !bootOn)
@@ -273,17 +252,13 @@ internal fun HomeScreen(
     }
 }
 
-/** 顶栏：左侧品牌徽标 + 名称 + 实时状态胶囊，中间（横屏时）协议切换滑块，右侧网络徽章 + 深浅色切换 + 「设置」。 */
+/** 顶栏：左侧品牌徽标、名称和实时状态，右侧主题切换和设置。 */
 @Composable
 private fun HomeTopBar(
     wired: ConnectionUiState,
     wireless: WirelessUiState,
     wiredOnly: Boolean,
     activeExt: ExtensionUiSnapshot?,
-    enabledExtensions: List<ExtensionUiSnapshot>,
-    selectedProtocolId: String,
-    onSelectProtocol: (String) -> Unit,
-    inlineSwitcher: Boolean,
     showBadge: Boolean,
     compactActions: Boolean,
     onOpenSettings: () -> Unit,
@@ -307,22 +282,7 @@ private fun HomeTopBar(
                 StatusBadge(badgeText, badgeTone)
             }
         },
-        center = if (inlineSwitcher) {
-            {
-                ProtocolSwitcherBar(
-                    enabledExtensions = enabledExtensions,
-                    selectedProtocolId = selectedProtocolId,
-                    onSelectProtocol = onSelectProtocol,
-                    modifier = Modifier
-                        .widthIn(max = 280.dp)
-                        .fillMaxWidth(),
-                )
-            }
-        } else {
-            null
-        },
         end = {
-            HostNetworkBadge()
             ThemeToggle()
             TopBarButton(
                 text = stringResource(R.string.action_settings),

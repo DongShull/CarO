@@ -187,7 +187,6 @@ internal fun SettingsScreen(
                             PageTitle(stringResource(R.string.settings_title))
                         },
                         end = {
-                            HostNetworkBadge()
                             ThemeToggle()
                         },
                         modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
@@ -370,7 +369,6 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            HostNetworkBadge()
             ThemeToggle()
         }
     }
