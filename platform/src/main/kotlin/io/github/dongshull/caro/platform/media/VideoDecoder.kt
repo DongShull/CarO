@@ -441,7 +441,7 @@ class VideoDecoder @JvmOverloads constructor(
             if (outputOnPlaceholder) return@withLock
             val sps = codecSps
             if (sps != null) {
-                val placeholderSurface = placeholderLocked(sps.width, sps.height)
+                val placeholderSurface = placeholderLocked(sps.codedWidth, sps.codedHeight)
                 if (placeholderSurface != null) {
                     // 先标记再切：切换过程中出的帧直接还给解码器，不往占位 Surface 上送。
                     outputOnPlaceholder = true
@@ -1099,6 +1099,7 @@ class VideoDecoder @JvmOverloads constructor(
                     val format = buildFormat(candidate, tier, sps, csd0, csd1, inputSize, fpsHint, vendorKeys, tierParams)
                     val result = awaitCodecStartup(
                         CODEC_START_TIMEOUT_MS,
+                        onLateFailure = { Log.w(TAG, "已取消的解码器启动失败", it) },
                         start = { tryStartCodec(candidate, format, surface, tier) },
                         discard = { it.codec?.let(::releaseQuietly) },
                     )
@@ -1391,7 +1392,7 @@ class VideoDecoder @JvmOverloads constructor(
     private fun outputSurfaceLocked(sps: H264Sps): Surface? {
         viewSurface?.let { if (it.isValid) return it }
         if (!options.decodeWithoutSurface) return null
-        return placeholderLocked(sps.width, sps.height)
+        return placeholderLocked(sps.codedWidth, sps.codedHeight)
     }
 
     /**
@@ -1399,14 +1400,17 @@ class VideoDecoder @JvmOverloads constructor(
      * 万一有帧送过来，取出来直接丢掉，免得占住缓冲。
      */
     private fun placeholderLocked(width: Int, height: Int): Surface? {
-        placeholder?.let { return it.surface }
+        placeholder?.let {
+            if (it.width == width && it.height == height && it.surface.isValid) return it.surface
+            closePlaceholderLocked()
+        }
         return try {
             val reader = ImageReader.newInstance(width, height, ImageFormat.PRIVATE, PLACEHOLDER_IMAGES)
             reader.setOnImageAvailableListener({ r ->
                 try {
                     r.acquireLatestImage()?.close()
                 } catch (e: RuntimeException) {
-                    // 读者已关闭，或者取图失败：丢掉即可。
+                    if (placeholder === r) Log.w(TAG, "占位 Surface 取图失败", e)
                 }
             }, handler)
             placeholder = reader
@@ -1432,7 +1436,7 @@ class VideoDecoder @JvmOverloads constructor(
         try {
             reader.close()
         } catch (e: RuntimeException) {
-            // 关闭失败也不影响后续。
+            Log.w(TAG, "关闭占位 Surface 失败", e)
         }
     }
 
@@ -1674,6 +1678,7 @@ internal fun <T : Any> awaitCodecStartup(
     timeoutMs: Long,
     start: () -> T,
     discard: (T) -> Unit,
+    onLateFailure: (Throwable) -> Unit = {},
 ): T? {
     val ready = CountDownLatch(1)
     val handoff = Any()
@@ -1686,7 +1691,7 @@ internal fun <T : Any> awaitCodecStartup(
             !waiting
         }
         ready.countDown()
-        if (abandoned) outcome.getOrNull()?.let(discard)
+        if (abandoned) outcome.fold(discard, onLateFailure)
     }, "CarO-VideoCodecStart").also { worker ->
         worker.isDaemon = true
         worker.start()
