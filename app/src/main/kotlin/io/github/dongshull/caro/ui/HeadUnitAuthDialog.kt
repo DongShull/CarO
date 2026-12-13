@@ -87,17 +87,50 @@ internal fun HeadUnitAuthDialog(
     }
 
     var showPermissionSettings by remember { mutableStateOf(false) }
+    var permissionPending by remember { mutableStateOf(false) }
+    var permissionRetryAt by remember { mutableStateOf(0L) }
+    fun reportPermissionFailure(message: String) {
+        Log.w("CarO-AuthGuide", message)
+        permissionRetryAt = android.os.SystemClock.elapsedRealtime() + 5_000L
+        showPermissionSettings = true
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+    }
+    val permissionTimeout = remember {
+        Runnable {
+            permissionPending = false
+            reportPermissionFailure("等待系统授权超时，请稍后重试或打开应用权限")
+        }
+    }
+    DisposableEffect(mainHandler, permissionTimeout) {
+        onDispose { mainHandler.removeCallbacks(permissionTimeout) }
+    }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
-        val denied = results.filterValues { !it }.keys
-        if (denied.isNotEmpty()) {
-            Log.i("CarO-AuthGuide", "授权引导有未允许项：${denied.joinToString("、") { it.substringAfterLast('.') }}")
+        if (permissionPending) {
+            permissionPending = false
+            mainHandler.removeCallbacks(permissionTimeout)
+            refreshTick++
+            val denied = results.filterValues { !it }.keys
+            showPermissionSettings = false
+            if (results.isEmpty() || denied.isNotEmpty()) {
+                reportPermissionFailure("权限未授予，可在系统应用详情中开启")
+            }
         }
-        refreshTick++
-        showPermissionSettings = results.isEmpty() || denied.isNotEmpty()
-        if (showPermissionSettings) {
-            Toast.makeText(context, "未授予的权限可在系统应用详情中开启", Toast.LENGTH_LONG).show()
+    }
+    val requestPermissions: (List<String>) -> Unit = { permissions ->
+        if (!permissionPending && android.os.SystemClock.elapsedRealtime() >= permissionRetryAt) {
+            permissionPending = true
+            mainHandler.postDelayed(permissionTimeout, 120_000L)
+            try {
+                permissionLauncher.launch(permissions.toTypedArray())
+            } catch (e: RuntimeException) {
+                permissionPending = false
+                mainHandler.removeCallbacks(permissionTimeout)
+                reportPermissionFailure("无法打开权限申请页：${e.message}")
+            }
+        } else if (!permissionPending) {
+            Toast.makeText(context, "请等待 5 秒后重试权限申请", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -134,7 +167,7 @@ internal fun HeadUnitAuthDialog(
                         locationOpenFailedTip,
                     )
                 } else if (item.runtimePermissions.isNotEmpty()) {
-                    permissionLauncher.launch(item.runtimePermissions.toTypedArray())
+                    requestPermissions(item.runtimePermissions)
                 }
             }
             AuthItemId.OVERLAY -> {
@@ -180,7 +213,7 @@ internal fun HeadUnitAuthDialog(
             }
             else -> {
                 if (item.runtimePermissions.isNotEmpty()) {
-                    permissionLauncher.launch(item.runtimePermissions.toTypedArray())
+                    requestPermissions(item.runtimePermissions)
                 }
             }
         }
@@ -212,7 +245,8 @@ internal fun HeadUnitAuthDialog(
                 ActionButton(
                     text = stringResource(if (firstLaunch) R.string.auth_action_grant_required else R.string.auth_action_grant_all_runtime),
                     kind = ActionKind.PRIMARY,
-                    onClick = { permissionLauncher.launch(missingRuntime.toTypedArray()) },
+                    enabled = !permissionPending,
+                    onClick = { requestPermissions(missingRuntime) },
                 )
             }
             ActionButton(
