@@ -531,7 +531,7 @@ internal object AppUpdater {
             }
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
+            if (resolver.update(uri, values, null, null) != 1) throw IOException("系统未发布导出的 APK")
         } catch (e: Exception) {
             try {
                 resolver.delete(uri, null, null)

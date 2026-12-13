@@ -90,7 +90,7 @@ internal object DiagnosticsExport {
             out.use { if (content == null) writeReport(app, it, facts(app, now, redact), redact) else it.write(content) }
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
+            if (resolver.update(uri, values, null, null) != 1) throw IOException("系统未发布诊断日志")
         } catch (e: Exception) {
             runCatching { resolver.delete(uri, null, null) }
             throw e
