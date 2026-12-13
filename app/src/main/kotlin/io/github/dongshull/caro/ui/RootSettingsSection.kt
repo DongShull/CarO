@@ -31,11 +31,13 @@ import io.github.dongshull.caro.platform.wifi.WifiFiveGhzProbe
 
 @Composable
 internal fun RootSettingsSection() {
+    if (!settingsMatch("Root 增强", "Root 状态", "Wi-Fi 5 GHz", "电池白名单 保活", "关闭 Wi-Fi 省电", "Wi-Fi 链路统计", "蓝牙连接参数 RSSI", "系统日志")) return
     val available by RootAccess.available.collectAsState()
     val context = LocalContext.current
     // 冷启动不主动探测（避免每次开机弹授权框）；用户进到 Root 设置区时再测一次。
-    LaunchedEffect(Unit) {
-        if (available == null) {
+    val browsing = LocalSettingsQuery.current.isBlank()
+    LaunchedEffect(browsing) {
+        if (browsing && available == null) {
             RootAccess.start {
                 RootBattery.reconcile(context)
                 RootWifi.reconcile(context)
@@ -43,16 +45,16 @@ internal fun RootSettingsSection() {
             }
         }
     }
-    if (!settingsMatch("Root 增强", "Root 状态", "Wi-Fi 5 GHz", "电池白名单 保活", "关闭 Wi-Fi 省电", "Wi-Fi 链路统计", "蓝牙连接参数 RSSI", "系统日志")) return
     SettingsGroup("Root 增强") {
         Text(
-            when (available) {
-                true -> "Root 可用"
-                false -> "Root 不可用"
-                null -> "正在检测 Root"
+            when {
+                available == true -> "Root 可用"
+                available == false -> "Root 不可用"
+                browsing -> "正在检测 Root"
+                else -> "尚未检测 Root"
             },
         )
-        if (available == false) {
+        if (available == false || (!browsing && available == null)) {
             TextButton(onClick = {
                 RootAccess.retry {
                     RootBattery.reconcile(context)
@@ -60,12 +62,12 @@ internal fun RootSettingsSection() {
                     LauncherIconController.syncForTheme(context, Palette.dark)
                 }
             }) {
-                Text("重新检测 Root")
+                Text(if (available == null) "检测 Root" else "重新检测 Root")
             }
         }
         if (available == true) {
-            val iwAvailable by produceState<Boolean?>(null) {
-                value = withContext(Dispatchers.IO) { RootWifi.iwAvailable() }
+            val iwAvailable by produceState<Boolean?>(null, browsing) {
+                if (browsing) value = withContext(Dispatchers.IO) { RootWifi.iwAvailable() }
             }
             RootOptionRow(RootOptions.WIFI_5_GHZ, "投屏优先 5 GHz", "强制 5 GHz 并清除劣化回退；硬件不支持时仍回退 2.4 GHz") { enabled ->
                 if (enabled) WifiFiveGhzProbe.clearDegradation()
@@ -76,7 +78,7 @@ internal fun RootSettingsSection() {
                 when (iwAvailable) {
                     true -> "对 managed / AP / P2P 接口生效"
                     false -> "本机没有 iw，开关会保存但无法实际关闭省电（已检测）"
-                    null -> "正在检测 iw 是否可用…"
+                    null -> if (browsing) "正在检测 iw 是否可用…" else "打开 Root 设置可检测 iw 支持"
                 },
             ) {
                 RootWifi.reconcile(context)
