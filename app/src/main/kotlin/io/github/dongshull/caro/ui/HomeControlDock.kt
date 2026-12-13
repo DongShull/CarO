@@ -128,15 +128,16 @@ internal fun CockpitControlDock(
     }
 
     BoxWithConstraints(modifier) {
+        val dockWidth = maxWidth
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
-            if (resolveDockTileLayout(scale, maxWidth.value) == DockTileLayout.ROW_4) {
+            if (resolveDockTileLayout(scale, dockWidth.value) == DockTileLayout.ROW_4) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                     reconnect(Modifier.weight(1f))
                     audio(Modifier.weight(1f))
                     quality(Modifier.weight(1f))
                     boot(Modifier.weight(1f))
                 }
-            } else if (maxWidth >= 326.dp) {
+            } else if (dockWidth >= 326.dp) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                     reconnect(Modifier.weight(1f))
                     audio(Modifier.weight(1f))
