@@ -159,6 +159,10 @@ class AudioPlayer(
             target = newTuning.targetFramesFor(usage, format.sampleRate),
             max = newTuning.maxFrames(format.sampleRate),
             excessTrim = newTuning.excessTrimMillis?.let { AudioTuning.framesFor(format.sampleRate, it) },
+            holdMillis = newTuning.trimHoldMillis.toLong(),
+            spacingMillis = newTuning.trimSpacingMillis.toLong(),
+            stepFrames = newTuning.trimStepFrames(format.sampleRate),
+            windowMillis = newTuning.startWindowMillis.toLong(),
         )
     }
 

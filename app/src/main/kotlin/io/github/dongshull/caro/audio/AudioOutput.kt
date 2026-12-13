@@ -82,12 +82,14 @@ internal class AudioOutput(
     }
 
     private val dynamicTierListener: () -> Unit = {
-        val nextTuning = mediaTuningFor(videoActive)
-        val updated = synchronized(lock) {
-            if (closed) 0 else streams.values.filter { it.usage == AudioUsage.MEDIA }.onEach { it.player.updateTuning(nextTuning) }.size
-        }
-        if (updated > 0) {
-            Log.i(TAG, "[$attemptId] 响应动态档位变更，已平滑更新 $updated 路活跃音乐播放器缓冲（上限 ${nextTuning.maxMillis}ms）")
+        synchronized(lock) {
+            if (!closed) {
+                val nextTuning = mediaTuningFor(videoActive)
+                val updated = updateMediaTuningLocked(nextTuning)
+                if (updated > 0) {
+                    Log.i(TAG, "[$attemptId] 动态档位更新 $updated 路活跃音乐缓冲（上限 ${nextTuning.maxMillis}ms）")
+                }
+            }
         }
     }
 
@@ -330,19 +332,23 @@ internal class AudioOutput(
      * 对已建的 MEDIA 播放器就地渐变更新阈值，不重建 AudioTrack、不整段丢弃既有音频。
      */
     fun onVideoActive(active: Boolean) {
-        val prev = videoActive
-        videoActive = active
-        if (prev == active) return
-        val nextTuning = mediaTuningFor(active)
-        val updated = synchronized(lock) {
-            if (closed) return
-            streams.values.filter { it.usage == AudioUsage.MEDIA }.onEach { it.player.updateTuning(nextTuning) }.size
+        synchronized(lock) {
+            if (closed || videoActive == active) return
+            videoActive = active
+            val nextTuning = mediaTuningFor(active)
+            val updated = updateMediaTuningLocked(nextTuning)
+            val mode = if (active) "音画同步" else "纯听歌深缓冲"
+            Log.i(TAG, "[$attemptId] 音乐缓冲切换为$mode（上限 ${nextTuning.maxMillis}ms），更新 $updated 路播放器")
         }
-        Log.i(
-            TAG,
-            "[$attemptId] 音乐缓冲模式渐变切换：${if (active) "音画同步（上限 ${nextTuning.maxMillis}ms）" else "纯听歌深缓冲（上限 ${nextTuning.maxMillis}ms）"}（已平滑更新 $updated 路活跃播放器）",
-        )
     }
+
+    private fun updateMediaTuningLocked(tuning: AudioTuning): Int =
+        streams.values.count {
+            if (it.usage != AudioUsage.MEDIA) false else {
+                it.player.updateTuning(tuning)
+                true
+            }
+        }
 
     private fun mediaTuningFor(activeVideo: Boolean): AudioTuning = buildMediaTuning(activeVideo)
 

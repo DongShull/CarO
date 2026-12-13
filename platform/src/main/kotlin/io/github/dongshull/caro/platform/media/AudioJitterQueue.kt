@@ -24,10 +24,10 @@ class AudioJitterQueue(
     startFrames: Int,
     targetFrames: Int,
     maxFrames: Int,
-    val trimHoldMillis: Long = 2_000,
-    val trimSpacingMillis: Long = 200,
-    val trimStepFrames: Int = 1,
-    val startWindowMillis: Long = 0,
+    trimHoldMillis: Long = 2_000,
+    trimSpacingMillis: Long = 200,
+    trimStepFrames: Int = 1,
+    startWindowMillis: Long = 0,
     /** 未达起播门槛但超过这么久没再来新包时直接放行（防短语音/尾音被吞）；0 表示关闭。 */
     val tailFlushMillis: Long = 0,
     /** 未起播状态下残留数据静置超过这么久，再来新包时先丢弃陈旧残留防串播；0 表示关闭。 */
@@ -50,6 +50,11 @@ class AudioJitterQueue(
     private var excessTrimFrames: Int? = null,
     private val clockNanos: () -> Long = System::nanoTime,
 ) {
+    private var trimHoldMillis = trimHoldMillis
+    private var trimSpacingMillis = trimSpacingMillis
+    private var trimStepFrames = trimStepFrames
+    private var startWindowMillis = startWindowMillis
+
     @Volatile
     var startFrames: Int = startFrames
         private set
@@ -122,7 +127,16 @@ class AudioJitterQueue(
     /**
      * 运行时切换缓冲阈值。降低上限时按完整音频块丢弃最早的积压，保留最新的音频。
      */
-    fun updateThresholds(start: Int, target: Int, max: Int, excessTrim: Int? = excessTrimFrames) {
+    fun updateThresholds(
+        start: Int,
+        target: Int,
+        max: Int,
+        excessTrim: Int? = excessTrimFrames,
+        holdMillis: Long? = null,
+        spacingMillis: Long? = null,
+        stepFrames: Int? = null,
+        windowMillis: Long? = null,
+    ) {
         require(start > 0) { "起播门槛必须为正" }
         require(start <= target && target <= max) { "要求 起播门槛 ≤ 目标 ≤ 上限" }
         lock.withLock {
@@ -135,6 +149,10 @@ class AudioJitterQueue(
                 if (chunks.isEmpty() && !closed) releasing = false
             }
             excessTrimFrames = excessTrim
+            if (holdMillis != null) trimHoldMillis = holdMillis
+            if (spacingMillis != null) trimSpacingMillis = spacingMillis
+            if (stepFrames != null) trimStepFrames = stepFrames
+            if (windowMillis != null) startWindowMillis = windowMillis
             // 仍高于新削峰水位时保留 aboveSince，防止反复动态调参无限推迟稳态削峰。
             val newWatermark = target.toLong() + (excessTrim ?: 0)
             if (buffered <= newWatermark) {
