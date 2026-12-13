@@ -1,5 +1,7 @@
 package io.github.dongshull.caro.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -27,6 +29,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -155,7 +161,6 @@ internal fun HomeScreen(
                     activeExt = activeExt,
                     showBadge = showTopBadge,
                     warnings = warnings,
-                    compactActions = narrowBar,
                     markModifier = markModifier,
                     onOpenSettings = onOpenSettings,
                     modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
@@ -258,7 +263,6 @@ private fun HomeTopBar(
     activeExt: ExtensionUiSnapshot?,
     showBadge: Boolean,
     warnings: List<HomeWarning>,
-    compactActions: Boolean,
     markModifier: Modifier,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -268,9 +272,14 @@ private fun HomeTopBar(
     } else {
         topStatusBadge(wired, wireless, wiredOnly)
     }
+    val settingsLabel = stringResource(R.string.home_open_settings)
+    val brandShape = RoundedCornerShape(8.dp)
     TopBar(
         start = {
             Row(
+                modifier = Modifier.clip(brandShape).dpadFocusRing(brandShape)
+                    .semantics { contentDescription = settingsLabel }
+                    .clickable(role = Role.Button, onClickLabel = settingsLabel, onClick = onOpenSettings),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -286,12 +295,6 @@ private fun HomeTopBar(
         },
         end = {
             ThemeToggle()
-            TopBarButton(
-                text = stringResource(R.string.action_settings),
-                onClick = onOpenSettings,
-                glyph = Glyphs.Gear,
-                iconOnly = compactActions,
-            )
         },
         modifier = modifier,
     )
