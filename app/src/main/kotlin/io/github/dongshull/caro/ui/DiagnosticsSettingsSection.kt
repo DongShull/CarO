@@ -4,6 +4,8 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,17 +13,15 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -92,13 +92,10 @@ import java.util.Locale
  */
 @Composable
 internal fun DiagnosticsSettingsSection() {
-    SettingsGroup(stringResource(R.string.settings_group_diagnostics)) {
-        UnifiedLogCard()
-    }
+    UnifiedLogCard()
 }
 
 private const val LIVE_THROTTLE_MS = 350L
-private val LIVE_SPLIT_TOOLBAR_MIN = 560.dp
 
 private data class ExportNotice(
     val text: String,
@@ -301,60 +298,40 @@ private fun UnifiedLogCard() {
         )
     }
 
-    GroupRow(spacing = if (compact) 10.dp else 12.dp) {
-        Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var showInfo by remember { mutableStateOf(false) }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            RowTitle(stringResource(R.string.settings_diag_live))
             Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                RowTitle(stringResource(R.string.settings_diag_live))
-                if (archive.anomalyCount > 0) {
-                    StatusBadge(
-                        stringResource(R.string.settings_diag_archive_badge_anomaly, archive.anomalyCount),
-                        BadgeTone.WARN,
-                    )
-                } else {
-                    StatusBadge(
-                        stringResource(R.string.settings_diag_archive_badge_ok),
-                        BadgeTone.POSITIVE,
-                    )
+                Box {
+                    ActionButton(stringResource(R.string.settings_diag_info), onClick = { showInfo = true })
+                    DropdownMenu(expanded = showInfo, onDismissRequest = { showInfo = false }) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            RowDescription(summary)
+                            RowDescription(stringResource(
+                                R.string.settings_diag_archive_path,
+                                archive.directoryLabel,
+                                archive.currentFileName.ifEmpty { "CarO_运行日志.txt" },
+                            ))
+                            if (archive.anomalyCount > 0) {
+                                StatusBadge(
+                                    stringResource(R.string.settings_diag_archive_badge_anomaly, archive.anomalyCount),
+                                    BadgeTone.WARN,
+                                )
+                            }
+                        }
+                    }
                 }
-            }
-            RowDescription(
-                text = summary,
-                modifier = Modifier.padding(top = 4.dp),
-                color = Palette.Text2,
-            )
-            RowDescription(
-                text = stringResource(
-                    R.string.settings_diag_archive_path,
-                    archive.directoryLabel,
-                    archive.currentFileName.ifEmpty { "CarO_运行日志.txt" },
-                ),
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        }
-
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth >= LIVE_SPLIT_TOOLBAR_MIN) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    filterControls()
-                    Spacer(Modifier.weight(1f))
-                    actionControls()
-                }
-            } else {
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    filterControls()
-                    actionControls()
-                }
+                filterControls()
+                actionControls()
             }
         }
 
@@ -373,7 +350,7 @@ private fun UnifiedLogCard() {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(if (compact) 260.dp else 400.dp)
+                .weight(1f)
                 .clip(boxShape)
                 .background(Palette.SegmentBackground)
                 .border(1.dp, Palette.Divider, boxShape)

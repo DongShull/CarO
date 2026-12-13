@@ -124,7 +124,11 @@ internal fun SettingsScreen(
                         hasExtensions = hasExtensions,
                         showBydCategory = showBydCategory,
                     )
-                    BoxWithConstraints(
+                    if (selected == SettingsCategory.DIAGNOSTICS) {
+                        Box(Modifier.weight(1f).fillMaxHeight().padding(16.dp)) {
+                            DiagnosticsSettingsSection()
+                        }
+                    } else BoxWithConstraints(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight(),
@@ -208,7 +212,11 @@ internal fun SettingsScreen(
                             )
                         }
                     }
-                    Column(
+                    if (selected == SettingsCategory.DIAGNOSTICS) {
+                        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
+                            DiagnosticsSettingsSection()
+                        }
+                    } else Column(
                         Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -462,7 +470,7 @@ private fun CategoryContent(
         SettingsCategory.AUDIO -> AudioSettingsSection()
         SettingsCategory.PICTURE -> PictureSettingsSection(settings, screen)
         SettingsCategory.EXTENSIONS -> ExtensionsSettingsSection()
-        SettingsCategory.DIAGNOSTICS -> DiagnosticsSettingsSection()
+        SettingsCategory.DIAGNOSTICS -> Unit // 使用有界高度的独立日志视口。
         SettingsCategory.CREDITS -> CreditsPageFeature.Content()
     }
 }

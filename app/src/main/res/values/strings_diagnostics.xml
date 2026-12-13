@@ -58,4 +58,5 @@
     <string name="settings_diag_archive_sync_now">立即落盘</string>
     <string name="settings_diag_archive_syncing">写入中…</string>
     <string name="settings_diag_archive_synced">最新运行日志已同步落盘，可直接打开文件管理查看</string>
+    <string name="settings_diag_info">信息</string>
 </resources>
