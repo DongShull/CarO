@@ -130,7 +130,9 @@ class MainActivity : ComponentActivity() {
      * 开始有线的来由。START：点了按钮；BOOT：开机等插线；USB_ATTACHED：系统按「设备接入」拉起（闸门关着的重新枚举也会来）；
      * PLUGGED：确认真插上了手机（界面开着时的设备接入、或回到前台时手机插着），插线优先。
      */
-    private enum class StartKind { START, USB_ATTACHED, BOOT, PLUGGED }
+    private enum class StartKind { START, USB_ATTACHED, BOOT, PLUGGED, PRESENT }
+    private var pluggedDevice: UsbDevice? = null
+    private var wiredHandoffPending = false
 
     private lateinit var settings: AppSettings
     private var pendingStart: StartKind? = null
@@ -590,7 +592,7 @@ class MainActivity : ComponentActivity() {
         if (!registry.hasActiveExtension()) {
             controller.startIfPlugged {
                 if (WiredNetworkPreferences(this).mode != WiredNetworkMode.TUN || VpnConsent.isGranted(this)) {
-                    requestStart(StartKind.PLUGGED)
+                    requestStart(StartKind.PRESENT)
                 }
             }
         }
@@ -633,14 +635,11 @@ class MainActivity : ComponentActivity() {
                 return
             }
             if (UsbDescriber.phoneMode(device) == PhoneUsbMode.NOT_A_PHONE) return
-            if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(context)) {
-                io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "界面开着时插入手机 USB")
-                return
-            }
+            if (!isStillAttached(device)) return
             controller.checkPlug { real ->
                 if (real) {
                     Log.i(TAG, "界面开着时插上了手机（${UsbDescriber.summary(device)}）")
-                    requestStart(StartKind.PLUGGED)
+                    requestStart(StartKind.PLUGGED, device)
                 } else {
                     Log.i(TAG, "设备接入（${UsbDescriber.summary(device)}）：在连接中或手机没拔够时间，多半是切换模式，不算插线")
                 }
@@ -788,10 +787,6 @@ class MainActivity : ComponentActivity() {
         if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
         // 任务最初是插线拉起的话，从「最近任务」重开时系统会把那次的 Intent 再给一遍，那不是插线。
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(this)) {
-            io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, "USB 设备接入拉起")
-            return
-        }
         @Suppress("DEPRECATION")
         val claimedDevice = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE) ?: return
         val usb = getSystemService(UsbManager::class.java) ?: return
@@ -811,11 +806,19 @@ class MainActivity : ComponentActivity() {
         settings.usbAttachAccepted = true
         Log.i(TAG, "插线拉起")
         // 真插线（闸门开着）按插线优先办；重新枚举照旧交给调度忽略。
-        controller.checkPlug { real -> requestStart(if (real) StartKind.PLUGGED else StartKind.USB_ATTACHED) }
+        controller.checkPlug { real ->
+            if (real) requestStart(StartKind.PLUGGED, usbDev) else requestStart(StartKind.USB_ATTACHED)
+        }
     }
 
-    private fun requestStart(kind: StartKind) {
-        if (pendingStart != null || pendingExtensionId != null) return
+    private fun isStillAttached(device: UsbDevice): Boolean =
+        getSystemService(UsbManager::class.java)?.deviceList?.get(device.deviceName)?.let {
+            it.vendorId == device.vendorId && it.productId == device.productId
+        } == true
+
+    private fun requestStart(kind: StartKind, device: UsbDevice? = null) {
+        if (pendingStart != null || pendingExtensionId != null || wiredHandoffPending) return
+        if (kind == StartKind.PLUGGED && (device == null || !isStillAttached(device))) return
         val activeExt = registry.activeExtensionProtocol()
         if (activeExt != null) {
             Log.i(TAG, "${activeExt.displayName} 正在运行，拒绝启动华为 HiCar 有线（$kind）")
@@ -824,18 +827,14 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
-        if (kind == StartKind.PLUGGED) {
-            // 插线优先，但手机已经连着无线（正在连、投屏中）时不管插线：多半是在充电。
-            if (wireless.phoneOnWireless) {
-                Log.i(TAG, "手机已经连着无线，插线不开始有线")
-                return
-            }
-        } else if (wireless.blocksWired) {
+        if (kind == StartKind.PRESENT && wireless.phoneOnWireless) return
+        if (kind != StartKind.PLUGGED && kind != StartKind.PRESENT && wireless.blocksWired) {
             // 两种连接同时只能有一种：用户点开始时给出原因。
             Log.i(TAG, "无线连接正在进行，不开始有线连接（$kind）")
             if (kind == StartKind.START) controller.reportBlocked(Notice.StartFailed(getString(R.string.wireless_notice_wireless_active)))
             return
         }
+        pluggedDevice = device
         pendingStart = kind
         askNextPermission()
     }
@@ -897,11 +896,31 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun dispatch(kind: StartKind) {
-        // 无线还在等手机的话先让出：真插线时扫码等待、车机在拨也让；点开始、开机等插线时只让自动进入的等回连。
-        wireless.yieldToWired(plugged = kind == StartKind.PLUGGED)
+        if (kind == StartKind.PLUGGED) {
+            val device = pluggedDevice
+            pluggedDevice = null
+            if (device == null || !isStillAttached(device)) {
+                Log.i(TAG, "取消转有线：USB 手机已拔出")
+                return
+            }
+            io.github.dongshull.caro.connection.ManualStopGuard.clearUserStopped(this, "车主重新插入手机数据线")
+            wiredHandoffPending = true
+            wireless.handoffToWired {
+                wiredHandoffPending = false
+                if (isDestroyed || !isStillAttached(device) || registry.hasActiveExtension()) {
+                    Log.i(TAG, "取消无线转有线：USB 手机或连接条件已变化")
+                } else {
+                    Log.i(TAG, "无线资源已释放，启动插线有线连接")
+                    controller.onUsbAttached()
+                }
+            }
+            return
+        }
+        wireless.yieldToWired(plugged = kind == StartKind.PRESENT)
         when (kind) {
             StartKind.START, StartKind.BOOT -> controller.start(userInitiated = kind == StartKind.START)
-            StartKind.USB_ATTACHED, StartKind.PLUGGED -> controller.onUsbAttached()
+            StartKind.USB_ATTACHED, StartKind.PRESENT -> controller.onUsbAttached()
+            StartKind.PLUGGED -> Unit
         }
     }
 

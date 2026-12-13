@@ -200,7 +200,10 @@ class ConnectionController(context: Context) {
      * 重新枚举闸门关着，不算。结果在主线程回调。
      */
     fun checkPlug(result: (Boolean) -> Unit) = post {
-        val real = attempt == null && !connectionWanted && gateOpen()
+        val real = StartPolicy.canHandoffToWired(
+            physicalInsert = true, gateOpen = attempt == null && !connectionWanted && gateOpen(),
+            phonePresent = phonePresent(),
+        )
         mainHandler.post { result(real) }
     }
 

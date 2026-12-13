@@ -8,6 +8,14 @@ import kotlin.test.assertTrue
 
 /** 拔线重插的闸门、「连续不在」计时与开始请求的处理。 */
 class ReplugGateTest {
+    @Test
+    fun wiredHandoffRequiresAPresentPhoneAndOpenReplugGate() {
+        assertFalse(StartPolicy.canHandoffToWired(physicalInsert = false, gateOpen = true, phonePresent = true))
+        assertFalse(StartPolicy.canHandoffToWired(physicalInsert = true, gateOpen = false, phonePresent = true))
+        assertFalse(StartPolicy.canHandoffToWired(physicalInsert = true, gateOpen = true, phonePresent = false))
+        assertTrue(StartPolicy.canHandoffToWired(physicalInsert = true, gateOpen = true, phonePresent = true))
+    }
+
 
     private val gate = ReplugGate(absentMillis = 5_000)
 

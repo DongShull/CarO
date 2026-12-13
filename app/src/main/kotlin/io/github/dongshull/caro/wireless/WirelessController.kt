@@ -511,6 +511,25 @@ class WirelessController(
     }
 
 
+    /** 真插线：等待协议执行器及平台资源完成收尾，再交给有线控制器。 */
+    fun handoffToWired(onReleased: () -> Unit) = post {
+        pendingAfterWired = null
+        cancelPendingSurfaceDial()
+        cancelPendingBluetoothDial()
+        cancelAutoRetry()
+        val current = attempt
+        if (current == null) {
+            mainHandler.post { onReleased() }
+            return@post
+        }
+        Log.i(TAG, "USB 手机插入：无线连接 #${current.id} 开始让出")
+        current.onWiredHandoffReleased = onReleased
+        current.stopReason = StopReason.YIELD
+        current.causes.onUserStop()
+        apply(WirelessSignal.StopRequested)
+        teardown(current)
+    }
+
     fun onProjectionRecoverySettingChanged() = post {
         if (!wirelessPrefs.recoverInterruptedProjection) cancelProjectionRecovery("已关闭断线恢复")
     }
@@ -1601,6 +1620,7 @@ class WirelessController(
         var tearingDown = false
         @Volatile
         var finished = false
+        var onWiredHandoffReleased: (() -> Unit)? = null
         var teardownWatchdog: Runnable? = null
 
         /** 手机经蓝牙连上过。 */
@@ -2024,6 +2044,10 @@ class WirelessController(
             }
         }
         afterAttempt(current, recoveryDelay)
+        current.onWiredHandoffReleased?.also { released ->
+            current.onWiredHandoffReleased = null
+            mainHandler.post { released() }
+        }
     }
 
     /** 一次连接收尾之后：回到空闲（更新空闲说明、退出前台）。 */
@@ -2033,7 +2057,7 @@ class WirelessController(
         current.phoneAddress?.let {
             triggers.onSessionEnded(it, current.projected, stoppedByUser = lastEndByUser, nowMillis = SystemClock.elapsedRealtime())
         }
-        if (current.resumeWiredAfter && !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()) {
+        if (current.onWiredHandoffReleased == null && current.resumeWiredAfter && !wirelessPrefs.wiredOnly && !wiredActive() && !otherProtocolActive()) {
             Log.i(TAG, "无线连接结束，让有线回到等插线（之前为无线让出来的）")
             resumeWiredWaiting()
         }

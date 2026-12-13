@@ -103,6 +103,9 @@ enum class StartDecision {
 }
 
 object StartPolicy {
+    fun canHandoffToWired(physicalInsert: Boolean, gateOpen: Boolean, phonePresent: Boolean): Boolean =
+        physicalInsert && gateOpen && phonePresent
+
     /**
      * - 用户要求连接期间（[connectionWanted]）一律忽略：会话中途的重新枚举不能打断它；
      * - 闸门开着（没用过这次插入，或手机已经拔下够久）就开始；
