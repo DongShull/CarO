@@ -61,8 +61,6 @@ internal object AccessibilityRecoveryStore {
         return AccessibilityRecoveryPolicy.bootCycleId(System.currentTimeMillis(), SystemClock.elapsedRealtime())
     }
 
-    fun wasEverBound(context: Context): Boolean = prefs(context).getBoolean(KEY_EVER_BOUND, false)
-
     fun markBound(context: Context) {
         prefs(context).edit().putBoolean(KEY_EVER_BOUND, true).apply()
     }

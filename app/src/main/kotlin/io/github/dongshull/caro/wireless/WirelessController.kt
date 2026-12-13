@@ -34,7 +34,6 @@ import io.github.dongshull.caro.connection.CarHome
 import io.github.dongshull.caro.connection.DeviceInfo
 import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.connection.VideoBenchmarkSessionPlan
-import io.github.dongshull.caro.connection.VideoClarity
 import io.github.dongshull.caro.core.common.identity.HostIdentity
 import io.github.dongshull.caro.core.hisight.AccessUnit
 import io.github.dongshull.caro.core.hisight.AccessUnitSink

@@ -124,30 +124,10 @@ class AppSettings(context: Context) {
     internal fun resolveSolar(context: Context): SolarThemeCalculator.SolarSnapshot =
         SolarThemeResolver.resolve(context, this)
 
-    /** 兼容旧字段：直接读写深浅色时同步更新 [themeMode]。 */
-    var darkTheme: Boolean
-        get() = themeMode != THEME_LIGHT
-        set(value) {
-            themeMode = if (value) THEME_DARK else THEME_LIGHT
-            prefs.edit { putBoolean(KEY_DARK_THEME, value) }
-        }
-
     /** 运行时权限在系统返回结果后短暂退避。 */
     var notificationPermissionAskedAt: Long
         get() = prefs.getLong(KEY_NOTIFICATION_ASKED_AT, 0L)
         set(value) = prefs.edit { putLong(KEY_NOTIFICATION_ASKED_AT, value) }
-
-    /** 首次启动「车机功能授权检测」弹窗是否已展示过（用户可在设置页随时重新打开检测）。 */
-    var authGuideShown: Boolean
-        get() = prefs.getBoolean(KEY_AUTH_GUIDE_SHOWN, false) || authGuideCompletedVersion > 0
-        set(value) = prefs.edit {
-            putBoolean(KEY_AUTH_GUIDE_SHOWN, value)
-            if (value && authGuideCompletedVersion == 0) {
-                putInt(KEY_AUTH_GUIDE_VERSION, 1)
-            } else if (!value) {
-                putInt(KEY_AUTH_GUIDE_VERSION, 0)
-            }
-        }
 
     /**
      * 车机授权向导已完成的清单版本号（0.3.50 第八章 8.2.2）：
@@ -257,10 +237,6 @@ class AppSettings(context: Context) {
     var diagnosticsReportingEnabled: Boolean
         get() = prefs.getBoolean("diagnostics_reporting_enabled", true)
         set(value) = prefs.edit { putBoolean("diagnostics_reporting_enabled", value) }
-
-    var showAdvancedSettings: Boolean
-        get() = prefs.getBoolean("show_advanced_settings", false)
-        set(value) = prefs.edit { putBoolean("show_advanced_settings", value) }
 
     companion object {
         const val THEME_AUTO = 0

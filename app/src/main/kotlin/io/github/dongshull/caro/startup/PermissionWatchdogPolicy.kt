@@ -4,7 +4,6 @@ package io.github.dongshull.caro.startup
 internal object PermissionWatchdogPolicy {
 
     const val SWEEP_INTERVAL_MINUTES = 5L
-    const val LAYER3_PROMPT_COOLDOWN_MS = 5 * 60_000L
 
     enum class WatchdogLayer(val label: String) {
         LAYER1_SELF_HEAL("第一层·静默自愈"),
@@ -62,18 +61,5 @@ internal object PermissionWatchdogPolicy {
     enum class A11yWatchdogState {
         HEALTHY,
         AWAITING_MANUAL,
-    }
-
-    /** 评估第三层（运行时权限/悬浮窗）是否应弹出系统授权提示（尊重首次向导状态与防抖冷却窗口）。 */
-    fun shouldEmitLayer3Prompt(
-        wizardCompleted: Boolean,
-        hasMissingLayer3Item: Boolean,
-        lastPromptElapsedMs: Long,
-        nowElapsedMs: Long,
-        cooldownMs: Long = LAYER3_PROMPT_COOLDOWN_MS,
-    ): Boolean {
-        if (!wizardCompleted || !hasMissingLayer3Item) return false
-        if (lastPromptElapsedMs <= 0L) return true
-        return nowElapsedMs - lastPromptElapsedMs >= cooldownMs
     }
 }
