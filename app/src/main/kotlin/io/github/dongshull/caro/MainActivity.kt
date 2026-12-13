@@ -136,6 +136,26 @@ class MainActivity : ComponentActivity() {
     private var pendingStart: StartKind? = null
     private var pendingExtensionId: String? = null
     private var automaticBootWirelessPending = false
+    private val authorizationHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var authorizationTimeout: Runnable? = null
+
+    private fun armAuthorizationTimeout() {
+        clearAuthorizationTimeout()
+        val timeout = Runnable {
+            authorizationTimeout = null
+            pendingStart = null
+            pendingExtensionId = null
+            Log.w(TAG, "等待系统授权回调超时，连接请求已取消")
+            Toast.makeText(this, "等待系统授权超时，请重新开始连接", Toast.LENGTH_LONG).show()
+        }
+        authorizationTimeout = timeout
+        authorizationHandler.postDelayed(timeout, 120_000L)
+    }
+
+    private fun clearAuthorizationTimeout() {
+        authorizationTimeout?.let { authorizationHandler.removeCallbacks(it) }
+        authorizationTimeout = null
+    }
 
     private val controller: ConnectionController get() = (application as CaroApp).connection
     private val wireless: WirelessController get() = (application as CaroApp).wireless
@@ -148,8 +168,15 @@ class MainActivity : ComponentActivity() {
     private val extensionPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
             val id = pendingExtensionId ?: return@registerForActivityResult
+            clearAuthorizationTimeout()
             if (Manifest.permission.RECORD_AUDIO in results) {
                 AudioPreferences(this).micPermissionAskedAt = System.currentTimeMillis()
+            }
+            if (results.isEmpty()) {
+                pendingExtensionId = null
+                Log.w(TAG, "扩展协议 $id 权限申请已取消")
+                Toast.makeText(this, R.string.extensions_notice_permission_denied, Toast.LENGTH_LONG).show()
+                return@registerForActivityResult
             }
             val denied = results.filterValues { !it }.keys
             val ext = registry.backend(id)
@@ -178,6 +205,7 @@ class MainActivity : ComponentActivity() {
             val id = pendingExtensionId
             pendingExtensionId = null
             if (id == null) return@registerForActivityResult
+            clearAuthorizationTimeout()
             if (result.resultCode == RESULT_OK && VpnConsent.isGranted(this)) {
                 Log.i(TAG, "扩展协议 $id 系统授权已通过，准备激活连接")
                 activateExtensionNow(id)
@@ -189,6 +217,8 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (pendingStart == null) return@registerForActivityResult
+            clearAuthorizationTimeout()
             settings.notificationPermissionAskedAt = System.currentTimeMillis()
             if (!granted) {
                 Log.w(TAG, "通知授权未完成，继续连接")
@@ -199,6 +229,8 @@ class MainActivity : ComponentActivity() {
 
     private val micPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (pendingStart == null) return@registerForActivityResult
+            clearAuthorizationTimeout()
             AudioPreferences(this).micPermissionAskedAt = System.currentTimeMillis()
             if (!granted) {
                 Log.i(TAG, "用户没有给录音权限：这次不声明车机麦克风")
@@ -211,6 +243,7 @@ class MainActivity : ComponentActivity() {
         val kind = pendingStart
         pendingStart = null
         if (kind == null) return@registerForActivityResult
+        clearAuthorizationTimeout()
         if (result.resultCode == RESULT_OK && VpnConsent.isGranted(this)) {
             dispatch(kind)
         } else {
@@ -339,6 +372,7 @@ class MainActivity : ComponentActivity() {
             (application as CaroApp).projectionRegistryIfCreated?.coordinator?.projectingBackend()?.protocol?.builtIn == false
 
     private fun requestStartExtension(protocolId: String, userInitiated: Boolean = true) {
+        if (pendingStart != null || pendingExtensionId != null) return
         if (userInitiated) {
             io.github.dongshull.caro.connection.ManualStopGuard.clearUserStopped(this, "手动启动扩展协议 $protocolId")
         }
@@ -365,6 +399,7 @@ class MainActivity : ComponentActivity() {
         if (missing.isNotEmpty()) {
             try {
                 extensionPermissions.launch(missing.toTypedArray())
+                armAuthorizationTimeout()
             } catch (e: RuntimeException) {
                 pendingExtensionId = null
                 Log.w(TAG, "扩展协议权限申请失败：${e.message}")
@@ -385,6 +420,7 @@ class MainActivity : ComponentActivity() {
         if (consent != null) {
             try {
                 extensionConsent.launch(consent)
+                armAuthorizationTimeout()
             } catch (_: ActivityNotFoundException) {
                 pendingExtensionId = null
                 Toast.makeText(this, R.string.vpn_dialog_missing, Toast.LENGTH_LONG).show()
@@ -473,6 +509,7 @@ class MainActivity : ComponentActivity() {
         pendingStart = StartKind.entries.firstOrNull { it.name == savedStart }
         pendingExtensionId = savedInstanceState?.getString(STATE_PENDING_EXTENSION)
         settings = AppSettings(this)
+        if (pendingStart != null || pendingExtensionId != null) armAuthorizationTimeout()
         val launchSource = authorizeLaunch(intent)
         syncTheme()
         HostNetworkMonitor.start(this)
@@ -777,6 +814,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestStart(kind: StartKind) {
+        if (pendingStart != null || pendingExtensionId != null) return
         val activeExt = registry.activeExtensionProtocol()
         if (activeExt != null) {
             Log.i(TAG, "${activeExt.displayName} 正在运行，拒绝启动华为 HiCar 有线（$kind）")
@@ -809,6 +847,7 @@ class MainActivity : ComponentActivity() {
         ) {
             try {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                armAuthorizationTimeout()
                 return
             } catch (e: RuntimeException) {
                 Log.w(TAG, "通知权限申请失败：${e.message}")
@@ -819,6 +858,7 @@ class MainActivity : ComponentActivity() {
         if (audio.micEnabled && permissionPromptReady(audio.micPermissionAskedAt) && !MicPermission.granted(this)) {
             try {
                 micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                armAuthorizationTimeout()
                 return
             } catch (e: RuntimeException) {
                 Log.w(TAG, "录音权限申请失败：${e.message}")
@@ -843,6 +883,7 @@ class MainActivity : ComponentActivity() {
             }
             is VpnConsent.Status.NeedsUserConsent -> try {
                 vpnConsent.launch(consent.intent)
+                armAuthorizationTimeout()
             } catch (e: ActivityNotFoundException) {
                 pendingStart = null
                 controller.reportBlocked(Notice.VpnUnavailable(getString(R.string.vpn_dialog_missing)))
@@ -861,6 +902,11 @@ class MainActivity : ComponentActivity() {
             StartKind.START, StartKind.BOOT -> controller.start(userInitiated = kind == StartKind.START)
             StartKind.USB_ATTACHED, StartKind.PLUGGED -> controller.onUsbAttached()
         }
+    }
+
+    override fun onDestroy() {
+        clearAuthorizationTimeout()
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
