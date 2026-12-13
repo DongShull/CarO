@@ -54,7 +54,6 @@ internal fun PrimaryCockpitCard(
     actions: HomeActions,
     wirelessActions: WirelessActions,
     onShowProjection: () -> Unit,
-    fillHeight: Boolean,
     modifier: Modifier,
     activeExt: ExtensionUiSnapshot? = null,
     extensionActions: ExtensionHomeActions = ExtensionHomeActions(),
@@ -67,7 +66,6 @@ internal fun PrimaryCockpitCard(
             activeExt != null -> ExtensionPrimaryContent(
                 snapshot = activeExt,
                 actions = extensionActions,
-                fillHeight = fillHeight,
                 applePlugged = applePlugged,
                 autoProtocolActive = autoProtocolActive,
             )
@@ -76,13 +74,11 @@ internal fun PrimaryCockpitCard(
                 wired = wired,
                 actions = actions,
                 onShowProjection = onShowProjection,
-                fillHeight = fillHeight,
             )
 
             wireless.recoveryStatus == WirelessRecoveryStatus.RECOVERING &&
                 wireless.phase == WirelessPhase.IDLE -> {
                 LinkHero(
-                    fillHeight = fillHeight,
                     top = {
                         LinkStatusHead(
                             mode = LinkTotemMode.CONNECTING,
@@ -107,7 +103,6 @@ internal fun PrimaryCockpitCard(
             wireless.phase != WirelessPhase.IDLE -> WirelessPrimaryContent(
                 wireless = wireless,
                 wirelessActions = wirelessActions,
-                fillHeight = fillHeight,
             )
 
             else -> IdlePrimaryContent(
@@ -118,7 +113,6 @@ internal fun PrimaryCockpitCard(
                 plugged = plugged,
                 actions = actions,
                 wirelessActions = wirelessActions,
-                fillHeight = fillHeight,
                 autoProtocolActive = autoProtocolActive,
             )
         }
@@ -136,7 +130,6 @@ private fun ColumnScope.IdlePrimaryContent(
     plugged: Boolean,
     actions: HomeActions,
     wirelessActions: WirelessActions,
-    fillHeight: Boolean,
     autoProtocolActive: Boolean,
 ) {
     val context = LocalContext.current
@@ -165,7 +158,6 @@ private fun ColumnScope.IdlePrimaryContent(
     }
 
     LinkHero(
-        fillHeight = fillHeight,
         top = {
             LinkIdleHead(
                 mode = if (plugged) LinkTotemMode.PLUGGED else LinkTotemMode.IDLE,
@@ -199,7 +191,6 @@ private fun ColumnScope.IdlePrimaryContent(
 private fun ColumnScope.WirelessPrimaryContent(
     wireless: WirelessUiState,
     wirelessActions: WirelessActions,
-    fillHeight: Boolean,
 ) {
     val qr = wireless.qrCode.takeIf { wireless.phase == WirelessPhase.WAITING_FOR_SCAN }
     if (qr != null) {
@@ -226,7 +217,6 @@ private fun ColumnScope.WirelessPrimaryContent(
     val pin = wireless.pinCode?.takeIf { wireless.phase == WirelessPhase.CONNECTING }
 
     LinkHero(
-        fillHeight = fillHeight,
         top = {
             LinkStatusHead(
                 mode = mode,
@@ -259,7 +249,6 @@ private fun ColumnScope.WiredPrimaryContent(
     wired: ConnectionUiState,
     actions: HomeActions,
     onShowProjection: () -> Unit,
-    fillHeight: Boolean,
 ) {
     val warning = wired.phase == Phase.USB_DEBUGGING_ON ||
         wired.phase == Phase.REPLUG_REQUIRED ||
@@ -276,7 +265,6 @@ private fun ColumnScope.WiredPrimaryContent(
     val pin = wired.pinCode?.takeIf { wired.phase == Phase.PAIRING }
 
     LinkHero(
-        fillHeight = fillHeight,
         top = {
             LinkStatusHead(
                 mode = mode,
@@ -330,7 +318,6 @@ private fun ColumnScope.WiredPrimaryContent(
 private fun ColumnScope.ExtensionPrimaryContent(
     snapshot: ExtensionUiSnapshot,
     actions: ExtensionHomeActions,
-    fillHeight: Boolean,
     applePlugged: Boolean = false,
     autoProtocolActive: Boolean = false,
 ) {
@@ -365,7 +352,6 @@ private fun ColumnScope.ExtensionPrimaryContent(
             else -> R.string.action_cancel_connection
         }
         LinkHero(
-            fillHeight = fillHeight,
             top = {
                 LinkStatusHead(
                     mode = mode,
@@ -418,7 +404,6 @@ private fun ColumnScope.ExtensionPrimaryContent(
             ManualStopGuard.ensureLoaded(ctx).suppressed
         }
         LinkHero(
-            fillHeight = fillHeight,
             top = {
                 LinkIdleHead(
                     mode = if (snapshot.credentialsReady) LinkTotemMode.IDLE else LinkTotemMode.WARNING,

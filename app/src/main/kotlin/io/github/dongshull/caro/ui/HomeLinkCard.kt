@@ -21,20 +21,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -415,12 +411,11 @@ internal fun ColumnScope.LinkIdleHead(
 
 /**
  * 居中的一屏：[top]（图腾/状态头）、[body]（说明与连接码）、[buttons]。
- * [buttonsFirst] 时空闲态按钮紧跟在顶部下面、说明放最后；[fillHeight] 时占满卡片并在内容过多时滚动。
+ * [buttonsFirst] 时空闲态按钮紧跟在顶部下面、说明放最后。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ColumnScope.LinkHero(
-    fillHeight: Boolean,
     top: @Composable ColumnScope.() -> Unit,
     body: @Composable ColumnScope.() -> Unit,
     buttons: @Composable () -> Unit,
@@ -453,25 +448,11 @@ internal fun ColumnScope.LinkHero(
             }
         }
     }
-    if (fillHeight) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .heightIn(min = maxHeight),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                content = content,
-            )
-        }
-    } else {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = Dimens.SpaceSm),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            content = content,
-        )
-    }
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = Dimens.SpaceSm),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        content = content,
+    )
 }
 
 /** 连接说明正文：大一点的正文，居中，限宽避免大平板上行太长。 */

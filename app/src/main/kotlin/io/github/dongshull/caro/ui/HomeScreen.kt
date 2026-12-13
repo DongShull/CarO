@@ -196,7 +196,6 @@ internal fun HomeScreen(
                         actions = actions,
                         wirelessActions = wirelessActions,
                         onShowProjection = onShowProjection,
-                        fillHeight = false,
                         activeExt = activeExt,
                         extensionActions = extensionActions,
                         applePlugged = applePlugged,
