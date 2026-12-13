@@ -1,18 +1,15 @@
 package io.github.dongshull.caro.input
 
-import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
-import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.startup.PermissionWatchdogPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,21 +60,12 @@ class CaroWheelKeyService : AccessibilityService() {
         DISABLED,
     }
 
-    /** 持 `WRITE_SECURE_SETTINGS` 静默写回无障碍启用列表的结果。 */
-    enum class SelfWriteResult {
-        NO_PERMISSION,
-        ALREADY_BOUND,
-        WRITTEN,
-        FAILED,
-    }
-
     companion object {
         private const val TAG = "CarO-WheelKeySvc"
         const val ACTION_BYD_ACCESSIBILITY = "android.intent.action.BYD_ACCESSIBILITY"
         private const val BYD_SETTINGS_PACKAGE = "com.byd.systemsettings"
         private const val BYD_ACCESSIBILITY_ACTIVITY = "com.byd.systemsettings.accessibility.AccessibilityMainActivity"
 
-        private val settingsWriteLock = Any()
         private val _connected = MutableStateFlow(false)
 
         /** 服务当前是否处于系统已绑定运行态（以实际 Bound 为准，Enabled 不代表 Bound）。 */
@@ -96,52 +84,6 @@ class CaroWheelKeyService : AccessibilityService() {
         /** 返回符合 `enabled_accessibility_services` 格式的完整组件名。 */
         fun componentName(context: Context): String =
             ComponentName(context.packageName, CaroWheelKeyService::class.java.name).flattenToString()
-
-        /** 返回短格式组件名（兼容部分 ROM 写入形式）。 */
-        fun shortComponentName(context: Context): String =
-            ComponentName(context.packageName, CaroWheelKeyService::class.java.name).flattenToShortString()
-
-        /**
-         * 使用已授予的 `WRITE_SECURE_SETTINGS` 静默将本服务写回 `enabled_accessibility_services`（保留其他 App 条目不覆盖），
-         * 并确保 `accessibility_enabled=1`，触发系统绑定本无障碍服务（0.3.51 改进 1 & 2）。
-         */
-        fun trySelfWriteEnabledList(context: Context, reason: String = "自动恢复"): SelfWriteResult = synchronized(settingsWriteLock) {
-            val app = context.applicationContext
-            if (_connected.value) return SelfWriteResult.ALREADY_BOUND
-            if (requiresManualBinding(app)) return SelfWriteResult.FAILED
-            val granted = ContextCompat.checkSelfPermission(
-                app,
-                Manifest.permission.WRITE_SECURE_SETTINGS,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return SelfWriteResult.NO_PERMISSION
-            try {
-                val cr = app.contentResolver
-                val existing = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-                val full = componentName(app)
-                val short = shortComponentName(app)
-                val merged = PermissionWatchdogPolicy.mergeAccessibilityServices(existing, full, short)
-                val wasEnabled = Settings.Secure.getInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
-                // 不改写其他服务，也不循环写入相同值。列表已开启而服务未绑定时由系统设置页重绑。
-                if (existing == merged && wasEnabled) return SelfWriteResult.FAILED
-                val okServices = existing == merged ||
-                    Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, merged)
-                val okMaster = okServices && (wasEnabled ||
-                    Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1))
-                if (okServices && okMaster && isListedEnabled(app)) {
-                    Log.i(TAG, "无障碍列表自写成功（$reason）：已保留原有服务并写入 $full")
-                    SelfWriteResult.WRITTEN
-                } else {
-                    Log.w(TAG, "无障碍列表自写返回 false（$reason）：okServices=$okServices okMaster=$okMaster")
-                    SelfWriteResult.FAILED
-                }
-            } catch (e: SecurityException) {
-                Log.w(TAG, "无障碍列表自写被系统拒绝（$reason）：${e.message}")
-                SelfWriteResult.FAILED
-            } catch (t: Throwable) {
-                Log.w(TAG, "无障碍列表自写异常（$reason）：${t.javaClass.simpleName}: ${t.message}")
-                SelfWriteResult.FAILED
-            }
-        }
 
         /**
          * 综合本进程真实绑定标志与系统 `AccessibilityManager` 启用列表，判定当前绑定状态。
