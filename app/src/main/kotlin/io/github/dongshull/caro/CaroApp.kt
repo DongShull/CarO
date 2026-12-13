@@ -24,6 +24,8 @@ import io.github.dongshull.caro.settings.AudioPreferences
 import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.startup.ProjectionSurfacer
+import io.github.dongshull.caro.startup.RootLogoStatus
+import io.github.dongshull.caro.ui.LauncherIconController
 import io.github.dongshull.caro.wireless.LePairingNames
 import io.github.dongshull.caro.wireless.WirelessPermissions
 import io.github.dongshull.caro.wifi.CarHotspotAuto
@@ -171,6 +173,7 @@ class CaroApp : Application() {
         }
         // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)
+        RootLogoStatus.check { LauncherIconController.onRootChecked(this) }
         Log.i(
             TAG,
             "应用冷启动：CarO ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}），" +

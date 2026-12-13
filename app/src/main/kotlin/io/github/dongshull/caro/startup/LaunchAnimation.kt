@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -20,10 +22,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import io.github.dongshull.caro.ui.RootLogoGreen
 
 /** 双弧转向并汇成品牌标记，动画完成后由宿主直接显示首页。 */
 @Composable
 internal fun LaunchAnimation(onFinished: () -> Unit) {
+    val rooted by RootLogoStatus.detected.collectAsState()
     val timeline = remember { Animatable(0f) }
     val onComplete = rememberUpdatedState(onFinished)
     LaunchedEffect(Unit) {
@@ -39,7 +43,7 @@ internal fun LaunchAnimation(onFinished: () -> Unit) {
             val dot = progress(time, start = 720f, end = 1160f)
             val scale = size.minDimension / 298f
             val blue = Color(0xFF4D6BFE)
-            val middleBlue = Color(0xFF2E54D4)
+            val middleColor = if (rooted == true) RootLogoGreen else Color(0xFF2E54D4)
 
             val outerRadius = (116f + (1f - outer) * 12f) * scale
             if (outer > 0f) {
@@ -57,7 +61,7 @@ internal fun LaunchAnimation(onFinished: () -> Unit) {
             val middleRadius = (64f - (1f - middle) * 12f) * scale
             if (middle > 0f) {
                 drawArc(
-                    color = middleBlue,
+                    color = middleColor,
                     startAngle = -48f - (1f - middle) * 120f,
                     sweepAngle = -264f * middle,
                     useCenter = false,

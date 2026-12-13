@@ -6,63 +6,52 @@ import android.content.pm.PackageManager
 import io.github.dongshull.caro.MainActivity
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.settings.AppSettings
+import io.github.dongshull.caro.startup.RootLogoStatus
 
-/**
- * 车机桌面图标随昼夜主题自动切换器：
- * - 通过清单中指向 [MainActivity] 的 `.LauncherLight` / `.LauncherDark` 两个 `<activity-alias>` 实现；
- * - 严格采用「先启用目标别名、再停用旧别名」顺序并携带 `DONT_KILL_APP`，杜绝任一瞬间桌面无图标；
- * - 仅在退回桌面（`onStop` 且未在投屏中）或开机广播时应用变更，避免部分车机桌面在应用前台切换别名时误杀界面。
- */
+/** 开机或退回桌面时同步入口别名，先打开新别名，再关闭旧别名。 */
 internal object LauncherIconController {
-    private const val TAG = "CarO-Icon"
-    private const val ALIAS_LIGHT = ".LauncherLight"
-    private const val ALIAS_DARK = ".LauncherDark"
+    private const val DEFAULT_ALIAS = ".LauncherLight"
+    private val aliases = listOf(DEFAULT_ALIAS, ".LauncherDark", ".LauncherLightRoot", ".LauncherDarkRoot")
+    private var pendingTheme: Boolean? = null
 
+    @Synchronized
     fun syncForTheme(context: Context, isDark: Boolean) {
+        val root = RootLogoStatus.detected.value
+        if (root == null) {
+            pendingTheme = isDark
+            return
+        }
+        pendingTheme = null
         val app = context.applicationContext ?: context
-        val settings = AppSettings(app)
-        val wantDark = settings.dynamicLauncherIcon && isDark
-        applyAlias(app, wantDark)
-    }
-
-    private fun applyAlias(context: Context, wantDark: Boolean) {
-        val pm = context.packageManager
+        val dark = AppSettings(app).dynamicLauncherIcon && isDark
+        val themeAlias = if (dark) ".LauncherDark" else DEFAULT_ALIAS
+        val target = if (root) themeAlias + "Root" else themeAlias
+        val pm = app.packageManager
         val basePkg = MainActivity::class.java.name.substringBeforeLast('.')
-        val lightComp = ComponentName(context.packageName, basePkg + ALIAS_LIGHT)
-        val darkComp = ComponentName(context.packageName, basePkg + ALIAS_DARK)
 
-        val enableTarget = if (wantDark) darkComp else lightComp
-        val disableTarget = if (wantDark) lightComp else darkComp
-
-        val enableState = runCatching { pm.getComponentEnabledSetting(enableTarget) }.getOrNull() ?: return
-        val disableState = runCatching { pm.getComponentEnabledSetting(disableTarget) }.getOrNull() ?: return
-
-        val alreadyEnabled = enableState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
-            (!wantDark && enableState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-        val alreadyDisabled = disableState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
-            (!wantDark && disableState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-
-        if (alreadyEnabled && alreadyDisabled) return
+        fun setEnabled(alias: String, enabled: Boolean) {
+            val component = ComponentName(app.packageName, basePkg + alias)
+            val current = pm.getComponentEnabledSetting(component)
+            val currentEnabled = current == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                (current == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && alias == DEFAULT_ALIAS)
+            if (currentEnabled == enabled) return
+            pm.setComponentEnabledSetting(
+                component,
+                if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP,
+            )
+        }
 
         runCatching {
-            // 先启用新图标别名，再禁用旧图标别名，确保系统桌面任何时刻都至少存在一个入口图标。
-            if (!alreadyEnabled) {
-                pm.setComponentEnabledSetting(
-                    enableTarget,
-                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                    PackageManager.DONT_KILL_APP,
-                )
-            }
-            if (!alreadyDisabled) {
-                pm.setComponentEnabledSetting(
-                    disableTarget,
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    PackageManager.DONT_KILL_APP,
-                )
-            }
-            Log.i(TAG, "桌面图标已切换为：${if (wantDark) "深色夜行图标" else "浅色标准图标"}")
+            setEnabled(target, true)
+            aliases.filter { it != target }.forEach { setEnabled(it, false) }
         }.onFailure { e ->
-            Log.w(TAG, "切换桌面图标失败（车机桌面可能不支持动态别名，已忽略）：${e.message}")
+            Log.w("CarO-Icon", "同步桌面图标失败：${e.message}")
         }
+    }
+
+    @Synchronized
+    fun onRootChecked(context: Context) {
+        pendingTheme?.let { syncForTheme(context, it) }
     }
 }

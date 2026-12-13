@@ -175,7 +175,7 @@ internal fun PageTitle(text: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun AppMark(modifier: Modifier = Modifier) {
     val compact = LocalCompact.current
-    val logoRes = if (Palette.dark) R.drawable.ic_launcher_symbol_dark else R.drawable.ic_launcher_symbol
+    val logoRes = caroLogoResource()
     Image(
         painter = painterResource(logoRes),
         contentDescription = null,
