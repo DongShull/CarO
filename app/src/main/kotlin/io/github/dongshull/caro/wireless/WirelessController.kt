@@ -24,6 +24,7 @@ import io.github.dongshull.caro.R
 import io.github.dongshull.caro.audio.AudioOutput
 import io.github.dongshull.caro.audio.MicInput
 import io.github.dongshull.caro.audio.MicPermission
+import io.github.dongshull.caro.audio.shouldIsolateHiCarHfp
 import io.github.dongshull.caro.byd.BydPanoramaMonitor
 import io.github.dongshull.caro.connection.BluetoothAddressPolicy
 import io.github.dongshull.caro.connection.BluetoothSource
@@ -1557,7 +1558,7 @@ class WirelessController(
                 }
                 if (current.directGroup || searchingBesideHotspot) scanPause?.sessionStarted(current.id)
                 val audioPrefs = AudioPreferences(app)
-                val dropCall = audioPrefs.dropCarBluetoothCall && audioPrefs.micEnabled && MicPermission.granted(app)
+                val dropCall = shouldIsolateHiCarHfp(app, audioPrefs, current.id)
                 CarBluetoothMusicDrop.start(
                     context = app,
                     owner = current,

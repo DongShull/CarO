@@ -13,6 +13,7 @@ import io.github.dongshull.caro.IdentityLoader
 import io.github.dongshull.caro.audio.AudioOutput
 import io.github.dongshull.caro.audio.MicInput
 import io.github.dongshull.caro.audio.MicPermission
+import io.github.dongshull.caro.audio.shouldIsolateHiCarHfp
 import io.github.dongshull.caro.byd.BydPanoramaMonitor
 import io.github.dongshull.caro.connection.stack.UsbSocketRunner
 import io.github.dongshull.caro.core.auth.AuthFailure
@@ -646,7 +647,7 @@ class ConnectionController(context: Context) {
             is SessionEvent.ControlListening -> startWired(current, event.port)
             is SessionEvent.VideoStarted -> {
                 val audioPrefs = AudioPreferences(app)
-                val dropCall = audioPrefs.dropCarBluetoothCall && audioPrefs.micEnabled && MicPermission.granted(app)
+                val dropCall = shouldIsolateHiCarHfp(app, audioPrefs, current.id)
                 CarBluetoothMusicDrop.start(
                     context = app,
                     owner = current,
