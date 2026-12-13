@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import io.github.dongshull.caro.R
+import io.github.dongshull.caro.ui.RootLogoGreen
 import io.github.dongshull.caro.ui.caroLogoResource
 
 /** 首页一直参与布局，顶层标记沿实测的顶栏 Logo 矩形落位。 */
@@ -74,6 +76,7 @@ internal fun LaunchTransition(
 
 @Composable
 private fun LaunchMark(time: () -> Float, target: () -> Rect?) {
+    val rooted by RootLogoStatus.detected.collectAsState()
     val initialMark = painterResource(R.drawable.caro_launch_symbol)
     val settledMark = painterResource(caroLogoResource())
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -115,6 +118,7 @@ private fun LaunchMark(time: () -> Float, target: () -> Rect?) {
             val pivot = rect.topLeft + Offset(141f * scale, 140f * scale)
             val alpha = (1f - settled) * overlayAlpha
             val blue = Color(0xFF4D6BFE)
+            val middleColor = if (rooted == true) RootLogoGreen else Color(0xFF2E54D4)
             val outer = progress(elapsed, 25f, 725f)
             val middle = progress(elapsed, 145f, 810f)
             val dot = progress(elapsed, 560f, 850f)
@@ -134,7 +138,7 @@ private fun LaunchMark(time: () -> Float, target: () -> Rect?) {
                 )
             }
             arc(116f + (1f - outer) * 12f, -50f + (1f - outer) * 120f, -260f, 36f, outer, blue)
-            arc(64f - (1f - middle) * 12f, -48f - (1f - middle) * 120f, -264f, 26f, middle, Color(0xFF2E54D4))
+            arc(64f - (1f - middle) * 12f, -48f - (1f - middle) * 120f, -264f, 26f, middle, middleColor)
             if (dot > 0f) drawCircle(blue, radius = 22f * scale * dot, center = pivot, alpha = alpha)
         }
         if (settled > 0f) {
