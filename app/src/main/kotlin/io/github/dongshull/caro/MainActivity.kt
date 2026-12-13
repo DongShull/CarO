@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var settings: AppSettings
     private var pendingStart: StartKind? = null
     private var pendingExtensionId: String? = null
+    private var automaticBootWirelessPending = false
 
     private val controller: ConnectionController get() = (application as CaroApp).connection
     private val wireless: WirelessController get() = (application as CaroApp).wireless
@@ -537,7 +538,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        wireless.onAppForeground()
+        if (!automaticBootWirelessPending) wireless.onAppForeground()
+        automaticBootWirelessPending = false
     }
 
     override fun onStop() {
@@ -590,21 +592,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun tryAutoStartAppleWiredUsb(reason: String) {
+    private fun tryAutoStartAppleWiredUsb(reason: String): Boolean {
         if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(this)) {
             io.github.dongshull.caro.connection.ManualStopGuard.logSuppressed(TAG, reason)
-            return
+            return false
         }
-        val ext = registry.backend(io.github.dongshull.caro.multidevice.MultiDeviceLogic.PROTOCOL_CARPLAY) ?: return
-        if (!ext.enabled || !ext.credentialsReady) return
+        val ext = registry.backend(io.github.dongshull.caro.multidevice.MultiDeviceLogic.PROTOCOL_CARPLAY) ?: return false
+        if (!ext.enabled || !ext.credentialsReady) return false
         if (registry.hasActiveHiCar()) {
             Log.i(TAG, "$reason：华为 HiCar 正在运行，严格互斥不打断")
-            return
+            return false
         }
-        if (ext.state.isActive) return
+        if (ext.state.isActive) return false
         Log.i(TAG, "$reason：自动切至有线 USB 并启动 ${ext.protocol.displayName}")
         registry.selectExtensionMode(ext.protocol.id, "wired_usb")
         requestStartExtension(ext.protocol.id, userInitiated = false)
+        return true
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -651,8 +654,19 @@ class MainActivity : ComponentActivity() {
                 caroApp.multiDevice.startPrioritySequence("开机自动打开")
                 return
             }
-            val defaultProto = settings.defaultProtocolId
-            if (defaultProto != io.github.dongshull.caro.multidevice.MultiDeviceLogic.PROTOCOL_HICAR) {
+            val automatic = settings.protocolMode == AppSettings.PROTOCOL_MODE_AUTO
+            val defaultProto = settings.protocolMode
+            if (automatic) {
+                val usb = getSystemService(UsbManager::class.java)
+                if (usb?.deviceList?.values?.any { it.vendorId == APPLE_USB_VENDOR_ID } == true &&
+                    tryAutoStartAppleWiredUsb("开机识别到 iPhone USB")
+                ) return
+                if (BootStart.wirelessWanted(this) && !BootStart.phonePlugged(this)) {
+                    automaticBootWirelessPending = !activityForeground
+                    caroApp.multiDevice.startAutomaticBootWireless()
+                    return
+                }
+            } else if (defaultProto != io.github.dongshull.caro.multidevice.MultiDeviceLogic.PROTOCOL_HICAR) {
                 val ext = registry.backend(defaultProto)
                 if (ext != null && ext.enabled && ext.credentialsReady) {
                     Log.i(TAG, "开机自动打开：默认协议为 ${ext.protocol.displayName}，自动开始连接")

@@ -364,6 +364,33 @@ internal class MultiDeviceCoordinator(private val app: CaroApp) {
         }
     }
 
+    /** 开机时处理已经在线、此时可能不再发送 ACL_CONNECTED 的 iPhone。 */
+    fun startAutomaticBootWireless() = handler.post {
+        if (io.github.dongshull.caro.connection.ManualStopGuard.isSuppressed(app) ||
+            isAnyProtocolBusyOrStopping()
+        ) return@post
+        refreshConnectedBluetoothSnapshot()
+        val carPlay = MultiDeviceLogic.PROTOCOL_CARPLAY
+        val apple = connectedBtSet.firstOrNull { mac ->
+            carPlay in availableProtocolIds() &&
+                io.github.dongshull.caro.projection.ProtocolSwitchPolicy.resolveBluetoothProtocol(
+                    protocolMode = AppSettings.PROTOCOL_MODE_AUTO,
+                    deviceName = resolveBluetoothName(mac),
+                    hasIap2Uuid = hasBondedIap2Uuid(mac),
+                    isKnownHiCarPhone = MultiDeviceLogic.normalizeMac(app.wirelessPrefs.lastPhone) == mac,
+                    availableProtocols = setOf(carPlay, MultiDeviceLogic.PROTOCOL_HICAR),
+                    fallbackProtocolId = MultiDeviceLogic.PROTOCOL_HICAR,
+                ) == carPlay
+        }
+        val backend = app.projectionRegistry.backend(carPlay)
+        if (apple != null && backend?.selectedModeId != "wired_usb") {
+            val failure = startSingleProtocolWithMac(carPlay, apple, resolveBluetoothName(apple), false)
+            if (failure == null) return@post
+            Log.w(TAG, "开机自动连接 CarPlay 未执行：$failure")
+        }
+        app.wireless.onAppForeground()
+    }
+
     /** 按优先级队列启动自动连接与超时降级（首页按钮 / 开机自启 / 蓝牙触发均可调用）。 */
     fun startPrioritySequence(reason: String = "用户手动触发") = handler.post {
         startPrioritySequenceLocked(reason)
