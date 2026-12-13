@@ -1,18 +1,24 @@
 package io.github.dongshull.caro.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -28,8 +34,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.platform.log.Log
@@ -53,91 +61,155 @@ internal fun CockpitControlDock(
     var audioOn by remember(audioPrefs, isSessionActive) { mutableStateOf(audioPrefs.enabled) }
     var scalePercent by remember(appSettings, isSessionActive) { mutableStateOf(appSettings.uiScalePercent) }
     val scaleChoices = DisplayPlan.UI_SCALE_CHOICES
-    val spacing = 6.dp
+    val onText = stringResource(R.string.home_tile_boot_on)
+    val offText = stringResource(R.string.home_tile_boot_off)
+    val tiles = listOf(
+        DockTile(
+            glyph = Glyphs.Monitor,
+            title = stringResource(R.string.home_tile_fullscreen_title),
+            status = if (fullScreenOn) onText else offText,
+            checked = fullScreenOn,
+        ) {
+            fullScreenOn = !fullScreenOn
+            appSettings.fullScreen = fullScreenOn
+            Log.i("CarO-App", "首页快捷开关：全屏显示改为 ${if (fullScreenOn) "开启" else "关闭"}")
+            if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
+        },
+        DockTile(
+            glyph = if (audioOn) Glyphs.Speaker else Glyphs.SpeakerOff,
+            title = stringResource(R.string.home_tile_audio),
+            status = if (audioOn) onText else offText,
+            checked = audioOn,
+        ) {
+            audioOn = !audioOn
+            audioPrefs.enabled = audioOn
+            Log.i("CarO-App", "首页快捷开关：车机声音改为 ${if (audioOn) "开启" else "关闭"}")
+            if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
+        },
+        DockTile(
+            glyph = Glyphs.AutoLink,
+            title = stringResource(R.string.home_tile_scale_title),
+            status = stringResource(R.string.home_tile_scale_value, scalePercent),
+            checked = null,
+            accentStatus = true,
+        ) {
+            val index = scaleChoices.indexOf(scalePercent).coerceAtLeast(0)
+            scalePercent = scaleChoices[(index + 1) % scaleChoices.size]
+            appSettings.uiScalePercent = scalePercent
+            Log.i("CarO-App", "首页快捷开关：界面缩放改为 $scalePercent%")
+            if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
+        },
+        DockTile(
+            glyph = Glyphs.Power,
+            title = stringResource(R.string.home_tile_boot),
+            status = if (bootOn) onText else offText,
+            checked = bootOn,
+            onClick = onToggleBoot,
+        ),
+    )
 
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(spacing)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing)) {
-            CompactControl(
-                glyph = Glyphs.Monitor,
-                title = stringResource(R.string.home_tile_fullscreen_title),
-                checked = fullScreenOn,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    fullScreenOn = !fullScreenOn
-                    appSettings.fullScreen = fullScreenOn
-                    Log.i("CarO-App", "首页快捷开关：全屏显示改为 ${if (fullScreenOn) "开启" else "关闭"}")
-                    if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
-                },
-            ) { PillSwitch(fullScreenOn, compactOverride = true) }
-            CompactControl(
-                glyph = if (audioOn) Glyphs.Speaker else Glyphs.SpeakerOff,
-                title = stringResource(R.string.home_tile_audio),
-                checked = audioOn,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    audioOn = !audioOn
-                    audioPrefs.enabled = audioOn
-                    Log.i("CarO-App", "首页快捷开关：车机声音改为 ${if (audioOn) "开启" else "关闭"}")
-                    if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
-                },
-            ) { PillSwitch(audioOn, compactOverride = true) }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing)) {
-            CompactControl(
-                glyph = Glyphs.AutoLink,
-                title = stringResource(R.string.home_tile_scale_title),
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    val index = scaleChoices.indexOf(scalePercent).coerceAtLeast(0)
-                    scalePercent = scaleChoices[(index + 1) % scaleChoices.size]
-                    appSettings.uiScalePercent = scalePercent
-                    Log.i("CarO-App", "首页快捷开关：界面缩放改为 $scalePercent%")
-                    if (isSessionActive) Toast.makeText(context, nextConnectToast, Toast.LENGTH_SHORT).show()
-                },
-            ) {
-                Text("$scalePercent%", style = UiType.footer(true), color = Palette.Accent, maxLines = 1)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val fourAcross = maxWidth >= 360.dp
+            if (fourAcross) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    tiles.forEach { tile -> ControlTile(tile, Modifier.weight(1f)) }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    tiles.chunked(2).forEach { rowTiles ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rowTiles.forEach { tile -> ControlTile(tile, Modifier.weight(1f)) }
+                        }
+                    }
+                }
             }
-            CompactControl(
-                glyph = Glyphs.Power,
-                title = stringResource(R.string.home_tile_boot),
-                checked = bootOn,
-                modifier = Modifier.weight(1f),
-                onClick = onToggleBoot,
-            ) { PillSwitch(bootOn, compactOverride = true) }
         }
         hostInfo()
     }
 }
 
+/** 一块快捷开关磁贴：图标 + 标题 + 状态下行；选中态用品牌蓝底/边/点区分。 */
+private data class DockTile(
+    val glyph: ImageVector,
+    val title: String,
+    val status: String,
+    val checked: Boolean?,
+    val accentStatus: Boolean = false,
+    val onClick: () -> Unit,
+)
+
 @Composable
-private fun CompactControl(
-    glyph: ImageVector,
-    title: String,
-    modifier: Modifier,
-    onClick: () -> Unit,
-    checked: Boolean? = null,
-    trailing: @Composable () -> Unit,
-) {
+private fun ControlTile(tile: DockTile, modifier: Modifier) {
     val shape = RoundedCornerShape(Dimens.SubCardRadius)
-    val interaction = if (checked == null) {
-        Modifier.clickable(role = Role.Button, onClick = onClick)
+    val active = tile.checked == true
+    val interactionSource = remember { MutableInteractionSource() }
+    val interaction = if (tile.checked == null) {
+        Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            role = Role.Button,
+            onClick = tile.onClick,
+        )
     } else {
-        Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = { onClick() })
+        Modifier.toggleable(
+            value = tile.checked,
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            role = Role.Switch,
+            onValueChange = { tile.onClick() },
+        )
     }
-    Row(
+    Column(
         modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = 84.dp)
+            .pressScale(interactionSource)
             .clip(shape)
-            .background(Palette.Card)
-            .border(1.dp, Palette.CardBorder, shape)
+            .background(if (active) Palette.TileActive else Palette.Card)
+            .border(1.dp, if (active) Palette.TileActiveBorder else Palette.CardBorder, shape)
             .dpadFocusRing(shape)
             .then(interaction)
-            .padding(horizontal = 7.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
     ) {
-        Icon(glyph, contentDescription = null, tint = if (checked == true) Palette.Accent else Palette.Text2, modifier = Modifier.size(15.dp))
-        Text(title, Modifier.weight(1f), style = UiType.footer(true), color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        trailing()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (active) Palette.Accent else Palette.CardElevated),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    tile.glyph,
+                    contentDescription = null,
+                    tint = if (active) Palette.OnAccent else Palette.Text2,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (tile.checked != null) {
+                Box(
+                    Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (active) Palette.Accent else Palette.SwitchOff),
+                )
+            }
+        }
+        Spacer(Modifier.size(7.dp))
+        Text(
+            tile.title,
+            style = UiType.footer(LocalCompact.current).copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+            color = Palette.Text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            tile.status,
+            style = UiType.footer(LocalCompact.current).copy(fontSize = 11.sp),
+            color = if (active || tile.accentStatus) Palette.Accent else Palette.Muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
