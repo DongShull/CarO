@@ -7,6 +7,9 @@ import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.os.ParcelUuid
+import android.os.Handler
+import android.os.Looper
+import io.github.dongshull.caro.platform.log.Log
 import java.util.UUID
 import io.github.dongshull.caro.platform.log.notifyListener
 
@@ -21,7 +24,7 @@ import io.github.dongshull.caro.platform.log.notifyListener
  * **发送地址由系统蓝牙栈决定**（开了 LE 隐私就是随机地址），应用既改不了也读不到；要在真机上用别的设备扫描核对。
  *
  * 回调在主线程上（系统接口如此），里面不要阻塞。[stop] 可以在任意时刻、任意线程调用，可重复调用：
- * 还在启动中时先记下，等系统回了「已开始」再真正停掉（启动没完成就停，部分系统版本会漏停）。
+ * 启动中先请求取消，收到迟到的成功回调时再次停止，以兼容无法取消启动的系统版本。
  *
  * 权限：安卓 12 起要「附近的设备」里的广播权限（BLUETOOTH_ADVERTISE），更早是清单里的普通蓝牙权限；没有时报 onFailed。
  */
@@ -56,12 +59,24 @@ class BleBeacon(
     private val lock = Any()
     private var state = State.NEW
     private var advertiser: BluetoothLeAdvertiser? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val startupTimeout = Runnable {
+        synchronized(lock) {
+            if (state != State.STARTING) return@Runnable
+            state = State.STOP_PENDING
+        }
+        stopAdvertising()
+        notifyListener(TAG) { events.onFailed("系统未在 ${STARTUP_TIMEOUT_MS / 1000} 秒内确认 BLE 广播", false) }
+    }
 
     private val callback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
             val previous = synchronized(lock) {
                 val s = state
-                if (s == State.STARTING) state = State.STARTED
+                if (s == State.STARTING) {
+                    state = State.STARTED
+                    handler.removeCallbacks(startupTimeout)
+                }
                 if (s == State.STOP_PENDING) state = State.STOPPED
                 s
             }
@@ -74,7 +89,10 @@ class BleBeacon(
         }
 
         override fun onStartFailure(errorCode: Int) {
-            val previous = synchronized(lock) { state.also { state = State.STOPPED } }
+            val previous = synchronized(lock) {
+                handler.removeCallbacks(startupTimeout)
+                state.also { state = State.STOPPED }
+            }
             if (previous == State.STARTING) notifyListener(TAG) { events.onFailed(describe(errorCode), permanent(errorCode)) }
         }
     }
@@ -86,6 +104,7 @@ class BleBeacon(
         synchronized(lock) {
             check(state == State.NEW) { "start 只能调用一次" }
             state = State.STARTING
+            handler.postDelayed(startupTimeout, STARTUP_TIMEOUT_MS)
         }
         val le = try {
             adapter.bluetoothLeAdvertiser
@@ -122,11 +141,12 @@ class BleBeacon(
     /** 停止广播。可重复调用；之后不再回调。 */
     fun stop() {
         val started = synchronized(lock) {
+            handler.removeCallbacks(startupTimeout)
             when (state) {
-                // 还在启动中：等系统回了结果再停（见类注释）。
+                // 先取消，若系统迟回成功则再停一次。
                 State.STARTING -> {
                     state = State.STOP_PENDING
-                    false
+                    true
                 }
                 State.STARTED -> {
                     state = State.STOPPED
@@ -148,17 +168,21 @@ class BleBeacon(
         try {
             le.stopAdvertising(callback)
         } catch (e: RuntimeException) {
-            // 蓝牙已经关了、权限被收回等：广播本来也停了。
+            Log.w(TAG, "停止 BLE 广播失败", e)
         }
     }
 
     private fun fail(message: String, permanent: Boolean) {
-        val report = synchronized(lock) { (state == State.STARTING).also { state = State.STOPPED } }
+        val report = synchronized(lock) {
+            handler.removeCallbacks(startupTimeout)
+            (state == State.STARTING).also { state = State.STOPPED }
+        }
         if (report) notifyListener(TAG) { events.onFailed(message, permanent) }
     }
 
     companion object {
         private const val TAG = "CarO-BleBeacon"
+        private const val STARTUP_TIMEOUT_MS = 3_000L
         /**
          * 车机能不能发 BLE 广播：没有蓝牙、蓝牙没开、系统报告不支持多广播（`isMultipleAdvertisementSupported`）都算不能。
          * 系统在蓝牙关着时一律报不支持，所以先确认蓝牙开着再问。
