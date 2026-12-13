@@ -22,11 +22,20 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.Timer
 import java.util.TimerTask
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** 只读本机适配器地址。每个来源独立失败，日志只记录来源和结果。 */
 internal object HostBluetoothAddress {
     private const val TAG = "CarO-BtAddress"
     private const val MAX_FILE_BYTES = 32 * 1024
+    private const val ROUTE_TIMEOUT_MS = 300L
+    private const val TOTAL_TIMEOUT_MS = 2_000L
+    private val routeExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "CarO-BtRouteProbe").apply { isDaemon = true }
+    }
     private val probe = BluetoothAddressProbe(SystemClock::elapsedRealtime, 60_000) { source, result ->
         Log.i(TAG, "$source：$result")
     }
@@ -57,7 +66,30 @@ internal object HostBluetoothAddress {
     private fun canConnectBluetooth(app: Context): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
         ContextCompat.checkSelfPermission(app, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
-    private fun paths(app: Context, canConnect: Boolean) = sequence {
+    private fun paths(app: Context, canConnect: Boolean): Sequence<BluetoothAddressProbe.Path> {
+        val deadline = SystemClock.elapsedRealtime() + TOTAL_TIMEOUT_MS
+        return rawPaths(app, canConnect).map { path ->
+            BluetoothAddressProbe.Path(path.source, path.evidence) {
+                val remaining = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                val budget = remaining.coerceAtMost(ROUTE_TIMEOUT_MS)
+                if (budget <= 0L) throw SocketTimeoutException("总探测超时")
+                val future = routeExecutor.submit(Callable { path.read() })
+                try {
+                    future.get(budget, TimeUnit.MILLISECONDS)
+                } catch (_: TimeoutException) {
+                    future.cancel(true)
+                    throw SocketTimeoutException("单路超过 ${budget}ms")
+                } catch (e: java.util.concurrent.ExecutionException) {
+                    val cause = e.cause
+                    if (cause is Exception) throw cause
+                    if (cause is LinkageError) throw cause
+                    throw RuntimeException(cause)
+                }
+            }
+        }
+    }
+
+    private fun rawPaths(app: Context, canConnect: Boolean) = sequence {
         val adapter = lazy { BluetoothStatus.adapter(app) }
         val shell = lazy { readAuthorizedAdb(app) }
         fun shellOutput(command: ShellQuery): String? = shell.value[command]?.getOrThrow()
@@ -184,9 +216,9 @@ internal object HostBluetoothAddress {
                         deadlineExpired.set(true)
                         runCatching { socket.close() }
                     }
-                }, 3_000)
-                socket.connect(InetSocketAddress(LocalAdbRunner.LOCALHOST, LocalAdbRunner.PORT), 500)
-                socket.soTimeout = 1_000
+                }, 1_200)
+                socket.connect(InetSocketAddress(LocalAdbRunner.LOCALHOST, LocalAdbRunner.PORT), 300)
+                socket.soTimeout = 300
                 val client = AdbClient(socket.getInputStream().buffered(), socket.getOutputStream(), keys, LocalAdbRunner.KEY_COMMENT)
                 val access = client.connect(mayAsk = false)
                 if (access != AdbClient.Access.READY) {

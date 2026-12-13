@@ -203,6 +203,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         syncTheme()
         HostNetworkMonitor.refresh(this, triggerUpdateIfOnline = true)
+        (application as? CaroApp)?.refreshPreProbeIfStale("界面恢复")
         CarHome.attach(this)
         measureNavigationBar()
     }
@@ -437,6 +438,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (savedInstanceState == null) handleLaunch(intent)
+        // 首帧排入绘制队列后再异步并行触发 MAC + 热点预探测，绝不抢占冷启动首帧与启动动画。
+        window.decorView.post {
+            (application as? CaroApp)?.ensureStartupPreProbe("首帧就绪")
+        }
     }
 
     private var activityForeground by mutableStateOf(false)

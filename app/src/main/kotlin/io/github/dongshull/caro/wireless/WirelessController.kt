@@ -676,7 +676,8 @@ class WirelessController(
             is IdentityLoader.Result.Invalid ->
                 return blocked(kind, WirelessNotice.IdentityInvalid(loaded.reason), AutoHold.IDENTITY_MISSING)
         }
-        // 二维码、握手、认证里的车机身份都由它推出，必须是真实地址：读不到就只能让车主填。
+        // 二维码、握手、认证里的车机身份都由它推出，必须是真实地址：探测未完成时最多等 2 秒再决策，不用旧空值。
+        caroApp?.awaitStartupPreProbe()
         val systemAddress = DeviceInfo.systemBluetoothAddress(app)
         val bluetooth = BluetoothAddressPolicy.chooseForWireless(systemAddress, settings.manualBluetoothAddress)
         DiagnosticDecisionLog.decisionIfChanged(
@@ -1442,6 +1443,7 @@ class WirelessController(
                         events = events,
                         switch = if (carHotspotAutoOpen) hotspotSwitch(id) else null,
                         prepare = { cancelled ->
+                            caroApp?.awaitStartupPreProbe()
                             hostHotspotProvisioner.prepare(
                                 preferredBand = carHotspotBand,
                                 canOpen = { carHotspotAuto?.canOpenQuietly()?.hotspotOpenFailure() ?: "自动打开车机热点不可用" },

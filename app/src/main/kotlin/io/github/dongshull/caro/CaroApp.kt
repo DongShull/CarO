@@ -1,11 +1,13 @@
 package io.github.dongshull.caro
 
 import android.app.Application
+import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
@@ -14,6 +16,7 @@ import io.github.dongshull.caro.byd.BydCallPopupController
 import io.github.dongshull.caro.byd.BydClusterSongController
 import io.github.dongshull.caro.connection.ConnectionController
 import io.github.dongshull.caro.connection.DeviceInfo
+import io.github.dongshull.caro.connection.HostBluetoothAddress
 import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.diagnostics.LogRecorder
@@ -30,6 +33,7 @@ import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.startup.ProjectionSurfacer
 import io.github.dongshull.caro.startup.RootLogoStatus
+import io.github.dongshull.caro.startup.StartupPreProbeCoordinator
 import io.github.dongshull.caro.ui.LauncherIconController
 import io.github.dongshull.caro.wireless.LePairingNames
 import io.github.dongshull.caro.wireless.WirelessPermissions
@@ -119,6 +123,13 @@ class CaroApp : Application() {
     internal val hostHotspotProvisionerIfCreated: HostHotspotProvisioner?
         get() = if (hostHotspotProvisionerLazy.isInitialized()) hostHotspotProvisioner else null
 
+    /** 启动后首帧异步并行预探测协调器（MAC + 热点并行，单路 300ms / 总 2s，接入等待未完成探测最多 2s）。 */
+    internal val startupPreProbe: StartupPreProbeCoordinator = StartupPreProbeCoordinator(
+        totalTimeoutMillis = StartupPreProbeCoordinator.DEFAULT_TOTAL_TIMEOUT_MS,
+        nowMillis = SystemClock::elapsedRealtime,
+        log = { DiagnosticDecisionLog.decision(it) },
+    )
+
     /** 「屏蔽比亚迪原生来电浮窗」（HiCar + CarPlay 通用，可选网络 ADB，默认关）。 */
     internal val bydCallPopup: BydCallPopupController by bydCallPopupLazy
     internal val bydCallPopupIfCreated: BydCallPopupController?
@@ -204,6 +215,15 @@ class CaroApp : Application() {
                 ContextCompat.RECEIVER_EXPORTED,
             )
         }
+        // 监听蓝牙与 WiFi/热点状态变化：触发异步后台复核/刷新预探测缓存（T2 差异绝不推翻既有 T0 蓝牙缓存）。
+        runCatching {
+            val radioFilter = IntentFilter().apply {
+                addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+                addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+                addAction(WIFI_AP_STATE_CHANGED_ACTION)
+            }
+            ContextCompat.registerReceiver(this, radioStateReceiver, radioFilter, ContextCompat.RECEIVER_EXPORTED)
+        }
         // 启动恢复检查、身份参数缓存预读与曲线预计算全部挪到后台守护线程，不阻塞主线程冷启动首帧。
         Thread({
             try {
@@ -215,59 +235,81 @@ class CaroApp : Application() {
                 val reg = projectionRegistry
                 io.github.dongshull.caro.core.auth.KotlinAccessoryAuthenticator.warmUp()
                 logStartupSnapshot(identity is IdentityLoader.Result.Loaded, reg)
-                launchStartupPreProbe()
+                // 若无界面后台冷启动（例如开机静默或蓝牙广播拉起），延迟兜底触发预探测；有界面时由 MainActivity 首帧后立即触发。
+                Thread.sleep(BACKGROUND_PREPROBE_FALLBACK_DELAY_MS)
+                ensureStartupPreProbe("后台启动兜底")
             } catch (t: Throwable) {
                 Log.w(TAG, "启动预热或状态恢复异常：${t.javaClass.simpleName}：${t.message}")
             }
         }, "CarO-StartupWarmUp").apply { isDaemon = true }.start()
     }
 
-    /**
-     * 冷启动后立即在独立低优先级后台线程执行七路蓝牙 MAC + 七路宿主机热点预探测并缓存决策，
-     * 手机接入时直接命中缓存免等待；绝不阻塞主线程首帧与启动动画。
-     */
-    internal fun launchStartupPreProbe(trigger: String = "应用启动") {
-        Thread({
-            val totalStart = SystemClock.elapsedRealtime()
-            DiagnosticDecisionLog.decision("启动预探测开始（来源=$trigger，项目=蓝牙MAC七路+设备热点七路）")
-            try {
-                val btStart = SystemClock.elapsedRealtime()
-                val btAddress = runCatching { DeviceInfo.systemBluetoothAddress(this) }.getOrNull()
-                val btElapsed = (SystemClock.elapsedRealtime() - btStart).coerceAtLeast(0L)
-                DiagnosticDecisionLog.decision(
-                    "启动预探测—蓝牙MAC完成：结果=${if (btAddress != null) "已缓存(${DiagnosticDecisionLog.maskAddress(btAddress)})" else "未取得"}，耗时 $btElapsed ms",
-                )
+    /** 首帧后（或后台兜底）幂等触发异步并行预探测（蓝牙 MAC 七路 + 设备热点七路），绝不阻塞首帧与启动动画。 */
+    internal fun ensureStartupPreProbe(trigger: String = "首帧就绪") {
+        startupPreProbe.ensureStarted(
+            trigger = trigger,
+            probeBluetooth = { runBluetoothPreProbe(refresh = false, reason = trigger) },
+            probeHotspot = { runHotspotPreProbe() },
+        )
+    }
 
-                val hotspotStart = SystemClock.elapsedRealtime()
-                val allowAutoOpen = wirelessPrefs.carHotspot && CarHotspotAutoPreferences(this).enabled
-                val hotspotResult = runCatching {
-                    hostHotspotProvisioner.preProbe(
-                        preferredBand = wirelessPrefs.carHotspotBand,
-                        canOpen = { carHotspotAuto.canOpenQuietly().hotspotOpenFailure() },
-                        allowAutoOpen = allowAutoOpen,
-                        manualFallback = wirelessPrefs.carHotspotSettings(),
-                    )
-                }.getOrNull()
-                val hotspotElapsed = (SystemClock.elapsedRealtime() - hotspotStart).coerceAtLeast(0L)
-                val hotspotSummary = when (hotspotResult) {
-                    is io.github.dongshull.caro.platform.wifi.CarHotspotPreparation.Ready ->
-                        "就绪(已开启=${hotspotResult.alreadyOn}，自动写入=${hotspotResult.strictOpen})"
-                    is io.github.dongshull.caro.platform.wifi.CarHotspotPreparation.Blocked ->
-                        "未就绪(${hotspotResult.reason})"
-                    null -> "探测异常"
-                }
-                val totalElapsed = (SystemClock.elapsedRealtime() - totalStart).coerceAtLeast(0L)
-                DiagnosticDecisionLog.decision(
-                    "启动预探测全部完成（来源=$trigger）：蓝牙MAC=${if (btAddress != null) "已缓存" else "未取得"}(${btElapsed}ms)，" +
-                        "设备热点=$hotspotSummary(${hotspotElapsed}ms)，总耗时 $totalElapsed ms",
-                )
-            } catch (t: Throwable) {
-                Log.w(TAG, "启动后台预探测异常：${t.javaClass.simpleName}：${t.message}")
-            }
-        }, "CarO-StartupPreProbe").apply {
-            isDaemon = true
-            priority = (Thread.MIN_PRIORITY + 2).coerceAtMost(Thread.NORM_PRIORITY - 1)
-        }.start()
+    /** 手动切换热点设置或需要主动后台刷新时异步触发预探测。 */
+    internal fun launchStartupPreProbe(trigger: String = "设置变更") {
+        startupPreProbe.refreshAsync(
+            trigger = trigger,
+            probeBluetooth = null,
+            probeHotspot = { runHotspotPreProbe() },
+        )
+    }
+
+    /** 手机接入或读取 MAC/热点前等待在途预探测完成（最多 2 秒），避免拿旧空值决策。 */
+    internal fun awaitStartupPreProbe(maxWaitMillis: Long = StartupPreProbeCoordinator.DEFAULT_TOTAL_TIMEOUT_MS) {
+        if (startupPreProbe.isInFlight) {
+            val t0 = SystemClock.elapsedRealtime()
+            val finished = startupPreProbe.awaitInFlight(maxWaitMillis)
+            val waited = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(0L)
+            DiagnosticDecisionLog.decision("接入等待预探测完成：finished=$finished，等待 ${waited}ms")
+        }
+    }
+
+    /** 缓存超 5 分钟或蓝牙 MAC 处于冲突待复测态时，后台静默刷新。 */
+    internal fun refreshPreProbeIfStale(trigger: String) {
+        if (HostBluetoothAddress.needsBackgroundRefresh()) {
+            startupPreProbe.refreshAsync(
+                trigger = trigger,
+                probeBluetooth = { runBluetoothPreProbe(refresh = true, reason = trigger) },
+                probeHotspot = null,
+            )
+        }
+    }
+
+    private fun runBluetoothPreProbe(refresh: Boolean, reason: String): String {
+        val snap = if (refresh) {
+            HostBluetoothAddress.refresh(this, reason)
+        } else {
+            DeviceInfo.systemBluetoothAddress(this)
+            HostBluetoothAddress.snapshot()
+        }
+        return when {
+            snap.isVerified -> "已验证(${DiagnosticDecisionLog.maskAddress(snap.address)},${snap.score}分,${snap.topTier?.code})"
+            else -> "${snap.status.name}(未采用)"
+        }
+    }
+
+    private fun runHotspotPreProbe(): String {
+        val allowAutoOpen = wirelessPrefs.carHotspot && CarHotspotAutoPreferences(this).enabled
+        val result = hostHotspotProvisioner.preProbe(
+            preferredBand = wirelessPrefs.carHotspotBand,
+            canOpen = { carHotspotAuto.canOpenQuietly().hotspotOpenFailure() },
+            allowAutoOpen = allowAutoOpen,
+            manualFallback = wirelessPrefs.carHotspotSettings(),
+        )
+        return when (result) {
+            is io.github.dongshull.caro.platform.wifi.CarHotspotPreparation.Ready ->
+                "就绪(已开启=${result.alreadyOn},自动写入=${result.strictOpen})"
+            is io.github.dongshull.caro.platform.wifi.CarHotspotPreparation.Blocked ->
+                "未就绪(${result.reason})"
+        }
     }
 
     private fun logStartupSnapshot(identityLoaded: Boolean, registry: ProjectionRegistry) {
@@ -357,9 +399,48 @@ class CaroApp : Application() {
         }
     }
 
+    /** 监听蓝牙与 WiFi/热点开关变化：异步复核蓝牙 MAC / 刷新热点缓存。 */
+    private val radioStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                    val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                    if (state == BluetoothAdapter.STATE_ON || state == BluetoothAdapter.STATE_OFF) {
+                        startupPreProbe.refreshAsync(
+                            trigger = "蓝牙状态变化($state)",
+                            probeBluetooth = { runBluetoothPreProbe(refresh = true, reason = "蓝牙状态变化($state)") },
+                        )
+                    }
+                }
+                WifiManager.WIFI_STATE_CHANGED_ACTION -> {
+                    val state = intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN)
+                    if (state == WifiManager.WIFI_STATE_ENABLED || state == WifiManager.WIFI_STATE_DISABLED) {
+                        hostHotspotProvisionerIfCreated?.invalidate("WiFi状态变化($state)")
+                        startupPreProbe.refreshAsync(
+                            trigger = "WiFi状态变化($state)",
+                            probeHotspot = { runHotspotPreProbe() },
+                        )
+                    }
+                }
+                WIFI_AP_STATE_CHANGED_ACTION -> {
+                    val state = intent.getIntExtra("wifi_state", -1)
+                    if (state == 11 || state == 13) {
+                        hostHotspotProvisionerIfCreated?.invalidate("热点开关状态变化($state)")
+                        startupPreProbe.refreshAsync(
+                            trigger = "热点开关状态变化($state)",
+                            probeHotspot = { runHotspotPreProbe() },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     private companion object {
         const val TAG = "CarO-App"
         const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
+        const val WIFI_AP_STATE_CHANGED_ACTION = "android.net.wifi.WIFI_AP_STATE_CHANGED"
+        const val BACKGROUND_PREPROBE_FALLBACK_DELAY_MS = 1_200L
         /** 仅放行挂断/接听/复用通话键码，避免导出广播被外部应用伪造注入任意媒体/语音键。 */
         val BYD_BROADCAST_ALLOWED_KEYS = setOf(
             MediaKeyForwarder.KEYCODE_BYD_HANG_UP,
