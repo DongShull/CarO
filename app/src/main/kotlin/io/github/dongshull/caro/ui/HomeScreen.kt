@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -259,6 +260,7 @@ private fun HomeTopBar(
 ) {
     var showNotices by remember { mutableStateOf(false) }
     val (badgeText, badgeTone) = badge
+    val marquee = if (uiAnimationsEnabled()) Modifier.basicMarquee() else Modifier
     Column(modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth(),
@@ -281,7 +283,8 @@ private fun HomeTopBar(
                         notices.joinToString("  ·  "),
                         modifier = Modifier.fillMaxWidth().clip(shape).background(Palette.WarnBackground)
                             .clickable { showNotices = true }.padding(horizontal = 10.dp, vertical = 8.dp)
-                            .basicMarquee(),
+                            .then(marquee),
+                        overflow = TextOverflow.Ellipsis,
                         color = Palette.Warn,
                         style = UiType.aux(LocalUiScale.current),
                         maxLines = 1,
