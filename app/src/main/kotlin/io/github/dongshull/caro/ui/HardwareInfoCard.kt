@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -59,6 +58,7 @@ private data class HostReadings(
     val bluetoothName: String? = null,
     val bluetoothMac: String? = null,
     val video: VideoStats? = null,
+    val videoSession: Pair<Int?, Int?>? = null,
 )
 
 @Composable
@@ -66,14 +66,15 @@ internal fun HardwareInfoCard(
     wired: ConnectionUiState,
     wireless: WirelessUiState,
     extension: ExtensionUiSnapshot?,
-    modifier: Modifier = Modifier.height(220.dp),
+    modifier: Modifier,
 ) {
     val context = LocalContext.current.applicationContext
     val app = context as? CaroApp
     val extensionProjecting = extension?.state?.isProjecting == true
     val wirelessAttempt = wireless.attempt.takeIf { wireless.phase == WirelessPhase.PROJECTING && !extensionProjecting }
     val wiredAttempt = wired.attempt.takeIf { wired.phase == Phase.PROJECTING && wirelessAttempt == null && !extensionProjecting }
-    val readings by produceState(HostReadings(), context, wirelessAttempt, wiredAttempt) {
+    val session = wirelessAttempt to wiredAttempt
+    val readings by produceState(HostReadings(), context, session) {
         while (true) {
             value = withContext(Dispatchers.IO) {
                 val decoder = when {
@@ -81,12 +82,12 @@ internal fun HardwareInfoCard(
                     wiredAttempt != null -> app?.connectionIfCreated?.decoder?.value
                     else -> null
                 }
-                readHost(context, decoder?.lastStats)
+                readHost(context, decoder?.lastStats).copy(videoSession = session)
             }
             delay(5_000)
         }
     }
-    val video = readings.video.takeIf { wirelessAttempt != null || wiredAttempt != null }
+    val video = readings.video.takeIf { readings.videoSession == session }
     val state = when {
         wirelessAttempt != null -> wireless.projection
         wiredAttempt != null -> wired
@@ -145,7 +146,10 @@ private fun HardwareFields(fields: List<Pair<Int, String?>>, modifier: Modifier 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         fields.forEach { (label, value) ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(label), Modifier.weight(0.42f), color = Palette.Muted, style = UiType.footer(true))
+                Text(
+                    stringResource(label), Modifier.weight(0.42f), color = Palette.Muted, style = UiType.footer(true),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     value ?: "—", Modifier.weight(0.58f), color = Palette.Text, style = UiType.footer(true),
                     maxLines = 2, overflow = TextOverflow.Ellipsis,

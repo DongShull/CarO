@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -198,7 +199,7 @@ internal fun HomeScreen(
                                 .weight(0.94f)
                                 .fillMaxHeight(),
                         ) {
-                            HardwareInfoCard(wiredState, wireless, activeExt)
+                            HardwareInfoCard(wiredState, wireless, activeExt, Modifier.weight(1f))
                         }
                     }
                 } else {
@@ -234,7 +235,8 @@ internal fun HomeScreen(
                             isSessionActive = isSessionActive,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            HardwareInfoCard(wiredState, wireless, activeExt)
+                            val infoHeight = if (contentWidth >= 360.dp) 260.dp else 420.dp
+                            HardwareInfoCard(wiredState, wireless, activeExt, Modifier.height(infoHeight))
                         }
                     }
                 }

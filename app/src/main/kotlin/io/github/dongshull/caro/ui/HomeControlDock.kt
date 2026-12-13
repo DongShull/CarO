@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -44,7 +45,7 @@ internal fun CockpitControlDock(
     onToggleBoot: () -> Unit,
     isSessionActive: Boolean,
     modifier: Modifier = Modifier,
-    hostInfo: @Composable () -> Unit,
+    hostInfo: @Composable ColumnScope.() -> Unit,
 ) {
     val context = LocalContext.current
     val nextConnectToast = stringResource(R.string.home_tile_next_connect_toast)
