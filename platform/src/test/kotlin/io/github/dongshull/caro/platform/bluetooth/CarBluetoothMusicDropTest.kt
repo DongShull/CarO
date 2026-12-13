@@ -1,6 +1,5 @@
 package io.github.dongshull.caro.platform.bluetooth
 
-import android.bluetooth.BluetoothProfile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -163,8 +162,5 @@ class CarBluetoothMusicDropTest {
         assertNotNull(CarBluetoothMusicGuard.skipReason(enabled = true, audioMutedToCar = true, address = "AA:BB:CC:DD:EE:FF"))
         assertNotNull(CarBluetoothMusicGuard.skipReason(enabled = true, audioMutedToCar = false, address = null, allowSingleConnectedFallback = false))
         assertNull(CarBluetoothMusicGuard.skipReason(enabled = true, audioMutedToCar = false, address = null, allowSingleConnectedFallback = true))
-        assertTrue(CarBluetoothMusicGuard.linkUp(BluetoothProfile.STATE_CONNECTED, "AA:BB:CC:DD:EE:FF", "aa:bb:cc:dd:ee:ff"))
-        assertTrue(CarBluetoothMusicGuard.linkUp(BluetoothProfile.STATE_CONNECTING, "AA:BB:CC:DD:EE:FF", null))
-        assertFalse(CarBluetoothMusicGuard.linkUp(BluetoothProfile.STATE_DISCONNECTED, "AA:BB:CC:DD:EE:FF", "AA:BB:CC:DD:EE:FF"))
     }
 }

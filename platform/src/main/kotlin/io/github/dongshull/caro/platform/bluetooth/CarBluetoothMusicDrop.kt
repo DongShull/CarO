@@ -172,12 +172,6 @@ internal class CarBluetoothMusicGuard(
             return unique.singleOrNull()
         }
 
-        fun linkUp(state: Int, device: String?, phone: String?): Boolean {
-            if (state != BluetoothProfile.STATE_CONNECTED && state != BluetoothProfile.STATE_CONNECTING) return false
-            if (device.isNullOrBlank()) return false
-            return phone.isNullOrBlank() || device.equals(phone, ignoreCase = true)
-        }
-
         /** 仅在明确进入已连接（STATE_CONNECTED）时判定回连成立，避免 STATE_CONNECTING 过渡态诱发秒级乒乓。 */
         fun linkConnected(state: Int, device: String?, phone: String?): Boolean {
             if (state != BluetoothProfile.STATE_CONNECTED) return false
