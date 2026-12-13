@@ -80,7 +80,7 @@ internal fun AudioSettingsSection() {
     }
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         micPermGranted = granted
-        prefs.micPermissionAsked = true
+        prefs.micPermissionAskedAt = System.currentTimeMillis()
     }
     if (LocalSettingsQuery.current.isBlank()) DisposableEffect(context) {
         val owner = findLifecycleOwner(context)

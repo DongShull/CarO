@@ -125,10 +125,10 @@ class AudioPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_MIC_PROFILE, true)
         set(value) = prefs.edit { putBoolean(KEY_MIC_PROFILE, value) }
 
-    /** 开始连接前是否已经自动申请过一次录音权限（之后只在设置页里由用户主动申请）。 */
-    var micPermissionAsked: Boolean
-        get() = prefs.getBoolean(KEY_MIC_ASKED, false)
-        set(value) = prefs.edit { putBoolean(KEY_MIC_ASKED, value) }
+    /** 运行时权限在系统返回结果后短暂退避。 */
+    var micPermissionAskedAt: Long
+        get() = prefs.getLong(KEY_MIC_ASKED_AT, 0L)
+        set(value) = prefs.edit { putLong(KEY_MIC_ASKED_AT, value) }
 
     /** 下一次连接的麦克风设置：关掉或没有录音权限时为 null（不声明麦克风，手机用自己的）。 */
     fun micSettings(permissionGranted: Boolean): MicSettings? =
@@ -209,7 +209,7 @@ class AudioPreferences(context: Context) {
         private const val KEY_CALL_VOL_BASELINE = "call_volume_baseline"
         private const val KEY_MIC_ENABLED = "mic_enabled"
         private const val KEY_MIC_PROFILE = "debug_mic_profile"
-        private const val KEY_MIC_ASKED = "mic_permission_asked"
+        private const val KEY_MIC_ASKED_AT = "mic_permission_asked_at"
         private const val KEY_PCM_BOOK = "pcm_fallback_v1"
         private const val VALUE_PCM = "pcm"
         private const val VALUE_AAC = "aac"

@@ -78,6 +78,7 @@ import io.github.dongshull.caro.widget.CaroWidgetUpdater
 import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.startup.BootStartPolicy
 import io.github.dongshull.caro.startup.HeadUnitAuthChecker
+import io.github.dongshull.caro.wireless.permissionPromptReady
 import io.github.dongshull.caro.ui.ExtensionHomeActions
 import io.github.dongshull.caro.ui.DialogCard
 import io.github.dongshull.caro.ui.ActionButton
@@ -148,7 +149,7 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
             val id = pendingExtensionId ?: return@registerForActivityResult
             if (Manifest.permission.RECORD_AUDIO in results) {
-                AudioPreferences(this).micPermissionAsked = true
+                AudioPreferences(this).micPermissionAskedAt = System.currentTimeMillis()
             }
             val denied = results.filterValues { !it }.keys
             val ext = registry.backend(id)
@@ -187,10 +188,18 @@ class MainActivity : ComponentActivity() {
         }
 
     private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { askNextPermission() }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            settings.notificationPermissionAskedAt = System.currentTimeMillis()
+            if (!granted) {
+                Log.w(TAG, "通知授权未完成，继续连接")
+                Toast.makeText(this, "未获通知权限，可在系统应用详情中开启", Toast.LENGTH_LONG).show()
+            }
+            askNextPermission()
+        }
 
     private val micPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            AudioPreferences(this).micPermissionAskedAt = System.currentTimeMillis()
             if (!granted) {
                 Log.i(TAG, "用户没有给录音权限：这次不声明车机麦克风")
                 Toast.makeText(this, R.string.mic_permission_denied, Toast.LENGTH_LONG).show()
@@ -344,14 +353,22 @@ class MainActivity : ComponentActivity() {
         pendingExtensionId = protocolId
         val audioPrefs = AudioPreferences(this)
         val missing = ext.requiredPermissions().filter { perm ->
-            if (perm == Manifest.permission.RECORD_AUDIO && audioPrefs.micPermissionAsked) {
+            if (perm == Manifest.permission.RECORD_AUDIO &&
+                (!audioPrefs.micEnabled || !permissionPromptReady(audioPrefs.micPermissionAskedAt))
+            ) {
                 false
             } else {
                 ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED
             }
         }
         if (missing.isNotEmpty()) {
-            extensionPermissions.launch(missing.toTypedArray())
+            try {
+                extensionPermissions.launch(missing.toTypedArray())
+            } catch (e: RuntimeException) {
+                pendingExtensionId = null
+                Log.w(TAG, "扩展协议权限申请失败：${e.message}")
+                Toast.makeText(this, R.string.extensions_notice_permission_denied, Toast.LENGTH_LONG).show()
+            }
             return
         }
         continueStartExtension(protocolId)
@@ -783,21 +800,29 @@ class MainActivity : ComponentActivity() {
         askNextPermission()
     }
 
-    /** 开始前的运行时权限按顺序问，每样只自动问一次；问完（同意与否）接着 [continueStart]。 */
+    /** 开始前按顺序申请权限，系统返回后才记录退避时间。 */
     private fun askNextPermission() {
         if (pendingStart == null) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !settings.notificationPermissionAsked &&
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && permissionPromptReady(settings.notificationPermissionAskedAt) &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            settings.notificationPermissionAsked = true
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            return
+            try {
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "通知权限申请失败：${e.message}")
+                Toast.makeText(this, "无法打开通知授权页面，可在系统应用详情中开启", Toast.LENGTH_LONG).show()
+            }
         }
         val audio = AudioPreferences(this)
-        if (audio.micEnabled && !audio.micPermissionAsked && !MicPermission.granted(this)) {
-            audio.micPermissionAsked = true
-            micPermission.launch(Manifest.permission.RECORD_AUDIO)
-            return
+        if (audio.micEnabled && permissionPromptReady(audio.micPermissionAskedAt) && !MicPermission.granted(this)) {
+            try {
+                micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                return
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "录音权限申请失败：${e.message}")
+                Toast.makeText(this, R.string.mic_permission_denied, Toast.LENGTH_LONG).show()
+            }
         }
         continueStart()
     }

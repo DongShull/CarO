@@ -29,7 +29,14 @@ internal class WirelessStartFlow(
     private val settings by lazy { AppSettings(activity) }
     private val wirelessPrefs by lazy { WirelessPreferences(activity) }
 
-    private val launcher = activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    private val launcher = activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        results[WirelessPermissions.POST_NOTIFICATIONS]?.let { granted ->
+            settings.notificationPermissionAskedAt = System.currentTimeMillis()
+            if (!granted) {
+                Log.w(TAG, "无线连接未获通知权限，继续申请其余权限")
+                android.widget.Toast.makeText(activity, "未获通知权限，可在系统应用详情中开启", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
         onPermissionResult()
     }
 
@@ -42,8 +49,8 @@ internal class WirelessStartFlow(
             return
         }
         val missing = WirelessPermissions.missing(sdk, ::granted)
-        // 通知权限只问一次（和有线共用这个记号），拒绝了也照常连接。
-        val askNotifications = sdk >= Build.VERSION_CODES.TIRAMISU && !settings.notificationPermissionAsked &&
+        // 有线与无线共享通知权限申请退避时间。
+        val askNotifications = sdk >= Build.VERSION_CODES.TIRAMISU && permissionPromptReady(settings.notificationPermissionAskedAt) &&
             !granted(WirelessPermissions.POST_NOTIFICATIONS)
         // 广播权限被拒过也照样再问（系统拒绝两次后自己就不再弹框）：没有它就不能自动回连。
         val askAdvertise = wirelessPrefs.autoReconnect && WirelessPermissions.advertise(sdk).any { !granted(it) }
@@ -51,7 +58,6 @@ internal class WirelessStartFlow(
             controller().start()
             return
         }
-        if (askNotifications) settings.notificationPermissionAsked = true
         val request = if (missing.isEmpty()) {
             (if (askAdvertise) WirelessPermissions.advertise(sdk) else emptyList()) +
                 (if (askNotifications) listOf(WirelessPermissions.POST_NOTIFICATIONS) else emptyList())
@@ -61,7 +67,8 @@ internal class WirelessStartFlow(
         Log.i(TAG, "申请权限：${request.joinToString()}")
         try {
             launcher.launch(request.toTypedArray())
-        } catch (e: ActivityNotFoundException) {
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "无法申请无线连接权限：${e.message}")
             controller().reportBlocked(WirelessNotice.StartFailed("系统没有权限申请页"))
         }
     }
@@ -115,3 +122,6 @@ internal class WirelessStartFlow(
         const val TAG = "CarO-Wireless"
     }
 }
+
+internal fun permissionPromptReady(lastResultAt: Long): Boolean =
+    System.currentTimeMillis() - lastResultAt !in 0L until 60_000L

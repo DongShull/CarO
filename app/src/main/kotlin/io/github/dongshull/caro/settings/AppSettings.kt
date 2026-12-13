@@ -132,10 +132,10 @@ class AppSettings(context: Context) {
             prefs.edit { putBoolean(KEY_DARK_THEME, value) }
         }
 
-    /** 安卓 13 起的通知权限问过一次了（拒绝了也不再追问）。 */
-    var notificationPermissionAsked: Boolean
-        get() = prefs.getBoolean(KEY_NOTIFICATION_ASKED, false)
-        set(value) = prefs.edit { putBoolean(KEY_NOTIFICATION_ASKED, value) }
+    /** 运行时权限在系统返回结果后短暂退避。 */
+    var notificationPermissionAskedAt: Long
+        get() = prefs.getLong(KEY_NOTIFICATION_ASKED_AT, 0L)
+        set(value) = prefs.edit { putLong(KEY_NOTIFICATION_ASKED_AT, value) }
 
     /** 首次启动「车机功能授权检测」弹窗是否已展示过（用户可在设置页随时重新打开检测）。 */
     var authGuideShown: Boolean
@@ -281,7 +281,7 @@ class AppSettings(context: Context) {
         private const val KEY_MANUAL_BT = "manual_bluetooth_address"
         private const val KEY_AUTO_BT = "auto_bluetooth_address"
         private const val KEY_USB_ATTACH_ACCEPTED = "usb_attach_accepted"
-        private const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"
+        private const val KEY_NOTIFICATION_ASKED_AT = "notification_permission_asked_at"
         private const val KEY_AUTH_GUIDE_SHOWN = "auth_guide_shown"
         private const val KEY_AUTH_GUIDE_VERSION = "auth_guide_completed_version"
         private const val KEY_FULL_SCREEN = "full_screen"
