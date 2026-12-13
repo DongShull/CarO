@@ -37,10 +37,14 @@ internal object BootStart {
         settingsRevision.value++
     }
 
-    fun isEnabled(context: Context): Boolean = try {
+    private fun receiverEnabled(context: Context): Boolean =
         context.packageManager.getComponentEnabledSetting(receiver(context)) ==
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+
+    fun isEnabled(context: Context): Boolean = try {
+        receiverEnabled(context)
     } catch (e: RuntimeException) {
+        Log.w(TAG, "查询开机广播接收器状态失败", e)
         false
     }
 
@@ -53,7 +57,7 @@ internal object BootStart {
         }
         try {
             context.packageManager.setComponentEnabledSetting(receiver(context), state, PackageManager.DONT_KILL_APP)
-            if (isEnabled(context) != enabled) {
+            if (receiverEnabled(context) != enabled) {
                 Log.w(TAG, "开机广播接收器状态与请求不一致")
                 return false
             }

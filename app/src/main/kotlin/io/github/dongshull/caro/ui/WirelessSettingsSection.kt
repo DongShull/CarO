@@ -134,10 +134,7 @@ internal class WirelessSettingsState(context: Context) {
 
     /** 切换「蓝牙触发静默运行」：开启时自动关闭「开机自动打开 CarO」（严格互斥）。 */
     fun changeBluetoothSilentMode(value: Boolean) {
-        if (value && BootStart.isEnabled(appContext)) {
-            BootStart.setEnabled(appContext, false)
-            if (BootStart.isEnabled(appContext)) return
-        }
+        if (value && !BootStart.setEnabled(appContext, false)) return
         if (prefs.bluetoothSilentMode != value) {
             prefs.bluetoothSilentMode = value
             controller?.onBluetoothSilentModeChanged()
