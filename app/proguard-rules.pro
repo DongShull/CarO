@@ -31,3 +31,8 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+
+# 本机已授权 ADB 只读蓝牙查询入口。
+-keep class io.github.dongshull.caro.adb.DeviceAdbReadMain {
+    public static void main(java.lang.String[]);
+}

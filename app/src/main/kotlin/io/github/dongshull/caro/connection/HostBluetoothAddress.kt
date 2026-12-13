@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import io.github.dongshull.caro.adb.DeviceAdbReadMain
 import io.github.dongshull.caro.core.common.adb.AdbClient
 import io.github.dongshull.caro.core.common.identity.BluetoothAddress
 import io.github.dongshull.caro.platform.bluetooth.BluetoothStatus
@@ -17,6 +18,8 @@ import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Timer
+import java.util.TimerTask
 
 /** 只读本机适配器地址。每个来源独立失败，日志只记录来源和结果。 */
 internal object HostBluetoothAddress {
@@ -41,34 +44,35 @@ internal object HostBluetoothAddress {
 
     private fun paths(app: Context, canConnect: Boolean) = sequence {
         val adapter = lazy { BluetoothStatus.adapter(app) }
+        val shell = lazy { readAuthorizedAdb(app) }
+        fun shellOutput(command: ShellQuery): String? = shell.value[command]?.getOrThrow()
         fun requireConnect() {
             if (!canConnect) throw SecurityException("BLUETOOTH_CONNECT")
         }
-        yield(BluetoothAddressProbe.Path("BluetoothAdapter.getAddress") {
+        yield(BluetoothAddressProbe.Path("BluetoothAdapter.getAddress", BluetoothEvidence.ADAPTER) {
             requireConnect()
             adapter.value?.let { readAdapterAddress(it) }
         })
-        yield(BluetoothAddressProbe.Path("反射 BluetoothAdapter.getAddress") {
-            requireConnect()
-            adapter.value?.let { addressMethod(it) }
-        })
-        yield(BluetoothAddressProbe.Path("反射 IBluetooth.getAddress") {
+        yield(BluetoothAddressProbe.Path("反射 IBluetooth.getAddress", BluetoothEvidence.REFLECTION) {
             requireConnect()
             val service = adapter.value?.let {
                 it.javaClass.getDeclaredField("mService").apply { isAccessible = true }.get(it)
             }
             service?.let(::addressMethod)
         })
-        yield(BluetoothAddressProbe.Path("Settings.Secure.bluetooth_address") {
+        yield(BluetoothAddressProbe.Path("Settings.Secure.bluetooth_address", BluetoothEvidence.SECURE) {
             Settings.Secure.getString(app.contentResolver, "bluetooth_address")
         })
         for (key in BluetoothAddressPolicy.SYSTEM_PROPERTY_KEYS) {
-            yield(BluetoothAddressProbe.Path("系统属性 $key") { property(key) })
+            yield(BluetoothAddressProbe.Path("系统属性 $key", BluetoothEvidence.PROPERTY) {
+                val raw = property(key)
+                if (key == "xgimi.wireless.btinfo") raw?.let(BluetoothAddressParsers::embeddedAddress) else raw
+            })
         }
         for (file in listOf("/sys/class/bluetooth/hci0/address", "/sys/devices/virtual/bluetooth/hci0/address")) {
-            yield(BluetoothAddressProbe.Path(file) { readSmallFile(File(file)).toString(Charsets.US_ASCII).trim() })
+            yield(BluetoothAddressProbe.Path(file, BluetoothEvidence.SYSFS) { readSmallFile(File(file)).toString(Charsets.US_ASCII).trim() })
         }
-        yield(BluetoothAddressProbe.Path("系统属性 ro.bt.bdaddr_path 指向的地址文件") {
+        yield(BluetoothAddressProbe.Path("系统属性 ro.bt.bdaddr_path 指向的地址文件", BluetoothEvidence.PROPERTY) {
             val file = property("ro.bt.bdaddr_path")?.trim()?.takeIf { it.startsWith("/") }?.let(::File)
             file?.let {
                 val bytes = readSmallFile(it)
@@ -78,12 +82,34 @@ internal object HostBluetoothAddress {
                 } else bytes.toString(Charsets.US_ASCII).trim()
             }
         })
-        for (file in listOf("/data/misc/bluedroid/bt_config.conf", "/data/misc/bluetooth/bt_config.conf")) {
-            yield(BluetoothAddressProbe.Path("$file [Adapter]") {
-                BluetoothAddressParsers.adapterConfig(readSmallFile(File(file), allowPrefix = true).toString(Charsets.UTF_8))
+        for (file in listOf("/data/misc/bluedroid/bt_config.conf", "/data/misc/bluetooth/bt_config.conf", "/vendor/etc/bluetooth/bt_addr.conf")) {
+            yield(BluetoothAddressProbe.Path(file, BluetoothEvidence.CONFIG) {
+                val text = readSmallFile(File(file), allowPrefix = true).toString(Charsets.UTF_8)
+                if (file.endsWith("bt_addr.conf")) BluetoothAddressParsers.embeddedAddress(text)
+                else BluetoothAddressParsers.adapterConfig(text)
             })
         }
-        yield(BluetoothAddressProbe.Path("本机已授权 ADB bluetooth_manager") { readAuthorizedAdb(app) })
+        yield(BluetoothAddressProbe.Path("ADB Settings.Secure.bluetooth_address", BluetoothEvidence.SECURE) {
+            shellOutput(ShellQuery.SECURE)?.trim()?.takeUnless { it == "null" }
+        })
+        yield(BluetoothAddressProbe.Path("ADB dumpsys bluetooth_manager", BluetoothEvidence.ADB) {
+            shellOutput(ShellQuery.DUMP)?.let(BluetoothAddressParsers::managerDump)
+        })
+        yield(BluetoothAddressProbe.Path("ADB DeviceAdbReadMain bt", BluetoothEvidence.ADB) {
+            shellOutput(ShellQuery.HELPER)?.let(BluetoothAddressParsers::helperAddress)
+        })
+        yield(BluetoothAddressProbe.Path("Settings.Global.bluetooth_address", BluetoothEvidence.COMMAND) {
+            Settings.Global.getString(app.contentResolver, "bluetooth_address")
+        })
+        yield(BluetoothAddressProbe.Path("ADB cmd bluetooth_manager get-address", BluetoothEvidence.COMMAND) {
+            shellOutput(ShellQuery.CMD)?.let(BluetoothAddressParsers::commandAddress)
+        })
+        yield(BluetoothAddressProbe.Path("ADB hciconfig hci0", BluetoothEvidence.COMMAND) {
+            shellOutput(ShellQuery.HCI)?.let(BluetoothAddressParsers::hciAddress)
+        })
+        yield(BluetoothAddressProbe.Path("ADB settings get global bluetooth_address", BluetoothEvidence.COMMAND) {
+            shellOutput(ShellQuery.GLOBAL)?.trim()?.takeUnless { it == "null" }
+        })
     }
 
     // 权限在每个适配器探针开始前检查；ROM 仍可能只返回占位地址。
@@ -114,18 +140,52 @@ internal object HostBluetoothAddress {
         }
     }
 
-    private fun readAuthorizedAdb(app: Context): String? {
-        val keys = LocalAdbRunner.loadExistingKeys(app) ?: return null
-        return Socket().use { socket ->
-            socket.connect(InetSocketAddress(LocalAdbRunner.LOCALHOST, LocalAdbRunner.PORT), 500)
-            socket.soTimeout = 1_000
-            val client = AdbClient(socket.getInputStream().buffered(), socket.getOutputStream(), keys, LocalAdbRunner.KEY_COMMENT)
-            val access = client.connect(mayAsk = false)
-            if (access != AdbClient.Access.READY) {
-                Log.i(TAG, "本机 ADB 授权状态：$access")
-                return null
+    private enum class ShellQuery {
+        DUMP, SECURE, HELPER, CMD, HCI, GLOBAL;
+
+        fun command(apk: String): String = when (this) {
+            DUMP -> "dumpsys -t 2 bluetooth_manager | head -n 80"
+            SECURE -> "settings get secure bluetooth_address"
+            HELPER -> {
+                val quoted = "'" + apk.replace("'", "'\\''") + "'"
+                "CLASSPATH=$quoted app_process /system/bin ${DeviceAdbReadMain::class.java.name} ${DeviceAdbReadMain.CMD_BT}"
             }
-            BluetoothAddressParsers.managerDump(client.shell("dumpsys -t 2 bluetooth_manager"))
+            CMD -> "cmd bluetooth_manager get-address"
+            HCI -> "hciconfig hci0"
+            GLOBAL -> "settings get global bluetooth_address"
+        }
+    }
+
+    private fun readAuthorizedAdb(app: Context): Map<ShellQuery, Result<String>> {
+        val keys = LocalAdbRunner.loadExistingKeys(app) ?: return emptyMap()
+        val results = mutableMapOf<ShellQuery, Result<String>>()
+        return Socket().use { socket ->
+            val timer = Timer("CarO-BtAddressDeadline", true)
+            try {
+                timer.schedule(object : TimerTask() {
+                    override fun run() { runCatching { socket.close() } }
+                }, 3_000)
+                socket.connect(InetSocketAddress(LocalAdbRunner.LOCALHOST, LocalAdbRunner.PORT), 500)
+                socket.soTimeout = 1_000
+                val client = AdbClient(socket.getInputStream().buffered(), socket.getOutputStream(), keys, LocalAdbRunner.KEY_COMMENT)
+                val access = client.connect(mayAsk = false)
+                if (access != AdbClient.Access.READY) {
+                    Log.i(TAG, "本机 ADB 授权状态：$access")
+                    return emptyMap()
+                }
+                for (query in ShellQuery.entries) {
+                    val result = runCatching { client.shell(query.command(app.applicationInfo.sourceDir)) }
+                    results[query] = result
+                    // 超时后协议流可能不再对齐，保留先前已完成的结果。
+                    if (result.isFailure) break
+                }
+                results
+            } catch (e: IOException) {
+                Log.i(TAG, "本机 ADB 不可用（${e.javaClass.simpleName}）")
+                results
+            } finally {
+                timer.cancel()
+            }
         }
     }
 }
@@ -134,6 +194,30 @@ internal object HostBluetoothAddress {
 internal object BluetoothAddressParsers {
     private val configAddress = Regex("""^Address\s*=\s*(\S+)\s*$""", RegexOption.IGNORE_CASE)
     private val dumpAddress = Regex("""^Address\s*:\s*(\S+)\s*$""", RegexOption.IGNORE_CASE)
+
+    private val macToken = Regex(
+        """(?<![0-9a-f:])(?:[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{12})(?![0-9a-f:])""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val hciField = Regex("""BD Address:\s*(\S+)""", RegexOption.IGNORE_CASE)
+
+    fun embeddedAddress(text: String): String? {
+        val matches = macToken.findAll(text).mapNotNull { BluetoothAddressPolicy.canonical(it.value) }.distinct().toList()
+        return matches.singleOrNull()
+    }
+
+    fun commandAddress(text: String): String? {
+        val line = text.trim()
+        return BluetoothAddressPolicy.canonical(line) ?: dumpAddress.matchEntire(line)?.groupValues?.get(1)
+    }
+
+    fun hciAddress(text: String): String? = hciField.find(text)?.groupValues?.get(1)
+
+    fun helperAddress(text: String): String? {
+        val prefix = "${DeviceAdbReadMain.HEADER}|BT|"
+        if (text.lineSequence().any { it.startsWith("${DeviceAdbReadMain.HEADER}|DENIED|") }) throw SecurityException()
+        return text.lineSequence().firstOrNull { it.startsWith(prefix) }?.removePrefix(prefix)
+    }
 
     fun adapterConfig(config: String): String? {
         var adapter = false

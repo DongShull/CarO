@@ -57,6 +57,11 @@ object BluetoothAddressPolicy {
         "vendor.bt.mac",
         "vendor.bt.mac_addr",
         "persist.vendor.bluetooth.bdaddr",
+        "persist.xgimi.bt.mac",
+        "xgimi.wireless.btinfo",
+        "persist.bluetooth.mac",
+        "ro.bluetooth.mac",
+        "persist.service.bt.mac",
     )
 
     /** 几个系统属性读到的值（按 [SYSTEM_PROPERTY_KEYS] 的顺序）里第一个有效的地址；都无效返回 null。 */
@@ -90,6 +95,13 @@ object BluetoothAddressPolicy {
      * 前后空白去掉。格式不对，或是全 0、全 F、`02:00:00:00:00:00` 这类占位值，返回 null。
      */
     fun normalize(text: String?): String? {
+        val formatted = canonical(text) ?: return null
+        val bytes = BluetoothAddress.parse(formatted)
+        return formatted.takeUnless { it in INVALID || bytes.all { b -> b == bytes[0] } || (bytes[0].toInt() and 1) != 0 }
+    }
+
+    /** 格式标准化，保留占位符供诊断分类。 */
+    internal fun canonical(text: String?): String? {
         val trimmed = text?.trim() ?: return null
         val withSeparators = if (trimmed.length == 12 && trimmed.all { it.isAsciiHex() }) {
             trimmed.chunked(2).joinToString(":")
@@ -101,8 +113,7 @@ object BluetoothAddressPolicy {
         } catch (e: IllegalArgumentException) {
             return null
         }
-        val formatted = BluetoothAddress.format(bytes)
-        return formatted.takeIf { it !in INVALID }
+        return BluetoothAddress.format(bytes)
     }
 
     private fun Char.isAsciiHex() = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
