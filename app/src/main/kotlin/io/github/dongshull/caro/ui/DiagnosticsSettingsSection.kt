@@ -79,14 +79,14 @@ import kotlinx.coroutines.withContext
  * 设置页「诊断」一组：合并后的单一「运行日志」卡片（实时滚动查看 + 自动按时间段落盘状态 + 下拉筛选菜单 + 一键上报 + 文件管理）。
  */
 @Composable
-internal fun DiagnosticsSettingsSection(headerEnd: @Composable () -> Unit = {}) {
-    UnifiedLogCard(headerEnd)
+internal fun DiagnosticsSettingsSection() {
+    UnifiedLogCard()
 }
 
 private const val LIVE_THROTTLE_MS = 350L
 
 @Composable
-private fun UnifiedLogCard(headerEnd: @Composable () -> Unit) {
+private fun UnifiedLogCard() {
     val context = LocalContext.current
     val compact = LocalCompact.current
     val appSettings = remember(context) { AppSettings(context) }
@@ -299,7 +299,6 @@ private fun UnifiedLogCard(headerEnd: @Composable () -> Unit) {
                 filterControls()
                 actionControls()
             }
-            headerEnd()
         }
 
         val boxShape = RoundedCornerShape(12.dp)

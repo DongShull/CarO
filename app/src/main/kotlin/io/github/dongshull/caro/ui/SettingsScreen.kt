@@ -137,6 +137,7 @@ internal fun SettingsScreen(
                     SettingsSidebar(
                         selected = selected,
                         onSelect = { selected = it },
+                        warningBadge = warningBadge,
                         onBack = onBack,
                         compact = compact,
                         hasExtensions = hasExtensions,
@@ -144,7 +145,7 @@ internal fun SettingsScreen(
                     )
                     if (selected == SettingsCategory.DIAGNOSTICS) {
                         Box(Modifier.weight(1f).fillMaxHeight().padding(16.dp)) {
-                            DiagnosticsSettingsSection(headerEnd = warningBadge)
+                            DiagnosticsSettingsSection()
                         }
                     } else BoxWithConstraints(
                         Modifier
@@ -170,7 +171,7 @@ internal fun SettingsScreen(
                                     .heightIn(min = (minDetailHeight - verticalPad).coerceAtLeast(0.dp)),
                             ) {
                                 // ThemeToggle 固定在 AnimatedContent 之外，切分类时不闪烁。
-                                DetailHeader(selected, compact, warningBadge)
+                                DetailHeader(selected, compact)
                                 Spacer(Modifier.size(if (compact) 12.dp else 16.dp))
                                 SettingsAuthStatusBanner(
                                     wireless = wireless,
@@ -207,9 +208,9 @@ internal fun SettingsScreen(
                                 iconOnly = narrowBack,
                             )
                             PageTitle(stringResource(R.string.settings_title))
+                            warningBadge()
                         },
                         end = {
-                            warningBadge()
                             ThemeToggle()
                         },
                         modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
@@ -279,6 +280,7 @@ internal fun SettingsScreen(
 private fun SettingsSidebar(
     selected: SettingsCategory,
     onSelect: (SettingsCategory) -> Unit,
+    warningBadge: @Composable () -> Unit,
     onBack: () -> Unit,
     compact: Boolean,
     hasExtensions: Boolean,
@@ -332,6 +334,7 @@ private fun SettingsSidebar(
                 )
             }
             PageTitle(stringResource(R.string.settings_title))
+            warningBadge()
         }
 
         Column(
@@ -356,7 +359,7 @@ private fun SettingsSidebar(
 
 /** 右侧顶部：干净纯文字大标题（平滑切换），右侧固定常驻日夜切换胶囊不闪烁。 */
 @Composable
-private fun DetailHeader(category: SettingsCategory, compact: Boolean, warningBadge: @Composable () -> Unit) {
+private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -396,7 +399,6 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean, warningBa
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            warningBadge()
             ThemeToggle()
         }
     }
