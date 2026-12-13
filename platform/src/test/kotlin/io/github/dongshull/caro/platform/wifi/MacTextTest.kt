@@ -48,7 +48,7 @@ class MacTextTest {
     fun logsNeverShowWholeMacs() {
         assertEquals("0a:**:**:**:4e:5f", MacText.mask("0a:1b:2c:3d:4e:5f"))
         assertEquals("0A:**:**:**:4E:5F", MacText.mask("0A-1B-2C-3D-4E-5F"))
-        assertEquals(MacText.PLACEHOLDER, MacText.mask(MacText.PLACEHOLDER))
+        assertEquals("02:**:**:**:00:00", MacText.mask(MacText.PLACEHOLDER))
         assertEquals("**", MacText.mask("garbage"))
         assertEquals("(无)", MacText.mask(null))
     }

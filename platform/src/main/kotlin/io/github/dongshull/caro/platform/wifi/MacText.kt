@@ -45,11 +45,10 @@ object MacText {
         return of(byteArrayOf(first, address[9], address[10], address[13], address[14], address[15]))
     }
 
-    /** 日志里的 MAC 只留第一段和最后两段：`aa:**:**:**:ee:ff`；格式不对的整个打码，占位值原样。 */
+    /** 日志里的 MAC 只留第一段和最后两段：`aa:**:**:**:ee:ff`；格式不对的整个打码。 */
     fun mask(mac: String?): String {
         val parts = mac?.split(':', '-') ?: return "(无)"
         if (parts.size != 6) return "**"
-        if (mac.equals(PLACEHOLDER, ignoreCase = true)) return PLACEHOLDER
         return parts[0] + ":**:**:**:" + parts[4] + ":" + parts[5]
     }
 }

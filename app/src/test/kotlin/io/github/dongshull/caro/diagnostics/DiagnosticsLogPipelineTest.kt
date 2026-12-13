@@ -24,6 +24,16 @@ class DiagnosticsLogPipelineTest {
     private val allProfiles = listOf(HiCarProjectionBackend.LOG_PROFILE, carPlayProfile, carLinkProfile)
 
     @Test
+    fun bluetoothProbeTimeoutIsInformational() {
+        val parsed = DiagnosticsLogPipeline.parseLine(
+            "11-30 09:00:01.001  1200  1201 I CarO-BtAddress: 蓝牙MAC探测：6 已授权 ADB dumpsys：超时，不计票",
+            allProfiles,
+        )
+        assertFalse(parsed.isAnomaly)
+        assertTrue(parsed.formatted(true).contains("超时，不计票"))
+    }
+
+    @Test
     fun channelTabsDynamicallyIncludeFutureProtocolsLikeCarLink() {
         val tabs = DiagnosticsLogPipeline.channelTabs(allProfiles)
         assertEquals(listOf("all", "app", "hicar", "carplay", "carlink"), tabs.map { it.id })

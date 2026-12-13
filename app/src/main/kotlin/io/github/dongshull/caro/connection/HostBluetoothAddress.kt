@@ -18,6 +18,8 @@ import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.Timer
 import java.util.TimerTask
 
@@ -157,37 +159,51 @@ internal object HostBluetoothAddress {
     }
 
     private fun readAuthorizedAdb(app: Context): Map<ShellQuery, Result<String>> {
-        val keys = LocalAdbRunner.loadExistingKeys(app) ?: return emptyMap()
+        val keys = LocalAdbRunner.loadExistingKeys(app)
+            ?: return skippedShell(BluetoothProbeSkip.NO_ADB_KEY)
+        val deadlineExpired = AtomicBoolean(false)
         val results = mutableMapOf<ShellQuery, Result<String>>()
         return Socket().use { socket ->
             val timer = Timer("CarO-BtAddressDeadline", true)
             try {
                 timer.schedule(object : TimerTask() {
-                    override fun run() { runCatching { socket.close() } }
+                    override fun run() {
+                        deadlineExpired.set(true)
+                        runCatching { socket.close() }
+                    }
                 }, 3_000)
                 socket.connect(InetSocketAddress(LocalAdbRunner.LOCALHOST, LocalAdbRunner.PORT), 500)
                 socket.soTimeout = 1_000
                 val client = AdbClient(socket.getInputStream().buffered(), socket.getOutputStream(), keys, LocalAdbRunner.KEY_COMMENT)
                 val access = client.connect(mayAsk = false)
                 if (access != AdbClient.Access.READY) {
-                    Log.i(TAG, "本机 ADB 授权状态：$access")
-                    return emptyMap()
+                    return when {
+                        deadlineExpired.get() -> failedShell(SocketTimeoutException())
+                        access == AdbClient.Access.NOT_APPROVED -> skippedShell(BluetoothProbeSkip.ADB_NOT_APPROVED)
+                        else -> skippedShell(BluetoothProbeSkip.ADB_UNSUPPORTED)
+                    }
                 }
                 for (query in ShellQuery.entries) {
                     val result = runCatching { client.shell(query.command(app.applicationInfo.sourceDir)) }
-                    results[query] = result
+                    results[query] = if (result.isFailure && deadlineExpired.get()) {
+                        Result.failure(SocketTimeoutException())
+                    } else result
                     // 超时后协议流可能不再对齐，保留先前已完成的结果。
                     if (result.isFailure) break
                 }
-                results
+                skippedShell(BluetoothProbeSkip.ADB_INTERRUPTED) + results
             } catch (e: IOException) {
-                Log.i(TAG, "本机 ADB 不可用（${e.javaClass.simpleName}）")
-                results
+                failedShell(if (deadlineExpired.get()) SocketTimeoutException() else e) + results
             } finally {
                 timer.cancel()
             }
         }
     }
+    private fun skippedShell(reason: BluetoothProbeSkip) = failedShell(BluetoothProbeSkipped(reason))
+
+    private fun failedShell(error: Exception): Map<ShellQuery, Result<String>> =
+        ShellQuery.entries.associateWith { Result.failure(error) }
+
 }
 
 /** 只接受明确属于本机的字段，避免误把已配对手机的地址当成本机地址。 */
