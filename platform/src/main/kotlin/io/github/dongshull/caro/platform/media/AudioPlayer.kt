@@ -795,8 +795,7 @@ class AudioPlayer(
         if (!playing || !pitchPreservingCatchUp) return
         val excess = queue.bufferedFrames - queue.target
         val raw = tuning.catchUpRateFor(usage, format.sampleRate, excess)
-        val limit = if (usage == AudioUsage.MEDIA) tuning.maxCatchUpRate else AudioTuning.MAX_CATCH_UP
-        val wanted = quantizeCatchUpRate(raw).coerceAtMost(limit)
+        val wanted = quantizeCatchUpRate(raw).coerceAtMost(tuning.maxCatchUpRate)
         if (wanted == catchUp) return
         val now = System.nanoTime()
         if (wanted > 1.0 && catchUp > 1.0 && now - lastCatchUpUpdateNanos < CATCH_UP_MIN_UPDATE_NANOS) return

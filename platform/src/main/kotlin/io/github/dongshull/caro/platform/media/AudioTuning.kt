@@ -112,16 +112,15 @@ class AudioTuning(
     /**
      * 按用途计算快放追赶倍率：
      * - 媒体音乐沿用 [catchUpRate]（温和追赶，保音质）；
-     * - 通话、语音、导航与提示音采用更紧容差（40ms）与更积极斜率（每 100ms +8%，上限仍 1.20x），快速压低对话积压延迟。
+     * - 通话、语音、导航与提示音采用更紧容差（40ms）与更积极斜率（每 100ms +8%，受 [maxCatchUpRate] 限制），快速压低对话积压延迟。
      */
     fun catchUpRateFor(usage: AudioUsage, sampleRate: Int, excessFrames: Long): Double {
-        if (usage == AudioUsage.CALL && maxCatchUpRate == 1.0) return 1.0
         if (usage == AudioUsage.MEDIA) return catchUpRate(sampleRate, excessFrames)
         val excessMillis = AudioTuning.millisFor(sampleRate, excessFrames.coerceAtLeast(0))
         val tolerance = catchUpToleranceFor(usage)
         val above = excessMillis - tolerance
         if (above <= 0) return 1.0
-        return minOf(MAX_CATCH_UP, 1.0 + above / 100.0 * VOICE_CALL_CATCH_UP_SLOPE)
+        return minOf(maxCatchUpRate, 1.0 + above / 100.0 * VOICE_CALL_CATCH_UP_SLOPE)
     }
 
     internal fun catchUpToleranceFor(usage: AudioUsage): Int =
