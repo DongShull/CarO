@@ -751,7 +751,11 @@ class ConnectionController(context: Context) {
             if (benchmarkChanged) Log.i(TAG, "[$attemptId] 解码基准更新当前投屏请求：$formatTarget，${targetBitrate / 1000} kbps")
             if (decision.reason.isNotEmpty()) Log.i(TAG, "[$attemptId] ${decision.reason}")
             current.post {
-                runCatching { current.session.requestVideoBitrate(targetBitrate, fpsCap, reduceResolution, formatTarget) }.getOrElse { emptyList() }
+                runCatching { current.session.requestVideoBitrate(targetBitrate, fpsCap, reduceResolution, formatTarget) }
+                    .getOrElse { error ->
+                        Log.w(TAG, "[${current.id}] 发送码率调整请求失败", error)
+                        emptyList()
+                    }
             }
         }
 
@@ -760,7 +764,11 @@ class ConnectionController(context: Context) {
             if (current.id != attemptId || current.tearingDown || current.finished) return
             Log.i(TAG, "[$attemptId] 解码器请求关键帧同步（$reason），向手机发送 HiSight 恢复提示")
             current.post { now ->
-                runCatching { current.session.requestVideoRecovery(now) }.getOrElse { emptyList() }
+                runCatching { current.session.requestVideoRecovery(now) }
+                    .getOrElse { error ->
+                        Log.w(TAG, "[${current.id}] 发送关键帧恢复请求失败", error)
+                        emptyList()
+                    }
             }
         }
 
