@@ -419,6 +419,14 @@ private const val MODEM_FALLBACK_MILLIS = 12_000L
     }
 
     /** 投屏会话结束或停止时调用；延迟 20 秒自动重连恢复已断开的原车蓝牙音乐与通话链路。 */
+    /** 用户关闭蓝牙隔离时立即取消本次会话的隔离并安排恢复。 */
+    fun stopForDisabledSetting(context: Context) {
+        val app = context.applicationContext
+        synchronized(lock) {
+            if (activeOwner != null) endSessionLocked(app, activeLog)
+        }
+    }
+
     fun stop(context: Context, owner: Any, log: (String) -> Unit = {}) {
         val app = context.applicationContext
         synchronized(lock) {

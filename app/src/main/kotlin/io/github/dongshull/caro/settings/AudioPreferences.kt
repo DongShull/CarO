@@ -40,7 +40,12 @@ class AudioPreferences(context: Context) {
         } else {
             io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(appContext)
         }
-        set(value) = prefs.edit { putBoolean(KEY_DROP_CAR_BT_MUSIC, value) }
+        set(value) {
+            prefs.edit { putBoolean(KEY_DROP_CAR_BT_MUSIC, value) }
+            if (!value) {
+                io.github.dongshull.caro.platform.bluetooth.CarBluetoothMusicDrop.stopForDisabledSetting(appContext)
+            }
+        }
 
     /**
      * 方案 A：在「投屏期间暂停车机蓝牙」开启且车机麦克风已授权时，同步断开目标手机的 HFP 蓝牙通话链路（profile 16），
