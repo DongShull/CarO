@@ -162,6 +162,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         }
 
         /** 正在申请（或拿着）的焦点类型。 */
+        var gainBeforeUpgrade: Gain? = null
         var gain: Gain? = null
     }
 
@@ -264,7 +265,15 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     fun requestResult(usage: AudioUsage, result: Result, nowMillis: Long): List<Command> {
         val slot = slot(usage)
         val out = ArrayList<Command>(2)
+        val previousGain = slot.gainBeforeUpgrade
+        slot.gainBeforeUpgrade = null
         if (slot.state != State.HELD) return out
+        if (result == Result.FAILED && previousGain != null) {
+            expectSelfChanges(slot, slot.gain, -1, nowMillis)
+            slot.gain = previousGain
+            update(nowMillis, out)
+            return out
+        }
         when (result) {
             Result.GRANTED -> {
                 slot.clearRetry()
@@ -425,6 +434,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     private fun slot(usage: AudioUsage): Slot = slots.getValue(usage)
 
     private fun request(slot: Slot, gain: Gain, nowMillis: Long, out: MutableList<Command>) {
+        slot.gainBeforeUpgrade = slot.gain.takeIf { slot.state == State.HELD }
         expectSelfChanges(slot, gain, +1, nowMillis)
         slot.state = State.HELD
         slot.gain = gain

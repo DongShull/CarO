@@ -15,7 +15,7 @@ import java.util.EnumMap
  * 按 [AudioFocusPolicy] 的决定向系统申请、放弃音频焦点，把系统的焦点变化交回给它。
  *
  * - 线程：所有方法任意线程调用、不阻塞；决策和安卓调用都在自己的线程上串行做，[Listener] 也在那个线程上回调。
- * - 安卓 8.0 起每个用途一份 `AudioFocusRequest`（带音轨同样的 AudioAttributes；媒体允许「稍后给」，
+ * - 安卓 8.0 起每个用途保留当前获准的 `AudioFocusRequest`（带音轨同样的 AudioAttributes；媒体允许「稍后给」，
  *   压低交给系统做）；更低的版本用老接口按流类型申请，压低由我们自己做。
  * - [close] 放掉全部焦点、停线程；之后的调用都不再生效。
  */
@@ -153,18 +153,27 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
         }
         val code = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val callback = newListener(usage)
                 val request = AudioFocusRequest.Builder(androidGain)
                     .setAudioAttributes(usage.attributes())
                     .setAcceptsDelayedFocusGain(usage == AudioUsage.MEDIA)
                     .setWillPauseWhenDucked(false)
                     // 在系统默认回调线程接收，再转入焦点线程，避免排队时间影响回调时间戳。
-                    .setOnAudioFocusChangeListener(listenerFor(usage))
+                    .setOnAudioFocusChangeListener(callback)
                     .build()
-                requests[usage] = request
-                manager.requestAudioFocus(request)
+                val result = manager.requestAudioFocus(request)
+                if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED ||
+                    result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
+                ) {
+                    listeners[usage] = callback
+                    (requests.put(usage, request) as? AudioFocusRequest)?.let {
+                        abandonRequest(manager, usage, it)
+                    }
+                }
+                result
             } else {
                 @Suppress("DEPRECATION")
-                manager.requestAudioFocus(listenerFor(usage), streamOf(usage), androidGain)
+                manager.requestAudioFocus(listeners.getOrPut(usage) { newListener(usage) }, streamOf(usage), androidGain)
             }
         } catch (e: RuntimeException) {
             notifyListener { onLog("音频焦点：申请${usage.label}出错（${e.javaClass.simpleName}：${e.message}），按被拒绝处理") }
@@ -179,28 +188,40 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
 
     private fun abandon(usage: AudioUsage) {
         val manager = audioManager ?: return
+        val callback = listeners.remove(usage)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                (requests.remove(usage) as? AudioFocusRequest)?.let { manager.abandonAudioFocusRequest(it) }
+                (requests.remove(usage) as? AudioFocusRequest)?.let { abandonRequest(manager, usage, it) }
             } else {
                 @Suppress("DEPRECATION")
-                listeners[usage]?.let { manager.abandonAudioFocus(it) }
+                callback?.let { manager.abandonAudioFocus(it) }
             }
         } catch (e: RuntimeException) {
             notifyListener { onLog("音频焦点：放弃${usage.label}出错（${e.javaClass.simpleName}：${e.message}）") }
         }
     }
 
-    /** 每个用途一个回调对象：系统按它区分是谁的焦点。回调转到自己的线程上交给决策。 */
-    private fun listenerFor(usage: AudioUsage): AudioManager.OnAudioFocusChangeListener = listeners.getOrPut(usage) {
-        AudioManager.OnAudioFocusChangeListener { change ->
+    @android.annotation.TargetApi(Build.VERSION_CODES.O)
+    private fun abandonRequest(manager: AudioManager, usage: AudioUsage, request: AudioFocusRequest) {
+        try {
+            manager.abandonAudioFocusRequest(request)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "放弃旧的 ${usage.label} 焦点请求失败", e)
+        }
+    }
+
+    private fun newListener(usage: AudioUsage): AudioManager.OnAudioFocusChangeListener {
+        lateinit var callback: AudioManager.OnAudioFocusChangeListener
+        callback = AudioManager.OnAudioFocusChangeListener { change ->
             val callbackMillis = now()
             handler.post {
+                if (listeners[usage] !== callback) return@post
                 val mapped = changeOf(change)
                 notifyListener { onLog("音频焦点：系统通知${usage.label} ${describe(change)}") }
                 if (mapped != null) step { policy.focusChanged(usage, mapped, now(), callbackMillis) }
             }
         }
+        return callback
     }
 
     private fun now(): Long = SystemClock.elapsedRealtime()
