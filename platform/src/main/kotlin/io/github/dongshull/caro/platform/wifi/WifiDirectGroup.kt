@@ -233,16 +233,10 @@ class WifiDirectGroupOwner(
     /** 安卓 10 起：按配置建组（指定组名、口令和频率；[frequency] 为 null 时交给系统定）。 */
     @TargetApi(Build.VERSION_CODES.Q)
     private fun attemptConfigured(m: WifiP2pManager, ch: WifiP2pManager.Channel, i: Int, frequency: Int?) {
-        val listener = object : WifiP2pManager.ActionListener {
-            override fun onSuccess() = onCreateAccepted()
-
-            override fun onFailure(reason: Int) = onCreateRejected(reason)
-        }
         try {
-            if (frequency == null) {
-                m.createGroup(ch, listener)
-            } else {
-                m.createGroup(ch, config(frequency), listener)
+            createWithDeadline { listener ->
+                if (frequency == null) m.createGroup(ch, listener)
+                else m.createGroup(ch, config(frequency), listener)
             }
         } catch (e: SecurityException) {
             fail("没有建直连组的权限（安卓 12 及以下要精确位置，13 起要附近的 WiFi 设备）：${describe(e)}")
@@ -303,19 +297,43 @@ class WifiDirectGroupOwner(
 
     private fun createLegacy(m: WifiP2pManager, ch: WifiP2pManager.Channel) {
         try {
-            m.createGroup(
-                ch,
-                object : WifiP2pManager.ActionListener {
-                    override fun onSuccess() = onCreateAccepted()
-
-                    override fun onFailure(reason: Int) = onCreateRejected(reason)
-                },
-            )
+            createWithDeadline { listener -> m.createGroup(ch, listener) }
         } catch (e: SecurityException) {
             fail("没有建直连组的权限：${describe(e)}")
         } catch (e: RuntimeException) {
             log("按 ${label(requested)} 建组出错（${describe(e)}），换下一个")
             next()
+        }
+    }
+
+    private fun createWithDeadline(create: (WifiP2pManager.ActionListener) -> Unit) {
+        var waiting = true
+        val timeout = Runnable {
+            if (!waiting || stopped) return@Runnable
+            waiting = false
+            groupMayExist = true
+            fail("系统未在 ${GROUP_CALLBACK_MS / 1000} 秒内确认建组，已取消等待并尝试拆组")
+        }
+        handler.postDelayed(timeout, GROUP_CALLBACK_MS)
+        fun complete(action: () -> Unit) {
+            if (!waiting || stopped) return
+            waiting = false
+            handler.removeCallbacks(timeout)
+            action()
+        }
+        try {
+            create(object : WifiP2pManager.ActionListener {
+                override fun onSuccess() = complete(::onCreateAccepted)
+                override fun onFailure(reason: Int) = complete { onCreateRejected(reason) }
+            })
+        } catch (e: RuntimeException) {
+            waiting = false
+            handler.removeCallbacks(timeout)
+            throw e
+        } catch (e: NoSuchMethodError) {
+            waiting = false
+            handler.removeCallbacks(timeout)
+            throw e
         }
     }
 
@@ -474,7 +492,12 @@ class WifiDirectGroupOwner(
         val afterRemove = Runnable {
             if (removed) return@Runnable
             removed = true
-            if (pinned) unpin(m, ch) { handler.post(finish) } else finish.run()
+            if (pinned) {
+                handler.postDelayed(finish, UNPIN_WAIT_MS)
+                unpin(m, ch) { handler.post(finish) }
+            } else {
+                finish.run()
+            }
         }
         if (!removeActiveGroup) {
             if (pinned) {
@@ -486,7 +509,10 @@ class WifiDirectGroupOwner(
             return
         }
         log("拆掉直连组")
-        handler.postDelayed(finish, if (pinned) UNPIN_WAIT_MS else REMOVE_WAIT_MS)
+        handler.postDelayed({
+            if (!removed) log("收尾拆组超时，继续释放直连资源")
+            afterRemove.run()
+        }, REMOVE_WAIT_MS)
         try {
             m.removeGroup(
                 ch,
@@ -564,9 +590,23 @@ class WifiDirectGroupOwner(
     private fun groupInfo(then: (WifiP2pGroup?) -> Unit) {
         val m = manager ?: return then(null)
         val ch = channel ?: return then(null)
+        var waiting = true
+        val timeout = Runnable {
+            if (!waiting || stopped) return@Runnable
+            waiting = false
+            if (stage == Stage.READY) {
+                log("系统查询直连组超时，改用网卡地址确认")
+                then(null)
+            } else {
+                fail("系统未在 ${GROUP_CALLBACK_MS / 1000} 秒内返回直连组信息")
+            }
+        }
+        handler.postDelayed(timeout, GROUP_CALLBACK_MS)
         try {
             m.requestGroupInfo(ch) { group ->
-                if (stopped || stage == Stage.ENDED) return@requestGroupInfo
+                if (!waiting || stopped || stage == Stage.ENDED) return@requestGroupInfo
+                waiting = false
+                handler.removeCallbacks(timeout)
                 if (group != null) groupMayExist = true
                 then(group)
             }
@@ -580,20 +620,38 @@ class WifiDirectGroupOwner(
     private fun removeGroup(then: () -> Unit) {
         val m = manager ?: return then()
         val ch = channel ?: return then()
+        var waiting = true
+        val timeout = Runnable {
+            if (!waiting || stopped) return@Runnable
+            waiting = false
+            fail("系统未在 ${REMOVE_WAIT_MS} 毫秒内确认拆除直连组")
+        }
+        handler.postDelayed(timeout, REMOVE_WAIT_MS)
+        fun complete() {
+            waiting = false
+            handler.removeCallbacks(timeout)
+            then()
+        }
         try {
             m.removeGroup(
                 ch,
                 object : WifiP2pManager.ActionListener {
                     override fun onSuccess() {
+                        if (!waiting || stopped) return
                         groupMayExist = false
-                        then()
+                        complete()
                     }
 
-                    override fun onFailure(reason: Int) = then()
+                    override fun onFailure(reason: Int) {
+                        if (!waiting || stopped) return
+                        log("系统拒绝拆除直连组（${reasonText(reason)}）")
+                        complete()
+                    }
                 },
             )
         } catch (e: RuntimeException) {
-            then()
+            log("拆除直连组出错（${describe(e)}）")
+            complete()
         }
     }
 
@@ -696,6 +754,8 @@ class WifiDirectGroupOwner(
         const val CLEAR_WAIT_MS = 3_000L
 
         /** 申请建组后等组建好（有网卡、地址、频率）的上限。 */
+        const val GROUP_CALLBACK_MS = 3_000L
+
         const val GROUP_WAIT_MS = 5_000L
 
         const val POLL_MS = 200L
