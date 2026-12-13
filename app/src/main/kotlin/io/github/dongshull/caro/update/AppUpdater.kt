@@ -97,6 +97,7 @@ internal object AppUpdater {
     private const val MAX_REDIRECTS = 6
     private const val PROGRESS_INTERVAL_MS = 120L
     private const val MAX_META_BYTES = 512 * 1024
+    private const val RECHECK_INTERVAL_MS = 30 * 60_000L
     private const val CHECK_BACKOFF_INITIAL_MS = 5_000L
     private const val CHECK_BACKOFF_MAX_MS = 5 * 60_000L
     internal const val MAX_APK_DOWNLOAD_BYTES = 300L * 1024L * 1024L
@@ -151,6 +152,7 @@ internal object AppUpdater {
 
     @Volatile
     private var nextCheckAtMs = 0L
+    private var lastSuccessfulCheckMs: Long? = null
 
     private val channelLoaded = AtomicBoolean(false)
     private val checkGeneration = java.util.concurrent.atomic.AtomicInteger()
@@ -164,8 +166,14 @@ internal object AppUpdater {
     @Synchronized
     fun checkIfNeeded() {
         if (!BuildConfig.INCLUDE_UPDATER) return
-        if (mutableState.value !is UpdateState.Idle) return
-        checkNow()
+        when (mutableState.value) {
+            UpdateState.Idle, is UpdateState.UpToDate, is UpdateState.Available -> Unit
+            is UpdateState.Failed -> if ((mutableState.value as UpdateState.Failed).release != null) return
+            else -> return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (lastSuccessfulCheckMs?.let { now - it < RECHECK_INTERVAL_MS } == true && nextCheckAtMs == 0L) return
+        checkNowInternal(manual = false)
     }
 
     /** 主动检查 Gitee 渠道的最新版本；手动点击立即执行，不再被退避期静默拖延。 */
@@ -208,6 +216,7 @@ internal object AppUpdater {
                 } else {
                     checkBackoffMs = 0L
                     nextCheckAtMs = 0L
+                    lastSuccessfulCheckMs = SystemClock.elapsedRealtime()
                 }
             }
         }, "CarO-UpdateCheck").apply {
