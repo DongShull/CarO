@@ -58,9 +58,8 @@ internal object DiagnosticsExport {
             } else {
                 saveToAppFolder(app, name, now, redact)
             }
-        } catch (e: IOException) {
-            Result.Failed(describe(e))
-        } catch (e: RuntimeException) {
+        } catch (e: Exception) {
+            android.util.Log.w("CarO-Diag", "导出诊断日志失败", e)
             Result.Failed(describe(e))
         }
     }
@@ -93,6 +92,7 @@ internal object DiagnosticsExport {
             if (resolver.update(uri, values, null, null) != 1) throw IOException("系统未发布诊断日志")
         } catch (e: Exception) {
             runCatching { resolver.delete(uri, null, null) }
+                .onFailure { android.util.Log.w("CarO-Diag", "清理未发布诊断日志失败", it) }
             throw e
         }
         return Result.Saved("下载/${DiagnosticsReport.FOLDER}/$name")
@@ -103,8 +103,14 @@ internal object DiagnosticsExport {
         val dir = File(base, DiagnosticsReport.FOLDER)
         if (!dir.isDirectory && !dir.mkdirs()) return Result.Failed("建不了文件夹 ${dir.absolutePath}")
         val file = File(dir, name)
-        FileOutputStream(file).use { if (content == null) writeReport(app, it, facts(app, now, redact), redact) else it.write(content) }
-        return Result.Saved(file.absolutePath)
+        val pending = File.createTempFile("caro-diag-", ".pending", dir)
+        try {
+            FileOutputStream(pending).use { if (content == null) writeReport(app, it, facts(app, now, redact), redact) else it.write(content) }
+            if (!pending.renameTo(file)) throw IOException("无法发布诊断日志")
+            return Result.Saved(file.absolutePath)
+        } finally {
+            pending.delete()
+        }
     }
 
     private fun resolveLogProfiles(app: Context): Pair<List<ProjectionLogProfile>, ((String, String, String) -> String?)?> {
