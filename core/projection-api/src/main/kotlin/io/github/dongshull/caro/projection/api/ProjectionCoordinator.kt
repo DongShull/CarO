@@ -36,49 +36,65 @@ class ProjectionCoordinator {
      */
     fun register(backend: ProjectionBackend) {
         val id = backend.protocol.id
-        val stateListener: (ProjectionBackendState) -> Unit = { notifyHostListeners() }
+        val stateListener: (ProjectionBackendState) -> Unit = {
+            val registered = synchronized(lock) { backends[id] === backend }
+            if (registered) notifyHostListeners()
+        }
         synchronized(lock) {
             require(id !in backends) { "投屏协议已注册：$id" }
             val currentTransition = transitioning
             if (currentTransition != null) {
                 throw IllegalStateException("投屏协议正在切换或停止（${currentTransition.id}），不能注册：$id")
             }
-            if (isBackendActive(backend)) {
-                val active = backends.values.firstOrNull { isBackendActive(it) }
-                if (active != null) {
-                    throw IllegalStateException("已有活动中的投屏协议 ${active.protocol.id}，不能注册已活动的协议：$id")
-                }
-            }
-            backends[id] = backend
-            backendListeners[id] = stateListener
+            transitioning = backend.protocol
         }
         try {
-            backend.addStateListener(stateListener)
-        } catch (t: Throwable) {
-            synchronized(lock) {
-                if (backends[id] === backend) {
-                    backends.remove(id)
-                    backendListeners.remove(id)
+            try {
+                backend.addStateListener(stateListener)
+                synchronized(lock) {
+                    if (backend.state.isActive) {
+                        val active = backends.values.firstOrNull { it.state.isActive }
+                        check(active == null) {
+                            "已有活动中的投屏协议 ${active?.protocol?.id}，不能注册已活动的协议：$id"
+                        }
+                    }
+                    backends[id] = backend
+                    backendListeners[id] = stateListener
                 }
+            } catch (t: Throwable) {
+                try {
+                    backend.removeStateListener(stateListener)
+                } catch (cleanup: Throwable) {
+                    if (cleanup !== t) t.addSuppressed(cleanup)
+                }
+                throw t
             }
-            throw t
+        } finally {
+            synchronized(lock) { transitioning = null }
         }
         notifyHostListeners()
     }
 
-    /** 注销并停止某个协议后端（用于运行时卸载或测试切割）。有切换或停止操作在进行时返回 false。 */
+    /** 注销并停止后端。切换进行中或后端仍在异步停止时返回 false，保留登记以便之后重试。 */
     fun unregister(protocolId: String): Boolean {
-        val removed: ProjectionBackend
+        val backend: ProjectionBackend
         val stateListener: ((ProjectionBackendState) -> Unit)?
         synchronized(lock) {
             if (transitioning != null) return false
-            removed = backends.remove(protocolId) ?: return false
-            transitioning = removed.protocol
-            stateListener = backendListeners.remove(protocolId)
+            backend = backends[protocolId] ?: return false
+            transitioning = backend.protocol
+            stateListener = backendListeners[protocolId]
         }
         try {
-            if (stateListener != null) removed.removeStateListener(stateListener)
-            if (removed.state.isActive) removed.stop()
+            if (backend.state.isActive) {
+                backend.stop()
+                if (backend.state.isActive) return false
+            }
+            if (stateListener != null) backend.removeStateListener(stateListener)
+            synchronized(lock) {
+                backends.remove(protocolId)
+                backendListeners.remove(protocolId)
+            }
         } finally {
             synchronized(lock) { transitioning = null }
         }
@@ -120,7 +136,7 @@ class ProjectionCoordinator {
      * 激活指定协议，并协调其他协议互斥让出：
      * - 其他协议若正在连接或投屏且 [forceSwitch] 为 false，返回 [ActivateResult.Busy] 不打断；
      * - 其他协议处于等待/准备/连接中（或 [forceSwitch] 为 true），先调用其让出/停止方法，再在目标未活动时启动目标协议；
-     * - 即使目标协议已处于活动态，也会先处理其他并存的活动协议以恢复互斥。
+     * - 即使目标已活动，也会处理其他活动协议。后端需要异步让出时返回 Busy，可在状态变更后重试。
      */
     fun activate(protocolId: String, forceSwitch: Boolean = false): ActivateResult {
         val target: ProjectionBackend
@@ -147,7 +163,12 @@ class ProjectionCoordinator {
             for (other in toStop) {
                 if (forceSwitch) other.stop() else other.yieldToOtherProtocol()
             }
-            if (needStart) target.start()
+            val remaining = synchronized(lock) {
+                backends.values.firstOrNull { it !== target && it.state.isActive }
+            }
+            if (remaining != null) return ActivateResult.Busy(remaining.protocol)
+            if (!target.enabled) return ActivateResult.Disabled(target.protocol)
+            if (!target.state.isActive) target.start()
             return ActivateResult.Started
         } finally {
             synchronized(lock) { transitioning = null }
@@ -177,9 +198,6 @@ class ProjectionCoordinator {
         if (firstError != null) throw firstError
         return true
     }
-
-    private fun isBackendActive(backend: ProjectionBackend): Boolean =
-        runCatching { backend.state.isActive }.getOrDefault(false)
 
     fun addListener(listener: () -> Unit) {
         synchronized(lock) { hostListeners += listener }
