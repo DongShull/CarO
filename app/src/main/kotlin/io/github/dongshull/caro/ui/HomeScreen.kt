@@ -66,7 +66,6 @@ internal class HomeActions(
 private val WIDE_CARD_MIN = 640.dp
 private val DUAL_PANE_MIN = 780.dp
 private val TOP_BADGE_MIN = 560.dp
-private val NARROW_TOPBAR_MAX = 520.dp
 
 /**
  * 首页：横竖屏统一的旗舰极简新能源车机座舱布局（主舞台见 [HomeCockpitCards.kt]，快捷控制坞见 [HomeControlDock.kt]）。
@@ -133,7 +132,6 @@ internal fun HomeScreen(
         val side = if (maxWidth >= Dimens.WIDE_PAGE_MIN) Dimens.PageSide else Dimens.PageSideNarrow
         val contentWidth = maxWidth - side * 2
         val wide = contentWidth >= WIDE_CARD_MIN
-        val narrowBar = contentWidth < NARROW_TOPBAR_MAX
         val fill = maxHeight >= 420.dp && wide
         // 无论是否正在显示二维码或配对码，横屏宽屏始终保留左右双栏，让二维码与配对码自然呈现在左侧「连接手机」卡片内，不再跳变割裂。
         val dualPane = fill && contentWidth >= DUAL_PANE_MIN
@@ -196,13 +194,13 @@ internal fun HomeScreen(
                             bootOn = bootOn,
                             onToggleBoot = onToggleBoot,
                             isSessionActive = isSessionActive,
-                            onOpenSettings = onOpenSettings,
                             fillHeight = true,
-                            narrowStrip = false,
                             modifier = Modifier
                                 .weight(0.94f)
                                 .fillMaxHeight(),
-                        )
+                        ) {
+                            HardwareInfoCard(wiredState, wireless, activeExt)
+                        }
                     }
                 } else {
                     Column(
@@ -235,11 +233,11 @@ internal fun HomeScreen(
                             bootOn = bootOn,
                             onToggleBoot = onToggleBoot,
                             isSessionActive = isSessionActive,
-                            onOpenSettings = onOpenSettings,
                             fillHeight = false,
-                            narrowStrip = narrowBar,
                             modifier = Modifier.fillMaxWidth(),
-                        )
+                        ) {
+                            HardwareInfoCard(wiredState, wireless, activeExt)
+                        }
                     }
                 }
             }

@@ -74,6 +74,8 @@ class VideoStats(
     /** 本窗口手机时间戳间隔的最小、最大值（毫秒），没有为 -1。 */
     val minPhoneIntervalMs: Float = -1f,
     val maxPhoneIntervalMs: Float = -1f,
+    /** 统计窗口内收到的压缩视频载荷码率（bit/s）。 */
+    val inputBitrateBps: Long = 0,
 ) {
     /** 两行：第一行是解码与上屏，第二行是上屏节拍和到达抖动。 */
     override fun toString(): String = String.format(
@@ -136,6 +138,7 @@ internal class VideoStatsCounter {
     private var replayed = 0
 
     private var totalInput = 0L
+    private var inputBytes = 0L
     private var totalDecoded = 0L
     private var totalDropped = 0L
     private var pending = 0
@@ -179,7 +182,8 @@ internal class VideoStatsCounter {
     }
 
     @Synchronized
-    fun onInput() {
+    fun onInput(bytes: Int = 0) {
+        inputBytes += bytes
         input++
         totalInput++
     }
@@ -303,6 +307,7 @@ internal class VideoStatsCounter {
         val stats = VideoStats(
             windowMs = windowMs,
             inputFps = input * perSecond,
+            inputBitrateBps = inputBytes * 8_000 / windowMs,
             decodedFps = decoded * perSecond,
             renderedFps = if (renderReported) rendered * perSecond else -1f,
             dropped = dropped,
@@ -334,6 +339,7 @@ internal class VideoStatsCounter {
         )
         windowStartMs = nowMs
         input = 0
+        inputBytes = 0
         decoded = 0
         rendered = 0
         dropped = 0

@@ -439,7 +439,7 @@ class VideoDecoder @JvmOverloads constructor(
         require(offset >= 0 && length >= 0 && offset + length <= data.size) { "范围非法" }
         if (closed) return false
         lastArrivalMs = now()
-        stats.onInput()
+        stats.onInput(length)
         scan.scan(data, offset, length)
         if (scan.sliceCount > 0) stats.onArrival(System.nanoTime(), streamPtsUs)
         return try {

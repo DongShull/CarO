@@ -15,12 +15,10 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -47,14 +43,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.dongshull.caro.BuildConfig
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.AudioPreferences
-import io.github.dongshull.caro.update.AppUpdater
-import io.github.dongshull.caro.update.UpdateState
 
 /**
  * 座舱通用快捷控制坞（HiCar 与 CarPlay 完全共用同一套固定卡片，切换协议时零跳变、不重排）：
@@ -68,10 +61,9 @@ internal fun CockpitControlDock(
     bootOn: Boolean,
     onToggleBoot: () -> Unit,
     isSessionActive: Boolean,
-    onOpenSettings: () -> Unit,
     fillHeight: Boolean,
-    narrowStrip: Boolean,
     modifier: Modifier = Modifier,
+    hostInfo: @Composable () -> Unit,
 ) {
     val compact = LocalCompact.current
     val context = LocalContext.current
@@ -202,12 +194,7 @@ internal fun CockpitControlDock(
             }
         }
 
-        // 底部精简「更多设置」与版本号入口条
-        MoreSettingsStrip(
-            scalePercent = scalePercent,
-            showHint = !narrowStrip,
-            onClick = onOpenSettings,
-        )
+        hostInfo()
     }
 }
 
@@ -354,108 +341,5 @@ private fun TierBars(level: Int, total: Int) {
                     .background(if (i <= level) Palette.Accent else Palette.Muted.copy(alpha = 0.28f)),
             )
         }
-    }
-}
-
-@Composable
-private fun MoreSettingsStrip(scalePercent: Int, showHint: Boolean, onClick: () -> Unit) {
-    val compact = LocalCompact.current
-    val updateState by AppUpdater.state.collectAsState()
-    val hasUpdate = BuildConfig.INCLUDE_UPDATER && (
-        updateState is UpdateState.Available ||
-            updateState is UpdateState.Downloading ||
-            updateState is UpdateState.ReadyToInstall
-        )
-    val shape = RoundedCornerShape(Dimens.SubCardRadius)
-    val interactionSource = remember { MutableInteractionSource() }
-    val hint = if (scalePercent != 100) {
-        stringResource(R.string.home_chip_scale, scalePercent) + " · " + stringResource(R.string.home_dock_more_hint)
-    } else {
-        stringResource(R.string.home_dock_more_hint)
-    }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .pressScale(interactionSource, pressedScale = 0.985f)
-            .clip(shape)
-            .background(Palette.Card)
-            .topEdgeSheen(Dimens.SubCardRadius)
-            .border(1.dp, Palette.CardBorder, shape)
-            .dpadFocusRing(shape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = LocalIndication.current,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = 16.dp, vertical = if (compact) 10.dp else 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(Glyphs.Gear, contentDescription = null, tint = Palette.Muted, modifier = Modifier.size(16.dp))
-        Text(
-            stringResource(R.string.home_dock_more_settings),
-            style = UiType.action(compact).copy(fontWeight = FontWeight.Medium),
-            color = Palette.Text,
-            maxLines = 1,
-            modifier = if (showHint) Modifier else Modifier.weight(1f),
-        )
-        if (showHint) {
-            Text(
-                hint,
-                style = UiType.footer(compact),
-                color = Palette.Muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (hasUpdate) {
-                Box(
-                    Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(Palette.UpdateDot),
-                )
-            }
-            Box(contentAlignment = Alignment.CenterEnd) {
-                Text(
-                    stringResource(R.string.home_version, BuildConfig.VERSION_NAME),
-                    style = UiType.footer(compact).copy(
-                        fontWeight = if (hasUpdate) FontWeight.Medium else FontWeight.Normal,
-                    ),
-                    color = if (hasUpdate) Palette.Text else Palette.Muted,
-                    maxLines = 1,
-                    modifier = Modifier.padding(
-                        top = if (hasUpdate) 6.dp else 0.dp,
-                        end = if (hasUpdate) 38.dp else 0.dp,
-                    ),
-                )
-                if (hasUpdate) {
-                    val badgeText = when (updateState) {
-                        is UpdateState.ReadyToInstall -> stringResource(R.string.update_badge_ready)
-                        is UpdateState.Downloading -> stringResource(R.string.update_badge_downloading_indet)
-                        else -> stringResource(R.string.update_badge_available)
-                    }
-                    Text(
-                        text = badgeText,
-                        style = UiType.footer(true).copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(y = (-2).dp)
-                            .clip(CircleShape)
-                            .background(Palette.UpdateDot)
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
-                    )
-                }
-            }
-        }
-        Icon(Glyphs.Chevron, contentDescription = null, tint = Palette.Muted, modifier = Modifier.size(16.dp))
     }
 }

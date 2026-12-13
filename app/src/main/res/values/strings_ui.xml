@@ -226,4 +226,21 @@
     <string name="settings_version_channel_beta">Beta 共存渠道</string>
     <string name="settings_version_channel_preview">预发布渠道</string>
     <string name="settings_version_channel_stable">正式渠道</string>
+    <string name="host_info_title">宿主机信息</string>
+    <string name="host_info_model">型号</string>
+    <string name="host_info_system">系统</string>
+    <string name="host_info_cpu">CPU</string>
+    <string name="host_info_memory">内存（可用/总量）</string>
+    <string name="host_info_storage">存储（可用/总量）</string>
+    <string name="host_info_screen">屏幕</string>
+    <string name="host_info_video">投屏分辨率</string>
+    <string name="host_info_fps">投屏输入帧率</string>
+    <string name="host_info_bitrate">投屏输入码率</string>
+    <string name="host_info_wifi">5 GHz / 频率</string>
+    <string name="host_info_ip">本机 IP</string>
+    <string name="host_info_wifi_mac">Wi-Fi MAC</string>
+    <string name="host_info_bluetooth">蓝牙</string>
+    <string name="host_info_bt_mac">蓝牙地址</string>
+    <string name="host_info_5g_yes">支持 5 GHz</string>
+    <string name="host_info_5g_no">不支持 5 GHz</string>
 </resources>

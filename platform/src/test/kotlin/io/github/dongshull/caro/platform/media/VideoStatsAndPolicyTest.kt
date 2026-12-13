@@ -11,7 +11,7 @@ class VideoStatsAndPolicyTest {
     fun statsWindowComputesRatesAndResets() {
         val counter = VideoStatsCounter()
         counter.start(10_000)
-        repeat(60) { counter.onInput() }
+        repeat(60) { counter.onInput(bytes = 1_000) }
         repeat(58) { counter.onQueued(nowMs = 10_000L + it * 17) }
         repeat(2) { counter.onDropped() }
         // 出帧 55 帧，延迟 10～20 毫秒；还有 3 帧在解码器里。
@@ -21,6 +21,7 @@ class VideoStatsAndPolicyTest {
         val first = counter.snapshot(11_000, 1920, 1080, "c2.test.avc.decoder", waitingForKeyFrame = false)
         assertEquals(1000, first.windowMs)
         assertEquals(60f, first.inputFps)
+        assertEquals(480_000L, first.inputBitrateBps)
         assertEquals(55f, first.decodedFps)
         assertEquals(50f, first.renderedFps)
         assertEquals(2, first.dropped)
@@ -30,9 +31,10 @@ class VideoStatsAndPolicyTest {
         assertEquals(1920, first.width)
 
         // 第二个窗口 2 秒、只有输入：帧率按实际时长折算，累计值保留。
-        repeat(30) { counter.onInput() }
+        repeat(30) { counter.onInput(bytes = 2_000) }
         val second = counter.snapshot(13_000, 1920, 1080, null, waitingForKeyFrame = true)
         assertEquals(15f, second.inputFps)
+        assertEquals(240_000L, second.inputBitrateBps)
         assertEquals(0f, second.decodedFps)
         assertEquals(0f, second.renderedFps, "系统回报过上屏，这个窗口没上屏就是 0")
         assertEquals(-1f, second.avgDecodeLatencyMs)
