@@ -143,4 +143,15 @@
     <string name="notification_waiting_text">用数据线把华为手机插到车机上</string>
     <string name="notification_replug_text">请拔掉数据线，等 5 秒以上再插回</string>
     <string name="notification_stopping_text">正在断开连接</string>
+    <string name="settings_pairings">删除已配对手机</string>
+    <string name="settings_pairings_clear_all">删除全部 HiCar 配对记录</string>
+    <string name="settings_pairings_delete_one">删除这台手机的 HiCar 配对记录</string>
+    <string name="settings_pairings_confirm">删除后，这些手机需要重新扫码或输入连接码。确定删除吗？</string>
+    <string name="settings_pairings_delete">删除</string>
+    <string name="settings_pairings_deleted">配对记录已删除，下次请重新扫码或输入连接码</string>
+    <string name="settings_pairings_empty">暂无 HiCar 配对记录</string>
+    <string name="settings_pairings_phone">手机 %1$d（配对标识尾号 %2$s）</string>
+    <string name="settings_pairings_close">关闭</string>
+    <string name="settings_pairings_read_failed">无法读取 HiCar 配对记录</string>
+    <string name="settings_pairings_delete_failed">无法删除 HiCar 配对记录，请重试</string>
 </resources>

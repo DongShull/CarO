@@ -108,7 +108,7 @@ class ConnectionController(context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val usbManager = app.getSystemService(Context.USB_SERVICE) as? UsbManager
     /** 信任库目录：不参与备份的应用私有目录。第一次取会建目录，所以留到调度线程上用到时再取。 */
-    private val trustDir by lazy { File(app.noBackupFilesDir, TRUST_DIR) }
+    private val trustDir by lazy { File(app.noBackupFilesDir, FileTrustStore.DIRECTORY_NAME) }
 
     private val mutableState = MutableStateFlow(ConnectionUiState())
 
@@ -1046,7 +1046,6 @@ class ConnectionController(context: Context) {
             InetAddress.getByAddress(CAR_IP.split('.').map { it.toInt().toByte() }.toByteArray()) as Inet4Address
 
         private const val VPN_SESSION_NAME = "CarO"
-        private const val TRUST_DIR = "trust"
 
         /** 执行器收尾后再等这么久才停有线链路，让 TEARDOWN 等最后几个包经 USB 发出去。 */
         private const val LINK_DRAIN_MS = 200L

@@ -424,6 +424,7 @@ private fun CategoryContent(
 ) {
     when (category) {
         SettingsCategory.CONNECTION -> SettingsGroup(stringResource(R.string.settings_group_connection)) {
+            PairingRecordsSetting()
             HeadUnitAuthCheckSettingRow()
             WiredOnlySetting(wireless)
             WirelessModeSetting(wireless)

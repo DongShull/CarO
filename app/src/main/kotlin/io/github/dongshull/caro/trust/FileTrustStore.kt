@@ -11,6 +11,7 @@ import io.github.dongshull.caro.core.common.MalformedMessageException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.lang.ref.WeakReference
 
 /** 信任库文件内容损坏或版本不认识。不当成空库：里面有本机长期身份，悄悄换掉会让所有已配对的手机都要重新配对。 */
 class TrustStoreCorruptException(message: String) : IOException(message)
@@ -50,9 +51,32 @@ class FileTrustStore private constructor(
         memory = next
     }
 
+    @Synchronized
+    fun pairedPeers(): List<TrustedPeer> = memory.snapshot().peers
+
+    /** 清除对端，保留车机长期身份。传入对端时只删除对应记录。 */
+    @Synchronized
+    @Throws(IOException::class)
+    fun removePairedPeers(peer: TrustedPeer? = null) {
+        val snapshot = memory.snapshot()
+        if (snapshot.peers.isEmpty()) return
+        val next = if (peer == null) {
+            InMemoryTrustStore(TrustStoreSnapshot(snapshot.identities, emptyList()))
+        } else {
+            InMemoryTrustStore(snapshot).also {
+                if (!it.removePeer(peer.serviceId, peer.authId)) return
+            }
+        }
+        writeAtomically(file, TrustStoreCodec.encode(next.snapshot()))
+        memory = next
+    }
+
     override fun toString() = "FileTrustStore(${file.name}, ${peerCount} 台手机)"
 
     companion object {
+        const val DIRECTORY_NAME = "trust"
+        // 有线、无线和设置页持有同一个信任库，避免旧快照覆盖已经删除的记录。
+        private val openStores = mutableMapOf<File, WeakReference<FileTrustStore>>()
         const val FILE_NAME = "trust-store.bin"
         private const val TEMP_NAME = ".$FILE_NAME.tmp"
         private const val SET_ASIDE_PREFIX = "$FILE_NAME.bad-"
@@ -65,18 +89,23 @@ class FileTrustStore private constructor(
          * @throws IOException 读不了（目录建不了、不是普通文件、读出错）。
          */
         @Throws(IOException::class)
+        @Synchronized
         fun open(dir: File): FileTrustStore {
             if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("建不了信任库目录 ${dir.path}")
+            val file = File(dir, FILE_NAME).canonicalFile
+            openStores.entries.removeAll { it.value.get() == null }
+            openStores[file]?.get()?.let { existing ->
+                synchronized(existing) { File(dir, TEMP_NAME).delete() }
+                return existing
+            }
             File(dir, TEMP_NAME).delete()
-            val file = File(dir, FILE_NAME)
-            if (!file.exists()) return FileTrustStore(file, TrustStoreSnapshot.EMPTY)
-            if (!file.isFile) throw IOException("${file.path} 不是普通文件")
-            val snapshot = try {
+            if (file.exists() && !file.isFile) throw IOException("${file.path} 不是普通文件")
+            val snapshot = if (!file.exists()) TrustStoreSnapshot.EMPTY else try {
                 TrustStoreCodec.decode(file.readBytes())
             } catch (e: MalformedMessageException) {
                 throw TrustStoreCorruptException("信任库文件无法解析：${e.message}")
             }
-            return FileTrustStore(file, snapshot)
+            return FileTrustStore(file, snapshot).also { openStores[file] = WeakReference(it) }
         }
 
         /**
@@ -84,13 +113,15 @@ class FileTrustStore private constructor(
          * 没有文件时返回 null。
          */
         @Throws(IOException::class)
+        @Synchronized
         fun setAside(dir: File, wallClockMillis: Long): File? {
-            val file = File(dir, FILE_NAME)
+            val file = File(dir, FILE_NAME).canonicalFile
             if (!file.exists()) return null
             var target = File(dir, SET_ASIDE_PREFIX + wallClockMillis)
             var n = 1
             while (target.exists()) target = File(dir, SET_ASIDE_PREFIX + wallClockMillis + "-" + n++)
             if (!file.renameTo(target)) throw IOException("把 ${file.name} 改名为 ${target.name} 失败")
+            openStores.remove(file)
             return target
         }
 
@@ -109,7 +140,6 @@ class FileTrustStore private constructor(
                     out.fd.sync()
                 }
                 if (!temp.renameTo(target)) {
-                    if (target.exists() && target.delete() && temp.renameTo(target)) return
                     throw IOException("把临时文件改名为 ${target.name} 失败")
                 }
             } catch (e: IOException) {

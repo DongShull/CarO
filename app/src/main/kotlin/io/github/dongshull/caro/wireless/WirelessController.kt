@@ -161,7 +161,7 @@ class WirelessController(
     private val worker = HandlerThread("CarO-Wireless").also { it.start() }
     private val handler = Handler(worker.looper)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val trustDir by lazy { File(app.noBackupFilesDir, TRUST_DIR) }
+    private val trustDir by lazy { File(app.noBackupFilesDir, FileTrustStore.DIRECTORY_NAME) }
 
     private val mutableState = MutableStateFlow(WirelessUiState())
 
@@ -1906,7 +1906,6 @@ class WirelessController(
         const val SILENT_A11Y_NOTIFICATION_ID = 4102
 
         /** 与有线共用同一份配对记录：同一台手机有线、无线配一次就行。 */
-        const val TRUST_DIR = "trust"
 
         /** 声音日志里的连接编号：无线的从 1001 起，和有线的 1、2、3… 分开。 */
         const val AUDIO_ID_BASE = 1000

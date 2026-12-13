@@ -2,6 +2,7 @@ package io.github.dongshull.caro.trust
 
 import io.github.dongshull.caro.core.auth.LocalIdentity
 import io.github.dongshull.caro.core.auth.ServiceId
+import io.github.dongshull.caro.core.auth.TrustStoreCodec
 import io.github.dongshull.caro.core.auth.TrustedPeer
 import io.github.dongshull.caro.core.common.identity.AuthServiceIdentity
 import java.io.File
@@ -80,6 +81,26 @@ class FileTrustStoreTest {
         assertEquals(2, reopened.peerCount)
         assertContentEquals(peer(phoneA, seed = 0x10).publicKey, assertNotNull(reopened.findPeer(service, phoneA)).publicKey)
         assertNotNull(reopened.findPeer(service, phoneB))
+    }
+
+    @Test
+    fun removingPairingRecordsPreservesIdentityAndOtherPeers() {
+        val connectionStore = FileTrustStore.open(dir)
+        connectionStore.commitPairing(identity(), peer(phoneA))
+        connectionStore.commitPairing(identity(), peer(phoneB))
+        val settingsStore = FileTrustStore.open(dir)
+        settingsStore.removePairedPeers(peer(phoneA))
+
+        assertNull(connectionStore.findPeer(service, phoneA))
+        assertNotNull(connectionStore.findPeer(service, phoneB))
+        val disk = TrustStoreCodec.decode(File(dir, FileTrustStore.FILE_NAME).readBytes())
+        assertEquals(1, disk.peers.size)
+        assertContentEquals(phoneB, disk.peers.single().authId)
+
+        settingsStore.removePairedPeers()
+        val cleared = TrustStoreCodec.decode(File(dir, FileTrustStore.FILE_NAME).readBytes())
+        assertTrue(cleared.peers.isEmpty())
+        assertContentEquals(identity().privateKey, cleared.identities.single().privateKey)
     }
 
     @Test
