@@ -80,6 +80,7 @@ internal fun HomeScreen(
     enabledExtensions: List<ExtensionUiSnapshot> = emptyList(),
     selectedProtocolId: String = HiCarProjectionBackend.PROTOCOL.id,
     extensionActions: ExtensionHomeActions = ExtensionHomeActions(),
+    markModifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val prefs = remember(context) { WirelessPreferences(context) }
@@ -146,6 +147,7 @@ internal fun HomeScreen(
                     activeExt = activeExt,
                     showBadge = showTopBadge,
                     compactActions = narrowBar,
+                    markModifier = markModifier,
                     onOpenSettings = onOpenSettings,
                     modifier = Modifier.padding(top = if (compact) 10.dp else 16.dp),
                 )
@@ -261,6 +263,7 @@ private fun HomeTopBar(
     activeExt: ExtensionUiSnapshot?,
     showBadge: Boolean,
     compactActions: Boolean,
+    markModifier: Modifier,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -275,7 +278,7 @@ private fun HomeTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                AppMark()
+                AppMark(markModifier)
                 PageTitle(stringResource(R.string.app_name))
             }
             if (showBadge) {

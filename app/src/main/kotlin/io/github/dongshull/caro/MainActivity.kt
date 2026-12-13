@@ -59,7 +59,7 @@ import io.github.dongshull.caro.settings.PendingSetting
 import io.github.dongshull.caro.settings.ReconnectReminder
 import io.github.dongshull.caro.settings.WiredNetworkMode
 import io.github.dongshull.caro.settings.WiredNetworkPreferences
-import io.github.dongshull.caro.startup.LaunchAnimation
+import io.github.dongshull.caro.startup.LaunchTransition
 import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.startup.BootStartPolicy
 import io.github.dongshull.caro.ui.ExtensionHomeActions
@@ -396,12 +396,9 @@ class MainActivity : ComponentActivity() {
         )
         val animateLaunch = savedInstanceState == null && (intent?.action == Intent.ACTION_MAIN || intent?.action == null)
         setContent {
-            var launching by remember { mutableStateOf(animateLaunch) }
             CaroTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
-                    if (launching) {
-                        LaunchAnimation { launching = false }
-                    } else {
+                    LaunchTransition(animateLaunch) { markModifier, launching ->
                         AppRoot(
                             controller = controller,
                             settings = settings,
@@ -413,6 +410,8 @@ class MainActivity : ComponentActivity() {
                             onStartExtension = ::requestStartExtension,
                             activityForeground = activityForeground,
                             isAnyProjectionActive = ::isAnyProjectionActive,
+                            homeMarkModifier = markModifier,
+                            launching = launching,
                         )
                     }
                 }
@@ -668,6 +667,8 @@ private fun AppRoot(
     onStartExtension: (String) -> Unit,
     activityForeground: Boolean,
     isAnyProjectionActive: () -> Boolean,
+    homeMarkModifier: Modifier,
+    launching: Boolean,
 ) {
     val state by controller.state.collectAsState()
     val wState by wireless.state.collectAsState()
@@ -870,6 +871,7 @@ private fun AppRoot(
             enabledExtensions = enabledExtensions,
             selectedProtocolId = selectedProtocolId,
             extensionActions = extensionActions,
+            markModifier = homeMarkModifier,
         )
         Screen.SETTINGS -> {
             val configuration = androidx.compose.ui.platform.LocalConfiguration.current
@@ -913,7 +915,7 @@ private fun AppRoot(
             )
         }
     }
-    if (showFirstLaunchAuthGuide && screen == Screen.HOME && !anyProjecting) {
+    if (!launching && showFirstLaunchAuthGuide && screen == Screen.HOME && !anyProjecting) {
         HeadUnitAuthDialog(
             onDismiss = {
                 settings.authGuideShown = true
