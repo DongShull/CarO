@@ -99,6 +99,8 @@ class TcpConnection(
         /** TIME_WAIT 保持时间。真实 TCP 是 2MSL=60 秒，这里够用即可。 */
         val timeWaitMillis: Long = 30_000,
         val ackDelayMillis: Long = 0,
+        /** 半关闭后给对端或应用完成挥手的最长时间。 */
+        val halfCloseTimeoutMillis: Long = 60_000,
     )
 
     var state: TcpState = TcpState.LISTEN
@@ -133,6 +135,7 @@ class TcpConnection(
     private var persistAtMillis: Long? = null
     private var persistInterval = options.initialRtoMillis
     private var timeWaitUntilMillis: Long = 0
+    private var halfCloseUntilMillis: Long = 0
 
     private var localFinSent = false
     private var localFinSeq = 0
@@ -463,6 +466,7 @@ class TcpConnection(
         when (state) {
             TcpState.ESTABLISHED -> {
                 state = TcpState.CLOSE_WAIT
+                halfCloseUntilMillis = now + options.halfCloseTimeoutMillis
             }
             TcpState.FIN_WAIT_2 -> {
                 state = TcpState.TIME_WAIT
@@ -516,6 +520,7 @@ class TcpConnection(
                         timeWaitUntilMillis = now + options.timeWaitMillis
                     } else {
                         state = TcpState.FIN_WAIT_2
+                        halfCloseUntilMillis = now + options.halfCloseTimeoutMillis
                     }
                 }
                 TcpState.LAST_ACK -> {
@@ -644,7 +649,9 @@ class TcpConnection(
 
     // ------------------------------------------------------------------ 定时
 
-    /** 下次该被调用的时间（重传、TIME_WAIT 到期）。 */
+    private fun isHalfClosed(): Boolean = state == TcpState.FIN_WAIT_2 || state == TcpState.CLOSE_WAIT
+
+    /** 下次该被调用的时间（重传、半关闭及 TIME_WAIT 到期）。 */
     fun nextTimeoutMillis(): Long? {
         if (finished) return null
         if (windowUpdatePending && dataAckAt == null) return lastReceiveAtMillis
@@ -653,6 +660,7 @@ class TcpConnection(
         retransmitAtMillis?.let { candidates.add(it) }
         persistAtMillis?.let { candidates.add(it) }
         if (state == TcpState.TIME_WAIT) candidates.add(timeWaitUntilMillis)
+        if (isHalfClosed()) candidates.add(halfCloseUntilMillis)
         return candidates.minOrNull()
     }
 
@@ -663,6 +671,11 @@ class TcpConnection(
 
         if (state == TcpState.TIME_WAIT && nowMillis >= timeWaitUntilMillis) {
             end("TIME_WAIT 到期", nowMillis)
+            return false
+        }
+
+        if (isHalfClosed() && nowMillis >= halfCloseUntilMillis) {
+            end("$state 等待关闭超时", nowMillis)
             return false
         }
 
