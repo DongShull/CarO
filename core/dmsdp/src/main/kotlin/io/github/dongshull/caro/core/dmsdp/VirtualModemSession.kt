@@ -22,9 +22,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
-internal enum class ModemDirection(val serviceId: String, val sessionType: String) {
-    MIC(DmsdpConfig.MODEM_MIC_ID, "9"),
-    SPEAKER(DmsdpConfig.MODEM_SPEAKER_ID, "10"),
+internal enum class ModemDirection(val serviceId: String, val sessionType: String, val channel: Int) {
+    MIC(DmsdpConfig.MODEM_MIC_ID, "9", DmsdpConfig.MODEM_MIC_TYPE),
+    SPEAKER(DmsdpConfig.MODEM_SPEAKER_ID, "10", DmsdpConfig.MODEM_SPEAKER_TYPE),
 }
 
 /** 通话的上下行各有一个 UDP 端口，经 DMSDP 加密控制连接协商。 */
@@ -46,6 +46,7 @@ internal class VirtualModemSession(
         var port = 0
         var peerPort = 0
         var requestCSeq: String? = null
+        var responseReceived = false
         var downlink: Downlink? = null
         var packetizer: MicPacketizer? = null
         var timestamp = 0L
@@ -58,12 +59,18 @@ internal class VirtualModemSession(
     private inner class Downlink(val info: AudioStreamInfo) : AudioDepacketizer.Output {
         val decoder = AudioDepacketizer(cipher, info, this)
         var bytes = 0L
+        private var receivedAudio = false
 
         override fun onPacket(packet: AudioPacket) {
             packet.route = AudioRoute.CALL
             listener.onAudioPacket(packet)
+            if (!receivedAudio) {
+                receivedAudio = true
+                listener.onAudioEvent(AudioEvent.Note(info, "虚拟 Modem channel=512 stage=first_audio"))
+            }
             if (!callAudioReady && micActive) {
                 callAudioReady = true
+                listener.onAudioEvent(AudioEvent.Note(info, "虚拟 Modem channel=256/512 stage=ready"))
                 listener.onAudioEvent(AudioEvent.ModemCallAudioReady)
             }
         }
@@ -93,13 +100,16 @@ internal class VirtualModemSession(
         if (message.isResponse) {
             val stream = responseStream(message) ?: return
             stream.requestCSeq = null
+            stream.responseReceived = true
             if (message.statusCode != 200) {
+                stage(stream.direction, "failed", "reason=peer_rejected status=${message.statusCode}", out)
                 stop(stream.direction, out)
             } else if (stream.direction == ModemDirection.SPEAKER) {
                 // 从 200 OK 的 Transport 里记住手机下行源端口；之后 feed 只接受这个端口。
                 MicSession.clientPorts(message.header("Transport"))?.first?.let { stream.peerPort = it }
                 stream.deadline = null
             }
+            if (message.statusCode == 200) stage(stream.direction, "response", "status=200", out)
             return
         }
         val direction = direction(message) ?: return
@@ -110,7 +120,12 @@ internal class VirtualModemSession(
         when {
             message.method == "SET_PARAMETER" && trigger == "OPTIONS" && message.header("Simple") == "1" -> {
                 val raw = message.header("ParaAudio") ?: message.header("AudioParameter")
-                val parameters = parameters(id, raw, current?.takeIf { it.id == id }?.parameters) ?: return
+                val parameters = parameters(id, raw, current?.takeIf { it.id == id }?.parameters)
+                if (parameters == null) {
+                    stage(direction, "failed", "reason=invalid_audio_parameters", out)
+                    return
+                }
+                stage(direction, "request", "method=OPTIONS cseq=$cseq", out)
                 reply(direction, id, cseq, out)
                 if (current?.id == id) {
                     update(current, parameters)
@@ -121,11 +136,16 @@ internal class VirtualModemSession(
                 out.add(DmsdpAction.BindModemAudio(direction == ModemDirection.MIC))
             }
             message.method == "SETUP" && direction == ModemDirection.MIC && current?.id == id -> {
-                val port = MicSession.clientPorts(message.header("Transport"))?.first ?: return
-                if (current.port == 0) return
+                val port = MicSession.clientPorts(message.header("Transport"))?.first
+                if (port == null || current.port == 0) {
+                    stage(direction, "failed", "reason=invalid_setup_transport", out)
+                    return
+                }
+                stage(direction, "request", "method=SETUP cseq=$cseq", out)
                 reply(direction, id, cseq, out, listOf("Transport" to "RTP/AVP/UDP;unicast;server_port=${current.port}--1"))
                 current.peerPort = port
                 current.deadline = null
+                stage(direction, "transport_ready", "status=200", out)
                 if (current.packetizer == null) {
                     current.packetizer = MicPacketizer(cipher, random)
                     current.timestamp = (phoneClockUs(nowMillis) ?: nowMillis * 1_000) * 90 / 1_000
@@ -148,7 +168,8 @@ internal class VirtualModemSession(
         val stream = streams[direction] ?: return
         if (port !in 1..0xFFFF) {
             // 本地 UDP 端口还没绑好时不发 OPTIONS/SETUP，避免手机按无效端口建流后等超时。
-            listener.onAudioEvent(AudioEvent.Note(null, "虚拟 Modem 本地端口未就绪，暂不协商"))
+            stage(direction, "failed", "reason=udp_bind_failed", out)
+            stop(direction, out)
             return
         }
         stream.port = port
@@ -166,6 +187,7 @@ internal class VirtualModemSession(
         )
         val transport = if (speaker) listOf("Transport" to "RTP/AVP/UDP;unicast;client_port=$port--1") else emptyList()
         val method = if (speaker) "SETUP" else "OPTIONS"
+        stage(direction, "request_sent", "method=$method cseq=$cseq", out)
         sendText(DmsdpMessage.encode("$method * ${DmsdpMessage.VERSION}", common(direction, stream.id, cseq) + headers + transport), out)
     }
 
@@ -211,6 +233,7 @@ internal class VirtualModemSession(
 
     private fun sendPacket(stream: Stream, packet: ByteArray, out: DmsdpSession.Outputs) {
         out.add(DmsdpAction.SendModemMic(stream.peerPort, packet))
+        if (stream.packets == 0L) stage(stream.direction, "first_audio", "", out)
         stream.packets++
         stream.bytes += packet.size
     }
@@ -219,7 +242,13 @@ internal class VirtualModemSession(
         for (direction in ModemDirection.entries) {
             val deadline = streams[direction]?.deadline ?: continue
             if (nowMillis >= deadline) {
-                out.event(DmsdpEvent.AudioNote("虚拟 Modem ${direction.serviceId} 建流超时"))
+                val stream = streams.getValue(direction)
+                val reason = when {
+                    stream.port == 0 -> "udp_bind_timeout"
+                    stream.responseReceived -> "peer_setup_timeout"
+                    else -> "control_response_timeout"
+                }
+                stage(direction, "failed", "reason=$reason next=peer_options", out)
                 stop(direction, out)
             }
         }
@@ -238,12 +267,27 @@ internal class VirtualModemSession(
         }
         stream.downlink?.let(::closeDownlink)
         // 下行流结束即“双向通话就绪”失效，第二通 Modem 没建起来时 HFP 门控不能继续当成已就绪。
-        if (direction == ModemDirection.SPEAKER) callAudioReady = false
+        callAudioReady = false
     }
 
     fun close(out: DmsdpSession.Outputs) {
         stop(ModemDirection.MIC, out, MicEndReason.SESSION_CLOSED)
         stop(ModemDirection.SPEAKER, out)
+    }
+
+    private fun stage(direction: ModemDirection, stage: String, detail: String, out: DmsdpSession.Outputs) {
+        val mic = if (micActive) "ready" else if (ModemDirection.MIC in streams) "pending" else "idle"
+        val speaker = streams[ModemDirection.SPEAKER]
+        val down = when {
+            speaker == null -> "idle"
+            speaker.downlink != null -> "receiving"
+            speaker.responseReceived -> "transport_ready"
+            else -> "pending"
+        }
+        val result = if (stage == "failed") " 失败" else ""
+        out.event(DmsdpEvent.AudioNote(
+            "虚拟 Modem channel=${direction.channel} stage=$stage uplink=$mic downlink=$down$result $detail".trimEnd(),
+        ))
     }
 
     private fun update(stream: Stream, parameters: MicParameters) {

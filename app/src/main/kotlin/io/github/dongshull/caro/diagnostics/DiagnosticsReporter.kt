@@ -41,6 +41,8 @@ internal object DiagnosticsReporter {
         }
     }
 
+    private val MODEM_FAILURE = Regex("""虚拟 Modem channel=\d+ stage=failed[^\r\n]*?reason=([a-z_]+)""")
+
     private fun sendReport(context: Context): Result {
         var localCopy: String? = null
         val result = try {
@@ -58,8 +60,12 @@ internal object DiagnosticsReporter {
                 ?: segment.channels.filter { it.contains("HiCar", true) || it.contains("CarPlay", true) }
                     .joinToString("+").ifBlank { "协议未知" }
             val link = DeviceProfile.telemetry.value.linkSummary.ifBlank { "连接方式未知" }
+            val modemFailures = MODEM_FAILURE.findAll(segment.content.toString(Charsets.UTF_8))
+                .groupingBy { it.groupValues[1] }.eachCount()
+            val modemSummary = if (modemFailures.isEmpty()) "" else
+                " | Modem " + modemFailures.entries.joinToString(",") { "${it.key}×${it.value}" }
             val summary = "[诊断] $model | ${BuildConfig.VERSION_NAME} | $protocol/$link | " +
-                "当前段 E×${segment.errors} W×${segment.warnings} | ${clock.format(start)}-${clock.format(end)}"
+                "当前段 E×${segment.errors} W×${segment.warnings} | ${clock.format(start)}-${clock.format(end)}$modemSummary"
             val local = DiagnosticsExport.saveReportedLog(app, name, segment.content)
             if (local is DiagnosticsExport.Result.Failed) throw IOException("保存上报副本失败：${local.reason}")
             localCopy = (local as? DiagnosticsExport.Result.Saved)?.location
