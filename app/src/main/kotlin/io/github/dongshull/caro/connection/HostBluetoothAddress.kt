@@ -39,10 +39,23 @@ internal object HostBluetoothAddress {
 
     fun read(context: Context): String? {
         val app = context.applicationContext ?: context
-        val canConnect = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            ContextCompat.checkSelfPermission(app, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        val canConnect = canConnectBluetooth(app)
         return probe.read(canConnect) { paths(app, canConnect) }
     }
+
+    /** 后台异步复核蓝牙 MAC（蓝牙状态变化或缓存超 5 分钟时调用）；T2 差异绝不推翻已验证缓存。 */
+    fun refresh(context: Context, reason: String): BluetoothProbeSnapshot {
+        val app = context.applicationContext ?: context
+        val canConnect = canConnectBluetooth(app)
+        return probe.refresh(canConnect, reason) { paths(app, canConnect) }
+    }
+
+    fun snapshot(): BluetoothProbeSnapshot = probe.snapshot()
+
+    fun needsBackgroundRefresh(): Boolean = probe.needsBackgroundRefresh()
+
+    private fun canConnectBluetooth(app: Context): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+        ContextCompat.checkSelfPermission(app, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
     private fun paths(app: Context, canConnect: Boolean) = sequence {
         val adapter = lazy { BluetoothStatus.adapter(app) }
@@ -74,11 +87,11 @@ internal object HostBluetoothAddress {
         for (file in listOf("/sys/class/bluetooth/hci0/address", "/sys/devices/virtual/bluetooth/hci0/address")) {
             yield(BluetoothAddressProbe.Path(file, BluetoothEvidence.SYSFS) { readSmallFile(File(file)).toString(Charsets.US_ASCII).trim() })
         }
-        yield(BluetoothAddressProbe.Path("系统属性 ro.bt.bdaddr_path 指向的地址文件", BluetoothEvidence.PROPERTY) {
+        yield(BluetoothAddressProbe.Path("静态地址文件 ro.bt.bdaddr_path", BluetoothEvidence.STATIC_FILE) {
             val file = property("ro.bt.bdaddr_path")?.trim()?.takeIf { it.startsWith("/") }?.let(::File)
             file?.let {
                 val bytes = readSmallFile(it)
-                // 只有明确的文本地址或恰好六字节的独立地址记录才可用于配对身份。
+                // 只有明确的文本地址或恰好六字节的独立地址记录才可用于比对，归入 T2 静态文件永不单独定案。
                 if (bytes.size == 6 && bytes.any { (it.toInt() and 0xff) !in 32..126 }) {
                     BluetoothAddress.format(bytes)
                 } else bytes.toString(Charsets.US_ASCII).trim()

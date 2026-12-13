@@ -33,6 +33,7 @@ import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.connection.ConnectionUiState
 import io.github.dongshull.caro.connection.DeviceInfo
+import io.github.dongshull.caro.connection.HostBluetoothAddress
 import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.platform.bluetooth.BluetoothStatus
 import io.github.dongshull.caro.platform.media.VideoStats
@@ -57,6 +58,7 @@ private data class HostReadings(
     val bluetoothOn: Boolean? = null,
     val bluetoothName: String? = null,
     val bluetoothMac: String? = null,
+    val bluetoothMacWarning: String? = null,
     val video: VideoStats? = null,
     val videoSession: Pair<Int?, Int?>? = null,
 )
@@ -136,6 +138,15 @@ internal fun HardwareInfoCard(
                 } else {
                     HardwareFields(local + live)
                 }
+                readings.bluetoothMacWarning?.let { warning ->
+                    Text(
+                        text = warning,
+                        color = Palette.Warn,
+                        style = UiType.footer(true),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -201,6 +212,7 @@ private fun readHost(context: Context, video: VideoStats?): HostReadings {
         bluetoothOn = runCatching { bluetooth?.isEnabled }.getOrNull(),
         bluetoothName = bluetoothName,
         bluetoothMac = runCatching { DeviceInfo.systemBluetoothAddress(context) }.getOrNull(),
+        bluetoothMacWarning = runCatching { HostBluetoothAddress.snapshot().warningMessage }.getOrNull(),
         video = video,
     )
 }

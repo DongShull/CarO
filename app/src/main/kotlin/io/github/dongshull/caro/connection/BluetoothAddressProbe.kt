@@ -4,10 +4,60 @@ import io.github.dongshull.caro.core.common.identity.BluetoothAddress
 import java.lang.reflect.InvocationTargetException
 import java.net.SocketTimeoutException
 
-/** 同一方法下的多个键或命令，至多为同一地址贡献一票；七路各自可信度严格唯一，避免不同路径各 1 票误判平局。 */
-internal enum class BluetoothEvidence(val trust: Int, val route: Int) {
-    ADAPTER(45, 1), SECURE(60, 2), PROPERTY(50, 3), REFLECTION(30, 4),
-    SYSFS(20, 5), ADB(70, 6), COMMAND(40, 7), CONFIG(0, 5),
+/**
+ * 蓝牙 MAC 可信度分级权重（严格按设计定案，不做一人一票）：
+ * - T0（100 分）：系统运行时真值（Settings.Secure、厂商 persist 属性）；
+ * - T0'（100 分）：已授权本机 ADB 特权通道（dumpsys / DeviceAdbReadMain / service call）；
+ * - T1（60 分）：运行时公开/反射 API（BluetoothAdapter.getAddress、IBluetooth、命令）；
+ * - T2（10 分）：静态文件与本地管理地址降档（ro.bt.bdaddr_path 文件、bt_config.conf、/sys 节点、bit1=1 本地管理地址），
+ *   只作旁证，永不单独定案。
+ */
+internal enum class BluetoothTrustTier(val weight: Int, val code: String, val label: String) {
+    T0(100, "T0", "系统运行时真值"),
+    T0_PRIVILEGED(100, "T0'", "特权通道"),
+    T1(60, "T1", "运行时 API"),
+    T2(10, "T2", "静态文件/本地管理降档"),
+}
+
+/** 同一来源下的多个键或命令，至多为同一地址贡献一次权重。 */
+internal enum class BluetoothEvidence(val tier: BluetoothTrustTier, val route: Int) {
+    ADAPTER(BluetoothTrustTier.T1, 1),
+    SECURE(BluetoothTrustTier.T0, 2),
+    PROPERTY(BluetoothTrustTier.T0, 3),
+    REFLECTION(BluetoothTrustTier.T1, 4),
+    SYSFS(BluetoothTrustTier.T2, 5),
+    STATIC_FILE(BluetoothTrustTier.T2, 5),
+    CONFIG(BluetoothTrustTier.T2, 5),
+    ADB(BluetoothTrustTier.T0_PRIVILEGED, 6),
+    COMMAND(BluetoothTrustTier.T1, 7),
+}
+
+internal enum class BluetoothProbeStatus {
+    /** 通过分级加权定案（总分 >= 60 且至少有一路非降档 T0/T0'/T1）。 */
+    VERIFIED,
+
+    /** 仅拿到 T2 静态文件或本地管理地址（总分 < 60 或无权威路），不用于连接。 */
+    UNVERIFIED,
+
+    /** 多路 T0/T0' 给出不同全局地址（或最高分平局），不猜测，需蓝牙状态变化后复测。 */
+    CONFLICT,
+
+    /** 无任何合法候选。 */
+    EMPTY,
+}
+
+/** 对外只读快照（供首页硬件面板、设置页提示与诊断日志使用）。 */
+internal data class BluetoothProbeSnapshot(
+    val address: String? = null,
+    val status: BluetoothProbeStatus = BluetoothProbeStatus.EMPTY,
+    val score: Int = 0,
+    val topTier: BluetoothTrustTier? = null,
+    val sources: List<String> = emptyList(),
+    val warningMessage: String? = null,
+    val probedAtMillis: Long = Long.MIN_VALUE,
+    val conflictRetested: Boolean = false,
+) {
+    val isVerified: Boolean get() = status == BluetoothProbeStatus.VERIFIED && address != null
 }
 
 internal enum class BluetoothProbeSkip(val label: String) {
@@ -22,10 +72,18 @@ internal class BluetoothProbeSkipped(val reason: BluetoothProbeSkip) : Exception
 internal class BluetoothAddressProbe(
     private val now: () -> Long,
     private val retryMillis: Long,
+    private val verifiedTtlMillis: Long = DEFAULT_VERIFIED_TTL_MS,
     private val report: (String, String) -> Unit,
 ) {
     data class Path(val source: String, val evidence: BluetoothEvidence, val read: () -> String?)
-    private data class Candidate(val address: String, val path: Path)
+
+    private data class Candidate(
+        val address: String,
+        val path: Path,
+        val effectiveTier: BluetoothTrustTier,
+        val demotedLocal: Boolean,
+    )
+
     private data class Reading(
         val path: Path,
         val status: String,
@@ -33,38 +91,178 @@ internal class BluetoothAddressProbe(
         val rejected: String? = null,
     )
 
-    private var cached: String? = null
+    private data class ScoredCandidate(
+        val address: String,
+        val hits: List<Candidate>,
+        val score: Int,
+        val topTier: BluetoothTrustTier,
+        val hasAuthoritativeTier: Boolean,
+        val hasT0: Boolean,
+    )
+
+    private var cachedSnapshot: BluetoothProbeSnapshot = BluetoothProbeSnapshot()
     private var retryAt = Long.MIN_VALUE
     private var lastAllowed: Boolean? = null
     private var lastReport: Pair<List<String>, List<String>>? = null
 
+    /** 返回最近一次探测快照（不触发新探测）。 */
+    @Synchronized
+    fun snapshot(): BluetoothProbeSnapshot = cachedSnapshot
+
+    /** 当前已验证缓存是否超过 5 分钟有效期或冲突等待复测。 */
+    @Synchronized
+    fun needsBackgroundRefresh(): Boolean {
+        val snap = cachedSnapshot
+        if (snap.probedAtMillis == Long.MIN_VALUE) return true
+        if (snap.status == BluetoothProbeStatus.CONFLICT && !snap.conflictRetested) return true
+        return now() - snap.probedAtMillis >= verifiedTtlMillis
+    }
+
+    /** 常规读取：已验证结果直接命中缓存返回；未命中时遵守退避或权限变更立即重探。 */
     @Synchronized
     fun read(allowed: Boolean, paths: () -> Sequence<Path>): String? {
-        cached?.let { return it }
+        if (cachedSnapshot.isVerified) return cachedSnapshot.address
         if (allowed == lastAllowed && now() < retryAt) return null
+        return executeProbe(allowed = allowed, reason = "按需探测", isRefresh = false, paths = paths).address
+    }
+
+    /**
+     * 后台复核（开机/蓝牙状态变化/缓存超 5 分钟）：
+     * - 既有已验证缓存时，仅当新探测出现不同的 T0/T0' 真值才更新；仅 T2 变化绝不推翻缓存；
+     * - 既有为冲突态时复测一次，若仍冲突则标记已复测并保持判空提示。
+     */
+    @Synchronized
+    fun refresh(allowed: Boolean, reason: String, paths: () -> Sequence<Path>): BluetoothProbeSnapshot =
+        executeProbe(allowed = allowed, reason = reason, isRefresh = true, paths = paths)
+
+    private fun executeProbe(
+        allowed: Boolean,
+        reason: String,
+        isRefresh: Boolean,
+        paths: () -> Sequence<Path>,
+    ): BluetoothProbeSnapshot {
         lastAllowed = allowed
         val started = now()
         val readings = paths().map(::readPath).toList()
         val candidates = readings.mapNotNull { it.candidate }
-        val ranked = candidates.filter { it.path.evidence != BluetoothEvidence.CONFIG }
+
+        val scored = candidates
             .groupBy { it.address }
-            .values
-            .map { it.distinctBy { hit -> hit.path.evidence }.sortedByDescending { hit -> hit.path.evidence.trust } }
-            .sortedWith { a, b ->
-                val votes = b.size.compareTo(a.size)
-                if (votes != 0) votes
-                else a.indices.firstNotNullOfOrNull { i ->
-                    b[i].path.evidence.trust.compareTo(a[i].path.evidence.trust).takeIf { it != 0 }
-                } ?: 0
+            .map { (address, rawHits) ->
+                val uniqueHits = rawHits
+                    .groupBy { it.path.evidence }
+                    .values
+                    .map { group -> group.maxBy { it.effectiveTier.weight } }
+                    .sortedByDescending { it.effectiveTier.weight }
+                val score = uniqueHits.sumOf { it.effectiveTier.weight }
+                val topTier = uniqueHits.maxBy { it.effectiveTier.weight }.effectiveTier
+                val hasAuthoritative = uniqueHits.any { it.effectiveTier != BluetoothTrustTier.T2 }
+                val hasT0 = uniqueHits.any {
+                    it.effectiveTier == BluetoothTrustTier.T0 || it.effectiveTier == BluetoothTrustTier.T0_PRIVILEGED
+                }
+                ScoredCandidate(address, uniqueHits, score, topTier, hasAuthoritative, hasT0)
             }
-        val first = ranked.firstOrNull()
-        val runnerUp = ranked.getOrNull(1)
-        val tied = first != null && runnerUp?.map { it.path.evidence.trust } == first.map { it.path.evidence.trust }
-        val winner = first?.takeUnless { tied }
-        val address = winner?.first()?.address
-        if (address != null) cached = address else retryAt = now() + retryMillis
-        writeReport(readings, candidates, ranked, winner, tied, now() - started)
-        return address
+            .sortedWith(
+                compareByDescending<ScoredCandidate> { it.hasAuthoritativeTier }
+                    .thenByDescending { it.score }
+                    .thenByDescending { it.topTier.weight },
+            )
+
+        val t0GlobalCandidates = scored.filter { it.hasT0 }
+        val eligible = scored.filter { it.hasAuthoritativeTier && it.score >= WIN_THRESHOLD }
+        val top = eligible.firstOrNull()
+        val runnerUp = eligible.getOrNull(1)
+
+        val t0Conflict = t0GlobalCandidates.size > 1
+        val topTie = !t0Conflict && top != null && runnerUp != null && runnerUp.score == top.score
+
+        val finishedAt = now()
+        val freshSnapshot = when {
+            t0Conflict -> {
+                val pairDesc = t0GlobalCandidates.joinToString(" vs ") { "${masked(it.address)}(${it.score}分)" }
+                BluetoothProbeSnapshot(
+                    address = null,
+                    status = BluetoothProbeStatus.CONFLICT,
+                    score = t0GlobalCandidates.maxOf { it.score },
+                    topTier = BluetoothTrustTier.T0,
+                    sources = t0GlobalCandidates.flatMap { c -> c.hits.map { it.path.source } }.distinct(),
+                    warningMessage = "蓝牙 MAC 多路 T0 冲突（$pairDesc），请开关蓝牙或手动核对",
+                    probedAtMillis = finishedAt,
+                    conflictRetested = isRefresh && cachedSnapshot.status == BluetoothProbeStatus.CONFLICT,
+                )
+            }
+            topTie -> {
+                val tiedList = eligible.filter { it.score == top!!.score }
+                val pairDesc = tiedList.joinToString(" vs ") { "${masked(it.address)}(${it.score}分)" }
+                BluetoothProbeSnapshot(
+                    address = null,
+                    status = BluetoothProbeStatus.CONFLICT,
+                    score = top!!.score,
+                    topTier = top.topTier,
+                    sources = tiedList.flatMap { c -> c.hits.map { it.path.source } }.distinct(),
+                    warningMessage = "蓝牙 MAC 候选同分冲突（$pairDesc），请核对或手动填写",
+                    probedAtMillis = finishedAt,
+                    conflictRetested = isRefresh && cachedSnapshot.status == BluetoothProbeStatus.CONFLICT,
+                )
+            }
+            top != null -> BluetoothProbeSnapshot(
+                address = top.address,
+                status = BluetoothProbeStatus.VERIFIED,
+                score = top.score,
+                topTier = top.topTier,
+                sources = top.hits.map { "第${it.path.evidence.route}路 ${it.path.source}(${it.effectiveTier.code}=${it.effectiveTier.weight})" },
+                warningMessage = null,
+                probedAtMillis = finishedAt,
+                conflictRetested = false,
+            )
+            scored.isNotEmpty() -> BluetoothProbeSnapshot(
+                address = null,
+                status = BluetoothProbeStatus.UNVERIFIED,
+                score = scored.maxOf { it.score },
+                topTier = BluetoothTrustTier.T2,
+                sources = scored.flatMap { c -> c.hits.map { it.path.source } }.distinct(),
+                warningMessage = "蓝牙 MAC 未验证（仅静态文件或本地管理地址，最高 ${scored.maxOf { it.score }} 分 < $WIN_THRESHOLD），不用于连接",
+                probedAtMillis = finishedAt,
+                conflictRetested = false,
+            )
+            else -> BluetoothProbeSnapshot(
+                address = null,
+                status = BluetoothProbeStatus.EMPTY,
+                score = 0,
+                topTier = null,
+                sources = emptyList(),
+                warningMessage = null,
+                probedAtMillis = finishedAt,
+                conflictRetested = false,
+            )
+        }
+
+        val previous = cachedSnapshot
+        val cachePreserved = isRefresh && previous.isVerified && when {
+            freshSnapshot.isVerified && freshSnapshot.address == previous.address -> false
+            freshSnapshot.isVerified &&
+                (freshSnapshot.topTier == BluetoothTrustTier.T0 || freshSnapshot.topTier == BluetoothTrustTier.T0_PRIVILEGED) -> false
+            else -> true
+        }
+
+        val effective = if (cachePreserved) {
+            previous.copy(probedAtMillis = finishedAt)
+        } else {
+            freshSnapshot
+        }
+        cachedSnapshot = effective
+        retryAt = if (effective.isVerified) Long.MIN_VALUE else finishedAt + retryMillis
+
+        writeReport(
+            reason = reason,
+            readings = readings,
+            scored = scored,
+            fresh = freshSnapshot,
+            effective = effective,
+            cachePreserved = cachePreserved,
+            elapsed = (finishedAt - started).coerceAtLeast(0L),
+        )
+        return effective
     }
 
     private fun readPath(path: Path): Reading {
@@ -84,7 +282,17 @@ internal class BluetoothAddressProbe(
         }
         val parsed = BluetoothAddressPolicy.canonical(raw)
         val address = BluetoothAddressPolicy.normalize(raw)
-        if (address != null) return Reading(path, "拿到候选 ${masked(address)}", Candidate(address, path))
+        if (address != null) {
+            val local = BluetoothAddressPolicy.isLocallyAdministered(address)
+            val effectiveTier = if (local) BluetoothTrustTier.T2 else path.evidence.tier
+            val demoted = local && path.evidence.tier != BluetoothTrustTier.T2
+            val tag = if (local) {
+                "拿到候选 ${masked(address)}（本地管理地址降档 ${effectiveTier.code}=${effectiveTier.weight}）"
+            } else {
+                "拿到候选 ${masked(address)}（${effectiveTier.code}=${effectiveTier.weight}）"
+            }
+            return Reading(path, tag, Candidate(address, path, effectiveTier, demoted))
+        }
         if (parsed == null) return Reading(path, if (raw.isNullOrBlank()) "空或不可读" else "格式无效")
         val bytes = BluetoothAddress.parse(parsed)
         val why = when {
@@ -93,70 +301,80 @@ internal class BluetoothAddressProbe(
             else -> "组播地址"
         }
         val rejected = "${masked(parsed)}（$why）"
-        return Reading(path, "假地址 $rejected", rejected = rejected)
+        return Reading(path, "硬排除 $rejected", rejected = rejected)
     }
 
     private fun writeReport(
+        reason: String,
         readings: List<Reading>,
-        candidates: List<Candidate>,
-        ranked: List<List<Candidate>>,
-        winner: List<Candidate>?,
-        tied: Boolean,
+        scored: List<ScoredCandidate>,
+        fresh: BluetoothProbeSnapshot,
+        effective: BluetoothProbeSnapshot,
+        cachePreserved: Boolean,
         elapsed: Long,
     ) {
-        val votes = ranked.flatten().toSet()
+        val countedSet = scored.flatMap { it.hits }.toSet()
         val rows = ROUTES.mapIndexed { index, label ->
             val group = readings.filter { it.path.evidence.route == index + 1 }
             val data = group.joinToString("；") { reading ->
                 val disposition = when {
-                    reading.candidate?.let { it in votes } == true -> "计票"
-                    reading.path.evidence == BluetoothEvidence.CONFIG && reading.candidate != null -> "不计票（配置文件仅供比对）"
-                    reading.candidate != null -> "不计票（同路重复）"
-                    else -> "不计票"
+                    reading.candidate == null -> "不计分"
+                    reading.candidate in countedSet -> "计分 ${reading.candidate.effectiveTier.code}=+${reading.candidate.effectiveTier.weight}"
+                    else -> "同路重复不叠加"
                 }
                 "${reading.path.source}=${reading.status}，$disposition"
             }
-            "${index + 1} $label：${data.ifEmpty { "未尝试（未配置子路径），不计票" }}"
+            "${index + 1} $label：${data.ifEmpty { "未尝试（未配置子路径），不计分" }}"
         }
 
-        val winningAddress = winner?.first()?.address
-        val tallies = candidates.groupBy { it.address }.map { (address, hits) ->
-            val counted = ranked.firstOrNull { it.first().address == address }.orEmpty()
-            val sources = hits.map { "第${it.path.evidence.route}路 ${it.path.source}" }.distinct().joinToString("、")
-            val reason = when {
-                address == winningAddress -> "采用"
-                counted.isEmpty() -> "排除，仅配置文件"
-                tied && counted.map { it.path.evidence.trust } == ranked.first().map { it.path.evidence.trust } ->
-                    "排除，同票且可信度相同"
-                counted.size < ranked.first().size -> "排除，票数落败"
-                else -> "排除，同票时可信度落败"
+        val tallies = scored.map { c ->
+            val sources = c.hits.joinToString("、") {
+                "第${it.path.evidence.route}路 ${it.path.source}(${it.effectiveTier.code}=${it.effectiveTier.weight})"
             }
-            "${masked(address)} ${counted.size} 票［$sources］（$reason）"
+            val verdict = when {
+                fresh.status == BluetoothProbeStatus.VERIFIED && fresh.address == c.address -> "采用"
+                fresh.status == BluetoothProbeStatus.CONFLICT && c.hasT0 -> "T0 冲突未定案"
+                fresh.status == BluetoothProbeStatus.CONFLICT && c.score == fresh.score -> "同分冲突未定案"
+                !c.hasAuthoritativeTier -> "未验证，仅 T2 旁证不可单独定案"
+                c.score < WIN_THRESHOLD -> "未达门槛($WIN_THRESHOLD)"
+                else -> "总分落败"
+            }
+            "${masked(c.address)} 总分=${c.score}［$sources］（$verdict）"
         }
         val rejected = readings.mapNotNull { it.rejected?.let { address -> "${it.path.source} $address" } }
         val decision = when {
-            winner == null && tied -> "同票且可信度相同，无法判定，返回空"
-            winner == null -> "无可信候选，返回空"
-            winner.size == 1 && ranked.size == 1 -> "单路合法采用 ${masked(winner.first().address)}"
-            winner.size == 1 -> "同票按来源可信度采用 ${masked(winner.first().address)}（1 票）"
-            else -> "多路一致采用 ${masked(winner.first().address)}（${winner.size} 票）" +
-                if (ranked.getOrNull(1)?.size == winner.size) "，同票按来源可信度胜出" else ""
+            cachePreserved ->
+                "复核未出现新的 T0 真值，保留既有缓存 ${masked(effective.address!!)}（原总分=${effective.score}，本轮状态=${fresh.status}）"
+            effective.status == BluetoothProbeStatus.VERIFIED ->
+                "加权定案采用 ${masked(effective.address!!)}（总分=${effective.score}，最高档=${effective.topTier?.code}）"
+            effective.status == BluetoothProbeStatus.CONFLICT ->
+                if (effective.conflictRetested) "复测仍冲突，判空并提示核对" else "多路冲突不猜测，判空待蓝牙状态变化后复测"
+            effective.status == BluetoothProbeStatus.UNVERIFIED ->
+                "仅有 T2 静态文件或本地管理地址（最高=${effective.score} < $WIN_THRESHOLD），判未验证返回空"
+            else -> "无可信候选，返回空"
         }
-        val conclusion = "候选=${tallies.joinToString("；").ifEmpty { "无" }}；" +
-            "假地址=${rejected.joinToString("；").ifEmpty { "无" }}；结论=$decision"
-        val signature = (rows + conclusion) to candidates.map { it.address }
+        val conclusion = "触发=$reason；候选=${tallies.joinToString("；").ifEmpty { "无" }}；" +
+            "硬排除=${rejected.joinToString("；").ifEmpty { "无" }}；结论=$decision"
+        val signature = (rows + conclusion) to scored.map { it.address }
         if (lastReport == signature) return
         lastReport = signature
         rows.forEach { report("蓝牙MAC探测", it) }
-        report("蓝牙MAC探测", "交叉验证：$conclusion；耗时 ${elapsed.coerceAtLeast(0)} ms")
+        report("蓝牙MAC探测", "交叉加权：$conclusion；耗时 ${elapsed} ms")
     }
 
     private fun masked(address: String): String = "${address.take(5)}:**:**:**:${address.takeLast(2)}"
 
-    private companion object {
-        val ROUTES = listOf(
-            "BluetoothAdapter.getAddress", "Settings.Secure bluetooth_address", "系统属性 getprop",
-            "隐藏 API 反射 IBluetooth", "sysfs 与配置文件", "已授权 ADB dumpsys",
+    companion object {
+        const val WIN_THRESHOLD = 60
+        const val DEFAULT_VERIFIED_TTL_MS = 5 * 60_000L
+
+        private val ROUTES = listOf(
+            "BluetoothAdapter.getAddress",
+            "Settings.Secure bluetooth_address",
+            "系统属性 getprop",
+            "隐藏 API 反射 IBluetooth",
+            "静态文件与 sysfs（T2 旁证）",
+            "已授权 ADB dumpsys/helper",
             "其它命令 Settings.Global/cmd/hciconfig",
         )
     }
