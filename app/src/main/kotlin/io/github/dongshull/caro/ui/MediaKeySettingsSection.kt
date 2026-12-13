@@ -50,13 +50,13 @@ internal fun MediaKeySettingsSection() {
     val context = LocalContext.current
     val prefs = remember(context) { MediaKeyPreferences(context) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    var musicEnabled by remember { mutableStateOf(prefs.enabled) }
-    var voiceEnabled by remember { mutableStateOf(prefs.voiceKeysEnabled) }
-    var doublePressVoice by remember { mutableStateOf(prefs.doublePressVoice) }
-    var voiceLongOnly by remember { mutableStateOf(prefs.voiceLongPressOnly) }
-    var blockCarVoice by remember { mutableStateOf(prefs.blockCarVoiceDuringProjection) }
-    var callEnabled by remember { mutableStateOf(prefs.callKeysEnabled) }
-    var bindings by remember { mutableStateOf(prefs.customBindings()) }
+    val musicEnabled = observePreference(prefs.preferenceStore) { prefs.enabled }
+    val voiceEnabled = observePreference(prefs.preferenceStore) { prefs.voiceKeysEnabled }
+    val doublePressVoice = observePreference(prefs.preferenceStore) { prefs.doublePressVoice }
+    val voiceLongOnly = observePreference(prefs.preferenceStore) { prefs.voiceLongPressOnly }
+    val blockCarVoice = observePreference(prefs.preferenceStore) { prefs.blockCarVoiceDuringProjection }
+    val callEnabled = observePreference(prefs.preferenceStore) { prefs.callKeysEnabled }
+    val bindings = observePreference(prefs.preferenceStore) { prefs.customBindings() }
     var learningAction by remember { mutableStateOf<WheelAction?>(null) }
     var adbEnabling by remember { mutableStateOf(false) }
     var adbNote by remember { mutableStateOf<String?>(null) }
@@ -105,7 +105,7 @@ internal fun MediaKeySettingsSection() {
             description = stringResource(R.string.settings_media_keys_hint),
             iconSpec = SettingsItemSpec.MEDIA_KEYS_MUSIC,
         ) {
-            musicEnabled = it
+
             prefs.enabled = it
             MediaKeys.syncPreferences(context)
         }
@@ -116,7 +116,7 @@ internal fun MediaKeySettingsSection() {
             description = stringResource(R.string.settings_media_keys_voice_hint),
             iconSpec = SettingsItemSpec.MEDIA_KEYS_VOICE,
         ) {
-            voiceEnabled = it
+
             prefs.voiceKeysEnabled = it
             MediaKeys.syncPreferences(context)
         }
@@ -140,10 +140,8 @@ internal fun MediaKeySettingsSection() {
                 description = stringResource(R.string.settings_wheel_voice_preset_summary),
                 iconSpec = SettingsItemSpec.MEDIA_KEYS_VOICE_PRESET,
             ) {
-                doublePressVoice = it == 1 || it == 3
-                voiceLongOnly = it == 2 || it == 3
-                prefs.doublePressVoice = doublePressVoice
-                prefs.voiceLongPressOnly = voiceLongOnly
+                prefs.doublePressVoice = it == 1 || it == 3
+                prefs.voiceLongPressOnly = it == 2 || it == 3
                 MediaKeys.syncPreferences(context)
             }
         }
@@ -155,7 +153,7 @@ internal fun MediaKeySettingsSection() {
             description = stringResource(R.string.settings_media_keys_voice_block_car_hint),
             iconSpec = SettingsItemSpec.MEDIA_KEYS_BLOCK_CAR_VOICE,
         ) {
-            blockCarVoice = it
+
             prefs.blockCarVoiceDuringProjection = it
             MediaKeys.syncPreferences(context)
         }
@@ -166,7 +164,7 @@ internal fun MediaKeySettingsSection() {
             description = stringResource(R.string.settings_media_keys_call_hint),
             iconSpec = SettingsItemSpec.MEDIA_KEYS_CALL,
         ) {
-            callEnabled = it
+
             prefs.callKeysEnabled = it
             MediaKeys.syncPreferences(context)
         }
@@ -289,7 +287,7 @@ internal fun MediaKeySettingsSection() {
                                 text = stringResource(R.string.settings_wheel_map_clear),
                                 onClick = {
                                     prefs.setCustomBinding(action, null)
-                                    bindings = prefs.customBindings()
+
                                     MediaKeys.syncPreferences(context)
                                 },
                             )
@@ -307,7 +305,7 @@ internal fun MediaKeySettingsSection() {
                                             Toast.makeText(context, protectedToast, Toast.LENGTH_SHORT).show()
                                         } else {
                                             prefs.setCustomBinding(action, captured)
-                                            bindings = prefs.customBindings()
+
                                             MediaKeys.syncPreferences(context)
                                             Toast.makeText(
                                                 context,
@@ -357,7 +355,7 @@ internal fun MediaKeySettingsSection() {
                         onClick = {
                             confirmResetAll = false
                             prefs.clearAllCustomBindings()
-                            bindings = prefs.customBindings()
+
                             MediaKeys.syncPreferences(context)
                             Toast.makeText(context, resetToast, Toast.LENGTH_SHORT).show()
                         },

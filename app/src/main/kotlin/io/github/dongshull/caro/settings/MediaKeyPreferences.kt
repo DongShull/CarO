@@ -16,6 +16,7 @@ import io.github.dongshull.caro.platform.media.WheelKey
  */
 class MediaKeyPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    internal val preferenceStore get() = prefs
 
     var enabled: Boolean
         get() = prefs.getBoolean(KEY_ENABLED, true)
