@@ -122,12 +122,12 @@ internal object AppUpdater {
         // 持久化渠道只读一次：首次检查可能先于本方法触发，不能因此永久丢掉测试渠道偏好。
         if (!channelLoaded.compareAndSet(false, true)) return
         mutableTestingChannel.value = context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
-            .getBoolean("testing_channel", BuildConfig.BETA_COEXIST)
+            .getBoolean("testing_channel", BuildConfig.BETA_COEXIST) || BuildConfig.BETA_COEXIST
     }
 
     @Synchronized
     fun selectChannel(context: Context, testing: Boolean) {
-        if (!BuildConfig.INCLUDE_UPDATER || downloading.get() ||
+        if (!BuildConfig.INCLUDE_UPDATER || BuildConfig.BETA_COEXIST || downloading.get() ||
             (mutableState.value as? UpdateState.ReadyToInstall)?.installingViaSession == true || testing == testingChannel.value
         ) return
         channelLoaded.set(true)
@@ -672,9 +672,6 @@ internal object AppUpdater {
             val body = fetchText(manifest, GITEE_CONNECT_TIMEOUT_MS, GITEE_READ_TIMEOUT_MS, trustedHostsOnly = true)
             val parsed = AppUpdateLogic.parseGiteeManifestJson(body, channelConfig, includePrereleases = true)
                 ?: throw IOException("Gitee 版本清单无效")
-            if (!testing && BuildConfig.BETA_COEXIST) {
-                throw IOException("稳定版与 CarO Beta 使用不同包名，请在稳定版应用中更新。")
-            }
             val current = BuildConfig.VERSION_NAME
             val apkBase = manifest.substringBeforeLast('/')
             val release = parsed.copy(

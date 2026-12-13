@@ -580,7 +580,11 @@ internal fun UpdateChannelButtons(state: UpdateState) {
         state is UpdateState.ReadyToInstall && state.installingViaSession
     LaunchedEffect(context) { AppUpdater.loadChannel(context) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(false to R.string.update_channel_stable, true to R.string.update_channel_testing).forEach { (isTesting, label) ->
+        val channels = buildList {
+            if (!BuildConfig.BETA_COEXIST) add(false to R.string.update_channel_stable)
+            add(true to R.string.update_channel_testing)
+        }
+        channels.forEach { (isTesting, label) ->
             ActionButton(
                 text = stringResource(label),
                 modifier = Modifier.weight(1f),
