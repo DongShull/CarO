@@ -5,53 +5,41 @@ import android.content.Context
 import android.content.pm.PackageManager
 import io.github.dongshull.caro.MainActivity
 import io.github.dongshull.caro.platform.log.Log
-import io.github.dongshull.caro.settings.AppSettings
-import io.github.dongshull.caro.startup.RootLogoStatus
 
-/** 开机或退回桌面时同步入口别名，先打开新别名，再关闭旧别名。 */
+/** The package manager retains the selected alias across reboots and updates. */
 internal object LauncherIconController {
-    private const val DEFAULT_ALIAS = ".LauncherLight"
-    private val aliases = listOf(DEFAULT_ALIAS, ".LauncherDark", ".LauncherLightRoot", ".LauncherDarkRoot")
-    private var pendingTheme: Boolean? = null
+    enum class Icon(val alias: String, val label: String) {
+        LIGHT("LauncherLight", "炫彩蓝"),
+        DARK("LauncherDark", "深邃蓝"),
+        LIGHT_ROOT("LauncherLightRoot", "炫彩蓝 Root"),
+        DARK_ROOT("LauncherDarkRoot", "深邃蓝 Root"),
+    }
+
+    private fun Icon.component(context: Context) =
+        ComponentName(context.packageName, MainActivity::class.java.name.substringBeforeLast('.') + "." + alias)
+
+    private fun Icon.enabled(context: Context) = when (context.packageManager.getComponentEnabledSetting(component(context))) {
+        PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> this == Icon.LIGHT
+        PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+        else -> false
+    }
+
+    fun selected(context: Context) = Icon.entries.firstOrNull { it.enabled(context) } ?: Icon.LIGHT
 
     @Synchronized
-    fun syncForTheme(context: Context, isDark: Boolean) {
-        val root = RootLogoStatus.detected.value
-        if (root == null) {
-            pendingTheme = isDark
-            return
-        }
-        pendingTheme = null
-        val app = context.applicationContext ?: context
-        val dark = AppSettings(app).dynamicLauncherIcon && isDark
-        val themeAlias = if (dark) ".LauncherDark" else DEFAULT_ALIAS
-        val target = if (root) themeAlias + "Root" else themeAlias
-        val pm = app.packageManager
-        val basePkg = MainActivity::class.java.name.substringBeforeLast('.')
-
-        fun setEnabled(alias: String, enabled: Boolean) {
-            val component = ComponentName(app.packageName, basePkg + alias)
-            val current = pm.getComponentEnabledSetting(component)
-            val currentEnabled = current == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
-                (current == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && alias == DEFAULT_ALIAS)
-            if (currentEnabled == enabled) return
-            pm.setComponentEnabledSetting(
-                component,
+    fun select(context: Context, target: Icon): Boolean = runCatching {
+        fun set(icon: Icon, enabled: Boolean) {
+            if (icon.enabled(context) == enabled) return
+            context.packageManager.setComponentEnabledSetting(
+                icon.component(context),
                 if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                 PackageManager.DONT_KILL_APP,
             )
         }
-
-        runCatching {
-            setEnabled(target, true)
-            aliases.filter { it != target }.forEach { setEnabled(it, false) }
-        }.onFailure { e ->
-            Log.w("CarO-Icon", "同步桌面图标失败：${e.message}")
-        }
-    }
-
-    @Synchronized
-    fun onRootChecked(context: Context) {
-        pendingTheme?.let { syncForTheme(context, it) }
-    }
+        set(target, true)
+        check(target.enabled(context))
+        Icon.entries.filter { it != target }.forEach { set(it, false) }
+        check(Icon.entries.single { it.enabled(context) } == target)
+        Log.i("CarO-Icon", "手动选择桌面图标 $target")
+    }.onFailure { Log.w("CarO-Icon", "切换失败 $target ${it.javaClass.name}") }.isSuccess
 }

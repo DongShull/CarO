@@ -166,7 +166,7 @@
         <!--
             车机屏幕可能会旋转、切换昼夜，界面自己处理，不重建 Activity。
             singleTop：插线拉起时（会话中途手机重新枚举也会再拉一次）交给已有的界面（onNewIntent），不叠新界面。
-            桌面入口由下方 .LauncherLight / .LauncherDark 两个别名承接，以支持随日夜主题自动切换桌面图标。
+            桌面入口由四个手动选择的别名承接，默认 LauncherLight。
         -->
         <activity
             android:name=".MainActivity"
@@ -190,7 +190,7 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- 深色主题桌面图标入口（夜间或深色主题切回桌面时自动启用，与浅色入口互斥）。 -->
+        <!-- 深色主题桌面图标入口（手动启用，与浅色入口互斥）。 -->
         <activity-alias
             android:name=".LauncherDark"
             android:enabled="false"

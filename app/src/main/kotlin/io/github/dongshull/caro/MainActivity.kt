@@ -71,7 +71,6 @@ import io.github.dongshull.caro.ui.HeadUnitAuthDialog
 import io.github.dongshull.caro.ui.HomeActions
 import io.github.dongshull.caro.ui.currentHomeWarnings
 import io.github.dongshull.caro.ui.HomeScreen
-import io.github.dongshull.caro.ui.LauncherIconController
 import io.github.dongshull.caro.ui.CaroTheme
 import io.github.dongshull.caro.ui.Palette
 import io.github.dongshull.caro.ui.ProjectionScreen
@@ -474,10 +473,6 @@ class MainActivity : ComponentActivity() {
         io.github.dongshull.caro.diagnostics.LogRecorder.syncArchiveNowAsync()
         unregisterReceiver(themeClockReceiver)
         unregisterReceiver(usbAttached)
-        // 退回桌面且非投屏态时按当前日夜主题同步桌面图标（避免前台切换别名触发部分车机 ROM 强制回收页面）。
-        if (!isAnyProjectionActive()) {
-            LauncherIconController.syncForTheme(this, Palette.dark)
-        }
         super.onStop()
     }
 

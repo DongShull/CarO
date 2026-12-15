@@ -13,7 +13,7 @@ internal object RootLogoStatus {
     val detected = result.asStateFlow()
     private val rootUid = Regex("""(?:^|\s)uid=0(?:\(|\s|$)""")
 
-    fun check(onFinished: () -> Unit) {
+    fun check() {
         thread(name = "CarO-RootLogo", isDaemon = true) {
             val paths = System.getenv("PATH").orEmpty().split(File.pathSeparatorChar)
                 .filter { it.isNotEmpty() } + listOf("/system/bin", "/system/xbin", "/sbin", "/debug_ramdisk")
@@ -21,7 +21,6 @@ internal object RootLogoStatus {
                 val su = File(it, "su")
                 su.isFile && su.canExecute() && reportsRoot(su)
             }
-            onFinished()
         }
     }
 

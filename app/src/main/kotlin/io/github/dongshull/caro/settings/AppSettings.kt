@@ -130,10 +130,6 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_REDACT_LOGS, true)
         set(value) = prefs.edit { putBoolean(KEY_REDACT_LOGS, value) }
 
-    /** 桌面图标随应用日夜主题自动切换（默认开；在退回桌面且未投屏时生效，避免影响前台画面）。 */
-    var dynamicLauncherIcon: Boolean
-        get() = prefs.getBoolean(KEY_DYNAMIC_LAUNCHER_ICON, true)
-        set(value) = prefs.edit { putBoolean(KEY_DYNAMIC_LAUNCHER_ICON, value) }
 
     /** 投屏前台屏蔽比亚迪原生来电浮窗（可选，需车机网络 ADB 授权，默认关）。 */
     var hideBydCallPopup: Boolean
@@ -191,7 +187,6 @@ class AppSettings(context: Context) {
         private const val KEY_LAST_LON_BITS = "solar_last_lon_bits"
         private const val KEY_DEFAULT_PROTOCOL = "default_protocol_id"
         private const val KEY_REDACT_LOGS = "diagnostics_redact_logs"
-        private const val KEY_DYNAMIC_LAUNCHER_ICON = "dynamic_launcher_icon"
         private const val KEY_HIDE_BYD_CALL_POPUP = "hide_byd_call_popup"
         private const val KEY_BYD_CLUSTER_SONG = "byd_cluster_song"
         private const val KEY_BYD_YIELD_AMAP = "byd_yield_amap_during_projection"

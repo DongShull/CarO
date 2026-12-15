@@ -34,7 +34,6 @@ import io.github.dongshull.caro.startup.BootStart
 import io.github.dongshull.caro.startup.ProjectionSurfacer
 import io.github.dongshull.caro.startup.RootLogoStatus
 import io.github.dongshull.caro.startup.StartupPreProbeCoordinator
-import io.github.dongshull.caro.ui.LauncherIconController
 import io.github.dongshull.caro.wireless.LePairingNames
 import io.github.dongshull.caro.wireless.WirelessPermissions
 import io.github.dongshull.caro.wifi.CarHotspotAuto
@@ -210,7 +209,7 @@ class CaroApp : Application() {
             io.github.dongshull.caro.byd.BydDeviceProbe.listeners(this)
             io.github.dongshull.caro.byd.BydPanoramaMonitor(this).isPanoramaActive()
         }, "CarO-AVM-Probe").start()
-        RootLogoStatus.check { LauncherIconController.onRootChecked(this) }
+        RootLogoStatus.check()
         Log.i(
             TAG,
             "应用冷启动：CarO ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}），" +

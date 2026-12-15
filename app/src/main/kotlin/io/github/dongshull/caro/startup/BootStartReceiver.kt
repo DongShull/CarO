@@ -13,8 +13,6 @@ import android.os.SystemClock
 import io.github.dongshull.caro.MainActivity
 import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.platform.log.Log
-import io.github.dongshull.caro.settings.AppSettings
-import io.github.dongshull.caro.ui.LauncherIconController
 
 /**
  * 开机广播接收器（清单里默认停用，设置「开机自动打开 CarO」打开时才启用）。冷启动和熄火后再点火都走这里。
@@ -40,8 +38,6 @@ class BootStartReceiver : BroadcastReceiver() {
             return
         }
         val app = context.applicationContext
-        // 开机或点火时同步一次日夜桌面图标，确保夜间启动自动切换为深色图标。
-        runCatching { LauncherIconController.syncForTheme(app, AppSettings(app).resolveDark(app)) }
         // 熄火不一定结束进程：点火时也补一次「暂停车机 WiFi 扫描」的恢复、自动打开的车机热点的关闭。
         (app as? CaroApp)?.recoverAdbSwitchesIfNeeded("开机或点火")
         if (app is CaroApp && BootStart.isSilent(app)) {

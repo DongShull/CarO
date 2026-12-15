@@ -21,29 +21,36 @@ import io.github.dongshull.caro.settings.AppSettings
 @Composable
 internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
     var fps by remember { mutableIntStateOf(settings.fps) }
-    var dynamicIcon by remember { mutableStateOf(settings.dynamicLauncherIcon) }
     val fpsLabel = if (fps == 0) stringResource(R.string.settings_choice_auto) else stringResource(R.string.settings_fps_fixed, fps)
-    val iconLabel = stringResource(if (dynamicIcon) R.string.settings_picture_icon_auto else R.string.settings_picture_icon_fixed)
 
     SettingsGroup(stringResource(R.string.settings_group_picture)) {
         UiScaleSetting(settings)
         ClaritySettingsSection()
         FullScreenSetting(settings)
         FramePacingSetting()
+        val context = androidx.compose.ui.platform.LocalContext.current
+        var icon by remember { mutableStateOf(LauncherIconController.selected(context)) }
+        ChoiceRow(
+            title = "更换桌面图标",
+            options = LauncherIconController.Icon.entries.map { it.label },
+            selected = icon.ordinal,
+            description = "手动选择后固定使用，不随主题或 Root 状态变化。部分车机桌面需要刷新后生效。",
+        ) { index ->
+            if (!LauncherIconController.select(context, LauncherIconController.Icon.entries[index])) {
+                android.widget.Toast.makeText(context, "图标切换失败，请检查桌面入口", android.widget.Toast.LENGTH_LONG).show()
+            }
+            icon = LauncherIconController.selected(context)
+        }
         ExpandableAdvancedSection(
             title = stringResource(R.string.settings_picture_advanced_title),
-            summary = stringResource(R.string.settings_picture_advanced_summary, fpsLabel, iconLabel),
+            summary = stringResource(R.string.settings_picture_advanced_summary, fpsLabel),
         ) {
             FpsSetting(screen, fps) {
                 if (it != fps) DiagnosticDecisionLog.decision("帧率档位变更：${if (fps == 0) "自动" else "${fps}fps"} -> ${if (it == 0) "自动" else "${it}fps"}")
                 fps = it
                 settings.fps = it
             }
-            DynamicLauncherIconSetting(dynamicIcon) {
-                if (it != dynamicIcon) DiagnosticDecisionLog.decision("动态图标开关变更：$dynamicIcon -> $it")
-                dynamicIcon = it
-                settings.dynamicLauncherIcon = it
-            }
+
         }
     }
 }
@@ -101,16 +108,4 @@ internal fun FullScreenSetting(settings: AppSettings) {
         on = it
         settings.fullScreen = it
     }
-}
-
-/** 「桌面图标随主题切换」开关：深色/夜间自动显示深邃霓虹蓝图标，浅色/日间显示标准炫彩蓝图标，返回桌面生效。 */
-@Composable
-internal fun DynamicLauncherIconSetting(checked: Boolean, onChange: (Boolean) -> Unit) {
-    SwitchRow(
-        title = stringResource(R.string.settings_dynamic_icon_title),
-        summary = stringResource(R.string.settings_dynamic_icon_summary),
-        checked = checked,
-        description = stringResource(R.string.settings_dynamic_icon_hint),
-        onCheckedChange = onChange,
-    )
 }

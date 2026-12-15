@@ -127,9 +127,6 @@
     <string name="theme_auto_toast_polar_night">自动昼夜：当前极夜深色（%1$s）</string>
 
     <!-- 桌面图标随日夜主题自动切换 -->
-    <string name="settings_dynamic_icon_title">桌面图标随主题自动切换</string>
-    <string name="settings_dynamic_icon_summary">浅色用炫彩蓝图标，深色/夜间自动切换深邃蓝图标</string>
-    <string name="settings_dynamic_icon_hint">在返回车机桌面（且未处于投屏画面）时自动同步桌面图标，不影响当前界面与投屏。</string>
 
     <!-- 侧边栏版本与 GitHub 更新卡片 -->
     <string name="update_card_version">v%1$s</string>
@@ -188,9 +185,7 @@
     <string name="settings_advanced_expand">展开高级选项</string>
     <string name="settings_advanced_collapse">收起高级选项</string>
     <string name="settings_picture_advanced_title">更多画面选项</string>
-    <string name="settings_picture_advanced_summary">帧率 %1$s · 桌面图标%2$s</string>
-    <string name="settings_picture_icon_auto">随昼夜切换</string>
-    <string name="settings_picture_icon_fixed">保持固定</string>
+    <string name="settings_picture_advanced_summary">帧率 %1$s</string>
     <string name="settings_connection_advanced_title">高级连接选项</string>
     <string name="settings_connection_advanced_summary">车机蓝牙地址、退出恢复 Wi-Fi 与车机适配</string>
     <string name="settings_boot_permissions_title">系统权限与自启动</string>
