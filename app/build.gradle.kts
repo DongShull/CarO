@@ -225,6 +225,15 @@ android {
     }
 }
 
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.outputs.forEach { output ->
+            output.versionCode.set(overrideVersionCode ?: 351)
+            output.versionName.set(overrideVersionName ?: "0.3.51-debug")
+        }
+    }
+}
+
 if (!includeUpdater) {
     androidComponents.onVariants { variant ->
         val taskProvider = tasks.register<StripUpdaterManifestTask>(
