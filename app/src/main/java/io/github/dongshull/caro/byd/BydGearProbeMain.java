@@ -71,8 +71,8 @@ public final class BydGearProbeMain {
             stage = "BYDAutoGearboxDevice.getInstance(Context)";
             Object device = type.getMethod("getInstance", Context.class).invoke(null, context);
 
-            // Bound the helper even if the host disappears without closing the transport.
-            for (int i = 0; i < 300; i++) {
+            // Bound the helper (~1h at 750ms/poll) so it doesn't churn every 3.75 min while parked.
+            for (int i = 0; i < 4800; i++) {
                 long started = SystemClock.elapsedRealtime();
                 int drivingMode = DRIVING_UNSUPPORTED;
                 String raw = "?";

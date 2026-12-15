@@ -23,7 +23,9 @@ internal class DrivingReporter {
     companion object {
         val active = MutableStateFlow<DrivingReporter?>(null)
         private const val TAG = "CarO-506"
-        private const val INITIAL_FALLBACK_MS = 1_500L
+        /** 等待 app_process 冷启动读取首帧真实档位的时间，避免 1.5s 误发 drivingMode=-1 让手机关闭行驶状态能力。 */
+        private const val INITIAL_FALLBACK_MS = 6_000L
+        private const val READING_EXPIRE_MS = 8_000L
         private const val RETRY_INTERVAL_MS = 1_000L
         private const val MAX_RETRIES = 3
     }
@@ -34,6 +36,9 @@ internal class DrivingReporter {
     private var reading: ParkingReading? = null
     private var manual: Int? = null
     private var last: Int? = null
+    /** 最近一次已成功发出或正在等待 ACK 的 drivingMode（不因探针短暂重启清零，遵循官方「变化更新、不变不上报」）。 */
+    private var lastTransmitted: Int? = null
+    private var lastAcked: Int? = null
     private var retries = 0
     private var initialFallbackSent = false
     var status by mutableStateOf("自动 · 等待档位")
@@ -43,8 +48,8 @@ internal class DrivingReporter {
         if (stopped || send != null) return
         send = sender
         if (BuildConfig.DEBUG) active.value = this
-        Log.i(TAG, "连接就绪，启动 BYD 档位读取（getGearboxAutoModeType）并准备主动上报 506")
-        // 若首次档位读数在 1.5s 内未到达，按官方协议主动上报 drivingMode=-1（不支持），后续读到真实档位会立刻更新。
+        Log.i(TAG, "连接就绪，启动 BYD 档位读取（getGearboxAutoModeType）并准备主动上报 506（首帧宽限 ${INITIAL_FALLBACK_MS}ms）")
+        // 若首次档位读数在宽限期内未到达，按官方协议主动上报 drivingMode=-1（不支持），后续读到真实档位会立刻更新。
         main.postDelayed(initialReport, INITIAL_FALLBACK_MS)
         thread(name = "CarO-Gear", isDaemon = true) {
             while (!stopped) {
@@ -113,7 +118,7 @@ internal class DrivingReporter {
                         }
                         main.removeCallbacks(initialReport)
                         main.removeCallbacks(expire)
-                        main.postDelayed(expire, 2_000)
+                        main.postDelayed(expire, READING_EXPIRE_MS)
                         update()
                     }
                 }
@@ -146,7 +151,8 @@ internal class DrivingReporter {
     }
 
     private fun effective(fallbackUnsupported: Boolean = false): Int? =
-        manual ?: reading?.current(SystemClock.elapsedRealtime()) ?: if (fallbackUnsupported) ParkingReading.UNSUPPORTED else null
+        manual ?: reading?.current(SystemClock.elapsedRealtime(), READING_EXPIRE_MS)
+            ?: if (fallbackUnsupported) ParkingReading.UNSUPPORTED else null
 
     /** Debug 手动选择（1=P档停车，0=行车，-1=不支持，null=恢复自动）。完全解耦于自动档位探测。 */
     fun select(value: Int?) {
@@ -167,10 +173,15 @@ internal class DrivingReporter {
         val source = if (manual == null) "自动" else "手动"
         status = "$source · ${modeLabel(value, fallback = "档位未知")}"
         if (value == null) {
-            Log.w(TAG, "$status，等待真实档位或手动选择")
-        } else {
-            transmit()
+            Log.w(TAG, "$status，等待真实档位或手动选择（保留已上报状态 lastTransmitted=$lastTransmitted）")
+            return
         }
+        // 非强制（自动探针重启恢复同档位）且该状态已发送并获 ACK：按官方规范「不变不上报」，避免刷重包引发 100001。
+        if (!force && value == lastTransmitted && value == lastAcked) {
+            Log.i(TAG, "档位恢复为已确认值 drivingMode=$value ($status)，状态未变化按规范不重复发送")
+            return
+        }
+        transmit()
     }
 
     private fun transmit() {
@@ -180,6 +191,8 @@ internal class DrivingReporter {
             Log.w(TAG, "SEND 跳过 module=1 type=506 payload={\"drivingMode\":$mode} ($status)：控制通道未就绪")
             return
         }
+        lastTransmitted = mode
+        if (retries == 0) lastAcked = null
         val rawPart = reading?.let { "rawGear=${it.rawMode}(${gearName(it.rawMode)}) -> " } ?: ""
         Log.i(TAG, "SEND module=1 type=506 ${rawPart}payload={\"drivingMode\":$mode} ($status) retry=$retries")
         sender.invoke(mode)
@@ -194,6 +207,7 @@ internal class DrivingReporter {
         Log.i(TAG, "ACK module=1 type=506 payload=$raw -> errorCode=$code echo=${echo ?: "-"} ($status) retry=$retries")
         if (code == 100000 && (echo == null || echo == last)) {
             main.removeCallbacks(retry)
+            lastAcked = last
             HiCarCapabilityRegistry.update(
                 type = 506,
                 state = if (last == ParkingReading.UNSUPPORTED) {
@@ -203,6 +217,8 @@ internal class DrivingReporter {
                 },
                 evidence = "SEND drivingMode=$last -> ACK errorCode=100000 ($status)",
             )
+        } else if (code != null && code != 100000) {
+            Log.w(TAG, "ACK 非成功 errorCode=$code payload=$raw (last=$last, lastAcked=$lastAcked, $status)")
         }
     }
 

@@ -5,9 +5,11 @@ package io.github.dongshull.caro.byd
  * [drivingMode] follows HiCar 506: -1 = unsupported/unknown, 0 = driving (R/N/D), 1 = parking (P).
  */
 internal data class ParkingReading(val at: Long, val drivingMode: Int, val rawMode: String) {
-    fun current(now: Long): Int? = drivingMode.takeIf { at >= 0 && now >= at && now - at < 2_000L }
+    fun current(now: Long, maxAgeMs: Long = DEFAULT_MAX_AGE_MS): Int? =
+        drivingMode.takeIf { at >= 0 && now >= at && now - at < maxAgeMs }
 
     companion object {
+        const val DEFAULT_MAX_AGE_MS = 2_000L
         const val UNSUPPORTED = -1
         const val DRIVING = 0
         const val PARKING = 1
