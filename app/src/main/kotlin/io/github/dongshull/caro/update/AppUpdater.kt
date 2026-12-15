@@ -234,6 +234,8 @@ internal object AppUpdater {
      * 4) 若三路均被车机拦截，自动导出 APK 到公共「下载/CarO」目录，供车机自带文件管理点击安装。
      */
     fun launchInstaller(context: Context, apkPath: String): Boolean {
+        val ready = mutableState.value as? UpdateState.ReadyToInstall ?: return false
+        if (!ready.verifiedSha256 || ready.apkPath != apkPath) return false
         val file = File(apkPath)
         if (!file.isFile || file.length() <= 0L) {
             updateReadyState { it.copy(installHint = "安装包文件不存在，请重新下载。") }
@@ -585,13 +587,23 @@ internal object AppUpdater {
                     // 优先使用清单内嵌 SHA-256，否则拉取 checksums.txt（同样支持直连/代理/Gitee 兜底）校验。
                     val expectedSha = release.expectedSha256
                         ?: fetchExpectedChecksum(release.checksumUrl, release.apkName, preferredRoute = route)
-                    if (expectedSha != null && !expectedSha.equals(sha256, ignoreCase = true)) {
+                    val failure = AppUpdateLogic.integrityFailure(expectedSha, sha256, release.apkSizeBytes,
+                        partFile.length(), AppUpdateLogic.isUpdateAvailable(BuildConfig.VERSION_NAME, release))
+                        ?: run {
+                            val info = app.packageManager.getPackageArchiveInfo(partFile.absolutePath, 0)
+                            when {
+                                info == null || info.packageName != app.packageName -> "安装包身份不符"
+                                info.versionCode <= BuildConfig.VERSION_CODE -> "安装包版本过低"
+                                info.versionName?.let { AppUpdateLogic.SemanticVersion.parse(it) } != release.version ->
+                                    "安装包版本与清单不符"
+                                else -> null
+                            }
+                        }
+                    if (failure != null) {
                         partFile.delete()
-                        lastError = "安装包 SHA-256 校验不一致"
-                        val decision = routeCounter.onFailure(lastError, retryable = false)
-                        overallCounter.onFailure("$route:$lastError", retryable = true)
-                        Log.w(TAG, "$lastError（route=$route，期望=${expectedSha.take(12)}，实际=${sha256.take(12)}）；${describeDecision(decision)}")
-                        break
+                        Log.w(TAG, "$route 安装包拒绝就绪：$failure")
+                        mutableState.value = UpdateState.Failed(failure)
+                        return
                     }
                     if (targetFile.exists()) targetFile.delete()
                     if (!partFile.renameTo(targetFile)) {
@@ -603,14 +615,14 @@ internal object AppUpdater {
                     val cleared = overallCounter.onSuccess()
                     Log.i(
                         TAG,
-                        "安装包下载完成（$route，${targetFile.length()} 字节，校验=${expectedSha != null}" +
+                        "安装包下载完成（$route，${targetFile.length()} 字节，校验通过" +
                             (if (cleared > 0) "，历史重试计数 $cleared 已清零" else "") + "）",
                     )
                     mutableState.value = UpdateState.ReadyToInstall(
                         release = release,
                         apkPath = targetFile.absolutePath,
                         route = route,
-                        verifiedSha256 = expectedSha != null,
+                        verifiedSha256 = true,
                     )
                     return
                 } catch (e: Exception) {
@@ -683,7 +695,7 @@ internal object AppUpdater {
                 val parsed = AppUpdateLogic.parseChecksumFor(text, apkName)
                 if (parsed != null) return parsed
             } catch (_: Exception) {
-                // 校验文件拉取失败时尝试下一条路线；全失败时不阻断安装。
+                // 校验文件拉取失败时尝试下一条路线；全失败时阻断安装。
             }
         }
         return null
@@ -769,6 +781,7 @@ internal object AppUpdater {
                     output.flush()
                 }
             }
+            if (total > 0 && total != downloaded) throw IOException("下载长度不符 $downloaded/$total")
             if (downloaded <= 0L) throw IOException("下载内容为空")
             onProgress(downloaded, if (total > 0L) total else downloaded)
             digest.digest().joinToString("") { "%02x".format(it) }

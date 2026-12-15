@@ -11,6 +11,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppUpdateLogicTest {
+    @Test fun integrityRequired() {
+        assertNotNull(AppUpdateLogic.integrityFailure(null, "abc", 1, 1, true))
+        assertNotNull(AppUpdateLogic.integrityFailure("def", "abc", 1, 1, true))
+        assertNull(AppUpdateLogic.integrityFailure("ABC", "abc", 1, 1, true))
+    }
+    @Test fun rejectTruncationAndDowngrade() {
+        assertNotNull(AppUpdateLogic.integrityFailure("abc", "abc", 2, 1, true))
+        assertNotNull(AppUpdateLogic.integrityFailure("abc", "abc", 1, 1, false))
+    }
 
     @Test
     fun parsesAndComparesSemanticVersions() {

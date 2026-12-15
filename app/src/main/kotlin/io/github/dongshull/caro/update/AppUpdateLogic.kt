@@ -129,6 +129,14 @@ internal object AppUpdateLogic {
     fun giteeRawUrl(fileName: String, rawBase: String = GITEE_RAW_BASE): String =
         "${rawBase.trimEnd('/')}/${fileName.trimStart('/')}"
 
+    internal fun integrityFailure(expected: String?, actual: String, size: Long, bytes: Long, newer: Boolean): String? = when {
+        expected.isNullOrBlank() -> "缺少安装包 SHA-256，无法安装"
+        !expected.equals(actual, true) -> "安装包 SHA-256 校验不一致"
+        size > 0 && size != bytes -> "安装包字节数不符 $bytes/$size"
+        !newer -> "安装包版本不高于当前版本或通道不符"
+        else -> null
+    }
+
     /** 判断 [remote] 是否严格高于本地 [currentVersionName]。 */
     fun isUpdateAvailable(currentVersionName: String, remote: ReleaseInfo): Boolean {
         val current = SemanticVersion.parse(currentVersionName) ?: return false
