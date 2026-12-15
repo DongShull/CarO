@@ -95,18 +95,21 @@ class WheelKeyMappingTest {
         assertEquals(MediaKeyForwarder.KEYCODE_VOICE_ASSIST, longVoice.keys.single().keyCode)
         f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE_LONG, down = false, repeatCount = 0, eventTime = 650L)
 
-        // 双击语音模式（单击小迪 / 双击小艺）：第 1 下先吞键并给出 singleVoicePendingRawKey，380ms 内第 2 下吞键并命中 deferredVoiceTrigger
+        // 双击语音模式（单击不拦截小迪 / 双击发 Type 2 唤小艺）：
+        // 第 1 下不拦截（handled=false，哪怕无障碍与窗口同时间戳重复送入也不吞键），550ms 内第 2 下拦截并命中 deferredVoiceTrigger。
         f.voiceLongPressOnly = false
         f.doublePressVoice = true
         val tap1 = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 3_000L)
-        assertTrue(tap1.handled)
+        assertFalse(tap1.handled, "单击第 1 下必须放行原车小迪")
         assertFalse(tap1.deferredVoiceTrigger)
-        assertEquals(MediaKeyForwarder.KEYCODE_BYD_VOICE, tap1.singleVoicePendingRawKey)
-        assertTrue(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 3_050L).handled)
-        val tap2 = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 3_250L)
-        assertTrue(tap2.handled)
+        assertEquals(0, tap1.singleVoicePendingRawKey)
+        val tap1DupWindow = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 3_000L)
+        assertFalse(tap1DupWindow.handled, "双入口同时间戳首击也不得拦截原车小迪")
+        assertFalse(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 3_050L).handled)
+        val tap2 = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 3_420L)
+        assertTrue(tap2.handled, "550ms 内第 2 下命中双击并拦截")
         assertTrue(tap2.deferredVoiceTrigger)
         assertEquals(0, tap2.singleVoicePendingRawKey)
-        assertTrue(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 3_300L).handled)
+        assertTrue(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 3_470L).handled)
     }
 }

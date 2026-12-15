@@ -106,13 +106,19 @@ object WheelKeyPolicy {
 
 /**
  * 双击方向盘语音键检测器（单击小迪 / 双击小艺，同时适用于 CarPlay Siri）：
- * - 在 [windowMillis] 窗口内判定单/双击：第 1 下先拦截暂存，超时未等到第 2 下才放行小迪；
- * - 窗口内等到第 2 下则直接吞掉按键并唤醒手机小艺 / Siri，避免双助手同时唤醒。
+ * - 第 1 下不拦截原车小迪，只记录时间戳并进入 [windowMillis] 判定窗口；
+ * - 窗口内等到第 2 下则命中双击、拦截第 2 下并立即唤醒手机小艺 / Siri。
  */
 class DoubleVoiceDetector(
     private val windowMillis: Long = DEFAULT_WINDOW_MS,
     private val cooldownMillis: Long = DEFAULT_COOLDOWN_MS,
 ) {
+    data class Decision(
+        val hit: Boolean,
+        val gapMs: Long?,
+        val reason: String,
+    )
+
     private var firstDownAt = Long.MIN_VALUE
     private var lastTriggerAt = Long.MIN_VALUE
 
@@ -121,24 +127,38 @@ class DoubleVoiceDetector(
         lastTriggerAt = Long.MIN_VALUE
     }
 
-    /** 记录一次语音键按下时间；返回 true 表示命中双击，调用方应取消单击放行并立即唤醒手机语音助手。 */
-    fun onVoiceDown(eventTimeMs: Long): Boolean {
-        if (lastTriggerAt != Long.MIN_VALUE && eventTimeMs - lastTriggerAt in 0L until cooldownMillis) {
-            return false
+    /** 记录一次语音键按下时间并返回详细判定结论（含间隔毫秒与原因，供全链路日志记录）。 */
+    fun evaluate(eventTimeMs: Long): Decision {
+        if (lastTriggerAt != Long.MIN_VALUE) {
+            val sinceLast = eventTimeMs - lastTriggerAt
+            if (sinceLast in 0L until cooldownMillis) {
+                return Decision(false, sinceLast, "双击冷却期内(${sinceLast}ms<${cooldownMillis}ms)")
+            }
         }
         val prev = firstDownAt
-        if (prev != Long.MIN_VALUE && eventTimeMs - prev in MIN_TAP_GAP_MS..windowMillis) {
-            firstDownAt = Long.MIN_VALUE
-            lastTriggerAt = eventTimeMs
-            return true
+        if (prev != Long.MIN_VALUE) {
+            val gap = eventTimeMs - prev
+            if (gap in MIN_TAP_GAP_MS..windowMillis) {
+                firstDownAt = Long.MIN_VALUE
+                lastTriggerAt = eventTimeMs
+                return Decision(true, gap, "双击命中(间隔=${gap}ms<=窗口${windowMillis}ms)")
+            }
+            if (gap in 0L until MIN_TAP_GAP_MS) {
+                return Decision(false, gap, "防抖忽略(间隔=${gap}ms<${MIN_TAP_GAP_MS}ms)")
+            }
+            firstDownAt = eventTimeMs
+            return Decision(false, gap, "超过双击窗口(间隔=${gap}ms>${windowMillis}ms)，记为新首击")
         }
         firstDownAt = eventTimeMs
-        return false
+        return Decision(false, null, "首击记录(窗口=${windowMillis}ms)")
     }
+
+    /** 记录一次语音键按下时间；返回 true 表示命中双击，调用方应立即唤醒手机语音助手。 */
+    fun onVoiceDown(eventTimeMs: Long): Boolean = evaluate(eventTimeMs).hit
 
     companion object {
         const val MIN_TAP_GAP_MS = 40L
-        const val DEFAULT_WINDOW_MS = 380L
+        const val DEFAULT_WINDOW_MS = 550L
         const val DEFAULT_COOLDOWN_MS = 1_500L
         const val TRIGGER_DELAY_MS = 300L
     }

@@ -8,8 +8,8 @@ import io.github.dongshull.caro.platform.media.WheelKey
 /**
  * 方向盘按键转发与自定义映射配置（单独一个 SharedPreferences 文件，HiCar + CarPlay 通用），任意线程可读写：
  * - [enabled]：音乐媒体键（播放/暂停/上下首/快进退），默认开；
- * - [voiceKeysEnabled]：方向盘语音键唤醒手机语音助手（小艺 / Siri），默认关以免抢占车机自带语音；
- * - [doublePressVoice]：语音键双击模式（不拦截原车单按，快速连按两下关闭原车语音并唤醒手机助手）；
+ * - [voiceKeysEnabled]：方向盘语音键唤醒手机语音助手（小艺 / Siri），默认开（配合双击模式，不拦截原车单按小迪）；
+ * - [doublePressVoice]：语音键双击模式（默认开：单击完全不拦截交还原车小迪，快速双击 550ms 内发 Type 2 唤醒小艺）；
  * - [voiceLongPressOnly]：比亚迪语音键仅响应长按（312/328），保留短按给原车「你好小迪」；
  * - [callKeysEnabled]：方向盘接听/挂断/耳机键控制手机通话，默认关；
  * - [customBindings]：车主通过按键学习绑定的自定义物理键 → 标准动作映射。
@@ -26,11 +26,11 @@ class MediaKeyPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_ENABLED, value) }
 
     var voiceKeysEnabled: Boolean
-        get() = prefs.getBoolean(KEY_VOICE_ENABLED, false)
+        get() = prefs.getBoolean(KEY_VOICE_ENABLED, true)
         set(value) = prefs.edit { putBoolean(KEY_VOICE_ENABLED, value) }
 
     var doublePressVoice: Boolean
-        get() = prefs.getBoolean(KEY_DOUBLE_PRESS_VOICE, false)
+        get() = prefs.getBoolean(KEY_DOUBLE_PRESS_VOICE, true)
         set(value) = prefs.edit { putBoolean(KEY_DOUBLE_PRESS_VOICE, value) }
 
     var voiceLongPressOnly: Boolean

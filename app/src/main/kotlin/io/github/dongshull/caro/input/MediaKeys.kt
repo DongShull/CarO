@@ -1,20 +1,14 @@
 package io.github.dongshull.caro.input
 
 import android.content.Context
-import android.content.Intent
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
-import io.github.dongshull.caro.byd.BydBootRepairController
-import io.github.dongshull.caro.wifi.AdbSwitchResult
-import java.util.concurrent.Executors
 import io.github.dongshull.caro.core.hisight.HiSightInput
 import io.github.dongshull.caro.core.session.SessionAction
 import io.github.dongshull.caro.core.session.SessionOutput
 import io.github.dongshull.caro.platform.log.Log
-import io.github.dongshull.caro.platform.media.DoubleVoiceDetector
 import io.github.dongshull.caro.platform.media.MediaKeyForwarder
 import io.github.dongshull.caro.platform.media.MediaKeySession
 import io.github.dongshull.caro.platform.media.WheelAction
@@ -90,12 +84,6 @@ object MediaKeys {
     private var target: Target? = null
     private var session: MediaKeySession? = null
     private var pendingVoiceRunnable: Runnable? = null
-    private var pendingSingleVoiceRunnable: Runnable? = null
-    @Volatile private var bypassVoiceKeyCode: Int = 0
-    @Volatile private var bypassVoiceUntilMs: Long = 0L
-    private val voicePassWorker = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "CarO-VoicePass").apply { isDaemon = true }
-    }
     private var starEnabled = false
     private var starDown = false
     private var pendingStar: Runnable? = null
@@ -250,8 +238,6 @@ object MediaKeys {
     private fun cancelPendingVoice() {
         pendingVoiceRunnable?.let(main::removeCallbacks)
         pendingVoiceRunnable = null
-        pendingSingleVoiceRunnable?.let(main::removeCallbacks)
-        pendingSingleVoiceRunnable = null
     }
 
     /** 连接收尾：不再转键，关掉媒体按钮会话。可重复调用。 */
@@ -407,16 +393,9 @@ object MediaKeys {
             KeyEvent.ACTION_UP -> false
             else -> return false
         }
-        if (bypassVoiceKeyCode != 0 && event.keyCode == bypassVoiceKeyCode && SystemClock.elapsedRealtime() <= bypassVoiceUntilMs) {
-            if (!down) {
-                bypassVoiceKeyCode = 0
-                bypassVoiceUntilMs = 0L
-            }
-            Log.i(TAG, "单击放行原车小迪：放行重注入 ${MediaKeyForwarder.label(event.keyCode)} ${if (down) "按下" else "抬起"}（来自${source.label}）")
-            return false
-        }
         val device = deviceName(event)
         if (starGesture(event, device)) return true
+        val resolved = forwarder.resolveTargetKeyCode(event.keyCode, event.scanCode, device)
         val result = forwarder.onKey(
             rawKeyCode = event.keyCode,
             scanCode = event.scanCode,
@@ -425,19 +404,23 @@ object MediaKeys {
             repeatCount = event.repeatCount,
             eventTime = event.eventTime,
         )
-        if (event.repeatCount == 0 && (result.handled || result.deferredVoiceTrigger || result.singleVoicePendingRawKey != 0 || isMappedOrKnown(event.keyCode, event.scanCode, device))) {
+        val isVoiceKey = resolved in MediaKeyForwarder.VOICE_KEY_CODES || event.keyCode in MediaKeyForwarder.BYD_VOICE_KEY_CODES
+        if (event.repeatCount == 0 && (isVoiceKey || result.handled || result.deferredVoiceTrigger || isMappedOrKnown(event.keyCode, event.scanCode, device) || event.keyCode >= 200)) {
+            val plug2 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(2)
             Log.i(
                 TAG,
-                "收到 ${MediaKeyForwarder.label(event.keyCode)} ${if (down) "按下" else "抬起"}，来自${source.label}：" +
-                    "${result.note}${if (result.handled) "" else "（不吃掉）"}",
+                "方向盘按键 raw=${MediaKeyForwarder.label(event.keyCode)}(code=${event.keyCode},scan=${event.scanCode},dev=$device) " +
+                    "-> resolved=${MediaKeyForwarder.label(resolved)} action=${if (down) "DOWN" else "UP"} " +
+                    "src=${source.label} t=${event.eventTime} ready=${forwarder.ready} " +
+                    "voiceOn=${forwarder.voiceKeysEnabled} doubleVoice=${forwarder.doublePressVoice} " +
+                    "blockCar=${forwarder.blockCarVoiceDuringProjection} voice505=${forwarder.phoneVoiceActive} plug2=$plug2 " +
+                    "-> handled=${result.handled} triggerVoice=${result.deferredVoiceTrigger} 结论=${result.note}",
             )
         }
         deliver(result)
         if (result.deferredVoiceTrigger) {
             cancelPendingVoice()
-            triggerPhoneVoiceNow()
-        } else if (result.singleVoicePendingRawKey != 0) {
-            scheduleSingleVoicePassthrough(result.singleVoicePendingRawKey)
+            triggerPhoneVoiceNow(event.keyCode, event.eventTime, source)
         }
         return result.handled
     }
@@ -448,86 +431,48 @@ object MediaKeys {
             forwarder.customBindings.values.any { it.matches(code, scan, device) }
     }
 
-    private fun triggerPhoneVoiceNow() {
-        val current = target ?: return
-        if (!forwarder.ready || !forwarder.voiceKeysEnabled || !forwarder.doublePressVoice) return
+    private fun triggerPhoneVoiceNow(rawKeyCode: Int, eventTime: Long, source: MediaKeyForwarder.Source) {
+        val current = target
+        if (current == null || !forwarder.ready || !forwarder.voiceKeysEnabled || !forwarder.doublePressVoice) {
+            Log.w(
+                TAG,
+                "双击语音触发跳过：target=${current?.label ?: "无"} ready=${forwarder.ready} " +
+                    "voiceOn=${forwarder.voiceKeysEnabled} doubleVoice=${forwarder.doublePressVoice} raw=$rawKeyCode t=$eventTime",
+            )
+            return
+        }
         val dedicatedWake = current.wakeVoice
         if (dedicatedWake != null) {
             val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(2)
             if (!plugged) {
-                Log.i(TAG, "BLOCKED(插头已拔出) module=1 type=2 方向盘双击语音键已拦截，未唤醒小艺（${current.label}）")
+                Log.i(TAG, "BLOCKED(插头已拔出) module=1 type=2 方向盘双击语音键已拦截，未唤醒小艺（${current.label} raw=$rawKeyCode src=${source.label} t=$eventTime）")
                 io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                     2,
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
                     "插头已拔出：方向盘双击未发给手机 (${current.label})",
-                    stepRaw = "方向盘语音键双击(triggerPhoneVoiceNow)",
+                    stepRaw = "方向盘语音键双击(raw=$rawKeyCode src=${source.label} t=$eventTime)",
                     stepTranslated = "wakeType=buttonPress, intent=startVoiceRecognize",
                     stepSend = "已阻断（插头已拔出，未发给手机）",
                     stepAck = "未发送（插头断开）",
                 )
                 return
             }
-            Log.i(TAG, "双击语音键命中，已拦截小迪并发送 HiCar 专用语音指令唤醒小艺（${current.label}）")
+            Log.i(TAG, "双击语音键命中，发送 HiCar Type 2 唤醒小艺（${current.label} raw=$rawKeyCode src=${source.label} t=$eventTime plug2=true）")
             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                 2,
                 io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
                 "SEND module=1 type=2 wakeType=buttonPress intent=startVoiceRecognize (${current.label})",
                 missingSignal = "无缺失（方向盘双击已触发小艺唤醒）",
-                stepRaw = "方向盘语音键双击(triggerPhoneVoiceNow)",
+                stepRaw = "方向盘语音键双击(raw=$rawKeyCode src=${source.label} t=$eventTime)",
                 stepTranslated = "wakeType=buttonPress, intent=startVoiceRecognize",
                 stepSend = "已提交发送 module=1 type=2 唤醒小艺",
                 stepAck = "等待手机 505 voiceState=1",
             )
             dedicatedWake.invoke()
         } else {
-            Log.i(TAG, "双击语音键命中，已拦截小迪并发送 CarPlay 按键包唤醒 Siri（${current.label}，231 DOWN/UP）")
+            Log.i(TAG, "双击语音键命中，发送 CarPlay 按键包唤醒 Siri（${current.label}，231 DOWN/UP）")
             current.send(HiSightInput.Key(HiSightInput.Key.Action.DOWN, MediaKeyForwarder.KEYCODE_VOICE_ASSIST, 0))
             current.send(HiSightInput.Key(HiSightInput.Key.Action.UP, MediaKeyForwarder.KEYCODE_VOICE_ASSIST, 0))
-        }
-    }
-
-    private fun scheduleSingleVoicePassthrough(rawKeyCode: Int) {
-        pendingSingleVoiceRunnable?.let(main::removeCallbacks)
-        val task = Runnable {
-            pendingSingleVoiceRunnable = null
-            if (!forwarder.ready || !forwarder.voiceKeysEnabled || !forwarder.doublePressVoice || forwarder.blockCarVoiceDuringProjection || forwarder.phoneVoiceActive) {
-                if (forwarder.phoneVoiceActive) {
-                    Log.i(TAG, "505 语音助手已唤醒(voiceState=1)，取消放行原车小迪")
-                }
-                return@Runnable
-            }
-            dispatchSingleClickToXiaoDi(rawKeyCode)
-        }
-        pendingSingleVoiceRunnable = task
-        main.postDelayed(task, DoubleVoiceDetector.DEFAULT_WINDOW_MS)
-    }
-
-    private fun dispatchSingleClickToXiaoDi(rawKeyCode: Int) {
-        val app = appContext ?: return
-        voicePassWorker.execute {
-            bypassVoiceKeyCode = rawKeyCode
-            bypassVoiceUntilMs = SystemClock.elapsedRealtime() + 1_200L
-            val adbOk = runCatching {
-                BydBootRepairController.runWithAdb(app, ask = false) { client ->
-                    client.shell("input keyevent $rawKeyCode")
-                    BydBootRepairController.RepairReport(AdbSwitchResult.DONE)
-                }.access == AdbSwitchResult.DONE
-            }.getOrDefault(false)
-            if (adbOk) {
-                Log.i(TAG, "单击语音键超时（${DoubleVoiceDetector.DEFAULT_WINDOW_MS}ms 无第 2 下），已通过本机 ADB 放行原车小迪 keyevent=$rawKeyCode")
-                return@execute
-            }
-            bypassVoiceKeyCode = 0
-            bypassVoiceUntilMs = 0L
-            val launch = runCatching {
-                app.packageManager.getLaunchIntentForPackage("com.byd.autovoice")
-                    ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }.getOrNull()
-            if (launch != null && runCatching { app.startActivity(launch) }.isSuccess) {
-                Log.i(TAG, "单击语音键超时（本机 ADB 不可用），已回退启动 com.byd.autovoice 唤醒原车小迪")
-            } else {
-                Log.w(TAG, "单击语音键超时放行小迪失败：本机 ADB 未就绪且无法直接拉起 com.byd.autovoice")
-            }
         }
     }
 

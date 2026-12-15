@@ -283,4 +283,31 @@ class MediaKeyForwarderTest {
         f.blockCarVoiceDuringProjection = true
         assertFalse(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 2_100L).handled)
     }
+
+    @Test
+    fun doubleTapVoicePassesSingleTapToXiaoDiAndTriggersOnSecondTapWithin550ms() {
+        val f = ready().apply {
+            voiceKeysEnabled = true
+            doublePressVoice = true
+            blockCarVoiceDuringProjection = false
+        }
+        // 单击：DOWN 与 UP 都不拦截（handled=false），交给原车小迪，且不安排模拟放行。
+        val firstDown = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 1_000L)
+        assertFalse(firstDown.handled)
+        assertFalse(firstDown.deferredVoiceTrigger)
+        assertEquals(0, firstDown.singleVoicePendingRawKey)
+        assertFalse(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 1_060L).handled)
+
+        // 超过 550ms 的慢按：仍视为新首击，不拦截不触发。
+        val slowDown = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 1_700L)
+        assertFalse(slowDown.handled)
+        assertFalse(slowDown.deferredVoiceTrigger)
+        assertFalse(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 1_750L).handled)
+
+        // 480ms 内第 2 下（在 550ms 窗口内）：命中双击、拦截并触发 Type 2。
+        val hitDown = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 2_180L)
+        assertTrue(hitDown.handled)
+        assertTrue(hitDown.deferredVoiceTrigger)
+        assertTrue(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 2_230L).handled)
+    }
 }
