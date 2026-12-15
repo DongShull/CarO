@@ -1021,9 +1021,9 @@ class ConnectionController(context: Context) {
         // 1. 协议层：链路还在时 TEARDOWN 才发得出去；会话已经结束时立即返回，否则最多阻塞几秒。
         usbRunnerToClose?.close()
         current.runner.close()
-        // 声音：执行器已经停了，不会再有音频回调。
-        current.audio.close()
+        // 声音：先关麦克风再关音频输出，避免 audio.close 退出通话模式时反调 restartMic 重启录音。
         current.mic.close()
+        current.audio.close()
         // 兜底：若关闭超时期间协议线程刚建了新解码器，再收一次；并等待并行关闭线程收尾。
         val lateDecoder = synchronized(current.decoderLock) {
             current.sink.target = null

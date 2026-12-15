@@ -1917,9 +1917,9 @@ class WirelessController(
         }
         // 1. 协议层：会话按顺序收尾（TEARDOWN、关蓝牙、拆 WiFi 网络）；已经结束时立即返回，否则最多阻塞几秒。
         current.runner.close()
-        // 2. 声音、麦克风与兜底解码器关闭。
-        current.audio.close()
+        // 2. 先关麦克风再关音频输出，避免退出通话模式瞬间触发 restartMic，再兜底关解码器。
         current.mic.close()
+        current.audio.close()
         val lateDecoder = synchronized(current.decoderLock) {
             current.sink.target = null
             mutableDecoder.value = null

@@ -76,6 +76,7 @@ internal class MicInput(
     private val inFlight = AtomicInteger()
     private val sent = AtomicLong()
     private val dropped = AtomicLong()
+    private val modeChangeSeq = AtomicLong()
 
     /** 会话建好之后交进投递函数（会话要先拿到本对象当回调，所以分两步）。 */
     fun attach(submit: (ByteArray, () -> Unit) -> Unit) {
@@ -156,15 +157,20 @@ internal class MicInput(
         }
     }
 
-    fun modeChanged() = post(false) {
-        current?.let {
-            val state = audioStateSummary().takeIf { s -> s.isNotEmpty() }?.let { s -> "（$s）" } ?: ""
-            Log.i(TAG, "[$attemptId] 模式变化，重开通话音源并重建音效$state")
-            start(it)
+    fun modeChanged() {
+        val token = modeChangeSeq.incrementAndGet()
+        post(false) {
+            if (token != modeChangeSeq.get()) return@post
+            current?.let {
+                val state = audioStateSummary().takeIf { s -> s.isNotEmpty() }?.let { s -> "（$s）" } ?: ""
+                Log.i(TAG, "[$attemptId] 模式变化，重开通话音源并重建音效$state")
+                start(it)
+            }
         }
     }
 
     private fun start(parameters: MicParameters) {
+        modeChangeSeq.incrementAndGet()
         stop(null)
         recovery = VoiceRecovery()
         retryDelay = INITIAL_RETRY_MILLIS
@@ -341,11 +347,12 @@ internal class MicInput(
     }
 }
 
-internal class VoiceRecovery {
+internal class VoiceRecovery(private val maxAttempts: Int = MAX_RECOVERY_ATTEMPTS) {
     var attempts = 0
 
-    /** 看门狗降级到 MIC 或 AEC 未生效后持续按指数退避（上限 30s）回切 VOICE_COMMUNICATION，避免永久卡在无 AEC 音源。 */
+    /** 看门狗降级到 MIC 或 AEC 未生效后有限次（默认 2 次）退避回切 VOICE_COMMUNICATION；达到上限返回 null，避免无 HAL AEC 车机死循环重建录音导致周期断音。 */
     fun delay(): Long? {
+        if (attempts >= maxAttempts) return null
         val shift = attempts.coerceAtMost(3)
         return (5_000L shl shift).coerceAtMost(MAX_RECOVERY_DELAY_MS)
     }
@@ -353,6 +360,7 @@ internal class VoiceRecovery {
     fun healthy(mic: Boolean, echo: Boolean, peak: Int) = !mic && echo && peak > 0
 
     companion object {
+        const val MAX_RECOVERY_ATTEMPTS = 2
         const val MAX_RECOVERY_DELAY_MS = 30_000L
     }
 }

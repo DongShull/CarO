@@ -208,13 +208,13 @@ internal class AudioOutput(
         return "audioMode=$mode route=$speaker callPhase=$callPhase voice=$voiceAssistantActive mic=$micSessionActive farEndPeak=${activeFarEndPeak()}"
     }
 
-    /** MicInput 在麦克风会话开始/结束时回调，提前进入或退出 MODE_IN_COMMUNICATION，保证 HAL AEC 参考建立在录音之前。 */
+    /** MicInput 在麦克风会话开始/结束时回调，提前进入或退出 MODE_IN_COMMUNICATION，保证 HAL AEC 参考建立在录音之前（且不反调 restartMic 造成双开）。 */
     fun onMicActive(active: Boolean) {
         synchronized(lock) {
             if (closed || micSessionActive == active) return
             micSessionActive = active
             Log.i(TAG, "[$attemptId] 麦克风会话状态变化：active=$active | ${audioRouteSummary()}")
-            refreshCommunicationMode(if (active) "麦克风启动" else "麦克风停止")
+            refreshCommunicationMode(if (active) "麦克风启动" else "麦克风停止", notifyMicRestart = false)
             if (!active && callPhase.isActiveCall) scheduleStaleActiveCheck()
         }
     }
@@ -233,12 +233,12 @@ internal class AudioOutput(
     private fun shouldUseCommunicationMode(): Boolean =
         callPhase.isActiveCall || callTimeoutScheduled || voiceAssistantActive || micSessionActive
 
-    private fun refreshCommunicationMode(reason: String) {
-        updateCommunicationMode(shouldUseCommunicationMode(), reason)
+    private fun refreshCommunicationMode(reason: String, notifyMicRestart: Boolean = true) {
+        updateCommunicationMode(shouldUseCommunicationMode(), reason, notifyMicRestart)
     }
 
     // 由播放器锁串行化。仅恢复本会话实际切换过的系统模式。
-    private fun updateCommunicationMode(active: Boolean, reason: String = "") {
+    private fun updateCommunicationMode(active: Boolean, reason: String = "", notifyMicRestart: Boolean = true) {
         val manager = audioManager ?: return
         val reasonSuffix = if (reason.isNotEmpty()) "（原因=$reason）" else ""
         if (active && previousAudioMode != null) {
@@ -253,7 +253,7 @@ internal class AudioOutput(
 
             if (!active && current != AudioManager.MODE_IN_COMMUNICATION) {
                 previousAudioMode = null
-                routeAndRestart(manager, false)
+                routeAndRestart(manager, false, notifyMicRestart)
                 Log.i(TAG, "[$attemptId] 退出通话音频模式时当前已非 MODE_IN_COMMUNICATION（current=$current）$reasonSuffix")
                 return
             }
@@ -262,7 +262,7 @@ internal class AudioOutput(
             if (!active) releaseRoute()
             if (current != requested) manager.mode = requested
             val actual = manager.mode
-            if (confirmedMode(requested, actual, { routeAndRestart(manager, active) })) {
+            if (confirmedMode(requested, actual, { routeAndRestart(manager, active, notifyMicRestart) })) {
                 if (!active) previousAudioMode = null
                 Log.i(TAG, "[$attemptId] 通话音频模式已确认：$current → $actual$reasonSuffix | ${audioRouteSummary()}")
             } else {
@@ -279,7 +279,7 @@ internal class AudioOutput(
         } finally { restoreRoute = null }
     }
 
-    private fun routeAndRestart(manager: AudioManager, active: Boolean) {
+    private fun routeAndRestart(manager: AudioManager, active: Boolean, notifyMicRestart: Boolean = true) {
         try {
             if (!active) {
                 releaseRoute()
@@ -299,7 +299,7 @@ internal class AudioOutput(
         } catch (e: RuntimeException) {
             Log.w(TAG, "[$attemptId] 通话路由失败 active=$active：${e.message}")
         }
-        restartMic()
+        if (notifyMicRestart) restartMic()
     }
 
     private fun observeCallAudio(now: Long) {
@@ -577,7 +577,7 @@ internal class AudioOutput(
             callPhase = PhoneCallPhase.IDLE
             clearInferredCall()
             cancelStaleActiveCheck()
-            updateCommunicationMode(false, "连接关闭")
+            updateCommunicationMode(false, "连接关闭", notifyMicRestart = false)
             fastStream0 = null
             fastStream1 = null
             streams.values.toList().also { streams.clear() }
