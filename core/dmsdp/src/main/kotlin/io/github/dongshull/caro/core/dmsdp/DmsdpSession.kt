@@ -781,14 +781,23 @@ class DmsdpSession(
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_VEHICLE_CONTROL -> {
                 val plugged = config.isDataTypePlugged(TYPE_VEHICLE_CONTROL)
-                if (plugged) sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_VEHICLE_CONTROL, VEHICLE_CONTROL_UNSUPPORTED_RESP, out)
+                val request = try {
+                    JsonCodec.parseObject(record.data.decodeToString(), "500车控")
+                } catch (_: MalformedMessageException) { null }
+                val response = when {
+                    !plugged || request == null -> null
+                    "VehicleControl" in request -> """{"VehicleControlResp":{"respCode":"fail"}}""".encodeToByteArray()
+                    "VehicleControlCapability" in request -> VEHICLE_CONTROL_UNSUPPORTED_RESP
+                    else -> null
+                }
+                if (response != null) sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_VEHICLE_CONTROL, response, out)
                 out.event(
                     DmsdpEvent.ControlDataHandled(
                         TYPE_VEHICLE_CONTROL,
                         "VEHICLE_CONTROL",
-                        if (plugged) "已明确回复不支持车控" else "插头已拔出(阻断回复不支持车控)",
+                        if (response != null) "已回复不支持车控" else "已拔出或请求无法识别，未回复",
                         sanitizePreview(record.data),
-                        if (plugged) VEHICLE_CONTROL_UNSUPPORTED_RESP.decodeToString() else null,
+                        response?.decodeToString(),
                     ),
                 )
             }
