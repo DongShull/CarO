@@ -11,6 +11,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppUpdateLogicTest {
+    @Test fun releaseChannel() {
+        val json = """[{"tag_name":"v0.5.1","prerelease":true,"assets":[{"name":"CarO-0.5.1.apk","browser_download_url":"https://github.com/a.apk"}]},{"tag_name":"v0.4.0","prerelease":false,"assets":[{"name":"CarO-0.4.0.apk","browser_download_url":"https://github.com/b.apk"}]}]"""
+        val preview = requireNotNull(AppUpdateLogic.parseLatestReleaseJson(json))
+        assertFalse(AppUpdateLogic.isUpdateAvailable("0.3.0", preview))
+        assertTrue(AppUpdateLogic.isUpdateAvailable("0.3.1", preview))
+        assertEquals("0.4.0", AppUpdateLogic.parseLatestReleaseJson(json, includePrerelease = false)?.versionName)
+    }
     @Test fun integrityRequired() {
         assertNotNull(AppUpdateLogic.integrityFailure(null, "abc", 1, 1, true))
         assertNotNull(AppUpdateLogic.integrityFailure("def", "abc", 1, 1, true))

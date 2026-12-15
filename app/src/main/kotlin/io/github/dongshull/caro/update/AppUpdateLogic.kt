@@ -140,7 +140,7 @@ internal object AppUpdateLogic {
     /** 判断 [remote] 是否严格高于本地 [currentVersionName]。 */
     fun isUpdateAvailable(currentVersionName: String, remote: ReleaseInfo): Boolean {
         val current = SemanticVersion.parse(currentVersionName) ?: return false
-        return remote.version > current
+        return (!remote.prerelease || current.patch > 0) && remote.version > current
     }
 
     /** 拼接 ghfast.top 代理加速地址；已包含代理前缀时不重复拼接。 */
@@ -249,7 +249,7 @@ internal object AppUpdateLogic {
     }
 
     /** 解析 GitHub Releases API JSON 数组，跳过 draft，选出带正式签名 APK 且版本号最高的一条。 */
-    fun parseLatestReleaseJson(jsonText: String, config: ChannelConfig = ChannelConfig()): ReleaseInfo? {
+    fun parseLatestReleaseJson(jsonText: String, config: ChannelConfig = ChannelConfig(), includePrerelease: Boolean = true): ReleaseInfo? {
         val array: JsonArray = try {
             Json.parseToJsonElement(jsonText).jsonArray
         } catch (_: Exception) {
@@ -292,7 +292,7 @@ internal object AppUpdateLogic {
             val htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
                 ?: "${config.releasesPageUrl}/tag/$tag"
             val body = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val prerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull == true
+            val prerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull ?: (version.patch > 0)
 
             val candidate = ReleaseInfo(
                 version = version,
@@ -308,6 +308,7 @@ internal object AppUpdateLogic {
                 prerelease = prerelease,
                 giteeApkUrl = giteeRawUrl(apkName, config.giteeRawBase),
             )
+            if (!includePrerelease && candidate.prerelease) continue
             if (best == null || candidate.version > best.version) best = candidate
         }
         return best
@@ -317,7 +318,7 @@ internal object AppUpdateLogic {
      * 解析 GitHub `releases.atom` XML（当 api.github.com 直连不可达且经代理回退时使用）。
      * 按仓库固定发布规范拼接正式签名包 `CarO-<version>.apk` 与 `checksums.txt` 下载地址，并提取更新日志。
      */
-    fun parseLatestReleaseAtom(atomXml: String, config: ChannelConfig = ChannelConfig()): ReleaseInfo? {
+    fun parseLatestReleaseAtom(atomXml: String, config: ChannelConfig = ChannelConfig(), includePrerelease: Boolean = true): ReleaseInfo? {
         val entryRegex = Regex("""<entry>([\s\S]*?)</entry>""")
         val linkTagRegex = Regex("""/releases/tag/([^"'<\s]+)""")
         val titleRegex = Regex("""<title[^>]*>(.*?)</title>""")
@@ -348,6 +349,7 @@ internal object AppUpdateLogic {
                 prerelease = version.patch > 0,
                 giteeApkUrl = giteeRawUrl(apkName, config.giteeRawBase),
             )
+            if (!includePrerelease && candidate.prerelease) continue
             if (best == null || candidate.version > best.version) best = candidate
         }
         return best

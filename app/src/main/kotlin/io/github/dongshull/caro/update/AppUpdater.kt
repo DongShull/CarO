@@ -497,17 +497,23 @@ internal object AppUpdater {
     // ---------------------------------------------------------------- 网络执行
 
     private fun performCheck() {
+        val includePrerelease = (AppUpdateLogic.SemanticVersion.parse(BuildConfig.VERSION_NAME)?.patch ?: 0) > 0
+        var filtered: DownloadRoute? = null
         var lastError = "无法连接 GitHub"
         for (candidate in AppUpdateLogic.checkCandidates(channelConfig)) {
             try {
                 val (connectMs, readMs) = timeoutsFor(candidate.route)
                 val body = fetchText(candidate.url, connectMs, readMs)
                 val release = when (candidate.format) {
-                    CheckFormat.JSON_API -> AppUpdateLogic.parseLatestReleaseJson(body, channelConfig)
-                    CheckFormat.ATOM_FEED -> AppUpdateLogic.parseLatestReleaseAtom(body, channelConfig)
+                    CheckFormat.JSON_API -> AppUpdateLogic.parseLatestReleaseJson(body, channelConfig, includePrerelease)
+                    CheckFormat.ATOM_FEED -> AppUpdateLogic.parseLatestReleaseAtom(body, channelConfig, includePrerelease)
                     CheckFormat.GITEE_MANIFEST -> AppUpdateLogic.parseGiteeManifestJson(body, channelConfig)
                 }
                 if (release != null) {
+                    if (release.prerelease && !includePrerelease) {
+                        filtered = candidate.route
+                        continue
+                    }
                     val current = BuildConfig.VERSION_NAME
                     val newer = AppUpdateLogic.isUpdateAvailable(current, release)
                     Log.i(TAG, "版本检查完成（${candidate.route}）：当前 $current，最新 ${release.versionName}，有更新=$newer")
@@ -522,6 +528,10 @@ internal object AppUpdater {
                 lastError = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                 Log.w(TAG, "检查更新尝试失败（${candidate.route} ${candidate.format}）：$lastError")
             }
+        }
+        filtered?.let {
+            mutableState.value = UpdateState.UpToDate(BuildConfig.VERSION_NAME, BuildConfig.VERSION_NAME, System.currentTimeMillis(), it)
+            return
         }
         mutableState.value = UpdateState.Failed("检查更新失败：$lastError")
     }
