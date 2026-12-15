@@ -98,6 +98,7 @@ internal object AppUpdater {
     private const val MAX_REDIRECTS = 6
     private const val PROGRESS_INTERVAL_MS = 120L
     private const val MAX_META_BYTES = 512 * 1024
+    private const val MAX_APK_BYTES = 200L * 1024 * 1024
     private const val DOWNLOAD_ROUTE_MAX_RETRIES = 1
     private const val DOWNLOAD_RETRY_BASE_MS = 1_000L
     private const val DOWNLOAD_RETRY_MAX_MS = 4_000L
@@ -330,9 +331,16 @@ internal object AppUpdater {
         exportReadyApkToDownloads(context, reasonPrefix = reason)
     }
 
-    /** 用系统浏览器打开 GitHub Releases 页面；无浏览器车机返回 false。 */
-    fun openReleasesPage(context: Context, url: String = channelConfig.releasesPageUrl): Boolean =
-        SystemIntents.openUrl(context, url)
+    /** 用系统浏览器打开 GitHub/Gitee Releases 页面（仅放行白名单 https 域名）；无浏览器车机返回 false。 */
+    fun openReleasesPage(context: Context, url: String = channelConfig.releasesPageUrl): Boolean {
+        val safeUrl = if (AppUpdateLogic.isAllowedReleasePageUrl(url)) {
+            url
+        } else {
+            Log.w(TAG, "拒绝打开非白名单发布页链接，已回退默认页：$url")
+            channelConfig.releasesPageUrl
+        }
+        return SystemIntents.openUrl(context, safeUrl)
+    }
 
     private fun tryStartInstallerIntent(context: Context, intent: Intent, uri: Uri, label: String): Boolean {
         val pm = context.packageManager
@@ -751,24 +759,36 @@ internal object AppUpdater {
             val code = conn.responseCode
             if (code !in 200..299) throw IOException("HTTP $code")
             val total = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: conn.contentLength.toLong()
+            if (total > MAX_APK_BYTES) throw IOException("安装包大小超出上限（$total > $MAX_APK_BYTES）")
             val digest = MessageDigest.getInstance("SHA-256")
             var downloaded = 0L
             var lastReport = 0L
             BufferedInputStream(conn.inputStream, 32 * 1024).use { input ->
                 FileOutputStream(dest).use { output ->
                     val buf = ByteArray(32 * 1024)
+                    val magic = ByteArray(2)
+                    var magicCount = 0
                     var verifiedApkMagic = false
                     while (true) {
                         if (cancel.get()) throw IOException("已取消")
                         val n = input.read(buf)
                         if (n < 0) break
                         if (n == 0) continue
+                        if (downloaded + n > MAX_APK_BYTES) {
+                            throw IOException("安装包下载体积超出上限（>${MAX_APK_BYTES / (1024 * 1024)} MB）")
+                        }
                         if (!verifiedApkMagic) {
-                            // 拦截代理错误页或认证网关返回的 HTML 200 响应，确保真正下载到 ZIP/APK 二进制流。
-                            if (n < 2 || buf[0] != 0x50.toByte() || buf[1] != 0x4B.toByte()) {
-                                throw IOException("返回内容不是有效 APK 安装包")
+                            val need = (2 - magicCount).coerceAtMost(n)
+                            for (i in 0 until need) {
+                                magic[magicCount++] = buf[i]
                             }
-                            verifiedApkMagic = true
+                            if (magicCount == 2) {
+                                // 拦截代理错误页或认证网关返回的 HTML 200 响应，确保真正下载到 ZIP/APK 二进制流。
+                                if (magic[0] != 0x50.toByte() || magic[1] != 0x4B.toByte()) {
+                                    throw IOException("返回内容不是有效 APK 安装包")
+                                }
+                                verifiedApkMagic = true
+                            }
                         }
                         output.write(buf, 0, n)
                         digest.update(buf, 0, n)
@@ -780,6 +800,7 @@ internal object AppUpdater {
                         }
                     }
                     output.flush()
+                    if (!verifiedApkMagic) throw IOException("返回内容不是有效 APK 安装包")
                 }
             }
             if (total > 0 && total != downloaded) throw IOException("下载长度不符 $downloaded/$total")

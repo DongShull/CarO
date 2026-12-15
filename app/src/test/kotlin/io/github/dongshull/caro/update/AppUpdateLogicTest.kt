@@ -289,4 +289,28 @@ class AppUpdateLogicTest {
         assertFalse(AppUpdateLogic.isAllowedUpdateUrl("http://github.com/DongShull/CarO/releases/download/v0.3.20/CarO.apk"))
         assertFalse(AppUpdateLogic.isAllowedUpdateUrl("https://evil.example.com/CarO.apk"))
     }
+
+    @Test
+    fun rejectsMaliciousHtmlUrlAndUntrustedDownloadAsset() {
+        assertTrue(AppUpdateLogic.isAllowedReleasePageUrl("https://github.com/DongShull/CarO/releases/tag/v0.3.20"))
+        assertTrue(AppUpdateLogic.isAllowedReleasePageUrl("https://gitee.com/DongShul/openhc-releases"))
+        assertFalse(AppUpdateLogic.isAllowedReleasePageUrl("intent://scan/#Intent;end"))
+        assertFalse(AppUpdateLogic.isAllowedReleasePageUrl("tel:10086"))
+        assertFalse(AppUpdateLogic.isAllowedReleasePageUrl("file:///etc/hosts"))
+        assertFalse(AppUpdateLogic.isAllowedReleasePageUrl("https://evil.example.com/phish"))
+
+        val json = """
+            [{
+              "tag_name": "v0.4.5",
+              "html_url": "intent://evil/#Intent;end",
+              "assets": [
+                {"name": "CarO-0.4.5.apk", "browser_download_url": "https://evil.example.com/CarO-0.4.5.apk"},
+                {"name": "CarO-0.4.5.apk", "browser_download_url": "https://github.com/DongShull/CarO/releases/download/v0.4.5/CarO-0.4.5.apk"}
+              ]
+            }]
+        """.trimIndent()
+        val release = requireNotNull(AppUpdateLogic.parseLatestReleaseJson(json))
+        assertEquals("https://github.com/DongShull/CarO/releases/tag/v0.4.5", release.htmlUrl)
+        assertTrue(release.apkUrl.startsWith("https://github.com/"))
+    }
 }

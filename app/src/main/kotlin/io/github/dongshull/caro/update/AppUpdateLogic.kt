@@ -218,14 +218,16 @@ internal object AppUpdateLogic {
             ?: obj["tagName"]?.jsonPrimitive?.contentOrNull?.trim()
             ?: return null
         val version = SemanticVersion.parse(rawVersion) ?: return null
-        val tag = obj["tagName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: "v$version"
+        val rawTag = obj["tagName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: "v$version"
+        val tag = sanitizeTagName(rawTag) ?: "v$version"
         val rawApkName = obj["apkName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
             ?: "CarO-$version.apk"
         val apkName = sanitizeApkFileName(rawApkName) ?: return null
         val apkSize = obj["apkSizeBytes"]?.jsonPrimitive?.longOrNull ?: 0L
         val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: "CarO $version"
         val notes = summarizeReleaseNotes(obj["notes"]?.jsonPrimitive?.contentOrNull.orEmpty())
-        val htmlUrl = obj["githubHtmlUrl"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val rawHtmlUrl = obj["githubHtmlUrl"]?.jsonPrimitive?.contentOrNull?.trim()
+        val htmlUrl = rawHtmlUrl?.takeIf { isAllowedReleasePageUrl(it) }
             ?: "${config.releasesPageUrl}/tag/$tag"
         val sha = obj["sha256"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()
             ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
@@ -259,7 +261,8 @@ internal object AppUpdateLogic {
         for (element in array) {
             val obj = element as? JsonObject ?: continue
             if (obj["draft"]?.jsonPrimitive?.booleanOrNull == true) continue
-            val tag = obj["tag_name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val rawTag = obj["tag_name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val tag = sanitizeTagName(rawTag) ?: continue
             val version = SemanticVersion.parse(tag) ?: continue
             val assets = (obj["assets"] as? JsonArray) ?: continue
 
@@ -272,7 +275,7 @@ internal object AppUpdateLogic {
                 val asset = assetEl as? JsonObject ?: continue
                 val name = asset["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                 val url = asset["browser_download_url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                if (name.isEmpty() || url.isEmpty()) continue
+                if (name.isEmpty() || url.isEmpty() || !isAllowedUpdateUrl(url, config.proxyBase)) continue
                 val lower = name.lowercase()
                 when {
                     lower.endsWith(".apk") && !lower.contains("debug") -> {
@@ -289,7 +292,8 @@ internal object AppUpdateLogic {
             if (apkName == null || apkUrl == null) continue
 
             val title = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: "CarO $version"
-            val htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            val rawHtmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull?.trim()
+            val htmlUrl = rawHtmlUrl?.takeIf { isAllowedReleasePageUrl(it) }
                 ?: "${config.releasesPageUrl}/tag/$tag"
             val body = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val prerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull ?: (version.patch > 0)
@@ -327,7 +331,8 @@ internal object AppUpdateLogic {
 
         for (match in entryRegex.findAll(atomXml)) {
             val block = match.groupValues[1]
-            val tag = linkTagRegex.find(block)?.groupValues?.get(1)?.trim() ?: continue
+            val rawTag = linkTagRegex.find(block)?.groupValues?.get(1)?.trim() ?: continue
+            val tag = sanitizeTagName(rawTag) ?: continue
             val version = SemanticVersion.parse(tag) ?: continue
             val rawTitle = titleRegex.find(block)?.groupValues?.get(1)?.trim().orEmpty()
             val title = decodeXmlEntities(rawTitle).ifEmpty { "CarO $version" }
@@ -470,6 +475,19 @@ internal object AppUpdateLogic {
         return true
     }
 
+    /** 校验在浏览器打开的 Release 详情页链接：仅允许 https://github.com 或 https://gitee.com，防止 intent:/tel:/file: 注入。 */
+    internal fun isAllowedReleasePageUrl(url: String): Boolean {
+        val host = extractHttpsHost(url) ?: return false
+        return host == "github.com" || host == "gitee.com"
+    }
+
+    /** 校验 Release tag 合法性，防止路径穿越与特殊字符注入。 */
+    internal fun sanitizeTagName(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.contains("..")) return null
+        return if (SAFE_TAG_REGEX.matches(trimmed)) trimmed else null
+    }
+
     /** 校验更新请求与重定向目标：强制 https://，拒绝 HTTPS→HTTP 降级与白名单外任意跨站重定向。 */
     internal fun isAllowedUpdateUrl(url: String, proxyBase: String = PROXY_BASE): Boolean {
         val host = extractHttpsHost(url) ?: return false
@@ -493,5 +511,6 @@ internal object AppUpdateLogic {
     }
 
     private val SAFE_APK_NAME_REGEX = Regex("^[A-Za-z0-9._-]+\\.[Aa][Pp][Kk]$")
+    private val SAFE_TAG_REGEX = Regex("^[A-Za-z0-9._+-]{1,64}$")
     private val HTTP_STATUS_REGEX = Regex("""HTTP\s+(\d{3})""")
 }
