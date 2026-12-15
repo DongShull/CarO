@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.SystemClock
 import io.github.dongshull.caro.platform.log.Log
+import io.github.dongshull.caro.platform.log.BydResults
 import java.lang.reflect.Method
 
 /**
@@ -52,7 +53,7 @@ internal class BydPanoramaMonitor(context: Context) {
             if (queryFailed) loggedStateChange = false
             queryFailed = false
             if (active != lastActive || !loggedStateChange) {
-                Log.i(TAG, "AVM 查询成功 active=$active")
+                BydResults.record(app, "全景应用", "AVM 查询成功 active=$active")
                 if (active != lastActive) {
                     Log.i(TAG, if (active) "检测到比亚迪 AVM 全景已激活（保持投屏共存不中断）" else "检测到比亚迪 AVM 全景已退出")
                 }
@@ -84,6 +85,7 @@ internal class BydPanoramaMonitor(context: Context) {
     }
 
     private fun failure(stage: String, e: Throwable) {
+        BydResults.record(app, "全景应用", "$stage 失败 ${(e.cause ?: e).javaClass.simpleName}")
         val causes = generateSequence(e) { it.cause }.take(6).joinToString(" -> ") { "${it.javaClass.name}: ${it.message}" }
         Log.w(TAG, "AVM $stage 失败，保留拥塞保护：$causes")
     }
