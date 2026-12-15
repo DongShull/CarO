@@ -6,50 +6,105 @@ import android.os.Looper;
 import android.os.SystemClock;
 import java.lang.reflect.Method;
 
-/** Read-only shell probe. No numeric gear value is interpreted as parking. */
+/**
+ * Read-only shell gear probe (uid=2000).
+ * Verified on DiLink 3.0: BYDAutoGearboxDevice exposes getGearboxAutoModeType()
+ * (P=1, R=2, N=3, D=4) and does NOT expose isParking().
+ * Outputs: GEAR <elapsedRealtime> <drivingMode:-1|0|1> <rawMode>
+ * where drivingMode follows HiCar 506: 1=parking(P), 0=driving(R/N/D), -1=unsupported/unknown.
+ */
 public final class BydGearProbeMain {
+    private static final int GEAR_P = 1;
+    private static final int GEAR_R = 2;
+    private static final int GEAR_N = 3;
+    private static final int GEAR_D = 4;
+
+    private static final int DRIVING_UNSUPPORTED = -1;
+    private static final int DRIVING_MOVING = 0;
+    private static final int DRIVING_PARKING = 1;
+
     @SuppressLint("PrivateApi")
     public static void main(String[] args) {
         if (android.os.Process.myUid() != 2000) return;
+        String stage = "init";
         try {
+            stage = "Looper.prepare";
             Looper.prepare();
+            stage = "ActivityThread.systemMain/getSystemContext";
             Class<?> thread = Class.forName("android.app.ActivityThread");
             Object context = thread.getMethod("getSystemContext").invoke(thread.getMethod("systemMain").invoke(null));
+            stage = "Class.forName(BYDAutoGearboxDevice)";
             Class<?> type = Class.forName("android.hardware.bydauto.gearbox.BYDAutoGearboxDevice");
-            Method mode = null;
+
+            Method modeMethod = null;
+            Method parkingMethod = null;
             for (Method method : type.getMethods()) {
                 String name = method.getName();
                 if (name.startsWith("register") || name.contains("Parking") || name.contains("AutoMode")) {
                     System.out.println("GEAR_API " + method);
                 }
-                if (name.equals("getGearboxAutoModeType") && method.getParameterTypes().length == 0) mode = method;
+                if (name.equals("getGearboxAutoModeType") && method.getParameterTypes().length == 0) {
+                    modeMethod = method;
+                } else if (name.equals("isParking") && method.getParameterTypes().length == 0) {
+                    Class<?> ret = method.getReturnType();
+                    if (ret == boolean.class || ret == Boolean.class) {
+                        parkingMethod = method;
+                    }
+                }
             }
-            Method parking = type.getMethod("isParking");
-            if (parking.getReturnType() != boolean.class && parking.getReturnType() != Boolean.class) {
-                throw new IllegalStateException("isParking is not Boolean");
+            if (parkingMethod == null) {
+                try {
+                    Method declared = type.getDeclaredMethod("isParking");
+                    Class<?> ret = declared.getReturnType();
+                    if (ret == boolean.class || ret == Boolean.class) {
+                        declared.setAccessible(true);
+                        parkingMethod = declared;
+                    }
+                } catch (NoSuchMethodException ignored) {
+                    // DiLink 3.0 does not define isParking(); getGearboxAutoModeType() is the primary source.
+                }
             }
+            if (modeMethod == null && parkingMethod == null) {
+                System.out.println("GEAR_ERROR stage=lookup method=getGearboxAutoModeType/isParking NoSuchMethodException: neither method exists on BYDAutoGearboxDevice");
+                return;
+            }
+            stage = "BYDAutoGearboxDevice.getInstance(Context)";
             Object device = type.getMethod("getInstance", Context.class).invoke(null, context);
+
             // Bound the helper even if the host disappears without closing the transport.
             for (int i = 0; i < 300; i++) {
                 long started = SystemClock.elapsedRealtime();
-                Object parked = parking.invoke(device);
+                int drivingMode = DRIVING_UNSUPPORTED;
                 String raw = "?";
-                if (mode != null) {
-                    try {
-                        Object value = mode.invoke(device);
-                        if (value instanceof Number) raw = value.toString();
-                    } catch (ReflectiveOperationException e) {
-                        System.out.println("GEAR_API rawModeUnavailable=" + e.getClass().getSimpleName());
-                        mode = null;
+                if (modeMethod != null) {
+                    stage = "invoke(getGearboxAutoModeType)";
+                    Object value = modeMethod.invoke(device);
+                    if (value instanceof Number) {
+                        int gear = ((Number) value).intValue();
+                        raw = Integer.toString(gear);
+                        if (gear == GEAR_P) {
+                            drivingMode = DRIVING_PARKING;
+                        } else if (gear == GEAR_R || gear == GEAR_N || gear == GEAR_D) {
+                            drivingMode = DRIVING_MOVING;
+                        }
                     }
                 }
-                System.out.println("GEAR " + started + " " + parked + " " + raw);
+                if (drivingMode == DRIVING_UNSUPPORTED && parkingMethod != null) {
+                    stage = "invoke(isParking)";
+                    Object parked = parkingMethod.invoke(device);
+                    if (parked instanceof Boolean) {
+                        drivingMode = ((Boolean) parked) ? DRIVING_PARKING : DRIVING_MOVING;
+                        if ("?".equals(raw)) raw = parked.toString();
+                    }
+                }
+                System.out.println("GEAR " + started + " " + drivingMode + " " + raw);
                 if (System.out.checkError()) break;
                 Thread.sleep(750);
             }
         } catch (Throwable e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();
-            System.out.println("GEAR_ERROR " + cause.getClass().getName());
+            String msg = cause.getMessage();
+            System.out.println("GEAR_ERROR stage=" + stage + " " + cause.getClass().getName() + (msg != null ? (": " + msg) : ""));
         } finally {
             System.exit(0);
         }

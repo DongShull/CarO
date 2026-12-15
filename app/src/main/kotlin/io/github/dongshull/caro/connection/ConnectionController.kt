@@ -681,8 +681,8 @@ class ConnectionController(context: Context) {
                 if (current.keyNegotiated && !current.tearingDown) MediaKeys.ready(app, current.keys)
             }
             is SessionEvent.DeviceSessionReady -> {
-                if (!current.tearingDown) current.driving.start(app) { parking ->
-                    current.post { current.session.sendDrivingMode(parking) }
+                if (!current.tearingDown) current.driving.start(app) { drivingMode ->
+                    current.post { current.session.sendDrivingMode(drivingMode) }
                 }
                 CarHome.onDeviceSessionReady()
                 (app as? io.github.dongshull.caro.CaroApp)?.bydAppYield?.onProjectionAuthenticated("有线 HiCar #${current.id}")
@@ -693,8 +693,11 @@ class ConnectionController(context: Context) {
                 Log.i(TAG, "[${current.id}] HiCar 有线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}")
             }
             is SessionEvent.DeviceData -> {
-                if (event.module == 1L && event.type == 506) current.driving.ack(event.data)
-                io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(event.module, event.type, event.data.size)
+                if (event.module == 1L && event.type == 506) {
+                    current.driving.ack(event.data)
+                } else {
+                    io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(event.module, event.type, event.data.size)
+                }
             }
             is SessionEvent.MediaMetadataUpdated -> {
                 val appInst = app as? io.github.dongshull.caro.CaroApp

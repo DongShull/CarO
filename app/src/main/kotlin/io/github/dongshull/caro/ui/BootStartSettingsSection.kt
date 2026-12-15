@@ -187,7 +187,7 @@ internal fun BootStartSettingsSection(
                     val current = reporter
                     RowHeader("HiCar 506 档位测试", current?.status ?: "请先连接 HiCar", modifier = Modifier.weight(1f))
                     if (current != null) {
-                        for ((label, mode) in listOf("P" to true, "行车" to false, "自动" to null)) {
+                        for ((label, mode) in listOf("P" to 1, "行车" to 0, "不支持" to -1, "自动" to null)) {
                             Spacer(Modifier.width(8.dp))
                             ActionButton(label, kind = ActionKind.PRIMARY, onClick = { current.select(mode) })
                         }

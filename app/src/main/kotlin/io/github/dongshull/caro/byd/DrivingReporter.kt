@@ -14,35 +14,51 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
-/** One instance per encrypted session. Only the shell reader runs off the main thread. */
+/**
+ * HiCar 506 行驶状态上报（drivingMode: -1=不支持, 0=行车, 1=停车）。
+ * - 连接后主动上报一次，档位变化立即更新，无 ACK(errorCode=100000) 时每 1 秒重发最多 3 次；
+ * - Debug 手动测试（P/行车/不支持）与自动档位探测完全解耦：即使 ADB 或档位探针失败，手动模式也直接发送 506。
+ */
 internal class DrivingReporter {
     companion object {
         val active = MutableStateFlow<DrivingReporter?>(null)
         private const val TAG = "CarO-506"
+        private const val INITIAL_FALLBACK_MS = 1_500L
+        private const val RETRY_INTERVAL_MS = 1_000L
+        private const val MAX_RETRIES = 3
     }
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var stopped = false
-    private var send: ((Boolean) -> Unit)? = null
+    private var send: ((Int) -> Unit)? = null
     private var reading: ParkingReading? = null
-    private var manual: Boolean? = null
-    private var last: Boolean? = null
+    private var manual: Int? = null
+    private var last: Int? = null
     private var retries = 0
+    private var initialFallbackSent = false
     var status by mutableStateOf("自动 · 等待档位")
         private set
 
-    fun start(app: Context, sender: (Boolean) -> Unit) {
+    fun start(app: Context, sender: (Int) -> Unit) {
         if (stopped || send != null) return
         send = sender
         if (BuildConfig.DEBUG) active.value = this
-        Log.i(TAG, "连接就绪，等待 BYD isParking")
+        Log.i(TAG, "连接就绪，启动 BYD 档位读取（getGearboxAutoModeType）并准备主动上报 506")
+        // 若首次档位读数在 1.5s 内未到达，按官方协议主动上报 drivingMode=-1（不支持），后续读到真实档位会立刻更新。
+        main.postDelayed(initialReport, INITIAL_FALLBACK_MS)
         thread(name = "CarO-Gear", isDaemon = true) {
             while (!stopped) {
                 val result = runCatching { readGear(app) }
                 if (stopped) break
                 if (result.getOrNull() != AdbSwitchResult.READY) {
-                    Log.w(TAG, "档位不可用，跳过上报 ${result.getOrNull() ?: result.exceptionOrNull()?.javaClass?.simpleName}")
-                    Thread.sleep(10_000)
+                    val reason = result.getOrNull()?.name ?: result.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" }
+                    Log.w(TAG, "自动档位探测不可用($reason)，手动 506 测试不受影响；10 秒后重试探测")
+                    main.post { if (!stopped && manual == null && last == null) reportUnsupportedIfNeeded() }
+                    try {
+                        Thread.sleep(10_000)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
                 }
             }
         }
@@ -67,6 +83,7 @@ internal class DrivingReporter {
                 main.post {
                     if (!stopped) {
                         reading = sample
+                        main.removeCallbacks(initialReport)
                         main.removeCallbacks(expire)
                         main.postDelayed(expire, 2_000)
                         update()
@@ -77,44 +94,78 @@ internal class DrivingReporter {
         BydBootRepairController.RepairReport(if (received) AdbSwitchResult.READY else AdbSwitchResult.FAILED)
     }.access
 
+    private val initialReport = Runnable {
+        if (!stopped && manual == null && last == null) reportUnsupportedIfNeeded()
+    }
+
     private val expire = Runnable { update() }
+
     private val retry = Runnable {
-        if (effective() != last) update() else { retries++; transmit() }
+        if (stopped) return@Runnable
+        val current = effective()
+        if (current != last) {
+            update()
+        } else if (retries < MAX_RETRIES) {
+            retries++
+            transmit()
+        }
     }
 
-    private fun effective() = manual ?: reading?.current(SystemClock.elapsedRealtime())
+    private fun reportUnsupportedIfNeeded() {
+        if (initialFallbackSent || last != null || manual != null) return
+        initialFallbackSent = true
+        update(force = true, fallbackUnsupported = true)
+    }
 
-    fun select(value: Boolean?) {
+    private fun effective(fallbackUnsupported: Boolean = false): Int? =
+        manual ?: reading?.current(SystemClock.elapsedRealtime()) ?: if (fallbackUnsupported) ParkingReading.UNSUPPORTED else null
+
+    /** Debug 手动选择（1=P档停车，0=行车，-1=不支持，null=恢复自动）。完全解耦于自动档位探测。 */
+    fun select(value: Int?) {
         if (!BuildConfig.DEBUG || stopped) return
+        if (value != null && value !in -1..1) return
         manual = value
-        Log.i(TAG, "手动选择 ${value ?: "自动"}")
-        update(force = true)
+        main.removeCallbacks(initialReport)
+        Log.i(TAG, "手动选择 ${modeLabel(value, fallback = "自动")}")
+        update(force = true, fallbackUnsupported = false)
     }
 
-    private fun update(force: Boolean = false) {
-        val value = effective()
+    private fun update(force: Boolean = false, fallbackUnsupported: Boolean = false) {
+        val value = effective(fallbackUnsupported)
         if (!force && last == value) return
         main.removeCallbacks(retry)
         last = value
         retries = 0
         val source = if (manual == null) "自动" else "手动"
-        status = "$source · " + when (value) { true -> "P"; false -> "行车"; null -> "档位未知" }
-        if (value == null) Log.w(TAG, "$status，停止上报") else transmit()
+        status = "$source · ${modeLabel(value, fallback = "档位未知")}"
+        if (value == null) {
+            Log.w(TAG, "$status，等待真实档位或手动选择")
+        } else {
+            transmit()
+        }
     }
 
     private fun transmit() {
-        val parking = last ?: return
-        Log.i(TAG, "$status drivingMode=${if (parking) 1 else 0} 重发=$retries")
-        send?.invoke(parking)
-        if (retries < 3) main.postDelayed(retry, 1_000)
+        val mode = last ?: return
+        val sender = send
+        if (sender == null) {
+            Log.w(TAG, "SEND 跳过 drivingMode=$mode ($status)：控制通道未就绪")
+            return
+        }
+        Log.i(TAG, "SEND drivingMode=$mode ($status) retry=$retries")
+        sender.invoke(mode)
+        if (retries < MAX_RETRIES) main.postDelayed(retry, RETRY_INTERVAL_MS)
     }
 
     fun ack(data: ByteArray) {
-        val json = runCatching { JSONObject(data.toString(Charsets.UTF_8)) }.getOrNull()
+        val raw = data.toString(Charsets.UTF_8).replace(Regex("[\\r\\n]+"), " ").take(120)
+        val json = runCatching { JSONObject(raw) }.getOrNull()
         val code = json?.optString("errorCode")?.toIntOrNull()
-        val echo = json?.optString("drivingMode")?.toIntOrNull()
-        Log.i(TAG, "$status ack errorCode=$code 重发=$retries")
-        if (code == 100000 && (echo == null || echo == if (last == true) 1 else 0)) main.removeCallbacks(retry)
+        val echo = json?.takeIf { it.has("drivingMode") }?.optString("drivingMode")?.toIntOrNull()
+        Log.i(TAG, "ACK errorCode=$code echo=${echo ?: "-"} ($status) retry=$retries payload=$raw")
+        if (code == 100000 && (echo == null || echo == last)) {
+            main.removeCallbacks(retry)
+        }
     }
 
     fun stop() {
@@ -122,5 +173,12 @@ internal class DrivingReporter {
         main.removeCallbacksAndMessages(null)
         send = null
         active.compareAndSet(this, null)
+    }
+
+    private fun modeLabel(mode: Int?, fallback: String): String = when (mode) {
+        ParkingReading.PARKING -> "P(1)"
+        ParkingReading.DRIVING -> "行车(0)"
+        ParkingReading.UNSUPPORTED -> "不支持(-1)"
+        else -> fallback
     }
 }

@@ -326,10 +326,14 @@ class DmsdpSession(
         return out.list
     }
 
-    fun sendDrivingMode(parking: Boolean): List<DmsdpOutput> {
+    /**
+     * 向 HiCar 手机上报车机行驶状态（控制通道 module 1，type 506，`{"drivingMode":-1|0|1}`）：
+     * -1 = 不支持，0 = 行车，1 = 停车（P 档）。控制连接尚未加密或会话已结束时返回空列表。
+     */
+    fun sendDrivingMode(drivingMode: Int): List<DmsdpOutput> {
+        require(drivingMode in -1..1) { "drivingMode 必须为 -1/0/1: $drivingMode" }
         if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
-        val mode = if (parking) 1 else 0
-        val payload = """{"drivingMode":$mode}""".toByteArray(Charsets.UTF_8)
+        val payload = """{"drivingMode":$drivingMode}""".toByteArray(Charsets.UTF_8)
         val out = Outputs()
         sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_DRIVING_MODE, payload, out)
         return out.list

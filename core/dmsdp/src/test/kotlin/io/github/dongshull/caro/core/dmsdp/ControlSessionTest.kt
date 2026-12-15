@@ -17,15 +17,16 @@ class ControlSessionTest {
 
     @Test
     fun drivingModeUsesNumericControlRecordAndExposesAck() {
-        assertTrue(DmsdpSession(Synthetic.config(), Synthetic.KEY, SequenceRandom()).sendDrivingMode(true).isEmpty())
+        assertTrue(DmsdpSession(Synthetic.config(), Synthetic.KEY, SequenceRandom()).sendDrivingMode(1).isEmpty())
         val (session, _) = encryptedSession()
-        for ((parking, mode) in listOf(true to 1, false to 0)) {
-            val frame = session.sendDrivingMode(parking).only<DmsdpAction.Send>().bytes
+        for (mode in listOf(-1, 0, 1)) {
+            val frame = session.sendDrivingMode(mode).only<DmsdpAction.Send>().bytes
             val record = DeviceRecords.parseAll(phone.openControlFrame(frame)).single()
             assertEquals(1L, record.module)
             assertEquals(506, record.type)
             assertEquals("""{"drivingMode":$mode}""", record.data.decodeToString())
         }
+        assertFailsWith<IllegalArgumentException> { session.sendDrivingMode(2) }
         val ack = """{"errorCode":100000}""".toByteArray()
         val event = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 506, ack))
             .only<DmsdpEvent.UnhandledDeviceData>()

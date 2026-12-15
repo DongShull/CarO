@@ -99,7 +99,7 @@ internal interface DmsdpLayer {
     /** 把车机昼夜模式同步给 HiCar 手机（module 1 / type 501）。 */
     fun sendDayNightMode(night: Boolean): List<DmsdpOutput> = emptyList()
 
-    fun sendDrivingMode(parking: Boolean): List<DmsdpOutput> = emptyList()
+    fun sendDrivingMode(drivingMode: Int): List<DmsdpOutput> = emptyList()
 
     /** 向 HiCar 手机发送专用语音唤醒指令（module 1 / type 2 DATA_TYPE_HOT_WORD）。 */
     fun sendVoiceWakeup(start: Boolean = true): List<DmsdpOutput> = emptyList()
@@ -167,7 +167,7 @@ internal class ProductionLayers(
             override fun sendAudioFocus(change: CarAudioFocus) = session.sendAudioFocus(change)
             override fun sendDayNightMode(night: Boolean) = session.sendDayNightMode(night)
 
-            override fun sendDrivingMode(parking: Boolean) = session.sendDrivingMode(parking)
+            override fun sendDrivingMode(drivingMode: Int) = session.sendDrivingMode(drivingMode)
             override fun sendVoiceWakeup(start: Boolean) = session.sendVoiceWakeup(start)
             override fun sendDeviceData(module: Long, type: Int, data: ByteArray) =
                 session.sendDeviceData(module, type, data)

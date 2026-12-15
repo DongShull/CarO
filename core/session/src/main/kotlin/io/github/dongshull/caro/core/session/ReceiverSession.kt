@@ -492,10 +492,10 @@ class ReceiverSession internal constructor(
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendDayNightMode(night) }, out) }
     }
 
-    fun sendDrivingMode(parking: Boolean): List<SessionOutput> {
+    fun sendDrivingMode(drivingMode: Int): List<SessionOutput> {
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()
-        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendDrivingMode(parking) }, out) }
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendDrivingMode(drivingMode) }, out) }
     }
 
     /** 向 HiCar 手机发送专用语音唤醒指令（module 1 / type 2 DATA_TYPE_HOT_WORD）；未加密或会话已结束时返回空列表。 */
