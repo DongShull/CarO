@@ -1594,9 +1594,9 @@ class WirelessController(
         }
     }
 
-    /** 会话事件（TCP 段与认证），在协议线程上。 */
+    /** 会话事件（TCP 段与认证），在协议线程上。统一用 INFO 级别双写 logcat 与诊断日志，防止车机过滤 DEBUG 丢轨迹。 */
     private fun onProtocolEvent(current: Attempt, event: SessionEvent) {
-        if (event is SessionEvent.Diagnostic) Log.d(TAG, "[${current.id}] $event") else Log.i(TAG, "[${current.id}] $event")
+        Log.i(TAG, "[${current.id}] $event")
         // 在协议线程上同步建好解码器：之后的帧也在这个线程上送，保证第一帧到时解码器已经接上。
         if (event is SessionEvent.VideoNegotiated) prepareDecoder(current, event.video)
         post { onSessionEvent(current, event) }
@@ -1678,6 +1678,7 @@ class WirelessController(
                 if (current.keyNegotiated && !current.tearingDown) MediaKeys.ready(app, current.keys)
             }
             is SessionEvent.DeviceSessionReady -> {
+                Log.i(TAG, "[${current.id}] 无线设备会话就绪：plug=[${io.github.dongshull.caro.byd.HiCarCapabilityRegistry.plugSummary()}]")
                 if (!current.tearingDown) current.driving.start(app) { drivingMode ->
                     current.runner.submit { current.bridge.sendDrivingMode(drivingMode) }
                 }

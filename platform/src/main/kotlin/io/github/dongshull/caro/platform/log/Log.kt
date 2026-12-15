@@ -18,6 +18,10 @@ object Log {
     @Volatile
     var sink: Sink? = null
 
+    /** 可选系统日志写入钩子（默认直写 android.util.Log.println，仅用于单元测试验证双写链路）。 */
+    @Volatile
+    internal var systemWriter: ((priority: Int, tag: String, body: String) -> Int)? = null
+
     fun v(tag: String, message: String): Int = emit(android.util.Log.VERBOSE, tag, message, null)
 
     fun d(tag: String, message: String): Int = emit(android.util.Log.DEBUG, tag, message, null)
@@ -33,11 +37,14 @@ object Log {
     fun e(tag: String, message: String, error: Throwable?): Int = emit(android.util.Log.ERROR, tag, message, error)
 
     private fun emit(priority: Int, tag: String, message: String, error: Throwable?): Int {
-        val written = if (error == null) {
-            android.util.Log.println(priority, tag, message)
+        val body = if (error == null) {
+            message
         } else {
-            android.util.Log.println(priority, tag, message + '\n' + android.util.Log.getStackTraceString(error))
+            val writer = systemWriter
+            val trace = if (writer != null) error.stackTraceToString() else android.util.Log.getStackTraceString(error)
+            message + '\n' + trace
         }
+        val written = systemWriter?.invoke(priority, tag, body) ?: android.util.Log.println(priority, tag, body)
         try {
             sink?.record(priority, tag, message, error)
         } catch (e: RuntimeException) {

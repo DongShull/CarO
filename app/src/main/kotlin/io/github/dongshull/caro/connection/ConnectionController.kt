@@ -631,9 +631,9 @@ class ConnectionController(context: Context) {
         }
     }
 
-    /** 会话事件，在协议线程上。 */
+    /** 会话事件，在协议线程上。统一用 INFO 级别双写 logcat 与诊断日志，防止车机系统过滤 DEBUG 丢失关键协议轨迹。 */
     private fun onProtocolEvent(current: Attempt, event: SessionEvent) {
-        if (event is SessionEvent.Diagnostic) Log.d(TAG_SESSION, "[${current.id}] $event") else Log.i(TAG_SESSION, "[${current.id}] $event")
+        Log.i(TAG_SESSION, "[${current.id}] $event")
         when (event) {
             // 在协议线程上同步建好解码器：之后的帧也在这个线程上送，保证第一帧到时解码器已经接上。
             is SessionEvent.VideoNegotiated -> prepareDecoder(current, event.video)
@@ -726,6 +726,7 @@ class ConnectionController(context: Context) {
                 if (current.keyNegotiated && !current.tearingDown) MediaKeys.ready(app, current.keys)
             }
             is SessionEvent.DeviceSessionReady -> {
+                Log.i(TAG, "[${current.id}] 有线设备会话就绪：plug=[${io.github.dongshull.caro.byd.HiCarCapabilityRegistry.plugSummary()}]")
                 if (!current.tearingDown) current.driving.start(app) { drivingMode ->
                     current.post { current.session.sendDrivingMode(drivingMode) }
                 }

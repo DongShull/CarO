@@ -527,6 +527,10 @@ internal object HiCarCapabilityRegistry {
     /** 查询该项插头是否连通（默认 true=插通；false=拔出阻断，拿到车数据也不传给手机）。 */
     fun isPlugged(type: Int): Boolean = pluggedMap[type] ?: true
 
+    /** 输出关键能力项当前插拔状态摘要，供连接建立/就绪日志一次性留痕。 */
+    fun plugSummary(types: IntArray = intArrayOf(2, 502, 504, 505, 506, 514, 515)): String =
+        types.joinToString(" ") { type -> "$type=${if (isPlugged(type)) "通" else "断"}" }
+
     fun addPlugListener(listener: (Int, Boolean) -> Unit) {
         plugListeners += listener
     }
@@ -627,7 +631,9 @@ internal object HiCarCapabilityRegistry {
         runCatching {
             Log.i(
                 TAG,
-                "type=$type(${updated.codeName}) plug=${if (updated.plugged) "通" else "断"} state=${updated.state.label} evidence=$evidence raw=$stepRaw translated=$stepTranslated send=$stepSend ack=$stepAck",
+                "type=$type(${updated.codeName}) plug=${if (updated.plugged) "通" else "断"} state=${updated.state.label} " +
+                    "evidence=$evidence | raw=${updated.stepRaw} -> translated=${updated.stepTranslated} -> " +
+                    "send=${updated.stepSend} -> ack=${updated.stepAck}",
             )
         }
     }
