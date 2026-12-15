@@ -41,6 +41,13 @@ internal object BydBootRepairController {
                     matches.forEach { BydBroadcastProbe.register(app, it) }
                 }.onFailure { Log.w(TAG, "挂断清单探测失败 ${it.javaClass.name}") }
                 runCatching {
+                    val dump = client.shell("dumpsys package com.byd.autovoice")
+                    val actions = Regex("""Action:\s*"([A-Za-z0-9_.]+)"""").findAll(dump)
+                        .map { it.groupValues[1] }.filter { it.contains("AUTOVOICE", ignoreCase = true) }.toSet()
+                    Log.i(TAG, "AUTOVOICE 固件清单命中=$actions，只记录广播")
+                    actions.forEach { BydBroadcastProbe.register(app, it) }
+                }.onFailure { Log.w(TAG, "AUTOVOICE 清单探测失败 ${it.javaClass.name}") }
+                runCatching {
                     val apk = app.applicationInfo.sourceDir
                     require(apk.none { it == '\'' })
                     val output = client.shell("CLASSPATH='$apk' app_process /system/bin ${BydPanoramaProbeMain::class.java.name}")
