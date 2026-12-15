@@ -289,6 +289,10 @@ class KotlinAccessoryAuthenticator(
     private fun exchange(request: ExchangeMessage): String {
         val server = pake ?: throw HcFailure(HcError.PAKE_OBJECT_ERROR)
         val result = ExchangeServer.respond(server, request, identity, random)
+        // 安全校验：身份交换报文内的 peerAuthId 必须与握手阶段声明的对端 ID 完全一致，防止恶意对端覆写他人公钥。
+        if (!result.peerAuthId.contentEquals(peerId)) {
+            throw HcFailure(HcError.VERIFY_PROOF_FAILED)
+        }
         val peer = try {
             TrustedPeer(serviceId, result.peerAuthId, result.peerPublicKey)
         } catch (e: IllegalArgumentException) {

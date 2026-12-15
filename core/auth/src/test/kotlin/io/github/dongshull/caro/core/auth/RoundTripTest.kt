@@ -196,4 +196,32 @@ class RoundTripTest {
         assertEquals(HcError.BUILD_OBJECT_FAILED, firstError("{\"message\":-1,\"payload\":{}}").second)
         assertEquals(HcError.BUILD_OBJECT_FAILED, firstError("{\"message\":1,\"payload\":\"x\"}").second)
     }
+
+    @Test
+    fun spoofedPeerAuthIdInExchangeIsRejectedWithoutOverwritingExistingPeer() {
+        val store = InMemoryTrustStore()
+        val victimStore = TestPhone.Store()
+        pair(store, victimStore)
+        val victimKeyBefore = store.findPeer(
+            ServiceId.of(Synthetic.SERVICE),
+            Synthetic.PHONE_ID.toByteArray(Charsets.US_ASCII),
+        )!!.publicKey.copyOf()
+
+        // 攻击者用自己的 peerAuthId 发起握手，却在 EXCHANGE 里伪造已信任受害者的 PHONE_ID
+        val attackerId = "11223344556677889900AABBCCDDEEFF11223344556677889900AABBCCDDEEFF"
+        val car = KotlinAccessoryAuthenticator(
+            AccessoryAuthConfig(Synthetic.SERVICE, Synthetic.CAR_ID, attackerId, Synthetic.PIN),
+            store,
+            random,
+        )
+        val spoofedPhone = TestPhone(Synthetic.SERVICE, Synthetic.PHONE_ID, Synthetic.CAR_ID, Synthetic.PIN, random)
+        val outcome = converse(car, spoofedPhone, spoofedPhone.startPake())
+        assertEquals(HcError.VERIFY_PROOF_FAILED, outcome.localError())
+        val victimKeyAfter = store.findPeer(
+            ServiceId.of(Synthetic.SERVICE),
+            Synthetic.PHONE_ID.toByteArray(Charsets.US_ASCII),
+        )!!.publicKey
+        assertContentEquals(victimKeyBefore, victimKeyAfter)
+        assertEquals(1, store.snapshot().peers.size)
+    }
 }
