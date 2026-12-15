@@ -1645,9 +1645,15 @@ class WirelessController(
                 caroApp?.bydAppYield?.onProjectionAuthenticated("无线 HiCar #${current.id}")
                 val dark = io.github.dongshull.caro.ui.Palette.dark
                 current.runner.submit {
-                    runCatching { current.bridge.sendDayNightMode(dark) }.getOrElse { emptyList() }
+                    val dayNight = runCatching { current.bridge.sendDayNightMode(dark) }.getOrElse { emptyList() }
+                    val meta514 = runCatching { current.bridge.sendMetaDataAbilityRequest(current.identity.host.fullModel) }.getOrElse { emptyList() }
+                    dayNight + meta514
                 }
-                Log.i(TAG, "[${current.id}] HiCar 无线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}")
+                Log.i(TAG, "[${current.id}] HiCar 无线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}，并发送 514 元数据能力请求(mask=63)")
+            }
+            is SessionEvent.MetaDataAbilityReceived -> {
+                Log.i(TAG, "[${current.id}] HiCar 514 元数据能力响应：abilities=${event.abilities} raw=${event.rawPreview}")
+                io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 514", "abilities=${event.abilities}")
             }
             is SessionEvent.DeviceData -> {
                 if (event.module == 1L && event.type == 506) {

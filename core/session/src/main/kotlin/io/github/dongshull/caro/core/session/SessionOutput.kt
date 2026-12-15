@@ -209,6 +209,13 @@ sealed class SessionEvent : SessionOutput {
     }
 
     /** 手机推送的当前媒体播放信息（歌名、歌手、播放状态），供比亚迪仪表盘等外部输出使用。 */
+    class MetaDataAbilityReceived(
+        val abilities: Map<String, Boolean>,
+        val rawPreview: String,
+    ) : SessionEvent() {
+        override fun toString() = "MetaDataAbilityReceived(abilities=$abilities)"
+    }
+
     class MediaMetadataUpdated(
         val title: String?,
         val artist: String?,

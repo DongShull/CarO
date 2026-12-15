@@ -557,6 +557,15 @@ class WirelessReceiverSession internal constructor(
         return w.sendDrivingMode(drivingMode).map { WirelessOutput.Common(it) }
     }
 
+    fun sendMetaDataAbilityRequest(
+        requestCaller: String,
+        abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
+    ): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendMetaDataAbilityRequest(requestCaller, abilityMask).map { WirelessOutput.Common(it) }
+    }
+
     /** 向 HiCar 手机发送专用语音唤醒指令，规则同 [ReceiverSession.sendVoiceWakeup]；WiFi 阶段之前返回空列表。 */
     fun sendVoiceWakeup(start: Boolean = true): List<WirelessOutput> {
         if (ended) return emptyList()

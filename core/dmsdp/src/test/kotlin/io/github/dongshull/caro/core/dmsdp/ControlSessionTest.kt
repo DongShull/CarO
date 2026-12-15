@@ -476,4 +476,22 @@ class ControlSessionTest {
         val tickReply = DeviceRecords.parseAll(phone.openControlFrame(tickOut.only<DmsdpAction.Send>().bytes)).single()
         assertEquals("""{"MediaDataResp":{"RespCode":100000}}""", tickReply.data.decodeToString())
     }
+
+    @Test
+    fun metaDataAbility514SendsOfficialRequestAndParsesResponse() {
+        val plain = DmsdpSession(Synthetic.config(), Synthetic.KEY, SequenceRandom())
+        assertTrue(plain.sendMetaDataAbilityRequest("00010001").isEmpty())
+
+        val (session, _) = encryptedSession()
+        val reqFrame = session.sendMetaDataAbilityRequest("00010001", 7).only<DmsdpAction.Send>().bytes
+        val reqRecord = DeviceRecords.parseAll(phone.openControlFrame(reqFrame)).single()
+        assertEquals(1L, reqRecord.module)
+        assertEquals(514, reqRecord.type)
+        assertEquals("""{"RequestAAData":7,"RequestCaller":"00010001"}""", reqRecord.data.decodeToString())
+
+        val resp = """{"ResponseAAData":{"MEDIA":true,"CALL":false,"NAVIGATION":true,"IOT":false}}""".toByteArray()
+        val ev = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 514, resp))
+            .only<DmsdpEvent.MetaDataAbilityReceived>()
+        assertEquals(mapOf("MEDIA" to true, "CALL" to false, "NAVIGATION" to true, "IOT" to false), ev.abilities)
+    }
 }

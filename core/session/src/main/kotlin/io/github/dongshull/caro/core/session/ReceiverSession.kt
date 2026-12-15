@@ -498,6 +498,15 @@ class ReceiverSession internal constructor(
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendDrivingMode(drivingMode) }, out) }
     }
 
+    fun sendMetaDataAbilityRequest(
+        requestCaller: String,
+        abilityMask: Int = DmsdpSession.META_ABILITY_DEFAULT_MASK,
+    ): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendMetaDataAbilityRequest(requestCaller, abilityMask) }, out) }
+    }
+
     /** 向 HiCar 手机发送专用语音唤醒指令（module 1 / type 2 DATA_TYPE_HOT_WORD）；未加密或会话已结束时返回空列表。 */
     fun sendVoiceWakeup(start: Boolean = true): List<SessionOutput> {
         if (ended) return emptyList()
@@ -705,6 +714,8 @@ class ReceiverSession internal constructor(
                         out.add(SessionEvent.ProjectionPaused)
                     }
                 }
+                is DmsdpEvent.MetaDataAbilityReceived ->
+                    out.add(SessionEvent.MetaDataAbilityReceived(o.abilities, o.rawPreview))
                 is DmsdpEvent.MediaMetadataUpdated ->
                     out.add(SessionEvent.MediaMetadataUpdated(o.title, o.artist, o.playing))
                 is DmsdpEvent.UnhandledDeviceData ->

@@ -97,6 +97,11 @@ class WirelessRunnerBridge(
 
     fun sendDrivingMode(drivingMode: Int): List<SessionOutput> = route(session.sendDrivingMode(drivingMode))
 
+    fun sendMetaDataAbilityRequest(
+        requestCaller: String,
+        abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
+    ): List<SessionOutput> = route(session.sendMetaDataAbilityRequest(requestCaller, abilityMask))
+
     /** 向 HiCar 手机发送专用语音唤醒指令，见 [WirelessReceiverSession.sendVoiceWakeup]；在协议线程上调用。 */
     fun sendVoiceWakeup(start: Boolean = true): List<SessionOutput> = route(session.sendVoiceWakeup(start))
 

@@ -263,6 +263,14 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "AudioNote($message)"
     }
 
+    /** 手机发来的 514 元数据能力响应（module 1，type 514，`ResponseAAData`）。 */
+    class MetaDataAbilityReceived(
+        val abilities: Map<String, Boolean>,
+        val rawPreview: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "MetaDataAbilityReceived(abilities=$abilities)"
+    }
+
     /** 手机发来的当前媒体播放元数据（module 1 / 4，type 515）：歌名、歌手与播放态（不含敏感设备标识）。 */
     class MediaMetadataUpdated(
         val title: String?,

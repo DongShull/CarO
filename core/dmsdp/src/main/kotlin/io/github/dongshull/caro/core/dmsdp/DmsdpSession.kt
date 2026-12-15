@@ -330,6 +330,23 @@ class DmsdpSession(
      * 向 HiCar 手机上报车机行驶状态（控制通道 module 1，type 506，`{"drivingMode":-1|0|1}`）：
      * -1 = 不支持，0 = 行车，1 = 停车（P 档）。控制连接尚未加密或会话已结束时返回空列表。
      */
+    /**
+     * 向 HiCar 手机发送 514 元数据能力请求（控制通道 module 1，type 514，`{"RequestAAData":<bitmask>,"RequestCaller":"<fullModel>"}`）。
+     * 位定义：Bit1(1)=MEDIA, Bit2(2)=CALL, Bit3(4)=NAVIGATION, Bit4(8)=CALENDAR, Bit5(16)=WEATHER, Bit6(32)=INTELLIGENT。
+     */
+    fun sendMetaDataAbilityRequest(
+        requestCaller: String,
+        abilityMask: Int = META_ABILITY_DEFAULT_MASK,
+    ): List<DmsdpOutput> {
+        require(requestCaller.isNotBlank()) { "RequestCaller 不能为空" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val escaped = requestCaller.replace("\\", "\\\\").replace("\"", "\\\"")
+        val payload = """{"RequestAAData":$abilityMask,"RequestCaller":"$escaped"}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_META_DATA_ABILITY, payload, out)
+        return out.list
+    }
+
     fun sendDrivingMode(drivingMode: Int): List<DmsdpOutput> {
         require(drivingMode in -1..1) { "drivingMode 必须为 -1/0/1: $drivingMode" }
         if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
@@ -596,6 +613,8 @@ class DmsdpSession(
             // 通话 / 语音助手状态：正常走 module 1，module 4 上同样的 type 也认（放在焦点消息前面）。
             speaker != null && PhoneStateMessages.accepts(record.module, record.type) ->
                 audioQuietly(out) { speaker.onPhoneState(record.module, record.type, record.data, out) }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_META_DATA_ABILITY ->
+                out.event(parseMetaDataAbility(record.data))
             (record.module == PhoneStateMessages.MODULE_CONTROL || record.module == PhoneAudioFocus.MODULE_AUDIO) &&
                 record.type == TYPE_MEDIA_METADATA -> {
                 val parsed = parseMediaMetadata(record.data)
@@ -655,6 +674,23 @@ class DmsdpSession(
     private fun sendRecord(module: Long, type: Int, data: ByteArray, out: Outputs) {
         val record = DeviceRecords.encode(module, type, data)
         out.send(DmsdpChannel.CONTROL, sealControlFrame(record))
+    }
+
+    private fun parseMetaDataAbility(data: ByteArray): DmsdpEvent.MetaDataAbilityReceived {
+        val raw = String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200)
+        val abilities = try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "514元数据能力")
+            val nested = (root["ResponseAAData"] as? JsonObject) ?: (root["responseAAData"] as? JsonObject) ?: root
+            buildMap {
+                for ((k, v) in nested) {
+                    val b = (v as? JsonPrimitive)?.booleanOrNull ?: continue
+                    put(k, b)
+                }
+            }
+        } catch (_: MalformedMessageException) {
+            emptyMap()
+        }
+        return DmsdpEvent.MetaDataAbilityReceived(abilities, raw)
     }
 
     private data class ParsedMediaMetadata(val event: DmsdpEvent.MediaMetadataUpdated?)
@@ -775,6 +811,8 @@ class DmsdpSession(
         private const val TYPE_MANAGEMENT = 17
         private const val TYPE_DAY_NIGHT_MODE = 501
         private const val TYPE_DRIVING_MODE = 506
+        const val TYPE_META_DATA_ABILITY = 514
+        const val META_ABILITY_DEFAULT_MASK = 63
         const val TYPE_MEDIA_METADATA = 515
         private val MEDIA_DATA_RESP_OK = """{"MediaDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
 

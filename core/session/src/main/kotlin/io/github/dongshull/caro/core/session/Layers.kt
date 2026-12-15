@@ -101,6 +101,8 @@ internal interface DmsdpLayer {
 
     fun sendDrivingMode(drivingMode: Int): List<DmsdpOutput> = emptyList()
 
+    fun sendMetaDataAbilityRequest(requestCaller: String, abilityMask: Int = DmsdpSession.META_ABILITY_DEFAULT_MASK): List<DmsdpOutput> = emptyList()
+
     /** 向 HiCar 手机发送专用语音唤醒指令（module 1 / type 2 DATA_TYPE_HOT_WORD）。 */
     fun sendVoiceWakeup(start: Boolean = true): List<DmsdpOutput> = emptyList()
 
@@ -168,6 +170,8 @@ internal class ProductionLayers(
             override fun sendDayNightMode(night: Boolean) = session.sendDayNightMode(night)
 
             override fun sendDrivingMode(drivingMode: Int) = session.sendDrivingMode(drivingMode)
+            override fun sendMetaDataAbilityRequest(requestCaller: String, abilityMask: Int) =
+                session.sendMetaDataAbilityRequest(requestCaller, abilityMask)
             override fun sendVoiceWakeup(start: Boolean) = session.sendVoiceWakeup(start)
             override fun sendDeviceData(module: Long, type: Int, data: ByteArray) =
                 session.sendDeviceData(module, type, data)
