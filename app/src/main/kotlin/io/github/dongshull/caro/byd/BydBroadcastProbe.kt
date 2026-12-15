@@ -45,3 +45,12 @@ internal object BydBroadcastProbe : BroadcastReceiver() {
         }.onFailure { Log.w(TAG, "广播解析失败 ${it.javaClass.name}") }
     }
 }
+
+/** An optional media receiver may be started cold by the system. Never consume or forward. */
+class BydStaticMediaProbe : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MEDIA_BUTTON || intent.action == "byd.intent.action.MEDIA_BUTTON") {
+            BydBroadcastProbe.trace(intent)
+        }
+    }
+}
