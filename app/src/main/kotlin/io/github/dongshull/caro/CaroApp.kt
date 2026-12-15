@@ -396,9 +396,12 @@ class CaroApp : Application() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != BYD_HANGUP_ACTION) return
             io.github.dongshull.caro.byd.BydBroadcastProbe.trace(intent)
-            val rawKey = runCatching { intent.getIntExtra("keycode", MediaKeyForwarder.KEYCODE_BYD_HANG_UP) }.getOrNull() ?: return
-            val keyCode = if (rawKey in BYD_BROADCAST_ALLOWED_KEYS) rawKey else MediaKeyForwarder.KEYCODE_BYD_HANG_UP
-            MediaKeys.onBroadcastKey(keyCode, "BYD 挂断广播")
+            val rawKey = runCatching { intent.getIntExtra("keycode", -1) }.getOrNull() ?: return
+            if (rawKey !in BYD_BROADCAST_ALLOWED_KEYS) {
+                Log.i(TAG, "挂断广播键码缺失或非 309、314，仅记录")
+                return
+            }
+            MediaKeys.onBroadcastKey(rawKey, "BYD 挂断广播")
         }
     }
 
@@ -444,14 +447,10 @@ class CaroApp : Application() {
         const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
         const val WIFI_AP_STATE_CHANGED_ACTION = "android.net.wifi.WIFI_AP_STATE_CHANGED"
         const val BACKGROUND_PREPROBE_FALLBACK_DELAY_MS = 1_200L
-        /** 仅放行挂断/接听/复用通话键码，避免导出广播被外部应用伪造注入任意媒体/语音键。 */
+        /** 仅放行挂断/复用通话键码，避免导出广播被外部应用伪造注入任意媒体/语音键。 */
         val BYD_BROADCAST_ALLOWED_KEYS = setOf(
             MediaKeyForwarder.KEYCODE_BYD_HANG_UP,
             MediaKeyForwarder.KEYCODE_BYD_MULTIPLEXING,
-            MediaKeyForwarder.KEYCODE_BYD_DIAL_ANSWER,
-            MediaKeyForwarder.KEYCODE_CALL,
-            MediaKeyForwarder.KEYCODE_ENDCALL,
-            MediaKeyForwarder.KEYCODE_HEADSETHOOK,
         )
         /** 有线还没接上手机的阶段：准备中、等插线。 */
         val WIRED_WAITING_PHASES = setOf(Phase.PREPARING, Phase.WAITING_FOR_PHONE)
