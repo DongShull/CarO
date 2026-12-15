@@ -13,6 +13,19 @@ import kotlin.test.assertTrue
 /** 控制连接：分帧、明文加密协商、切换 CTR、时间同步、设备消息分派，以及整段会话的逐字节对照。 */
 class ControlSessionTest {
 
+    @Test
+    fun brandRequestReturnsBinaryRecordWithoutJsonWrapping() {
+        val (session, _) = encryptedSession()
+        val request = """{"brandIconData":"PNG"}""".encodeToByteArray()
+        session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 502, request)).only<DmsdpEvent.BrandIconRequested>()
+        val png = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        val send = session.sendBrandIconPng(png).only<DmsdpAction.Send>()
+        val record = DeviceRecords.parseAll(phone.openControlFrame(send.bytes)).single()
+        assertEquals(502, record.type)
+        assertContentEquals(png, record.data)
+    }
+
+
     private val phone = Phone()
 
     @Test
