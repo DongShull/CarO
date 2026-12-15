@@ -104,7 +104,7 @@ internal fun HardwareInfoCard(
     val extensionProjecting = extension?.state?.isProjecting == true
     val wirelessAttempt = wireless.attempt.takeIf { wireless.phase == WirelessPhase.PROJECTING && !extensionProjecting }
     val wiredAttempt = wired.attempt.takeIf { wired.phase == Phase.PROJECTING && wirelessAttempt == null && !extensionProjecting }
-    val session = wirelessAttempt to wiredAttempt
+    val session = if (extensionProjecting) -1 to null else wirelessAttempt to wiredAttempt
     val readings by produceState(HostReadings(), context, session) {
         while (true) {
             value = withContext(Dispatchers.IO) {
@@ -152,8 +152,8 @@ internal fun HardwareInfoCard(
         HostField(R.string.host_info_memory, readings.memory),
         HostField(R.string.host_info_storage, readings.storage),
         HostField(R.string.host_info_video, resolution),
-        HostField(R.string.host_info_fps, video?.let { String.format(Locale.ROOT, "%.1f fps", it.inputFps) }),
-        HostField(R.string.host_info_bitrate, video?.let { String.format(Locale.ROOT, "%.2f Mb/s", it.inputBitrateBps / 1_000_000.0) }),
+        HostField(R.string.host_info_fps, video?.let { String.format(Locale.ROOT, "%.1f fps", it.inputFps) } ?: if (extensionProjecting) "扩展未提供帧率" else null),
+        HostField(R.string.host_info_bitrate, video?.let { String.format(Locale.ROOT, "%.2f Mb/s", it.inputBitrateBps / 1_000_000.0) } ?: if (extensionProjecting) "扩展未提供码率" else null),
     )
     val redactLogs by io.github.dongshull.caro.settings.AppSettings.observeRedactLogs(context).collectAsState()
     fun maybeRedact(value: String?): String? =
@@ -382,9 +382,9 @@ private fun readHost(context: Context, video: VideoStats?, session: Pair<Int?, I
         bluetoothOn = runCatching { bluetooth?.isEnabled }.getOrNull(),
         bluetoothName = bluetoothName,
         bluetoothMac = runCatching { DeviceInfo.systemBluetoothAddress(context) }.getOrNull(),
-        bluetoothMacWarning = runCatching { HostBluetoothAddress.snapshot().warningMessage }.getOrNull(),
+        bluetoothMacWarning = runCatching { listOfNotNull(HostBluetoothAddress.snapshot().warningMessage, io.github.dongshull.caro.connection.HostWifiMac.snapshot().warningMessage).joinToString("\n").ifBlank { null } }.getOrNull(),
         video = video,
-        wifiRssi = info?.rssi?.takeIf { it < 0 },
+        wifiRssi = info?.rssi?.takeIf { it in -126..-1 },
         hotspotOn = hotspotOn,
         rooted = RootLogoStatus.detected.value,
         uptimeMs = uptime,
@@ -410,7 +410,7 @@ private fun readBatteryTemperatureC(context: Context): Float? {
         ContextCompat.registerReceiver(context, null, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }.getOrNull() ?: runCatching { context.registerReceiver(null, filter) }.getOrNull()
     val tenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
-    return if (tenths > 0) tenths / 10f else null
+    return if (tenths != Int.MIN_VALUE) tenths / 10f else null
 }
 
 /** 本次投屏会话的时长；以首页第一次看到该次投屏 attempt 起算，不伪造连接前的时长。 */

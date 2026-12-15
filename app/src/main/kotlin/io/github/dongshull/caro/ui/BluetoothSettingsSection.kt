@@ -54,7 +54,7 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
     var savedManual by remember { mutableStateOf(settings.manualBluetoothAddress) }
     var manualText by remember { mutableStateOf(savedManual ?: "") }
     val current = BluetoothAddressPolicy.choose(systemBluetoothAddress, savedManual)
-    var editing by rememberSaveable { mutableStateOf(current.source == BluetoothSource.UNAVAILABLE) }
+    var editing by rememberSaveable { mutableStateOf(false) }
 
     val redactLogs by AppSettings.observeRedactLogs(context).collectAsState()
     val address = current.address
@@ -68,7 +68,7 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
         description = when (current.source) {
             BluetoothSource.SYSTEM_PROPERTY -> stringResource(R.string.settings_bt_current_property, displayAddress ?: "")
             BluetoothSource.MANUAL -> stringResource(R.string.settings_bt_current_manual, displayAddress ?: "")
-            BluetoothSource.UNAVAILABLE -> stringResource(R.string.settings_bt_current_unavailable)
+            BluetoothSource.UNAVAILABLE -> "正在检测或地址不可用，可手动填写"
         } + "\n" + stringResource(R.string.settings_bt_hint),
         valueColor = if (address == null) Palette.Warn else Palette.Text,
         monospace = address != null,
