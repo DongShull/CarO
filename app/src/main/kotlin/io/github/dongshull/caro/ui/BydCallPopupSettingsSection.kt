@@ -102,6 +102,7 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
     if (!visible) return
 
     var enabled by remember(settings) { mutableStateOf(settings.bydClusterSong) }
+    if (enabled) BydMusicCard()
     var confirming by remember { mutableStateOf(false) }
     val status by app.bydClusterSong.status.collectAsState()
     val note = when (status.phase) {

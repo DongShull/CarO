@@ -94,3 +94,37 @@ internal fun BydCarSettings() {
             }
     })
 }
+
+/** DiPlay BydClusterSong.ensureGateOpen. Only a deliberate tap may cover the projection. */
+@Composable
+internal fun BydMusicCard() {
+    val context = LocalContext.current
+    val activity = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+        .filterIsInstance<android.app.Activity>().firstOrNull() ?: return
+    val intent = remember(context) {
+        val target = android.content.Intent().setClassName("com.byd.mediacenter", "com.byd.mediacenter.main.MediaActivity")
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val info = runCatching { context.packageManager.resolveActivity(target, 0)?.activityInfo }.getOrNull()
+        Log.i("CarO-BydSong", "原车媒体中心可用=${info?.exported == true}")
+        target.takeIf { info?.exported == true }
+    } ?: return
+    Text("若仪表有写入回执但没有音乐卡片，可停车后打开一次原车媒体中心。约一秒后尝试返回 CarO，再切歌核实。")
+    ActionButton(text = "打开原车媒体中心", kind = ActionKind.NORMAL, onClick = {
+        val app = context.applicationContext
+        runCatching {
+            val manager = context.getSystemService(android.app.ActivityManager::class.java)
+            val task = manager.appTasks.first { it.taskInfo.id == activity.taskId }
+            activity.startActivity(intent)
+            BydResults.record(app, "音乐卡片", "已请求打开原车媒体中心")
+            android.os.Handler(app.mainLooper).postDelayed({
+                runCatching { task.moveToFront() }
+                    .onSuccess { BydResults.record(app, "音乐卡片", "已请求返回 CarO，请切歌核实") }
+                    .onFailure { BydResults.record(app, "音乐卡片", "返回失败 ${it.javaClass.simpleName}") }
+            }, 1000L)
+        }.onFailure {
+            BydResults.record(app, "音乐卡片", "打开失败 ${it.javaClass.simpleName}")
+            android.widget.Toast.makeText(context, "请手动打开原车媒体中心后返回", android.widget.Toast.LENGTH_LONG).show()
+        }
+    })
+    BydLastResult("音乐卡片")
+}

@@ -158,7 +158,7 @@ internal class BydClusterSongController(context: Context) {
                 val quotedApk = "'" + app.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
                 val output = client.shell("CLASSPATH=$quotedApk app_process /system/bin ${BydClusterSongMain::class.java.name} $args")
                 accepted(output, clearing).also {
-                    val codes = output.lines().filter { line -> line.matches(Regex("(source|state|text)=-?[0-9]+")) }
+                    val codes = output.lines().filter { line -> line.matches(Regex("(source|state|text)=-?[0-9]+|write=ERR [A-Za-z0-9_.]+(Exception|Error)")) }
                     BydResults.record(app, "仪表", "HiCar clear=$clearing 返回码=$codes 符合预期=$it")
                 }
             } catch (e: IOException) {

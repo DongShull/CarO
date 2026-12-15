@@ -166,7 +166,7 @@ internal object BydClusterSong {
         val output = shell.run(app, "CLASSPATH=$apk app_process /system/bin ${BydClusterSongTool::class.java.name} $args")
             ?: return false.also { BydResults.record(app, "仪表", "CarPlay ADB ${shell.lastAccess} 无返回 clear=$clearing") }
         return ClusterSongWriteResult.accepted(output, clearing).also {
-            val codes = output.lines().filter { line -> line.matches(Regex("(source|state|text)=-?[0-9]+")) }
+            val codes = output.lines().filter { line -> line.matches(Regex("(source|state|text)=-?[0-9]+|write=ERR [A-Za-z0-9_.]+(Exception|Error)")) }
             BydResults.record(app, "仪表", "CarPlay clear=$clearing 返回码=$codes 符合预期=$it")
         }
     }
