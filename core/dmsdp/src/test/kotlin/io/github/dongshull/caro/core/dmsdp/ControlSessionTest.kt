@@ -460,11 +460,11 @@ class ControlSessionTest {
         for ((status, expectedPlaying) in cases) {
             val payload = """{"MediaData":{"Name":"晴天","Artist":"周杰伦","TotalTime":269,"ElapsedTime":12,"Status":$status}}""".toByteArray()
             val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 515, payload))
-            val meta = out.only<DmsdpEvent.MediaMetadataUpdated>()
+            val meta = out.filterIsInstance<DmsdpEvent.MediaMetadataUpdated>().single()
             assertEquals("晴天", meta.title)
             assertEquals("周杰伦", meta.artist)
             assertEquals(expectedPlaying, meta.playing, "Status=$status")
-            val reply = DeviceRecords.parseAll(phone.openControlFrame(out.only<DmsdpAction.Send>().bytes)).single()
+            val reply = DeviceRecords.parseAll(phone.openControlFrame(out.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
             assertEquals(1L, reply.module)
             assertEquals(515, reply.type)
             assertEquals("""{"MediaDataResp":{"RespCode":100000}}""", reply.data.decodeToString())
@@ -502,21 +502,21 @@ class ControlSessionTest {
 
         val msg531 = """{"MessageData":{"Status":0,"Type":2,"Id":1020,"Title":"消息","MainText":"是否允许访问通话数据？"}}""".toByteArray()
         val out531 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 531, msg531))
-        val ev531 = out531.only<DmsdpEvent.MessageMetaDataReceived>()
+        val ev531 = out531.filterIsInstance<DmsdpEvent.MessageMetaDataReceived>().single()
         assertEquals(2, ev531.msgType)
         assertEquals(0, ev531.status)
         assertEquals(1020, ev531.id)
-        val reply531 = DeviceRecords.parseAll(phone.openControlFrame(out531.only<DmsdpAction.Send>().bytes)).single()
+        val reply531 = DeviceRecords.parseAll(phone.openControlFrame(out531.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals(531, reply531.type)
         assertEquals("""{"MessageDataResp":{"RespCode":100000}}""", reply531.data.decodeToString())
 
         val app533 = """{"status":1,"appType":"video","appName":"tv.danmaku.bili"}""".toByteArray()
         val out533 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 533, app533))
-        val ev533 = out533.only<DmsdpEvent.ForegroundAppUpdated>()
+        val ev533 = out533.filterIsInstance<DmsdpEvent.ForegroundAppUpdated>().single()
         assertEquals(1, ev533.status)
         assertEquals("video", ev533.appType)
         assertEquals("tv.danmaku.bili", ev533.appName)
-        val reply533 = DeviceRecords.parseAll(phone.openControlFrame(out533.only<DmsdpAction.Send>().bytes)).single()
+        val reply533 = DeviceRecords.parseAll(phone.openControlFrame(out533.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals(533, reply533.type)
         assertEquals("""{"RespCode":100000}""", reply533.data.decodeToString())
     }
@@ -544,8 +544,8 @@ class ControlSessionTest {
 
         // 500 车控能力询问：明确回复各项 support=false
         val out500 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 500, """{"VehicleControlCapability":{}}""".toByteArray()))
-        assertEquals(500, out500.only<DmsdpEvent.ControlDataHandled>().type)
-        val reply500 = DeviceRecords.parseAll(phone.openControlFrame(out500.only<DmsdpAction.Send>().bytes)).single()
+        assertEquals(500, out500.filterIsInstance<DmsdpEvent.ControlDataHandled>().single().type)
+        val reply500 = DeviceRecords.parseAll(phone.openControlFrame(out500.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals(500, reply500.type)
         val json500 = reply500.data.decodeToString()
         assertTrue("\"VehicleControlCapabilityResp\"" in json500)
@@ -557,9 +557,9 @@ class ControlSessionTest {
             DmsdpChannel.CONTROL,
             phone.encryptedRecord(1, 516, """{"CallData":{"ContactName":"张三","RemoteNumber":"13800138000"}}""".toByteArray()),
         )
-        val ev516 = out516.only<DmsdpEvent.ControlDataHandled>()
+        val ev516 = out516.filterIsInstance<DmsdpEvent.ControlDataHandled>().single()
         assertTrue("13800138000" in ev516.rawPreview && "张三" in ev516.rawPreview)
-        val reply516 = DeviceRecords.parseAll(phone.openControlFrame(out516.only<DmsdpAction.Send>().bytes)).single()
+        val reply516 = DeviceRecords.parseAll(phone.openControlFrame(out516.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals("""{"CallDataResp":{"RespCode":100000}}""", reply516.data.decodeToString())
 
         // 530 场景元数据：回 ScenceDataResp 100000 携带 Id/Type
@@ -567,8 +567,8 @@ class ControlSessionTest {
             DmsdpChannel.CONTROL,
             phone.encryptedRecord(1, 530, """{"ScenceData":{"Type":2,"Status":0,"Id":7867,"Title":"晴"}}""".toByteArray()),
         )
-        assertEquals(530, out530.only<DmsdpEvent.ControlDataHandled>().type)
-        val reply530 = DeviceRecords.parseAll(phone.openControlFrame(out530.only<DmsdpAction.Send>().bytes)).single()
+        assertEquals(530, out530.filterIsInstance<DmsdpEvent.ControlDataHandled>().single().type)
+        val reply530 = DeviceRecords.parseAll(phone.openControlFrame(out530.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals("""{"ScenceDataResp":{"RespCode":100000,"Id":7867,"Type":2,"CardClick":false}}""", reply530.data.decodeToString())
 
         // 其余观测通知与明确不支持/暂缓类型：均显式分类且不伪造回复

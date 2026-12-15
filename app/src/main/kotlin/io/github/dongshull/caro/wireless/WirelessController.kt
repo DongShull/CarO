@@ -1644,7 +1644,7 @@ class WirelessController(
                 CarHome.onDeviceSessionReady()
                 caroApp?.bydAppYield?.onProjectionAuthenticated("无线 HiCar #${current.id}")
                 val dark = io.github.dongshull.caro.ui.Palette.dark
-                val callerModel = current.identity.host.fullModel
+                val callerModel = current.host.fullModel
                 current.runner.submit {
                     val dayNight = runCatching { current.bridge.sendDayNightMode(dark) }.getOrElse { emptyList() }
                     val meta514 = runCatching { current.bridge.sendMetaDataAbilityRequest(callerModel) }.getOrElse { emptyList() }
