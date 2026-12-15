@@ -90,6 +90,7 @@ internal fun MediaKeySettingsSection() {
     }
 
     SettingsGroup(stringResource(R.string.settings_media_keys)) {
+        androidx.compose.material3.Text("比亚迪模式键（294）、接听／挂断同键和后台切歌需开启无障碍。请在下方点击无障碍开关，在系统中启用 CarO 方向盘按键监听。前台切歌可直接使用。")
         SwitchRow(
             title = stringResource(R.string.settings_media_keys_enabled),
             summary = stringResource(R.string.settings_media_keys_summary),
