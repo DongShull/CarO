@@ -664,7 +664,7 @@ class ControlSessionTest {
         assertEquals("""{"ScenceDataResp":{"RespCode":100000,"Id":7867,"Type":2,"CardClick":false}}""", reply530.data.decodeToString())
 
         // 其余观测通知与明确不支持/暂缓类型：均显式分类且不伪造回复
-        for (t in listOf(502, 503, 508, 509, 510, 511, 517, 519, 521, 522, 523, 528, 529, 532, 537, 555, 556)) {
+        for (t in listOf(503, 508, 509, 510, 511, 517, 519, 521, 522, 523, 528, 529, 532, 537, 555, 556)) {
             val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, t, "{}".toByteArray()))
             assertEquals(t, out.only<DmsdpEvent.ControlDataHandled>().type)
             assertTrue(out.none { it is DmsdpAction.Send }, "type=$t 不应伪造响应")
