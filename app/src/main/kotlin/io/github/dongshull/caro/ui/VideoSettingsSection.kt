@@ -29,6 +29,7 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
         UiScaleSetting(settings)
         ClaritySettingsSection()
         FullScreenSetting(settings)
+        FramePacingSetting()
         ExpandableAdvancedSection(
             title = stringResource(R.string.settings_picture_advanced_title),
             summary = stringResource(R.string.settings_picture_advanced_summary, fpsLabel, iconLabel),

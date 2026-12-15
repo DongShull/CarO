@@ -467,6 +467,7 @@ private fun CategoryContent(
                 summary = stringResource(R.string.settings_connection_advanced_summary),
             ) {
                 WiredModeSetting()
+                BeaconOptions()
                 if (systemBluetoothAddress != null) {
                     BluetoothAddressSection(settings, systemBluetoothAddress)
                 }

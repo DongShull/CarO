@@ -84,6 +84,7 @@ internal fun AudioSettingsSection() {
             enabled = it
             prefs.enabled = it
         }
+        MicSetting(prefs)
         SwitchRow(
             title = stringResource(R.string.settings_audio_drop_bt_music),
             summary = stringResource(R.string.settings_audio_drop_bt_music_summary),
@@ -113,6 +114,7 @@ internal fun AudioSettingsSection() {
                 dropBtCall = it
                 prefs.dropCarBluetoothCall = it
             }
+            AudioOptions(prefs)
             // 声音总开关关闭时柔和降权下方播放参数，提示当前不经车机发声（仍保留预览与预设修改能力）。
             Column(Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.48f)) {
                 ChoiceRow(

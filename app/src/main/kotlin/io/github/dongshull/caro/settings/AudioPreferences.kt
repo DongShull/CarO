@@ -22,6 +22,7 @@ import io.github.dongshull.caro.platform.media.AudioTuning
 class AudioPreferences(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    init { if (prefs.contains(KEY_TRANSPORT)) prefs.edit { remove(KEY_TRANSPORT) } }
 
     /** 把手机的声音放到车机上（向手机声明扬声器）。默认开。 */
     var enabled: Boolean
