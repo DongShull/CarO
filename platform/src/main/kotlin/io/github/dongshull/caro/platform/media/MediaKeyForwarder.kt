@@ -162,9 +162,10 @@ class MediaKeyForwarder {
         eventTime: Long,
     ): Result {
         val result = forward(rawKeyCode, scanCode, deviceName, down, repeatCount, eventTime)
-        if (rawKeyCode != KEYCODE_BYD_MODE) return result
+        // P0-4：BYD 模式键(294)仅在投屏连接活跃(ready=true)时拦截消费；未投屏时必须放行给原车系统，避免破坏原车 MODE 键。
+        if (rawKeyCode != KEYCODE_BYD_MODE || !ready) return result
         val action = resolveTargetKeyCode(rawKeyCode, scanCode, deviceName)
-        val note = if (result.keys.isEmpty()) "已消费，未发键，目标 ${label(action)}，ready=$ready"
+        val note = if (result.keys.isEmpty()) "投屏中已消费模式键，未发键，目标 ${label(action)}"
             else "已转发 ${label(action)}"
         return Result(true, result.keys, note, result.deferredVoiceTrigger, result.singleVoicePendingRawKey)
     }
