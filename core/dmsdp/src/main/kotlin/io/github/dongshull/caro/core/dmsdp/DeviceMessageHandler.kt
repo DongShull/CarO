@@ -70,6 +70,7 @@ internal class DeviceMessageHandler(
 
     private fun onDeviceInfo(body: ByteArray, reply: (ByteArray) -> Unit, emit: (DmsdpEvent) -> Unit) {
         val device = parseObject(body, "设备信息 101")
+        config.traceHiCar("101 RX payload=$device")
         val deviceId = requireIdentity(device, "deviceId")
         val deviceType = (device["deviceType"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
             ?: throw MalformedMessageException("设备信息 101 缺少整数 deviceType")
@@ -79,7 +80,9 @@ internal class DeviceMessageHandler(
         if (known != null && known != deviceId) throw MalformedMessageException("同一连接里手机的设备 ID 变了")
         peerDeviceId = deviceId
         if (!localInfoSent) {
-            reply(command(CMD_DEVICE_INFO, localDeviceObject()))
+            val local = localDeviceObject()
+            config.traceHiCar("101 TX dayNightInfo/steeringWheelPos 未声明，线协议位置待核实 payload=$local")
+            reply(command(CMD_DEVICE_INFO, local))
             localInfoSent = true
         }
         emit(DmsdpEvent.PeerDeviceInfo(deviceId, deviceType, device))
