@@ -95,14 +95,18 @@ class WheelKeyMappingTest {
         assertEquals(MediaKeyForwarder.KEYCODE_VOICE_ASSIST, longVoice.keys.single().keyCode)
         f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE_LONG, down = false, repeatCount = 0, eventTime = 650L)
 
-        // 双击语音模式：不吞键，第二次快速按下返回 deferredVoiceTrigger = true
+        // 双击语音模式（单击小迪 / 双击小艺）：第 1 下先吞键并给出 singleVoicePendingRawKey，380ms 内第 2 下吞键并命中 deferredVoiceTrigger
         f.voiceLongPressOnly = false
         f.doublePressVoice = true
         val tap1 = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 3_000L)
-        assertFalse(tap1.handled)
+        assertTrue(tap1.handled)
         assertFalse(tap1.deferredVoiceTrigger)
-        val tap2 = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 3_320L)
-        assertFalse(tap2.handled)
+        assertEquals(MediaKeyForwarder.KEYCODE_BYD_VOICE, tap1.singleVoicePendingRawKey)
+        assertTrue(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 3_050L).handled)
+        val tap2 = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 3_250L)
+        assertTrue(tap2.handled)
         assertTrue(tap2.deferredVoiceTrigger)
+        assertEquals(0, tap2.singleVoicePendingRawKey)
+        assertTrue(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 3_300L).handled)
     }
 }

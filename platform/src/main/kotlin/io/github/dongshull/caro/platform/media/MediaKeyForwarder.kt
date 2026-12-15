@@ -48,6 +48,8 @@ class MediaKeyForwarder {
         val keys: List<HiSightInput.Key>,
         val note: String,
         val deferredVoiceTrigger: Boolean = false,
+        /** 非 0 表示双击语音模式下第 1 下被拦截暂存，若单击判定窗口超时无第 2 下应放行该原始键码给原车小迪。 */
+        val singleVoicePendingRawKey: Int = 0,
     )
 
     /** 现在有没有能发键的连接。变成 false 时清掉按下状态（连接收尾时会自己抬起还按着的键）。 */
@@ -160,7 +162,7 @@ class MediaKeyForwarder {
         val action = resolveTargetKeyCode(rawKeyCode, scanCode, deviceName)
         val note = if (result.keys.isEmpty()) "已消费，未发键，目标 ${label(action)}，ready=$ready"
             else "已转发 ${label(action)}"
-        return Result(true, result.keys, note, result.deferredVoiceTrigger)
+        return Result(true, result.keys, note, result.deferredVoiceTrigger, result.singleVoicePendingRawKey)
     }
 
     private fun forward(
@@ -186,41 +188,40 @@ class MediaKeyForwarder {
         }
         if (!ready) return Result(false, emptyList(), "没有能发键的连接，交还系统")
 
-        // 双击语音键模式：默认不吃掉物理事件，由系统先处理第 1/2 下；开启「投屏期间屏蔽原车语音」时一律吃掉，避免误唤原车小迪。
+        // 双击语音键模式（单击小迪 / 双击小艺）：
+        // 第 1 下与第 2 下一律先吞掉（handled=true）防止原车小迪抢先唤醒；
+        // 第 1 下进入 380ms 判定窗口：窗口内等到第 2 下只唤醒小艺；超时未等到第 2 下且未开屏蔽时，再由上层放行小迪。
         if (keyCode in VOICE_KEY_CODES && doublePressVoice) {
             if (!down) {
-                return Result(false, emptyList(), "双击语音模式：放行给系统")
+                return Result(true, emptyList(), "双击语音模式：已拦截抬起")
             }
             if (repeatCount > 0) {
-                return if (blockCarVoice || keyCode in blockedDown) {
-                    Result(true, emptyList(), "双击语音模式：已屏蔽原车语音")
-                } else {
-                    Result(false, emptyList(), "双击语音模式：放行给系统")
-                }
+                return Result(true, emptyList(), "双击语音模式：忽略自动重复")
             }
             val id = Triple(keyCode, true, eventTime)
             if (id in recent) {
                 return Result(
-                    handled = blockCarVoice || keyCode in blockedDown,
+                    handled = true,
                     keys = emptyList(),
-                    note = if (blockCarVoice || keyCode in blockedDown) "双击语音模式：同一事件已观测过，已屏蔽原车语音" else "双击语音模式：同一事件已观测过",
+                    note = if (blockCarVoice) "双击语音模式：同一事件已观测过，已屏蔽原车语音" else "双击语音模式：同一事件已观测过，已拦截",
                 )
             }
             recent.addLast(id)
             while (recent.size > RECENT_EVENTS) recent.removeFirst()
-            if (blockCarVoice) blockedDown += keyCode
+            blockedDown += keyCode
             val hit = doubleVoice.onVoiceDown(eventTime)
             val note = when {
-                hit && blockCarVoice -> "命中双击语音键，已屏蔽原车语音并延迟唤醒手机语音助手"
-                hit -> "命中双击语音键，将延迟唤醒手机语音助手"
+                hit && blockCarVoice -> "命中双击语音键，已屏蔽原车语音并唤醒手机语音助手"
+                hit -> "命中双击语音键，已拦截小迪并唤醒手机语音助手"
                 blockCarVoice -> "双击语音模式：记录第 1 下，已屏蔽原车语音"
-                else -> "双击语音模式：记录第 1 下，交还车机"
+                else -> "双击语音模式：记录第 1 下并暂存拦截（380ms 内无第 2 下则放行小迪）"
             }
             return Result(
-                handled = blockCarVoice,
+                handled = true,
                 keys = emptyList(),
                 note = note,
                 deferredVoiceTrigger = hit,
+                singleVoicePendingRawKey = if (!hit && !blockCarVoice) rawKeyCode else 0,
             )
         }
 

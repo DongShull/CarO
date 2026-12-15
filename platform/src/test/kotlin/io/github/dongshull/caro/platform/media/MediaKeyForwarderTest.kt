@@ -223,10 +223,11 @@ class MediaKeyForwarderTest {
             doublePressVoice = true
             blockCarVoiceDuringProjection = true
         }
-        // 双击模式下首次按下语音键：不发给手机，但必须吃掉（handled=true），且日志明确标记「已屏蔽原车语音」。
+        // 双击模式下首次按下语音键：不发给手机，但必须吃掉（handled=true），且日志明确标记「已屏蔽原车语音」、不安排放行小迪。
         val firstDown = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 1_000L)
         assertTrue(firstDown.handled)
         assertFalse(firstDown.deferredVoiceTrigger)
+        assertEquals(0, firstDown.singleVoicePendingRawKey)
         assertEquals(emptyList(), firstDown.sent())
         assertTrue(firstDown.note?.contains("已屏蔽原车语音") == true)
         val firstUp = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 1_080L)
@@ -234,10 +235,11 @@ class MediaKeyForwarderTest {
         assertEquals(emptyList(), firstUp.sent())
         assertTrue(firstUp.note?.contains("已屏蔽原车语音") == true)
 
-        // 第二次按下仍在双击窗口内：命中双击延迟唤醒手机语音助手，且同样吃掉物理事件不唤醒原车语音。
+        // 第二次按下仍在双击窗口内：命中双击唤醒手机语音助手，且同样吃掉物理事件不唤醒原车语音。
         val secondDown = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = true, repeatCount = 0, eventTime = 1_300L)
         assertTrue(secondDown.handled)
         assertTrue(secondDown.deferredVoiceTrigger)
+        assertEquals(0, secondDown.singleVoicePendingRawKey)
         assertTrue(secondDown.note?.contains("已屏蔽原车语音") == true)
         val secondUp = f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 1_380L)
         assertTrue(secondUp.handled)

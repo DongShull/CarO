@@ -105,8 +105,9 @@ object WheelKeyPolicy {
 }
 
 /**
- * 双击方向盘语音键检测器（对齐 DiPlay `WheelSiriKey`，同时适用于 HiCar 小艺与 CarPlay Siri）：
- * - 开启后不吞掉物理键（第 1 下打开原车语音、第 2 下关闭原车语音），当两次按下间隔在 [windowMillis] 内时触发手机语音助手。
+ * 双击方向盘语音键检测器（单击小迪 / 双击小艺，同时适用于 CarPlay Siri）：
+ * - 在 [windowMillis] 窗口内判定单/双击：第 1 下先拦截暂存，超时未等到第 2 下才放行小迪；
+ * - 窗口内等到第 2 下则直接吞掉按键并唤醒手机小艺 / Siri，避免双助手同时唤醒。
  */
 class DoubleVoiceDetector(
     private val windowMillis: Long = DEFAULT_WINDOW_MS,
@@ -120,7 +121,7 @@ class DoubleVoiceDetector(
         lastTriggerAt = Long.MIN_VALUE
     }
 
-    /** 记录一次语音键按下时间；返回 true 表示命中双击，调用方应延迟 [TRIGGER_DELAY_MS] 后向手机发送语音键。 */
+    /** 记录一次语音键按下时间；返回 true 表示命中双击，调用方应取消单击放行并立即唤醒手机语音助手。 */
     fun onVoiceDown(eventTimeMs: Long): Boolean {
         if (lastTriggerAt != Long.MIN_VALUE && eventTimeMs - lastTriggerAt in 0L until cooldownMillis) {
             return false
@@ -137,7 +138,7 @@ class DoubleVoiceDetector(
 
     companion object {
         const val MIN_TAP_GAP_MS = 40L
-        const val DEFAULT_WINDOW_MS = 650L
+        const val DEFAULT_WINDOW_MS = 380L
         const val DEFAULT_COOLDOWN_MS = 1_500L
         const val TRIGGER_DELAY_MS = 300L
     }
