@@ -19,4 +19,20 @@ class CallPolicyTest {
         assertFalse(confirmedMode(3, 0) { fail() })
         assertNull(MicCapture.openWithEffects<Int>({ null }) { fail() })
     }
+    @Test fun returnsToVoice() {
+        val policy = VoiceRecovery()
+        assertEquals(5000L, policy.delay())
+        assertTrue(policy.healthy(false, true, 200))
+    }
+    @Test fun boundedProbes() {
+        val policy = VoiceRecovery()
+        assertEquals(listOf(5000L, 10000L, 20000L, 40000L, null), (0..4).map {
+            policy.attempts = it
+            policy.delay()
+        })
+    }
+    @Test fun echoIsNotHealth() {
+        assertFalse(VoiceRecovery().healthy(true, true, 200))
+        assertFalse(VoiceRecovery().healthy(false, false, 200))
+    }
 }

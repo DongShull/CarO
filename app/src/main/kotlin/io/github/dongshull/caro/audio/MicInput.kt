@@ -62,6 +62,7 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
     private var current: MicParameters? = null
     private var retry: ScheduledFuture<*>? = null
     private var generation = 0L
+    private var recovery = VoiceRecovery()
     private var retryDelay = INITIAL_RETRY_MILLIS
 
     private val inFlight = AtomicInteger()
@@ -140,6 +141,7 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
 
     private fun start(parameters: MicParameters) {
         stop(null)
+        recovery = VoiceRecovery()
         retryDelay = INITIAL_RETRY_MILLIS
         current = parameters
         open(parameters, preferMic = false)
@@ -173,17 +175,25 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
         }
         val token = ++generation
         var actualMic = preferMic
+        var echo = false
         val created = MicCapture(format, sink, preferMic) { event ->
             Log.i(TAG, "[$attemptId] $event")
             when (event) {
-                is MicCapture.Event.Opened -> actualMic = event.source == "MIC"
+                is MicCapture.Event.Opened -> {
+                    actualMic = event.source == "MIC"
+                    echo = event.echoCanceler == true
+                }
                 is MicCapture.Event.Level -> if (event.peak > 0) post(createIfNeeded = false) {
-                    if (generation == token) retryDelay = INITIAL_RETRY_MILLIS
+                    if (generation == token && recovery.healthy(actualMic, echo, event.peak)) {
+                        if (recovery.attempts > 0) Log.i(TAG, "[$attemptId] 回切成功，通话音源、AEC 和电平已确认")
+                        recovery = VoiceRecovery()
+                        retryDelay = INITIAL_RETRY_MILLIS
+                    }
                 }
                 is MicCapture.Event.Unhealthy -> post(createIfNeeded = false) {
                     if (generation == token) {
                         stopCapture()
-                        scheduleRetry(parameters, preferMic = !actualMic)
+                        scheduleRetry(parameters, preferMic = true)
                     }
                 }
                 else -> Unit
@@ -198,8 +208,20 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
         }
         if (!started) {
             stopCapture()
-            scheduleRetry(parameters, preferMic = !actualMic)
+            scheduleRetry(parameters, preferMic = true)
             return
+        }
+        if (actualMic || !echo && recovery.attempts > 0) {
+            val delay = recovery.delay()
+            Log.w(TAG, "[$attemptId] 通话音源未恢复 MIC=$actualMic AEC=$echo 已试${recovery.attempts}次，" +
+                (delay?.let { "${it}ms 后回切" } ?: "达到上限，保留当前录音"))
+            if (delay != null) retry = worker?.schedule({
+                if (!closed && generation == token) {
+                    recovery.attempts++
+                    stopCapture()
+                    open(parameters, false)
+                }
+            }, delay, TimeUnit.MILLISECONDS)
         }
         Log.i(TAG, "[$attemptId] 开始采集：$format，交 ${parameters.codec.label}")
     }
@@ -228,6 +250,9 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
     }
 
     private fun stopCapture() {
+        generation++
+        retry?.cancel(false)
+        retry = null
         val running = capture
         capture = null
         // 先停采集（等采集线程退出），再关编码器：编码只在采集线程上调用。
@@ -265,4 +290,10 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
         const val INITIAL_RETRY_MILLIS = 250L
         const val MAX_RETRY_MILLIS = 4_000L
     }
+}
+
+internal class VoiceRecovery {
+    var attempts = 0
+    fun delay(): Long? = if (attempts < 4) 5000L shl attempts else null
+    fun healthy(mic: Boolean, echo: Boolean, peak: Int) = !mic && echo && peak > 0
 }

@@ -160,7 +160,7 @@ class MicCapture(
         val echoState = effectEnabled(hasEcho, echo)
         val noiseState = effectEnabled(hasNoise, noise)
         val gainState = effectEnabled(hasGain, gainControl)
-        val worker = Thread({ loop(rec, opened.rate, softwareGain = gainState != true) }, "CarO-MicCapture")
+        val worker = Thread({ loop(rec, opened.rate, opened.source == "MIC", softwareGain = gainState != true) }, "CarO-MicCapture")
         val cancelled = synchronized(lock) {
             if (closed) {
                 true
@@ -269,7 +269,7 @@ class MicCapture(
         rec.release()
     }
 
-    private fun loop(rec: AudioRecord, captureRate: Int, softwareGain: Boolean) {
+    private fun loop(rec: AudioRecord, captureRate: Int, fallback: Boolean, softwareGain: Boolean) {
         ThreadBoost.boostSecondaryTier("CarO-MicCapture")
         val inputFrames = captureRate / CHUNKS_PER_SECOND
         val input = ShortArray(inputFrames)
@@ -309,7 +309,7 @@ class MicCapture(
                 }
                 badReads = 0
                 zeroFrames = if (peakOf(input, n) == 0) zeroFrames + n else 0
-                if (zeroFrames >= captureRate * MAX_SILENT_SECONDS) {
+                if (!fallback && zeroFrames >= captureRate * MAX_SILENT_SECONDS) {
                     unhealthy = "原始录音连续 ${MAX_SILENT_SECONDS} 秒全零"
                     break
                 }
