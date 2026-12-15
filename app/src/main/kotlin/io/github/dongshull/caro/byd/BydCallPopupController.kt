@@ -39,7 +39,7 @@ internal class BydCallPopupController(context: Context) {
     private val app = context.applicationContext
     private val settings = AppSettings(app)
     private val gate = java.lang.Object()
-    private val worker = Executors.newSingleThreadExecutor { r ->
+    private val worker = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "CarO-BydCallPopup").apply { isDaemon = true }
     }
     private val checkWorker = Executors.newSingleThreadExecutor { r ->
@@ -54,6 +54,7 @@ internal class BydCallPopupController(context: Context) {
     private var activeCheck: () -> Boolean = { false }
     private var generation = 0L
     private var attempted = -1L
+    private var retries = 0
     private var running = false
     private var leased = false
     private var activeSocket: Socket? = null
@@ -97,6 +98,7 @@ internal class BydCallPopupController(context: Context) {
         synchronized(gate) {
             if (!wantHide && owner !== candidate) return
             if (wantHide && owner === candidate) return
+            retries = 0
             owner = if (wantHide) candidate else null
             activeCheck = if (wantHide) stillProjecting else ({ false })
             generation++
@@ -194,6 +196,20 @@ internal class BydCallPopupController(context: Context) {
                 synchronized(gate) {
                     activeSocket = null
                     leased = false
+                    if (owner != null && generation == gen && retries < 2 &&
+                        _status.value.last in setOf(AdbSwitchResult.FAILED, AdbSwitchResult.ADB_OFF)
+                    ) {
+                        retries++
+                        worker.schedule({
+                            synchronized(gate) {
+                                if (generation == gen && owner != null && !running) {
+                                    attempted = -1L
+                                    running = true
+                                    worker.execute(::drain)
+                                }
+                            }
+                        }, retries.toLong(), java.util.concurrent.TimeUnit.SECONDS)
+                    }
                 }
                 runCatching { socket?.close() }
             }

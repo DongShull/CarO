@@ -54,7 +54,7 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
         }
     }
     val warn = status.phase == BydCallPopupController.Phase.CHECKING ||
-        (status.phase == BydCallPopupController.Phase.IDLE && status.last != AdbSwitchResult.DONE && status.last != AdbSwitchResult.READY)
+        (status.phase == BydCallPopupController.Phase.IDLE && status.last != AdbSwitchResult.DONE && status.last != AdbSwitchResult.READY && status.last != AdbSwitchResult.ALREADY_ON)
 
     SwitchRow(
         title = stringResource(R.string.settings_byd_call_popup_title),
@@ -113,13 +113,13 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
             AdbSwitchResult.ADB_OFF -> R.string.settings_adb_adb_off
             AdbSwitchResult.NOT_APPROVED -> R.string.settings_adb_not_approved
             AdbSwitchResult.TLS_ONLY -> R.string.settings_adb_tls_only
-            AdbSwitchResult.UNSUPPORTED -> R.string.settings_byd_call_popup_unsupported
+            AdbSwitchResult.UNSUPPORTED -> R.string.settings_byd_song_unsupported
             AdbSwitchResult.DENIED -> R.string.settings_scan_pause_denied
             AdbSwitchResult.FAILED -> R.string.settings_adb_failed
         }
     }
     val warn = status.phase == BydClusterSongController.Phase.CHECKING ||
-        (status.phase == BydClusterSongController.Phase.IDLE && status.last != AdbSwitchResult.DONE && status.last != AdbSwitchResult.READY)
+        (status.phase == BydClusterSongController.Phase.IDLE && status.last != AdbSwitchResult.DONE && status.last != AdbSwitchResult.READY && status.last != AdbSwitchResult.ALREADY_ON)
 
     SwitchRow(
         title = stringResource(R.string.settings_byd_song_title),

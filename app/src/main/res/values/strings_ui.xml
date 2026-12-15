@@ -265,4 +265,5 @@
     <string name="usb_approval_title">CarO USB 授权自动确认</string>
     <string name="usb_approval_description">仅在 CarO 请求手机 USB 访问后，检查系统对话框并确认本次访问。不处理 ADB 调试授权。</string>
     <string name="settings_brand_profile">品牌图标与名称</string>
+    <string name="settings_byd_song_unsupported">当前车机不支持仪表歌名显示</string>
 </resources>
