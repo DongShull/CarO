@@ -3,6 +3,7 @@ package io.github.dongshull.caro.byd
 import android.content.Context
 import android.net.Uri
 import io.github.dongshull.caro.platform.log.Log
+import io.github.dongshull.caro.platform.log.BydResults
 
 internal object BydDeviceProbe {
     private const val TAG = "CarO-BydProbe"
@@ -16,9 +17,9 @@ internal object BydDeviceProbe {
                 val columns = cursor.columnNames.map {
                     if (it.matches(Regex("[A-Za-z_][A-Za-z_0-9]{0,47}")) && !it.contains(Regex("[A-Fa-f0-9]{12}|[0-9]{6}"))) it else "<隐藏>"
                 }
-                Log.i(TAG, "BluetoothRemoteProvider 根 URI rows=${cursor.count} columns=$columns 未读取行内容")
-            } ?: Log.w(TAG, "BluetoothRemoteProvider 根 URI 返回空游标，路径或权限未确认")
-        }.onFailure { Log.w(TAG, "BluetoothRemoteProvider 根 URI 查询失败 ${it.javaClass.name}，不修改配对记录") }
+                BydResults.record(app, "蓝牙名单", "BluetoothRemoteProvider 根 URI rows=${cursor.count} columns=$columns 未读取行内容")
+            } ?: BydResults.record(app, "蓝牙名单", "BluetoothRemoteProvider 根 URI 返回空游标，路径或权限未确认")
+        }.onFailure { BydResults.record(app, "蓝牙名单", "BluetoothRemoteProvider 根 URI 查询失败 ${it.javaClass.name}，不修改配对记录") }
     }
 
     fun listeners(app: Context) {
@@ -42,10 +43,13 @@ internal object BydDeviceProbe {
     // CarPlay BydClusterBridge.baseIntent targets a specific adapter. Resolve only, never send.
     const val NAV = "AUTONAVI_STANDARD_BROADCAST_SEND"
     fun navigation(app: Context) {
+        val hud = android.content.ComponentName("com.ts.car.someip.service", "com.ts.car.someip.service.manager.SomeIpServerService")
+        val gateway = runCatching { app.packageManager.getServiceInfo(hud, 0).enabled }.getOrDefault(false)
+        BydResults.record(app, "HUD", "SOME/IP 服务可见且启用=$gateway，CAN 协议未确认，未发送")
         for (pkg in listOf("com.example.amapservice", "com.byd.amapservice")) {
             runCatching {
                 val receivers = app.packageManager.queryBroadcastReceivers(android.content.Intent(NAV).setPackage(pkg), 0)
-                Log.i(TAG, "导航 $pkg 静态接收者=${receivers.size}，动态接收和 HiCar 格式未确认")
+                BydResults.record(app, pkg, "静态接收者=${receivers.size}，动态接收和 HiCar 格式未确认")
             }.onFailure { Log.w(TAG, "导航 $pkg 探测失败 ${it.javaClass.name}") }
         }
     }
