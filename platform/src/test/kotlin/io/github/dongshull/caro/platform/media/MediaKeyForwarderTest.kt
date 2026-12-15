@@ -9,6 +9,14 @@ import kotlin.test.assertTrue
 
 /** 媒体键转发：哪些键转、按下抬起怎么配对、自动重复和重复入口、播放控制命令合成。 */
 class MediaKeyForwarderTest {
+    @Test fun modeAlwaysConsumed() {
+        val f = ready()
+        assertEquals(listOf("下85"), f.onKey(294, true, 0, 1).sent())
+        assertEquals(listOf("上85"), f.onKey(294, false, 0, 2).sent())
+        f.ready = false
+        assertTrue(f.onKey(294, true, 0, 3).handled)
+        assertTrue(f.onKey(294, false, 0, 4).handled)
+    }
 
     private fun ready() = MediaKeyForwarder().apply { ready = true }
 

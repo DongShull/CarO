@@ -152,6 +152,17 @@ class MediaKeyForwarder {
         repeatCount: Int,
         eventTime: Long,
     ): Result {
+        val result = forward(rawKeyCode, scanCode, deviceName, down, repeatCount, eventTime)
+        if (rawKeyCode != KEYCODE_BYD_MODE) return result
+        val action = resolveTargetKeyCode(rawKeyCode, scanCode, deviceName)
+        val note = if (result.keys.isEmpty()) "已消费，未发键，目标 ${label(action)}，ready=$ready"
+            else "已转发 ${label(action)}"
+        return Result(true, result.keys, note, result.deferredVoiceTrigger)
+    }
+
+    private fun forward(
+        rawKeyCode: Int, scanCode: Int, deviceName: String, down: Boolean, repeatCount: Int, eventTime: Long,
+    ): Result {
         val customAction = isCustomMapped(rawKeyCode, scanCode, deviceName)
         val keyCode = customAction?.targetKeyCode ?: normalizeKeyCode(rawKeyCode)
         val supported = customAction != null || keyCode in ALL_SUPPORTED_KEY_CODES
@@ -287,6 +298,8 @@ class MediaKeyForwarder {
         const val KEYCODE_VOICE_ASSIST = 231
 
         // 比亚迪 DiLink 3/4/5 方向盘私有键码（归一化后以标准安卓键码发给手机 UIBC / CarPlay HID）。
+        // 2026-12-15 实车确认，方向盘模式键透传给系统会使应用退后台。
+        const val KEYCODE_BYD_MODE = 294
         const val KEYCODE_BYD_VOICE = 304
         const val KEYCODE_BYD_MULTIPLEXING = 309
         const val KEYCODE_BYD_VOICE_LONG = 312
@@ -316,6 +329,7 @@ class MediaKeyForwarder {
             KEYCODE_BYD_HANG_UP,
             KEYCODE_BYD_MULTIPLEXING,
             -> KEYCODE_ENDCALL
+            KEYCODE_BYD_MODE,
             KEYCODE_BYD_PLAY_PAUSE,
             KEYCODE_BYD_PLAY_PAUSE_DILINK3,
             -> KEYCODE_MEDIA_PLAY_PAUSE
@@ -351,6 +365,7 @@ class MediaKeyForwarder {
         /** 日志里的键名，例如「下一首(87)」「语音助手(231)」。 */
         fun label(keyCode: Int): String {
             val name = when (keyCode) {
+                KEYCODE_BYD_MODE -> "模式键"
                 KEYCODE_BACK -> "返回"
                 KEYCODE_CALL -> "接听电话"
                 KEYCODE_ENDCALL -> "挂断电话"

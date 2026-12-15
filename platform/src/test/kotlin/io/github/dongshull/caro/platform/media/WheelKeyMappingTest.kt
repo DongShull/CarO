@@ -8,6 +8,15 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WheelKeyMappingTest {
+    @Test fun modeRebind() {
+        val f = MediaKeyForwarder().apply {
+            ready = true
+            customBindings = mapOf(WheelAction.NEXT to WheelKey(294))
+        }
+        assertTrue(WheelKey(294).displayLabel().contains("模式键"))
+        assertEquals(87, f.onKey(294, true, 0, 1).keys.single().keyCode)
+        assertTrue(f.onKey(294, false, 0, 2).handled)
+    }
 
     @Test
     fun wheelKeyRoundTripsAndMatches() {
