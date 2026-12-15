@@ -3,6 +3,7 @@ package io.github.dongshull.caro.byd
 import android.content.Context
 import io.github.dongshull.caro.core.common.adb.AdbClient
 import io.github.dongshull.caro.platform.log.Log
+import io.github.dongshull.caro.platform.log.BydResults
 import io.github.dongshull.caro.wifi.AdbSwitchResult
 import io.github.dongshull.caro.wifi.LocalAdbRunner
 import java.io.BufferedInputStream
@@ -28,6 +29,21 @@ internal object BydBootRepairController {
     }
 
     data class ItemResult(val label: String, val ok: Boolean, val detail: String = "")
+    fun checkAccess(app: Context, ask: Boolean, done: () -> Unit = {}) {
+        worker.execute {
+            val access = runWithAdb(app, ask) { RepairReport(AdbSwitchResult.READY) }.access
+            val result = when (access) {
+                AdbSwitchResult.READY -> "已授权"
+                AdbSwitchResult.ADB_OFF -> "本机 5555 端口不可达，请开启网络调试"
+                AdbSwitchResult.NOT_APPROVED -> "未授权，请点击检查并允许"
+                AdbSwitchResult.TLS_ONLY -> "仅支持 TLS，当前连接不可用"
+                else -> "检查失败 $access"
+            }
+            BydResults.record(app, "本机 ADB", "${if (ask) "手动检查" else "启动静默检查"} · $result")
+            android.os.Handler(app.mainLooper).post { done() }
+        }
+    }
+
 
     data class RepairReport(
         val access: AdbSwitchResult,

@@ -493,6 +493,7 @@ private fun CategoryContent(
         }
         SettingsCategory.BYD_FEATURES -> SettingsGroup(stringResource(R.string.settings_group_byd)) {
             Text("360 全景状态读取受车型和系统权限限制。读取失败时仍保留网络拥塞保护。")
+            BydAdbCheck()
             BydClusterSongSetting(settings)
             BydAmapYieldSetting(settings)
             BydCallPopupSetting(settings)
