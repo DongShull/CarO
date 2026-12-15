@@ -23,7 +23,7 @@ internal object BydDeviceProbe {
 
     fun listeners(app: Context) {
         listOf("PANORAMA_COMMON", "BODYWORK_COMMON", "PANORAMA_GET").forEach {
-            Log.i(TAG, "BYDAUTO_$it granted=${app.checkSelfPermission("android.permission.BYDAUTO_$it") == 0}")
+            Log.i(TAG, "BYDAUTO_$it granted=${app.checkSelfPermission("android.permission.BYDAUTO_$it") == android.content.pm.PackageManager.PERMISSION_GRANTED}")
         }
         listOf("panorama.BYDAutoPanoramaDevice", "bodywork.BYDAutoBodyworkDevice").forEach { name ->
             runCatching {
