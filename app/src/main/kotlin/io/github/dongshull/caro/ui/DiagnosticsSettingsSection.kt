@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -87,6 +88,21 @@ private const val LIVE_THROTTLE_MS = 350L
 
 @Composable
 private fun UnifiedLogCard() {
+    var capabilities by remember { mutableStateOf(false) }
+    if (capabilities) {
+        AlertDialog(
+            onDismissRequest = { capabilities = false },
+            title = { Text("比亚迪能力检测") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("本机 ADB", "全景应用", "全景 shell", "蓝牙名单", "仪表投屏", "HUD",
+                        "com.example.amapservice", "com.byd.amapservice", "仪表", "音乐卡片", "高德", "来电浮窗", "开机修复",
+                    ).forEach { BydLastResult(it) }
+                }
+            },
+            confirmButton = { ActionButton("关闭", onClick = { capabilities = false }) },
+        )
+    }
     val context = LocalContext.current
     val compact = LocalCompact.current
     val appSettings = remember(context) { AppSettings(context) }
@@ -296,6 +312,7 @@ private fun UnifiedLogCard() {
                         }
                     }
                 }
+                    ActionButton("能力检测", onClick = { capabilities = true })
                 filterControls()
                 actionControls()
             }
