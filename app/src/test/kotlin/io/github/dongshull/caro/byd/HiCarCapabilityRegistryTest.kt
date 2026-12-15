@@ -39,10 +39,33 @@ class HiCarCapabilityRegistryTest {
         assertEquals(HiCarCapabilityRegistry.Availability.WAITING, byType.getValue(530).state)
 
         // 车机提供 506 档位后自动切换为 AVAILABLE
-        HiCarCapabilityRegistry.update(506, HiCarCapabilityRegistry.Availability.AVAILABLE, "raw=4(D档)->drivingMode=0->ACK 100000")
-        assertEquals(
+        HiCarCapabilityRegistry.update(
+            506,
             HiCarCapabilityRegistry.Availability.AVAILABLE,
-            HiCarCapabilityRegistry.entries.value.first { it.type == 506 }.state,
+            "raw=4(D档)->drivingMode=0->ACK 100000",
+            stepRaw = "raw=4(D档)",
+            stepTranslated = "drivingMode=0(行车)",
+            stepSend = "已发送 {\"drivingMode\":0}",
+            stepAck = "ACK errorCode=100000",
         )
+        val entry506 = HiCarCapabilityRegistry.entries.value.first { it.type == 506 }
+        assertEquals(HiCarCapabilityRegistry.Availability.AVAILABLE, entry506.state)
+        assertEquals("raw=4(D档)", entry506.stepRaw)
+        assertEquals("drivingMode=0(行车)", entry506.stepTranslated)
+        assertTrue(HiCarCapabilityRegistry.isPlugged(506))
+
+        // 拔出 506 插头开关后阻断传给手机，并触发回调；一键全部插通恢复
+        val events = mutableListOf<Pair<Int, Boolean>>()
+        val listener: (Int, Boolean) -> Unit = { t, p -> events += t to p }
+        HiCarCapabilityRegistry.addPlugListener(listener)
+        HiCarCapabilityRegistry.setPlugged(506, false)
+        assertEquals(false, HiCarCapabilityRegistry.isPlugged(506))
+        val unplugged506 = HiCarCapabilityRegistry.entries.value.first { it.type == 506 }
+        assertEquals(false, unplugged506.plugged)
+        assertTrue("已阻断" in unplugged506.stepSend)
+        HiCarCapabilityRegistry.plugAll()
+        assertTrue(HiCarCapabilityRegistry.isPlugged(506))
+        assertEquals(listOf(506 to false, 506 to true), events)
+        HiCarCapabilityRegistry.removePlugListener(listener)
     }
 }

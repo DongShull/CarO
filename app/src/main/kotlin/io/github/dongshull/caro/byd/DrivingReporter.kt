@@ -41,12 +41,27 @@ internal class DrivingReporter {
     private var lastAcked: Int? = null
     private var retries = 0
     private var initialFallbackSent = false
+    private val plugListener: (Int, Boolean) -> Unit = { type, plugged ->
+        if (type == 506 && !stopped) {
+            main.post {
+                if (stopped) return@post
+                if (plugged) {
+                    Log.i(TAG, "[插拔开关] 506 插头重新插上，立即同步当前档位")
+                    update(force = true)
+                } else {
+                    main.removeCallbacks(retry)
+                    Log.i(TAG, "[插拔开关] 506 插头已拔出，停止发送与重发（拿到车机档位也不传手机）")
+                }
+            }
+        }
+    }
     var status by mutableStateOf("自动 · 等待档位")
         private set
 
     fun start(app: Context, sender: (Int) -> Unit) {
         if (stopped || send != null) return
         send = sender
+        HiCarCapabilityRegistry.addPlugListener(plugListener)
         if (BuildConfig.DEBUG) active.value = this
         Log.i(TAG, "连接就绪，启动 BYD 档位读取（getGearboxAutoModeType）并准备主动上报 506（首帧宽限 ${INITIAL_FALLBACK_MS}ms）")
         // 若首次档位读数在宽限期内未到达，按官方协议主动上报 drivingMode=-1（不支持），后续读到真实档位会立刻更新。
@@ -63,6 +78,8 @@ internal class DrivingReporter {
                         state = HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL,
                         evidence = "自动档位探测不可用($reason)",
                         missingSignal = "拿不到车机档位读数（ADB=$reason 或 BYDAutoGearboxDevice 不可读）",
+                        stepRaw = "读取失败($reason)",
+                        stepTranslated = "回退 drivingMode=-1(不支持)",
                     )
                     main.post { if (!stopped && manual == null && last == null) reportUnsupportedIfNeeded() }
                     try {
@@ -114,6 +131,8 @@ internal class DrivingReporter {
                                 } else {
                                     "无缺失（已实时读取 BYDAutoGearboxDevice 档位）"
                                 },
+                                stepRaw = "getGearboxAutoModeType raw=${sample.rawMode}(${gearName(sample.rawMode)})",
+                                stepTranslated = "drivingMode=${sample.drivingMode}(${modeLabel(sample.drivingMode, "未知")})",
                             )
                         }
                         main.removeCallbacks(initialReport)
@@ -187,14 +206,56 @@ internal class DrivingReporter {
     private fun transmit() {
         val mode = last ?: return
         val sender = send
+        val rawDesc = reading?.let { "getGearboxAutoModeType raw=${it.rawMode}(${gearName(it.rawMode)})" }
+            ?: if (manual != null) "手动按钮(${modeLabel(manual, "自动")})" else "无车机档位(回退)"
+        val translatedDesc = "drivingMode=$mode(${modeLabel(mode, "未知")})"
+        if (!HiCarCapabilityRegistry.isPlugged(506)) {
+            main.removeCallbacks(retry)
+            Log.i(TAG, "BLOCKED(插头已拔出) module=1 type=506 $rawDesc -> payload={\"drivingMode\":$mode} ($status) 未传给手机")
+            HiCarCapabilityRegistry.update(
+                type = 506,
+                state = if (mode == ParkingReading.UNSUPPORTED) {
+                    HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+                } else {
+                    HiCarCapabilityRegistry.Availability.AVAILABLE
+                },
+                evidence = "插头已拔出：已拿到 $rawDesc -> $translatedDesc，未传给手机",
+                stepRaw = rawDesc,
+                stepTranslated = translatedDesc,
+                stepSend = "已阻断（插头已拔出，未发 {\"drivingMode\":$mode}）",
+                stepAck = "未发送（插头断开）",
+            )
+            return
+        }
         if (sender == null) {
             Log.w(TAG, "SEND 跳过 module=1 type=506 payload={\"drivingMode\":$mode} ($status)：控制通道未就绪")
+            HiCarCapabilityRegistry.update(
+                type = 506,
+                state = HiCarCapabilityRegistry.Availability.WAITING,
+                evidence = "控制通道未就绪，跳过发送 drivingMode=$mode",
+                stepRaw = rawDesc,
+                stepTranslated = translatedDesc,
+                stepSend = "跳过（控制通道未就绪）",
+            )
             return
         }
         lastTransmitted = mode
         if (retries == 0) lastAcked = null
         val rawPart = reading?.let { "rawGear=${it.rawMode}(${gearName(it.rawMode)}) -> " } ?: ""
         Log.i(TAG, "SEND module=1 type=506 ${rawPart}payload={\"drivingMode\":$mode} ($status) retry=$retries")
+        HiCarCapabilityRegistry.update(
+            type = 506,
+            state = if (mode == ParkingReading.UNSUPPORTED) {
+                HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+            } else {
+                HiCarCapabilityRegistry.Availability.AVAILABLE
+            },
+            evidence = "SEND drivingMode=$mode ($status) retry=$retries",
+            stepRaw = rawDesc,
+            stepTranslated = translatedDesc,
+            stepSend = "已发送 {\"drivingMode\":$mode} (retry=$retries)",
+            stepAck = "等待手机 ACK...",
+        )
         sender.invoke(mode)
         if (retries < MAX_RETRIES) main.postDelayed(retry, RETRY_INTERVAL_MS)
     }
@@ -216,14 +277,22 @@ internal class DrivingReporter {
                     HiCarCapabilityRegistry.Availability.AVAILABLE
                 },
                 evidence = "SEND drivingMode=$last -> ACK errorCode=100000 ($status)",
+                stepAck = "ACK 成功 errorCode=100000 ($raw)",
             )
         } else if (code != null && code != 100000) {
             Log.w(TAG, "ACK 非成功 errorCode=$code payload=$raw (last=$last, lastAcked=$lastAcked, $status)")
+            HiCarCapabilityRegistry.update(
+                type = 506,
+                state = HiCarCapabilityRegistry.Availability.AVAILABLE,
+                evidence = "ACK errorCode=$code payload=$raw ($status)",
+                stepAck = "ACK 异常 errorCode=$code ($raw)",
+            )
         }
     }
 
     fun stop() {
         stopped = true
+        HiCarCapabilityRegistry.removePlugListener(plugListener)
         main.removeCallbacksAndMessages(null)
         send = null
         active.compareAndSet(this, null)

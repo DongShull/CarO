@@ -1,13 +1,18 @@
 package io.github.dongshull.caro.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -32,12 +37,14 @@ private enum class SpecFilter(val label: String) {
     ALL("全部"),
     AVAILABLE("可用"),
     MISSING("缺状态/待数据"),
+    UNPLUGGED("已拔出断开"),
     UNSUPPORTED("形态不支持"),
 }
 
 /**
- * 设置页「华为 HiCar 规范」：逐项呈现官方 DATA TYPE 接口说明（是什么、值代表什么、车机原始值→HiCar 翻译规则）
- * 以及实时运行状态（拿不到什么、导致什么功能不能用、车机/手机提供后运行时自动可用）。
+ * 设置页「华为 HiCar 规范」：逐项呈现官方 DATA TYPE 接口说明、实时 5 步链路状态
+ * （① 车/端原始值 → ② 协议翻译 → ③ 插拔开关 → ④ 发送/下发 → ⑤ ACK/回包）
+ * 以及可视化插头/插座中断开关（断开后即使拿到车机数据也不传手机，所有开关动作记入诊断日志）。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -53,6 +60,7 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
             it.state == Availability.MISSING_VEHICLE_SIGNAL ||
             it.state == Availability.PHONE_NOT_OPENED
     }
+    val unpluggedCount = entries.count { !it.plugged }
     val unsupportedCount = entries.count { it.state == Availability.UNSUPPORTED_BY_POLICY }
 
     val filtered = remember(entries, filter) {
@@ -64,20 +72,21 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
                     it.state == Availability.MISSING_VEHICLE_SIGNAL ||
                     it.state == Availability.PHONE_NOT_OPENED
             }
+            SpecFilter.UNPLUGGED -> entries.filter { !it.plugged }
             SpecFilter.UNSUPPORTED -> entries.filter { it.state == Availability.UNSUPPORTED_BY_POLICY }
         }
     }
 
-    SettingsGroup("华为 HiCar 官方接口规范与实时状态（共 ${entries.size} 项）") {
+    SettingsGroup("华为 HiCar 官方接口规范与插拔控制台（共 ${entries.size} 项）") {
         GroupRow {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "按华为官方 HiCar 接口规范逐项接入：车机提供的状态运行时自动启用，无需改代码重装；车机拿不到或手机未开放的项明确标出缺失来源与影响，绝不编造。当前脱敏随「诊断」页眼睛开关（${if (redact) "已脱敏" else "原始值"}）。",
+                    text = "每项均配独立「插头/插座」中断开关：点按可在「已插通」与「已拔出」间切换。拔出断开后 CarO 即使拿到车机数据也绝不传给手机（例如拔出 506 即可防止行车锁带 P 图标），并实时展示 5 步状态（原始值 → 翻译 → 开关 → 发送 → ACK）。脱敏随「诊断」页眼睛开关（${if (redact) "已脱敏" else "原始值"}）。",
                     style = UiType.rowSummary(compact),
                     color = Palette.Text2,
                 )
                 Text(
-                    text = "汇总：可用 $availableCount 项 · 待数据/缺状态 $missingCount 项 · 形态不支持 $unsupportedCount 项",
+                    text = "汇总：可用 $availableCount 项 · 待数据/缺状态 $missingCount 项 · 已拔出断开 $unpluggedCount 项 · 形态不支持 $unsupportedCount 项",
                     style = UiType.rowSummary(compact).copy(fontWeight = FontWeight.SemiBold),
                     color = Palette.Text,
                 )
@@ -95,6 +104,13 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
                             },
                         )
                     }
+                    if (unpluggedCount > 0) {
+                        ActionButton(
+                            text = "全部插通（恢复 $unpluggedCount 项）",
+                            kind = ActionKind.PRIMARY,
+                            onClick = { HiCarCapabilityRegistry.plugAll() },
+                        )
+                    }
                 }
             }
         }
@@ -103,6 +119,59 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
                 HiCarSpecItemCard(entry = entry, redact = redact, compact = compact)
             }
         }
+    }
+}
+
+@Composable
+private fun PlugSocketToggle(
+    type: Int,
+    plugged: Boolean,
+    compact: Boolean,
+    onToggle: () -> Unit,
+) {
+    val bg = if (plugged) Palette.PositiveBackground else Palette.WarnBackground
+    val fg = if (plugged) Palette.Positive else Palette.Warn
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, fg, CircleShape)
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        // 视觉化插头/插座连接图示：连通时两段贴合接通，断开时中间留出明显断口。
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (plugged) 0.dp else 5.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(10.dp)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp))
+                    .background(fg),
+            )
+            Box(
+                modifier = Modifier
+                    .width(if (plugged) 4.dp else 2.dp)
+                    .height(2.dp)
+                    .background(fg),
+            )
+            Box(
+                modifier = Modifier
+                    .width(10.dp)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp))
+                    .background(fg),
+            )
+        }
+        Text(
+            text = if (plugged) "已插通 · 点此断开" else "已拔出 · 点此插上",
+            style = UiType.footer(compact).copy(fontWeight = FontWeight.SemiBold),
+            color = fg,
+        )
     }
 }
 
@@ -124,15 +193,25 @@ private fun HiCarSpecItemCard(
         Availability.MISSING_VEHICLE_SIGNAL, Availability.PHONE_NOT_OPENED -> Palette.Warn
         Availability.UNSUPPORTED_BY_POLICY -> Palette.Muted
     }
-    val evidenceText = if (redact) DiagnosticsLogPipeline.redactSensitive(entry.lastEvidence) else entry.lastEvidence
+    fun maybeRedact(text: String): String = if (redact) DiagnosticsLogPipeline.redactSensitive(text) else text
+    val rawText = maybeRedact(entry.stepRaw)
+    val translatedText = maybeRedact(entry.stepTranslated)
+    val sendText = maybeRedact(entry.stepSend)
+    val ackText = maybeRedact(entry.stepAck)
+    val evidenceText = maybeRedact(entry.lastEvidence)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(Palette.Card)
+            .border(
+                width = if (entry.plugged) 0.dp else 1.dp,
+                color = if (entry.plugged) Palette.Card else Palette.Warn,
+                shape = RoundedCornerShape(10.dp),
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -162,12 +241,59 @@ private fun HiCarSpecItemCard(
                 )
             }
         }
+        // 插拔中断开关行
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = if (entry.plugged) "通路状态：已插通（数据正常转发/响应）" else "通路状态：已拔出断开（拿到车机数据也不传给手机）",
+                style = UiType.footer(compact).copy(fontWeight = FontWeight.Medium),
+                color = if (entry.plugged) Palette.Positive else Palette.Warn,
+                modifier = Modifier.weight(1f),
+            )
+            PlugSocketToggle(
+                type = entry.type,
+                plugged = entry.plugged,
+                compact = true,
+                onToggle = { HiCarCapabilityRegistry.setPlugged(entry.type, !entry.plugged) },
+            )
+        }
+        // 5 步实时状态流水线（车原始值 → 翻译 → 开关 → 发送 → ACK）
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(Palette.CardElevated)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            val timePrefix = if (entry.updatedAt.isNotEmpty()) "（最近更新 ${entry.updatedAt}）" else ""
+            Text(
+                text = "实时链路 5 步状态$timePrefix",
+                style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
+                color = Palette.Text,
+            )
+            Text("① 原始值：$rawText", style = UiType.footer(true), color = Palette.Text2)
+            Text("② 翻译值：$translatedText", style = UiType.footer(true), color = Palette.Text2)
+            Text(
+                text = "③ 插拔开关：${if (entry.plugged) "已插通（放行）" else "已拔出（阻断，不传手机）"}",
+                style = UiType.footer(true).copy(fontWeight = FontWeight.SemiBold),
+                color = if (entry.plugged) Palette.Positive else Palette.Warn,
+            )
+            Text(
+                text = "④ 发送/响应：$sendText",
+                style = UiType.footer(true),
+                color = if (entry.plugged) Palette.Text else Palette.Warn,
+            )
+            Text("⑤ ACK/回包：$ackText", style = UiType.footer(true), color = Palette.Text2)
+        }
         Text("是什么：${entry.whatIsIt}", style = UiType.footer(compact), color = Palette.Text2)
         Text("值代表什么：${entry.valueMeaning}", style = UiType.footer(compact), color = Palette.Text2)
         Text("怎么翻译：${entry.translationRule}", style = UiType.footer(compact), color = Palette.Text)
         Text("状态来源/缺失：${entry.missingSignal}", style = UiType.footer(compact), color = badgeFg)
         Text("功能影响：${entry.impact}", style = UiType.footer(compact), color = Palette.Text2)
-        val timePrefix = if (entry.updatedAt.isNotEmpty()) "[${entry.updatedAt}] " else ""
-        Text("实测证据：$timePrefix$evidenceText", style = UiType.footer(true), color = Palette.Muted)
+        Text("摘要记录：$evidenceText", style = UiType.footer(true), color = Palette.Muted)
     }
 }

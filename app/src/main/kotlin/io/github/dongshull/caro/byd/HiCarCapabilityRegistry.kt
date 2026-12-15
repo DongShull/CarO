@@ -1,5 +1,7 @@
 package io.github.dongshull.caro.byd
 
+import android.content.Context
+import android.content.SharedPreferences
 import io.github.dongshull.caro.platform.log.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -7,6 +9,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * 华为 HiCar 官方 DATA TYPE 全接口规范与实时状态注册表（按官方接口表逐项对照）：
@@ -37,6 +41,11 @@ internal object HiCarCapabilityRegistry {
         val state: Availability,
         val missingSignal: String,
         val impact: String,
+        val plugged: Boolean = true,
+        val stepRaw: String = "暂无（等待车机/手机原始输入）",
+        val stepTranslated: String = "暂无（等待翻译）",
+        val stepSend: String = "未发送",
+        val stepAck: String = "暂无 ACK/应答",
         val lastEvidence: String = "暂无运行记录",
         val updatedAt: String = "",
     )
@@ -468,8 +477,111 @@ internal object HiCarCapabilityRegistry {
     private val map = LinkedHashMap<Int, Entry>().apply {
         defaultEntries.forEach { put(it.type, it) }
     }
+    private val pluggedMap = ConcurrentHashMap<Int, Boolean>().apply {
+        defaultEntries.forEach { put(it.type, true) }
+    }
+    private val plugListeners = CopyOnWriteArrayList<(Int, Boolean) -> Unit>()
+    @Volatile
+    private var prefs: SharedPreferences? = null
     private val _entries = MutableStateFlow(defaultEntries)
     val entries: StateFlow<List<Entry>> = _entries.asStateFlow()
+
+    /** 加载持久化的每项插拔开关状态（CaroApp.onCreate 调用）。 */
+    fun init(context: Context) {
+        val sp = context.applicationContext.getSharedPreferences("hicar_interface_plugs", Context.MODE_PRIVATE)
+        prefs = sp
+        val now = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
+        val unpluggedTypes = ArrayList<Int>()
+        synchronized(lock) {
+            for ((type, entry) in map) {
+                val plugged = sp.getBoolean("plug_$type", true)
+                pluggedMap[type] = plugged
+                if (!plugged) {
+                    unpluggedTypes += type
+                    map[type] = entry.copy(
+                        plugged = false,
+                        stepSend = "已阻断（插头已拔出，未传给手机）",
+                        updatedAt = now,
+                    )
+                }
+            }
+            _entries.value = map.values.toList()
+        }
+        if (unpluggedTypes.isNotEmpty()) {
+            runCatching { Log.i(TAG, "[插拔开关] 启动加载已拔出项：$unpluggedTypes（共 ${unpluggedTypes.size} 项已中断）") }
+        }
+    }
+
+    /** 查询该项插头是否连通（默认 true=插通；false=拔出阻断，拿到车数据也不传给手机）。 */
+    fun isPlugged(type: Int): Boolean = pluggedMap[type] ?: true
+
+    fun addPlugListener(listener: (Int, Boolean) -> Unit) {
+        plugListeners += listener
+    }
+
+    fun removePlugListener(listener: (Int, Boolean) -> Unit) {
+        plugListeners -= listener
+    }
+
+    /** 切换单项插头开关（插上/连通 ↔ 拔出/断开），持久化并写诊断日志。 */
+    fun setPlugged(type: Int, plugged: Boolean) {
+        val now = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
+        val updated = synchronized(lock) {
+            val cur = map[type] ?: return
+            pluggedMap[type] = plugged
+            runCatching { prefs?.edit()?.putBoolean("plug_$type", plugged)?.apply() }
+            val next = cur.copy(
+                plugged = plugged,
+                stepSend = if (plugged) "已重新插通，等待下次触发发送" else "已阻断（插头已拔出，拿到车数据也不传手机）",
+                stepAck = if (plugged) cur.stepAck else "未发送（插头断开）",
+                lastEvidence = if (plugged) "插头已插上（连通放行）" else "插头已拔出（中断阻断，不传手机）",
+                updatedAt = now,
+            )
+            map[type] = next
+            _entries.value = map.values.toList()
+            next
+        }
+        runCatching {
+            Log.i(
+                TAG,
+                "[插拔开关] Type $type(${updated.codeName}) ${if (plugged) "插上/连通" else "拔出/断开"}" +
+                    " -> ${if (plugged) "放行：允许车机↔手机收发与联动" else "阻断：CarO 即使拿到车数据也不传手机"}",
+            )
+        }
+        for (listener in plugListeners) {
+            runCatching { listener(type, plugged) }
+        }
+    }
+
+    /** 一键将全部 36 项恢复插通。 */
+    fun plugAll() {
+        val changed = ArrayList<Int>()
+        val now = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
+        synchronized(lock) {
+            val editor = prefs?.edit()
+            for ((type, entry) in map) {
+                if (!entry.plugged) {
+                    changed += type
+                    pluggedMap[type] = true
+                    editor?.putBoolean("plug_$type", true)
+                    map[type] = entry.copy(
+                        plugged = true,
+                        stepSend = "已重新插通，等待下次触发发送",
+                        lastEvidence = "一键全部插通（恢复放行）",
+                        updatedAt = now,
+                    )
+                }
+            }
+            runCatching { editor?.apply() }
+            if (changed.isNotEmpty()) _entries.value = map.values.toList()
+        }
+        if (changed.isNotEmpty()) {
+            runCatching { Log.i(TAG, "[插拔开关] 一键全部插通：恢复 ${changed.size} 项 $changed") }
+            for (type in changed) {
+                for (listener in plugListeners) runCatching { listener(type, true) }
+            }
+        }
+    }
 
     fun update(
         type: Int,
@@ -477,6 +589,10 @@ internal object HiCarCapabilityRegistry {
         evidence: String,
         missingSignal: String? = null,
         impact: String? = null,
+        stepRaw: String? = null,
+        stepTranslated: String? = null,
+        stepSend: String? = null,
+        stepAck: String? = null,
     ) {
         val now = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
         val updated = synchronized(lock) {
@@ -485,6 +601,10 @@ internal object HiCarCapabilityRegistry {
                 state = state,
                 missingSignal = missingSignal ?: cur.missingSignal,
                 impact = impact ?: cur.impact,
+                stepRaw = stepRaw ?: cur.stepRaw,
+                stepTranslated = stepTranslated ?: cur.stepTranslated,
+                stepSend = stepSend ?: cur.stepSend,
+                stepAck = stepAck ?: cur.stepAck,
                 lastEvidence = evidence,
                 updatedAt = now,
             )
@@ -492,7 +612,12 @@ internal object HiCarCapabilityRegistry {
             _entries.value = map.values.toList()
             next
         }
-        runCatching { Log.i(TAG, "type=$type(${updated.codeName}) state=${updated.state.label} evidence=$evidence") }
+        runCatching {
+            Log.i(
+                TAG,
+                "type=$type(${updated.codeName}) plug=${if (updated.plugged) "通" else "断"} state=${updated.state.label} evidence=$evidence",
+            )
+        }
     }
 
     /** 根据 514 ResponseAAData 实时刷新 515/516/517/530 的手机开放状态。 */
@@ -503,6 +628,7 @@ internal object HiCarCapabilityRegistry {
             evidence = "RECV 514 payload=$rawPreview -> $abilities",
             missingSignal = "无缺失（手机已响应 514）",
             impact = "已按手机开放项准备接收元数据",
+            stepAck = "RECV ResponseAAData=$abilities",
         )
         fun reflect(type: Int, keys: List<String>, label: String, unavailableImpact: String) {
             val found = keys.firstNotNullOfOrNull { k -> abilities.entries.firstOrNull { it.key.equals(k, ignoreCase = true) }?.value }
@@ -512,6 +638,7 @@ internal object HiCarCapabilityRegistry {
                     state = Availability.WAITING,
                     evidence = "514 已开放 $label=true，等待手机推送",
                     missingSignal = "514 已开放，等待手机推送数据（收到后自动可用）",
+                    stepAck = "514 能力确认 $label=true",
                 )
             } else if (found == false) {
                 update(
@@ -520,6 +647,7 @@ internal object HiCarCapabilityRegistry {
                     evidence = "514 返回 $label=false",
                     missingSignal = "手机 514 未开放 $label（如未授权或 HarmonyOS 版本不支持）",
                     impact = unavailableImpact,
+                    stepAck = "514 能力确认 $label=false",
                 )
             }
         }
@@ -538,14 +666,21 @@ internal object HiCarCapabilityRegistry {
                 state = if (sceneOpen) Availability.WAITING else Availability.PHONE_NOT_OPENED,
                 evidence = "514 场景开放=$sceneOpen",
                 missingSignal = if (sceneOpen) "514 已开放场景，等待推送" else "手机 514 未开放日历/天气/情景元数据",
+                stepAck = "514 能力确认 场景=$sceneOpen",
             )
         }
     }
 
     internal fun resetForTest() {
         synchronized(lock) {
+            prefs = null
             map.clear()
-            defaultEntries.forEach { map[it.type] = it }
+            pluggedMap.clear()
+            plugListeners.clear()
+            defaultEntries.forEach {
+                map[it.type] = it
+                pluggedMap[it.type] = true
+            }
             _entries.value = map.values.toList()
         }
     }

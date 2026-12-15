@@ -693,7 +693,9 @@ class DmsdpSession(
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_META_DATA_ABILITY ->
                 out.event(parseMetaDataAbility(record.data))
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_USER_ACTIVE_DISCONNECT -> {
-                sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_USER_ACTIVE_DISCONNECT, USER_ACTIVE_DISCONNECT_RESP, out)
+                if (config.isDataTypePlugged(TYPE_USER_ACTIVE_DISCONNECT)) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_USER_ACTIVE_DISCONNECT, USER_ACTIVE_DISCONNECT_RESP, out)
+                }
                 out.event(
                     DmsdpEvent.UserActiveDisconnect(
                         String(record.data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200),
@@ -703,7 +705,7 @@ class DmsdpSession(
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_VOICE_PROMPT -> {
                 val preview = sanitizePreview(record.data)
                 val isQuery = isVoicePromptSupportQuery(record.data)
-                if (isQuery) {
+                if (isQuery && config.isDataTypePlugged(TYPE_VOICE_PROMPT)) {
                     sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_VOICE_PROMPT, VOICE_PROMPT_UNSUPPORTED_RESP, out)
                     out.event(
                         DmsdpEvent.ControlDataHandled(
@@ -712,6 +714,15 @@ class DmsdpSession(
                             "已回复本地提示音不支持(-1)，由手机音频通道播报",
                             preview,
                             VOICE_PROMPT_UNSUPPORTED_RESP.decodeToString(),
+                        ),
+                    )
+                } else if (isQuery) {
+                    out.event(
+                        DmsdpEvent.ControlDataHandled(
+                            TYPE_VOICE_PROMPT,
+                            "VOICE_PROMPT",
+                            "插头已拔出(阻断回复-1)",
+                            preview,
                         ),
                     )
                 } else {
@@ -730,11 +741,15 @@ class DmsdpSession(
                 )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MESSAGE_META_DATA -> {
-                sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MESSAGE_META_DATA, MESSAGE_DATA_RESP_OK, out)
+                if (config.isDataTypePlugged(TYPE_MESSAGE_META_DATA)) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MESSAGE_META_DATA, MESSAGE_DATA_RESP_OK, out)
+                }
                 out.event(parseMessageMetaData(record.data))
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_FOREGROUND_APP -> {
-                sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_FOREGROUND_APP, FOREGROUND_APP_RESP_OK, out)
+                if (config.isDataTypePlugged(TYPE_FOREGROUND_APP)) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_FOREGROUND_APP, FOREGROUND_APP_RESP_OK, out)
+                }
                 out.event(parseForegroundApp(record.data))
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CODEC_ABILITY -> {
@@ -743,39 +758,42 @@ class DmsdpSession(
                 out.event(event)
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_VEHICLE_CONTROL -> {
-                sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_VEHICLE_CONTROL, VEHICLE_CONTROL_UNSUPPORTED_RESP, out)
+                val plugged = config.isDataTypePlugged(TYPE_VEHICLE_CONTROL)
+                if (plugged) sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_VEHICLE_CONTROL, VEHICLE_CONTROL_UNSUPPORTED_RESP, out)
                 out.event(
                     DmsdpEvent.ControlDataHandled(
                         TYPE_VEHICLE_CONTROL,
                         "VEHICLE_CONTROL",
-                        "已明确回复不支持车控",
+                        if (plugged) "已明确回复不支持车控" else "插头已拔出(阻断回复不支持车控)",
                         sanitizePreview(record.data),
-                        VEHICLE_CONTROL_UNSUPPORTED_RESP.decodeToString(),
+                        if (plugged) VEHICLE_CONTROL_UNSUPPORTED_RESP.decodeToString() else null,
                     ),
                 )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CALL_META_DATA -> {
-                sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_CALL_META_DATA, CALL_DATA_RESP_OK, out)
+                val plugged = config.isDataTypePlugged(TYPE_CALL_META_DATA)
+                if (plugged) sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_CALL_META_DATA, CALL_DATA_RESP_OK, out)
                 out.event(
                     DmsdpEvent.ControlDataHandled(
                         TYPE_CALL_META_DATA,
                         "CALL_META_DATA",
-                        "已收并回100000",
+                        if (plugged) "已收并回100000" else "插头已拔出(阻断回复100000)",
                         sanitizePreview(record.data),
-                        CALL_DATA_RESP_OK.decodeToString(),
+                        if (plugged) CALL_DATA_RESP_OK.decodeToString() else null,
                     ),
                 )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_SCENE_META_DATA -> {
+                val plugged = config.isDataTypePlugged(TYPE_SCENE_META_DATA)
                 val reply = buildSceneDataResp(record.data)
-                sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SCENE_META_DATA, reply, out)
+                if (plugged) sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SCENE_META_DATA, reply, out)
                 out.event(
                     DmsdpEvent.ControlDataHandled(
                         TYPE_SCENE_META_DATA,
                         "SCENE_META_DATA",
-                        "已收并回100000",
+                        if (plugged) "已收并回100000" else "插头已拔出(阻断回复100000)",
                         sanitizePreview(record.data),
-                        reply.decodeToString(),
+                        if (plugged) reply.decodeToString() else null,
                     ),
                 )
             }
@@ -791,7 +809,9 @@ class DmsdpSession(
                 record.type == TYPE_MEDIA_METADATA -> {
                 val parsed = parseMediaMetadata(record.data)
                 if (parsed != null) {
-                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MEDIA_METADATA, MEDIA_DATA_RESP_OK, out)
+                    if (config.isDataTypePlugged(TYPE_MEDIA_METADATA)) {
+                        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MEDIA_METADATA, MEDIA_DATA_RESP_OK, out)
+                    }
                     parsed.event?.let { out.event(it) }
                 } else {
                     out.event(DmsdpEvent.UnhandledDeviceData(record.module, record.type, record.data))
@@ -844,6 +864,7 @@ class DmsdpSession(
     }
 
     private fun sendRecord(module: Long, type: Int, data: ByteArray, out: Outputs) {
+        if (module == PhoneStateMessages.MODULE_CONTROL && !config.isDataTypePlugged(type)) return
         val record = DeviceRecords.encode(module, type, data)
         out.send(DmsdpChannel.CONTROL, sealControlFrame(record))
     }

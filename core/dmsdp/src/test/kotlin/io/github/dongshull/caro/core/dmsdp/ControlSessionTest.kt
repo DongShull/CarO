@@ -627,4 +627,29 @@ class ControlSessionTest {
             assertTrue(out.none { it is DmsdpAction.Send }, "type=$t 不应伪造响应")
         }
     }
+
+    @Test
+    fun unpluggedDataTypesAreBlockedAtProtocolLayer() {
+        val plugged = mutableSetOf(501, 506, 515, 519)
+        val config = DmsdpConfig(
+            host = Synthetic.host(),
+            deviceId = Synthetic.SELF_ID,
+            bluetoothMac = Synthetic.MAC,
+            localIp = Synthetic.LOCAL_IP,
+            phoneIp = Synthetic.PHONE_IP,
+            isDataTypePlugged = { it in plugged },
+        )
+        val (session, _) = encryptedSession(config = config)
+        assertEquals(1, session.sendDrivingMode(0).sends(DmsdpChannel.CONTROL).size)
+        // 拔出 506 与 515、519：发送与自动回包均阻断
+        plugged.remove(506)
+        plugged.remove(515)
+        plugged.remove(519)
+        assertTrue(session.sendDrivingMode(0).isEmpty(), "506 拔出后不得发送")
+        val out515 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 515, """{"MediaData":{"Name":"晴天","Status":3}}""".toByteArray()))
+        assertTrue(out515.sends(DmsdpChannel.CONTROL).isEmpty(), "515 拔出后不得自动回 100000")
+        assertTrue(out515.filterIsInstance<DmsdpEvent.MediaMetadataUpdated>().size == 1, "仍解析原始报文供 5 步面板展示")
+        val out519 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 519, """{"isVoicePromptSupport":1}""".toByteArray()))
+        assertTrue(out519.sends(DmsdpChannel.CONTROL).isEmpty(), "519 拔出后不得回复 -1")
+    }
 }

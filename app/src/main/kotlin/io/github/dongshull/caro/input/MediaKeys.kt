@@ -484,12 +484,30 @@ object MediaKeys {
         for (key in result.keys) {
             if (key.keyCode in MediaKeyForwarder.VOICE_KEY_CODES && dedicatedWake != null) {
                 if (key.action == HiSightInput.Key.Action.DOWN) {
+                    val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(2)
+                    if (!plugged) {
+                        Log.i(TAG, "BLOCKED(插头已拔出) module=1 type=2 方向盘双击语音键已拦截，未唤醒小艺")
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                            2,
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                            "插头已拔出：方向盘双击未发给手机 (${current.label})",
+                            stepRaw = "方向盘语音键双击(keyCode=${key.keyCode})",
+                            stepTranslated = "wakeType=buttonPress, intent=startVoiceRecognize",
+                            stepSend = "已阻断（插头已拔出，未发给手机）",
+                            stepAck = "未发送（插头断开）",
+                        )
+                        continue
+                    }
                     Log.i(TAG, "发给手机（${current.label}）：HiCar 专用语音指令（唤醒小艺，替代通用 231 按键包）")
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                         2,
                         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
                         "SEND module=1 type=2 wakeType=buttonPress intent=startVoiceRecognize (${current.label})",
                         missingSignal = "无缺失（方向盘双击已触发小艺唤醒）",
+                        stepRaw = "方向盘语音键双击(keyCode=${key.keyCode})",
+                        stepTranslated = "wakeType=buttonPress, intent=startVoiceRecognize",
+                        stepSend = "已发送 module=1 type=2 唤醒小艺",
+                        stepAck = "等待手机 505 voiceState=1",
                     )
                     dedicatedWake.invoke()
                 }

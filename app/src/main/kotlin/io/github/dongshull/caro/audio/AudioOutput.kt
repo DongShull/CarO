@@ -400,13 +400,19 @@ internal class AudioOutput(
             is AudioEvent.PhoneFocus -> onPhoneFocus(event.message)
             is AudioEvent.PhoneCallState -> {
                 val rawPhase = event.phase
-                Log.i(TAG, "[$attemptId] RECV module=${event.module} type=504 callState=${event.state} -> 翻译 phase=${rawPhase?.name ?: "未知"} | ${audioRouteSummary()}")
+                val plugged = HiCarCapabilityRegistry.isPlugged(504)
+                Log.i(TAG, "[$attemptId] RECV module=${event.module} type=504 callState=${event.state} -> 翻译 phase=${rawPhase?.name ?: "未知"} plug=$plugged | ${audioRouteSummary()}")
                 HiCarCapabilityRegistry.update(
                     type = 504,
                     state = HiCarCapabilityRegistry.Availability.AVAILABLE,
-                    evidence = "RECV 504 callState=${event.state} -> ${rawPhase?.label ?: "未知"}",
+                    evidence = "RECV 504 callState=${event.state} -> ${rawPhase?.label ?: "未知"}${if (!plugged) "（插头已拔出拦截）" else ""}",
                     missingSignal = "无缺失（手机已推送 504 通话状态）",
+                    stepRaw = "RECV 504 callState=${event.state} (module=${event.module})",
+                    stepTranslated = "PhoneCallPhase=${rawPhase?.name ?: "未知"}(${rawPhase?.label ?: "-"})",
+                    stepSend = if (plugged) "已联动车机通话音频模式/焦点" else "已阻断（插头已拔出，未切换通话模式）",
+                    stepAck = "单向状态推送（官方无 ACK）",
                 )
+                if (!plugged) return
                 val phase = when (rawPhase) {
                     PhoneCallPhase.IDLE -> AudioFocusPolicy.CallPhase.IDLE
                     PhoneCallPhase.RINGING -> AudioFocusPolicy.CallPhase.RINGING
@@ -419,13 +425,19 @@ internal class AudioOutput(
                 }
             }
             is AudioEvent.PhoneVoiceState -> {
-                Log.i(TAG, "[$attemptId] RECV module=${event.module} type=505 voiceState=${event.state} -> active=${event.active} | ${audioRouteSummary()}")
+                val plugged = HiCarCapabilityRegistry.isPlugged(505)
+                Log.i(TAG, "[$attemptId] RECV module=${event.module} type=505 voiceState=${event.state} -> active=${event.active} plug=$plugged | ${audioRouteSummary()}")
                 HiCarCapabilityRegistry.update(
                     type = 505,
                     state = HiCarCapabilityRegistry.Availability.AVAILABLE,
-                    evidence = "RECV 505 voiceState=${event.state} -> active=${event.active}",
+                    evidence = "RECV 505 voiceState=${event.state} -> active=${event.active}${if (!plugged) "（插头已拔出拦截）" else ""}",
                     missingSignal = "无缺失（手机已推送 505 语音状态）",
+                    stepRaw = "RECV 505 voiceState=${event.state} (module=${event.module})",
+                    stepTranslated = "小艺语音助手 active=${event.active}",
+                    stepSend = if (plugged) "已联动车机语音焦点与 MODE_IN_COMMUNICATION" else "已阻断（插头已拔出，未联动语音模式）",
+                    stepAck = "单向状态推送（官方无 ACK）",
                 )
+                if (!plugged) return
                 synchronized(lock) {
                     if (!closed && voiceAssistantActive != event.active) {
                         voiceAssistantActive = event.active

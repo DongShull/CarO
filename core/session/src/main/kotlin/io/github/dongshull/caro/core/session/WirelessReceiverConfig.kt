@@ -50,6 +50,8 @@ class WirelessReceiverConfig(
     val mic: MicSettings? = null,
     /** 是否向手机声明支持 HiCar 融合桌面（ENABLE_INTEGRATION=true），默认关。 */
     val fusionDesktop: Boolean = false,
+    /** 每项 HiCar DATA TYPE 的插拔开关（true=连通，false=断开阻断发送）。 */
+    val isDataTypePlugged: (Int) -> Boolean = { true },
 ) {
     /** 本机 deviceId（64 位大写十六进制），与有线同一算法。 */
     val deviceId: String
@@ -90,6 +92,7 @@ class WirelessReceiverConfig(
         mediaKeyInput = mediaKeyInput,
         audio = audio,
         mic = mic,
+        isDataTypePlugged = isDataTypePlugged,
     )
 
     internal fun authConfig(pinCode: String): HiCarAuthConfig =
