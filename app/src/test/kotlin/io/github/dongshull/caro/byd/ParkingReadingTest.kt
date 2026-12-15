@@ -20,4 +20,29 @@ class ParkingReadingTest {
         assertEquals(ParkingReading.PARKING, ParkingReading.parse("GEAR 100 true ?")?.current(100))
         assertEquals(ParkingReading.DRIVING, ParkingReading.parse("GEAR 100 false 4")?.current(100))
     }
+
+    @Test fun mapsBydGearboxAutoModeToHiCarDrivingMode() {
+        assertEquals(ParkingReading.PARKING, ParkingReading.mapGearboxAutoMode(1)) // P -> 1
+        assertEquals(ParkingReading.DRIVING, ParkingReading.mapGearboxAutoMode(2)) // R -> 0
+        assertEquals(ParkingReading.DRIVING, ParkingReading.mapGearboxAutoMode(3)) // N -> 0
+        assertEquals(ParkingReading.DRIVING, ParkingReading.mapGearboxAutoMode(4)) // D -> 0
+        assertEquals(ParkingReading.UNSUPPORTED, ParkingReading.mapGearboxAutoMode(0))
+        assertEquals(ParkingReading.UNSUPPORTED, ParkingReading.mapGearboxAutoMode(-1))
+        assertEquals(ParkingReading.UNSUPPORTED, ParkingReading.mapGearboxAutoMode(99))
+    }
+
+    @Test fun parses506AckErrorCodeAndOptionalEcho() {
+        val ok = DrivingReporter.parseAck("""{"errorCode":100000}""".toByteArray())
+        assertEquals(100000, ok.errorCode)
+        assertNull(ok.echoMode)
+        assertEquals(true, ok.isSuccessFor(0))
+
+        val okEcho = DrivingReporter.parseAck("""{"errorCode":100000,"drivingMode":0}""".toByteArray())
+        assertEquals(true, okEcho.isSuccessFor(0))
+        assertEquals(false, okEcho.isSuccessFor(1))
+
+        val err = DrivingReporter.parseAck("""{"errorCode":100001}""".toByteArray())
+        assertEquals(100001, err.errorCode)
+        assertEquals(false, err.isSuccessFor(0))
+    }
 }

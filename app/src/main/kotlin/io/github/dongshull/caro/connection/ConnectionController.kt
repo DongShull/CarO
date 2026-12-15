@@ -703,8 +703,9 @@ class ConnectionController(context: Context) {
         when (event) {
             is SessionEvent.ControlListening -> startWired(current, event.port)
             is SessionEvent.VideoStarted -> {
-                if (!current.tearingDown && !current.meta514Acked) {
-                    sendMeta514Ability(current, "VideoStarted补发")
+                if (!current.tearingDown) {
+                    current.driving.onProjectionStarted()
+                    if (!current.meta514Acked) sendMeta514Ability(current, "VideoStarted补发")
                 }
                 val audioPrefs = AudioPreferences(app)
                 val dropCall = shouldIsolateHiCarHfp(app, audioPrefs, current.id)

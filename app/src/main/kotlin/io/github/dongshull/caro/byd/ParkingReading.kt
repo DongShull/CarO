@@ -14,6 +14,18 @@ internal data class ParkingReading(val at: Long, val drivingMode: Int, val rawMo
         const val DRIVING = 0
         const val PARKING = 1
 
+        const val BYD_GEAR_P = 1
+        const val BYD_GEAR_R = 2
+        const val BYD_GEAR_N = 3
+        const val BYD_GEAR_D = 4
+
+        /** 比亚迪 getGearboxAutoModeType 原始档位翻译为 HiCar 506 drivingMode：P(1)->1，R/N/D(2/3/4)->0，其余->-1。 */
+        fun mapGearboxAutoMode(rawGear: Int): Int = when (rawGear) {
+            BYD_GEAR_P -> PARKING
+            BYD_GEAR_R, BYD_GEAR_N, BYD_GEAR_D -> DRIVING
+            else -> UNSUPPORTED
+        }
+
         private val frame = Regex("""GEAR ([0-9]+) (-1|0|1|true|false) (-?[0-9]+|true|false|\?)""")
 
         fun parse(line: String): ParkingReading? {

@@ -1645,8 +1645,9 @@ class WirelessController(
             is SessionEvent.Authenticated -> retryGuard.onAuthenticated()
             is SessionEvent.VideoStarted -> {
                 current.projected = true
-                if (!current.tearingDown && !current.meta514Acked) {
-                    sendMeta514Ability(current, "VideoStarted补发")
+                if (!current.tearingDown) {
+                    current.driving.onProjectionStarted()
+                    if (!current.meta514Acked) sendMeta514Ability(current, "VideoStarted补发")
                 }
                 retryGuard.onProjectionStarted()
                 // 直连投屏期间车机 WiFi 没连网络、系统会定时扫描；用车机自带热点时，有的车机自己的 WiFi 还开着、没连网络，

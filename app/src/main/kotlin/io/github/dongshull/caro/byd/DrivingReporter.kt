@@ -11,7 +11,6 @@ import io.github.dongshull.caro.BuildConfig
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.wifi.AdbSwitchResult
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /**
@@ -23,11 +22,28 @@ internal class DrivingReporter {
     companion object {
         val active = MutableStateFlow<DrivingReporter?>(null)
         private const val TAG = "CarO-506"
-        /** 等待 app_process 冷启动读取首帧真实档位的时间，避免 1.5s 误发 drivingMode=-1 让手机关闭行驶状态能力。 */
+        /** 等待档位首帧的时间，避免冷启动误发 drivingMode=-1 让手机关闭行驶状态能力。 */
         private const val INITIAL_FALLBACK_MS = 6_000L
+        private const val IN_PROCESS_POLL_MS = 400L
         private const val READING_EXPIRE_MS = 8_000L
         private const val RETRY_INTERVAL_MS = 1_000L
         private const val MAX_RETRIES = 3
+
+        data class AckResult(
+            val raw: String,
+            val errorCode: Int?,
+            val echoMode: Int?,
+        ) {
+            fun isSuccessFor(expectedMode: Int?): Boolean =
+                errorCode == 100000 && (echoMode == null || echoMode == expectedMode)
+        }
+
+        internal fun parseAck(data: ByteArray): AckResult {
+            val raw = data.toString(Charsets.UTF_8).replace(Regex("[\\r\\n]+"), " ").take(200)
+            val code = Regex(""""errorCode"\s*:\s*"?(-?\d+)"?""").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+            val echo = Regex(""""drivingMode"\s*:\s*"?(-?\d+)"?""").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+            return AckResult(raw = raw, errorCode = code, echoMode = echo)
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -63,22 +79,28 @@ internal class DrivingReporter {
         send = sender
         HiCarCapabilityRegistry.addPlugListener(plugListener)
         if (BuildConfig.DEBUG) active.value = this
-        Log.i(TAG, "连接就绪，启动 BYD 档位读取（getGearboxAutoModeType）并准备主动上报 506（首帧宽限 ${INITIAL_FALLBACK_MS}ms）")
+        Log.i(TAG, "连接就绪，启动 BYD 档位读取（优先进程内 BYDAutoGearboxDevice，失败回落 ADB）并准备主动上报 506（首帧宽限 ${INITIAL_FALLBACK_MS}ms，plug=${HiCarCapabilityRegistry.isPlugged(506)}）")
         // 若首次档位读数在宽限期内未到达，按官方协议主动上报 drivingMode=-1（不支持），后续读到真实档位会立刻更新。
         main.postDelayed(initialReport, INITIAL_FALLBACK_MS)
         thread(name = "CarO-Gear", isDaemon = true) {
             while (!stopped) {
-                val result = runCatching { readGear(app) }
+                val inProcessWorked = runCatching { readGearInProcess(app) }.getOrElse { e ->
+                    Log.w(TAG, "进程内档位读取异常(${e.javaClass.simpleName}: ${e.message})，回落本机 ADB")
+                    false
+                }
+                if (stopped) break
+                if (inProcessWorked) continue
+                val result = runCatching { readGearViaAdb(app) }
                 if (stopped) break
                 if (result.getOrNull() != AdbSwitchResult.READY) {
                     val reason = result.getOrNull()?.name ?: result.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" }
-                    Log.w(TAG, "自动档位探测不可用($reason)，手动 506 测试不受影响；10 秒后重试探测")
+                    Log.w(TAG, "自动档位探测不可用(进程内与ADB均失败: $reason)，手动 506 测试不受影响；10 秒后重试探测")
                     HiCarCapabilityRegistry.update(
                         type = 506,
                         state = HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL,
                         evidence = "自动档位探测不可用($reason)",
-                        missingSignal = "拿不到车机档位读数（ADB=$reason 或 BYDAutoGearboxDevice 不可读）",
-                        stepRaw = "读取失败($reason)",
+                        missingSignal = "拿不到车机档位读数（进程内反射失败且 ADB=$reason）",
+                        stepRaw = "读取失败(进程内+ADB=$reason)",
                         stepTranslated = "回退 drivingMode=-1(不支持)",
                     )
                     main.post { if (!stopped && manual == null && last == null) reportUnsupportedIfNeeded() }
@@ -92,9 +114,116 @@ internal class DrivingReporter {
         }
     }
 
-    private fun readGear(app: Context) = BydBootRepairController.runWithAdb(app, ask = false) { client ->
+    /** 投屏进入 VideoStarted 时复核：若连接初期未拿到 506 ACK，主动补发一次当前有效档位。 */
+    fun onProjectionStarted() {
+        main.post {
+            if (stopped || lastAcked != null) return@post
+            val current = effective(fallbackUnsupported = false)
+            if (current != null) {
+                Log.i(TAG, "VideoStarted 复核 506：尚未收到手机 ACK，主动同步 drivingMode=$current ($status)")
+                update(force = true)
+            } else {
+                Log.i(TAG, "VideoStarted 复核 506：尚未读到真实档位，继续等待探针首帧")
+            }
+        }
+    }
+
+    /** 优先进程内反射直读 BYDAutoGearboxDevice.getGearboxAutoModeType()（免依赖本机 ADB 授权）。 */
+    private fun readGearInProcess(app: Context): Boolean {
+        val granted = app.checkSelfPermission("android.permission.BYDAUTO_GEARBOX_COMMON") ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        var stage = "Class.forName(BYDAutoGearboxDevice)"
+        try {
+            val type = Class.forName("android.hardware.bydauto.gearbox.BYDAutoGearboxDevice", false, app.classLoader)
+            stage = "lookup(getGearboxAutoModeType/isParking)"
+            val modeMethod = type.methods.firstOrNull {
+                it.name == "getGearboxAutoModeType" && it.parameterTypes.isEmpty()
+            }
+            val parkingMethod = type.methods.firstOrNull {
+                it.name == "isParking" && it.parameterTypes.isEmpty() &&
+                    (it.returnType == Boolean::class.javaPrimitiveType || it.returnType == Boolean::class.javaObjectType)
+            } ?: runCatching {
+                type.getDeclaredMethod("isParking").takeIf {
+                    it.returnType == Boolean::class.javaPrimitiveType || it.returnType == Boolean::class.javaObjectType
+                }?.apply { isAccessible = true }
+            }.getOrNull()
+            if (modeMethod == null && parkingMethod == null) {
+                Log.w(TAG, "进程内 BYDAutoGearboxDevice 缺少 getGearboxAutoModeType/isParking (perm=$granted)，回落本机 ADB")
+                return false
+            }
+            stage = "BYDAutoGearboxDevice.getInstance(Context)"
+            val device = try {
+                type.getMethod("getInstance", Context::class.java).invoke(null, app)
+            } catch (_: java.lang.reflect.InvocationTargetException) {
+                val ctor = type.getDeclaredConstructor(Context::class.java)
+                ctor.isAccessible = true
+                ctor.newInstance(app)
+            }
+            if (device == null) {
+                Log.w(TAG, "进程内 BYDAutoGearboxDevice.getInstance 返回 null (perm=$granted)，回落本机 ADB")
+                return false
+            }
+            Log.i(
+                TAG,
+                "进程内 BYDAutoGearboxDevice 就绪：perm(BYDAUTO_GEARBOX_COMMON)=$granted " +
+                    "modeMethod=${modeMethod != null} parkingMethod=${parkingMethod != null}",
+            )
+            var gotValidSample = false
+            var unknownStreak = 0
+            while (!stopped) {
+                val now = SystemClock.elapsedRealtime()
+                var drivingMode = ParkingReading.UNSUPPORTED
+                var raw = "?"
+                if (modeMethod != null) {
+                    stage = "invoke(getGearboxAutoModeType)"
+                    val value = modeMethod.invoke(device)
+                    if (value is Number) {
+                        val gear = value.toInt()
+                        raw = gear.toString()
+                        drivingMode = ParkingReading.mapGearboxAutoMode(gear)
+                    }
+                }
+                if (drivingMode == ParkingReading.UNSUPPORTED && parkingMethod != null) {
+                    stage = "invoke(isParking)"
+                    val parked = parkingMethod.invoke(device)
+                    if (parked is Boolean) {
+                        drivingMode = if (parked) ParkingReading.PARKING else ParkingReading.DRIVING
+                        if (raw == "?") raw = parked.toString()
+                    }
+                }
+                if (drivingMode == ParkingReading.UNSUPPORTED && !gotValidSample) {
+                    unknownStreak++
+                    if (unknownStreak >= 3) {
+                        Log.w(TAG, "进程内 BYDAutoGearboxDevice 连续 $unknownStreak 次返回未知档位(raw=$raw, perm=$granted)，回落本机 ADB")
+                        return false
+                    }
+                } else {
+                    gotValidSample = true
+                    unknownStreak = 0
+                    onGearSample(ParkingReading(now, drivingMode, raw), "进程内BYDAutoGearboxDevice")
+                }
+                try {
+                    Thread.sleep(IN_PROCESS_POLL_MS)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+            return gotValidSample
+        } catch (e: Throwable) {
+            val cause = e.cause ?: e
+            Log.w(
+                TAG,
+                "进程内读取 BYDAutoGearboxDevice 失败(stage=$stage, perm=$granted) " +
+                    "${cause.javaClass.simpleName}: ${cause.message}，回落本机 ADB",
+            )
+            return false
+        }
+    }
+
+    private fun readGearViaAdb(app: Context) = BydBootRepairController.runWithAdb(app, ask = false) { client ->
         val line = StringBuilder()
         var received = false
+        var apiLogged = false
         val apk = app.applicationInfo.sourceDir
         client.streamShell("CLASSPATH='$apk' app_process /system/bin ${BydGearProbeMain::class.java.name}") { chunk ->
             if (stopped) throw InterruptedException()
@@ -105,46 +234,63 @@ internal class DrivingReporter {
                 }
                 val frame = line.toString().trim()
                 line.clear()
-                if (frame.startsWith("GEAR_ERROR")) Log.w(TAG, frame)
-                val sample = ParkingReading.parse(frame) ?: continue
-                received = true
-                main.post {
-                    if (!stopped) {
-                        val prev = reading
-                        reading = sample
-                        if (prev == null || prev.rawMode != sample.rawMode || prev.drivingMode != sample.drivingMode) {
-                            Log.i(
-                                TAG,
-                                "车机档位读取：getGearboxAutoModeType raw=${sample.rawMode}(${gearName(sample.rawMode)})" +
-                                    " -> 翻译为 HiCar drivingMode=${sample.drivingMode}(${modeLabel(sample.drivingMode, "未知")})",
-                            )
-                            HiCarCapabilityRegistry.update(
-                                type = 506,
-                                state = if (sample.drivingMode == ParkingReading.UNSUPPORTED) {
-                                    HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
-                                } else {
-                                    HiCarCapabilityRegistry.Availability.AVAILABLE
-                                },
-                                evidence = "raw=${sample.rawMode}(${gearName(sample.rawMode)}) -> drivingMode=${sample.drivingMode}",
-                                missingSignal = if (sample.drivingMode == ParkingReading.UNSUPPORTED) {
-                                    "车机返回未知档位 raw=${sample.rawMode}"
-                                } else {
-                                    "无缺失（已实时读取 BYDAutoGearboxDevice 档位）"
-                                },
-                                stepRaw = "getGearboxAutoModeType raw=${sample.rawMode}(${gearName(sample.rawMode)})",
-                                stepTranslated = "drivingMode=${sample.drivingMode}(${modeLabel(sample.drivingMode, "未知")})",
-                            )
-                        }
-                        main.removeCallbacks(initialReport)
-                        main.removeCallbacks(expire)
-                        main.postDelayed(expire, READING_EXPIRE_MS)
-                        update()
+                if (frame.isEmpty()) continue
+                when {
+                    frame.startsWith("GEAR_ERROR") -> Log.w(TAG, "ADB档位探针 $frame")
+                    frame.startsWith("GEAR_API") -> if (!apiLogged) {
+                        apiLogged = true
+                        Log.i(TAG, "ADB档位探针 $frame")
                     }
                 }
+                val sample = ParkingReading.parse(frame)
+                if (sample == null) {
+                    if (!frame.startsWith("GEAR_ERROR") && !frame.startsWith("GEAR_API")) {
+                        Log.w(TAG, "ADB档位探针未识别输出：$frame")
+                    }
+                    continue
+                }
+                received = true
+                onGearSample(sample, "ADB档位探针")
             }
         }
         BydBootRepairController.RepairReport(if (received) AdbSwitchResult.READY else AdbSwitchResult.FAILED)
     }.access
+
+    private fun onGearSample(sample: ParkingReading, sourceLabel: String) {
+        main.post {
+            if (!stopped) {
+                val prev = reading
+                reading = sample
+                if (prev == null || prev.rawMode != sample.rawMode || prev.drivingMode != sample.drivingMode) {
+                    Log.i(
+                        TAG,
+                        "车机档位读取($sourceLabel)：getGearboxAutoModeType raw=${sample.rawMode}(${gearName(sample.rawMode)})" +
+                            " -> 翻译为 HiCar drivingMode=${sample.drivingMode}(${modeLabel(sample.drivingMode, "未知")})",
+                    )
+                    HiCarCapabilityRegistry.update(
+                        type = 506,
+                        state = if (sample.drivingMode == ParkingReading.UNSUPPORTED) {
+                            HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+                        } else {
+                            HiCarCapabilityRegistry.Availability.AVAILABLE
+                        },
+                        evidence = "$sourceLabel raw=${sample.rawMode}(${gearName(sample.rawMode)}) -> drivingMode=${sample.drivingMode}",
+                        missingSignal = if (sample.drivingMode == ParkingReading.UNSUPPORTED) {
+                            "车机返回未知档位 raw=${sample.rawMode}"
+                        } else {
+                            "无缺失（已实时读取 $sourceLabel 档位）"
+                        },
+                        stepRaw = "$sourceLabel raw=${sample.rawMode}(${gearName(sample.rawMode)})",
+                        stepTranslated = "drivingMode=${sample.drivingMode}(${modeLabel(sample.drivingMode, "未知")})",
+                    )
+                }
+                main.removeCallbacks(initialReport)
+                main.removeCallbacks(expire)
+                main.postDelayed(expire, READING_EXPIRE_MS)
+                update()
+            }
+        }
+    }
 
     private val initialReport = Runnable {
         if (!stopped && manual == null && last == null) reportUnsupportedIfNeeded()
@@ -160,6 +306,14 @@ internal class DrivingReporter {
         } else if (retries < MAX_RETRIES) {
             retries++
             transmit()
+        } else if (lastAcked != last) {
+            Log.w(TAG, "506 连续重发 $MAX_RETRIES 次仍未收到手机 ACK(errorCode=100000)，记异常（drivingMode=$last, $status）")
+            HiCarCapabilityRegistry.update(
+                type = 506,
+                state = HiCarCapabilityRegistry.Availability.AVAILABLE,
+                evidence = "SEND drivingMode=$last 重发 $MAX_RETRIES 次无 ACK ($status)",
+                stepAck = "重发 $MAX_RETRIES 次仍无手机 ACK（已记异常）",
+            )
         }
     }
 
@@ -257,16 +411,16 @@ internal class DrivingReporter {
             stepAck = "等待手机 ACK...",
         )
         sender.invoke(mode)
-        if (retries < MAX_RETRIES) main.postDelayed(retry, RETRY_INTERVAL_MS)
+        main.postDelayed(retry, RETRY_INTERVAL_MS)
     }
 
     fun ack(data: ByteArray) {
-        val raw = data.toString(Charsets.UTF_8).replace(Regex("[\\r\\n]+"), " ").take(200)
-        val json = runCatching { JSONObject(raw) }.getOrNull()
-        val code = json?.optString("errorCode")?.toIntOrNull()
-        val echo = json?.takeIf { it.has("drivingMode") }?.optString("drivingMode")?.toIntOrNull()
+        val parsed = parseAck(data)
+        val raw = parsed.raw
+        val code = parsed.errorCode
+        val echo = parsed.echoMode
         Log.i(TAG, "ACK module=1 type=506 payload=$raw -> errorCode=$code echo=${echo ?: "-"} ($status) retry=$retries")
-        if (code == 100000 && (echo == null || echo == last)) {
+        if (parsed.isSuccessFor(last)) {
             main.removeCallbacks(retry)
             lastAcked = last
             HiCarCapabilityRegistry.update(
