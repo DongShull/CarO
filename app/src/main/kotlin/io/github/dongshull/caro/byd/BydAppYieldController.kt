@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.byd
 
 import android.content.Context
+import io.github.dongshull.caro.platform.log.BydResults
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
@@ -86,9 +87,10 @@ internal class BydAppYieldController(context: Context) {
      * 1. 若总开关关闭但磁盘仍有上次残留停用记录，先顺手恢复；
      * 2. 若总开关开启，静默停用清单内所有「已安装且当前处于启用状态」的目标包并持久化记录。
      */
-    fun onProjectionAuthenticated(source: String) {
+    fun onProjectionAuthenticated(source: String, manual: Boolean = false) {
         worker.execute {
-            if (!settings.bydYieldAmapDuringProjection) {
+            Log.i(TAG, "高德触发=$source 开关=${settings.bydYieldAmapDuringProjection} mayAsk=$manual")
+            if (!manual && !settings.bydYieldAmapDuringProjection) {
                 val leftover = readDisabledByCaro()
                 if (leftover.isNotEmpty() && settings.bydRestoreAmapOnProjectionEnd) {
                     restorePackagesSilent(leftover, source = "开关已关/$source", ignoreBackoff = true)
@@ -101,20 +103,24 @@ internal class BydAppYieldController(context: Context) {
                 return@execute
             }
             val now = SystemClock.elapsedRealtime()
-            if (BydAppYieldPolicy.shouldSkipDueToBackoff(now, nextRetryAtMs)) {
+            if (!manual && BydAppYieldPolicy.shouldSkipDueToBackoff(now, nextRetryAtMs)) {
                 Log.i(TAG, "投屏认证避让跳过（$source）：本机网络 ADB 处于 30 秒退避窗口内")
                 return@execute
             }
-            val access = runWithAdb(ask = false) { client ->
+            _status.value = _status.value.copy(busy = true, lastMessage = null)
+            val outcomes = mutableListOf<String>()
+            val access = runWithAdb(ask = manual) { client ->
                 val allPackagesOut = client.shell("pm list packages")
                 val disabledPackagesOut = client.shell("pm list packages -d")
                 val recorded = readDisabledByCaro().toMutableSet()
                 for (pkg in targets) {
                     if (!BydAppYieldPolicy.isPackageInPmList(allPackagesOut, pkg)) {
+                        outcomes += "未查到 $pkg"
                         Log.i(TAG, "投屏认证避让跳过 $pkg（$source）：车机未安装该应用")
                         continue
                     }
                     if (BydAppYieldPolicy.isPackageInPmList(disabledPackagesOut, pkg)) {
+                        outcomes += "$pkg 已停用，CarO 记录=${pkg in recorded}"
                         if (pkg in recorded) {
                             Log.i(TAG, "投屏认证避让跳过 $pkg（$source）：已由 CarO 停用，保持幂等")
                         } else {
@@ -128,6 +134,7 @@ internal class BydAppYieldController(context: Context) {
                     val disableOut = client.shell("pm disable-user --user 0 $pkg 2>&1; echo EXIT:\$?").trim()
                     val verifyOut = client.shell("pm list packages -d $pkg")
                     val ok = BydAppYieldPolicy.isPackageInPmList(verifyOut, pkg)
+                    outcomes += if (ok) "$pkg 已核实停用" else "$pkg 停用未通过回读"
                     if (ok) {
                         Log.i(TAG, "投屏认证停用 $pkg（$source）：成功")
                     } else {
@@ -138,6 +145,8 @@ internal class BydAppYieldController(context: Context) {
                 }
                 AdbSwitchResult.DONE
             }
+            if (access == AdbSwitchResult.DONE) nextRetryAtMs = 0L
+            BydResults.record(app, "高德", "$source ADB=$access ${outcomes.joinToString()}")
             if (access != AdbSwitchResult.DONE) {
                 nextRetryAtMs = SystemClock.elapsedRealtime() + BydAppYieldPolicy.FAILURE_BACKOFF_MS
                 Log.w(TAG, "投屏认证停用车机高德未执行（$source）：网络 ADB 状态 $access（30 秒内静默跳过，不影响投屏）")
@@ -273,6 +282,7 @@ internal class BydAppYieldController(context: Context) {
                 lastMessage = message,
                 lastWarn = warn,
             )
+            BydResults.record(app, "高德", "手动恢复 $message")
             onComplete(access, message)
         }
     }
@@ -319,6 +329,7 @@ internal class BydAppYieldController(context: Context) {
         } else {
             nextRetryAtMs = 0L
         }
+        BydResults.record(app, "高德", "恢复 $source $access 剩余记录=${readDisabledByCaro().size}")
         refreshStatus(lastResult = access)
     }
 

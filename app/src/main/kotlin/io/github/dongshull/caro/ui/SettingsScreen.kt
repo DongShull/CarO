@@ -497,6 +497,7 @@ private fun CategoryContent(
             BydClusterSongSetting(settings)
             BydLastResult("仪表")
             BydAmapYieldSetting(settings)
+            BydLastResult("高德")
             BydCallPopupSetting(settings)
             BydLastResult("来电浮窗")
         }

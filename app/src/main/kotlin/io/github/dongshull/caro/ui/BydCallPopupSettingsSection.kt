@@ -176,6 +176,10 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
     var restoreEnabled by remember(settings) { mutableStateOf(settings.bydRestoreAmapOnProjectionEnd) }
     val status by app.bydAppYield.status.collectAsState()
 
+    ActionButton(
+        text = "手动停用车机高德", kind = ActionKind.NORMAL, enabled = !status.busy,
+        onClick = { app.bydAppYield.onProjectionAuthenticated("手动停用", manual = true) },
+    )
     val statusNote = when {
         !status.lastMessage.isNullOrBlank() -> status.lastMessage
         status.disabledByCaro.isNotEmpty() -> stringResource(
@@ -195,6 +199,7 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
     ) { checked ->
         yieldEnabled = checked
         settings.bydYieldAmapDuringProjection = checked
+        if (checked && app.hasAnyProjectionActive()) app.bydAppYield.onProjectionAuthenticated("投屏中开启开关")
         if (!checked && status.disabledByCaro.isNotEmpty()) {
             app.bydAppYield.onProjectionEnded("关闭停用高德开关") { false }
         }
