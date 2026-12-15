@@ -599,16 +599,7 @@ internal object AppUpdater {
                         ?: fetchExpectedChecksum(release.checksumUrl, release.apkName, preferredRoute = route)
                     val failure = AppUpdateLogic.integrityFailure(expectedSha, sha256, release.apkSizeBytes,
                         partFile.length(), AppUpdateLogic.isUpdateAvailable(BuildConfig.VERSION_NAME, release))
-                        ?: run {
-                            val info = app.packageManager.getPackageArchiveInfo(partFile.absolutePath, 0)
-                            when {
-                                info == null || info.packageName != app.packageName -> "安装包身份不符"
-                                info.versionCode <= BuildConfig.VERSION_CODE -> "安装包版本过低"
-                                info.versionName?.let { AppUpdateLogic.SemanticVersion.parse(it) } != release.version ->
-                                    "安装包版本与清单不符"
-                                else -> null
-                            }
-                        }
+                        ?: verifyDownloadedApkIdentityAndSignature(app, partFile.absolutePath, release)
                     if (failure != null) {
                         partFile.delete()
                         Log.w(TAG, "$route 安装包拒绝就绪：$failure")
@@ -800,7 +791,68 @@ internal object AppUpdater {
         }
     }
 
-    /** 手动跟随 301/302/303/307/308 跨主机重定向（github.com → release-assets.githubusercontent.com）。 */
+    /**
+     * 强校验下载 APK 的包名、版本号与签名证书 SHA-256 指纹：
+     * 必须与当前已安装应用签名证书完全一致，防止被劫持代理/未签名镜像同时篡改 APK 与 SHA-256。
+     */
+    private fun verifyDownloadedApkIdentityAndSignature(
+        app: Context,
+        apkPath: String,
+        release: ReleaseInfo,
+    ): String? {
+        val pm = app.packageManager
+        val sigFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val archiveInfo = pm.getPackageArchiveInfo(apkPath, sigFlag)
+            ?: return "无法解析下载的安装包"
+        if (archiveInfo.packageName != app.packageName) return "安装包身份不符"
+        val archiveVersionCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(archiveInfo)
+        if (archiveVersionCode <= BuildConfig.VERSION_CODE.toLong()) return "安装包版本过低"
+        if (archiveInfo.versionName?.let { AppUpdateLogic.SemanticVersion.parse(it) } != release.version) {
+            return "安装包版本与清单不符"
+        }
+        val installedInfo = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(app.packageName, PackageManager.PackageInfoFlags.of(sigFlag.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(app.packageName, sigFlag)
+            }
+        } catch (_: Exception) {
+            return "无法读取当前应用签名证书"
+        }
+        val installedCerts = signingCertSha256Set(installedInfo)
+        val archiveCerts = signingCertSha256Set(archiveInfo)
+        if (installedCerts.isEmpty() || archiveCerts.isEmpty()) {
+            return "安装包缺少签名证书，已拒绝安装"
+        }
+        if (archiveCerts != installedCerts) {
+            Log.w(TAG, "安装包签名证书不匹配：expected=$installedCerts actual=$archiveCerts")
+            return "安装包签名证书与当前应用不一致，已拒绝安装"
+        }
+        return null
+    }
+
+    private fun signingCertSha256Set(info: android.content.pm.PackageInfo): Set<String> {
+        val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo ?: return emptySet()
+            if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures
+        } ?: return emptySet()
+        val md = MessageDigest.getInstance("SHA-256")
+        return sigs.map { sig ->
+            md.reset()
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
+    }
+
+    /** 手动跟随 301/302/303/307/308 跨主机重定向（强制 HTTPS + 域名白名单，拒绝降级与任意跨站跳转）。 */
     @Throws(IOException::class)
     private fun openWithRedirects(
         startUrl: String,
@@ -810,6 +862,9 @@ internal object AppUpdater {
     ): HttpURLConnection {
         var current = startUrl
         for (hop in 0..MAX_REDIRECTS) {
+            if (!AppUpdateLogic.isAllowedUpdateUrl(current, channelConfig.proxyBase)) {
+                throw IOException("拒绝不安全的更新地址或跨站重定向：$current")
+            }
             val conn = (URL(current).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = connectTimeoutMs

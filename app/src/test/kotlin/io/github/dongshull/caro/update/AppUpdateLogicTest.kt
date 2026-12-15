@@ -275,4 +275,18 @@ class AppUpdateLogicTest {
         assertFalse(AppUpdateLogic.isRetryableDownloadError("安装包 SHA-256 校验不一致"))
         assertFalse(AppUpdateLogic.isRetryableDownloadError("已取消"))
     }
+
+    @Test
+    fun enforcesHttpsOnlyAndRedirectHostWhitelist() {
+        // 拒绝 http:// 代理配置，自动回退 HTTPS 默认代理
+        val downgraded = AppUpdateLogic.parseChannelConfig(null, "http://evil-proxy.example.com", null, null)
+        assertEquals(AppUpdateLogic.PROXY_BASE, downgraded.proxyBase)
+
+        assertTrue(AppUpdateLogic.isAllowedUpdateUrl("https://github.com/DongShull/CarO/releases/download/v0.3.20/CarO.apk"))
+        assertTrue(AppUpdateLogic.isAllowedUpdateUrl("https://release-assets.githubusercontent.com/github-production/CarO.apk"))
+        assertTrue(AppUpdateLogic.isAllowedUpdateUrl("https://gitee.com/DongShul/openhc-releases/raw/main/latest.json"))
+        assertTrue(AppUpdateLogic.isAllowedUpdateUrl("https://ghfast.top/https://github.com/DongShull/CarO/releases.atom"))
+        assertFalse(AppUpdateLogic.isAllowedUpdateUrl("http://github.com/DongShull/CarO/releases/download/v0.3.20/CarO.apk"))
+        assertFalse(AppUpdateLogic.isAllowedUpdateUrl("https://evil.example.com/CarO.apk"))
+    }
 }

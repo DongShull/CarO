@@ -57,7 +57,7 @@ internal object AppUpdateLogic {
         val owner = repoParts.getOrNull(0)?.takeIf { repoParts.size == 2 } ?: REPO_OWNER
         val name = repoParts.getOrNull(1)?.takeIf { repoParts.size == 2 } ?: REPO_NAME
         val rawProxy = proxyOrigin?.trim()?.trimEnd('/').orEmpty()
-        val proxy = if (rawProxy.startsWith("https://", ignoreCase = true) || rawProxy.startsWith("http://", ignoreCase = true)) {
+        val proxy = if (rawProxy.startsWith("https://", ignoreCase = true) && extractHttpsHost(rawProxy) != null) {
             rawProxy
         } else {
             PROXY_BASE
@@ -468,6 +468,28 @@ internal object AppUpdateLogic {
         val code = HTTP_STATUS_REGEX.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (code != null && code in 400..499 && code != 408 && code != 429) return false
         return true
+    }
+
+    /** 校验更新请求与重定向目标：强制 https://，拒绝 HTTPS→HTTP 降级与白名单外任意跨站重定向。 */
+    internal fun isAllowedUpdateUrl(url: String, proxyBase: String = PROXY_BASE): Boolean {
+        val host = extractHttpsHost(url) ?: return false
+        if (host == "github.com" || host == "api.github.com" || host == "gitee.com") return true
+        if (host.endsWith(".githubusercontent.com") || host.endsWith(".gitee.com")) return true
+        val proxyHost = extractHttpsHost(proxyBase)
+        if (proxyHost != null && host == proxyHost) return true
+        return false
+    }
+
+    internal fun extractHttpsHost(url: String): String? {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("https://", ignoreCase = true)) return null
+        return try {
+            val uri = java.net.URI(trimmed)
+            if (!uri.scheme.equals("https", ignoreCase = true)) return null
+            uri.host?.lowercase()?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private val SAFE_APK_NAME_REGEX = Regex("^[A-Za-z0-9._-]+\\.[Aa][Pp][Kk]$")
