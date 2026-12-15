@@ -27,7 +27,7 @@ internal object MicPermission {
 
 /** 缺少投屏上行时保留原车通话，并在诊断日志记录实际决定。 */
 internal fun shouldIsolateHiCarHfp(context: Context, prefs: AudioPreferences, attemptId: Int): Boolean {
-    if (!prefs.enabled || !prefs.dropCarBluetoothMusic || !prefs.dropCarBluetoothCall) return false
+    if (!prefs.enabled || !prefs.dropCarBluetoothCall) return false
     val reason = when {
         !prefs.micEnabled -> "车机麦克风开关未开启"
         !MicPermission.granted(context) -> "缺少录音权限"

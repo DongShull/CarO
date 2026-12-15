@@ -41,11 +41,14 @@ class AudioPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_DROP_CAR_BT_MUSIC, value) }
 
     /**
-     * 方案 A：在「投屏期间暂停车机蓝牙」开启且车机麦克风已授权时，同步断开目标手机的 HFP 蓝牙通话链路（profile 16），
-     * 彻底避免来电时车机原生蓝牙抢占 SCO 通话频道与弹出浮窗；投屏结束后自动重连恢复。默认开启。
+     * 麦克风可用时独立隔离 HFP。未显式选择时沿用原车型默认策略。
      */
     var dropCarBluetoothCall: Boolean
-        get() = prefs.getBoolean(KEY_DROP_CAR_BT_CALL, true)
+        get() = if (prefs.contains(KEY_DROP_CAR_BT_CALL)) {
+            prefs.getBoolean(KEY_DROP_CAR_BT_CALL, false)
+        } else {
+            io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(appContext)
+        }
         set(value) = prefs.edit { putBoolean(KEY_DROP_CAR_BT_CALL, value) }
 
     /** 向手机要的编码。默认 PCM；只有明确选过 AAC 才是 AAC。 */

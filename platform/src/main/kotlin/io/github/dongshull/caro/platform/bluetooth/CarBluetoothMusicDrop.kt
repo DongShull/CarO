@@ -74,7 +74,11 @@ internal class CarBluetoothMusicGuard(
     var dropped: Boolean = false
         private set
 
+    var attempted: String? = null
+        private set
+
     fun drop(link: CarMusicLink, address: String?): String {
+        attempted = null
         dropped = false
         val up = link.connected() ?: return "跳过暂停车机${label}：当前读不到蓝牙配置文件"
         val target = resolveTarget(up, address)
@@ -93,6 +97,7 @@ internal class CarBluetoothMusicGuard(
         if (!runCatching { journal.write(address) }.getOrDefault(false)) {
             return "跳过暂停车机$label：无法保存恢复记号"
         }
+        attempted = address
         return when (link.disconnect(address)) {
             true -> {
                 dropped = true
@@ -279,14 +284,14 @@ object CarBluetoothMusicDrop {
         log: (String) -> Unit = {},
     ) {
         val app = context.applicationContext
-        val reason = CarBluetoothMusicGuard.skipReason(enabled, audioMutedToCar, address, allowSingleConnectedFallback)
+        val reason = CarBluetoothMusicGuard.skipReason(enabled || dropCallLink, audioMutedToCar, address, allowSingleConnectedFallback)
         if (reason != null) {
             emit(log, "未启用车机蓝牙防冲突隔离：$reason")
             return
         }
         val normalized = address?.trim()?.takeIf { it.isNotEmpty() }
         val profiles = buildSet {
-            add(CarBtProfile.A2DP_SINK)
+            if (enabled) add(CarBtProfile.A2DP_SINK)
             if (dropCallLink) add(CarBtProfile.HEADSET_CLIENT)
         }
         val now = SystemClock.elapsedRealtime()
@@ -310,7 +315,7 @@ object CarBluetoothMusicDrop {
             registerReceiverLocked(app, owner, sessionEpoch, normalized, profiles)
             sessionEpoch
         }
-        val modeDesc = if (dropCallLink) "蓝牙音乐 + 蓝牙通话（防来电抢频道）" else "仅蓝牙音乐（保留原车蓝牙通话）"
+        val modeDesc = if (!enabled) "仅蓝牙通话" else if (dropCallLink) "蓝牙音乐 + 蓝牙通话（防来电抢频道）" else "仅蓝牙音乐（保留原车蓝牙通话）"
         emit(log, "已启用投屏蓝牙防冲突隔离：$modeDesc（触发原因=投屏画面就绪）")
         // 首帧刚切换进投屏页时略延 1.5s 再做蓝牙 Profile 断开；若刚恢复过蓝牙则遵守 10 秒防抖锁定。
         for (profile in profiles) {
@@ -371,6 +376,7 @@ object CarBluetoothMusicDrop {
         profile: CarBtProfile,
         delayMillis: Long,
         reason: String,
+        attempt: Int = 0,
     ) {
         val rt = runtimes.getValue(profile)
         val effectiveDelay = synchronized(lock) {
@@ -412,6 +418,17 @@ object CarBluetoothMusicDrop {
                     sessionEpoch == epoch && activeOwner === owner && profile in activeProfiles && !rt.refusedForSession && activeCheck()
                 }
                 if (!stillValid) return@withProfileProxy
+                if (attempt > 0) {
+                    val up = link.connected()
+                    val connected = up?.any { it.equals(address, true) }
+                    emit(log, "HFP 隔离读回：仍连接=$connected，第${attempt}次检查")
+                    if (connected == false) return@withProfileProxy
+                    if (attempt > 3 || connected == null) {
+                        if (attempt <= 3) scheduleDrop(app, owner, epoch, address, profile,
+                            hfpDelay(attempt), "状态未知再查", attempt + 1)
+                        return@withProfileProxy
+                    }
+                }
                 val journal = prefsJournal(app, profile)
                 val guard = CarBluetoothMusicGuard(journal, profile.label)
                 val line = guard.drop(link, address)
@@ -424,7 +441,7 @@ object CarBluetoothMusicDrop {
                             if (activeAddress == null) {
                                 activeAddress = journal.dropped()
                             }
-                        } else if (line.contains("拒绝") || line.contains("未开放")) {
+                        } else if (profile != CarBtProfile.HEADSET_CLIENT && (line.contains("拒绝") || line.contains("未开放"))) {
                             rt.refusedForSession = true
                         }
                         false
@@ -433,6 +450,10 @@ object CarBluetoothMusicDrop {
                         // 立即趁当前已绑定的 profile proxy 尚未关闭就地恢复，杜绝车机蓝牙永久断开。
                         guard.dropped
                     }
+                }
+                if (profile == CarBtProfile.HEADSET_CLIENT && guard.attempted != null) {
+                    scheduleDrop(app, owner, epoch, guard.attempted, profile, hfpDelay(attempt),
+                        "核实断开，仍连则重试", attempt + 1)
                 }
                 if (needImmediateRestore) {
                     guard.restore(link)?.let {
@@ -592,3 +613,5 @@ object CarBluetoothMusicDrop {
         runCatching { log(message) }
     }
 }
+
+internal fun hfpDelay(attempt: Int) = 3000L shl attempt.coerceIn(0, 3)

@@ -9,6 +9,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CarBluetoothMusicDropTest {
+    @Test fun hfpBackoff() {
+        assertEquals(listOf(3000L, 6000L, 12000L, 24000L, 24000L), (0..4).map(::hfpDelay))
+    }
     private class MemoryJournal : CarMusicLinkJournal {
         var value: String? = null
         var failWrite = false

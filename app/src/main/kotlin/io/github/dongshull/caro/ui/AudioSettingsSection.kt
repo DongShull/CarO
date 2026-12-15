@@ -103,17 +103,15 @@ internal fun AudioSettingsSection() {
             title = stringResource(R.string.settings_audio_advanced_title),
             summary = stringResource(R.string.settings_audio_advanced_summary, delayLabel, navLabel, mediaLabel),
         ) {
-            if (dropBtMusic) {
-                SwitchRow(
-                    title = stringResource(R.string.settings_audio_drop_bt_call),
-                    summary = stringResource(R.string.settings_audio_drop_bt_call_summary),
-                    checked = dropBtCall,
-                    description = stringResource(R.string.settings_audio_drop_bt_call_hint),
-                ) {
-                    if (it != dropBtCall) DiagnosticDecisionLog.decision("投屏屏蔽车机蓝牙通话变更：$dropBtCall -> $it")
-                    dropBtCall = it
-                    prefs.dropCarBluetoothCall = it
-                }
+            SwitchRow(
+                title = stringResource(R.string.settings_audio_drop_bt_call),
+                summary = stringResource(R.string.settings_audio_drop_bt_call_summary),
+                checked = dropBtCall,
+                description = stringResource(R.string.settings_audio_drop_bt_call_hint),
+            ) {
+                if (it != dropBtCall) DiagnosticDecisionLog.decision("投屏屏蔽车机蓝牙通话变更：$dropBtCall -> $it")
+                dropBtCall = it
+                prefs.dropCarBluetoothCall = it
             }
             // 声音总开关关闭时柔和降权下方播放参数，提示当前不经车机发声（仍保留预览与预设修改能力）。
             Column(Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.48f)) {
