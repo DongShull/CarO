@@ -485,6 +485,12 @@ object MediaKeys {
             if (key.keyCode in MediaKeyForwarder.VOICE_KEY_CODES && dedicatedWake != null) {
                 if (key.action == HiSightInput.Key.Action.DOWN) {
                     Log.i(TAG, "发给手机（${current.label}）：HiCar 专用语音指令（唤醒小艺，替代通用 231 按键包）")
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                        2,
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                        "SEND module=1 type=2 wakeType=buttonPress intent=startVoiceRecognize (${current.label})",
+                        missingSignal = "无缺失（方向盘双击已触发小艺唤醒）",
+                    )
                     dedicatedWake.invoke()
                 }
                 continue

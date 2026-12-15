@@ -101,6 +101,24 @@ internal interface DmsdpLayer {
 
     fun sendDrivingMode(drivingMode: Int): List<DmsdpOutput> = emptyList()
 
+    fun sendBrandIconPng(pngBytes: ByteArray): List<DmsdpOutput> = emptyList()
+
+    fun sendNavFocusPolicy(policy: Int = 2): List<DmsdpOutput> = emptyList()
+
+    fun sendNavFocus(navFocus: String): List<DmsdpOutput> = emptyList()
+
+    fun sendCallAvailable(available: Boolean): List<DmsdpOutput> = emptyList()
+
+    fun sendSensorData(
+        timestampMs: Long,
+        speedKmh: Int? = null,
+        illuminationLx: Pair<Int, Int>? = null,
+        acc: Triple<Double, Double, Double>? = null,
+        gry: Triple<Double, Double, Double>? = null,
+    ): List<DmsdpOutput> = emptyList()
+
+    fun sendCodecBlocking(blocking: Boolean): List<DmsdpOutput> = emptyList()
+
     fun sendMetaDataAbilityRequest(requestCaller: String, abilityMask: Int = DmsdpSession.META_ABILITY_DEFAULT_MASK): List<DmsdpOutput> = emptyList()
 
     /** 向 HiCar 手机发送专用语音唤醒指令（module 1 / type 2 DATA_TYPE_HOT_WORD）。 */
@@ -170,6 +188,18 @@ internal class ProductionLayers(
             override fun sendDayNightMode(night: Boolean) = session.sendDayNightMode(night)
 
             override fun sendDrivingMode(drivingMode: Int) = session.sendDrivingMode(drivingMode)
+            override fun sendBrandIconPng(pngBytes: ByteArray) = session.sendBrandIconPng(pngBytes)
+            override fun sendNavFocusPolicy(policy: Int) = session.sendNavFocusPolicy(policy)
+            override fun sendNavFocus(navFocus: String) = session.sendNavFocus(navFocus)
+            override fun sendCallAvailable(available: Boolean) = session.sendCallAvailable(available)
+            override fun sendSensorData(
+                timestampMs: Long,
+                speedKmh: Int?,
+                illuminationLx: Pair<Int, Int>?,
+                acc: Triple<Double, Double, Double>?,
+                gry: Triple<Double, Double, Double>?,
+            ) = session.sendSensorData(timestampMs, speedKmh, illuminationLx, acc, gry)
+            override fun sendCodecBlocking(blocking: Boolean) = session.sendCodecBlocking(blocking)
             override fun sendMetaDataAbilityRequest(requestCaller: String, abilityMask: Int) =
                 session.sendMetaDataAbilityRequest(requestCaller, abilityMask)
             override fun sendVoiceWakeup(start: Boolean) = session.sendVoiceWakeup(start)

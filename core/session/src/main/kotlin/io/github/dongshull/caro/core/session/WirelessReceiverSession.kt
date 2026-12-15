@@ -557,6 +557,48 @@ class WirelessReceiverSession internal constructor(
         return w.sendDrivingMode(drivingMode).map { WirelessOutput.Common(it) }
     }
 
+    fun sendBrandIconPng(pngBytes: ByteArray): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendBrandIconPng(pngBytes).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendNavFocusPolicy(policy: Int = 2): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendNavFocusPolicy(policy).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendNavFocus(navFocus: String): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendNavFocus(navFocus).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendCallAvailable(available: Boolean): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendCallAvailable(available).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendSensorData(
+        timestampMs: Long,
+        speedKmh: Int? = null,
+        illuminationLx: Pair<Int, Int>? = null,
+        acc: Triple<Double, Double, Double>? = null,
+        gry: Triple<Double, Double, Double>? = null,
+    ): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendSensorData(timestampMs, speedKmh, illuminationLx, acc, gry).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendCodecBlocking(blocking: Boolean): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendCodecBlocking(blocking).map { WirelessOutput.Common(it) }
+    }
+
     fun sendMetaDataAbilityRequest(
         requestCaller: String,
         abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,

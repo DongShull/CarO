@@ -1650,19 +1650,28 @@ class WirelessController(
                 CarHome.onDeviceSessionReady()
                 caroApp?.bydAppYield?.onProjectionAuthenticated("无线 HiCar #${current.id}")
                 val dark = io.github.dongshull.caro.ui.Palette.dark
+                val sysNight = app.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
                 val callerModel = current.host.fullModel
                 current.runner.submit {
                     val dayNight = runCatching { current.bridge.sendDayNightMode(dark) }.getOrElse { emptyList() }
+                    val nav503 = runCatching { current.bridge.sendNavFocusPolicy(2) }.getOrElse { emptyList() }
                     val meta514 = runCatching { current.bridge.sendMetaDataAbilityRequest(callerModel) }.getOrElse { emptyList() }
-                    dayNight + meta514
+                    dayNight + nav503 + meta514
                 }
-                Log.i(TAG, "[${current.id}] SEND module=1 type=501 payload={\"dayNightMode\":\"${if (dark) "night" else "day"}\"}")
+                Log.i(TAG, "[${current.id}] SEND module=1 type=501 sysUiNightMode=$sysNight Palette.dark=$dark -> payload={\"dayNightMode\":\"${if (dark) "night" else "day"}\"}")
+                Log.i(TAG, "[${current.id}] SEND module=1 type=503 payload={\"navFocusPolicy\":2}")
                 Log.i(TAG, "[${current.id}] SEND module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"$callerModel\"}")
                 io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                     501,
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
-                    "SEND dayNightMode=${if (dark) "night" else "day"}",
+                    "sysUiNight=$sysNight Palette.dark=$dark -> SEND dayNightMode=${if (dark) "night" else "day"}",
                     missingSignal = "无缺失（已随连接自动同步）",
+                )
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                    503,
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    "SEND navFocusPolicy=2（连接协商完成）",
+                    missingSignal = "无缺失（已发 navFocusPolicy=2，等待手机推送 HICAR/HICAR_STOP）",
                 )
                 io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                     514,
@@ -1676,8 +1685,8 @@ class WirelessController(
                 io.github.dongshull.caro.byd.HiCarCapabilityRegistry.applyMetaDataAbilities(event.abilities, event.rawPreview)
             }
             is SessionEvent.UserActiveDisconnect -> {
-                Log.i(TAG, "[${current.id}] RECV module=1 type=518 payload=${event.rawPreview} -> 手机主动断开，执行正常断开")
-                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(518, io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE, "RECV 518 ${event.rawPreview}")
+                Log.i(TAG, "[${current.id}] RECV module=1 type=518 payload=${event.rawPreview} -> REPLY {\"isUserDisconnect\":1} -> 手机主动断开，执行正常断开")
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(518, io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE, "RECV 518 ${event.rawPreview} -> REPLY isUserDisconnect=1")
                 if (!current.tearingDown) teardown(current)
             }
             is SessionEvent.MessageMetaDataReceived -> {
@@ -1700,9 +1709,8 @@ class WirelessController(
             is SessionEvent.ControlDataHandled -> {
                 io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", event.replyPayload)
                 val state = when (event.type) {
-                    500 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+                    500, 507, 510, 523 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
                     503, 516, 517, 519, 530, 537 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE
-                    507, 510 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
                     else -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.UNSUPPORTED_BY_POLICY
                 }
                 io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(event.type, state, "RECV ${event.type}: ${event.rawPreview.take(80)} (${event.disposition})")

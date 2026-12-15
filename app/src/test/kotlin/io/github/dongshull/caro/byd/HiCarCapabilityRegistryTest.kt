@@ -15,7 +15,7 @@ class HiCarCapabilityRegistryTest {
     fun containsOfficialTypesAndUpdatesDynamicallyFrom514And506() {
         val initial = HiCarCapabilityRegistry.entries.value
         val types = initial.map { it.type }.toSet()
-        for (expected in listOf(2, 17, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 515, 516, 517, 518, 519, 521, 522, 528, 529, 530, 531, 532, 533, 535, 537, 555, 556)) {
+        for (expected in listOf(2, 17, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 514, 515, 516, 517, 518, 519, 521, 522, 523, 528, 529, 530, 531, 532, 533, 535, 537, 555, 556)) {
             assertTrue(expected in types, "missing official HiCar DATA TYPE $expected")
         }
         for (entry in initial) {

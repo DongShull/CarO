@@ -96,6 +96,9 @@ class DmsdpSession(
     /** 控制连接是否已切到加密。 */
     val isEncrypted: Boolean get() = controlState == ControlState.ENCRYPTED
 
+    /** 手机是否经 535(CODEC_ABILITY) 宣告支持动态调帧（仅 true 时允许上报 isBlocking）。 */
+    private var codecAbilitySupported = false
+
     /** 下一次希望被 [onTick] 调用的时间；null 表示目前没有定时任务。 */
     val nextTickAtMillis: Long?
         get() {
@@ -353,6 +356,80 @@ class DmsdpSession(
         val payload = """{"drivingMode":$drivingMode}""".toByteArray(Charsets.UTF_8)
         val out = Outputs()
         sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_DRIVING_MODE, payload, out)
+        return out.list
+    }
+
+    /** 502 BRAND_ICON_DATA：回复车机品牌图标 PNG 原始字节（非 JSON）。 */
+    fun sendBrandIconPng(pngBytes: ByteArray): List<DmsdpOutput> {
+        require(pngBytes.isNotEmpty()) { "品牌图标 PNG 不能为空" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_BRAND_ICON_DATA, pngBytes, out)
+        return out.list
+    }
+
+    /** 503 NAV_FOCUS：连接后协商导航互斥策略（1=与投屏+手机导航均互斥，2=仅与投屏导航互斥允许手机导航共存）。 */
+    fun sendNavFocusPolicy(policy: Int = 2): List<DmsdpOutput> {
+        require(policy == 1 || policy == 2) { "navFocusPolicy 必须为 1 或 2: $policy" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = """{"navFocusPolicy":$policy}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_NAV_FOCUS, payload, out)
+        return out.list
+    }
+
+    /** 503 NAV_FOCUS：车机侧通知导航焦点状态（NATIVE / NATIVE_STOP / HICAR / HICAR_STOP）。 */
+    fun sendNavFocus(navFocus: String): List<DmsdpOutput> {
+        require(navFocus in VALID_NAV_FOCUS_VALUES) { "非法 navFocus: $navFocus" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = """{"navFocus":"$navFocus"}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_NAV_FOCUS, payload, out)
+        return out.list
+    }
+
+    /** 504 CALL_STATE_FOCUS：车机→手机告知当前是否可承接通话。 */
+    fun sendCallAvailable(available: Boolean): List<DmsdpOutput> {
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = """{"isCallAvailable":$available}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, PhoneStateMessages.TYPE_CALL_STATE, payload, out)
+        return out.list
+    }
+
+    /**
+     * 510 SENSOR_DATA：按华为官方契约上报车机真实传感器数据（command=1）。
+     * 仅填入车机真实可读字段，严禁编造假数据；全部字段为空时返回空列表。
+     */
+    fun sendSensorData(
+        timestampMs: Long,
+        speedKmh: Int? = null,
+        illuminationLx: Pair<Int, Int>? = null,
+        acc: Triple<Double, Double, Double>? = null,
+        gry: Triple<Double, Double, Double>? = null,
+    ): List<DmsdpOutput> {
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val fields = ArrayList<String>(4)
+        illuminationLx?.let { (inside, outside) -> fields += """"illumination":[$inside,$outside]""" }
+        speedKmh?.let { fields += """"speed":$it""" }
+        acc?.let { (x, y, z) -> fields += """"acc":[$x,$y,$z]""" }
+        gry?.let { (x, y, z) -> fields += """"gry":[$x,$y,$z]""" }
+        if (fields.isEmpty()) return emptyList()
+        val payload = (
+            """{"service":"sensorData","subService":"transmission","command":1,""" +
+                """"data":{${fields.joinToString(",")}},"timestamp":$timestampMs}"""
+            ).toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SENSOR_DATA, payload, out)
+        return out.list
+    }
+
+    /** 535 CODEC_ABILITY：仅在手机已声明 isSupport=true 后，上报车机视频解码阻塞状态请求动态调帧。 */
+    fun sendCodecBlocking(blocking: Boolean): List<DmsdpOutput> {
+        if (failed || closed || controlState != ControlState.ENCRYPTED || !codecAbilitySupported) return emptyList()
+        val payload = """{"isBlocking":$blocking}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_CODEC_ABILITY, payload, out)
         return out.list
     }
 
@@ -615,12 +692,43 @@ class DmsdpSession(
                 audioQuietly(out) { speaker.onPhoneState(record.module, record.type, record.data, out) }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_META_DATA_ABILITY ->
                 out.event(parseMetaDataAbility(record.data))
-            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_USER_ACTIVE_DISCONNECT ->
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_USER_ACTIVE_DISCONNECT -> {
+                sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_USER_ACTIVE_DISCONNECT, USER_ACTIVE_DISCONNECT_RESP, out)
                 out.event(
                     DmsdpEvent.UserActiveDisconnect(
                         String(record.data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200),
                     ),
                 )
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_VOICE_PROMPT -> {
+                val preview = sanitizePreview(record.data)
+                val isQuery = isVoicePromptSupportQuery(record.data)
+                if (isQuery) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_VOICE_PROMPT, VOICE_PROMPT_UNSUPPORTED_RESP, out)
+                    out.event(
+                        DmsdpEvent.ControlDataHandled(
+                            TYPE_VOICE_PROMPT,
+                            "VOICE_PROMPT",
+                            "已回复本地提示音不支持(-1)，由手机音频通道播报",
+                            preview,
+                            VOICE_PROMPT_UNSUPPORTED_RESP.decodeToString(),
+                        ),
+                    )
+                } else {
+                    out.event(DmsdpEvent.ControlDataHandled(TYPE_VOICE_PROMPT, "VOICE_PROMPT", "已接收语音提示音通知", preview))
+                }
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_SENSOR_DATA -> {
+                val preview = sanitizePreview(record.data)
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_SENSOR_DATA,
+                        "SENSOR_DATA",
+                        "收到传感器请求，车机未提供车速/光照/IMU接口，暂不上报",
+                        preview,
+                    ),
+                )
+            }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MESSAGE_META_DATA -> {
                 sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MESSAGE_META_DATA, MESSAGE_DATA_RESP_OK, out)
                 out.event(parseMessageMetaData(record.data))
@@ -629,8 +737,11 @@ class DmsdpSession(
                 sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_FOREGROUND_APP, FOREGROUND_APP_RESP_OK, out)
                 out.event(parseForegroundApp(record.data))
             }
-            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CODEC_ABILITY ->
-                out.event(parseCodecAbility(record.data))
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CODEC_ABILITY -> {
+                val event = parseCodecAbility(record.data)
+                if (event.isSupport != null) codecAbilitySupported = event.isSupport
+                out.event(event)
+            }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_VEHICLE_CONTROL -> {
                 sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_VEHICLE_CONTROL, VEHICLE_CONTROL_UNSUPPORTED_RESP, out)
                 out.event(
@@ -802,6 +913,16 @@ class DmsdpSession(
         }
     }
 
+    private fun isVoicePromptSupportQuery(data: ByteArray): Boolean {
+        return try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "519语音提示音")
+            val prim = (root["isVoicePromptSupport"] as? JsonPrimitive) ?: (root["IsVoicePromptSupport"] as? JsonPrimitive)
+            prim?.intOrNull == 1
+        } catch (_: MalformedMessageException) {
+            false
+        }
+    }
+
     private fun parseCodecAbility(data: ByteArray): DmsdpEvent.CodecAbilityReceived {
         val raw = String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200)
         val isSupport = try {
@@ -940,16 +1061,23 @@ class DmsdpSession(
         private const val TYPE_MANAGEMENT = 17
         const val TYPE_VEHICLE_CONTROL = 500
         private const val TYPE_DAY_NIGHT_MODE = 501
+        const val TYPE_BRAND_ICON_DATA = 502
+        const val TYPE_NAV_FOCUS = 503
         private const val TYPE_DRIVING_MODE = 506
+        const val TYPE_SENSOR_DATA = 510
         const val TYPE_META_DATA_ABILITY = 514
         const val META_ABILITY_DEFAULT_MASK = 63
         const val TYPE_MEDIA_METADATA = 515
         const val TYPE_CALL_META_DATA = 516
         const val TYPE_USER_ACTIVE_DISCONNECT = 518
+        const val TYPE_VOICE_PROMPT = 519
         const val TYPE_SCENE_META_DATA = 530
         const val TYPE_MESSAGE_META_DATA = 531
         const val TYPE_FOREGROUND_APP = 533
         const val TYPE_CODEC_ABILITY = 535
+        private val VALID_NAV_FOCUS_VALUES = setOf("HICAR", "HICAR_STOP", "NATIVE", "NATIVE_STOP")
+        private val USER_ACTIVE_DISCONNECT_RESP = """{"isUserDisconnect":1}""".toByteArray(Charsets.UTF_8)
+        private val VOICE_PROMPT_UNSUPPORTED_RESP = """{"isVoicePromptSupport":-1}""".toByteArray(Charsets.UTF_8)
         private val MEDIA_DATA_RESP_OK = """{"MediaDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val CALL_DATA_RESP_OK = """{"CallDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val MESSAGE_DATA_RESP_OK = """{"MessageDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
@@ -965,18 +1093,17 @@ class DmsdpSession(
         private val OBSERVED_NOTIFY_TYPES: Map<Int, String> = mapOf(
             503 to "NAV_FOCUS",
             517 to "NAV_META_DATA",
-            519 to "VOICE_PROMPT",
             537 to "FOREGROUND_APP_CHANGE_DATA",
         )
         private val UNSUPPORTED_OR_DEFERRED_TYPES: Map<Int, Pair<String, String>> = mapOf(
-            502 to ("BRAND_ICON_DATA" to "初始化信息，不单独处理"),
-            507 to ("CAR_STATE" to "低油低电，暂缓"),
+            502 to ("BRAND_ICON_DATA" to "初始化/图标接口已就绪，未配置原厂PNG不伪造"),
+            507 to ("CAR_STATE" to "低油低电，车机未提供数据"),
             508 to ("SERVICE_CHANNEL" to "明确不支持/不做"),
             509 to ("KEYCODE" to "走UIBC通用按键，不走509"),
-            510 to ("SENSOR_DATA" to "传感器上报，暂缓"),
             511 to ("NET_SERVICE" to "共享上网，明确不支持/不做"),
             521 to ("OPERATE_SCREEN" to "息屏亮屏，明确不支持/不做"),
             522 to ("TAKE_PICTURE" to "摄像头拍照，明确不支持/不做(全景已弃)"),
+            523 to ("VIRTUAL_MODEM_RESERVED" to "官方预留通道523(virtualModem)，车机未提供"),
             528 to ("AA_APPS_LIST" to "融合桌面，明确不支持/不做"),
             529 to ("AA_APPS_OP" to "融合桌面，明确不支持/不做"),
             532 to ("SCREEN_CAST_AUTHORIZED" to "融合桌面切前后台，明确不支持/不做"),

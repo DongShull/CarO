@@ -522,20 +522,69 @@ class ControlSessionTest {
     }
 
     @Test
-    fun userActiveDisconnect518EmitsCleanEvent() {
+    fun userActiveDisconnect518RepliesAckAndEmitsCleanEvent() {
         val (session, _) = encryptedSession()
-        val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 518, """{"reason":"user"}""".toByteArray()))
-        val ev = out.only<DmsdpEvent.UserActiveDisconnect>()
-        assertTrue("user" in ev.rawPreview)
+        val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 518, """{"isUserDisconnect":0}""".toByteArray()))
+        val ev = out.filterIsInstance<DmsdpEvent.UserActiveDisconnect>().single()
+        assertTrue("isUserDisconnect" in ev.rawPreview)
+        val reply = DeviceRecords.parseAll(phone.openControlFrame(out.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals(518, reply.type)
+        assertEquals("""{"isUserDisconnect":1}""", reply.data.decodeToString())
     }
 
     @Test
-    fun codecAbility535ParsesIsSupportWithoutSendingBlocking() {
+    fun codecAbility535GatesBlockingByIsSupport() {
         val (session, _) = encryptedSession()
+        // 未收到 isSupport=true 之前禁止发 isBlocking
+        assertTrue(session.sendCodecBlocking(true).isEmpty())
         val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 535, """{"isSupport":true}""".toByteArray()))
         val ev = out.only<DmsdpEvent.CodecAbilityReceived>()
         assertEquals(true, ev.isSupport)
         assertTrue(out.none { it is DmsdpAction.Send })
+        val block = DeviceRecords.parseAll(phone.openControlFrame(session.sendCodecBlocking(true).only<DmsdpAction.Send>().bytes)).single()
+        assertEquals(535, block.type)
+        assertEquals("""{"isBlocking":true}""", block.data.decodeToString())
+    }
+
+    @Test
+    fun voicePrompt519AndBidirectionalOfficialApisEncodeCorrectly() {
+        val (session, _) = encryptedSession()
+
+        // 519 查询：按规范回复不支持本地提示音 -1
+        val out519 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 519, """{"isVoicePromptSupport":1}""".toByteArray()))
+        assertEquals(519, out519.filterIsInstance<DmsdpEvent.ControlDataHandled>().single().type)
+        val reply519 = DeviceRecords.parseAll(phone.openControlFrame(out519.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals(519, reply519.type)
+        assertEquals("""{"isVoicePromptSupport":-1}""", reply519.data.decodeToString())
+
+        // 503 导航策略与焦点
+        val policy503 = DeviceRecords.parseAll(phone.openControlFrame(session.sendNavFocusPolicy(2).only<DmsdpAction.Send>().bytes)).single()
+        assertEquals(503, policy503.type)
+        assertEquals("""{"navFocusPolicy":2}""", policy503.data.decodeToString())
+        val nav503 = DeviceRecords.parseAll(phone.openControlFrame(session.sendNavFocus("NATIVE").only<DmsdpAction.Send>().bytes)).single()
+        assertEquals("""{"navFocus":"NATIVE"}""", nav503.data.decodeToString())
+
+        // 504 车机通话可用态
+        val call504 = DeviceRecords.parseAll(phone.openControlFrame(session.sendCallAvailable(true).only<DmsdpAction.Send>().bytes)).single()
+        assertEquals(504, call504.type)
+        assertEquals("""{"isCallAvailable":true}""", call504.data.decodeToString())
+
+        // 502 原始 PNG 字节
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+        val icon502 = DeviceRecords.parseAll(phone.openControlFrame(session.sendBrandIconPng(png).only<DmsdpAction.Send>().bytes)).single()
+        assertEquals(502, icon502.type)
+        assertContentEquals(png, icon502.data)
+
+        // 510 传感器数据（空字段不发送；有真实数据时按官方结构编码）
+        assertTrue(session.sendSensorData(123456L).isEmpty())
+        val sensor510 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendSensorData(123456L, speedKmh = 60, illuminationLx = 10 to 500).only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(510, sensor510.type)
+        assertEquals(
+            """{"service":"sensorData","subService":"transmission","command":1,"data":{"illumination":[10,500],"speed":60},"timestamp":123456}""",
+            sensor510.data.decodeToString(),
+        )
     }
 
     @Test
@@ -572,7 +621,7 @@ class ControlSessionTest {
         assertEquals("""{"ScenceDataResp":{"RespCode":100000,"Id":7867,"Type":2,"CardClick":false}}""", reply530.data.decodeToString())
 
         // 其余观测通知与明确不支持/暂缓类型：均显式分类且不伪造回复
-        for (t in listOf(502, 503, 508, 509, 510, 511, 517, 519, 521, 522, 528, 529, 532, 537, 555, 556)) {
+        for (t in listOf(502, 503, 508, 509, 510, 511, 517, 519, 521, 522, 523, 528, 529, 532, 537, 555, 556)) {
             val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, t, "{}".toByteArray()))
             assertEquals(t, out.only<DmsdpEvent.ControlDataHandled>().type)
             assertTrue(out.none { it is DmsdpAction.Send }, "type=$t 不应伪造响应")

@@ -97,6 +97,24 @@ class WirelessRunnerBridge(
 
     fun sendDrivingMode(drivingMode: Int): List<SessionOutput> = route(session.sendDrivingMode(drivingMode))
 
+    fun sendBrandIconPng(pngBytes: ByteArray): List<SessionOutput> = route(session.sendBrandIconPng(pngBytes))
+
+    fun sendNavFocusPolicy(policy: Int = 2): List<SessionOutput> = route(session.sendNavFocusPolicy(policy))
+
+    fun sendNavFocus(navFocus: String): List<SessionOutput> = route(session.sendNavFocus(navFocus))
+
+    fun sendCallAvailable(available: Boolean): List<SessionOutput> = route(session.sendCallAvailable(available))
+
+    fun sendSensorData(
+        timestampMs: Long,
+        speedKmh: Int? = null,
+        illuminationLx: Pair<Int, Int>? = null,
+        acc: Triple<Double, Double, Double>? = null,
+        gry: Triple<Double, Double, Double>? = null,
+    ): List<SessionOutput> = route(session.sendSensorData(timestampMs, speedKmh, illuminationLx, acc, gry))
+
+    fun sendCodecBlocking(blocking: Boolean): List<SessionOutput> = route(session.sendCodecBlocking(blocking))
+
     fun sendMetaDataAbilityRequest(
         requestCaller: String,
         abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,

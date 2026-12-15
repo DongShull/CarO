@@ -498,6 +498,50 @@ class ReceiverSession internal constructor(
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendDrivingMode(drivingMode) }, out) }
     }
 
+    fun sendBrandIconPng(pngBytes: ByteArray): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendBrandIconPng(pngBytes) }, out) }
+    }
+
+    fun sendNavFocusPolicy(policy: Int = 2): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendNavFocusPolicy(policy) }, out) }
+    }
+
+    fun sendNavFocus(navFocus: String): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendNavFocus(navFocus) }, out) }
+    }
+
+    fun sendCallAvailable(available: Boolean): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendCallAvailable(available) }, out) }
+    }
+
+    fun sendSensorData(
+        timestampMs: Long,
+        speedKmh: Int? = null,
+        illuminationLx: Pair<Int, Int>? = null,
+        acc: Triple<Double, Double, Double>? = null,
+        gry: Triple<Double, Double, Double>? = null,
+    ): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out ->
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendSensorData(timestampMs, speedKmh, illuminationLx, acc, gry) }, out)
+        }
+    }
+
+    fun sendCodecBlocking(blocking: Boolean): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendCodecBlocking(blocking) }, out) }
+    }
+
     fun sendMetaDataAbilityRequest(
         requestCaller: String,
         abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
