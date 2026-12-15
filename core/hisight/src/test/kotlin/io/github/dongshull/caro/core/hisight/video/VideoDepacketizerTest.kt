@@ -256,11 +256,10 @@ class VideoDepacketizerTest {
     }
 
     @Test
-    fun wrapAt65535IsAGapNotAFailure() {
-        // 协议在 64999 之后回到 0；真碰上 65535 之后回到 0，只当断档，后面的帧照收。
+    fun standardRtpWrapHasNoGap() {
         val (_, got) = run(frame(5, 65534, 3000, count = 2) + frame(1, 0, 6000))
         assertEquals(listOf(65534, 0), got.map { it.first })
-        assertEquals(0L, got[1].gap!!.packetsLost)
+        assertEquals(null, got[1].gap)
     }
 
     @Test

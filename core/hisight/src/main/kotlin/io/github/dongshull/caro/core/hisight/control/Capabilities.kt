@@ -306,6 +306,7 @@ internal class Capabilities(private val config: HiSightConfig) {
     private fun shown(text: String): String = text.filter { it in ' '..'~' }.take(AUDIO_NOTE_MAX)
 
     private fun isAcceptedVersion(text: String): Boolean {
+        if (text.length > 32) return false
         val dot = text.indexOf('.')
         val intPart = if (dot >= 0) text.substring(0, dot) else text
         val fraction = if (dot >= 0) text.substring(dot + 1) else null

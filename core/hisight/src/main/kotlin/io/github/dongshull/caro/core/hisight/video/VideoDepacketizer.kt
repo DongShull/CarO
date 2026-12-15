@@ -19,7 +19,7 @@ import io.github.dongshull.caro.core.hisight.crypto.AesCtr
  * 包的载荷以明文 PES 头开头（起始码 00 00 01、第 6 字节 0x84、带 PTS，和 [deliver] 的检查一致）才算，不靠 marker 推断
  * （marker 包本身可能就在丢掉的那段里）；不是开头的包一律丢掉。接上后交出的第一帧带 [AccessUnit.gapBefore]。
  * 同一 PES 内时间戳变化、连接中 SSRC 变化、包头格式不对仍直接判失败，失败后不能继续使用。
- * 序号在 64999 之后回到 0（不是 65535）。
+ * 兼容 64999 和标准 RTP 65535 两种回绕。
  */
 internal class VideoDepacketizer(sessionKey: ByteArray, private val sink: AccessUnitSink) {
     private val cipher = AesCtr(sessionKey)
@@ -228,7 +228,7 @@ internal class VideoDepacketizer(sessionKey: ByteArray, private val sink: Access
     private fun beginPayload() {
         val payloadLength = packetLength - headerLength
         if (lastSequence >= 0) {
-            val expected = if (lastSequence == LAST_SEQUENCE) 0 else lastSequence + 1
+            val expected = if (lastSequence == 64999 && sequence < 32500) 0 else (lastSequence + 1) and 0xffff
             if (sequence != expected) onSequenceGap(expected)
         }
         if (streamSsrc >= 0 && ssrc != streamSsrc) throw MalformedMessageException("视频 RTP 的 SSRC 在连接中改变")
@@ -347,7 +347,7 @@ internal class VideoDepacketizer(sessionKey: ByteArray, private val sink: Access
         /** 本机资源限制（不是协议字段）：未完成的 PES 最多 10MiB。 */
         const val MAX_PES = MAX_PACKET
         private const val PAYLOAD_TYPE = 96
-        private const val LAST_SEQUENCE = 64999
+        private const val LAST_SEQUENCE = 65535
         private const val SEQUENCE_COUNT = LAST_SEQUENCE + 1
         private const val INITIAL_BUFFER = 256 * 1024
 

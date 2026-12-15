@@ -414,7 +414,7 @@ internal class IncomingFileTransfer(
         private val KNOWN_COMMANDS = setOf("1", "2", "7", "8", "9")
 
         /** 本机限制（不是协议规定）：控制消息长度、单个文件名、清单文件数、总长度。 */
-        const val MAX_CONTROL_BYTES = 5_242_879L
+        const val MAX_CONTROL_BYTES = 512L * 1024 // 最多 20 个文件，限制外层及嵌套清单的解析开销
         const val MAX_NAME_BYTES = 255L
         const val MAX_FILES = 20
         const val MAX_TOTAL_BYTES = 10L * 1024 * 1024 * 1024

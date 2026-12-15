@@ -530,7 +530,7 @@ class VideoDecoder @JvmOverloads constructor(
             return if (scan.isParameterSetsOnly) false else drop(null)
         }
         if (codec == null && !configuring) {
-            val sps = params.sps
+            val sps = params.sps?.takeIf { it.width in 1..8192 && it.height in 1..8192 && it.width.toLong() * it.height <= 16_777_216L }
             if (sps == null || !params.isComplete) {
                 Log.w(TAG, "关键帧之前没收到完整的 SPS/PPS，继续等")
                 return drop(null)
@@ -1200,7 +1200,7 @@ class VideoDecoder @JvmOverloads constructor(
         val oldCodec: MediaCodec?
         lock.withLock {
             if (closed || codec !== expected) return
-            val sps = params.sps
+            val sps = params.sps?.takeIf { it.width in 1..8192 && it.height in 1..8192 && it.width.toLong() * it.height <= 16_777_216L }
             if (sps == null || length > maxInputSize || !cache.historyComplete) {
                 oldCodec = teardownLocked(ResyncReason.INPUT_TOO_LARGE, asyncRelease = false)
             } else {

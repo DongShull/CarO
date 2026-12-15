@@ -94,7 +94,10 @@ class AdbClient(
      */
     fun shell(command: String): String {
         val out = java.io.ByteArrayOutputStream()
-        streamShell(command) { out.write(it) }
+        streamShell(command) {
+            if (it.size > 4 * 1024 * 1024 - out.size()) throw IOException("ADB shell 输出过大")
+            out.write(it)
+        }
         return String(out.toByteArray(), Charsets.UTF_8)
     }
 
@@ -131,6 +134,7 @@ class AdbClient(
         val head = readFully(AdbMessage.HEADER)
         val h = AdbMessage.parseHeader(head)
         val payload = if (h.length == 0) ByteArray(0) else readFully(h.length)
+        if (AdbMessage.checksum(payload) != h.checksum) throw MalformedMessageException("ADB checksum 不匹配")
         return AdbMessage(h.command, h.arg0, h.arg1, payload)
     }
 

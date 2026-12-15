@@ -7,7 +7,7 @@ package io.github.dongshull.caro.core.common.codec
  * - 有效数据在 [array] 的 `[start, end)`。拆帧器可以直接在 [array] 上读（算校验、解变长整数时免拷贝），
  *   但 [append] 可能换成更大的数组或把数据搬到开头，之后要重新取 [array] 和 [start]。
  * - 下标参数（[byteAt]、[copy] 等）都相对于 [start]，即第 0 个是最早收到、还没取走的字节。
- * - 空间不够时先把剩余数据搬到开头，还不够就按两倍扩容；不会自动缩小。取空时读写位置回到开头。
+ * - 空间不够时先把剩余数据搬到开头，还不够就按两倍扩容；取空后释放大缓冲。取空时读写位置回到开头。
  *
  * 不是线程安全的：同一实例只能在一个线程里用。
  */
@@ -15,7 +15,7 @@ class ReceiveBuffer(initialCapacity: Int = DEFAULT_CAPACITY) {
     private var buf: ByteArray
 
     init {
-        require(initialCapacity > 0) { "初始容量必须为正: $initialCapacity" }
+        require(initialCapacity in 1..MAX_CAPACITY) { "初始容量必须为正: $initialCapacity" }
         buf = ByteArray(initialCapacity)
     }
 
@@ -87,18 +87,19 @@ class ReceiveBuffer(initialCapacity: Int = DEFAULT_CAPACITY) {
     fun clear() {
         start = 0
         end = 0
+        if (buf.size > 1024 * 1024) buf = ByteArray(DEFAULT_CAPACITY)
     }
 
     private fun makeRoom(length: Int) {
         val live = size
         val needed = live + length
-        check(needed >= 0) { "接收缓冲超过上限" }
+        if (needed !in 0..MAX_CAPACITY) throw io.github.dongshull.caro.core.common.MalformedMessageException("接收缓冲超过上限")
         if (needed <= buf.size) {
             System.arraycopy(buf, start, buf, 0, live)
         } else {
             var cap = buf.size
             while (cap < needed) cap = if (cap > Int.MAX_VALUE / 2) needed else cap * 2
-            val grown = ByteArray(cap)
+            val grown = ByteArray(cap.coerceAtMost(MAX_CAPACITY))
             System.arraycopy(buf, start, grown, 0, live)
             buf = grown
         }
@@ -113,6 +114,7 @@ class ReceiveBuffer(initialCapacity: Int = DEFAULT_CAPACITY) {
     }
 
     companion object {
+        private const val MAX_CAPACITY = 16 * 1024 * 1024
         /** 默认初始容量（字节）。 */
         const val DEFAULT_CAPACITY = 256
     }
