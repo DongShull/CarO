@@ -446,6 +446,7 @@ class ConnectionController(context: Context) {
                 mediaKeyInput = MediaKeyPreferences(app).anyEnabled,
                 audio = audio,
                 mic = mic,
+                traceHiCar = { Log.i("CarO-HiCarCaps", it) },
                 isDataTypePlugged = { io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(it) },
             )
         } catch (e: IllegalArgumentException) {

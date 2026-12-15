@@ -54,6 +54,7 @@ class DmsdpConfig(
     /** 认证时手机报的 HiCar 版本（没有为 null）：扬声器按手机记的传输方式时连版本一起比对，手机升级后重新试。 */
     val phoneVersion: String? = null,
     /** 每项 HiCar DATA TYPE 的插拔开关（true=已插通放行，false=已拔出阻断，不向手机发送/回复）。 */
+    val traceHiCar: (String) -> Unit = {},
     val isDataTypePlugged: (Int) -> Boolean = { true },
 ) {
     val bluetoothMac: String = bluetoothMac.uppercase()

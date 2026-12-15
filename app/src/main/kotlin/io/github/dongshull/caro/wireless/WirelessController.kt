@@ -784,6 +784,7 @@ class WirelessController(
                 timeouts = WirelessNetworkPlan.timeouts(carHotspot = useCarHotspot),
                 audio = audio,
                 mic = mic,
+                traceHiCar = { Log.i("CarO-HiCarCaps", it) },
                 isDataTypePlugged = { io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(it) },
             )
         } catch (e: IllegalArgumentException) {

@@ -334,7 +334,7 @@ class DmsdpSession(
      * -1 = 不支持，0 = 行车，1 = 停车（P 档）。控制连接尚未加密或会话已结束时返回空列表。
      */
     /**
-     * 向 HiCar 手机发送 514 元数据能力请求（控制通道 module 1，type 514，`{"RequestAAData":<bitmask>,"RequestCaller":"<fullModel>"}`）。
+     * 兼容探针，以下字段和位定义未经官方示例或实车确认。向 HiCar 手机发送 514 元数据能力请求（控制通道 module 1，type 514，`{"RequestAAData":<bitmask>,"RequestCaller":"<fullModel>"}`）。
      * 位定义：Bit1(1)=MEDIA, Bit2(2)=CALL, Bit3(4)=NAVIGATION, Bit4(8)=CALENDAR, Bit5(16)=WEATHER, Bit6(32)=INTELLIGENT。
      */
     fun sendMetaDataAbilityRequest(
@@ -887,6 +887,7 @@ class DmsdpSession(
 
     private fun sendRecord(module: Long, type: Int, data: ByteArray, out: Outputs) {
         if (module == PhoneStateMessages.MODULE_CONTROL && !config.isDataTypePlugged(type)) return
+        if (type == TYPE_META_DATA_ABILITY) config.traceHiCar("514 TX 未核实字段 payload=${data.decodeToString()}")
         val record = DeviceRecords.encode(module, type, data)
         out.send(DmsdpChannel.CONTROL, sealControlFrame(record))
     }
@@ -901,7 +902,8 @@ class DmsdpSession(
     }
 
     private fun parseMetaDataAbility(data: ByteArray): DmsdpEvent.MetaDataAbilityReceived {
-        val raw = String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200)
+        val raw = data.decodeToString()
+        config.traceHiCar("514 RX 未核实字段 payload=$raw")
         val abilities = try {
             val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "514元数据能力")
             val nested = (root["ResponseAAData"] as? JsonObject) ?: (root["responseAAData"] as? JsonObject) ?: root

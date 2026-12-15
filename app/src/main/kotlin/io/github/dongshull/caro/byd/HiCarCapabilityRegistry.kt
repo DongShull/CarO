@@ -637,7 +637,7 @@ internal object HiCarCapabilityRegistry {
         update(
             type = 514,
             state = Availability.AVAILABLE,
-            evidence = "RECV 514 payload=$rawPreview -> $abilities",
+            evidence = "RECV 514（字段映射待实车核实）payload=$rawPreview -> $abilities",
             missingSignal = "无缺失（手机已响应 514）",
             impact = "已按手机开放项准备接收元数据",
             stepAck = "RECV ResponseAAData=$abilities",
