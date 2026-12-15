@@ -82,7 +82,8 @@ class KotlinAccessoryAuthenticator(
 
     init {
         identity = trustStore.findLocalIdentity(serviceId, selfId)
-            ?: LocalIdentity(serviceId, selfId, random.draw(Ed25519Keys.KEY_LENGTH))
+            ?.let { ownedIdentity(it.privateKey) }
+            ?: ownedIdentity(random.draw(Ed25519Keys.KEY_LENGTH))
         initialPeer = trustStore.findPeer(serviceId, peerId)
         peerTrusted = initialPeer != null
     }
@@ -299,7 +300,7 @@ class KotlinAccessoryAuthenticator(
             throw HcFailure(HcError.SAVE_LTPK_FAILED)
         }
         try {
-            trustStore.commitPairing(identity, peer)
+            trustStore.commitPairing(ownedIdentity(identity.privateKey), peer)
         } catch (e: Exception) {
             throw HcFailure(HcError.SAVE_LTPK_FAILED)
         }
@@ -342,7 +343,15 @@ class KotlinAccessoryAuthenticator(
         }
     }
 
+    private fun ownedIdentity(seed: ByteArray): LocalIdentity = try {
+        LocalIdentity(serviceId, selfId, seed)
+    } finally {
+        seed.fill(0)
+    }
+
     private fun finish() {
+        pin?.fill(0)
+        identity.wipeSeed()
         isFinished = true
         pake?.wipe()
         sts?.wipe()

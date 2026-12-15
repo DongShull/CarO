@@ -56,6 +56,8 @@ class LocalIdentity(val serviceId: ServiceId, authId: ByteArray, privateKey: Byt
 
     val privateKey: ByteArray get() = seed.copyOf()
 
+    internal fun wipeSeed() = seed.fill(0)
+
     internal fun sign(message: ByteArray): ByteArray = Ed25519Keys.sign(seed, derivedPublicKey, message)
 
     internal fun matches(serviceId: ServiceId, authId: ByteArray): Boolean =

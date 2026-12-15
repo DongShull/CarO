@@ -139,7 +139,9 @@ internal object Modp {
     fun isValidPublicValue(value: ByteArray, length: Int): Boolean {
         if (value.size > length) return false
         val v = BigInteger(1, value)
-        return v > BigInteger.ONE && v < prime(length).subtract(BigInteger.ONE)
+        val p = prime(length)
+        return v > BigInteger.ONE && v < p.subtract(BigInteger.ONE) &&
+            v.modPow(p.shiftRight(1), p) == BigInteger.ONE
     }
 
     private fun toFixedLength(value: BigInteger, length: Int): ByteArray {
