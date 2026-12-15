@@ -696,7 +696,10 @@ class UsbSocketRunner(
 
     private fun write(action: SessionAction.Write) {
         val resource = synchronized(lock) { resources[action.id] } as? Resource.Tcp ?: return
-        stack.writeTcp(resource.tuple, action.bytes, 0, action.bytes.size, now())
+        val accepted = stack.writeTcp(resource.tuple, action.bytes, 0, action.bytes.size, now())
+        if (accepted == action.bytes.size) {
+            action.onWritten?.let { callback -> runCatching(callback).onFailure { options.log("写完成回调失败：$it") } }
+        }
     }
 
     private fun openUdp(action: SessionAction.OpenUdp) {

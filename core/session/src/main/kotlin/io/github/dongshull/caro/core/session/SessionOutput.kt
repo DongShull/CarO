@@ -80,7 +80,12 @@ sealed class SessionAction : SessionOutput {
     }
 
     /** 把 [bytes] 原样写到连接 [id]（已是完整的线上字节，不要修改数组）。写失败调 [SessionLogic.onIoError]。 */
-    class Write(override val id: Int, val bytes: ByteArray) : SessionAction() {
+    class Write(
+        override val id: Int,
+        val bytes: ByteArray,
+        /** Local transport accepted the whole frame. This is not a phone ACK. */
+        val onWritten: (() -> Unit)? = null,
+    ) : SessionAction() {
         override fun toString() = "Write($id, ${bytes.size} 字节)"
     }
 

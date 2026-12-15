@@ -743,42 +743,51 @@ class ConnectionController(context: Context) {
                     val dayNight = if (plug501) runCatching { current.session.sendDayNightMode(dark) }.getOrElse { emptyList() } else emptyList()
                     val nav503 = if (plug503) runCatching { current.session.sendNavFocusPolicy(2) }.getOrElse { emptyList() } else emptyList()
                     val meta514 = if (plug514) runCatching { current.session.sendMetaDataAbilityRequest(callerModel) }.getOrElse { emptyList() } else emptyList()
-                    val sent501 = dayNight.isNotEmpty()
-                    val sent503 = nav503.isNotEmpty()
-                    val sent514 = meta514.isNotEmpty()
-                    Log.i(TAG, "[${current.id}] ${if (sent501) "SEND" else "BLOCKED(未生成报文)"} module=1 type=501 sysUiNightMode=$sysNight Palette.dark=$dark -> payload={\"dayNightMode\":\"$mode501\"}")
-                    Log.i(TAG, "[${current.id}] ${if (sent503) "SEND" else "BLOCKED(未生成报文)"} module=1 type=503 payload={\"navFocusPolicy\":2}")
-                    Log.i(TAG, "[${current.id}] ${if (sent514) "SEND" else "BLOCKED(未生成报文)"} module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"$callerModel\"}")
+                    val sent501 = dayNight.any { it is SessionAction.Write }
+                    val sent503 = nav503.any { it is SessionAction.Write }
+                    val sent514 = meta514.any { it is SessionAction.Write }
+                    Log.i(TAG, "[${current.id}] ${if (sent501) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=501 sysUiNightMode=$sysNight Palette.dark=$dark -> payload={\"dayNightMode\":\"$mode501\"}")
+                    Log.i(TAG, "[${current.id}] ${if (sent503) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=503 payload={\"navFocusPolicy\":2}")
+                    Log.i(TAG, "[${current.id}] ${if (sent514) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"$callerModel\"}")
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                         501,
-                        if (sent501) io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE else io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
-                        if (sent501) "sysUiNight=$sysNight Palette.dark=$dark -> SEND dayNightMode=$mode501" else "未接通或未生成报文：未发 dayNightMode=$mode501",
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+                        if (sent501) "sysUiNight=$sysNight Palette.dark=$dark -> QUEUED dayNightMode=$mode501" else "未接通或未生成报文：未发 dayNightMode=$mode501",
                         missingSignal = "等待实际发送结果",
                         stepRaw = "sysUiNightMode=$sysNight, Palette.dark=$dark",
                         stepTranslated = "dayNightMode=$mode501",
-                        stepSend = if (sent501) "已提交发送 {\"dayNightMode\":\"$mode501\"}" else "已阻断（未接通或未生成报文，未发送）",
+                        stepSend = if (sent501) "等待写入 {\"dayNightMode\":\"$mode501\"}" else "已阻断（未接通或未生成报文，未发送）",
                         stepAck = if (sent501) "单向通知（官方无 ACK）" else "未发送（未生成报文）",
                     )
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                         503,
-                        if (sent503) io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE else io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
-                        if (sent503) "SEND navFocusPolicy=2（连接协商完成）" else "未接通或未生成报文：未发 navFocusPolicy=2",
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+                        if (sent503) "QUEUED navFocusPolicy=2（连接协商完成）" else "未接通或未生成报文：未发 navFocusPolicy=2",
                         missingSignal = "等待手机导航通知",
                         stepRaw = "连接就绪触发导航策略协商",
                         stepTranslated = "navFocusPolicy=2(仅与投屏导航互斥)",
-                        stepSend = if (sent503) "已提交发送 {\"navFocusPolicy\":2}" else "已阻断（未接通或未生成报文，未发送）",
+                        stepSend = if (sent503) "等待写入 {\"navFocusPolicy\":2}" else "已阻断（未接通或未生成报文，未发送）",
                         stepAck = if (sent503) "等待手机推送 HICAR/HICAR_STOP" else "未发送（未生成报文）",
                     )
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                         514,
                         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
-                        if (sent514) "SEND RequestAAData=63（等待手机响应）" else "未接通或未生成报文：未发 RequestAAData=63",
+                        if (sent514) "QUEUED RequestAAData=63（等待手机响应）" else "未接通或未生成报文：未发 RequestAAData=63",
                         stepRaw = "fullModel=$callerModel, bitmask=63",
                         stepTranslated = "RequestAAData=63(音频/通话/导航/日历/天气/情景全请)",
-                        stepSend = if (sent514) "已提交发送 {\"RequestAAData\":63,\"RequestCaller\":\"$callerModel\"}" else "已阻断（未接通或未生成报文，未发送）",
+                        stepSend = if (sent514) "等待写入 {\"RequestAAData\":63,\"RequestCaller\":\"$callerModel\"}" else "已阻断（未接通或未生成报文，未发送）",
                         stepAck = if (sent514) "等待手机 ResponseAAData..." else "未发送（未生成报文）",
                     )
-                    dayNight + nav503 + meta514
+                    fun track(type: Int, outputs: List<SessionOutput>) = outputs.map { output ->
+                        if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
+                            post {
+                                if (attempt === current && !current.finished && !current.tearingDown) {
+                                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(type)
+                                }
+                            }
+                        }
+                    }
+                    track(501, dayNight) + track(503, nav503) + track(514, meta514)
                 }
             }
             is SessionEvent.BrandIconRequested -> {

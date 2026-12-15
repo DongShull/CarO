@@ -633,6 +633,19 @@ internal object HiCarCapabilityRegistry {
     }
 
     /** 根据 514 ResponseAAData 实时刷新 515/516/517/530 的手机开放状态。 */
+    fun markWritten(type: Int) {
+        synchronized(lock) {
+            val entry = map[type] ?: return
+            if (!entry.plugged || !entry.stepSend.startsWith("等待写入")) return
+            map[type] = entry.copy(
+                stepSend = entry.stepSend.replaceFirst("等待写入", "已写入本地传输层"),
+                state = if (type == 514) entry.state else Availability.AVAILABLE,
+            )
+            _entries.value = map.values.toList()
+        }
+        Log.i(TAG, "type=$type 已写入本地传输层（手机响应另记）")
+    }
+
     fun applyMetaDataAbilities(abilities: Map<String, Boolean>, rawPreview: String) {
         update(
             type = 514,

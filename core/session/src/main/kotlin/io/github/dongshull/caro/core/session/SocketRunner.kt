@@ -167,7 +167,7 @@ class SocketRunner(
     }
 
     private sealed class WriteItem {
-        class Bytes(val data: ByteArray) : WriteItem()
+        class Bytes(val data: ByteArray, val onWritten: (() -> Unit)?) : WriteItem()
         object End : WriteItem()
     }
 
@@ -205,7 +205,7 @@ class SocketRunner(
         private val writeQueue = ArrayBlockingQueue<WriteItem>(writeQueueCapacityFor(channel))
         private val writerStarted = AtomicBoolean(false)
 
-        fun enqueueWrite(bytes: ByteArray): Boolean {
+        fun enqueueWrite(action: SessionAction.Write): Boolean {
             if (closed.get()) return true
             if (writerStarted.compareAndSet(false, true)) {
                 val writer = newThread(channel, id) { writeLoop() }
@@ -216,7 +216,7 @@ class SocketRunner(
                 }
                 if (keep) writer.start() else return true
             }
-            return writeQueue.offer(WriteItem.Bytes(bytes))
+            return writeQueue.offer(WriteItem.Bytes(action.bytes, action.onWritten))
         }
 
         override fun close() {
@@ -255,13 +255,13 @@ class SocketRunner(
                         val next = writeQueue.peek() as? WriteItem.Bytes
                         var payload = first
                         var payloadLen = first.size
-                        if (next != null && first.size + next.data.size <= WRITE_COALESCE_BYTES) {
+                        if (item.onWritten == null && next != null && next.onWritten == null && first.size + next.data.size <= WRITE_COALESCE_BYTES) {
                             val buf = coalesceBuf ?: ByteArray(WRITE_COALESCE_BYTES).also { coalesceBuf = it }
                             System.arraycopy(first, 0, buf, 0, first.size)
                             var filled = first.size
                             while (true) {
                                 val peeked = writeQueue.peek() as? WriteItem.Bytes ?: break
-                                if (filled + peeked.data.size > WRITE_COALESCE_BYTES) break
+                                if (peeked.onWritten != null || filled + peeked.data.size > WRITE_COALESCE_BYTES) break
                                 writeQueue.poll()
                                 System.arraycopy(peeked.data, 0, buf, filled, peeked.data.size)
                                 filled += peeked.data.size
@@ -271,6 +271,7 @@ class SocketRunner(
                         }
                         try {
                             out.write(payload, 0, payloadLen)
+                            item.onWritten?.let { callback -> runCatching(callback).onFailure { options.log("写完成回调失败：$it") } }
                         } catch (e: IOException) {
                             if (!closed.get()) {
                                 post(Input.Failed(id, "写 $payloadLen 字节失败：${describe(e)}"), channel)
@@ -583,7 +584,7 @@ class SocketRunner(
 
     private fun write(action: SessionAction.Write) {
         val connection = lookup(action.id) as? ConnectionResource ?: return
-        if (!connection.enqueueWrite(action.bytes)) {
+        if (!connection.enqueueWrite(action)) {
             connection.forceClose()
             val message = "写 ${action.bytes.size} 字节失败：发送队列已满"
             immediate.add { session.onIoError(action.id, message, now()) }
