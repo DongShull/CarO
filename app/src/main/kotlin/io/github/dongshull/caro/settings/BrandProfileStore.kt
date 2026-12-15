@@ -51,7 +51,7 @@ object BrandProfileStore {
     private const val TAG = "CarO-502"
 
     /** 工程建议尺寸阶梯（方形 RGBA PNG）：优先 256/192，若超 48KB 逐步降档确保不超限。 */
-    private val IMPORT_SIZE_LADDER = intArrayOf(256, 192, 160, 128, 96, 64)
+    private val IMPORT_SIZE_LADDER = intArrayOf(256, 192)
     private const val DEFAULT_ICON_SIZE = 192
 
     private val PNG_MAGIC = byteArrayOf(
@@ -130,11 +130,18 @@ object BrandProfileStore {
 
     /** 纯函数：校验 PNG 8 字节文件头魔数与协议帧硬上限。 */
     fun isValidPng(bytes: ByteArray): Boolean {
-        if (bytes.size < PNG_MAGIC.size || bytes.size > HARD_ICON_MAX_BYTES) return false
+        if (bytes.size < PNG_MAGIC.size || bytes.size > TARGET_ICON_MAX_BYTES) return false
         for (i in PNG_MAGIC.indices) {
             if (bytes[i] != PNG_MAGIC[i]) return false
         }
         return true
+    }
+
+    private fun isUsableIcon(bytes: ByteArray): Boolean {
+        if (!isValidPng(bytes) || bytes.size < 24) return false
+        val header = java.nio.ByteBuffer.wrap(bytes, 16, 8)
+        val width = header.int
+        return width in IMPORT_SIZE_LADDER && header.int == width
     }
 
     /** 纯函数：两层优先级解析车机身份（图标与品牌文字共用同一 user/default 层级）。 */
@@ -178,7 +185,7 @@ object BrandProfileStore {
         val file = userIconFile(app)
         if (file.isFile) {
             val bytes = runCatching { file.readBytes() }.getOrNull()
-            if (bytes != null && isValidPng(bytes)) {
+            if (bytes != null && isUsableIcon(bytes)) {
                 val (w, h) = readPngDimensions(bytes)
                 return ResolvedIcon(bytes, w, h, SOURCE_USER)
             }
@@ -230,7 +237,7 @@ object BrandProfileStore {
                 var chosenBytes: ByteArray? = null
                 var chosenDim = 0
                 for (dim in IMPORT_SIZE_LADDER) {
-                    val targetDim = minOf(dim, side).coerceAtLeast(64)
+                    val targetDim = dim
                     val outBitmap = Bitmap.createBitmap(targetDim, targetDim, Bitmap.Config.ARGB_8888)
                     val pngBytes = try {
                         val canvas = Canvas(outBitmap)
@@ -247,13 +254,8 @@ object BrandProfileStore {
                         chosenDim = targetDim
                         break
                     }
-                    // 兜底保留最小合法帧内版本，以防极端噪点图 64x64 仍略超 48KB 但 ≤ 65,508B
-                    if (dim == IMPORT_SIZE_LADDER.last() && isValidPng(pngBytes)) {
-                        chosenBytes = pngBytes
-                        chosenDim = targetDim
-                    }
                 }
-                val finalBytes = chosenBytes ?: error("压缩后仍超出协议帧上限(${HARD_ICON_MAX_BYTES}B)，请更换简洁图标")
+                val finalBytes = chosenBytes ?: error("192/256 方形 PNG 仍超出 48KB 工程限制，请更换简洁图标")
                 val targetFile = userIconFile(app)
                 val tmpFile = File(app.filesDir, "$USER_ICON_FILE_NAME.tmp")
                 tmpFile.writeBytes(finalBytes)
@@ -304,7 +306,7 @@ object BrandProfileStore {
         val rawBrand = sp.getString(KEY_CUSTOM_BRAND, null)
         val validBrand = rawBrand?.let { (validateBrandName(it) as? BrandNameValidation.Valid)?.cleaned }
         val file = userIconFile(app)
-        val userBytes = if (file.isFile) runCatching { file.readBytes() }.getOrNull()?.takeIf { isValidPng(it) } else null
+        val userBytes = if (file.isFile) runCatching { file.readBytes() }.getOrNull()?.takeIf { isUsableIcon(it) } else null
         val (w, h, size) = if (userBytes != null) {
             val (pw, ph) = readPngDimensions(userBytes)
             Triple(pw, ph, userBytes.size)
