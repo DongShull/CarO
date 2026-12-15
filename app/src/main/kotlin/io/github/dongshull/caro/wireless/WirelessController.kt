@@ -1367,7 +1367,7 @@ class WirelessController(
         val kind: Kind,
         config: WirelessReceiverConfig,
         adapter: BluetoothAdapter,
-        host: HostIdentity,
+        val host: HostIdentity,
         beaconOptions: ReconnectBeacon.Options?,
         /** 这次等待是这台手机的经典蓝牙连上才开始的（地址），其他为 null。 */
         val bluetoothTrigger: String?,
