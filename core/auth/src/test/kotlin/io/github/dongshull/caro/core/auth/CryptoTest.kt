@@ -139,7 +139,8 @@ class CryptoTest {
         assertFalse(Modp.isValidPublicValue(byteArrayOf(1), 384))
         assertFalse(Modp.isValidPublicValue(ByteArray(384).also { it[383] = 1 }, 384))
         assertTrue(Modp.isValidPublicValue(byteArrayOf(2), 384))
-        assertTrue(Modp.isValidPublicValue(fixed(p.subtract(BigInteger.valueOf(2))), 384))
+        // p ≡ 7 mod 8: 2 belongs to the subgroup, -2 does not.
+        assertFalse(Modp.isValidPublicValue(fixed(p.subtract(BigInteger.valueOf(2))), 384))
         assertFalse(Modp.isValidPublicValue(fixed(p.subtract(BigInteger.ONE)), 384))
         assertFalse(Modp.isValidPublicValue(fixed(p), 384))
         assertFalse(Modp.isValidPublicValue(ByteArray(385).also { it[384] = 2 }, 384))
