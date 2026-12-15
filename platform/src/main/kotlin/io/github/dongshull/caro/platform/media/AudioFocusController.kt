@@ -50,19 +50,46 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
     private val tick = Runnable { step { policy.onTick(now()) } }
 
     /** 手机要这个用途的焦点；[gain] 是它要的类型（null 按用途的默认）。 */
-    fun phoneRequested(usage: AudioUsage, gain: AudioFocusPolicy.Gain? = null) = post { policy.phoneRequested(usage, now(), gain) }
+    fun phoneRequested(usage: AudioUsage, gain: AudioFocusPolicy.Gain? = null) = post {
+        val before = policy.stateSummary(usage)
+        val cmds = policy.phoneRequested(usage, now(), gain)
+        listener.onLog("音频焦点：手机请求 ${usage.label}(gain=${gain?.label ?: "默认"}) | 前=$before -> 后=${policy.stateSummary(usage)} cmds=$cmds")
+        cmds
+    }
 
-    fun phoneAbandoned(usage: AudioUsage, transientOnly: Boolean = false) =
-        post { policy.phoneAbandoned(usage, now(), transientOnly) }
+    fun phoneAbandoned(usage: AudioUsage, transientOnly: Boolean = false) = post {
+        val before = policy.stateSummary(usage)
+        val cmds = policy.phoneAbandoned(usage, now(), transientOnly)
+        listener.onLog("音频焦点：手机放弃 ${usage.label}(transientOnly=$transientOnly) | 前=$before -> 后=${policy.stateSummary(usage)} cmds=$cmds")
+        cmds
+    }
 
-    fun phoneAbandonedAll() = post { policy.phoneAbandonedAll(now()) }
+    fun phoneAbandonedAll() = post {
+        val cmds = policy.phoneAbandonedAll(now())
+        listener.onLog("音频焦点：手机放弃全部焦点 | 媒体=${policy.stateSummary(AudioUsage.MEDIA)} cmds=$cmds")
+        cmds
+    }
 
-    fun soundStarted(usage: AudioUsage) = post { policy.soundStarted(usage, now()) }
+    fun soundStarted(usage: AudioUsage) = post {
+        val before = policy.stateSummary(usage)
+        val cmds = policy.soundStarted(usage, now())
+        listener.onLog("音频焦点：${usage.label}开始出声 | 前=$before -> 后=${policy.stateSummary(usage)} cmds=$cmds")
+        cmds
+    }
 
-    fun soundStopped(usage: AudioUsage) = post { policy.soundStopped(usage, now()) }
+    fun soundStopped(usage: AudioUsage) = post {
+        val before = policy.stateSummary(usage)
+        val cmds = policy.soundStopped(usage, now())
+        listener.onLog("音频焦点：${usage.label}停止出声 | 前=$before -> 后=${policy.stateSummary(usage)} cmds=$cmds")
+        cmds
+    }
 
     /** 一次数据会话被手机拆掉：放掉焦点（通话中钉住的通话焦点除外，手机重新出声时会再要）。 */
-    fun dataSessionEnded() = post { policy.dataSessionEnded() }
+    fun dataSessionEnded() = post {
+        val cmds = policy.dataSessionEnded()
+        listener.onLog("音频焦点：音频数据会话结束复位 | 媒体=${policy.stateSummary(AudioUsage.MEDIA)} cmds=$cmds")
+        cmds
+    }
 
     /** 手机报通话状态（来电、通话中、挂断）。 */
     fun callStateChanged(phase: AudioFocusPolicy.CallPhase) = post { policy.callStateChanged(phase, now()) }
@@ -183,8 +210,18 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
         AudioManager.OnAudioFocusChangeListener { change ->
             handler.post {
                 val mapped = changeOf(change)
-                listener.onLog("音频焦点：系统通知${usage.label} ${describe(change)}")
-                if (mapped != null) step { policy.focusChanged(usage, mapped, now()) }
+                val before = policy.stateSummary(usage)
+                if (mapped != null) {
+                    step {
+                        val cmds = policy.focusChanged(usage, mapped, now())
+                        listener.onLog(
+                            "音频焦点：系统通知${usage.label} ${describe(change)}(raw=$change) | 前=$before -> 后=${policy.stateSummary(usage)} cmds=$cmds",
+                        )
+                        cmds
+                    }
+                } else {
+                    listener.onLog("音频焦点：系统通知${usage.label} ${describe(change)}(raw=$change，未映射) | $before")
+                }
             }
         }
     }

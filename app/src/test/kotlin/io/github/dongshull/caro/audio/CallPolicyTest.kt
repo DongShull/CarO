@@ -40,4 +40,10 @@ class CallPolicyTest {
         assertEquals(0L, callGraceRemaining(10000, 12000))
         assertTrue(callGraceRemaining(21000, 12000) > 0)
     }
+
+    @Test fun restoreAudioModeNeverRetainsCommunicationMode() {
+        assertEquals(android.media.AudioManager.MODE_NORMAL, AudioOutput.sanitizeRestoreAudioMode(android.media.AudioManager.MODE_IN_COMMUNICATION))
+        assertEquals(android.media.AudioManager.MODE_NORMAL, AudioOutput.sanitizeRestoreAudioMode(android.media.AudioManager.MODE_NORMAL))
+        assertEquals(android.media.AudioManager.MODE_RINGTONE, AudioOutput.sanitizeRestoreAudioMode(android.media.AudioManager.MODE_RINGTONE))
+    }
 }

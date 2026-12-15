@@ -471,4 +471,45 @@ class AudioFocusPolicyTest {
             policy.assistantStateChanged(false, 5_000, separate = false),
         )
     }
+
+    @Test
+    fun phoneRequestRecoversFromStuckTransientLossAndDelayedMute() {
+        // 车机系统发了 LOSS_TRANSIENT 但丢掉后续 GAIN 回调时，手机再次请求媒体焦点必须重新申请并恢复音量。
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(media, 0), 0)
+        assertEquals(
+            listOf(Command.Volume(media, Level.MUTED), Command.NotifyPhone(PhoneChange.LOST_TRANSIENT)),
+            policy.focusChanged(media, Change.LOSS_TRANSIENT, 100),
+        )
+        assertEquals(listOf(Command.Request(media, Gain.GAIN)), policy.phoneRequested(media, 5_000, Gain.GAIN))
+        assertEquals(
+            listOf(Command.Volume(media, Level.NORMAL), Command.NotifyPhone(PhoneChange.GAINED)),
+            policy.requestResult(media, Result.GRANTED, 5_000),
+        )
+
+        // DELAYED 态同样允许手机再次请求时主动重申焦点。
+        val delayed = AudioFocusPolicy(systemDucks = true)
+        delayed.phoneRequested(media, 0, Gain.GAIN)
+        delayed.requestResult(media, Result.DELAYED, 0)
+        assertEquals(listOf(Command.Request(media, Gain.GAIN)), delayed.phoneRequested(media, 4_000, Gain.GAIN))
+        assertEquals(
+            listOf(Command.Volume(media, Level.NORMAL), Command.NotifyPhone(PhoneChange.GAINED)),
+            delayed.requestResult(media, Result.GRANTED, 4_000),
+        )
+    }
+
+    @Test
+    fun phoneRequestRecoversFromDuckedState() {
+        val policy = AudioFocusPolicy(systemDucks = false)
+        policy.granted(policy.phoneRequested(media, 0, Gain.GAIN), 0)
+        assertEquals(
+            listOf(Command.Volume(media, Level.DUCKED), Command.NotifyPhone(PhoneChange.DUCK)),
+            policy.focusChanged(media, Change.LOSS_TRANSIENT_CAN_DUCK, 100),
+        )
+        assertEquals(listOf(Command.Request(media, Gain.GAIN)), policy.phoneRequested(media, 3_000, Gain.GAIN))
+        assertEquals(
+            listOf(Command.Volume(media, Level.NORMAL), Command.NotifyPhone(PhoneChange.GAINED)),
+            policy.requestResult(media, Result.GRANTED, 3_000),
+        )
+    }
 }

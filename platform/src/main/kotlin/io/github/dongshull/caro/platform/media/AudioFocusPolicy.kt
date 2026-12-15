@@ -175,7 +175,8 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
 
     /**
      * 手机要这个用途的焦点（它要出声了），[gain] 是它要的类型（null 按用途的默认，见 [gainOf]）。
-     * 没在申请就照它申请；已经拿着、而它要的更强时重新申请升级。
+     * 没在申请、处于暂时失去/等待中/被压低，或已经拿着但手机要更强焦点时，重新向系统申请，
+     * 避免车机音频服务（如比亚迪 StreamFocusControl）丢掉 GAIN 回调后永久卡在静音态。
      */
     fun phoneRequested(usage: AudioUsage, nowMillis: Long, gain: Gain? = null): List<Command> {
         phoneEverSent = true
@@ -185,7 +186,12 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         val wanted = gain ?: gainOf(usage)
         val out = ArrayList<Command>(2)
         val held = slot.gain
-        if (!slot.state.active || (slot.state == State.HELD && held != null && wanted.strength > held.strength)) {
+        val shouldRequest = !slot.state.active ||
+            slot.state == State.LOST_TRANSIENT ||
+            slot.state == State.DELAYED ||
+            (slot.state == State.DUCKED && (held == null || wanted.strength >= held.strength)) ||
+            (slot.state == State.HELD && held != null && wanted.strength > held.strength)
+        if (shouldRequest) {
             request(slot, wanted, nowMillis, out)
         }
         update(nowMillis, out)
@@ -209,6 +215,13 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
      * 只读，不改变状态。
      */
     fun holds(usage: AudioUsage): Boolean = slot(usage).state.active
+
+    /** 诊断日志用：输出该用途当前焦点状态机快照（状态、焦点音量、实际音量、手机诉求、出声计数）。 */
+    fun stateSummary(usage: AudioUsage): String {
+        val s = slot(usage)
+        return "state=${s.state} gain=${s.gain ?: "-"} focusVol=${s.focusLevel.volume} appliedVol=${s.applied.volume} " +
+            "phoneWants=${s.phoneWants} sounding=${s.sounding} call=$callPhase"
+    }
 
     /** 手机放弃全部焦点。 */
     fun phoneAbandonedAll(nowMillis: Long): List<Command> {

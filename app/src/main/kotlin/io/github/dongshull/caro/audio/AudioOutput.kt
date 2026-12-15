@@ -153,6 +153,7 @@ internal class AudioOutput(
 
     init {
         HiCarCapabilityRegistry.addPlugListener(plugListener)
+        synchronized(lock) { ensureNormalModeForMediaIfStale("音频会话初始化") }
     }
 
     /** 504 插头在通话中途被拔出时立即归零，防止残留 MODE_IN_COMMUNICATION 与媒体静音锁死。 */
@@ -247,7 +248,7 @@ internal class AudioOutput(
         return if (age in 0..FAR_END_HOLD_MS) peak else 0
     }
 
-    /** 返回当前音频模式、扬声器路由与通话/语音状态摘要，用于全链路回声诊断日志。 */
+    /** 返回当前音频模式、扬声器路由、系统媒体/通话音量与通话/语音状态摘要，用于全链路无声与回声诊断日志。 */
     fun audioRouteSummary(): String {
         val manager = audioManager
         val mode = runCatching { manager?.mode }.getOrNull()
@@ -259,7 +260,15 @@ internal class AudioOutput(
                 "speakerphone=${manager?.isSpeakerphoneOn}"
             }
         }.getOrNull()
-        return "audioMode=$mode route=$speaker callPhase=$callPhase voice=$voiceAssistantActive mic=$micSessionActive farEndPeak=${activeFarEndPeak()}"
+        val musicVol = runCatching {
+            manager?.let { "${it.getStreamVolume(AudioManager.STREAM_MUSIC)}/${it.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}" }
+        }.getOrNull()
+        val callVol = runCatching {
+            manager?.let { "${it.getStreamVolume(AudioManager.STREAM_VOICE_CALL)}/${it.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)}" }
+        }.getOrNull()
+        val mediaTrackVol = volumes[AudioUsage.MEDIA] ?: 1f
+        return "audioMode=$mode route=$speaker musicVol=$musicVol callVol=$callVol mediaTrackVol=$mediaTrackVol " +
+            "callPhase=$callPhase voice=$voiceAssistantActive mic=$micSessionActive farEndPeak=${activeFarEndPeak()}"
     }
 
     /** MicInput 在麦克风会话开始/结束时回调，提前进入或退出 MODE_IN_COMMUNICATION，保证 HAL AEC 参考建立在录音之前（且不反调 restartMic 造成双开）。 */
@@ -333,11 +342,39 @@ internal class AudioOutput(
     private fun shouldUseCommunicationMode(): Boolean =
         callPhase.isActiveCall || callTimeoutScheduled || voiceAssistantActive || micSessionActive
 
+    /**
+     * 兜底清理残留的 MODE_IN_COMMUNICATION（如上次异常退出、原车语音或蓝牙残留）：
+     * 在非通话/非语音/非麦克风场景启动媒体播放时若系统仍卡在 mode=3，高通/比亚迪车机会静音或错路由 STREAM_MUSIC。
+     * 由 [lock] 串行化调用。
+     */
+    private fun ensureNormalModeForMediaIfStale(reason: String) {
+        if (shouldUseCommunicationMode()) return
+        val manager = audioManager ?: return
+        val current = runCatching { manager.mode }.getOrNull() ?: return
+        if (current != AudioManager.MODE_IN_COMMUNICATION) return
+        Log.w(TAG, "[$attemptId] 检测到残留通话音频模式 MODE_IN_COMMUNICATION($current)（原因=$reason），主动切回 MODE_NORMAL | ${audioRouteSummary()}")
+        try {
+            releaseRoute()
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                runCatching { manager.clearCommunicationDevice() }
+            } else {
+                @Suppress("DEPRECATION")
+                runCatching { manager.isSpeakerphoneOn = false }
+            }
+            manager.mode = AudioManager.MODE_NORMAL
+            previousAudioMode = null
+            val actual = runCatching { manager.mode }.getOrNull()
+            Log.i(TAG, "[$attemptId] 残留通话音频模式恢复结果：$current → $actual（原因=$reason）| ${audioRouteSummary()}")
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "[$attemptId] 恢复残留通话音频模式失败（原因=$reason）：${e.message}")
+        }
+    }
+
     private fun refreshCommunicationMode(reason: String, notifyMicRestart: Boolean = true) {
         updateCommunicationMode(shouldUseCommunicationMode(), reason, notifyMicRestart)
     }
 
-    // 由播放器锁串行化。仅恢复本会话实际切换过的系统模式。
+    // 由播放器锁串行化。仅恢复本会话实际切换过的系统模式，且绝不把 MODE_IN_COMMUNICATION 当成恢复目标。
     private fun updateCommunicationMode(active: Boolean, reason: String = "", notifyMicRestart: Boolean = true) {
         val manager = audioManager ?: return
         val reasonSuffix = if (reason.isNotEmpty()) "（原因=$reason）" else ""
@@ -347,7 +384,10 @@ internal class AudioOutput(
             Log.w(TAG, "[$attemptId] 检测到系统将音频模式改离通话模式（当前 $current），重新拉回 MODE_IN_COMMUNICATION$reasonSuffix")
         }
         val restore = previousAudioMode
-        if (!active && restore == null) return
+        if (!active && restore == null) {
+            ensureNormalModeForMediaIfStale(reason.ifEmpty { "退出通话模式复核" })
+            return
+        }
         try {
             val current = manager.mode
 
@@ -357,8 +397,8 @@ internal class AudioOutput(
                 Log.i(TAG, "[$attemptId] 退出通话音频模式时当前已非 MODE_IN_COMMUNICATION（current=$current）$reasonSuffix")
                 return
             }
-            val requested = if (active) AudioManager.MODE_IN_COMMUNICATION else checkNotNull(restore)
-            if (active && previousAudioMode == null) previousAudioMode = current
+            val requested = if (active) AudioManager.MODE_IN_COMMUNICATION else sanitizeRestoreAudioMode(checkNotNull(restore))
+            if (active && previousAudioMode == null) previousAudioMode = sanitizeRestoreAudioMode(current)
             if (!active) releaseRoute()
             if (current != requested) manager.mode = requested
             val actual = manager.mode
@@ -692,7 +732,10 @@ internal class AudioOutput(
                 AudioCodec.AAC -> target.queueAac(packet.data, packet.offset, packet.length)
             }
             stream.packets++
-            if (stream.packets % STATS_EVERY == 0L) {
+            if (stream.packets == 1L) {
+                statsLine = "[$attemptId] ${stream.label()}首包已送进播放器（codec=${packet.codec.label} len=${packet.length}B " +
+                    "appliedVol=${volumes[stream.usage] ?: 1f}）| ${audioRouteSummary()}"
+            } else if (stream.packets % STATS_EVERY == 0L) {
                 val underruns = target.trackUnderruns?.let { "，音轨欠载 $it 次" } ?: ""
                 val dup = if (supersededPackets > 0) "，控制连接重复丢 $supersededPackets 包" else ""
                 val speed = if (target.catchUpRate > 1.0) "，快放 ${"%.2f".format(target.catchUpRate)}x" else ""
@@ -751,10 +794,19 @@ internal class AudioOutput(
 
     private inner class FocusListener : AudioFocusController.Listener {
         override fun onVolume(usage: AudioUsage, volume: Float) {
-            synchronized(lock) {
+            val (prev, affected, summary) = synchronized(lock) {
+                val old = volumes[usage] ?: 1f
                 volumes[usage] = volume
-                for (stream in streams.values) if (stream.usage == usage) stream.player.setVolume(volume)
+                var count = 0
+                for (stream in streams.values) {
+                    if (stream.usage == usage) {
+                        stream.player.setVolume(volume)
+                        count++
+                    }
+                }
+                Triple(old, count, audioRouteSummary())
             }
+            Log.i(TAG, "[$attemptId] 应用音轨音量：${usage.label} $prev → $volume（生效播放器=$affected）| $summary")
         }
 
         override fun onPhoneChange(change: AudioFocusPolicy.PhoneChange) {
@@ -900,6 +952,7 @@ internal class AudioOutput(
             return unsupported(info, e.message ?: "格式不支持")
         }
         val usage = usageOf(route)
+        if (usage == AudioUsage.MEDIA) ensureNormalModeForMediaIfStale("新建媒体播放器")
         val stream = Stream(laneKey.copy(route = route), usage)
         val cushioned = wireless && usage == AudioUsage.NAVIGATION
         val effectiveTuning = when {
@@ -958,6 +1011,10 @@ internal class AudioOutput(
 
     companion object {
         private const val TAG = "CarO-Audio"
+
+        /** 退出通话模式时的目标模式校正：绝不把残留的 MODE_IN_COMMUNICATION(3) 当作恢复目标。 */
+        internal fun sanitizeRestoreAudioMode(mode: Int): Int =
+            if (mode == AudioManager.MODE_IN_COMMUNICATION) AudioManager.MODE_NORMAL else mode
         private const val HANGUP_TAIL_MS = 2_000L
         private const val CALL_AUDIO_TIMEOUT_MS = 10_000L
         private const val ACTIVE_CALL_SILENCE_RELEASE_MS = 15_000L
