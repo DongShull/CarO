@@ -25,7 +25,7 @@ public final class BydGearProbeMain {
 
     @SuppressLint("PrivateApi")
     public static void main(String[] args) {
-        if (android.os.Process.myUid() != 2000) return;
+        if ((android.os.Process.myUid() != 2000 && android.os.Process.myUid() != 0)) return;
         String stage = "init";
         try {
             stage = "Looper.prepare";
