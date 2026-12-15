@@ -20,4 +20,22 @@ internal object BydDeviceProbe {
             } ?: Log.w(TAG, "BluetoothRemoteProvider 根 URI 返回空游标，路径或权限未确认")
         }.onFailure { Log.w(TAG, "BluetoothRemoteProvider 根 URI 查询失败 ${it.javaClass.name}，不修改配对记录") }
     }
+
+    fun listeners(app: Context) {
+        listOf("PANORAMA_COMMON", "BODYWORK_COMMON", "PANORAMA_GET").forEach {
+            Log.i(TAG, "BYDAUTO_$it granted=${app.checkSelfPermission("android.permission.BYDAUTO_$it") == 0}")
+        }
+        listOf("panorama.BYDAutoPanoramaDevice", "bodywork.BYDAutoBodyworkDevice").forEach { name ->
+            runCatching {
+                val type = Class.forName("android.hardware.bydauto.$name", false, app.classLoader)
+                val methods = type.methods.filter { it.declaringClass != Any::class.java }
+                val listeners = methods.filter { it.name.startsWith("register") && it.name.contains("Listener") }
+                Log.i(TAG, "$name register*Listener 数量=${listeners.size}，只枚举")
+                listeners.forEach { Log.i(TAG, it.toString()) }
+                if (name.startsWith("panorama.")) methods.map { it.name }.distinct().chunked(12).forEach {
+                    Log.i(TAG, "AVM 方法=$it")
+                }
+            }.onFailure { Log.w(TAG, "$name 枚举失败 ${it.javaClass.name}: ${it.message}") }
+        }
+    }
 }
