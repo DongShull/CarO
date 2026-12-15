@@ -9,6 +9,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class BluetoothAddressProbeTest {
+    @Test fun embeddedBoundaries() {
+        assertEquals(real, BluetoothAddressParsers.embeddedAddress("text=[$real]"))
+        for (c in "aF9:") {
+            assertNull(BluetoothAddressParsers.embeddedAddress("$c$real"))
+            assertNull(BluetoothAddressParsers.embeddedAddress("$real$c"))
+        }
+    }
     /** 全局 OUI 真地址（bit0=0 单播, bit1=0 全局唯一）。 */
     private val real = "8C:11:22:33:44:55"
     private val secondGlobal = "00:11:22:33:44:66"

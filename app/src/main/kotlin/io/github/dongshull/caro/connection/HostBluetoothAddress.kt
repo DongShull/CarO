@@ -253,26 +253,35 @@ internal object HostBluetoothAddress {
 
 /** 只接受明确属于本机的字段，避免误把已配对手机的地址当成本机地址。 */
 internal object BluetoothAddressParsers {
-    private val configAddress = Regex("""^Address\s*=\s*(\S+)\s*$""", RegexOption.IGNORE_CASE)
-    private val dumpAddress = Regex("""^Address\s*:\s*(\S+)\s*$""", RegexOption.IGNORE_CASE)
+    private fun pattern(name: String, value: String) = lazy {
+        try {
+            Regex(value, RegexOption.IGNORE_CASE)
+        } catch (e: RuntimeException) {
+            Log.w("CarO-BT", "蓝牙解析规则 $name 编译失败：${e.cause ?: e}")
+            null
+        }
+    }
 
-    private val macToken = Regex(
-        """(?<![0-9a-f:])(?:[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{12})(?![0-9a-f:])""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val hciField = Regex("""BD Address:\s*(\S+)""", RegexOption.IGNORE_CASE)
+    private val configAddress by pattern("configAddress", """^Address\s*=\s*(\S+)\s*$""")
+    private val dumpAddress by pattern("dumpAddress", """^Address\s*:\s*(\S+)\s*$""")
+
+    private val macToken by pattern("macToken", """(?:[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{12})""")
+    private val hciField by pattern("hciField", """BD Address:\s*(\S+)""")
 
     fun embeddedAddress(text: String): String? {
-        val matches = macToken.findAll(text).mapNotNull { BluetoothAddressPolicy.canonical(it.value) }.distinct().toList()
+        fun boundary(index: Int) = text.getOrNull(index)?.lowercaseChar()?.let { it !in "0123456789abcdef:" } ?: true
+        val matches = (macToken ?: return null).findAll(text).filter {
+            boundary(it.range.first - 1) && boundary(it.range.last + 1)
+        }.mapNotNull { BluetoothAddressPolicy.canonical(it.value) }.distinct().toList()
         return matches.singleOrNull()
     }
 
     fun commandAddress(text: String): String? {
         val line = text.trim()
-        return BluetoothAddressPolicy.canonical(line) ?: dumpAddress.matchEntire(line)?.groupValues?.get(1)
+        return BluetoothAddressPolicy.canonical(line) ?: dumpAddress?.matchEntire(line)?.groupValues?.get(1)
     }
 
-    fun hciAddress(text: String): String? = hciField.find(text)?.groupValues?.get(1)
+    fun hciAddress(text: String): String? = hciField?.find(text)?.groupValues?.get(1)
 
     fun helperAddress(text: String): String? {
         val prefix = "${DeviceAdbReadMain.HEADER}|BT|"
@@ -284,7 +293,7 @@ internal object BluetoothAddressParsers {
         var adapter = false
         for (line in config.lineSequence().map(String::trim)) {
             if (line.startsWith('[')) adapter = line.equals("[Adapter]", ignoreCase = true)
-            if (adapter) configAddress.matchEntire(line)?.let { return it.groupValues[1] }
+            if (adapter) configAddress?.matchEntire(line)?.let { return it.groupValues[1] }
         }
         return null
     }
@@ -295,6 +304,6 @@ internal object BluetoothAddressParsers {
             .drop(1)
             .dropWhile(String::isBlank)
             .takeWhile(String::isNotBlank)
-        return status.firstNotNullOfOrNull { dumpAddress.matchEntire(it)?.groupValues?.get(1) }
+        return status.firstNotNullOfOrNull { dumpAddress?.matchEntire(it)?.groupValues?.get(1) }
     }
 }
