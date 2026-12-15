@@ -236,7 +236,7 @@ internal class HostHotspotProvisioner(private val app: Context) {
             val manager = app.getSystemService(ConnectivityManager::class.java)
                 ?: return@readRouteBounded unsupported(2, "ConnectivityManager 共享接口")
             val values = manager.javaClass.getMethod("getTetheredIfaces").invoke(manager) as? Array<*>
-            val apIfaces = values.orEmpty().filterIsInstance<String>().filter(::looksLikeAp)
+            val apIfaces = values.orEmpty().filterIsInstance<String>().filter { looksLikeAp(it) || it == "wlan0" }
             val ap = apIfaces.isNotEmpty()
             HotspotReading(
                 route = 2,
@@ -244,7 +244,7 @@ internal class HostHotspotProvisioner(private val app: Context) {
                 status = if (ap) HotspotReadStatus.FOUND else HotspotReadStatus.EMPTY,
                 active = true.takeIf { ap },
                 interfaceName = apIfaces.firstOrNull(),
-                detail = "共享接口状态旁证",
+                detail = "系统已列为共享接口（含动态 wlan0）",
             )
         })
 
