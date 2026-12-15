@@ -26,7 +26,8 @@ class CongestionBitrateController(
 
     private var lastChangeAtMs: Long = Long.MIN_VALUE / 2
     private var healthySinceMs: Long = -1L
-    private var consecutiveZeroInput: Int = 0
+    private var startedAt: Long? = null
+    private var jitterWindows = 0
     private var reducedByPanorama: Boolean = false
 
     /** 一次评估的结果。 */
@@ -55,12 +56,9 @@ class CongestionBitrateController(
         panoramaActive: Boolean,
         nowMillis: Long,
     ): Decision {
-        if (inputFps < 1.0f) consecutiveZeroInput++ else consecutiveZeroInput = 0
-        // 非全景场景下仅单个 1 秒窗口 0 帧可能是静态画面停顿；连续 2 个窗口无输入或存在积压/高抖动才判拥塞。
-        val sustainedZeroInput = consecutiveZeroInput >= 2
-        val severeStall = sustainedZeroInput || waitingForInput >= 4 || maxArrivalJitterMs >= 150.0f
-        val panoramaPressure = panoramaActive && (inputFps < 12.0f || waitingForInput >= 2 || maxArrivalJitterMs >= 80.0f)
-        val congested = severeStall || panoramaPressure
+        val start = startedAt ?: nowMillis.also { startedAt = it }
+        jitterWindows = if (nowMillis - start >= 2000 && maxArrivalJitterMs >= 150f) jitterWindows + 1 else 0
+        val congested = waitingForInput >= 4 || jitterWindows >= 2
 
         if (congested) {
             healthySinceMs = -1L
@@ -79,12 +77,12 @@ class CongestionBitrateController(
             return Decision(
                 targetBitrateBps = next,
                 restored = false,
-                reason = "$cause（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps，待送 $waitingForInput，最大抖动 ${"%.0f".format(java.util.Locale.ROOT, maxArrivalJitterMs)} ms），温和降码率至 ${next / 1000} kbps（分辨率不变）",
+                reason = "$cause（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps，待送 $waitingForInput，连续高抖动 ${jitterWindows} 窗，最大抖动 ${"%.0f".format(java.util.Locale.ROOT, maxArrivalJitterMs)} ms），温和降码率至 ${next / 1000} kbps（分辨率不变）",
             )
         }
 
         // 未拥塞：如果之前降过码率，且全景已退出、输入帧率健康无积压，尽快恢复满码率。
-        if (currentBitrateBps < fullBitrateBps && !panoramaActive && inputFps >= 5.0f && waitingForInput == 0) {
+        if (currentBitrateBps < fullBitrateBps && !panoramaActive && (inputFps >= 5f || inputFps < 1f) && maxArrivalJitterMs < 150f && waitingForInput == 0) {
             if (healthySinceMs < 0L) {
                 healthySinceMs = nowMillis
             }
@@ -112,7 +110,8 @@ class CongestionBitrateController(
         currentBitrateBps = fullBitrateBps
         lastChangeAtMs = Long.MIN_VALUE / 2
         healthySinceMs = -1L
-        consecutiveZeroInput = 0
+        startedAt = null
+        jitterWindows = 0
         reducedByPanorama = false
     }
 
