@@ -28,7 +28,8 @@ object LaneRouteStickiness {
      */
     fun route(currentRoute: AudioRoute, packetRoute: AudioRoute, usage: Int, ageMillis: Long): AudioRoute = when {
         packetRoute == AudioRoute.CALL -> AudioRoute.CALL
-        usage == 0 -> currentRoute
+        usage == 0 && (currentRoute == AudioRoute.CALL || ageMillis < SETTLE_MILLIS) -> currentRoute
+        usage == 0 -> packetRoute
         packetRoute == currentRoute -> currentRoute
         ageMillis < SETTLE_MILLIS -> currentRoute
         else -> packetRoute

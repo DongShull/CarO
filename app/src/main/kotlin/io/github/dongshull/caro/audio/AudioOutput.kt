@@ -126,7 +126,9 @@ internal class AudioOutput(
 
     /** 手机当前通话状态；挂断后关掉通话/铃声播放器并忽略延迟残留包，防止车机持续被当成通话中静音。 */
     private var callPhase = PhoneCallPhase.IDLE
+    @Volatile
     private var voiceAssistantActive = false
+    @Volatile
     private var micSessionActive = false
     private var lastCallAudioAt = Long.MIN_VALUE / 2
     private var lastHangupAt = Long.MIN_VALUE / 2
@@ -136,6 +138,8 @@ internal class AudioOutput(
     private var inferredCallUntil = 0L
     private var callTimeoutScheduled = false
     private var staleActiveCheckScheduled = false
+    private var voiceTimeoutScheduled = false
+    private var voiceAssistantActivatedAt = 0L
     private var previousAudioMode: Int? = null
     private var restoreRoute: (() -> Unit)? = null
     /** 通话/语音下行最近 PCM 峰值与时间戳（无锁读取，供 MicCapture 做下行感知回声抑制）。 */
@@ -223,6 +227,49 @@ internal class AudioOutput(
         }
     }
 
+    /** 兜底防 505 语音状态丢结束包导致永久卡在 MODE_IN_COMMUNICATION。 */
+    private val voiceAssistantTimeout = object : Runnable {
+        override fun run() {
+            val reset = synchronized(lock) {
+                if (!voiceTimeoutScheduled || closed) {
+                    voiceTimeoutScheduled = false
+                    return
+                }
+                if (!voiceAssistantActive) {
+                    voiceTimeoutScheduled = false
+                    return
+                }
+                if (micSessionActive) {
+                    callHandler.postDelayed(this, VOICE_ASSISTANT_RECHECK_MS)
+                    return
+                }
+                val elapsed = SystemClock.elapsedRealtime() - voiceAssistantActivatedAt
+                if (elapsed < VOICE_ASSISTANT_TIMEOUT_MS) {
+                    callHandler.postDelayed(this, VOICE_ASSISTANT_TIMEOUT_MS - elapsed)
+                    return
+                }
+                voiceTimeoutScheduled = false
+                voiceAssistantActive = false
+                Log.w(TAG, "[$attemptId] 505 语音助手已持续 ${elapsed}ms 未收到结束包(voiceState=0)且麦克风已停，自动复位退出通话模式")
+                refreshCommunicationMode("505语音超时兜底恢复")
+                true
+            }
+            if (reset) focusController()?.assistantStateChanged(false, false)
+        }
+    }
+
+    private fun scheduleVoiceAssistantTimeout() {
+        voiceAssistantActivatedAt = SystemClock.elapsedRealtime()
+        if (voiceTimeoutScheduled) callHandler.removeCallbacks(voiceAssistantTimeout)
+        voiceTimeoutScheduled = true
+        callHandler.postDelayed(voiceAssistantTimeout, VOICE_ASSISTANT_TIMEOUT_MS)
+    }
+
+    private fun cancelVoiceAssistantTimeout() {
+        voiceTimeoutScheduled = false
+        callHandler.removeCallbacks(voiceAssistantTimeout)
+    }
+
     private fun scheduleStaleActiveCheck() {
         if (staleActiveCheckScheduled) return
         staleActiveCheckScheduled = true
@@ -292,11 +339,11 @@ internal class AudioOutput(
                     it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                 }
                 check(speaker != null && manager.setCommunicationDevice(speaker)) { "扬声器不可用或请求被拒" }
-                restoreRoute = { manager.clearCommunicationDevice() }
+                if (restoreRoute == null) restoreRoute = { manager.clearCommunicationDevice() }
             } else {
                 val old = manager.isSpeakerphoneOn
                 manager.isSpeakerphoneOn = true
-                restoreRoute = { manager.isSpeakerphoneOn = old }
+                if (restoreRoute == null) restoreRoute = { manager.isSpeakerphoneOn = old }
                 check(manager.isSpeakerphoneOn) { "扬声器读回关闭" }
             }
             Log.i(TAG, "[$attemptId] 通话扬声器路由请求完成 active=$active")
@@ -443,9 +490,16 @@ internal class AudioOutput(
                 )
                 if (!plugged) return
                 synchronized(lock) {
-                    if (!closed && voiceAssistantActive != event.active) {
-                        voiceAssistantActive = event.active
-                        refreshCommunicationMode(if (event.active) "505语音助手唤醒" else "505语音助手结束")
+                    if (!closed) {
+                        if (event.active) {
+                            scheduleVoiceAssistantTimeout()
+                        } else {
+                            cancelVoiceAssistantTimeout()
+                        }
+                        if (voiceAssistantActive != event.active) {
+                            voiceAssistantActive = event.active
+                            refreshCommunicationMode(if (event.active) "505语音助手唤醒" else "505语音助手结束")
+                        }
                     }
                 }
                 focusController()?.assistantStateChanged(event.active, voiceIsSeparate())
@@ -477,36 +531,44 @@ internal class AudioOutput(
         capture()?.onRawData(stream, data, offset, length)
     }
 
+    private data class DeliverOutcome(
+        val stale: List<Stream>? = null,
+        val statsLine: String? = null,
+        val notifyAssistantSeparate: Boolean = false,
+    )
+
     override fun onAudioPacket(packet: AudioPacket) {
-        val (staleList, statsLine) = deliver(packet)
-        statsLine?.let { Log.i(TAG, it) }
-        if (staleList != null) {
-            for (stale in staleList) stale.finish()
+        val outcome = deliver(packet)
+        outcome.statsLine?.let { Log.i(TAG, it) }
+        outcome.stale?.forEach { it.finish() }
+        if (outcome.notifyAssistantSeparate) {
+            focusController()?.assistantStateChanged(true, separate = true)
         }
     }
 
     /** 在 [lock] 里找到（或建好）这一路、送进播放器；若有被替换/清理的旧播放器或统计日志，返回给调用方在锁外处理。 */
-    private fun deliver(packet: AudioPacket): Pair<List<Stream>?, String?> {
+    private fun deliver(packet: AudioPacket): DeliverOutcome {
         var stale: MutableList<Stream>? = null
         var statsLine: String? = null
+        var notifyAssistantSeparate = false
         synchronized(lock) {
-            if (closed) return null to null
+            if (closed) return DeliverOutcome()
             if (!packet.playable) {
                 muted++
                 if (muted == 1L) Log.w(TAG, "[$attemptId] 载荷不像声音（多半还有一层没解开），静音不放；看分帧识别的日志和抓包")
-                return null to null
+                return DeliverOutcome()
             }
             val now = SystemClock.elapsedRealtime()
-            // 挂断后的残留通话包短时拦截。没有通话状态上报的 VoIP 可以直接从通话包启动。
+            // 挂断后的残留通话/铃声包短时拦截；未挂断时来电铃声若略早于 504 到达应放行播放。
             if (callPhase == PhoneCallPhase.IDLE &&
-                (packet.route == AudioRoute.RINGTONE ||
-                    (packet.route == AudioRoute.CALL && now - lastHangupAt < HANGUP_TAIL_MS))
+                (packet.route == AudioRoute.RINGTONE || packet.route == AudioRoute.CALL) &&
+                now - lastHangupAt < HANGUP_TAIL_MS
             ) {
                 droppedCallPackets++
                 if (droppedCallPackets == 1L) {
                     Log.i(TAG, "[$attemptId] 挂断后${packet.route.label}那一路还在送数据，不再播放")
                 }
-                return null to null
+                return DeliverOutcome()
             }
             val info = packet.stream
             val control = info.dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID)
@@ -531,7 +593,7 @@ internal class AudioOutput(
                             if (dup.isEmpty()) "（累计在统计里）" else "（关掉控制连接的 ${dup.size} 个播放器）",
                     )
                 }
-                return stale to null
+                return DeliverOutcome(stale = stale)
             }
             val expectedEncoding = encodingOf(packet.codec)
             val laneKey = StreamKey(info.dataSessionId, packet.lane)
@@ -546,7 +608,11 @@ internal class AudioOutput(
                 (stale ?: ArrayList<Stream>(1).also { stale = it }).add(stream)
                 stream = null
             }
-            stream = stream ?: streamFor(packet, expectedEncoding, route) ?: return stale to null
+            val createdNew = stream == null
+            stream = stream ?: streamFor(packet, expectedEncoding, route) ?: return DeliverOutcome(stale = stale)
+            if (createdNew && stream.usage == AudioUsage.ASSISTANT && voiceAssistantActive) {
+                notifyAssistantSeparate = true
+            }
             promoteFastStream(stream)
             val target = stream.player
             when (packet.codec) {
@@ -567,7 +633,7 @@ internal class AudioOutput(
                     recordHealthSummary(target, videoActive)
                 }
             }
-            return stale to statsLine
+            return DeliverOutcome(stale = stale, statsLine = statsLine, notifyAssistantSeparate = notifyAssistantSeparate)
         }
     }
 
@@ -581,6 +647,7 @@ internal class AudioOutput(
             callPhase = PhoneCallPhase.IDLE
             clearInferredCall()
             cancelStaleActiveCheck()
+            cancelVoiceAssistantTimeout()
             updateCommunicationMode(false, "连接关闭", notifyMicRestart = false)
             fastStream0 = null
             fastStream1 = null
@@ -764,22 +831,16 @@ internal class AudioOutput(
         val cushioned = wireless && usage == AudioUsage.NAVIGATION
         val effectiveTuning = when {
             usage == AudioUsage.CALL -> if (wireless) WIRELESS_CALL_TUNING else CALL_TUNING
+            usage == AudioUsage.ASSISTANT -> assistantTuning(tuning)
             usage == AudioUsage.MEDIA -> mediaTuningFor(videoActive)
             cushioned -> tuning.withCushion(WIRELESS_CUSHION_MILLIS, WIRELESS_EXTRA_HEADROOM_MILLIS)
             else -> tuning
         }
-        val peakCallback: ((Int) -> Unit)? = if (usage == AudioUsage.CALL || usage == AudioUsage.ASSISTANT) {
-            { blockPeak ->
-                if (blockPeak > 0) {
-                    val now = SystemClock.elapsedRealtime()
-                    val prevAge = now - farEndPeakAtMs
-                    val prev = if (prevAge in 0..FAR_END_HOLD_MS) farEndPeakValue else 0
-                    farEndPeakValue = maxOf(blockPeak, (prev * 3) / 4)
-                    farEndPeakAtMs = now
-                }
-            }
-        } else {
-            null
+        val peakCallback: ((Int) -> Unit)? = when (usage) {
+            AudioUsage.CALL, AudioUsage.ASSISTANT -> { blockPeak -> recordFarEndPeak(blockPeak) }
+            // 未分轨的语音助手播报混在 MEDIA 路里，仅在语音/麦克风活跃时采样下行峰值，确保回声抑制参考不为 0。
+            AudioUsage.MEDIA -> { blockPeak -> if (voiceAssistantActive || micSessionActive) recordFarEndPeak(blockPeak) }
+            else -> null
         }
         stream.player = AudioPlayer(format, stream, effectiveTuning, usage, effectiveTuning.gainFor(usage), onPcmPeak = peakCallback)
         volumes[usage]?.let { stream.player.setVolume(it) }
@@ -790,6 +851,15 @@ internal class AudioOutput(
                 "（按载荷判断是 ${packet.codec.label}，声明的是 ${info.codec.label}）；${stream.player.tuning} | ${audioRouteSummary()}",
         )
         return stream
+    }
+
+    private fun recordFarEndPeak(blockPeak: Int) {
+        if (blockPeak <= 0) return
+        val now = SystemClock.elapsedRealtime()
+        val prevAge = now - farEndPeakAtMs
+        val prev = if (prevAge in 0..FAR_END_HOLD_MS) farEndPeakValue else 0
+        farEndPeakValue = maxOf(blockPeak, (prev * 3) / 4)
+        farEndPeakAtMs = now
     }
 
     private fun unsupported(stream: AudioStreamInfo, why: String): Stream? {
@@ -818,8 +888,29 @@ internal class AudioOutput(
         private const val HANGUP_TAIL_MS = 2_000L
         private const val CALL_AUDIO_TIMEOUT_MS = 10_000L
         private const val ACTIVE_CALL_SILENCE_RELEASE_MS = 15_000L
+        private const val VOICE_ASSISTANT_TIMEOUT_MS = 35_000L
+        private const val VOICE_ASSISTANT_RECHECK_MS = 5_000L
         /** 下行回声参考保持窗（ms）：覆盖 AudioTrack 播放延迟（~80ms）与车厢声学混响尾音（~180ms）。 */
         private const val FAR_END_HOLD_MS = 260L
+
+        /** 语音助手走主混音器（lowLatency=false）与 AEC 安全追赶上限，避免低延迟通路绕过 HAL AEC 参考。 */
+        private fun assistantTuning(base: AudioTuning): AudioTuning = AudioTuning(
+            startMillis = base.startMillis,
+            targetMillis = base.targetMillis,
+            maxMillis = base.maxMillis,
+            trimHoldMillis = base.trimHoldMillis,
+            trimSpacingMillis = base.trimSpacingMillis,
+            trimStepMillis = base.trimStepMillis,
+            startWindowMillis = base.startWindowMillis,
+            trackMillis = base.trackMillis,
+            extraDelayMillis = base.extraDelayMillis,
+            catchUpToleranceMillis = maxOf(base.catchUpToleranceMillis, 50),
+            lowLatency = false,
+            mediaStream = base.mediaStream,
+            navigationStream = base.navigationStream,
+            navigationGainDb = base.navigationGainDb,
+            maxCatchUpRate = minOf(base.maxCatchUpRate, 1.04),
+        )
         // 走标准主混音器（lowLatency=false）以确保 Qualcomm Fluence HAL AEC 能采集到稳定下行回声参考，
         // 同时给无线通话留出抗抖裕量与更宽追赶容差，避免 100ms 频繁变调与丢包破坏 AEC 自适应收敛。
         private val CALL_TUNING = AudioTuning(

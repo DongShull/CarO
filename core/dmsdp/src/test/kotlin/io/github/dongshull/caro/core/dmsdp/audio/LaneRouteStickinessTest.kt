@@ -67,4 +67,16 @@ class LaneRouteStickinessTest {
             LaneRouteStickiness.route(AudioRoute.NAVIGATION, AudioRoute.MEDIA, usage = 0, ageMillis = 0),
         )
     }
+
+    @Test
+    fun settledNavigationOrVoiceLaneReleasesBackToMediaOnUsageZero() {
+        assertEquals(
+            AudioRoute.MEDIA,
+            LaneRouteStickiness.route(AudioRoute.NAVIGATION, AudioRoute.MEDIA, usage = 0, ageMillis = 10_000),
+        )
+        assertEquals(
+            AudioRoute.MEDIA,
+            LaneRouteStickiness.route(AudioRoute.VOICE, AudioRoute.MEDIA, usage = 0, ageMillis = 10_000),
+        )
+    }
 }

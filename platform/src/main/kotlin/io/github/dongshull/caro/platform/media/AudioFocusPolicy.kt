@@ -257,6 +257,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
                 slot.state = State.DELAYED
                 setLevel(slot, Level.MUTED, out)
                 if (usage == AudioUsage.MEDIA) tellPhone(PhoneChange.LOST_TRANSIENT, out)
+                expectSelfChanges(slot, slot.gain, -1, nowMillis)
             }
             Result.FAILED -> {
                 slot.state = State.LOST
