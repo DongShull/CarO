@@ -494,4 +494,29 @@ class ControlSessionTest {
             .only<DmsdpEvent.MetaDataAbilityReceived>()
         assertEquals(mapOf("MEDIA" to true, "CALL" to false, "NAVIGATION" to true, "IOT" to false), ev.abilities)
     }
+
+    @Test
+    fun message531AndForegroundApp533ParseAndReplyRespCode100000() {
+        val (session, _) = encryptedSession()
+
+        val msg531 = """{"MessageData":{"Status":0,"Type":2,"Id":1020,"Title":"消息","MainText":"是否允许访问通话数据？"}}""".toByteArray()
+        val out531 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 531, msg531))
+        val ev531 = out531.only<DmsdpEvent.MessageMetaDataReceived>()
+        assertEquals(2, ev531.msgType)
+        assertEquals(0, ev531.status)
+        assertEquals(1020, ev531.id)
+        val reply531 = DeviceRecords.parseAll(phone.openControlFrame(out531.only<DmsdpAction.Send>().bytes)).single()
+        assertEquals(531, reply531.type)
+        assertEquals("""{"MessageDataResp":{"RespCode":100000}}""", reply531.data.decodeToString())
+
+        val app533 = """{"status":1,"appType":"video","appName":"tv.danmaku.bili"}""".toByteArray()
+        val out533 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 533, app533))
+        val ev533 = out533.only<DmsdpEvent.ForegroundAppUpdated>()
+        assertEquals(1, ev533.status)
+        assertEquals("video", ev533.appType)
+        assertEquals("tv.danmaku.bili", ev533.appName)
+        val reply533 = DeviceRecords.parseAll(phone.openControlFrame(out533.only<DmsdpAction.Send>().bytes)).single()
+        assertEquals(533, reply533.type)
+        assertEquals("""{"RespCode":100000}""", reply533.data.decodeToString())
+    }
 }

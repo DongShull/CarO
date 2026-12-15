@@ -271,6 +271,27 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "MetaDataAbilityReceived(abilities=$abilities)"
     }
 
+    /** 手机发来的 531 消息元数据（弹框/低电量/过热/授权提示）。 */
+    class MessageMetaDataReceived(
+        val msgType: Int?,
+        val status: Int?,
+        val id: Int?,
+        val title: String?,
+        val rawPreview: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "MessageMetaDataReceived(type=$msgType, status=$status, id=$id)"
+    }
+
+    /** 手机发来的 533 前台娱乐应用通知（如视频应用前后台切换）。 */
+    class ForegroundAppUpdated(
+        val status: Int?,
+        val appType: String?,
+        val appName: String?,
+        val rawPreview: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName)"
+    }
+
     /** 手机发来的当前媒体播放元数据（module 1 / 4，type 515）：歌名、歌手与播放态（不含敏感设备标识）。 */
     class MediaMetadataUpdated(
         val title: String?,

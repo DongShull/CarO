@@ -615,6 +615,14 @@ class DmsdpSession(
                 audioQuietly(out) { speaker.onPhoneState(record.module, record.type, record.data, out) }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_META_DATA_ABILITY ->
                 out.event(parseMetaDataAbility(record.data))
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MESSAGE_META_DATA -> {
+                sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MESSAGE_META_DATA, MESSAGE_DATA_RESP_OK, out)
+                out.event(parseMessageMetaData(record.data))
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_FOREGROUND_APP -> {
+                sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_FOREGROUND_APP, FOREGROUND_APP_RESP_OK, out)
+                out.event(parseForegroundApp(record.data))
+            }
             (record.module == PhoneStateMessages.MODULE_CONTROL || record.module == PhoneAudioFocus.MODULE_AUDIO) &&
                 record.type == TYPE_MEDIA_METADATA -> {
                 val parsed = parseMediaMetadata(record.data)
@@ -691,6 +699,34 @@ class DmsdpSession(
             emptyMap()
         }
         return DmsdpEvent.MetaDataAbilityReceived(abilities, raw)
+    }
+
+    private fun parseMessageMetaData(data: ByteArray): DmsdpEvent.MessageMetaDataReceived {
+        val raw = String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200)
+        return try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "531消息元数据")
+            val nested = (root["MessageData"] as? JsonObject) ?: (root["messageData"] as? JsonObject) ?: root
+            val msgType = (nested["Type"] as? JsonPrimitive)?.intOrNull ?: (nested["type"] as? JsonPrimitive)?.intOrNull
+            val status = (nested["Status"] as? JsonPrimitive)?.intOrNull ?: (nested["status"] as? JsonPrimitive)?.intOrNull
+            val id = (nested["Id"] as? JsonPrimitive)?.intOrNull ?: (nested["id"] as? JsonPrimitive)?.intOrNull
+            val title = ((nested["Title"] as? JsonPrimitive) ?: (nested["title"] as? JsonPrimitive))?.content?.trim()?.takeIf { it.isNotEmpty() }
+            DmsdpEvent.MessageMetaDataReceived(msgType, status, id, title, raw)
+        } catch (_: MalformedMessageException) {
+            DmsdpEvent.MessageMetaDataReceived(null, null, null, null, raw)
+        }
+    }
+
+    private fun parseForegroundApp(data: ByteArray): DmsdpEvent.ForegroundAppUpdated {
+        val raw = String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200)
+        return try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "533前台娱乐应用")
+            val status = (root["status"] as? JsonPrimitive)?.intOrNull ?: (root["Status"] as? JsonPrimitive)?.intOrNull
+            val appType = ((root["appType"] as? JsonPrimitive) ?: (root["AppType"] as? JsonPrimitive))?.content?.trim()?.takeIf { it.isNotEmpty() }
+            val appName = ((root["appName"] as? JsonPrimitive) ?: (root["AppName"] as? JsonPrimitive))?.content?.trim()?.takeIf { it.isNotEmpty() }
+            DmsdpEvent.ForegroundAppUpdated(status, appType, appName, raw)
+        } catch (_: MalformedMessageException) {
+            DmsdpEvent.ForegroundAppUpdated(null, null, null, raw)
+        }
     }
 
     private data class ParsedMediaMetadata(val event: DmsdpEvent.MediaMetadataUpdated?)
@@ -814,7 +850,11 @@ class DmsdpSession(
         const val TYPE_META_DATA_ABILITY = 514
         const val META_ABILITY_DEFAULT_MASK = 63
         const val TYPE_MEDIA_METADATA = 515
+        const val TYPE_MESSAGE_META_DATA = 531
+        const val TYPE_FOREGROUND_APP = 533
         private val MEDIA_DATA_RESP_OK = """{"MediaDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
+        private val MESSAGE_DATA_RESP_OK = """{"MessageDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
+        private val FOREGROUND_APP_RESP_OK = """{"RespCode":100000}""".toByteArray(Charsets.UTF_8)
 
         /** 1～5 位 ASCII 数字、值在 1～65535 之间的端口。 */
         private fun parsePort(text: String?): Int? {

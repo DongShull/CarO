@@ -301,7 +301,8 @@ object ConnectionReducer {
             )
             is SessionEvent.Diagnostic -> state
             // 回车机桌面由界面层处理（CarHome），媒体歌名与融合桌面数据不改连接状态。
-            SessionEvent.ProjectionPaused, is SessionEvent.MetaDataAbilityReceived, is SessionEvent.MediaMetadataUpdated, is SessionEvent.DeviceData -> state
+            SessionEvent.ProjectionPaused, is SessionEvent.MetaDataAbilityReceived, is SessionEvent.MessageMetaDataReceived,
+            is SessionEvent.ForegroundAppUpdated, is SessionEvent.MediaMetadataUpdated, is SessionEvent.DeviceData -> state
             is SessionEvent.Ended -> stopping(state)
         }
     }

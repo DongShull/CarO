@@ -698,6 +698,12 @@ class ConnectionController(context: Context) {
                 Log.i(TAG, "[${current.id}] HiCar 514 元数据能力响应：abilities=${event.abilities} raw=${event.rawPreview}")
                 io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 514", "abilities=${event.abilities}")
             }
+            is SessionEvent.MessageMetaDataReceived -> {
+                Log.i(TAG, "[${current.id}] HiCar 531 消息元数据(已回100000)：type=${event.msgType} status=${event.status} id=${event.id} raw=${event.rawPreview}")
+            }
+            is SessionEvent.ForegroundAppUpdated -> {
+                Log.i(TAG, "[${current.id}] HiCar 533 前台娱乐应用(已回100000)：status=${event.status} appType=${event.appType} appName=${event.appName}")
+            }
             is SessionEvent.DeviceData -> {
                 if (event.module == 1L && event.type == 506) {
                     current.driving.ack(event.data)

@@ -216,6 +216,25 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "MetaDataAbilityReceived(abilities=$abilities)"
     }
 
+    class MessageMetaDataReceived(
+        val msgType: Int?,
+        val status: Int?,
+        val id: Int?,
+        val title: String?,
+        val rawPreview: String,
+    ) : SessionEvent() {
+        override fun toString() = "MessageMetaDataReceived(type=$msgType, status=$status, id=$id)"
+    }
+
+    class ForegroundAppUpdated(
+        val status: Int?,
+        val appType: String?,
+        val appName: String?,
+        val rawPreview: String,
+    ) : SessionEvent() {
+        override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName)"
+    }
+
     class MediaMetadataUpdated(
         val title: String?,
         val artist: String?,
