@@ -1,13 +1,13 @@
 package io.github.dongshull.caro.platform.media
 
 /**
- * 拥塞 / 全景共存时的**纯码率渐进自适应控制器**（纯 JVM 逻辑，不引用安卓类，方便单测）。
+ * 拥塞时的**纯码率渐进自适应控制器**（纯 JVM 逻辑，不引用安卓类，方便单测）。
  *
  * 严格约束：
  * - **永不改变分辨率与帧率**，只输出新的目标码率（bit/s）；
- * - **默认保持满画质码率**，仅在实测发生断流/高抖动/积压（或在 AVM 全景激活期间出现网络抖动）时，
+ * - **默认保持满画质码率**，仅在实测发生断流/高抖动/积压时，
  *   按阶梯温和降码率（每步降 20%，下限不低于满码率的 40% 且不低于 [MIN_FLOOR_BPS]）；
- * - **拥塞/全景退出且流恢复健康后立刻恢复满码率**，避免持续糊画质。
+ * - **拥塞退出且流恢复健康后立刻恢复满码率**，避免持续糊画质。
  */
 class CongestionBitrateController(
     fullBitrateBps: Int = DEFAULT_FULL_BITRATE_BPS,
@@ -28,7 +28,6 @@ class CongestionBitrateController(
     private var healthySinceMs: Long = -1L
     private var startedAt: Long? = null
     private var jitterWindows = 0
-    private var reducedByPanorama: Boolean = false
 
     /** 一次评估的结果。 */
     data class Decision(
@@ -46,14 +45,12 @@ class CongestionBitrateController(
      * @param inputFps 当前窗口视频输入帧率。
      * @param waitingForInput 解码器缓存里待送帧数（积压指标）。
      * @param maxArrivalJitterMs 本窗口最大到达抖动（ms，未知为 -1）。
-     * @param panoramaActive 车机 360 AVM 全景当前是否激活。
      * @param nowMillis 当前单调时钟毫秒。
      */
     fun onStats(
         inputFps: Float,
         waitingForInput: Int,
         maxArrivalJitterMs: Float,
-        panoramaActive: Boolean,
         nowMillis: Long,
     ): Decision {
         val start = startedAt ?: nowMillis.also { startedAt = it }
@@ -62,7 +59,6 @@ class CongestionBitrateController(
 
         if (congested) {
             healthySinceMs = -1L
-            if (panoramaActive) reducedByPanorama = true
             if (currentBitrateBps <= floorBitrateBps) {
                 return Decision(null)
             }
@@ -73,30 +69,26 @@ class CongestionBitrateController(
             if (next >= currentBitrateBps) return Decision(null)
             currentBitrateBps = next
             lastChangeAtMs = nowMillis
-            val cause = if (panoramaActive) "AVM 全景并发高负载" else "视频链路拥塞/抖动"
             return Decision(
                 targetBitrateBps = next,
                 restored = false,
-                reason = "$cause（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps，待送 $waitingForInput，连续高抖动 ${jitterWindows} 窗，最大抖动 ${"%.0f".format(java.util.Locale.ROOT, maxArrivalJitterMs)} ms），温和降码率至 ${next / 1000} kbps（分辨率不变）",
+                reason = "视频链路拥塞/抖动（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps，待送 $waitingForInput，连续高抖动 ${jitterWindows} 窗，最大抖动 ${"%.0f".format(java.util.Locale.ROOT, maxArrivalJitterMs)} ms），温和降码率至 ${next / 1000} kbps（分辨率不变）",
             )
         }
 
-        // 未拥塞：如果之前降过码率，且全景已退出、输入帧率健康无积压，尽快恢复满码率。
-        if (currentBitrateBps < fullBitrateBps && !panoramaActive && (inputFps >= 5f || inputFps < 1f) && maxArrivalJitterMs < 150f && waitingForInput == 0) {
+        // 未拥塞：如果之前降过码率，且输入帧率健康无积压，尽快恢复满码率。
+        if (currentBitrateBps < fullBitrateBps && (inputFps >= 5f || inputFps < 1f) && maxArrivalJitterMs < 150f && waitingForInput == 0) {
             if (healthySinceMs < 0L) {
                 healthySinceMs = nowMillis
             }
             if (nowMillis - healthySinceMs >= restoreHoldMs) {
-                val fromPanorama = reducedByPanorama
                 currentBitrateBps = fullBitrateBps
                 lastChangeAtMs = nowMillis
                 healthySinceMs = -1L
-                reducedByPanorama = false
-                val prefix = if (fromPanorama) "全景退出且投屏流稳定" else "投屏流恢复稳定"
                 return Decision(
                     targetBitrateBps = fullBitrateBps,
                     restored = true,
-                    reason = "$prefix（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps），立即恢复满码率 ${fullBitrateBps / 1000} kbps",
+                    reason = "投屏流恢复稳定（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps），立即恢复满码率 ${fullBitrateBps / 1000} kbps",
                 )
             }
         } else {
@@ -112,7 +104,6 @@ class CongestionBitrateController(
         healthySinceMs = -1L
         startedAt = null
         jitterWindows = 0
-        reducedByPanorama = false
     }
 
     companion object {

@@ -95,7 +95,7 @@ private fun UnifiedLogCard() {
             title = { Text("比亚迪能力检测") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("本机 ADB", "全景应用", "全景 shell", "蓝牙名单", "仪表投屏", "HUD",
+                    listOf("本机 ADB", "蓝牙名单", "仪表投屏", "HUD",
                         "com.example.amapservice", "com.byd.amapservice", "仪表", "音乐卡片", "高德", "来电浮窗", "开机修复",
                     ).forEach { BydLastResult(it) }
                 }

@@ -14,7 +14,6 @@ import io.github.dongshull.caro.audio.AudioOutput
 import io.github.dongshull.caro.audio.MicInput
 import io.github.dongshull.caro.audio.MicPermission
 import io.github.dongshull.caro.audio.shouldIsolateHiCarHfp
-import io.github.dongshull.caro.byd.BydPanoramaMonitor
 import io.github.dongshull.caro.byd.DrivingReporter
 import io.github.dongshull.caro.connection.stack.UsbSocketRunner
 import io.github.dongshull.caro.core.auth.AuthFailure
@@ -613,8 +612,6 @@ class ConnectionController(context: Context) {
         decoder.prepare(video.width, video.height, video.fps)
     }
 
-    private val panoramaMonitor = BydPanoramaMonitor(app)
-
     private inner class DecoderListener(private val attemptId: Int) : VideoDecoder.Listener {
         override fun onVideoSizeChanged(width: Int, height: Int) {
             post { if (attempt?.id == attemptId) apply(ConnectionSignal.VideoSize(width, height)) }
@@ -624,7 +621,6 @@ class ConnectionController(context: Context) {
             if (stats.totalInput == 0L) return
             val current = inputTarget ?: return
             if (current.id != attemptId || current.tearingDown || current.finished) return
-            val panoActive = panoramaMonitor.isPanoramaActive()
             current.videoActivity.onStats(stats.inputFps)?.let { active ->
                 current.audio.onVideoActive(active)
             }
@@ -632,7 +628,6 @@ class ConnectionController(context: Context) {
                 inputFps = stats.inputFps,
                 waitingForInput = stats.waitingForInput,
                 maxArrivalJitterMs = stats.maxArrivalJitterMs,
-                panoramaActive = panoActive,
                 nowMillis = SystemClock.elapsedRealtime(),
             )
             val targetBitrate = decision.targetBitrateBps ?: return

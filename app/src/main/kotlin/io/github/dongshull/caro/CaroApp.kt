@@ -209,8 +209,7 @@ class CaroApp : Application() {
             MediaKeys.probeLongPress()
             io.github.dongshull.caro.byd.BydDeviceProbe.navigation(this)
             io.github.dongshull.caro.byd.BydDeviceProbe.listeners(this)
-            io.github.dongshull.caro.byd.BydPanoramaMonitor(this).isPanoramaActive()
-        }, "CarO-AVM-Probe").start()
+        }, "CarO-Byd-Probe").start()
         RootLogoStatus.check()
         Log.i(
             TAG,

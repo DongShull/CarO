@@ -55,18 +55,10 @@ internal object BydBootRepairController {
                     Log.i(TAG, "AUTOVOICE 固件清单命中=$actions，只记录广播")
                     actions.forEach { BydBroadcastProbe.register(app, it) }
                 }.onFailure { Log.w(TAG, "AUTOVOICE 清单探测失败 ${it.javaClass.name}") }
-                runCatching {
-                    val apk = app.applicationInfo.sourceDir
-                    require(apk.none { it == '\'' })
-                    val output = client.shell("CLASSPATH='$apk' app_process /system/bin ${BydPanoramaProbeMain::class.java.name}")
-                    val answer = output.lineSequence().firstOrNull { it.startsWith("AVM ") }
-                    BydResults.record(app, "全景 shell", "shell 全景只读探针 ${answer ?: "无有效返回"}")
-                }.onFailure { BydResults.record(app, "全景 shell", "shell 全景探测失败 ${it.javaClass.name}") }
                 RepairReport(AdbSwitchResult.READY)
             }.access
             if (access != AdbSwitchResult.READY) {
                 BydResults.record(app, "仪表投屏", "未探测 ADB=$access")
-                BydResults.record(app, "全景 shell", "未探测 ADB=$access")
             }
             if (access != AdbSwitchResult.READY) Log.i(TAG, "跳过挂断清单探测 ADB=$access")
             val result = when (access) {

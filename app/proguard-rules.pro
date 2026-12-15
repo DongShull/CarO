@@ -37,10 +37,6 @@
     public static void main(java.lang.String[]);
 }
 
--keep class io.github.dongshull.caro.byd.BydPanoramaProbeMain {
-    public static void main(java.lang.String[]);
-}
-
 -keep class io.github.dongshull.caro.byd.BydGearProbeMain {
     public static void main(java.lang.String[]);
 }

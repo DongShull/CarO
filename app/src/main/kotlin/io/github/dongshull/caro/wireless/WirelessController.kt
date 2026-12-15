@@ -25,7 +25,6 @@ import io.github.dongshull.caro.audio.AudioOutput
 import io.github.dongshull.caro.audio.MicInput
 import io.github.dongshull.caro.audio.MicPermission
 import io.github.dongshull.caro.audio.shouldIsolateHiCarHfp
-import io.github.dongshull.caro.byd.BydPanoramaMonitor
 import io.github.dongshull.caro.byd.DrivingReporter
 import io.github.dongshull.caro.connection.BluetoothAddressPolicy
 import io.github.dongshull.caro.connection.BluetoothSource
@@ -292,8 +291,6 @@ class WirelessController(
     @Volatile
     private var inputTarget: Attempt? = null
 
-    /** 比亚迪 AVM 全景状态轻量探测（只读，绝不暂停投屏，仅作纯码率自适应辅助信号）。 */
-    private val panoramaMonitor = BydPanoramaMonitor(app)
 
     // ---------------------------------------------------------------- 对外操作（任意线程）
 
@@ -1692,7 +1689,6 @@ class WirelessController(
             if (stats.totalInput == 0L) return
             val current = inputTarget ?: return
             if (current.id != attemptId || current.tearingDown || current.finished) return
-            val panoActive = panoramaMonitor.isPanoramaActive()
             current.videoActivity.onStats(stats.inputFps)?.let { active ->
                 current.audio.onVideoActive(active)
             }
@@ -1700,7 +1696,6 @@ class WirelessController(
                 inputFps = stats.inputFps,
                 waitingForInput = stats.waitingForInput,
                 maxArrivalJitterMs = stats.maxArrivalJitterMs,
-                panoramaActive = panoActive,
                 nowMillis = SystemClock.elapsedRealtime(),
             )
             val targetBitrate = decision.targetBitrateBps ?: return
