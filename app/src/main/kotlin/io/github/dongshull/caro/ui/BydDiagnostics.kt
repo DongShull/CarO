@@ -52,14 +52,13 @@ internal fun ConnectionDocuments() {
         ) { uri ->
             if (uri != null) {
                 runCatching {
-                    val bytes = requireNotNull(context.contentResolver.openInputStream(uri)).use {
+                    fun readDocument() = (context.contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException()).use {
                         io.github.dongshull.caro.identity.IdentityJson.readLimited(it)
                     }
-                    require(bytes.isNotEmpty())
                     when (index) {
-                        0 -> io.github.dongshull.caro.IdentityLoader.select(bytes)
-                        1 -> SessionCredentials.certificate = bytes
-                        else -> SessionCredentials.mfiKey = bytes
+                        0 -> io.github.dongshull.caro.IdentityLoader.select(::readDocument)
+                        1 -> SessionCredentials.certificate = readDocument().also { require(it.isNotEmpty()) }
+                        else -> SessionCredentials.mfiKey = readDocument().also { require(it.isNotEmpty()) }
                     }
                     message = "$label 已读取，连接时校验"
                     if (index == 0) (context as? android.app.Activity)?.recreate()

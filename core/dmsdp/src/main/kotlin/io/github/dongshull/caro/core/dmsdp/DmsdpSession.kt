@@ -903,11 +903,14 @@ class DmsdpSession(
             config.traceHiCar("BLOCKED module=1 type=$type bytes=${data.size}")
             return
         }
-        if (type == TYPE_META_DATA_ABILITY) config.traceHiCar("514 TX 未核实字段 payload=${data.decodeToString()}")
         val record = DeviceRecords.encode(module, type, data)
         out.send(DmsdpChannel.CONTROL, sealControlFrame(record))
         if (module == PhoneStateMessages.MODULE_CONTROL) {
-            val payload = if (type == TYPE_BRAND_ICON_DATA) "PNG" else data.decodeToString()
+            val payload = when (type) {
+                TYPE_BRAND_ICON_DATA -> "PNG"
+                TYPE_META_DATA_ABILITY -> "RequestAAData / RequestCaller（身份字段，映射待核实）"
+                else -> data.decodeToString()
+            }
             config.traceHiCar("TX module=1 type=$type bytes=${data.size} payload=$payload")
         }
     }

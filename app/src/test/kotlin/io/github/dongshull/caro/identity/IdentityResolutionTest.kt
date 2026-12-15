@@ -59,4 +59,58 @@ class IdentityResolutionTest {
         )
         assertEquals("222222", loaded.assets.host.modelId)
     }
+
+    @Test
+    fun debugFallsBackToBundleUntilAValidExternalSelection() {
+        val logs = mutableListOf<String>()
+        val session = IdentitySession(debug = true) { logs += it }
+        val initial = assertIs<IdentityLoader.Result.Loaded>(session.load { bundled })
+        assertEquals(false, session.select(broken))
+        assertSame(initial, session.load { error("must use cached bundle") })
+        assertEquals(true, session.select(StoredText.Present(IdentityFixtures.json())))
+        val selected = session.load { error("must not reload bundled asset") }
+        assertIs<IdentityLoader.Result.Loaded>(selected)
+        assertEquals(false, initial === selected)
+        assertEquals(listOf(
+            "HiCar 身份来源=debug 内置测试身份 加载成功",
+            "HiCar 身份来源=外部文件 加载失败，解析失败",
+            "HiCar 身份来源=外部文件 加载成功",
+        ), logs)
+    }
+
+    @Test
+    fun externalSelectionBeforeStartupSkipsBundleInBothVariants() {
+        for (debug in listOf(true, false)) {
+            val session = IdentitySession(debug) {}
+            assertEquals(true, session.select(bundled))
+            assertIs<IdentityLoader.Result.Loaded>(session.load { error("unexpected asset read") })
+        }
+    }
+
+    @Test
+    fun missingStillUsesHomeWarningAndReleaseNeverReadsTestAsset() {
+        for (debug in listOf(true, false)) {
+            val session = IdentitySession(debug) {}
+            assertSame(IdentityLoader.Result.Missing, session.load {
+                check(debug)
+                StoredText.Absent
+            })
+            assertEquals(true, session.select(bundled))
+            assertIs<IdentityLoader.Result.Loaded>(session.load { error("must use selection") })
+        }
+    }
+
+    @Test
+    fun diagnosticsExposeOnlySourceStatusAndKnownFieldNames() {
+        val logs = mutableListOf<String>()
+        val session = IdentitySession(true) { logs += it }
+        session.load { StoredText.Absent }
+        session.select(StoredText.Present("{}"))
+        session.select(StoredText.Unreadable("untrusted exception details"))
+        assertEquals(listOf(
+            "HiCar 身份来源=debug 内置测试身份 加载失败，缺文件",
+            "HiCar 身份来源=外部文件 加载失败，缺少字段 format",
+            "HiCar 身份来源=外部文件 加载失败，解析失败",
+        ), logs)
+    }
 }

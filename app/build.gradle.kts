@@ -1,7 +1,9 @@
 import com.android.build.api.artifact.SingleArtifact
 import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
 import java.util.Properties
@@ -105,6 +107,24 @@ val buildFeaturesSummary: String = listOf(
 
 fun escapeBuildConfigString(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "").replace("\n", "")
+
+// A single file, never the containing credentials directory. Only debug variants register this task.
+abstract class StageDebugIdentity : DefaultTask() {
+    @get:InputFile
+    abstract val identityFile: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assetsDir: DirectoryProperty
+
+    @TaskAction
+    fun stage() {
+        val source = identityFile.get().asFile
+        check(source.length() in 1L..65536L) { "Debug 测试身份为空或超过 64 KiB" }
+        val output = assetsDir.get().asFile
+        output.mkdirs()
+        source.copyTo(output.resolve("caro-identity.json"), overwrite = true)
+    }
+}
 
 abstract class StripUpdaterManifestTask : DefaultTask() {
     @get:InputFile
@@ -228,6 +248,14 @@ android {
 
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
+        val identityPath = providers.gradleProperty("caro.debugIdentityFile")
+            .orElse("/home/ds/.config/caro-test-identity/caro-identity.json")
+        val source = rootProject.layout.projectDirectory.file(identityPath.get())
+        val stageIdentity = tasks.register<StageDebugIdentity>("stageDebugIdentity") {
+            identityFile.set(source)
+        }
+        // Missing input fails the build instead of silently shipping an unusable APK.
+        checkNotNull(variant.sources.assets).addGeneratedSourceDirectory(stageIdentity, StageDebugIdentity::assetsDir)
         variant.outputs.forEach { output ->
             output.versionCode.set(overrideVersionCode ?: 351)
             output.versionName.set(overrideVersionName ?: "0.3.51-debug")

@@ -170,10 +170,9 @@ object BrandProfileStore {
         val app = context.applicationContext ?: context
         val custom = prefs(app).getString(KEY_CUSTOM_BRAND, null)
         val (effective, source) = resolveHostIdentity(base, custom)
-        val utf8Bytes = effective.host.brand.toByteArray(Charsets.UTF_8).size
         Log.i(
             TAG,
-            "CAR_BRAND 初始化解析：source=$source brand=${effective.host.brand} utf8Bytes=$utf8Bytes deviceName=${effective.host.deviceName}",
+            "CAR_BRAND 初始化解析：source=$source",
         )
         return effective to source
     }

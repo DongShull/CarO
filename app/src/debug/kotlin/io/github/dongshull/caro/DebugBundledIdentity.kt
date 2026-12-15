@@ -18,8 +18,10 @@ internal object DebugBundledIdentity {
             }
         } catch (_: FileNotFoundException) {
             StoredText.Absent
-        } catch (e: IOException) {
-            StoredText.Unreadable(e.message ?: e.javaClass.simpleName)
+        } catch (_: io.github.dongshull.caro.identity.IdentityTooLargeException) {
+            StoredText.Unreadable("文件过大")
+        } catch (_: IOException) {
+            StoredText.Unreadable("读取失败")
         }
     }
 }

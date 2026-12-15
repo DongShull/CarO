@@ -806,8 +806,7 @@ class WirelessController(
         )
         Log.i(
             TAG,
-            "[${current.id}] 无线连接初始化：CAR_BRAND source=$brandSource brand=${effectiveIdentity.host.brand} " +
-                "utf8Bytes=${effectiveIdentity.host.brand.toByteArray(Charsets.UTF_8).size} deviceName=${effectiveIdentity.host.deviceName}",
+            "[${current.id}] 无线连接初始化：CAR_BRAND source=$brandSource",
         )
         // 已开始连接（并已申请前台服务），可以安全释放 ACL_CONNECTED 广播保活句柄。
         finishHeldBroadcast()
@@ -1700,7 +1699,7 @@ class WirelessController(
                     val sent514 = meta514.any { it is SessionAction.Write }
                     Log.i(TAG, "[${current.id}] ${if (sent501) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=501 sysUiNightMode=$sysNight Palette.dark=$dark -> payload={\"dayNightMode\":\"$mode501\"}")
                     Log.i(TAG, "[${current.id}] ${if (sent503) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=503 payload={\"navFocusPolicy\":2}")
-                    Log.i(TAG, "[${current.id}] ${if (sent514) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"$callerModel\"}")
+                    Log.i(TAG, "[${current.id}] ${if (sent514) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}")
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                         501,
                         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
@@ -1725,9 +1724,9 @@ class WirelessController(
                         514,
                         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
                         if (sent514) "QUEUED RequestAAData=63（等待手机响应）" else "未接通或未生成报文：未发 RequestAAData=63",
-                        stepRaw = "fullModel=$callerModel, bitmask=63",
+                        stepRaw = "来源=连接身份, bitmask=63",
                         stepTranslated = "RequestAAData=63(音频/通话/导航/日历/天气/情景全请)",
-                        stepSend = if (sent514) "等待写入 {\"RequestAAData\":63,\"RequestCaller\":\"$callerModel\"}" else "已阻断（未接通或未生成报文，未发送）",
+                        stepSend = if (sent514) "等待写入 {\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}" else "已阻断（未接通或未生成报文，未发送）",
                         stepAck = if (sent514) "等待手机 ResponseAAData..." else "未发送（未生成报文）",
                     )
                     fun track(type: Int, outputs: List<SessionOutput>) = outputs.map { output ->

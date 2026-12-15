@@ -104,6 +104,7 @@ class IdentityAssets(
                 throw IllegalArgumentException("身份资产不是合法 JSON", e)
             }
             val obj = root.asObject("根节点")
+            require("format" in obj) { "缺少 format" }
             val format = (obj["format"] as? JsonPrimitive)?.intOrNull
             require(format == FORMAT) { "身份资产 format 必须是 $FORMAT" }
 
@@ -137,6 +138,7 @@ class IdentityAssets(
             (this[key] ?: throw IllegalArgumentException("缺少 $key")).asObject(key)
 
         private fun JsonObject.string(key: String): String {
+            require(key in this) { "缺少 $key" }
             val p = this[key] as? JsonPrimitive
             require(p != null && p.isString) { "$key 必须是字符串" }
             return p.content

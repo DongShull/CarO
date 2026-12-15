@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.compose.runtime.Immutable
 import io.github.dongshull.caro.core.common.identity.IdentityAssets
 import io.github.dongshull.caro.identity.IdentityJson
-import io.github.dongshull.caro.identity.IdentityResolution
+import io.github.dongshull.caro.identity.IdentitySession
+import io.github.dongshull.caro.identity.IdentityTooLargeException
+import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.identity.StoredText
 
 object IdentityLoader {
@@ -18,19 +20,20 @@ object IdentityLoader {
         class Invalid(val reason: String) : Result
     }
 
-    @Volatile
-    private var cached: Result? = null
+    private val session = IdentitySession(BuildConfig.DEBUG) { Log.i("CarO-Identity", it) }
 
-    fun load(context: Context): Result {
-        cached?.let { return it }
-        if (!BuildConfig.DEBUG) return Result.Missing
-        return IdentityResolution.resolveBundled(BuildConfig.DEBUG) { DebugBundledIdentity.read(context) }
-            .also { cached = it }
-    }
+    fun load(context: Context): Result = session.load { DebugBundledIdentity.read(context) }
 
-    fun select(bytes: ByteArray) {
-        val result = IdentityResolution.resolve(StoredText.Present(IdentityJson.decodeUtf8(bytes)))
-        require(result is Result.Loaded)
-        cached = result
+    fun select(read: () -> ByteArray) {
+        val file = try {
+            StoredText.Present(IdentityJson.decodeUtf8(read()))
+        } catch (_: java.io.FileNotFoundException) {
+            StoredText.Absent
+        } catch (_: IdentityTooLargeException) {
+            StoredText.Unreadable("文件过大")
+        } catch (_: Exception) {
+            StoredText.Unreadable("读取失败")
+        }
+        require(session.select(file)) { "外部身份文件不可用" }
     }
 }
