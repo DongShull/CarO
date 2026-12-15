@@ -264,9 +264,20 @@ object MediaKeys {
             resetStar()
             this.target = null
             cancelPendingVoice()
+            forwarder.phoneVoiceActive = false
             forwarder.ready = false
             Log.i(TAG, "按键停用（${target.label}）：连接结束，媒体键交还车机")
             updateSession("连接结束")
+        }
+    }
+
+    /** 同步 HiCar 505 语音助手唤醒状态给方向盘转发器，用于双击/单击小迪去重。 */
+    fun onPhoneVoiceState(active: Boolean) {
+        main.post {
+            if (forwarder.phoneVoiceActive == active) return@post
+            forwarder.phoneVoiceActive = active
+            if (active) cancelPendingVoice()
+            Log.i(TAG, "505 语音状态同步至方向盘去重：phoneVoiceActive=$active")
         }
     }
 
@@ -439,7 +450,10 @@ object MediaKeys {
         pendingSingleVoiceRunnable?.let(main::removeCallbacks)
         val task = Runnable {
             pendingSingleVoiceRunnable = null
-            if (!forwarder.ready || !forwarder.voiceKeysEnabled || !forwarder.doublePressVoice || forwarder.blockCarVoiceDuringProjection) {
+            if (!forwarder.ready || !forwarder.voiceKeysEnabled || !forwarder.doublePressVoice || forwarder.blockCarVoiceDuringProjection || forwarder.phoneVoiceActive) {
+                if (forwarder.phoneVoiceActive) {
+                    Log.i(TAG, "505 语音助手已唤醒(voiceState=1)，取消放行原车小迪")
+                }
                 return@Runnable
             }
             dispatchSingleClickToXiaoDi(rawKeyCode)

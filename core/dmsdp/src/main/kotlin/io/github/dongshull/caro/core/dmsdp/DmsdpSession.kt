@@ -52,7 +52,7 @@ class DmsdpSession(
     private val config: DmsdpConfig,
     sessionKey: ByteArray,
     private val random: SecureRandom,
-    audioListener: AudioStreamListener = AudioStreamListener.NONE,
+    private val audioListener: AudioStreamListener = AudioStreamListener.NONE,
     micListener: MicStreamListener = MicStreamListener.NONE,
 ) {
     private val cipher = AesCtr(sessionKey)
@@ -687,9 +687,15 @@ class DmsdpSession(
                     )
                 }
             }
-            // 通话 / 语音助手状态：正常走 module 1，module 4 上同样的 type 也认（放在焦点消息前面）。
-            speaker != null && PhoneStateMessages.accepts(record.module, record.type) ->
-                audioQuietly(out) { speaker.onPhoneState(record.module, record.type, record.data, out) }
+            // 通话 / 语音助手状态（504/505）：正常走 module 1，module 4 上同样的 type 也认；与扬声器开关解耦，蓝牙直连车机出声时也照常派发。
+            PhoneStateMessages.accepts(record.module, record.type) ->
+                audioQuietly(out) {
+                    if (speaker != null) {
+                        speaker.onPhoneState(record.module, record.type, record.data, out)
+                    } else {
+                        emitPhoneStateDirect(record.module, record.type, record.data)
+                    }
+                }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_META_DATA_ABILITY ->
                 out.event(parseMetaDataAbility(record.data))
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_USER_ACTIVE_DISCONNECT -> {
@@ -1014,6 +1020,26 @@ class DmsdpSession(
     private fun requireFiles(): IncomingFileTransfer = files ?: throw IllegalStateException("没有启用文件分享")
 
     /** 音频部分出了意外（程序缺陷）只记一笔：声音的问题不能让设备会话作废。 */
+    private fun emitPhoneStateDirect(module: Long, type: Int, data: ByteArray) {
+        val value = PhoneStateMessages.parse(type, data)
+        if (value == null) {
+            audioListener.onAudioEvent(
+                io.github.dongshull.caro.core.dmsdp.audio.AudioEvent.Diagnostic(
+                    null,
+                    "手机的${if (type == PhoneStateMessages.TYPE_CALL_STATE) "通话" else "语音助手"}状态消息（module $module / type $type，${data.size} 字节）格式不对，忽略",
+                ),
+            )
+            return
+        }
+        audioListener.onAudioEvent(
+            if (type == PhoneStateMessages.TYPE_CALL_STATE) {
+                io.github.dongshull.caro.core.dmsdp.audio.AudioEvent.PhoneCallState(value, module)
+            } else {
+                io.github.dongshull.caro.core.dmsdp.audio.AudioEvent.PhoneVoiceState(value, module)
+            },
+        )
+    }
+
     private inline fun audioQuietly(out: Outputs, block: () -> Unit) {
         try {
             block()

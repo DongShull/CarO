@@ -88,6 +88,10 @@ class MediaKeyForwarder {
      */
     var blockCarVoiceDuringProjection: Boolean = false
 
+    /** 手机侧 505 语音助手当前是否已唤醒（voiceState=1）：为 true 时拦截语音键防止同时唤醒原车小迪。 */
+    @Volatile
+    var phoneVoiceActive: Boolean = false
+
     /** 是否转发方向盘接听/挂断/耳机通话键（含标准 CALL / ENDCALL / HEADSETHOOK 及比亚迪私有通话键码），默认关以免抢占车机原厂蓝牙通话。 */
     var callKeysEnabled: Boolean = false
 
@@ -177,12 +181,14 @@ class MediaKeyForwarder {
         if (!down && blockedDown.remove(keyCode)) {
             return Result(true, emptyList(), "已屏蔽原车语音")
         }
-        val blockCarVoice = ready && blockCarVoiceDuringProjection && keyCode in VOICE_KEY_CODES
+        val suppressByVoice505 = ready && phoneVoiceActive && keyCode in VOICE_KEY_CODES
+        val blockCarVoice = ready && (blockCarVoiceDuringProjection || phoneVoiceActive) && keyCode in VOICE_KEY_CODES
         val allowed = if (customAction != null) categoryEnabled(customAction) else accepts(rawKeyCode)
         if (!allowed && keyCode !in pressed) {
             if (down && blockCarVoice) {
                 blockedDown += keyCode
-                return Result(true, emptyList(), "已屏蔽原车语音")
+                val msg = if (suppressByVoice505 && !blockCarVoiceDuringProjection) "505 语音已唤醒，拦截原车小迪去重" else "已屏蔽原车语音"
+                return Result(true, emptyList(), msg)
             }
             return Result(false, emptyList(), "该类方向盘按键开关未开启，交还车机")
         }
@@ -190,7 +196,7 @@ class MediaKeyForwarder {
 
         // 双击语音键模式（单击小迪 / 双击小艺）：
         // 第 1 下与第 2 下一律先吞掉（handled=true）防止原车小迪抢先唤醒；
-        // 第 1 下进入 380ms 判定窗口：窗口内等到第 2 下只唤醒小艺；超时未等到第 2 下且未开屏蔽时，再由上层放行小迪。
+        // 第 1 下进入 380ms 判定窗口：窗口内等到第 2 下只唤醒小艺；超时未等到第 2 下且未开屏蔽/505 未唤醒时，再由上层放行小迪。
         if (keyCode in VOICE_KEY_CODES && doublePressVoice) {
             if (!down) {
                 return Result(true, emptyList(), "双击语音模式：已拦截抬起")
@@ -213,6 +219,7 @@ class MediaKeyForwarder {
             val note = when {
                 hit && blockCarVoice -> "命中双击语音键，已屏蔽原车语音并唤醒手机语音助手"
                 hit -> "命中双击语音键，已拦截小迪并唤醒手机语音助手"
+                suppressByVoice505 && !blockCarVoiceDuringProjection -> "505 语音已唤醒(voiceState=1)：拦截单次语音键防止重复唤醒原车小迪"
                 blockCarVoice -> "双击语音模式：记录第 1 下，已屏蔽原车语音"
                 else -> "双击语音模式：记录第 1 下并暂存拦截（380ms 内无第 2 下则放行小迪）"
             }

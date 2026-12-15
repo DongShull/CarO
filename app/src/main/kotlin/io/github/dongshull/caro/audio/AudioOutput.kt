@@ -52,6 +52,8 @@ internal class AudioOutput(
     private val restartMic: () -> Unit,
     /** 我们是不是在替手机拿着媒体焦点，变化时在焦点线程上回调（媒体按钮会话跟着它建和关）。 */
     private val mediaFocusChanged: (Boolean) -> Unit = {},
+    /** 手机 505 语音助手状态变化回调，供方向盘语音键去重（拦截小迪）。 */
+    private val voiceStateChanged: (Boolean) -> Unit = {},
     /** 把车机的焦点变化告诉手机（实现方投到协议线程上发）。 */
     private val tellPhone: (CarAudioFocus) -> Unit,
 ) : AudioStreamListener, Closeable {
@@ -254,7 +256,10 @@ internal class AudioOutput(
                 refreshCommunicationMode("505语音超时兜底恢复")
                 true
             }
-            if (reset) focusController()?.assistantStateChanged(false, false)
+            if (reset) {
+                voiceStateChanged(false)
+                focusController()?.assistantStateChanged(false, false)
+            }
         }
     }
 
@@ -489,7 +494,7 @@ internal class AudioOutput(
                     stepAck = "单向状态推送（官方无 ACK）",
                 )
                 if (!plugged) return
-                synchronized(lock) {
+                val voiceChanged = synchronized(lock) {
                     if (!closed) {
                         if (event.active) {
                             scheduleVoiceAssistantTimeout()
@@ -499,9 +504,15 @@ internal class AudioOutput(
                         if (voiceAssistantActive != event.active) {
                             voiceAssistantActive = event.active
                             refreshCommunicationMode(if (event.active) "505语音助手唤醒" else "505语音助手结束")
+                            true
+                        } else {
+                            false
                         }
+                    } else {
+                        false
                     }
                 }
+                if (voiceChanged) voiceStateChanged(event.active)
                 focusController()?.assistantStateChanged(event.active, voiceIsSeparate())
             }
             is AudioEvent.StreamRouted ->
@@ -639,6 +650,7 @@ internal class AudioOutput(
 
     /** 连接结束：停掉播放、放掉焦点、写完抓包。只在调度线程上调用（执行器已经停了，不会再有回调）。 */
     override fun close() {
+        val wasVoiceActive = voiceAssistantActive
         val all = synchronized(lock) {
             if (closed) return
             closed = true
@@ -653,6 +665,7 @@ internal class AudioOutput(
             fastStream1 = null
             streams.values.toList().also { streams.clear() }
         }
+        if (wasVoiceActive) voiceStateChanged(false)
         for (stream in all) {
             if (stream.usage == AudioUsage.MEDIA) {
                 recordHealthSummary(stream.player, videoActive)
