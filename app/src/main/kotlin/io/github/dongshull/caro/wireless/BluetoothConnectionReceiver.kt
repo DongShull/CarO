@@ -38,6 +38,10 @@ class BluetoothConnectionReceiver : BroadcastReceiver() {
         if (!BluetoothTrigger.matches(major, address, knownPhones)) return
         val app = context.applicationContext as? CaroApp ?: return
         // 手机经典蓝牙连上时用 goAsync() 保活广播窗口，避免冷启动 2.5s 稳定等待期间进程被缓存冻结或错过后台前台服务豁免期。
+        if (connected) {
+            Log.i(TAG, "ACL_CONNECTED 命中手机策略，预热蓝牙和热点缓存")
+            app.ensureStartupPreProbe("手机 ACL_CONNECTED")
+        }
         val pending = if (connected) goAsync() else null
         app.wireless.onPhoneBluetooth(connected, address, pending)
     }
