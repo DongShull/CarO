@@ -97,7 +97,7 @@ internal class BydClusterSongController(context: Context) {
             latest = next
             val changed = next != wanted
             if (changed) {
-                Log.i(TAG, "HiCar 515 enabled=${settings.bydClusterSong} titleChars=${next?.text?.length} playing=$playing")
+                Log.i(TAG, "HiCar 515 翻译曲目：enabled=${settings.bydClusterSong} text=${next?.text} playing=$playing")
             }
             if (!settings.bydClusterSong || !changed) return
             wanted = next

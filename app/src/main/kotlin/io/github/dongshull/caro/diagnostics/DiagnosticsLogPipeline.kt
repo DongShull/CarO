@@ -258,6 +258,7 @@ internal object DiagnosticsLogPipeline {
             "$prefix::****"
         }
         out = GEO_COORD.replace(out) { m -> "${m.groupValues[1]}<已脱敏>" }
+        out = CALL_META_PII.replace(out) { m -> "${m.groupValues[1]}<已脱敏>${m.groupValues[3]}" }
         out = CN_MOBILE.replace(out) { m ->
             val num = m.value
             "${num.substring(0, 3)}****${num.substring(7)}"
@@ -647,6 +648,7 @@ internal object DiagnosticsLogPipeline {
     private val IPV4 = Regex("""(?<![0-9.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![0-9.])""")
     private val IPV6 = Regex("""(?<![0-9A-Fa-f:])(?:fe80|fc[0-9a-fA-F]{2}|fd[0-9a-fA-F]{2}|2[0-9a-fA-F]{3})::[0-9A-Fa-f:]+(?![0-9A-Fa-f:])""", RegexOption.IGNORE_CASE)
     private val GEO_COORD = Regex("""((?:lat|lon|latitude|longitude|纬度|经度)\s*[:=：]\s*)-?\d{1,3}\.\d{3,}""", RegexOption.IGNORE_CASE)
+    private val CALL_META_PII = Regex("""("(?:ContactName|RemoteNumber)"\s*:\s*")([^"\r\n]*)(")""", RegexOption.IGNORE_CASE)
     private val CN_MOBILE = Regex("""(?<!\d)1[3-9]\d{9}(?!\d)""")
     private val BENIGN_ANOMALY_PHRASES = listOf(
         "未发现异常",

@@ -552,13 +552,13 @@ class ControlSessionTest {
         assertTrue("\"support\":\"true\"" !in json500)
         assertTrue("\"support\":\"false\"" in json500)
 
-        // 516 通话元数据：预览必须脱敏（不含号码/姓名），并回 CallDataResp 100000
+        // 516 通话元数据：源头保留原始载荷（脱敏统一由诊断页眼睛开关控制），并回 CallDataResp 100000
         val out516 = session.feed(
             DmsdpChannel.CONTROL,
             phone.encryptedRecord(1, 516, """{"CallData":{"ContactName":"张三","RemoteNumber":"13800138000"}}""".toByteArray()),
         )
         val ev516 = out516.only<DmsdpEvent.ControlDataHandled>()
-        assertTrue("13800138000" !in ev516.rawPreview && "张三" !in ev516.rawPreview)
+        assertTrue("13800138000" in ev516.rawPreview && "张三" in ev516.rawPreview)
         val reply516 = DeviceRecords.parseAll(phone.openControlFrame(out516.only<DmsdpAction.Send>().bytes)).single()
         assertEquals("""{"CallDataResp":{"RespCode":100000}}""", reply516.data.decodeToString())
 

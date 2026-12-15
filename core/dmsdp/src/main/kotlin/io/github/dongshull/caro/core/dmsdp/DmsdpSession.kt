@@ -633,16 +633,40 @@ class DmsdpSession(
                 out.event(parseCodecAbility(record.data))
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_VEHICLE_CONTROL -> {
                 sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_VEHICLE_CONTROL, VEHICLE_CONTROL_UNSUPPORTED_RESP, out)
-                out.event(DmsdpEvent.ControlDataHandled(TYPE_VEHICLE_CONTROL, "VEHICLE_CONTROL", "已明确回复不支持车控", sanitizePreview(record.data)))
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_VEHICLE_CONTROL,
+                        "VEHICLE_CONTROL",
+                        "已明确回复不支持车控",
+                        sanitizePreview(record.data),
+                        VEHICLE_CONTROL_UNSUPPORTED_RESP.decodeToString(),
+                    ),
+                )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CALL_META_DATA -> {
                 sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_CALL_META_DATA, CALL_DATA_RESP_OK, out)
-                out.event(DmsdpEvent.ControlDataHandled(TYPE_CALL_META_DATA, "CALL_META_DATA", "已收并回100000(脱敏)", "<516通话元数据已脱敏:${record.data.size}字节>"))
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_CALL_META_DATA,
+                        "CALL_META_DATA",
+                        "已收并回100000",
+                        sanitizePreview(record.data),
+                        CALL_DATA_RESP_OK.decodeToString(),
+                    ),
+                )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_SCENE_META_DATA -> {
                 val reply = buildSceneDataResp(record.data)
                 sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SCENE_META_DATA, reply, out)
-                out.event(DmsdpEvent.ControlDataHandled(TYPE_SCENE_META_DATA, "SCENE_META_DATA", "已收并回100000", sanitizePreview(record.data)))
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_SCENE_META_DATA,
+                        "SCENE_META_DATA",
+                        "已收并回100000",
+                        sanitizePreview(record.data),
+                        reply.decodeToString(),
+                    ),
+                )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type in OBSERVED_NOTIFY_TYPES -> {
                 val label = OBSERVED_NOTIFY_TYPES.getValue(record.type)
@@ -759,7 +783,7 @@ class DmsdpSession(
     }
 
     private fun sanitizePreview(data: ByteArray): String =
-        String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200)
+        String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(500)
 
     private fun buildSceneDataResp(data: ByteArray): ByteArray {
         return try {
@@ -821,7 +845,15 @@ class DmsdpSession(
                 statusPrim.content.equals("buffering", ignoreCase = true) ||
                 statusPrim.content == "3" || statusPrim.content == "6"
         }
-        return ParsedMediaMetadata(DmsdpEvent.MediaMetadataUpdated(title, artist, playing))
+        return ParsedMediaMetadata(
+            DmsdpEvent.MediaMetadataUpdated(
+                title = title,
+                artist = artist,
+                playing = playing,
+                rawStatus = statusPrim?.intOrNull,
+                rawPreview = sanitizePreview(data),
+            ),
+        )
     }
 
     private fun sealControlFrame(plain: ByteArray): ByteArray {

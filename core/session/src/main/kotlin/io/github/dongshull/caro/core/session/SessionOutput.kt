@@ -251,6 +251,7 @@ sealed class SessionEvent : SessionOutput {
         val name: String,
         val disposition: String,
         val rawPreview: String,
+        val replyPayload: String? = null,
     ) : SessionEvent() {
         override fun toString() = "ControlDataHandled(type=$type, name=$name, disposition=$disposition)"
     }
@@ -259,8 +260,10 @@ sealed class SessionEvent : SessionOutput {
         val title: String?,
         val artist: String?,
         val playing: Boolean,
+        val rawStatus: Int? = null,
+        val rawPreview: String = "",
     ) : SessionEvent() {
-        override fun toString() = "MediaMetadataUpdated(hasTitle=${!title.isNullOrBlank()}, playing=$playing)"
+        override fun toString() = "MediaMetadataUpdated(title=$title, artist=$artist, rawStatus=$rawStatus, playing=$playing)"
     }
 
     /** 未被内置模块消费的设备数据报文（如 HiCar 融合桌面应用数据通道）。 */

@@ -53,25 +53,24 @@ internal object BydDeviceProbe {
     }
 
     private val sampleCounts = mutableMapOf<Pair<Long, Int>, Int>()
-    private val phoneNumberPattern = Regex("""(?<!\d)\d{7,}(?!\d)""")
 
+    /** 记录全部控制/设备通道原始报文，源头绝不自行脱敏（脱敏统一由诊断页「眼睛」开关控制）。 */
     @Synchronized
-    fun deviceData(module: Long, type: Int, data: ByteArray, tagLabel: String = "未解析消息") {
+    fun deviceData(module: Long, type: Int, data: ByteArray, tagLabel: String = "未解析消息", replyPayload: String? = null) {
         val key = module to type
         val count = (sampleCounts[key] ?: 0) + 1
-        if (count > 5) return
         sampleCounts[key] = count
-        val preview = previewPayload(type, data)
-        Log.i(TAG, "HiCar $tagLabel module=$module type=$type bytes=${data.size} (#$count) preview=$preview")
+        if (count > 50 && count % 10 != 0) return
+        val preview = previewPayload(data)
+        val replyPart = if (replyPayload != null) " -> REPLY payload=$replyPayload" else ""
+        Log.i(TAG, "HiCar [$tagLabel] RECV module=$module type=$type bytes=${data.size} (#$count) payload=$preview$replyPart")
     }
 
-    internal fun previewPayload(type: Int, data: ByteArray): String {
-        if (type == 516) return "<516通话元数据已脱敏:${data.size}字节>"
+    internal fun previewPayload(data: ByteArray): String {
         if (data.isEmpty()) return "<空>"
         val text = data.toString(Charsets.UTF_8)
             .replace(Regex("""[\r\n\t]+"""), " ")
             .replace(Regex("""[\u0000-\u001F\u007F]"""), "?")
-        val masked = phoneNumberPattern.replace(text, "<数字已脱敏>")
-        return if (masked.length > 200) masked.take(200) + "…" else masked
+        return if (text.length > 500) text.take(500) + "…" else text
     }
 }

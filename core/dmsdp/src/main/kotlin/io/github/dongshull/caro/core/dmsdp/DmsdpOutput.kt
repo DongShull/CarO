@@ -311,17 +311,20 @@ sealed class DmsdpEvent : DmsdpOutput {
         val name: String,
         val disposition: String,
         val rawPreview: String,
+        val replyPayload: String? = null,
     ) : DmsdpEvent() {
         override fun toString() = "ControlDataHandled(type=$type, name=$name, disposition=$disposition)"
     }
 
-    /** 手机发来的当前媒体播放元数据（module 1 / 4，type 515）：歌名、歌手与播放态（不含敏感设备标识）。 */
+    /** 手机发来的当前媒体播放元数据（module 1 / 4，type 515）：歌名、歌手、播放态与原始报文（脱敏由诊断页眼睛开关控制）。 */
     class MediaMetadataUpdated(
         val title: String?,
         val artist: String?,
         val playing: Boolean,
+        val rawStatus: Int? = null,
+        val rawPreview: String = "",
     ) : DmsdpEvent() {
-        override fun toString() = "MediaMetadataUpdated(hasTitle=${!title.isNullOrBlank()}, playing=$playing)"
+        override fun toString() = "MediaMetadataUpdated(title=$title, artist=$artist, rawStatus=$rawStatus, playing=$playing)"
     }
 
     // ---------- 文件分享 ----------

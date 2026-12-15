@@ -82,7 +82,15 @@ internal class DrivingReporter {
                 received = true
                 main.post {
                     if (!stopped) {
+                        val prev = reading
                         reading = sample
+                        if (prev == null || prev.rawMode != sample.rawMode || prev.drivingMode != sample.drivingMode) {
+                            Log.i(
+                                TAG,
+                                "车机档位读取：getGearboxAutoModeType raw=${sample.rawMode}(${gearName(sample.rawMode)})" +
+                                    " -> 翻译为 HiCar drivingMode=${sample.drivingMode}(${modeLabel(sample.drivingMode, "未知")})",
+                            )
+                        }
                         main.removeCallbacks(initialReport)
                         main.removeCallbacks(expire)
                         main.postDelayed(expire, 2_000)
@@ -149,20 +157,21 @@ internal class DrivingReporter {
         val mode = last ?: return
         val sender = send
         if (sender == null) {
-            Log.w(TAG, "SEND 跳过 drivingMode=$mode ($status)：控制通道未就绪")
+            Log.w(TAG, "SEND 跳过 module=1 type=506 payload={\"drivingMode\":$mode} ($status)：控制通道未就绪")
             return
         }
-        Log.i(TAG, "SEND drivingMode=$mode ($status) retry=$retries")
+        val rawPart = reading?.let { "rawGear=${it.rawMode}(${gearName(it.rawMode)}) -> " } ?: ""
+        Log.i(TAG, "SEND module=1 type=506 ${rawPart}payload={\"drivingMode\":$mode} ($status) retry=$retries")
         sender.invoke(mode)
         if (retries < MAX_RETRIES) main.postDelayed(retry, RETRY_INTERVAL_MS)
     }
 
     fun ack(data: ByteArray) {
-        val raw = data.toString(Charsets.UTF_8).replace(Regex("[\\r\\n]+"), " ").take(120)
+        val raw = data.toString(Charsets.UTF_8).replace(Regex("[\\r\\n]+"), " ").take(200)
         val json = runCatching { JSONObject(raw) }.getOrNull()
         val code = json?.optString("errorCode")?.toIntOrNull()
         val echo = json?.takeIf { it.has("drivingMode") }?.optString("drivingMode")?.toIntOrNull()
-        Log.i(TAG, "ACK errorCode=$code echo=${echo ?: "-"} ($status) retry=$retries payload=$raw")
+        Log.i(TAG, "ACK module=1 type=506 payload=$raw -> errorCode=$code echo=${echo ?: "-"} ($status) retry=$retries")
         if (code == 100000 && (echo == null || echo == last)) {
             main.removeCallbacks(retry)
         }
@@ -173,6 +182,14 @@ internal class DrivingReporter {
         main.removeCallbacksAndMessages(null)
         send = null
         active.compareAndSet(this, null)
+    }
+
+    private fun gearName(rawMode: String): String = when (rawMode) {
+        "1" -> "P档"
+        "2" -> "R档"
+        "3" -> "N档"
+        "4" -> "D档"
+        else -> "未知($rawMode)"
     }
 
     private fun modeLabel(mode: Int?, fallback: String): String = when (mode) {

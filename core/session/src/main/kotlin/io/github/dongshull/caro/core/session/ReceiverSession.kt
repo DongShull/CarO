@@ -500,7 +500,7 @@ class ReceiverSession internal constructor(
 
     fun sendMetaDataAbilityRequest(
         requestCaller: String,
-        abilityMask: Int = DmsdpSession.META_ABILITY_DEFAULT_MASK,
+        abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
     ): List<SessionOutput> {
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()
@@ -725,9 +725,9 @@ class ReceiverSession internal constructor(
                 is DmsdpEvent.CodecAbilityReceived ->
                     out.add(SessionEvent.CodecAbilityReceived(o.isSupport, o.rawPreview))
                 is DmsdpEvent.ControlDataHandled ->
-                    out.add(SessionEvent.ControlDataHandled(o.type, o.name, o.disposition, o.rawPreview))
+                    out.add(SessionEvent.ControlDataHandled(o.type, o.name, o.disposition, o.rawPreview, o.replyPayload))
                 is DmsdpEvent.MediaMetadataUpdated ->
-                    out.add(SessionEvent.MediaMetadataUpdated(o.title, o.artist, o.playing))
+                    out.add(SessionEvent.MediaMetadataUpdated(o.title, o.artist, o.playing, o.rawStatus, o.rawPreview))
                 is DmsdpEvent.UnhandledDeviceData ->
                     out.add(SessionEvent.DeviceData(o.module, o.type, o.data))
                 is DmsdpEvent -> diag(SessionLayer.DMSDP, o.toString(), out)

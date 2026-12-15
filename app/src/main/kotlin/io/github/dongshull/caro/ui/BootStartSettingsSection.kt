@@ -189,7 +189,10 @@ internal fun BootStartSettingsSection(
                     if (current != null) {
                         for ((label, mode) in listOf("P" to 1, "行车" to 0, "不支持" to -1, "自动" to null)) {
                             Spacer(Modifier.width(8.dp))
-                            ActionButton(label, kind = ActionKind.PRIMARY, onClick = { current.select(mode) })
+                            ActionButton(label, kind = ActionKind.PRIMARY, onClick = {
+                                io.github.dongshull.caro.platform.log.Log.i("CarO-506", "[点击] 手动档位按钮：$label -> drivingMode=${mode ?: "自动"}")
+                                current.select(mode)
+                            })
                         }
                     }
                 }

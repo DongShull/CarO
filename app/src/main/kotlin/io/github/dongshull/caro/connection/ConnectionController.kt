@@ -687,33 +687,35 @@ class ConnectionController(context: Context) {
                 CarHome.onDeviceSessionReady()
                 (app as? io.github.dongshull.caro.CaroApp)?.bydAppYield?.onProjectionAuthenticated("有线 HiCar #${current.id}")
                 val dark = io.github.dongshull.caro.ui.Palette.dark
+                val callerModel = current.identity.host.fullModel
                 current.post {
                     val dayNight = runCatching { current.session.sendDayNightMode(dark) }.getOrElse { emptyList() }
-                    val meta514 = runCatching { current.session.sendMetaDataAbilityRequest(current.identity.host.fullModel) }.getOrElse { emptyList() }
+                    val meta514 = runCatching { current.session.sendMetaDataAbilityRequest(callerModel) }.getOrElse { emptyList() }
                     dayNight + meta514
                 }
-                Log.i(TAG, "[${current.id}] HiCar 有线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}，并发送 514 元数据能力请求(mask=63)")
+                Log.i(TAG, "[${current.id}] SEND module=1 type=501 payload={\"dayNightMode\":\"${if (dark) "night" else "day"}\"}")
+                Log.i(TAG, "[${current.id}] SEND module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"$callerModel\"}")
             }
             is SessionEvent.MetaDataAbilityReceived -> {
-                Log.i(TAG, "[${current.id}] HiCar 514 元数据能力响应：abilities=${event.abilities} raw=${event.rawPreview}")
+                Log.i(TAG, "[${current.id}] RECV module=1 type=514 payload=${event.rawPreview} -> 翻译能力表 abilities=${event.abilities}")
                 io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 514", "abilities=${event.abilities}")
             }
             is SessionEvent.UserActiveDisconnect -> {
-                Log.i(TAG, "[${current.id}] 收到手机 518 主动断开通知（非异常）：${event.rawPreview}")
+                Log.i(TAG, "[${current.id}] RECV module=1 type=518 payload=${event.rawPreview} -> 手机主动断开，执行正常断开")
                 if (!current.tearingDown) teardown(current)
             }
             is SessionEvent.MessageMetaDataReceived -> {
-                Log.i(TAG, "[${current.id}] HiCar 531 消息元数据(已回100000)：type=${event.msgType} status=${event.status} id=${event.id} raw=${event.rawPreview}")
+                Log.i(TAG, "[${current.id}] RECV module=1 type=531 payload=${event.rawPreview} -> type=${event.msgType} status=${event.status} id=${event.id} title=${event.title} -> REPLY {\"MessageDataResp\":{\"RespCode\":100000}}")
             }
             is SessionEvent.ForegroundAppUpdated -> {
-                Log.i(TAG, "[${current.id}] HiCar 533 前台娱乐应用(已回100000)：status=${event.status} appType=${event.appType} appName=${event.appName}")
+                Log.i(TAG, "[${current.id}] RECV module=1 type=533 payload=${event.rawPreview} -> status=${event.status} appType=${event.appType} appName=${event.appName} -> REPLY {\"RespCode\":100000}")
             }
             is SessionEvent.CodecAbilityReceived -> {
-                Log.i(TAG, "[${current.id}] HiCar 535 解码能力支持：isSupport=${event.isSupport} raw=${event.rawPreview}（暂不上报 isBlocking）")
+                Log.i(TAG, "[${current.id}] RECV module=1 type=535 payload=${event.rawPreview} -> isSupport=${event.isSupport}（暂不上报 isBlocking）")
                 io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 535", "isSupport=${event.isSupport}")
             }
             is SessionEvent.ControlDataHandled -> {
-                io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})")
+                io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", event.replyPayload)
             }
             is SessionEvent.DeviceData -> {
                 if (event.module == 1L && event.type == 506) {
@@ -723,6 +725,7 @@ class ConnectionController(context: Context) {
                 }
             }
             is SessionEvent.MediaMetadataUpdated -> {
+                Log.i(TAG, "[${current.id}] RECV module=1 type=515 payload=${event.rawPreview} -> 翻译(歌名=${event.title}, 歌手=${event.artist}, 原始Status=${event.rawStatus} -> playing=${event.playing}) -> REPLY {\"MediaDataResp\":{\"RespCode\":100000}}")
                 val appInst = app as? io.github.dongshull.caro.CaroApp
                 appInst?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
             }
