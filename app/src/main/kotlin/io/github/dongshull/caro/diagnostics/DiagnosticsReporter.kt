@@ -31,7 +31,7 @@ internal object DiagnosticsReporter {
     internal fun isRetryableStatus(httpCode: Int): Boolean = httpCode == 408 || httpCode in 500..599
 
     fun send(context: Context): Result {
-        if (!enabled || BuildConfig.REPORT_TOKEN.isBlank()) return Result("当前安装包未配置诊断上报")
+        if (!enabled) return Result("当前安装包未配置诊断上报")
         if (!sending.compareAndSet(false, true)) return Result("正在上报，请稍候")
         var localCopy: String? = null
         val retryCounter = RetryCounter(
@@ -61,11 +61,11 @@ internal object DiagnosticsReporter {
             if (local is DiagnosticsExport.Result.Failed) return Result("保存上报副本失败：${local.reason}")
             localCopy = (local as? DiagnosticsExport.Result.Saved)?.location
             val payload = JSONObject()
-                .put("access_token", BuildConfig.REPORT_TOKEN)
+                .put("path", "logs/$day/$name")
                 .put("content", Base64.encodeToString(segment.content, Base64.NO_WRAP))
                 .put("message", if (redact) DiagnosticsLogPipeline.redactSensitive(summary) else summary)
                 .toString().toByteArray(Charsets.UTF_8)
-            val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/logs/$day/$name")
+            val url = URL(BuildConfig.REPORT_RELAY)
 
             while (true) {
                 try {
@@ -129,6 +129,7 @@ internal object DiagnosticsReporter {
     @Throws(IOException::class)
     private fun postPayload(url: URL, payload: ByteArray): Int {
         val connection = url.openConnection() as HttpsURLConnection
+        connection.instanceFollowRedirects = false
         return try {
             connection.requestMethod = "POST"
             connection.instanceFollowRedirects = false
