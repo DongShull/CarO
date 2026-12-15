@@ -84,7 +84,11 @@ internal fun PairingRecordsSetting() {
                         busy = true
                         scope.launch {
                             try {
-                                withContext(Dispatchers.IO) { FileTrustStore.open(directory).removePairedPeers(peer) }
+                                withContext(Dispatchers.IO) {
+                                    FileTrustStore.open(directory).removePairedPeers(peer)
+                                    val count = io.github.dongshull.caro.settings.WirelessPreferences(context).forgetPhones(peer)
+                                    Log.i("CarO-Trust", "删除配对，全清=${peer == null}，同步移除自动拨号 $count 台")
+                                }
                                 showResult(R.string.settings_pairings_deleted)
                             } catch (e: IOException) {
                                 Log.w("CarO-Trust", "删除配对记录失败：${e.message}")

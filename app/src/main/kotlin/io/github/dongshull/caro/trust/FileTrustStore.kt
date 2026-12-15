@@ -30,6 +30,8 @@ class FileTrustStore private constructor(
     initial: TrustStoreSnapshot,
 ) : TrustStore {
     private var memory = InMemoryTrustStore(initial)
+    @Volatile var sessionPeer: TrustedPeer? = null
+        private set
 
     /** 已配对的手机数（日志用）。 */
     val peerCount: Int
@@ -40,7 +42,8 @@ class FileTrustStore private constructor(
         memory.findLocalIdentity(serviceId, authId)
 
     @Synchronized
-    override fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer? = memory.findPeer(serviceId, authId)
+    override fun findPeer(serviceId: ServiceId, authId: ByteArray): TrustedPeer? =
+        memory.findPeer(serviceId, authId).also { sessionPeer = it }
 
     @Synchronized
     override fun commitPairing(identity: LocalIdentity, peer: TrustedPeer) {
@@ -49,6 +52,7 @@ class FileTrustStore private constructor(
         next.commitPairing(identity, peer)
         writeAtomically(file, TrustStoreCodec.encode(next.snapshot()))
         memory = next
+        sessionPeer = peer
     }
 
     @Synchronized

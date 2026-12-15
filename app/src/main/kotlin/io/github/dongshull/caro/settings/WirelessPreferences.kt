@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.settings
 
 import android.content.Context
+import io.github.dongshull.caro.core.auth.TrustedPeer
 import androidx.core.content.edit
 import io.github.dongshull.caro.platform.wifi.CarHotspotSettings
 import io.github.dongshull.caro.platform.wifi.WifiBand
@@ -98,11 +99,15 @@ class WirelessPreferences(context: Context) {
 
     /** 记下一台连成功的手机，当作最近那台；最多记 [MAX_KNOWN_PHONES] 台，多了丢掉最早的。返回这台手机是不是第一次记下。 */
     @Synchronized
-    fun rememberPhone(address: String): Boolean {
+    fun rememberPhone(address: String, peer: TrustedPeer? = null): Boolean {
         val key = address.trim().uppercase()
         val known = knownPhoneList
         val next = (known - key + key).takeLast(MAX_KNOWN_PHONES)
-        prefs.edit { putString(KEY_KNOWN_PHONES, next.joinToString(",")) }
+        prefs.edit {
+            putString(KEY_KNOWN_PHONES, next.joinToString(","))
+            putString("peer.$key", peer?.dialId())
+            (known - next.toSet()).forEach { remove("peer.$it") }
+        }
         return key !in known
     }
 
@@ -134,6 +139,17 @@ class WirelessPreferences(context: Context) {
     var gattServer: Boolean
         get() = prefs.getBoolean(KEY_GATT, true)
         set(value) = prefs.edit { putBoolean(KEY_GATT, value) }
+
+    fun forgetPhones(peer: TrustedPeer?): Int {
+        val known = knownPhoneList
+        val ids = known.associateWith { prefs.getString("peer.$it", null) }
+        val keep = remainingPhones(ids, peer?.dialId())
+        prefs.edit {
+            putString(KEY_KNOWN_PHONES, keep.joinToString(","))
+            (known - keep.toSet()).forEach { remove("peer.$it") }
+        }
+        return known.size - keep.size
+    }
 
     companion object {
         const val DEFAULT_REPUBLISH_SECONDS = 120
@@ -167,4 +183,14 @@ class WirelessPreferences(context: Context) {
         private const val KEY_RANDOM_ADDRESS = "debug_beacon_random_address"
         private const val KEY_GATT = "debug_beacon_gatt"
     }
+}
+
+private fun TrustedPeer.dialId() = java.security.MessageDigest.getInstance("SHA-256")
+    .digest(serviceId.toByteArray() + authId).joinToString("") { "%02x".format(it) }
+
+internal fun remainingPhones(ids: Map<String, String?>, deleted: String?): List<String> {
+    if (deleted == null) return emptyList()
+    // 旧版本没有关联。无法定位时停拨未关联地址，保留已知属于其他配对的手机。
+    val mapped = deleted in ids.values
+    return ids.filterValues { it != deleted && (mapped || it != null) }.keys.toList()
 }

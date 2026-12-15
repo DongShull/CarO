@@ -1396,6 +1396,7 @@ class WirelessController(
         var projected = false
 
         /** 这次连的手机的蓝牙地址：主动回连时是拨的那台，扫码时手机经蓝牙连上来才知道；投屏开始后记进「连成功过的手机」。 */
+        val sessionTrust = config.trustStore as FileTrustStore
         var phoneAddress: String? = reconnect?.address
 
         val sink = ForwardingSink()
@@ -1624,7 +1625,7 @@ class WirelessController(
                     dropCallLink = dropCall,
                 )
                 current.phoneAddress?.let { address ->
-                    if (wirelessPrefs.rememberPhone(address)) Log.i(TAG, "记下连成功的手机（${MacText.mask(address)}），之后会自动连它")
+                    if (wirelessPrefs.rememberPhone(address, current.sessionTrust.sessionPeer)) Log.i(TAG, "记下连成功的手机（${MacText.mask(address)}），之后会自动连它")
                 }
             }
             is SessionEvent.VideoNegotiated -> {
