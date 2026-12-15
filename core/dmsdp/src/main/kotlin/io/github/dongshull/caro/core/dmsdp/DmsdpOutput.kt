@@ -263,7 +263,7 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "AudioNote($message)"
     }
 
-    /** 手机发来的当前媒体播放元数据（module 1 / 4，type 507）：歌名、歌手与播放态（不含敏感设备标识）。 */
+    /** 手机发来的当前媒体播放元数据（module 1 / 4，type 515）：歌名、歌手与播放态（不含敏感设备标识）。 */
     class MediaMetadataUpdated(
         val title: String?,
         val artist: String?,

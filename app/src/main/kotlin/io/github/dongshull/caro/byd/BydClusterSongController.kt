@@ -77,7 +77,7 @@ internal class BydClusterSongController(context: Context) {
                 synchronized(lock) {
                     if (settings.bydClusterSong) wanted = latest
                     wanted
-                }?.let { writeOnWorker(it) } ?: Log.i(TAG, "HiCar 当前无缓存曲目，等待 507")
+                }?.let { writeOnWorker(it) } ?: Log.i(TAG, "HiCar 当前无缓存曲目，等待 515 音频元数据")
             }
         } else {
             synchronized(lock) { wanted = null }
@@ -85,15 +85,23 @@ internal class BydClusterSongController(context: Context) {
         }
     }
 
-    /** 收到 HiCar 媒体元数据（type 507）时调用。 */
+    /** 收到 HiCar 音频元数据（type 515）时调用；相同曲目与播放态（如 1s ElapsedTime 进度包）不重复刷仪表。 */
     fun onMetadata(title: String?, artist: String?, playing: Boolean) {
         val formatted = formatSongText(title, artist)
-        val card = formatted?.let { SongCard(it, playing) }
-        synchronized(lock) {
-            latest = card
-            Log.i(TAG, "HiCar 507 enabled=${settings.bydClusterSong} titleChars=${formatted?.length} playing=$playing")
-            if (!settings.bydClusterSong || card == wanted) return
-            wanted = card
+        val card = synchronized(lock) {
+            val next = when {
+                formatted != null -> SongCard(formatted, playing)
+                latest != null -> latest!!.copy(playing = playing)
+                else -> null
+            }
+            latest = next
+            val changed = next != wanted
+            if (changed) {
+                Log.i(TAG, "HiCar 515 enabled=${settings.bydClusterSong} titleChars=${next?.text?.length} playing=$playing")
+            }
+            if (!settings.bydClusterSong || !changed) return
+            wanted = next
+            next
         }
         writer.execute {
             if (card == null) clearOnWorker() else writeOnWorker(card)

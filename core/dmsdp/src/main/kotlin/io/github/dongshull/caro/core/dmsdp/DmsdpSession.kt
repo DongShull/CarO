@@ -597,9 +597,15 @@ class DmsdpSession(
             speaker != null && PhoneStateMessages.accepts(record.module, record.type) ->
                 audioQuietly(out) { speaker.onPhoneState(record.module, record.type, record.data, out) }
             (record.module == PhoneStateMessages.MODULE_CONTROL || record.module == PhoneAudioFocus.MODULE_AUDIO) &&
-                record.type == TYPE_MEDIA_METADATA ->
-                parseMediaMetadata(record.data)?.let { out.event(it) }
-                    ?: out.event(DmsdpEvent.UnhandledDeviceData(record.module, record.type, record.data))
+                record.type == TYPE_MEDIA_METADATA -> {
+                val parsed = parseMediaMetadata(record.data)
+                if (parsed != null) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MEDIA_METADATA, MEDIA_DATA_RESP_OK, out)
+                    parsed.event?.let { out.event(it) }
+                } else {
+                    out.event(DmsdpEvent.UnhandledDeviceData(record.module, record.type, record.data))
+                }
+            }
             speaker != null && record.module == PhoneAudioFocus.MODULE_AUDIO ->
                 audioQuietly(out) { speaker.onFocusRecord(record.type, record.data, nowMillis, out) }
             record.module == MODULE_MANAGEMENT && record.type == TYPE_MANAGEMENT && files != null -> {
@@ -651,7 +657,9 @@ class DmsdpSession(
         out.send(DmsdpChannel.CONTROL, sealControlFrame(record))
     }
 
-    private fun parseMediaMetadata(data: ByteArray): DmsdpEvent.MediaMetadataUpdated? {
+    private data class ParsedMediaMetadata(val event: DmsdpEvent.MediaMetadataUpdated?)
+
+    private fun parseMediaMetadata(data: ByteArray): ParsedMediaMetadata? {
         val root = try {
             JsonCodec.parseObject(String(data, Charsets.UTF_8), "媒体元数据")
         } catch (_: MalformedMessageException) {
@@ -665,13 +673,22 @@ class DmsdpSession(
         val artist = str("Artist", "artist", "Singer", "singer", "Author", "author")
         val statusPrim = listOf("Status", "status", "PlayState", "playState", "isPlaying")
             .firstNotNullOfOrNull { nested[it] as? JsonPrimitive }
+        // 纯进度更新报文（仅含 ElapsedTime，不含歌名和播放态）：回 RespCode 但不触发仪表刷新。
+        if (title == null && artist == null && statusPrim == null) {
+            val hasMediaField = listOf("ElapsedTime", "elapsedTime", "TotalTime", "totalTime", "AlbumName", "Lyric")
+                .any { it in nested }
+            return if (hasMediaField || "MediaData" in root || "mediaData" in root) ParsedMediaMetadata(null) else null
+        }
+        // 官方 515 Status：0 无任务 / 1 停止 / 2 暂停 / 3 播放 / 6 缓冲（按播放中保活不闪断）。
         val playing = when {
             statusPrim == null -> !title.isNullOrEmpty()
             statusPrim.booleanOrNull != null -> statusPrim.booleanOrNull == true
-            statusPrim.intOrNull != null -> statusPrim.intOrNull == 1 || statusPrim.intOrNull == 3
-            else -> statusPrim.content.equals("playing", ignoreCase = true) || statusPrim.content == "1"
+            statusPrim.intOrNull != null -> statusPrim.intOrNull == 3 || statusPrim.intOrNull == 6
+            else -> statusPrim.content.equals("playing", ignoreCase = true) ||
+                statusPrim.content.equals("buffering", ignoreCase = true) ||
+                statusPrim.content == "3" || statusPrim.content == "6"
         }
-        return DmsdpEvent.MediaMetadataUpdated(title, artist, playing)
+        return ParsedMediaMetadata(DmsdpEvent.MediaMetadataUpdated(title, artist, playing))
     }
 
     private fun sealControlFrame(plain: ByteArray): ByteArray {
@@ -758,7 +775,8 @@ class DmsdpSession(
         private const val TYPE_MANAGEMENT = 17
         private const val TYPE_DAY_NIGHT_MODE = 501
         private const val TYPE_DRIVING_MODE = 506
-        private const val TYPE_MEDIA_METADATA = 507
+        const val TYPE_MEDIA_METADATA = 515
+        private val MEDIA_DATA_RESP_OK = """{"MediaDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
 
         /** 1～5 位 ASCII 数字、值在 1～65535 之间的端口。 */
         private fun parsePort(text: String?): Int? {

@@ -444,4 +444,36 @@ class ControlSessionTest {
         val stopJson = String(stopRecord.data, Charsets.UTF_8)
         assertTrue("\"intent\":\"stopVoiceRecognize\"" in stopJson, stopJson)
     }
+
+    @Test
+    fun mediaMetadataUsesType515MapsStatus3And6AndRepliesRespCode() {
+        val (session, _) = encryptedSession()
+
+        // 507 是低油/低电，不再解析为歌名，落 UnhandledDeviceData
+        val lowFuel = """{"lowFuel":true}""".toByteArray()
+        val out507 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 507, lowFuel))
+        assertEquals(507, out507.only<DmsdpEvent.UnhandledDeviceData>().type)
+
+        // 515 官方格式：Status=3 播放，Status=6 缓冲（均视为播放中），Status=1 停止 / 2 暂停 / 0 无任务为非播放
+        val cases = listOf(3 to true, 6 to true, 1 to false, 2 to false, 0 to false)
+        for ((status, expectedPlaying) in cases) {
+            val payload = """{"MediaData":{"Name":"晴天","Artist":"周杰伦","TotalTime":269,"ElapsedTime":12,"Status":$status}}""".toByteArray()
+            val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 515, payload))
+            val meta = out.only<DmsdpEvent.MediaMetadataUpdated>()
+            assertEquals("晴天", meta.title)
+            assertEquals("周杰伦", meta.artist)
+            assertEquals(expectedPlaying, meta.playing, "Status=$status")
+            val reply = DeviceRecords.parseAll(phone.openControlFrame(out.only<DmsdpAction.Send>().bytes)).single()
+            assertEquals(1L, reply.module)
+            assertEquals(515, reply.type)
+            assertEquals("""{"MediaDataResp":{"RespCode":100000}}""", reply.data.decodeToString())
+        }
+
+        // 纯 ElapsedTime 进度包：仍回 RespCode=100000，但不发 MediaMetadataUpdated 避免 1s 刷仪表
+        val tickPayload = """{"MediaData":{"ElapsedTime":45}}""".toByteArray()
+        val tickOut = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 515, tickPayload))
+        assertTrue(tickOut.none { it is DmsdpEvent.MediaMetadataUpdated })
+        val tickReply = DeviceRecords.parseAll(phone.openControlFrame(tickOut.only<DmsdpAction.Send>().bytes)).single()
+        assertEquals("""{"MediaDataResp":{"RespCode":100000}}""", tickReply.data.decodeToString())
+    }
 }
