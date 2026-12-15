@@ -21,6 +21,8 @@ object JsonCodec {
      */
     fun parse(text: String, what: String): JsonElement = try {
         Json.parseToJsonElement(text)
+    } catch (_: StackOverflowError) {
+        throw MalformedMessageException("$what JSON 嵌套过深")
     } catch (e: Exception) {
         throw MalformedMessageException("$what 不是合法 JSON")
     }

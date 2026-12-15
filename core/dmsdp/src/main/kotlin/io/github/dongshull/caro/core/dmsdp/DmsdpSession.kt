@@ -9,6 +9,7 @@ import io.github.dongshull.caro.core.dmsdp.audio.PhoneAudioFocus
 import io.github.dongshull.caro.core.dmsdp.audio.PhoneStateMessages
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import java.security.SecureRandom
@@ -936,7 +937,7 @@ class DmsdpSession(
             val msgType = (nested["Type"] as? JsonPrimitive)?.intOrNull ?: (nested["type"] as? JsonPrimitive)?.intOrNull
             val status = (nested["Status"] as? JsonPrimitive)?.intOrNull ?: (nested["status"] as? JsonPrimitive)?.intOrNull
             val id = (nested["Id"] as? JsonPrimitive)?.intOrNull ?: (nested["id"] as? JsonPrimitive)?.intOrNull
-            val title = ((nested["Title"] as? JsonPrimitive) ?: (nested["title"] as? JsonPrimitive))?.content?.trim()?.takeIf { it.isNotEmpty() }
+            val title = ((nested["Title"] as? JsonPrimitive) ?: (nested["title"] as? JsonPrimitive))?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
             DmsdpEvent.MessageMetaDataReceived(msgType, status, id, title, raw)
         } catch (_: MalformedMessageException) {
             DmsdpEvent.MessageMetaDataReceived(null, null, null, null, raw)
@@ -948,8 +949,8 @@ class DmsdpSession(
         return try {
             val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "533前台娱乐应用")
             val status = (root["status"] as? JsonPrimitive)?.intOrNull ?: (root["Status"] as? JsonPrimitive)?.intOrNull
-            val appType = ((root["appType"] as? JsonPrimitive) ?: (root["AppType"] as? JsonPrimitive))?.content?.trim()?.takeIf { it.isNotEmpty() }
-            val appName = ((root["appName"] as? JsonPrimitive) ?: (root["AppName"] as? JsonPrimitive))?.content?.trim()?.takeIf { it.isNotEmpty() }
+            val appType = ((root["appType"] as? JsonPrimitive) ?: (root["AppType"] as? JsonPrimitive))?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            val appName = ((root["appName"] as? JsonPrimitive) ?: (root["AppName"] as? JsonPrimitive))?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
             DmsdpEvent.ForegroundAppUpdated(status, appType, appName, raw)
         } catch (_: MalformedMessageException) {
             DmsdpEvent.ForegroundAppUpdated(null, null, null, raw)
@@ -991,7 +992,7 @@ class DmsdpSession(
         val isSupport = try {
             val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "535解码能力")
             val prim = (root["isSupport"] as? JsonPrimitive) ?: (root["IsSupport"] as? JsonPrimitive)
-            prim?.booleanOrNull ?: prim?.content?.equals("true", ignoreCase = true)
+            prim?.booleanOrNull ?: prim?.contentOrNull?.lowercase()?.toBooleanStrictOrNull()
         } catch (_: MalformedMessageException) {
             null
         }
@@ -1008,7 +1009,7 @@ class DmsdpSession(
         }
         val nested = (root["MediaData"] as? JsonObject) ?: (root["mediaData"] as? JsonObject) ?: root
         fun str(vararg keys: String): String? = keys.firstNotNullOfOrNull { k ->
-            (nested[k] as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() }
+            (nested[k] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
         }
         val title = str("Name", "name", "Title", "title", "songName", "mediaTitle")
         val artist = str("Artist", "artist", "Singer", "singer", "Author", "author")
