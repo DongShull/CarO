@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import io.github.dongshull.caro.byd.BydBootRepairController
 import io.github.dongshull.caro.platform.log.BydResults
+import io.github.dongshull.caro.platform.log.SessionCredentials
 
 @Composable
 internal fun BydLastResult(feature: String) {
@@ -37,4 +38,35 @@ internal fun BydAdbCheck() {
         },
     )
     BydLastResult("本机 ADB")
+}
+
+@Composable
+internal fun ConnectionDocuments() {
+    val context = LocalContext.current
+    var message by remember { mutableStateOf("连接资料仅本次运行有效。请从可信介质选择文件，CarPlay 需同时提供证书和私钥。") }
+    Text(message)
+    listOf("HiCar · caro-identity.json", "CarPlay · certificate.p7b", "CarPlay · identity.pk8").forEachIndexed { index, label ->
+        val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri != null) {
+                runCatching {
+                    val bytes = requireNotNull(context.contentResolver.openInputStream(uri)).use {
+                        io.github.dongshull.caro.identity.IdentityJson.readLimited(it)
+                    }
+                    require(bytes.isNotEmpty())
+                    when (index) {
+                        0 -> io.github.dongshull.caro.IdentityLoader.select(bytes)
+                        1 -> SessionCredentials.certificate = bytes
+                        else -> SessionCredentials.mfiKey = bytes
+                    }
+                    message = "$label 已读取，连接时校验"
+                    if (index == 0) (context as? android.app.Activity)?.recreate()
+                }.onFailure { message = "$label 读取失败，请检查文件和读取权限" }
+            }
+        }
+        ActionButton(text = label, kind = ActionKind.NORMAL, onClick = {
+            runCatching { picker.launch(arrayOf("*/*")) }.onFailure { message = "系统没有可用的文档选择器" }
+        })
+    }
 }

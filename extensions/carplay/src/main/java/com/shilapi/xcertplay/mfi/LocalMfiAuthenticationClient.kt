@@ -3,6 +3,8 @@ package com.shilapi.xcertplay.mfi
 import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1Sequence
 import java.io.File
+import io.github.dongshull.caro.platform.log.SessionCredentials
+import io.github.dongshull.caro.platform.log.ProtectedRecord
 import java.security.KeyFactory
 import java.security.PrivateKey
 import java.security.SecureRandom
@@ -46,14 +48,15 @@ class LocalMfiAuthenticationClient private constructor(
         private const val MAX_FILE_BYTES = 16 * 1024
 
         fun load(directory: File, onSignature: (Int) -> Unit = {}): LocalMfiAuthenticationClient {
-            require(directory.isDirectory) { "Offline MFi directory is missing or invalid" }
-            val encodedKey = readBounded(File(directory, "identity.pk8"))
+            val selected = SessionCredentials.mfiKey
+            val encodedKey = selected?.copyOf() ?: existingKey(directory)
             val privateKey = try {
                 KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(encodedKey))
             } finally {
                 encodedKey.fill(0)
             }
-            val certificate = readBounded(File(directory, "certificate.p7b"))
+            val certificate = if (selected != null) requireNotNull(SessionCredentials.certificate)
+                else readBounded(File(directory, "certificate.p7b"))
             val certificates = CertificateFactory.getInstance("X.509")
                 .generateCertificates(certificate.inputStream())
             require(certificates.size == 1) { "Expected one accessory certificate" }
@@ -73,6 +76,16 @@ class LocalMfiAuthenticationClient private constructor(
             verifier.update(challenge)
             require(verifier.verify(signature)) { "Local private key does not match certificate" }
             return LocalMfiAuthenticationClient(privateKey, certificate, onSignature)
+        }
+
+        private fun existingKey(directory: File): ByteArray {
+            val file = File(directory, "identity.pk8")
+            val bytes = readBounded(file)
+            if (ProtectedRecord.isSealed(bytes)) return ProtectedRecord.open(DIRECTORY, bytes)
+            val temp = File(directory, "identity.gcm.tmp")
+            temp.writeBytes(ProtectedRecord.seal(DIRECTORY, bytes))
+            check(temp.renameTo(file))
+            return bytes
         }
 
         private fun readBounded(file: File): ByteArray = file.inputStream().use { stream ->

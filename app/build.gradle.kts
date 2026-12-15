@@ -26,22 +26,6 @@ val signingProperties: Properties? = (
     ?.takeIf { it.isNotBlank() }
     ?.let { path -> Properties().apply { file(path).inputStream().use { load(it) } } }
 
-// 连接参数（caro-identity.json，格式见 docs/identity.example.json）：不进仓库，构建时从本机目录打进 assets。
-// 环境变量 CARO_IDENTITY_DIR 优先，其次 local.properties 的 caro.identity.dir；都没有就不打包，装上后首页提示缺少。
-val identityFileName = "caro-identity.json"
-val identityDir: File? = (
-    providers.environmentVariable("CARO_IDENTITY_DIR").orNull
-        ?: localProperties.getProperty("caro.identity.dir")
-    )
-    ?.takeIf { it.isNotBlank() }
-    ?.let { file(it) }
-    ?.also { dir ->
-        val names = dir.listFiles()?.map { it.name }?.sorted()
-        require(names == listOf(identityFileName)) {
-            "连接参数目录 $dir 里必须只有 $identityFileName（实际：$names），防止把别的私有文件打进安装包"
-        }
-    }
-
 val overrideVersionName: String? = providers.gradleProperty("caro.versionName").orNull?.takeIf { it.isNotBlank() }
 val overrideVersionCode: Int? = providers.gradleProperty("caro.versionCode").orNull?.toIntOrNull()
 
@@ -109,40 +93,9 @@ val enabledExtensions: List<String> = (
     ?.distinct()
     .orEmpty()
 
-// CarPlay 扩展可选外部认证资料目录（不进仓库）：仅当启用 carplay 扩展时读取，
-// 环境变量 CARO_CARPLAY_AUTH_DIR 优先，其次 local.properties 的 caro.carplay.auth.dir。
-// 目录内必须仅包含 offline-mfi/certificate.p7b 与 offline-mfi/identity.pk8。
-val carplayAuthDir: File? = if ("carplay" in enabledExtensions) {
-    (
-        providers.environmentVariable("CARO_CARPLAY_AUTH_DIR").orNull
-            ?: localProperties.getProperty("caro.carplay.auth.dir")
-        )
-        ?.takeIf { it.isNotBlank() }
-        ?.let { file(it) }
-        ?.also { dir ->
-            val topEntries = dir.listFiles()?.map { it.name }?.sorted()
-            require(topEntries == listOf("offline-mfi")) {
-                "CarPlay 认证目录 $dir 顶层必须只有 offline-mfi 目录（实际：$topEntries）"
-            }
-            val mfiDir = dir.resolve("offline-mfi")
-            val files = mfiDir.listFiles()?.map { it.name }?.sorted().orEmpty()
-            require(files == listOf("certificate.p7b", "identity.pk8")) {
-                "offline-mfi 目录必须只包含 certificate.p7b 与 identity.pk8（实际：$files）"
-            }
-            for (name in files) {
-                require(mfiDir.resolve(name).let { it.isFile && it.length() > 0L }) {
-                    "CarPlay 认证文件为空或不可读：$name"
-                }
-            }
-        }
-} else {
-    null
-}
-
-val diagnosticsToken = providers.environmentVariable("CARO_REPORT_TOKEN").orElse("").get().trim()
 val diagnosticsOwner = providers.gradleProperty("caro.reportOwner").orElse("Car_O").get()
 val diagnosticsRepo = providers.gradleProperty("caro.reportRepo").orElse("caro-diagnostics").get()
-val diagnosticsEnabled = providers.gradleProperty("caro.reportEnabled").orElse("true").get().toBoolean()
+val diagnosticsEnabled = false
 
 val buildFeaturesSummary: String = listOf(
     "应用内更新=${if (includeUpdater) "开" else "关(纯离线)"}",
@@ -189,7 +142,7 @@ android {
         versionCode = overrideVersionCode ?: 300
         versionName = overrideVersionName ?: "0.3.0"
         buildConfigField("boolean", "REPORT_ENABLED", diagnosticsEnabled.toString())
-        buildConfigField("String", "REPORT_TOKEN", "\"${escapeBuildConfigString(if (diagnosticsEnabled) diagnosticsToken else "")}\"")
+        buildConfigField("String", "REPORT_TOKEN", "\"\"")
         buildConfigField("String", "REPORT_OWNER", "\"${escapeBuildConfigString(diagnosticsOwner)}\"")
         buildConfigField("String", "REPORT_REPO", "\"${escapeBuildConfigString(diagnosticsRepo)}\"")
         buildConfigField("boolean", "INCLUDE_UPDATER", includeUpdater.toString())
@@ -199,14 +152,12 @@ android {
         buildConfigField("String", "GITEE_MIRROR_OWNER", "\"${escapeBuildConfigString(giteeMirrorOwner)}\"")
         buildConfigField("String", "GITEE_MIRROR_REPO", "\"${escapeBuildConfigString(giteeMirrorRepo)}\"")
         buildConfigField("String", "ENABLED_EXTENSIONS", "\"${escapeBuildConfigString(enabledExtensions.joinToString(","))}\"")
-        buildConfigField("boolean", "CARPLAY_MFI_BUNDLED", (carplayAuthDir != null).toString())
+        buildConfigField("boolean", "CARPLAY_MFI_BUNDLED", "false")
         buildConfigField("String", "BUILD_FEATURES", "\"${escapeBuildConfigString(buildFeaturesSummary)}\"")
     }
 
     sourceSets {
         getByName("main") {
-            identityDir?.let { assets.srcDir(it) }
-            carplayAuthDir?.let { assets.srcDir(it) }
             if (includeCreditsPage) {
                 kotlin.srcDir("src/creditsEnabled/kotlin")
                 res.srcDir("src/creditsEnabled/res")

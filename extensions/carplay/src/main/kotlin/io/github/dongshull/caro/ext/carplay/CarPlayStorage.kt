@@ -13,7 +13,7 @@ import java.security.MessageDigest
 
 /**
  * CarPlay 扩展的独立持久化：
- * - 从安装包注入目录原子解压并校验运行所需连接凭证；
+ * - 校验会话连接凭证；
  * - 持久化 AirPlay Ed25519 长期身份、已配对 iPhone 公钥及有线 Lockdown 信任记录。
  */
 internal object CarPlayStorage {
@@ -38,55 +38,11 @@ internal object CarPlayStorage {
         "rootCertificatePem",
     )
 
-    @Volatile
-    private var mfiVerified = false
-
-    /** 检查运行所需扩展凭证文件是否就绪；若磁盘文件损坏/为空则自动从安装包重新展开恢复。 */
     @Synchronized
-    fun ensureOfflineMfiReady(context: Context): Result<Unit> {
-        if (mfiVerified) return Result.success(Unit)
-        val app = context.applicationContext
-        val target = File(app.noBackupFilesDir, LocalMfiAuthenticationClient.DIRECTORY)
-        return runCatching {
-            val hasInstalled = File(target, "identity.pk8").isFile && File(target, "certificate.p7b").isFile
-            if (hasInstalled) {
-                val loaded = runCatching { LocalMfiAuthenticationClient.load(target) }
-                if (loaded.isSuccess) {
-                    mfiVerified = true
-                    return@runCatching
-                }
-            }
-            unpackBundledMfi(app, target)
-            LocalMfiAuthenticationClient.load(target)
-            mfiVerified = true
-        }
-    }
-
-    private fun unpackBundledMfi(app: Context, target: File) {
-        val staging = File(app.noBackupFilesDir, "offline-mfi-staging")
-        staging.deleteRecursively()
-        check(staging.mkdirs()) { "无法创建 CarPlay 存储目录" }
-        staging.setReadable(false, false)
-        staging.setReadable(true, true)
-        staging.setExecutable(false, false)
-        staging.setExecutable(true, true)
-        try {
-            for (name in listOf("identity.pk8", "certificate.p7b")) {
-                val outFile = File(staging, name)
-                app.assets.open("offline-mfi/$name").use { input ->
-                    outFile.outputStream().use { output -> input.copyTo(output) }
-                }
-                outFile.setReadable(false, false)
-                outFile.setReadable(true, true)
-                outFile.setWritable(false, false)
-                outFile.setWritable(true, true)
-            }
-            LocalMfiAuthenticationClient.load(staging)
-            if (target.exists()) target.deleteRecursively()
-            check(staging.renameTo(target)) { "无法写入 CarPlay 存储目录" }
-        } finally {
-            staging.deleteRecursively()
-        }
+    fun ensureOfflineMfiReady(context: Context): Result<Unit> = runCatching {
+        val target = File(context.noBackupFilesDir, LocalMfiAuthenticationClient.DIRECTORY)
+        LocalMfiAuthenticationClient.load(target)
+        Unit
     }
 
     fun loadOrCreateIdentity(context: Context): AirPlayIdentity {

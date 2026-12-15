@@ -500,6 +500,7 @@ private fun CategoryContent(
             BydLastResult("高德")
             BydCallPopupSetting(settings)
             BydLastResult("来电浮窗")
+            ConnectionDocuments()
         }
         SettingsCategory.KEYS -> MediaKeySettingsSection()
         SettingsCategory.AUDIO -> AudioSettingsSection()
