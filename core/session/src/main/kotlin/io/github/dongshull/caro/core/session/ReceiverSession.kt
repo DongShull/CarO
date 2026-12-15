@@ -716,6 +716,8 @@ class ReceiverSession internal constructor(
                 }
                 is DmsdpEvent.MetaDataAbilityReceived ->
                     out.add(SessionEvent.MetaDataAbilityReceived(o.abilities, o.rawPreview))
+                is DmsdpEvent.UserActiveDisconnect ->
+                    out.add(SessionEvent.UserActiveDisconnect(o.rawPreview))
                 is DmsdpEvent.MessageMetaDataReceived ->
                     out.add(SessionEvent.MessageMetaDataReceived(o.msgType, o.status, o.id, o.title, o.rawPreview))
                 is DmsdpEvent.ForegroundAppUpdated ->

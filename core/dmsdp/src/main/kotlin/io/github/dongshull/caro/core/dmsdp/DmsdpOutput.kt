@@ -271,6 +271,11 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "MetaDataAbilityReceived(abilities=$abilities)"
     }
 
+    /** 手机发来的 518 主动断开通知（USERACTIVEDISCONNECT），应走正常断开而非异常处理。 */
+    class UserActiveDisconnect(val rawPreview: String) : DmsdpEvent() {
+        override fun toString() = "UserActiveDisconnect"
+    }
+
     /** 手机发来的 531 消息元数据（弹框/低电量/过热/授权提示）。 */
     class MessageMetaDataReceived(
         val msgType: Int?,

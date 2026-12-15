@@ -615,6 +615,12 @@ class DmsdpSession(
                 audioQuietly(out) { speaker.onPhoneState(record.module, record.type, record.data, out) }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_META_DATA_ABILITY ->
                 out.event(parseMetaDataAbility(record.data))
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_USER_ACTIVE_DISCONNECT ->
+                out.event(
+                    DmsdpEvent.UserActiveDisconnect(
+                        String(record.data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200),
+                    ),
+                )
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MESSAGE_META_DATA -> {
                 sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MESSAGE_META_DATA, MESSAGE_DATA_RESP_OK, out)
                 out.event(parseMessageMetaData(record.data))
@@ -850,6 +856,7 @@ class DmsdpSession(
         const val TYPE_META_DATA_ABILITY = 514
         const val META_ABILITY_DEFAULT_MASK = 63
         const val TYPE_MEDIA_METADATA = 515
+        const val TYPE_USER_ACTIVE_DISCONNECT = 518
         const val TYPE_MESSAGE_META_DATA = 531
         const val TYPE_FOREGROUND_APP = 533
         private val MEDIA_DATA_RESP_OK = """{"MediaDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)

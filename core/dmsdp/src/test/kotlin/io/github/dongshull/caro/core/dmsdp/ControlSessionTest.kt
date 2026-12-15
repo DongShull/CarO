@@ -519,4 +519,12 @@ class ControlSessionTest {
         assertEquals(533, reply533.type)
         assertEquals("""{"RespCode":100000}""", reply533.data.decodeToString())
     }
+
+    @Test
+    fun userActiveDisconnect518EmitsCleanEvent() {
+        val (session, _) = encryptedSession()
+        val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 518, """{"reason":"user"}""".toByteArray()))
+        val ev = out.only<DmsdpEvent.UserActiveDisconnect>()
+        assertTrue("user" in ev.rawPreview)
+    }
 }

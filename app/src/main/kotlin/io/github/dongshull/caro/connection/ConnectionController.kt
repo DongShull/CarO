@@ -698,6 +698,10 @@ class ConnectionController(context: Context) {
                 Log.i(TAG, "[${current.id}] HiCar 514 元数据能力响应：abilities=${event.abilities} raw=${event.rawPreview}")
                 io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 514", "abilities=${event.abilities}")
             }
+            is SessionEvent.UserActiveDisconnect -> {
+                Log.i(TAG, "[${current.id}] 收到手机 518 主动断开通知（非异常）：${event.rawPreview}")
+                if (!current.tearingDown) teardown(current)
+            }
             is SessionEvent.MessageMetaDataReceived -> {
                 Log.i(TAG, "[${current.id}] HiCar 531 消息元数据(已回100000)：type=${event.msgType} status=${event.status} id=${event.id} raw=${event.rawPreview}")
             }

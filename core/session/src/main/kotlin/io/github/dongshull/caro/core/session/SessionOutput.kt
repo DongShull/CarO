@@ -216,6 +216,10 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "MetaDataAbilityReceived(abilities=$abilities)"
     }
 
+    class UserActiveDisconnect(val rawPreview: String) : SessionEvent() {
+        override fun toString() = "UserActiveDisconnect"
+    }
+
     class MessageMetaDataReceived(
         val msgType: Int?,
         val status: Int?,
