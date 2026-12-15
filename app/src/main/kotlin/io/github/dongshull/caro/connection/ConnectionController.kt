@@ -406,7 +406,7 @@ class ConnectionController(context: Context) {
         val bluetooth = BluetoothAddressPolicy.choose(DeviceInfo.systemBluetoothAddress(app), settings.manualBluetoothAddress)
         DiagnosticDecisionLog.decisionIfChanged(
             "wired_bt_mac",
-            "有线蓝牙 MAC 决策：来源=${bluetooth.source}，地址=${DiagnosticDecisionLog.maskAddress(bluetooth.address)}",
+            "有线蓝牙 MAC 决策：来源=${bluetooth.source}，地址=${bluetooth.address}",
         )
         val fullScreen = settings.fullScreen
         val screenSpec = DisplayArea.screenFor(app, fullScreen)
@@ -464,7 +464,7 @@ class ConnectionController(context: Context) {
         )
         Log.i(
             TAG,
-            "第 ${current.id} 次连接：蓝牙地址来源 ${bluetooth.source}，deviceId ${config.deviceId.take(4)}…，" +
+            "第 ${current.id} 次连接：蓝牙地址来源 ${bluetooth.source}，deviceId=${config.deviceId}，" +
                 "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}（界面大小 ${settings.uiScalePercent}%）GOP ${display.gop}" +
                 "（全屏${if (DisplayArea.activeFullScreen) "开" else "关，让出底部导航栏 ${DisplayArea.navigationBarHeight(app)} 像素"}），控制端口 $port，" +
                 "已配对手机 ${trustStore.peerCount} 台，USB 授权宽限 ${grace}ms",

@@ -165,11 +165,11 @@ internal class LePairingSession(context: Context) {
         }
 
         override fun onClientConnection(address: String, connected: Boolean) = post {
-            Log.i(TAG, "${MacText.mask(address)} 经 LE ${if (connected) "连上了" else "断开了"}")
+            Log.i(TAG, "${(address ?: "(无)")} 经 LE ${if (connected) "连上了" else "断开了"}")
         }
 
         override fun onEncryptedRead(address: String) = post {
-            Log.i(TAG, "${MacText.mask(address)} 在加密链路上读了特征：LE 加密配对已完成")
+            Log.i(TAG, "${(address ?: "(无)")} 在加密链路上读了特征：LE 加密配对已完成")
             signal(LePairingSignal.EncryptedRead)
         }
     }
@@ -202,7 +202,7 @@ internal class LePairingSession(context: Context) {
     @SuppressLint("MissingPermission")
     private fun describe(device: BluetoothDevice): String {
         val address = try {
-            MacText.mask(device.address)
+            (device.address ?: "(无)")
         } catch (e: RuntimeException) {
             "?"
         }

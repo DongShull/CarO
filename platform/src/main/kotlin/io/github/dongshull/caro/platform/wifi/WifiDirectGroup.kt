@@ -48,7 +48,7 @@ class DirectGroup(
 
     override fun toString() =
         "DirectGroup($localIp，$frequencyMhz MHz（申请 ${requestedMhz ?: "由系统定"}，$frequencySource），网卡 $interfaceName，" +
-            "组主 MAC ${MacText.mask(ownerMac)}（${macSource.label}），组名与口令不显示)"
+            "组主 MAC ${(ownerMac ?: "(无)")}（${macSource.label}），组名与口令不显示)"
 }
 
 /** 直连组的事件，都在 [WifiDirectGroupOwner] 的工作线程上回调。 */
@@ -365,9 +365,9 @@ class WifiDirectGroupOwner(
         val ownerAddress = group.owner?.deviceAddress
         val (mac, source) = DirectGroupRules.pickOwnerMac(interfaceMac, ownerAddress, linkLocal)
         log(
-            "组主 MAC 的来源：直连网卡 $iface 的硬件地址 ${MacText.mask(MacText.of(interfaceMac) ?: "读不到")}，" +
-                "由它的 IPv6 链路本地地址反推 ${MacText.mask(linkLocal ?: "推不出")}，" +
-                "组信息里的组主地址 ${MacText.mask(MacText.normalize(ownerAddress) ?: ownerAddress ?: "读不到")}；用 ${source.label}",
+            "组主 MAC 的来源：直连网卡 $iface 的硬件地址 ${(MacText.of(interfaceMac) ?: "读不到")}，" +
+                "由它的 IPv6 链路本地地址反推 ${(linkLocal ?: "推不出")}，" +
+                "组信息里的组主地址 ${(MacText.normalize(ownerAddress) ?: ownerAddress ?: "读不到")}；用 ${source.label}",
         )
         InterfaceAddresses.crossCheck(MacText.of(interfaceMac), linkLocal)?.let(log)
         if (source == DirectMacSource.PLACEHOLDER) log("读不到直连网卡的真实 MAC，连接串里的组主 MAC 用占位值（手机认不出组，不会加入）")

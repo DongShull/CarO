@@ -186,16 +186,16 @@ class BeaconGattServer(
             val address = addressOf(device)
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 responder.connected(address)
-                log("GATT：${MacText.mask(address)} 连上了（状态 $status）")
+                log("GATT：${(address ?: "(无)")} 连上了（状态 $status）")
                 events.onClientConnected(address)
             } else {
                 responder.disconnected(address)
-                log("GATT：${MacText.mask(address)} 断开（状态 $status，新状态 $newState）")
+                log("GATT：${(address ?: "(无)")} 断开（状态 $status，新状态 $newState）")
             }
         }
 
         override fun onMtuChanged(device: BluetoothDevice?, mtu: Int) {
-            if (!isClosed()) log("GATT：${MacText.mask(addressOf(device))} 协商 MTU $mtu")
+            if (!isClosed()) log("GATT：${(addressOf(device) ?: "(无)")} 协商 MTU $mtu")
         }
 
         override fun onCharacteristicReadRequest(
@@ -204,7 +204,7 @@ class BeaconGattServer(
             if (device == null || characteristic == null || isClosed()) return
             val address = addressOf(device)
             val reply = responder.readCharacteristic(address, characteristic.uuid, offset)
-            log("GATT：${MacText.mask(address)} 读 ${NearbyGatt.short(characteristic.uuid)}（偏移 $offset）→ 状态 ${reply.status}")
+            log("GATT：${(address ?: "(无)")} 读 ${NearbyGatt.short(characteristic.uuid)}（偏移 $offset）→ 状态 ${reply.status}")
             respond(device, requestId, reply.status, offset, reply.value)
         }
 
@@ -217,7 +217,7 @@ class BeaconGattServer(
             val write = responder.writeCharacteristic(address, characteristic.uuid, preparedWrite, offset, value)
             if (write.reply.status != NearbyGattResponder.STATUS_SUCCESS || preparedWrite) {
                 log(
-                    "GATT：${MacText.mask(address)} 写 ${NearbyGatt.short(characteristic.uuid)}" +
+                    "GATT：${(address ?: "(无)")} 写 ${NearbyGatt.short(characteristic.uuid)}" +
                         "（${if (preparedWrite) "分段，" else ""}偏移 $offset，${value?.size ?: 0} 字节）→ 状态 ${write.reply.status}",
                 )
             }
@@ -229,7 +229,7 @@ class BeaconGattServer(
             if (device == null || isClosed()) return
             val address = addressOf(device)
             val write = responder.executeWrite(address, execute)
-            if (!execute) log("GATT：${MacText.mask(address)} 取消分段写")
+            if (!execute) log("GATT：${(address ?: "(无)")} 取消分段写")
             respond(device, requestId, write.reply.status, 0, null)
             logReceived(address, write)
         }
@@ -245,7 +245,7 @@ class BeaconGattServer(
             } else {
                 responder.readDescriptor(address, owner, descriptor.uuid, offset)
             }
-            log("GATT：${MacText.mask(address)} 读 ${owner?.let { NearbyGatt.short(it) }} 的 ${NearbyGatt.short(descriptor.uuid)} → 状态 ${reply.status}")
+            log("GATT：${(address ?: "(无)")} 读 ${owner?.let { NearbyGatt.short(it) }} 的 ${NearbyGatt.short(descriptor.uuid)} → 状态 ${reply.status}")
             respond(device, requestId, reply.status, offset, reply.value)
         }
 
@@ -263,7 +263,7 @@ class BeaconGattServer(
             }
             val enabled = owner != null && responder.notificationsEnabled(address, owner)
             log(
-                "GATT：${MacText.mask(address)} 写 ${owner?.let { NearbyGatt.short(it) }} 的 ${NearbyGatt.short(descriptor.uuid)}" +
+                "GATT：${(address ?: "(无)")} 写 ${owner?.let { NearbyGatt.short(it) }} 的 ${NearbyGatt.short(descriptor.uuid)}" +
                     " → 状态 ${reply.status}，通知${if (enabled) "开" else "关"}",
             )
             if (responseNeeded) respond(device, requestId, reply.status, offset, reply.value)
@@ -273,7 +273,7 @@ class BeaconGattServer(
     private fun logReceived(address: String, write: NearbyGattResponder.Write) {
         val data = write.received ?: return
         val target = write.characteristic?.let { NearbyGatt.short(it) } ?: "?"
-        log("GATT：${MacText.mask(address)} 写入 $target：${NearbyGattResponder.describe(data)}")
+        log("GATT：${(address ?: "(无)")} 写入 $target：${NearbyGattResponder.describe(data)}")
     }
 
     @SuppressLint("MissingPermission")

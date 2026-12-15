@@ -134,7 +134,7 @@ class StartupPreProbeCoordinatorTest {
         val raw = parsed.formatted(redact = false)
         assertTrue("8C:11:22:33:44:55" in raw)
         assertTrue("东叔 CarO 5G" in raw)
-        assertFalse("Key With Space!" in raw)
+        assertTrue("Key With Space!" in raw)
 
         val redacted = parsed.formatted(redact = true)
         assertFalse("8C:11:22:33:44:55" in redacted)
@@ -142,6 +142,6 @@ class StartupPreProbeCoordinatorTest {
         assertFalse("Key With Space!" in redacted)
         assertTrue("8C:**:**:**:44:55" in redacted)
         assertTrue("""SSID="<已脱敏>"""" in redacted)
-        assertTrue("密码已隐藏" in redacted)
+        assertTrue("""密码="<已脱敏>"""" in redacted)
     }
 }

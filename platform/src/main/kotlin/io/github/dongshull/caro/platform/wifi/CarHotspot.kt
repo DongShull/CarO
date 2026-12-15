@@ -162,8 +162,8 @@ class CarHotspot(
         val linkLocal = InterfaceAddresses.linkLocalMac(iface)
         val (bssid, macSource) = LocalHotspotRules.pickBssid(null, hardware, null, linkLocal)
         log(
-            "热点网卡 $iface（$ip）：硬件地址 ${MacText.mask(MacText.of(hardware) ?: "读不到")}，" +
-                "由 IPv6 链路本地地址反推 ${MacText.mask(linkLocal ?: "推不出")}；BSSID 用 ${macSource.label}",
+            "热点网卡 $iface（$ip）：硬件地址 ${(MacText.of(hardware) ?: "读不到")}，" +
+                "由 IPv6 链路本地地址反推 ${(linkLocal ?: "推不出")}；BSSID 用 ${macSource.label}",
         )
         InterfaceAddresses.crossCheck(MacText.of(hardware), linkLocal)?.let(log)
         if (macSource == HotspotMacSource.PLACEHOLDER) log("读不到热点的真实地址，连接串里用占位值：手机认不出这个热点，多半连不上")

@@ -365,7 +365,7 @@ class WirelessController(
             if (attempt == null && !wiredActive() && !otherProtocolActive() && !phoneOnCable() &&
                 BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly, wirelessPrefs.bluetoothSilentMode)
             ) {
-                Log.i(TAG, "界面已到前台，继续主动拨手机（${MacText.mask(pending.target.address)}）")
+                Log.i(TAG, "界面已到前台，继续主动拨手机（${(pending.target.address ?: "(无)")}）")
                 begin(Kind.RECONNECT, reconnect = pending.target, resumeWiredAfter = pending.resumeWiredAfter)
                 if (attempt == null && pending.resumeWiredAfter) {
                     Log.i(TAG, "这次没拨成，让有线回到等插线")
@@ -502,7 +502,7 @@ class WirelessController(
         }
         if (connected) {
             if ((app as? CaroApp)?.hasAnyProjectionActive() == true) {
-                Log.i(TAG, "已有投屏，忽略新蓝牙连接（${MacText.mask(address)}）")
+                Log.i(TAG, "已有投屏，忽略新蓝牙连接（${(address ?: "(无)")}）")
                 runCatching { pendingResult?.finish() }
                 return@post
             }
@@ -705,7 +705,7 @@ class WirelessController(
         val bluetooth = BluetoothAddressPolicy.chooseForWireless(systemAddress, settings.manualBluetoothAddress)
         DiagnosticDecisionLog.decisionIfChanged(
             "wireless_bt_mac",
-            "无线蓝牙 MAC 决策：来源=${bluetooth.source}，地址=${DiagnosticDecisionLog.maskAddress(bluetooth.address)}",
+            "无线蓝牙 MAC 决策：来源=${bluetooth.source}，地址=${(bluetooth.address ?: \"无\")}",
         )
         val address = bluetooth.address
             ?: return blocked(kind, WirelessNotice.BluetoothAddressMissing, AutoHold.BLUETOOTH_ADDRESS_MISSING)
@@ -820,7 +820,7 @@ class WirelessController(
                 "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}（界面大小 ${settings.uiScalePercent}%），系统 ${Build.VERSION.SDK_INT}，$wifi，" +
                 "已配对手机 ${trustStore.peerCount} 台，声音 ${audio ?: "关"}，手机加入的网络 ${when { useCarHotspot -> "车机自带热点（自动探测复用/默认配置，期望频段 ${carHotspotBand.label}${if (manualCarHotspot != null) "，已填手动回退" else ""}${if (carHotspotAutoOpen) "，自动打开" else ""}）"; directGroup -> "WiFi 直连组"; else -> "本地热点" }}，" +
                 "广播 ${beacon?.let { "开（重新发布 ${it.republishMillis / 1000} 秒，GATT ${if (it.gatt) "开" else "关"}${if (it.declareRandomAddress) "，声明随机地址" else ""}）" } ?: "不发"}" +
-                (dial?.let { "，同时车机拨手机（${MacText.mask(it.address)}）" } ?: ""),
+                (dial?.let { "，同时车机拨手机（${(it.address ?: "(无)")}）" } ?: ""),
         )
         Log.i(TAG, "第 ${current.id} 次无线连接的清晰度：${clarity.key}，声明码率 ${VideoClarity.describe(config.display.bitrate)}")
         setAutoHold(null)
@@ -925,15 +925,15 @@ class WirelessController(
     private fun onPhoneBluetoothConnected(address: String) {
         val key = address.trim().uppercase()
         if (otherProtocolActive()) {
-            Log.i(TAG, "其他投屏协议正在运行，忽略 HiCar 蓝牙自动回连（${MacText.mask(address)}）")
+            Log.i(TAG, "其他投屏协议正在运行，忽略 HiCar 蓝牙自动回连（${(address ?: "(无)")}）")
             return
         }
         if (wirelessPrefs.knownPhones.none { it.trim().equals(key, ignoreCase = true) }) {
-            Log.i(TAG, "手机蓝牙连上了车机（${MacText.mask(address)}），不是用无线连成功过的手机，不拨")
+            Log.i(TAG, "手机蓝牙连上了车机（${(address ?: "(无)")}），不是用无线连成功过的手机，不拨")
             return
         }
         cancelPendingBluetoothDial()
-        Log.i(TAG, "手机蓝牙连上了车机（${MacText.mask(address)}），等待 ${BLUETOOTH_SETTLE_MS} 毫秒确认蓝牙链路稳定后再拨")
+        Log.i(TAG, "手机蓝牙连上了车机（${(address ?: "(无)")}），等待 ${BLUETOOTH_SETTLE_MS} 毫秒确认蓝牙链路稳定后再拨")
         scheduleBluetoothDialCheck(key, delayMillis = BLUETOOTH_SETTLE_MS, a11yWaitStep = 0)
     }
 
@@ -949,14 +949,14 @@ class WirelessController(
                 if (pending.runnable !== this) return
                 pendingBluetoothDial = null
                 if (otherProtocolActive()) {
-                    Log.i(TAG, "稳定等待结束后其他投屏协议正在运行，取消 HiCar 自动回连（${MacText.mask(key)}）")
+                    Log.i(TAG, "稳定等待结束后其他投屏协议正在运行，取消 HiCar 自动回连（${(key ?: "(无)")}）")
                     syncHotspotStandby()
                     return
                 }
                 if (!BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly, wirelessPrefs.bluetoothSilentMode)) return
                 val connected = BluetoothStatus.adapter(app)?.let { phoneConnected(it, key) }
                 if (connected == false) {
-                    Log.i(TAG, "稳定等待结束后检测到手机蓝牙已断开（${MacText.mask(key)}），取消待拨，不占冷却")
+                    Log.i(TAG, "稳定等待结束后检测到手机蓝牙已断开（${(key ?: "(无)")}），取消待拨，不占冷却")
                     syncHotspotStandby()
                     return
                 }
@@ -1033,11 +1033,11 @@ class WirelessController(
             cancelAutoRetry()
         }
         if (pendingBluetoothDial?.address.equals(key, ignoreCase = true)) {
-            cancelPendingBluetoothDial("手机蓝牙在稳定等待期内断开（${MacText.mask(key)}），取消待拨，不占冷却")
+            cancelPendingBluetoothDial("手机蓝牙在稳定等待期内断开（${(key ?: "(无)")}），取消待拨，不占冷却")
         }
         val surface = pendingSurfaceDial
         if (surface != null && surface.target.address.equals(key, ignoreCase = true)) {
-            Log.i(TAG, "等界面前台期间手机蓝牙已断开（${MacText.mask(key)}），取消待拨")
+            Log.i(TAG, "等界面前台期间手机蓝牙已断开（${(key ?: "(无)")}），取消待拨")
             cancelPendingSurfaceDial()
             if (surface.resumeWiredAfter && attempt == null && !wirelessPrefs.wiredOnly && !wiredActive()) {
                 resumeWiredWaiting()
@@ -1126,18 +1126,18 @@ class WirelessController(
         cancelAutoRetry()
         val target = ReconnectTarget(address, name)
         if (silentBackground) {
-            Log.i(TAG, "蓝牙触发静默运行：后台直接拨手机（${MacText.mask(address)}），投屏就绪后再自动弹出画面（$why）")
+            Log.i(TAG, "蓝牙触发静默运行：后台直接拨手机（${(address ?: "(无)")}），投屏就绪后再自动弹出画面（$why）")
             begin(Kind.RECONNECT, reconnect = target, resumeWiredAfter = resumeWiredAfter, silentBackground = true)
             if (attempt == null) giveUp()
             return
         }
         if (!surfaceUi(why)) {
-            Log.i(TAG, "车机主动拨手机（${MacText.mask(address)}）：$why")
+            Log.i(TAG, "车机主动拨手机（${(address ?: "(无)")}）：$why")
             begin(Kind.RECONNECT, reconnect = target, resumeWiredAfter = resumeWiredAfter)
             if (attempt == null) giveUp()
             return
         }
-        Log.i(TAG, "车机主动拨手机（${MacText.mask(address)}）：$why；等界面带到前台（最多 $SURFACE_WAIT_MS 毫秒）后再拨")
+        Log.i(TAG, "车机主动拨手机（${(address ?: "(无)")}）：$why；等界面带到前台（最多 $SURFACE_WAIT_MS 毫秒）后再拨")
         val timeout = object : Runnable {
             override fun run() {
                 val pending = pendingSurfaceDial ?: return
@@ -1223,7 +1223,7 @@ class WirelessController(
         return try {
             val device = adapter.getRemoteDevice(address)
             (method.invoke(device) as? Boolean).also {
-                Log.i(TAG, "手机蓝牙连着车机：$it（${MacText.mask(address)}）")
+                Log.i(TAG, "手机蓝牙连着车机：$it（${(address ?: "(无)")}）")
             }
         } catch (e: ReflectiveOperationException) {
             Log.i(TAG, "查不到手机蓝牙连没连着（${e.javaClass.simpleName}）")
@@ -1663,7 +1663,7 @@ class WirelessController(
                     dropCallLink = dropCall,
                 )
                 current.phoneAddress?.let { address ->
-                    if (wirelessPrefs.rememberPhone(address, current.sessionTrust.sessionPeer)) Log.i(TAG, "记下连成功的手机（${MacText.mask(address)}），之后会自动连它")
+                    if (wirelessPrefs.rememberPhone(address, current.sessionTrust.sessionPeer)) Log.i(TAG, "记下连成功的手机（${(address ?: "(无)")}），之后会自动连它")
                 }
             }
             is SessionEvent.VideoNegotiated -> {
@@ -2108,7 +2108,7 @@ class WirelessController(
     /** 蓝牙触发静默连接首次失败后（非用户停止且未触达重试上限），遵守退避与全局冷却后执行单次后台自动重拨。 */
     private fun scheduleSilentRetry(address: String, delayMillis: Long = SILENT_RETRY_DELAY_MS) {
         cancelAutoRetry()
-        Log.i(TAG, "蓝牙触发静默运行首拨未成，${delayMillis / 1000} 秒后执行单次自动重拨（${MacText.mask(address)}）")
+        Log.i(TAG, "蓝牙触发静默运行首拨未成，${delayMillis / 1000} 秒后执行单次自动重拨（${(address ?: "(无)")}）")
         val retry = Runnable {
             autoRetry = null
             if (attempt != null || wiredActive() || otherProtocolActive() || phoneOnCable()) return@Runnable
@@ -2125,7 +2125,7 @@ class WirelessController(
             }
             val connected = BluetoothStatus.adapter(app)?.let { phoneConnected(it, address) }
             if (connected == false) {
-                Log.i(TAG, "蓝牙静默自动重拨取消：手机蓝牙已断开（${MacText.mask(address)}）")
+                Log.i(TAG, "蓝牙静默自动重拨取消：手机蓝牙已断开（${(address ?: "(无)")}）")
                 return@Runnable
             }
             beginReconnect(address, "蓝牙静默失败后单次自动重拨", preemptWired = true, silentBackground = true)

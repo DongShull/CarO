@@ -127,8 +127,11 @@ class AppSettings(context: Context) {
 
     /** 诊断日志关键信息脱敏开关（默认开：遮蔽 MAC、IP、SSID、密钥、序列号等；关闭时查看/导出原始日志）。 */
     var redactLogs: Boolean
-        get() = prefs.getBoolean(KEY_REDACT_LOGS, true)
-        set(value) = prefs.edit { putBoolean(KEY_REDACT_LOGS, value) }
+        get() = prefs.getBoolean(KEY_REDACT_LOGS, true).also { _redactLogsState.value = it }
+        set(value) {
+            prefs.edit { putBoolean(KEY_REDACT_LOGS, value) }
+            _redactLogsState.value = value
+        }
 
 
     /** 投屏前台屏蔽比亚迪原生来电浮窗（可选，需车机网络 ADB 授权，默认关）。 */
@@ -168,6 +171,15 @@ class AppSettings(context: Context) {
         }
 
     companion object {
+        private val _redactLogsState = kotlinx.coroutines.flow.MutableStateFlow(true)
+        val redactLogsState: kotlinx.coroutines.flow.StateFlow<Boolean> = _redactLogsState
+
+        /** 读取并同步脱敏眼睛开关的响应式流，供首页/蓝牙设置/规范页/诊断页实时联动。 */
+        fun observeRedactLogs(context: Context): kotlinx.coroutines.flow.StateFlow<Boolean> {
+            _redactLogsState.value = AppSettings(context.applicationContext ?: context).redactLogs
+            return redactLogsState
+        }
+
         const val THEME_AUTO = 0
         const val THEME_LIGHT = 1
         const val THEME_DARK = 2

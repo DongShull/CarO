@@ -42,6 +42,7 @@ internal object DiagnosticsReporter {
         )
         try {
             val app = context.applicationContext
+            val redact = io.github.dongshull.caro.settings.AppSettings(app).redactLogs
             LogRecorder.flush()
             val segment = SessionLogArchiver.snapshotForReport() ?: return Result("当前没有可上报的日志")
             val start = Date(segment.startedAt)
@@ -62,7 +63,7 @@ internal object DiagnosticsReporter {
             val payload = JSONObject()
                 .put("access_token", BuildConfig.REPORT_TOKEN)
                 .put("content", Base64.encodeToString(segment.content, Base64.NO_WRAP))
-                .put("message", DiagnosticsLogPipeline.redactSensitive(summary))
+                .put("message", if (redact) DiagnosticsLogPipeline.redactSensitive(summary) else summary)
                 .toString().toByteArray(Charsets.UTF_8)
             val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/logs/$day/$name")
 
@@ -76,7 +77,8 @@ internal object DiagnosticsReporter {
                             "诊断日志上报成功（HTTP 201，${segment.content.size} 字节" +
                                 (if (cleared > 0) "，历史重试计数 $cleared 已清零" else "") + "）",
                         )
-                        return Result("上报成功，已保存同一份脱敏日志副本", success = true, localCopy = localCopy)
+                        val copyLabel = if (redact) "脱敏日志副本" else "原始日志副本"
+                        return Result("上报成功，已保存同一份$copyLabel", success = true, localCopy = localCopy)
                     }
                     val retryable = isRetryableStatus(code)
                     val decision = retryCounter.onFailure("HTTP $code", retryable = retryable)

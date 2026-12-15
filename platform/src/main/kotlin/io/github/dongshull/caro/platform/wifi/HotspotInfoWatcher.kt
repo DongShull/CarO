@@ -130,7 +130,7 @@ internal class HotspotInfoWatcher(
         if (reported != null) bssid = reported
         log(
             "系统回报热点信息：频率 ${if (frequency > 0) "$frequency MHz" else "没给"}，" +
-                "BSSID ${if (reported != null) MacText.mask(MacText.normalize(reported) ?: reported) else "没给"}",
+                "BSSID ${if (reported != null) (MacText.normalize(reported) ?: reported ?: "(无)") else "没给"}",
         )
         if (frequency > 0 || reported != null) onUpdated()
     }

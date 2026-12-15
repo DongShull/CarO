@@ -258,11 +258,16 @@ internal object DiagnosticsLogPipeline {
             "$prefix::****"
         }
         out = GEO_COORD.replace(out) { m -> "${m.groupValues[1]}<已脱敏>" }
+        out = PIN_FIELD.replace(out) { m -> "${m.groupValues[1]}<已脱敏>${m.groupValues[3]}" }
+        out = QR_FIELD.replace(out) { "hicar://<已脱敏>" }
+        out = SESSION_KEY_FIELD.replace(out) { m -> "${m.groupValues[1]}<已脱敏>${m.groupValues[3]}" }
         out = CALL_META_PII.replace(out) { m -> "${m.groupValues[1]}<已脱敏>${m.groupValues[3]}" }
         out = CN_MOBILE.replace(out) { m ->
-            val num = m.value
-            "${num.substring(0, 3)}****${num.substring(7)}"
+            val digits = m.value.filter { it.isDigit() }
+            val core = if (digits.length > 11 && digits.startsWith("86")) digits.substring(2) else digits
+            if (core.length == 11) "${core.substring(0, 3)}****${core.substring(7)}" else "<已脱敏>"
         }
+        out = CN_LANDLINE.replace(out) { m -> "${m.groupValues[1]}-****${m.groupValues[2].takeLast(2)}" }
         return out
     }
 
@@ -629,7 +634,7 @@ internal object DiagnosticsLogPipeline {
     private val CARPLAY_STAGE = Regex("""stage=CarPlayStatus\$?([A-Za-z0-9_]+)""")
 
     private val COMPACT_MAC_FIELD = Regex(
-        """((?:原始)?(?:BSSID|MAC)\s*[:=：]\s*"?)([0-9A-Fa-f]{12})(?![0-9A-Fa-f])("?)""",
+        """((?:原始)?(?:BSSID|MAC|btMac|wifiMac|btAddress|蓝牙地址|address)\s*[:=：]\s*"?)([0-9A-Fa-f]{12})(?![0-9A-Fa-f])("?)""",
         RegexOption.IGNORE_CASE,
     )
     private val COMPACT_MAC_KEEP = setOf("000000000000", "020000000000", "ffffffffffff")
@@ -648,8 +653,16 @@ internal object DiagnosticsLogPipeline {
     private val IPV4 = Regex("""(?<![0-9.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![0-9.])""")
     private val IPV6 = Regex("""(?<![0-9A-Fa-f:])(?:fe80|fc[0-9a-fA-F]{2}|fd[0-9a-fA-F]{2}|2[0-9a-fA-F]{3})::[0-9A-Fa-f:]+(?![0-9A-Fa-f:])""", RegexOption.IGNORE_CASE)
     private val GEO_COORD = Regex("""((?:lat|lon|latitude|longitude|纬度|经度)\s*[:=：]\s*)-?\d{1,3}\.\d{3,}""", RegexOption.IGNORE_CASE)
-    private val CALL_META_PII = Regex("""("(?:ContactName|RemoteNumber)"\s*:\s*")([^"\r\n]*)(")""", RegexOption.IGNORE_CASE)
-    private val CN_MOBILE = Regex("""(?<!\d)1[3-9]\d{9}(?!\d)""")
+    private val PIN_FIELD = Regex("""((?:pin|pinCode|连接码|配对码)\s*[:=：]\s*"?)(\d{4,8})("?)""", RegexOption.IGNORE_CASE)
+    private val QR_FIELD = Regex("""hicar://[^\s"'，,]+""", RegexOption.IGNORE_CASE)
+    private val SESSION_KEY_FIELD = Regex(
+        """((?:sessionKey|sharedSecret|authData|access_token|CAR_KEY|exAuthInfo|session_key)\s*[:=：]\s*"?)([0-9A-Za-z+/=_-]{8,})("?)""",
+        RegexOption.IGNORE_CASE,
+    )
+    // 允许截断未闭合引号("?)，防止 516 预览截断在 ContactName/RemoteNumber 中间导致明文泄漏。
+    private val CALL_META_PII = Regex("""("(?:ContactName|RemoteNumber)"\s*:\s*")([^"\r\n]*)("?)""", RegexOption.IGNORE_CASE)
+    private val CN_MOBILE = Regex("""(?<!\d)(?:\+?86[\s-]?)?1[3-9]\d[\s-]?\d{4}[\s-]?\d{4}(?!\d)""")
+    private val CN_LANDLINE = Regex("""(?<!\d)(0\d{2,3})-(\d{7,8})(?!\d)""")
     private val BENIGN_ANOMALY_PHRASES = listOf(
         "未发现异常",
         "无异常",

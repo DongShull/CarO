@@ -26,7 +26,7 @@ class LocalHotspot(
     val security: HotspotSecurity,
 ) {
     override fun toString() =
-        "LocalHotspot($localIp，$frequencyMhz MHz，网卡 $interfaceName，BSSID ${MacText.mask(bssid)}，" +
+        "LocalHotspot($localIp，$frequencyMhz MHz，网卡 $interfaceName，BSSID ${(bssid ?: "(无)")}，" +
             "加密 ${security.label}，网络名与密码不显示)"
 }
 

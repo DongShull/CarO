@@ -101,11 +101,11 @@ internal class CarBluetoothMusicGuard(
         return when (link.disconnect(address)) {
             true -> {
                 dropped = true
-                "已暂停车机$label（${MacText.mask(address)}），保留蓝牙配对，投屏结束后自动恢复"
+                "已暂停车机$label（${(address ?: "(无)")}），保留蓝牙配对，投屏结束后自动恢复"
             }
             false -> {
                 clear()
-                "车机拒绝断开$label（${MacText.mask(address)}），已跳过"
+                "车机拒绝断开$label（${(address ?: "(无)")}），已跳过"
             }
             null -> {
                 clear()
@@ -132,7 +132,7 @@ internal class CarBluetoothMusicGuard(
         return when (link.connect(address)) {
             true -> {
                 clear()
-                "已请求恢复车机$label（${MacText.mask(address)}）"
+                "已请求恢复车机$label（${(address ?: "(无)")}）"
             }
             null -> {
                 clear()

@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,14 +56,18 @@ internal fun BluetoothAddressSection(settings: AppSettings, systemBluetoothAddre
     val current = BluetoothAddressPolicy.choose(systemBluetoothAddress, savedManual)
     var editing by rememberSaveable { mutableStateOf(current.source == BluetoothSource.UNAVAILABLE) }
 
+    val redactLogs by AppSettings.observeRedactLogs(context).collectAsState()
     val address = current.address
+    val displayAddress = address?.let {
+        if (redactLogs) io.github.dongshull.caro.diagnostics.DiagnosticsLogPipeline.redactSensitive(it) else it
+    }
     ValueRow(
         title = stringResource(R.string.settings_bt),
         summary = stringResource(R.string.settings_bt_summary),
-        value = address ?: stringResource(R.string.settings_bt_value_missing),
+        value = displayAddress ?: stringResource(R.string.settings_bt_value_missing),
         description = when (current.source) {
-            BluetoothSource.SYSTEM_PROPERTY -> stringResource(R.string.settings_bt_current_property, address ?: "")
-            BluetoothSource.MANUAL -> stringResource(R.string.settings_bt_current_manual, address ?: "")
+            BluetoothSource.SYSTEM_PROPERTY -> stringResource(R.string.settings_bt_current_property, displayAddress ?: "")
+            BluetoothSource.MANUAL -> stringResource(R.string.settings_bt_current_manual, displayAddress ?: "")
             BluetoothSource.UNAVAILABLE -> stringResource(R.string.settings_bt_current_unavailable)
         } + "\n" + stringResource(R.string.settings_bt_hint),
         valueColor = if (address == null) Palette.Warn else Palette.Text,

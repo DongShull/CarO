@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -154,15 +155,19 @@ internal fun HardwareInfoCard(
         HostField(R.string.host_info_fps, video?.let { String.format(Locale.ROOT, "%.1f fps", it.inputFps) }),
         HostField(R.string.host_info_bitrate, video?.let { String.format(Locale.ROOT, "%.2f Mb/s", it.inputBitrateBps / 1_000_000.0) }),
     )
+    val redactLogs by io.github.dongshull.caro.settings.AppSettings.observeRedactLogs(context).collectAsState()
+    fun maybeRedact(value: String?): String? =
+        value?.let { if (redactLogs) io.github.dongshull.caro.diagnostics.DiagnosticsLogPipeline.redactSensitive(it) else it }
+
     val network = listOf(
         HostField(R.string.host_info_wifi, wifi),
-        HostField(R.string.host_info_ip, readings.ip),
-        HostField(R.string.host_info_wifi_mac, readings.wifiMac),
+        HostField(R.string.host_info_ip, maybeRedact(readings.ip)),
+        HostField(R.string.host_info_wifi_mac, maybeRedact(readings.wifiMac)),
         HostField(
             R.string.host_info_bluetooth,
             listOfNotNull(bluetooth, readings.bluetoothName).joinToString(" · ").ifBlank { null },
         ),
-        HostField(R.string.host_info_bt_mac, readings.bluetoothMac),
+        HostField(R.string.host_info_bt_mac, maybeRedact(readings.bluetoothMac)),
     )
     val runtime = listOf(
         HostField(R.string.host_info_wifi_signal, wifiSignal),

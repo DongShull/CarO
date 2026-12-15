@@ -260,4 +260,22 @@ class DiagnosticsLogPipelineTest {
         assertEquals("carplay", snap[1].channelId)
         assertTrue(snap[1].displayText(redact = true).contains("[CarPlay] 视频解码：首帧画面已上屏"))
     }
+
+    @Test
+    fun redactsTruncatedCallMetaPhonesPinsQrKeysAndCompactBtMac() {
+        val truncated516 = """RECV 516 {"CallData":{"ContactName":"张三丰","RemoteNumber":"+86-138-0013-8000"""
+        val r516 = DiagnosticsLogPipeline.redactSensitive(truncated516)
+        assertFalse("张三丰" in r516)
+        assertFalse("138" in r516)
+        assertFalse("8000" in r516)
+
+        val secrets = """pin=135724 qr=hicar://devicename=CarO&mac=AA:BB:CC:DD:EE:FF&pin=135724 sessionKey=ABCDEF0123456789 btMac=AABBCCDDEEFF tel=0755-88886666 +86 139 1234 5678"""
+        val rSec = DiagnosticsLogPipeline.redactSensitive(secrets)
+        assertFalse("135724" in rSec)
+        assertFalse("ABCDEF0123456789" in rSec)
+        assertFalse("AABBCCDDEEFF" in rSec)
+        assertFalse("88886666" in rSec)
+        assertFalse("139 1234 5678" in rSec)
+        assertTrue("hicar://<已脱敏>" in rSec)
+    }
 }

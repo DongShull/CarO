@@ -110,12 +110,12 @@ internal class WirelessPlatformExecutor(
                     val group = readyDirect
                     log(
                         "连接串已发给手机（端口 ${output.port}，直连格式），等手机加入直连组（以手机连上 TCP 端口为准）" +
-                            "（手机报的 MAC ${MacText.mask(output.phoneMac)}；组在 ${group?.frequencyMhz ?: "?"} MHz，${group?.frequencySource ?: "来源未知"}）",
+                            "（手机报的 MAC ${(output.phoneMac ?: "(无)")}；组在 ${group?.frequencyMhz ?: "?"} MHz，${group?.frequencySource ?: "来源未知"}）",
                     )
                 } else if (output is WirelessEvent.ConnectionInfoSent) {
                     log(
                         "连接串已发给手机（端口 ${output.port}），等手机连上车机热点（以手机连上 TCP 端口为准，热点看不到终端列表）" +
-                            "（手机报的 MAC ${MacText.mask(output.phoneMac)}）",
+                            "（手机报的 MAC ${(output.phoneMac ?: "(无)")}）",
                     )
                     val hotspot = readyHotspot
                     log(
@@ -168,7 +168,7 @@ internal class WirelessPlatformExecutor(
             }
 
             override fun onAccepted(remoteAddress: String) = ifConnected(action.acceptId) {
-                log("$label：手机连上了（${MacText.mask(remoteAddress)}）")
+                log("$label：手机连上了（${(remoteAddress ?: "(无)")}）")
                 results.onAccepted(action.acceptId, remoteAddress)
             }
 
@@ -204,7 +204,7 @@ internal class WirelessPlatformExecutor(
         val label = action.channel.label
         val how = action.rfcommChannel?.let { "通道 $it" } ?: "按 SDP 查 ${action.uuid}"
         val link = if (action.secure) "，加密链路" else ""
-        log("$label：车机去连手机（${MacText.mask(action.address)}，$how$link）")
+        log("$label：车机去连手机（${(action.address ?: "(无)")}，$how$link）")
         val events = object : RfcommClient.Events {
             override fun onConnected() = ifConnected(action.id) {
                 log("$label：连上手机了")

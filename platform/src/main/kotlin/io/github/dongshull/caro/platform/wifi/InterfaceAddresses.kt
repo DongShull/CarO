@@ -63,6 +63,6 @@ internal object InterfaceAddresses {
     fun crossCheck(hardware: String?, linkLocal: String?): String? = when {
         hardware == null || linkLocal == null -> null
         hardware == linkLocal -> "IPv6 链路本地地址反推的 MAC 和硬件地址一致"
-        else -> "IPv6 链路本地地址反推的 MAC（${MacText.mask(linkLocal)}）和硬件地址（${MacText.mask(hardware)}）不一致"
+        else -> "IPv6 链路本地地址反推的 MAC（${(linkLocal ?: "(无)")}）和硬件地址（${(hardware ?: "(无)")}）不一致"
     }
 }

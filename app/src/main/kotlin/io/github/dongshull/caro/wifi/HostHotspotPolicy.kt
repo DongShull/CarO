@@ -57,7 +57,7 @@ internal class HotspotReading(
         append("，")
         append(
             when {
-                !password.isNullOrEmpty() -> "密码已隐藏"
+                !password.isNullOrEmpty() -> "密码=${HostHotspotPolicy.formatLogValue(password)}"
                 password != null && secured == false -> "开放网络（无密码）"
                 password != null -> "密码为空"
                 secured == true -> "已设密码（未取得明文）"
@@ -115,13 +115,13 @@ internal object HostHotspotPolicy {
     /** 用于探测日志的结构化加引号值（自动转义引号/反斜杠/换行），确保脱敏开时整段遮掩、关时完整可见。 */
     fun formatLogValue(text: String): String = DiagnosticsLogPipeline.quoteFieldValue(text)
 
-    /** 原始诊断中也不记录热点密码。 */
+    /** 记录完整热点凭据（脱敏由诊断页眼睛统一处理，源头不自行硬隐藏）。 */
     fun formatCredentials(settings: CarHotspotSettings, openNetwork: Boolean = settings.passphrase.isEmpty()): String {
         val ssidPart = "SSID=${formatLogValue(settings.networkName)}"
         val passPart = if (openNetwork || settings.passphrase.isEmpty()) {
             "开放网络（无密码）"
         } else {
-            "密码已隐藏"
+            "密码=${formatLogValue(settings.passphrase)}"
         }
         return "$ssidPart，$passPart，频段=${settings.band.label}"
     }

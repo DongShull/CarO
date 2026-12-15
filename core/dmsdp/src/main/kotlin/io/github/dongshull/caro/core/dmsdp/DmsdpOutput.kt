@@ -221,16 +221,15 @@ sealed class DmsdpEvent : DmsdpOutput {
 
         private companion object {
             const val PREVIEW_BYTES = 160
-            val LONG_TOKEN = Regex("[0-9A-Za-z+/=_-]{24,}")
 
-            /** 内容开头（多半是 JSON 文本）：不可打印字节换成点，长串隐去，免得把标识写进日志。 */
+            /** 内容开头（多半是 JSON 文本）：不可打印字节换成点；源头保留原文，脱敏由诊断页眼睛统一控制。 */
             fun preview(data: ByteArray): String {
                 val text = buildString {
                     for (i in 0 until minOf(data.size, PREVIEW_BYTES)) {
                         val c = data[i].toInt() and 0xFF
                         append(if (c in 0x20..0x7E) c.toChar() else '.')
                     }
-                }.replace(LONG_TOKEN) { "<隐去 ${it.value.length} 字符>" }
+                }
                 return if (data.size > PREVIEW_BYTES) "$text…" else text
             }
         }

@@ -245,9 +245,10 @@ private fun UnifiedLogCard() {
                 val next = !redactLogs
                 redactLogs = next
                 appSettings.redactLogs = next
+                SessionLogArchiver.syncNowAsync()
                 Log.i(
                     "CarO-App",
-                    "诊断日志脱敏开关：${if (next) "已开启（隐藏关键信息）" else "已关闭（显示原始日志）"}",
+                    "[点击] 诊断日志脱敏眼睛开关：${if (next) "已闭合（隐藏关键信息）" else "已展开（显示原始日志）"}",
                 )
             },
         )

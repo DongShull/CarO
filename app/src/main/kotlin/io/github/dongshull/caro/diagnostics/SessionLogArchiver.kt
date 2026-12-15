@@ -111,9 +111,9 @@ internal object SessionLogArchiver {
         val app = appContext ?: return
         val now = System.currentTimeMillis()
         val (profiles, translator) = resolveLogProfiles(app)
-        val redact = runCatching { AppSettings(app).redactLogs }.getOrDefault(true)
         val parsed = DiagnosticsLogPipeline.parseLine(rawLine, profiles, translator)
-        val archivedLine = parsed.archivedLine(redact)
+        // P0-7：原始归档与异常缓存一律保存未脱敏原值，导出/展示时按诊断页眼睛开关统一决定是否脱敏。
+        val archivedLine = parsed.archivedLine(redacted = false)
 
         synchronized(lock) {
             if (!started) return
@@ -192,7 +192,7 @@ internal object SessionLogArchiver {
             channelCounts = channelCounts.toMap(),
             anomalyCount = anomalyCount,
             errorCount = errorCount,
-            anomalies = recentAnomalies.toList(),
+            anomalies = if (redact) recentAnomalies.map(DiagnosticsLogPipeline::redactSensitive) else recentAnomalies.toList(),
             redacted = redact,
         )
         return SyncSnapshot(
@@ -214,8 +214,9 @@ internal object SessionLogArchiver {
         val channels: List<String>,
     )
 
-    /** 冻结当前段的正文并强制全量脱敏（外发上报无视本地脱敏显示开关，始终脱敏）。 */
+    /** 冻结当前段正文并严格跟随诊断页眼睛开关（展开不脱敏、闭合才脱敏）。 */
     fun snapshotForReport(): ReportSegment? {
+        val redact = runCatching { appContext?.let { AppSettings(it).redactLogs } }.getOrDefault(true)
         val snapshot = synchronized(lock) {
             privateBodyWriter?.flush()
             val file = privateBodyFile?.takeIf { it.isFile && it.length() > 0 } ?: return null
@@ -228,7 +229,7 @@ internal object SessionLogArchiver {
                 channels = channelCounts.keys.toList(),
             )
         }
-        return snapshot.copy(content = redactReportContent(snapshot.content))
+        return if (redact) snapshot.copy(content = redactReportContent(snapshot.content)) else snapshot
     }
 
     /** 纯 JVM 可测：一键上报正文强制逐行脱敏（无视本地脱敏开关）。 */
