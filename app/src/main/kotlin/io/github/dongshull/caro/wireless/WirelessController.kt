@@ -1648,9 +1648,7 @@ class WirelessController(
                 Log.i(TAG, "[${current.id}] HiCar 无线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}")
             }
             is SessionEvent.MediaMetadataUpdated -> {
-                if (AppSettings(app).bydClusterSong) {
-                    caroApp?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
-                }
+                caroApp?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
             }
             SessionEvent.ProjectionPaused -> {
                 CarHome.onProjectionPaused("无线 #${current.id}")

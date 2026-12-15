@@ -694,9 +694,7 @@ class ConnectionController(context: Context) {
             }
             is SessionEvent.MediaMetadataUpdated -> {
                 val appInst = app as? io.github.dongshull.caro.CaroApp
-                if (appInst != null && AppSettings(app).bydClusterSong) {
-                    appInst.bydClusterSong.onMetadata(event.title, event.artist, event.playing)
-                }
+                appInst?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
             }
             SessionEvent.ProjectionPaused -> {
                 CarHome.onProjectionPaused("有线 #${current.id}")

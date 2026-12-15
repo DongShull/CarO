@@ -50,7 +50,7 @@ internal class BydClusterSongController(context: Context) {
     private var wanted: SongCard? = null
     private var shown: SongCard? = null
     private var retryAtMillis = 0L
-    private var loggedFirst = false
+    private var latest: SongCard? = null
 
     fun check() {
         checkWorker.execute {
@@ -58,6 +58,13 @@ internal class BydClusterSongController(context: Context) {
             val result = probeAdbWithApproval()
             Log.i(TAG, "检查「比亚迪仪表显示当前歌名」结果：$result")
             _status.value = Status(Phase.IDLE, result)
+            if (result == AdbSwitchResult.READY) writer.execute {
+                retryAtMillis = 0
+                synchronized(lock) {
+                    if (settings.bydClusterSong) wanted = latest
+                    wanted
+                }?.let { writeOnWorker(it) }
+            }
         }
     }
 
@@ -67,11 +74,12 @@ internal class BydClusterSongController(context: Context) {
 
     /** 收到 HiCar 媒体元数据（type 507）时调用。 */
     fun onMetadata(title: String?, artist: String?, playing: Boolean) {
-        if (!settings.bydClusterSong) return
         val formatted = formatSongText(title, artist)
         val card = formatted?.let { SongCard(it, playing) }
         synchronized(lock) {
-            if (card == wanted) return
+            latest = card
+            Log.i(TAG, "HiCar 507 enabled=${settings.bydClusterSong} titleChars=${formatted?.length} playing=$playing")
+            if (!settings.bydClusterSong || card == wanted) return
             wanted = card
         }
         writer.execute {
@@ -81,7 +89,7 @@ internal class BydClusterSongController(context: Context) {
 
     /** HiCar 会话结束或关闭开关时清空仪表盘歌名卡片。 */
     fun clear() {
-        synchronized(lock) { wanted = null }
+        synchronized(lock) { wanted = null; latest = null }
         writer.execute { clearOnWorker() }
     }
 
@@ -89,12 +97,14 @@ internal class BydClusterSongController(context: Context) {
         if (synchronized(lock) { wanted } != card || card == shown) return
         val encoded = Base64.encodeToString(card.text.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         val playState = if (card.playing) STATE_PLAYING else STATE_PAUSED
+        if (SystemClock.elapsedRealtime() < retryAtMillis) {
+            synchronized(lock) { if (wanted == card) wanted = null }
+            return
+        }
         if (runTool("$SOURCE_OTHERS $playState $encoded", clearing = false)) {
             shown = card
-            if (!loggedFirst) {
-                loggedFirst = true
-                Log.i(TAG, "比亚迪仪表盘已开始同步 HiCar 当前播放歌名")
-            }
+        } else {
+            synchronized(lock) { if (wanted == card) wanted = null }
         }
     }
 
@@ -108,9 +118,10 @@ internal class BydClusterSongController(context: Context) {
     private fun runTool(args: String, clearing: Boolean): Boolean {
         val now = SystemClock.elapsedRealtime()
         if (now < retryAtMillis) return false
-        val keys = runCatching { LocalAdbRunner.loadKeys(app) }.getOrNull() ?: return false
+        val keys = runCatching { LocalAdbRunner.loadKeys(app) }.getOrNull() ?: return false.also { Log.w(TAG, "仪表 ADB 密钥不可用") }
         val socket = openSocket()
         if (socket == null) {
+            Log.w(TAG, "仪表 ADB 不可达，退避 30 秒")
             retryAtMillis = now + RETRY_BACKOFF_MS
             return false
         }
@@ -124,15 +135,21 @@ internal class BydClusterSongController(context: Context) {
                     keys,
                     LocalAdbRunner.KEY_COMMENT,
                 )
-                if (client.connect(mayAsk = false) != AdbClient.Access.READY) {
+                val access = client.connect(mayAsk = false)
+                if (access != AdbClient.Access.READY) {
+                    Log.w(TAG, "仪表 ADB 握手=$access")
                     retryAtMillis = now + RETRY_BACKOFF_MS
                     return@use false
                 }
                 s.soTimeout = COMMAND_TIMEOUT_MS
                 val quotedApk = "'" + app.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
                 val output = client.shell("CLASSPATH=$quotedApk app_process /system/bin ${BydClusterSongMain::class.java.name} $args")
-                accepted(output, clearing)
-            } catch (_: IOException) {
+                accepted(output, clearing).also {
+                    val codes = output.lines().filter { line -> line.matches(Regex("(source|state|text)=-?[0-9]+")) }
+                    Log.i(TAG, "仪表 clear=$clearing 返回码=$codes 符合预期=$it")
+                }
+            } catch (e: IOException) {
+                Log.w(TAG, "仪表通信失败 ${e.javaClass.name}")
                 retryAtMillis = now + RETRY_BACKOFF_MS
                 false
             }

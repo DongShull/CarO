@@ -108,7 +108,9 @@ internal object BydClusterSong {
             val previous = state.current()
             state.accept(frame)
             val song = state.current()
-            if (song == previous || !BydOutputSettings.clusterSong(app)) return
+            if (song == previous) return
+            Log.i(TAG, "CarPlay 元数据变化 enabled=${BydOutputSettings.clusterSong(app)} 有曲目=${song != null}")
+            if (!BydOutputSettings.clusterSong(app)) return
             if (song == null) stopLocked(app) else showLocked(app, song)
         }
     }
@@ -147,7 +149,7 @@ internal object BydClusterSong {
             shown = song
             if (!firstLogged) {
                 firstLogged = true
-                Log.i(TAG, "比亚迪仪表盘已开始显示当前播放歌名")
+                Log.i(TAG, "仪表首次写入返回预期值，显示待核实")
             }
         }
     }
@@ -160,8 +162,11 @@ internal object BydClusterSong {
     private fun run(app: Context, args: String, clearing: Boolean = false): Boolean {
         val apk = "'" + app.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
         val output = shell.run(app, "CLASSPATH=$apk app_process /system/bin ${BydClusterSongTool::class.java.name} $args")
-            ?: return false
-        return ClusterSongWriteResult.accepted(output, clearing)
+            ?: return false.also { Log.w(TAG, "仪表 ADB 无返回 clear=$clearing") }
+        return ClusterSongWriteResult.accepted(output, clearing).also {
+            val codes = output.lines().filter { line -> line.matches(Regex("(source|state|text)=-?[0-9]+")) }
+            Log.i(TAG, "CarPlay 仪表 clear=$clearing 返回码=$codes 符合预期=$it")
+        }
     }
 }
 
