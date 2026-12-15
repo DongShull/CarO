@@ -3,6 +3,7 @@ package io.github.dongshull.caro.ext.carplay
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Base64
+import io.github.dongshull.caro.platform.log.ProtectedRecord
 import com.shilapi.xcertplay.airplay.AirPlayIdentity
 import com.shilapi.xcertplay.airplay.PairingStore
 import com.shilapi.xcertplay.mfi.LocalMfiAuthenticationClient
@@ -90,11 +91,10 @@ internal object CarPlayStorage {
 
     fun loadOrCreateIdentity(context: Context): AirPlayIdentity {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_IDENTITY, Context.MODE_PRIVATE)
-        val privB64 = prefs.getString(KEY_PRIV, null)
+        val priv = readSecret(prefs, KEY_PRIV)
         val pubB64 = prefs.getString(KEY_PUB, null)
         val pairingId = prefs.getString(KEY_PAIRING_ID, null)
-        if (!privB64.isNullOrBlank() && !pubB64.isNullOrBlank() && !pairingId.isNullOrBlank()) {
-            val priv = runCatching { Base64.decode(privB64, Base64.NO_WRAP) }.getOrNull()
+        if (priv != null && !pubB64.isNullOrBlank() && !pairingId.isNullOrBlank()) {
             val pub = runCatching { Base64.decode(pubB64, Base64.NO_WRAP) }.getOrNull()
             if (priv != null && pub != null && priv.size == 32 && pub.size == 32) {
                 return AirPlayIdentity(priv, pub, pairingId)
@@ -102,7 +102,7 @@ internal object CarPlayStorage {
         }
         val created = AirPlayIdentity.generate()
         prefs.edit()
-            .putString(KEY_PRIV, Base64.encodeToString(created.privateKey, Base64.NO_WRAP))
+            .putString(KEY_PRIV, b64(ProtectedRecord.seal(KEY_PRIV, created.privateKey)))
             .putString(KEY_PUB, Base64.encodeToString(created.publicKey, Base64.NO_WRAP))
             .putString(KEY_PAIRING_ID, created.pairingId)
             .apply()
@@ -152,9 +152,9 @@ internal object CarPlayStorage {
         editor.putString("r.$id.wifiMacAddress", record.wifiMacAddress)
         editor.putString("r.$id.devicePublicKeyPem", b64(record.devicePublicKeyPem))
         editor.putString("r.$id.deviceCertificatePem", b64(record.deviceCertificatePem))
-        editor.putString("r.$id.hostPrivateKeyPem", b64(record.hostPrivateKeyPem))
+        editor.putString("r.$id.hostPrivateKeyPem", b64(ProtectedRecord.seal("r.$id.hostPrivateKeyPem", record.hostPrivateKeyPem)))
         editor.putString("r.$id.hostCertificatePem", b64(record.hostCertificatePem))
-        editor.putString("r.$id.rootPrivateKeyPem", b64(record.rootPrivateKeyPem))
+        editor.putString("r.$id.rootPrivateKeyPem", b64(ProtectedRecord.seal("r.$id.rootPrivateKeyPem", record.rootPrivateKeyPem)))
         editor.putString("r.$id.rootCertificatePem", b64(record.rootCertificatePem))
         editor.putString(KEY_LOCKDOWN_IDS, ids.take(MAX_LOCKDOWN_RECORDS).joinToString(","))
         editor.apply()
@@ -175,9 +175,9 @@ internal object CarPlayStorage {
         val wifiMac = prefs.getString("r.$id.wifiMacAddress", null) ?: return null
         val devPub = unb64(prefs.getString("r.$id.devicePublicKeyPem", null)) ?: return null
         val devCert = unb64(prefs.getString("r.$id.deviceCertificatePem", null)) ?: return null
-        val hostPriv = unb64(prefs.getString("r.$id.hostPrivateKeyPem", null)) ?: return null
+        val hostPriv = readSecret(prefs, "r.$id.hostPrivateKeyPem") ?: return null
         val hostCert = unb64(prefs.getString("r.$id.hostCertificatePem", null)) ?: return null
-        val rootPriv = unb64(prefs.getString("r.$id.rootPrivateKeyPem", null)) ?: return null
+        val rootPriv = readSecret(prefs, "r.$id.rootPrivateKeyPem") ?: return null
         val rootCert = unb64(prefs.getString("r.$id.rootCertificatePem", null)) ?: return null
         LockdownPairRecord.restore(
             hostId = hostId,
@@ -205,6 +205,13 @@ internal object CarPlayStorage {
 
     private fun lockdownId(devicePublicKeyPem: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(devicePublicKeyPem).take(8).joinToString("") { "%02x".format(it) }
+
+    private fun readSecret(prefs: SharedPreferences, field: String): ByteArray? {
+        val bytes = unb64(prefs.getString(field, null)) ?: return null
+        if (ProtectedRecord.isSealed(bytes)) return ProtectedRecord.open(field, bytes)
+        check(prefs.edit().putString(field, b64(ProtectedRecord.seal(field, bytes))).commit())
+        return bytes
+    }
 
     private fun b64(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
 

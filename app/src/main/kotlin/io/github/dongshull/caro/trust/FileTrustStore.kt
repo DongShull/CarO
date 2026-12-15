@@ -9,6 +9,7 @@ import io.github.dongshull.caro.core.auth.TrustStoreSnapshot
 import io.github.dongshull.caro.core.auth.TrustedPeer
 import io.github.dongshull.caro.core.common.MalformedMessageException
 import java.io.File
+import io.github.dongshull.caro.platform.log.ProtectedRecord
 import java.io.FileOutputStream
 import java.io.IOException
 import java.lang.ref.WeakReference
@@ -28,6 +29,7 @@ class TrustStoreCorruptException(message: String) : IOException(message)
 class FileTrustStore private constructor(
     val file: File,
     initial: TrustStoreSnapshot,
+    private val protect: (ByteArray) -> ByteArray,
 ) : TrustStore {
     private var memory = InMemoryTrustStore(initial)
     @Volatile var sessionPeer: TrustedPeer? = null
@@ -50,7 +52,7 @@ class FileTrustStore private constructor(
         // 先算出新内容、写盘成功后再换内存：写不进去时内存保持原样。
         val next = InMemoryTrustStore(memory.snapshot())
         next.commitPairing(identity, peer)
-        writeAtomically(file, TrustStoreCodec.encode(next.snapshot()))
+        writeAtomically(file, protect(TrustStoreCodec.encode(next.snapshot())))
         memory = next
         sessionPeer = peer
     }
@@ -71,7 +73,7 @@ class FileTrustStore private constructor(
                 if (!it.removePeer(peer.serviceId, peer.authId)) return
             }
         }
-        writeAtomically(file, TrustStoreCodec.encode(next.snapshot()))
+        writeAtomically(file, protect(TrustStoreCodec.encode(next.snapshot())))
         memory = next
     }
 
@@ -94,7 +96,13 @@ class FileTrustStore private constructor(
          */
         @Throws(IOException::class)
         @Synchronized
-        fun open(dir: File): FileTrustStore {
+        fun open(dir: File): FileTrustStore = openWith(dir, { bytes ->
+            try { ProtectedRecord.seal(FILE_NAME, bytes) }
+            catch (e: Exception) { throw IOException("系统密钥库无法加密信任记录", e) }
+        }, { bytes -> ProtectedRecord.open(FILE_NAME, bytes) })
+
+        @Synchronized
+        internal fun openWith(dir: File, protect: (ByteArray) -> ByteArray, decrypt: (ByteArray) -> ByteArray): FileTrustStore {
             if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("建不了信任库目录 ${dir.path}")
             val file = File(dir, FILE_NAME).canonicalFile
             openStores.entries.removeAll { it.value.get() == null }
@@ -105,11 +113,19 @@ class FileTrustStore private constructor(
             File(dir, TEMP_NAME).delete()
             if (file.exists() && !file.isFile) throw IOException("${file.path} 不是普通文件")
             val snapshot = if (!file.exists()) TrustStoreSnapshot.EMPTY else try {
-                TrustStoreCodec.decode(file.readBytes())
+                val bytes = file.readBytes()
+                if (ProtectedRecord.isSealed(bytes)) {
+                    val plain = try { decrypt(bytes) } catch (e: Exception) {
+                        throw IOException("系统密钥库无法解密信任记录", e)
+                    }
+                    TrustStoreCodec.decode(plain)
+                } else {
+                    TrustStoreCodec.decode(bytes).also { writeAtomically(file, protect(bytes)) }
+                }
             } catch (e: MalformedMessageException) {
                 throw TrustStoreCorruptException("信任库文件无法解析：${e.message}")
             }
-            return FileTrustStore(file, snapshot).also { openStores[file] = WeakReference(it) }
+            return FileTrustStore(file, snapshot, protect).also { openStores[file] = WeakReference(it) }
         }
 
         /**

@@ -49,7 +49,7 @@ class FileTrustStoreTest {
 
     @Test
     fun missingDirectoryAndFileMeanAnEmptyStore() {
-        val store = FileTrustStore.open(dir)
+        val store = FileTrustStore.openWith(dir, { it }, { it })
         assertTrue(dir.isDirectory)
         assertEquals(0, store.peerCount)
         assertNull(store.findPeer(service, phoneA))
@@ -59,10 +59,10 @@ class FileTrustStoreTest {
 
     @Test
     fun pairingIsPersistedAndSurvivesReopen() {
-        FileTrustStore.open(dir).commitPairing(identity(), peer(phoneA))
+        FileTrustStore.openWith(dir, { it }, { it }).commitPairing(identity(), peer(phoneA))
         assertEquals(listOf(FileTrustStore.FILE_NAME), names(), "临时文件已改名，没有残留")
 
-        val reopened = FileTrustStore.open(dir)
+        val reopened = FileTrustStore.openWith(dir, { it }, { it })
         assertEquals(1, reopened.peerCount)
         assertContentEquals(peer(phoneA).publicKey, assertNotNull(reopened.findPeer(service, phoneA)).publicKey)
         assertContentEquals(identity().privateKey, assertNotNull(reopened.findLocalIdentity(service, carId)).privateKey)
@@ -70,14 +70,14 @@ class FileTrustStoreTest {
 
     @Test
     fun laterPairingsReplaceTheWholeFile() {
-        val store = FileTrustStore.open(dir)
+        val store = FileTrustStore.openWith(dir, { it }, { it })
         store.commitPairing(identity(), peer(phoneA))
         store.commitPairing(identity(), peer(phoneB))
         // 同一台手机重新配对：旧记录被新公钥覆盖。
         store.commitPairing(identity(), peer(phoneA, seed = 0x10))
         assertEquals(listOf(FileTrustStore.FILE_NAME), names())
 
-        val reopened = FileTrustStore.open(dir)
+        val reopened = FileTrustStore.openWith(dir, { it }, { it })
         assertEquals(2, reopened.peerCount)
         assertContentEquals(peer(phoneA, seed = 0x10).publicKey, assertNotNull(reopened.findPeer(service, phoneA)).publicKey)
         assertNotNull(reopened.findPeer(service, phoneB))
@@ -85,10 +85,10 @@ class FileTrustStoreTest {
 
     @Test
     fun removingPairingRecordsPreservesIdentityAndOtherPeers() {
-        val connectionStore = FileTrustStore.open(dir)
+        val connectionStore = FileTrustStore.openWith(dir, { it }, { it })
         connectionStore.commitPairing(identity(), peer(phoneA))
         connectionStore.commitPairing(identity(), peer(phoneB))
-        val settingsStore = FileTrustStore.open(dir)
+        val settingsStore = FileTrustStore.openWith(dir, { it }, { it })
         settingsStore.removePairedPeers(peer(phoneA))
 
         assertNull(connectionStore.findPeer(service, phoneA))
@@ -105,18 +105,18 @@ class FileTrustStoreTest {
 
     @Test
     fun leftoverTempFileFromAnInterruptedWriteIsIgnoredAndRemoved() {
-        FileTrustStore.open(dir).commitPairing(identity(), peer(phoneA))
+        FileTrustStore.openWith(dir, { it }, { it }).commitPairing(identity(), peer(phoneA))
         // 上次写到一半（改名之前）断电：临时文件是残缺的，原文件没动过。
         File(dir, ".${FileTrustStore.FILE_NAME}.tmp").writeBytes(byteArrayOf(1, 2, 3))
 
-        val reopened = FileTrustStore.open(dir)
+        val reopened = FileTrustStore.openWith(dir, { it }, { it })
         assertEquals(1, reopened.peerCount)
         assertEquals(listOf(FileTrustStore.FILE_NAME), names())
     }
 
     @Test
     fun failedWriteLeavesMemoryAndFileUnchanged() {
-        val store = FileTrustStore.open(dir)
+        val store = FileTrustStore.openWith(dir, { it }, { it })
         store.commitPairing(identity(), peer(phoneA))
         val before = File(dir, FileTrustStore.FILE_NAME).readBytes()
 
@@ -141,7 +141,7 @@ class FileTrustStoreTest {
     fun corruptFileIsAnErrorNotAnEmptyStore() {
         dir.mkdirs()
         File(dir, FileTrustStore.FILE_NAME).writeBytes(byteArrayOf(1, 2, 3))
-        val e = assertFailsWith<TrustStoreCorruptException> { FileTrustStore.open(dir) }
+        val e = assertFailsWith<TrustStoreCorruptException> { FileTrustStore.openWith(dir, { it }, { it }) }
         assertTrue(e.message!!.contains("无法解析"), e.message)
         assertTrue(File(dir, FileTrustStore.FILE_NAME).exists(), "不擅自删掉")
     }
@@ -151,7 +151,7 @@ class FileTrustStoreTest {
         dir.mkdirs()
         // 魔数对、版本是以后的版本 2。
         File(dir, FileTrustStore.FILE_NAME).writeBytes(byteArrayOf('O'.code.toByte(), 'H'.code.toByte(), 'T'.code.toByte(), 'S'.code.toByte(), 0, 2, 0, 0, 0, 0))
-        val e = assertFailsWith<TrustStoreCorruptException> { FileTrustStore.open(dir) }
+        val e = assertFailsWith<TrustStoreCorruptException> { FileTrustStore.openWith(dir, { it }, { it }) }
         assertTrue(e.message!!.contains("版本"), e.message)
     }
 
@@ -164,7 +164,7 @@ class FileTrustStoreTest {
         val kept = assertNotNull(FileTrustStore.setAside(dir, wallClockMillis = 1_000))
         assertFalse(File(dir, FileTrustStore.FILE_NAME).exists())
         assertContentEquals(bad, kept.readBytes(), "坏文件原样留存，排查用")
-        assertEquals(0, FileTrustStore.open(dir).peerCount)
+        assertEquals(0, FileTrustStore.openWith(dir, { it }, { it }).peerCount)
 
         // 同一时刻再留存一次也不覆盖之前留下的。
         File(dir, FileTrustStore.FILE_NAME).writeBytes(byteArrayOf(4))
@@ -177,7 +177,7 @@ class FileTrustStoreTest {
     @Test
     fun aPathThatIsNotAFileIsAnIoError() {
         assertTrue(File(dir, FileTrustStore.FILE_NAME).mkdirs())
-        val e = assertFailsWith<IOException> { FileTrustStore.open(dir) }
+        val e = assertFailsWith<IOException> { FileTrustStore.openWith(dir, { it }, { it }) }
         assertFalse(e is TrustStoreCorruptException)
     }
 }
