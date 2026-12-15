@@ -85,6 +85,45 @@ object MediaKeys {
     private var target: Target? = null
     private var session: MediaKeySession? = null
     private var pendingVoiceRunnable: Runnable? = null
+    private var starEnabled = false
+    private var starDown = false
+    private var pendingStar: Runnable? = null
+
+    private fun resetStar() {
+        pendingStar?.let { main.removeCallbacks(it) }
+        pendingStar = null
+        starDown = false
+    }
+
+    // Only the driver's learned play/pause button. Never infer a wheel key from dial-pad STAR.
+    private fun starGesture(event: KeyEvent, device: String): Boolean {
+        if (!starEnabled || !forwarder.ready || !forwarder.mediaKeysEnabled) return false
+        val binding = forwarder.customBindings[WheelAction.PLAY_PAUSE] ?: return false
+        if (!binding.matches(event.keyCode, event.scanCode, device)) return false
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            starDown = true
+            return true
+        }
+        if (!starDown) return false
+        starDown = false
+        if (event.isCanceled) return true
+        val twice = pendingStar != null
+        resetStar()
+        val held = event.eventTime - event.downTime >= android.view.ViewConfiguration.getLongPressTimeout()
+        if (held || twice) {
+            val key = if (held) MediaKeyForwarder.KEYCODE_MEDIA_PREVIOUS else MediaKeyForwarder.KEYCODE_MEDIA_NEXT
+            onBroadcastKey(key, "星键手势")
+        } else {
+            val single = Runnable {
+                pendingStar = null
+                onBroadcastKey(MediaKeyForwarder.KEYCODE_MEDIA_PLAY_PAUSE, "星键单击")
+            }
+            pendingStar = single
+            main.postDelayed(single, android.view.ViewConfiguration.getDoubleTapTimeout().toLong())
+        }
+        return true
+    }
+
 
     /** 当前按键学习监听（非空时，窗口与无障碍服务同时捕获下一个物理键按下并回传给设置页）。 */
     private var learningCallback: ((WheelKey) -> Unit)? = null
@@ -130,6 +169,8 @@ object MediaKeys {
                 forwarder.ready = false
             }
             val prefs = MediaKeyPreferences(app)
+            resetStar()
+            starEnabled = prefs.starGestures
             val musicOn = prefs.enabled
             val voiceOn = prefs.voiceKeysEnabled
             val doubleVoice = prefs.doublePressVoice
@@ -156,6 +197,8 @@ object MediaKeys {
         val app = context.applicationContext ?: context
         main.post {
             val prefs = MediaKeyPreferences(app)
+            resetStar()
+            starEnabled = prefs.starGestures
             val musicOn = prefs.enabled
             val voiceOn = prefs.voiceKeysEnabled
             val doubleVoice = prefs.doublePressVoice
@@ -205,6 +248,7 @@ object MediaKeys {
             target.keysReady = false
             target.mediaFocus = false
             if (this.target !== target) return@post
+            resetStar()
             this.target = null
             pendingVoiceRunnable?.let(main::removeCallbacks)
             pendingVoiceRunnable = null
@@ -319,6 +363,7 @@ object MediaKeys {
             else -> return false
         }
         val device = deviceName(event)
+        if (starGesture(event, device)) return true
         val result = forwarder.onKey(
             rawKeyCode = event.keyCode,
             scanCode = event.scanCode,

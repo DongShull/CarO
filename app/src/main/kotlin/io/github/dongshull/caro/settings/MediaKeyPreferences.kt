@@ -17,6 +17,10 @@ import io.github.dongshull.caro.platform.media.WheelKey
 class MediaKeyPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
+    var starGestures: Boolean
+        get() = prefs.getBoolean("star_gestures", false)
+        set(value) = prefs.edit { putBoolean("star_gestures", value) }
+
     var enabled: Boolean
         get() = prefs.getBoolean(KEY_ENABLED, true)
         set(value) = prefs.edit { putBoolean(KEY_ENABLED, value) }

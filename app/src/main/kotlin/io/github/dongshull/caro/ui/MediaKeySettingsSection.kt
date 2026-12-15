@@ -44,6 +44,7 @@ internal fun MediaKeySettingsSection() {
     val context = LocalContext.current
     val prefs = remember(context) { MediaKeyPreferences(context) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var starEnabled by remember { mutableStateOf(prefs.starGestures) }
     var musicEnabled by remember { mutableStateOf(prefs.enabled) }
     var voiceEnabled by remember { mutableStateOf(prefs.voiceKeysEnabled) }
     var doublePressVoice by remember { mutableStateOf(prefs.doublePressVoice) }
@@ -235,6 +236,16 @@ internal fun MediaKeySettingsSection() {
                 stringResource(R.string.settings_wheel_map_badge_default) to BadgeTone.NEUTRAL
             },
         ) {
+            SwitchRow(
+                title = "星键手势",
+                summary = "先将方向盘星键学为播放 / 暂停，再开启。单击播放或暂停，双击下一首，长按上一首。",
+                checked = starEnabled,
+                enabled = musicEnabled && WheelAction.PLAY_PAUSE in bindings,
+            ) {
+                starEnabled = it
+                prefs.starGestures = it
+                MediaKeys.syncPreferences(context)
+            }
             for (action in WheelAction.entries) {
                 val bound = bindings[action]
                 GroupRow {
