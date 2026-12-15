@@ -26,6 +26,7 @@ import io.github.dongshull.caro.core.session.EndReason
 import io.github.dongshull.caro.core.session.ReceiverConfig
 import io.github.dongshull.caro.core.session.ReceiverSession
 import io.github.dongshull.caro.core.session.SessionEvent
+import io.github.dongshull.caro.core.session.SessionAction
 import io.github.dongshull.caro.core.session.SessionOutput
 import io.github.dongshull.caro.core.session.SocketRunner
 import io.github.dongshull.caro.core.session.VideoParameters
@@ -781,6 +782,10 @@ class ConnectionController(context: Context) {
                 }
             }
             is SessionEvent.BrandIconRequested -> {
+                if (event.format != "PNG") {
+                    Log.w(TAG, "502 未识别请求，未回图 payload=${event.rawPreview}")
+                    return
+                }
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(502)
                 if (!plugged) {
                     Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=502 rx=${event.rawPreview} plugged=false -> 未回 PNG")

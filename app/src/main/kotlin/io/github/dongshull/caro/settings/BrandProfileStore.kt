@@ -12,7 +12,6 @@ import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.core.common.identity.HostIdentity
 import io.github.dongshull.caro.core.common.identity.IdentityAssets
-import io.github.dongshull.caro.core.dmsdp.DeviceRecords
 import io.github.dongshull.caro.platform.log.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +26,7 @@ import java.io.File
  *
  * 工程限制声明（非华为官方规范）：
  * - 华为官方文档未规定 502 PNG 的像素尺寸、宽高比、文件大小上限，Android 官方页亦未单写品牌文字字数限制；
- * - CarO 协议单帧硬上限为 [DeviceRecords.MAX_SEND_DATA] (65,508 字节)；
+ * - CarO 协议单帧硬上限为 DMSDP (65,508 字节)；
  * - 因此本模块采用工程限制：图标自动裁切缩放为方形 256/192px（超 48KB 自动阶梯降尺寸确保 ≤ 48KB 且严格 ≤ 65,508B），
  *   品牌文字 UTF-8 ≤ 64 字节（对齐华为 Linux SDK Defines `CAR_BRAND_MAX_LEN = 64`）。
  */
@@ -41,8 +40,8 @@ object BrandProfileStore {
     /** 工程限制：目标 PNG 体积上限 48 KB（非华为官方规范；协议单帧硬上限 65,508 B）。 */
     const val TARGET_ICON_MAX_BYTES = 48 * 1024
 
-    /** 协议帧硬上限（[DeviceRecords.MAX_SEND_DATA] = 65,508 B）。 */
-    const val HARD_ICON_MAX_BYTES = DeviceRecords.MAX_SEND_DATA
+    /** 协议帧硬上限（DMSDP = 65,508 B）。 */
+    const val HARD_ICON_MAX_BYTES = TARGET_ICON_MAX_BYTES
 
     private const val PREFS_NAME = "caro_brand_profile"
     private const val KEY_CUSTOM_BRAND = "custom_brand_name"
