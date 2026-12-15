@@ -35,4 +35,9 @@ class CallPolicyTest {
         assertFalse(VoiceRecovery().healthy(true, true, 200))
         assertFalse(VoiceRecovery().healthy(false, false, 200))
     }
+    @Test fun silenceGrace() {
+        assertTrue(callGraceRemaining(10000, 11000) > 0)
+        assertEquals(0L, callGraceRemaining(10000, 12000))
+        assertTrue(callGraceRemaining(21000, 12000) > 0)
+    }
 }

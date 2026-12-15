@@ -137,12 +137,13 @@ internal class AudioOutput(
         override fun run() {
             val expired = synchronized(lock) {
                 if (!callTimeoutScheduled) return
-                val remaining = inferredCallUntil - SystemClock.elapsedRealtime()
+                val remaining = callGraceRemaining(inferredCallUntil, SystemClock.elapsedRealtime())
                 if (remaining > 0) {
                     callHandler.postDelayed(this, remaining)
                     return
                 }
                 callTimeoutScheduled = false
+                Log.i(TAG, "[$attemptId] 推断通话无包超时且宽限期结束，释放通话音轨")
                 updateCommunicationMode(callPhase == PhoneCallPhase.ACTIVE)
                 removeCallStreams()
             }
@@ -367,7 +368,7 @@ internal class AudioOutput(
             // 挂断后的残留通话包短时拦截。没有通话状态上报的 VoIP 可以直接从通话包启动。
             if (callPhase == PhoneCallPhase.IDLE &&
                 (packet.route == AudioRoute.RINGTONE ||
-                    (packet.route == AudioRoute.CALL && now - lastHangupAt < CALL_AUDIO_TIMEOUT_MS))
+                    (packet.route == AudioRoute.CALL && now - lastHangupAt < HANGUP_TAIL_MS))
             ) {
                 droppedCallPackets++
                 if (droppedCallPackets == 1L) {
@@ -661,7 +662,8 @@ internal class AudioOutput(
 
     companion object {
         private const val TAG = "CarO-Audio"
-        private const val CALL_AUDIO_TIMEOUT_MS = 2_000L
+        private const val HANGUP_TAIL_MS = 2_000L
+        private const val CALL_AUDIO_TIMEOUT_MS = 10_000L
         private val CALL_TUNING = AudioTuning(
             startMillis = 30, targetMillis = 45, maxMillis = 120, trackMillis = 20,
             trimHoldMillis = 150, catchUpToleranceMillis = 20, lowLatency = true,
@@ -721,3 +723,6 @@ internal fun confirmedMode(requested: Int, actual: Int, restart: () -> Unit): Bo
     restart()
     return true
 }
+
+internal fun callGraceRemaining(deadline: Long, now: Long, grace: Long = 2000L) =
+    deadline + grace - now
