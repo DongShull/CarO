@@ -1,6 +1,9 @@
 package io.github.dongshull.caro.ui
 
 import android.content.Context
+import io.github.dongshull.caro.audio.MicPermission
+import io.github.dongshull.caro.settings.VideoPreferences
+import io.github.dongshull.caro.settings.WiredNetworkPreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import io.github.dongshull.caro.R
@@ -29,6 +32,18 @@ internal fun pendingSettingsSnapshot(context: Context, settings: AppSettings): M
             PendingSetting.AUDIO_DELAY -> audio.delayMillis.toString()
             PendingSetting.NAVIGATION_STREAM -> audio.navigationStream.toString()
             PendingSetting.MEDIA_STREAM -> audio.mediaStream.toString()
+            PendingSetting.BT_MUSIC -> (audio.dropCarBluetoothMusic).toString()
+            PendingSetting.BT_CALL -> (audio.dropCarBluetoothCall).toString()
+            PendingSetting.NAV_GAIN -> (audio.navigationGainDb).toString()
+            PendingSetting.WIRED_MODE -> (WiredNetworkPreferences(context).mode).toString()
+            PendingSetting.MIC -> (audio.micEnabled to MicPermission.granted(context)).toString()
+            PendingSetting.PROFILE -> (audio.micDeclareProfile).toString()
+            PendingSetting.CODEC -> (audio.codec to audio.pcmFallbacks().aacPhones()).toString()
+            PendingSetting.BUS -> (audio.multiBus).toString()
+            PendingSetting.LATENCY -> (audio.lowLatency).toString()
+            PendingSetting.PACING -> (VideoPreferences(context).framePacing).toString()
+            PendingSetting.GATT -> (wireless.gattServer).toString()
+            PendingSetting.BEACON -> (wireless.republishSeconds).toString()
             PendingSetting.WIRELESS_MODE -> "${wireless.wifiDirect}/${wireless.carHotspot}"
             PendingSetting.CAR_HOTSPOT_NAME -> wireless.carHotspotName
             PendingSetting.CAR_HOTSPOT_PASSWORD -> wireless.carHotspotPassword
@@ -51,6 +66,18 @@ private fun PendingSetting.label(): Int = when (this) {
     PendingSetting.AUDIO_DELAY -> R.string.settings_audio_delay
     PendingSetting.NAVIGATION_STREAM -> R.string.settings_audio_navigation_stream
     PendingSetting.MEDIA_STREAM -> R.string.settings_audio_media_stream
+    PendingSetting.BT_MUSIC -> R.string.settings_audio_drop_bt_music
+    PendingSetting.BT_CALL -> R.string.settings_audio_drop_bt_call
+    PendingSetting.NAV_GAIN -> R.string.settings_audio_navigation_gain
+    PendingSetting.WIRED_MODE -> R.string.settings_wired_mode
+    PendingSetting.MIC -> R.string.settings_mic_enabled
+    PendingSetting.PROFILE -> R.string.settings_mic_profile
+    PendingSetting.CODEC -> R.string.settings_audio_codec
+    PendingSetting.BUS -> R.string.settings_audio_multi_bus
+    PendingSetting.LATENCY -> R.string.settings_audio_low_latency
+    PendingSetting.PACING -> R.string.settings_video_frame_pacing
+    PendingSetting.GATT -> R.string.settings_wireless_gatt
+    PendingSetting.BEACON -> R.string.settings_wireless_republish
     PendingSetting.WIRELESS_MODE -> R.string.settings_wireless_mode
     PendingSetting.CAR_HOTSPOT_NAME -> R.string.settings_car_hotspot_name
     PendingSetting.CAR_HOTSPOT_PASSWORD -> R.string.settings_car_hotspot_password

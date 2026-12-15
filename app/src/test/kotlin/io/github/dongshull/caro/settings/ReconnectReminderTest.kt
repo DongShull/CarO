@@ -8,6 +8,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ReconnectReminderTest {
+    @Test fun audioAndWiredMode() {
+        val keys = listOf(PendingSetting.BT_MUSIC, PendingSetting.BT_CALL, PendingSetting.NAV_GAIN, PendingSetting.WIRED_MODE)
+        val updated = keys.associateWith { "changed" }
+        assertEquals(keys, ReconnectReminder.changed(emptyMap(), updated, true, false))
+        assertEquals(keys.dropLast(1), ReconnectReminder.changed(emptyMap(), updated, false, true))
+    }
     private val base = mapOf(
         PendingSetting.CLARITY to "standard",
         PendingSetting.UI_SCALE to "100",

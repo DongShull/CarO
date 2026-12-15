@@ -18,6 +18,18 @@ enum class PendingSetting(val wirelessOnly: Boolean = false, val offIsImmediate:
     AUDIO_DELAY,
     NAVIGATION_STREAM,
     MEDIA_STREAM,
+    BT_MUSIC,
+    BT_CALL,
+    NAV_GAIN,
+    WIRED_MODE,
+    MIC,
+    PROFILE,
+    CODEC,
+    BUS,
+    LATENCY,
+    PACING,
+    GATT(wirelessOnly = true),
+    BEACON(wirelessOnly = true),
     WIRELESS_MODE(wirelessOnly = true),
     CAR_HOTSPOT_NAME(wirelessOnly = true),
     CAR_HOTSPOT_PASSWORD(wirelessOnly = true),
@@ -58,6 +70,7 @@ object ReconnectReminder {
             val new = after[key]
             when {
                 old == new -> false
+                key == PendingSetting.WIRED_MODE && !wiredActive -> false
                 key.wirelessOnly && !wirelessActive -> false
                 key.offIsImmediate && new == false.toString() -> false
                 else -> true
