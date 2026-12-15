@@ -179,6 +179,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "CarO测试"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

@@ -155,6 +155,7 @@ class CaroApp : Application() {
 
     /** 应用关闭、从最近任务划掉或投屏服务销毁时的车机高德强还原兜底。 */
     internal fun restoreBydYieldOnExit(reason: String, forceIgnoreActive: Boolean = false) {
+        if (BuildConfig.DEBUG && !uiVisibility.visible && (forceIgnoreActive || !hasAnyProjectionActive())) TestIsolation.stop(this)
         if (bydAppYieldLazy.isInitialized() || BydAppYieldController.hasPendingRestore(this)) {
             bydAppYield.onAppOrServiceExit(reason) { if (forceIgnoreActive) false else hasAnyProjectionActive() }
         }
@@ -186,6 +187,7 @@ class CaroApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.DEBUG) TestIsolation.start(this)
         migrateLegacyOpenHcPrefsIfNeeded()
         val migration = getSharedPreferences("caro_migration", MODE_PRIVATE)
         if (!migration.getBoolean("removed_multi_device", false)) {

@@ -5,6 +5,7 @@ plugins {
 }
 
 android {
+    buildFeatures { buildConfig = true }
     namespace = "io.github.dongshull.caro.platform"
     compileSdk = libs.versions.compileSdk.get().toInt()
 

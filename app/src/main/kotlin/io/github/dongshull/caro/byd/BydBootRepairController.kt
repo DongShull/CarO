@@ -198,7 +198,7 @@ internal object BydBootRepairController {
         return ItemResult("省电白名单", ok)
     }
 
-    private fun runWithAdb(app: Context, ask: Boolean, block: (AdbClient) -> RepairReport): RepairReport {
+    internal fun runWithAdb(app: Context, ask: Boolean, block: (AdbClient) -> RepairReport): RepairReport {
         val keys = try {
             LocalAdbRunner.loadKeys(app)
         } catch (e: GeneralSecurityException) {
