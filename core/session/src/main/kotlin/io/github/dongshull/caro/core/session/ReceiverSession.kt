@@ -1010,13 +1010,14 @@ class ReceiverSession internal constructor(
         val listener = newEndpoint(channel, Kind.LISTENER)
         val accepted = newEndpoint(channel, Kind.TCP)
         listener.accept = accepted
-        out.add(SessionAction.Listen(listener.id, channel, host, port, accepted.id, requireLocal))
+        out.add(SessionAction.Listen(listener.id, channel, host, port, accepted.id, requireLocal,
+            if (channel == SessionChannel.CONTROL) null else checkNotNull(control?.remoteHost)))
         return listener
     }
 
     private fun bindUdp(channel: SessionChannel, host: String, port: Int, out: Out): Endpoint {
         val ep = newEndpoint(channel, Kind.UDP)
-        out.add(SessionAction.BindUdp(ep.id, channel, host, port))
+        out.add(SessionAction.BindUdp(ep.id, channel, host, port, checkNotNull(control?.remoteHost)))
         return ep
     }
 

@@ -624,7 +624,7 @@ class SocketRunner(
             return
         }
         val udp = UdpResource(action.id, action.channel, socket, udpBuffersFor(action.channel), udpBufferSizeFor(action.channel))
-        val thread = newThread(action.channel, action.id) { udpLoop(udp) }
+        val thread = newThread(action.channel, action.id) { udpLoop(udp, action.requireRemoteHost) }
         if (!register(udp, thread)) {
             closeQuietly(socket)
             return
@@ -691,10 +691,17 @@ class SocketRunner(
     // ---------------- 读线程 ----------------
 
     private fun acceptLoop(listener: ListenerResource, action: SessionAction.Listen) {
+        var rejected = false
         val socket: Socket
         try {
             while (true) {
                 val candidate = listener.server.accept()
+                if (!matchesPeer(action.requireRemoteHost, candidate.inetAddress?.hostAddress)) {
+                    closeQuietly(candidate)
+                    if (!rejected) options.log("${action.channel.label}：拒绝非本会话对端，继续监听")
+                    rejected = true
+                    continue
+                }
                 val local = candidate.localAddress?.hostAddress
                 if (action.requireLocalHost == null || local == action.requireLocalHost) {
                     socket = candidate
@@ -790,7 +797,8 @@ class SocketRunner(
         }
     }
 
-    private fun udpLoop(udp: UdpResource) {
+    private fun udpLoop(udp: UdpResource, peer: String? = null) {
+        var rejected = false
         val packet = udp.recvPacket
         while (true) {
             val buffer = udp.pool.take(udp.closed) ?: return
@@ -801,6 +809,12 @@ class SocketRunner(
                 udp.pool.give(buffer)
                 if (!udp.closed.get()) post(Input.Failed(udp.id, "收 UDP 失败：${describe(e)}"), udp.channel)
                 return
+            }
+            if (peer != null && !matchesPeer(peer, packet.address.hostAddress)) {
+                udp.pool.give(buffer)
+                if (!rejected) options.log("${udp.channel.label}：忽略非本会话对端数据报")
+                rejected = true
+                continue
             }
             post(Input.Datagram(udp.id, buffer, packet.length, udp.pool), udp.channel)
         }
@@ -971,3 +985,6 @@ class SocketRunner(
         }
     }
 }
+
+internal fun matchesPeer(expected: String?, actual: String?) =
+    expected == null || (expected.isNotBlank() && expected == actual)

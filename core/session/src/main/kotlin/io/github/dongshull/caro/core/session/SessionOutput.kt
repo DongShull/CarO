@@ -69,6 +69,7 @@ sealed class SessionAction : SessionOutput {
         val port: Int,
         val acceptId: Int,
         val requireLocalHost: String? = null,
+        val requireRemoteHost: String? = null,
     ) : SessionAction() {
         override fun toString() = "Listen($id, ${channel.name}, $host:$port, 接受为 $acceptId)"
     }
@@ -112,6 +113,7 @@ sealed class SessionAction : SessionOutput {
         val channel: SessionChannel,
         val localHost: String,
         val localPort: Int,
+        val requireRemoteHost: String? = null,
     ) : SessionAction() {
         override fun toString() = "BindUdp($id, ${channel.name}, $localHost:$localPort)"
     }

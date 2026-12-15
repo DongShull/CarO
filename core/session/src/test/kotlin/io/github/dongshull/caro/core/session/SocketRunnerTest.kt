@@ -21,6 +21,11 @@ import kotlin.test.assertTrue
 
 /** 执行器在本机回环上的收发、监听、连接、UDP、关闭与线程回收。 */
 class SocketRunnerTest {
+    @Test fun sessionPeerOnly() {
+        assertTrue(matchesPeer(null, "192.0.2.1"))
+        assertTrue(!matchesPeer("192.0.2.1", "192.0.2.2"))
+        assertTrue(matchesPeer("192.0.2.2", "192.0.2.2"))
+    }
 
     /** 按脚本回应的会话；记下每次调用和调用所在的线程。 */
     private class ScriptedSession : SessionLogic {
