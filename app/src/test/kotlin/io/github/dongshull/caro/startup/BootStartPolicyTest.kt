@@ -14,11 +14,12 @@ class BootStartPolicyTest {
         assertTrue(BootStartPolicy.isBootBroadcast("android.intent.action.BOOT_COMPLETED"))
         assertTrue(BootStartPolicy.isBootBroadcast("android.intent.action.QUICKBOOT_POWERON"))
         assertTrue(BootStartPolicy.isBootBroadcast("com.htc.intent.action.QUICKBOOT_POWERON"))
+        assertTrue(BootStartPolicy.isBootBroadcast("android.intent.action.ACTION_BOOT_IPO"))
+        assertTrue(BootStartPolicy.isBootBroadcast("android.intent.action.MY_PACKAGE_REPLACED"))
         for (other in listOf(
             null,
             "",
             "android.intent.action.LOCKED_BOOT_COMPLETED",
-            "android.intent.action.MY_PACKAGE_REPLACED",
             "android.hardware.usb.action.USB_DEVICE_ATTACHED",
             BootStartPolicy.ACTION_BOOT_LAUNCH,
         )) {

@@ -17,7 +17,9 @@ object BootStartPolicy {
     const val ACTION_BOOT_COMPLETED = "android.intent.action.BOOT_COMPLETED"
     const val ACTION_QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
     const val ACTION_HTC_QUICKBOOT_POWERON = "com.htc.intent.action.QUICKBOOT_POWERON"
-    private val BOOT_ACTIONS = setOf(ACTION_BOOT_COMPLETED, ACTION_QUICKBOOT_POWERON, ACTION_HTC_QUICKBOOT_POWERON)
+    const val ACTION_IPO = "android.intent.action.ACTION_BOOT_IPO"
+    const val ACTION_REPLACED = "android.intent.action.MY_PACKAGE_REPLACED"
+    private val BOOT_ACTIONS = setOf(ACTION_BOOT_COMPLETED, ACTION_QUICKBOOT_POWERON, ACTION_HTC_QUICKBOOT_POWERON, ACTION_IPO, ACTION_REPLACED)
 
     /** 收到开机广播后打开界面用的动作，界面据此开始有线连接（等插线）。 */
     const val ACTION_BOOT_LAUNCH = "io.github.dongshull.caro.action.BOOT_LAUNCH"
