@@ -131,6 +131,13 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
         }
     }
 
+    fun modeChanged() = post(false) {
+        current?.let {
+            Log.i(TAG, "[$attemptId] 模式变化，重开通话音源并重建音效")
+            start(it)
+        }
+    }
+
     private fun start(parameters: MicParameters) {
         stop(null)
         retryDelay = INITIAL_RETRY_MILLIS

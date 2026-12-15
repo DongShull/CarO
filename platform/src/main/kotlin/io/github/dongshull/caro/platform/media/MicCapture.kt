@@ -135,15 +135,16 @@ class MicCapture(
             started = true
             if (closed) return false
         }
-        val opened = open() ?: return false
-        val rec = opened.record
-        val session = rec.audioSessionId
         val hasEcho = AcousticEchoCanceler.isAvailable()
         val hasNoise = NoiseSuppressor.isAvailable()
         val hasGain = AutomaticGainControl.isAvailable()
-        echo = createEffect(hasEcho) { AcousticEchoCanceler.create(session) }
-        noise = createEffect(hasNoise) { NoiseSuppressor.create(session) }
-        gainControl = createEffect(hasGain) { AutomaticGainControl.create(session) }
+        val opened = openWithEffects(::open) { input ->
+            val session = input.record.audioSessionId
+            echo = createEffect(hasEcho) { AcousticEchoCanceler.create(session) }
+            noise = createEffect(hasNoise) { NoiseSuppressor.create(session) }
+            gainControl = createEffect(hasGain) { AutomaticGainControl.create(session) }
+        } ?: return false
+        val rec = opened.record
         try {
             rec.startRecording()
         } catch (e: RuntimeException) {
@@ -379,6 +380,9 @@ class MicCapture(
     }
 
     companion object {
+        fun <T : Any> openWithEffects(open: () -> T?, attach: (T) -> Unit): T? =
+            open()?.also(attach)
+
         const val CHUNKS_PER_SECOND = 50
         private const val BYTES_PER_SAMPLE = 2
         private const val GAIN_TARGET_PEAK = 8_192f // -12 dBFS

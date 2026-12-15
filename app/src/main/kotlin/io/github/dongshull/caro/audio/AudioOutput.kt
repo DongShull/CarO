@@ -48,6 +48,7 @@ internal class AudioOutput(
     private val attemptId: Int,
     /** 无线连接：音乐和导航多垫 [WIRELESS_CUSHION_MILLIS]（[AudioTuning.withCushion]），电话、提示与语音、铃声不垫。 */
     private val wireless: Boolean = false,
+    private val restartMic: () -> Unit,
     /** 我们是不是在替手机拿着媒体焦点，变化时在焦点线程上回调（媒体按钮会话跟着它建和关）。 */
     private val mediaFocusChanged: (Boolean) -> Unit = {},
     /** 把车机的焦点变化告诉手机（实现方投到协议线程上发）。 */
@@ -131,6 +132,7 @@ internal class AudioOutput(
     private var inferredCallUntil = 0L
     private var callTimeoutScheduled = false
     private var previousAudioMode: Int? = null
+    private var restoreRoute: (() -> Unit)? = null
     private val callTimeout = object : Runnable {
         override fun run() {
             val expired = synchronized(lock) {
@@ -156,17 +158,19 @@ internal class AudioOutput(
         if (!active && restore == null) return
         try {
             val current = manager.mode
-            if (active && current == AudioManager.MODE_IN_COMMUNICATION) return
+
             if (!active && current != AudioManager.MODE_IN_COMMUNICATION) {
                 previousAudioMode = null
+                routeAndRestart(manager, false)
                 return
             }
             val requested = if (active) AudioManager.MODE_IN_COMMUNICATION else checkNotNull(restore)
             if (active) previousAudioMode = current
-            manager.mode = requested
+            if (!active) releaseRoute()
+            if (current != requested) manager.mode = requested
             val actual = manager.mode
-            if (!active) previousAudioMode = null
-            if (actual == requested) {
+            if (confirmedMode(requested, actual, { routeAndRestart(manager, active) })) {
+                if (!active) previousAudioMode = null
                 Log.i(TAG, "[$attemptId] 通话音频模式已确认：$current → $actual")
             } else {
                 Log.w(TAG, "[$attemptId] 通话音频模式读回不符：请求 $requested，实际 $actual")
@@ -174,6 +178,35 @@ internal class AudioOutput(
         } catch (e: RuntimeException) {
             Log.w(TAG, "[$attemptId] 设置通话音频模式失败：${e.message}")
         }
+    }
+
+    private fun releaseRoute() {
+        try { restoreRoute?.invoke() } catch (e: RuntimeException) {
+            Log.w(TAG, "[$attemptId] 恢复路由失败：${e.message}")
+        } finally { restoreRoute = null }
+    }
+
+    private fun routeAndRestart(manager: AudioManager, active: Boolean) {
+        try {
+            if (!active) {
+                releaseRoute()
+            } else if (android.os.Build.VERSION.SDK_INT >= 31) {
+                val speaker = manager.availableCommunicationDevices.firstOrNull {
+                    it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                }
+                check(speaker != null && manager.setCommunicationDevice(speaker)) { "扬声器不可用或请求被拒" }
+                restoreRoute = { manager.clearCommunicationDevice() }
+            } else {
+                val old = manager.isSpeakerphoneOn
+                manager.isSpeakerphoneOn = true
+                restoreRoute = { manager.isSpeakerphoneOn = old }
+                check(manager.isSpeakerphoneOn) { "扬声器读回关闭" }
+            }
+            Log.i(TAG, "[$attemptId] 通话扬声器路由请求完成 active=$active")
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "[$attemptId] 通话路由失败 active=$active：${e.message}")
+        }
+        restartMic()
     }
 
     private fun observeCallAudio(now: Long) {
@@ -681,4 +714,10 @@ internal class AudioOutput(
             AudioRoute.RINGTONE -> AudioUsage.RINGTONE
         }
     }
+}
+
+internal fun confirmedMode(requested: Int, actual: Int, restart: () -> Unit): Boolean {
+    if (actual != requested) return false
+    restart()
+    return true
 }
