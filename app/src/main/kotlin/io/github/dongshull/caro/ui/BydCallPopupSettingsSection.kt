@@ -147,6 +147,7 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
                 confirming = false
                 enabled = true
                 settings.bydClusterSong = true
+                app.bydClusterSong.onSettingChanged(true)
                 app.bydClusterSong.check()
                 app.projectionRegistryIfCreated?.setExtensionFeatureToggle("carplay", "byd_cluster_song", true)
             },

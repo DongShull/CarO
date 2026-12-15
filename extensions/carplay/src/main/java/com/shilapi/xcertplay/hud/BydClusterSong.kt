@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Base64
 import io.github.dongshull.caro.platform.log.Log
+import io.github.dongshull.caro.platform.log.BydResults
 import com.shilapi.xcertplay.adb.AdbKeys
 import com.shilapi.xcertplay.adb.LocalAdb
 import com.shilapi.xcertplay.compat.Base64Compat
@@ -116,6 +117,7 @@ internal object BydClusterSong {
     }
 
     fun settingChanged(enabled: Boolean) {
+        if (enabled) shell.resetBackoff()
         val app = context ?: return
         synchronized(state) {
             val song = state.current().takeIf { enabled }
@@ -162,10 +164,10 @@ internal object BydClusterSong {
     private fun run(app: Context, args: String, clearing: Boolean = false): Boolean {
         val apk = "'" + app.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
         val output = shell.run(app, "CLASSPATH=$apk app_process /system/bin ${BydClusterSongTool::class.java.name} $args")
-            ?: return false.also { Log.w(TAG, "仪表 ADB 无返回 clear=$clearing") }
+            ?: return false.also { BydResults.record(app, "仪表", "CarPlay ADB ${shell.lastAccess} 无返回 clear=$clearing") }
         return ClusterSongWriteResult.accepted(output, clearing).also {
             val codes = output.lines().filter { line -> line.matches(Regex("(source|state|text)=-?[0-9]+")) }
-            Log.i(TAG, "CarPlay 仪表 clear=$clearing 返回码=$codes 符合预期=$it")
+            BydResults.record(app, "仪表", "CarPlay clear=$clearing 返回码=$codes 符合预期=$it")
         }
     }
 }
@@ -236,6 +238,9 @@ internal class BydAdbShell(private val tag: String) {
     @Volatile
     var lastAccess: LocalAdb.Access? = null
         private set
+
+    @Synchronized
+    fun resetBackoff() { retryAtMillis = 0L }
 
     @Synchronized
     fun run(context: Context, command: String, readTimeoutMillis: Int? = null): String? {

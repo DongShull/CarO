@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.Base64
 import io.github.dongshull.caro.core.common.adb.AdbClient
 import io.github.dongshull.caro.platform.log.Log
+import io.github.dongshull.caro.platform.log.BydResults
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.wifi.AdbSwitchResult
 import io.github.dongshull.caro.wifi.LocalAdbRunner
@@ -58,18 +59,30 @@ internal class BydClusterSongController(context: Context) {
             val result = probeAdbWithApproval()
             Log.i(TAG, "检查「比亚迪仪表显示当前歌名」结果：$result")
             _status.value = Status(Phase.IDLE, result)
-            if (result == AdbSwitchResult.READY) writer.execute {
-                retryAtMillis = 0
-                synchronized(lock) {
-                    if (settings.bydClusterSong) wanted = latest
-                    wanted
-                }?.let { writeOnWorker(it) }
-            }
+            if (result == AdbSwitchResult.READY) {
+                onSettingChanged(true)
+                (app as? io.github.dongshull.caro.CaroApp)?.let { host ->
+                    android.os.Handler(app.mainLooper).post {
+                        if (settings.bydClusterSong) host.projectionRegistryIfCreated?.setExtensionFeatureToggle("carplay", "byd_cluster_song", true)
+                    }
+                }
+            } else BydResults.record(app, "仪表", "授权检查 $result")
         }
     }
 
     fun onSettingChanged(enabled: Boolean) {
-        if (!enabled) clear()
+        if (enabled) {
+            writer.execute {
+                retryAtMillis = 0
+                synchronized(lock) {
+                    if (settings.bydClusterSong) wanted = latest
+                    wanted
+                }?.let { writeOnWorker(it) } ?: Log.i(TAG, "HiCar 当前无缓存曲目，等待 507")
+            }
+        } else {
+            synchronized(lock) { wanted = null }
+            writer.execute { clearOnWorker() }
+        }
     }
 
     /** 收到 HiCar 媒体元数据（type 507）时调用。 */
@@ -118,10 +131,10 @@ internal class BydClusterSongController(context: Context) {
     private fun runTool(args: String, clearing: Boolean): Boolean {
         val now = SystemClock.elapsedRealtime()
         if (now < retryAtMillis) return false
-        val keys = runCatching { LocalAdbRunner.loadKeys(app) }.getOrNull() ?: return false.also { Log.w(TAG, "仪表 ADB 密钥不可用") }
+        val keys = runCatching { LocalAdbRunner.loadKeys(app) }.getOrNull() ?: return false.also { BydResults.record(app, "仪表", "HiCar  ADB 密钥不可用") }
         val socket = openSocket()
         if (socket == null) {
-            Log.w(TAG, "仪表 ADB 不可达，退避 30 秒")
+            BydResults.record(app, "仪表", "HiCar  ADB 不可达，退避 30 秒")
             retryAtMillis = now + RETRY_BACKOFF_MS
             return false
         }
@@ -137,7 +150,7 @@ internal class BydClusterSongController(context: Context) {
                 )
                 val access = client.connect(mayAsk = false)
                 if (access != AdbClient.Access.READY) {
-                    Log.w(TAG, "仪表 ADB 握手=$access")
+                    BydResults.record(app, "仪表", "HiCar  ADB 握手=$access")
                     retryAtMillis = now + RETRY_BACKOFF_MS
                     return@use false
                 }
@@ -146,10 +159,10 @@ internal class BydClusterSongController(context: Context) {
                 val output = client.shell("CLASSPATH=$quotedApk app_process /system/bin ${BydClusterSongMain::class.java.name} $args")
                 accepted(output, clearing).also {
                     val codes = output.lines().filter { line -> line.matches(Regex("(source|state|text)=-?[0-9]+")) }
-                    Log.i(TAG, "仪表 clear=$clearing 返回码=$codes 符合预期=$it")
+                    BydResults.record(app, "仪表", "HiCar clear=$clearing 返回码=$codes 符合预期=$it")
                 }
             } catch (e: IOException) {
-                Log.w(TAG, "仪表通信失败 ${e.javaClass.name}")
+                BydResults.record(app, "仪表", "HiCar 通信失败 ${e.javaClass.name}")
                 retryAtMillis = now + RETRY_BACKOFF_MS
                 false
             }
