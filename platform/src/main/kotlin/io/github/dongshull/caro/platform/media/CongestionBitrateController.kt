@@ -55,7 +55,7 @@ class CongestionBitrateController(
     ): Decision {
         val start = startedAt ?: nowMillis.also { startedAt = it }
         jitterWindows = if (nowMillis - start >= 2000 && maxArrivalJitterMs >= 150f) jitterWindows + 1 else 0
-        val congested = waitingForInput >= 4 || jitterWindows >= 2
+        val congested = (nowMillis - start >= 1000 && waitingForInput >= 4) || jitterWindows >= 2
 
         if (congested) {
             healthySinceMs = -1L
@@ -77,18 +77,18 @@ class CongestionBitrateController(
         }
 
         // 未拥塞：如果之前降过码率，且输入帧率健康无积压，尽快恢复满码率。
-        if (currentBitrateBps < fullBitrateBps && (inputFps >= 5f || inputFps < 1f) && maxArrivalJitterMs < 150f && waitingForInput == 0) {
+        if (currentBitrateBps < fullBitrateBps && inputFps >= 5f && maxArrivalJitterMs < 150f && waitingForInput == 0) {
             if (healthySinceMs < 0L) {
                 healthySinceMs = nowMillis
             }
             if (nowMillis - healthySinceMs >= restoreHoldMs) {
-                currentBitrateBps = fullBitrateBps
+                currentBitrateBps = (currentBitrateBps + fullBitrateBps / 10).coerceAtMost(fullBitrateBps)
                 lastChangeAtMs = nowMillis
                 healthySinceMs = -1L
                 return Decision(
-                    targetBitrateBps = fullBitrateBps,
+                    targetBitrateBps = currentBitrateBps,
                     restored = true,
-                    reason = "投屏流恢复稳定（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps），立即恢复满码率 ${fullBitrateBps / 1000} kbps",
+                    reason = "投屏流恢复稳定（输入 ${"%.1f".format(java.util.Locale.ROOT, inputFps)} fps），逐步恢复码率 ${currentBitrateBps / 1000} kbps",
                 )
             }
         } else {
@@ -112,6 +112,6 @@ class CongestionBitrateController(
         const val MIN_FLOOR_BPS = 2_000_000
         const val MAX_BITRATE_BPS = 20_000_000
         const val DEFAULT_STEP_DOWN_COOLDOWN_MS = 2_000L
-        const val DEFAULT_RESTORE_HOLD_MS = 1_000L
+        const val DEFAULT_RESTORE_HOLD_MS = 3_000L
     }
 }

@@ -25,6 +25,7 @@ class CongestionBitrateControllerTest {
         )
         assertEquals(4_000_000, c.floorBitrateBps)
 
+        assertNull(c.onStats(0f, 4, -1f, 0).targetBitrateBps)
         // 首次断流积压：降 20% -> 8 Mbps
         val d1 = c.onStats(inputFps = 0f, waitingForInput = 4, maxArrivalJitterMs = -1f, nowMillis = 1_000L)
         assertEquals(8_000_000, d1.targetBitrateBps)
@@ -42,12 +43,12 @@ class CongestionBitrateControllerTest {
         // 到达下限后不再继续降
         assertNull(c.onStats(0f, 4, -1f, 12_000L).targetBitrateBps)
 
-        // 流恢复健康：首个健康样本起计时，保持 1s 后立刻恢复满码率 10 Mbps
+        // 流恢复健康：首个健康样本起计时，保持 1s 后仅恢复一级
         assertNull(c.onStats(30f, 0, 10f, nowMillis = 17_000L).targetBitrateBps)
         val restored = c.onStats(30f, 0, 10f, nowMillis = 18_000L)
-        assertEquals(10_000_000, restored.targetBitrateBps)
+        assertEquals(5_000_000, restored.targetBitrateBps)
         assertTrue(restored.restored)
-        assertEquals(10_000_000, c.currentBitrateBps)
+        assertEquals(5_000_000, c.currentBitrateBps)
     }
 
     @Test
@@ -67,7 +68,7 @@ class CongestionBitrateControllerTest {
 
         assertNull(c.onStats(24f, 0, 5f, nowMillis = 3_000L).targetBitrateBps)
         val restored = c.onStats(24f, 0, 5f, nowMillis = 4_000L)
-        assertEquals(9_000_000, restored.targetBitrateBps)
+        assertEquals(8_100_000, restored.targetBitrateBps)
         assertTrue(restored.restored)
     }
 
@@ -80,9 +81,10 @@ class CongestionBitrateControllerTest {
     @Test
     fun stillRecovery() {
         val c = CongestionBitrateController()
-        assertEquals(7200000, c.onStats(0f, 4, -1f, 0).targetBitrateBps)
+        assertNull(c.onStats(0f, 4, -1f, 0).targetBitrateBps)
+        assertEquals(7200000, c.onStats(0f, 4, -1f, 1000).targetBitrateBps)
         c.onStats(0f, 0, -1f, 1000)
-        assertTrue(c.onStats(0f, 0, -1f, 2000).restored)
+        assertFalse(c.onStats(0f, 0, -1f, 6000).restored)
     }
 
     @Test
