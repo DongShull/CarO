@@ -667,7 +667,6 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "CarO-App"
-        const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
         const val PROTOCOL_CARPLAY = "carplay"
         const val APPLE_USB_VENDOR_ID = 1452
     }
