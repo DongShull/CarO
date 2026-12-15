@@ -25,6 +25,7 @@ import io.github.dongshull.caro.ui.LauncherIconController
 class BootStartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (!BootStartPolicy.isBootBroadcast(intent.action)) return
+        Log.i(BootStart.TAG, "开机入口 ${intent.action}，准备检查重复广播和启动策略")
         val now = SystemClock.elapsedRealtime()
         val duplicate = synchronized(DEDUPE_LOCK) {
             if (BootStartPolicy.isDuplicateBoot(lastHandledElapsedMs, now)) {
