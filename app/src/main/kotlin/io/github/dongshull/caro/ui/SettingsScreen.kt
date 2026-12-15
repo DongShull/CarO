@@ -458,6 +458,7 @@ private fun CategoryContent(
             WiredOnlySetting(wireless)
             WirelessModeSetting(wireless)
             UsbAutoConnectSettingsSection()
+            ConnectionDocuments()
             if (systemBluetoothAddress == null) {
                 BluetoothAddressSection(settings, null)
             }
@@ -500,7 +501,6 @@ private fun CategoryContent(
             BydLastResult("高德")
             BydCallPopupSetting(settings)
             BydLastResult("来电浮窗")
-            ConnectionDocuments()
         }
         SettingsCategory.KEYS -> MediaKeySettingsSection()
         SettingsCategory.AUDIO -> AudioSettingsSection()

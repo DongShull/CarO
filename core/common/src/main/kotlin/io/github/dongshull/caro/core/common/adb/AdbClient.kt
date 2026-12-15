@@ -79,6 +79,10 @@ class AdbClient(
             Access.FAILED
         } catch (e: MalformedMessageException) {
             Access.FAILED
+        } catch (e: java.security.GeneralSecurityException) {
+            Access.FAILED
+        } catch (e: java.security.ProviderException) {
+            Access.FAILED
         } catch (e: IllegalArgumentException) {
             Access.FAILED
         }
