@@ -31,7 +31,18 @@ internal object BydBootRepairController {
     data class ItemResult(val label: String, val ok: Boolean, val detail: String = "")
     fun checkAccess(app: Context, ask: Boolean, done: () -> Unit = {}) {
         worker.execute {
-            val access = runWithAdb(app, ask) { RepairReport(AdbSwitchResult.READY) }.access
+            val access = runWithAdb(app, ask) { client ->
+                runCatching {
+                    val dump = client.shell("dumpsys package com.byd.bluetoothcall")
+                    val actions = Regex("""Action:\s*"([A-Za-z0-9_.]+)"""").findAll(dump)
+                        .map { it.groupValues[1] }.toSet()
+                    val matches = actions.filter { it.substringAfterLast('.') == "DIAL_HANGUP" }
+                    Log.i(TAG, "bluetoothcall dumpsys actions=${actions.size} DIAL_HANGUP=$matches")
+                    matches.forEach { BydBroadcastProbe.register(app, it) }
+                }.onFailure { Log.w(TAG, "挂断清单探测失败 ${it.javaClass.name}") }
+                RepairReport(AdbSwitchResult.READY)
+            }.access
+            if (access != AdbSwitchResult.READY) Log.i(TAG, "跳过挂断清单探测 ADB=$access")
             val result = when (access) {
                 AdbSwitchResult.READY -> "已授权"
                 AdbSwitchResult.ADB_OFF -> "本机 5555 端口不可达，请开启网络调试"

@@ -217,7 +217,8 @@ class CaroApp : Application() {
                 IntentFilter(BYD_HANGUP_ACTION),
                 ContextCompat.RECEIVER_EXPORTED,
             )
-        }
+        }.onSuccess { Log.i(TAG, "挂断广播已注册 $BYD_HANGUP_ACTION") }
+            .onFailure { Log.w(TAG, "挂断广播注册失败 ${it.javaClass.name}") }
         // 监听蓝牙与 WiFi/热点状态变化：触发异步后台复核/刷新预探测缓存（T2 差异绝不推翻既有 T0 蓝牙缓存）。
         runCatching {
             val radioFilter = IntentFilter().apply {
@@ -388,7 +389,8 @@ class CaroApp : Application() {
     private val bydHangupReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != BYD_HANGUP_ACTION) return
-            val rawKey = intent.getIntExtra("keycode", MediaKeyForwarder.KEYCODE_BYD_HANG_UP)
+            io.github.dongshull.caro.byd.BydBroadcastProbe.trace(intent)
+            val rawKey = runCatching { intent.getIntExtra("keycode", MediaKeyForwarder.KEYCODE_BYD_HANG_UP) }.getOrNull() ?: return
             val keyCode = if (rawKey in BYD_BROADCAST_ALLOWED_KEYS) rawKey else MediaKeyForwarder.KEYCODE_BYD_HANG_UP
             MediaKeys.onBroadcastKey(keyCode, "BYD 挂断广播")
         }
