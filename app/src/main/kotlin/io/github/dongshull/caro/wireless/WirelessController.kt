@@ -1647,6 +1647,7 @@ class WirelessController(
                 }
                 Log.i(TAG, "[${current.id}] HiCar 无线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}")
             }
+            is SessionEvent.DeviceData -> io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(event.module, event.type, event.data.size)
             is SessionEvent.MediaMetadataUpdated -> {
                 caroApp?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
             }

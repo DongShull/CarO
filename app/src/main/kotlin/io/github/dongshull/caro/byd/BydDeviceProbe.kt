@@ -38,4 +38,23 @@ internal object BydDeviceProbe {
             }.onFailure { Log.w(TAG, "$name 枚举失败 ${it.javaClass.name}: ${it.message}") }
         }
     }
+
+    // CarPlay BydClusterBridge.baseIntent targets a specific adapter. Resolve only, never send.
+    const val NAV = "AUTONAVI_STANDARD_BROADCAST_SEND"
+    fun navigation(app: Context) {
+        for (pkg in listOf("com.example.amapservice", "com.byd.amapservice")) {
+            runCatching {
+                val receivers = app.packageManager.queryBroadcastReceivers(android.content.Intent(NAV).setPackage(pkg), 0)
+                Log.i(TAG, "导航 $pkg 静态接收者=${receivers.size}，动态接收和 HiCar 格式未确认")
+            }.onFailure { Log.w(TAG, "导航 $pkg 探测失败 ${it.javaClass.name}") }
+        }
+    }
+
+    private val samples = mutableSetOf<Pair<Long, Int>>()
+    @Synchronized
+    fun deviceData(module: Long, type: Int, size: Int) {
+        if (samples.size < 32 && samples.add(module to type)) {
+            Log.i(TAG, "HiCar 未解析消息 module=$module type=$type bytes=$size，导航字段待核实")
+        }
+    }
 }

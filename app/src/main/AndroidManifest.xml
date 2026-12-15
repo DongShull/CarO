@@ -105,6 +105,8 @@
 
     <!-- 比亚迪车机「选择禁止后台启动项」、系统包安装器与自带文件管理查询声明（安卓 11 起需显式声明）。 -->
     <queries>
+        <package android:name="com.example.amapservice" />
+        <package android:name="com.byd.amapservice" />
         <provider android:authorities="com.byd.bluetoothprovider" />
         <intent>
             <action android:name="android.intent.action.BYD_APPSTARTMANAGEMENT" />
