@@ -182,6 +182,7 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
                 is MicCapture.Event.Opened -> {
                     actualMic = event.source == "MIC"
                     echo = event.echoCanceler == true
+                    if (!echo) Log.w(TAG, "[$attemptId] AEC 未生效，软件增益上限 2 倍，峰值限制 -6 dBFS")
                 }
                 is MicCapture.Event.Level -> if (event.peak > 0) post(createIfNeeded = false) {
                     if (generation == token && recovery.healthy(actualMic, echo, event.peak)) {

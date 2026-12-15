@@ -8,6 +8,17 @@ import kotlin.test.assertTrue
 
 /** 导航增益：分贝换算、按 16 位小端采样放大、超范围夹住，以及它只作用于导航那一路。 */
 class PcmGainTest {
+    @Test fun micWithoutEcho() {
+        assertEquals(2f, micGain(100, 8f, false))
+        assertEquals(8f, micGain(100, 8f, true))
+    }
+    @Test fun hardwareGainStillLimited() {
+        for (echo in listOf(true, false)) {
+            val bytes = pcm(-32768)
+            PcmGain.apply(bytes, 0, 2, micGain(32768, 1f, echo), bytes)
+            assertContentEquals(pcm(if (echo) -23197 else -16384), bytes)
+        }
+    }
 
     private fun pcm(vararg samples: Int): ByteArray {
         val out = ByteArray(samples.size * 2)

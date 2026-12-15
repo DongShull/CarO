@@ -160,7 +160,7 @@ class MicCapture(
         val echoState = effectEnabled(hasEcho, echo)
         val noiseState = effectEnabled(hasNoise, noise)
         val gainState = effectEnabled(hasGain, gainControl)
-        val worker = Thread({ loop(rec, opened.rate, opened.source == "MIC", softwareGain = gainState != true) }, "CarO-MicCapture")
+        val worker = Thread({ loop(rec, opened.rate, opened.source == "MIC", echoState == true, softwareGain = gainState != true) }, "CarO-MicCapture")
         val cancelled = synchronized(lock) {
             if (closed) {
                 true
@@ -269,7 +269,7 @@ class MicCapture(
         rec.release()
     }
 
-    private fun loop(rec: AudioRecord, captureRate: Int, fallback: Boolean, softwareGain: Boolean) {
+    private fun loop(rec: AudioRecord, captureRate: Int, fallback: Boolean, echoActive: Boolean, softwareGain: Boolean) {
         ThreadBoost.boostSecondaryTier("CarO-MicCapture")
         val inputFrames = captureRate / CHUNKS_PER_SECOND
         val input = ShortArray(inputFrames)
@@ -322,18 +322,21 @@ class MicCapture(
                         silent++
                         windowSilent++
                     }
-                    if (chunkPeak > peak) peak = chunkPeak
-                    if (chunkPeak > windowPeak) windowPeak = chunkPeak
                     windowChunks++
                     PcmResampler.toLittleEndian(pending, chunkFrames, format.channels, out, 0)
                     if (softwareGain && chunkPeak > 0) {
-                        val target = (GAIN_TARGET_PEAK / chunkPeak).coerceIn(1f, MAX_SOFTWARE_GAIN)
+                        val target = (GAIN_TARGET_PEAK / chunkPeak).coerceIn(1f, if (echoActive) 8f else 2f)
                         // 静音期间保持增益，响声来时整块缩放，保留波形。
                         if (chunkPeak >= GAIN_NOISE_FLOOR) {
                             smoothedGain += (target - smoothedGain) * if (target < smoothedGain) 0.35f else 0.08f
                         }
-                        val gain = minOf(smoothedGain, LIMIT_PEAK / chunkPeak)
-                        PcmGain.apply(out, 0, out.size, gain, out)
+                    }
+                    if (chunkPeak > 0) {
+                        val gain = micGain(chunkPeak, smoothedGain, echoActive)
+                        if (gain != 1f) PcmGain.apply(out, 0, out.size, gain, out)
+                        val sentPeak = kotlin.math.round(chunkPeak * gain).toInt()
+                        peak = maxOf(peak, sentPeak)
+                        windowPeak = maxOf(windowPeak, sentPeak)
                     }
                     try {
                         sink.onPcm(out, format.chunkBytes)
@@ -386,9 +389,7 @@ class MicCapture(
         const val CHUNKS_PER_SECOND = 50
         private const val BYTES_PER_SAMPLE = 2
         private const val GAIN_TARGET_PEAK = 8_192f // -12 dBFS
-        private const val MAX_SOFTWARE_GAIN = 8f
         private const val GAIN_NOISE_FLOOR = 128
-        private const val LIMIT_PEAK = 23_197f // -3 dBFS
 
         /** 开不了要的采样率时依次试的采样率。 */
         val CAPTURE_RATES = listOf(48_000, 16_000, 44_100, 32_000, 8_000)
@@ -414,3 +415,6 @@ class MicCapture(
         private const val ERROR_DEAD_OBJECT = -6
     }
 }
+
+internal fun micGain(peak: Int, requested: Float, echo: Boolean): Float =
+    minOf(requested, if (echo) 8f else 2f, (if (echo) 23197f else 16384f) / peak)
