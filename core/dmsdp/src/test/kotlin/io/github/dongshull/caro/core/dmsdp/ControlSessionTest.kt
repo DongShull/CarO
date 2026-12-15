@@ -449,10 +449,11 @@ class ControlSessionTest {
     fun mediaMetadataUsesType515MapsStatus3And6AndRepliesRespCode() {
         val (session, _) = encryptedSession()
 
-        // 507 是低油/低电，不再解析为歌名，落 UnhandledDeviceData
+        // 507 是低油/低电，不再解析为歌名，按官方清单归入暂缓处置
         val lowFuel = """{"lowFuel":true}""".toByteArray()
         val out507 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 507, lowFuel))
-        assertEquals(507, out507.only<DmsdpEvent.UnhandledDeviceData>().type)
+        assertEquals(507, out507.only<DmsdpEvent.ControlDataHandled>().type)
+        assertTrue(out507.none { it is DmsdpEvent.MediaMetadataUpdated })
 
         // 515 官方格式：Status=3 播放，Status=6 缓冲（均视为播放中），Status=1 停止 / 2 暂停 / 0 无任务为非播放
         val cases = listOf(3 to true, 6 to true, 1 to false, 2 to false, 0 to false)
@@ -535,5 +536,46 @@ class ControlSessionTest {
         val ev = out.only<DmsdpEvent.CodecAbilityReceived>()
         assertEquals(true, ev.isSupport)
         assertTrue(out.none { it is DmsdpAction.Send })
+    }
+
+    @Test
+    fun remainingChecklistTypesReplyExplicitUnsupportedOrRedactedResp() {
+        val (session, _) = encryptedSession()
+
+        // 500 车控能力询问：明确回复各项 support=false
+        val out500 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 500, """{"VehicleControlCapability":{}}""".toByteArray()))
+        assertEquals(500, out500.only<DmsdpEvent.ControlDataHandled>().type)
+        val reply500 = DeviceRecords.parseAll(phone.openControlFrame(out500.only<DmsdpAction.Send>().bytes)).single()
+        assertEquals(500, reply500.type)
+        val json500 = reply500.data.decodeToString()
+        assertTrue("\"VehicleControlCapabilityResp\"" in json500)
+        assertTrue("\"support\":\"true\"" !in json500)
+        assertTrue("\"support\":\"false\"" in json500)
+
+        // 516 通话元数据：预览必须脱敏（不含号码/姓名），并回 CallDataResp 100000
+        val out516 = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 516, """{"CallData":{"ContactName":"张三","RemoteNumber":"13800138000"}}""".toByteArray()),
+        )
+        val ev516 = out516.only<DmsdpEvent.ControlDataHandled>()
+        assertTrue("13800138000" !in ev516.rawPreview && "张三" !in ev516.rawPreview)
+        val reply516 = DeviceRecords.parseAll(phone.openControlFrame(out516.only<DmsdpAction.Send>().bytes)).single()
+        assertEquals("""{"CallDataResp":{"RespCode":100000}}""", reply516.data.decodeToString())
+
+        // 530 场景元数据：回 ScenceDataResp 100000 携带 Id/Type
+        val out530 = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 530, """{"ScenceData":{"Type":2,"Status":0,"Id":7867,"Title":"晴"}}""".toByteArray()),
+        )
+        assertEquals(530, out530.only<DmsdpEvent.ControlDataHandled>().type)
+        val reply530 = DeviceRecords.parseAll(phone.openControlFrame(out530.only<DmsdpAction.Send>().bytes)).single()
+        assertEquals("""{"ScenceDataResp":{"RespCode":100000,"Id":7867,"Type":2,"CardClick":false}}""", reply530.data.decodeToString())
+
+        // 其余观测通知与明确不支持/暂缓类型：均显式分类且不伪造回复
+        for (t in listOf(502, 503, 508, 509, 510, 511, 517, 519, 521, 522, 528, 529, 532, 537, 555, 556)) {
+            val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, t, "{}".toByteArray()))
+            assertEquals(t, out.only<DmsdpEvent.ControlDataHandled>().type)
+            assertTrue(out.none { it is DmsdpAction.Send }, "type=$t 不应伪造响应")
+        }
     }
 }

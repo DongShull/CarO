@@ -246,6 +246,15 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "CodecAbilityReceived(isSupport=$isSupport)"
     }
 
+    class ControlDataHandled(
+        val type: Int,
+        val name: String,
+        val disposition: String,
+        val rawPreview: String,
+    ) : SessionEvent() {
+        override fun toString() = "ControlDataHandled(type=$type, name=$name, disposition=$disposition)"
+    }
+
     class MediaMetadataUpdated(
         val title: String?,
         val artist: String?,

@@ -631,6 +631,27 @@ class DmsdpSession(
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CODEC_ABILITY ->
                 out.event(parseCodecAbility(record.data))
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_VEHICLE_CONTROL -> {
+                sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_VEHICLE_CONTROL, VEHICLE_CONTROL_UNSUPPORTED_RESP, out)
+                out.event(DmsdpEvent.ControlDataHandled(TYPE_VEHICLE_CONTROL, "VEHICLE_CONTROL", "已明确回复不支持车控", sanitizePreview(record.data)))
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CALL_META_DATA -> {
+                sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_CALL_META_DATA, CALL_DATA_RESP_OK, out)
+                out.event(DmsdpEvent.ControlDataHandled(TYPE_CALL_META_DATA, "CALL_META_DATA", "已收并回100000(脱敏)", "<516通话元数据已脱敏:${record.data.size}字节>"))
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_SCENE_META_DATA -> {
+                val reply = buildSceneDataResp(record.data)
+                sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SCENE_META_DATA, reply, out)
+                out.event(DmsdpEvent.ControlDataHandled(TYPE_SCENE_META_DATA, "SCENE_META_DATA", "已收并回100000", sanitizePreview(record.data)))
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type in OBSERVED_NOTIFY_TYPES -> {
+                val label = OBSERVED_NOTIFY_TYPES.getValue(record.type)
+                out.event(DmsdpEvent.ControlDataHandled(record.type, label, "已接收通知", sanitizePreview(record.data)))
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type in UNSUPPORTED_OR_DEFERRED_TYPES -> {
+                val (label, note) = UNSUPPORTED_OR_DEFERRED_TYPES.getValue(record.type)
+                out.event(DmsdpEvent.ControlDataHandled(record.type, label, note, sanitizePreview(record.data)))
+            }
             (record.module == PhoneStateMessages.MODULE_CONTROL || record.module == PhoneAudioFocus.MODULE_AUDIO) &&
                 record.type == TYPE_MEDIA_METADATA -> {
                 val parsed = parseMediaMetadata(record.data)
@@ -734,6 +755,26 @@ class DmsdpSession(
             DmsdpEvent.ForegroundAppUpdated(status, appType, appName, raw)
         } catch (_: MalformedMessageException) {
             DmsdpEvent.ForegroundAppUpdated(null, null, null, raw)
+        }
+    }
+
+    private fun sanitizePreview(data: ByteArray): String =
+        String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200)
+
+    private fun buildSceneDataResp(data: ByteArray): ByteArray {
+        return try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "530场景元数据")
+            val nested = (root["ScenceData"] as? JsonObject) ?: (root["SceneData"] as? JsonObject) ?: root
+            val id = (nested["Id"] as? JsonPrimitive)?.intOrNull ?: (nested["id"] as? JsonPrimitive)?.intOrNull
+            val type = (nested["Type"] as? JsonPrimitive)?.intOrNull ?: (nested["type"] as? JsonPrimitive)?.intOrNull
+            val json = if (id != null && type != null) {
+                """{"ScenceDataResp":{"RespCode":100000,"Id":$id,"Type":$type,"CardClick":false}}"""
+            } else {
+                """{"ScenceDataResp":{"RespCode":100000}}"""
+            }
+            json.toByteArray(Charsets.UTF_8)
+        } catch (_: MalformedMessageException) {
+            """{"ScenceDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         }
     }
 
@@ -865,18 +906,51 @@ class DmsdpSession(
         /** 文件分享等管理消息：设备记录 module 1 / type 17。 */
         private const val MODULE_MANAGEMENT = 1L
         private const val TYPE_MANAGEMENT = 17
+        const val TYPE_VEHICLE_CONTROL = 500
         private const val TYPE_DAY_NIGHT_MODE = 501
         private const val TYPE_DRIVING_MODE = 506
         const val TYPE_META_DATA_ABILITY = 514
         const val META_ABILITY_DEFAULT_MASK = 63
         const val TYPE_MEDIA_METADATA = 515
+        const val TYPE_CALL_META_DATA = 516
         const val TYPE_USER_ACTIVE_DISCONNECT = 518
+        const val TYPE_SCENE_META_DATA = 530
         const val TYPE_MESSAGE_META_DATA = 531
         const val TYPE_FOREGROUND_APP = 533
         const val TYPE_CODEC_ABILITY = 535
         private val MEDIA_DATA_RESP_OK = """{"MediaDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
+        private val CALL_DATA_RESP_OK = """{"CallDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val MESSAGE_DATA_RESP_OK = """{"MessageDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val FOREGROUND_APP_RESP_OK = """{"RespCode":100000}""".toByteArray(Charsets.UTF_8)
+        private val VEHICLE_CONTROL_UNSUPPORTED_RESP = (
+            """{"VehicleControlCapabilityResp":{""" +
+                """"volume":{"support":"false"},""" +
+                """"airConditioner":{"support":"false"},""" +
+                """"skyLight":{"support":"false"},""" +
+                """"vehicleWindow":{"leftFrontSupport":"false","rightFrontSupport":"false","leftBackSupport":"false","rightBackSupport":"false","isPercentSupport":"false"}""" +
+                """}}"""
+            ).toByteArray(Charsets.UTF_8)
+        private val OBSERVED_NOTIFY_TYPES: Map<Int, String> = mapOf(
+            503 to "NAV_FOCUS",
+            517 to "NAV_META_DATA",
+            519 to "VOICE_PROMPT",
+            537 to "FOREGROUND_APP_CHANGE_DATA",
+        )
+        private val UNSUPPORTED_OR_DEFERRED_TYPES: Map<Int, Pair<String, String>> = mapOf(
+            502 to ("BRAND_ICON_DATA" to "初始化信息，不单独处理"),
+            507 to ("CAR_STATE" to "低油低电，暂缓"),
+            508 to ("SERVICE_CHANNEL" to "明确不支持/不做"),
+            509 to ("KEYCODE" to "走UIBC通用按键，不走509"),
+            510 to ("SENSOR_DATA" to "传感器上报，暂缓"),
+            511 to ("NET_SERVICE" to "共享上网，明确不支持/不做"),
+            521 to ("OPERATE_SCREEN" to "息屏亮屏，明确不支持/不做"),
+            522 to ("TAKE_PICTURE" to "摄像头拍照，明确不支持/不做(全景已弃)"),
+            528 to ("AA_APPS_LIST" to "融合桌面，明确不支持/不做"),
+            529 to ("AA_APPS_OP" to "融合桌面，明确不支持/不做"),
+            532 to ("SCREEN_CAST_AUTHORIZED" to "融合桌面切前后台，明确不支持/不做"),
+            555 to ("MEDIA_CONTROL" to "暂缓，沿用UIBC切歌"),
+            556 to ("MEDIA_PLAYBACK_STATE" to "暂缓，以515音频元数据为准"),
+        )
 
         /** 1～5 位 ASCII 数字、值在 1～65535 之间的端口。 */
         private fun parsePort(text: String?): Int? {
