@@ -1665,6 +1665,10 @@ class WirelessController(
             is SessionEvent.ForegroundAppUpdated -> {
                 Log.i(TAG, "[${current.id}] HiCar 533 前台娱乐应用(已回100000)：status=${event.status} appType=${event.appType} appName=${event.appName}")
             }
+            is SessionEvent.CodecAbilityReceived -> {
+                Log.i(TAG, "[${current.id}] HiCar 535 解码能力支持：isSupport=${event.isSupport} raw=${event.rawPreview}（暂不上报 isBlocking）")
+                io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 535", "isSupport=${event.isSupport}")
+            }
             is SessionEvent.DeviceData -> {
                 if (event.module == 1L && event.type == 506) {
                     current.driving.ack(event.data)

@@ -527,4 +527,13 @@ class ControlSessionTest {
         val ev = out.only<DmsdpEvent.UserActiveDisconnect>()
         assertTrue("user" in ev.rawPreview)
     }
+
+    @Test
+    fun codecAbility535ParsesIsSupportWithoutSendingBlocking() {
+        val (session, _) = encryptedSession()
+        val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 535, """{"isSupport":true}""".toByteArray()))
+        val ev = out.only<DmsdpEvent.CodecAbilityReceived>()
+        assertEquals(true, ev.isSupport)
+        assertTrue(out.none { it is DmsdpAction.Send })
+    }
 }

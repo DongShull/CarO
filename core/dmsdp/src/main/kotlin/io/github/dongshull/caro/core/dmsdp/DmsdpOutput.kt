@@ -297,6 +297,14 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName)"
     }
 
+    /** 手机发来的 535 车机解码能力支持通知（isSupport）；暂不上报 isBlocking。 */
+    class CodecAbilityReceived(
+        val isSupport: Boolean?,
+        val rawPreview: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "CodecAbilityReceived(isSupport=$isSupport)"
+    }
+
     /** 手机发来的当前媒体播放元数据（module 1 / 4，type 515）：歌名、歌手与播放态（不含敏感设备标识）。 */
     class MediaMetadataUpdated(
         val title: String?,

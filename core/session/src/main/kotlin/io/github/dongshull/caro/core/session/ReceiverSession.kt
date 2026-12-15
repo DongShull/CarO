@@ -722,6 +722,8 @@ class ReceiverSession internal constructor(
                     out.add(SessionEvent.MessageMetaDataReceived(o.msgType, o.status, o.id, o.title, o.rawPreview))
                 is DmsdpEvent.ForegroundAppUpdated ->
                     out.add(SessionEvent.ForegroundAppUpdated(o.status, o.appType, o.appName, o.rawPreview))
+                is DmsdpEvent.CodecAbilityReceived ->
+                    out.add(SessionEvent.CodecAbilityReceived(o.isSupport, o.rawPreview))
                 is DmsdpEvent.MediaMetadataUpdated ->
                     out.add(SessionEvent.MediaMetadataUpdated(o.title, o.artist, o.playing))
                 is DmsdpEvent.UnhandledDeviceData ->

@@ -629,6 +629,8 @@ class DmsdpSession(
                 sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_FOREGROUND_APP, FOREGROUND_APP_RESP_OK, out)
                 out.event(parseForegroundApp(record.data))
             }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CODEC_ABILITY ->
+                out.event(parseCodecAbility(record.data))
             (record.module == PhoneStateMessages.MODULE_CONTROL || record.module == PhoneAudioFocus.MODULE_AUDIO) &&
                 record.type == TYPE_MEDIA_METADATA -> {
                 val parsed = parseMediaMetadata(record.data)
@@ -733,6 +735,18 @@ class DmsdpSession(
         } catch (_: MalformedMessageException) {
             DmsdpEvent.ForegroundAppUpdated(null, null, null, raw)
         }
+    }
+
+    private fun parseCodecAbility(data: ByteArray): DmsdpEvent.CodecAbilityReceived {
+        val raw = String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200)
+        val isSupport = try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "535解码能力")
+            val prim = (root["isSupport"] as? JsonPrimitive) ?: (root["IsSupport"] as? JsonPrimitive)
+            prim?.booleanOrNull ?: prim?.content?.equals("true", ignoreCase = true)
+        } catch (_: MalformedMessageException) {
+            null
+        }
+        return DmsdpEvent.CodecAbilityReceived(isSupport, raw)
     }
 
     private data class ParsedMediaMetadata(val event: DmsdpEvent.MediaMetadataUpdated?)
@@ -859,6 +873,7 @@ class DmsdpSession(
         const val TYPE_USER_ACTIVE_DISCONNECT = 518
         const val TYPE_MESSAGE_META_DATA = 531
         const val TYPE_FOREGROUND_APP = 533
+        const val TYPE_CODEC_ABILITY = 535
         private val MEDIA_DATA_RESP_OK = """{"MediaDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val MESSAGE_DATA_RESP_OK = """{"MessageDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val FOREGROUND_APP_RESP_OK = """{"RespCode":100000}""".toByteArray(Charsets.UTF_8)

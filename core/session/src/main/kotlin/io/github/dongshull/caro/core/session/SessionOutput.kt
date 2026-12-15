@@ -239,6 +239,13 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName)"
     }
 
+    class CodecAbilityReceived(
+        val isSupport: Boolean?,
+        val rawPreview: String,
+    ) : SessionEvent() {
+        override fun toString() = "CodecAbilityReceived(isSupport=$isSupport)"
+    }
+
     class MediaMetadataUpdated(
         val title: String?,
         val artist: String?,
