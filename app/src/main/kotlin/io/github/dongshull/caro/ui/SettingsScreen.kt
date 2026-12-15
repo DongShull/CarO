@@ -458,6 +458,7 @@ private fun CategoryContent(
             WiredOnlySetting(wireless)
             WirelessModeSetting(wireless)
             UsbAutoConnectSettingsSection()
+            val context = androidx.compose.ui.platform.LocalContext.current
             androidx.compose.material3.Text("可选：在系统无障碍中启用「CarO USB 授权自动确认」。只确认本应用刚请求的 USB 访问，未识别时请手动确认。")
             ActionButton(text = "打开 USB 自动确认设置", kind = ActionKind.NORMAL, onClick = {
                 if (!io.github.dongshull.caro.input.CaroWheelKeyService.openAccessibilitySettings(context)) {

@@ -25,11 +25,13 @@ class UsbApprovalService : AccessibilityService() {
         runCatching {
             val root = rootInActiveWindow ?: return
             if (root.windowId != window || root.packageName?.toString() !in setOf("android", "com.android.systemui")) return
+            if (root.findAccessibilityNodeInfosByText("调试").isNotEmpty() || root.findAccessibilityNodeInfosByText("debugging").isNotEmpty()) return
             val label = applicationInfo.loadLabel(packageManager).toString()
             val app = Regex("(?<![a-zA-Z0-9_])${Regex.escape(label)}(?![a-zA-Z0-9_])")
             val messages = root.findAccessibilityNodeInfosByViewId("android:id/message")
             if (messages.none {
                     val text = it.text?.toString().orEmpty()
+                    if (Regex("debug|调试|ADB|RSA", RegexOption.IGNORE_CASE).containsMatchIn(text)) return@none false
                     app.containsMatchIn(text) && Regex("USB|iPhone|iPad", RegexOption.IGNORE_CASE).containsMatchIn(text) &&
                         Regex("访问|access", RegexOption.IGNORE_CASE).containsMatchIn(text)
                 }) {
