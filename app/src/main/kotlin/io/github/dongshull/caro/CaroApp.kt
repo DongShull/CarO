@@ -204,6 +204,7 @@ class CaroApp : Application() {
         Thread({ io.github.dongshull.caro.byd.BydDeviceProbe.bluetooth(this) }, "CarO-BT-Provider").start()
         io.github.dongshull.caro.byd.BydBootRepairController.checkAccess(this, false)
         Thread({
+            MediaKeys.probeLongPress()
             io.github.dongshull.caro.byd.BydDeviceProbe.listeners(this)
             io.github.dongshull.caro.byd.BydPanoramaMonitor(this).isPanoramaActive()
         }, "CarO-AVM-Probe").start()

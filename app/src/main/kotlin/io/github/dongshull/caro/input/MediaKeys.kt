@@ -60,6 +60,27 @@ object MediaKeys {
 
     // 以下只在主线程上访问。
     private val forwarder = MediaKeyForwarder()
+    /** DiPlay CarPlayMediaButton: BYD LP names vary by firmware, never assume numeric codes. */
+    fun probeLongPress() {
+        val names = mapOf(
+            "KEYCODE_AUTO_MEDIA_NEXT_LP" to MediaKeyForwarder.KEYCODE_MEDIA_FAST_FORWARD,
+            "KEYCODE_AUTO_MEDIA_PREVIOUS_LP" to MediaKeyForwarder.KEYCODE_MEDIA_REWIND,
+        )
+        val found = mutableMapOf<Int, Int>()
+        names.forEach { (name, target) ->
+            val code = runCatching { KeyEvent.keyCodeFromString(name) }.getOrDefault(0)
+            if (code > 0) found[code] = target
+        }
+        if (found.size < names.size) {
+            for (code in 1..1023) {
+                val name = runCatching { KeyEvent.keyCodeToString(code) }.getOrNull() ?: continue
+                names[name]?.let { found[code] = it }
+            }
+        }
+        forwarder.vendorLongPress = found.toMap()
+        Log.i(TAG, "比亚迪长按键 LP 映射=$found，内置播放 331、语音 304/312")
+    }
+
     private var appContext: Context? = null
     private var target: Target? = null
     private var session: MediaKeySession? = null

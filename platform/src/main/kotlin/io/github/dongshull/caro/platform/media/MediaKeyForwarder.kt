@@ -112,7 +112,10 @@ class MediaKeyForwarder {
     private var lastBydVoiceDownAt: Long = Long.MIN_VALUE
 
     /** 当前配置下是否应该转发 [rawKeyCode]（自动归一化比亚迪等车机私有键码）。 */
-    fun accepts(rawKeyCode: Int): Boolean = when (normalizeKeyCode(rawKeyCode)) {
+    @Volatile var vendorLongPress: Map<Int, Int> = emptyMap()
+    private fun mapped(code: Int) = vendorLongPress[code] ?: normalizeKeyCode(code)
+
+    fun accepts(rawKeyCode: Int): Boolean = when (mapped(rawKeyCode)) {
         in KEY_CODES -> mediaKeysEnabled
         in VOICE_KEY_CODES -> voiceKeysEnabled && (!voiceLongPressOnly || rawKeyCode !in BYD_SHORT_VOICE_KEY_CODES)
         in CALL_KEY_CODES -> callKeysEnabled
@@ -126,7 +129,7 @@ class MediaKeyForwarder {
                 return action.targetKeyCode
             }
         }
-        return normalizeKeyCode(rawKeyCode)
+        return mapped(rawKeyCode)
     }
 
     private fun isCustomMapped(rawKeyCode: Int, scanCode: Int, deviceName: String): WheelAction? =
@@ -164,7 +167,7 @@ class MediaKeyForwarder {
         rawKeyCode: Int, scanCode: Int, deviceName: String, down: Boolean, repeatCount: Int, eventTime: Long,
     ): Result {
         val customAction = isCustomMapped(rawKeyCode, scanCode, deviceName)
-        val keyCode = customAction?.targetKeyCode ?: normalizeKeyCode(rawKeyCode)
+        val keyCode = customAction?.targetKeyCode ?: mapped(rawKeyCode)
         val supported = customAction != null || keyCode in ALL_SUPPORTED_KEY_CODES
         if (!supported) return Result(false, emptyList(), "不是支持转发的方向盘按键")
         // 对称处置：凡是 DOWN 被「屏蔽原车语音」吃掉的键，其配对 UP 无论中途开关/连接如何变化一律吃掉并清理；
@@ -261,7 +264,7 @@ class MediaKeyForwarder {
 
     /** 系统广播等无按下/抬起配对的方向盘事件（如比亚迪挂断广播）：按开关合成一次「按下 + 抬起」。 */
     fun onSyntheticPress(rawKeyCode: Int): Result {
-        val keyCode = normalizeKeyCode(rawKeyCode)
+        val keyCode = mapped(rawKeyCode)
         if (keyCode !in ALL_SUPPORTED_KEY_CODES) return Result(false, emptyList(), "不是支持转发的方向盘按键")
         if (!accepts(keyCode)) return Result(false, emptyList(), "该类方向盘按键开关未开启，交还车机")
         if (!ready) return Result(false, emptyList(), "没有能发键的连接")
