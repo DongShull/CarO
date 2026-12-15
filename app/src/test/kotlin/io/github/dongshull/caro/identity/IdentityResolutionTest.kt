@@ -40,4 +40,23 @@ class IdentityResolutionTest {
         assertNoKeyText(invalid.reason, ROOT)
         assertNoKeyText(StoredText.Present(json).toString(), ROOT)
     }
+
+    @Test
+    fun bundledReadIsSkippedWhenDisabled() {
+        var called = false
+        val result = IdentityResolution.resolveBundled(allowBundled = false) {
+            called = true
+            bundled
+        }
+        assertSame(IdentityLoader.Result.Missing, result)
+        assertEquals(false, called)
+    }
+
+    @Test
+    fun bundledReadLoadsWhenEnabled() {
+        val loaded = assertIs<IdentityLoader.Result.Loaded>(
+            IdentityResolution.resolveBundled(allowBundled = true) { bundled },
+        )
+        assertEquals("222222", loaded.assets.host.modelId)
+    }
 }

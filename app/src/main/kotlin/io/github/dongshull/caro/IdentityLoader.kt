@@ -21,7 +21,12 @@ object IdentityLoader {
     @Volatile
     private var cached: Result? = null
 
-    fun load(@Suppress("UNUSED_PARAMETER") context: Context): Result = cached ?: Result.Missing
+    fun load(context: Context): Result {
+        cached?.let { return it }
+        if (!BuildConfig.DEBUG) return Result.Missing
+        return IdentityResolution.resolveBundled(BuildConfig.DEBUG) { DebugBundledIdentity.read(context) }
+            .also { cached = it }
+    }
 
     fun select(bytes: ByteArray) {
         val result = IdentityResolution.resolve(StoredText.Present(IdentityJson.decodeUtf8(bytes)))

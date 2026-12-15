@@ -29,6 +29,10 @@ object IdentityResolution {
         StoredText.Absent -> IdentityLoader.Result.Missing
     }
 
+    /** 仅允许内置读取时（Debug 测试包）才调用 [read]；正式版直接返回缺失。 */
+    fun resolveBundled(allowBundled: Boolean, read: () -> StoredText): IdentityLoader.Result =
+        if (allowBundled) resolve(read()) else IdentityLoader.Result.Missing
+
     private fun parse(text: String): IdentityLoader.Result {
         val assets: IdentityAssets = try {
             IdentityJson.parseText(text)
