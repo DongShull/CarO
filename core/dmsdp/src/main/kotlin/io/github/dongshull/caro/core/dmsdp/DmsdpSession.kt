@@ -696,8 +696,13 @@ class DmsdpSession(
                         emitPhoneStateDirect(record.module, record.type, record.data)
                     }
                 }
-            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_META_DATA_ABILITY ->
-                out.event(parseMetaDataAbility(record.data))
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_META_DATA_ABILITY -> {
+                if (config.isDataTypePlugged(TYPE_META_DATA_ABILITY)) {
+                    out.event(parseMetaDataAbility(record.data))
+                } else {
+                    out.event(DmsdpEvent.MetaDataAbilityReceived(emptyMap(), sanitizePreview(record.data)))
+                }
+            }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_USER_ACTIVE_DISCONNECT -> {
                 if (config.isDataTypePlugged(TYPE_USER_ACTIVE_DISCONNECT)) {
                     sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_USER_ACTIVE_DISCONNECT, USER_ACTIVE_DISCONNECT_RESP, out)
@@ -760,7 +765,9 @@ class DmsdpSession(
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CODEC_ABILITY -> {
                 val event = parseCodecAbility(record.data)
-                if (event.isSupport != null) codecAbilitySupported = event.isSupport
+                if (config.isDataTypePlugged(TYPE_CODEC_ABILITY) && event.isSupport != null) {
+                    codecAbilitySupported = event.isSupport
+                }
                 out.event(event)
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_VEHICLE_CONTROL -> {

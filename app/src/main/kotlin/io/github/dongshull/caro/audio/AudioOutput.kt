@@ -144,6 +144,50 @@ internal class AudioOutput(
     private var voiceAssistantActivatedAt = 0L
     private var previousAudioMode: Int? = null
     private var restoreRoute: (() -> Unit)? = null
+    private val plugListener: (Int, Boolean) -> Unit = { type, plugged ->
+        if (!plugged) {
+            if (type == 504) resetCallOnUnplug()
+            else if (type == 505) resetVoiceOnUnplug()
+        }
+    }
+
+    init {
+        HiCarCapabilityRegistry.addPlugListener(plugListener)
+    }
+
+    /** 504 插头在通话中途被拔出时立即归零，防止残留 MODE_IN_COMMUNICATION 与媒体静音锁死。 */
+    private fun resetCallOnUnplug() {
+        val (stale, wasActive) = synchronized(lock) {
+            if (closed) return
+            val active = callPhase != PhoneCallPhase.IDLE || callTimeoutScheduled
+            if (!active) return
+            Log.w(TAG, "[$attemptId] 504 插头在通话期间被拔出，立即归零退出 MODE_IN_COMMUNICATION 并恢复媒体焦点")
+            callPhase = PhoneCallPhase.IDLE
+            lastHangupAt = SystemClock.elapsedRealtime()
+            clearInferredCall()
+            cancelStaleActiveCheck()
+            refreshCommunicationMode("504插头拔出安全复位")
+            removeCallStreams() to true
+        }
+        stale.forEach { it.finish() }
+        if (wasActive) focusController()?.callStateChanged(AudioFocusPolicy.CallPhase.IDLE)
+    }
+
+    /** 505 插头在语音助手唤醒中途被拔出时立即归零，防止永久卡死 MODE_IN_COMMUNICATION。 */
+    private fun resetVoiceOnUnplug() {
+        val wasActive = synchronized(lock) {
+            if (closed || !voiceAssistantActive) return
+            Log.w(TAG, "[$attemptId] 505 插头在语音激活期间被拔出，立即归零退出 MODE_IN_COMMUNICATION")
+            voiceAssistantActive = false
+            cancelVoiceAssistantTimeout()
+            refreshCommunicationMode("505插头拔出安全复位")
+            true
+        }
+        if (wasActive) {
+            voiceStateChanged(false)
+            focusController()?.assistantStateChanged(false, false)
+        }
+    }
     /** 通话/语音下行最近 PCM 峰值与时间戳（无锁读取，供 MicCapture 做下行感知回声抑制）。 */
     @Volatile
     private var farEndPeakValue = 0
@@ -468,7 +512,15 @@ internal class AudioOutput(
                     stepSend = if (plugged) "已联动车机通话音频模式/焦点" else "已阻断（插头已拔出，未切换通话模式）",
                     stepAck = "单向状态推送（官方无 ACK）",
                 )
-                if (!plugged) return
+                if (!plugged) {
+                    // 若在通话期间才拔出 504，仍放行 IDLE(0) 复位包防止音频模式卡死。
+                    if (rawPhase == PhoneCallPhase.IDLE && synchronized(lock) { callPhase != PhoneCallPhase.IDLE || callTimeoutScheduled }) {
+                        Log.w(TAG, "[$attemptId] 504 插头已拔出，但当前仍处通话态，放行 callState=0 安全复位防卡死")
+                        handleCallPhase(PhoneCallPhase.IDLE)
+                        focusController()?.callStateChanged(AudioFocusPolicy.CallPhase.IDLE)
+                    }
+                    return
+                }
                 val phase = when (rawPhase) {
                     PhoneCallPhase.IDLE -> AudioFocusPolicy.CallPhase.IDLE
                     PhoneCallPhase.RINGING -> AudioFocusPolicy.CallPhase.RINGING
@@ -493,7 +545,14 @@ internal class AudioOutput(
                     stepSend = if (plugged) "已联动车机语音焦点与 MODE_IN_COMMUNICATION" else "已阻断（插头已拔出，未联动语音模式）",
                     stepAck = "单向状态推送（官方无 ACK）",
                 )
-                if (!plugged) return
+                if (!plugged) {
+                    // 若在语音激活期间才拔出 505，仍放行 voiceState=0 复位包防止音频模式卡死。
+                    if (!event.active && voiceAssistantActive) {
+                        Log.w(TAG, "[$attemptId] 505 插头已拔出，但当前仍处语音激活态，放行 voiceState=0 安全复位防卡死")
+                        resetVoiceOnUnplug()
+                    }
+                    return
+                }
                 val voiceChanged = synchronized(lock) {
                     if (!closed) {
                         if (event.active) {
@@ -650,6 +709,7 @@ internal class AudioOutput(
 
     /** 连接结束：停掉播放、放掉焦点、写完抓包。只在调度线程上调用（执行器已经停了，不会再有回调）。 */
     override fun close() {
+        HiCarCapabilityRegistry.removePlugListener(plugListener)
         val wasVoiceActive = voiceAssistantActive
         val all = synchronized(lock) {
             if (closed) return

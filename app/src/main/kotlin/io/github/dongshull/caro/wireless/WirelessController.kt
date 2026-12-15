@@ -1723,9 +1723,23 @@ class WirelessController(
                 )
             }
             is SessionEvent.MetaDataAbilityReceived -> {
-                Log.i(TAG, "[${current.id}] RECV module=1 type=514 payload=${event.rawPreview} -> 翻译能力表 abilities=${event.abilities}")
-                io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 514", "abilities=${event.abilities}")
-                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.applyMetaDataAbilities(event.abilities, event.rawPreview)
+                val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(514)
+                if (!plugged) {
+                    Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=514 payload=${event.rawPreview} -> 已拦截，未更新元数据类型能力表")
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                        514,
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                        "RECV 514（插头已拔出阻断）",
+                        stepRaw = "RECV 514 ${event.rawPreview}",
+                        stepTranslated = "插头已拔出，未解析开放能力表",
+                        stepSend = "已阻断（插头已拔出）",
+                        stepAck = "已拦截",
+                    )
+                } else {
+                    Log.i(TAG, "[${current.id}] RECV module=1 type=514 payload=${event.rawPreview} -> 翻译能力表 abilities=${event.abilities}")
+                    io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 514", "abilities=${event.abilities}")
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.applyMetaDataAbilities(event.abilities, event.rawPreview)
+                }
             }
             is SessionEvent.UserActiveDisconnect -> {
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(518)
@@ -1768,17 +1782,31 @@ class WirelessController(
                 )
             }
             is SessionEvent.CodecAbilityReceived -> {
-                Log.i(TAG, "[${current.id}] RECV module=1 type=535 payload=${event.rawPreview} -> isSupport=${event.isSupport}（暂不上报 isBlocking）")
-                io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 535", "isSupport=${event.isSupport}")
-                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
-                    535,
-                    if (event.isSupport == true) io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE else io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED,
-                    "RECV 535 isSupport=${event.isSupport}",
-                    stepRaw = "RECV 535 ${event.rawPreview}",
-                    stepTranslated = "手机动态调帧能力 isSupport=${event.isSupport}",
-                    stepSend = "暂不上报 isBlocking（解码正常）",
-                    stepAck = "手机已宣告 isSupport=${event.isSupport}",
-                )
+                val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(535)
+                if (!plugged) {
+                    Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=535 payload=${event.rawPreview} -> 已拦截，未更新 isSupport")
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                        535,
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                        "RECV 535（插头已拔出阻断）",
+                        stepRaw = "RECV 535 ${event.rawPreview}",
+                        stepTranslated = "插头已拔出，未启用动态调帧能力",
+                        stepSend = "已阻断（插头已拔出）",
+                        stepAck = "已拦截",
+                    )
+                } else {
+                    Log.i(TAG, "[${current.id}] RECV module=1 type=535 payload=${event.rawPreview} -> isSupport=${event.isSupport}（暂不上报 isBlocking）")
+                    io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 535", "isSupport=${event.isSupport}")
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                        535,
+                        if (event.isSupport == true) io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE else io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED,
+                        "RECV 535 isSupport=${event.isSupport}",
+                        stepRaw = "RECV 535 ${event.rawPreview}",
+                        stepTranslated = "手机动态调帧能力 isSupport=${event.isSupport}",
+                        stepSend = "暂不上报 isBlocking（解码正常）",
+                        stepAck = "手机已宣告 isSupport=${event.isSupport}",
+                    )
+                }
             }
             is SessionEvent.ControlDataHandled -> {
                 io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", event.replyPayload)
@@ -1799,7 +1827,18 @@ class WirelessController(
             }
             is SessionEvent.DeviceData -> {
                 if (event.module == 1L && event.type == 506) {
-                    current.driving.ack(event.data)
+                    if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(506)) {
+                        current.driving.ack(event.data)
+                    } else {
+                        val rawAck = runCatching { String(event.data, Charsets.UTF_8) }.getOrDefault("")
+                        Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=506 ACK payload=$rawAck -> 已拦截")
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                            506,
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                            "RECV 506 ACK（插头已拔出阻断）",
+                            stepAck = "已阻断（插头已拔出，未处理 ACK）",
+                        )
+                    }
                 } else {
                     io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(event.module, event.type, event.data)
                 }

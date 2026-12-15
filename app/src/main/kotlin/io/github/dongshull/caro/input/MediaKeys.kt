@@ -335,8 +335,24 @@ object MediaKeys {
                     "SEND module=1 type=2 唤醒小艺($bytes 字节)",
                     missingSignal = "无缺失（语音唤醒已打通）",
                 )
+            } else if (!io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(2)) {
+                Log.i(TAG, "（$label）HiCar 专用语音指令已阻断：规范页 Type 2 插头已拔出")
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                    2,
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    "BLOCKED(插头已拔出) module=1 type=2 未发出（$label）",
+                    stepSend = "已阻断（插头已拔出，未发给手机）",
+                    stepAck = "未发送（插头断开）",
+                )
             } else {
                 Log.w(TAG, "（$label）HiCar 专用语音指令未发出：DMSDP 控制通道未加密或会话已结束")
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                    2,
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    "SEND 失败：控制通道未加密或会话已结束（$label）",
+                    stepSend = "发送失败（控制通道未加密或会话已结束）",
+                    stepAck = "未送达",
+                )
             }
             outputs
         } catch (e: RuntimeException) {
@@ -437,7 +453,31 @@ object MediaKeys {
         if (!forwarder.ready || !forwarder.voiceKeysEnabled || !forwarder.doublePressVoice) return
         val dedicatedWake = current.wakeVoice
         if (dedicatedWake != null) {
+            val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(2)
+            if (!plugged) {
+                Log.i(TAG, "BLOCKED(插头已拔出) module=1 type=2 方向盘双击语音键已拦截，未唤醒小艺（${current.label}）")
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                    2,
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    "插头已拔出：方向盘双击未发给手机 (${current.label})",
+                    stepRaw = "方向盘语音键双击(triggerPhoneVoiceNow)",
+                    stepTranslated = "wakeType=buttonPress, intent=startVoiceRecognize",
+                    stepSend = "已阻断（插头已拔出，未发给手机）",
+                    stepAck = "未发送（插头断开）",
+                )
+                return
+            }
             Log.i(TAG, "双击语音键命中，已拦截小迪并发送 HiCar 专用语音指令唤醒小艺（${current.label}）")
+            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                2,
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                "SEND module=1 type=2 wakeType=buttonPress intent=startVoiceRecognize (${current.label})",
+                missingSignal = "无缺失（方向盘双击已触发小艺唤醒）",
+                stepRaw = "方向盘语音键双击(triggerPhoneVoiceNow)",
+                stepTranslated = "wakeType=buttonPress, intent=startVoiceRecognize",
+                stepSend = "已提交发送 module=1 type=2 唤醒小艺",
+                stepAck = "等待手机 505 voiceState=1",
+            )
             dedicatedWake.invoke()
         } else {
             Log.i(TAG, "双击语音键命中，已拦截小迪并发送 CarPlay 按键包唤醒 Siri（${current.label}，231 DOWN/UP）")
