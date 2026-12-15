@@ -113,7 +113,7 @@ internal object SessionLogArchiver {
         val (profiles, translator) = resolveLogProfiles(app)
         val parsed = DiagnosticsLogPipeline.parseLine(rawLine, profiles, translator)
         // P0-7：原始归档与异常缓存一律保存未脱敏原值，导出/展示时按诊断页眼睛开关统一决定是否脱敏。
-        val archivedLine = parsed.archivedLine(redacted = false)
+        val archivedLine = parsed.archivedLine(redact = false)
 
         synchronized(lock) {
             if (!started) return
