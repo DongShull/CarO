@@ -1652,27 +1652,54 @@ class WirelessController(
                 }
                 Log.i(TAG, "[${current.id}] SEND module=1 type=501 payload={\"dayNightMode\":\"${if (dark) "night" else "day"}\"}")
                 Log.i(TAG, "[${current.id}] SEND module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"$callerModel\"}")
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                    501,
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    "SEND dayNightMode=${if (dark) "night" else "day"}",
+                    missingSignal = "无缺失（已随连接自动同步）",
+                )
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                    514,
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+                    "SEND RequestAAData=63（等待手机响应）",
+                )
             }
             is SessionEvent.MetaDataAbilityReceived -> {
                 Log.i(TAG, "[${current.id}] RECV module=1 type=514 payload=${event.rawPreview} -> 翻译能力表 abilities=${event.abilities}")
                 io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 514", "abilities=${event.abilities}")
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.applyMetaDataAbilities(event.abilities, event.rawPreview)
             }
             is SessionEvent.UserActiveDisconnect -> {
                 Log.i(TAG, "[${current.id}] RECV module=1 type=518 payload=${event.rawPreview} -> 手机主动断开，执行正常断开")
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(518, io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE, "RECV 518 ${event.rawPreview}")
                 if (!current.tearingDown) teardown(current)
             }
             is SessionEvent.MessageMetaDataReceived -> {
                 Log.i(TAG, "[${current.id}] RECV module=1 type=531 payload=${event.rawPreview} -> type=${event.msgType} status=${event.status} id=${event.id} title=${event.title} -> REPLY {\"MessageDataResp\":{\"RespCode\":100000}}")
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(531, io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE, "RECV 531 type=${event.msgType} id=${event.id} -> REPLY 100000")
             }
             is SessionEvent.ForegroundAppUpdated -> {
                 Log.i(TAG, "[${current.id}] RECV module=1 type=533 payload=${event.rawPreview} -> status=${event.status} appType=${event.appType} appName=${event.appName} -> REPLY {\"RespCode\":100000}")
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(533, io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE, "RECV 533 status=${event.status} app=${event.appName} -> REPLY 100000")
             }
             is SessionEvent.CodecAbilityReceived -> {
                 Log.i(TAG, "[${current.id}] RECV module=1 type=535 payload=${event.rawPreview} -> isSupport=${event.isSupport}（暂不上报 isBlocking）")
                 io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 535", "isSupport=${event.isSupport}")
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                    535,
+                    if (event.isSupport == true) io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE else io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED,
+                    "RECV 535 isSupport=${event.isSupport}",
+                )
             }
             is SessionEvent.ControlDataHandled -> {
                 io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", event.replyPayload)
+                val state = when (event.type) {
+                    500 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+                    503, 516, 517, 519, 530, 537 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE
+                    507, 510 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+                    else -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.UNSUPPORTED_BY_POLICY
+                }
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(event.type, state, "RECV ${event.type}: ${event.rawPreview.take(80)} (${event.disposition})")
             }
             is SessionEvent.DeviceData -> {
                 if (event.module == 1L && event.type == 506) {
@@ -1683,6 +1710,12 @@ class WirelessController(
             }
             is SessionEvent.MediaMetadataUpdated -> {
                 Log.i(TAG, "[${current.id}] RECV module=1 type=515 payload=${event.rawPreview} -> 翻译(歌名=${event.title}, 歌手=${event.artist}, 原始Status=${event.rawStatus} -> playing=${event.playing}) -> REPLY {\"MediaDataResp\":{\"RespCode\":100000}}")
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                    515,
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    "RECV 515 title=${event.title} status=${event.rawStatus}->playing=${event.playing} -> REPLY 100000",
+                    missingSignal = "无缺失（手机已推送 515 音频元数据）",
+                )
                 caroApp?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
             }
             SessionEvent.ProjectionPaused -> {

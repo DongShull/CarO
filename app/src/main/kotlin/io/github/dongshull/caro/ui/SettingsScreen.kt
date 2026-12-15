@@ -409,6 +409,7 @@ private enum class SettingsCategory(val label: Int, val subtitle: Int) {
     CONNECTION(R.string.settings_group_connection, R.string.settings_subtitle_connection),
     AUTOMATION(R.string.settings_group_automation, R.string.settings_subtitle_automation),
     BYD_FEATURES(R.string.settings_group_byd, R.string.settings_subtitle_byd),
+    HICAR_SPEC(R.string.settings_group_hicar_spec, R.string.settings_subtitle_hicar_spec),
     KEYS(R.string.settings_media_keys, R.string.settings_subtitle_keys),
     AUDIO(R.string.settings_audio, R.string.settings_subtitle_audio),
     PICTURE(R.string.settings_group_picture, R.string.settings_subtitle_picture),
@@ -433,6 +434,7 @@ private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.CONNECTION -> Glyphs.Wifi
     SettingsCategory.AUTOMATION -> Glyphs.AutoLink
     SettingsCategory.BYD_FEATURES -> Glyphs.Gear
+    SettingsCategory.HICAR_SPEC -> Glyphs.CarLink
     SettingsCategory.KEYS -> Glyphs.Wheel
     SettingsCategory.AUDIO -> Glyphs.Speaker
     SettingsCategory.PICTURE -> Glyphs.Monitor
@@ -509,6 +511,7 @@ private fun CategoryContent(
             BydCallPopupSetting(settings)
             BydLastResult("来电浮窗")
         }
+        SettingsCategory.HICAR_SPEC -> HiCarSpecSettingsSection(settings)
         SettingsCategory.KEYS -> MediaKeySettingsSection()
         SettingsCategory.AUDIO -> AudioSettingsSection()
         SettingsCategory.PICTURE -> PictureSettingsSection(settings, screen)

@@ -318,6 +318,12 @@ object MediaKeys {
             val bytes = outputs.sumOf { (it as? SessionAction.Write)?.bytes?.size ?: 0 }
             if (bytes > 0) {
                 Log.i(TAG, "（$label）HiCar 专用语音指令写出成功（DMSDP module=1/type=2 唤醒小艺），$bytes 字节")
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                    2,
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    "SEND module=1 type=2 唤醒小艺($bytes 字节)",
+                    missingSignal = "无缺失（语音唤醒已打通）",
+                )
             } else {
                 Log.w(TAG, "（$label）HiCar 专用语音指令未发出：DMSDP 控制通道未加密或会话已结束")
             }

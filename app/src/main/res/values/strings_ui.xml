@@ -22,6 +22,8 @@
     <string name="settings_group_connection">连接</string>
     <string name="settings_group_automation">自动化</string>
     <string name="settings_group_byd">比亚迪功能</string>
+    <string name="settings_group_hicar_spec">华为 HiCar 规范</string>
+    <string name="settings_subtitle_hicar_spec">官方 DATA TYPE 接口对照、翻译规则与车机实时状态（拿不到什么、影响什么、提供后自动可用）</string>
     <string name="settings_group_audio_debug">声音调试</string>
     <string name="settings_choice_auto">自动</string>
     <string name="settings_audio_codec_pcm_short">PCM</string>

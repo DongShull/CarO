@@ -1,0 +1,540 @@
+package io.github.dongshull.caro.byd
+
+import io.github.dongshull.caro.platform.log.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 华为 HiCar 官方 DATA TYPE 全接口规范与实时状态注册表（按官方接口表逐项对照）：
+ * 1) 写清每一项是什么、官方字段/值代表什么、车机原始值如何翻译为 HiCar 值（或反向映射）；
+ * 2) 车机拿不到或手机未开放的状态，逐项明示「拿不到什么」「导致什么功能不能用」，绝不编造、绝不假装支持；
+ * 3) 一旦车机/手机运行时提供该状态，自动切换为「可用」并生效，无需改代码重装；
+ * 4) 所有状态更新写原始诊断日志，脱敏统一由诊断页「眼睛」开关控制。
+ */
+internal object HiCarCapabilityRegistry {
+    private const val TAG = "CarO-HiCarCaps"
+
+    enum class Availability(val label: String) {
+        AVAILABLE("可用"),
+        WAITING("待数据/待连接"),
+        MISSING_VEHICLE_SIGNAL("车机未提供"),
+        PHONE_NOT_OPENED("手机未开放"),
+        UNSUPPORTED_BY_POLICY("形态不支持"),
+    }
+
+    data class Entry(
+        val type: Int,
+        val codeName: String,
+        val title: String,
+        val direction: String,
+        val whatIsIt: String,
+        val valueMeaning: String,
+        val translationRule: String,
+        val state: Availability,
+        val missingSignal: String,
+        val impact: String,
+        val lastEvidence: String = "暂无运行记录",
+        val updatedAt: String = "",
+    )
+
+    private val defaultEntries: List<Entry> = listOf(
+        Entry(
+            type = 2,
+            codeName = "DATA_TYPE_HOT_WORD",
+            title = "语音唤醒（小艺）",
+            direction = "车→手",
+            whatIsIt = "通过加密控制通道主动唤醒或结束手机端华为小艺语音助手。",
+            valueMeaning = "frontEndInfo.wakeType=\"buttonPress\"，intent=\"startVoiceRecognize\"（开始唤醒）或 \"stopVoiceRecognize\"（停止）。",
+            translationRule = "方向盘语音键（比亚迪 304/312/327/328 或标准 231/219）双击窗口(380ms)命中 → 吞键拦小迪 → 发送 module=1/type=2 唤醒小艺；单击超时 → 放行小迪。",
+            state = Availability.WAITING,
+            missingSignal = "需已连接 HiCar 且在「按键」页开启语音键",
+            impact = "未连接或未开语音键开关时无法由方向盘唤醒小艺；连接后自动可用",
+        ),
+        Entry(
+            type = 17,
+            codeName = "DATA_TYPE_FILE_SHARE",
+            title = "文件分享管理通道",
+            direction = "双向",
+            whatIsIt = "DMSDP 控制通道文件传输协商（接受/拒绝/取消/完成确认）。",
+            valueMeaning = "102 接受、103 空间不足拒绝、104 拒绝/取消、108 接收中取消、111 保存完成确认。",
+            translationRule = "文件分享模块开关启用时自动协商，未启用时交由探针日志记录。",
+            state = Availability.WAITING,
+            missingSignal = "未触发文件分享任务",
+            impact = "仅在手机发文件给车机时使用，不影响常规投屏",
+        ),
+        Entry(
+            type = 500,
+            codeName = "VEHICLE_CONTROL",
+            title = "本地语音车控（空调/车窗/天窗/音量）",
+            direction = "手→车+回",
+            whatIsIt = "手机 HiCar 询问车机支持哪些车控能力，用于小艺语音控制原车空调、车窗、天窗和音量。",
+            valueMeaning = "手机发 VehicleControlCapability；车机回 VehicleControlCapabilityResp（volume/airConditioner/skyLight/vehicleWindow 各字段 support=\"true\"|\"false\"）。",
+            translationRule = "车机未开放安全车控写入权限 → CarO 明确回复全部项 support=\"false\"，绝不假装支持。",
+            state = Availability.MISSING_VEHICLE_SIGNAL,
+            missingSignal = "车机未开放空调/车窗/天窗/音量写入控制权限与官方车控契约",
+            impact = "小艺语音无法控制原车空调、车窗和天窗；若未来车机提供官方车控能力可自动接管",
+        ),
+        Entry(
+            type = 501,
+            codeName = "DAY_NIGHT_MODE",
+            title = "深浅模式（昼夜同步）",
+            direction = "车→手",
+            whatIsIt = "向手机同步车机当前日间/夜间主题，使 HiCar 导航与桌面随车机自动切换深浅色。",
+            valueMeaning = "{\"dayNightMode\":\"day\"|\"night\"}（day=浅色日间，night=深色夜间）。",
+            translationRule = "CarO 当前主题 Palette.dark：false → \"day\"，true → \"night\"，连接加密就绪与切换主题时自动上报。",
+            state = Availability.WAITING,
+            missingSignal = "需已建立 HiCar 加密控制通道",
+            impact = "未连接前无法推送；连接就绪后自动同步",
+        ),
+        Entry(
+            type = 502,
+            codeName = "BRAND_ICON_DATA",
+            title = "车机品牌与图标",
+            direction = "初始化/手→车",
+            whatIsIt = "初始化阶段向手机声明车机品牌名与图标，部分版本手机会下发 502 协商报文。",
+            valueMeaning = "初始化固定配置信息（非运行态业务开关）。",
+            translationRule = "连接初始化时携带身份配置；运行中若收到 502 原样落诊断日志，不伪造回复。",
+            state = Availability.UNSUPPORTED_BY_POLICY,
+            missingSignal = "走初始化固定信息，非独立动态状态接口",
+            impact = "不影响投屏与连接功能",
+        ),
+        Entry(
+            type = 503,
+            codeName = "NAV_FOCUS",
+            title = "导航焦点变化",
+            direction = "手→车",
+            whatIsIt = "手机侧开始/结束导航焦点时通知车机，可用于与原车高德导航协调。",
+            valueMeaning = "手机下发导航焦点变化 JSON 报文。",
+            translationRule = "收到 503 原样记录诊断日志并更新状态（当前原车高德让行以投屏认证/退出自动控制）。",
+            state = Availability.WAITING,
+            missingSignal = "待手机端在 HiCar 发起导航时推送 503",
+            impact = "未收到 503 时仍按投屏连接状态自动停用/恢复原车高德",
+        ),
+        Entry(
+            type = 504,
+            codeName = "CALL_STATE_FOCUS",
+            title = "通话状态焦点",
+            direction = "手→车",
+            whatIsIt = "手机来电、接通、挂断时通知车机，联动通话音频模式、麦克风路由与通话键。",
+            valueMeaning = "callState：0=挂断/空闲，1=来电响铃，2=通话中。",
+            translationRule = "PhoneStateMessages 实时解析 callState → 切换车机 MODE_IN_COMMUNICATION 与扬声器/麦克风通话链。",
+            state = Availability.WAITING,
+            missingSignal = "待手机来电或通话时推送 504",
+            impact = "无通话时待命；来电/通话时自动生效",
+        ),
+        Entry(
+            type = 505,
+            codeName = "VOICE_STATE",
+            title = "语音助手状态",
+            direction = "手→车",
+            whatIsIt = "手机小艺开始聆听/播报或结束时通知车机。",
+            valueMeaning = "voiceState：0=空闲，1=唤醒在用。",
+            translationRule = "PhoneStateMessages 实时解析 voiceState → 联动语音通道音频焦点与麦克风采集。",
+            state = Availability.WAITING,
+            missingSignal = "待小艺唤醒/结束时推送 505",
+            impact = "无语音活动时待命；唤醒小艺时自动生效",
+        ),
+        Entry(
+            type = 506,
+            codeName = "DRIVING_MODE",
+            title = "行驶/停车状态",
+            direction = "车→手+ACK",
+            whatIsIt = "向手机上报车辆当前处于停车(P档)还是行车状态，供 HiCar 决定是否锁定行车禁用类（带 P 标记）应用图标。",
+            valueMeaning = "车→手：{\"drivingMode\":-1|0|1}（-1=不支持，0=行车，1=停车）；手→车 ACK：{\"errorCode\":100000} 表示成功；无 ACK 间隔 1 秒重发最多 3 次。",
+            translationRule = "经本机 ADB 反射 BYDAutoGearboxDevice.getGearboxAutoModeType()：原始值 1(P档) → 1(停车)；2(R)/3(N)/4(D) → 0(行车)；未知或拿不到档位 → -1(不支持)。",
+            state = Availability.WAITING,
+            missingSignal = "需本机 ADB 5555 已授权且车机提供 BYDAutoGearboxDevice 档位读数",
+            impact = "拿不到车机档位时上报 -1(不支持)，HiCar 不会自动锁定带 P 标记应用；车机提供档位后自动切换上报 0/1",
+        ),
+        Entry(
+            type = 507,
+            codeName = "CAR_STATE",
+            title = "低油/低电/低压状态",
+            direction = "车→手",
+            whatIsIt = "车机向 HiCar 上报车辆低油量、低电量、胎压异常等车身告警（注意：507 不是歌名！）。",
+            valueMeaning = "低油/低电/低压告警状态 JSON。",
+            translationRule = "车机未提供开放可读的油量/电量/胎压阈值接口时不编造数据；若车机提供相关传感器读数可自动对接上报。",
+            state = Availability.MISSING_VEHICLE_SIGNAL,
+            missingSignal = "车机未提供可读的低油量/低电量/胎压状态接口",
+            impact = "HiCar 不会弹出车机低油/低电/胎压联动提醒（不影响投屏与仪表歌名）",
+        ),
+        Entry(
+            type = 508,
+            codeName = "SERVICE_CHANNEL",
+            title = "车服务通道",
+            direction = "双向",
+            whatIsIt = "华为与车企定制的车服务扩展私有通道。",
+            valueMeaning = "车企定制服务透传数据。",
+            translationRule = "CarO 为通用投屏应用，收到即记日志，明确不支持且不伪造响应。",
+            state = Availability.UNSUPPORTED_BY_POLICY,
+            missingSignal = "无车企私有车服务后台与鉴权",
+            impact = "不支持原厂车企私有车服务扩展",
+        ),
+        Entry(
+            type = 509,
+            codeName = "KEYCODE",
+            title = "物理快捷键（509 通道）",
+            direction = "车→手",
+            whatIsIt = "通过 DMSDP 509 通道发送车机物理快捷键。",
+            valueMeaning = "键码 JSON 报文。",
+            translationRule = "CarO 已通过 HiSight UIBC 通用按键包 + 自定义方向盘学习打通切歌/返回/挂断，不走 509 通道。",
+            state = Availability.UNSUPPORTED_BY_POLICY,
+            missingSignal = "已由 UIBC 按键通道替代",
+            impact = "方向盘切歌/播放/返回/语音均正常工作，不受影响",
+        ),
+        Entry(
+            type = 510,
+            codeName = "SENSOR_DATA",
+            title = "车速/惯导传感器数据",
+            direction = "车→手",
+            whatIsIt = "车机向手机地图上报实时车速、陀螺仪等车身传感器数据用于隧道惯导融合。",
+            valueMeaning = "车速、加速度、角速度等传感器 JSON。",
+            translationRule = "车机未提供应用层可读车速/IMU 传感器接口，不编造假车速；车机开放后自动可用。",
+            state = Availability.MISSING_VEHICLE_SIGNAL,
+            missingSignal = "车机未提供实时车速/IMU 车身传感器读取权限",
+            impact = "手机地图仅用手机自身 GPS/惯导定位，无法使用车机车速融合",
+        ),
+        Entry(
+            type = 511,
+            codeName = "NET_SERVICE",
+            title = "共享上网",
+            direction = "双向",
+            whatIsIt = "手机与车机之间共享蜂窝网络。",
+            valueMeaning = "共享上网协商报文。",
+            translationRule = "投屏形态不接管车机蜂窝路由，收到记日志并明确不做。",
+            state = Availability.UNSUPPORTED_BY_POLICY,
+            missingSignal = "投屏形态不启用车机共享上网服务",
+            impact = "手机继续使用自身移动网络，不借用车机流量",
+        ),
+        Entry(
+            type = 512,
+            codeName = "HICAR_DATA_BLUETOOTH",
+            title = "蓝牙业务同步",
+            direction = "双向",
+            whatIsIt = "HiCar 蓝牙业务状态或配对通道辅助数据。",
+            valueMeaning = "蓝牙业务控制数据。",
+            translationRule = "CarO 已有独立蓝牙连接/回连与通话隔离管理，收到 512 记录诊断日志。",
+            state = Availability.WAITING,
+            missingSignal = "待手机端下发（常规连接不一定触发）",
+            impact = "不影响蓝牙回连与通话",
+        ),
+        Entry(
+            type = 513,
+            codeName = "HICAR_DATA_SCREEN_SERVICE",
+            title = "屏幕管理服务",
+            direction = "双向",
+            whatIsIt = "车机屏幕显示策略、分辨率或窗口大小协商数据。",
+            valueMeaning = "屏幕策略管理 JSON。",
+            translationRule = "CarO 在 HiSight 显示协商阶段已上报车机真实分辨率与 DPI，运行中收到 513 记录日志。",
+            state = Availability.WAITING,
+            missingSignal = "待手机端下发（常规投屏由 HiSight 协商完成）",
+            impact = "不影响投屏画面自适应",
+        ),
+        Entry(
+            type = 514,
+            codeName = "META_DATA_ABILITY",
+            title = "元数据能力总开关",
+            direction = "车→手+回",
+            whatIsIt = "车机主动向手机声明想要哪些元数据（515/516/517/530/531 的总开关），手机回复各项是否开放。",
+            valueMeaning = "请求：{\"RequestAAData\":bitmask,\"RequestCaller\":\"fullModel\"}（Bit1=1音频, Bit2=2通话, Bit3=4导航, Bit4=8日历, Bit5=16天气, Bit6=32情景；63=全请）；响应：{\"ResponseAAData\":{\"MEDIA\":bool,...}}。",
+            translationRule = "加密控制通道就绪立即发 mask=63 + 车型 fullModel；收到 ResponseAAData 自动刷新 515/516/517/530 开放状态。",
+            state = Availability.WAITING,
+            missingSignal = "需已连接 HiCar 且手机 HiCar 版本 ≥ 13.2.0.390",
+            impact = "手机不响应 514 或返回 false 时，对应 515/516/517/530 元数据不会推送",
+        ),
+        Entry(
+            type = 515,
+            codeName = "MEDIA_META_DATA",
+            title = "音频元数据（歌名/歌手/播放态）",
+            direction = "手→车+回",
+            whatIsIt = "手机推送当前播放曲目的歌名、歌手、播放状态与进度，是比亚迪仪表盘歌名的数据源。",
+            valueMeaning = "MediaData{Name, Artist, TotalTime, ElapsedTime, Status(0无任务/1停止/2暂停/3播放/6缓冲)}；车机必回 {\"MediaDataResp\":{\"RespCode\":100000}}。",
+            translationRule = "Status=3(播放)/6(缓冲) → playing=true，0/1/2 → playing=false；纯 ElapsedTime 进度包仅回 100000 不刷仪表；曲目/状态变化经本机 ADB 写 BYDAutoInstrumentDevice(source=11, state=1/2, UTF-16LE 歌名)。",
+            state = Availability.WAITING,
+            missingSignal = "需 514 开放 MEDIA=true 且手机系统推送（注：官方标明 HarmonyOS 5.0/5.1 不推音频元数据）",
+            impact = "收不到 515 时车机仪表盘无法显示 HiCar 歌名；收到后自动推仪表",
+        ),
+        Entry(
+            type = 516,
+            codeName = "CALL_META_DATA",
+            title = "通话元数据",
+            direction = "手→车+回",
+            whatIsIt = "手机推送通话联系人、号码、呼入/呼出方向与通话状态（需 514 开启且手机授权弹框同意）。",
+            valueMeaning = "CallData{ContactName, RemoteNumber, Direction(1拨出/2接入), Status, CallApp...}；车机回 {\"CallDataResp\":{\"RespCode\":100000}}。",
+            translationRule = "收到 516 立即回 CallDataResp=100000，原始报文落诊断日志（诊断页眼睛闭合自动脱敏号码与姓名，展开可见原文）。",
+            state = Availability.WAITING,
+            missingSignal = "需 514 开放 CALL=true 且用户在手机隐私授权弹框点击允许",
+            impact = "未开放时无精细通话元数据展示（不影响 504 基础通话音频）",
+        ),
+        Entry(
+            type = 517,
+            codeName = "NAV_META_DATA",
+            title = "导航元数据（路名/转向箭头）",
+            direction = "手→车",
+            whatIsIt = "手机导航推送下一路口名称、距离与转向图标，用于车机仪表/HUD 导航卡片。",
+            valueMeaning = "导航转向元数据 JSON（type=create/update/remove，依赖 501 深浅声明，需花瓣/百度地图 HarmonyOS 5.1+）。",
+            translationRule = "收到 517 立即完整记录诊断日志并置可用；车机仪表 CAN/SOMEIP 写入协议核实前不盲写 CAN。",
+            state = Availability.WAITING,
+            missingSignal = "需 514 开放 NAVIGATION=true 且手机地图版本支持推送 517",
+            impact = "未收到 517 或仪表导航写入协议未确认时，仪表不显示转向导航卡",
+        ),
+        Entry(
+            type = 518,
+            codeName = "USERACTIVEDISCONNECT",
+            title = "手机主动断开通知",
+            direction = "手→车",
+            whatIsIt = "用户在手机端主动点击断开 HiCar 时通知车机正常收尾。",
+            valueMeaning = "断开原因通知 JSON。",
+            translationRule = "收到 518 记录日志并触发有线/无线正常 teardown 断开与恢复高德，不报连接异常。",
+            state = Availability.AVAILABLE,
+            missingSignal = "无缺失（已完整接入）",
+            impact = "手机主动断开时平稳收尾，无误报故障",
+        ),
+        Entry(
+            type = 519,
+            codeName = "VOICE_PROMPT",
+            title = "语音提示音播报通知",
+            direction = "手→车",
+            whatIsIt = "手机端触发系统语音提示音或播报状态时通知车机。",
+            valueMeaning = "语音播报通知 JSON。",
+            translationRule = "收到 519 完整记录诊断日志（提示音音频已通过 HiCar 音频通道正常播放）。",
+            state = Availability.WAITING,
+            missingSignal = "待手机端播报语音提示时推送 519",
+            impact = "未推送不影响语音正常出声",
+        ),
+        Entry(
+            type = 521,
+            codeName = "OPERATE_SCREEN",
+            title = "息屏/亮屏控制",
+            direction = "手→车",
+            whatIsIt = "手机请求控制车机屏幕亮屏或息屏。",
+            valueMeaning = "屏幕开关操作指令。",
+            translationRule = "车机未授予第三方应用系统电源息屏权限，收到记日志并明确不做。",
+            state = Availability.UNSUPPORTED_BY_POLICY,
+            missingSignal = "车机未开放系统息屏/亮屏电源权限",
+            impact = "不支持手机远程息屏或亮屏车机",
+        ),
+        Entry(
+            type = 522,
+            codeName = "TAKE_PICTURE",
+            title = "车机摄像头拍照",
+            direction = "手→车",
+            whatIsIt = "手机请求调用车机摄像头拍照。",
+            valueMeaning = "拍照请求报文。",
+            translationRule = "已按用户要求彻底移除车机全景/摄像头功能，收到 522 记日志并明确不做。",
+            state = Availability.UNSUPPORTED_BY_POLICY,
+            missingSignal = "全景与摄像头功能已按规矩禁用移除",
+            impact = "不支持 HiCar 调用车机摄像头拍照",
+        ),
+        Entry(
+            type = 528,
+            codeName = "AA_APPS_LIST",
+            title = "融合桌面应用列表",
+            direction = "双向",
+            whatIsIt = "融合桌面形态下同步手机应用列表到原车桌面。",
+            valueMeaning = "融合应用列表 JSON。",
+            translationRule = "CarO 为独立投屏窗口形态，非融合桌面，收到记日志明确不做。",
+            state = Availability.UNSUPPORTED_BY_POLICY,
+            missingSignal = "仅适用于华为融合桌面车机形态",
+            impact = "不在比亚迪桌面生成融合图标，应用均在 HiCar 投屏内打开",
+        ),
+        Entry(
+            type = 529,
+            codeName = "AA_APPS_OP",
+            title = "融合桌面应用操作",
+            direction = "双向",
+            whatIsIt = "融合桌面形态下启停或操作手机融合应用。",
+            valueMeaning = "应用操作指令 JSON。",
+            translationRule = "CarO 为独立投屏形态，收到记日志明确不做。",
+            state = Availability.UNSUPPORTED_BY_POLICY,
+            missingSignal = "仅适用于华为融合桌面车机形态",
+            impact = "不影响投屏内正常点击打开手机应用",
+        ),
+        Entry(
+            type = 530,
+            codeName = "SCENE_META_DATA",
+            title = "场景元数据（日历/天气/情景）",
+            direction = "手→车+回",
+            whatIsIt = "手机推送日历日程、天气与情景智能卡片信息。",
+            valueMeaning = "ScenceData{Type(1日历/2天气/3情景), Status(0更新/1移除), Id, Title, MainText, SubText}；车机回 ScenceDataResp{RespCode:100000, Id, Type, CardClick:false}。",
+            translationRule = "收到 530 立即解析 Id/Type 回复 ScenceDataResp=100000 并完整记录诊断日志。",
+            state = Availability.WAITING,
+            missingSignal = "需 514 开放 CALENDAR/WEATHER/INTELLIGENT 且手机推送",
+            impact = "未推送时车机侧无天气/日历同步数据",
+        ),
+        Entry(
+            type = 531,
+            codeName = "MESSAGE_META_DATA",
+            title = "消息元数据（授权弹框/低电/过热）",
+            direction = "手→车+回",
+            whatIsIt = "手机推送低电量(≤10%/5%)、手机过热或元数据授权提示消息。",
+            valueMeaning = "MessageData{Status, Type, Id, Title, MainText, Button1, Button2}；车机回 {\"MessageDataResp\":{\"RespCode\":100000}}。",
+            translationRule = "收到 531 立即回 MessageDataResp=100000 并完整记录诊断日志（智慧桌面形态下授权弹框在手机端确认）。",
+            state = Availability.WAITING,
+            missingSignal = "需 514 后由手机触发低电/过热/授权消息时推送",
+            impact = "无告警消息时待命；收到即应答并留痕",
+        ),
+        Entry(
+            type = 532,
+            codeName = "SCREEN_CAST_AUTHORIZED",
+            title = "融合桌面切前后台",
+            direction = "手→车+回",
+            whatIsIt = "融合桌面形态下控制投屏前后台切换。",
+            valueMeaning = "Background 字段与 ProjectActionResp。",
+            translationRule = "CarO 为独立投屏形态，收到 532 记日志明确不做，不伪造成功。",
+            state = Availability.UNSUPPORTED_BY_POLICY,
+            missingSignal = "仅适用于融合桌面形态",
+            impact = "CarO 前后台切换由车机窗口自然管理",
+        ),
+        Entry(
+            type = 533,
+            codeName = "FOREGROUND_APP",
+            title = "前台娱乐应用通知",
+            direction = "手→车+回",
+            whatIsIt = "手机 HiCar 内打开或退出视频等娱乐应用时通知车机。",
+            valueMeaning = "{\"status\":1|0,\"appType\":\"video\",\"appName\":\"包名\"}（1=进入前台，0=退出）；车机回 {\"RespCode\":100000}。",
+            translationRule = "收到 533 立即回复 RespCode=100000 并记录当前视频应用包名与前后台状态。",
+            state = Availability.WAITING,
+            missingSignal = "待手机端在 HiCar 中打开视频类应用时推送 533",
+            impact = "未打开视频应用时待命；打开后自动接收并应答",
+        ),
+        Entry(
+            type = 535,
+            codeName = "CODEC_ABILITY",
+            title = "视频流解码能力（动态帧率协商）",
+            direction = "手→车 / 车→手",
+            whatIsIt = "手机先告知是否支持动态调帧(isSupport)，支持时车机可在解码阻塞时上报 isBlocking。",
+            valueMeaning = "手→车：{\"isSupport\":true|false}；车→手：{\"isBlocking\":true|false}。",
+            translationRule = "收到 535 解析并保存 isSupport 状态写入诊断日志（暂不主动上报 isBlocking，避免误降帧）。",
+            state = Availability.WAITING,
+            missingSignal = "待手机端下发 535 isSupport 能力宣告",
+            impact = "未收到时继续使用现有视频拥塞码率自适应",
+        ),
+        Entry(
+            type = 537,
+            codeName = "FOREGROUND_APP_CHANGE_DATA",
+            title = "前台应用变化（HarmonyOS 4.0+）",
+            direction = "手→车",
+            whatIsIt = "HarmonyOS 4.0+ 手机切换前台投屏应用时下发的通知。",
+            valueMeaning = "前台应用变化 JSON。",
+            translationRule = "收到 537 完整记录诊断日志并更新状态。",
+            state = Availability.WAITING,
+            missingSignal = "待 HarmonyOS 4.0+ 手机切换应用时推送 537",
+            impact = "未推送不影响基础投屏与 533 视频检测",
+        ),
+        Entry(
+            type = 555,
+            codeName = "MEDIA_CONTROL",
+            title = "媒体控制（555 通道）",
+            direction = "车→手",
+            whatIsIt = "HarmonyOS 4.0+ 扩展的媒体控制指令接口。",
+            valueMeaning = "官方公开页未给出完整 JSON 字段样例，严禁编造。",
+            translationRule = "CarO 切歌与播放暂停已由 UIBC 方向盘键完整打通，不编造 555 字段。",
+            state = Availability.UNSUPPORTED_BY_POLICY,
+            missingSignal = "官方未公开 555 字段定义（且 UIBC 切歌已通）",
+            impact = "方向盘切歌/播放暂停不受影响",
+        ),
+        Entry(
+            type = 556,
+            codeName = "MEDIA_PLAYBACK_STATE",
+            title = "媒体播放状态主动查询（556）",
+            direction = "车→手+回",
+            whatIsIt = "HarmonyOS 4.0+ 扩展的媒体播放态主动查询接口。",
+            valueMeaning = "官方公开页未给出完整 JSON 字段样例，严禁编造。",
+            translationRule = "播放状态由 515 音频元数据实时推送获取，不编造 556 查询报文。",
+            state = Availability.UNSUPPORTED_BY_POLICY,
+            missingSignal = "官方未公开 556 字段定义（以 515 实时推送为准）",
+            impact = "不影响 515 曲目与播放态同步",
+        ),
+    )
+
+    private val lock = Any()
+    private val map = LinkedHashMap<Int, Entry>().apply {
+        defaultEntries.forEach { put(it.type, it) }
+    }
+    private val _entries = MutableStateFlow(defaultEntries)
+    val entries: StateFlow<List<Entry>> = _entries.asStateFlow()
+
+    fun update(
+        type: Int,
+        state: Availability,
+        evidence: String,
+        missingSignal: String? = null,
+        impact: String? = null,
+    ) {
+        val now = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
+        val updated = synchronized(lock) {
+            val cur = map[type] ?: return
+            val next = cur.copy(
+                state = state,
+                missingSignal = missingSignal ?: cur.missingSignal,
+                impact = impact ?: cur.impact,
+                lastEvidence = evidence,
+                updatedAt = now,
+            )
+            map[type] = next
+            _entries.value = map.values.toList()
+            next
+        }
+        Log.i(TAG, "type=$type(${updated.codeName}) state=${updated.state.label} evidence=$evidence")
+    }
+
+    /** 根据 514 ResponseAAData 实时刷新 515/516/517/530 的手机开放状态。 */
+    fun applyMetaDataAbilities(abilities: Map<String, Boolean>, rawPreview: String) {
+        update(
+            type = 514,
+            state = Availability.AVAILABLE,
+            evidence = "RECV 514 payload=$rawPreview -> $abilities",
+            missingSignal = "无缺失（手机已响应 514）",
+            impact = "已按手机开放项准备接收元数据",
+        )
+        fun reflect(type: Int, keys: List<String>, label: String, unavailableImpact: String) {
+            val found = keys.firstNotNullOfOrNull { k -> abilities.entries.firstOrNull { it.key.equals(k, ignoreCase = true) }?.value }
+            if (found == true) {
+                update(
+                    type = type,
+                    state = Availability.WAITING,
+                    evidence = "514 已开放 $label=true，等待手机推送",
+                    missingSignal = "514 已开放，等待手机推送数据（收到后自动可用）",
+                )
+            } else if (found == false) {
+                update(
+                    type = type,
+                    state = Availability.PHONE_NOT_OPENED,
+                    evidence = "514 返回 $label=false",
+                    missingSignal = "手机 514 未开放 $label（如未授权或 HarmonyOS 版本不支持）",
+                    impact = unavailableImpact,
+                )
+            }
+        }
+        reflect(515, listOf("MEDIA"), "MEDIA", "手机不推送音频元数据，仪表盘无法显示 HiCar 歌名")
+        reflect(516, listOf("CALL"), "CALL", "手机未开放通话元数据（需手机弹框授权）")
+        reflect(517, listOf("NAVIGATION"), "NAVIGATION", "手机未开放导航元数据，仪表盘/HUD 无法显示转向卡")
+        val sceneOpen = listOf("CALENDAR", "WEATHER", "INTELLIGENT").any { k ->
+            abilities.entries.firstOrNull { it.key.equals(k, ignoreCase = true) }?.value == true
+        }
+        val sceneKnown = listOf("CALENDAR", "WEATHER", "INTELLIGENT").any { k ->
+            abilities.keys.any { it.equals(k, ignoreCase = true) }
+        }
+        if (sceneKnown) {
+            update(
+                type = 530,
+                state = if (sceneOpen) Availability.WAITING else Availability.PHONE_NOT_OPENED,
+                evidence = "514 场景开放=$sceneOpen",
+                missingSignal = if (sceneOpen) "514 已开放场景，等待推送" else "手机 514 未开放日历/天气/情景元数据",
+            )
+        }
+    }
+
+    internal fun resetForTest() {
+        synchronized(lock) {
+            map.clear()
+            defaultEntries.forEach { map[it.type] = it }
+            _entries.value = map.values.toList()
+        }
+    }
+}

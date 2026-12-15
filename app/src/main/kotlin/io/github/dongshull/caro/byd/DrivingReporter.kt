@@ -53,6 +53,12 @@ internal class DrivingReporter {
                 if (result.getOrNull() != AdbSwitchResult.READY) {
                     val reason = result.getOrNull()?.name ?: result.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" }
                     Log.w(TAG, "自动档位探测不可用($reason)，手动 506 测试不受影响；10 秒后重试探测")
+                    HiCarCapabilityRegistry.update(
+                        type = 506,
+                        state = HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL,
+                        evidence = "自动档位探测不可用($reason)",
+                        missingSignal = "拿不到车机档位读数（ADB=$reason 或 BYDAutoGearboxDevice 不可读）",
+                    )
                     main.post { if (!stopped && manual == null && last == null) reportUnsupportedIfNeeded() }
                     try {
                         Thread.sleep(10_000)
@@ -89,6 +95,20 @@ internal class DrivingReporter {
                                 TAG,
                                 "车机档位读取：getGearboxAutoModeType raw=${sample.rawMode}(${gearName(sample.rawMode)})" +
                                     " -> 翻译为 HiCar drivingMode=${sample.drivingMode}(${modeLabel(sample.drivingMode, "未知")})",
+                            )
+                            HiCarCapabilityRegistry.update(
+                                type = 506,
+                                state = if (sample.drivingMode == ParkingReading.UNSUPPORTED) {
+                                    HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+                                } else {
+                                    HiCarCapabilityRegistry.Availability.AVAILABLE
+                                },
+                                evidence = "raw=${sample.rawMode}(${gearName(sample.rawMode)}) -> drivingMode=${sample.drivingMode}",
+                                missingSignal = if (sample.drivingMode == ParkingReading.UNSUPPORTED) {
+                                    "车机返回未知档位 raw=${sample.rawMode}"
+                                } else {
+                                    "无缺失（已实时读取 BYDAutoGearboxDevice 档位）"
+                                },
                             )
                         }
                         main.removeCallbacks(initialReport)
@@ -174,6 +194,15 @@ internal class DrivingReporter {
         Log.i(TAG, "ACK module=1 type=506 payload=$raw -> errorCode=$code echo=${echo ?: "-"} ($status) retry=$retries")
         if (code == 100000 && (echo == null || echo == last)) {
             main.removeCallbacks(retry)
+            HiCarCapabilityRegistry.update(
+                type = 506,
+                state = if (last == ParkingReading.UNSUPPORTED) {
+                    HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+                } else {
+                    HiCarCapabilityRegistry.Availability.AVAILABLE
+                },
+                evidence = "SEND drivingMode=$last -> ACK errorCode=100000 ($status)",
+            )
         }
     }
 
