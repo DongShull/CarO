@@ -14,6 +14,17 @@ import kotlin.test.assertTrue
 class ControlSessionTest {
 
     @Test
+    fun absentMediaFieldsNeverBecomeLiteralNull() {
+        val (session, _) = encryptedSession()
+        val data = """{"MediaData":{"Name":null,"Artist":null,"Status":3}}""".encodeToByteArray()
+        val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 515, data))
+        val meta = out.filterIsInstance<DmsdpEvent.MediaMetadataUpdated>().single()
+        assertNull(meta.title)
+        assertNull(meta.artist)
+    }
+
+
+    @Test
     fun distinguishVehicleQueryControlAndUnknown() {
         val (session, _) = encryptedSession()
         fun reply(json: String): String? {
