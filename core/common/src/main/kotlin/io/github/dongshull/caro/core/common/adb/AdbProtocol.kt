@@ -3,7 +3,7 @@ package io.github.dongshull.caro.core.common.adb
 import io.github.dongshull.caro.core.common.Base64
 import io.github.dongshull.caro.core.common.MalformedMessageException
 import java.math.BigInteger
-import java.security.interfaces.RSAPrivateKey
+import java.security.PrivateKey
 import java.security.interfaces.RSAPublicKey
 
 /**
@@ -115,18 +115,13 @@ object AdbAuth {
     private const val WORDS = KEY_BITS / 32
 
     /** 对 [token] 签名：返回和模数等长的大端字节。 */
-    fun sign(token: ByteArray, key: RSAPrivateKey): ByteArray {
+    fun sign(token: ByteArray, key: PrivateKey): ByteArray {
         require(token.size == TOKEN_BYTES) { "ADB 令牌应为 $TOKEN_BYTES 字节，实际 ${token.size}" }
-        val k = (key.modulus.bitLength() + 7) / 8
-        val digestInfo = SHA1_DIGEST_INFO + token
-        require(k >= digestInfo.size + 11) { "RSA 钥匙太短" }
-        // EM = 00 01 FF…FF 00 ‖ DigestInfo
-        val em = ByteArray(k)
-        em[1] = 0x01
-        for (i in 2 until k - digestInfo.size - 1) em[i] = 0xFF.toByte()
-        System.arraycopy(digestInfo, 0, em, k - digestInfo.size, digestInfo.size)
-        val s = BigInteger(1, em).modPow(key.privateExponent, key.modulus)
-        return toFixed(s, k)
+        return java.security.Signature.getInstance("NONEwithRSA").run {
+            initSign(key)
+            update(SHA1_DIGEST_INFO + token)
+            sign()
+        }
     }
 
     /**

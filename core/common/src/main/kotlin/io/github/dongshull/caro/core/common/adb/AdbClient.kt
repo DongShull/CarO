@@ -7,7 +7,6 @@ import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.security.KeyPair
-import java.security.interfaces.RSAPrivateKey
 import java.security.interfaces.RSAPublicKey
 
 /**
@@ -57,7 +56,7 @@ class AdbClient(
                         when {
                             !signed -> {
                                 signed = true
-                                val signature = AdbAuth.sign(m.payload, keys.private as RSAPrivateKey)
+                                val signature = AdbAuth.sign(m.payload, keys.private)
                                 send(AdbMessage(AdbMessage.AUTH, AdbMessage.AUTH_SIGNATURE, 0, signature))
                             }
                             mayAsk && !offered -> {

@@ -26,7 +26,7 @@ internal fun BydLastResult(feature: String) {
 internal fun BydAdbCheck() {
     val app = LocalContext.current.applicationContext
     var checking by remember { mutableStateOf(false) }
-    Text("仪表、高德、来电浮窗和开机修复共用本机网络 ADB。请先开启网络调试，检查时在车机授权框中允许 CarO。")
+    Text("仪表、高德、来电浮窗和开机修复共用本机网络 ADB。请先开启网络调试，点击下方检查，在车机调试授权框勾选「一律允许」并点「允许」。升级到系统密钥库后需重新授权。")
     ActionButton(
         text = if (checking) "正在检查…" else "检查本机 ADB 授权",
         kind = ActionKind.NORMAL,

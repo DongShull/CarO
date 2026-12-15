@@ -1,21 +1,16 @@
 package io.github.dongshull.caro.wifi
 
 import android.content.Context
+import io.github.dongshull.caro.platform.log.LocalAdbIdentity
 import io.github.dongshull.caro.platform.log.Log
-import io.github.dongshull.caro.core.common.adb.AdbAuth
 import io.github.dongshull.caro.core.common.adb.AdbClient
 import java.io.BufferedInputStream
-import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.GeneralSecurityException
-import java.security.KeyFactory
 import java.security.KeyPair
-import java.security.KeyPairGenerator
-import java.security.spec.PKCS8EncodedKeySpec
-import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
@@ -116,35 +111,10 @@ internal class LocalAdbRunner(context: Context, private val helper: AdbHelper, p
 
         /** 小程序 10 秒内自己退出，这里多留一些启动时间。 */
         const val COMMAND_TIMEOUT_MS = 20_000
-        const val KEY_DIR = "adb"
         const val KEY_COMMENT = "CarO"
-        val keyLock = Any()
 
-        /** 读本应用的 ADB 钥匙，没有就生成一把。几个功能的后台线程可能同时来读，加锁免得各生成一把。 */
-        internal fun loadKeys(app: Context): KeyPair = synchronized(keyLock) {
-            val dir = File(app.noBackupFilesDir, KEY_DIR)
-            val private = File(dir, "key")
-            val public = File(dir, "key.pub")
-            loadExistingKeys(app)?.let { return@synchronized it }
-            if (!dir.isDirectory && !dir.mkdirs()) throw IOException("建不了钥匙目录")
-            val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(AdbAuth.KEY_BITS) }.generateKeyPair()
-            private.writeBytes(pair.private.encoded)
-            public.writeBytes(pair.public.encoded)
-            Log.i("CarO-Adb", "生成了本应用的 ADB 钥匙")
-            pair
-        }
-        /** 只读取既有钥匙，供不会发起授权的后台查询使用。 */
-        internal fun loadExistingKeys(app: Context): KeyPair? = synchronized(keyLock) {
-            val dir = File(app.noBackupFilesDir, KEY_DIR)
-            val private = File(dir, "key")
-            val public = File(dir, "key.pub")
-            if (!private.isFile || !public.isFile) return@synchronized null
-            val factory = KeyFactory.getInstance("RSA")
-            KeyPair(
-                factory.generatePublic(X509EncodedKeySpec(public.readBytes())),
-                factory.generatePrivate(PKCS8EncodedKeySpec(private.readBytes())),
-            )
-        }
+        internal fun loadKeys(app: Context): KeyPair = checkNotNull(LocalAdbIdentity.load(app))
+        internal fun loadExistingKeys(app: Context): KeyPair? = LocalAdbIdentity.load(app, create = false)
 
     }
 }

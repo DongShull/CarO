@@ -1,26 +1,19 @@
 package com.shilapi.xcertplay.adb
 
 import android.content.Context
+import io.github.dongshull.caro.platform.log.LocalAdbIdentity
 import com.shilapi.xcertplay.compat.Base64Compat
-import java.io.File
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.security.KeyFactory
 import java.security.KeyPair
-import java.security.KeyPairGenerator
 import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.Signature
 import java.security.interfaces.RSAPublicKey
-import java.security.spec.PKCS8EncodedKeySpec
-import java.security.spec.X509EncodedKeySpec
 
-/** 与宿主 CarO 共用同一把 2048 位 RSA ADB 钥匙（noBackupFilesDir/adb/key），全应用只需在车机点一次「允许」。 */
+/** 与宿主 CarO 共用同一把 2048 位 RSA ADB 钥匙（Android Keystore），全应用只需在车机点一次「允许」。 */
 object AdbKeys {
-    private const val DIR = "adb"
-    private const val PRIVATE = "key"
-    private const val PUBLIC = "key.pub"
     private const val KEY_BITS = 2048
     private const val NAME = " CarO"
 
@@ -29,46 +22,7 @@ object AdbKeys {
         0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14,
     )
 
-    /** Loads the key from app-private storage, or makes one on first use (atomic write to avoid racing with host ADB). */
-    @Synchronized
-    fun load(context: Context): KeyPair {
-        val dir = File(context.noBackupFilesDir, DIR)
-        val privateFile = File(dir, PRIVATE)
-        val publicFile = File(dir, PUBLIC)
-        if (privateFile.length() > 0L && publicFile.length() > 0L) {
-            runCatching {
-                val factory = KeyFactory.getInstance("RSA")
-                return KeyPair(
-                    factory.generatePublic(X509EncodedKeySpec(publicFile.readBytes())),
-                    factory.generatePrivate(PKCS8EncodedKeySpec(privateFile.readBytes())),
-                )
-            }
-        }
-        val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(KEY_BITS) }.generateKeyPair()
-        dir.mkdirs()
-        val tmpPriv = File(dir, "$PRIVATE.tmp.${Thread.currentThread().id}")
-        val tmpPub = File(dir, "$PUBLIC.tmp.${Thread.currentThread().id}")
-        try {
-            tmpPriv.writeBytes(pair.private.encoded)
-            tmpPub.writeBytes(pair.public.encoded)
-            // 若并发路径已抢先落盘有效钥匙，直接复用已落盘的钥匙，防止双向覆写导致车机重复弹 ADB 授权框。
-            if (privateFile.length() > 0L && publicFile.length() > 0L) {
-                runCatching {
-                    val factory = KeyFactory.getInstance("RSA")
-                    return KeyPair(
-                        factory.generatePublic(X509EncodedKeySpec(publicFile.readBytes())),
-                        factory.generatePrivate(PKCS8EncodedKeySpec(privateFile.readBytes())),
-                    )
-                }
-            }
-            if (!tmpPriv.renameTo(privateFile)) privateFile.writeBytes(pair.private.encoded)
-            if (!tmpPub.renameTo(publicFile)) publicFile.writeBytes(pair.public.encoded)
-        } finally {
-            tmpPriv.delete()
-            tmpPub.delete()
-        }
-        return pair
-    }
+    fun load(context: Context): KeyPair = checkNotNull(LocalAdbIdentity.load(context))
 
     fun sign(token: ByteArray, key: PrivateKey): ByteArray =
         Signature.getInstance("NONEwithRSA").run {
