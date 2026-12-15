@@ -732,10 +732,12 @@ class SpeakerSessionTest {
         assertTrue(audio.events.any { it is AudioEvent.Note && "格式不对" in it.message })
         assertTrue(audio.events.none { it is AudioEvent.PhoneFocus }, "type 504 在 module 4 上不当焦点消息")
 
-        val (plain, _) = encryptedSession()
-        assertIs<DmsdpEvent.UnhandledDeviceData>(
-            plain.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 504, "{\"callState\":1}".toByteArray()), 0).single(),
-        )
+        val silent = AudioRecorder()
+        val (plain, _) = encryptedSession(audio = silent)
+        plain.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 504, """{"callState":1}""".toByteArray()), 0)
+        plain.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 505, """{"voiceState":1}""".toByteArray()), 0)
+        assertEquals(PhoneCallPhase.RINGING, silent.only<AudioEvent.PhoneCallState>().phase)
+        assertTrue(silent.only<AudioEvent.PhoneVoiceState>().active)
     }
 
     /** 声明 PCM 时：收够能放的 PCM 包判「能出声」；声明 AAC 时什么都不判。 */
