@@ -44,7 +44,7 @@ private enum class SpecFilter(val label: String) {
 internal fun HiCarSpecSettingsSection(settings: AppSettings) {
     val entries by HiCarCapabilityRegistry.entries.collectAsState()
     val compact = LocalCompact.current
-    val redact = remember(settings) { settings.diagnosticsRedactEnabled }
+    val redact = settings.redactLogs
     var filter by remember { mutableStateOf(SpecFilter.ALL) }
 
     val availableCount = entries.count { it.state == Availability.AVAILABLE }
@@ -73,12 +73,12 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "按华为官方 HiCar 接口规范逐项接入：车机提供的状态运行时自动启用，无需改代码重装；车机拿不到或手机未开放的项明确标出缺失来源与影响，绝不编造。当前脱敏随「诊断」页眼睛开关（${if (redact) "已脱敏" else "原始值"}）。",
-                    style = UiType.body(compact),
+                    style = UiType.rowSummary(compact),
                     color = Palette.Text2,
                 )
                 Text(
                     text = "汇总：可用 $availableCount 项 · 待数据/缺状态 $missingCount 项 · 形态不支持 $unsupportedCount 项",
-                    style = UiType.body(compact).copy(fontWeight = FontWeight.SemiBold),
+                    style = UiType.rowSummary(compact).copy(fontWeight = FontWeight.SemiBold),
                     color = Palette.Text,
                 )
                 FlowRow(
@@ -141,7 +141,7 @@ private fun HiCarSpecItemCard(
         ) {
             Text(
                 text = "Type ${entry.type} · ${entry.title}（${entry.codeName}）",
-                style = UiType.body(compact).copy(fontWeight = FontWeight.SemiBold),
+                style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
                 color = Palette.Text,
                 modifier = Modifier.weight(1f),
             )
