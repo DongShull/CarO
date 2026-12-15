@@ -495,7 +495,13 @@ class ConnectionController(context: Context) {
         }
 
         /** 车机麦克风入口：麦克风回调在协议线程上，采到的声音经当前活跃执行器投回协议线程送出。 */
-        val mic: MicInput = MicInput(app, id)
+        val mic: MicInput = MicInput(
+            context = app,
+            attemptId = id,
+            farEndPeak = { audio.activeFarEndPeak() },
+            audioStateSummary = { audio.audioRouteSummary() },
+            onMicActiveChanged = { active -> audio.onMicActive(active) },
+        )
         val session: ReceiverSession = ReceiverSession(config, sink, audio, mic)
         /** 有线用户态协议栈执行器（免 VPN 模式）；TUN 模式下为 null，由 [usbRunnerLock] 保护与收尾竞态。 */
         val usbRunnerLock = Any()

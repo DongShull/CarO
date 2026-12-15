@@ -216,12 +216,15 @@ object PhoneStateMessages {
     }
 }
 
-/** 手机的通话状态（type 504 的 callState）：0 挂断（没有通话）、1 来电、2 通话中。 */
+/** 手机的通话状态（type 504 的 callState）：0 挂断（没有通话）、1 来电、2 通话中、3 微信/VoIP 通话中。 */
 enum class PhoneCallPhase(val code: Int, val label: String) {
     IDLE(0, "没有通话（挂断）"),
     RINGING(1, "来电"),
     ACTIVE(2, "通话中"),
+    WECHAT_ACTIVE(3, "微信/VoIP通话中"),
     ;
+
+    val isActiveCall: Boolean get() = this == ACTIVE || this == WECHAT_ACTIVE
 
     companion object {
         fun of(code: Int): PhoneCallPhase? = entries.firstOrNull { it.code == code }

@@ -44,7 +44,13 @@ internal fun shouldIsolateHiCarHfp(context: Context, prefs: AudioPreferences, at
  * 开、关采集在自己的单线程上做（开 AudioRecord 要几十毫秒，不能卡协议线程）；采到的每块声音复制一份，经 [attach]
  * 给的投递函数交到协议线程上送出。协议线程处理不过来时（在途超过 [MAX_IN_FLIGHT] 块）丢最新的块、计数，内存有上限。
  */
-internal class MicInput(context: Context, private val attemptId: Int) : MicStreamListener, Closeable {
+internal class MicInput(
+    context: Context,
+    private val attemptId: Int,
+    private val farEndPeak: () -> Int = { 0 },
+    private val audioStateSummary: () -> String = { "" },
+    private val onMicActiveChanged: (Boolean) -> Unit = {},
+) : MicStreamListener, Closeable {
     private val app: Context = context.applicationContext ?: context
     private val workerLock = Any()
     private var worker: ScheduledThreadPoolExecutor? = null
@@ -64,6 +70,8 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
     private var generation = 0L
     private var recovery = VoiceRecovery()
     private var retryDelay = INITIAL_RETRY_MILLIS
+    private var voiceUnhealthyCount = 0
+    private var sessionActive = false
 
     private val inFlight = AtomicInteger()
     private val sent = AtomicLong()
@@ -77,9 +85,21 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
     override fun onMicEvent(event: MicEvent) {
         Log.i(TAG, "[$attemptId] $event")
         when (event) {
-            is MicEvent.Started -> post(createIfNeeded = true) { start(event.parameters) }
+            is MicEvent.Started -> post(createIfNeeded = true) {
+                if (!sessionActive) {
+                    sessionActive = true
+                    onMicActiveChanged(true)
+                }
+                start(event.parameters)
+            }
             is MicEvent.ParametersChanged -> post(createIfNeeded = false) { if (current != null) start(event.parameters) }
-            is MicEvent.Stopped -> post(createIfNeeded = false) { stop("麦克风会话结束（${event.reason.label}）") }
+            is MicEvent.Stopped -> post(createIfNeeded = false) {
+                stop("麦克风会话结束（${event.reason.label}）")
+                if (sessionActive) {
+                    sessionActive = false
+                    onMicActiveChanged(false)
+                }
+            }
             else -> Unit
         }
     }
@@ -95,6 +115,10 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
             existing.execute {
                 try {
                     stop("连接结束")
+                    if (sessionActive) {
+                        sessionActive = false
+                        onMicActiveChanged(false)
+                    }
                 } catch (e: RuntimeException) {
                     Log.w(TAG, "[$attemptId] 麦克风处理出错：${e.javaClass.simpleName}：${e.message}")
                 }
@@ -134,7 +158,8 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
 
     fun modeChanged() = post(false) {
         current?.let {
-            Log.i(TAG, "[$attemptId] 模式变化，重开通话音源并重建音效")
+            val state = audioStateSummary().takeIf { s -> s.isNotEmpty() }?.let { s -> "（$s）" } ?: ""
+            Log.i(TAG, "[$attemptId] 模式变化，重开通话音源并重建音效$state")
             start(it)
         }
     }
@@ -143,6 +168,7 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
         stop(null)
         recovery = VoiceRecovery()
         retryDelay = INITIAL_RETRY_MILLIS
+        voiceUnhealthyCount = 0
         current = parameters
         open(parameters, preferMic = false)
     }
@@ -176,25 +202,43 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
         val token = ++generation
         var actualMic = preferMic
         var echo = false
-        val created = MicCapture(format, sink, preferMic) { event ->
-            Log.i(TAG, "[$attemptId] $event")
+        val created = MicCapture(format, sink, preferMic, farEndPeak = farEndPeak) { event ->
+            val state = if (event is MicCapture.Event.Opened || event is MicCapture.Event.Unhealthy) {
+                audioStateSummary().takeIf { it.isNotEmpty() }?.let { " | $it" } ?: ""
+            } else {
+                ""
+            }
+            Log.i(TAG, "[$attemptId] $event$state")
             when (event) {
                 is MicCapture.Event.Opened -> {
                     actualMic = event.source == "MIC"
                     echo = event.echoCanceler == true
-                    if (!echo) Log.w(TAG, "[$attemptId] AEC 未生效，软件增益上限 2 倍，峰值限制 -6 dBFS")
+                    if (!echo || actualMic) {
+                        Log.w(TAG, "[$attemptId] AEC=${event.echoCanceler} 音源=${event.source}，禁用软件放大(上限1x)并启用强下行回声抑制防循环")
+                    }
                 }
-                is MicCapture.Event.Level -> if (event.peak > 0) post(createIfNeeded = false) {
-                    if (generation == token && recovery.healthy(actualMic, echo, event.peak)) {
-                        if (recovery.attempts > 0) Log.i(TAG, "[$attemptId] 回切成功，通话音源、AEC 和电平已确认")
+                is MicCapture.Event.Level -> if (event.peak > 0 || event.rawPeak > 0) post(createIfNeeded = false) {
+                    if (generation == token && recovery.healthy(actualMic, echo, maxOf(event.peak, event.rawPeak))) {
+                        if (recovery.attempts > 0 || voiceUnhealthyCount > 0) {
+                            Log.i(TAG, "[$attemptId] 回切成功，通话音源 VOICE_COMMUNICATION、AEC 和电平已确认")
+                        }
                         recovery = VoiceRecovery()
                         retryDelay = INITIAL_RETRY_MILLIS
+                        voiceUnhealthyCount = 0
                     }
                 }
                 is MicCapture.Event.Unhealthy -> post(createIfNeeded = false) {
                     if (generation == token) {
                         stopCapture()
-                        scheduleRetry(parameters, preferMic = true)
+                        val degradeToMic = if (!actualMic && voiceUnhealthyCount == 0) {
+                            voiceUnhealthyCount++
+                            Log.w(TAG, "[$attemptId] 通话音源首次异常，先重试一次 VOICE_COMMUNICATION（避免误降级到无 AEC 的 MIC）")
+                            false
+                        } else {
+                            voiceUnhealthyCount++
+                            true
+                        }
+                        scheduleRetry(parameters, preferMic = degradeToMic)
                     }
                 }
                 else -> Unit
@@ -212,10 +256,13 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
             scheduleRetry(parameters, preferMic = true)
             return
         }
-        if (actualMic || !echo && recovery.attempts > 0) {
+        if (actualMic || !echo) {
             val delay = recovery.delay()
-            Log.w(TAG, "[$attemptId] 通话音源未恢复 MIC=$actualMic AEC=$echo 已试${recovery.attempts}次，" +
-                (delay?.let { "${it}ms 后回切" } ?: "达到上限，保留当前录音"))
+            Log.w(
+                TAG,
+                "[$attemptId] 通话音源/AEC 未达标 MIC=$actualMic AEC=$echo 已试${recovery.attempts}次，" +
+                    (delay?.let { "${it}ms 后尝试回切 VOICE_COMMUNICATION" } ?: "达到上限，保留当前录音"),
+            )
             if (delay != null) retry = worker?.schedule({
                 if (!closed && generation == token) {
                     recovery.attempts++
@@ -224,7 +271,8 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
                 }
             }, delay, TimeUnit.MILLISECONDS)
         }
-        Log.i(TAG, "[$attemptId] 开始采集：$format，交 ${parameters.codec.label}")
+        val stateSuffix = audioStateSummary().takeIf { it.isNotEmpty() }?.let { " | $it" } ?: ""
+        Log.i(TAG, "[$attemptId] 开始采集：$format，交 ${parameters.codec.label}$stateSuffix")
     }
 
     private fun scheduleRetry(parameters: MicParameters, preferMic: Boolean) {
@@ -295,6 +343,16 @@ internal class MicInput(context: Context, private val attemptId: Int) : MicStrea
 
 internal class VoiceRecovery {
     var attempts = 0
-    fun delay(): Long? = if (attempts < 4) 5000L shl attempts else null
+
+    /** 看门狗降级到 MIC 或 AEC 未生效后持续按指数退避（上限 30s）回切 VOICE_COMMUNICATION，避免永久卡在无 AEC 音源。 */
+    fun delay(): Long? {
+        val shift = attempts.coerceAtMost(3)
+        return (5_000L shl shift).coerceAtMost(MAX_RECOVERY_DELAY_MS)
+    }
+
     fun healthy(mic: Boolean, echo: Boolean, peak: Int) = !mic && echo && peak > 0
+
+    companion object {
+        const val MAX_RECOVERY_DELAY_MS = 30_000L
+    }
 }

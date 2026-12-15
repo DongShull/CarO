@@ -26,7 +26,7 @@ class CallPolicyTest {
     }
     @Test fun boundedProbes() {
         val policy = VoiceRecovery()
-        assertEquals(listOf(5000L, 10000L, 20000L, 40000L, null), (0..4).map {
+        assertEquals(listOf(5000L, 10000L, 20000L, 30000L, 30000L), (0..4).map {
             policy.attempts = it
             policy.delay()
         })

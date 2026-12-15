@@ -1423,7 +1423,13 @@ class WirelessController(
             mediaFocusChanged = { held -> MediaKeys.mediaFocus(keys, held) },
         ) { change -> runner.submit { bridge.sendAudioFocus(change) } }
         /** 车机麦克风入口：无线投屏时与有线一样采集并经协议线程回传给手机，支持免提通话与语音助手。 */
-        val mic: MicInput = MicInput(app, AUDIO_ID_BASE + id)
+        val mic: MicInput = MicInput(
+            context = app,
+            attemptId = AUDIO_ID_BASE + id,
+            farEndPeak = { audio.activeFarEndPeak() },
+            audioStateSummary = { audio.audioRouteSummary() },
+            onMicActiveChanged = { active -> audio.onMicActive(active) },
+        )
         val session: WirelessReceiverSession = WirelessReceiverSession(config, sink, audio, mic)
         private val results = RunnerResults()
         val executor = WirelessPlatformExecutor(

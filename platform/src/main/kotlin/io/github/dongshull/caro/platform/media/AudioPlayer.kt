@@ -31,6 +31,8 @@ class AudioPlayer(
     val usage: AudioUsage = AudioUsage.MEDIA,
     /** 写音轨前乘的固定数字增益（1 原样）；只有导航那一路会大于 1，见 [AudioTuning.gainFor]。 */
     val gain: Float = 1f,
+    /** 写进 AudioTrack 的 16 位 PCM 峰值（0..32768），供通话/语音下行回声参考检测使用。 */
+    private val onPcmPeak: ((Int) -> Unit)? = null,
 ) : Closeable {
     /** 当前生效的缓冲与追赶参数；支持运行时按视频活跃度平滑切换，无需重建 AudioTrack。 */
     @Volatile
@@ -67,6 +69,7 @@ class AudioPlayer(
             val performanceMode: Int?,
             /** 这一路实际走了哪条路（指定的声道号、导航那一路的属性，见 [PcmTrack.Built.route]），普通情况为空。 */
             val attributesNote: String = "",
+            val audioSessionId: Int = 0,
         ) : Event() {
             private fun millis(frames: Long) = AudioTuning.millisFor(sampleRate, frames)
 
@@ -79,7 +82,7 @@ class AudioPlayer(
                     AudioTrack.PERFORMANCE_MODE_NONE -> "普通"
                     else -> "未知（$performanceMode）"
                 }
-                return "音轨就绪：系统最小缓冲 $minimumBytes 字节（${millis(minimumBytes.toLong() / frameBytes)}ms），" +
+                return "音轨就绪：sessionId=$audioSessionId，系统最小缓冲 $minimumBytes 字节（${millis(minimumBytes.toLong() / frameBytes)}ms），" +
                     "申请 $requestedBytes 字节（${millis(requestedBytes.toLong() / frameBytes)}ms），" +
                     "实际 $bufferFrames 帧 = ${bufferFrames.toLong() * frameBytes} 字节（${millis(bufferFrames.toLong())}ms）$capacity；" +
                     "性能模式 $mode（${if (lowLatencyRequested) "申请了低延迟" else "没申请低延迟"}）" +
@@ -386,6 +389,7 @@ class AudioPlayer(
                 lowLatencyRequested = built.lowLatencyRequested,
                 performanceMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) created.performanceMode else null,
                 attributesNote = built.route,
+                audioSessionId = created.audioSessionId,
             ),
         )
         return created
@@ -432,6 +436,9 @@ class AudioPlayer(
             PcmGain.apply(data, offset, length, gain, gainBuffer)
             source = gainBuffer
             sourceOffset = 0
+        }
+        onPcmPeak?.let { reportPeak ->
+            if (length >= 2) reportPeak(pcm16LePeak(source, sourceOffset, length))
         }
         var done = 0
         var zeroWrites = 0
@@ -866,6 +873,20 @@ class AudioPlayer(
         private const val LATENCY_REFRESH_NANOS = 250_000_000L
         private const val CATCH_UP_MIN_UPDATE_NANOS = 250_000_000L
         private const val CATCH_UP_LOG_INTERVAL_NANOS = 3_000_000_000L
+
+        /** 计算 16 位小端 PCM 峰值（0..32768），按步进采样兼顾精度与极低开销。 */
+        internal fun pcm16LePeak(data: ByteArray, offset: Int, length: Int): Int {
+            var max = 0
+            var i = offset
+            val end = offset + (length and 1.inv())
+            while (i < end) {
+                val sample = ((data[i + 1].toInt() shl 8) or (data[i].toInt() and 0xFF)).toShort().toInt()
+                val abs = if (sample < 0) -sample else sample
+                if (abs > max) max = abs
+                i += 4
+            }
+            return max
+        }
 
         /** 把连续快放倍率按 0.02 步进量化，避免微弱水位变化高频改写 AudioTrack 采样率。 */
         internal fun quantizeCatchUpRate(raw: Double): Double {

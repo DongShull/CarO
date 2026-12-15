@@ -26,6 +26,7 @@ class MicCapture(
     val format: Format,
     private val sink: Sink,
     private val preferMic: Boolean = false,
+    private val farEndPeak: () -> Int = { 0 },
     private val listener: Listener = Listener { },
 ) : Closeable {
 
@@ -64,11 +65,19 @@ class MicCapture(
             val echoCanceler: Boolean?,
             val noiseSuppressor: Boolean?,
             val automaticGainControl: Boolean?,
+            val audioSessionId: Int = 0,
         ) : Event() {
-            override fun toString() = "麦克风开好：音源 $source，采 ${captureRate}Hz 单声道，缓冲 $bufferBytes 字节，" +
-                "AEC ${effect(echoCanceler)}，NS ${effect(noiseSuppressor)}，AGC ${effect(automaticGainControl)}" +
-                (if (automaticGainControl == true) "" else "，启用软件增益（峰值限幅 -3 dBFS）") +
-                (if (source == "MIC") "，当前使用 MIC 而非通话音源" else "")
+            override fun toString(): String {
+                val gainDesc = when {
+                    automaticGainControl == true -> ""
+                    source == "MIC" || echoCanceler != true -> "，软件增益锁定 1x（无有效 AEC 禁止放大，防回声循环）"
+                    else -> "，启用保守软件增益（上限 2x，峰值限幅 -6 dBFS）"
+                }
+                return "麦克风开好：sessionId=$audioSessionId，音源 $source，采 ${captureRate}Hz 单声道，缓冲 $bufferBytes 字节，" +
+                    "AEC ${effect(echoCanceler)}，NS ${effect(noiseSuppressor)}，AGC ${effect(automaticGainControl)}" +
+                    gainDesc +
+                    (if (source == "MIC") "，当前使用 MIC 而非通话音源" else "")
+            }
         }
 
         class OpenFailed(val reason: String) : Event() {
@@ -83,9 +92,17 @@ class MicCapture(
          * 一段时间里的电平：最大的采样绝对值（0～32768）和全零的块数。开头 1 秒报一次，之后每 10 秒一次。
          * 一直是全零多半是被系统静音（例如应用不在前台）或麦克风被别的应用占着。
          */
-        class Level(val chunks: Long, val peak: Int, val silentChunks: Long) : Event() {
-            override fun toString() = "麦克风电平：最近 ${chunks * 1000 / CHUNKS_PER_SECOND}ms 峰值 ${describePeak(peak)}，" +
-                "全零的块 $silentChunks/$chunks"
+        class Level(
+            val chunks: Long,
+            val peak: Int,
+            val silentChunks: Long,
+            val rawPeak: Int = peak,
+            val farEndPeak: Int = 0,
+            val duckedChunks: Long = 0L,
+        ) : Event() {
+            override fun toString() = "麦克风电平：最近 ${chunks * 1000 / CHUNKS_PER_SECOND}ms " +
+                "原始峰值 ${describePeak(rawPeak)} -> 送出峰值 ${describePeak(peak)}，" +
+                "下行参考峰值 $farEndPeak，回声抑制触发 $duckedChunks/$chunks 块，全零的块 $silentChunks/$chunks"
         }
 
         class Stopped(
@@ -181,7 +198,17 @@ class MicCapture(
             releaseAll(rec)
             return false
         }
-        listener.onEvent(Event.Opened(opened.source, opened.rate, opened.bufferBytes, echoState, noiseState, gainState))
+        listener.onEvent(
+            Event.Opened(
+                opened.source,
+                opened.rate,
+                opened.bufferBytes,
+                echoState,
+                noiseState,
+                gainState,
+                rec.audioSessionId,
+            ),
+        )
         worker.start()
         return true
     }
@@ -287,8 +314,12 @@ class MicCapture(
         var silent = 0L
         var windowChunks = 0L
         var windowPeak = 0
+        var windowRawPeak = 0
+        var windowFarEndPeak = 0
+        var windowDucked = 0L
         var windowSilent = 0L
         var smoothedGain = 1f
+        var smoothedEchoScale = 1f
         var badReads = 0
         var zeroFrames = 0
         var unhealthy: String? = null
@@ -318,23 +349,38 @@ class MicCapture(
                 pendingFrames += produced
                 while (pendingFrames >= chunkFrames) {
                     val chunkPeak = peakOf(pending, chunkFrames)
+                    val downPeak = farEndPeak().coerceAtLeast(0)
+                    if (downPeak > windowFarEndPeak) windowFarEndPeak = downPeak
+                    if (chunkPeak > windowRawPeak) windowRawPeak = chunkPeak
                     if (chunkPeak == 0) {
                         silent++
                         windowSilent++
                     }
                     windowChunks++
                     PcmResampler.toLittleEndian(pending, chunkFrames, format.channels, out, 0)
+                    val targetEchoScale = echoSuppressionScale(chunkPeak, downPeak, echoActive, fallback)
+                    val echoAlpha = if (targetEchoScale < smoothedEchoScale) ECHO_ATTACK_ALPHA else ECHO_RELEASE_ALPHA
+                    smoothedEchoScale += (targetEchoScale - smoothedEchoScale) * echoAlpha
+                    val ducking = targetEchoScale < 0.99f || smoothedEchoScale < 0.95f
+                    if (ducking) windowDucked++
                     if (softwareGain && chunkPeak > 0) {
-                        val target = (GAIN_TARGET_PEAK / chunkPeak).coerceIn(1f, if (echoActive) 8f else 2f)
-                        // 静音期间保持增益，响声来时整块缩放，保留波形。
-                        if (chunkPeak >= GAIN_NOISE_FLOOR) {
-                            smoothedGain += (target - smoothedGain) * if (target < smoothedGain) 0.35f else 0.08f
+                        if (ducking) {
+                            // 远端正在扬声器发声时冻结增益，防止把残留回声放大成正反馈循环。
+                            smoothedGain += (1f - smoothedGain) * 0.5f
+                        } else if (!fallback && echoActive) {
+                            val target = (GAIN_TARGET_PEAK / chunkPeak).coerceIn(1f, MAX_GAIN_WITH_AEC)
+                            if (chunkPeak >= GAIN_NOISE_FLOOR) {
+                                smoothedGain += (target - smoothedGain) * if (target < smoothedGain) 0.35f else 0.08f
+                            }
+                        } else {
+                            smoothedGain = 1f
                         }
                     }
                     if (chunkPeak > 0) {
-                        val gain = micGain(chunkPeak, smoothedGain, echoActive)
-                        if (gain != 1f) PcmGain.apply(out, 0, out.size, gain, out)
-                        val sentPeak = kotlin.math.round(chunkPeak * gain).toInt()
+                        val baseGain = micGain(chunkPeak, smoothedGain, echoActive, fallback)
+                        val totalGain = (baseGain * smoothedEchoScale).coerceAtLeast(0f)
+                        if (kotlin.math.abs(totalGain - 1f) > 0.005f) PcmGain.apply(out, 0, out.size, totalGain, out)
+                        val sentPeak = kotlin.math.round(chunkPeak * totalGain).toInt()
                         peak = maxOf(peak, sentPeak)
                         windowPeak = maxOf(windowPeak, sentPeak)
                     }
@@ -346,11 +392,23 @@ class MicCapture(
                     System.arraycopy(pending, chunkFrames, pending, 0, pendingFrames - chunkFrames)
                     pendingFrames -= chunkFrames
                     chunks++
-                    // 开头 1 秒报一次电平，之后每 10 秒一次：分得清「采到的是静音」和「送出去了对方没收」。
+                    // 开头 1 秒报一次电平，之后每 10 秒一次：分得清「采到的是静音」「原始回声」和「抑制后送出电平」。
                     if (chunks == LEVEL_FIRST_CHUNKS || windowChunks >= LEVEL_EVERY_CHUNKS) {
-                        listener.onEvent(Event.Level(windowChunks, windowPeak, windowSilent))
+                        listener.onEvent(
+                            Event.Level(
+                                chunks = windowChunks,
+                                peak = windowPeak,
+                                silentChunks = windowSilent,
+                                rawPeak = windowRawPeak,
+                                farEndPeak = windowFarEndPeak,
+                                duckedChunks = windowDucked,
+                            ),
+                        )
                         windowChunks = 0
                         windowPeak = 0
+                        windowRawPeak = 0
+                        windowFarEndPeak = 0
+                        windowDucked = 0
                         windowSilent = 0
                     }
                 }
@@ -389,7 +447,11 @@ class MicCapture(
         const val CHUNKS_PER_SECOND = 50
         private const val BYTES_PER_SAMPLE = 2
         private const val GAIN_TARGET_PEAK = 8_192f // -12 dBFS
-        private const val GAIN_NOISE_FLOOR = 128
+        private const val GAIN_NOISE_FLOOR = 512 // 约 -36 dBFS：低电平底噪与残留回声不提增益
+        internal const val MAX_GAIN_WITH_AEC = 2f // +6 dB（原 8x/+18dB 会把 AEC 残留回声重新放大成正反馈循环）
+        internal const val FAR_END_ACTIVE_PEAK = 384 // 约 -38 dBFS：下行扬声器有语音输出门槛
+        private const val ECHO_ATTACK_ALPHA = 0.65f
+        private const val ECHO_RELEASE_ALPHA = 0.14f
 
         /** 开不了要的采样率时依次试的采样率。 */
         val CAPTURE_RATES = listOf(48_000, 16_000, 44_100, 32_000, 8_000)
@@ -416,5 +478,30 @@ class MicCapture(
     }
 }
 
-internal fun micGain(peak: Int, requested: Float, echo: Boolean): Float =
-    minOf(requested, if (echo) 8f else 2f, (if (echo) 23197f else 16384f) / peak)
+/**
+ * 软件增益计算：
+ * - 仅在 `VOICE_COMMUNICATION` 且硬件 AEC 生效时允许最多 2x（+6 dB）保守提增益，峰值限幅 -6 dBFS；
+ * - 无 AEC 或退回 MIC 音源时严禁放大（上限 1x），防止正反馈回声循环。
+ */
+internal fun micGain(peak: Int, requested: Float, echo: Boolean, fallback: Boolean = false): Float {
+    val maxGain = if (echo && !fallback) MicCapture.MAX_GAIN_WITH_AEC else 1f
+    return minOf(requested, maxGain, 16384f / peak)
+}
+
+/**
+ * 下行感知残留回声抑制（防扬声器→麦克风回采循环）：
+ * - 下行静默时全双工透传（1.0）；
+ * - 下行通话/语音发声时，若麦克风电平未超过近端插话门槛，则将残留回声压低（有 AEC 压 -20 dB，无 AEC/MIC 压 -28 dB）；
+ * - 若车内用户大声插话（超过双讲门槛），立即恢复 1.0 保留双讲能力。
+ */
+internal fun echoSuppressionScale(rawPeak: Int, farEndPeak: Int, echoActive: Boolean, fallback: Boolean): Float {
+    if (farEndPeak < MicCapture.FAR_END_ACTIVE_PEAK) return 1f
+    val hasValidAec = echoActive && !fallback
+    val bargeInThreshold = if (hasValidAec) {
+        maxOf(2_200, (farEndPeak * 0.45f).toInt())
+    } else {
+        maxOf(4_000, (farEndPeak * 0.75f).toInt())
+    }
+    if (rawPeak >= bargeInThreshold) return 1f
+    return if (hasValidAec) 0.10f else 0.04f
+}

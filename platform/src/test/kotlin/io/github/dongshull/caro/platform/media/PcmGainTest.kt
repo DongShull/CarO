@@ -9,15 +9,27 @@ import kotlin.test.assertTrue
 /** 导航增益：分贝换算、按 16 位小端采样放大、超范围夹住，以及它只作用于导航那一路。 */
 class PcmGainTest {
     @Test fun micWithoutEcho() {
-        assertEquals(2f, micGain(100, 8f, false))
-        assertEquals(8f, micGain(100, 8f, true))
+        assertEquals(1f, micGain(100, 8f, echo = false))
+        assertEquals(1f, micGain(100, 8f, echo = true, fallback = true))
+        assertEquals(2f, micGain(100, 8f, echo = true, fallback = false))
     }
     @Test fun hardwareGainStillLimited() {
         for (echo in listOf(true, false)) {
             val bytes = pcm(-32768)
             PcmGain.apply(bytes, 0, 2, micGain(32768, 1f, echo), bytes)
-            assertContentEquals(pcm(if (echo) -23197 else -16384), bytes)
+            assertContentEquals(pcm(-16384), bytes)
         }
+    }
+    @Test fun echoSuppressionDucksFarEndEchoAndAllowsBargeIn() {
+        // 远端静默时全双工透传
+        assertEquals(1f, echoSuppressionScale(rawPeak = 1000, farEndPeak = 100, echoActive = true, fallback = false))
+        // 远端在说话且麦克风只有残留回声时强抑制
+        assertEquals(0.10f, echoSuppressionScale(rawPeak = 1500, farEndPeak = 8000, echoActive = true, fallback = false))
+        assertEquals(0.04f, echoSuppressionScale(rawPeak = 1500, farEndPeak = 8000, echoActive = false, fallback = false))
+        assertEquals(0.04f, echoSuppressionScale(rawPeak = 1500, farEndPeak = 8000, echoActive = true, fallback = true))
+        // 车内人声大声插话超过双讲门槛时恢复 1.0
+        assertEquals(1f, echoSuppressionScale(rawPeak = 6000, farEndPeak = 8000, echoActive = true, fallback = false))
+        assertEquals(1f, echoSuppressionScale(rawPeak = 9000, farEndPeak = 8000, echoActive = false, fallback = true))
     }
 
     private fun pcm(vararg samples: Int): ByteArray {
