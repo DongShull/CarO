@@ -13,6 +13,7 @@ import io.github.dongshull.caro.platform.wifi.WifiBand
 class WirelessPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     init {
+        if (prefs.contains(KEY_CAR_HOTSPOT_PASSWORD)) prefs.edit { remove(KEY_CAR_HOTSPOT_PASSWORD) }
         if (prefs.contains(KEY_RANDOM_ADDRESS) || prefs.contains(KEY_AUTO_RECONNECT)) prefs.edit {
             remove(KEY_RANDOM_ADDRESS)
             remove(KEY_AUTO_RECONNECT)
@@ -74,8 +75,8 @@ class WirelessPreferences(context: Context) {
 
     /** 车机自带热点的密码（车主填的，原样；不写日志）。 */
     var carHotspotPassword: String
-        get() = prefs.getString(KEY_CAR_HOTSPOT_PASSWORD, null).orEmpty()
-        set(value) = prefs.edit { putString(KEY_CAR_HOTSPOT_PASSWORD, value) }
+        get() = sessionPassword
+        set(value) { sessionPassword = value }
 
     /** 车机自带热点开在 5 GHz（默认）还是 2.4 GHz：报给手机的频率按它推测。 */
     var carHotspotFiveGhz: Boolean
@@ -169,6 +170,7 @@ class WirelessPreferences(context: Context) {
         private const val KEY_WIFI_DIRECT = "wifi_direct"
         private const val KEY_CAR_HOTSPOT = "car_hotspot"
         private const val KEY_CAR_HOTSPOT_NAME = "car_hotspot_name"
+        @Volatile private var sessionPassword = ""
         private const val KEY_CAR_HOTSPOT_PASSWORD = "car_hotspot_password"
         private const val KEY_CAR_HOTSPOT_5G = "car_hotspot_5g"
         private const val KEY_CONNECT_ON_BLUETOOTH = "connect_on_bluetooth"

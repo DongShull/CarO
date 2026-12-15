@@ -6,7 +6,6 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
-import io.github.dongshull.caro.diagnostics.RetryCounter
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.wifi.CarHotspotPreparation
 import io.github.dongshull.caro.platform.wifi.CarHotspotSettings
@@ -35,7 +34,7 @@ internal data class HotspotProbeUiNotice(
 )
 
 /**
- * 宿主机系统热点七路探测、四态决策、缓存与写后回读校验器：
+ * 宿主机系统热点七路探测、只读决策与缓存：
  * - 七路探测严格对齐设计：
  *   1. WifiManager 反射 getWifiApConfiguration；
  *   2. WifiManager 反射 getWifiApState/isWifiApEnabled + ConnectivityManager 共享接口；
@@ -45,17 +44,10 @@ internal data class HotspotProbeUiNotice(
  *   6. 特权 ADB cmd wifi；
  *   7. 网络接口 ap0/softap/swlan/wlan1 + IPv4 旁证。
  * - 单路超时 300ms、总预算 2s，超时路记「超时」绝不拖死整体；
- * - 写入失败走统一 [RetryCounter] 退避与上限熔断，写后必须独立回读 SSID+密码一致才算成功，失败如实报错并提示手动设置。
  */
 internal class HostHotspotProvisioner(private val app: Context) {
     private val adb = HostHotspotAdb(app)
     private val cache = HostHotspotCache()
-    private val writeRetryCounter = RetryCounter(
-        name = "热点自动配置",
-        maxRetries = WRITE_MAX_RETRIES,
-        baseDelayMillis = WRITE_RETRY_BASE_MS,
-        maxDelayMillis = WRITE_RETRY_MAX_MS,
-    )
     private val mutableUiNotice = MutableStateFlow<HotspotProbeUiNotice?>(null)
     val uiNotice: StateFlow<HotspotProbeUiNotice?> = mutableUiNotice.asStateFlow()
 
@@ -88,12 +80,6 @@ internal class HostHotspotProvisioner(private val app: Context) {
             lastCacheHitLog = null
             Log.i(TAG, "设备热点探测：缓存已主动失效（$reason）")
         }
-    }
-
-    /** 手动重试或切回后重置写入重试熔断。 */
-    @Synchronized
-    fun resetWriteRetries() {
-        writeRetryCounter.reset()
     }
 
     @Synchronized
@@ -149,16 +135,13 @@ internal class HostHotspotProvisioner(private val app: Context) {
         val decision = HostHotspotPolicy.decide(readings, preferredBand)
         val notes = readings.map { it.toString() }.toMutableList()
         notes += summarize(readings, decision.state)
-        var autoConfigured = false
         val result = when (decision) {
             is HostHotspotDecision.Reuse -> {
                 val why = if (decision.votes > 1) "多路一致" else "单路权威配置"
-                val isAlreadyCarO = decision.settings.networkName == HostHotspotPolicy.DEFAULT_SSID &&
-                    decision.settings.passphrase == HostHotspotPolicy.DEFAULT_PASSWORD
                 notes += "决策=复用系统已有热点（状态=${decision.state.label}，$why，${decision.votes} 票，" +
                     "${HostHotspotPolicy.formatCredentials(decision.settings, openNetwork = decision.openNetwork)}，" +
                     "热点${if (decision.active) "已开启，直接沿用不重复开关" else "未开启"}" +
-                    (if (isAlreadyCarO) "，已是 CarO 默认配置直接幂等复用" else "") + "）"
+                    "）"
                 mutableUiNotice.value = HotspotProbeUiNotice(
                     state = HostHotspotState.REUSABLE,
                     message = "已探测到可复用系统热点：${HostHotspotPolicy.displayName(decision.settings.networkName)}（不改写原配置）",
@@ -188,72 +171,6 @@ internal class HostHotspotProvisioner(private val app: Context) {
                     CarHotspotPreparation.Blocked(decision.reason)
                 }
             }
-            is HostHotspotDecision.Configure -> {
-                notes += "决策=确证无配置且无 AP 运行，尝试自动设置热点（目标 ${HostHotspotPolicy.formatCredentials(decision.settings)}）"
-                val nowMs = SystemClock.elapsedRealtime()
-                val writeGate = writeRetryCounter.canAttempt(nowMs)
-                val blocked = when {
-                    !allowAutoOpen -> "系统热点无配置；请启用「自动打开车机热点」并授权，或到系统设置手动配置并开启热点"
-                    cancelled() -> "已取消热点准备"
-                    writeGate is RetryCounter.Gate.Exhausted ->
-                        "自动设置热点连续失败已达上限（${writeGate.failures} 次），请到系统设置手动设置并开启热点"
-                    writeGate is RetryCounter.Gate.Backoff ->
-                        "自动设置热点退避中（剩余 ${writeGate.remainingMillis}ms），请稍后重试或手动设置热点"
-                    else -> canOpen()
-                }
-                if (blocked != null || cancelled()) {
-                    notes += "自动设置未执行：${blocked ?: "已取消热点准备"}"
-                    mutableUiNotice.value = HotspotProbeUiNotice(
-                        state = HostHotspotState.CONFIRMED_ABSENT,
-                        message = blocked ?: "已取消热点准备",
-                        warn = true,
-                    )
-                    CarHotspotPreparation.Blocked(blocked ?: "已取消热点准备")
-                } else {
-                    val writeAttempt = writeDefaultConfig()
-                    notes += writeAttempt.note
-                    if (!writeAttempt.succeeded) {
-                        val retryDecision = writeRetryCounter.onFailure(
-                            reason = writeAttempt.reason,
-                            nowMillis = SystemClock.elapsedRealtime(),
-                            retryable = writeAttempt.retryable,
-                        )
-                        notes += describeRetry(retryDecision)
-                        val manualMsg = "自动设置系统热点失败（${writeAttempt.reason}），请到系统设置手动配置并开启热点"
-                        mutableUiNotice.value = HotspotProbeUiNotice(HostHotspotState.CONFIRMED_ABSENT, manualMsg, warn = true)
-                        CarHotspotPreparation.Blocked(manualMsg)
-                    } else {
-                        val after = readAll(deadlineMillis = SystemClock.elapsedRealtime() + TOTAL_PROBE_TIMEOUT_MS)
-                        notes += after.map { "回读 $it" }
-                        notes += "回读 ${summarize(after, HostHotspotPolicy.decide(after, preferredBand).state)}"
-                        val verified = HostHotspotPolicy.verify(after, decision.settings)
-                        val adbOk = writeAttempt.readback == null ||
-                            HostHotspotPolicy.verify(listOf(writeAttempt.readback), decision.settings) != null
-                        if (adbOk && verified != null && !cancelled()) {
-                            autoConfigured = true
-                            val cleared = writeRetryCounter.onSuccess()
-                            notes += "自动设置回读校验通过：${HostHotspotPolicy.formatCredentials(verified.settings)}" +
-                                (if (cleared > 0) "（历史写入失败计数 $cleared 已清零）" else "")
-                            mutableUiNotice.value = HotspotProbeUiNotice(
-                                state = HostHotspotState.REUSABLE,
-                                message = "已自动配置系统热点：CarO（回读校验通过）",
-                                warn = false,
-                            )
-                            CarHotspotPreparation.Ready(verified.settings, verified.active, strictOpen = true)
-                        } else {
-                            val retryDecision = writeRetryCounter.onFailure(
-                                reason = "回读未匹配 CarO 配置",
-                                nowMillis = SystemClock.elapsedRealtime(),
-                                retryable = true,
-                            )
-                            notes += "自动设置回读校验失败（目标 ${HostHotspotPolicy.formatCredentials(decision.settings)}），绝不假装成功；${describeRetry(retryDecision)}"
-                            val manualMsg = "系统热点写入未通过回读验证，请到系统设置手动配置并开启热点（或在此手动填写）"
-                            mutableUiNotice.value = HotspotProbeUiNotice(HostHotspotState.UNKNOWN_OR_CONFLICT, manualMsg, warn = true)
-                            CarHotspotPreparation.Blocked(manualMsg)
-                        }
-                    }
-                }
-            }
         }
         if (result is CarHotspotPreparation.Blocked) notes += "本次未准备热点：${result.reason}"
         val finishedAt = SystemClock.elapsedRealtime()
@@ -261,7 +178,7 @@ internal class HostHotspotProvisioner(private val app: Context) {
         if (!cancelled()) {
             val key = HotspotCacheKey(preferredBand, allowAutoOpen, HostHotspotCache.manualFingerprint(manualFallback))
             val apSnapshot = quickApActive() ?: readings.firstOrNull { it.authoritativeState }?.active
-            cache.store(key, result, apSnapshot, autoConfigured, finishedAt)
+            cache.store(key, result, apSnapshot, false, finishedAt)
             lastCacheHitLog = null
         }
         if (lastReport != notes) {
@@ -274,52 +191,6 @@ internal class HostHotspotProvisioner(private val app: Context) {
         return result
     }
 
-    private data class WriteAttempt(
-        val succeeded: Boolean,
-        val retryable: Boolean,
-        val reason: String,
-        val note: String,
-        val readback: HotspotReading? = null,
-    )
-
-    /** 写入走当时可用的最高权限路：先试已授权 ADB（shell UID 2000），不可用时试 app 侧 WifiManager 反射。 */
-    private fun writeDefaultConfig(): WriteAttempt {
-        val adbReadback = adb.configure()
-        if (adbReadback.status == HotspotReadStatus.FOUND) {
-            return WriteAttempt(true, retryable = true, reason = "ok", note = "写入路[ADB shell]：$adbReadback", readback = adbReadback)
-        }
-        // ADB 不可用或未授权时尝试应用内 WifiManager 反射写入（仅系统/特权 ROM 可成功，无权限立即报 DENIED 不假装成功）。
-        val wifi = app.getSystemService(WifiManager::class.java)
-        if (wifi != null) {
-            try {
-                val ok = SystemHotspotConfig.writeDefaultIfAbsent(wifi)
-                if (ok) {
-                    return WriteAttempt(true, retryable = true, reason = "ok", note = "写入路[WifiManager 反射]：返回成功，待独立回读验证")
-                }
-            } catch (e: Exception) {
-                val cause = (e as? InvocationTargetException)?.targetException ?: e
-                if (cause is SecurityException) {
-                    return WriteAttempt(
-                        succeeded = false,
-                        retryable = false,
-                        reason = "无系统热点写入权限（ADB=${adbReadback.status.label}，WifiManager=无权限）",
-                        note = "写入路[ADB=${adbReadback.status.label}，WifiManager=无权限]：无写入权限，改提示手动设置",
-                    )
-                }
-            }
-        }
-        val nonRetryable = adbReadback.status in setOf(
-            HotspotReadStatus.DENIED,
-            HotspotReadStatus.UNSUPPORTED,
-            HotspotReadStatus.SKIPPED,
-        )
-        return WriteAttempt(
-            succeeded = false,
-            retryable = !nonRetryable,
-            reason = "ADB=${adbReadback.status.label}",
-            note = "写入路[ADB]：$adbReadback；应用侧 WifiManager 不可写",
-        )
-    }
 
     /** 七路独立探测：每路单次超时 300ms、总预算 2s，超时路记「超时」不拖垮其他路。 */
     private fun readAll(deadlineMillis: Long): List<HotspotReading> = buildList {
@@ -575,10 +446,6 @@ internal class HostHotspotProvisioner(private val app: Context) {
     private fun describePreparation(preparation: CarHotspotPreparation): String =
         HostHotspotPolicy.formatPreparationSummary(preparation)
 
-    private fun describeRetry(decision: RetryCounter.Decision): String = when (decision) {
-        is RetryCounter.Decision.Retry -> decision.describe()
-        is RetryCounter.Decision.Exhausted -> decision.describe()
-    }
 
     private fun looksLikeAp(name: String): Boolean =
         name.matches(Regex("(?:ap|softap|swlan)\\d+")) // wlan1 也可能是客户端，不凭名称直接认定。
@@ -618,9 +485,6 @@ internal class HostHotspotProvisioner(private val app: Context) {
         const val ROUTE_TIMEOUT_MS = 300L
         const val ADB_ROUTE_TIMEOUT_MS = 1_200L
         const val TOTAL_PROBE_TIMEOUT_MS = 2_000L
-        const val WRITE_MAX_RETRIES = 2
-        const val WRITE_RETRY_BASE_MS = 3_000L
-        const val WRITE_RETRY_MAX_MS = 10_000L
 
         val probeExecutor = Executors.newCachedThreadPool { r ->
             Thread(r, "CarO-HotspotRouteProbe").apply { isDaemon = true }

@@ -11,7 +11,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class HostHotspotCacheTest {
-    private val settings = CarHotspotSettings("CarO", HostHotspotPolicy.DEFAULT_PASSWORD, WifiBand.GHZ_5)
+    private val settings = CarHotspotSettings("CarO", "test-pass", WifiBand.GHZ_5)
     private val key = HotspotCacheKey(WifiBand.GHZ_5, allowAutoOpen = true, manualFingerprint = 0)
 
     @Test

@@ -23,7 +23,7 @@ internal enum class HostHotspotState(val label: String) {
     /** 已读到 SSID 但密码被系统遮蔽/不可读 → 不覆盖、不自动设置，黄色提示用户查看或手动填写。 */
     EXISTING_UNREADABLE_PASSWORD("已有配置但密码不可读"),
 
-    /** 至少两路独立证据确证无配置且无 AP 接口运行 → 允许自动设置 CarO / CarO_DongShull。 */
+    /** 已确认无配置，只提示用户在系统中设置。 */
     CONFIRMED_ABSENT("确证无配置"),
 
     /** 证据冲突、全无权限、或仅有单路空证据 → 状态未知，绝不写入，提示用户手动设置。 */
@@ -57,7 +57,7 @@ internal class HotspotReading(
         append("，")
         append(
             when {
-                !password.isNullOrEmpty() -> "密码=${HostHotspotPolicy.formatLogValue(password)}"
+                !password.isNullOrEmpty() -> "密码已隐藏"
                 password != null && secured == false -> "开放网络（无密码）"
                 password != null -> "密码为空"
                 secured == true -> "已设密码（未取得明文）"
@@ -91,10 +91,6 @@ internal sealed interface HostHotspotDecision {
         override val state: HostHotspotState = HostHotspotState.REUSABLE
     }
 
-    data class Configure(val settings: CarHotspotSettings) : HostHotspotDecision {
-        override val state: HostHotspotState = HostHotspotState.CONFIRMED_ABSENT
-    }
-
     data class Blocked(
         val reason: String,
         override val state: HostHotspotState = HostHotspotState.UNKNOWN_OR_CONFLICT,
@@ -103,8 +99,6 @@ internal sealed interface HostHotspotDecision {
 }
 
 internal object HostHotspotPolicy {
-    internal const val DEFAULT_SSID = "CarO"
-    internal const val DEFAULT_PASSWORD = "CarO_DongShull"
     internal const val MIN_ABSENT_ROUTES = 2
 
     fun validSsid(text: String): Boolean = text.isNotBlank() &&
@@ -121,13 +115,13 @@ internal object HostHotspotPolicy {
     /** 用于探测日志的结构化加引号值（自动转义引号/反斜杠/换行），确保脱敏开时整段遮掩、关时完整可见。 */
     fun formatLogValue(text: String): String = DiagnosticsLogPipeline.quoteFieldValue(text)
 
-    /** 热点凭据日志摘要（原始版保留完整 SSID 与密码，脱敏开时由脱敏管线整段遮掩）。 */
+    /** 原始诊断中也不记录热点密码。 */
     fun formatCredentials(settings: CarHotspotSettings, openNetwork: Boolean = settings.passphrase.isEmpty()): String {
         val ssidPart = "SSID=${formatLogValue(settings.networkName)}"
         val passPart = if (openNetwork || settings.passphrase.isEmpty()) {
             "开放网络（无密码）"
         } else {
-            "密码=${formatLogValue(settings.passphrase)}"
+            "密码已隐藏"
         }
         return "$ssidPart，$passPart，频段=${settings.band.label}"
     }
@@ -243,7 +237,7 @@ internal object HostHotspotPolicy {
                 allowManualFallback = allUnreadable || (!active && radioStates.size <= 1),
             )
         }
-        return HostHotspotDecision.Configure(CarHotspotSettings(DEFAULT_SSID, DEFAULT_PASSWORD, preferredBand))
+        return HostHotspotDecision.Blocked("系统未配置热点，普通应用无权写入，请在车机系统中手动配置并开启热点", HostHotspotState.CONFIRMED_ABSENT)
     }
 
     /** 探测因密码不可读或权限受限而中止（且无多路冲突）时，才允许回退到用户手动填写的配置；绝不覆盖系统热点。 */

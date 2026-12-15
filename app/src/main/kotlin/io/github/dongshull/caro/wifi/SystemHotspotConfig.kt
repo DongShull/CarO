@@ -108,39 +108,6 @@ internal object SystemHotspotConfig {
         return manager.javaClass.getMethod("isWifiApEnabled").invoke(manager) as? Boolean
     }
 
-    /** 在同一个 shell 进程内再检查一次状态和保存配置，再尝试写入。 */
-    fun writeDefaultIfAbsent(manager: Any): Boolean {
-        if (active(manager) != false || read(manager) != null) return false
-        val config: Any
-        val setter: String
-        if (reader(manager).name == "getSoftApConfiguration") {
-            val type = Class.forName("android.net.wifi.SoftApConfiguration")
-            val builderType = Class.forName("android.net.wifi.SoftApConfiguration\$Builder")
-            val builder = builderType.getConstructor().newInstance()
-            builderType.getMethod("setSsid", String::class.java).invoke(builder, "CarO")
-            val wpa2 = type.getField("SECURITY_TYPE_WPA2_PSK").getInt(null)
-            builderType.getMethod("setPassphrase", String::class.java, Int::class.javaPrimitiveType)
-                .invoke(builder, HostHotspotPolicy.DEFAULT_PASSWORD, wpa2)
-            config = builderType.getMethod("build").invoke(builder)
-            setter = "setSoftApConfiguration"
-        } else {
-            config = WifiConfiguration().apply {
-                SSID = "CarO"
-                preSharedKey = HostHotspotPolicy.DEFAULT_PASSWORD
-                allowedKeyManagement.set(WifiConfiguration.KeyMgmt.WPA2_PSK)
-            }
-            setter = "setWifiApConfiguration"
-        }
-        val method = manager.javaClass.methods.firstOrNull {
-            val types = it.parameterTypes
-            it.name == setter && types.getOrNull(0)?.isInstance(config) == true &&
-                (types.size == 1 || (types.size == 2 && types[1] == String::class.java))
-        } ?: return false
-        method.isAccessible = true
-        if (method.parameterCount == 1) return method.invoke(manager, config) == true
-        return method.invoke(manager, config, "com.android.shell") == true
-    }
-
     private fun reader(manager: Any): java.lang.reflect.Method {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val modern = manager.javaClass.methods.firstOrNull { it.name == "getSoftApConfiguration" && it.parameterCount == 0 }

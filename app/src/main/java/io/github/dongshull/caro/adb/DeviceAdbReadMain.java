@@ -11,7 +11,6 @@ public final class DeviceAdbReadMain {
     public static final String HEADER = "CARO_DEV_READ";
     public static final String CMD_BT = "bt";
     public static final String CMD_SOFTAP = "softap";
-    public static final String CMD_CONFIGURE_SOFTAP = "configure-softap";
     private static final int SHELL_UID = 2000;
     private static final String SHELL_PACKAGE = "com.android.shell";
 
@@ -34,8 +33,8 @@ public final class DeviceAdbReadMain {
                 line = HEADER + "|DENIED|-";
             } else if (args.length == 1 && CMD_BT.equals(args[0])) {
                 line = readBluetooth(SHELL_UID);
-            } else if (args.length == 1 && (CMD_SOFTAP.equals(args[0]) || CMD_CONFIGURE_SOFTAP.equals(args[0]))) {
-                line = readOrConfigureHotspot(CMD_CONFIGURE_SOFTAP.equals(args[0]));
+            } else if (args.length == 1 && CMD_SOFTAP.equals(args[0])) {
+                line = readHotspot();
             }
         } catch (java.lang.reflect.InvocationTargetException e) {
             line = HEADER + (e.getCause() instanceof SecurityException ? "|DENIED|-" : "|FAILED|-");
@@ -53,11 +52,10 @@ public final class DeviceAdbReadMain {
         System.exit(0);
     }
 
-    private static String readOrConfigureHotspot(boolean configure) throws Exception {
+    private static String readHotspot() throws Exception {
         Object wifi = service("wifi", "android.net.wifi.IWifiManager$Stub");
         if (wifi == null) return HEADER + "|UNSUPPORTED|-";
         SystemHotspotConfig api = SystemHotspotConfig.INSTANCE;
-        if (configure && !api.writeDefaultIfAbsent(wifi)) return HEADER + "|FAILED|-";
         SystemHotspotConfig.Saved saved = api.read(wifi);
         Boolean active = api.active(wifi);
         if (saved == null) return HEADER + "|SOFTAP_EMPTY|" + active;

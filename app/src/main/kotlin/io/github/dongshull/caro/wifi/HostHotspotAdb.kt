@@ -63,14 +63,6 @@ internal class HostHotspotAdb(private val app: Context) {
         return readings
     }
 
-    fun configure(): HotspotReading {
-        var readback = HotspotReading(5, "ADB 写后回读", HotspotReadStatus.FAILED)
-        val status = withAdb { client ->
-            readback = parse(client.shell(helper(DeviceAdbReadMain.CMD_CONFIGURE_SOFTAP)), route = 5, source = "ADB 写后回读")
-        }
-        return status ?: readback
-    }
-
     private fun helper(command: String): String {
         val apk = "'" + app.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
         return "CLASSPATH=$apk app_process /system/bin ${DeviceAdbReadMain::class.java.name} $command"

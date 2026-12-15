@@ -70,10 +70,10 @@ class HostHotspotPolicyTest {
 
         // 已是 CarO 默认配置时幂等复用，不重复写入
         val carO = assertIs<HostHotspotDecision.Reuse>(
-            decide(found(1, HostHotspotPolicy.DEFAULT_SSID, HostHotspotPolicy.DEFAULT_PASSWORD)),
+            decide(found(1, "Example", "test-pass")),
         )
         assertEquals(HostHotspotState.REUSABLE, carO.state)
-        assertEquals(HostHotspotPolicy.DEFAULT_SSID, carO.settings.networkName)
+        assertEquals("Example", carO.settings.networkName)
 
         // 默认名 AndroidAP 配合法密码仍作已配置复用
         val defaultName = assertIs<HostHotspotDecision.Reuse>(decide(found(1, "AndroidAP", pass)))
@@ -102,11 +102,9 @@ class HostHotspotPolicyTest {
         val r3Empty = emptyAbsent(route = 3)
         val r2Off = HotspotReading(2, "状态", HotspotReadStatus.FOUND, active = false, authoritativeState = true)
 
-        // 两路独立空证据（第 1 路权威配置为空 + 第 3 路 Settings 为空）且热点未开 -> 允许自动配置 CarO
-        val configure = assertIs<HostHotspotDecision.Configure>(decide(r1Empty, r2Off, r3Empty))
-        assertEquals(HostHotspotState.CONFIRMED_ABSENT, configure.state)
-        assertEquals(HostHotspotPolicy.DEFAULT_SSID, configure.settings.networkName)
-        assertEquals(HostHotspotPolicy.DEFAULT_PASSWORD, configure.settings.passphrase)
+        val absent = assertIs<HostHotspotDecision.Blocked>(decide(r1Empty, r2Off, r3Empty))
+        assertEquals(HostHotspotState.CONFIRMED_ABSENT, absent.state)
+        assertFalse(absent.allowManualFallback)
 
         // 只有单路空证据（例如第 1 路无权限，只有第 3 路 Settings 为空）-> 绝不允许自动写入
         val singleEmpty = assertIs<HostHotspotDecision.Blocked>(
@@ -177,14 +175,12 @@ class HostHotspotPolicyTest {
         assertFalse(HostHotspotPolicy.validPassword("short7"))
         assertFalse(HostHotspotPolicy.validPassword("********"))
         assertFalse(HostHotspotPolicy.validPassword("a".repeat(64)))
-        assertTrue(HostHotspotPolicy.validPassword(HostHotspotPolicy.DEFAULT_PASSWORD))
+        assertTrue(HostHotspotPolicy.validPassword("test-pass"))
     }
 
     @Test
     fun writeReadbackRequiresExactSsidAndPasswordAndAdoptsActualBand() {
-        val expected = assertIs<HostHotspotDecision.Configure>(
-            decide(emptyAbsent(1), emptyAbsent(3), preferredBand = WifiBand.GHZ_5),
-        ).settings
+        val expected = CarHotspotSettings("Example", "test-pass", WifiBand.GHZ_5)
         val verified = assertIs<HostHotspotDecision.Reuse>(
             HostHotspotPolicy.verify(listOf(found(5, expected.networkName, expected.passphrase, band = WifiBand.GHZ_2)), expected),
         )
@@ -231,7 +227,7 @@ class HostHotspotPolicyTest {
         )
         val raw = reading.toString()
         assertTrue("""SSID="车机 热点 \"5G\" 客厅"""" in raw)
-        assertTrue("""密码="pass word \"1\" \\2, !@#"""" in raw)
+        assertFalse("pass word" in raw)
         assertTrue("安全类型=WPA2_PSK" in raw)
         assertTrue("频段=5 GHz" in raw)
         assertTrue("频率=5745MHz" in raw)
@@ -248,7 +244,7 @@ class HostHotspotPolicyTest {
         assertFalse("AA:BB:CC:DD:EE:FF" in redacted)
         assertFalse("192.168.43.1" in redacted)
         assertTrue("""SSID="<已脱敏>"""" in redacted)
-        assertTrue("""密码="<已脱敏>"""" in redacted)
+        assertTrue("密码已隐藏" in redacted)
         assertTrue("BSSID=AA:**:**:**:EE:FF" in redacted)
         assertTrue("IP=192.168.*.*" in redacted)
         assertTrue("安全类型=WPA2_PSK" in redacted)
@@ -271,12 +267,12 @@ class HostHotspotPolicyTest {
             CarHotspotPreparation.Ready(CarHotspotSettings("CarO 5G", "CarO pass!@#", WifiBand.GHZ_5), alreadyOn = true),
         )
         assertTrue("CarO 5G" in readySummary)
-        assertTrue("CarO pass!@#" in readySummary)
+        assertFalse("CarO pass!@#" in readySummary)
         val redactedSummary = DiagnosticsLogPipeline.redactSensitive(readySummary)
         assertFalse("CarO 5G" in redactedSummary)
         assertFalse("CarO pass!@#" in redactedSummary)
         assertTrue("""SSID="<已脱敏>"""" in redactedSummary)
-        assertTrue("""密码="<已脱敏>"""" in redactedSummary)
+        assertTrue("密码已隐藏" in redactedSummary)
 
         val blockedDecision = assertIs<HostHotspotDecision.Blocked>(decide(found(3, "Owner Space AP")))
         val blockedSummary = HostHotspotPolicy.formatPreparationSummary(CarHotspotPreparation.Blocked(blockedDecision.reason))

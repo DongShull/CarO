@@ -1379,7 +1379,7 @@ class WirelessController(
         val resumeWiredAfter: Boolean = false,
         /** 这次不开本地热点，改建 WiFi 直连组（设置里「无线方式」选了直连）。 */
         val directGroup: Boolean = false,
-        /** 这次不开本地热点，使用车机自带热点（多路探测复用已有或自动配置 CarO）。 */
+        /** 这次不开本地热点，使用车机自带热点（多路探测复用已有或手动配置）。 */
         val useCarHotspot: Boolean = false,
         /** 车机自带热点期望频段。 */
         val carHotspotBand: WifiBand = WifiBand.GHZ_5,
@@ -1437,7 +1437,7 @@ class WirelessController(
             // 会话在手机认证通过后才要热点；无线开着时热点已经先开好留着，这里直接接手。之前排的「恢复车机 WiFi」作废。
             startHotspot = { events ->
                 if (useCarHotspot) {
-                    // 车机自带热点走七路探测 + 交叉验证（复用已有 / 自动配置 CarO）：不开本地热点，也不排「恢复车机 WiFi」。
+                    // 车机自带热点走七路探测 + 交叉验证（复用已有 / 手动配置）：不开本地热点，也不排「恢复车机 WiFi」。
                     CarHotspot(
                         context = app,
                         initialSettings = manualCarHotspot,
