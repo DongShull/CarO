@@ -14,6 +14,20 @@ import kotlin.test.assertTrue
 class ControlSessionTest {
 
     @Test
+    fun distinguishVehicleQueryControlAndUnknown() {
+        val (session, _) = encryptedSession()
+        fun reply(json: String): String? {
+            val rx = phone.encryptedRecord(1, 500, json.encodeToByteArray())
+            val tx = session.feed(DmsdpChannel.CONTROL, rx).filterIsInstance<DmsdpAction.Send>().singleOrNull() ?: return null
+            return DeviceRecords.parseAll(phone.openControlFrame(tx.bytes)).single().data.decodeToString()
+        }
+        assertTrue(reply("""{"VehicleControlCapability":{}}""")!!.contains("VehicleControlCapabilityResp"))
+        assertEquals("""{"VehicleControlResp":{"respCode":"fail"}}""", reply("""{"VehicleControl":{}}"""))
+        assertNull(reply("{}"))
+    }
+
+
+    @Test
     fun brandRequestReturnsBinaryRecordWithoutJsonWrapping() {
         val (session, _) = encryptedSession()
         val request = """{"brandIconData":"PNG"}""".encodeToByteArray()
