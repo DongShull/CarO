@@ -160,11 +160,14 @@ internal class AudioOutput(
             expired.forEach { it.finish() }
         }
     }
-    /** 兜底防卡死 mode=3：若手机未下发 callState=0，但麦克风与通话下行音频均已停止超过 15 秒，则自动退出通话音频模式。 */
+    /** 兜底防卡死 mode=3：若手机未下发 callState=0，但麦克风与通话下行音频均已停止超过 15 秒，则自动退出通话音频模式并同步恢复媒体焦点。 */
     private val staleActiveCallCheck = object : Runnable {
         override fun run() {
             val expired = synchronized(lock) {
-                if (!staleActiveCheckScheduled) return
+                if (!staleActiveCheckScheduled || closed) {
+                    staleActiveCheckScheduled = false
+                    return
+                }
                 if (!callPhase.isActiveCall || micSessionActive) {
                     staleActiveCheckScheduled = false
                     return
@@ -175,13 +178,14 @@ internal class AudioOutput(
                     return
                 }
                 staleActiveCheckScheduled = false
-                Log.w(TAG, "[$attemptId] 通话音轨与麦克风均已停止 ${silenceMs}ms 且未收到挂断 504(callState=0)，自动退出 MODE_IN_COMMUNICATION 防卡死")
+                Log.w(TAG, "[$attemptId] 通话音轨与麦克风均已停止 ${silenceMs}ms 且未收到挂断 504(callState=0)，自动退出 MODE_IN_COMMUNICATION 并同步通知音频焦点恢复媒体")
                 callPhase = PhoneCallPhase.IDLE
                 lastHangupAt = SystemClock.elapsedRealtime()
                 refreshCommunicationMode("通话静默兜底恢复")
                 removeCallStreams()
             }
             expired.forEach { it.finish() }
+            focusController()?.callStateChanged(AudioFocusPolicy.CallPhase.IDLE)
         }
     }
 
