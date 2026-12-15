@@ -10,7 +10,8 @@ import io.github.dongshull.caro.connection.DisplayPlan
  */
 @Stable
 class AppSettings(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     /** 声明给手机的帧率；0 表示按屏幕刷新率。 */
     var fps: Int
@@ -139,9 +140,13 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_HIDE_BYD_CALL_POPUP, false)
         set(value) = prefs.edit { putBoolean(KEY_HIDE_BYD_CALL_POPUP, value) }
 
-    /** 比亚迪原车仪表盘显示当前播放歌名（HiCar + CarPlay 双协议通用，需车机网络 ADB 授权，默认关）。 */
+    /** 比亚迪原车仪表盘显示当前播放歌名（HiCar + CarPlay 双协议通用；比亚迪车机默认开，其余车机默认关）。 */
     var bydClusterSong: Boolean
-        get() = prefs.getBoolean(KEY_BYD_CLUSTER_SONG, false)
+        get() = if (prefs.contains(KEY_BYD_CLUSTER_SONG)) {
+            prefs.getBoolean(KEY_BYD_CLUSTER_SONG, false)
+        } else {
+            io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(appContext)
+        }
         set(value) = prefs.edit { putBoolean(KEY_BYD_CLUSTER_SONG, value) }
 
     /** 投屏认证期间经本机网络 ADB 自动停用车机高德（仅停用默认可配置清单，严禁停用原车语音，默认开）。 */

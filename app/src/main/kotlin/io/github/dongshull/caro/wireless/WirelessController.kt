@@ -1533,6 +1533,7 @@ class WirelessController(
         )
         val videoActivity = io.github.dongshull.caro.platform.media.VideoActivityDetector()
         val causes = WirelessEndTracker()
+        var meta514Acked = false
         var touchNegotiated = false
         var keyNegotiated = false
         @Volatile
@@ -1644,6 +1645,9 @@ class WirelessController(
             is SessionEvent.Authenticated -> retryGuard.onAuthenticated()
             is SessionEvent.VideoStarted -> {
                 current.projected = true
+                if (!current.tearingDown && !current.meta514Acked) {
+                    sendMeta514Ability(current, "VideoStarted补发")
+                }
                 retryGuard.onProjectionStarted()
                 // 直连投屏期间车机 WiFi 没连网络、系统会定时扫描；用车机自带热点时，有的车机自己的 WiFi 还开着、没连网络，
                 // 也会一边开热点一边搜（多数车机开热点时 WiFi 是关的，就不用管）。设置打开时暂停（见 [ScanPause]）。
@@ -1803,6 +1807,7 @@ class WirelessController(
                         stepAck = "已拦截",
                     )
                 } else {
+                    current.meta514Acked = true
                     Log.i(TAG, "[${current.id}] RECV module=1 type=514 payload=${event.rawPreview} -> 翻译能力表 abilities=${event.abilities}")
                     io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 514", "abilities=${event.abilities}")
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.applyMetaDataAbilities(event.abilities, event.rawPreview)
@@ -1948,6 +1953,38 @@ class WirelessController(
                 current.videoActivity.onPaused()?.let { active -> current.audio.onVideoActive(active) }
             }
             else -> Unit
+        }
+    }
+
+    private fun sendMeta514Ability(current: Attempt, trigger: String) {
+        val plug514 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(514)
+        val callerModel = current.host.fullModel
+        current.runner.submit {
+            val meta514 = if (plug514) runCatching { current.bridge.sendMetaDataAbilityRequest(callerModel) }.getOrElse { emptyList() } else emptyList()
+            val sent514 = meta514.any { it is SessionAction.Write }
+            Log.i(
+                TAG,
+                "[${current.id}] ${if (sent514) "QUEUED($trigger)" else "BLOCKED($trigger, plug514=$plug514)"} " +
+                    "module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}",
+            )
+            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                514,
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+                if (sent514) "QUEUED($trigger) RequestAAData=63（等待手机响应）" else "未接通或插头断开($trigger)：未发 RequestAAData=63",
+                stepRaw = "触发=$trigger, bitmask=63",
+                stepTranslated = "RequestAAData=63(音频/通话/导航/日历/天气/情景全请)",
+                stepSend = if (sent514) "等待写入 {\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}" else "已阻断（$trigger, plug=$plug514）",
+                stepAck = if (sent514) "等待手机 ResponseAAData..." else "未发送",
+            )
+            meta514.map { output ->
+                if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
+                    post {
+                        if (attempt === current && !current.finished && !current.tearingDown) {
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(514)
+                        }
+                    }
+                }
+            }
         }
     }
 

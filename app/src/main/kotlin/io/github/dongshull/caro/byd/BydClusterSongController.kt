@@ -87,6 +87,7 @@ internal class BydClusterSongController(context: Context) {
 
     /** 收到 HiCar 音频元数据（type 515）时调用；相同曲目与播放态（如 1s ElapsedTime 进度包）不重复刷仪表。 */
     fun onMetadata(title: String?, artist: String?, playing: Boolean) {
+        val enabled = settings.bydClusterSong
         val formatted = formatSongText(title, artist)
         val card = synchronized(lock) {
             val next = when {
@@ -96,10 +97,17 @@ internal class BydClusterSongController(context: Context) {
             }
             latest = next
             val changed = next != wanted
-            if (changed) {
-                Log.i(TAG, "HiCar 515 翻译曲目：enabled=${settings.bydClusterSong} text=${next?.text} playing=$playing")
+            if (changed || !enabled) {
+                Log.i(
+                    TAG,
+                    "HiCar 515 仪表歌名链路：raw(title=$title, artist=$artist, playing=$playing) -> " +
+                        "translated=${next?.text ?: "-"} -> switch(bydClusterSong)=$enabled changed=$changed",
+                )
             }
-            if (!settings.bydClusterSong || !changed) return
+            if (!enabled) {
+                return
+            }
+            if (!changed) return
             wanted = next
             next
         }
@@ -115,10 +123,19 @@ internal class BydClusterSongController(context: Context) {
     }
 
     private fun writeOnWorker(card: SongCard) {
-        if (synchronized(lock) { wanted } != card || card == shown) return
-        val encoded = Base64.encodeToString(card.text.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        if (synchronized(lock) { wanted } != card || card == shown) {
+            Log.i(TAG, "HiCar 515 仪表写入跳过：已与当前仪表显示一致（text=${card.text} playing=${card.playing}）")
+            return
+        }
         val playState = if (card.playing) STATE_PLAYING else STATE_PAUSED
-        if (SystemClock.elapsedRealtime() < retryAtMillis) {
+        if (writeDirectInProcess(source = SOURCE_OTHERS, state = playState, text = card.text, clearing = false)) {
+            shown = card
+            return
+        }
+        val encoded = Base64.encodeToString(card.text.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val now = SystemClock.elapsedRealtime()
+        if (now < retryAtMillis) {
+            Log.w(TAG, "HiCar 515 仪表 ADB 回退处于退避期（剩余 ${(retryAtMillis - now) / 1000}s），跳过本次写入 text=${card.text}")
             synchronized(lock) { if (wanted == card) wanted = null }
             return
         }
@@ -131,8 +148,53 @@ internal class BydClusterSongController(context: Context) {
 
     private fun clearOnWorker() {
         if (shown == null || synchronized(lock) { wanted } != null) return
+        if (writeDirectInProcess(source = null, state = STATE_STOPPED, text = null, clearing = true)) {
+            shown = null
+            return
+        }
         if (runTool("- $STATE_STOPPED -", clearing = true)) {
             shown = null
+        }
+    }
+
+    /** 优先进程内反射直连 BYDAutoInstrumentDevice(1007)，免依赖本机 ADB 永久授权；失败再回落 ADB app_process。 */
+    private fun writeDirectInProcess(source: Int?, state: Int, text: String?, clearing: Boolean): Boolean {
+        return try {
+            val deviceClass = Class.forName("android.hardware.bydauto.instrument.BYDAutoInstrumentDevice", false, app.classLoader)
+            val device = try {
+                deviceClass.getMethod("getInstance", Context::class.java).invoke(null, app)
+            } catch (_: java.lang.reflect.InvocationTargetException) {
+                val ctor = deviceClass.getDeclaredConstructor(Context::class.java)
+                ctor.isAccessible = true
+                ctor.newInstance(app)
+            } ?: return false
+            val setState = deviceClass.getMethod("setMediaState", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            val setInfo = deviceClass.getMethod("setMediaInfo", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, ByteArray::class.java)
+            val out = StringBuilder()
+            if (source != null) {
+                val r = setState.invoke(device, DEVICE_INSTRUMENT, CMD_SOURCE, source)
+                out.append("source=").append(r).append('\n')
+            }
+            val rState = setState.invoke(device, DEVICE_INSTRUMENT, CMD_STATE, state)
+            out.append("state=").append(rState).append('\n')
+            if (text != null) {
+                val utf16le = text.toByteArray(Charsets.UTF_16LE)
+                if (utf16le.size > MAX_TEXT_BYTES) {
+                    out.append("text=ERR\n")
+                } else {
+                    val rText = setInfo.invoke(device, DEVICE_INSTRUMENT, CMD_TEXT, utf16le)
+                    out.append("text=").append(rText).append('\n')
+                }
+            }
+            val summary = out.toString().trim()
+            val ok = accepted(summary, clearing)
+            Log.i(TAG, "HiCar 515 进程内直连 BYDAutoInstrumentDevice clear=$clearing text=${text ?: "-"} -> [${summary.replace('\n', ' ')}] ok=$ok")
+            if (ok) BydResults.record(app, "仪表", "HiCar 进程内直连 clear=$clearing 返回=[${summary.replace('\n', ' ')}] ok=true")
+            ok
+        } catch (e: Throwable) {
+            val cause = e.cause ?: e
+            Log.i(TAG, "HiCar 515 进程内直连 BYDAutoInstrumentDevice 不可用(${cause.javaClass.simpleName}: ${cause.message})，回落本机 ADB")
+            false
         }
     }
 
@@ -245,6 +307,10 @@ internal class BydClusterSongController(context: Context) {
         private const val COMMAND_TIMEOUT_MS = 12_000
         private const val RETRY_BACKOFF_MS = 30_000L
         private const val SOURCE_OTHERS = 11
+        private const val DEVICE_INSTRUMENT = 1007
+        private const val CMD_SOURCE = 0x33F00030
+        private const val CMD_STATE = 0x43E0000A
+        private const val CMD_TEXT = 0x43FB1008
         private const val STATE_PLAYING = 1
         private const val STATE_PAUSED = 2
         private const val STATE_STOPPED = 3
