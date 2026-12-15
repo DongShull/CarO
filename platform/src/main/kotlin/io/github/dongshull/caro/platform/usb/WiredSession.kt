@@ -377,6 +377,7 @@ class WiredSession(
                 setState(WiredState.WaitingForUsbPermission(stage))
                 log("请求 USB 授权（$stage）")
                 try {
+                    io.github.dongshull.caro.platform.log.UsbRequestWindow.begin()
                     usb.requestPermission(device, UsbCompat.permissionIntent(app, permissionAction))
                 } catch (e: RuntimeException) {
                     end(WiredEndReason.ERROR, "请求 USB 授权失败: ${e.javaClass.simpleName}: ${e.message}")
@@ -413,8 +414,10 @@ class WiredSession(
             when (intent.action) {
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> scanDevices()
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> onDetached(device)
-                permissionAction ->
+                permissionAction -> {
+                    io.github.dongshull.caro.platform.log.UsbRequestWindow.end()
                     onPermissionResult(device, intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
+                }
             }
         }
     }

@@ -265,4 +265,6 @@
     <string name="host_info_bt_mac">蓝牙地址</string>
     <string name="host_info_5g_yes">支持 5 GHz</string>
     <string name="host_info_5g_no">不支持 5 GHz</string>
+    <string name="usb_approval_title">CarO USB 授权自动确认</string>
+    <string name="usb_approval_description">仅在 CarO 请求手机 USB 访问后，检查系统对话框并确认本次访问。不处理 ADB 调试授权。</string>
 </resources>

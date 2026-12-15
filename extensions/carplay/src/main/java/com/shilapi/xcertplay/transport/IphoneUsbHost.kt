@@ -126,6 +126,7 @@ class IphoneUsbHost(
                 return PermissionRequest.AdbRequired(device)
             }
         }
+        io.github.dongshull.caro.platform.log.UsbRequestWindow.begin()
         usbManager.requestPermission(device, permissionPendingIntent())
         return PermissionRequest.Requested(
             device,
@@ -136,6 +137,7 @@ class IphoneUsbHost(
     /** Returns null for unrelated broadcasts, malformed results, or non-configured devices. */
     fun parsePermissionResult(intent: Intent): PermissionResult? {
         if (intent.action != permissionAction) return null
+        io.github.dongshull.caro.platform.log.UsbRequestWindow.end()
         val device = intent.usbDevice() ?: return null
         if (!matcher.matches(device.vendorId, device.productId)) return null
         return if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
