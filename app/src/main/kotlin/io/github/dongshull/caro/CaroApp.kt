@@ -200,6 +200,7 @@ class CaroApp : Application() {
         }
         // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)
+        io.github.dongshull.caro.audio.VolumeChangeLogger.start(this)
         io.github.dongshull.caro.byd.BydBroadcastProbe.register(this, io.github.dongshull.caro.byd.BydDeviceProbe.NAV)
         io.github.dongshull.caro.byd.BydBroadcastProbe.register(this, "byd.intent.action.MEDIA_BUTTON")
         io.github.dongshull.caro.byd.BydBroadcastProbe.register(this, "byd.intent.action.MEDIA_MODE")

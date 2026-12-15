@@ -69,8 +69,14 @@ internal object BydDeviceProbe {
     internal fun previewPayload(data: ByteArray): String {
         if (data.isEmpty()) return "<空>"
         val text = data.toString(Charsets.UTF_8)
+        val nonPrintable = text.count { it.code < 0x20 && it != '\r' && it != '\n' && it != '\t' || it == '\uFFFD' }
+        if (nonPrintable * 5 > text.length) {
+            val head = data.take(24).joinToString("") { "%02x".format(it) }
+            return "<二进制:${data.size}字节 hex=$head${if (data.size > 24) "…" else ""}>"
+        }
+        val clean = text
             .replace(Regex("""[\r\n\t]+"""), " ")
             .replace(Regex("""[\u0000-\u001F\u007F]"""), "?")
-        return if (text.length > 500) text.take(500) + "…" else text
+        return if (clean.length > 500) clean.take(500) + "…" else clean
     }
 }
