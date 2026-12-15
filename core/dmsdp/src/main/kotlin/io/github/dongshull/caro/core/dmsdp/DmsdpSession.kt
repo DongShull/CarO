@@ -831,7 +831,7 @@ class DmsdpSession(
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type in OBSERVED_NOTIFY_TYPES -> {
                 val label = OBSERVED_NOTIFY_TYPES.getValue(record.type)
-                out.event(DmsdpEvent.ControlDataHandled(record.type, label, "已接收通知", sanitizePreview(record.data)))
+                out.event(DmsdpEvent.ControlDataHandled(record.type, label, "已接收通知", record.data.decodeToString()))
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type in UNSUPPORTED_OR_DEFERRED_TYPES -> {
                 val (label, note) = UNSUPPORTED_OR_DEFERRED_TYPES.getValue(record.type)

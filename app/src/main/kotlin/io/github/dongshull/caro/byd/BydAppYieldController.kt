@@ -161,7 +161,7 @@ internal class BydAppYieldController(context: Context) {
     fun onProjectionEnded(source: String, anyProjectionActive: () -> Boolean) {
         worker.execute {
             val recorded = readDisabledByCaro()
-            if (recorded.isEmpty()) return@execute
+            if (recorded.isEmpty()) { Log.i(TAG, "无待恢复的高德组件"); return@execute }
             if (!settings.bydRestoreAmapOnProjectionEnd) {
                 Log.i(TAG, "投屏结束保留停用状态（$source）：用户已关闭「投屏结束时恢复高德」")
                 return@execute
@@ -181,10 +181,12 @@ internal class BydAppYieldController(context: Context) {
      */
     fun onAppOrServiceExit(reason: String, anyProjectionActive: () -> Boolean) {
         val pending = readDisabledByCaro()
-        if (pending.isEmpty()) return
-        if (!settings.bydRestoreAmapOnProjectionEnd) return
-        if (anyProjectionActive()) return
-        if (!exitRestoreInFlight.compareAndSet(false, true)) return
+        if (pending.isEmpty() || !settings.bydRestoreAmapOnProjectionEnd || anyProjectionActive() ||
+            !exitRestoreInFlight.compareAndSet(false, true)
+        ) {
+            Log.i(TAG, "跳过退出恢复 reason=$reason pending=$pending enabled=${settings.bydRestoreAmapOnProjectionEnd} inFlight=${exitRestoreInFlight.get()}")
+            return
+        }
         val future = exitWorker.submit {
             try {
                 val current = readDisabledByCaro()
@@ -201,6 +203,7 @@ internal class BydAppYieldController(context: Context) {
             }
         }
         runCatching { future.get(EXIT_RESTORE_WAIT_MS, TimeUnit.MILLISECONDS) }
+            .onFailure { Log.w(TAG, "退出恢复未确认，后台任务继续 reason=$reason error=$it") }
     }
 
     /**

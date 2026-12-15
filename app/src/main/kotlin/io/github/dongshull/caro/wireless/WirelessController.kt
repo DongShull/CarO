@@ -1871,6 +1871,15 @@ class WirelessController(
                 }
             }
             is SessionEvent.ControlDataHandled -> {
+                if (event.type == 503 && io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(503)) {
+                    val focus = runCatching { org.json.JSONObject(event.rawPreview).optString("navFocus") }.getOrNull()
+                    val yieldController = (app as? io.github.dongshull.caro.CaroApp)?.bydAppYield
+                    when (focus) {
+                        "HICAR" -> yieldController?.onProjectionAuthenticated("503 HICAR")
+                        "HICAR_STOP" -> yieldController?.onProjectionEnded("503 HICAR_STOP") { false }
+                        else -> Log.i(TAG, "503 不切换本地导航 focus=$focus")
+                    }
+                }
                 io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", event.replyPayload)
                 val state = when (event.type) {
                     500, 507, 510, 523 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
