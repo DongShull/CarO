@@ -498,6 +498,7 @@ private fun CategoryContent(
             BydLastResult("仪表")
             BydAmapYieldSetting(settings)
             BydCallPopupSetting(settings)
+            BydLastResult("来电浮窗")
         }
         SettingsCategory.KEYS -> MediaKeySettingsSection()
         SettingsCategory.AUDIO -> AudioSettingsSection()

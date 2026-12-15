@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import io.github.dongshull.caro.core.common.adb.AdbClient
 import io.github.dongshull.caro.platform.log.Log
+import io.github.dongshull.caro.platform.log.BydResults
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.wifi.AdbSwitchResult
 import io.github.dongshull.caro.wifi.LocalAdbRunner
@@ -141,6 +142,7 @@ internal class BydCallPopupController(context: Context) {
                 val keys = LocalAdbRunner.loadKeys(app)
                 val opened = openSocket()
                 if (opened == null) {
+                    BydResults.record(app, "来电浮窗", "租约 $gen ADB 不可达")
                     Log.w(TAG, "未屏蔽比亚迪来电浮窗：车机本机网络 ADB（127.0.0.1:5555）未开启")
                     _status.value = Status(Phase.IDLE, AdbSwitchResult.ADB_OFF)
                     continue
@@ -164,7 +166,7 @@ internal class BydCallPopupController(context: Context) {
                     keys,
                     LocalAdbRunner.KEY_COMMENT,
                 )
-                when (client.connect(mayAsk = false)) {
+                when (client.connect(mayAsk = false).also { BydResults.record(app, "来电浮窗", "租约 $gen ADB $it") }) {
                     AdbClient.Access.READY -> {
                         socket.soTimeout = COMMAND_TIMEOUT_MS
                         val channel = LeaseChannel.prepare(app.applicationInfo.sourceDir) { cmd -> client.shell(cmd) }
@@ -185,6 +187,7 @@ internal class BydCallPopupController(context: Context) {
                     }
                 }
             } catch (e: Exception) {
+                BydResults.record(app, "来电浮窗", "租约 $gen 异常 ${e.javaClass.simpleName}，还原待确认")
                 Log.w(TAG, "比亚迪来电浮窗租约异常（后台守护将在 10 秒内自动还原）：${e.javaClass.simpleName}：${e.message}")
                 _status.value = Status(Phase.IDLE, AdbSwitchResult.FAILED)
             } finally {
@@ -202,6 +205,7 @@ internal class BydCallPopupController(context: Context) {
         try {
             if (!isCurrent(gen)) return
             var reply = channel.exchange("START")
+            BydResults.record(app, "来电浮窗", "租约 $gen 启动 $reply SYSTEM_ALERT_WINDOW ${channel.modes}")
             while (true) {
                 if (reply == "HIDDEN") {
                     if (_status.value.phase != Phase.HIDDEN) {
@@ -211,7 +215,7 @@ internal class BydCallPopupController(context: Context) {
                 }
                 if (reply in LeaseChannel.TERMINAL) {
                     terminal = true
-                    Log.i(TAG, "比亚迪来电浮窗租约结束：$reply")
+                    BydResults.record(app, "来电浮窗", "租约 $gen 结束 $reply ${channel.modes}")
                     _status.value = Status(Phase.IDLE, AdbSwitchResult.DONE)
                     return
                 }
@@ -227,7 +231,7 @@ internal class BydCallPopupController(context: Context) {
             if (!terminal) {
                 val restored = channel.exchange("STOP")
                 if (restored !in LeaseChannel.TERMINAL) throw IOException("RESTORE_UNCONFIRMED:$restored")
-                Log.i(TAG, "已恢复比亚迪原生来电浮窗：$restored")
+                BydResults.record(app, "来电浮窗", "租约 $gen 停止 $restored ${channel.modes}")
                 _status.value = Status(Phase.IDLE, AdbSwitchResult.DONE)
             }
         }
@@ -300,6 +304,9 @@ internal class BydCallPopupController(context: Context) {
         private var sequence = 0L
         private var terminal = false
 
+        var modes = ""
+            private set
+
         fun exchange(command: String): String {
             val next = ++sequence
             val write = "umask 077; test ! -L $base.control.tmp && " +
@@ -309,7 +316,8 @@ internal class BydCallPopupController(context: Context) {
             do {
                 val parts = shell("cat $base.status").trim().split(' ', limit = 2)
                 val ack = parts.firstOrNull()?.toLongOrNull()
-                val state = parts.getOrNull(1)
+                val state = parts.getOrNull(1)?.substringBefore("|")
+                if (ack == next || state in TERMINAL) modes = parts.getOrNull(1)?.substringAfter("|", "").orEmpty()
                 if (ack == null || ack < 0 || ack > next) throw IOException("INVALID_STATUS")
                 if (state in TERMINAL) {
                     terminal = true

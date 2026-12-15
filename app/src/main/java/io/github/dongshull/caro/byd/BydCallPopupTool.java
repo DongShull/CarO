@@ -78,7 +78,7 @@ public final class BydCallPopupTool {
     @TargetApi(Build.VERSION_CODES.Q)
     private void report(String status) {
         lastStatus = status;
-        String line = (lease == null ? 0 : lease.sequence()) + " " + status + "\n";
+        String line = (lease == null ? 0 : lease.sequence()) + " " + status + (lease == null || "READY".equals(status) ? "" : "|" + lease.modes()) + "\n";
         try {
             FileDescriptor fd = Os.open(
                     base + ".status.tmp",

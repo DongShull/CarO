@@ -25,6 +25,16 @@ public final class BydCallPopupLease {
     private final Reporter reporter;
     private final long createdAt;
     private Integer original;
+    private Integer current;
+
+    private int readMode() throws Exception {
+        current = ops.query();
+        return current;
+    }
+
+    synchronized String modes() {
+        return "original=" + original + " current=" + current;
+    }
     private boolean started, owned, stopping, done;
     private long sequence, heartbeatAt, queryAt, retryAt;
     private int restoreAttempts;
@@ -65,7 +75,7 @@ public final class BydCallPopupLease {
     private void start() {
         started = true;
         try {
-            original = ops.query();
+            original = readMode();
             if (original < 0 || original > 4) throw new IllegalStateException();
         } catch (Exception error) {
             done = true;
@@ -80,7 +90,7 @@ public final class BydCallPopupLease {
         owned = true;
         try {
             ops.set(1); // AppOpsManager.MODE_IGNORED，仅包级生效。
-            if (ops.query() != 1) throw new IllegalStateException();
+            if (readMode() != 1) throw new IllegalStateException();
             heartbeatAt = queryAt = clock.nowMillis();
             reporter.report("HIDDEN");
         } catch (Exception error) {
@@ -101,7 +111,7 @@ public final class BydCallPopupLease {
             } else if (now - queryAt >= 2_000L) {
                 queryAt = now;
                 try {
-                    if (ops.query() != 1) finish("EXTERNAL_CHANGE");
+                    if (readMode() != 1) finish("EXTERNAL_CHANGE");
                 } catch (Exception error) {
                     stop();
                 }
@@ -122,12 +132,12 @@ public final class BydCallPopupLease {
     private void restore() {
         restoreAttempts++;
         try {
-            if (ops.query() != 1) {
+            if (readMode() != 1) {
                 finish("EXTERNAL_CHANGE");
                 return;
             }
             ops.set(original);
-            if (ops.query() != original) throw new IllegalStateException();
+            if (readMode() != original) throw new IllegalStateException();
             finish("RESTORED");
         } catch (Exception error) {
             if (restoreAttempts >= 4) {
