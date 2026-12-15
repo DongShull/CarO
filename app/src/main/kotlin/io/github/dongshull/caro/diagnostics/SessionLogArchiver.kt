@@ -216,7 +216,7 @@ internal object SessionLogArchiver {
 
     /** 冻结当前段正文并严格跟随诊断页眼睛开关（展开不脱敏、闭合才脱敏）。 */
     fun snapshotForReport(): ReportSegment? {
-        val redact = runCatching { appContext?.let { AppSettings(it).redactLogs } }.getOrDefault(true)
+        val redact = runCatching { appContext?.let { AppSettings(it).redactLogs } }.getOrNull() ?: true
         val snapshot = synchronized(lock) {
             privateBodyWriter?.flush()
             val file = privateBodyFile?.takeIf { it.isFile && it.length() > 0 } ?: return null

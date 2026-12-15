@@ -705,7 +705,7 @@ class WirelessController(
         val bluetooth = BluetoothAddressPolicy.chooseForWireless(systemAddress, settings.manualBluetoothAddress)
         DiagnosticDecisionLog.decisionIfChanged(
             "wireless_bt_mac",
-            "无线蓝牙 MAC 决策：来源=${bluetooth.source}，地址=${(bluetooth.address ?: \"无\")}",
+            "无线蓝牙 MAC 决策：来源=${bluetooth.source}，地址=${bluetooth.address ?: "无"}",
         )
         val address = bluetooth.address
             ?: return blocked(kind, WirelessNotice.BluetoothAddressMissing, AutoHold.BLUETOOTH_ADDRESS_MISSING)
