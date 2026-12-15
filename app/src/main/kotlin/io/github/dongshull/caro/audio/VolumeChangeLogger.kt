@@ -21,7 +21,6 @@ internal object VolumeChangeLogger {
     private const val EXTRA_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
     private const val EXTRA_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
     private const val EXTRA_PREV_VALUE = "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE"
-    private const val EXTRA_SHOW_UI = "android.media.EXTRA_VOLUME_SHOW_UI"
 
     @Volatile private var started = false
     private val lastValues = HashMap<Int, Int>()
@@ -58,12 +57,7 @@ internal object VolumeChangeLogger {
                 if (prevVal == newVal) return
                 val max = am?.let { runCatching { it.getStreamMaxVolume(stream) }.getOrDefault(-1) } ?: -1
                 val mode = am?.mode ?: -1
-                val showUi = intent.extras?.get(EXTRA_SHOW_UI)
-                val source = if (showUi == true || showUi == 1) {
-                    "系统/物理按键或旋钮(SHOW_UI，非CarO)"
-                } else {
-                    "系统/外部应用或ADB(非CarO)"
-                }
+                val source = "系统广播未提供来源（按键、旋钮或应用）"
                 val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT).format(Date())
                 Log.i(
                     TAG,
