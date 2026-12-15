@@ -480,7 +480,7 @@ internal object HiCarCapabilityRegistry {
             _entries.value = map.values.toList()
             next
         }
-        Log.i(TAG, "type=$type(${updated.codeName}) state=${updated.state.label} evidence=$evidence")
+        runCatching { Log.i(TAG, "type=$type(${updated.codeName}) state=${updated.state.label} evidence=$evidence") }
     }
 
     /** 根据 514 ResponseAAData 实时刷新 515/516/517/530 的手机开放状态。 */
