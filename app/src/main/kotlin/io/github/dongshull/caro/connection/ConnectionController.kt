@@ -696,7 +696,7 @@ class ConnectionController(context: Context) {
                 if (event.module == 1L && event.type == 506) {
                     current.driving.ack(event.data)
                 } else {
-                    io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(event.module, event.type, event.data.size)
+                    io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(event.module, event.type, event.data)
                 }
             }
             is SessionEvent.MediaMetadataUpdated -> {

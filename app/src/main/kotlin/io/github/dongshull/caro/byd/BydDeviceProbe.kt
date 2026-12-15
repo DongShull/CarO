@@ -52,11 +52,26 @@ internal object BydDeviceProbe {
         }
     }
 
-    private val samples = mutableSetOf<Pair<Long, Int>>()
+    private val sampleCounts = mutableMapOf<Pair<Long, Int>, Int>()
+    private val phoneNumberPattern = Regex("""(?<!\d)\d{7,}(?!\d)""")
+
     @Synchronized
-    fun deviceData(module: Long, type: Int, size: Int) {
-        if (samples.size < 32 && samples.add(module to type)) {
-            Log.i(TAG, "HiCar 未解析消息 module=$module type=$type bytes=$size，导航字段待核实")
-        }
+    fun deviceData(module: Long, type: Int, data: ByteArray, tagLabel: String = "未解析消息") {
+        val key = module to type
+        val count = (sampleCounts[key] ?: 0) + 1
+        if (count > 5) return
+        sampleCounts[key] = count
+        val preview = previewPayload(type, data)
+        Log.i(TAG, "HiCar $tagLabel module=$module type=$type bytes=${data.size} (#$count) preview=$preview")
+    }
+
+    internal fun previewPayload(type: Int, data: ByteArray): String {
+        if (type == 516) return "<516通话元数据已脱敏:${data.size}字节>"
+        if (data.isEmpty()) return "<空>"
+        val text = data.toString(Charsets.UTF_8)
+            .replace(Regex("""[\r\n\t]+"""), " ")
+            .replace(Regex("""[\u0000-\u001F\u007F]"""), "?")
+        val masked = phoneNumberPattern.replace(text, "<数字已脱敏>")
+        return if (masked.length > 200) masked.take(200) + "…" else masked
     }
 }
