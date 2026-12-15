@@ -295,5 +295,8 @@ private fun HiCarSpecItemCard(
         Text("状态来源/缺失：${entry.missingSignal}", style = UiType.footer(compact), color = badgeFg)
         Text("功能影响：${entry.impact}", style = UiType.footer(compact), color = Palette.Text2)
         Text("摘要记录：$evidenceText", style = UiType.footer(true), color = Palette.Muted)
+        if (entry.type == 502) {
+            BrandProfileEditor(entryPoint = "HiCar规范页502", compact = compact)
+        }
     }
 }

@@ -359,9 +359,13 @@ class DmsdpSession(
         return out.list
     }
 
-    /** 502 BRAND_ICON_DATA：回复车机品牌图标 PNG 原始字节（非 JSON）。 */
+    /** 502 BRAND_ICON_DATA：回复车机品牌图标 PNG 原始字节（非 JSON）。校验 PNG 8 字节魔数与单帧上限（65,508 B）。 */
     fun sendBrandIconPng(pngBytes: ByteArray): List<DmsdpOutput> {
         require(pngBytes.isNotEmpty()) { "品牌图标 PNG 不能为空" }
+        require(pngBytes.size <= DeviceRecords.MAX_SEND_DATA) {
+            "品牌图标 PNG 超出单帧上限(${DeviceRecords.MAX_SEND_DATA}B): ${pngBytes.size}B"
+        }
+        require(hasPngSignature(pngBytes)) { "品牌图标必须为合法 PNG 字节流（缺少 8 字节 PNG 魔数）" }
         if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
         val out = Outputs()
         sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_BRAND_ICON_DATA, pngBytes, out)
@@ -696,6 +700,11 @@ class DmsdpSession(
                         emitPhoneStateDirect(record.module, record.type, record.data)
                     }
                 }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_BRAND_ICON_DATA -> {
+                val raw = sanitizePreview(record.data)
+                val format = parseBrandIconRequestFormat(record.data)
+                out.event(DmsdpEvent.BrandIconRequested(format, raw))
+            }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_META_DATA_ABILITY -> {
                 if (config.isDataTypePlugged(TYPE_META_DATA_ABILITY)) {
                     out.event(parseMetaDataAbility(record.data))
@@ -880,6 +889,15 @@ class DmsdpSession(
         if (module == PhoneStateMessages.MODULE_CONTROL && !config.isDataTypePlugged(type)) return
         val record = DeviceRecords.encode(module, type, data)
         out.send(DmsdpChannel.CONTROL, sealControlFrame(record))
+    }
+
+    private fun parseBrandIconRequestFormat(data: ByteArray): String? {
+        return try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "502品牌图标请求")
+            (root["brandIconData"] as? JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content
+        } catch (_: MalformedMessageException) {
+            null
+        }
     }
 
     private fun parseMetaDataAbility(data: ByteArray): DmsdpEvent.MetaDataAbilityReceived {
@@ -1129,6 +1147,18 @@ class DmsdpSession(
         const val TYPE_MESSAGE_META_DATA = 531
         const val TYPE_FOREGROUND_APP = 533
         const val TYPE_CODEC_ABILITY = 535
+        private val PNG_SIGNATURE = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        )
+
+        fun hasPngSignature(bytes: ByteArray): Boolean {
+            if (bytes.size < PNG_SIGNATURE.size) return false
+            for (i in PNG_SIGNATURE.indices) {
+                if (bytes[i] != PNG_SIGNATURE[i]) return false
+            }
+            return true
+        }
+
         private val VALID_NAV_FOCUS_VALUES = setOf("HICAR", "HICAR_STOP", "NATIVE", "NATIVE_STOP")
         private val USER_ACTIVE_DISCONNECT_RESP = """{"isUserDisconnect":1}""".toByteArray(Charsets.UTF_8)
         private val VOICE_PROMPT_UNSUPPORTED_RESP = """{"isVoicePromptSupport":-1}""".toByteArray(Charsets.UTF_8)
@@ -1150,7 +1180,6 @@ class DmsdpSession(
             537 to "FOREGROUND_APP_CHANGE_DATA",
         )
         private val UNSUPPORTED_OR_DEFERRED_TYPES: Map<Int, Pair<String, String>> = mapOf(
-            502 to ("BRAND_ICON_DATA" to "初始化/图标接口已就绪，未配置原厂PNG不伪造"),
             507 to ("CAR_STATE" to "低油低电，车机未提供数据"),
             508 to ("SERVICE_CHANNEL" to "明确不支持/不做"),
             509 to ("KEYCODE" to "走UIBC通用按键，不走509"),

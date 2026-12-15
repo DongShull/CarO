@@ -758,6 +758,8 @@ class ReceiverSession internal constructor(
                         out.add(SessionEvent.ProjectionPaused)
                     }
                 }
+                is DmsdpEvent.BrandIconRequested ->
+                    out.add(SessionEvent.BrandIconRequested(o.format, o.rawPreview))
                 is DmsdpEvent.MetaDataAbilityReceived ->
                     out.add(SessionEvent.MetaDataAbilityReceived(o.abilities, o.rawPreview))
                 is DmsdpEvent.UserActiveDisconnect ->

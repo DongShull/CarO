@@ -569,11 +569,16 @@ class ControlSessionTest {
         assertEquals(504, call504.type)
         assertEquals("""{"isCallAvailable":true}""", call504.data.decodeToString())
 
-        // 502 原始 PNG 字节
-        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+        // 502 原始 PNG 字节（要求合法 8 字节 PNG 魔数且不超过单帧上限）
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00)
         val icon502 = DeviceRecords.parseAll(phone.openControlFrame(session.sendBrandIconPng(png).only<DmsdpAction.Send>().bytes)).single()
         assertEquals(502, icon502.type)
         assertContentEquals(png, icon502.data)
+        // 收到手机 {"brandIconData":"PNG"} 请求时发出 BrandIconRequested 事件
+        val out502Req = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 502, """{"brandIconData":"PNG"}""".toByteArray()))
+        val req502 = out502Req.filterIsInstance<DmsdpEvent.BrandIconRequested>().single()
+        assertEquals("PNG", req502.format)
+        assertFailsWith<IllegalArgumentException> { session.sendBrandIconPng("not-a-png".toByteArray()) }
 
         // 510 传感器数据（空字段不发送；有真实数据时按官方结构编码）
         assertTrue(session.sendSensorData(123456L).isEmpty())

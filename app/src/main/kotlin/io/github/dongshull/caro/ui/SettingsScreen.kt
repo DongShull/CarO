@@ -483,6 +483,11 @@ private fun CategoryContent(
                 }
                 RestoreWifiSetting()
             }
+            SettingsGroup("HiCar 502 品牌图标与名称") {
+                GroupRow {
+                    BrandProfileEditor(entryPoint = "设置页连接")
+                }
+            }
         }
         SettingsCategory.AUTOMATION -> {
             var bootSyncKey by remember { mutableStateOf(0) }

@@ -771,9 +771,10 @@ class WirelessController(
                 "画布=${display.width}x${display.height}@${display.fps}fps/dpi=${display.dpi}(缩放=${settings.uiScalePercent}%)，" +
                 "清晰度=${clarity.key}(码率=${VideoClarity.describe(clarity.bitrate)})，声音=${audio != null}，麦克风=${mic != null}(权限=$micGranted)",
         )
+        val (effectiveIdentity, brandSource) = io.github.dongshull.caro.settings.BrandProfileStore.resolveIdentity(app, identity)
         val config = try {
             WirelessReceiverConfig(
-                identity = identity,
+                identity = effectiveIdentity,
                 bluetoothAddress = address,
                 display = display.withClarity(clarity),
                 trustStore = trustStore,
@@ -798,8 +799,13 @@ class WirelessController(
         // 和其他「下次连接生效」的设置一样，开始时读定。
         val carHotspotAutoOpen = useCarHotspot && CarHotspotAutoPreferences(app).enabled
         val current = Attempt(
-            ++attemptCounter, kind, config, adapter, identity.host, beacon, bluetoothTrigger, reconnect, resumeWiredAfter, directGroup,
+            ++attemptCounter, kind, config, adapter, effectiveIdentity.host, beacon, bluetoothTrigger, reconnect, resumeWiredAfter, directGroup,
             useCarHotspot, carHotspotBand, manualCarHotspot, carHotspotAutoOpen, dial, silentBackground,
+        )
+        Log.i(
+            TAG,
+            "[${current.id}] 无线连接初始化：CAR_BRAND source=$brandSource brand=${effectiveIdentity.host.brand} " +
+                "utf8Bytes=${effectiveIdentity.host.brand.toByteArray(Charsets.UTF_8).size} deviceName=${effectiveIdentity.host.deviceName}",
         )
         // 已开始连接（并已申请前台服务），可以安全释放 ACL_CONNECTED 广播保活句柄。
         finishHeldBroadcast()
@@ -1721,6 +1727,49 @@ class WirelessController(
                     stepSend = if (plug514) "已发送 {\"RequestAAData\":63,\"RequestCaller\":\"$callerModel\"}" else "已阻断（插头已拔出，未发送）",
                     stepAck = if (plug514) "等待手机 ResponseAAData..." else "未发送（插头断开）",
                 )
+            }
+            is SessionEvent.BrandIconRequested -> {
+                val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(502)
+                if (!plugged) {
+                    Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=502 rx=${event.rawPreview} plugged=false -> 未回 PNG")
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                        502,
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                        "RECV 502（插头已拔出阻断）",
+                        missingSignal = "插头已拔出，未回 PNG",
+                        stepRaw = "RECV 502 ${event.rawPreview}",
+                        stepTranslated = "手机请求品牌图标 format=${event.format ?: "-"}",
+                        stepSend = "已阻断（插头已拔出，未发送 PNG）",
+                        stepAck = "未发送（插头断开）",
+                    )
+                } else {
+                    val resolved = io.github.dongshull.caro.settings.BrandProfileStore.resolveIconPng(app)
+                    val dim = "${resolved.width}x${resolved.height}"
+                    current.runner.submit {
+                        val outputs = runCatching { current.bridge.sendBrandIconPng(resolved.bytes) }.getOrElse { err ->
+                            Log.w(TAG, "[${current.id}] SEND module=1 type=502 异常：${err.message}")
+                            emptyList()
+                        }
+                        val wrote = outputs.sumOf { (it as? SessionAction.Write)?.bytes?.size ?: 0 }
+                        val sent = wrote > 0
+                        Log.i(
+                            TAG,
+                            "[${current.id}] RECV module=1 type=502 rx=${event.rawPreview} plugged=true " +
+                                "source=${resolved.source} bytes=${resolved.bytes.size} dim=$dim sent=$sent",
+                        )
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                            502,
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                            "502 回图 source=${resolved.source} ${resolved.bytes.size}B ($dim) sent=$sent",
+                            missingSignal = "无缺失（已按两层优先级回传 PNG 原始字节）",
+                            stepRaw = "RECV 502 ${event.rawPreview}",
+                            stepTranslated = "品牌图标 PNG source=${resolved.source} ($dim, ${resolved.bytes.size}B)",
+                            stepSend = if (sent) "已发送原始 PNG 字节 (${resolved.bytes.size}B, source=${resolved.source})" else "发送失败（通道未就绪或被拦截）",
+                            stepAck = if (sent) "已回复 PNG 字节（官方无 ACK）" else "未送达",
+                        )
+                        outputs
+                    }
+                }
             }
             is SessionEvent.MetaDataAbilityReceived -> {
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(514)

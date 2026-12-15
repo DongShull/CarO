@@ -208,6 +208,14 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "ProjectionPaused"
     }
 
+    /** 手机发来的 502 品牌图标请求（{"brandIconData":"PNG"}），车机应直接回复原始 PNG 字节。 */
+    class BrandIconRequested(
+        val format: String?,
+        val rawPreview: String,
+    ) : SessionEvent() {
+        override fun toString() = "BrandIconRequested(format=$format)"
+    }
+
     /** 手机推送的当前媒体播放信息（歌名、歌手、播放状态），供比亚迪仪表盘等外部输出使用。 */
     class MetaDataAbilityReceived(
         val abilities: Map<String, Boolean>,

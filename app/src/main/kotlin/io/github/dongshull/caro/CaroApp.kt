@@ -188,6 +188,7 @@ class CaroApp : Application() {
     override fun onCreate() {
         super.onCreate()
         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.init(this)
+        io.github.dongshull.caro.settings.BrandProfileStore.init(this)
         if (BuildConfig.DEBUG) TestIsolation.start(this)
         migrateLegacyOpenHcPrefsIfNeeded()
         val migration = getSharedPreferences("caro_migration", MODE_PRIVATE)

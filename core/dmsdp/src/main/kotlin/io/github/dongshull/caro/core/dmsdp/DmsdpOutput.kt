@@ -263,6 +263,14 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "AudioNote($message)"
     }
 
+    /** 手机发来的 502 品牌图标请求（module 1，type 502，`{"brandIconData":"PNG"}`）；车机应直接回复原始 PNG 字节。 */
+    class BrandIconRequested(
+        val format: String?,
+        val rawPreview: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "BrandIconRequested(format=$format)"
+    }
+
     /** 手机发来的 514 元数据能力响应（module 1，type 514，`ResponseAAData`）。 */
     class MetaDataAbilityReceived(
         val abilities: Map<String, Boolean>,
