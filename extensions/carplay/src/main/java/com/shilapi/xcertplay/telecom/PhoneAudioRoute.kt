@@ -2,7 +2,7 @@ package com.shilapi.xcertplay.telecom
 
 import android.content.Context
 import android.os.Build
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 import com.shilapi.xcertplay.hud.BydOutputSettings
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService

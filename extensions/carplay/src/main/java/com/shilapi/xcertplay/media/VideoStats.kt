@@ -1,6 +1,6 @@
 package com.shilapi.xcertplay.media
 
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 
 /** Five-second video counters that separate network/iPhone gaps from decoder throughput. */
 internal class VideoStats(

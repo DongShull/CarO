@@ -1,7 +1,7 @@
 package com.shilapi.xcertplay.network
 
 import android.os.ParcelFileDescriptor
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 import com.shilapi.xcertplay.transport.EthernetIpv6Codec
 import com.shilapi.xcertplay.transport.NcmUsbBridge
 import com.shilapi.xcertplay.transport.UsbNeighborDiscovery

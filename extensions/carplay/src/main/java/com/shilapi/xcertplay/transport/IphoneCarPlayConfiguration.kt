@@ -5,7 +5,7 @@ import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 
 /**
  * Descriptor-based discovery of the iPhone's CarPlay configuration.

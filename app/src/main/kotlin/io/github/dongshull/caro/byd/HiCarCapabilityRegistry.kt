@@ -627,7 +627,7 @@ internal object HiCarCapabilityRegistry {
         runCatching {
             Log.i(
                 TAG,
-                "type=$type(${updated.codeName}) plug=${if (updated.plugged) "通" else "断"} state=${updated.state.label} evidence=$evidence",
+                "type=$type(${updated.codeName}) plug=${if (updated.plugged) "通" else "断"} state=${updated.state.label} evidence=$evidence raw=$stepRaw translated=$stepTranslated send=$stepSend ack=$stepAck",
             )
         }
     }

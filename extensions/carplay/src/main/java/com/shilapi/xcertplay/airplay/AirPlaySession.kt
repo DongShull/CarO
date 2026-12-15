@@ -1,6 +1,6 @@
 package com.shilapi.xcertplay.airplay
 
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 import com.shilapi.xcertplay.mfi.MfiAuthenticator
 import com.shilapi.xcertplay.transport.BlockingDuplexByteStream
 import java.io.BufferedInputStream

@@ -60,7 +60,6 @@ internal object BydDeviceProbe {
         val key = module to type
         val count = (sampleCounts[key] ?: 0) + 1
         sampleCounts[key] = count
-        if (count > 50 && count % 10 != 0) return
         val preview = previewPayload(data)
         val replyPart = if (replyPayload != null) " -> REPLY payload=$replyPayload" else ""
         Log.i(TAG, "HiCar [$tagLabel] RECV module=$module type=$type bytes=${data.size} (#$count) payload=$preview$replyPart")
@@ -77,6 +76,6 @@ internal object BydDeviceProbe {
         val clean = text
             .replace(Regex("""[\r\n\t]+"""), " ")
             .replace(Regex("""[\u0000-\u001F\u007F]"""), "?")
-        return if (clean.length > 500) clean.take(500) + "…" else clean
+        return clean
     }
 }

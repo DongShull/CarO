@@ -210,7 +210,7 @@ internal fun TopBarButton(
                     interactionSource = interactionSource,
                     indication = LocalIndication.current,
                     role = Role.Button,
-                    onClick = onClick,
+                    onClick = { io.github.dongshull.caro.platform.log.Log.i("CarO-UI", "点击 $text"); onClick() },
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -229,7 +229,7 @@ internal fun TopBarButton(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = { io.github.dongshull.caro.platform.log.Log.i("CarO-UI", "点击 $text"); onClick() },
             )
             .padding(start = if (glyph != null) 14.dp else 18.dp, end = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -463,7 +463,7 @@ internal fun PillButton(
                 indication = LocalIndication.current,
                 enabled = enabled,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = { io.github.dongshull.caro.platform.log.Log.i("CarO-UI", "点击 $text"); onClick() },
             )
             .padding(horizontal = 24.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -515,7 +515,7 @@ internal fun ActionButton(
                 indication = LocalIndication.current,
                 enabled = enabled,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = { io.github.dongshull.caro.platform.log.Log.i("CarO-UI", "点击 $text"); onClick() },
             )
             .padding(horizontal = 16.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
@@ -686,7 +686,7 @@ internal fun SwitchRow(
                 indication = LocalIndication.current,
                 enabled = enabled,
                 role = Role.Switch,
-                onValueChange = onCheckedChange,
+                onValueChange = { io.github.dongshull.caro.platform.log.Log.i("CarO-UI", "开关 $title $checked -> $it"); onCheckedChange(it) },
             )
             .rowPadding(compact)
             .alpha(if (enabled) 1f else DISABLED_ALPHA),
@@ -933,7 +933,7 @@ private fun OptionCard(option: CardOption, selected: Boolean, modifier: Modifier
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 role = Role.RadioButton,
-                onClick = onClick,
+                onClick = { io.github.dongshull.caro.platform.log.Log.i("CarO-UI", "点击 ${option.title}"); onClick() },
             )
             .padding(horizontal = 16.dp, vertical = if (compact) 12.dp else 15.dp),
     ) {

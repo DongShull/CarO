@@ -22,7 +22,7 @@ import android.os.Looper
 import android.os.SystemClock
 import com.shilapi.xcertplay.BluetoothDiagnosticSnapshot
 import android.provider.Settings
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 import com.shilapi.xcertplay.airplay.AirPlayListenerIdentity
 import com.shilapi.xcertplay.airplay.AirPlayTcpAccepted
 import com.shilapi.xcertplay.airplay.AirPlayConfig
@@ -397,7 +397,7 @@ class CarPlayController(
     private val sessionListener = object : AirPlaySessionListener {
         // Trace lines reach logcat and the UI; build them only for `setprop log.tag.DiPlayTrace VERBOSE` or a UI that wants them.
         override val wantsTrace: Boolean
-            get() = uiListener?.wantsTrace == true || Log.isLoggable(TRACE_LOG_TAG, Log.VERBOSE)
+            get() = uiListener?.wantsTrace == true || android.util.Log.isLoggable(TRACE_LOG_TAG, android.util.Log.VERBOSE)
 
         override fun onVideoFrameRendered(session: AirPlaySession) {
             if (!closed && !session.isClosed && activeSession === session) {
@@ -2634,7 +2634,7 @@ class CarPlayController(
             onStatus(CarPlayStatus.ConnectingControl)
             val carKitClient = LockdownCarKitClient(mux)
             PhoneSyslogCapture.start(
-                wanted = Log.isLoggable(TRACE_LOG_TAG, Log.VERBOSE),
+                wanted = android.util.Log.isLoggable(TRACE_LOG_TAG, android.util.Log.VERBOSE),
                 open = { carKitClient.openService(pairRecord, config.label, "com.apple.syslog_relay") },
                 isClosed = { closed },
                 log = ::debugLog,

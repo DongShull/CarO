@@ -1,6 +1,6 @@
 package com.shilapi.xcertplay.airplay
 
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.DataOutputStream

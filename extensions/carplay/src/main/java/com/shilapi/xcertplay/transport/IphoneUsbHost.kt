@@ -14,7 +14,7 @@ import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.hardware.usb.UsbRequest
 import android.os.Build
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 import java.io.Closeable
 import java.io.IOException
 import java.nio.ByteBuffer

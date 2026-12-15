@@ -1,6 +1,6 @@
 package com.shilapi.xcertplay.transport
 
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 import java.io.IOException
 import java.security.GeneralSecurityException
 

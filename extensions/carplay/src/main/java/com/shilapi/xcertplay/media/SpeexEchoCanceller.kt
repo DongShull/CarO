@@ -1,6 +1,6 @@
 package com.shilapi.xcertplay.media
 
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 import java.io.Closeable
 
 /** One active mono call canceller; the uplink owns its processing and teardown. */

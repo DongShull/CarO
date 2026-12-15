@@ -663,6 +663,9 @@ class DmsdpSession(
     }
 
     private fun onDeviceRecord(record: DeviceRecord, nowMillis: Long, out: Outputs) {
+        if (record.module == PhoneStateMessages.MODULE_CONTROL) {
+            config.traceHiCar("RX module=1 type=${record.type} bytes=${record.data.size} payload=${record.data.decodeToString()}")
+        }
         val deviceData = record.type == DeviceMessageHandler.TYPE_DEVICE_DATA
         when {
             deviceData && record.module == DeviceMessageHandler.MODULE_DEVICE -> devices.handle(
@@ -896,10 +899,17 @@ class DmsdpSession(
     }
 
     private fun sendRecord(module: Long, type: Int, data: ByteArray, out: Outputs) {
-        if (module == PhoneStateMessages.MODULE_CONTROL && !config.isDataTypePlugged(type)) return
+        if (module == PhoneStateMessages.MODULE_CONTROL && !config.isDataTypePlugged(type)) {
+            config.traceHiCar("BLOCKED module=1 type=$type bytes=${data.size}")
+            return
+        }
         if (type == TYPE_META_DATA_ABILITY) config.traceHiCar("514 TX 未核实字段 payload=${data.decodeToString()}")
         val record = DeviceRecords.encode(module, type, data)
         out.send(DmsdpChannel.CONTROL, sealControlFrame(record))
+        if (module == PhoneStateMessages.MODULE_CONTROL) {
+            val payload = if (type == TYPE_BRAND_ICON_DATA) "PNG" else data.decodeToString()
+            config.traceHiCar("TX module=1 type=$type bytes=${data.size} payload=$payload")
+        }
     }
 
     private fun parseBrandIconRequestFormat(data: ByteArray): String? {

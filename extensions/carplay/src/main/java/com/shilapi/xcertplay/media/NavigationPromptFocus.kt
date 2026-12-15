@@ -5,7 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 import com.shilapi.xcertplay.compat.AudioFocusRequestCompat
 
 /** The attributes the navigation renderer plays with, for a focus request made before its track exists. */

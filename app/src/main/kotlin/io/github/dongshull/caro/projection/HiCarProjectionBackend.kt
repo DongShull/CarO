@@ -122,6 +122,8 @@ internal class HiCarProjectionBackend(private val app: CaroApp) : ProjectionBack
             channelId = "hicar",
             badge = "HiCar",
             tagPrefixes = setOf(
+                "CarO-506", "CarO-502", "CarO-HiCarCaps", "CarO-BydProbe",
+                "CarO-BydSong", "CarO-BydYield", "CarO-BydCallPopup", "CarO-Volume", "CarO-Session",
                 "CarO-Wired",
                 "CarO-Wireless",
                 "CarO-Connection",

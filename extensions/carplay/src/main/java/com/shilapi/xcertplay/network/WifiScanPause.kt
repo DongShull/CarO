@@ -3,7 +3,7 @@ package com.shilapi.xcertplay.network
 import android.content.Context
 import android.net.wifi.SupplicantState
 import android.os.Build
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 import com.shilapi.xcertplay.adb.LocalAdb
 import com.shilapi.xcertplay.hud.BydAdbShell
 import java.util.concurrent.Executors

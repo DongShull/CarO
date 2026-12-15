@@ -15,7 +15,7 @@ import android.os.Build
 import android.os.HandlerThread
 import android.os.Looper
 import android.provider.Settings
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 import androidx.annotation.RequiresApi
 import com.shilapi.xcertplay.compat.closeCompat
 import com.shilapi.xcertplay.compat.isLocationEnabledCompat

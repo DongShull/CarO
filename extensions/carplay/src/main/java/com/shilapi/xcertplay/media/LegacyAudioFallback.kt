@@ -2,7 +2,7 @@ package com.shilapi.xcertplay.media
 
 import android.media.AudioAttributes
 import android.media.AudioManager
-import android.util.Log
+import io.github.dongshull.caro.platform.log.Log
 
 /** A ROM can reject a legacy stream by throwing or returning an uninitialized track. */
 internal object LegacyAudioFallback {
