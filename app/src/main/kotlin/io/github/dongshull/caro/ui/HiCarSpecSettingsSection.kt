@@ -51,7 +51,7 @@ private enum class SpecFilter(val label: String) {
 internal fun HiCarSpecSettingsSection(settings: AppSettings) {
     val entries by HiCarCapabilityRegistry.entries.collectAsState()
     val compact = LocalCompact.current
-    val redact = settings.redactLogs
+    val redact by AppSettings.observeRedactLogs(androidx.compose.ui.platform.LocalContext.current).collectAsState()
     var filter by remember { mutableStateOf(SpecFilter.ALL) }
 
     val availableCount = entries.count { it.state == Availability.AVAILABLE }
