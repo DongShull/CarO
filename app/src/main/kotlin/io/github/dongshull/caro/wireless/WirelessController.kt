@@ -1753,7 +1753,16 @@ class WirelessController(
                     stepSend = if (plugged) "已回 {\"isUserDisconnect\":1} 并断开" else "已阻断（插头已拔出，未回包）",
                     stepAck = if (plugged) "已确认完成断开" else "已拦截",
                 )
-                if (plugged && !current.tearingDown) teardown(current)
+                if (plugged && !current.tearingDown) {
+                    // 官方规范 518：收到手机主动断开后不应自动回连；标记用户主动停止并取消待拨队列。
+                    cancelPendingSurfaceDial()
+                    cancelPendingBluetoothDial("手机 518 主动断开")
+                    userStopped = true
+                    current.stopReason = StopReason.USER
+                    current.causes.onUserStop()
+                    apply(WirelessSignal.StopRequested)
+                    teardown(current)
+                }
             }
             is SessionEvent.MessageMetaDataReceived -> {
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(531)
