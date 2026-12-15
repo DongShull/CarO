@@ -1071,7 +1071,7 @@ class DmsdpSession(
         val value = PhoneStateMessages.parse(type, data)
         if (value == null) {
             audioListener.onAudioEvent(
-                io.github.dongshull.caro.core.dmsdp.audio.AudioEvent.Diagnostic(
+                io.github.dongshull.caro.core.dmsdp.audio.AudioEvent.Note(
                     null,
                     "手机的${if (type == PhoneStateMessages.TYPE_CALL_STATE) "通话" else "语音助手"}状态消息（module $module / type $type，${data.size} 字节）格式不对，忽略",
                 ),
