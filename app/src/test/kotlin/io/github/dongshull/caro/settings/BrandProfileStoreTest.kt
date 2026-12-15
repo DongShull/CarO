@@ -73,4 +73,27 @@ class BrandProfileStoreTest {
         }
         assertFalse(BrandProfileStore.isValidPng(tooLarge))
     }
+
+    @Test
+    fun requestFormatIsCaseInsensitiveAndUsableIconEnforcesSquare192Or256Under48KiB() {
+        assertTrue(BrandProfileStore.isSupportedRequestFormat("PNG"))
+        assertTrue(BrandProfileStore.isSupportedRequestFormat("png"))
+        assertTrue(BrandProfileStore.isSupportedRequestFormat("Png"))
+        assertFalse(BrandProfileStore.isSupportedRequestFormat("JPG"))
+        assertFalse(BrandProfileStore.isSupportedRequestFormat(null))
+
+        fun fakePng(width: Int, height: Int, size: Int = 64): ByteArray {
+            val out = ByteArray(size)
+            val magic = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+            magic.copyInto(out)
+            java.nio.ByteBuffer.wrap(out, 16, 8).putInt(width).putInt(height)
+            return out
+        }
+
+        assertTrue(BrandProfileStore.isUsableIcon(fakePng(192, 192)))
+        assertTrue(BrandProfileStore.isUsableIcon(fakePng(256, 256)))
+        assertFalse(BrandProfileStore.isUsableIcon(fakePng(192, 128)), "非方形 PNG 必须拒绝")
+        assertFalse(BrandProfileStore.isUsableIcon(fakePng(128, 128)), "非 192/256 尺寸必须拒绝")
+        assertFalse(BrandProfileStore.isUsableIcon(fakePng(256, 256, BrandProfileStore.HARD_ICON_MAX_BYTES + 1)), "超过 48KiB 必须拒绝")
+    }
 }

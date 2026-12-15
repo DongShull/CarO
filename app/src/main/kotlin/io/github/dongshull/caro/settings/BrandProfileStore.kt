@@ -136,12 +136,15 @@ object BrandProfileStore {
         return true
     }
 
-    private fun isUsableIcon(bytes: ByteArray): Boolean {
+    internal fun isUsableIcon(bytes: ByteArray): Boolean {
         if (!isValidPng(bytes) || bytes.size < 24) return false
         val header = java.nio.ByteBuffer.wrap(bytes, 16, 8)
         val width = header.int
         return width in IMPORT_SIZE_LADDER && header.int == width
     }
+
+    /** 校验手机 502 请求中的 brandIconData 格式字段（兼容大小写 PNG，拒绝其他格式或空值）。 */
+    fun isSupportedRequestFormat(format: String?): Boolean = format.equals("PNG", ignoreCase = true)
 
     /** 纯函数：两层优先级解析车机身份（图标与品牌文字共用同一 user/default 层级）。 */
     fun resolveHostIdentity(base: IdentityAssets, customBrand: String?): Pair<IdentityAssets, String> {
@@ -170,9 +173,11 @@ object BrandProfileStore {
         val app = context.applicationContext ?: context
         val custom = prefs(app).getString(KEY_CUSTOM_BRAND, null)
         val (effective, source) = resolveHostIdentity(base, custom)
+        val utf8Bytes = effective.host.brand.toByteArray(Charsets.UTF_8).size
+        val displayPart = if (source == SOURCE_USER) " customBrand=${effective.host.brand}" else ""
         Log.i(
             TAG,
-            "CAR_BRAND 初始化解析：source=$source",
+            "CAR_BRAND 初始化声明解析：source=$source utf8Bytes=$utf8Bytes$displayPart（101/认证初始化随 CAR_BRAND 下发）",
         )
         return effective to source
     }
@@ -185,11 +190,14 @@ object BrandProfileStore {
             val bytes = runCatching { file.readBytes() }.getOrNull()
             if (bytes != null && isUsableIcon(bytes)) {
                 val (w, h) = readPngDimensions(bytes)
+                Log.i(TAG, "502 图标解析命中用户自定义：source=$SOURCE_USER dim=${w}x$h bytes=${bytes.size}")
                 return ResolvedIcon(bytes, w, h, SOURCE_USER)
             }
             Log.w(TAG, "用户自定义 502 图标文件损坏或超限，已回退默认图标（source=$SOURCE_DEFAULT）")
         }
-        return loadOrBuildDefaultIcon(app)
+        return loadOrBuildDefaultIcon(app).also {
+            Log.i(TAG, "502 图标解析使用默认兜底：source=${it.source} dim=${it.width}x${it.height} bytes=${it.bytes.size}")
+        }
     }
 
     /** 保存用户自定义品牌文字（同一优先级层 source=user）。 */
@@ -330,11 +338,25 @@ object BrandProfileStore {
     }
 
     private fun renderDefaultIconPng(app: Context): ResolvedIcon {
-        val drawable = ContextCompat.getDrawable(app, R.drawable.ic_launcher)
-            ?: ContextCompat.getDrawable(app, R.drawable.ic_launcher_symbol)
         val dim = DEFAULT_ICON_SIZE
+        val candidates = listOfNotNull(
+            ContextCompat.getDrawable(app, R.drawable.ic_launcher),
+            ContextCompat.getDrawable(app, R.drawable.ic_launcher_symbol),
+        )
+        for (drawable in candidates) {
+            val bytes = renderDrawableToSquarePng(drawable, dim)
+            if (isUsableIcon(bytes)) {
+                return ResolvedIcon(bytes, dim, dim, SOURCE_DEFAULT)
+            }
+            Log.w(TAG, "默认图标候选超出 48KiB 或校验未通过（bytes=${bytes.size}），尝试下一兜底图标")
+        }
+        val fallbackBytes = renderDrawableToSquarePng(null, dim)
+        return ResolvedIcon(fallbackBytes, dim, dim, SOURCE_DEFAULT)
+    }
+
+    private fun renderDrawableToSquarePng(drawable: android.graphics.drawable.Drawable?, dim: Int): ByteArray {
         val bitmap = Bitmap.createBitmap(dim, dim, Bitmap.Config.ARGB_8888)
-        val bytes = try {
+        return try {
             val canvas = Canvas(bitmap)
             if (drawable != null) {
                 drawable.setBounds(0, 0, dim, dim)
@@ -348,7 +370,6 @@ object BrandProfileStore {
         } finally {
             bitmap.recycle()
         }
-        return ResolvedIcon(bytes, dim, dim, SOURCE_DEFAULT)
     }
 
     /** 从 PNG IHDR 块读取宽高（偏移 16..23 字节大端 32 位整数）。 */

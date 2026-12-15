@@ -459,9 +459,17 @@ class ConnectionController(context: Context) {
         val current = Attempt(++attemptCounter, effectiveIdentity, config, grace)
         attempt = current
         inputTarget = current
+        val brandBytes = effectiveIdentity.host.brand.toByteArray(Charsets.UTF_8).size
         Log.i(
             TAG,
-            "第 ${current.id} 次连接：CAR_BRAND source=$brandSource",
+            "第 ${current.id} 次连接：CAR_BRAND 初始化声明 source=$brandSource utf8Bytes=$brandBytes",
+        )
+        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+            502,
+            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+            "初始化声明 CAR_BRAND source=$brandSource (${brandBytes}B)，等待手机下发 502 请求图标",
+            stepRaw = "连接初始化声明 CAR_BRAND (source=$brandSource, ${brandBytes}B)",
+            stepTranslated = "品牌文字已随认证初始化声明，待 502 请求回传 PNG 图标",
         )
         Log.i(
             TAG,
@@ -796,8 +804,17 @@ class ConnectionController(context: Context) {
                 }
             }
             is SessionEvent.BrandIconRequested -> {
-                if (event.format != "PNG") {
-                    Log.w(TAG, "502 未识别请求，未回图 payload=${event.rawPreview}")
+                if (!io.github.dongshull.caro.settings.BrandProfileStore.isSupportedRequestFormat(event.format)) {
+                    Log.w(TAG, "[${current.id}] 502 未识别请求格式 format=${event.format}，未回图 payload=${event.rawPreview}")
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                        502,
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                        "RECV 502 未识别格式 format=${event.format ?: "-"}",
+                        stepRaw = "RECV 502 ${event.rawPreview}",
+                        stepTranslated = "不支持的品牌图标格式 format=${event.format ?: "-"}",
+                        stepSend = "未发送（格式非 PNG）",
+                        stepAck = "跳过",
+                    )
                     return
                 }
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(502)
@@ -826,7 +843,7 @@ class ConnectionController(context: Context) {
                         Log.i(
                             TAG,
                             "[${current.id}] RECV module=1 type=502 rx=${event.rawPreview} plugged=true " +
-                                "source=${resolved.source} bytes=${resolved.bytes.size} dim=$dim sent=$sent",
+                                "source=${resolved.source} pngBytes=${resolved.bytes.size} wireBytes=$wrote dim=$dim sent=$sent",
                         )
                         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                             502,
@@ -835,10 +852,19 @@ class ConnectionController(context: Context) {
                             missingSignal = "无缺失（已按两层优先级回传 PNG 原始字节）",
                             stepRaw = "RECV 502 ${event.rawPreview}",
                             stepTranslated = "品牌图标 PNG source=${resolved.source} ($dim, ${resolved.bytes.size}B)",
-                            stepSend = if (sent) "已发送原始 PNG 字节 (${resolved.bytes.size}B, source=${resolved.source})" else "发送失败（通道未就绪或被拦截）",
+                            stepSend = if (sent) "等待写入原始 PNG 字节 (${resolved.bytes.size}B, source=${resolved.source})" else "发送失败（通道未就绪或被拦截）",
                             stepAck = if (sent) "已回复 PNG 字节（官方无 ACK）" else "未送达",
                         )
-                        outputs
+                        outputs.map { output ->
+                            if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
+                                post {
+                                    if (attempt === current && !current.finished && !current.tearingDown) {
+                                        Log.i(TAG, "[${current.id}] 502 PNG 已写出传输层：source=${resolved.source} dim=$dim pngBytes=${resolved.bytes.size}")
+                                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(502)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
