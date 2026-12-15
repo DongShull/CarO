@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import io.github.dongshull.caro.byd.BydBootRepairController
 import io.github.dongshull.caro.platform.log.BydResults
+import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.log.SessionCredentials
 
 @Composable
@@ -69,4 +70,27 @@ internal fun ConnectionDocuments() {
             runCatching { picker.launch(arrayOf("*/*")) }.onFailure { message = "系统没有可用的文档选择器" }
         })
     }
+}
+
+@Composable
+internal fun BydCarSettings() {
+    val context = LocalContext.current
+    val intent = remember(context) {
+        runCatching {
+            val pm = context.packageManager
+            pm.getLaunchIntentForPackage("com.byd.carsettings")?.takeIf {
+                it.resolveActivity(pm)?.packageName == "com.byd.carsettings"
+            }
+        }.getOrNull().also {
+            Log.i("CarO-BydSettings", "车机设置主入口=${it?.component}，均衡器/声场缺少已核实 action，跳过")
+        }
+    } ?: return
+    ActionButton(text = "打开比亚迪车机设置", kind = ActionKind.NORMAL, onClick = {
+        runCatching { context.startActivity(intent) }
+            .onSuccess { Log.i("CarO-BydSettings", "已请求打开 ${intent.component}") }
+            .onFailure {
+                Log.w("CarO-BydSettings", "打开失败 ${it.javaClass.name}")
+                android.widget.Toast.makeText(context, "无法打开车机设置，请从系统桌面进入", android.widget.Toast.LENGTH_LONG).show()
+            }
+    })
 }
