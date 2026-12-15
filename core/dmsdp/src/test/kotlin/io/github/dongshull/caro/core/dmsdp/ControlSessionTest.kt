@@ -15,6 +15,23 @@ class ControlSessionTest {
 
     private val phone = Phone()
 
+    @Test
+    fun drivingModeUsesNumericControlRecordAndExposesAck() {
+        assertTrue(DmsdpSession(Synthetic.config(), Synthetic.KEY, SequenceRandom()).sendDrivingMode(true).isEmpty())
+        val (session, _) = encryptedSession()
+        for ((parking, mode) in listOf(true to 1, false to 0)) {
+            val frame = session.sendDrivingMode(parking).only<DmsdpAction.Send>().bytes
+            val record = DeviceRecords.parseAll(phone.openControlFrame(frame)).single()
+            assertEquals(1L, record.module)
+            assertEquals(506, record.type)
+            assertEquals("""{"drivingMode":$mode}""", record.data.decodeToString())
+        }
+        val ack = """{"errorCode":100000}""".toByteArray()
+        val event = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 506, ack))
+            .only<DmsdpEvent.UnhandledDeviceData>()
+        assertContentEquals(ack, event.data)
+    }
+
     /** 整段 TCP 保活会话：每个发出的字节都与另一份实现在同一随机数序列下的输出一致。 */
     @Test
     fun wholeTcpSessionMatchesCrossVectors() {

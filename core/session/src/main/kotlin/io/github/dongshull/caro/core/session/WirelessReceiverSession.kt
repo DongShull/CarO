@@ -551,6 +551,12 @@ class WirelessReceiverSession internal constructor(
         return w.sendDayNightMode(night).map { WirelessOutput.Common(it) }
     }
 
+    fun sendDrivingMode(parking: Boolean): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendDrivingMode(parking).map { WirelessOutput.Common(it) }
+    }
+
     /** 向 HiCar 手机发送专用语音唤醒指令，规则同 [ReceiverSession.sendVoiceWakeup]；WiFi 阶段之前返回空列表。 */
     fun sendVoiceWakeup(start: Boolean = true): List<WirelessOutput> {
         if (ended) return emptyList()

@@ -93,9 +93,15 @@ class AdbClient(
      * 抛 [IOException]。只能在 [connect] 返回 [Access.READY] 之后调用。
      */
     fun shell(command: String): String {
+        val out = java.io.ByteArrayOutputStream()
+        streamShell(command) { out.write(it) }
+        return String(out.toByteArray(), Charsets.UTF_8)
+    }
+
+    /** Deliver chunks without retaining a long-lived helper's output. A chunk may split a line. */
+    fun streamShell(command: String, receive: (ByteArray) -> Unit) {
         val local = nextLocalId++
         var remote = 0
-        val out = java.io.ByteArrayOutputStream()
         send(AdbMessage(AdbMessage.OPEN, local, 0, "shell:$command\u0000".toByteArray(Charsets.UTF_8)))
         while (true) {
             val m = read()
@@ -104,12 +110,12 @@ class AdbClient(
                 AdbMessage.OKAY -> if (remote == 0) remote = m.arg0
                 AdbMessage.WRTE -> {
                     if (remote == 0) remote = m.arg0
-                    out.write(m.payload)
+                    receive(m.payload)
                     send(AdbMessage(AdbMessage.OKAY, local, remote))
                 }
                 AdbMessage.CLSE -> {
                     if (remote != 0) send(AdbMessage(AdbMessage.CLSE, local, remote))
-                    return String(out.toByteArray(), Charsets.UTF_8)
+                    return
                 }
                 else -> Unit
             }

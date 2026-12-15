@@ -15,6 +15,7 @@ import io.github.dongshull.caro.audio.MicInput
 import io.github.dongshull.caro.audio.MicPermission
 import io.github.dongshull.caro.audio.shouldIsolateHiCarHfp
 import io.github.dongshull.caro.byd.BydPanoramaMonitor
+import io.github.dongshull.caro.byd.DrivingReporter
 import io.github.dongshull.caro.connection.stack.UsbSocketRunner
 import io.github.dongshull.caro.core.auth.AuthFailure
 import io.github.dongshull.caro.core.common.identity.IdentityAssets
@@ -472,6 +473,7 @@ class ConnectionController(context: Context) {
         val config: ReceiverConfig,
         val permissionGraceMs: Long,
     ) {
+        val driving = DrivingReporter()
         val sink = ForwardingSink()
 
         /** 车机媒体键的去处（[MediaKeys]）：按键在主线程上转进来，投到当前活跃执行器上发给手机；语音唤醒走 HiCar 专用指令。 */
@@ -684,6 +686,9 @@ class ConnectionController(context: Context) {
                 if (current.keyNegotiated && !current.tearingDown) MediaKeys.ready(app, current.keys)
             }
             is SessionEvent.DeviceSessionReady -> {
+                if (!current.tearingDown) current.driving.start(app) { parking ->
+                    current.post { current.session.sendDrivingMode(parking) }
+                }
                 CarHome.onDeviceSessionReady()
                 (app as? io.github.dongshull.caro.CaroApp)?.bydAppYield?.onProjectionAuthenticated("有线 HiCar #${current.id}")
                 val dark = io.github.dongshull.caro.ui.Palette.dark
@@ -692,7 +697,10 @@ class ConnectionController(context: Context) {
                 }
                 Log.i(TAG, "[${current.id}] HiCar 有线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}")
             }
-            is SessionEvent.DeviceData -> io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(event.module, event.type, event.data.size)
+            is SessionEvent.DeviceData -> {
+                if (event.module == 1L && event.type == 506) current.driving.ack(event.data)
+                io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(event.module, event.type, event.data.size)
+            }
             is SessionEvent.MediaMetadataUpdated -> {
                 val appInst = app as? io.github.dongshull.caro.CaroApp
                 appInst?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
@@ -836,6 +844,7 @@ class ConnectionController(context: Context) {
         if (current.tearingDown) return
         val usbRunnerToClose = synchronized(current.usbRunnerLock) {
             current.tearingDown = true
+            current.driving.stop()
             current.usbRunner
         }
         current.inputReady = false

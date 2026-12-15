@@ -26,6 +26,7 @@ import io.github.dongshull.caro.audio.MicInput
 import io.github.dongshull.caro.audio.MicPermission
 import io.github.dongshull.caro.audio.shouldIsolateHiCarHfp
 import io.github.dongshull.caro.byd.BydPanoramaMonitor
+import io.github.dongshull.caro.byd.DrivingReporter
 import io.github.dongshull.caro.connection.BluetoothAddressPolicy
 import io.github.dongshull.caro.connection.BluetoothSource
 import io.github.dongshull.caro.connection.CarHome
@@ -1392,6 +1393,7 @@ class WirelessController(
         /** 是否由「蓝牙触发静默运行」发起的后台静默连接（失败时允许单次冷却后自动重拨）。 */
         val silentBackground: Boolean = false,
     ) {
+        val driving = DrivingReporter()
         /** 投屏开始过。 */
         var projected = false
 
@@ -1639,6 +1641,9 @@ class WirelessController(
                 if (current.keyNegotiated && !current.tearingDown) MediaKeys.ready(app, current.keys)
             }
             is SessionEvent.DeviceSessionReady -> {
+                if (!current.tearingDown) current.driving.start(app) { parking ->
+                    current.runner.submit { current.bridge.sendDrivingMode(parking) }
+                }
                 CarHome.onDeviceSessionReady()
                 caroApp?.bydAppYield?.onProjectionAuthenticated("无线 HiCar #${current.id}")
                 val dark = io.github.dongshull.caro.ui.Palette.dark
@@ -1647,7 +1652,10 @@ class WirelessController(
                 }
                 Log.i(TAG, "[${current.id}] HiCar 无线加密通道就绪，已同步昼夜模式：${if (dark) "夜间" else "日间"}")
             }
-            is SessionEvent.DeviceData -> io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(event.module, event.type, event.data.size)
+            is SessionEvent.DeviceData -> {
+                if (event.module == 1L && event.type == 506) current.driving.ack(event.data)
+                io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(event.module, event.type, event.data.size)
+            }
             is SessionEvent.MediaMetadataUpdated -> {
                 caroApp?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
             }
@@ -1734,6 +1742,7 @@ class WirelessController(
     private fun teardown(current: Attempt) {
         if (current.tearingDown) return
         current.tearingDown = true
+        current.driving.stop()
         current.inputReady = false
         MediaKeys.gone(current.keys)
         // 0. 先停广播并立即解绑并行关闭解码器，避免干等协议收尾才释放解码器拖慢重连首帧。

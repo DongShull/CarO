@@ -326,6 +326,15 @@ class DmsdpSession(
         return out.list
     }
 
+    fun sendDrivingMode(parking: Boolean): List<DmsdpOutput> {
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val mode = if (parking) 1 else 0
+        val payload = """{"drivingMode":$mode}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_DRIVING_MODE, payload, out)
+        return out.list
+    }
+
     /**
      * 向 HiCar 手机发送专用语音唤醒指令（DMSDP 控制通道 module 1 / type 2 `DATA_TYPE_HOT_WORD`，
      * 物理按键触发 `wakeType=buttonPress`、`intent=startVoiceRecognize|stopVoiceRecognize`）。
@@ -744,6 +753,7 @@ class DmsdpSession(
         private const val MODULE_MANAGEMENT = 1L
         private const val TYPE_MANAGEMENT = 17
         private const val TYPE_DAY_NIGHT_MODE = 501
+        private const val TYPE_DRIVING_MODE = 506
         private const val TYPE_MEDIA_METADATA = 507
 
         /** 1～5 位 ASCII 数字、值在 1～65535 之间的端口。 */

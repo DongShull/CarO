@@ -26,13 +26,14 @@ internal object BydDeviceProbe {
         listOf("PANORAMA_COMMON", "BODYWORK_COMMON", "PANORAMA_GET").forEach {
             Log.i(TAG, "BYDAUTO_$it granted=${app.checkSelfPermission("android.permission.BYDAUTO_$it") == android.content.pm.PackageManager.PERMISSION_GRANTED}")
         }
-        listOf("panorama.BYDAutoPanoramaDevice", "bodywork.BYDAutoBodyworkDevice").forEach { name ->
+        listOf("gearbox.BYDAutoGearboxDevice", "panorama.BYDAutoPanoramaDevice", "bodywork.BYDAutoBodyworkDevice").forEach { name ->
             runCatching {
                 val type = Class.forName("android.hardware.bydauto.$name", false, app.classLoader)
                 val methods = type.methods.filter { it.declaringClass != Any::class.java }
                 val listeners = methods.filter { it.name.startsWith("register") && it.name.contains("Listener") }
                 Log.i(TAG, "$name register*Listener 数量=${listeners.size}，只枚举")
                 listeners.forEach { Log.i(TAG, it.toString()) }
+                if (name.startsWith("gearbox.")) methods.filter { it.name.contains("Parking") || it.name.contains("AutoMode") }.forEach { Log.i(TAG, "档位 API $it") }
                 if (name.startsWith("panorama.")) methods.map { it.name }.distinct().chunked(12).forEach {
                     Log.i(TAG, "AVM 方法=$it")
                 }

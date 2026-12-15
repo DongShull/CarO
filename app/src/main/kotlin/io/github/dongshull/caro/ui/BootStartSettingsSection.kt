@@ -37,6 +37,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import io.github.dongshull.caro.BuildConfig
+import io.github.dongshull.caro.byd.DrivingReporter
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.byd.BydBootRepairController
 import io.github.dongshull.caro.connection.UsbAutoConnect
@@ -179,6 +180,21 @@ internal fun BootStartSettingsSection(
             }
         }
         // 比亚迪车机：开机自动打开、自动连接手机都要在「选择禁止后台启动项」里放行，同时提供一键 ADB 后台保活与权限修复，始终可见不折叠。
+        if (BuildConfig.DEBUG) {
+            val reporter by DrivingReporter.active.collectAsState()
+            GroupRow {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val current = reporter
+                    RowHeader("HiCar 506 档位测试", current?.status ?: "请先连接 HiCar", modifier = Modifier.weight(1f))
+                    if (current != null) {
+                        for ((label, mode) in listOf("P" to true, "行车" to false, "自动" to null)) {
+                            Spacer(Modifier.width(8.dp))
+                            ActionButton(label, kind = ActionKind.PRIMARY, onClick = { current.select(mode) })
+                        }
+                    }
+                }
+            }
+        }
         val bydAutostart = remember(context) { BootStart.bydAutostartIntent(context) }
         val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
         if (bydAutostart != null) {
