@@ -22,7 +22,7 @@
     <string name="settings_boot_byd_note">比亚迪车机：在「选择禁止后台启动项」里关掉 CarO 的开关，「开机自动打开」和「自动连接手机」才能用。每次更新 CarO 后都要再关一次。</string>
     <string name="settings_boot_open_byd">选择禁止后台启动项</string>
     <string name="settings_boot_adb_repair_title">比亚迪一键 ADB 授权修复</string>
-    <string name="settings_boot_adb_repair_summary">一键放行后台运行、省电白名单、悬浮窗、热点修改与有线 VPN 免弹窗（HiCar / CarPlay 通用）</string>
+    <string name="settings_boot_adb_repair_summary">一键放行后台运行、省电白名单、悬浮窗与有线 VPN 免弹窗（HiCar / CarPlay 通用）</string>
     <string name="settings_boot_adb_repair_action">一键授权修复</string>
     <string name="settings_boot_adb_repair_running">授权修复中…</string>
     <string name="settings_boot_adb_repair_copy">复制手动命令</string>

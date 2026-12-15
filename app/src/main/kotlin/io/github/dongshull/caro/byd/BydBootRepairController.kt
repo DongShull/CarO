@@ -18,7 +18,7 @@ import java.util.concurrent.Executors
 /**
  * 比亚迪 / 车机通用一键本地网络 ADB 授权修复（复用本应用唯一的 `127.0.0.1:5555` RSA 钥匙，HiCar + CarPlay 通用）：
  * - 借鉴 DiPlay 的 `BydBootStartRepair` + `UsbPermissionSetup` + `VpnPreConsent` + `CarHotspotSetup` 机制；
- * - 一键补齐后台运行白名单（`RUN_ANY_IN_BACKGROUND` / `RUN_IN_BACKGROUND` / `deviceidle whitelist`）及悬浮窗、写系统设置、免弹窗 VPN；
+ * - 一键补齐后台运行白名单（`RUN_ANY_IN_BACKGROUND` / `RUN_IN_BACKGROUND` / `deviceidle whitelist`）及悬浮窗、免弹窗 VPN；
  * - 同时提供方向盘按键无障碍服务的一键 ADB 启用与防卡死重建能力；
  * - 仅在用户主动点击按钮时才允许车机弹 ADB 授权窗，后台恢复绝不打扰用户。
  */
@@ -70,7 +70,6 @@ internal object BydBootRepairController {
             "appops set $packageName RUN_IN_BACKGROUND allow; " +
             "cmd deviceidle whitelist +$packageName; " +
             "appops set $packageName SYSTEM_ALERT_WINDOW allow; " +
-            "appops set $packageName WRITE_SETTINGS allow; " +
             "appops set $packageName ACTIVATE_VPN allow\""
 
     /** 异步执行一键后台保活与系统权限 ADB 修复（允许车机弹一次授权确认框）。 */
@@ -84,13 +83,13 @@ internal object BydBootRepairController {
                 results += applyAppOp(client, pkg, "RUN_IN_BACKGROUND", "允许后台运行")
                 results += applyDozeWhitelist(client, pkg)
                 results += applyAppOp(client, pkg, "SYSTEM_ALERT_WINDOW", "悬浮窗权限")
-                results += applyAppOp(client, pkg, "WRITE_SETTINGS", "修改系统设置（热点）")
                 results += applyAppOp(client, pkg, "ACTIVATE_VPN", "有线 VPN 免弹窗")
                 val okCount = results.count { it.ok }
                 val summary = results.joinToString(" · ") { "${if (it.ok) "✓" else "✗"}${it.label}" }
                 Log.i(TAG, "一键 ADB 授权修复完成（$okCount/${results.size}）：$summary")
                 RepairReport(AdbSwitchResult.DONE, results, summary)
             }
+            BydResults.record(app, "开机修复", "本机 ADB ${report.access} ${report.detail}")
             onComplete(report)
         }
     }
@@ -147,11 +146,17 @@ internal object BydBootRepairController {
         }
     }
 
+    internal fun appOpAllowed(output: String, op: String): Boolean {
+        val modes = Regex("""(?:^|\s)${Regex.escape(op)}:\s*([a-zA-Z_]+)""")
+            .findAll(output).map { it.groupValues[1] }.toList()
+        return modes.isNotEmpty() && modes.all { it == "allow" }
+    }
+
     private fun applyAppOp(client: AdbClient, pkg: String, op: String, label: String): ItemResult {
         val setOut = client.shell("appops set $pkg $op allow; echo EXIT:\$?").trim()
         val getOut = client.shell("appops get $pkg $op").trim()
-        val ok = getOut.contains("allow", ignoreCase = true) ||
-            (setOut.contains("EXIT:0") && !setOut.contains("Unknown operation", ignoreCase = true))
+        val ok = setOut.lines().lastOrNull() == "EXIT:0" && appOpAllowed(getOut, op)
+        Log.i(TAG, "本机 ADB $op set=${setOut.take(120)} get=${getOut.take(180)} 核验=$ok")
         return ItemResult(label, ok, getOut.lineSequence().firstOrNull().orEmpty())
     }
 
@@ -163,6 +168,7 @@ internal object BydBootRepairController {
             (trimmed.startsWith("system,") || trimmed.startsWith("system-excidle,") || trimmed.startsWith("user,")) &&
                 trimmed.contains(",$pkg,")
         }
+        Log.i(TAG, "本机 ADB 省电白名单回读=$ok")
         return ItemResult("省电白名单", ok)
     }
 

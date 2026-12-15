@@ -367,6 +367,7 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
     val context = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var running by remember { mutableStateOf(false) }
+    BydLastResult("开机修复")
     var report by remember { mutableStateOf<BydBootRepairController.RepairReport?>(null) }
     val copiedTip = stringResource(R.string.settings_boot_adb_repair_copied)
     val noA11yPageTip = stringResource(R.string.settings_boot_a11y_manual_tip)
@@ -444,6 +445,7 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
                             cm?.setPrimaryClip(
                                 ClipData.newPlainText("CarO ADB", BydBootRepairController.manualShellCommand(context.packageName)),
                             )
+                            io.github.dongshull.caro.platform.log.Log.i("CarO-BydRepair", "手动电脑 ADB 命令已复制，执行结果未知")
                             Toast.makeText(context, copiedTip, Toast.LENGTH_SHORT).show()
                         },
                     )
