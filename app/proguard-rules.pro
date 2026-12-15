@@ -36,3 +36,7 @@
 -keep class io.github.dongshull.caro.adb.DeviceAdbReadMain {
     public static void main(java.lang.String[]);
 }
+
+-keep class io.github.dongshull.caro.byd.BydPanoramaProbeMain {
+    public static void main(java.lang.String[]);
+}

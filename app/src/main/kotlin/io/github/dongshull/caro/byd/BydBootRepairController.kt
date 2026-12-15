@@ -40,6 +40,13 @@ internal object BydBootRepairController {
                     Log.i(TAG, "bluetoothcall dumpsys actions=${actions.size} DIAL_HANGUP=$matches")
                     matches.forEach { BydBroadcastProbe.register(app, it) }
                 }.onFailure { Log.w(TAG, "挂断清单探测失败 ${it.javaClass.name}") }
+                runCatching {
+                    val apk = app.applicationInfo.sourceDir
+                    require(apk.none { it == '\'' })
+                    val output = client.shell("CLASSPATH='$apk' app_process /system/bin ${BydPanoramaProbeMain::class.java.name}")
+                    val answer = output.lineSequence().firstOrNull { it.startsWith("AVM ") }
+                    Log.i(TAG, "shell 全景只读探针 ${answer ?: "无有效返回"}")
+                }.onFailure { Log.w(TAG, "shell 全景探测失败 ${it.javaClass.name}") }
                 RepairReport(AdbSwitchResult.READY)
             }.access
             if (access != AdbSwitchResult.READY) Log.i(TAG, "跳过挂断清单探测 ADB=$access")
