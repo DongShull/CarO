@@ -42,6 +42,8 @@
     <string name="settings_diag_archive_synced">最新运行日志已同步落盘，可直接打开文件管理查看</string>
     <string name="settings_diag_info">信息</string>
     <string name="settings_diag_report">一键上报</string>
+    <string name="settings_diag_report_unconfigured">上报未配置</string>
+    <string name="settings_diag_report_unconfigured_hint">一键上报未启用：当前安装包未注入诊断上报凭据（仅 CI 构建自动配置）</string>
     <string name="settings_diag_report_sending">正在上报…</string>
     <string name="settings_diag_report_success">诊断上报成功</string>
     <string name="settings_diag_report_failed">诊断上报未完成</string>

@@ -95,8 +95,10 @@ val enabledExtensions: List<String> = (
     ?.distinct()
     .orEmpty()
 
-val diagnosticsRelay = providers.gradleProperty("caro.reportRelay").orElse("").get()
-val diagnosticsEnabled = diagnosticsRelay.startsWith("https://")
+val diagnosticsToken = providers.environmentVariable("CARO_REPORT_TOKEN").orElse("").get().trim()
+val diagnosticsOwner = providers.gradleProperty("caro.reportOwner").orElse("Car_O").get()
+val diagnosticsRepo = providers.gradleProperty("caro.reportRepo").orElse("caro-diagnostics").get()
+val diagnosticsEnabled = providers.gradleProperty("caro.reportEnabled").orElse("true").get().toBoolean()
 
 val buildFeaturesSummary: String = listOf(
     "应用内更新=${if (includeUpdater) "开" else "关(纯离线)"}",
@@ -161,7 +163,9 @@ android {
         versionCode = overrideVersionCode ?: 300
         versionName = overrideVersionName ?: "0.3.0"
         buildConfigField("boolean", "REPORT_ENABLED", diagnosticsEnabled.toString())
-        buildConfigField("String", "REPORT_RELAY", "\"${escapeBuildConfigString(diagnosticsRelay)}\"")
+        buildConfigField("String", "REPORT_TOKEN", "\"${escapeBuildConfigString(if (diagnosticsEnabled) diagnosticsToken else "")}\"")
+        buildConfigField("String", "REPORT_OWNER", "\"${escapeBuildConfigString(diagnosticsOwner)}\"")
+        buildConfigField("String", "REPORT_REPO", "\"${escapeBuildConfigString(diagnosticsRepo)}\"")
         buildConfigField("boolean", "INCLUDE_UPDATER", includeUpdater.toString())
         buildConfigField("boolean", "BETA_COEXIST", betaCoexist.toString())
         buildConfigField("String", "UPDATE_REPO", "\"${escapeBuildConfigString(updateRepo)}\"")

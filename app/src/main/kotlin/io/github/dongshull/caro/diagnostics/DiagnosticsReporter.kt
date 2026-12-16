@@ -25,7 +25,7 @@ internal object DiagnosticsReporter {
     data class Result(val message: String, val success: Boolean = false, val localCopy: String? = null)
 
     private val sending = AtomicBoolean()
-    val enabled: Boolean get() = BuildConfig.REPORT_ENABLED
+    val enabled: Boolean get() = BuildConfig.REPORT_ENABLED && BuildConfig.REPORT_TOKEN.isNotBlank()
 
     /** 仅对临时服务端错误（5xx）和请求超时（408）重试；鉴权/限流/过大等 4xx 立即停止不重试。 */
     internal fun isRetryableStatus(httpCode: Int): Boolean = httpCode == 408 || httpCode in 500..599
@@ -60,12 +60,13 @@ internal object DiagnosticsReporter {
             val local = DiagnosticsExport.saveReportedLog(app, name, segment.content)
             if (local is DiagnosticsExport.Result.Failed) return Result("保存上报副本失败：${local.reason}")
             localCopy = (local as? DiagnosticsExport.Result.Saved)?.location
+            val copyLabel = if (redact) "脱敏日志副本" else "原始日志副本"
             val payload = JSONObject()
-                .put("path", "logs/$day/$name")
+                .put("access_token", BuildConfig.REPORT_TOKEN)
                 .put("content", Base64.encodeToString(segment.content, Base64.NO_WRAP))
                 .put("message", if (redact) DiagnosticsLogPipeline.redactSensitive(summary) else summary)
                 .toString().toByteArray(Charsets.UTF_8)
-            val url = URL(BuildConfig.REPORT_RELAY)
+            val url = URL("https://gitee.com/api/v5/repos/${BuildConfig.REPORT_OWNER}/${BuildConfig.REPORT_REPO}/contents/logs/$day/$name")
 
             while (true) {
                 try {
@@ -77,7 +78,6 @@ internal object DiagnosticsReporter {
                             "诊断日志上报成功（HTTP 201，${segment.content.size} 字节" +
                                 (if (cleared > 0) "，历史重试计数 $cleared 已清零" else "") + "）",
                         )
-                        val copyLabel = if (redact) "脱敏日志副本" else "原始日志副本"
                         return Result("上报成功，已保存同一份$copyLabel", success = true, localCopy = localCopy)
                     }
                     val retryable = isRetryableStatus(code)
@@ -86,7 +86,7 @@ internal object DiagnosticsReporter {
                         is RetryCounter.Decision.Retry -> {
                             Log.w(TAG, decision.describe())
                             if (!sleepQuietly(decision.delayMillis)) {
-                                return Result("上报被中断，已保留脱敏日志副本", localCopy = localCopy)
+                                return Result("上报被中断，已保留$copyLabel", localCopy = localCopy)
                             }
                             continue
                         }
@@ -108,7 +108,7 @@ internal object DiagnosticsReporter {
                         is RetryCounter.Decision.Retry -> {
                             Log.w(TAG, decision.describe())
                             if (!sleepQuietly(decision.delayMillis)) {
-                                return Result("上报被中断，已保留脱敏日志副本", localCopy = localCopy)
+                                return Result("上报被中断，已保留$copyLabel", localCopy = localCopy)
                             }
                             continue
                         }

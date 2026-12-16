@@ -254,12 +254,23 @@ private fun UnifiedLogCard() {
         )
     }
 
+    val reportEnabled = DiagnosticsReporter.enabled
     val actionControls: @Composable () -> Unit = {
         ActionButton(
-            text = stringResource(if (reporting) R.string.settings_diag_report_sending else R.string.settings_diag_report),
-            kind = ActionKind.PRIMARY,
-            enabled = !reporting,
+            text = stringResource(
+                when {
+                    !reportEnabled -> R.string.settings_diag_report_unconfigured
+                    reporting -> R.string.settings_diag_report_sending
+                    else -> R.string.settings_diag_report
+                },
+            ),
+            kind = if (reportEnabled) ActionKind.PRIMARY else ActionKind.NORMAL,
+            enabled = reportEnabled && !reporting,
             onClick = {
+                Log.i(
+                    "CarO-App",
+                    "[点击] 诊断页一键上报（redactLogs=$redactLogs, reportEnabled=$reportEnabled）",
+                )
                 reporting = true
                 scope.launch {
                     try {
@@ -304,6 +315,9 @@ private fun UnifiedLogCard() {
                                 archive.directoryLabel,
                                 archive.currentFileName.ifEmpty { "CarO_运行日志.txt" },
                             ))
+                            if (!reportEnabled) {
+                                RowDescription(stringResource(R.string.settings_diag_report_unconfigured_hint))
+                            }
                             if (archive.anomalyCount > 0) {
                                 StatusBadge(
                                     stringResource(R.string.settings_diag_archive_badge_anomaly, archive.anomalyCount),
