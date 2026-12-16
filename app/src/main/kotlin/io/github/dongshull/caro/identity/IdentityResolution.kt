@@ -22,14 +22,14 @@ sealed class StoredText {
 }
 
 object IdentityResolution {
-    /** 安装包里那份（仅 debug 注入的 `caro-identity.json`）：能用、没有、或者不能用。 */
+    /** 安装包里那份（构建时注入的 `caro-identity.json`）：能用、没有、或者不能用。 */
     fun resolve(bundled: StoredText): IdentityLoader.Result = when (bundled) {
         is StoredText.Present -> parse(bundled.text)
         is StoredText.Unreadable -> IdentityLoader.Result.Invalid(bundled.reason)
         StoredText.Absent -> IdentityLoader.Result.Missing
     }
 
-    /** 仅允许内置读取时（Debug 测试包）才调用 [read]；正式版直接返回缺失。 */
+    /** 仅允许内置读取时才调用 [read]；禁用时直接返回缺失。 */
     fun resolveBundled(allowBundled: Boolean, read: () -> StoredText): IdentityLoader.Result =
         if (allowBundled) resolve(read()) else IdentityLoader.Result.Missing
 
@@ -54,8 +54,8 @@ internal class IdentitySession(
     @Synchronized
     fun load(read: () -> StoredText): IdentityLoader.Result {
         cached?.let { return it }
-        val result = IdentityResolution.resolveBundled(debug, read)
-        report(if (debug) "debug 内置测试身份" else "缺失（正式版仅支持外部文件）", result)
+        val result = IdentityResolution.resolve(read())
+        report(if (debug) "debug 内置测试身份" else "安装包内置身份", result)
         cached = result
         return result
     }

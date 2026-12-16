@@ -28,6 +28,25 @@ val signingProperties: Properties? = (
     ?.takeIf { it.isNotBlank() }
     ?.let { path -> Properties().apply { file(path).inputStream().use { load(it) } } }
 
+// 连接参数（caro-identity.json，格式见 docs/identity.example.json）：不进仓库，构建时从外部目录提取单文件注入。
+// 环境变量 CARO_IDENTITY_DIR（CI 从 OPENHC_IDENTITY_JSON secret 写入临时目录）优先，其次 local.properties 的 caro.identity.dir；
+// 都没有时 release 不打包连接参数，装上车机后首页提示缺失或可从设置选择外部文件。
+val identityFileName = "caro-identity.json"
+val externalIdentityFile: File? = (
+    providers.environmentVariable("CARO_IDENTITY_DIR").orNull
+        ?: localProperties.getProperty("caro.identity.dir")
+    )
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?.let { file(it) }
+    ?.let { dir ->
+        val names = dir.listFiles()?.map { it.name }?.sorted()
+        require(names == listOf(identityFileName)) {
+            "连接参数目录 $dir 里必须只有 $identityFileName（实际：$names），防止把别的私有文件打进安装包"
+        }
+        dir.resolve(identityFileName)
+    }
+
 val overrideVersionName: String? = providers.gradleProperty("caro.versionName").orNull?.takeIf { it.isNotBlank() }
 val overrideVersionCode: Int? = providers.gradleProperty("caro.versionCode").orNull?.toIntOrNull()
 
@@ -110,8 +129,8 @@ val buildFeaturesSummary: String = listOf(
 fun escapeBuildConfigString(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "").replace("\n", "")
 
-// A single file, never the containing credentials directory. Only debug variants register this task.
-abstract class StageDebugIdentity : DefaultTask() {
+// A single file, never the containing credentials directory.
+abstract class StageIdentityAsset : DefaultTask() {
     @get:InputFile
     abstract val identityFile: RegularFileProperty
 
@@ -121,7 +140,7 @@ abstract class StageDebugIdentity : DefaultTask() {
     @TaskAction
     fun stage() {
         val source = identityFile.get().asFile
-        check(source.length() in 1L..65536L) { "Debug 测试身份为空或超过 64 KiB" }
+        check(source.length() in 1L..65536L) { "连接参数 caro-identity.json 为空或超过 64 KiB" }
         val output = assetsDir.get().asFile
         output.mkdirs()
         source.copyTo(output.resolve("caro-identity.json"), overwrite = true)
@@ -251,15 +270,42 @@ android {
 }
 
 androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        externalIdentityFile?.let { sourceFile ->
+            val stageIdentity = tasks.register<StageIdentityAsset>(
+                "stage${variant.name.replaceFirstChar { it.uppercase() }}Identity",
+            ) {
+                identityFile.set(sourceFile)
+            }
+            checkNotNull(variant.sources.assets).addGeneratedSourceDirectory(
+                stageIdentity,
+                StageIdentityAsset::assetsDir,
+            )
+        }
+    }
     onVariants(selector().withBuildType("debug")) { variant ->
-        val identityPath = providers.gradleProperty("caro.debugIdentityFile")
-            .orElse("/home/ds/.config/caro-test-identity/caro-identity.json")
-        val source = rootProject.layout.projectDirectory.file(identityPath.get())
-        val stageIdentity = tasks.register<StageDebugIdentity>("stageDebugIdentity") {
-            identityFile.set(source)
+        val explicitDebugIdentity = providers.gradleProperty("caro.debugIdentityFile")
+            .orNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val stageIdentity = tasks.register<StageIdentityAsset>(
+            "stage${variant.name.replaceFirstChar { it.uppercase() }}Identity",
+        ) {
+            if (explicitDebugIdentity != null) {
+                identityFile.set(rootProject.layout.projectDirectory.file(explicitDebugIdentity))
+            } else if (externalIdentityFile != null) {
+                identityFile.set(externalIdentityFile)
+            } else {
+                identityFile.set(
+                    rootProject.layout.projectDirectory.file("/home/ds/.config/caro-test-identity/caro-identity.json"),
+                )
+            }
         }
         // Missing input fails the build instead of silently shipping an unusable APK.
-        checkNotNull(variant.sources.assets).addGeneratedSourceDirectory(stageIdentity, StageDebugIdentity::assetsDir)
+        checkNotNull(variant.sources.assets).addGeneratedSourceDirectory(
+            stageIdentity,
+            StageIdentityAsset::assetsDir,
+        )
         variant.outputs.forEach { output ->
             output.versionCode.set(overrideVersionCode ?: 351)
             output.versionName.set(overrideVersionName ?: "0.3.51-debug")

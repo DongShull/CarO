@@ -8,6 +8,8 @@ import io.github.dongshull.caro.identity.IdentitySession
 import io.github.dongshull.caro.identity.IdentityTooLargeException
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.identity.StoredText
+import java.io.FileNotFoundException
+import java.io.IOException
 
 object IdentityLoader {
 
@@ -22,12 +24,27 @@ object IdentityLoader {
 
     private val session = IdentitySession(BuildConfig.DEBUG) { Log.i("CarO-Identity", it) }
 
-    fun load(context: Context): Result = session.load { DebugBundledIdentity.read(context) }
+    fun load(context: Context): Result = session.load { readBundled(context) }
+
+    private fun readBundled(context: Context): StoredText {
+        val app = context.applicationContext ?: context
+        return try {
+            app.assets.open(IdentityAssets.ASSET_FILE_NAME).use {
+                StoredText.Present(IdentityJson.decodeUtf8(IdentityJson.readLimited(it)))
+            }
+        } catch (_: FileNotFoundException) {
+            StoredText.Absent
+        } catch (_: IdentityTooLargeException) {
+            StoredText.Unreadable("文件过大")
+        } catch (_: IOException) {
+            StoredText.Unreadable("读取失败")
+        }
+    }
 
     fun select(read: () -> ByteArray) {
         val file = try {
             StoredText.Present(IdentityJson.decodeUtf8(read()))
-        } catch (_: java.io.FileNotFoundException) {
+        } catch (_: FileNotFoundException) {
             StoredText.Absent
         } catch (_: IdentityTooLargeException) {
             StoredText.Unreadable("文件过大")

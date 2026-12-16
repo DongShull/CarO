@@ -88,15 +88,36 @@ class IdentityResolutionTest {
     }
 
     @Test
-    fun missingStillUsesHomeWarningAndReleaseNeverReadsTestAsset() {
+    fun releaseLoadsBundledIdentityAndAllowsExternalOverride() {
+        val logs = mutableListOf<String>()
+        val session = IdentitySession(debug = false) { logs += it }
+        val initial = assertIs<IdentityLoader.Result.Loaded>(session.load { bundled })
+        assertEquals("222222", initial.assets.host.modelId)
+        assertEquals(false, session.select(broken))
+        assertSame(initial, session.load { error("must use cached bundle") })
+        assertEquals(true, session.select(StoredText.Present(IdentityFixtures.json())))
+        val selected = assertIs<IdentityLoader.Result.Loaded>(session.load { error("must not reload bundled asset") })
+        assertEquals(false, initial === selected)
+        assertEquals(listOf(
+            "HiCar 身份来源=安装包内置身份 加载成功",
+            "HiCar 身份来源=外部文件 加载失败，解析失败",
+            "HiCar 身份来源=外部文件 加载成功",
+        ), logs)
+    }
+
+    @Test
+    fun missingBundledAssetStillAllowsExternalSelectionInBothVariants() {
         for (debug in listOf(true, false)) {
-            val session = IdentitySession(debug) {}
-            assertSame(IdentityLoader.Result.Missing, session.load {
-                check(debug)
-                StoredText.Absent
-            })
+            val logs = mutableListOf<String>()
+            val session = IdentitySession(debug) { logs += it }
+            assertSame(IdentityLoader.Result.Missing, session.load { StoredText.Absent })
             assertEquals(true, session.select(bundled))
             assertIs<IdentityLoader.Result.Loaded>(session.load { error("must use selection") })
+            val expectedSource = if (debug) "debug 内置测试身份" else "安装包内置身份"
+            assertEquals(listOf(
+                "HiCar 身份来源=$expectedSource 加载失败，缺文件",
+                "HiCar 身份来源=外部文件 加载成功",
+            ), logs)
         }
     }
 
