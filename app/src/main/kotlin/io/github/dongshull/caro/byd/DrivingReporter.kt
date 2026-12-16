@@ -60,7 +60,7 @@ internal class DrivingReporter {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var stopped = false
     @Volatile private var lastInProcessPermissionDenied = false
-    private var send: ((Int) -> Unit)? = null
+    private var send: ((Int, Boolean) -> Unit)? = null
     private var reading: ParkingReading? = null
     private var manual: Int? = null
     private var last: Int? = null
@@ -78,7 +78,24 @@ internal class DrivingReporter {
                     update(force = true)
                 } else {
                     main.removeCallbacks(retry)
-                    Log.i(TAG, "[插拔开关] 506 插头已拔出，停止发送与重发（拿到车机档位也不传手机）")
+                    if (lastTransmitted == ParkingReading.DRIVING) {
+                        val sender = send
+                        if (sender != null) {
+                            Log.i(TAG, "[插拔开关] 506 在行车态拔出，先发 drivingMode=-1 通知手机停止行驶状态限制再切断通道")
+                            lastTransmitted = ParkingReading.UNSUPPORTED
+                            lastAcked = null
+                            sender.invoke(ParkingReading.UNSUPPORTED, true)
+                            HiCarCapabilityRegistry.update(
+                                type = 506,
+                                state = HiCarCapabilityRegistry.Availability.AVAILABLE,
+                                evidence = "506 在行车态拔出：已先发 drivingMode=-1 释放限制并切断后续上报",
+                                stepSend = "已先发 {\"drivingMode\":-1} 释放，后续已阻断",
+                                stepAck = "已释放并断开",
+                            )
+                        }
+                    } else {
+                        Log.i(TAG, "[插拔开关] 506 插头已拔出，停止发送与重发（拿到车机档位也不传手机）")
+                    }
                 }
             }
         }
@@ -86,7 +103,7 @@ internal class DrivingReporter {
     var status by mutableStateOf("自动 · 等待档位")
         private set
 
-    fun start(app: Context, sender: (Int) -> Unit) {
+    fun start(app: Context, sender: (drivingMode: Int, allowWhenUnplugged: Boolean) -> Unit) {
         if (stopped || send != null) return
         send = sender
         HiCarCapabilityRegistry.addPlugListener(plugListener)
@@ -443,7 +460,7 @@ internal class DrivingReporter {
             stepSend = "已发送 {\"drivingMode\":$mode} (retry=$retries)",
             stepAck = "等待手机 ACK...",
         )
-        sender.invoke(mode)
+        sender.invoke(mode, false)
         main.postDelayed(retry, RETRY_INTERVAL_MS)
     }
 
@@ -467,6 +484,11 @@ internal class DrivingReporter {
                 stepAck = "ACK 成功 errorCode=100000 ($raw)",
             )
         } else if (code != null && code != 100000) {
+            if (lastAcked != null && lastAcked == last) {
+                // 鸿蒙 5 / HiCar 15.2 实测同一 506 报文会回两条 ACK（第 1 条 100000，第 2 条尾包 100001）；已成功确认时不再覆盖为异常。
+                Log.i(TAG, "ACK 忽略已确认后的尾包 errorCode=$code payload=$raw (drivingMode=$last 已获 100000 确认)")
+                return
+            }
             Log.w(TAG, "ACK 非成功 errorCode=$code payload=$raw (last=$last, lastAcked=$lastAcked, $status)")
             HiCarCapabilityRegistry.update(
                 type = 506,

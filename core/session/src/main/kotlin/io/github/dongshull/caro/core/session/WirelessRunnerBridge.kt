@@ -95,7 +95,8 @@ class WirelessRunnerBridge(
     /** 把车机昼夜模式同步给 HiCar 手机，见 [WirelessReceiverSession.sendDayNightMode]；在协议线程上调用。 */
     fun sendDayNightMode(night: Boolean): List<SessionOutput> = route(session.sendDayNightMode(night))
 
-    fun sendDrivingMode(drivingMode: Int): List<SessionOutput> = route(session.sendDrivingMode(drivingMode))
+    fun sendDrivingMode(drivingMode: Int, allowWhenUnplugged: Boolean = false): List<SessionOutput> =
+        route(session.sendDrivingMode(drivingMode, allowWhenUnplugged))
 
     fun sendBrandIconPng(pngBytes: ByteArray): List<SessionOutput> = route(session.sendBrandIconPng(pngBytes))
 
@@ -113,12 +114,14 @@ class WirelessRunnerBridge(
         gry: Triple<Double, Double, Double>? = null,
     ): List<SessionOutput> = route(session.sendSensorData(timestampMs, speedKmh, illuminationLx, acc, gry))
 
-    fun sendCodecBlocking(blocking: Boolean): List<SessionOutput> = route(session.sendCodecBlocking(blocking))
+    fun sendCodecBlocking(blocking: Boolean, allowWhenUnplugged: Boolean = false): List<SessionOutput> =
+        route(session.sendCodecBlocking(blocking, allowWhenUnplugged))
 
     fun sendMetaDataAbilityRequest(
         requestCaller: String,
         abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
-    ): List<SessionOutput> = route(session.sendMetaDataAbilityRequest(requestCaller, abilityMask))
+        allowWhenUnplugged: Boolean = false,
+    ): List<SessionOutput> = route(session.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged))
 
     /** 向 HiCar 手机发送专用语音唤醒指令，见 [WirelessReceiverSession.sendVoiceWakeup]；在协议线程上调用。 */
     fun sendVoiceWakeup(start: Boolean = true): List<SessionOutput> = route(session.sendVoiceWakeup(start))

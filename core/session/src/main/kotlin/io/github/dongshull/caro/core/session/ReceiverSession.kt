@@ -492,10 +492,10 @@ class ReceiverSession internal constructor(
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendDayNightMode(night) }, out) }
     }
 
-    fun sendDrivingMode(drivingMode: Int): List<SessionOutput> {
+    fun sendDrivingMode(drivingMode: Int, allowWhenUnplugged: Boolean = false): List<SessionOutput> {
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()
-        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendDrivingMode(drivingMode) }, out) }
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendDrivingMode(drivingMode, allowWhenUnplugged) }, out) }
     }
 
     fun sendBrandIconPng(pngBytes: ByteArray): List<SessionOutput> {
@@ -536,19 +536,22 @@ class ReceiverSession internal constructor(
         }
     }
 
-    fun sendCodecBlocking(blocking: Boolean): List<SessionOutput> {
+    fun sendCodecBlocking(blocking: Boolean, allowWhenUnplugged: Boolean = false): List<SessionOutput> {
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()
-        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendCodecBlocking(blocking) }, out) }
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendCodecBlocking(blocking, allowWhenUnplugged) }, out) }
     }
 
     fun sendMetaDataAbilityRequest(
         requestCaller: String,
         abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
+        allowWhenUnplugged: Boolean = false,
     ): List<SessionOutput> {
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()
-        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendMetaDataAbilityRequest(requestCaller, abilityMask) }, out) }
+        return session { out ->
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged) }, out)
+        }
     }
 
     /** 向 HiCar 手机发送专用语音唤醒指令（module 1 / type 2 DATA_TYPE_HOT_WORD）；未加密或会话已结束时返回空列表。 */

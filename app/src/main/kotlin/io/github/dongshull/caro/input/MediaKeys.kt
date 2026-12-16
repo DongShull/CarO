@@ -396,6 +396,25 @@ object MediaKeys {
         val device = deviceName(event)
         if (starGesture(event, device)) return true
         val resolved = forwarder.resolveTargetKeyCode(event.keyCode, event.scanCode, device)
+        val isVoiceKey = resolved in MediaKeyForwarder.VOICE_KEY_CODES || event.keyCode in MediaKeyForwarder.BYD_VOICE_KEY_CODES
+        if (isVoiceKey && target?.wakeVoice != null && !io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(2)) {
+            if (down && event.repeatCount == 0) {
+                Log.i(
+                    TAG,
+                    "BLOCKED(插头已拔出) Type 2 已断开，方向盘语音键不拦截直接放行原车小迪(raw=${event.keyCode} src=${source.label} t=${event.eventTime})",
+                )
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                    2,
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    "插头已拔出：语音键已放行原车小迪",
+                    stepRaw = "方向盘语音键(raw=${event.keyCode} src=${source.label})",
+                    stepTranslated = "Type 2 熔断断开，不吞键",
+                    stepSend = "已阻断（插头已拔出，未发给手机）",
+                    stepAck = "未发送（已放行原车语音）",
+                )
+            }
+            return false
+        }
         val result = forwarder.onKey(
             rawKeyCode = event.keyCode,
             scanCode = event.scanCode,
@@ -404,7 +423,6 @@ object MediaKeys {
             repeatCount = event.repeatCount,
             eventTime = event.eventTime,
         )
-        val isVoiceKey = resolved in MediaKeyForwarder.VOICE_KEY_CODES || event.keyCode in MediaKeyForwarder.BYD_VOICE_KEY_CODES
         if (event.repeatCount == 0 && (isVoiceKey || result.handled || result.deferredVoiceTrigger || isMappedOrKnown(event.keyCode, event.scanCode, device) || event.keyCode >= 200)) {
             val plug2 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(2)
             Log.i(

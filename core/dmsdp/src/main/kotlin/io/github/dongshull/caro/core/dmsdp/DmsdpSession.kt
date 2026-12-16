@@ -331,32 +331,38 @@ class DmsdpSession(
     }
 
     /**
-     * 向 HiCar 手机上报车机行驶状态（控制通道 module 1，type 506，`{"drivingMode":-1|0|1}`）：
-     * -1 = 不支持，0 = 行车，1 = 停车（P 档）。控制连接尚未加密或会话已结束时返回空列表。
-     */
-    /**
-     * 兼容探针，以下字段和位定义未经官方示例或实车确认。向 HiCar 手机发送 514 元数据能力请求（控制通道 module 1，type 514，`{"RequestAAData":<bitmask>,"RequestCaller":"<fullModel>"}`）。
-     * 位定义：Bit1(1)=MEDIA, Bit2(2)=CALL, Bit3(4)=NAVIGATION, Bit4(8)=CALENDAR, Bit5(16)=WEATHER, Bit6(32)=INTELLIGENT。
+     * 向 HiCar 手机发送 514 元数据能力请求（控制通道 module 1，type 514，`{"RequestAAData":<bitmask>,"RequestCaller":"<fullModel>"}`）。
+     * 位定义：Bit1(1)=MEDIA, Bit2(2)=CALL, Bit3(4)=NAVIGATION, Bit4(8)=CALENDAR, Bit5(16)=WEATHER, Bit6(32)=INTELLIGENT；0 表示关闭全部元数据请求。
+     * [allowWhenUnplugged] 仅允许在 [abilityMask] == 0 时生效，用于 514 熔断拔出前通知手机停止推送。
      */
     fun sendMetaDataAbilityRequest(
         requestCaller: String,
         abilityMask: Int = META_ABILITY_DEFAULT_MASK,
+        allowWhenUnplugged: Boolean = false,
     ): List<DmsdpOutput> {
         require(requestCaller.isNotBlank()) { "RequestCaller 不能为空" }
+        require(abilityMask >= 0) { "RequestAAData 掩码不能为负: $abilityMask" }
+        if (allowWhenUnplugged) require(abilityMask == 0) { "514 拔出放行仅允许发送 RequestAAData=0" }
         if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
         val escaped = requestCaller.replace("\\", "\\\\").replace("\"", "\\\"")
         val payload = """{"RequestAAData":$abilityMask,"RequestCaller":"$escaped"}""".toByteArray(Charsets.UTF_8)
         val out = Outputs()
-        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_META_DATA_ABILITY, payload, out)
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_META_DATA_ABILITY, payload, out, allowWhenUnplugged = allowWhenUnplugged)
         return out.list
     }
 
-    fun sendDrivingMode(drivingMode: Int): List<DmsdpOutput> {
+    /**
+     * 向 HiCar 手机上报车机行驶状态（控制通道 module 1，type 506，`{"drivingMode":-1|0|1}`）：
+     * -1 = 不支持，0 = 行车，1 = 停车（P 档）。
+     * [allowWhenUnplugged] 仅允许在 [drivingMode] == -1 时生效，用于 506 行车中途拔出时先发 -1 解除限制。
+     */
+    fun sendDrivingMode(drivingMode: Int, allowWhenUnplugged: Boolean = false): List<DmsdpOutput> {
         require(drivingMode in -1..1) { "drivingMode 必须为 -1/0/1: $drivingMode" }
+        if (allowWhenUnplugged) require(drivingMode == -1) { "506 拔出放行仅允许发送 drivingMode=-1" }
         if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
         val payload = """{"drivingMode":$drivingMode}""".toByteArray(Charsets.UTF_8)
         val out = Outputs()
-        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_DRIVING_MODE, payload, out)
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_DRIVING_MODE, payload, out, allowWhenUnplugged = allowWhenUnplugged)
         return out.list
     }
 
@@ -429,14 +435,21 @@ class DmsdpSession(
         return out.list
     }
 
-    /** 535 CODEC_ABILITY：仅在插头连通且手机已声明 isSupport=true 后，上报车机视频解码阻塞状态请求动态调帧。 */
-    fun sendCodecBlocking(blocking: Boolean): List<DmsdpOutput> {
-        if (failed || closed || controlState != ControlState.ENCRYPTED || !codecAbilitySupported || !config.isDataTypePlugged(TYPE_CODEC_ABILITY)) {
+    /**
+     * 535 CODEC_ABILITY：仅在插头连通且手机已声明 isSupport=true 后，上报车机视频解码阻塞状态请求动态调帧。
+     * [allowWhenUnplugged] 仅允许在 [blocking] == false 时生效，用于 535 拔出前解除已上报的降帧阻塞态。
+     */
+    fun sendCodecBlocking(blocking: Boolean, allowWhenUnplugged: Boolean = false): List<DmsdpOutput> {
+        if (allowWhenUnplugged) require(!blocking) { "535 拔出放行仅允许发送 isBlocking=false" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED || !codecAbilitySupported) {
+            return emptyList()
+        }
+        if (!allowWhenUnplugged && !config.isDataTypePlugged(TYPE_CODEC_ABILITY)) {
             return emptyList()
         }
         val payload = """{"isBlocking":$blocking}""".toByteArray(Charsets.UTF_8)
         val out = Outputs()
-        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_CODEC_ABILITY, payload, out)
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_CODEC_ABILITY, payload, out, allowWhenUnplugged = allowWhenUnplugged)
         return out.list
     }
 
@@ -716,7 +729,7 @@ class DmsdpSession(
                     out.event(parseMetaDataAbility(record.data))
                 } else {
                     val raw = record.data.decodeToString()
-                    config.traceHiCar("514 RX(插头断开) 未核实字段 bytes=${record.data.size} payload=$raw")
+                    config.traceHiCar("514 RX(插头断开) bytes=${record.data.size} payload=$raw")
                     out.event(DmsdpEvent.MetaDataAbilityReceived(emptyMap(), raw))
                 }
             }
@@ -769,10 +782,12 @@ class DmsdpSession(
                 )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MESSAGE_META_DATA -> {
+                val event = parseMessageMetaData(record.data)
                 if (config.isDataTypePlugged(TYPE_MESSAGE_META_DATA)) {
-                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MESSAGE_META_DATA, MESSAGE_DATA_RESP_OK, out)
+                    val reply = buildMessageDataResp(event.id, event.msgType)
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MESSAGE_META_DATA, reply, out)
                 }
-                out.event(parseMessageMetaData(record.data))
+                out.event(event)
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_FOREGROUND_APP -> {
                 if (config.isDataTypePlugged(TYPE_FOREGROUND_APP)) {
@@ -782,7 +797,8 @@ class DmsdpSession(
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CODEC_ABILITY -> {
                 val event = parseCodecAbility(record.data)
-                if (config.isDataTypePlugged(TYPE_CODEC_ABILITY) && event.isSupport != null) {
+                // 缓存手机宣告的动态调帧能力，重插 535 时可立即生效；实际发送仍受 isDataTypePlugged(535) 门控。
+                if (event.isSupport != null) {
                     codecAbilitySupported = event.isSupport
                 }
                 out.event(event)
@@ -902,8 +918,14 @@ class DmsdpSession(
         if (controlState == ControlState.ENCRYPTED) sendText(text, out)
     }
 
-    private fun sendRecord(module: Long, type: Int, data: ByteArray, out: Outputs) {
-        if (module == PhoneStateMessages.MODULE_CONTROL && !config.isDataTypePlugged(type)) {
+    private fun sendRecord(
+        module: Long,
+        type: Int,
+        data: ByteArray,
+        out: Outputs,
+        allowWhenUnplugged: Boolean = false,
+    ) {
+        if (module == PhoneStateMessages.MODULE_CONTROL && !allowWhenUnplugged && !config.isDataTypePlugged(type)) {
             config.traceHiCar("BLOCKED module=1 type=$type bytes=${data.size}")
             return
         }
@@ -912,10 +934,11 @@ class DmsdpSession(
         if (module == PhoneStateMessages.MODULE_CONTROL) {
             val payload = when (type) {
                 TYPE_BRAND_ICON_DATA -> "PNG"
-                TYPE_META_DATA_ABILITY -> "RequestAAData/RequestCaller（身份字段不落日志，字段待实车抓包核实）"
+                TYPE_META_DATA_ABILITY -> "RequestAAData/RequestCaller（身份字段不落日志）"
                 else -> data.decodeToString()
             }
-            config.traceHiCar("TX module=1 type=$type bytes=${data.size} payload=$payload")
+            val tag = if (allowWhenUnplugged) "TX(拔出释放)" else "TX"
+            config.traceHiCar("$tag module=1 type=$type bytes=${data.size} payload=$payload")
         }
     }
 
@@ -930,7 +953,7 @@ class DmsdpSession(
 
     private fun parseMetaDataAbility(data: ByteArray): DmsdpEvent.MetaDataAbilityReceived {
         val raw = data.decodeToString()
-        config.traceHiCar("514 RX 未核实字段 payload=$raw")
+        config.traceHiCar("514 RX payload=$raw")
         val abilities = try {
             val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "514元数据能力")
             val nested = (root["ResponseAAData"] as? JsonObject) ?: (root["responseAAData"] as? JsonObject) ?: root
@@ -990,6 +1013,14 @@ class DmsdpSession(
             }
         }
         return "$clean [len=${clean.length}chars/${data.size}B sha256=$sha8]"
+    }
+
+    private fun buildMessageDataResp(id: Int?, msgType: Int?): ByteArray {
+        val fields = ArrayList<String>(3)
+        fields += """"RespCode":100000"""
+        if (id != null) fields += """"Id":$id"""
+        if (msgType != null) fields += """"Type":$msgType"""
+        return """{"MessageDataResp":{${fields.joinToString(",")}}}""".toByteArray(Charsets.UTF_8)
     }
 
     private fun buildSceneDataResp(data: ByteArray): ByteArray {

@@ -546,7 +546,7 @@ class ControlSessionTest {
         assertEquals(1020, ev531.id)
         val reply531 = DeviceRecords.parseAll(phone.openControlFrame(out531.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals(531, reply531.type)
-        assertEquals("""{"MessageDataResp":{"RespCode":100000}}""", reply531.data.decodeToString())
+        assertEquals("""{"MessageDataResp":{"RespCode":100000,"Id":1020,"Type":2}}""", reply531.data.decodeToString())
 
         val app533 = """{"status":1,"appType":"video","appName":"tv.danmaku.bili"}""".toByteArray()
         val out533 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 533, app533))
@@ -694,5 +694,42 @@ class ControlSessionTest {
         assertTrue(out515.filterIsInstance<DmsdpEvent.MediaMetadataUpdated>().size == 1, "仍解析原始报文供 5 步面板展示")
         val out519 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 519, """{"isVoicePromptSupport":1}""".toByteArray()))
         assertTrue(out519.sends(DmsdpChannel.CONTROL).isEmpty(), "519 拔出后不得回复 -1")
+
+        // 506 / 514 / 535 拔出后的优雅释放帧：仅允许发送 -1 / 0 / false，其他值一律拒绝
+        val release506 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendDrivingMode(-1, allowWhenUnplugged = true).only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(506, release506.type)
+        assertEquals("""{"drivingMode":-1}""", release506.data.decodeToString())
+        assertFailsWith<IllegalArgumentException> { session.sendDrivingMode(0, allowWhenUnplugged = true) }
+
+        val close514 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendMetaDataAbilityRequest("00010001", abilityMask = 0, allowWhenUnplugged = true).only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(514, close514.type)
+        assertEquals("""{"RequestAAData":0,"RequestCaller":"00010001"}""", close514.data.decodeToString())
+        assertFailsWith<IllegalArgumentException> { session.sendMetaDataAbilityRequest("00010001", abilityMask = 63, allowWhenUnplugged = true) }
+
+        // 535 拔出期间收到 isSupport=true 仍缓存能力，重插即可发 isBlocking=true，拔出仅允许发 isBlocking=false 释放
+        session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 535, """{"isSupport":true}""".toByteArray()))
+        assertTrue(session.sendCodecBlocking(true).isEmpty(), "535 拔出时不得上报阻塞")
+        plugged.add(535)
+        assertEquals(1, session.sendCodecBlocking(true).sends(DmsdpChannel.CONTROL).size, "535 重插后应复用缓存的 isSupport=true")
+        plugged.remove(535)
+        val release535 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendCodecBlocking(false, allowWhenUnplugged = true).only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals("""{"isBlocking":false}""", release535.data.decodeToString())
+        assertFailsWith<IllegalArgumentException> { session.sendCodecBlocking(true, allowWhenUnplugged = true) }
+
+        // 531 消息元数据响应回传 Id 与 Type
+        plugged.add(531)
+        val out531 = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 531, """{"MessageData":{"Id":1020,"Type":2,"Status":0,"Title":"低电量"}}""".toByteArray()),
+        )
+        val reply531 = DeviceRecords.parseAll(phone.openControlFrame(out531.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals(531, reply531.type)
+        assertEquals("""{"MessageDataResp":{"RespCode":100000,"Id":1020,"Type":2}}""", reply531.data.decodeToString())
     }
 }

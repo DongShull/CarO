@@ -737,6 +737,35 @@ class WirelessReceiverSessionTest {
         assertFailsWith<IllegalArgumentException> {
             WirelessReceiverConfig(Synthetic.IDENTITY, Synthetic.BLUETOOTH, base.display, base.trustStore, pin = "12345")
         }
+        assertFailsWith<IllegalArgumentException> {
+            WirelessReceiverConfig(Synthetic.IDENTITY, Synthetic.BLUETOOTH, base.display, base.trustStore, initialDayNightMode = "invalid")
+        }
+        val pluggedInit = WirelessReceiverConfig(
+            Synthetic.IDENTITY,
+            Synthetic.BLUETOOTH,
+            base.display,
+            base.trustStore,
+            onlyParkAllow = true,
+            initialDayNightMode = "night",
+            brandDisabled = false,
+        )
+        assertEquals("1", pluggedInit.authDeviceInfo()["isOnlyParkAllow"])
+        assertEquals("night", pluggedInit.authDeviceInfo()["DAY_NIGHT_MODE"])
+        assertEquals(Synthetic.IDENTITY.host.brand, pluggedInit.authDeviceInfo()["CAR_BRAND"])
+        assertEquals("1", pluggedInit.wifiPhaseConfig("192.168.66.100").authDeviceInfo()["isOnlyParkAllow"])
+
+        val unpluggedInit = WirelessReceiverConfig(
+            Synthetic.IDENTITY,
+            Synthetic.BLUETOOTH,
+            base.display,
+            base.trustStore,
+            onlyParkAllow = false,
+            initialDayNightMode = "notsupport",
+            brandDisabled = true,
+        )
+        assertEquals("0", unpluggedInit.authDeviceInfo()["isOnlyParkAllow"])
+        assertEquals("notsupport", unpluggedInit.authDeviceInfo()["DAY_NIGHT_MODE"])
+        assertEquals("notsupport", unpluggedInit.authDeviceInfo()["CAR_BRAND"])
         assertFailsWith<IllegalArgumentException> { WirelessTimeouts(phoneJoinMillis = 0) }
         // 不指定连接码时每个会话随机生成一个 6 位数。
         val random = WirelessReceiverSession(

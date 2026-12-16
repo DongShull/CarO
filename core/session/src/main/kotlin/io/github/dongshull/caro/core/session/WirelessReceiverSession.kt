@@ -551,10 +551,10 @@ class WirelessReceiverSession internal constructor(
         return w.sendDayNightMode(night).map { WirelessOutput.Common(it) }
     }
 
-    fun sendDrivingMode(drivingMode: Int): List<WirelessOutput> {
+    fun sendDrivingMode(drivingMode: Int, allowWhenUnplugged: Boolean = false): List<WirelessOutput> {
         if (ended) return emptyList()
         val w = wired ?: return emptyList()
-        return w.sendDrivingMode(drivingMode).map { WirelessOutput.Common(it) }
+        return w.sendDrivingMode(drivingMode, allowWhenUnplugged).map { WirelessOutput.Common(it) }
     }
 
     fun sendBrandIconPng(pngBytes: ByteArray): List<WirelessOutput> {
@@ -593,19 +593,20 @@ class WirelessReceiverSession internal constructor(
         return w.sendSensorData(timestampMs, speedKmh, illuminationLx, acc, gry).map { WirelessOutput.Common(it) }
     }
 
-    fun sendCodecBlocking(blocking: Boolean): List<WirelessOutput> {
+    fun sendCodecBlocking(blocking: Boolean, allowWhenUnplugged: Boolean = false): List<WirelessOutput> {
         if (ended) return emptyList()
         val w = wired ?: return emptyList()
-        return w.sendCodecBlocking(blocking).map { WirelessOutput.Common(it) }
+        return w.sendCodecBlocking(blocking, allowWhenUnplugged).map { WirelessOutput.Common(it) }
     }
 
     fun sendMetaDataAbilityRequest(
         requestCaller: String,
         abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
+        allowWhenUnplugged: Boolean = false,
     ): List<WirelessOutput> {
         if (ended) return emptyList()
         val w = wired ?: return emptyList()
-        return w.sendMetaDataAbilityRequest(requestCaller, abilityMask).map { WirelessOutput.Common(it) }
+        return w.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged).map { WirelessOutput.Common(it) }
     }
 
     /** 向 HiCar 手机发送专用语音唤醒指令，规则同 [ReceiverSession.sendVoiceWakeup]；WiFi 阶段之前返回空列表。 */

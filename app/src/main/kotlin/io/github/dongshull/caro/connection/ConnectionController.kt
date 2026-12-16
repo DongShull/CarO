@@ -242,14 +242,15 @@ class ConnectionController(context: Context) {
         beginAttempt()
     }
 
-    /** 向正在进行的 HiCar 有线会话实时同步车机昼夜模式（module 1 / type 501）。 */
-    fun setNightMode(night: Boolean) {
+    /** 向正在进行的 HiCar 有线会话实时同步车机昼夜模式（module 1 / type 501）。同值自动去重；[force] 用于 501 重插时强制同步。 */
+    fun setNightMode(night: Boolean, force: Boolean = false) {
         val current = inputTarget ?: return
         if (current.tearingDown || current.finished) return
         val mode = if (night) "night" else "day"
         val rawDesc = "Palette.dark=$night"
         val translatedDesc = "dayNightMode=$mode"
         if (!io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(501)) {
+            current.lastNightModeSent = null
             Log.i(TAG, "[${current.id}] BLOCKED(插头已拔出) module=1 type=501 $rawDesc -> $translatedDesc 未发给手机")
             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                 501,
@@ -262,19 +263,21 @@ class ConnectionController(context: Context) {
             )
             return
         }
+        if (!force && current.lastNightModeSent == night) return
+        current.lastNightModeSent = night
         current.post {
             runCatching { current.session.sendDayNightMode(night) }.getOrElse { emptyList() }
         }
         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
             501,
             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
-            "SEND dayNightMode=$mode",
+            "SEND dayNightMode=$mode${if (force) " (重插同步)" else ""}",
             stepRaw = rawDesc,
             stepTranslated = translatedDesc,
             stepSend = "已发送 {\"dayNightMode\":\"$mode\"}",
             stepAck = "单向通知（官方无 ACK）",
         )
-        Log.i(TAG, "[${current.id}] 同步车机昼夜模式到 HiCar 有线会话：${if (night) "夜间" else "日间"}")
+        Log.i(TAG, "[${current.id}] 同步车机昼夜模式到 HiCar 有线会话：${if (night) "夜间" else "日间"}${if (force) "（重插同步）" else ""}")
     }
 
     /**
@@ -449,6 +452,13 @@ class ConnectionController(context: Context) {
                 mic = mic,
                 traceHiCar = { Log.i("CarO-HiCarCaps", it) },
                 isDataTypePlugged = { io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(it) },
+                onlyParkAllow = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(506),
+                initialDayNightMode = if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(501)) {
+                    if (io.github.dongshull.caro.ui.Palette.dark) "night" else "day"
+                } else {
+                    "notsupport"
+                },
+                brandDisabled = !io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(502),
             )
         } catch (e: IllegalArgumentException) {
             return block(Notice.StartFailed("配置不合法：${e.message}"))
@@ -462,14 +472,16 @@ class ConnectionController(context: Context) {
         val brandBytes = effectiveIdentity.host.brand.toByteArray(Charsets.UTF_8).size
         Log.i(
             TAG,
-            "第 ${current.id} 次连接：CAR_BRAND 初始化声明 source=$brandSource utf8Bytes=$brandBytes",
+            "第 ${current.id} 次连接 InitialConfig：CAR_BRAND=${if (!config.brandDisabled) "source=$brandSource(${brandBytes}B)" else "notsupport(502拔出)"} " +
+                "isOnlyParkAllow=${if (config.onlyParkAllow == true) "1(仅P档可用娱乐应用)" else "0(506拔出)"} " +
+                "DAY_NIGHT_MODE=${config.initialDayNightMode}",
         )
         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
             502,
             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
-            "初始化声明 CAR_BRAND source=$brandSource (${brandBytes}B)，等待手机下发 502 请求图标",
-            stepRaw = "连接初始化声明 CAR_BRAND (source=$brandSource, ${brandBytes}B)",
-            stepTranslated = "品牌文字已随认证初始化声明，待 502 请求回传 PNG 图标",
+            if (!config.brandDisabled) "初始化声明 CAR_BRAND source=$brandSource (${brandBytes}B)，等待手机下发 502 请求图标" else "502 已拔出：初始化声明 CAR_BRAND=notsupport",
+            stepRaw = "连接初始化声明 CAR_BRAND (${if (!config.brandDisabled) "source=$brandSource, ${brandBytes}B" else "notsupport"})",
+            stepTranslated = if (!config.brandDisabled) "品牌文字已随认证初始化声明，待 502 请求回传 PNG 图标" else "插头已拔出，未声明品牌文字",
         )
         Log.i(
             TAG,
@@ -591,10 +603,14 @@ class ConnectionController(context: Context) {
         }
         val causes = EndCauseTracker()
         var meta514Acked: Boolean = false
+        var nav503PolicySent: Boolean = false
+        @Volatile
+        var lastNightModeSent: Boolean? = null
         @Volatile
         var codec535Supported: Boolean = false
         @Volatile
         var codec535BlockingReported: Boolean = false
+        var plugListener: ((Int, Boolean) -> Unit)? = null
         var wired: WiredSession? = null
         var wiredEnded = false
         var replugRequired = false
@@ -814,8 +830,9 @@ class ConnectionController(context: Context) {
             }
             is SessionEvent.DeviceSessionReady -> {
                 Log.i(TAG, "[${current.id}] 有线设备会话就绪：plug=[${io.github.dongshull.caro.byd.HiCarCapabilityRegistry.plugSummary()}]")
-                if (!current.tearingDown) current.driving.start(app) { drivingMode ->
-                    current.post { current.session.sendDrivingMode(drivingMode) }
+                attachHotPlugListener(current)
+                if (!current.tearingDown) current.driving.start(app) { drivingMode, allowWhenUnplugged ->
+                    current.post { current.session.sendDrivingMode(drivingMode, allowWhenUnplugged) }
                 }
                 CarHome.onDeviceSessionReady()
                 (app as? io.github.dongshull.caro.CaroApp)?.bydAppYield?.onProjectionAuthenticated("有线 HiCar #${current.id}")
@@ -826,6 +843,8 @@ class ConnectionController(context: Context) {
                 val plug503 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(503)
                 val plug514 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(514)
                 val mode501 = if (dark) "night" else "day"
+                if (plug501) current.lastNightModeSent = dark
+                if (plug503) current.nav503PolicySent = true
                 current.post {
                     val dayNight = if (plug501) runCatching { current.session.sendDayNightMode(dark) }.getOrElse { emptyList() } else emptyList()
                     val nav503 = if (plug503) runCatching { current.session.sendNavFocusPolicy(2) }.getOrElse { emptyList() } else emptyList()
@@ -835,12 +854,12 @@ class ConnectionController(context: Context) {
                     val sent514 = meta514.any { it is SessionAction.Write }
                     Log.i(TAG, "[${current.id}] ${if (sent501) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=501 sysUiNightMode=$sysNight Palette.dark=$dark -> payload={\"dayNightMode\":\"$mode501\"}")
                     Log.i(TAG, "[${current.id}] ${if (sent503) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=503 payload={\"navFocusPolicy\":2}")
-                    Log.i(TAG, "[${current.id}] ${if (sent514) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}（字段待实车抓包核实）")
+                    Log.i(TAG, "[${current.id}] ${if (sent514) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}")
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                         501,
                         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
                         if (sent501) "sysUiNight=$sysNight Palette.dark=$dark -> QUEUED dayNightMode=$mode501" else "未接通或未生成报文：未发 dayNightMode=$mode501",
-                        missingSignal = "101 未声明 dayNightInfo/steeringWheelPos（可能影响 517 开启）；501 推送等待实际发送结果",
+                        missingSignal = if (plug501) "握手已声明 DAY_NIGHT_MODE=$mode501，等待写入" else "501 插头已拔出（握手声明 notsupport）",
                         stepRaw = "sysUiNightMode=$sysNight, Palette.dark=$dark",
                         stepTranslated = "dayNightMode=$mode501",
                         stepSend = if (sent501) "等待写入 {\"dayNightMode\":\"$mode501\"}" else "已阻断（未接通或未生成报文，未发送）",
@@ -985,14 +1004,20 @@ class ConnectionController(context: Context) {
             }
             is SessionEvent.MessageMetaDataReceived -> {
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(531)
-                Log.i(TAG, "[${current.id}] RECV module=1 type=531 payload=${event.rawPreview} -> type=${event.msgType} status=${event.status} id=${event.id} title=${event.title} -> ${if (plugged) "REPLY {\"MessageDataResp\":{\"RespCode\":100000}}" else "BLOCKED(插头断开)"}")
+                val respSummary = buildString {
+                    append("""{"MessageDataResp":{"RespCode":100000""")
+                    if (event.id != null) append(""","Id":${event.id}""")
+                    if (event.msgType != null) append(""","Type":${event.msgType}""")
+                    append("}}")
+                }
+                Log.i(TAG, "[${current.id}] RECV module=1 type=531 payload=${event.rawPreview} -> type=${event.msgType} status=${event.status} id=${event.id} title=${event.title} -> ${if (plugged) "REPLY $respSummary" else "BLOCKED(插头断开)"}")
                 io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                     531,
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
                     "RECV 531 type=${event.msgType} id=${event.id} -> ${if (plugged) "REPLY 100000" else "插头阻断"}",
                     stepRaw = "RECV 531 ${event.rawPreview}",
                     stepTranslated = "Type=${event.msgType} Status=${event.status} Id=${event.id} Title=${event.title}",
-                    stepSend = if (plugged) "已回 {\"MessageDataResp\":{\"RespCode\":100000}}" else "已阻断（插头已拔出，未回 100000）",
+                    stepSend = if (plugged) "已回 $respSummary" else "已阻断（插头已拔出，未回 100000）",
                     stepAck = if (plugged) "已应答 100000" else "未应答（插头断开）",
                 )
             }
@@ -1010,22 +1035,21 @@ class ConnectionController(context: Context) {
                 )
             }
             is SessionEvent.CodecAbilityReceived -> {
+                val supported = event.isSupport == true
+                current.codec535Supported = supported
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(535)
                 if (!plugged) {
-                    current.codec535Supported = false
-                    Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=535 payload=${event.rawPreview} -> 已拦截，未更新 isSupport")
+                    Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=535 payload=${event.rawPreview} -> 已缓存 isSupport=${event.isSupport}，未启用上报")
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                         535,
                         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
-                        "RECV 535（插头已拔出阻断）",
+                        "RECV 535（插头已拔出阻断，已缓存 isSupport=${event.isSupport}）",
                         stepRaw = "RECV 535 ${event.rawPreview}",
-                        stepTranslated = "插头已拔出，未启用动态调帧能力",
+                        stepTranslated = "插头已拔出（缓存手机能力 isSupport=${event.isSupport}）",
                         stepSend = "已阻断（插头已拔出）",
-                        stepAck = "已拦截",
+                        stepAck = "已缓存（重插即生效）",
                     )
                 } else {
-                    val supported = event.isSupport == true
-                    current.codec535Supported = supported
                     Log.i(
                         TAG,
                         "[${current.id}] RECV module=1 type=535 payload=${event.rawPreview} -> isSupport=${event.isSupport}（" +
@@ -1112,6 +1136,78 @@ class ConnectionController(context: Context) {
         }
     }
 
+    private fun attachHotPlugListener(current: Attempt) {
+        if (current.plugListener != null) return
+        val listener: (Int, Boolean) -> Unit = { type, plugged ->
+            post {
+                if (attempt !== current || current.tearingDown || current.finished) return@post
+                when (type) {
+                    501 -> if (plugged) {
+                        setNightMode(io.github.dongshull.caro.ui.Palette.dark, force = true)
+                    } else {
+                        current.lastNightModeSent = null
+                    }
+                    503 -> if (plugged && !current.nav503PolicySent) {
+                        current.nav503PolicySent = true
+                        current.post {
+                            val out = runCatching { current.session.sendNavFocusPolicy(2) }.getOrElse { emptyList() }
+                            Log.i(TAG, "[${current.id}] [插拔开关] 503 重插补发 navFocusPolicy=2 -> sent=${out.any { it is SessionAction.Write }}")
+                            out
+                        }
+                    }
+                    514 -> if (plugged) {
+                        sendMeta514Ability(current, "插头重插补发")
+                    } else {
+                        sendMeta514Close(current)
+                    }
+                    515 -> if (!plugged) {
+                        Log.i(TAG, "[${current.id}] [插拔开关] 515 已拔出，清空比亚迪仪表盘残留歌名")
+                        (app as? io.github.dongshull.caro.CaroApp)?.bydClusterSongIfCreated?.clear()
+                    }
+                    535 -> if (!plugged && current.codec535BlockingReported) {
+                        current.codec535BlockingReported = false
+                        current.post {
+                            val out = runCatching { current.session.sendCodecBlocking(false, allowWhenUnplugged = true) }.getOrElse { emptyList() }
+                            Log.i(TAG, "[${current.id}] [插拔开关] 535 在阻塞态拔出，先发 isBlocking=false 解除降帧 -> sent=${out.isNotEmpty()}")
+                            out
+                        }
+                    } else if (plugged && current.codec535Supported) {
+                        Log.i(TAG, "[${current.id}] [插拔开关] 535 重插，沿用已缓存手机能力 isSupport=true")
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                            535,
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                            "535 重插：沿用已缓存 isSupport=true",
+                            stepSend = "待拥塞触发上报 isBlocking(true/false)",
+                            stepAck = "手机已宣告 isSupport=true",
+                        )
+                    }
+                }
+            }
+        }
+        current.plugListener = listener
+        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.addPlugListener(listener)
+    }
+
+    private fun sendMeta514Close(current: Attempt) {
+        current.meta514Acked = false
+        val callerModel = current.identity.host.fullModel
+        current.post {
+            val out = runCatching {
+                current.session.sendMetaDataAbilityRequest(callerModel, abilityMask = 0, allowWhenUnplugged = true)
+            }.getOrElse { emptyList() }
+            val sent = out.any { it is SessionAction.Write }
+            Log.i(TAG, "[${current.id}] [插拔开关] 514 拔出，发送 RequestAAData=0 通知手机停止推送元数据 -> sent=$sent")
+            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                514,
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                "514 已拔出：发送 RequestAAData=0 关闭元数据推送 (sent=$sent)",
+                stepSend = if (sent) "已发 RequestAAData=0 停推，后续已阻断" else "已阻断（插头已拔出）",
+                stepAck = "已请求手机停推元数据",
+            )
+            out
+        }
+    }
+
     private fun sendMeta514Ability(current: Attempt, trigger: String) {
         val plug514 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(514)
         val callerModel = current.identity.host.fullModel
@@ -1121,7 +1217,7 @@ class ConnectionController(context: Context) {
             Log.i(
                 TAG,
                 "[${current.id}] ${if (sent514) "QUEUED($trigger)" else "BLOCKED($trigger, plug514=$plug514)"} " +
-                    "module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}（字段待实车抓包核实）",
+                    "module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}",
             )
             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                 514,
@@ -1274,6 +1370,10 @@ class ConnectionController(context: Context) {
         if (current.tearingDown) return
         val usbRunnerToClose = synchronized(current.usbRunnerLock) {
             current.tearingDown = true
+            current.plugListener?.let {
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.removePlugListener(it)
+                current.plugListener = null
+            }
             current.driving.stop()
             current.usbRunner
         }

@@ -54,10 +54,9 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
     var filter by remember { mutableStateOf(SpecFilter.AVAILABLE) }
     var filterMenuExpanded by remember { mutableStateOf(false) }
 
-    val availableCount = entries.count { it.state == Availability.AVAILABLE }
+    val availableCount = entries.count { it.state == Availability.AVAILABLE || it.state == Availability.WAITING }
     val missingCount = entries.count {
-        it.state == Availability.WAITING ||
-            it.state == Availability.MISSING_VEHICLE_SIGNAL ||
+        it.state == Availability.MISSING_VEHICLE_SIGNAL ||
             it.state == Availability.PHONE_NOT_OPENED
     }
     val unpluggedCount = entries.count { !it.plugged }
@@ -65,8 +64,12 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
 
     val filtered = remember(entries, filter) {
         when (filter) {
-            SpecFilter.AVAILABLE -> entries.filter { it.state == Availability.AVAILABLE }
-            SpecFilter.UNSUPPORTED -> entries.filter { it.state != Availability.AVAILABLE }
+            SpecFilter.AVAILABLE -> entries.filter {
+                it.state == Availability.AVAILABLE || it.state == Availability.WAITING
+            }
+            SpecFilter.UNSUPPORTED -> entries.filter {
+                it.state != Availability.AVAILABLE && it.state != Availability.WAITING
+            }
         }
     }
 
@@ -79,7 +82,7 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
                     color = Palette.Text2,
                 )
                 Text(
-                    text = "汇总：可用 $availableCount 项 · 待数据/缺状态 $missingCount 项 · 已拔出断开 $unpluggedCount 项 · 形态不支持 $unsupportedCount 项",
+                    text = "汇总：可用/待连 $availableCount 项 · 缺信号/未开放 $missingCount 项 · 已拔出断开 $unpluggedCount 项 · 形态不支持 $unsupportedCount 项",
                     style = UiType.rowSummary(compact).copy(fontWeight = FontWeight.SemiBold),
                     color = Palette.Text,
                 )
@@ -283,6 +286,19 @@ private fun HiCarSpecItemCard(
                 plugged = entry.plugged,
                 compact = true,
                 onToggle = { HiCarCapabilityRegistry.setPlugged(entry.type, !entry.plugged) },
+            )
+        }
+        val handshakeHint = when (entry.type) {
+            506 -> "提示：506 含连接握手声明 isOnlyParkAllow（插通=1 仅P档可用，拔出=0 始终可用），切换后下次重连生效；运行时档位报文即时生效。"
+            501 -> "提示：501 含连接握手声明 DAY_NIGHT_MODE，切换后下次重连生效；运行时深浅同步即时生效。"
+            502 -> "提示：502 品牌文字 CAR_BRAND 随连接握手生效，切换后下次重连生效；PNG 图标回复即时生效。"
+            else -> null
+        }
+        if (handshakeHint != null) {
+            Text(
+                text = handshakeHint,
+                style = UiType.footer(true),
+                color = Palette.Muted,
             )
         }
         // 5 步实时状态流水线（车原始值 → 翻译 → 开关 → 发送 → ACK）
