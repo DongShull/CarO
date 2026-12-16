@@ -304,7 +304,7 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName)"
     }
 
-    /** 手机发来的 535 车机解码能力支持通知（isSupport）；暂不上报 isBlocking。 */
+    /** 手机发来的 535 车机解码能力支持通知（isSupport）；为 true 时允许车机在拥塞降码率/恢复时上报 isBlocking。 */
     class CodecAbilityReceived(
         val isSupport: Boolean?,
         val rawPreview: String,

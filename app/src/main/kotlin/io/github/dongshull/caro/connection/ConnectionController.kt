@@ -591,6 +591,10 @@ class ConnectionController(context: Context) {
         }
         val causes = EndCauseTracker()
         var meta514Acked: Boolean = false
+        @Volatile
+        var codec535Supported: Boolean = false
+        @Volatile
+        var codec535BlockingReported: Boolean = false
         var wired: WiredSession? = null
         var wiredEnded = false
         var replugRequired = false
@@ -689,6 +693,7 @@ class ConnectionController(context: Context) {
             current.post {
                 runCatching { current.session.requestVideoBitrate(targetBitrate) }.getOrElse { emptyList() }
             }
+            reportCodecBlockingIfNeeded(current, stats, decision, targetBitrate)
         }
 
         override fun onKeyFrameNeeded(reason: VideoDecoder.ResyncReason) {
@@ -702,6 +707,75 @@ class ConnectionController(context: Context) {
 
         override fun onDecoderUnavailable(detail: String) {
             post { if (attempt?.id == attemptId) apply(ConnectionSignal.DecoderProblem(detail)) }
+        }
+    }
+
+    /** 535 CODEC_ABILITY：拥塞降码率/恢复时，守 535 插拔开关与手机 isSupport=true 门控，上报 isBlocking 并记录五步日志。 */
+    private fun reportCodecBlockingIfNeeded(
+        current: Attempt,
+        stats: VideoStats,
+        decision: CongestionBitrateController.Decision,
+        targetBitrate: Int,
+    ) {
+        val wantBlocking = !decision.restored
+        if (wantBlocking == current.codec535BlockingReported) return
+        val rawSummary = "解码统计 inputFps=${"%.1f".format(java.util.Locale.ROOT, stats.inputFps)} " +
+            "waitingForInput=${stats.waitingForInput} maxJitterMs=${"%.0f".format(java.util.Locale.ROOT, stats.maxArrivalJitterMs)} " +
+            "targetBitrate=${targetBitrate / 1000}kbps restored=${decision.restored}"
+        val translated = "${if (wantBlocking) "拥塞降码率" else "恢复升码率"} -> 期望上报 535 isBlocking=$wantBlocking" +
+            "（phoneIsSupport=${current.codec535Supported}）"
+        if (!io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(535)) {
+            Log.i(
+                TAG,
+                "[${current.id}] BLOCKED(插头断开) SEND module=1 type=535 raw=[$rawSummary] translated=[$translated] -> 插头 535 已断开，未发送 {\"isBlocking\":$wantBlocking}",
+            )
+            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                535,
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                "SEND 535 isBlocking=$wantBlocking（插头已拔出阻断）",
+                stepRaw = rawSummary,
+                stepTranslated = translated,
+                stepSend = "已阻断（插头 535 已断开，未发 {\"isBlocking\":$wantBlocking}）",
+                stepAck = "未发送（插头断开）",
+            )
+            return
+        }
+        if (!current.codec535Supported) {
+            Log.i(
+                TAG,
+                "[${current.id}] SKIP SEND module=1 type=535 raw=[$rawSummary] translated=[$translated] -> 手机未声明 isSupport=true，跳过发送 {\"isBlocking\":$wantBlocking}",
+            )
+            return
+        }
+        val payloadJson = """{"isBlocking":$wantBlocking}"""
+        Log.i(
+            TAG,
+            "[${current.id}] PREPARE SEND module=1 type=535 raw=[$rawSummary] translated=[$translated] payload=$payloadJson",
+        )
+        current.post {
+            val outputs = runCatching { current.session.sendCodecBlocking(wantBlocking) }
+                .onFailure {
+                    Log.w(TAG, "[${current.id}] SEND module=1 type=535 payload=$payloadJson 异常：${it.message}")
+                }
+                .getOrElse { emptyList() }
+            val sent = outputs.isNotEmpty()
+            if (sent) {
+                current.codec535BlockingReported = wantBlocking
+            }
+            Log.i(
+                TAG,
+                "[${current.id}] SEND module=1 type=535 payload=$payloadJson -> sent=$sent ack=协议无单向ACK",
+            )
+            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                535,
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                "SEND 535 isBlocking=$wantBlocking sent=$sent",
+                stepRaw = rawSummary,
+                stepTranslated = translated,
+                stepSend = if (sent) "已发 $payloadJson" else "未发出（会话未加密/已关闭/未支持）",
+                stepAck = if (sent) "已送出（535 规范车→手无独立 ACK，待手机动态调帧生效）" else "未送出",
+            )
+            outputs
         }
     }
 
@@ -938,6 +1012,7 @@ class ConnectionController(context: Context) {
             is SessionEvent.CodecAbilityReceived -> {
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(535)
                 if (!plugged) {
+                    current.codec535Supported = false
                     Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=535 payload=${event.rawPreview} -> 已拦截，未更新 isSupport")
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                         535,
@@ -949,15 +1024,21 @@ class ConnectionController(context: Context) {
                         stepAck = "已拦截",
                     )
                 } else {
-                    Log.i(TAG, "[${current.id}] RECV module=1 type=535 payload=${event.rawPreview} -> isSupport=${event.isSupport}（暂不上报 isBlocking）")
+                    val supported = event.isSupport == true
+                    current.codec535Supported = supported
+                    Log.i(
+                        TAG,
+                        "[${current.id}] RECV module=1 type=535 payload=${event.rawPreview} -> isSupport=${event.isSupport}（" +
+                            "${if (supported) "已接拥塞控制，降码率/恢复时自动上报 isBlocking" else "手机不支持动态调帧，不会上报 isBlocking"}）",
+                    )
                     io.github.dongshull.caro.platform.log.BydResults.record(app, "HiCar 535", "isSupport=${event.isSupport}")
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                         535,
-                        if (event.isSupport == true) io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE else io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED,
+                        if (supported) io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE else io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED,
                         "RECV 535 isSupport=${event.isSupport}",
                         stepRaw = "RECV 535 ${event.rawPreview}",
                         stepTranslated = "手机动态调帧能力 isSupport=${event.isSupport}",
-                        stepSend = "暂不上报 isBlocking（解码正常）",
+                        stepSend = if (supported) "待拥塞触发上报 isBlocking(true/false)" else "手机未支持，不上报 isBlocking",
                         stepAck = "手机已宣告 isSupport=${event.isSupport}",
                     )
                 }

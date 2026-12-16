@@ -429,9 +429,11 @@ class DmsdpSession(
         return out.list
     }
 
-    /** 535 CODEC_ABILITY：仅在手机已声明 isSupport=true 后，上报车机视频解码阻塞状态请求动态调帧。 */
+    /** 535 CODEC_ABILITY：仅在插头连通且手机已声明 isSupport=true 后，上报车机视频解码阻塞状态请求动态调帧。 */
     fun sendCodecBlocking(blocking: Boolean): List<DmsdpOutput> {
-        if (failed || closed || controlState != ControlState.ENCRYPTED || !codecAbilitySupported) return emptyList()
+        if (failed || closed || controlState != ControlState.ENCRYPTED || !codecAbilitySupported || !config.isDataTypePlugged(TYPE_CODEC_ABILITY)) {
+            return emptyList()
+        }
         val payload = """{"isBlocking":$blocking}""".toByteArray(Charsets.UTF_8)
         val out = Outputs()
         sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_CODEC_ABILITY, payload, out)
