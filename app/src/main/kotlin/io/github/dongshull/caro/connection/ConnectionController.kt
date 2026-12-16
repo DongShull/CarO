@@ -835,12 +835,12 @@ class ConnectionController(context: Context) {
                     val sent514 = meta514.any { it is SessionAction.Write }
                     Log.i(TAG, "[${current.id}] ${if (sent501) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=501 sysUiNightMode=$sysNight Palette.dark=$dark -> payload={\"dayNightMode\":\"$mode501\"}")
                     Log.i(TAG, "[${current.id}] ${if (sent503) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=503 payload={\"navFocusPolicy\":2}")
-                    Log.i(TAG, "[${current.id}] ${if (sent514) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}")
+                    Log.i(TAG, "[${current.id}] ${if (sent514) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}（字段待实车抓包核实）")
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                         501,
                         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
                         if (sent501) "sysUiNight=$sysNight Palette.dark=$dark -> QUEUED dayNightMode=$mode501" else "未接通或未生成报文：未发 dayNightMode=$mode501",
-                        missingSignal = "等待实际发送结果",
+                        missingSignal = "101 未声明 dayNightInfo/steeringWheelPos（可能影响 517 开启）；501 推送等待实际发送结果",
                         stepRaw = "sysUiNightMode=$sysNight, Palette.dark=$dark",
                         stepTranslated = "dayNightMode=$mode501",
                         stepSend = if (sent501) "等待写入 {\"dayNightMode\":\"$mode501\"}" else "已阻断（未接通或未生成报文，未发送）",
@@ -1121,7 +1121,7 @@ class ConnectionController(context: Context) {
             Log.i(
                 TAG,
                 "[${current.id}] ${if (sent514) "QUEUED($trigger)" else "BLOCKED($trigger, plug514=$plug514)"} " +
-                    "module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}",
+                    "module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}（字段待实车抓包核实）",
             )
             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                 514,

@@ -715,7 +715,9 @@ class DmsdpSession(
                 if (config.isDataTypePlugged(TYPE_META_DATA_ABILITY)) {
                     out.event(parseMetaDataAbility(record.data))
                 } else {
-                    out.event(DmsdpEvent.MetaDataAbilityReceived(emptyMap(), sanitizePreview(record.data)))
+                    val raw = record.data.decodeToString()
+                    config.traceHiCar("514 RX(插头断开) 未核实字段 bytes=${record.data.size} payload=$raw")
+                    out.event(DmsdpEvent.MetaDataAbilityReceived(emptyMap(), raw))
                 }
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_USER_ACTIVE_DISCONNECT -> {
@@ -910,7 +912,7 @@ class DmsdpSession(
         if (module == PhoneStateMessages.MODULE_CONTROL) {
             val payload = when (type) {
                 TYPE_BRAND_ICON_DATA -> "PNG"
-                TYPE_META_DATA_ABILITY -> "RequestAAData / RequestCaller（身份字段，映射待核实）"
+                TYPE_META_DATA_ABILITY -> "RequestAAData/RequestCaller（身份字段不落日志，字段待实车抓包核实）"
                 else -> data.decodeToString()
             }
             config.traceHiCar("TX module=1 type=$type bytes=${data.size} payload=$payload")
@@ -945,7 +947,7 @@ class DmsdpSession(
     }
 
     private fun parseMessageMetaData(data: ByteArray): DmsdpEvent.MessageMetaDataReceived {
-        val raw = String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200)
+        val raw = sanitizePreview(data)
         return try {
             val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "531消息元数据")
             val nested = (root["MessageData"] as? JsonObject) ?: (root["messageData"] as? JsonObject) ?: root
@@ -960,7 +962,7 @@ class DmsdpSession(
     }
 
     private fun parseForegroundApp(data: ByteArray): DmsdpEvent.ForegroundAppUpdated {
-        val raw = String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200)
+        val raw = sanitizePreview(data)
         return try {
             val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "533前台娱乐应用")
             val status = (root["status"] as? JsonPrimitive)?.intOrNull ?: (root["Status"] as? JsonPrimitive)?.intOrNull
@@ -972,8 +974,23 @@ class DmsdpSession(
         }
     }
 
-    private fun sanitizePreview(data: ByteArray): String =
-        String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(500)
+    /**
+     * 生成单行完整原始报文（不截断关键字段，供眼睛展开查看全文）；
+     * 超过 500 字符时附带字符数、字节数与 SHA-256 前 8 位便于核对完整性。
+     */
+    private fun sanitizePreview(data: ByteArray): String {
+        val clean = String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ")
+        if (clean.length <= 500) return clean
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(data)
+        val sha8 = buildString(8) {
+            for (i in 0 until 4) {
+                val v = digest[i].toInt() and 0xFF
+                append(HEX_CHARS[v ushr 4])
+                append(HEX_CHARS[v and 0x0F])
+            }
+        }
+        return "$clean [len=${clean.length}chars/${data.size}B sha256=$sha8]"
+    }
 
     private fun buildSceneDataResp(data: ByteArray): ByteArray {
         return try {
@@ -1003,7 +1020,7 @@ class DmsdpSession(
     }
 
     private fun parseCodecAbility(data: ByteArray): DmsdpEvent.CodecAbilityReceived {
-        val raw = String(data, Charsets.UTF_8).replace(Regex("""[\r\n\t]+"""), " ").take(200)
+        val raw = sanitizePreview(data)
         val isSupport = try {
             val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "535解码能力")
             val prim = (root["isSupport"] as? JsonPrimitive) ?: (root["IsSupport"] as? JsonPrimitive)
@@ -1174,6 +1191,7 @@ class DmsdpSession(
         const val TYPE_MESSAGE_META_DATA = 531
         const val TYPE_FOREGROUND_APP = 533
         const val TYPE_CODEC_ABILITY = 535
+        private const val HEX_CHARS = "0123456789abcdef"
         private val PNG_SIGNATURE = byteArrayOf(
             0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
         )
