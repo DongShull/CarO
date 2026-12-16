@@ -5,6 +5,7 @@ import io.github.dongshull.caro.core.session.SessionEvent
 import io.github.dongshull.caro.core.session.WifiNetwork
 import io.github.dongshull.caro.core.session.WirelessAction
 import io.github.dongshull.caro.core.session.WirelessEvent
+import io.github.dongshull.caro.diagnostics.DiagnosticsLogPipeline
 import io.github.dongshull.caro.platform.wifi.HotspotFrequencySource
 import io.github.dongshull.caro.platform.wifi.HotspotMacSource
 import io.github.dongshull.caro.platform.wifi.HotspotSecurity
@@ -13,6 +14,7 @@ import io.github.dongshull.caro.platform.wifi.LocalHotspotEvents
 import io.github.dongshull.caro.platform.wifi.LocalHotspotHandle
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -161,12 +163,17 @@ class WirelessHotspotFlowTest {
         assertTrue(h.logs.any { "推测值" in it }, "推测的频率要在日志里说清")
 
         // 连接串发出后，日志说明热点方式以 TCP 连入为准，并写明端口后那一段的信道号和它的来源。
+        // 原始日志保留完整 MAC 供展开眼睛排障；脱敏出口（DiagnosticsLogPipeline.redactSensitive）负责闭合眼睛时打码。
         h.executor.execute(WirelessEvent.ConnectionInfoSent(41000, "02:aa:bb:cc:dd:ee", channel = 6))
-        assertTrue(h.logs[h.logs.size - 2].contains("车机热点"))
+        val macLog = h.logs[h.logs.size - 2]
+        assertTrue(macLog.contains("车机热点"))
+        assertTrue(macLog.contains("02:aa:bb:cc:dd:ee"), "原始日志应保留完整 MAC：$macLog")
+        val redactedMacLog = DiagnosticsLogPipeline.redactSensitive(macLog)
+        assertTrue(redactedMacLog.contains("02:**:**:**:dd:ee"), "脱敏出口应对 MAC 打码：$redactedMacLog")
+        assertFalse(redactedMacLog.contains("bb:cc:dd", ignoreCase = true), "脱敏出口不得泄露完整 MAC：$redactedMacLog")
         assertTrue(h.logs.last().contains("信道号 6"), h.logs.last())
         assertTrue(h.logs.last().contains("2437 MHz"), h.logs.last())
         assertTrue(h.logs.last().contains(HotspotFrequencySource.ASSUMED_DEFAULT.label), h.logs.last())
-        assertTrue(h.logs.none { it.contains("bb:cc:dd") }, "日志里的 MAC 要打码")
 
         // 会话拆网：关热点；之后热点那边再来的结果不交回。
         h.executor.execute(WirelessAction.StopWifiNetwork(9))

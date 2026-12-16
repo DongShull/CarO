@@ -4,6 +4,7 @@ import io.github.dongshull.caro.core.session.WifiNetwork
 import io.github.dongshull.caro.core.session.WirelessAction
 import io.github.dongshull.caro.core.session.WirelessChannel
 import io.github.dongshull.caro.core.session.WirelessEvent
+import io.github.dongshull.caro.diagnostics.DiagnosticsLogPipeline
 import io.github.dongshull.caro.platform.bluetooth.RfcommClient
 import io.github.dongshull.caro.platform.bluetooth.RfcommEndpoint
 import io.github.dongshull.caro.platform.bluetooth.RfcommEvents
@@ -13,6 +14,8 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertTrue
 
@@ -160,7 +163,14 @@ class WirelessPlatformExecutorTest {
         control.events.onNote("合成：说明")
         assertEquals(listOf("connected 7", "data 7 hs", "error 8"), h.results.lines)
         assertTrue(h.logs.any { "合成：说明" in it })
-        assertTrue(h.logs.none { "02:66:77:88:99:AA" in it }, "日志里地址要打码")
+        // 原始日志保留完整 MAC 供展开眼睛排障，出口脱敏统一经 DiagnosticsLogPipeline.redactSensitive 完成。
+        val dialMacLog = assertNotNull(
+            h.logs.firstOrNull { "02:66:77:88:99:AA" in it },
+            "原始日志应保留完整 MAC 供排障：${h.logs}",
+        )
+        val redactedDialLog = DiagnosticsLogPipeline.redactSensitive(dialMacLog)
+        assertTrue(redactedDialLog.contains("02:**:**:**:99:AA"), "脱敏出口应对 MAC 打码：$redactedDialLog")
+        assertFalse(redactedDialLog.contains("02:66:77:88:99:AA"), "脱敏出口不得泄露完整 MAC：$redactedDialLog")
 
         // 写和关按连接 id 走；关掉之后迟到的回调丢掉。
         h.executor.execute(WirelessAction.RfcommWrite(7, byteArrayOf(1, 2)))
@@ -271,8 +281,14 @@ class WirelessPlatformExecutorTest {
         val sent = WirelessEvent.ConnectionInfoSent(41000, "02:AA:BB:CC:DD:EE", 149)
         h.executor.execute(sent)
         assertEquals(listOf<WirelessEvent>(sent), h.events)
-        assertTrue(h.logs.any { it.contains("02:**:**:**:DD:EE") }, h.logs.toString())
-        assertTrue(h.logs.none { it.contains("BB:CC:DD", ignoreCase = true) }, "日志里的 MAC 要打码")
+        // 原始日志保留完整 MAC，不在源头私自打码；闭合眼睛走 DiagnosticsLogPipeline.redactSensitive 才脱敏。
+        val rawLine = assertNotNull(
+            h.logs.firstOrNull { it.contains("02:AA:BB:CC:DD:EE") },
+            "原始日志应保留完整 MAC 供排障：${h.logs}",
+        )
+        val redactedLine = DiagnosticsLogPipeline.redactSensitive(rawLine)
+        assertTrue(redactedLine.contains("02:**:**:**:DD:EE"), "脱敏出口应对 MAC 打码：$redactedLine")
+        assertFalse(redactedLine.contains("BB:CC:DD", ignoreCase = true), "脱敏出口不得泄露完整 MAC：$redactedLine")
     }
 
     @Test
