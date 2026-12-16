@@ -32,15 +32,32 @@ class BrandProfileStoreTest {
     fun resolveHostIdentityFollowsTwoLayerPriority() {
         val base = sampleIdentity()
 
-        // 第 2 层：未设置时回退默认（source=default）
+        // 第 2 层：未设置时，占位 brand="car" 默认回退到 CarO（source=default）
         val (defId, defSrc) = BrandProfileStore.resolveHostIdentity(base, null)
         assertEquals(BrandProfileStore.SOURCE_DEFAULT, defSrc)
-        assertEquals("car", defId.host.brand)
-        assertEquals("CarO", defId.host.deviceName)
+        assertEquals(BrandProfileStore.DEFAULT_BRAND_NAME, defId.host.brand)
+        assertEquals(BrandProfileStore.DEFAULT_BRAND_NAME, defId.host.deviceName)
 
         val (blankId, blankSrc) = BrandProfileStore.resolveHostIdentity(base, "   \r\n  ")
         assertEquals(BrandProfileStore.SOURCE_DEFAULT, blankSrc)
-        assertEquals("car", blankId.host.brand)
+        assertEquals(BrandProfileStore.DEFAULT_BRAND_NAME, blankId.host.brand)
+
+        // 若身份文件已指定具体品牌（非占位 car），默认层保留原品牌名
+        val oemBase = IdentityAssets(
+            host = HostIdentity(
+                modelId = base.host.modelId,
+                subModelId = base.host.subModelId,
+                brand = "BYD",
+                deviceName = "BYD-DiLink",
+            ),
+            nearbyKeys = base.nearbyKeys,
+            authService = base.authService,
+            authEnvelopeVersion = base.authEnvelopeVersion,
+        )
+        val (oemId, oemSrc) = BrandProfileStore.resolveHostIdentity(oemBase, null)
+        assertEquals(BrandProfileStore.SOURCE_DEFAULT, oemSrc)
+        assertEquals("BYD", oemId.host.brand)
+        assertEquals("BYD-DiLink", oemId.host.deviceName)
 
         // 第 1 层：用户设置后优先使用（source=user）
         val (userId, userSrc) = BrandProfileStore.resolveHostIdentity(base, "  比亚迪汉\n ")

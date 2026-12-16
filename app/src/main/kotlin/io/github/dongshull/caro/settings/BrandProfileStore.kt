@@ -33,6 +33,7 @@ import java.io.File
 object BrandProfileStore {
     const val SOURCE_USER = "user"
     const val SOURCE_DEFAULT = "default"
+    const val DEFAULT_BRAND_NAME = "CarO"
 
     /** 工程限制（对齐 Linux Defines CAR_BRAND_MAX_LEN = 64；Android 官方页未单写）。 */
     const val MAX_BRAND_UTF8_BYTES = 64
@@ -150,7 +151,34 @@ object BrandProfileStore {
     fun resolveHostIdentity(base: IdentityAssets, customBrand: String?): Pair<IdentityAssets, String> {
         val valid = customBrand?.let { validateBrandName(it) as? BrandNameValidation.Valid }
         if (valid == null) {
-            return base to SOURCE_DEFAULT
+            val defaultBrand = if (base.host.brand.isBlank() || base.host.brand.equals("car", ignoreCase = true)) {
+                DEFAULT_BRAND_NAME
+            } else {
+                base.host.brand
+            }
+            val defaultDeviceName = if (
+                base.host.deviceName.isBlank() ||
+                base.host.deviceName.equals("OpenHC", ignoreCase = true)
+            ) {
+                defaultBrand
+            } else {
+                base.host.deviceName
+            }
+            if (defaultBrand == base.host.brand && defaultDeviceName == base.host.deviceName) {
+                return base to SOURCE_DEFAULT
+            }
+            val updatedDefault = IdentityAssets(
+                host = HostIdentity(
+                    modelId = base.host.modelId,
+                    subModelId = base.host.subModelId,
+                    brand = defaultBrand,
+                    deviceName = defaultDeviceName,
+                ),
+                nearbyKeys = base.nearbyKeys,
+                authService = base.authService,
+                authEnvelopeVersion = base.authEnvelopeVersion,
+            )
+            return updatedDefault to SOURCE_DEFAULT
         }
         val effectiveBrand = valid.cleaned
         val effectiveDeviceName = effectiveBrand.ifBlank { base.host.deviceName }
@@ -174,10 +202,10 @@ object BrandProfileStore {
         val custom = prefs(app).getString(KEY_CUSTOM_BRAND, null)
         val (effective, source) = resolveHostIdentity(base, custom)
         val utf8Bytes = effective.host.brand.toByteArray(Charsets.UTF_8).size
-        val displayPart = if (source == SOURCE_USER) " customBrand=${effective.host.brand}" else ""
         Log.i(
             TAG,
-            "CAR_BRAND 初始化声明解析：source=$source utf8Bytes=$utf8Bytes$displayPart（101/认证初始化随 CAR_BRAND 下发）",
+            "CAR_BRAND 初始化声明解析：source=$source brand=${effective.host.brand} deviceName=${effective.host.deviceName} " +
+                "utf8Bytes=$utf8Bytes（101/认证初始化随 CAR_BRAND 下发）",
         )
         return effective to source
     }
@@ -338,6 +366,13 @@ object BrandProfileStore {
     }
 
     private fun renderDefaultIconPng(app: Context): ResolvedIcon {
+        val rawDefault = runCatching {
+            app.resources.openRawResource(R.raw.caro_brand_icon_default).use { it.readBytes() }
+        }.getOrNull()
+        if (rawDefault != null && isUsableIcon(rawDefault)) {
+            val (w, h) = readPngDimensions(rawDefault)
+            return ResolvedIcon(rawDefault, w, h, SOURCE_DEFAULT)
+        }
         val dim = DEFAULT_ICON_SIZE
         val candidates = listOfNotNull(
             ContextCompat.getDrawable(app, R.drawable.ic_launcher),
