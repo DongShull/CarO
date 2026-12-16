@@ -24,24 +24,28 @@ import java.io.File
  * - 第 1 层（user）：用户自定义图标 / 自定义品牌文字（非空且合法），优先使用；
  * - 第 2 层（default）：未设置或点击「恢复默认」后，回退到 CarO 内置默认 PNG 图标与 `caro-identity.json` 默认品牌名。
  *
- * 工程限制声明（非华为官方规范）：
- * - 华为官方文档未规定 502 PNG 的像素尺寸、宽高比、文件大小上限，Android 官方页亦未单写品牌文字字数限制；
- * - CarO 协议单帧硬上限为 DMSDP (65,508 字节)；
- * - 因此本模块采用工程限制：图标自动裁切缩放为方形 256/192px（超 48KB 自动阶梯降尺寸确保 ≤ 48KB 且严格 ≤ 65,508B），
- *   品牌文字 UTF-8 ≤ 64 字节（对齐华为 Linux SDK Defines `CAR_BRAND_MAX_LEN = 64`）。
+ * 502 图标格式、尺寸与大小规范（实车已验证 + 工程限制说明）：
+ * - **传输格式**：必须为原始 **PNG 二进制字节流**（非 JSON、非 Base64），开头须包含 8 字节 PNG 魔数 `89 50 4E 47 0D 0A 1A 0A`。
+ * - **默认内置图标**（`res/raw/caro_brand_icon_default.png`）：**192 × 192 px（1:1 方形）、8-bit 索引色（colormap）、非交错 PNG、1,253 字节（≈ 1.22 KiB）**，
+ *   已在 BYD DiLink 3.0 + 华为 HarmonyOS 5 / HiCar 15.2 实车验证可正常渲染。
+ * - **允许尺寸与大小上限**：华为官方文档仅要求格式为 PNG，未规定像素尺寸与体积上限；
+ *   受 DMSDP 控制通道单帧硬上限 **65,508 字节**（`DeviceRecords.MAX_SEND_DATA`）约束，CarO 工程限定：
+ *   - 像素尺寸：仅放行 **192 × 192 px** 或 **256 × 256 px**（1:1 方形，见 `IMPORT_SIZE_LADDER`）；
+ *   - 文件大小：目标上限 **≤ 48 KiB（49,152 字节，见 `TARGET_ICON_MAX_BYTES`）**，协议单帧硬上限 **65,508 字节**（建议精简至 ≤ 10 KiB 更稳妥）。
+ * - **配套品牌文字**（握手 `CAR_BRAND`）：默认 `"CarO"`，UTF-8 **≤ 64 字节**（对齐华为 Linux SDK `CAR_BRAND_MAX_LEN = 64`）；502 拔出时声明 `"notsupport"`。
  */
 object BrandProfileStore {
     const val SOURCE_USER = "user"
     const val SOURCE_DEFAULT = "default"
     const val DEFAULT_BRAND_NAME = "CarO"
 
-    /** 工程限制（对齐 Linux Defines CAR_BRAND_MAX_LEN = 64；Android 官方页未单写）。 */
+    /** 品牌文字工程上限：UTF-8 ≤ 64 字节（对齐华为 Linux SDK `CAR_BRAND_MAX_LEN = 64`）。 */
     const val MAX_BRAND_UTF8_BYTES = 64
 
-    /** 工程限制：目标 PNG 体积上限 48 KB（非华为官方规范；协议单帧硬上限 65,508 B）。 */
+    /** 502 PNG 图标工程体积上限：48 KiB（49,152 字节）；远低于 DMSDP 单帧硬上限 65,508 字节。 */
     const val TARGET_ICON_MAX_BYTES = 48 * 1024
 
-    /** 协议帧硬上限（DMSDP = 65,508 B）。 */
+    /** 502 PNG 校验上限（与 [TARGET_ICON_MAX_BYTES] 一致为 49,152 字节；底层 DMSDP 协议单帧硬上限为 65,508 字节）。 */
     const val HARD_ICON_MAX_BYTES = TARGET_ICON_MAX_BYTES
 
     private const val PREFS_NAME = "caro_brand_profile"
@@ -50,8 +54,9 @@ object BrandProfileStore {
     private const val USER_ICON_FILE_NAME = "brand_icon_user.png"
     private const val TAG = "CarO-502"
 
-    /** 工程建议尺寸阶梯（方形 RGBA PNG）：优先 256/192，若超 48KB 逐步降档确保不超限。 */
+    /** 502 图标允许的方形 PNG 像素尺寸（宽=高）：256×256 px 或 192×192 px，单帧体积须 ≤ 48 KiB。 */
     private val IMPORT_SIZE_LADDER = intArrayOf(256, 192)
+    /** 502 内置默认图标像素尺寸：192×192 px（1:1 方形 PNG，`res/raw/caro_brand_icon_default.png` 体积 1,253 字节）。 */
     private const val DEFAULT_ICON_SIZE = 192
 
     private val PNG_MAGIC = byteArrayOf(
@@ -365,6 +370,11 @@ object BrandProfileStore {
         return built
     }
 
+    /**
+     * 加载 502 默认品牌图标 PNG：
+     * 优先读取打包内置的 `res/raw/caro_brand_icon_default.png`（PNG 8-bit 索引色、192×192 px、1,253 字节、非交错），
+     * 缺失或异常时才回退为将 launcher drawable 渲染为 192×192 px 方形 ARGB_8888 PNG（≤ 48 KiB）。
+     */
     private fun renderDefaultIconPng(app: Context): ResolvedIcon {
         val rawDefault = runCatching {
             app.resources.openRawResource(R.raw.caro_brand_icon_default).use { it.readBytes() }
