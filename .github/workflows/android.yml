@@ -129,6 +129,8 @@ jobs:
         id: cfg
         env:
           EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
           SKIP_PUBLISH: ${{ steps.ver.outputs.skip_publish }}
           VER_NAME: ${{ steps.ver.outputs.version_name }}
           BASE_REL_NAME: ${{ steps.ver.outputs.release_apk_name }}
@@ -202,8 +204,19 @@ jobs:
             DBG_APK_NAME="$BASE_DBG_NAME"
           fi
 
-          SHOULD_PUBLISH="true"
-          if [ "$EVENT_NAME" = "pull_request" ] || [ "$SKIP_PUBLISH" = "true" ] || [ "$DRY_RUN" = "true" ]; then
+          # 仅两种情况允许发布：
+          #   1. 推送 v[0-9]* 版本标签（push + tag）
+          #   2. workflow_dispatch（含 release-kick.yml 触发）且非 dry_run
+          # 普通分支 push、pull_request 及 dry_run 仅跑 CI，不发 GitHub Release、不推 Gitee。
+          SHOULD_PUBLISH="false"
+          if [ "$EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            case "$GITHUB_REF_NAME" in
+              v[0-9]*) SHOULD_PUBLISH="true" ;;
+            esac
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DRY_RUN" != "true" ]; then
+            SHOULD_PUBLISH="true"
+          fi
+          if [ "$SKIP_PUBLISH" = "true" ]; then
             SHOULD_PUBLISH="false"
           fi
           # Beta 共存测试包不覆盖正式通道的 Gitee latest.json，避免普通车主误收到 .beta 包推送。
@@ -217,7 +230,13 @@ jobs:
           EXT_ZH=$([ -n "$ENABLED_EXTENSIONS" ] && echo "$ENABLED_EXTENSIONS" || echo "无(纯HiCar)")
           BETA_ZH=$([ "$BETA_COEXIST" = "true" ] && echo "开(.beta)" || echo "关")
           DBG_ZH=$([ "$BUILD_DEBUG_APK" = "true" ] && echo "含Debug" || echo "仅Release(极速)")
-          MODE_ZH=$([ "$DRY_RUN" = "true" ] && echo "仅演练出包" || echo "正常发布")
+          if [ "$DRY_RUN" = "true" ]; then
+            MODE_ZH="仅演练出包"
+          elif [ "$SHOULD_PUBLISH" = "true" ]; then
+            MODE_ZH="正常发布"
+          else
+            MODE_ZH="仅CI构建"
+          fi
           SUMMARY="模式=${MODE_ZH} · 产物=${DBG_ZH} · 应用内更新=${UPD_ZH} · 开源致谢=${CRD_ZH} · 扩展协议=${EXT_ZH} · Beta共存=${BETA_ZH} · 代理=${UPDATE_PROXY_ORIGIN}"
 
           {
