@@ -90,9 +90,29 @@ class CongestionBitrateControllerTest {
     @Test
     fun confirmJitter() {
         val c = CongestionBitrateController()
-        listOf(172f, 174f, 0f, 174f, 0f, 150f).forEachIndexed { i, j ->
+        // 191ms 低于新阈值 200ms，不触发；必须连续 3 个高抖动窗口才判定拥塞。
+        listOf(191f, 210f, 220f, 230f).forEachIndexed { i, j ->
             assertNull(c.onStats(30f, 0, j, i * 1000L).targetBitrateBps)
         }
-        assertEquals(7200000, c.onStats(30f, 0, 150f, 6000).targetBitrateBps)
+        assertEquals(7_200_000, c.onStats(30f, 0, 230f, 4_000).targetBitrateBps)
+    }
+
+    @Test
+    fun noRepeatedStepDownWithinRestoreCooldown() {
+        val c = CongestionBitrateController(
+            fullBitrateBps = 9_000_000,
+            stepDownCooldownMs = 2_000L,
+            restoreHoldMs = 1_000L,
+        )
+        assertNull(c.onStats(0f, 0, -1f, 0L).targetBitrateBps)
+        assertEquals(7_200_000, c.onStats(0f, 4, -1f, 1_000L).targetBitrateBps)
+        assertNull(c.onStats(30f, 0, 10f, 3_000L).targetBitrateBps)
+        val restored = c.onStats(30f, 0, 10f, 4_000L)
+        assertEquals(8_100_000, restored.targetBitrateBps)
+        assertTrue(restored.restored)
+        // 恢复后 60 秒冷却期内即使再次拥塞也保持当前码率，避免来回振荡。
+        assertNull(c.onStats(0f, 4, -1f, 10_000L).targetBitrateBps)
+        assertNull(c.onStats(0f, 4, -1f, 63_999L).targetBitrateBps)
+        assertEquals(6_480_000, c.onStats(0f, 4, -1f, 64_000L).targetBitrateBps)
     }
 }

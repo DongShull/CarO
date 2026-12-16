@@ -421,7 +421,7 @@ object CarBluetoothMusicDrop {
                 if (attempt > 0) {
                     val up = link.connected()
                     val connected = up?.any { it.equals(address, true) }
-                    emit(log, "HFP 隔离读回：仍连接=$connected，第${attempt}次检查")
+                    emit(log, "${profile.label}隔离读回：仍连接=$connected，第${attempt}次检查")
                     if (connected == false) return@withProfileProxy
                     if (attempt > 3 || connected == null) {
                         if (attempt <= 3) scheduleDrop(app, owner, epoch, address, profile,

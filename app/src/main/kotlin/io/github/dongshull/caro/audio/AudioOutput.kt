@@ -139,7 +139,7 @@ internal class AudioOutput(
     private val callHandler = Handler(Looper.getMainLooper())
     private var inferredCallUntil = 0L
     private var callTimeoutScheduled = false
-    private var staleActiveCheckScheduled = false
+    private var callWatchdogScheduled = false
     private var voiceTimeoutScheduled = false
     private var voiceAssistantActivatedAt = 0L
     private var previousAudioMode: Int? = null
@@ -166,7 +166,7 @@ internal class AudioOutput(
             callPhase = PhoneCallPhase.IDLE
             lastHangupAt = SystemClock.elapsedRealtime()
             clearInferredCall()
-            cancelStaleActiveCheck()
+            cancelCallWatchdog()
             refreshCommunicationMode("504插头拔出安全复位")
             removeCallStreams() to true
         }
@@ -211,32 +211,28 @@ internal class AudioOutput(
             expired.forEach { it.finish() }
         }
     }
-    /** 兜底防卡死 mode=3：若手机未下发 callState=0，但麦克风与通话下行音频均已停止超过 15 秒，则自动退出通话音频模式并同步恢复媒体焦点。 */
-    private val staleActiveCallCheck = object : Runnable {
+    /**
+     * 独立通话看门狗：只要通话状态非空闲就周期检查，不依赖麦克风启停那一刻是否排上定时。
+     * 恢复判定和媒体音量恢复由 [AudioFocusPolicy.stuckCallWatchdog] 完成；触发后经
+     * [FocusListener.onStuckCallRecovered] 退出通话模式、移除通话/铃声播放器并打印完整恢复日志。
+     */
+    private val callWatchdog = object : Runnable {
         override fun run() {
-            val expired = synchronized(lock) {
-                if (!staleActiveCheckScheduled || closed) {
-                    staleActiveCheckScheduled = false
+            val check = synchronized(lock) {
+                if (closed) {
+                    callWatchdogScheduled = false
                     return
                 }
-                if (!callPhase.isActiveCall || micSessionActive) {
-                    staleActiveCheckScheduled = false
+                val delayMs = nextCallWatchdogDelayMs(callPhase)
+                if (delayMs == null) {
+                    callWatchdogScheduled = false
                     return
                 }
-                val silenceMs = SystemClock.elapsedRealtime() - lastCallAudioAt
-                if (silenceMs < ACTIVE_CALL_SILENCE_RELEASE_MS) {
-                    callHandler.postDelayed(this, ACTIVE_CALL_SILENCE_RELEASE_MS - silenceMs)
-                    return
-                }
-                staleActiveCheckScheduled = false
-                Log.w(TAG, "[$attemptId] 通话音轨与麦克风均已停止 ${silenceMs}ms 且未收到挂断 504(callState=0)，自动退出 MODE_IN_COMMUNICATION 并同步通知音频焦点恢复媒体")
-                callPhase = PhoneCallPhase.IDLE
-                lastHangupAt = SystemClock.elapsedRealtime()
-                refreshCommunicationMode("通话静默兜底恢复")
-                removeCallStreams()
+                callWatchdogScheduled = true
+                callHandler.postDelayed(this, delayMs)
+                micSessionActive to lastCallAudioAt
             }
-            expired.forEach { it.finish() }
-            focusController()?.callStateChanged(AudioFocusPolicy.CallPhase.IDLE)
+            focusController()?.stuckCallWatchdog(check.first, check.second)
         }
     }
 
@@ -278,7 +274,7 @@ internal class AudioOutput(
             micSessionActive = active
             Log.i(TAG, "[$attemptId] 麦克风会话状态变化：active=$active | ${audioRouteSummary()}")
             refreshCommunicationMode(if (active) "麦克风启动" else "麦克风停止", notifyMicRestart = false)
-            if (!active && callPhase.isActiveCall) scheduleStaleActiveCheck()
+            if (callPhase != PhoneCallPhase.IDLE) scheduleCallWatchdog()
         }
     }
 
@@ -328,15 +324,15 @@ internal class AudioOutput(
         callHandler.removeCallbacks(voiceAssistantTimeout)
     }
 
-    private fun scheduleStaleActiveCheck() {
-        if (staleActiveCheckScheduled) return
-        staleActiveCheckScheduled = true
-        callHandler.postDelayed(staleActiveCallCheck, ACTIVE_CALL_SILENCE_RELEASE_MS)
+    private fun scheduleCallWatchdog() {
+        if (callWatchdogScheduled) return
+        callWatchdogScheduled = true
+        callHandler.postDelayed(callWatchdog, AudioFocusPolicy.STUCK_CALL_WATCHDOG_INTERVAL_MS)
     }
 
-    private fun cancelStaleActiveCheck() {
-        staleActiveCheckScheduled = false
-        callHandler.removeCallbacks(staleActiveCallCheck)
+    private fun cancelCallWatchdog() {
+        callWatchdogScheduled = false
+        callHandler.removeCallbacks(callWatchdog)
     }
 
     private fun shouldUseCommunicationMode(): Boolean =
@@ -503,6 +499,15 @@ internal class AudioOutput(
 
         override fun onAudioPlayerEvent(event: AudioPlayer.Event) {
             Log.i(TAG, "[$attemptId] ${label()}播放器：$event")
+            if (event is AudioPlayer.Event.Starved || event is AudioPlayer.Event.Dropped) {
+                val detail = runCatching {
+                    "droppedMillis=${player.droppedMillis} starvations=${player.starvations} " +
+                        "trackUnderruns=${player.trackUnderruns} latency=${player.latency} tuning=$tuning"
+                }.getOrNull()
+                if (detail != null) {
+                    Log.w(TAG, "[$attemptId] ${label()}音频异常诊断：$event | $detail")
+                }
+            }
             when (event) {
                 is AudioPlayer.Event.Started, is AudioPlayer.Event.Resumed -> sound(true)
                 is AudioPlayer.Event.Starved -> sound(false)
@@ -761,7 +766,7 @@ internal class AudioOutput(
             micSessionActive = false
             callPhase = PhoneCallPhase.IDLE
             clearInferredCall()
-            cancelStaleActiveCheck()
+            cancelCallWatchdog()
             cancelVoiceAssistantTimeout()
             updateCommunicationMode(false, "连接关闭", notifyMicRestart = false)
             fastStream0 = null
@@ -827,6 +832,29 @@ internal class AudioOutput(
         override fun onMediaFocus(held: Boolean) {
             mediaFocusChanged(held)
         }
+
+        override fun onStuckCallRecovered(detail: String) {
+            val (stale, afterSummary) = synchronized(lock) {
+                if (closed) return
+                val before = audioRouteSummary()
+                Log.w(TAG, "[$attemptId] 通话看门狗恢复判定：$detail | 原始状态：$before")
+                callPhase = PhoneCallPhase.IDLE
+                lastHangupAt = SystemClock.elapsedRealtime()
+                clearInferredCall()
+                cancelCallWatchdog()
+                refreshCommunicationMode("504看门狗恢复")
+                removeCallStreams() to audioRouteSummary()
+            }
+            for (stream in stale) {
+                Log.i(TAG, "[$attemptId] 看门狗恢复，关掉${stream.label()}")
+                stream.finish()
+            }
+            Log.w(
+                TAG,
+                "[$attemptId] 通话看门狗恢复动作：callPhase=IDLE、退出通话音频模式、移除通话/铃声播放器 ${stale.size} 路、" +
+                    "媒体音量已恢复 1.0 | 恢复后：$afterSummary",
+            )
+        }
     }
 
     /**
@@ -877,20 +905,20 @@ internal class AudioOutput(
             if (closed) return
             val wasInCall = callPhase != PhoneCallPhase.IDLE || callTimeoutScheduled
             callPhase = phase ?: callPhase
-            if (phase != null && phase.isActiveCall) {
-                lastCallAudioAt = SystemClock.elapsedRealtime()
-                clearInferredCall()
-                cancelStaleActiveCheck()
-                refreshCommunicationMode("504通话接通(${phase.code})")
-                if (!micSessionActive) scheduleStaleActiveCheck()
-            }
-            if (phase != PhoneCallPhase.IDLE) {
+            if (phase != null && phase != PhoneCallPhase.IDLE) {
+                if (phase.isActiveCall) {
+                    lastCallAudioAt = SystemClock.elapsedRealtime()
+                    clearInferredCall()
+                    refreshCommunicationMode("504通话接通(${phase.code})")
+                }
+                scheduleCallWatchdog()
                 droppedCallPackets = 0L
                 return
             }
+            if (phase == null) return
             if (wasInCall) lastHangupAt = SystemClock.elapsedRealtime()
             clearInferredCall()
-            cancelStaleActiveCheck()
+            cancelCallWatchdog()
             refreshCommunicationMode("504通话挂断")
             removeCallStreams()
         }
@@ -1017,7 +1045,6 @@ internal class AudioOutput(
             if (mode == AudioManager.MODE_IN_COMMUNICATION) AudioManager.MODE_NORMAL else mode
         private const val HANGUP_TAIL_MS = 2_000L
         private const val CALL_AUDIO_TIMEOUT_MS = 10_000L
-        private const val ACTIVE_CALL_SILENCE_RELEASE_MS = 15_000L
         private const val VOICE_ASSISTANT_TIMEOUT_MS = 35_000L
         private const val VOICE_ASSISTANT_RECHECK_MS = 5_000L
         /** 下行回声参考保持窗（ms）：覆盖 AudioTrack 播放延迟（~80ms）与车厢声学混响尾音（~180ms）。 */
@@ -1109,3 +1136,9 @@ internal fun confirmedMode(requested: Int, actual: Int, restart: () -> Unit): Bo
 
 internal fun callGraceRemaining(deadline: Long, now: Long, grace: Long = 2000L) =
     deadline + grace - now
+
+/** 通话看门狗下一次检查延迟：通话非空闲时按固定周期持续检查，空闲时停止。 */
+internal fun nextCallWatchdogDelayMs(
+    callPhase: PhoneCallPhase,
+    intervalMs: Long = AudioFocusPolicy.STUCK_CALL_WATCHDOG_INTERVAL_MS,
+): Long? = if (callPhase == PhoneCallPhase.IDLE) null else intervalMs

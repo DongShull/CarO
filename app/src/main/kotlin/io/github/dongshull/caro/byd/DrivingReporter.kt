@@ -18,6 +18,17 @@ import kotlin.concurrent.thread
  * - 连接后主动上报一次，档位变化立即更新，无 ACK(errorCode=100000) 时每 1 秒重发最多 3 次；
  * - Debug 手动测试（P/行车/不支持）与自动档位探测完全解耦：即使 ADB 或档位探针失败，手动模式也直接发送 506。
  */
+/**
+ * 自动档位探测失败后的下一次重试延迟（纯逻辑便于单测）：
+ * 普通瞬时失败沿用 10 秒；权限被拒时快速降频为 60 秒 → 5 分钟 → 本轮停止，避免每 10 秒刷一条错误日志。
+ */
+internal fun nextGearProbeRetryDelayMs(permissionDenied: Boolean, deniedStreak: Int): Long? = when {
+    !permissionDenied -> 10_000L
+    deniedStreak <= 0 -> 60_000L
+    deniedStreak == 1 -> 300_000L
+    else -> null
+}
+
 internal class DrivingReporter {
     companion object {
         val active = MutableStateFlow<DrivingReporter?>(null)
@@ -48,6 +59,7 @@ internal class DrivingReporter {
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var stopped = false
+    @Volatile private var lastInProcessPermissionDenied = false
     private var send: ((Int) -> Unit)? = null
     private var reading: ParkingReading? = null
     private var manual: Int? = null
@@ -83,18 +95,31 @@ internal class DrivingReporter {
         // 若首次档位读数在宽限期内未到达，按官方协议主动上报 drivingMode=-1（不支持），后续读到真实档位会立刻更新。
         main.postDelayed(initialReport, INITIAL_FALLBACK_MS)
         thread(name = "CarO-Gear", isDaemon = true) {
+            var deniedStreak = 0
             while (!stopped) {
+                lastInProcessPermissionDenied = false
                 val inProcessWorked = runCatching { readGearInProcess(app) }.getOrElse { e ->
                     Log.w(TAG, "进程内档位读取异常(${e.javaClass.simpleName}: ${e.message})，回落本机 ADB")
                     false
                 }
                 if (stopped) break
-                if (inProcessWorked) continue
+                if (inProcessWorked) {
+                    deniedStreak = 0
+                    continue
+                }
                 val result = runCatching { readGearViaAdb(app) }
                 if (stopped) break
                 if (result.getOrNull() != AdbSwitchResult.READY) {
                     val reason = result.getOrNull()?.name ?: result.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" }
-                    Log.w(TAG, "自动档位探测不可用(进程内与ADB均失败: $reason)，手动 506 测试不受影响；10 秒后重试探测")
+                    val permissionDenied = lastInProcessPermissionDenied || result.getOrNull() == AdbSwitchResult.NOT_APPROVED
+                    val delayMs = nextGearProbeRetryDelayMs(permissionDenied, deniedStreak)
+                    deniedStreak = if (permissionDenied) deniedStreak + 1 else 0
+                    val retryDesc = when {
+                        delayMs == null -> "权限被拒，本轮停止自动档位探测（重新连接后重试；手动 506 测试不受影响）"
+                        permissionDenied -> "权限被拒，${delayMs / 60_000} 分钟后重试探测（手动 506 测试不受影响）"
+                        else -> "${delayMs / 1_000} 秒后重试探测"
+                    }
+                    Log.w(TAG, "自动档位探测不可用(进程内与ADB均失败: $reason)，$retryDesc")
                     HiCarCapabilityRegistry.update(
                         type = 506,
                         state = HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL,
@@ -104,11 +129,14 @@ internal class DrivingReporter {
                         stepTranslated = "回退 drivingMode=-1(不支持)",
                     )
                     main.post { if (!stopped && manual == null && last == null) reportUnsupportedIfNeeded() }
+                    if (delayMs == null) break
                     try {
-                        Thread.sleep(10_000)
+                        Thread.sleep(delayMs)
                     } catch (_: InterruptedException) {
                         break
                     }
+                } else {
+                    deniedStreak = 0
                 }
             }
         }
@@ -130,6 +158,7 @@ internal class DrivingReporter {
 
     /** 优先进程内反射直读 BYDAutoGearboxDevice.getGearboxAutoModeType()（免依赖本机 ADB 授权）。 */
     private fun readGearInProcess(app: Context): Boolean {
+        lastInProcessPermissionDenied = false
         val granted = app.checkSelfPermission("android.permission.BYDAUTO_GEARBOX_COMMON") ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
         var stage = "Class.forName(BYDAutoGearboxDevice)"
@@ -211,6 +240,10 @@ internal class DrivingReporter {
             return gotValidSample
         } catch (e: Throwable) {
             val cause = e.cause ?: e
+            val message = cause.message.orEmpty()
+            lastInProcessPermissionDenied = cause is SecurityException ||
+                message.contains("permission", ignoreCase = true) ||
+                message.contains("deny", ignoreCase = true)
             Log.w(
                 TAG,
                 "进程内读取 BYDAutoGearboxDevice 失败(stage=$stage, perm=$granted) " +

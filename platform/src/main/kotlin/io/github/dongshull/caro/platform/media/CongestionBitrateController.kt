@@ -13,6 +13,7 @@ class CongestionBitrateController(
     fullBitrateBps: Int = DEFAULT_FULL_BITRATE_BPS,
     private val stepDownCooldownMs: Long = DEFAULT_STEP_DOWN_COOLDOWN_MS,
     private val restoreHoldMs: Long = DEFAULT_RESTORE_HOLD_MS,
+    private val restoreCooldownMs: Long = DEFAULT_RESTORE_COOLDOWN_MS,
 ) {
     /** 满画质目标码率（bit/s）。 */
     val fullBitrateBps: Int = fullBitrateBps.coerceIn(MIN_FLOOR_BPS, MAX_BITRATE_BPS)
@@ -25,6 +26,7 @@ class CongestionBitrateController(
         private set
 
     private var lastChangeAtMs: Long = Long.MIN_VALUE / 2
+    private var lastRestoreAtMs: Long = Long.MIN_VALUE / 2
     private var healthySinceMs: Long = -1L
     private var startedAt: Long? = null
     private var jitterWindows = 0
@@ -54,12 +56,16 @@ class CongestionBitrateController(
         nowMillis: Long,
     ): Decision {
         val start = startedAt ?: nowMillis.also { startedAt = it }
-        jitterWindows = if (nowMillis - start >= 2000 && maxArrivalJitterMs >= 150f) jitterWindows + 1 else 0
-        val congested = (nowMillis - start >= 1000 && waitingForInput >= 4) || jitterWindows >= 2
+        jitterWindows = if (nowMillis - start >= 2000 && maxArrivalJitterMs >= JITTER_THRESHOLD_MS) jitterWindows + 1 else 0
+        val congested = (nowMillis - start >= 1000 && waitingForInput >= 4) || jitterWindows >= JITTER_REQUIRED_WINDOWS
 
         if (congested) {
             healthySinceMs = -1L
             if (currentBitrateBps <= floorBitrateBps) {
+                return Decision(null)
+            }
+            // 回滞后冷却：刚恢复过码率后一段时间内不再立刻降档，避免 20–40 秒一次的降档/恢复振荡。
+            if (nowMillis - lastRestoreAtMs < restoreCooldownMs) {
                 return Decision(null)
             }
             if (nowMillis - lastChangeAtMs < stepDownCooldownMs) {
@@ -84,6 +90,8 @@ class CongestionBitrateController(
             if (nowMillis - healthySinceMs >= restoreHoldMs) {
                 currentBitrateBps = (currentBitrateBps + fullBitrateBps / 10).coerceAtMost(fullBitrateBps)
                 lastChangeAtMs = nowMillis
+                lastRestoreAtMs = nowMillis
+                jitterWindows = 0
                 healthySinceMs = -1L
                 return Decision(
                     targetBitrateBps = currentBitrateBps,
@@ -101,6 +109,7 @@ class CongestionBitrateController(
     fun reset() {
         currentBitrateBps = fullBitrateBps
         lastChangeAtMs = Long.MIN_VALUE / 2
+        lastRestoreAtMs = Long.MIN_VALUE / 2
         healthySinceMs = -1L
         startedAt = null
         jitterWindows = 0
@@ -112,6 +121,9 @@ class CongestionBitrateController(
         const val MIN_FLOOR_BPS = 2_000_000
         const val MAX_BITRATE_BPS = 20_000_000
         const val DEFAULT_STEP_DOWN_COOLDOWN_MS = 2_000L
-        const val DEFAULT_RESTORE_HOLD_MS = 3_000L
+        const val DEFAULT_RESTORE_HOLD_MS = 6_000L
+        const val DEFAULT_RESTORE_COOLDOWN_MS = 60_000L
+        const val JITTER_THRESHOLD_MS = 200f
+        const val JITTER_REQUIRED_WINDOWS = 3
     }
 }

@@ -1,6 +1,8 @@
 package io.github.dongshull.caro.audio
 
 import kotlin.test.*
+import io.github.dongshull.caro.core.dmsdp.audio.PhoneCallPhase
+import io.github.dongshull.caro.platform.media.AudioFocusPolicy
 import io.github.dongshull.caro.platform.media.MicCapture
 
 class CallPolicyTest {
@@ -45,5 +47,16 @@ class CallPolicyTest {
         assertEquals(android.media.AudioManager.MODE_NORMAL, AudioOutput.sanitizeRestoreAudioMode(android.media.AudioManager.MODE_IN_COMMUNICATION))
         assertEquals(android.media.AudioManager.MODE_NORMAL, AudioOutput.sanitizeRestoreAudioMode(android.media.AudioManager.MODE_NORMAL))
         assertEquals(android.media.AudioManager.MODE_RINGTONE, AudioOutput.sanitizeRestoreAudioMode(android.media.AudioManager.MODE_RINGTONE))
+    }
+
+    @Test fun callWatchdogRunsPeriodicallyOnlyWhileCallIsNotIdle() {
+        assertNull(nextCallWatchdogDelayMs(PhoneCallPhase.IDLE))
+        for (phase in listOf(PhoneCallPhase.RINGING, PhoneCallPhase.ACTIVE, PhoneCallPhase.WECHAT_ACTIVE)) {
+            assertEquals(
+                AudioFocusPolicy.STUCK_CALL_WATCHDOG_INTERVAL_MS,
+                nextCallWatchdogDelayMs(phase),
+                phase.name,
+            )
+        }
     }
 }

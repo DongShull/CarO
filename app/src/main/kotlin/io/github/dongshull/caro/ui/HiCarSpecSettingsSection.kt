@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -34,11 +36,8 @@ import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.settings.AppSettings
 
 private enum class SpecFilter(val label: String) {
-    ALL("全部"),
     AVAILABLE("可用"),
-    MISSING("缺状态/待数据"),
-    UNPLUGGED("已拔出断开"),
-    UNSUPPORTED("形态不支持"),
+    UNSUPPORTED("不支持的"),
 }
 
 /**
@@ -52,7 +51,8 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
     val entries by HiCarCapabilityRegistry.entries.collectAsState()
     val compact = LocalCompact.current
     val redact by AppSettings.observeRedactLogs(androidx.compose.ui.platform.LocalContext.current).collectAsState()
-    var filter by remember { mutableStateOf(SpecFilter.ALL) }
+    var filter by remember { mutableStateOf(SpecFilter.AVAILABLE) }
+    var filterMenuExpanded by remember { mutableStateOf(false) }
 
     val availableCount = entries.count { it.state == Availability.AVAILABLE }
     val missingCount = entries.count {
@@ -65,15 +65,8 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
 
     val filtered = remember(entries, filter) {
         when (filter) {
-            SpecFilter.ALL -> entries
             SpecFilter.AVAILABLE -> entries.filter { it.state == Availability.AVAILABLE }
-            SpecFilter.MISSING -> entries.filter {
-                it.state == Availability.WAITING ||
-                    it.state == Availability.MISSING_VEHICLE_SIGNAL ||
-                    it.state == Availability.PHONE_NOT_OPENED
-            }
-            SpecFilter.UNPLUGGED -> entries.filter { !it.plugged }
-            SpecFilter.UNSUPPORTED -> entries.filter { it.state == Availability.UNSUPPORTED_BY_POLICY }
+            SpecFilter.UNSUPPORTED -> entries.filter { it.state != Availability.AVAILABLE }
         }
     }
 
@@ -94,15 +87,47 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    SpecFilter.values().forEach { item ->
+                    Box {
                         ActionButton(
-                            text = item.label,
-                            kind = if (filter == item) ActionKind.PRIMARY else ActionKind.NORMAL,
-                            onClick = {
-                                Log.i("CarO-HiCarCaps", "[点击] 华为HiCar规范筛选：${item.label}")
-                                filter = item
-                            },
+                            text = "显示：${filter.label}（${filtered.size}） ▾",
+                            kind = ActionKind.NORMAL,
+                            onClick = { filterMenuExpanded = true },
                         )
+                        DropdownMenu(
+                            expanded = filterMenuExpanded,
+                            onDismissRequest = { filterMenuExpanded = false },
+                            modifier = Modifier
+                                .background(Palette.Raised)
+                                .border(1.dp, Palette.CardBorder, RoundedCornerShape(12.dp)),
+                        ) {
+                            SpecFilter.values().forEach { item ->
+                                val selected = filter == item
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                text = item.label,
+                                                style = UiType.option(compact).copy(
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                ),
+                                                color = if (selected) Palette.Accent else Palette.Text,
+                                            )
+                                            if (selected) {
+                                                Text("✓", style = UiType.option(compact), color = Palette.Accent)
+                                            }
+                                        }
+                                    },
+                                    onClick = {
+                                        Log.i("CarO-HiCarCaps", "[点击] 华为HiCar规范筛选：${item.label}")
+                                        filter = item
+                                        filterMenuExpanded = false
+                                    },
+                                )
+                            }
+                        }
                     }
                     if (unpluggedCount > 0) {
                         ActionButton(

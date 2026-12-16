@@ -35,6 +35,9 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
          * 例如媒体按钮会话只在拿着时存在，免得车机收音机在放时方向盘键被我们拿走。
          */
         fun onMediaFocus(held: Boolean) {}
+
+        /** 通话看门狗判定通话已结束并强制归零；应用层据此退出通话模式并打印完整恢复日志。 */
+        fun onStuckCallRecovered(detail: String) {}
     }
 
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -93,6 +96,16 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
 
     /** 手机报通话状态（来电、通话中、挂断）。 */
     fun callStateChanged(phase: AudioFocusPolicy.CallPhase) = post { policy.callStateChanged(phase, now()) }
+
+    /** 独立通话看门狗检查：由应用层按周期调用，传入当前是否麦克风活跃与最近通话下行包时间。 */
+    fun stuckCallWatchdog(micActive: Boolean, lastCallAudioAt: Long) = post {
+        val before = policy.stateSummary(AudioUsage.MEDIA)
+        val cmds = policy.stuckCallWatchdog(now(), micActive, lastCallAudioAt)
+        if (cmds.isNotEmpty()) {
+            listener.onLog("音频焦点：通话看门狗检查 | 前=$before -> 后=${policy.stateSummary(AudioUsage.MEDIA)} cmds=$cmds")
+        }
+        cmds
+    }
 
     /**
      * 手机报语音助手在用 / 空闲。[separate] 表示助手的声音是不是单独走了一路：只有分流时才压低媒体，
@@ -153,6 +166,10 @@ class AudioFocusController(context: Context, private val listener: Listener) : C
                 is AudioFocusPolicy.Command.NotifyPhone -> {
                     listener.onLog("音频焦点：$command")
                     listener.onPhoneChange(command.change)
+                }
+                is AudioFocusPolicy.Command.StuckCallRecovered -> {
+                    listener.onLog("音频焦点：$command")
+                    listener.onStuckCallRecovered(command.toString())
                 }
             }
         }

@@ -31,6 +31,14 @@ class ParkingReadingTest {
         assertEquals(ParkingReading.UNSUPPORTED, ParkingReading.mapGearboxAutoMode(99))
     }
 
+    @Test fun permissionDeniedProbeBackoffStopsSpamming() {
+        assertEquals(10_000L, nextGearProbeRetryDelayMs(permissionDenied = false, deniedStreak = 0))
+        assertEquals(10_000L, nextGearProbeRetryDelayMs(permissionDenied = false, deniedStreak = 5))
+        assertEquals(60_000L, nextGearProbeRetryDelayMs(permissionDenied = true, deniedStreak = 0))
+        assertEquals(300_000L, nextGearProbeRetryDelayMs(permissionDenied = true, deniedStreak = 1))
+        assertNull(nextGearProbeRetryDelayMs(permissionDenied = true, deniedStreak = 2))
+    }
+
     @Test fun parses506AckErrorCodeAndOptionalEcho() {
         val ok = DrivingReporter.parseAck("""{"errorCode":100000}""".toByteArray())
         assertEquals(100000, ok.errorCode)

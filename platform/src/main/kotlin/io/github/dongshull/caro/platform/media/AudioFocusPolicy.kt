@@ -85,6 +85,12 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         ACTIVE("通话中"),
     }
 
+    /** 通话看门狗判定「通话已结束」的依据。 */
+    enum class StuckCallReason(val label: String) {
+        MEDIA_FOCUS_REQUESTED("手机明确请求媒体焦点+媒体正在出声+麦克风已停+通话下行静默"),
+        MIC_AND_CALL_SILENCE("麦克风已停+通话下行静默"),
+    }
+
     sealed class Command {
         data class Request(val usage: AudioUsage, val gain: Gain) : Command() {
             override fun toString() = "申请${usage.label}焦点（${gain.label}）"
@@ -100,6 +106,25 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
 
         data class NotifyPhone(val change: PhoneChange) : Command() {
             override fun toString() = "告诉手机：${change.label}"
+        }
+
+        /** 看门狗判定通话卡死并已强制归零：用于应用层退出通话模式并打印完整恢复日志。 */
+        data class StuckCallRecovered(
+            val reason: StuckCallReason,
+            val rawPhase: CallPhase,
+            val silenceMs: Long,
+            val thresholdMs: Long,
+            val mediaSounding: Int,
+            val phoneWantsMedia: Boolean,
+            val micActive: Boolean,
+        ) : Command() {
+            override fun toString() = buildString {
+                append("看门狗判定通话已结束并强制归零：依据=${reason.label}；")
+                append("原始通话状态=${rawPhase.label}(${rawPhase.name})；")
+                append("通话下行静默=${silenceMs}ms（阈值=${thresholdMs}ms）；")
+                append("手机请求媒体焦点=$phoneWantsMedia；媒体出声路数=$mediaSounding；麦克风活跃=$micActive；")
+                append("恢复动作=callPhase→IDLE、退出通话音频模式、媒体音量→1.0")
+            }
         }
     }
 
@@ -347,6 +372,45 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     }
 
     /**
+     * 独立通话看门狗检查：只在通话进行中（ACTIVE）且麦克风已停时尝试恢复，避免来电铃声阶段误判。
+     * 满足任一依据就把通话状态强制归零并恢复媒体音量：
+     * 1. 手机明确请求媒体焦点、媒体正在出声、通话下行静默超过 [STUCK_CALL_MEDIA_SILENCE_MS]；
+     * 2. 麦克风已停、通话下行静默超过 [ACTIVE_CALL_SILENCE_RELEASE_MS]（保留原有兜底）。
+     * 不改动正常 callState=0 的挂断路径。
+     */
+    fun stuckCallWatchdog(nowMillis: Long, micActive: Boolean, lastCallAudioAt: Long): List<Command> {
+        if (callPhase != CallPhase.ACTIVE || micActive) return emptyList()
+        val media = slot(AudioUsage.MEDIA)
+        val silenceMs = nowMillis - lastCallAudioAt
+        val mediaSounding = media.sounding
+        val phoneWantsMedia = media.phoneWants
+        val mediaRecovery = phoneWantsMedia && mediaSounding > 0 && silenceMs >= STUCK_CALL_MEDIA_SILENCE_MS
+        val silenceRecovery = silenceMs >= ACTIVE_CALL_SILENCE_RELEASE_MS
+        if (!mediaRecovery && !silenceRecovery) return emptyList()
+        val reason = if (mediaRecovery) StuckCallReason.MEDIA_FOCUS_REQUESTED else StuckCallReason.MIC_AND_CALL_SILENCE
+        val thresholdMs = if (mediaRecovery) STUCK_CALL_MEDIA_SILENCE_MS else ACTIVE_CALL_SILENCE_RELEASE_MS
+        val rawPhase = callPhase
+        val out = ArrayList<Command>(4)
+        callPhase = CallPhase.IDLE
+        val call = slot(AudioUsage.CALL)
+        call.pinned = false
+        call.phoneWants = false
+        call.phoneAbandonedAt = nowMillis
+        applyAll(out)
+        update(nowMillis, out)
+        out += Command.StuckCallRecovered(
+            reason = reason,
+            rawPhase = rawPhase,
+            silenceMs = silenceMs,
+            thresholdMs = thresholdMs,
+            mediaSounding = mediaSounding,
+            phoneWantsMedia = phoneWantsMedia,
+            micActive = micActive,
+        )
+        return out
+    }
+
+    /**
      * 手机报语音助手状态：在用时媒体在本地压低，空闲后恢复。不申请焦点（助手出声时那一路自己会申请）。
      * [separate] 表示助手的声音是不是单独走了一路（手机分流了「提示与语音」）；不分流时不压低媒体。
      */
@@ -550,6 +614,15 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
 
         /** 自己申请焦点预期引发其他路收到系统回调的有效窗口；超过说明系统没发（如安卓 8.0+ 自动压低），不再吞外部回调。 */
         const val SELF_CHANGE_EXPIRY_MILLIS = 1_000L
+
+        /** 通话看门狗周期：通话状态非空闲时每 1 秒检查一次，不依赖麦克风启停事件。 */
+        const val STUCK_CALL_WATCHDOG_INTERVAL_MS = 1_000L
+
+        /** 手机明确请求媒体焦点且媒体正在出声时，通话下行静默达到 5 秒即判定通话已结束。 */
+        const val STUCK_CALL_MEDIA_SILENCE_MS = 5_000L
+
+        /** 原有兜底：麦克风已停且通话下行静默达到 15 秒判定通话已结束。 */
+        const val ACTIVE_CALL_SILENCE_RELEASE_MS = 15_000L
 
         fun gainOf(usage: AudioUsage): Gain = when (usage) {
             AudioUsage.MEDIA -> Gain.GAIN

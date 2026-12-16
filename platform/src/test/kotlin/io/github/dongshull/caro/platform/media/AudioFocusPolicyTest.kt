@@ -512,4 +512,71 @@ class AudioFocusPolicyTest {
             policy.requestResult(media, Result.GRANTED, 3_000),
         )
     }
+
+    private fun stuckActiveCallPolicy(): AudioFocusPolicy {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(media, 0), 0)
+        assertEquals(emptyList(), policy.soundStarted(media, 100))
+        policy.granted(policy.callStateChanged(AudioFocusPolicy.CallPhase.ACTIVE, 1_000), 1_000)
+        return policy
+    }
+
+    @Test
+    fun stuckActiveCallRecoversMediaWhenPhoneRequestsMediaAndCallIsSilent() {
+        val policy = stuckActiveCallPolicy()
+        assertEquals(emptyList(), policy.stuckCallWatchdog(5_999, micActive = false, lastCallAudioAt = 1_000))
+        assertTrue(policy.stateSummary(media).contains("call=ACTIVE"))
+
+        val recovered = policy.stuckCallWatchdog(6_000, micActive = false, lastCallAudioAt = 1_000)
+        assertTrue(Command.Volume(media, Level.NORMAL) in recovered, "$recovered")
+        val marker = recovered.filterIsInstance<Command.StuckCallRecovered>().single()
+        assertEquals(AudioFocusPolicy.StuckCallReason.MEDIA_FOCUS_REQUESTED, marker.reason)
+        assertEquals(AudioFocusPolicy.CallPhase.ACTIVE, marker.rawPhase)
+        assertEquals(AudioFocusPolicy.STUCK_CALL_MEDIA_SILENCE_MS, marker.thresholdMs)
+        assertEquals(5_000L, marker.silenceMs)
+        assertTrue(marker.phoneWantsMedia && marker.mediaSounding > 0 && !marker.micActive, "$marker")
+        assertTrue(policy.stateSummary(media).contains("call=IDLE"))
+        assertEquals(emptyList(), policy.stuckCallWatchdog(7_000, micActive = false, lastCallAudioAt = 1_000))
+    }
+
+    @Test
+    fun stuckCallWatchdogRequiresMicStoppedAndMediaSoundingButKeepsOldSilenceFallback() {
+        val micActivePolicy = stuckActiveCallPolicy()
+        assertEquals(emptyList(), micActivePolicy.stuckCallWatchdog(6_000, micActive = true, lastCallAudioAt = 1_000))
+        assertTrue(micActivePolicy.stateSummary(media).contains("call=ACTIVE"))
+
+        val noMediaPolicy = AudioFocusPolicy(systemDucks = true)
+        noMediaPolicy.granted(noMediaPolicy.phoneRequested(media, 0), 0)
+        noMediaPolicy.granted(noMediaPolicy.callStateChanged(AudioFocusPolicy.CallPhase.ACTIVE, 1_000), 1_000)
+        assertEquals(emptyList(), noMediaPolicy.stuckCallWatchdog(6_000, micActive = false, lastCallAudioAt = 1_000))
+        val fallback = noMediaPolicy.stuckCallWatchdog(16_000, micActive = false, lastCallAudioAt = 1_000)
+        assertTrue(Command.Volume(media, Level.NORMAL) in fallback, "$fallback")
+        val marker = fallback.filterIsInstance<Command.StuckCallRecovered>().single()
+        assertEquals(AudioFocusPolicy.StuckCallReason.MIC_AND_CALL_SILENCE, marker.reason)
+        assertEquals(AudioFocusPolicy.ACTIVE_CALL_SILENCE_RELEASE_MS, marker.thresholdMs)
+        assertTrue(noMediaPolicy.stateSummary(media).contains("call=IDLE"))
+    }
+
+    @Test
+    fun stuckCallWatchdogPeriodicChecksContinueUntilSilenceThreshold() {
+        val policy = stuckActiveCallPolicy()
+        for (tick in 1_000L..5_000L step 1_000L) {
+            assertEquals(emptyList(), policy.stuckCallWatchdog(tick, micActive = false, lastCallAudioAt = 1_000))
+            assertTrue(policy.stateSummary(media).contains("call=ACTIVE"), "tick=$tick")
+        }
+        val recovered = policy.stuckCallWatchdog(6_000, micActive = false, lastCallAudioAt = 1_000)
+        assertTrue(Command.Volume(media, Level.NORMAL) in recovered, "$recovered")
+        assertTrue(recovered.any { it is Command.StuckCallRecovered })
+    }
+
+    @Test
+    fun normalCallStateZeroStillHangsUpWithoutWatchdog() {
+        val policy = stuckActiveCallPolicy()
+        assertEquals(
+            listOf(Command.Volume(media, Level.NORMAL), Command.Abandon(call)),
+            policy.callStateChanged(AudioFocusPolicy.CallPhase.IDLE, 5_000),
+        )
+        assertTrue(policy.stateSummary(media).contains("call=IDLE"))
+        assertEquals(emptyList(), policy.stuckCallWatchdog(6_000, micActive = false, lastCallAudioAt = 1_000))
+    }
 }
