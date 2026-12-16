@@ -11,6 +11,7 @@ public final class DeviceAdbReadMain {
     public static final String HEADER = "CARO_DEV_READ";
     public static final String CMD_BT = "bt";
     public static final String CMD_SOFTAP = "softap";
+    private static final int ROOT_UID = 0;
     private static final int SHELL_UID = 2000;
     private static final String SHELL_PACKAGE = "com.android.shell";
 
@@ -29,10 +30,11 @@ public final class DeviceAdbReadMain {
         deadline.start();
         String line = HEADER + "|NONE|-";
         try {
-            if (android.os.Process.myUid() != SHELL_UID) {
+            int uid = android.os.Process.myUid();
+            if (uid != SHELL_UID && uid != ROOT_UID) {
                 line = HEADER + "|DENIED|-";
             } else if (args.length == 1 && CMD_BT.equals(args[0])) {
-                line = readBluetooth(SHELL_UID);
+                line = readBluetooth(uid);
             } else if (args.length == 1 && CMD_SOFTAP.equals(args[0])) {
                 line = readHotspot();
             }
