@@ -8,10 +8,10 @@
     <string name="settings_media_keys_summary">用方向盘切歌、暂停手机音乐</string>
 
     <string name="settings_wireless_wired_only_summary">关掉无线，只能插线用</string>
-    <string name="settings_wireless_mode_summary">连不上或画面卡，就换一种试试</string>
-    <string name="settings_wireless_mode_hotspot_text">默认，不用设置；车机原来的 WiFi 会断</string>
-    <string name="settings_wireless_mode_direct_text">车机原来的 WiFi 不断</string>
-    <string name="settings_wireless_mode_car_text">最流畅，自动复用已有热点或设为 CarO</string>
+    <string name="settings_wireless_mode_summary">默认 5 GHz 直连，失败自动回退车机热点，再回退车机自带热点</string>
+    <string name="settings_wireless_mode_hotspot_text">车机原来的 WiFi 会断，不用手动设置</string>
+    <string name="settings_wireless_mode_direct_text">默认方式，车机原来的 WiFi 不断</string>
+    <string name="settings_wireless_mode_car_text">最后回退，需先在车机里配好热点，必要时手动填写名称和密码</string>
     <string name="settings_car_hotspot_auto_summary">连接时自动打开，断开后关掉</string>
     <string name="settings_scan_pause_summary">画面、音乐卡顿时可以打开</string>
     <string name="settings_car_hotspot_band_summary">按车机热点设置里选的填</string>

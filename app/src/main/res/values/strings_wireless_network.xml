@@ -17,8 +17,8 @@
     <string name="settings_car_hotspot_band">车机热点频段</string>
     <string name="settings_car_hotspot_band_hint">按车机热点设置里选的频段填。不知道就先选 5 GHz，连不上再换 2.4 GHz。</string>
     <string name="settings_car_hotspot_missing">留空时尝试读取已有热点，读取失败请手动填写。</string>
-    <string name="settings_wireless_mode_hint">车机开热点：手机连车机开的热点，车机原来连的 WiFi 会断开。5 GHz 直连：车机和手机直接连，车机原来的 WiFi 不用断开。车机自带热点：用车机系统设置里开的热点。下次无线连接生效。</string>
-    <string name="settings_wireless_mode_direct_note">车机 WiFi 要开着，连不连网络都行。连不上就换回「车机开热点」。</string>
+    <string name="settings_wireless_mode_hint">左右拖动滑块选择。默认 5 GHz 直连；直连失败会自动改试车机开热点，仍失败再回退到车机自带热点（需先在车机系统设置里配好热点，必要时在下方手动填写名称和密码）。下次无线连接生效。</string>
+    <string name="settings_wireless_mode_direct_note">车机 WiFi 要开着，连不连网络都行。连不上会自动回退到车机开热点，再回退到车机自带热点。</string>
 
     <!-- 首页无线卡片 -->
     <string name="wireless_network_line">方式：车机开热点（车机原来连的 WiFi 会断开）</string>

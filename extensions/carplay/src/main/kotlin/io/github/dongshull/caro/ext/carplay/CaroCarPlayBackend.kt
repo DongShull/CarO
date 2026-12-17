@@ -320,14 +320,8 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
 
     override fun updateSessionOptions(options: ProjectionSessionOptions) {
         sessionOptions = options
-        val micGranted = options.micEnabled && ContextCompat.checkSelfPermission(
-            appContext,
-            Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
         appContext.getSharedPreferences(CARPLAY_AIRPLAY_PREFS, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean(KEY_CAR_MUSIC_LINK_DROP, options.dropCarBluetoothMusic)
-            .putBoolean(KEY_CAR_CALL_LINK_DROP, options.dropCarBluetoothCall && micGranted)
             // 严格与宿主「暂停车机 Wi-Fi 扫描」开关对齐，不再私自通过 ADB 修改车机扫描策略。
             .putBoolean(KEY_WIFI_DIRECT_SCAN_PAUSE, options.wifiScanPauseEnabled)
             .apply()
@@ -1155,8 +1149,6 @@ internal class CaroCarPlayBackend(context: Context) : ProjectionBackend {
     companion object {
         private const val TAG = "CarO-CarPlay"
         private const val CARPLAY_AIRPLAY_PREFS = "xcertplay_airplay"
-        private const val KEY_CAR_MUSIC_LINK_DROP = "car_music_link_drop"
-        private const val KEY_CAR_CALL_LINK_DROP = "car_call_link_drop"
         private const val KEY_WIFI_DIRECT_SCAN_PAUSE = "wifi_direct_scan_pause"
         private const val TOGGLE_SMOOTH_VIDEO = "smooth_video"
         private const val TOGGLE_AUTO_RECONNECT = "auto_reconnect"

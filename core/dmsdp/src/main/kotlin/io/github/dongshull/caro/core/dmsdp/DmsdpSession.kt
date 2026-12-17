@@ -369,7 +369,7 @@ class DmsdpSession(
     /**
      * 502 BRAND_ICON_DATA：回复车机品牌图标原始 PNG 二进制字节流（非 JSON、非 Base64）。
      * 协议层硬校验：须含 8 字节 PNG 魔数（`89 50 4E 47 0D 0A 1A 0A`）且单帧体积 ≤ 65,508 B（[DeviceRecords.MAX_SEND_DATA]）。
-     * 上层工程规格：1:1 方形 PNG（192×192 px 或 256×256 px）、体积 ≤ 48 KiB；内置默认 CarO 图标为 192×192 px 8-bit 索引色 PNG（1,253 B）。
+     * 上层实车安全规格：1:1 方形 8-bit 索引色 PNG、体积 ≤ 1,380 B（含 30 B 加密帧头 ≤ 1,410 B < 1,460 B 单 TCP MSS，避免触发手机端控制帧超限）。
      */
     fun sendBrandIconPng(pngBytes: ByteArray): List<DmsdpOutput> {
         require(pngBytes.isNotEmpty()) { "品牌图标 PNG 不能为空" }

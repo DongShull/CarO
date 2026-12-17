@@ -18,8 +18,6 @@ enum class PendingSetting(val wirelessOnly: Boolean = false, val offIsImmediate:
     AUDIO_DELAY,
     NAVIGATION_STREAM,
     MEDIA_STREAM,
-    BT_MUSIC,
-    BT_CALL,
     NAV_GAIN,
     WIRED_MODE,
     MIC,

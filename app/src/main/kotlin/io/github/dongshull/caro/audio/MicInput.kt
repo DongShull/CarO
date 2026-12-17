@@ -11,7 +11,6 @@ import io.github.dongshull.caro.core.dmsdp.audio.MicStreamListener
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.media.MicAacEncoder
 import io.github.dongshull.caro.platform.media.MicCapture
-import io.github.dongshull.caro.settings.AudioPreferences
 import java.io.Closeable
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -23,18 +22,6 @@ import java.util.concurrent.atomic.AtomicLong
 internal object MicPermission {
     fun granted(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-}
-
-/** 缺少投屏上行时保留原车通话，并在诊断日志记录实际决定。 */
-internal fun shouldIsolateHiCarHfp(context: Context, prefs: AudioPreferences, attemptId: Int): Boolean {
-    if (!prefs.enabled || !prefs.dropCarBluetoothCall) return false
-    val reason = when {
-        !prefs.micEnabled -> "车机麦克风开关未开启"
-        !MicPermission.granted(context) -> "缺少录音权限"
-        else -> return true
-    }
-    Log.w("CarO-Mic", "[$attemptId] HFP 隔离未执行：$reason，保留原车蓝牙免提")
-    return false
 }
 
 /**

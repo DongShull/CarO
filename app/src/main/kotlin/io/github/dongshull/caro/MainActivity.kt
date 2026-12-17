@@ -356,8 +356,6 @@ class MainActivity : ComponentActivity() {
                 micEnabled = audioPrefs.micEnabled,
                 mediaKeysEnabled = keyPrefs.anyEnabled,
                 nightMode = Palette.dark,
-                dropCarBluetoothMusic = audioPrefs.dropCarBluetoothMusic,
-                dropCarBluetoothCall = audioPrefs.dropCarBluetoothCall,
                 bydClusterSong = settings.bydClusterSong,
                 wifiScanPauseEnabled = scanPausePrefs.enabled,
                 audioMediaStream = audioPrefs.mediaStream,

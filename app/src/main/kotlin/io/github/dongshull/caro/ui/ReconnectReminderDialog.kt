@@ -32,8 +32,6 @@ internal fun pendingSettingsSnapshot(context: Context, settings: AppSettings): M
             PendingSetting.AUDIO_DELAY -> audio.delayMillis.toString()
             PendingSetting.NAVIGATION_STREAM -> audio.navigationStream.toString()
             PendingSetting.MEDIA_STREAM -> audio.mediaStream.toString()
-            PendingSetting.BT_MUSIC -> (audio.dropCarBluetoothMusic).toString()
-            PendingSetting.BT_CALL -> (audio.dropCarBluetoothCall).toString()
             PendingSetting.NAV_GAIN -> (audio.navigationGainDb).toString()
             PendingSetting.WIRED_MODE -> (WiredNetworkPreferences(context).mode).toString()
             PendingSetting.MIC -> (audio.micEnabled to MicPermission.granted(context)).toString()
@@ -67,8 +65,6 @@ private fun PendingSetting.label(): Int = when (this) {
     PendingSetting.AUDIO_DELAY -> R.string.settings_audio_delay
     PendingSetting.NAVIGATION_STREAM -> R.string.settings_audio_navigation_stream
     PendingSetting.MEDIA_STREAM -> R.string.settings_audio_media_stream
-    PendingSetting.BT_MUSIC -> R.string.settings_audio_drop_bt_music
-    PendingSetting.BT_CALL -> R.string.settings_audio_drop_bt_call
     PendingSetting.NAV_GAIN -> R.string.settings_audio_navigation_gain
     PendingSetting.WIRED_MODE -> R.string.settings_wired_mode
     PendingSetting.MIC -> R.string.settings_mic_enabled

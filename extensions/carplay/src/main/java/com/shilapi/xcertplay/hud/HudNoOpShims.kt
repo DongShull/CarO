@@ -8,7 +8,6 @@ import io.github.dongshull.caro.platform.log.Log
 import com.shilapi.xcertplay.iap2.body.Iap2BodyReader
 import com.shilapi.xcertplay.iap2.wire.Iap2Frame
 import com.shilapi.xcertplay.telecom.PhoneAudioRoute
-import io.github.dongshull.caro.platform.bluetooth.CarBluetoothMusicDrop
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -17,7 +16,6 @@ import java.util.concurrent.TimeUnit
  * CarPlay 比亚迪专属输出调度（零阻塞：每个外部服务独立单线程队列，不阻塞协议主线程）：
  * - 0x5201 / 0x5202 路线引导 -> 比亚迪挡风玻璃 HUD（SOME/IP）+ 原车仪表盘（高德适配广播），DiLink 4/5 零 ADB；
  * - 0x5001 媒体信息 -> 比亚迪原车仪表盘歌名卡片（可选网络 ADB，默认关）；
- * - 跨协议蓝牙音乐防冲突 -> 复用 `:platform` 层的 [CarBluetoothMusicDrop]（仅断开 A2DP Sink，保留 HFP 通话与配对）。
  */
 internal object BydNavigationOutputs {
     enum class CallPhase { RINGING, DIALING, ACTIVE }
@@ -109,7 +107,7 @@ internal object BydNavigationOutputs {
     fun clearClusterStreamControl(control: ((Boolean) -> Unit)?) {}
 }
 
-/** 保持无侵入空实现：不使用激进的整机蓝牙开关挂起，改由 [CarMusicLinkDrop] 精准断开 A2DP Sink。 */
+/** 保持无侵入空实现：不使用激进的整机蓝牙开关挂起。 */
 internal object BydBluetoothSuspend {
     fun suspend(
         context: Context,
@@ -128,38 +126,6 @@ internal object BydBluetoothSuspend {
     ): Boolean = true
 
     fun isSuspendedByUs(context: Context): Boolean = false
-}
-
-/** 桥接到 CarO 跨协议蓝牙防冲突组件（HiCar + CarPlay 共享 A2DP+HFP 双断策略与崩溃恢复日志）。 */
-internal object CarMusicLinkDrop {
-    fun start(
-        context: Context,
-        owner: Any,
-        enabled: Boolean,
-        carBluetoothAudio: Boolean,
-        address: String?,
-        stillActive: () -> Boolean,
-        log: (String) -> Unit = {},
-    ) {
-        val dropCall = context.applicationContext
-            .getSharedPreferences("xcertplay_airplay", Context.MODE_PRIVATE)
-            .getBoolean("car_call_link_drop", false)
-        CarBluetoothMusicDrop.start(
-            context = context,
-            owner = owner,
-            enabled = enabled,
-            audioMutedToCar = carBluetoothAudio,
-            address = address,
-            stillActive = stillActive,
-            dropCallLink = dropCall,
-            allowSingleConnectedFallback = address.isNullOrBlank(),
-            log = log,
-        )
-    }
-
-    fun stop(context: Context, owner: Any, log: (String) -> Unit = {}) {
-        CarBluetoothMusicDrop.stop(context = context, owner = owner, log = log)
-    }
 }
 
 internal object NavigationOutputLog {

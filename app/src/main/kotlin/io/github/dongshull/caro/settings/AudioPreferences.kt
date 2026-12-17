@@ -29,29 +29,6 @@ class AudioPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_ENABLED, true)
         set(value) = prefs.edit { putBoolean(KEY_ENABLED, value) }
 
-    /**
-     * 投屏期间暂停车机蓝牙（音乐与通话防冲突）：断开目标手机的车机蓝牙音频链路，保留蓝牙配对与下次自动回连，投屏结束后自动恢复。
-     * 比亚迪 DiLink 车机默认开启；其他车机默认关闭。
-     */
-    var dropCarBluetoothMusic: Boolean
-        get() = if (prefs.contains(KEY_DROP_CAR_BT_MUSIC)) {
-            prefs.getBoolean(KEY_DROP_CAR_BT_MUSIC, false)
-        } else {
-            io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(appContext)
-        }
-        set(value) = prefs.edit { putBoolean(KEY_DROP_CAR_BT_MUSIC, value) }
-
-    /**
-     * 麦克风可用时独立隔离 HFP。未显式选择时沿用原车型默认策略。
-     */
-    var dropCarBluetoothCall: Boolean
-        get() = if (prefs.contains(KEY_DROP_CAR_BT_CALL)) {
-            prefs.getBoolean(KEY_DROP_CAR_BT_CALL, false)
-        } else {
-            io.github.dongshull.caro.update.AppUpdater.isBydHeadUnit(appContext)
-        }
-        set(value) = prefs.edit { putBoolean(KEY_DROP_CAR_BT_CALL, value) }
-
     /** 向手机要的编码。默认 PCM；只有明确选过 AAC 才是 AAC。 */
     var codec: AudioCodec
         get() = if (prefs.getString(KEY_CODEC, null) == VALUE_AAC) AudioCodec.AAC else AudioCodec.PCM
@@ -175,8 +152,6 @@ class AudioPreferences(context: Context) {
 
         private const val FILE = "caro-audio"
         private const val KEY_ENABLED = "enabled"
-        private const val KEY_DROP_CAR_BT_MUSIC = "drop_car_bt_music"
-        private const val KEY_DROP_CAR_BT_CALL = "drop_car_bt_call"
         private const val KEY_CODEC = "debug_codec"
         private const val KEY_TRANSPORT = "debug_transport"
         private const val KEY_UDP_PHONES = "udp_phones"

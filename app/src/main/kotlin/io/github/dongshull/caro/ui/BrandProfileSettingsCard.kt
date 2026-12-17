@@ -4,8 +4,10 @@ import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +17,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,14 +35,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.settings.BrandProfileStore
 
 /**
  * 502 品牌图标与品牌文字自定义卡片（统一状态源，供设置页与 HiCar 规范页 502 卡片双入口共用）。
- * 两层优先级：未设置用默认（source=default），设置后优先用户（source=user），图标与品牌文字同一优先级。
+ * 图标优先级：用户自定义（source=user）> 内置预设（source=preset）> CarO 默认（source=default）；
+ * 内置预设含 CarO 默认与比亚迪王朝 / 海洋 / 方程豹 / 腾势 / 仰望 5 个 192×192 PNG。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -56,7 +64,7 @@ internal fun BrandProfileEditor(
         if (brandInput != stored) brandInput = stored
     }
 
-    val previewBitmap = remember(state.iconVersion, state.hasCustomIcon) {
+    val previewBitmap = remember(state.iconVersion, state.hasCustomIcon, state.selectedPresetId) {
         runCatching {
             val resolved = BrandProfileStore.resolveIconPng(context)
             BitmapFactory.decodeByteArray(resolved.bytes, 0, resolved.bytes.size)?.asImageBitmap()
@@ -113,8 +121,13 @@ internal fun BrandProfileEditor(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                val iconSourceText = when {
+                    state.hasCustomIcon -> "用户自定义 (user)"
+                    state.selectedPresetId != null -> "内置预设 ${state.selectedPresetLabel ?: state.selectedPresetId} (preset)"
+                    else -> "CarO 默认 (default)"
+                }
                 Text(
-                    text = "当前图标来源：${if (state.hasCustomIcon) "用户自定义 (user)" else "CarO 默认 (default)"}",
+                    text = "当前图标来源：$iconSourceText",
                     style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
                     color = Palette.Text,
                 )
@@ -125,6 +138,47 @@ internal fun BrandProfileEditor(
                 )
             }
         }
+
+        Text(
+            text = "内置 502 图标预设",
+            style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
+            color = Palette.Text,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BrandProfileStore.BUILT_IN_PRESETS.forEach { preset ->
+                val isDefaultPreset = preset.id == BrandProfileStore.DEFAULT_PRESET_ID
+                val selected = !state.hasCustomIcon && if (isDefaultPreset) {
+                    state.selectedPresetId == null
+                } else {
+                    state.selectedPresetId == preset.id
+                }
+                PresetIconTile(
+                    preset = preset,
+                    selected = selected,
+                    compact = compact,
+                    onClick = {
+                        BrandProfileStore.selectPreset(context, preset.id, entryPoint)
+                            .onSuccess { label ->
+                                feedbackIsError = false
+                                val source = if (preset.id == BrandProfileStore.DEFAULT_PRESET_ID) "default" else "preset"
+                                feedback = "已选择内置图标「$label」（source=$source），下次重连生效"
+                            }
+                            .onFailure { err ->
+                                feedbackIsError = true
+                                feedback = "切换内置图标失败：${err.message ?: "未知错误"}"
+                            }
+                    },
+                )
+            }
+        }
+        Text(
+            text = "点选即切换内置 PNG；仅影响 502 图标，品牌文字仍按上方设置，下次重连生效。",
+            style = UiType.footer(true),
+            color = Palette.Muted,
+        )
 
         OutlinedTextField(
             value = brandInput,
@@ -192,10 +246,92 @@ internal fun BrandProfileEditor(
         }
 
         Text(
-            text = "工程限制标注（非华为官方规范）：华为官方文档未规定 502 PNG 像素尺寸、文件大小与 Android 品牌文字字数。CarO 为兼容协议单帧硬上限（65,508 字节），将导入图片自动裁切为方形 192/256px RGBA PNG 且压缩至 ≤48KB，品牌文字限制 UTF-8 ≤64 字节（对齐 Linux SDK Defines）；图标与名称修改后均在下次重新连接后生效。",
+            text = "工程限制标注（实车验证）：华为手机 DMSDP 控制通道单帧超过 ~2 KB 会导致 502 图标失效且阻塞 506 等控制报文。CarO 将内置预设与导入图片统一优化为 ≤1,380 B（含帧头 <1,460 B 单 TCP 包）的方形 8-bit 索引色 PNG，品牌文字限制 UTF-8 ≤64 字节；修改后均在下次重新连接后生效。",
             style = UiType.footer(true),
             color = Palette.Muted,
         )
+    }
+}
+
+@Composable
+private fun PresetIconTile(
+    preset: BrandProfileStore.BuiltInPreset,
+    selected: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val shape = RoundedCornerShape(12.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val bitmap = remember(preset.id, preset.rawRes) {
+        runCatching {
+            context.resources.openRawResource(preset.rawRes).use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+        }.getOrNull()
+    }
+    Column(
+        modifier = Modifier
+            .width(if (compact) 72.dp else 80.dp)
+            .pressScale(interactionSource, pressedScale = 0.97f)
+            .clip(shape)
+            .background(if (selected) Palette.TileActive else Palette.CardElevated)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) Palette.Accent else Palette.CardBorder,
+                shape = shape,
+            )
+            .dpadFocusRing(shape)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.RadioButton,
+            ) {
+                Log.i("CarO-502", "点击内置 502 图标预设：${preset.id}")
+                onClick()
+            }
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = "内置 502 图标 ${preset.label}",
+                    modifier = Modifier.size(44.dp),
+                )
+            } else {
+                Text("PNG", style = UiType.footer(true), color = Palette.Muted)
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = preset.label,
+                style = UiType.footer(compact).copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                color = if (selected) Palette.Accent else Palette.Text2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (selected) {
+                Icon(
+                    imageVector = Glyphs.Check,
+                    contentDescription = null,
+                    tint = Palette.Accent,
+                    modifier = Modifier.size(11.dp),
+                )
+            }
+        }
     }
 }
 

@@ -102,7 +102,6 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
     if (!visible) return
 
     var enabled by remember(settings) { mutableStateOf(settings.bydClusterSong) }
-    if (enabled) BydMusicCard()
     var confirming by remember { mutableStateOf(false) }
     val status by app.bydClusterSong.status.collectAsState()
     val note = when (status.phase) {
@@ -138,6 +137,8 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
             app.projectionRegistryIfCreated?.setExtensionFeatureToggle("carplay", "byd_cluster_song", false)
         }
     }
+
+    if (enabled) BydMusicCard()
 
     if (confirming) {
         AdbConfirmDialog(
@@ -177,10 +178,28 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
     var restoreEnabled by remember(settings) { mutableStateOf(settings.bydRestoreAmapOnProjectionEnd) }
     val status by app.bydAppYield.status.collectAsState()
 
-    ActionButton(
-        text = "手动停用车机高德", kind = ActionKind.NORMAL, enabled = !status.busy,
-        onClick = { app.bydAppYield.onProjectionAuthenticated("手动停用", manual = true) },
-    )
+    GroupRow {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            RowHeader(
+                title = stringResource(R.string.settings_byd_amap_manual_yield_title),
+                summary = stringResource(R.string.settings_byd_amap_manual_yield_summary),
+                help = stringResource(R.string.settings_byd_amap_manual_yield_hint),
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(12.dp))
+            ActionButton(
+                text = if (status.busy) {
+                    stringResource(R.string.settings_byd_amap_manual_yielding)
+                } else {
+                    stringResource(R.string.settings_byd_amap_manual_yield_btn)
+                },
+                kind = ActionKind.NORMAL,
+                enabled = !status.busy,
+                onClick = { app.bydAppYield.onProjectionAuthenticated("手动停用", manual = true) },
+            )
+        }
+    }
+
     val statusNote = when {
         !status.lastMessage.isNullOrBlank() -> status.lastMessage
         status.disabledByCaro.isNotEmpty() -> stringResource(

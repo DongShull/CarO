@@ -65,8 +65,6 @@ internal fun AudioSettingsSection() {
     val context = LocalContext.current
     val prefs = remember(context) { AudioPreferences(context) }
     var enabled by remember { mutableStateOf(prefs.enabled) }
-    var dropBtMusic by remember { mutableStateOf(prefs.dropCarBluetoothMusic) }
-    var dropBtCall by remember { mutableStateOf(prefs.dropCarBluetoothCall) }
     var delay by remember { mutableIntStateOf(prefs.delayMillis) }
     var navigationStream by remember { mutableIntStateOf(prefs.navigationStream) }
     var navigationGain by remember { mutableIntStateOf(prefs.navigationGainDb) }
@@ -85,16 +83,6 @@ internal fun AudioSettingsSection() {
             prefs.enabled = it
         }
         MicSetting(prefs)
-        SwitchRow(
-            title = stringResource(R.string.settings_audio_drop_bt_music),
-            summary = stringResource(R.string.settings_audio_drop_bt_music_summary),
-            checked = dropBtMusic,
-            description = stringResource(R.string.settings_audio_drop_bt_music_hint),
-        ) {
-            if (it != dropBtMusic) DiagnosticDecisionLog.decision("投屏屏蔽车机蓝牙音乐变更：$dropBtMusic -> $it")
-            dropBtMusic = it
-            prefs.dropCarBluetoothMusic = it
-        }
         val delays = AudioPreferences.DELAY_CHOICES
         val autoLabel = stringResource(R.string.settings_audio_stream_auto)
         val delayLabel = if (delay == 0) stringResource(R.string.settings_audio_delay_min) else stringResource(R.string.settings_audio_delay_plus, delay)
@@ -104,16 +92,6 @@ internal fun AudioSettingsSection() {
             title = stringResource(R.string.settings_audio_advanced_title),
             summary = stringResource(R.string.settings_audio_advanced_summary, delayLabel, navLabel, mediaLabel),
         ) {
-            SwitchRow(
-                title = stringResource(R.string.settings_audio_drop_bt_call),
-                summary = stringResource(R.string.settings_audio_drop_bt_call_summary),
-                checked = dropBtCall,
-                description = stringResource(R.string.settings_audio_drop_bt_call_hint),
-            ) {
-                if (it != dropBtCall) DiagnosticDecisionLog.decision("投屏屏蔽车机蓝牙通话变更：$dropBtCall -> $it")
-                dropBtCall = it
-                prefs.dropCarBluetoothCall = it
-            }
             AudioOptions(prefs)
             // 声音总开关关闭时柔和降权下方播放参数，提示当前不经车机发声（仍保留预览与预设修改能力）。
             Column(Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.48f)) {

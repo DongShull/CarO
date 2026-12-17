@@ -24,7 +24,6 @@ import io.github.dongshull.caro.R
 import io.github.dongshull.caro.audio.AudioOutput
 import io.github.dongshull.caro.audio.MicInput
 import io.github.dongshull.caro.audio.MicPermission
-import io.github.dongshull.caro.audio.shouldIsolateHiCarHfp
 import io.github.dongshull.caro.byd.DrivingReporter
 import io.github.dongshull.caro.connection.BluetoothAddressPolicy
 import io.github.dongshull.caro.connection.BluetoothSource
@@ -48,13 +47,13 @@ import io.github.dongshull.caro.core.session.WirelessEvent
 import io.github.dongshull.caro.core.session.WirelessReceiverConfig
 import io.github.dongshull.caro.core.session.WirelessReceiverSession
 import io.github.dongshull.caro.core.session.WirelessRunnerBridge
+import io.github.dongshull.caro.core.session.WirelessStep
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.input.MediaKeys
 import io.github.dongshull.caro.input.TouchInputCoalescer
 import io.github.dongshull.caro.platform.bluetooth.BleBeacon
 import io.github.dongshull.caro.platform.bluetooth.BluetoothStatus
-import io.github.dongshull.caro.platform.bluetooth.CarBluetoothMusicDrop
 import io.github.dongshull.caro.platform.bluetooth.RfcommClient
 import io.github.dongshull.caro.platform.bluetooth.RfcommServer
 import io.github.dongshull.caro.platform.log.Log
@@ -74,6 +73,7 @@ import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.AudioPreferences
 import io.github.dongshull.caro.settings.ClarityPreferences
 import io.github.dongshull.caro.settings.MediaKeyPreferences
+import io.github.dongshull.caro.settings.WirelessMode
 import io.github.dongshull.caro.settings.WirelessNetworkPreferences
 import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.startup.BluetoothSilentPolicy
@@ -683,6 +683,10 @@ class WirelessController(
         resumeWiredAfter: Boolean = false,
         dial: ReconnectTarget? = null,
         silentBackground: Boolean = false,
+        /** 自动回退时指定这次用的无线方式；正常开始为 null（读设置页当前选择）。 */
+        modeOverride: WirelessMode? = null,
+        /** 自动回退时这次失败后还要继续尝试的方式队列。 */
+        fallbackRemaining: List<WirelessMode> = emptyList(),
     ) {
         if (attempt != null) return
         userStopped = false
@@ -765,12 +769,14 @@ class WirelessController(
         if (kind == Kind.AUTO && beacon == null) {
             return blocked(kind, WirelessNotice.StartFailed("发不了 BLE 广播"), AutoHold.ADVERTISING_UNSUPPORTED)
         }
-        val useCarHotspot = wirelessPrefs.carHotspot
+        val selectedMode = modeOverride ?: wirelessPrefs.wirelessMode
+        val fallbackQueue = if (modeOverride != null) fallbackRemaining else WirelessPreferences.fallbackModesAfter(selectedMode)
+        val useCarHotspot = selectedMode == WirelessMode.CAR_HOTSPOT
         val carHotspotBand = wirelessPrefs.carHotspotBand
-        val manualCarHotspot = wirelessPrefs.carHotspotSettings()
+        val manualCarHotspot = wirelessPrefs.carHotspotSettings(force = useCarHotspot)
         DiagnosticDecisionLog.decisionIfChanged(
             "wireless_plan",
-            "无线档位与网络决策：网络=${when { useCarHotspot -> "车机自带热点(${carHotspotBand.label})"; wirelessPrefs.usesWifiDirect -> "WiFi直连"; else -> "本地热点" }}，" +
+            "无线档位与网络决策：网络=${when (selectedMode) { WirelessMode.CAR_HOTSPOT -> "车机自带热点(${carHotspotBand.label})"; WirelessMode.DIRECT -> "WiFi直连"; else -> "本地热点" }}，" +
                 "屏幕=${screenSpec.width}x${screenSpec.height}@${screenSpec.autoFps}fps/${screenSpec.densityDpi}dpi，" +
                 "画布=${display.width}x${display.height}@${display.fps}fps/dpi=${display.dpi}(缩放=${settings.uiScalePercent}%)，" +
                 "清晰度=${clarity.key}(码率=${VideoClarity.describe(clarity.bitrate)})，声音=${audio != null}，麦克风=${mic != null}(权限=$micGranted)",
@@ -811,12 +817,13 @@ class WirelessController(
 
         cancelAutoRetry()
         cancelPendingBluetoothDial()
-        val directGroup = !useCarHotspot && wirelessPrefs.usesWifiDirect
+        val directGroup = selectedMode == WirelessMode.DIRECT
         // 和其他「下次连接生效」的设置一样，开始时读定。
         val carHotspotAutoOpen = useCarHotspot && CarHotspotAutoPreferences(app).enabled
         val current = Attempt(
             ++attemptCounter, kind, config, adapter, effectiveIdentity.host, beacon, bluetoothTrigger, reconnect, resumeWiredAfter, directGroup,
             useCarHotspot, carHotspotBand, manualCarHotspot, carHotspotAutoOpen, dial, silentBackground,
+            mode = selectedMode, fallbackRemaining = fallbackQueue,
         )
         val brandBytes = effectiveIdentity.host.brand.toByteArray(Charsets.UTF_8).size
         Log.i(
@@ -1446,7 +1453,13 @@ class WirelessController(
         val dial: ReconnectTarget? = null,
         /** 是否由「蓝牙触发静默运行」发起的后台静默连接（失败时允许单次冷却后自动重拨）。 */
         val silentBackground: Boolean = false,
+        /** 这次实际使用的无线方式（可能是自动回退后的方式）。 */
+        val mode: WirelessMode = WirelessMode.DIRECT,
+        /** 这次失败后还要继续自动尝试的无线方式队列。 */
+        val fallbackRemaining: List<WirelessMode> = emptyList(),
     ) {
+        val reconnectTarget: ReconnectTarget? = reconnect
+        val dialTarget: ReconnectTarget? = dial
         val driving = DrivingReporter()
         /** 投屏开始过。 */
         var projected = false
@@ -1690,17 +1703,6 @@ class WirelessController(
                     Log.i(TAG, "[${current.id}] 投屏开始：车机自己的 WiFi${if (searchingBesideHotspot) "开着、没连网络（会一直搜）" else "没在搜"}")
                 }
                 if (current.directGroup || searchingBesideHotspot) scanPause?.sessionStarted(current.id)
-                val audioPrefs = AudioPreferences(app)
-                val dropCall = shouldIsolateHiCarHfp(app, audioPrefs, current.id)
-                CarBluetoothMusicDrop.start(
-                    context = app,
-                    owner = current,
-                    enabled = audioPrefs.dropCarBluetoothMusic,
-                    audioMutedToCar = !audioPrefs.enabled,
-                    address = current.phoneAddress,
-                    stillActive = { attempt === current && !current.finished && !current.tearingDown },
-                    dropCallLink = dropCall,
-                )
                 current.phoneAddress?.let { address ->
                     if (wirelessPrefs.rememberPhone(address, current.sessionTrust.sessionPeer)) Log.i(TAG, "记下连成功的手机（${(address ?: "(无)")}），之后会自动连它")
                 }
@@ -2311,7 +2313,6 @@ class WirelessController(
     private fun maybeFinish(current: Attempt) {
         if (current.finished || !current.tearingDown || !current.runner.isTerminated) return
         current.finished = true
-        CarBluetoothMusicDrop.stop(app, owner = current)
         caroApp?.bydClusterSongIfCreated?.clear()
         caroApp?.scanPauseIfCreated?.sessionEnded(current.id)
         // 兜底：广播、GATT、定时一样不留。
@@ -2350,6 +2351,7 @@ class WirelessController(
         }
         // 点「开始」时车机拨通了手机、手机却没跟着连（没确认、要输码……）：再亮一次二维码等扫码，这次不拨，不会来回重复。
         val reason = (current.causes.result() as? WirelessEndCause.Session)?.reason
+        if (tryModeFallback(current, reason)) return
         val retryDecision = retryGuard.onAttemptEnded(
             reason = reason,
             projected = current.projected,
@@ -2381,6 +2383,41 @@ class WirelessController(
             scheduleSilentRetry(retryAddr, delayMs)
         }
         refreshIdleStatus("上一次连接结束")
+    }
+
+    /**
+     * 无线方式的自动回退：本次在 WiFi 组网或手机加入 WiFi 阶段失败（不是用户停止、还没投屏成功）时，
+     * 按 5 GHz 直连 → 车机开热点 → 车机自带热点 的顺序改试下一种，并把设置页的无线方式更新为回退后的方式；
+     * 最后回退到车机自带热点时需要车主在设置里配好热点（必要时填写热点名与密码）。
+     */
+    private fun tryModeFallback(current: Attempt, reason: WirelessEndReason?): Boolean {
+        if (current.projected || current.stopReason != null || current.fallbackRemaining.isEmpty()) return false
+        val step = (reason as? WirelessEndReason.Failed)?.step ?: return false
+        if (step != WirelessStep.WIFI_NETWORK && step != WirelessStep.PHONE_JOIN) return false
+        val next = current.fallbackRemaining.first()
+        val remaining = current.fallbackRemaining.drop(1)
+        val from = modeName(current.mode)
+        val to = modeName(next)
+        Log.i(TAG, "第 ${current.id} 次无线连接无线方式回退：$from 失败（$reason），自动改试 $to")
+        DiagnosticDecisionLog.decision("无线方式自动回退：$from 失败 -> $to（${reason}）")
+        wirelessPrefs.wirelessMode = next
+        begin(
+            kind = current.kind,
+            bluetoothTrigger = current.bluetoothTrigger,
+            reconnect = current.reconnectTarget,
+            resumeWiredAfter = current.resumeWiredAfter,
+            dial = current.dialTarget,
+            silentBackground = current.silentBackground,
+            modeOverride = next,
+            fallbackRemaining = remaining,
+        )
+        return true
+    }
+
+    private fun modeName(mode: WirelessMode): String = when (mode) {
+        WirelessMode.DIRECT -> "5 GHz 直连"
+        WirelessMode.LOCAL_HOTSPOT -> "车机开热点"
+        WirelessMode.CAR_HOTSPOT -> "车机自带热点"
     }
 
     /** 蓝牙触发静默连接首次失败后（非用户停止且未触达重试上限），遵守退避与全局冷却后执行单次后台自动重拨。 */

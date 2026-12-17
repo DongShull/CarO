@@ -13,7 +13,6 @@ import io.github.dongshull.caro.IdentityLoader
 import io.github.dongshull.caro.audio.AudioOutput
 import io.github.dongshull.caro.audio.MicInput
 import io.github.dongshull.caro.audio.MicPermission
-import io.github.dongshull.caro.audio.shouldIsolateHiCarHfp
 import io.github.dongshull.caro.byd.DrivingReporter
 import io.github.dongshull.caro.connection.stack.UsbSocketRunner
 import io.github.dongshull.caro.core.auth.AuthFailure
@@ -33,7 +32,6 @@ import io.github.dongshull.caro.core.session.VideoParameters
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.MediaKeys
 import io.github.dongshull.caro.input.TouchInputCoalescer
-import io.github.dongshull.caro.platform.bluetooth.CarBluetoothMusicDrop
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.media.CongestionBitrateController
 import io.github.dongshull.caro.platform.media.ThreadBoost
@@ -806,18 +804,6 @@ class ConnectionController(context: Context) {
                     current.driving.onProjectionStarted()
                     if (!current.meta514Acked) sendMeta514Ability(current, "VideoStarted补发")
                 }
-                val audioPrefs = AudioPreferences(app)
-                val dropCall = shouldIsolateHiCarHfp(app, audioPrefs, current.id)
-                CarBluetoothMusicDrop.start(
-                    context = app,
-                    owner = current,
-                    enabled = audioPrefs.dropCarBluetoothMusic,
-                    audioMutedToCar = !audioPrefs.enabled,
-                    address = null,
-                    stillActive = { attempt === current && !current.finished && !current.tearingDown },
-                    dropCallLink = dropCall,
-                    allowSingleConnectedFallback = true,
-                )
             }
             is SessionEvent.VideoNegotiated -> {
                 current.touchNegotiated = event.video.touchInput
@@ -1436,7 +1422,6 @@ class ConnectionController(context: Context) {
         }
         if (current.wired != null && !current.wiredEnded) return
         current.finished = true
-        CarBluetoothMusicDrop.stop(app, owner = current)
         (app as? io.github.dongshull.caro.CaroApp)?.bydClusterSongIfCreated?.clear()
         current.wiredDrainStop?.let(handler::removeCallbacks)
         current.wiredStopTimeout?.let(handler::removeCallbacks)

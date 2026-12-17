@@ -7,6 +7,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -18,6 +19,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -31,6 +36,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -54,9 +60,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +75,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -825,6 +838,166 @@ internal fun CardChoiceRow(
                     val content = detail(index)
                     if (content != null) OptionDetail({ caretX }, content) else Spacer(Modifier.fillMaxWidth())
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 组里的一行「左右滑动滑块」选项：一个长方形槽分成若干等宽选项，按住滑块左右拖动到左/中/右档位，
+ * 松手选中最近的一档（不靠点击卡片；方向键左右也能切换）。[detail] 和 [CardChoiceRow] 一样显示选中项专属设置。
+ */
+@Composable
+internal fun SwipeChoiceRow(
+    title: String,
+    options: List<String>,
+    selected: Int,
+    description: String? = null,
+    note: String? = null,
+    summary: String? = null,
+    detail: (Int) -> (@Composable ColumnScope.() -> Unit)? = { null },
+    onSelect: (Int) -> Unit,
+) {
+    if (options.isEmpty()) return
+    val compact = LocalCompact.current
+    val count = options.size
+    val selection = selected.coerceIn(0, count - 1)
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .groupDivider()
+            .rowPadding(compact),
+    ) {
+        val innerWidth = (maxWidth - 6.dp).coerceAtLeast(1.dp)
+        val slotWidth = innerWidth / count
+        val slotWidthPx = with(LocalDensity.current) { slotWidth.toPx() }.coerceAtLeast(1f)
+        val selectionState by rememberUpdatedState(selection)
+        val slotState by rememberUpdatedState(slotWidthPx)
+        var dragging by remember { mutableStateOf(false) }
+        var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+        val dragState = rememberDraggableState { delta ->
+            val minPx = -selectionState * slotState
+            val maxPx = (count - 1 - selectionState) * slotState
+            dragOffsetPx = (dragOffsetPx + delta).coerceIn(minPx, maxPx)
+        }
+        val visualPosition = if (dragging) selection + dragOffsetPx / slotWidthPx else selection.toFloat()
+        val animatedPosition by animateFloatAsState(
+            targetValue = visualPosition,
+            animationSpec = if (dragging) {
+                snap()
+            } else {
+                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+            },
+            label = "swipe_choice_slide",
+        )
+        val visualIndex = if (dragging) {
+            (selection + (dragOffsetPx / slotWidthPx).roundToInt()).coerceIn(0, count - 1)
+        } else {
+            selection
+        }
+        val troughShape = RoundedCornerShape(12.dp)
+        val itemShape = RoundedCornerShape(9.dp)
+        val thumbOffset = slotWidth * animatedPosition
+        Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
+            RowTexts(title, summary, description, note, true, null, Modifier)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (compact) 40.dp else 44.dp)
+                    .clip(troughShape)
+                    .background(Palette.SegmentBackground)
+                    .dpadFocusRing(troughShape)
+                    .focusable()
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionLeft -> {
+                                if (selection > 0) onSelect(selection - 1)
+                                true
+                            }
+                            Key.DirectionRight -> {
+                                if (selection < count - 1) onSelect(selection + 1)
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    .draggable(
+                        state = dragState,
+                        orientation = Orientation.Horizontal,
+                        onDragStarted = { dragging = true },
+                        onDragStopped = {
+                            val target = (selectionState + (dragOffsetPx / slotState).roundToInt()).coerceIn(0, count - 1)
+                            dragging = false
+                            dragOffsetPx = 0f
+                            if (target != selectionState) onSelect(target)
+                        },
+                    )
+                    .padding(3.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = thumbOffset)
+                        .width(slotWidth)
+                        .fillMaxHeight()
+                        .clip(itemShape)
+                        .background(Palette.SegmentSelected)
+                        .topEdgeSheen(9.dp)
+                        .border(0.5.dp, Palette.SegmentSelectedBorder, itemShape),
+                )
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    options.forEachIndexed { index, label ->
+                        val on = index == visualIndex
+                        val textColor by animateColorAsState(
+                            targetValue = if (on) Palette.Text else Palette.Muted,
+                            animationSpec = tween(160),
+                            label = "swipe_choice_text",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label,
+                                style = UiType.option(compact).copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),
+                                color = textColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+            val panel = remember { BringIntoViewRequester() }
+            var panelSize by remember { mutableStateOf(IntSize.Zero) }
+            val margin = with(LocalDensity.current) { DETAIL_SCROLL_MARGIN.toPx() }
+            var shownFor by remember { mutableIntStateOf(selection) }
+            LaunchedEffect(selection) {
+                if (selection == shownFor) return@LaunchedEffect
+                shownFor = selection
+                if (detail(selection) == null) return@LaunchedEffect
+                delay(DETAIL_SETTLE_MS)
+                panel.bringIntoView(Rect(0f, 0f, panelSize.width.toFloat(), panelSize.height + margin))
+            }
+            AnimatedContent(
+                targetState = selection,
+                modifier = Modifier
+                    .bringIntoViewRequester(panel)
+                    .onSizeChanged { panelSize = it },
+                transitionSpec = {
+                    fadeIn(tween(DETAIL_FADE_IN_MS, delayMillis = DETAIL_FADE_OUT_MS)) togetherWith
+                        fadeOut(tween(DETAIL_FADE_OUT_MS)) using SizeTransform(clip = true)
+                },
+                label = "滑动选项面板",
+            ) { index ->
+                val content = detail(index)
+                if (content != null) OptionDetail({ slotWidth * index + slotWidth / 2 }, content) else Spacer(Modifier.fillMaxWidth())
             }
         }
     }

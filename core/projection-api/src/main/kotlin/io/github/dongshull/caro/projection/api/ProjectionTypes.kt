@@ -162,8 +162,6 @@ data class ProjectionSessionOptions(
     val micEnabled: Boolean = true,
     val mediaKeysEnabled: Boolean = true,
     val nightMode: Boolean = false,
-    val dropCarBluetoothMusic: Boolean = false,
-    val dropCarBluetoothCall: Boolean = true,
     val bydClusterSong: Boolean = false,
     val preferredBluetoothAddress: String? = null,
     val wifiScanPauseEnabled: Boolean = false,
@@ -183,8 +181,6 @@ data class ProjectionSessionOptions(
         result = 31 * result + if (micEnabled) 1231 else 1237
         result = 31 * result + if (mediaKeysEnabled) 1231 else 1237
         result = 31 * result + if (nightMode) 1231 else 1237
-        result = 31 * result + if (dropCarBluetoothMusic) 1231 else 1237
-        result = 31 * result + if (dropCarBluetoothCall) 1231 else 1237
         result = 31 * result + if (bydClusterSong) 1231 else 1237
         result = 31 * result + (preferredBluetoothAddress?.hashCode() ?: 0)
         result = 31 * result + if (wifiScanPauseEnabled) 1231 else 1237

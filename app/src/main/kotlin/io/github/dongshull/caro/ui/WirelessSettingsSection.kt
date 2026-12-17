@@ -40,6 +40,7 @@ import io.github.dongshull.caro.CaroApp
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.CaroWheelKeyService
+import io.github.dongshull.caro.settings.WirelessMode
 import io.github.dongshull.caro.settings.WirelessPreferences
 import io.github.dongshull.caro.startup.BootStart
 import kotlinx.coroutines.delay
@@ -65,6 +66,8 @@ internal class WirelessSettingsState(context: Context) {
         private set
     var bluetoothSilentAutoFullscreen by mutableStateOf(prefs.bluetoothSilentAutoFullscreen)
         private set
+    var wirelessMode by mutableStateOf(prefs.wirelessMode)
+        private set
     var wifiDirect by mutableStateOf(prefs.wifiDirect)
         private set
     var carHotspot by mutableStateOf(prefs.carHotspot)
@@ -83,23 +86,24 @@ internal class WirelessSettingsState(context: Context) {
         controller?.onWiredOnlyChanged()
     }
 
-    /** 无线方式：0 车机开热点、1 直连、2 车机自带热点。下一次无线连接生效，正在进行的连接照旧。 */
+    /** 无线方式滑块：0 5 GHz 直连、1 车机开热点、2 车机自带热点。下一次无线连接生效，正在进行的连接照旧。 */
     fun changeWirelessMode(mode: Int) {
-        val nextDirect = mode == 1
-        val nextCarHotspot = mode == 2
-        val changed = nextDirect != wifiDirect || nextCarHotspot != carHotspot
+        val next = WirelessMode.entries.getOrNull(mode) ?: return
+        val nextDirect = next == WirelessMode.DIRECT
+        val nextCarHotspot = next == WirelessMode.CAR_HOTSPOT
+        val changed = next != wirelessMode
         if (changed) {
-            val label = when (mode) {
-                1 -> "WiFi直连"
-                2 -> "车机自带热点"
-                else -> "本地热点"
+            val label = when (next) {
+                WirelessMode.DIRECT -> "5 GHz 直连"
+                WirelessMode.LOCAL_HOTSPOT -> "车机开热点"
+                WirelessMode.CAR_HOTSPOT -> "车机自带热点"
             }
             DiagnosticDecisionLog.decision("无线方式变更：$label（mode=$mode）")
         }
+        wirelessMode = next
         wifiDirect = nextDirect
         carHotspot = nextCarHotspot
-        prefs.wifiDirect = wifiDirect
-        prefs.carHotspot = carHotspot
+        prefs.wirelessMode = next
         if (changed) {
             (appContext as? CaroApp)?.hostHotspotProvisionerIfCreated?.invalidate("无线方式变更")
             if (nextCarHotspot) (appContext as? CaroApp)?.launchStartupPreProbe("切换车机自带热点")
@@ -272,37 +276,40 @@ internal fun BluetoothSilentSetting(state: WirelessSettingsState, onBootStateCha
     }
 }
 
-/** 无线方式（默认车机开热点）：「5 GHz 直连」是试验功能；系统不支持时不显示这一行。 */
+/** 无线方式（默认 5 GHz 直连）：长方形滑块左右拖动切 5 GHz 直连 / 车机开热点 / 车机自带热点；失败自动按顺序回退。 */
 @Composable
 internal fun WirelessModeSetting(state: WirelessSettingsState) {
     if (!WirelessPreferences.wifiDirectSupported) return
-    CardChoiceRow(
+    SwipeChoiceRow(
         title = stringResource(R.string.settings_wireless_mode),
         summary = stringResource(R.string.settings_wireless_mode_summary),
         options = listOf(
-            CardOption(stringResource(R.string.settings_wireless_mode_hotspot), stringResource(R.string.settings_wireless_mode_hotspot_text)),
-            CardOption(stringResource(R.string.settings_wireless_mode_direct), stringResource(R.string.settings_wireless_mode_direct_text)),
-            CardOption(stringResource(R.string.settings_wireless_mode_car), stringResource(R.string.settings_wireless_mode_car_text)),
+            stringResource(R.string.settings_wireless_mode_direct),
+            stringResource(R.string.settings_wireless_mode_hotspot),
+            stringResource(R.string.settings_wireless_mode_car),
         ),
-        selected = when {
-            state.carHotspot -> 2
-            state.wifiDirect -> 1
-            else -> 0
-        },
+        selected = state.wirelessMode.ordinal,
         description = stringResource(R.string.settings_wireless_mode_hint),
-        // 选中的方式自己的设置放在卡片下面的面板里（见 CardChoiceRow）。
+        // 选中的方式自己的设置放在滑块下面的面板里。
         detail = { mode ->
             when (mode) {
-                1 -> {
+                0 -> {
                     {
+                        DetailNote(stringResource(R.string.settings_wireless_mode_direct_text))
                         DetailNote(stringResource(R.string.settings_wireless_mode_direct_note), warn = true)
                         ScanPauseSetting()
+                    }
+                }
+                1 -> {
+                    {
+                        DetailNote(stringResource(R.string.settings_wireless_mode_hotspot_text))
                     }
                 }
                 2 -> {
                     {
                         val app = LocalContext.current.applicationContext as? CaroApp
                         val hotspotNotice = app?.hostHotspotProvisionerIfCreated?.uiNotice?.collectAsState()?.value
+                        DetailNote(stringResource(R.string.settings_wireless_mode_car_text))
                         DetailNote(stringResource(R.string.settings_wireless_mode_car_note))
                         if (hotspotNotice != null) {
                             DetailNote(hotspotNotice.message, warn = hotspotNotice.warn)

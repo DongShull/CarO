@@ -6,6 +6,18 @@ import androidx.core.content.edit
 import io.github.dongshull.caro.platform.wifi.CarHotspotSettings
 import io.github.dongshull.caro.platform.wifi.WifiBand
 
+/** 无线方式（设置页滑块三项，顺序即优先级/回退顺序）：5 GHz 直连 → 车机开热点 → 车机自带热点。 */
+enum class WirelessMode {
+    /** 5 GHz WiFi 直连：车机建直连组，默认方式。 */
+    DIRECT,
+
+    /** 车机开本地热点。 */
+    LOCAL_HOTSPOT,
+
+    /** 车机自带热点：需要先在车机系统里配好热点，必要时手动填写名称和密码。 */
+    CAR_HOTSPOT,
+}
+
 /**
  * 无线连接方式与自动连接手机的设置（单独一个 SharedPreferences 文件）。开关切换立即生效。
  * 任意线程可读写。
@@ -50,15 +62,27 @@ class WirelessPreferences(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_BLUETOOTH_SILENT_FULLSCREEN, value) }
 
     /**
-     * 无线方式选「WiFi 直连」（默认关，即车机开热点；试验）：手机认证通过后车机建 WiFi 直连组让手机加入、不开本地热点，
-     * 优先 5 GHz。下一次无线连接生效（见 [usesWifiDirect]）。
+     * 无线方式选「5 GHz 直连」（默认开）：手机认证通过后车机建 WiFi 直连组让手机加入、不开本地热点，
+     * 优先 5 GHz。下一次无线连接生效（见 [usesWifiDirect]）。旧版本没有这个键时按新默认直连。
      */
     var wifiDirect: Boolean
-        get() = prefs.getBoolean(KEY_WIFI_DIRECT, false)
+        get() = prefs.getBoolean(KEY_WIFI_DIRECT, true)
         set(value) = prefs.edit { putBoolean(KEY_WIFI_DIRECT, value) }
 
     /** 下一次无线连接真的走 WiFi 直连：选了直连（没选车机自带热点），而且系统支持（[wifiDirectSupported]）。 */
     val usesWifiDirect: Boolean get() = wifiDirect && !carHotspot && wifiDirectSupported
+
+    /** 设置页滑块当前选中的无线方式（默认 5 GHz 直连）。 */
+    var wirelessMode: WirelessMode
+        get() = when {
+            carHotspot -> WirelessMode.CAR_HOTSPOT
+            wifiDirect -> WirelessMode.DIRECT
+            else -> WirelessMode.LOCAL_HOTSPOT
+        }
+        set(value) {
+            wifiDirect = value == WirelessMode.DIRECT
+            carHotspot = value == WirelessMode.CAR_HOTSPOT
+        }
 
     /**
      * 无线方式选「车机自带热点」（试验，默认关）：车主先在车机设置里打开车机自带的热点，CarO 不开本地热点，
@@ -86,9 +110,12 @@ class WirelessPreferences(context: Context) {
     /** 车机自带热点偏好的频段（默认 5 GHz）。 */
     val carHotspotBand: WifiBand get() = if (carHotspotFiveGhz) WifiBand.GHZ_5 else WifiBand.GHZ_2
 
-    /** 下一次无线连接手动填写的车机自带热点；没选这种方式、或名称密码没填时为 null（留空时由系统热点探测自动复用或配置）。 */
-    fun carHotspotSettings(): CarHotspotSettings? {
-        if (!carHotspot) return null
+    /**
+     * 下一次无线连接手动填写的车机自带热点；没选这种方式、或名称密码没填时为 null（留空时由系统热点探测自动复用或配置）。
+     * [force] 为 true 时即使当前设置不是车机自带热点也返回里面的手动配置（自动回退到车机自带热点时用）。
+     */
+    fun carHotspotSettings(force: Boolean = false): CarHotspotSettings? {
+        if (!force && !carHotspot) return null
         val name = carHotspotName
         val password = carHotspotPassword
         if (name.isEmpty() || password.isEmpty()) return null
@@ -161,6 +188,13 @@ class WirelessPreferences(context: Context) {
     companion object {
         const val DEFAULT_REPUBLISH_SECONDS = 120
         const val MAX_REPUBLISH_SECONDS = 3600
+
+        /** 当前方式失败后的自动回退顺序：5 GHz 直连 → 车机开热点 → 车机自带热点。 */
+        fun fallbackModesAfter(mode: WirelessMode): List<WirelessMode> = when (mode) {
+            WirelessMode.DIRECT -> listOf(WirelessMode.LOCAL_HOTSPOT, WirelessMode.CAR_HOTSPOT)
+            WirelessMode.LOCAL_HOTSPOT -> listOf(WirelessMode.CAR_HOTSPOT)
+            WirelessMode.CAR_HOTSPOT -> emptyList()
+        }
 
         /** 设置页给的几个重新发布间隔（秒）。 */
         val REPUBLISH_CHOICES = intArrayOf(0, 30, 120, 600)

@@ -1,8 +1,10 @@
 package io.github.dongshull.caro.byd
 
+import io.github.dongshull.caro.ui.isIntegratedHiCarEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class HiCarCapabilityRegistryTest {
     @Test
@@ -20,5 +22,21 @@ class HiCarCapabilityRegistryTest {
         assertFalse(17 in types)
         assertFalse(512 in types)
         assertFalse(513 in types)
+    }
+
+    @Test
+    fun integratedClassificationPartitionsAll36EntriesCleanly() {
+        val entries = HiCarCapabilityRegistry.entries.value
+        val integrated = entries.filter(::isIntegratedHiCarEntry)
+        val unsupported = entries.filterNot(::isIntegratedHiCarEntry)
+        assertEquals(18, integrated.size)
+        assertEquals(18, unsupported.size)
+        assertEquals(36, integrated.size + unsupported.size)
+        assertTrue(integrated.any { it.type == 506 })
+        assertTrue(integrated.any { it.type == 501 })
+        assertTrue(integrated.any { it.type == 502 })
+        assertTrue(integrated.any { it.type == 2 })
+        assertTrue(unsupported.any { it.type == 500 })
+        assertTrue(unsupported.any { it.type == 510 })
     }
 }

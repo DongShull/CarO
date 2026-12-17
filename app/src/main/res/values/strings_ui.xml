@@ -23,7 +23,7 @@
     <string name="settings_group_automation">自动化</string>
     <string name="settings_group_byd">比亚迪功能</string>
     <string name="settings_group_hicar_spec">华为 HiCar 规范</string>
-    <string name="settings_subtitle_hicar_spec">官方 DATA TYPE 接口对照、翻译规则与车机实时状态（拿不到什么、影响什么、提供后自动可用）</string>
+    <string name="settings_subtitle_hicar_spec">官方接口热插拔通断与实时链路监控</string>
     <string name="settings_group_audio_debug">声音调试</string>
     <string name="settings_choice_auto">自动</string>
     <string name="settings_audio_codec_pcm_short">PCM</string>
@@ -211,6 +211,11 @@
     <string name="settings_byd_amap_yield_currently_disabled">当前已由 CarO 临时停用：%1$s（退出投屏或关闭 CarO 时将自动恢复）</string>
     <string name="settings_byd_amap_restore_title">投屏结束时恢复高德</string>
     <string name="settings_byd_amap_restore_summary">投屏断开、应用被划掉或异常退出重启时自动恢复 CarO 停用的高德</string>
+    <string name="settings_byd_amap_manual_yield_title">手动停用车机高德</string>
+    <string name="settings_byd_amap_manual_yield_summary">立即尝试停用车机高德，退出投屏或点「恢复车机高德」可还原</string>
+    <string name="settings_byd_amap_manual_yield_hint">不需要开启投屏，立即通过本机网络 ADB 尝试停用车机高德（com.autonavi.amapauto）；仅影响高德，退出投屏或点「恢复车机高德」可还原。</string>
+    <string name="settings_byd_amap_manual_yield_btn">停用车机高德</string>
+    <string name="settings_byd_amap_manual_yielding">停用中…</string>
     <string name="settings_byd_amap_manual_restore_title">手动恢复车机高德</string>
     <string name="settings_byd_amap_manual_restore_summary">仅恢复由 CarO 停用的高德。手动停用后也可在这里恢复。</string>
     <string name="settings_byd_amap_manual_restore_btn">恢复车机高德</string>

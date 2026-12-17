@@ -21,7 +21,6 @@ import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.diagnostics.LogRecorder
 import io.github.dongshull.caro.input.MediaKeys
-import io.github.dongshull.caro.platform.bluetooth.CarBluetoothMusicDrop
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.media.MediaKeyForwarder
 import io.github.dongshull.caro.projection.ProjectionRegistry
@@ -245,7 +244,6 @@ class CaroApp : Application() {
             try {
                 // 「补全手机蓝牙配对」上次没改回去的车机蓝牙名称（进程中途没了）：现在改回去，蓝牙关着就等它打开。
                 LePairingNames.restoreIfNeeded(this, "应用启动")
-                CarBluetoothMusicDrop.restoreIfNeeded(this)
                 recoverAdbSwitchesIfNeeded("应用启动")
                 val identity = IdentityLoader.load(this)
                 val reg = projectionRegistry
