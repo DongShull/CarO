@@ -9,7 +9,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,7 +42,7 @@ import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.AudioPreferences
 
-/** 全屏、声音、缩放与开机自启的紧凑快捷控制。 */
+/** 全屏、声音、缩放与开机自启的竖向快捷控制列；[fillHeight] 时四块磁贴均分整列高度。 */
 @Composable
 internal fun CockpitControlDock(
     appSettings: AppSettings,
@@ -52,7 +51,7 @@ internal fun CockpitControlDock(
     onToggleBoot: () -> Unit,
     isSessionActive: Boolean,
     modifier: Modifier = Modifier,
-    hostInfo: @Composable ColumnScope.() -> Unit,
+    fillHeight: Boolean = false,
 ) {
     val context = LocalContext.current
     val nextConnectToast = stringResource(R.string.home_tile_next_connect_toast)
@@ -107,16 +106,15 @@ internal fun CockpitControlDock(
         ),
     )
 
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // 固定 2x2：两行两列，等宽等高，间距一致。
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            tiles.chunked(2).forEach { rowTiles ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rowTiles.forEach { tile -> ControlTile(tile, Modifier.weight(1f)) }
-                }
-            }
+    Column(
+        modifier,
+        verticalArrangement = Arrangement.spacedBy(if (fillHeight) 10.dp else 8.dp),
+    ) {
+        if (fillHeight) {
+            tiles.forEach { tile -> ControlTile(tile, Modifier.weight(1f)) }
+        } else {
+            tiles.forEach { tile -> ControlTile(tile, Modifier.fillMaxWidth()) }
         }
-        hostInfo()
     }
 }
 
