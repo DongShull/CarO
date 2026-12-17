@@ -139,7 +139,6 @@ internal fun SettingsScreen(
                 screen = screen,
                 systemBluetoothAddress = systemBluetoothAddress,
                 wireless = wireless,
-                showBydCategory = showBydCategory,
             ) {
                 bootEnabled = io.github.dongshull.caro.startup.BootStart.isEnabled(context)
             }
@@ -155,6 +154,7 @@ internal fun SettingsScreen(
                         onBack = onBack,
                         compact = compact,
                         hasExtensions = hasExtensions,
+                        showBydCategory = showBydCategory,
                     )
                     if (showBoundedDiagnostics) {
                         Column(
@@ -257,7 +257,7 @@ internal fun SettingsScreen(
                             .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        for (category in SettingsCategory.visibleEntries(hasExtensions)) {
+                        for (category in SettingsCategory.visibleEntries(hasExtensions, showBydCategory)) {
                             CompactCategoryPill(
                                 category = category,
                                 selected = category == selected,
@@ -323,6 +323,7 @@ private fun SettingsSidebar(
     onBack: () -> Unit,
     compact: Boolean,
     hasExtensions: Boolean,
+    showBydCategory: Boolean,
 ) {
     val backInteraction = remember { MutableInteractionSource() }
     Column(
@@ -383,7 +384,7 @@ private fun SettingsSidebar(
                 .selectableGroup(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (category in SettingsCategory.visibleEntries(hasExtensions)) {
+            for (category in SettingsCategory.visibleEntries(hasExtensions, showBydCategory)) {
                 NavItem(category, category == selected) { onSelect(category) }
             }
         }
@@ -447,14 +448,16 @@ private enum class SettingsCategory(val label: Int, val subtitle: Int) {
     CONNECTION(R.string.settings_group_connection, R.string.settings_subtitle_connection),
     DISPLAY_AUDIO(R.string.settings_group_display_audio, R.string.settings_subtitle_display_audio),
     CAR_INTEGRATION(R.string.settings_group_car_integration, R.string.settings_subtitle_car_integration),
+    BYD_FEATURES(R.string.settings_group_byd, R.string.settings_subtitle_byd),
     KEYS(R.string.settings_media_keys, R.string.settings_subtitle_keys),
     EXTENSIONS(R.string.settings_group_extensions, R.string.settings_subtitle_extensions),
     ADVANCED(R.string.settings_group_advanced, R.string.settings_subtitle_advanced),
     ;
 
     companion object {
-        fun visibleEntries(hasExtensions: Boolean): List<SettingsCategory> = values().filter { category ->
+        fun visibleEntries(hasExtensions: Boolean, showBydCategory: Boolean): List<SettingsCategory> = values().filter { category ->
             when (category) {
+                BYD_FEATURES -> showBydCategory
                 EXTENSIONS -> hasExtensions
                 else -> true
             }
@@ -539,6 +542,7 @@ private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.CONNECTION -> Glyphs.Wifi
     SettingsCategory.DISPLAY_AUDIO -> Glyphs.Monitor
     SettingsCategory.CAR_INTEGRATION -> Glyphs.AutoLink
+    SettingsCategory.BYD_FEATURES -> Glyphs.Gear
     SettingsCategory.KEYS -> Glyphs.Wheel
     SettingsCategory.EXTENSIONS -> Glyphs.CarLink
     SettingsCategory.ADVANCED -> Glyphs.Document
@@ -553,7 +557,6 @@ private fun CategoryContent(
     screen: ScreenSpec,
     systemBluetoothAddress: String?,
     wireless: WirelessSettingsState,
-    showBydCategory: Boolean,
     refreshBoot: () -> Unit,
 ) {
     when (category) {
@@ -619,25 +622,22 @@ private fun CategoryContent(
                         bootSyncKey++
                         refreshBoot()
                     }
-                    if (showBydCategory) {
-                        BydAmapYieldSwitches(settings)
-                        BydCallPopupSetting(settings)
-                        BydClusterSongSetting(settings, showManualMusicCard = false)
-                    }
                 },
                 maintenanceExtraRows = {
                     HeadUnitAuthCheckSettingRow()
-                    if (showBydCategory) {
-                        BydAdbCheck()
-                        BydAmapManualActions(settings)
-                        BydMusicCard()
-                        BydCarSettings()
-                        BydLastResult("仪表")
-                        BydLastResult("高德")
-                        BydLastResult("来电浮窗")
-                    }
                 },
             )
+        }
+        SettingsCategory.BYD_FEATURES -> SettingsGroup(stringResource(R.string.settings_group_byd)) {
+            BydAdbCheck()
+            BydCarSettings()
+            BydClusterSongSetting(settings)
+            BydLastResult("仪表")
+            BydAmapYieldSwitches(settings)
+            BydAmapManualActions(settings)
+            BydLastResult("高德")
+            BydCallPopupSetting(settings)
+            BydLastResult("来电浮窗")
         }
         SettingsCategory.KEYS -> MediaKeySettingsSection()
         SettingsCategory.EXTENSIONS -> ExtensionsSettingsSection()
