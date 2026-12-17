@@ -65,7 +65,8 @@ internal fun BootStartSettingsSection(
     autoConnect: Boolean = false,
     bootSyncKey: Int = 0,
     onBootEnabledChanged: () -> Unit = {},
-    extraRows: @Composable () -> Unit = {},
+    primaryExtraRows: @Composable () -> Unit = {},
+    maintenanceExtraRows: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     var enabled by remember(context, bootSyncKey) { mutableStateOf(BootStart.isEnabled(context)) }
@@ -154,7 +155,7 @@ internal fun BootStartSettingsSection(
             enabled = BootStart.isEnabled(context)
             onBootEnabledChanged()
         }
-        extraRows()
+        primaryExtraRows()
         // 开机静默连接还没在车上验证过，暂时不显示（见 BootStart.SILENT_AVAILABLE）。
         if (BootStart.SILENT_AVAILABLE) SwitchRow(
             title = stringResource(R.string.settings_boot_silent),
@@ -179,89 +180,38 @@ internal fun BootStartSettingsSection(
                 }
             }
         }
-        // 比亚迪车机：开机自动打开、自动连接手机都要在「选择禁止后台启动项」里放行，同时提供一键 ADB 后台保活与权限修复，始终可见不折叠。
-        if (BuildConfig.DEBUG) {
-            val reporter by DrivingReporter.active.collectAsState()
-            GroupRow {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    val current = reporter
-                    RowHeader("HiCar 506 档位测试", current?.status ?: "请先连接 HiCar", modifier = Modifier.weight(1f))
-                    if (current != null) {
-                        for ((label, mode) in listOf("P" to 1, "行车" to 0, "不支持" to -1, "自动" to null)) {
-                            Spacer(Modifier.width(8.dp))
-                            ActionButton(label, kind = ActionKind.PRIMARY, onClick = {
-                                io.github.dongshull.caro.platform.log.Log.i("CarO-506", "[点击] 手动档位按钮：$label -> drivingMode=${mode ?: "自动"}")
-                                current.select(mode)
-                            })
-                        }
-                    }
-                }
-            }
-        }
         val bydAutostart = remember(context) { BootStart.bydAutostartIntent(context) }
         val isByd = remember(context) { AppUpdater.isBydHeadUnit(context) }
-        if (bydAutostart != null) {
-            BydAutostartRow { openFirstAvailable(listOf(bydAutostart, BootStart.appDetailsIntent(context))) }
-        }
-        if (bydAutostart != null || isByd || enabled || autoConnect) {
-            BydAdbRepairRow(
-                onRepaired = {
-                    overlay = BootStart.canDrawOverlays(context)
-                    notifications = notificationsGranted(context)
-                    canInstallUnknownApps = AppUpdater.canInstallPackages(context)
-                },
-            )
-        }
-        if (!enabled && !autoConnect) {
-            return@SettingsGroup
-        }
-
-        // 系统权限与自启动：所有必需权限已就绪时折叠为一行绿色就绪摘要；若有缺失则直接展开方便一键开启。
         val overlayRequired = BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT)
         val unknownSourcesNeeded = BuildConfig.INCLUDE_UPDATER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-        val allPermissionsReady = (!overlayRequired || overlay) && (!unknownSourcesNeeded || canInstallUnknownApps || isByd)
-        val permissionRows: @Composable () -> Unit = {
-            GroupRow {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            RowTitle(stringResource(R.string.settings_boot_overlay_title))
-                            when {
-                                !overlayRequired -> StatusBadge(stringResource(R.string.settings_boot_overlay_badge_none), BadgeTone.NEUTRAL)
-                                overlay -> StatusBadge(stringResource(R.string.settings_boot_overlay_badge_ok), BadgeTone.POSITIVE)
-                                else -> StatusBadge(stringResource(R.string.settings_boot_overlay_badge_missing), BadgeTone.WARN)
-                            }
-                        }
-                        when {
-                            !overlayRequired -> RowDescription(
-                                stringResource(R.string.settings_boot_overlay_not_needed, Build.VERSION.RELEASE),
-                                Modifier.padding(top = 4.dp),
-                            )
-                            overlay -> RowDescription(
-                                stringResource(R.string.settings_boot_overlay_granted),
-                                Modifier.padding(top = 4.dp),
-                            )
-                            else -> RowNote(
-                                stringResource(if (silent) R.string.settings_boot_overlay_missing_silent else R.string.settings_boot_overlay_missing),
-                            )
-                        }
-                    }
-                    if (overlayRequired && !overlay) {
-                        Spacer(Modifier.width(12.dp))
-                        ActionButton(
-                            stringResource(R.string.settings_boot_overlay_action),
-                            kind = ActionKind.PRIMARY,
-                            onClick = {
-                                openFirstAvailable(listOf(BootStart.overlaySettingsIntent(context), BootStart.appDetailsIntent(context)))
-                            },
-                        )
-                    }
-                }
+        val needsBootPermissions = enabled || autoConnect
+        val allPermissionsReady = !needsBootPermissions ||
+            ((!overlayRequired || overlay) && (!unknownSourcesNeeded || canInstallUnknownApps || isByd))
+
+        // 将全部权限明细、本机 ADB、比亚迪后台放行、手动维护与历史执行结果统一收进高级折叠区，首屏保持极简。
+        ExpandableAdvancedSection(
+            title = stringResource(R.string.settings_car_maintenance_title),
+            summary = stringResource(R.string.settings_car_maintenance_summary),
+            badge = if (!allPermissionsReady) {
+                stringResource(R.string.settings_boot_overlay_badge_missing) to BadgeTone.WARN
+            } else {
+                null
+            },
+        ) {
+            maintenanceExtraRows()
+            if (bydAutostart != null) {
+                BydAutostartRow { openFirstAvailable(listOf(bydAutostart, BootStart.appDetailsIntent(context))) }
             }
-            if (unknownSourcesNeeded) {
+            if (bydAutostart != null || isByd || enabled || autoConnect) {
+                BydAdbRepairRow(
+                    onRepaired = {
+                        overlay = BootStart.canDrawOverlays(context)
+                        notifications = notificationsGranted(context)
+                        canInstallUnknownApps = AppUpdater.canInstallPackages(context)
+                    },
+                )
+            }
+            if (needsBootPermissions) {
                 GroupRow {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -269,72 +219,120 @@ internal fun BootStartSettingsSection(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                RowTitle(stringResource(R.string.update_perm_title))
-                                if (canInstallUnknownApps) {
-                                    StatusBadge(stringResource(R.string.update_perm_badge_ok), BadgeTone.POSITIVE)
-                                } else if (!isByd) {
-                                    StatusBadge(stringResource(R.string.update_perm_badge_missing), BadgeTone.WARN)
+                                RowTitle(stringResource(R.string.settings_boot_overlay_title))
+                                when {
+                                    !overlayRequired -> StatusBadge(stringResource(R.string.settings_boot_overlay_badge_none), BadgeTone.NEUTRAL)
+                                    overlay -> StatusBadge(stringResource(R.string.settings_boot_overlay_badge_ok), BadgeTone.POSITIVE)
+                                    else -> StatusBadge(stringResource(R.string.settings_boot_overlay_badge_missing), BadgeTone.WARN)
                                 }
                             }
-                            if (canInstallUnknownApps) {
-                                RowDescription(
-                                    stringResource(R.string.update_perm_granted_hint),
+                            when {
+                                !overlayRequired -> RowDescription(
+                                    stringResource(R.string.settings_boot_overlay_not_needed, Build.VERSION.RELEASE),
                                     Modifier.padding(top = 4.dp),
                                 )
-                            } else if (isByd) {
-                                RowDescription(
-                                    stringResource(R.string.update_perm_byd_hint),
+                                overlay -> RowDescription(
+                                    stringResource(R.string.settings_boot_overlay_granted),
                                     Modifier.padding(top = 4.dp),
                                 )
-                            } else {
-                                RowNote(stringResource(R.string.update_perm_missing_hint))
+                                else -> RowNote(
+                                    stringResource(if (silent) R.string.settings_boot_overlay_missing_silent else R.string.settings_boot_overlay_missing),
+                                )
                             }
                         }
-                        if (!canInstallUnknownApps) {
+                        if (overlayRequired && !overlay) {
                             Spacer(Modifier.width(12.dp))
                             ActionButton(
-                                stringResource(if (isByd) R.string.settings_boot_open_app_settings else R.string.update_perm_action),
-                                kind = if (isByd) ActionKind.NORMAL else ActionKind.PRIMARY,
-                                onClick = { openFirstAvailable(AppUpdater.unknownSourcesIntents(context)) },
+                                stringResource(R.string.settings_boot_overlay_action),
+                                kind = ActionKind.PRIMARY,
+                                onClick = {
+                                    openFirstAvailable(listOf(BootStart.overlaySettingsIntent(context), BootStart.appDetailsIntent(context)))
+                                },
                             )
                         }
                     }
                 }
-            }
-            if (bydAutostart == null) {
-                GroupRow {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        RowHeader(
-                            stringResource(R.string.settings_boot_autostart_title),
-                            stringResource(R.string.settings_boot_autostart_note),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        ActionButton(
-                            stringResource(R.string.settings_boot_open_app_settings),
-                            onClick = { openFirstAvailable(listOf(BootStart.appDetailsIntent(context))) },
-                        )
+                if (unknownSourcesNeeded) {
+                    GroupRow {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    RowTitle(stringResource(R.string.update_perm_title))
+                                    if (canInstallUnknownApps) {
+                                        StatusBadge(stringResource(R.string.update_perm_badge_ok), BadgeTone.POSITIVE)
+                                    } else if (!isByd) {
+                                        StatusBadge(stringResource(R.string.update_perm_badge_missing), BadgeTone.WARN)
+                                    }
+                                }
+                                if (canInstallUnknownApps) {
+                                    RowDescription(
+                                        stringResource(R.string.update_perm_granted_hint),
+                                        Modifier.padding(top = 4.dp),
+                                    )
+                                } else if (isByd) {
+                                    RowDescription(
+                                        stringResource(R.string.update_perm_byd_hint),
+                                        Modifier.padding(top = 4.dp),
+                                    )
+                                } else {
+                                    RowNote(stringResource(R.string.update_perm_missing_hint))
+                                }
+                            }
+                            if (!canInstallUnknownApps) {
+                                Spacer(Modifier.width(12.dp))
+                                ActionButton(
+                                    stringResource(if (isByd) R.string.settings_boot_open_app_settings else R.string.update_perm_action),
+                                    kind = if (isByd) ActionKind.NORMAL else ActionKind.PRIMARY,
+                                    onClick = { openFirstAvailable(AppUpdater.unknownSourcesIntents(context)) },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (bydAutostart == null) {
+                    GroupRow {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            RowHeader(
+                                stringResource(R.string.settings_boot_autostart_title),
+                                stringResource(R.string.settings_boot_autostart_note),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            ActionButton(
+                                stringResource(R.string.settings_boot_open_app_settings),
+                                onClick = { openFirstAvailable(listOf(BootStart.appDetailsIntent(context))) },
+                            )
+                        }
+                    }
+                }
+                val seen = BootStartPolicy.bootSeenSinceInstall(record, installStamp = installedAt)
+                if (enabled && (record != null || !seen)) {
+                    GroupRow(spacing = 4.dp) {
+                        if (record != null) RowDescription(lastBootText(record), color = Palette.Text)
+                        if (!seen) RowDescription(stringResource(R.string.settings_boot_not_seen))
                     }
                 }
             }
-        }
-        if (allPermissionsReady) {
-            ExpandableAdvancedSection(
-                title = stringResource(R.string.settings_boot_permissions_title),
-                summary = stringResource(R.string.settings_boot_permissions_ready),
-                badge = stringResource(R.string.settings_boot_permissions_badge_ready) to BadgeTone.POSITIVE,
-            ) {
-                permissionRows()
-            }
-        } else {
-            permissionRows()
-        }
-        // 上次开机的结果
-        val seen = BootStartPolicy.bootSeenSinceInstall(record, installStamp = installedAt)
-        if (enabled && (record != null || !seen)) {
-            GroupRow(spacing = 4.dp) {
-                if (record != null) RowDescription(lastBootText(record), color = Palette.Text)
-                if (!seen) RowDescription(stringResource(R.string.settings_boot_not_seen))
+            if (BuildConfig.DEBUG) {
+                val reporter by DrivingReporter.active.collectAsState()
+                GroupRow {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        val current = reporter
+                        RowHeader("HiCar 506 档位测试", current?.status ?: "请先连接 HiCar", modifier = Modifier.weight(1f))
+                        if (current != null) {
+                            for ((label, mode) in listOf("P" to 1, "行车" to 0, "不支持" to -1, "自动" to null)) {
+                                Spacer(Modifier.width(8.dp))
+                                ActionButton(label, kind = ActionKind.PRIMARY, onClick = {
+                                    io.github.dongshull.caro.platform.log.Log.i("CarO-506", "[点击] 手动档位按钮：$label -> drivingMode=${mode ?: "自动"}")
+                                    current.select(mode)
+                                })
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -380,43 +378,14 @@ private fun BydAutostartRow(onOpen: () -> Unit) {
     }
 }
 
-/** 比亚迪 / 车机一键本地 ADB 后台保活与系统权限授权修复 + 方向盘无障碍开关快捷入口。 */
+/** 比亚迪 / 车机一键本地 ADB 后台保活与系统权限授权修复（无障碍服务开关统一归口在「方向盘按键」页，此处不再重复）。 */
 @Composable
 private fun BydAdbRepairRow(onRepaired: () -> Unit) {
     val context = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var running by remember { mutableStateOf(false) }
-    BydLastResult("开机修复")
     var report by remember { mutableStateOf<BydBootRepairController.RepairReport?>(null) }
     val copiedTip = stringResource(R.string.settings_boot_adb_repair_copied)
-    val noA11yPageTip = stringResource(R.string.settings_boot_a11y_manual_tip)
-    val serviceBound by CaroWheelKeyService.connected.collectAsState()
-    var bindState by remember(context, serviceBound) { mutableStateOf(CaroWheelKeyService.queryBindState(context)) }
-    var returnedFromA11y by remember { mutableStateOf(false) }
-
-    // 从系统无障碍开关页返回时轮询复核真实 Bound 状态（Enabled ≠ Bound），最长覆盖 10 秒并避免重复累积任务。
-    DisposableEffect(context) {
-        val owner = findLifecycleOwner(context)
-        val pollDelays = longArrayOf(0L, 500L, 1_500L, 3_000L, 6_000L, 10_000L)
-        val scheduled = ArrayList<Runnable>()
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                for (task in scheduled) mainHandler.removeCallbacks(task)
-                scheduled.clear()
-                for (delay in pollDelays) {
-                    val task = Runnable { bindState = CaroWheelKeyService.queryBindState(context) }
-                    scheduled += task
-                    mainHandler.postDelayed(task, delay)
-                }
-            }
-        }
-        owner?.lifecycle?.addObserver(observer)
-        onDispose {
-            owner?.lifecycle?.removeObserver(observer)
-            for (task in scheduled) mainHandler.removeCallbacks(task)
-            scheduled.clear()
-        }
-    }
 
     val noteText = report?.let { r ->
         when (r.access) {
@@ -428,32 +397,15 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
         }
     }
     val showCopy = report != null && report?.access != AdbSwitchResult.DONE
-    val a11yBadgeText = when (bindState) {
-        CaroWheelKeyService.BindState.BOUND -> stringResource(R.string.settings_boot_a11y_badge_bound)
-        CaroWheelKeyService.BindState.ENABLED_NOT_BOUND -> stringResource(R.string.settings_boot_a11y_badge_stale)
-        CaroWheelKeyService.BindState.DISABLED -> stringResource(R.string.settings_boot_a11y_badge_unbound)
-    }
-    val a11yBadgeTone = when (bindState) {
-        CaroWheelKeyService.BindState.BOUND -> BadgeTone.POSITIVE
-        CaroWheelKeyService.BindState.ENABLED_NOT_BOUND -> BadgeTone.WARN
-        CaroWheelKeyService.BindState.DISABLED -> BadgeTone.NEUTRAL
-    }
 
     GroupRow(spacing = 6.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    RowTitle(stringResource(R.string.settings_boot_adb_repair_title))
-                    StatusBadge(text = a11yBadgeText, tone = a11yBadgeTone)
-                }
-                RowDescription(
-                    stringResource(R.string.settings_boot_adb_repair_summary),
-                    Modifier.padding(top = 2.dp),
-                )
-            }
+            RowHeader(
+                title = stringResource(R.string.settings_boot_adb_repair_title),
+                help = null,
+                summary = stringResource(R.string.settings_boot_adb_repair_summary),
+                modifier = Modifier.weight(1f),
+            )
             Spacer(Modifier.width(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (showCopy) {
@@ -470,16 +422,6 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
                     )
                 }
                 ActionButton(
-                    text = stringResource(R.string.settings_boot_a11y_action),
-                    kind = if (bindState == CaroWheelKeyService.BindState.BOUND) ActionKind.NORMAL else ActionKind.PRIMARY,
-                    onClick = {
-                        returnedFromA11y = true
-                        if (!CaroWheelKeyService.openAccessibilitySettings(context)) {
-                            Toast.makeText(context, noA11yPageTip, Toast.LENGTH_LONG).show()
-                        }
-                    },
-                )
-                ActionButton(
                     text = stringResource(
                         if (running) R.string.settings_boot_adb_repair_running else R.string.settings_boot_adb_repair_action,
                     ),
@@ -491,7 +433,6 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
                             mainHandler.post {
                                 running = false
                                 report = res
-                                bindState = CaroWheelKeyService.queryBindState(context)
                                 if (res.access == AdbSwitchResult.DONE) onRepaired()
                             }
                         }
@@ -499,15 +440,11 @@ private fun BydAdbRepairRow(onRepaired: () -> Unit) {
                 )
             }
         }
-        if (bindState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND) {
-            RowNote(stringResource(R.string.settings_boot_a11y_stale_note), warn = true)
-        } else if (returnedFromA11y && bindState == CaroWheelKeyService.BindState.DISABLED) {
-            RowNote(stringResource(R.string.settings_boot_a11y_unbound_note), warn = true)
-        }
         if (!noteText.isNullOrBlank()) {
             RowNote(noteText, warn = report?.allOk != true)
         }
     }
+    BydLastResult("开机修复")
 }
 
 /** 能显示通知：安卓 13 以前不用申请。 */

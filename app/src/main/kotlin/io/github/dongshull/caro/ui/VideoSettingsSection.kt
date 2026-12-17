@@ -24,23 +24,9 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
     val fpsLabel = if (fps == 0) stringResource(R.string.settings_choice_auto) else stringResource(R.string.settings_fps_fixed, fps)
 
     SettingsGroup(stringResource(R.string.settings_group_picture)) {
-        UiScaleSetting(settings)
         ClaritySettingsSection()
+        UiScaleSetting(settings)
         FullScreenSetting(settings)
-        FramePacingSetting()
-        val context = androidx.compose.ui.platform.LocalContext.current
-        var icon by remember { mutableStateOf(LauncherIconController.selected(context)) }
-        ChoiceRow(
-            title = "更换桌面图标",
-            options = LauncherIconController.Icon.entries.map { it.label },
-            selected = icon.ordinal,
-            description = "手动选择后固定使用，不随主题或 Root 状态变化。部分车机桌面需要刷新后生效。",
-        ) { index ->
-            if (!LauncherIconController.select(context, LauncherIconController.Icon.entries[index])) {
-                android.widget.Toast.makeText(context, "图标切换失败，请检查桌面入口", android.widget.Toast.LENGTH_LONG).show()
-            }
-            icon = LauncherIconController.selected(context)
-        }
         ExpandableAdvancedSection(
             title = stringResource(R.string.settings_picture_advanced_title),
             summary = stringResource(R.string.settings_picture_advanced_summary, fpsLabel),
@@ -50,7 +36,20 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
                 fps = it
                 settings.fps = it
             }
-
+            FramePacingSetting()
+            val context = LocalContext.current
+            var icon by remember { mutableStateOf(LauncherIconController.selected(context)) }
+            ChoiceRow(
+                title = "更换桌面图标",
+                options = LauncherIconController.Icon.entries.map { it.label },
+                selected = icon.ordinal,
+                description = "手动选择后固定使用，不随主题或 Root 状态变化。部分车机桌面需要刷新后生效。",
+            ) { index ->
+                if (!LauncherIconController.select(context, LauncherIconController.Icon.entries[index])) {
+                    android.widget.Toast.makeText(context, "图标切换失败，请检查桌面入口", android.widget.Toast.LENGTH_LONG).show()
+                }
+                icon = LauncherIconController.selected(context)
+            }
         }
     }
 }

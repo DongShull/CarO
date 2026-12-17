@@ -142,7 +142,7 @@ private fun buildSections(
  * 设置页「华为 HiCar 规范」：
  * - 顶部精简概览 + 三段式筛选（已对接 / 未支持 / 全部）+ 已拔出快捷恢复栏；
  * - 每项默认收起为两行清晰条目，右侧常驻可点击/左右拖拉的热插拔插头控件；
- * - 点按条目平滑展开：实时 5 步链路时间轴、简洁说明、502 品牌编辑，以及二级折叠的协议字段详情。
+ * - 点按条目平滑展开：实时 5 步链路时间轴、简洁说明，以及二级折叠的协议字段详情。
  */
 @Composable
 internal fun HiCarSpecSettingsSection(settings: AppSettings) {
@@ -838,20 +838,6 @@ private fun HiCarSpecExpandedDetail(
             }
         }
 
-        // 502 专属品牌图标与名称自定义卡片
-        if (entry.type == 502) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Palette.Card)
-                    .border(1.dp, Palette.CardBorder, RoundedCornerShape(12.dp))
-                    .padding(12.dp),
-            ) {
-                BrandProfileEditor(entryPoint = "HiCar规范页502", compact = compact)
-            }
-        }
-
         // 实时 5 步链路时间轴
         Column(
             modifier = Modifier
@@ -1083,7 +1069,6 @@ private fun buildCollapsedSubtitle(entry: HiCarCapabilityRegistry.Entry, redact:
     }
     val shortDesc = shortDescriptionFor(entry.type) ?: entry.whatIsIt
     val suffix = when (entry.type) {
-        502 -> " · 点开可改图标"
         506, 501 -> " · 握手项"
         else -> ""
     }

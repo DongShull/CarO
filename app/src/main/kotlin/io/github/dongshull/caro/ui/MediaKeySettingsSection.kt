@@ -91,12 +91,6 @@ internal fun MediaKeySettingsSection() {
     }
 
     SettingsGroup(stringResource(R.string.settings_media_keys)) {
-        GroupRow {
-            RowDescription(
-                "比亚迪模式键（294）、接听／挂断同键和后台切歌需开启无障碍。请在下方点击无障碍开关，在系统中启用 CarO 方向盘按键监听。前台切歌可直接使用。",
-                Modifier.fillMaxWidth(),
-            )
-        }
         SwitchRow(
             title = stringResource(R.string.settings_media_keys_enabled),
             summary = stringResource(R.string.settings_media_keys_summary),
@@ -117,37 +111,6 @@ internal fun MediaKeySettingsSection() {
             prefs.voiceKeysEnabled = it
             MediaKeys.syncPreferences(context)
         }
-        if (voiceEnabled) {
-            SwitchRow(
-                title = stringResource(R.string.settings_media_keys_voice_double_title),
-                summary = stringResource(R.string.settings_media_keys_voice_double_summary),
-                checked = doublePressVoice,
-            ) {
-                doublePressVoice = it
-                prefs.doublePressVoice = it
-                MediaKeys.syncPreferences(context)
-            }
-            SwitchRow(
-                title = stringResource(R.string.settings_media_keys_voice_long_title),
-                summary = stringResource(R.string.settings_media_keys_voice_long_summary),
-                checked = voiceLongOnly,
-            ) {
-                voiceLongOnly = it
-                prefs.voiceLongPressOnly = it
-                MediaKeys.syncPreferences(context)
-            }
-        }
-        // 独立于「转发语音键」总开关展示：防止关掉语音键后屏蔽开关被隐藏形成死角。
-        SwitchRow(
-            title = stringResource(R.string.settings_media_keys_voice_block_car_title),
-            summary = stringResource(R.string.settings_media_keys_voice_block_car_summary),
-            checked = blockCarVoice,
-            description = stringResource(R.string.settings_media_keys_voice_block_car_hint),
-        ) {
-            blockCarVoice = it
-            prefs.blockCarVoiceDuringProjection = it
-            MediaKeys.syncPreferences(context)
-        }
         SwitchRow(
             title = stringResource(R.string.settings_media_keys_call_title),
             summary = stringResource(R.string.settings_media_keys_call_summary),
@@ -159,7 +122,7 @@ internal fun MediaKeySettingsSection() {
             MediaKeys.syncPreferences(context)
         }
 
-        // 可选全局方向盘物理按键无障碍服务（一键本地 ADB 启用或手动打开系统无障碍设置）。
+        // 全局方向盘物理按键无障碍服务（唯一归口入口）：已绑定时仅显示单行绿色就绪，未绑定/假启用才露出修复按钮。
         GroupRow(spacing = 6.dp) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -182,46 +145,52 @@ internal fun MediaKeySettingsSection() {
                         )
                     }
                     RowDescription(
-                        stringResource(R.string.settings_wheel_service_summary),
-                        Modifier.padding(top = 2.dp),
+                        text = if (bindState == CaroWheelKeyService.BindState.BOUND) {
+                            "后台切歌、比亚迪模式键与接挂电话无障碍监听已就绪"
+                        } else {
+                            stringResource(R.string.settings_wheel_service_summary)
+                        },
+                        modifier = Modifier.padding(top = 2.dp),
                     )
                 }
-                Spacer(Modifier.width(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!serviceConnected) {
-                        ActionButton(
-                            text = stringResource(
-                                if (adbEnabling) R.string.settings_wheel_service_adb_enabling else R.string.settings_wheel_service_adb_enable,
-                            ),
-                            kind = ActionKind.PRIMARY,
-                            enabled = !adbEnabling,
-                            onClick = {
-                                adbEnabling = true
-                                adbNote = null
-                                BydBootRepairController.enableAccessibilityService(
-                                    context = context,
-                                    componentName = CaroWheelKeyService.componentName(context),
-                                    ask = true,
-                                ) { result ->
-                                    mainHandler.post {
-                                        adbEnabling = false
-                                        val ok = result == AdbSwitchResult.DONE
-                                        adbNote = if (ok) adbOkText else adbFailText
-                                        adbNoteWarn = !ok
+                if (bindState != CaroWheelKeyService.BindState.BOUND) {
+                    Spacer(Modifier.width(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!serviceConnected) {
+                            ActionButton(
+                                text = stringResource(
+                                    if (adbEnabling) R.string.settings_wheel_service_adb_enabling else R.string.settings_wheel_service_adb_enable,
+                                ),
+                                kind = ActionKind.PRIMARY,
+                                enabled = !adbEnabling,
+                                onClick = {
+                                    adbEnabling = true
+                                    adbNote = null
+                                    BydBootRepairController.enableAccessibilityService(
+                                        context = context,
+                                        componentName = CaroWheelKeyService.componentName(context),
+                                        ask = true,
+                                    ) { result ->
+                                        mainHandler.post {
+                                            adbEnabling = false
+                                            val ok = result == AdbSwitchResult.DONE
+                                            adbNote = if (ok) adbOkText else adbFailText
+                                            adbNoteWarn = !ok
+                                        }
                                     }
+                                },
+                            )
+                        }
+                        ActionButton(
+                            text = stringResource(R.string.settings_wheel_service_open_sys),
+                            kind = ActionKind.NORMAL,
+                            onClick = {
+                                if (!CaroWheelKeyService.openAccessibilitySettings(context)) {
+                                    Toast.makeText(context, noA11yPageTip, Toast.LENGTH_LONG).show()
                                 }
                             },
                         )
                     }
-                    ActionButton(
-                        text = stringResource(R.string.settings_wheel_service_open_sys),
-                        kind = if (serviceConnected) ActionKind.NORMAL else ActionKind.PRIMARY,
-                        onClick = {
-                            if (!CaroWheelKeyService.openAccessibilitySettings(context)) {
-                                Toast.makeText(context, noA11yPageTip, Toast.LENGTH_LONG).show()
-                            }
-                        },
-                    )
                 }
             }
             if (bindState == CaroWheelKeyService.BindState.ENABLED_NOT_BOUND) {
@@ -230,17 +199,47 @@ internal fun MediaKeySettingsSection() {
             adbNote?.let { RowNote(it, warn = adbNoteWarn) }
         }
 
-        // 自定义方向盘物理按键学习与映射（HiCar 与 CarPlay 共用）。
+        // 语音触发细节、屏蔽原车语音、星键手势与物理按键自定义学习统一收进高级折叠区。
         val customCount = bindings.size
         ExpandableAdvancedSection(
-            title = stringResource(R.string.settings_wheel_map_title),
-            summary = stringResource(R.string.settings_wheel_map_summary),
+            title = "按键细节与自定义学习（高级）",
+            summary = "语音双击/长按、屏蔽原车小迪、星键手势与方向盘物理按键学习",
             badge = if (customCount > 0) {
                 stringResource(R.string.settings_wheel_map_badge_count, customCount) to BadgeTone.ACCENT
             } else {
                 stringResource(R.string.settings_wheel_map_badge_default) to BadgeTone.NEUTRAL
             },
         ) {
+            if (voiceEnabled) {
+                SwitchRow(
+                    title = stringResource(R.string.settings_media_keys_voice_double_title),
+                    summary = stringResource(R.string.settings_media_keys_voice_double_summary),
+                    checked = doublePressVoice,
+                ) {
+                    doublePressVoice = it
+                    prefs.doublePressVoice = it
+                    MediaKeys.syncPreferences(context)
+                }
+                SwitchRow(
+                    title = stringResource(R.string.settings_media_keys_voice_long_title),
+                    summary = stringResource(R.string.settings_media_keys_voice_long_summary),
+                    checked = voiceLongOnly,
+                ) {
+                    voiceLongOnly = it
+                    prefs.voiceLongPressOnly = it
+                    MediaKeys.syncPreferences(context)
+                }
+            }
+            SwitchRow(
+                title = stringResource(R.string.settings_media_keys_voice_block_car_title),
+                summary = stringResource(R.string.settings_media_keys_voice_block_car_summary),
+                checked = blockCarVoice,
+                description = stringResource(R.string.settings_media_keys_voice_block_car_hint),
+            ) {
+                blockCarVoice = it
+                prefs.blockCarVoiceDuringProjection = it
+                MediaKeys.syncPreferences(context)
+            }
             SwitchRow(
                 title = "星键手势",
                 summary = "先将方向盘星键学为播放 / 暂停，再开启。单击播放或暂停，双击下一首，长按上一首。",

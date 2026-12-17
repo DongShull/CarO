@@ -290,14 +290,13 @@ internal fun WirelessModeSetting(state: WirelessSettingsState) {
         ),
         selected = state.wirelessMode.ordinal,
         description = stringResource(R.string.settings_wireless_mode_hint),
-        // 选中的方式自己的设置放在滑块下面的面板里。
+        // 选中的方式自己的设置放在滑块下面的面板里；ADB 强干预开关（暂停 WiFi 扫描、自动开热点）已统一收进「连接高级设置」去重。
         detail = { mode ->
             when (mode) {
                 0 -> {
                     {
                         DetailNote(stringResource(R.string.settings_wireless_mode_direct_text))
                         DetailNote(stringResource(R.string.settings_wireless_mode_direct_note), warn = true)
-                        ScanPauseSetting()
                     }
                 }
                 1 -> {
@@ -315,8 +314,6 @@ internal fun WirelessModeSetting(state: WirelessSettingsState) {
                             DetailNote(hotspotNotice.message, warn = hotspotNotice.warn)
                         }
                         CarHotspotFields(state)
-                        CarHotspotAutoSetting()
-                        ScanPauseSetting()
                     }
                 }
                 else -> null

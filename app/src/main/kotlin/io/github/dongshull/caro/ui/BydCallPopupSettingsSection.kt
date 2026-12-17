@@ -93,7 +93,10 @@ internal fun BydCallPopupSetting(settings: AppSettings) {
  * 仅在检测到比亚迪车机时显示；与来电浮窗屏蔽共用同一把 RSA ADB 钥匙。
  */
 @Composable
-internal fun BydClusterSongSetting(settings: AppSettings) {
+internal fun BydClusterSongSetting(
+    settings: AppSettings,
+    showManualMusicCard: Boolean = true,
+) {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
     val visible = remember(context) {
@@ -138,7 +141,7 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
         }
     }
 
-    if (enabled) BydMusicCard()
+    if (enabled && showManualMusicCard) BydMusicCard()
 
     if (confirming) {
         AdbConfirmDialog(
@@ -158,13 +161,12 @@ internal fun BydClusterSongSetting(settings: AppSettings) {
 }
 
 /**
- * 投屏认证期间自动停用车机高德 + 全退出路径强还原（HiCar + CarPlay 双协议通用）：
+ * 投屏时自动停用车机高德的两个核心开关（放在「车机联动」首屏）：
  * - 总开关「投屏时停用车机高德」（默认开）；
- * - 子开关「投屏结束时恢复高德」（默认开）；
- * - 手动按钮「恢复车机高德」（随时一键恢复，复用同一本机网络 ADB 钥匙）。
+ * - 仅在开启（或当前存在已停用项）时显示子开关「投屏结束时恢复高德」。
  */
 @Composable
-internal fun BydAmapYieldSetting(settings: AppSettings) {
+internal fun BydAmapYieldSwitches(settings: AppSettings) {
     val context = LocalContext.current
     val app = context.applicationContext as? CaroApp ?: return
     val visible = remember(context) {
@@ -177,28 +179,6 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
     var yieldEnabled by remember(settings) { mutableStateOf(settings.bydYieldAmapDuringProjection) }
     var restoreEnabled by remember(settings) { mutableStateOf(settings.bydRestoreAmapOnProjectionEnd) }
     val status by app.bydAppYield.status.collectAsState()
-
-    GroupRow {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            RowHeader(
-                title = stringResource(R.string.settings_byd_amap_manual_yield_title),
-                summary = stringResource(R.string.settings_byd_amap_manual_yield_summary),
-                help = stringResource(R.string.settings_byd_amap_manual_yield_hint),
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(12.dp))
-            ActionButton(
-                text = if (status.busy) {
-                    stringResource(R.string.settings_byd_amap_manual_yielding)
-                } else {
-                    stringResource(R.string.settings_byd_amap_manual_yield_btn)
-                },
-                kind = ActionKind.NORMAL,
-                enabled = !status.busy,
-                onClick = { app.bydAppYield.onProjectionAuthenticated("手动停用", manual = true) },
-            )
-        }
-    }
 
     val statusNote = when {
         !status.lastMessage.isNullOrBlank() -> status.lastMessage
@@ -225,14 +205,54 @@ internal fun BydAmapYieldSetting(settings: AppSettings) {
         }
     }
 
-    SwitchRow(
-        title = stringResource(R.string.settings_byd_amap_restore_title),
-        summary = stringResource(R.string.settings_byd_amap_restore_summary),
-        checked = restoreEnabled,
-        enabled = yieldEnabled || status.disabledByCaro.isNotEmpty(),
-    ) { checked ->
-        restoreEnabled = checked
-        settings.bydRestoreAmapOnProjectionEnd = checked
+    if (yieldEnabled || status.disabledByCaro.isNotEmpty()) {
+        SwitchRow(
+            title = stringResource(R.string.settings_byd_amap_restore_title),
+            summary = stringResource(R.string.settings_byd_amap_restore_summary),
+            checked = restoreEnabled,
+        ) { checked ->
+            restoreEnabled = checked
+            settings.bydRestoreAmapOnProjectionEnd = checked
+        }
+    }
+}
+
+/**
+ * 比亚迪车机高德手动维护操作（收进「权限、修复与手动维护」高级折叠区）：
+ * - 手动停用高德 / 一键恢复车机高德。
+ */
+@Composable
+internal fun BydAmapManualActions(settings: AppSettings) {
+    val context = LocalContext.current
+    val app = context.applicationContext as? CaroApp ?: return
+    val visible = remember(context) {
+        AppUpdater.isBydHeadUnit(context) ||
+            app.bydCallPopup.isDeviceCandidate() ||
+            app.bydAppYield.isAnyTargetInstalled()
+    }
+    if (!visible) return
+    val status by app.bydAppYield.status.collectAsState()
+
+    GroupRow {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            RowHeader(
+                title = stringResource(R.string.settings_byd_amap_manual_yield_title),
+                summary = stringResource(R.string.settings_byd_amap_manual_yield_summary),
+                help = stringResource(R.string.settings_byd_amap_manual_yield_hint),
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(12.dp))
+            ActionButton(
+                text = if (status.busy) {
+                    stringResource(R.string.settings_byd_amap_manual_yielding)
+                } else {
+                    stringResource(R.string.settings_byd_amap_manual_yield_btn)
+                },
+                kind = ActionKind.NORMAL,
+                enabled = !status.busy,
+                onClick = { app.bydAppYield.onProjectionAuthenticated("手动停用", manual = true) },
+            )
+        }
     }
 
     GroupRow {

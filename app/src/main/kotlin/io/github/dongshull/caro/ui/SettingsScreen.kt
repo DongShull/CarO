@@ -108,29 +108,42 @@ internal fun SettingsScreen(
         val rail = maxWidth >= RAIL_MIN
         val narrowBack = maxWidth < 460.dp
         var selected by rememberSaveable { mutableStateOf(SettingsCategory.CONNECTION) }
+        var advancedTab by rememberSaveable { mutableStateOf(AdvancedTab.DIAGNOSTICS) }
         var bootEnabled by remember(context) { mutableStateOf(io.github.dongshull.caro.startup.BootStart.isEnabled(context)) }
         var jumpToWarning by remember { mutableIntStateOf(0) }
         val warnings = warningSource(wireless.wiredOnly, bootEnabled)
         val warningBadge: @Composable () -> Unit = {
             SettingsWarningBadge(warnings) { destination ->
-                selected = when (destination) {
-                    WarningDestination.CONNECTION -> SettingsCategory.CONNECTION
-                    WarningDestination.AUTOMATION -> SettingsCategory.AUTOMATION
-                    WarningDestination.DIAGNOSTICS -> SettingsCategory.DIAGNOSTICS
-                    WarningDestination.EXTENSIONS -> SettingsCategory.EXTENSIONS
+                when (destination) {
+                    WarningDestination.CONNECTION -> selected = SettingsCategory.CONNECTION
+                    WarningDestination.AUTOMATION -> selected = SettingsCategory.CAR_INTEGRATION
+                    WarningDestination.DIAGNOSTICS -> {
+                        selected = SettingsCategory.ADVANCED
+                        advancedTab = AdvancedTab.DIAGNOSTICS
+                    }
+                    WarningDestination.EXTENSIONS -> selected = SettingsCategory.EXTENSIONS
                 }
                 jumpToWarning++
             }
         }
         val detailScroll = rememberScrollState()
-        LaunchedEffect(selected, jumpToWarning) {
+        LaunchedEffect(selected, advancedTab, jumpToWarning) {
             detailScroll.scrollTo(0)
         }
         val content: @Composable (SettingsCategory) -> Unit = { category ->
-            CategoryContent(category, settings, screen, systemBluetoothAddress, wireless) {
+            CategoryContent(
+                category = category,
+                advancedTab = advancedTab,
+                settings = settings,
+                screen = screen,
+                systemBluetoothAddress = systemBluetoothAddress,
+                wireless = wireless,
+                showBydCategory = showBydCategory,
+            ) {
                 bootEnabled = io.github.dongshull.caro.startup.BootStart.isEnabled(context)
             }
         }
+        val showBoundedDiagnostics = selected == SettingsCategory.ADVANCED && advancedTab == AdvancedTab.DIAGNOSTICS
         CompositionLocalProvider(LocalCompact provides compact) {
             if (rail) {
                 Row(Modifier.fillMaxSize()) {
@@ -141,11 +154,27 @@ internal fun SettingsScreen(
                         onBack = onBack,
                         compact = compact,
                         hasExtensions = hasExtensions,
-                        showBydCategory = showBydCategory,
                     )
-                    if (selected == SettingsCategory.DIAGNOSTICS) {
-                        Box(Modifier.weight(1f).fillMaxHeight().padding(16.dp)) {
-                            DiagnosticsSettingsSection()
+                    if (showBoundedDiagnostics) {
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .padding(
+                                    horizontal = if (compact) 20.dp else 28.dp,
+                                    vertical = if (compact) 14.dp else 18.dp,
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
+                        ) {
+                            DetailHeader(selected, compact)
+                            AdvancedTabBar(
+                                selected = advancedTab,
+                                compact = compact,
+                                onSelect = { advancedTab = it },
+                            )
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                DiagnosticsSettingsSection()
+                            }
                         }
                     } else BoxWithConstraints(
                         Modifier
@@ -173,18 +202,27 @@ internal fun SettingsScreen(
                                 // ThemeToggle 固定在 AnimatedContent 之外，切分类时不闪烁。
                                 DetailHeader(selected, compact)
                                 Spacer(Modifier.size(if (compact) 12.dp else 16.dp))
+                                if (selected == SettingsCategory.ADVANCED) {
+                                    AdvancedTabBar(
+                                        selected = advancedTab,
+                                        compact = compact,
+                                        onSelect = { advancedTab = it },
+                                    )
+                                    Spacer(Modifier.size(if (compact) 12.dp else 16.dp))
+                                }
                                 SettingsAuthStatusBanner(
                                     wireless = wireless,
-                                    onJumpAutomation = { selected = SettingsCategory.AUTOMATION },
+                                    onJumpAutomation = { selected = SettingsCategory.CAR_INTEGRATION },
                                     modifier = Modifier.padding(bottom = if (compact) 10.dp else 14.dp),
                                 )
                                 AnimatedContent(
-                                    targetState = selected,
+                                    targetState = selected to advancedTab,
                                     modifier = Modifier.fillMaxWidth(),
                                     transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
                                     label = "settings_category",
-                                ) { category ->
-                                    CompositionLocalProvider(LocalGroupTitles provides false) { content(category) }
+                                ) { (category, _) ->
+                                    val showGroupTitles = category == SettingsCategory.DISPLAY_AUDIO
+                                    CompositionLocalProvider(LocalGroupTitles provides showGroupTitles) { content(category) }
                                 }
                                 Spacer(Modifier.weight(1f, fill = true))
                                 DetailFooter(compact)
@@ -223,7 +261,7 @@ internal fun SettingsScreen(
                             .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        for (category in SettingsCategory.visibleEntries(hasExtensions, showBydCategory)) {
+                        for (category in SettingsCategory.visibleEntries(hasExtensions)) {
                             CompactCategoryPill(
                                 category = category,
                                 selected = category == selected,
@@ -232,7 +270,15 @@ internal fun SettingsScreen(
                             )
                         }
                     }
-                    if (selected == SettingsCategory.DIAGNOSTICS) {
+                    if (selected == SettingsCategory.ADVANCED) {
+                        Spacer(Modifier.height(if (compact) 8.dp else 10.dp))
+                        AdvancedTabBar(
+                            selected = advancedTab,
+                            compact = compact,
+                            onSelect = { advancedTab = it },
+                        )
+                    }
+                    if (showBoundedDiagnostics) {
                         Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
                             DiagnosticsSettingsSection()
                         }
@@ -246,10 +292,10 @@ internal fun SettingsScreen(
                     ) {
                         SettingsAuthStatusBanner(
                             wireless = wireless,
-                            onJumpAutomation = { selected = SettingsCategory.AUTOMATION },
+                            onJumpAutomation = { selected = SettingsCategory.CAR_INTEGRATION },
                         )
-                        val subtitleText = if (selected == SettingsCategory.CREDITS) {
-                            stringResource(selected.subtitle)
+                        val subtitleText = if (selected == SettingsCategory.ADVANCED && advancedTab == AdvancedTab.CREDITS) {
+                            stringResource(CreditsPageFeature.subtitleRes)
                         } else {
                             stringResource(selected.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
                         }
@@ -260,12 +306,13 @@ internal fun SettingsScreen(
                             modifier = Modifier.padding(horizontal = 2.dp),
                         )
                         AnimatedContent(
-                            targetState = selected,
+                            targetState = selected to advancedTab,
                             modifier = Modifier.fillMaxWidth(),
                             transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(90)) },
                             label = "settings_category_narrow",
-                        ) { category ->
-                            CompositionLocalProvider(LocalGroupTitles provides false) { content(category) }
+                        ) { (category, _) ->
+                            val showGroupTitles = category == SettingsCategory.DISPLAY_AUDIO
+                            CompositionLocalProvider(LocalGroupTitles provides showGroupTitles) { content(category) }
                         }
                         NarrowVersionFooter()
                     }
@@ -284,7 +331,6 @@ private fun SettingsSidebar(
     onBack: () -> Unit,
     compact: Boolean,
     hasExtensions: Boolean,
-    showBydCategory: Boolean,
 ) {
     val backInteraction = remember { MutableInteractionSource() }
     Column(
@@ -345,7 +391,7 @@ private fun SettingsSidebar(
                 .selectableGroup(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (category in SettingsCategory.visibleEntries(hasExtensions, showBydCategory)) {
+            for (category in SettingsCategory.visibleEntries(hasExtensions)) {
                 NavItem(category, category == selected) { onSelect(category) }
             }
         }
@@ -379,7 +425,7 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitleText = if (current == SettingsCategory.CREDITS) {
+                val subtitleText = if (current == SettingsCategory.ADVANCED) {
                     stringResource(current.subtitle)
                 } else {
                     stringResource(current.subtitle) + " · " + stringResource(R.string.settings_apply_hint)
@@ -404,27 +450,94 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
     }
 }
 
-/** 设置的分类：按车机高频心智模型重组，比亚迪深度特色功能与自动化策略各自独立成组。 */
+/** 精简后的 6 个一级设置分类：高频常用外露，低频/排障/协议项统一归入高级折叠或「高级与诊断」。 */
 private enum class SettingsCategory(val label: Int, val subtitle: Int) {
     CONNECTION(R.string.settings_group_connection, R.string.settings_subtitle_connection),
-    AUTOMATION(R.string.settings_group_automation, R.string.settings_subtitle_automation),
-    BYD_FEATURES(R.string.settings_group_byd, R.string.settings_subtitle_byd),
-    HICAR_SPEC(R.string.settings_group_hicar_spec, R.string.settings_subtitle_hicar_spec),
+    DISPLAY_AUDIO(R.string.settings_group_display_audio, R.string.settings_subtitle_display_audio),
+    CAR_INTEGRATION(R.string.settings_group_car_integration, R.string.settings_subtitle_car_integration),
     KEYS(R.string.settings_media_keys, R.string.settings_subtitle_keys),
-    AUDIO(R.string.settings_audio, R.string.settings_subtitle_audio),
-    PICTURE(R.string.settings_group_picture, R.string.settings_subtitle_picture),
     EXTENSIONS(R.string.settings_group_extensions, R.string.settings_subtitle_extensions),
-    DIAGNOSTICS(R.string.settings_group_diagnostics, R.string.settings_subtitle_diagnostics),
-    CREDITS(CreditsPageFeature.labelRes, CreditsPageFeature.subtitleRes),
+    ADVANCED(R.string.settings_group_advanced, R.string.settings_subtitle_advanced),
     ;
 
     companion object {
-        fun visibleEntries(hasExtensions: Boolean, showBydCategory: Boolean): List<SettingsCategory> = values().filter { category ->
+        fun visibleEntries(hasExtensions: Boolean): List<SettingsCategory> = values().filter { category ->
             when (category) {
-                BYD_FEATURES -> showBydCategory
                 EXTENSIONS -> hasExtensions
-                CREDITS -> CreditsPageFeature.ENABLED
                 else -> true
+            }
+        }
+    }
+}
+
+/** 「高级与诊断」分类下的子页签：运行诊断日志、华为 HiCar 规范、关于与致谢。 */
+private enum class AdvancedTab(val label: Int) {
+    DIAGNOSTICS(R.string.settings_advanced_tab_diagnostics),
+    HICAR_SPEC(R.string.settings_advanced_tab_hicar),
+    CREDITS(R.string.settings_advanced_tab_credits),
+    ;
+
+    companion object {
+        fun visibleEntries(): List<AdvancedTab> = values().filter { tab ->
+            tab != CREDITS || CreditsPageFeature.ENABLED
+        }
+    }
+}
+
+@Composable
+private fun AdvancedTabBar(
+    selected: AdvancedTab,
+    compact: Boolean,
+    onSelect: (AdvancedTab) -> Unit,
+) {
+    val tabs = remember { AdvancedTab.visibleEntries() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Palette.SegmentBackground)
+            .padding(4.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for (tab in tabs) {
+            val active = tab == selected
+            val shape = RoundedCornerShape(9.dp)
+            val interactionSource = remember { MutableInteractionSource() }
+            val bgColor by animateColorAsState(
+                targetValue = if (active) Palette.SegmentSelected else Color.Transparent,
+                animationSpec = tween(150),
+                label = "adv_tab_bg",
+            )
+            val fgColor by animateColorAsState(
+                targetValue = if (active) Palette.Text else Palette.Text2,
+                animationSpec = tween(150),
+                label = "adv_tab_fg",
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = if (compact) 36.dp else 40.dp)
+                    .clip(shape)
+                    .background(bgColor)
+                    .dpadFocusRing(shape)
+                    .selectable(
+                        selected = active,
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current,
+                        role = Role.Tab,
+                        onClick = { onSelect(tab) },
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(tab.label),
+                    style = UiType.action(compact).copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+                    color = fgColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -432,74 +545,75 @@ private enum class SettingsCategory(val label: Int, val subtitle: Int) {
 
 private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.CONNECTION -> Glyphs.Wifi
-    SettingsCategory.AUTOMATION -> Glyphs.AutoLink
-    SettingsCategory.BYD_FEATURES -> Glyphs.Gear
-    SettingsCategory.HICAR_SPEC -> Glyphs.CarLink
+    SettingsCategory.DISPLAY_AUDIO -> Glyphs.Monitor
+    SettingsCategory.CAR_INTEGRATION -> Glyphs.AutoLink
     SettingsCategory.KEYS -> Glyphs.Wheel
-    SettingsCategory.AUDIO -> Glyphs.Speaker
-    SettingsCategory.PICTURE -> Glyphs.Monitor
     SettingsCategory.EXTENSIONS -> Glyphs.CarLink
-    SettingsCategory.DIAGNOSTICS -> Glyphs.Document
-    SettingsCategory.CREDITS -> Glyphs.Heart
+    SettingsCategory.ADVANCED -> Glyphs.Document
 }
 
 /** 一类设置的内容。 */
 @Composable
 private fun CategoryContent(
     category: SettingsCategory,
+    advancedTab: AdvancedTab,
     settings: AppSettings,
     screen: ScreenSpec,
     systemBluetoothAddress: String?,
     wireless: WirelessSettingsState,
+    showBydCategory: Boolean,
     refreshBoot: () -> Unit,
 ) {
     when (category) {
         SettingsCategory.CONNECTION -> SettingsGroup(stringResource(R.string.settings_group_connection)) {
-            PairingRecordsSetting()
-            HeadUnitAuthCheckSettingRow()
-            WiredOnlySetting(wireless)
             WirelessModeSetting(wireless)
-            UsbAutoConnectSettingsSection()
-            val context = androidx.compose.ui.platform.LocalContext.current
-            GroupRow {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    RowHeader(
-                        title = stringResource(R.string.usb_approval_title),
-                        help = stringResource(R.string.usb_approval_description),
-                        summary = "可选：在系统无障碍中启用，只确认本应用刚请求的 USB 访问",
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    ActionButton(text = "打开 USB 自动确认设置", kind = ActionKind.NORMAL, onClick = {
-                        if (!io.github.dongshull.caro.input.CaroWheelKeyService.openAccessibilitySettings(context)) {
-                            android.widget.Toast.makeText(context, "请在系统设置中手动打开无障碍", android.widget.Toast.LENGTH_LONG).show()
-                        }
-                    })
-                }
-            }
-            ConnectionDocuments()
+            ConnectOnBluetoothSetting(wireless)
+            PairingRecordsSetting()
             if (systemBluetoothAddress == null) {
                 BluetoothAddressSection(settings, null)
             }
-            // 高级折叠区仅保留低频谨慎项；比亚迪深度功能已提级至独立一级分组。
+            val context = androidx.compose.ui.platform.LocalContext.current
             ExpandableAdvancedSection(
                 title = stringResource(R.string.settings_connection_advanced_title),
                 summary = stringResource(R.string.settings_connection_advanced_summary),
             ) {
+                WiredOnlySetting(wireless)
+                UsbAutoConnectSettingsSection()
+                GroupRow {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        RowHeader(
+                            title = stringResource(R.string.usb_approval_title),
+                            help = stringResource(R.string.usb_approval_description),
+                            summary = "可选：在系统无障碍中启用，只确认本应用刚请求的 USB 访问",
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        ActionButton(text = "打开 USB 自动确认设置", kind = ActionKind.NORMAL, onClick = {
+                            if (!io.github.dongshull.caro.input.CaroWheelKeyService.openAccessibilitySettings(context)) {
+                                android.widget.Toast.makeText(context, "请在系统设置中手动打开无障碍", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        })
+                    }
+                }
                 WiredModeSetting()
+                ScanPauseSetting()
+                CarHotspotAutoSetting()
+                RestoreWifiSetting()
                 BeaconOptions()
                 if (systemBluetoothAddress != null) {
                     BluetoothAddressSection(settings, systemBluetoothAddress)
                 }
-                RestoreWifiSetting()
-            }
-            SettingsGroup("HiCar 502 品牌图标与名称") {
-                GroupRow {
-                    BrandProfileEditor(entryPoint = "设置页连接")
-                }
+                ConnectionDocuments()
             }
         }
-        SettingsCategory.AUTOMATION -> {
+        SettingsCategory.DISPLAY_AUDIO -> Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(if (LocalCompact.current) 12.dp else 16.dp),
+        ) {
+            PictureSettingsSection(settings, screen)
+            AudioSettingsSection()
+        }
+        SettingsCategory.CAR_INTEGRATION -> {
             var bootSyncKey by remember { mutableStateOf(0) }
             BootStartSettingsSection(
                 autoConnect = (wireless.connectOnBluetooth || wireless.bluetoothSilentMode) && !wireless.wiredOnly,
@@ -508,31 +622,38 @@ private fun CategoryContent(
                     wireless.syncBluetoothSilentFromPrefs()
                     refreshBoot()
                 },
-            ) {
-                ConnectOnBluetoothSetting(wireless)
-                BluetoothSilentSetting(wireless) {
-                    bootSyncKey++
-                    refreshBoot()
-                }
-            }
+                primaryExtraRows = {
+                    BluetoothSilentSetting(wireless) {
+                        bootSyncKey++
+                        refreshBoot()
+                    }
+                    if (showBydCategory) {
+                        BydAmapYieldSwitches(settings)
+                        BydCallPopupSetting(settings)
+                        BydClusterSongSetting(settings, showManualMusicCard = false)
+                    }
+                },
+                maintenanceExtraRows = {
+                    HeadUnitAuthCheckSettingRow()
+                    if (showBydCategory) {
+                        BydAdbCheck()
+                        BydAmapManualActions(settings)
+                        BydMusicCard()
+                        BydCarSettings()
+                        BydLastResult("仪表")
+                        BydLastResult("高德")
+                        BydLastResult("来电浮窗")
+                    }
+                },
+            )
         }
-        SettingsCategory.BYD_FEATURES -> SettingsGroup(stringResource(R.string.settings_group_byd)) {
-            BydAdbCheck()
-            BydCarSettings()
-            BydClusterSongSetting(settings)
-            BydLastResult("仪表")
-            BydAmapYieldSetting(settings)
-            BydLastResult("高德")
-            BydCallPopupSetting(settings)
-            BydLastResult("来电浮窗")
-        }
-        SettingsCategory.HICAR_SPEC -> HiCarSpecSettingsSection(settings)
         SettingsCategory.KEYS -> MediaKeySettingsSection()
-        SettingsCategory.AUDIO -> AudioSettingsSection()
-        SettingsCategory.PICTURE -> PictureSettingsSection(settings, screen)
         SettingsCategory.EXTENSIONS -> ExtensionsSettingsSection()
-        SettingsCategory.DIAGNOSTICS -> Unit // 使用有界高度的独立日志视口。
-        SettingsCategory.CREDITS -> CreditsPageFeature.Content()
+        SettingsCategory.ADVANCED -> when (advancedTab) {
+            AdvancedTab.DIAGNOSTICS -> Unit // 使用有界高度的独立日志视口。
+            AdvancedTab.HICAR_SPEC -> HiCarSpecSettingsSection(settings)
+            AdvancedTab.CREDITS -> CreditsPageFeature.Content()
+        }
     }
 }
 

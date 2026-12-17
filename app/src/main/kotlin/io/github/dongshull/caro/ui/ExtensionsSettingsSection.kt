@@ -101,7 +101,7 @@ internal fun ExtensionsSettingsSection() {
                     ExpandableAdvancedSection(
                         title = stringResource(R.string.extensions_general_group_title, item.protocol.displayName),
                         summary = stringResource(R.string.extensions_general_group_summary),
-                        defaultExpanded = true,
+                        defaultExpanded = false,
                     ) {
                         for (toggle in generalToggles) {
                             SwitchRow(
@@ -122,7 +122,7 @@ internal fun ExtensionsSettingsSection() {
                     ExpandableAdvancedSection(
                         title = stringResource(R.string.extensions_byd_group_title),
                         summary = stringResource(R.string.extensions_byd_group_summary),
-                        defaultExpanded = true,
+                        defaultExpanded = false,
                     ) {
                         for (toggle in bydToggles) {
                             SwitchRow(

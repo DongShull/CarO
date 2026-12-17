@@ -19,11 +19,22 @@
 
     <!-- 设置页：分组名与分段选择里的短选项 -->
     <string name="settings_group_picture">画面</string>
+    <string name="settings_group_display_audio">画面与声音</string>
     <string name="settings_group_connection">连接</string>
+    <string name="settings_group_car_integration">车机联动</string>
+    <string name="settings_group_advanced">高级与诊断</string>
     <string name="settings_group_automation">自动化</string>
     <string name="settings_group_byd">比亚迪功能</string>
     <string name="settings_group_hicar_spec">华为 HiCar 规范</string>
     <string name="settings_subtitle_hicar_spec">官方接口热插拔通断与实时链路监控</string>
+    <string name="settings_subtitle_display_audio">投屏清晰度、缩放、全屏与车机扬声器、麦克风</string>
+    <string name="settings_subtitle_car_integration">开机自启、蓝牙静默与原车联动开关</string>
+    <string name="settings_subtitle_advanced">运行诊断日志、华为 HiCar 规范与关于</string>
+    <string name="settings_advanced_tab_diagnostics">诊断日志</string>
+    <string name="settings_advanced_tab_hicar">HiCar 规范</string>
+    <string name="settings_advanced_tab_credits">关于与致谢</string>
+    <string name="settings_car_maintenance_title">权限、修复与手动维护（高级）</string>
+    <string name="settings_car_maintenance_summary">授权检测、本机 ADB、后台放行、手动停/恢复高德与上次执行结果</string>
     <string name="settings_group_audio_debug">声音调试</string>
     <string name="settings_choice_auto">自动</string>
     <string name="settings_audio_codec_pcm_short">PCM</string>
@@ -186,10 +197,10 @@
     <string name="update_dialog_exported_path">已导出到：%1$s</string>
     <string name="settings_advanced_expand">展开高级选项</string>
     <string name="settings_advanced_collapse">收起高级选项</string>
-    <string name="settings_picture_advanced_title">更多画面选项</string>
-    <string name="settings_picture_advanced_summary">帧率 %1$s</string>
-    <string name="settings_connection_advanced_title">高级连接选项</string>
-    <string name="settings_connection_advanced_summary">车机蓝牙地址、退出恢复 Wi-Fi 与车机适配</string>
+    <string name="settings_picture_advanced_title">画面高级设置</string>
+    <string name="settings_picture_advanced_summary">帧率 %1$s · 上屏节拍 · 抖动缓冲 · 桌面图标</string>
+    <string name="settings_connection_advanced_title">连接高级设置</string>
+    <string name="settings_connection_advanced_summary">仅数据线、USB 选项、Wi-Fi/热点进阶、BLE 广播、蓝牙地址与连接资料</string>
     <string name="settings_boot_permissions_title">系统权限与自启动</string>
     <string name="settings_boot_permissions_ready">悬浮窗等必需权限均已就绪，点击可展开查看或调整</string>
     <string name="settings_boot_permissions_badge_ready">已就绪</string>
