@@ -139,7 +139,7 @@ internal fun HomeScreen(
         val dualPane = fill && contentWidth >= DUAL_PANE_MIN
         val gap = if (compact) 12.dp else 18.dp
         val showTopBadge = contentWidth >= TOP_BADGE_MIN
-        val controlColumnWidth = if (compact) 148.dp else 168.dp
+        val controlColumnWidth = if (compact) 140.dp else 156.dp
 
         CompositionLocalProvider(LocalCompact provides compact) {
             Column(
@@ -191,25 +191,34 @@ internal fun HomeScreen(
                                 .weight(1.12f)
                                 .fillMaxHeight(),
                         )
-                        CockpitControlDock(
-                            appSettings = appSettings,
-                            audioPrefs = audioPrefs,
-                            bootOn = bootOn,
-                            onToggleBoot = onToggleBoot,
-                            isSessionActive = isSessionActive,
-                            modifier = Modifier
-                                .width(controlColumnWidth)
-                                .fillMaxHeight(),
-                            fillHeight = true,
-                        )
-                        HardwareInfoCard(
-                            wiredState,
-                            wireless,
-                            activeExt,
+                        // 保持原有右侧区域总权重 0.94 不变，连接主卡宽度与改造前完全一致；
+                        // 右侧内部再拆为「竖向快捷控制列 + 最右侧宿主机信息卡片」。
+                        Row(
                             Modifier
-                                .weight(0.98f)
+                                .weight(0.94f)
                                 .fillMaxHeight(),
-                        )
+                            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
+                        ) {
+                            CockpitControlDock(
+                                appSettings = appSettings,
+                                audioPrefs = audioPrefs,
+                                bootOn = bootOn,
+                                onToggleBoot = onToggleBoot,
+                                isSessionActive = isSessionActive,
+                                modifier = Modifier
+                                    .width(controlColumnWidth)
+                                    .fillMaxHeight(),
+                                fillHeight = true,
+                            )
+                            HardwareInfoCard(
+                                wiredState,
+                                wireless,
+                                activeExt,
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                            )
+                        }
                     }
                 } else {
                     Column(
