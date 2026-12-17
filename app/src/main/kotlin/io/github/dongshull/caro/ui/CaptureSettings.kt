@@ -60,6 +60,7 @@ internal fun FramePacingSetting() {
     val context = LocalContext.current
     val prefs = remember { VideoPreferences(context) }
     DebugSwitch(R.string.settings_video_frame_pacing, R.string.settings_video_frame_pacing_hint, prefs::framePacing)
+    DebugSwitch(R.string.settings_video_jitter_buffer, R.string.settings_video_jitter_buffer_hint, prefs::jitterBuffer)
 }
 
 @Composable

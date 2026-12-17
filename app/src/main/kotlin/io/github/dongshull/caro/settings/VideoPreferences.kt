@@ -18,11 +18,21 @@ class VideoPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_FRAME_PACING, true)
         set(value) = prefs.edit { putBoolean(KEY_FRAME_PACING, value) }
 
+    /**
+     * 调试：视频抖动缓冲（扣一帧再按平滑节拍上屏，吸收手机发帧抖动），默认开。
+     * 关掉就和之前一样解出一帧马上交给上屏节拍。下次连接生效。
+     */
+    var jitterBuffer: Boolean
+        get() = prefs.getBoolean(KEY_JITTER_BUFFER, true)
+        set(value) = prefs.edit { putBoolean(KEY_JITTER_BUFFER, value) }
+
     /** 下一次连接的解码器选项。 */
-    fun decoderOptions(): VideoDecoder.Options = VideoDecoder.Options(framePacing = framePacing)
+    fun decoderOptions(): VideoDecoder.Options =
+        VideoDecoder.Options(framePacing = framePacing, jitterBuffer = jitterBuffer)
 
     private companion object {
         const val FILE = "caro-video"
         const val KEY_FRAME_PACING = "debug_frame_pacing"
+        const val KEY_JITTER_BUFFER = "debug_jitter_buffer"
     }
 }

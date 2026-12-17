@@ -12,7 +12,7 @@ package io.github.dongshull.caro.platform.media
  * 看不见（输出在占位 Surface 上）时一律不上屏、不扣。只在一个线程（解码线程）上用。纯逻辑，不引用安卓类；
  * [release] 由调用方实现：把输出序号还给解码器，render 表示要不要上屏。
  */
-internal class ReplayPresenter(private val release: (index: Int, render: Boolean) -> Unit) {
+internal class ReplayPresenter(private val release: (index: Int, render: Boolean, live: Boolean) -> Unit) {
     private var held = NONE
 
     val holding: Boolean get() = held != NONE
@@ -27,7 +27,7 @@ internal class ReplayPresenter(private val release: (index: Int, render: Boolean
             held = index
             return true
         }
-        release(index, visible && kind != ReplayTracker.REPLAY)
+        release(index, visible && kind != ReplayTracker.REPLAY, kind == ReplayTracker.FRESH)
         return false
     }
 
@@ -45,7 +45,7 @@ internal class ReplayPresenter(private val release: (index: Int, render: Boolean
         val index = held
         if (index == NONE) return
         held = NONE
-        release(index, render)
+        release(index, render, false)
     }
 
     private companion object {

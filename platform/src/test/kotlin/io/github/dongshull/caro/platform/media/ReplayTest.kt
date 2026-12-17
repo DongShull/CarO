@@ -43,7 +43,7 @@ class ReplayTest {
     /** 记录还给解码器的输出：(序号, 是否上屏)。 */
     private class Released {
         val calls = ArrayList<Pair<Int, Boolean>>()
-        val presenter = ReplayPresenter { index, render -> calls += index to render }
+        val presenter = ReplayPresenter { index, render, _ -> calls += index to render }
     }
 
     @Test

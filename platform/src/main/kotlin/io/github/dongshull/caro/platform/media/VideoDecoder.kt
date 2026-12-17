@@ -152,6 +152,8 @@ class VideoDecoder @JvmOverloads constructor(
          * 按屏幕刷新的节拍送显（类注释「上屏节拍」），false 是立即送显。运行中可以用 [VideoDecoder.framePacing] 切换。
          */
         val framePacing: Boolean = true,
+        /** 视频抖动缓冲：解出的画面先扣一帧再按平滑节拍交上屏，吸收手机发帧抖动（约增加一帧延迟）。 */
+        val jitterBuffer: Boolean = false,
     ) {
         init {
             require(statsIntervalMs > 0) { "statsIntervalMs 必须是正数" }
@@ -262,7 +264,7 @@ class VideoDecoder @JvmOverloads constructor(
 
     /** [presenter] 手里的输出序号属于哪个解码器。 */
     private var outputCodec: MediaCodec? = null
-    private val presenter = ReplayPresenter { index, render -> releaseOutput(index, render) }
+    private val presenter = ReplayPresenter { index, render, live -> releaseOutput(index, render, live) }
     private var replayStartedMs = 0L
     private var replayFrames = 0
 
@@ -297,6 +299,26 @@ class VideoDecoder @JvmOverloads constructor(
     /** 按屏幕刷新的节拍送显（类注释「上屏节拍」），初值取 [Options.framePacing]。任意线程可改，下一帧起生效。 */
     @Volatile
     var framePacing: Boolean = options.framePacing
+
+    // ---------------------------------------------------------------- 抖动缓冲（解码线程独占）
+
+    /** 是否启用一帧抖动缓冲（下次连接生效；运行中也可改）。 */
+    @Volatile
+    var jitterBuffer: Boolean = options.jitterBuffer
+
+    /** 手机时间戳的平均帧间隔（纳秒），从送帧线程更新，供抖动缓冲定节拍。 */
+    @Volatile
+    private var phoneFrameIntervalNs: Long = 40_000_000L
+    private var lastPhonePtsUs: Long = -1L
+
+    /** 抖动缓冲里扣着的输出序号（属于 outputCodec），按 FIFO 顺序排队。 */
+    private val jitterQueue = ArrayDeque<Int>(4)
+    private var jitterNextDueNs = FramePacer.NONE
+    private var jitterScheduledAtNs = FramePacer.NONE
+    private val jitterDue = Runnable {
+        jitterScheduledAtNs = FramePacer.NONE
+        drainJitter(System.nanoTime())
+    }
 
     /** 最近一次的统计（任意线程可读），还没有统计过为 null。 */
     @Volatile
@@ -441,7 +463,19 @@ class VideoDecoder @JvmOverloads constructor(
         lastArrivalMs = now()
         stats.onInput(length)
         scan.scan(data, offset, length)
-        if (scan.sliceCount > 0) stats.onArrival(System.nanoTime(), streamPtsUs)
+        if (scan.sliceCount > 0) {
+            stats.onArrival(System.nanoTime(), streamPtsUs)
+            if (streamPtsUs >= 0) {
+                val prev = lastPhonePtsUs
+                lastPhonePtsUs = streamPtsUs
+                if (prev >= 0) {
+                    val ns = (streamPtsUs - prev) * 1000
+                    if (ns in 10_000_000..120_000_000) {
+                        phoneFrameIntervalNs = (phoneFrameIntervalNs * 7 + ns) / 8
+                    }
+                }
+            }
+        }
         return try {
             lock.withLock { !closed && feedLocked(data, offset, length, streamPtsUs, afterGap) }
         } catch (e: RuntimeException) {
@@ -764,8 +798,75 @@ class VideoDecoder @JvmOverloads constructor(
     }
 
     /** [presenter] 的出口（解码线程）：要上屏的按节拍送，不上屏的直接还给解码器。 */
-    private fun releaseOutput(index: Int, render: Boolean) {
-        if (render) showOutput(index) else releaseNow(index, false)
+    private fun releaseOutput(index: Int, render: Boolean, live: Boolean) {
+        if (!render) {
+            releaseNow(index, false)
+        } else if (live && jitterBuffer) {
+            enqueueJitter(index)
+        } else {
+            showOutput(index)
+        }
+    }
+
+    /** 解出的实时画面先进抖动缓冲，等一帧时间再由 [drainJitter] 按平滑节拍交给 [showOutput]。 */
+    private fun enqueueJitter(index: Int) {
+        val now = System.nanoTime()
+        // 队列最多扣两帧；再多说明刚经历突发，先把最早的一帧送出去，避免占满解码器输出缓冲。
+        if (jitterQueue.size >= 2) {
+            val early = jitterQueue.removeFirst()
+            showOutput(early)
+        }
+        jitterQueue.addLast(index)
+        val interval = phoneFrameIntervalNs
+        if (jitterNextDueNs == FramePacer.NONE) {
+            jitterNextDueNs = now + interval
+        } else if (now > jitterNextDueNs + interval / 2) {
+            // 发生欠载（上一帧已经显示、下一帧晚到）：这一帧尽快上，别再多等一帧。
+            jitterNextDueNs = now
+        }
+        scheduleJitter(now)
+    }
+
+    private fun scheduleJitter(nowNs: Long) {
+        if (jitterQueue.isEmpty()) {
+            if (jitterScheduledAtNs != FramePacer.NONE) {
+                jitterScheduledAtNs = FramePacer.NONE
+                handler.removeCallbacks(jitterDue)
+            }
+            return
+        }
+        val target = jitterNextDueNs
+        if (target == FramePacer.NONE || target == jitterScheduledAtNs) return
+        if (jitterScheduledAtNs != FramePacer.NONE) handler.removeCallbacks(jitterDue)
+        jitterScheduledAtNs = target
+        handler.postDelayed(jitterDue, ceilMs(target - nowNs))
+    }
+
+    private fun drainJitter(nowNs: Long) {
+        if (jitterQueue.isEmpty()) return
+        val target = jitterNextDueNs
+        if (target != FramePacer.NONE && nowNs + TIMER_SLACK_NS < target) {
+            scheduleJitter(nowNs)
+            return
+        }
+        val index = jitterQueue.removeFirst()
+        showOutput(index)
+        val interval = phoneFrameIntervalNs
+        jitterNextDueNs = maxOf(target + interval, nowNs + interval / 4)
+        scheduleJitter(nowNs)
+    }
+
+    private fun clearJitter(releaseBuffers: Boolean) {
+        if (jitterScheduledAtNs != FramePacer.NONE) {
+            jitterScheduledAtNs = FramePacer.NONE
+            handler.removeCallbacks(jitterDue)
+        }
+        jitterNextDueNs = FramePacer.NONE
+        if (releaseBuffers) {
+            while (jitterQueue.isNotEmpty()) releaseNow(jitterQueue.removeFirst(), false)
+        } else {
+            jitterQueue.clear()
+        }
     }
 
     private fun releaseNow(index: Int, render: Boolean) {
@@ -856,6 +957,7 @@ class VideoDecoder @JvmOverloads constructor(
             scheduledReleaseAtNs = FramePacer.NONE
             handler.removeCallbacks(heldDue)
         }
+        clearJitter(releaseBuffers = true)
         val c = outputCodec
         if (c != null && c === codec && !flushing) {
             val visible = !outputOnPlaceholder
@@ -871,6 +973,7 @@ class VideoDecoder @JvmOverloads constructor(
             scheduledReleaseAtNs = FramePacer.NONE
             handler.removeCallbacks(heldDue)
         }
+        clearJitter(releaseBuffers = false)
         pacer.reset()
     }
 
@@ -1324,7 +1427,7 @@ class VideoDecoder @JvmOverloads constructor(
                 outputCodec = c
             }
             if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                releaseOutput(index, false)
+                releaseNow(index, false)
                 return
             }
             val visible = !outputOnPlaceholder
