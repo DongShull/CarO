@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -57,6 +59,7 @@ internal fun HeadUnitAuthDialog(
     val compact = LocalCompact.current
     val a11yConnected by CaroWheelKeyService.connected.collectAsState()
     var refreshTick by remember { mutableIntStateOf(0) }
+    var lastRequestDenied by remember { mutableStateOf(false) }
 
     DisposableEffect(context) {
         val owner = findLifecycleOwner(context)
@@ -71,6 +74,7 @@ internal fun HeadUnitAuthDialog(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
         val denied = results.filterValues { !it }.keys
+        lastRequestDenied = denied.isNotEmpty()
         if (denied.isNotEmpty()) {
             Log.i("CarO-AuthGuide", "授权引导有未允许项：${denied.joinToString("、") { it.substringAfterLast('.') }}")
         }
@@ -82,6 +86,17 @@ internal fun HeadUnitAuthDialog(
     }
     val noPageTip = stringResource(R.string.settings_boot_no_settings_page)
     val noA11yTip = stringResource(R.string.settings_boot_a11y_manual_tip)
+    val openAppSettings: () -> Unit = {
+        val opened = try {
+            context.startActivity(BootStart.appDetailsIntent(context))
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+        if (!opened) Toast.makeText(context, noPageTip, Toast.LENGTH_LONG).show()
+    }
 
     val launchItemAction: (HeadUnitAuthItem) -> Unit = { item ->
         when (item.id) {
@@ -169,7 +184,7 @@ internal fun HeadUnitAuthDialog(
                         text = if (report.allGranted) {
                             "已解锁 CarO 完整车机体验：无线连接、通话语音、GPS 转发、方向盘按键与后台自动弹出画面均已就绪。"
                         } else {
-                            "需要全部授权才能实现完整车机体验（含无线 HiCar/CarPlay、语音通话、方向盘按键及自动弹出画面）。未授权项可点右侧按钮一键开启。"
+                            "需要全部授权才能实现完整车机体验（含无线 HiCar/CarPlay、语音通话、方向盘按键及自动弹出画面）。未授权项可点右侧按钮一键授权，悬浮窗与无障碍会直接深链接跳转系统设置页。"
                         },
                         style = UiType.footer(true),
                         color = Palette.Text2,
@@ -183,6 +198,32 @@ internal fun HeadUnitAuthDialog(
                         item = item,
                         compact = compact,
                         onAction = { launchItemAction(item) },
+                    )
+                }
+            }
+            if (lastRequestDenied) {
+                val hintShape = RoundedCornerShape(12.dp)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(hintShape)
+                        .background(Palette.Button)
+                        .border(1.dp, Palette.CardBorder, hintShape)
+                        .padding(horizontal = 13.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "刚才有权限未允许？若系统不再弹出授权框，可到车机系统设置中手动开启 CarO 权限。",
+                        style = UiType.footer(true),
+                        color = Palette.Text2,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    ActionButton(
+                        text = "打开系统设置",
+                        kind = ActionKind.NORMAL,
+                        onClick = openAppSettings,
                     )
                 }
             }

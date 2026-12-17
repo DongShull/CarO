@@ -228,14 +228,17 @@ private fun HostInfoHeader() {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.host_info_title), style = UiType.rowTitle(compact), color = Palette.Text, maxLines = 1)
         Spacer(Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(5.dp).clip(CircleShape).background(Palette.Accent))
-            Text(
-                stringResource(R.string.host_info_refresh_hint),
-                style = UiType.footer(compact).copy(fontSize = 11.sp),
-                color = Palette.Muted,
-                maxLines = 1,
-            )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HostPermissionBadge()
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(5.dp).clip(CircleShape).background(Palette.Accent))
+                Text(
+                    stringResource(R.string.host_info_refresh_hint),
+                    style = UiType.footer(compact).copy(fontSize = 11.sp),
+                    color = Palette.Muted,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
