@@ -558,6 +558,7 @@ class ConnectionController(context: Context) {
             context = app,
             attemptId = id,
             farEndPeak = { audio.activeFarEndPeak() },
+            callAudioActive = { audio.isCallAudioActive() },
             audioStateSummary = { audio.audioRouteSummary() },
             onMicActiveChanged = { active -> audio.onMicActive(active) },
         )

@@ -30,6 +30,10 @@ class PcmGainTest {
         // 车内人声大声插话超过双讲门槛时恢复 1.0
         assertEquals(1f, echoSuppressionScale(rawPeak = 6000, farEndPeak = 8000, echoActive = true, fallback = false))
         assertEquals(1f, echoSuppressionScale(rawPeak = 9000, farEndPeak = 8000, echoActive = false, fallback = true))
+        // 通话强回声门控：即使麦克风被回声顶满（32768）也不放行，远端静默时仍透传
+        assertEquals(0f, echoSuppressionScale(rawPeak = 32768, farEndPeak = 8000, echoActive = true, fallback = false, strictCall = true))
+        assertEquals(0f, echoSuppressionScale(rawPeak = 6000, farEndPeak = 8000, echoActive = true, fallback = false, strictCall = true))
+        assertEquals(1f, echoSuppressionScale(rawPeak = 32768, farEndPeak = 100, echoActive = true, fallback = false, strictCall = true))
     }
 
     private fun pcm(vararg samples: Int): ByteArray {

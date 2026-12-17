@@ -236,6 +236,11 @@ internal class AudioOutput(
         }
     }
 
+    /** 当前是否处于通话音频态（含下行通话音频推断出的临时通话），供车机麦克风强回声门控使用。 */
+    fun isCallAudioActive(): Boolean = synchronized(lock) {
+        !closed && (callPhase.isActiveCall || callTimeoutScheduled)
+    }
+
     /** 供 MicCapture 实时读取下行扬声器（通话/语音助手）当前发声峰值，超过回声尾音保持期自动归零。 */
     fun activeFarEndPeak(): Int {
         val peak = farEndPeakValue

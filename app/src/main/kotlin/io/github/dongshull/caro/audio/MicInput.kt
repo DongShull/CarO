@@ -48,6 +48,7 @@ internal class MicInput(
     context: Context,
     private val attemptId: Int,
     private val farEndPeak: () -> Int = { 0 },
+    private val callAudioActive: () -> Boolean = { false },
     private val audioStateSummary: () -> String = { "" },
     private val onMicActiveChanged: (Boolean) -> Unit = {},
 ) : MicStreamListener, Closeable {
@@ -208,7 +209,7 @@ internal class MicInput(
         val token = ++generation
         var actualMic = preferMic
         var echo = false
-        val created = MicCapture(format, sink, preferMic, farEndPeak = farEndPeak) { event ->
+        val created = MicCapture(format, sink, preferMic, farEndPeak = farEndPeak, strictCallEchoGate = callAudioActive) { event ->
             val state = if (event is MicCapture.Event.Opened || event is MicCapture.Event.Unhealthy) {
                 audioStateSummary().takeIf { it.isNotEmpty() }?.let { " | $it" } ?: ""
             } else {

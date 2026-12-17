@@ -27,6 +27,8 @@ class MicCapture(
     private val sink: Sink,
     private val preferMic: Boolean = false,
     private val farEndPeak: () -> Int = { 0 },
+    /** 通话中启用半双工强回声门控：远端说话时压低车机麦克风，优先消除对方听到的回音。 */
+    private val strictCallEchoGate: () -> Boolean = { false },
     private val listener: Listener = Listener { },
 ) : Closeable {
 
@@ -358,9 +360,20 @@ class MicCapture(
                     }
                     windowChunks++
                     PcmResampler.toLittleEndian(pending, chunkFrames, format.channels, out, 0)
-                    val targetEchoScale = echoSuppressionScale(chunkPeak, downPeak, echoActive, fallback)
-                    val echoAlpha = if (targetEchoScale < smoothedEchoScale) ECHO_ATTACK_ALPHA else ECHO_RELEASE_ALPHA
-                    smoothedEchoScale += (targetEchoScale - smoothedEchoScale) * echoAlpha
+                    val strictCall = strictCallEchoGate()
+                    val strictDuck = strictCall && downPeak >= FAR_END_ACTIVE_PEAK
+                    val targetEchoScale = echoSuppressionScale(chunkPeak, downPeak, echoActive, fallback, strictCall = strictCall)
+                    if (strictDuck) {
+                        // 通话中远端一出声立即硬静音车机麦克风，不等渐变，彻底压掉通话回音。
+                        smoothedEchoScale = 0f
+                    } else {
+                        val echoAlpha = if (targetEchoScale < smoothedEchoScale) {
+                            ECHO_ATTACK_ALPHA
+                        } else {
+                            ECHO_RELEASE_ALPHA
+                        }
+                        smoothedEchoScale += (targetEchoScale - smoothedEchoScale) * echoAlpha
+                    }
                     val ducking = targetEchoScale < 0.99f || smoothedEchoScale < 0.95f
                     if (ducking) windowDucked++
                     if (softwareGain && chunkPeak > 0) {
@@ -494,8 +507,16 @@ internal fun micGain(peak: Int, requested: Float, echo: Boolean, fallback: Boole
  * - 下行通话/语音发声时，若麦克风电平未超过近端插话门槛，则将残留回声压低（有 AEC 压 -20 dB，无 AEC/MIC 压 -28 dB）；
  * - 若车内用户大声插话（超过双讲门槛），立即恢复 1.0 保留双讲能力。
  */
-internal fun echoSuppressionScale(rawPeak: Int, farEndPeak: Int, echoActive: Boolean, fallback: Boolean): Float {
+internal fun echoSuppressionScale(
+    rawPeak: Int,
+    farEndPeak: Int,
+    echoActive: Boolean,
+    fallback: Boolean,
+    strictCall: Boolean = false,
+): Float {
     if (farEndPeak < MicCapture.FAR_END_ACTIVE_PEAK) return 1f
+    // 通话场景下硬件 AEC 可能失效且麦克风峰值被回声顶满，不再用双讲门槛放行，改为半双工强抑制。
+    if (strictCall) return 0f
     val hasValidAec = echoActive && !fallback
     val bargeInThreshold = if (hasValidAec) {
         maxOf(2_200, (farEndPeak * 0.45f).toInt())

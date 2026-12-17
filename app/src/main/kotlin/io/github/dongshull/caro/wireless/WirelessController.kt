@@ -1485,6 +1485,7 @@ class WirelessController(
             context = app,
             attemptId = AUDIO_ID_BASE + id,
             farEndPeak = { audio.activeFarEndPeak() },
+            callAudioActive = { audio.isCallAudioActive() },
             audioStateSummary = { audio.audioRouteSummary() },
             onMicActiveChanged = { active -> audio.onMicActive(active) },
         )
