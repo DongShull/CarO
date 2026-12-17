@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -90,18 +89,19 @@ private const val LIVE_THROTTLE_MS = 350L
 private fun UnifiedLogCard() {
     var capabilities by remember { mutableStateOf(false) }
     if (capabilities) {
-        AlertDialog(
-            onDismissRequest = { capabilities = false },
-            title = { Text("比亚迪能力检测") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("本机 ADB", "蓝牙名单", "仪表投屏", "HUD",
-                        "com.example.amapservice", "com.byd.amapservice", "仪表", "音乐卡片", "高德", "来电浮窗", "开机修复",
-                    ).forEach { BydLastResult(it) }
-                }
+        DialogCard(
+            title = "比亚迪能力检测",
+            onDismiss = { capabilities = false },
+            buttons = {
+                ActionButton("关闭", onClick = { capabilities = false })
             },
-            confirmButton = { ActionButton("关闭", onClick = { capabilities = false }) },
-        )
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("本机 ADB", "蓝牙名单", "仪表投屏", "HUD",
+                    "com.example.amapservice", "com.byd.amapservice", "仪表", "音乐卡片", "高德", "来电浮窗", "开机修复",
+                ).forEach { BydLastResult(it) }
+            }
+        }
     }
     val context = LocalContext.current
     val compact = LocalCompact.current
@@ -427,17 +427,18 @@ private fun UnifiedLogCard() {
     }
 
     reportResult?.let { result ->
-        AlertDialog(
-            onDismissRequest = { reportResult = null },
-            title = { Text(stringResource(if (result.success) R.string.settings_diag_report_success else R.string.settings_diag_report_failed)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(result.message)
-                    result.localCopy?.let { Text(stringResource(R.string.settings_diag_saved, it)) }
-                }
+        DialogCard(
+            title = stringResource(if (result.success) R.string.settings_diag_report_success else R.string.settings_diag_report_failed),
+            onDismiss = { reportResult = null },
+            buttons = {
+                ActionButton(stringResource(android.R.string.ok), onClick = { reportResult = null })
             },
-            confirmButton = { ActionButton(stringResource(android.R.string.ok), onClick = { reportResult = null }) },
-        )
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DialogText(result.message)
+                result.localCopy?.let { DialogText(stringResource(R.string.settings_diag_saved, it), color = Palette.Text2) }
+            }
+        }
     }
 }
 

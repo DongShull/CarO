@@ -147,7 +147,7 @@
     <string name="settings_pairings_row_title">HiCar 配对记录</string>
     <string name="settings_pairings_row_summary">查看或删除已配对的手机，删除后需重新扫码或输入连接码</string>
     <string name="settings_pairings_row_hint">删除后，这些手机需要重新扫码或输入连接码。全部清除会移除所有 HiCar 配对记录及对应的自动拨号记录。</string>
-    <string name="settings_pairings_clear_all">删除全部 HiCar 配对记录</string>
+    <string name="settings_pairings_clear_all">清空全部配对记录</string>
     <string name="settings_pairings_delete_one">删除这台手机的 HiCar 配对记录</string>
     <string name="settings_pairings_confirm">删除后，这些手机需要重新扫码或输入连接码。确定删除吗？</string>
     <string name="settings_pairings_delete">删除</string>
@@ -157,4 +157,15 @@
     <string name="settings_pairings_close">关闭</string>
     <string name="settings_pairings_read_failed">无法读取 HiCar 配对记录</string>
     <string name="settings_pairings_delete_failed">无法删除 HiCar 配对记录，请重试</string>
+    <string name="settings_pairings_list_summary">共 %1$d 台已配对手机，删除后需重新扫码或输入连接码</string>
+    <string name="settings_pairings_delete_dialog_title">删除配对记录</string>
+    <string name="settings_pairings_clear_all_dialog_title">清空全部配对记录</string>
+    <string name="settings_pairings_delete_target">手机 %1$d · 配对标识尾号 %2$s</string>
+    <string name="settings_pairings_clear_all_target">全部 %1$d 台已配对手机</string>
+    <string name="settings_pairings_delete_one_hint">删除后，这台手机需要重新扫码或输入连接码。</string>
+    <string name="settings_pairings_clear_all_hint">删除后，所有已配对手机都需要重新扫码或输入连接码。</string>
+    <string name="settings_pairings_confirm_extra">对应的自动拨号记录也会一并移除，删除后需要重新配对。</string>
+    <string name="settings_pairings_clear_all_btn">清空全部</string>
+    <string name="settings_pairings_phone_title">手机 %1$d</string>
+    <string name="settings_pairings_phone_suffix">配对标识尾号 %1$s</string>
 </resources>

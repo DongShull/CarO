@@ -9,14 +9,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -120,51 +116,49 @@ internal fun HomeWarningsDialog(
     onNavigate: ((WarningDestination) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.home_warning_count_title, warnings.size)) },
-        text = {
-            Column(
-                Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                for (warning in warnings) {
-                    CardBox(color = Palette.WarnBackground, border = Palette.WarnBorder, contentPadding = 12.dp) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val destination = warning.destination
-                            val shape = RoundedCornerShape(6.dp)
-                            val target = if (destination != null && onNavigate != null) {
-                                Modifier.dpadFocusRing(shape).clickable(
-                                    role = Role.Button,
-                                    onClickLabel = stringResource(R.string.home_warning_go_to_setting),
-                                ) {
-                                    onDismiss()
-                                    onNavigate(destination)
-                                }
-                            } else Modifier
-                            Row(target, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Glyphs.Alert, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(16.dp))
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    warning.title?.let { Text(it, style = UiType.status, color = Palette.Warn) }
-                                    Text(warning.text, style = UiType.hint, color = Palette.Text)
-                                }
-                                if (destination != null && onNavigate != null) {
-                                    Icon(Glyphs.Chevron, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(16.dp))
-                                }
+    DialogCard(
+        title = stringResource(R.string.home_warning_count_title, warnings.size),
+        onDismiss = onDismiss,
+        buttons = {
+            ActionButton(stringResource(android.R.string.ok), onClick = onDismiss)
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (warning in warnings) {
+                CardBox(color = Palette.WarnBackground, border = Palette.WarnBorder, contentPadding = 12.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val destination = warning.destination
+                        val shape = RoundedCornerShape(6.dp)
+                        val target = if (destination != null && onNavigate != null) {
+                            Modifier.dpadFocusRing(shape).clickable(
+                                role = Role.Button,
+                                onClickLabel = stringResource(R.string.home_warning_go_to_setting),
+                            ) {
+                                onDismiss()
+                                onNavigate(destination)
                             }
-                            for ((label, action) in if (onNavigate == null) warning.actions else emptyList()) {
-                                ActionButton(label, onClick = {
-                                    onDismiss()
-                                    action()
-                                })
+                        } else Modifier
+                        Row(target, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Glyphs.Alert, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(16.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                warning.title?.let { Text(it, style = UiType.status, color = Palette.Warn) }
+                                Text(warning.text, style = UiType.hint, color = Palette.Text)
                             }
+                            if (destination != null && onNavigate != null) {
+                                Icon(Glyphs.Chevron, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        for ((label, action) in if (onNavigate == null) warning.actions else emptyList()) {
+                            ActionButton(label, onClick = {
+                                onDismiss()
+                                action()
+                            })
                         }
                     }
                 }
             }
-        },
-        confirmButton = { ActionButton(stringResource(android.R.string.ok), onClick = onDismiss) },
-    )
+        }
+    }
 }
 
 @Composable

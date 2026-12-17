@@ -135,6 +135,12 @@ internal fun HeadUnitAuthDialog(
         onDismiss = onDismiss,
         dismissOnClickOutside = false,
         buttons = {
+            if (!report.allGranted) {
+                ActionButton(
+                    text = "稍后设置",
+                    onClick = onDismiss,
+                )
+            }
             if (missingRuntime.isNotEmpty()) {
                 ActionButton(
                     text = "一键授权常规权限",
@@ -142,11 +148,13 @@ internal fun HeadUnitAuthDialog(
                     onClick = { permissionLauncher.launch(missingRuntime.toTypedArray()) },
                 )
             }
-            ActionButton(
-                text = if (report.allGranted) "全部就绪，开始使用" else "稍后设置",
-                kind = if (report.allGranted) ActionKind.PRIMARY else ActionKind.NORMAL,
-                onClick = onDismiss,
-            )
+            if (report.allGranted) {
+                ActionButton(
+                    text = "全部就绪，开始使用",
+                    kind = ActionKind.PRIMARY,
+                    onClick = onDismiss,
+                )
+            }
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

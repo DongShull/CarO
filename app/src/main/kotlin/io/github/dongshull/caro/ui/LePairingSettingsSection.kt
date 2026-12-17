@@ -5,17 +5,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -23,16 +12,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.wireless.LePairingFailure
@@ -83,34 +64,19 @@ private fun LePairingDialog(onClose: () -> Unit) {
     }
     val status by session.status.collectAsState()
     // 车机屏幕大，误触多：点框外不关，按返回、点按钮才关。
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(dismissOnClickOutside = false)) {
-        val compact = LocalCompact.current
-        Column(
-            Modifier
-                .widthIn(max = 560.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(Dimens.CardRadius))
-                .background(Palette.Raised)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Text(stringResource(R.string.le_pair_title), style = UiType.status, color = Palette.Text)
-            Text(
-                pairingMessage(status),
-                style = UiType.rowTitle(compact).copy(lineHeight = 1.5.em, fontWeight = FontWeight.Normal),
-                color = if (status.stage == LePairingStage.FAILED) Palette.Warn else Palette.Text,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-            )
-            Row(
-                Modifier.align(Alignment.End),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                ActionButton(stringResource(R.string.le_pair_cancel), onClick = onClose)
-                ActionButton(stringResource(R.string.le_pair_done), onClick = onClose, kind = ActionKind.PRIMARY)
-            }
-        }
+    DialogCard(
+        title = stringResource(R.string.le_pair_title),
+        onDismiss = onClose,
+        dismissOnClickOutside = false,
+        buttons = {
+            ActionButton(stringResource(R.string.le_pair_cancel), onClick = onClose)
+            ActionButton(stringResource(R.string.le_pair_done), onClick = onClose, kind = ActionKind.PRIMARY)
+        },
+    ) {
+        DialogText(
+            text = pairingMessage(status),
+            color = if (status.stage == LePairingStage.FAILED) Palette.Warn else Palette.Text,
+        )
     }
 }
 
