@@ -142,7 +142,7 @@ private fun buildSections(
  * 设置页「华为 HiCar 规范」：
  * - 顶部精简概览 + 三段式筛选（已对接 / 未支持 / 全部）+ 已拔出快捷恢复栏；
  * - 每项默认收起为两行清晰条目，右侧常驻可点击/左右拖拉的热插拔插头控件；
- * - 点按条目平滑展开：实时 5 步链路时间轴、简洁说明，以及二级折叠的协议字段详情。
+ * - 点按条目平滑展开：实时 5 步链路时间轴、简洁说明、502 高级车标入口，以及二级折叠的协议字段详情。
  */
 @Composable
 internal fun HiCarSpecSettingsSection(settings: AppSettings) {
@@ -838,6 +838,64 @@ private fun HiCarSpecExpandedDetail(
             }
         }
 
+        // 502 高级入口：默认收起，仅进阶用户主动展开修改桌面车标与品牌名
+        if (entry.type == 502) {
+            var showBrandEditor by remember(entry.type) { mutableStateOf(false) }
+            val brandChevron by animateFloatAsState(
+                targetValue = if (showBrandEditor) 90f else 0f,
+                animationSpec = tween(160),
+                label = "brand_editor_chevron",
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Palette.Card)
+                    .border(1.dp, Palette.CardBorder, RoundedCornerShape(12.dp)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { showBrandEditor = !showBrandEditor }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "高级：桌面车标与品牌名",
+                            style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
+                            color = Palette.Text,
+                        )
+                        Text(
+                            text = if (showBrandEditor) {
+                                "修改 PNG 图标或品牌文字，下次重连生效；请勿随意更改，避免 502 车标异常。"
+                            } else {
+                                "默认收起，点击展开自定义 502 图标与品牌名（谨慎修改）"
+                            },
+                            style = UiType.footer(compact),
+                            color = Palette.Muted,
+                        )
+                    }
+                    Icon(
+                        imageVector = Glyphs.Chevron,
+                        contentDescription = if (showBrandEditor) "收起品牌设置" else "展开品牌设置",
+                        tint = Palette.Muted,
+                        modifier = Modifier.size(18.dp).rotate(brandChevron),
+                    )
+                }
+                AnimatedVisibility(
+                    visible = showBrandEditor,
+                    enter = expandVertically(tween(200)) + fadeIn(tween(160)),
+                    exit = shrinkVertically(tween(170)) + fadeOut(tween(110)),
+                ) {
+                    Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+                        BrandProfileEditor(entryPoint = "HiCar规范页502高级", compact = compact)
+                    }
+                }
+            }
+        }
+
         // 实时 5 步链路时间轴
         Column(
             modifier = Modifier
@@ -1047,7 +1105,7 @@ private fun stateChipStyle(state: Availability): Triple<String, Color, Color> = 
 private fun handshakeHintFor(type: Int): String? = when (type) {
     506 -> "含握手声明 isOnlyParkAllow（插通=仅 P 档可用 / 拔出=始终可用），切换后下次重连生效；运行时档位报文即时生效。"
     501 -> "含握手声明 DAY_NIGHT_MODE，切换后下次重连生效；运行时深浅同步即时生效。"
-    502 -> "品牌名 CAR_BRAND 随握手生效，切换后下次重连生效；PNG 图标回复即时生效。"
+    502 -> "品牌名 CAR_BRAND 随握手生效，切换后下次重连生效；PNG 图标回复即时生效。需要自定义可展开下方「高级：桌面车标与品牌名」。"
     else -> null
 }
 
