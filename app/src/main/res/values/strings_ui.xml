@@ -245,6 +245,8 @@
     <string name="host_info_permissions_granted">权限已授权</string>
     <string name="host_info_permissions_missing">权限未授权</string>
     <string name="host_info_permissions_open">查看并授权 CarO 所需车机权限</string>
+    <string name="host_info_redact_cd_on">地址已脱敏，点击显示原始蓝牙地址、MAC 与本机 IP</string>
+    <string name="host_info_redact_cd_off">当前显示原始地址，点击重新脱敏</string>
     <string name="host_info_section_device">设备与系统</string>
     <string name="host_info_section_performance">性能与投屏</string>
     <string name="host_info_section_network">网络与蓝牙</string>

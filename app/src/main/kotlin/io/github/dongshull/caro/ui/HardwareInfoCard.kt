@@ -17,7 +17,11 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.hardware.display.DisplayManager
 import android.view.Display
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,16 +36,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,9 +63,12 @@ import io.github.dongshull.caro.connection.DeviceInfo
 import io.github.dongshull.caro.connection.HostBluetoothAddress
 import io.github.dongshull.caro.connection.Phase
 import io.github.dongshull.caro.connection.WifiBandPolicy
+import io.github.dongshull.caro.diagnostics.SessionLogArchiver
 import io.github.dongshull.caro.platform.bluetooth.BluetoothStatus
+import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.media.VideoStats
 import io.github.dongshull.caro.projection.ExtensionUiSnapshot
+import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.startup.RootLogoStatus
 import io.github.dongshull.caro.wifi.SystemHotspotConfig
 import io.github.dongshull.caro.wireless.WirelessPhase
@@ -155,7 +167,8 @@ internal fun HardwareInfoCard(
         HostField(R.string.host_info_fps, video?.let { String.format(Locale.ROOT, "%.1f fps", it.inputFps) } ?: if (extensionProjecting) "扩展未提供帧率" else null),
         HostField(R.string.host_info_bitrate, video?.let { String.format(Locale.ROOT, "%.2f Mb/s", it.inputBitrateBps / 1_000_000.0) } ?: if (extensionProjecting) "扩展未提供码率" else null),
     )
-    val redactLogs by io.github.dongshull.caro.settings.AppSettings.observeRedactLogs(context).collectAsState()
+    val appSettings = remember(context) { AppSettings(context) }
+    val redactLogs by AppSettings.observeRedactLogs(context).collectAsState()
     fun maybeRedact(value: String?): String? =
         value?.let { if (redactLogs) io.github.dongshull.caro.diagnostics.DiagnosticsLogPipeline.redactSensitive(it) else it }
 
@@ -180,7 +193,15 @@ internal fun HardwareInfoCard(
     )
 
     CardBox(modifier.fillMaxWidth(), contentPadding = 12.dp) {
-        HostInfoHeader()
+        HostInfoHeader(
+            redacted = redactLogs,
+            onToggleRedact = {
+                val next = !redactLogs
+                appSettings.redactLogs = next
+                SessionLogArchiver.syncNowAsync()
+                Log.i("CarO-UI", "[点击] 宿主机信息地址眼睛开关：${if (next) "已脱敏（隐藏地址）" else "已展开（显示原始地址）"}")
+            },
+        )
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp)) {
             val twoColumns = maxWidth >= 300.dp
             // 2x2 按钮占用更多高度后，宽屏卡片改 3 列，保证 21 个字段一屏放完。
@@ -223,12 +244,16 @@ internal fun HardwareInfoCard(
 private data class HostField(val label: Int, val value: String?, val wide: Boolean = false)
 
 @Composable
-private fun HostInfoHeader() {
+private fun HostInfoHeader(
+    redacted: Boolean,
+    onToggleRedact: () -> Unit,
+) {
     val compact = LocalCompact.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.host_info_title), style = UiType.rowTitle(compact), color = Palette.Text, maxLines = 1)
         Spacer(Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HostAddressRedactToggle(redacted = redacted, onToggle = onToggleRedact)
             HostPermissionBadge()
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(5.dp).clip(CircleShape).background(Palette.Accent))
@@ -240,6 +265,47 @@ private fun HostInfoHeader() {
                 )
             }
         }
+    }
+}
+
+/** 地址脱敏眼睛：闭眼=隐藏蓝牙/Wi-Fi 地址与 IP，睁眼=显示原始地址（与诊断页共用同一脱敏开关）。 */
+@Composable
+private fun HostAddressRedactToggle(
+    redacted: Boolean,
+    onToggle: () -> Unit,
+) {
+    val compact = LocalCompact.current
+    val shape = CircleShape
+    val interactionSource = remember { MutableInteractionSource() }
+    val background = if (redacted) Palette.Tint else Palette.Warn.copy(alpha = 0.14f)
+    val foreground = if (redacted) Palette.Accent else Palette.Warn
+    val borderColor = if (redacted) Palette.TintBorder else Palette.Warn.copy(alpha = 0.45f)
+    val description = stringResource(
+        if (redacted) R.string.host_info_redact_cd_on else R.string.host_info_redact_cd_off,
+    )
+    Box(
+        modifier = Modifier
+            .size(if (compact) 28.dp else 30.dp)
+            .pressScale(interactionSource, pressedScale = 0.92f)
+            .clip(shape)
+            .background(background)
+            .border(1.dp, borderColor, shape)
+            .dpadFocusRing(shape)
+            .semantics { contentDescription = description }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Switch,
+                onClick = onToggle,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (redacted) Glyphs.EyeOff else Glyphs.Eye,
+            contentDescription = null,
+            tint = foreground,
+            modifier = Modifier.size(if (compact) 14.dp else 15.dp),
+        )
     }
 }
 
