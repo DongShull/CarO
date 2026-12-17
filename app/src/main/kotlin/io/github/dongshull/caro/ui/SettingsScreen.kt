@@ -111,7 +111,7 @@ internal fun SettingsScreen(
         var advancedTab by rememberSaveable { mutableStateOf(AdvancedTab.DIAGNOSTICS) }
         var bootEnabled by remember(context) { mutableStateOf(io.github.dongshull.caro.startup.BootStart.isEnabled(context)) }
         var jumpToWarning by remember { mutableIntStateOf(0) }
-        val warnings = warningSource(wireless.wiredOnly, bootEnabled)
+        val warnings = warningSource(wireless.wiredOnly, bootEnabled) + rememberSettingsAuthWarnings(wireless)
         val warningBadge: @Composable () -> Unit = {
             SettingsWarningBadge(warnings) { destination ->
                 when (destination) {
@@ -122,6 +122,7 @@ internal fun SettingsScreen(
                         advancedTab = AdvancedTab.DIAGNOSTICS
                     }
                     WarningDestination.EXTENSIONS -> selected = SettingsCategory.EXTENSIONS
+                    WarningDestination.KEYS -> selected = SettingsCategory.KEYS
                 }
                 jumpToWarning++
             }
@@ -210,11 +211,6 @@ internal fun SettingsScreen(
                                     )
                                     Spacer(Modifier.size(if (compact) 12.dp else 16.dp))
                                 }
-                                SettingsAuthStatusBanner(
-                                    wireless = wireless,
-                                    onJumpAutomation = { selected = SettingsCategory.CAR_INTEGRATION },
-                                    modifier = Modifier.padding(bottom = if (compact) 10.dp else 14.dp),
-                                )
                                 AnimatedContent(
                                     targetState = selected to advancedTab,
                                     modifier = Modifier.fillMaxWidth(),
@@ -290,10 +286,6 @@ internal fun SettingsScreen(
                             .padding(top = if (compact) 12.dp else 16.dp, bottom = if (compact) 14.dp else 20.dp),
                         verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
                     ) {
-                        SettingsAuthStatusBanner(
-                            wireless = wireless,
-                            onJumpAutomation = { selected = SettingsCategory.CAR_INTEGRATION },
-                        )
                         val subtitleText = if (selected == SettingsCategory.ADVANCED && advancedTab == AdvancedTab.CREDITS) {
                             stringResource(CreditsPageFeature.subtitleRes)
                         } else {

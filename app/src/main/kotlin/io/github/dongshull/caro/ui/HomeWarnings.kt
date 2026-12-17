@@ -40,7 +40,7 @@ import io.github.dongshull.caro.wireless.WirelessNotice
 import io.github.dongshull.caro.wireless.WirelessPhase
 import io.github.dongshull.caro.wireless.WirelessUiState
 
-internal enum class WarningDestination { CONNECTION, AUTOMATION, DIAGNOSTICS, EXTENSIONS }
+internal enum class WarningDestination { CONNECTION, AUTOMATION, DIAGNOSTICS, EXTENSIONS, KEYS }
 
 internal data class HomeWarning(
     val text: String,
@@ -148,7 +148,7 @@ internal fun HomeWarningsDialog(
                                 Icon(Glyphs.Chevron, contentDescription = null, tint = Palette.Warn, modifier = Modifier.size(16.dp))
                             }
                         }
-                        for ((label, action) in if (onNavigate == null) warning.actions else emptyList()) {
+                        for ((label, action) in warning.actions) {
                             ActionButton(label, onClick = {
                                 onDismiss()
                                 action()
