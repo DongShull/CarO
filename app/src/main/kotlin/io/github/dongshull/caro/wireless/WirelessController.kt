@@ -1995,7 +1995,9 @@ class WirelessController(
                 )
             }
             is SessionEvent.DeviceData -> {
-                if (event.module == 1L && event.type == 506) {
+                if (event.module == 1L && event.type == 546) {
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.logSmallWindowState(event.data, current.config.traceHiCar)
+                } else if (event.module == 1L && event.type == 506) {
                     if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(506)) {
                         current.driving.ack(event.data)
                     } else {
