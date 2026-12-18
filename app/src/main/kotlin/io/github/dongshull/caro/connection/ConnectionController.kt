@@ -297,7 +297,11 @@ class ConnectionController(context: Context) {
         val current = inputTarget ?: return
         if (!current.inputReady) return
         if (!current.touchCoalescer.offer(input)) return
+        val downAt = if (input is HiSightInput.Touch && input.action == HiSightInput.Touch.Action.DOWN &&
+            current.config.desktop?.mirrorActive == true
+        ) SystemClock.elapsedRealtime() else null
         current.post {
+            val dispatchedAt = if (downAt != null) SystemClock.elapsedRealtime() else 0L
             var batch: MutableList<SessionOutput>? = null
             var single: List<SessionOutput>? = null
             current.touchCoalescer.drain { item ->
@@ -326,7 +330,8 @@ class ConnectionController(context: Context) {
                     }
                 }
             }
-            batch ?: single ?: emptyList()
+            val result = batch ?: single ?: emptyList()
+            if (downAt == null) result else current.mirror.traceTouchBatch(result, downAt, dispatchedAt)
         }
     }
 

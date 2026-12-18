@@ -1,5 +1,6 @@
 package io.github.dongshull.caro.byd
 
+import android.os.SystemClock
 import io.github.dongshull.caro.core.session.DesktopSession
 import io.github.dongshull.caro.core.session.DisplaySettings
 import io.github.dongshull.caro.core.session.MirrorMessage
@@ -101,6 +102,24 @@ internal class MirrorController(
         trace("546 本地操作 手填分辨率=$resolution screen=$screen cap=$cap displaySize=${window.display} send=$response")
         show()
         response?.let(enqueue)
+    }
+
+    /** 只抽样由 DOWN 发起的批次，保留原写入回调。该时间不包含手机处理与视频回传。 */
+    fun traceTouchBatch(outputs: List<SessionOutput>, downAt: Long, dispatchedAt: Long): List<SessionOutput> {
+        val index = outputs.indexOfFirst { it is SessionAction.Write }
+        val wait = dispatchedAt - downAt
+        if (index < 0) {
+            trace("镜像触摸 DOWN 协议排队=${wait}ms 未生成写入")
+            return outputs
+        }
+        val write = outputs[index] as SessionAction.Write
+        return outputs.toMutableList().apply {
+            this[index] = SessionAction.Write(write.id, write.bytes) {
+                val elapsed = SystemClock.elapsedRealtime() - downAt
+                write.onWritten?.invoke()
+                trace("镜像触摸 DOWN 协议排队=${wait}ms 到本地首包写完=${elapsed}ms")
+            }
+        }
     }
 
     fun send(raw: String, write: (Long, Int, ByteArray) -> List<SessionOutput>): List<SessionOutput> {
