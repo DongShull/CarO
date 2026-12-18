@@ -1155,7 +1155,7 @@ class ConnectionController(context: Context) {
             post {
                 if (attempt !== current || current.tearingDown || current.finished) return@post
                 when (type) {
-                    546 -> if (plugged) current.mirror.show() else mutableMirror.value = null
+                    546 -> current.mirror.plugChanged(plugged)
                     501 -> if (plugged) {
                         setNightMode(io.github.dongshull.caro.ui.Palette.dark, force = true)
                     } else {

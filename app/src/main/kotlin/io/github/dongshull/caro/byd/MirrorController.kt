@@ -42,6 +42,15 @@ internal class MirrorController(
         )
     }
 
+    fun plugChanged(plugged: Boolean) {
+        if (plugged) {
+            show()
+        } else {
+            // 拔出时冻结已收到的安全蒙层，避免重新露出受保护内容。
+            presentation.value = presentation.value?.takeIf { it.secure }
+        }
+    }
+
     fun receive(bytes: ByteArray) {
         val raw = bytes.toString(Charsets.UTF_8)
         trace("RECV 546 raw=$raw")
@@ -105,6 +114,11 @@ internal class MirrorController(
         }
         val generated = outputs.any { it is SessionAction.Write }
         trace("546 send=$raw 生成写入=$generated ack=无独立确认")
-        return outputs
+        return outputs.map { output ->
+            if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
+                output.onWritten?.invoke()
+                trace("546 本地传输层已写入 send=$raw ack=无独立确认")
+            }
+        }
     }
 }

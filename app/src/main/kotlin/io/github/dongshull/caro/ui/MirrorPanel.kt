@@ -2,6 +2,7 @@ package io.github.dongshull.caro.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -46,7 +47,9 @@ internal fun MirrorPanel(
             .align(Alignment.Center)
             .offset { IntOffset(drag.x.roundToInt(), drag.y.roundToInt()) }
             .size(width, height + bar)
-        Box(panel.background(Color.Black)) {
+        Box(panel.background(Color.Black).then(
+            if (state.secure) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier,
+        )) {
             val video = if (state.fullscreen) Modifier.fillMaxSize() else Modifier.align(Alignment.BottomCenter).size(width, height)
             Box(video, contentAlignment = Alignment.Center) {
                 if (state.secure) {
