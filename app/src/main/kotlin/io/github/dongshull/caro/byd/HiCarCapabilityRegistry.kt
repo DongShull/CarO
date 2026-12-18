@@ -581,7 +581,7 @@ internal object HiCarCapabilityRegistry {
         }
     }
 
-    /** 一键将全部 36 项恢复插通。 */
+    /** 一键将全部接口恢复插通。 */
     fun plugAll() {
         val changed = ArrayList<Int>()
         val now = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())

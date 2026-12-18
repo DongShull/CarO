@@ -101,7 +101,7 @@ private data class SpecSection(
 
 private val CORE_CONTROL_TYPES = listOf(506, 501, 502, 2, 503, 504, 505)
 private val METADATA_TYPES = listOf(514, 515, 516, 517, 530, 531)
-private val SESSION_AUX_TYPES = listOf(518, 519, 533, 535, 537)
+private val SESSION_AUX_TYPES = listOf(518, 519, 533, 535, 537, 546)
 private val INTEGRATED_TYPE_SET = (CORE_CONTROL_TYPES + METADATA_TYPES + SESSION_AUX_TYPES).toSet()
 private val HANDSHAKE_TYPES = setOf(506, 501, 502)
 
@@ -1165,6 +1165,7 @@ private fun shortDescriptionFor(type: Int): String? = when (type) {
     533 -> "视频等娱乐应用前后台通知"
     535 -> "解码拥塞时动态调帧协商"
     537 -> "HarmonyOS 4+ 前台应用切换"
+    546 -> "镜像小窗尺寸、全屏与安全显示"
     555 -> "媒体控制扩展（已由 UIBC 替代）"
     556 -> "媒体播放态查询（以 515 为准）"
     else -> null
