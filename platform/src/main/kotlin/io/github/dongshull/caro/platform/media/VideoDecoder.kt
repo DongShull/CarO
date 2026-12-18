@@ -154,6 +154,8 @@ class VideoDecoder @JvmOverloads constructor(
         val framePacing: Boolean = true,
         /** 视频抖动缓冲：解出的画面先扣一帧再按平滑节拍交上屏，吸收手机发帧抖动（约增加一帧延迟）。 */
         val jitterBuffer: Boolean = false,
+        /** 仅供已协商桌面 3 的 HiCar 会话使用。 */
+        val mirror: Boolean = false,
     ) {
         init {
             require(statsIntervalMs > 0) { "statsIntervalMs 必须是正数" }
@@ -224,6 +226,8 @@ class VideoDecoder @JvmOverloads constructor(
     private var configuringSps: H264Sps? = null
     private var configuringSurface: Surface? = null
 
+    private val mirrorPolicy = if (options.mirror) MirrorDecoderPolicy() else null
+    private var activeCandidate: DecoderCatalog.Candidate? = null
     private var codecSps: H264Sps? = null
     private var codecDecodeOrder = false
 
@@ -245,6 +249,7 @@ class VideoDecoder @JvmOverloads constructor(
 
     // 日志用：刚建好的解码器多久给出第一个输入缓冲、头几帧到达后等了多久才送进去。
     private var installedAtMs = 0L
+    private var firstOutputSeen = false
     private var firstInputSeen = false
     private var freshFedByCodec = 0
 
@@ -1065,27 +1070,47 @@ class VideoDecoder @JvmOverloads constructor(
     ) {
         var startedCodec: MediaCodec? = null
         var startedTier = TIER_BARE
+        var selected: DecoderCatalog.Candidate? = null
         try {
             if (lock.withLock { closed || configGeneration != gen }) return
-            val candidates: List<DecoderCatalog.Candidate?> =
-                DecoderCatalog.candidates(sps.width, sps.height).ifEmpty { listOf(null) }
+            val catalog = DecoderCatalog.candidates(sps.width, sps.height, options.mirror)
+            val ordered = mirrorPolicy?.order(catalog, sps.width, sps.height) ?: catalog
+            if (options.mirror) {
+                Log.i(TAG, "镜像解码候选 ${sps.width}x${sps.height} fps=$fpsHint " + ordered.joinToString { c ->
+                    "${c.name}(硬件=${c.hardware},原尺寸=${c.sizeSupported},交换宽高=${c.swappedSupported})"
+                })
+            }
+            val candidates: List<DecoderCatalog.Candidate?> = ordered.ifEmpty { listOf(null) }
             loop@ for (candidate in candidates) {
                 val vendorKeys = if (options.vendorLowLatency && candidate != null) {
                     VendorLowLatency.keys(candidate.name, decodeOrder)
                 } else {
                     emptyList()
                 }
-                val tiers = if (vendorKeys.isEmpty()) TIERS_WITHOUT_VENDOR else TIERS
+                // 仅横向能力匹配时试一次真实 SPS，配置被拒就立即换下一个，不伪造宽高。
+                val trial = candidate != null && mirrorPolicy?.isTrial(candidate) == true
+                val tiers = when {
+                    trial -> intArrayOf(if (vendorKeys.isEmpty()) TIER_STANDARD else TIER_FULL)
+                    vendorKeys.isEmpty() -> TIERS_WITHOUT_VENDOR
+                    else -> TIERS
+                }
                 for (tier in tiers) {
                     if (lock.withLock { closed || configGeneration != gen }) return
                     val c = createCodec(candidate) ?: break
                     val format = buildFormat(candidate, tier, sps, csd0, csd1, inputSize, fpsHint, vendorKeys)
                     if (startCodec(c, format, surface, tier)) {
+                        selected = candidate
                         startedCodec = c
                         startedTier = tier
                         break@loop
                     }
                     releaseQuietly(c)
+                }
+                if (candidate != null && mirrorPolicy != null && candidate.hardware) {
+                    lock.withLock {
+                        if (configGeneration == gen) mirrorPolicy.reject(candidate, sps.width, sps.height)
+                    }
+                    Log.w(TAG, "镜像硬解启动失败 ${candidate.name} trial=$trial，继续下一候选")
                 }
             }
             var toRelease: MediaCodec? = null
@@ -1118,6 +1143,7 @@ class VideoDecoder @JvmOverloads constructor(
                         return@withLock
                     }
                 }
+                activeCandidate = selected
                 installLocked(c, sps, decodeOrder, actualSurface, startedTier)
                 if (rewindOnInstall) {
                     val frames = cache.rewind(now())
@@ -1219,6 +1245,7 @@ class VideoDecoder @JvmOverloads constructor(
         if (!outputOnPlaceholder) closePlaceholderLocked()
         replays.reset()
         installedAtMs = now()
+        firstOutputSeen = false
         firstInputSeen = false
         freshFedByCodec = 0
         stats.onDecoderReset(installedAtMs)
@@ -1235,6 +1262,14 @@ class VideoDecoder @JvmOverloads constructor(
 
     /** 拆下当前解码器（没有就什么都不做），缓存作废，之后丢帧等关键帧；[asyncRelease] 为 true 时交由解码线程释放，绝不阻塞持锁方。 */
     private fun teardownLocked(reason: ResyncReason?, asyncRelease: Boolean = true): MediaCodec? {
+        val failed = activeCandidate
+        val size = codecSps
+        if (mirrorPolicy != null && failed?.hardware == true && size != null &&
+            (reason == ResyncReason.DECODER_ERROR || reason == ResyncReason.DECODER_STALLED || reason == ResyncReason.INPUT_TOO_LARGE)
+        ) {
+            mirrorPolicy.reject(failed, size.width, size.height)
+            Log.w(TAG, "镜像硬解运行失败 ${failed.name} ${size.width}x${size.height} 原因=$reason，下次换候选")
+        }
         val released = detachCodecLocked()
         if (released != null) Log.i(TAG, "解码器已释放" + (reason?.let { "（$it）" } ?: ""))
         val lost = cache.clear()
@@ -1252,6 +1287,7 @@ class VideoDecoder @JvmOverloads constructor(
         val c = codec
         codec = null
         codecName = null
+        activeCandidate = null
         codecSps = null
         codecDecodeOrder = false
         retiringCodec = null
@@ -1430,6 +1466,10 @@ class VideoDecoder @JvmOverloads constructor(
                 releaseNow(index, false)
                 return
             }
+            if (options.mirror && !firstOutputSeen) {
+                firstOutputSeen = true
+                Log.i(TAG, "镜像解码首帧 $codecName 启动后 ${now() - installedAtMs}ms，待送=${lock.withLock { cache.pendingEntries }}")
+            }
             val visible = !outputOnPlaceholder
             val kind = replays.classify(info.presentationTimeUs)
             if (holdTimeoutScheduled) {
@@ -1499,7 +1539,11 @@ class VideoDecoder @JvmOverloads constructor(
                 val inputWaitMs = cache.inputWaitMs(now)
                 val inputs = stats.inputsSinceOutput
                 val waitStart = stats.outputWaitStartMs
-                when (DecoderTiming.stall(now, inputs, waitStart, inputWaitMs, options.stallTimeoutMs)) {
+                val trial = activeCandidate?.let { mirrorPolicy?.isTrial(it) } == true
+                if (trial && !firstOutputSeen && now - installedAtMs >= 1500 && (inputs > 0 || cache.pendingEntries > 0)) {
+                    Log.w(TAG, "镜像竖屏硬解试用未出首帧，回退：$codecName 已送=$inputs 待送=${cache.pendingEntries}")
+                    teardownLocked(ResyncReason.DECODER_STALLED)
+                } else when (DecoderTiming.stall(now, inputs, waitStart, inputWaitMs, options.stallTimeoutMs)) {
                     DecoderTiming.Stall.NO_OUTPUT -> {
                         Log.w(TAG, "解码器收了 $inputs 帧、${now - waitStart}ms 没有出帧，判为卡死")
                         teardownLocked(ResyncReason.DECODER_STALLED)

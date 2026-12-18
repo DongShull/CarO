@@ -663,7 +663,13 @@ class ConnectionController(context: Context) {
         val decoderLock = Any()
 
         /** 解码器选项（上屏节拍开关），开始连接时在调度线程上读一次设置。 */
-        val videoOptions: VideoDecoder.Options = VideoPreferences(app).decoderOptions()
+        private val videoPreferences = VideoPreferences(app).decoderOptions()
+        // 创建 Attempt 时尚未完成桌面协商，首次创建解码器时才能确定实际桌面。
+        val videoOptions by lazy {
+            if (config.desktop?.mirrorActive == true) VideoDecoder.Options(
+                framePacing = videoPreferences.framePacing, jitterBuffer = false, mirror = true,
+            ) else videoPreferences
+        }
 
         @Volatile
         var inputReady = false

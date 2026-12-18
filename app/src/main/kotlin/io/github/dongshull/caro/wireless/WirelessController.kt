@@ -1586,7 +1586,13 @@ class WirelessController(
                 onTerminated = { post { onRunnerTerminated(this) } },
             ),
         )
-        val videoOptions: VideoDecoder.Options = io.github.dongshull.caro.settings.VideoPreferences(app).decoderOptions()
+        private val videoPreferences = io.github.dongshull.caro.settings.VideoPreferences(app).decoderOptions()
+        // 创建 Attempt 时尚未完成桌面协商，首次创建解码器时才能确定实际桌面。
+        val videoOptions by lazy {
+            if (config.desktop?.mirrorActive == true) VideoDecoder.Options(
+                framePacing = videoPreferences.framePacing, jitterBuffer = false, mirror = true,
+            ) else videoPreferences
+        }
         val bitrateController = CongestionBitrateController(
             config.display.bitrate ?: CongestionBitrateController.DEFAULT_FULL_BITRATE_BPS,
         )
