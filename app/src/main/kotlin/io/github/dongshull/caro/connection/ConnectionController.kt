@@ -29,6 +29,7 @@ import io.github.dongshull.caro.core.session.SessionAction
 import io.github.dongshull.caro.core.session.SessionOutput
 import io.github.dongshull.caro.core.session.SocketRunner
 import io.github.dongshull.caro.core.session.VideoParameters
+import io.github.dongshull.caro.core.session.DesktopSession
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.MediaKeys
 import io.github.dongshull.caro.input.TouchInputCoalescer
@@ -435,6 +436,10 @@ class ConnectionController(context: Context) {
         val audio = AudioPreferences(app).toSettings()
         val micGranted = MicPermission.granted(app)
         val mic = AudioPreferences(app).micSettings(micGranted)
+        val mirror = settings.mirrorDesktop
+        DiagnosticDecisionLog.decision(
+            "有线 HiCar 桌面模式=" + if (mirror) "镜像（按设置协商，需两个共同桌面）" else "经典（默认或用户选择，不声明）",
+        )
         val config = try {
             ReceiverConfig(
                 identity = effectiveIdentity,
@@ -448,6 +453,7 @@ class ConnectionController(context: Context) {
                 mediaKeyInput = MediaKeyPreferences(app).anyEnabled,
                 audio = audio,
                 mic = mic,
+                desktop = DesktopSession(mirror, settings::rememberedDesktop, settings::rememberDesktop),
                 traceHiCar = { Log.i("CarO-HiCarCaps", it) },
                 isDataTypePlugged = { io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(it) },
                 onlyParkAllow = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(506),
@@ -687,6 +693,7 @@ class ConnectionController(context: Context) {
 
     private inner class DecoderListener(private val attemptId: Int) : VideoDecoder.Listener {
         override fun onVideoSizeChanged(width: Int, height: Int) {
+            Log.i("CarO-HiCarCaps", "有线 #$attemptId 视频实际尺寸变化 ${width}x$height")
             post { if (attempt?.id == attemptId) apply(ConnectionSignal.VideoSize(width, height)) }
         }
 
@@ -801,6 +808,7 @@ class ConnectionController(context: Context) {
             is SessionEvent.ControlListening -> startWired(current, event.port)
             is SessionEvent.VideoStarted -> {
                 if (!current.tearingDown) {
+                    current.config.desktop?.onVideoStarted(current.config.traceHiCar)
                     current.driving.onProjectionStarted()
                     if (!current.meta514Acked) sendMeta514Ability(current, "VideoStarted补发")
                 }

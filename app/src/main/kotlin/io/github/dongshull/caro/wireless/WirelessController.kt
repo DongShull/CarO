@@ -48,6 +48,7 @@ import io.github.dongshull.caro.core.session.WirelessReceiverConfig
 import io.github.dongshull.caro.core.session.WirelessReceiverSession
 import io.github.dongshull.caro.core.session.WirelessRunnerBridge
 import io.github.dongshull.caro.core.session.WirelessStep
+import io.github.dongshull.caro.core.session.DesktopSession
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.input.MediaKeys
@@ -790,6 +791,10 @@ class WirelessController(
         } else {
             "notsupport"
         }
+        val mirror = settings.mirrorDesktop
+        DiagnosticDecisionLog.decision(
+            "无线 HiCar 桌面模式=" + if (mirror) "镜像（按设置协商，需两个共同桌面）" else "经典（默认或用户选择，不声明）",
+        )
         val config = try {
             WirelessReceiverConfig(
                 identity = effectiveIdentity,
@@ -802,6 +807,7 @@ class WirelessController(
                 timeouts = WirelessNetworkPlan.timeouts(carHotspot = useCarHotspot),
                 audio = audio,
                 mic = mic,
+                desktop = DesktopSession(mirror, settings::rememberedDesktop, settings::rememberDesktop),
                 traceHiCar = { Log.i("CarO-HiCarCaps", it) },
                 isDataTypePlugged = { io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(it) },
                 onlyParkAllow = plug506Init,
@@ -1429,7 +1435,7 @@ class WirelessController(
     private inner class Attempt(
         val id: Int,
         val kind: Kind,
-        config: WirelessReceiverConfig,
+        val config: WirelessReceiverConfig,
         adapter: BluetoothAdapter,
         val host: HostIdentity,
         beaconOptions: ReconnectBeacon.Options?,
@@ -1653,6 +1659,8 @@ class WirelessController(
     private fun onWirelessEvent(current: Attempt, event: WirelessEvent) {
         Log.i(TAG, "[${current.id}] $event")
         // 结束原因按发生的先后记，不等调度线程排到。
+        // 在协议线程先记录，避免握手早于调度线程处理蓝牙事件。
+        if (event is WirelessEvent.PhoneBluetoothConnected) current.config.desktop?.onPhoneAddress(event.address)
         if (event is WirelessEvent.Ended) current.causes.onSessionEnded(event.reason)
         post {
             if (current !== attempt || current.finished) return@post
@@ -1692,6 +1700,7 @@ class WirelessController(
             is SessionEvent.VideoStarted -> {
                 current.projected = true
                 if (!current.tearingDown) {
+                    current.config.desktop?.onVideoStarted(current.config.traceHiCar)
                     current.driving.onProjectionStarted()
                     if (!current.meta514Acked) sendMeta514Ability(current, "VideoStarted补发")
                 }
@@ -2148,6 +2157,7 @@ class WirelessController(
 
     private inner class DecoderListener(private val attemptId: Int) : VideoDecoder.Listener {
         override fun onVideoSizeChanged(width: Int, height: Int) {
+            Log.i("CarO-HiCarCaps", "无线 #$attemptId 视频实际尺寸变化 ${width}x$height")
             post { if (attempt?.id == attemptId) apply(WirelessSignal.VideoSize(width, height)) }
         }
 
