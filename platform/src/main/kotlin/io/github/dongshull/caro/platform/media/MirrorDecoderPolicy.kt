@@ -27,4 +27,14 @@ internal class MirrorDecoderPolicy {
             }
         }
     }
+
+    private var lastRefreshMs: Long? = null
+
+    /** 参考链继续解码直到真正收到同步帧。恢复提示按会话层既有冷却间隔限流。 */
+    fun requestRefresh(nowMs: Long, pending: Int, oldestMs: Long): Boolean {
+        if (pending < 6 || oldestMs < 150) return false
+        if (lastRefreshMs?.let { nowMs - it < 3500 } == true) return false
+        lastRefreshMs = nowMs
+        return true
+    }
 }

@@ -35,4 +35,12 @@ class MirrorDecoderPolicyTest {
         assertEquals(candidates, policy.order(candidates, 1320, 2232))
         assertTrue(policy.order(emptyList(), 1320, 2232).isEmpty())
     }
+
+    @Test fun backlogNeedsDepthAndAgeAndDoesNotFloodPhone() {
+        assertFalse(policy.requestRefresh(1000, 5, 500))
+        assertFalse(policy.requestRefresh(1000, 67, 149))
+        assertTrue(policy.requestRefresh(1000, 6, 150))
+        assertFalse(policy.requestRefresh(4499, 67, 900))
+        assertTrue(policy.requestRefresh(4500, 67, 900))
+    }
 }

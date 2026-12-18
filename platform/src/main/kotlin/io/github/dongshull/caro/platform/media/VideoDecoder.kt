@@ -193,6 +193,9 @@ class VideoDecoder @JvmOverloads constructor(
          * 解码器不释放（画面停在最后一帧），等关键帧接上；手机丢完普通帧紧接着就发关键帧。
          */
         STREAM_GAP,
+
+        /** 镜像解码积压，主动请求同步帧；未收到前仍继续解码原参考链。 */
+        MIRROR_BACKLOG,
     }
 
     private val lock = ReentrantLock()
@@ -581,6 +584,18 @@ class VideoDecoder @JvmOverloads constructor(
         val nowMs = now()
         if (scan.isSyncPoint) {
             startChainLocked(nowMs)
+        } else if (mirrorPolicy != null && current != null && !flushing && current !== retiringCodec &&
+            cache.pendingEntries >= 3 && !cache.isReplay(cache.cursor)
+        ) {
+            val oldestMs = nowMs - cache.arrivalMs(cache.cursor)
+            if (mirrorPolicy.requestRefresh(nowMs, cache.pendingEntries, oldestMs)) {
+                Log.i(TAG, "镜像解码积压 $codecName 待送=${cache.pendingEntries} 最老=${oldestMs}ms，提示手机刷新关键帧")
+                notifyListener { onKeyFrameNeeded(ResyncReason.MIRROR_BACKLOG) }
+            }
+            if (oldestMs >= 80 && scan.disposable) {
+                stats.onDropped()
+                return false
+            }
         } else if (!cache.historyComplete && cache.pendingEntries == 0 && !flushing && length <= options.cacheMaxBytes) {
             if (tryFeedDirectLocked(data, offset, length, streamPtsUs, nowMs)) return true
         }
@@ -1533,6 +1548,7 @@ class VideoDecoder @JvmOverloads constructor(
     private fun onTick() {
         val now = now()
         val waitingForInput: Int
+        val oldestMs: Long
         lock.withLock {
             val c = codec
             if (c != null && !flushing && c !== retiringCodec) {
@@ -1556,10 +1572,14 @@ class VideoDecoder @JvmOverloads constructor(
                 }
             }
             waitingForInput = cache.pendingEntries
+            oldestMs = if (options.mirror && waitingForInput > 0) now - cache.arrivalMs(cache.cursor) else 0L
         }
         val snapshot = stats.snapshot(
             now, notifiedWidth, notifiedHeight, codecName, waitingForSync, waitingForInput, framePacing, vsyncGrid.periodNs,
         )
+        if (options.mirror && (waitingForInput > 0 || snapshot.avgDecodeLatencyMs > 100)) {
+            Log.i(TAG, "镜像延迟 $codecName 待送=$waitingForInput 队首等待=${oldestMs}ms 解码均值=${snapshot.avgDecodeLatencyMs}ms")
+        }
         lastStats = snapshot
         if (options.statsLogEvery > 0 && ++ticksSinceLog >= options.statsLogEvery) {
             ticksSinceLog = 0

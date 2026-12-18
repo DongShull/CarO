@@ -22,6 +22,22 @@ class AccessUnitScanTest {
     private val sei = nal(0x06, byteArrayOf(5, 1, 0x55, 0x80.toByte()))
 
     @Test
+    fun onlyPureNonReferenceSlicesCanBeDroppedUnderPressure() {
+        val scan = AccessUnitScan()
+        fun disposable(vararg nals: ByteArray): Boolean {
+            val bytes = accessUnit(*nals)
+            return scan.scan(bytes, 0, bytes.size).disposable
+        }
+        val nonRef = slice(0x01, 0, 0)
+        assertTrue(disposable(nonRef, slice(0x01, 12, 0)))
+        assertFalse(disposable(nonRef, slice(0x41, 12, 0)))
+        assertFalse(disposable(slice(0x65, 0, 2)))
+        assertFalse(disposable(sps, pps(0), nonRef))
+        assertFalse(disposable(sei, nonRef))
+        assertFalse(disposable(slice(0x01, 0, 2)))
+    }
+
+    @Test
     fun keyFrameWithParameterSets() {
         val au = accessUnit(sps, pps(0), sei, slice(0x65, 0, 7))
         val scan = AccessUnitScan().scan(au, 0, au.size)
