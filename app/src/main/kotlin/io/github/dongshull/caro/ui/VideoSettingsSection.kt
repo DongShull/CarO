@@ -24,6 +24,18 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
     val fpsLabel = if (fps == 0) stringResource(R.string.settings_choice_auto) else stringResource(R.string.settings_fps_fixed, fps)
 
     SettingsGroup(stringResource(R.string.settings_group_picture)) {
+        var mirror by remember { mutableStateOf(settings.mirrorDesktop) }
+        val desktops = listOf("经典", "镜像")
+        ChoiceRow(
+            title = "HiCar 桌面模式",
+            options = desktops,
+            selected = if (mirror) 1 else 0,
+            description = "下次连接生效。有线请拔线重连。手机不支持镜像时使用经典桌面。",
+        ) { index ->
+            DiagnosticDecisionLog.decision("HiCar 桌面模式点击=${desktops[index]}，下次连接生效，有线需拔线重连")
+            mirror = index == 1
+            settings.mirrorDesktop = mirror
+        }
         ClaritySettingsSection()
         UiScaleSetting(settings)
         FullScreenSetting(settings)

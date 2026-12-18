@@ -13,6 +13,17 @@ class AppSettings(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
+    var mirrorDesktop: Boolean
+        get() = prefs.getBoolean("hicar_mirror_desktop", false)
+        set(value) = prefs.edit { putBoolean("hicar_mirror_desktop", value) }
+
+    fun rememberedDesktop(mac: String): Int? =
+        prefs.getInt("hicar_desktop_$mac", 0).takeIf { it == 2 || it == 3 }
+
+    fun rememberDesktop(mac: String, current: Int) {
+        prefs.edit { putInt("hicar_desktop_$mac", current) }
+    }
+
     /** 声明给手机的帧率；0 表示按屏幕刷新率。 */
     var fps: Int
         get() = prefs.getInt(KEY_FPS, 0).coerceAtLeast(0)
