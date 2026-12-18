@@ -777,6 +777,10 @@ class ReceiverSession internal constructor(
                     out.add(SessionEvent.ControlDataHandled(o.type, o.name, o.disposition, o.rawPreview, o.replyPayload))
                 is DmsdpEvent.MediaMetadataUpdated ->
                     out.add(SessionEvent.MediaMetadataUpdated(o.title, o.artist, o.playing, o.rawStatus, o.rawPreview))
+                is DmsdpEvent.PeerDeviceInfo -> {
+                    config.desktop?.inspectDevice(o.device, config.traceHiCar)
+                    diag(SessionLayer.DMSDP, o.toString(), out)
+                }
                 is DmsdpEvent.UnhandledDeviceData ->
                     out.add(SessionEvent.DeviceData(o.module, o.type, o.data))
                 is DmsdpEvent -> diag(SessionLayer.DMSDP, o.toString(), out)
@@ -1007,6 +1011,15 @@ class ReceiverSession internal constructor(
     private fun finish(reason: EndReason, out: Out) {
         if (ended) return
         ended = true
+        // 在关闭控制连接之前送出结束通知，避免任务排在执行器停止之后。
+        val controlLayer = dmsdp
+        if (config.desktop?.mirrorActive == true && config.isDataTypePlugged(546) &&
+            controlLayer != null && dmsdpControl?.state == State.OPEN) {
+            val raw = MirrorMessage.reply(10)
+            val outputs = quietly { controlLayer.sendDeviceData(1L, 546, raw.toByteArray()) }
+            for (o in outputs) if (o is DmsdpAction.Send) write(dmsdpEndpoint(o.channel), o.bytes, out)
+            config.traceHiCar("546 结束 send=$raw 生成写入=${outputs.any { it is DmsdpAction.Send }} ack=未确认")
+        }
         val hs = hisight
         if (hs != null && !hisightEnded) {
             hisightEnded = true

@@ -105,6 +105,7 @@ class WirelessReceiverConfig(
         onlyParkAllow = onlyParkAllow,
         initialDayNightMode = initialDayNightMode,
         brandDisabled = brandDisabled,
+        desktop = desktop,
     )
 
     internal fun authConfig(pinCode: String): HiCarAuthConfig =

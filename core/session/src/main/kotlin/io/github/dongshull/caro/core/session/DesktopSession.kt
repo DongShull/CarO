@@ -14,6 +14,19 @@ class DesktopSession(
     @Volatile private var mac: String? = null
     @Volatile private var pending: Int? = null
 
+    val mirrorActive: Boolean get() = pending == 3
+    @Volatile var resolution: MirrorSize? = null
+        private set
+
+    internal fun inspectDevice(device: JsonObject, trace: (String) -> Unit) {
+        if (!mirrorActive) return
+        val fields = device["properties"] as? JsonObject
+        val size = MirrorSize.read(device, "deviceWidth", "deviceHeight")
+            ?: MirrorSize.read(fields, "deviceWidth", "deviceHeight")
+        if (size != null) resolution = size
+        trace("546 设备信息 101 手机分辨率=$size")
+    }
+
     fun onPhoneAddress(address: String) {
         mac = runCatching { BluetoothAddress.format(BluetoothAddress.parse(address)) }.getOrNull()
             ?.takeUnless { it == BluetoothAddress.UNAVAILABLE || it == "00:00:00:00:00:00" }
@@ -28,6 +41,9 @@ class DesktopSession(
         val list = DesktopNegotiation.parse(params)
         val decision = DesktopNegotiation.decide(mirror, list, remembered)
         pending = decision.current
+        resolution = MirrorSize.read(phone.data, "deviceWidth", "deviceHeight")
+            ?: MirrorSize.read(params, "deviceWidth", "deviceHeight")
+        if (mirrorActive) trace("546 握手手机分辨率=$resolution")
         decision.appendTo(info)
         trace("桌面 translated phoneList=$list 交集=${decision.intersection} current=$pending " +
             "声明=${pending != null} 原因=${decision.reason}")
