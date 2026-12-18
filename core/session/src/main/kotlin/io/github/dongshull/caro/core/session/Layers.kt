@@ -157,12 +157,12 @@ internal class ProductionLayers(
 ) : Layers {
     override fun nearby(): NearbyLayer = NearbyAdapter(
         NearbySession(config.identity.host, config.identity.nearbyKeys, config.bluetoothAddress, config.random),
+        onPhoneAddress = { config.desktop?.onPhoneAddress(it) },
     )
 
     override fun auth(): AuthLayer {
         val factory = AccessoryAuthenticatorFactory { KotlinAccessoryAuthenticator(it, config.trustStore, config.random) }
-        val info = config.authDeviceInfo()
-        val session = HiCarAuthSession(config.authConfig(), factory, config.random) { info }
+        val session = HiCarAuthSession(config.authConfig(), factory, config.random) { config.authDeviceInfo(it) }
         return object : AuthLayer {
             override fun feed(data: ByteArray, offset: Int, length: Int) = session.feed(data, offset, length)
             override fun onConnectionClosed() = session.onConnectionClosed()
@@ -242,7 +242,10 @@ internal class ProductionLayers(
 }
 
 /** 把 nearby 层的动作和事件转成 [NearbyOutput]。 */
-internal class NearbyAdapter(private val session: NearbySession) : NearbyLayer {
+internal class NearbyAdapter(
+    private val session: NearbySession,
+    private val onPhoneAddress: (String) -> Unit = {},
+) : NearbyLayer {
     override val nextTickAtMillis: Long? get() = session.nextTickAtMillis
 
     override fun start(nowMillis: Long) = convert(session.start(nowMillis))
@@ -264,7 +267,11 @@ internal class NearbyAdapter(private val session: NearbySession) : NearbyLayer {
             NearbyEvent.HandshakeTimedOut -> NearbyOutput.HandshakeTimedOut
             is NearbyEvent.SocketRequested ->
                 NearbyOutput.SocketRequest(action.businessId, action.channel, action.tag, action)
-            // 其余事件（对端蓝牙地址、自动拒绝、未处理条目、丢弃的数据）的 toString 都不含设备标识。
+            is NearbyEvent.PeerBluetoothAddress -> {
+                onPhoneAddress(action.address)
+                NearbyOutput.Note(action.toString())
+            }
+            // 其余事件（自动拒绝、未处理条目、丢弃的数据）的 toString 都不含设备标识。
             is NearbyEvent -> NearbyOutput.Note(action.toString())
         }
     }

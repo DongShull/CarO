@@ -91,6 +91,7 @@ class ReceiverConfig(
     val initialDayNightMode: String? = null,
     /** 502 熔断拔出时将 `CAR_BRAND` 声明为 `"notsupport"`，避免握手仍暴露品牌文字。 */
     val brandDisabled: Boolean = false,
+    val desktop: DesktopSession? = null,
 ) {
     /** 本机 deviceId（64 位大写十六进制）：认证里的本机身份、设备会话里的本机标识都用它。 */
     val deviceId: String = NearbySession.deviceId(identity.host, bluetoothAddress)
@@ -164,13 +165,14 @@ class ReceiverConfig(
      * 认证握手应答里回给手机的车机信息（值都是字符串）：有线连接的连接能力取值、完整车型编号、品牌，
      * 以及按 HiCar InitialConfig 规范声明的行车娱乐限制（`isOnlyParkAllow`）与初始深浅模式（`DAY_NIGHT_MODE`）。
      */
-    internal fun authDeviceInfo(): Map<String, String> = linkedMapOf(
+    internal fun authDeviceInfo(phone: io.github.dongshull.caro.core.auth.PhoneHandshake? = null): Map<String, String> = linkedMapOf(
         "CONNECT_ABILITY_KEY" to CONNECT_ABILITY_WIRED,
         "CAR_MODE_ID" to identity.host.fullModel,
         "CAR_BRAND" to if (brandDisabled) BRAND_NOT_SUPPORT else identity.host.brand,
     ).apply {
         onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
         initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
+        if (phone != null) desktop?.declare(phone, this, traceHiCar)
     }
 
     override fun toString() =
