@@ -466,10 +466,10 @@ internal object HiCarCapabilityRegistry {
             direction = "手→车",
             whatIsIt = "手机下发的小窗状态消息。",
             valueMeaning = "stateCode 和字符串化 JSON 的 stateData。",
-            translationRule = "仅解析记录，不回包。拔出后仅记录原文。",
+            translationRule = "镜像桌面回应尺寸与全屏请求，拔出后仅记录原文。",
             state = Availability.WAITING,
             missingSignal = "待手机推送 546",
-            impact = "不联动窗口尺寸、全屏或安全显示。",
+            impact = "联动镜像窗口、全屏控制和安全蒙层。",
         ),
         Entry(
             type = 555,
@@ -662,30 +662,6 @@ internal object HiCarCapabilityRegistry {
             _entries.value = map.values.toList()
         }
         Log.i(TAG, "type=$type 已写入本地传输层（手机响应另记）")
-    }
-
-    internal fun logSmallWindowState(data: ByteArray, trace: (String) -> Unit) {
-        val raw = data.toString(Charsets.UTF_8)
-        trace("RECV 546 raw=$raw")
-        if (!isPlugged(546)) {
-            trace("546 插头断开 translated=跳过解析 send=无 ack=无")
-            return
-        }
-        val translated = runCatching {
-            val message = org.json.JSONObject(raw)
-            val nested = message.opt("stateData") as? String
-            val parsed = if (nested == null) "缺失或非字符串" else runCatching {
-                org.json.JSONTokener(nested).nextValue().toString()
-            }.getOrElse { "解析失败 ${it.message}" }
-            "stateCode=${message.opt("stateCode")} stateData=$parsed"
-        }.getOrElse { "546 解析失败 ${it.message}" }
-        trace("546 translated=$translated send=无 ack=无")
-        update(
-            546, Availability.AVAILABLE, "收到小窗状态",
-            missingSignal = "已收到 546",
-            stepRaw = raw, stepTranslated = translated,
-            stepSend = "仅记录，不回包", stepAck = "无",
-        )
     }
 
     fun applyMetaDataAbilities(abilities: Map<String, Boolean>, rawPreview: String) {

@@ -48,6 +48,9 @@ import io.github.dongshull.caro.core.session.WirelessReceiverConfig
 import io.github.dongshull.caro.core.session.WirelessReceiverSession
 import io.github.dongshull.caro.core.session.WirelessRunnerBridge
 import io.github.dongshull.caro.core.session.WirelessStep
+import io.github.dongshull.caro.byd.MirrorController
+import io.github.dongshull.caro.byd.MirrorPresentation
+import io.github.dongshull.caro.core.session.MirrorSize
 import io.github.dongshull.caro.core.session.DesktopSession
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.CaroWheelKeyService
@@ -175,6 +178,13 @@ class WirelessController(
 
     /** 无线连接页看的状态。 */
     val state: StateFlow<WirelessUiState> = mutableState.asStateFlow()
+
+    private val mutableMirror = MutableStateFlow<MirrorPresentation?>(null)
+    internal val mirrorWindow = mutableMirror.asStateFlow()
+
+    internal fun mirrorAction(id: Int, resolution: MirrorSize?) = post {
+        attempt?.takeUnless { it.tearingDown }?.mirror?.userAction(id, resolution)
+    }
 
     private val mutableDecoder = MutableStateFlow<VideoDecoder?>(null)
 
@@ -1466,6 +1476,11 @@ class WirelessController(
     ) {
         val reconnectTarget: ReconnectTarget? = reconnect
         val dialTarget: ReconnectTarget? = dial
+        val mirror: MirrorController by lazy {
+            MirrorController(id, config.desktop, config.display, config.traceHiCar, mutableMirror) { raw ->
+                runner.submit { mirror.send(raw, bridge::sendDeviceData) }
+            }
+        }
         val driving = DrivingReporter()
         /** 投屏开始过。 */
         var projected = false
@@ -1700,6 +1715,7 @@ class WirelessController(
             is SessionEvent.VideoStarted -> {
                 current.projected = true
                 if (!current.tearingDown) {
+                    current.mirror.show()
                     current.config.desktop?.onVideoStarted(current.config.traceHiCar)
                     current.driving.onProjectionStarted()
                     if (!current.meta514Acked) sendMeta514Ability(current, "VideoStarted补发")
@@ -1996,7 +2012,7 @@ class WirelessController(
             }
             is SessionEvent.DeviceData -> {
                 if (event.module == 1L && event.type == 546) {
-                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.logSmallWindowState(event.data, current.config.traceHiCar)
+                    if (!current.tearingDown) current.mirror.receive(event.data)
                 } else if (event.module == 1L && event.type == 506) {
                     if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(506)) {
                         current.driving.ack(event.data)
@@ -2043,6 +2059,7 @@ class WirelessController(
             post {
                 if (attempt !== current || current.tearingDown || current.finished) return@post
                 when (type) {
+                    546 -> if (plugged) current.mirror.show() else mutableMirror.value = null
                     501 -> if (plugged) {
                         setNightMode(io.github.dongshull.caro.ui.Palette.dark, force = true)
                     } else {
@@ -2284,6 +2301,7 @@ class WirelessController(
     /** 按顺序收尾，见类注释。可重复调用。 */
     private fun teardown(current: Attempt) {
         if (current.tearingDown) return
+        mutableMirror.value = null
         current.tearingDown = true
         current.plugListener?.let {
             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.removePlugListener(it)

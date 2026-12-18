@@ -29,6 +29,9 @@ import io.github.dongshull.caro.core.session.SessionAction
 import io.github.dongshull.caro.core.session.SessionOutput
 import io.github.dongshull.caro.core.session.SocketRunner
 import io.github.dongshull.caro.core.session.VideoParameters
+import io.github.dongshull.caro.byd.MirrorController
+import io.github.dongshull.caro.byd.MirrorPresentation
+import io.github.dongshull.caro.core.session.MirrorSize
 import io.github.dongshull.caro.core.session.DesktopSession
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.MediaKeys
@@ -115,6 +118,13 @@ class ConnectionController(context: Context) {
 
     /** 界面看的连接状态。 */
     val state: StateFlow<ConnectionUiState> = mutableState.asStateFlow()
+
+    private val mutableMirror = MutableStateFlow<MirrorPresentation?>(null)
+    internal val mirrorWindow = mutableMirror.asStateFlow()
+
+    internal fun mirrorAction(id: Int, resolution: MirrorSize?) = post {
+        attempt?.takeUnless { it.tearingDown }?.mirror?.userAction(id, resolution)
+    }
 
     private val mutableDecoder = MutableStateFlow<VideoDecoder?>(null)
 
@@ -529,6 +539,11 @@ class ConnectionController(context: Context) {
         val config: ReceiverConfig,
         val permissionGraceMs: Long,
     ) {
+        val mirror: MirrorController by lazy {
+            MirrorController(id, config.desktop, config.display, config.traceHiCar, mutableMirror) { raw ->
+                post { mirror.send(raw, session::sendDeviceData) }
+            }
+        }
         val driving = DrivingReporter()
         val sink = ForwardingSink()
 
@@ -808,6 +823,7 @@ class ConnectionController(context: Context) {
             is SessionEvent.ControlListening -> startWired(current, event.port)
             is SessionEvent.VideoStarted -> {
                 if (!current.tearingDown) {
+                    current.mirror.show()
                     current.config.desktop?.onVideoStarted(current.config.traceHiCar)
                     current.driving.onProjectionStarted()
                     if (!current.meta514Acked) sendMeta514Ability(current, "VideoStarted补发")
@@ -1090,7 +1106,7 @@ class ConnectionController(context: Context) {
             }
             is SessionEvent.DeviceData -> {
                 if (event.module == 1L && event.type == 546) {
-                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.logSmallWindowState(event.data, current.config.traceHiCar)
+                    if (!current.tearingDown) current.mirror.receive(event.data)
                 } else if (event.module == 1L && event.type == 506) {
                     if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(506)) {
                         current.driving.ack(event.data)
@@ -1139,6 +1155,7 @@ class ConnectionController(context: Context) {
             post {
                 if (attempt !== current || current.tearingDown || current.finished) return@post
                 when (type) {
+                    546 -> if (plugged) current.mirror.show() else mutableMirror.value = null
                     501 -> if (plugged) {
                         setNightMode(io.github.dongshull.caro.ui.Palette.dark, force = true)
                     } else {
@@ -1365,6 +1382,7 @@ class ConnectionController(context: Context) {
     /** 按顺序收尾，见类注释。可重复调用。 */
     private fun teardown(current: Attempt) {
         if (current.tearingDown) return
+        mutableMirror.value = null
         val usbRunnerToClose = synchronized(current.usbRunnerLock) {
             current.tearingDown = true
             current.plugListener?.let {
