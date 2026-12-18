@@ -73,6 +73,7 @@ import io.github.dongshull.caro.ui.currentHomeWarnings
 import io.github.dongshull.caro.ui.HomeScreen
 import io.github.dongshull.caro.ui.CaroTheme
 import io.github.dongshull.caro.ui.Palette
+import io.github.dongshull.caro.ui.MirrorPanel
 import io.github.dongshull.caro.ui.ProjectionScreen
 import io.github.dongshull.caro.ui.ReconnectReminderDialog
 import io.github.dongshull.caro.ui.SettingsScreen
@@ -870,8 +871,11 @@ private fun AppRoot(
         )
     }
 
-    when (screen) {
-        Screen.HOME -> HomeScreen(
+    val mirror by (if (projectionWireless) wireless.mirrorWindow else controller.mirrorWindow).collectAsState()
+    val floating = screen == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
+        mirror?.fullscreen == false
+    if (screen == Screen.HOME || floating) {
+        HomeScreen(
             wired = state,
             wireless = wState,
             identity = identity,
@@ -890,6 +894,9 @@ private fun AppRoot(
             extensionActions = extensionActions,
             markModifier = homeMarkModifier,
         )
+    }
+    when (screen) {
+        Screen.HOME -> Unit
         Screen.SETTINGS -> {
             val configuration = androidx.compose.ui.platform.LocalConfiguration.current
             val screenSpec = remember(configuration, settings.fullScreen) {
@@ -927,21 +934,25 @@ private fun AppRoot(
         } else if (projectionWireless) {
             val wDecoder by wireless.decoder.collectAsState()
             val wTouchResets by wireless.touchResets.collectAsState()
-            ProjectionScreen(
-                state = wState.projection.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
-                decoder = wDecoder,
-                touchResets = wTouchResets,
-                onInput = { wireless.sendInput(it.toHiSightInput()) },
-            )
+            MirrorPanel(mirror, wireless::mirrorAction) {
+                ProjectionScreen(
+                    state = wState.projection.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
+                    decoder = wDecoder,
+                    touchResets = wTouchResets,
+                    onInput = { wireless.sendInput(it.toHiSightInput()) },
+                )
+            }
         } else {
             val decoder by controller.decoder.collectAsState()
             val touchResets by controller.touchResets.collectAsState()
-            ProjectionScreen(
-                state = state.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
-                decoder = decoder,
-                touchResets = touchResets,
-                onInput = { controller.sendInput(it.toHiSightInput()) },
-            )
+            MirrorPanel(mirror, controller::mirrorAction) {
+                ProjectionScreen(
+                    state = state.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
+                    decoder = decoder,
+                    touchResets = touchResets,
+                    onInput = { controller.sendInput(it.toHiSightInput()) },
+                )
+            }
         }
     }
     if (!launching && showFirstLaunchAuthGuide && screen == Screen.HOME && !anyProjecting) {
