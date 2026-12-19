@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 244 280" role="img" aria-label="CarO 品牌符号">
+  <g transform="translate(-115 -116)">
+    <path d="M334 167 A116 116 0 1 0 334 345" fill="none" stroke="#4D6BFE" stroke-width="36" stroke-linecap="round"/>
+    <path d="M299 208 A64 64 0 1 0 299 304" fill="none" stroke="#2E54D4" stroke-opacity="0.88" stroke-width="26" stroke-linecap="round"/>
+    <circle cx="256" cy="256" r="22" fill="#4D6BFE"/>
+  </g>
+</svg>
