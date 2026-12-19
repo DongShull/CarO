@@ -4,40 +4,96 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="CarO 是面向安卓车机与大屏设备的开源投屏接收端，内置华为 HiCar，可按需扩展 CarPlay，无需 Root、无需账号，投屏链路完全本地运行。">
-  <meta name="theme-color" content="#0b1020">
+  <meta name="theme-color" content="#08090c">
   <meta property="og:title" content="CarO · 开源安卓车机投屏接收端">
-  <meta property="og:description" content="让安卓车机与大屏设备也能拥有流畅、克制的手机互联体验。内置 HiCar，可按需扩展 CarPlay。">
+  <meta property="og:description" content="让每一台安卓车机，都有完整的手机互联。内置 HiCar，可按需扩展 CarPlay。">
   <meta property="og:type" content="website">
+  <meta property="og:url" content="https://dongshull.github.io/CarO/">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:image" content="https://dongshull.github.io/CarO/assets/og-cover.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="CarO · 让每一台安卓车机，都有完整的手机互联">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://dongshull.github.io/CarO/">
   <title>CarO · 开源安卓车机投屏接收端</title>
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
+  <script>
+    (function () {
+      var root = document.documentElement;
+      root.classList.add("js");
+      try {
+        var t = localStorage.getItem("caro-theme");
+        if (t !== "light" && t !== "dark") {
+          t = window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        }
+        root.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
 
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 21h14"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.6 6.6 0 0 0 9.8 9.8Z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5 10 17.5 19 7"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20h6M12 16.5V20"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12h2.5l2.5-6 3.5 12 3-9 2 3H21"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/></symbol>
+    <symbol id="i-car" viewBox="0 0 24 24"><path d="M4 16v-3l2-5.5h12l2 5.5v3M4 16h16M6 16v2.5M18 16v2.5M7.5 13h1M15.5 13h1"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9l3 3-3 3M13 15h4"/></symbol>
+    <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 21h8M9 3l3 3 3-3"/></symbol>
+    <symbol id="i-wheel" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.6"/><path d="M12 14.6V21M9.6 10.4 3.3 9.2M14.4 10.4l6.3-1.2"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.6"/><path d="M11 18h2"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.6 12.6a9.5 9.5 0 0 1 12.8 0M8.7 16.1a5 5 0 0 1 6.6 0M12 19.6h.01"/></symbol>
+    <symbol id="i-hotspot" viewBox="0 0 24 24"><path d="M8.5 12.5a5 5 0 0 1 7 0M5.5 9.5a9.5 9.5 0 0 1 13 0M2.5 6.5a14 14 0 0 1 19 0M12 13v8"/></symbol>
+    <symbol id="i-usb" viewBox="0 0 24 24"><path d="M12 2.5v6M12 8.5a4 4 0 0 0-4 4v3h8v-3a4 4 0 0 0-4-4zM10 15.5v6M14 15.5v6M10 12h4"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 7 3 12l5 5M16 7l5 5-5 5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a1 1 0 0 1 1-1h9"/></symbol>
+    <symbol id="i-github" viewBox="0 0 24 24"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3 3 7.5 12 12l9-4.5zM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></symbol>
+  </svg>
+
   <header class="site-header" id="siteHeader">
     <div class="container nav-wrap">
       <a class="brand" href="#top" aria-label="CarO 首页">
-        <img src="./assets/logo.svg" width="36" height="36" alt="">
+        <img src="./assets/logo.svg" width="30" height="30" alt="">
         <span class="brand-text">CarO</span>
       </a>
 
       <nav class="site-nav" id="siteNav" aria-label="主导航">
+        <span class="nav-indicator" aria-hidden="true"></span>
+        <a href="#connect">连接</a>
         <a href="#features">特性</a>
         <a href="#protocols">协议</a>
         <a href="#compatibility">兼容</a>
         <a href="#download">下载</a>
         <a href="#faq">常见问题</a>
-        <a class="nav-github" href="https://github.com/DongShull/CarO" target="_blank" rel="noopener">GitHub ↗</a>
+        <a class="nav-github" href="https://github.com/DongShull/CarO" target="_blank" rel="noopener">
+          <svg class="icon icon-fill" aria-hidden="true"><use href="#i-github"/></svg><span>GitHub</span>
+        </a>
       </nav>
 
       <div class="nav-actions">
-        <button class="icon-btn" id="themeToggle" type="button" aria-label="切换浅色 / 深色主题" title="切换主题">
-          <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41"/></svg>
-          <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.6 6.6 0 0 0 9.8 9.8Z"/></svg>
+        <button class="icon-btn" id="themeToggle" type="button" aria-label="切换主题" title="切换主题">
+          <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sun"/></svg>
+          <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-moon"/></svg>
         </button>
         <button class="icon-btn menu-btn" id="menuToggle" type="button" aria-label="打开导航菜单" aria-expanded="false" aria-controls="siteNav">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          <svg class="icon icon-menu" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-menu"/></svg>
+          <svg class="icon icon-close" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close"/></svg>
         </button>
       </div>
     </div>
@@ -45,114 +101,206 @@
 
   <main id="main">
     <section class="hero" id="top">
-      <div class="hero-bg" aria-hidden="true"></div>
+      <div class="hero-bg" aria-hidden="true">
+        <div class="hero-grid-lines"></div>
+        <div class="hero-spot"></div>
+      </div>
+
       <div class="container hero-grid">
-        <div class="hero-copy reveal">
-          <p class="eyebrow"><span class="pulse-dot"></span>开源 · 无需 Root · 本地运行</p>
-          <h1>让安卓车机，<br><span class="gradient-text">也能拥有完整的手机互联体验。</span></h1>
-          <p class="lead">
-            CarO 是一款面向安卓车机与大屏设备的开源投屏接收端。内置纯净华为 HiCar，
-            支持有线与无线连接，可按需编入 CarPlay 扩展；界面克制、连接稳健，日常使用不需要账号。
+        <div class="hero-copy">
+          <p class="eyebrow reveal"><span class="pulse-dot"></span>开源 · GPL-3.0 · 投屏链路本地运行</p>
+          <h1 class="reveal" data-delay="1">让每一台安卓车机，<br><span class="no-break">都有<span class="accent-text">完整的手机互联</span>。</span></h1>
+          <p class="lead reveal" data-delay="2">
+            CarO 是面向安卓车机与大屏设备的开源投屏接收端。内置纯净华为 HiCar，支持有线与无线连接，
+            可按需编入 CarPlay 扩展；无需 Root、无需账号，界面克制，连接稳健。
           </p>
-          <div class="hero-actions">
+          <div class="hero-actions reveal" data-delay="3">
             <a class="btn btn-primary" href="#download">
               下载 CarO
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 21h14"/></svg>
+              <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
             </a>
             <a class="btn btn-ghost" href="https://github.com/DongShull/CarO" target="_blank" rel="noopener">
+              <svg class="icon icon-fill" aria-hidden="true"><use href="#i-github"/></svg>
               查看源码
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
             </a>
           </div>
-          <ul class="hero-points" aria-label="核心特点">
-            <li>Android 6.0+</li>
-            <li>HiCar + 可扩展 CarPlay</li>
-            <li>GPL-3.0 开源</li>
+          <ul class="hero-points reveal" data-delay="4" aria-label="核心特点">
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Android 6.0+</li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>HiCar + 可扩展 CarPlay</li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>无需 Root · 无需账号</li>
           </ul>
         </div>
 
-        <div class="hero-visual reveal" aria-label="CarO 车机界面示意">
-          <div class="device-glow" aria-hidden="true"></div>
-          <div class="device-frame">
-            <div class="device-topbar">
-              <div class="device-brand">
-                <img src="./assets/logo.svg" width="24" height="24" alt="">
-                <span>CarO</span>
-                <span class="status-pill">待连接</span>
-              </div>
-              <div class="device-top-actions">
-                <span class="device-dot"></span>
-                <span class="device-dot dim"></span>
-              </div>
-            </div>
-
-            <div class="device-body">
-              <div class="phone-card">
-                <span class="mini-tag">连接手机</span>
-                <div class="phone-orbit" aria-hidden="true">
-                  <span class="orbit-ring"></span>
-                  <span class="orbit-ring inner"></span>
-                  <span class="orbit-dot"></span>
+        <div class="hero-visual reveal" data-delay="2" id="heroVisual">
+          <div class="device" id="heroDevice" data-state="idle" role="img" aria-label="CarO 车机界面示意：等待连接后显示 HiCar 投屏画面">
+            <div class="device-screen">
+              <div class="app-topbar">
+                <div class="app-brand">
+                  <img src="./assets/logo.svg" width="22" height="22" alt="">
+                  <span>CarO</span>
+                  <span class="status-pill" data-state-text>待连接</span>
                 </div>
-                <h3>准备连接</h3>
-                <p>点击开始无线连接，或直接接入数据线投屏</p>
-                <div class="mock-btn">开始连接</div>
-                <div class="mode-row">
-                  <span class="mode-chip active">5 GHz 直连</span>
-                  <span class="mode-chip">车机开热点</span>
-                  <span class="mode-chip">车机自带热点</span>
-                </div>
+                <div class="app-theme-switch" aria-hidden="true"><span>自动</span><span><svg class="icon" viewBox="0 0 24 24"><use href="#i-sun"/></svg></span><span><svg class="icon" viewBox="0 0 24 24"><use href="#i-moon"/></svg></span></div>
               </div>
 
-              <div class="dock">
-                <div class="dock-list">
-                  <div class="dock-item">
-                    <span class="dock-icon">◈</span>
-                    <div><strong>画质档位</strong><small>最高 · 自动匹配</small></div>
-                    <span class="switch on"></span>
+              <div class="app-body">
+                <div class="app-main">
+                  <div class="app-card app-card-idle">
+                    <span class="mini-tag">连接手机</span>
+                    <div class="orbit" aria-hidden="true">
+                      <span class="orbit-ring"></span>
+                      <span class="orbit-ring inner"></span>
+                      <span class="orbit-core"></span>
+                    </div>
+                    <h3 data-title>准备连接</h3>
+                    <p data-hint>点击开始无线连接，或直接接入数据线投屏</p>
+                    <div class="mock-btn"><span class="spinner" aria-hidden="true"></span><span data-btn>开始连接</span></div>
+                    <div class="mode-row">
+                      <span class="mode-chip active">5 GHz 直连</span>
+                      <span class="mode-chip">车机开热点</span>
+                      <span class="mode-chip">车机自带热点</span>
+                    </div>
                   </div>
-                  <div class="dock-item">
-                    <span class="dock-icon">♪</span>
-                    <div><strong>车机声音</strong><small>车机扬声器播放</small></div>
-                    <span class="switch on"></span>
-                  </div>
-                  <div class="dock-item">
-                    <span class="dock-icon">↻</span>
-                    <div><strong>自动回连</strong><small>上车自动连</small></div>
-                    <span class="switch on"></span>
-                  </div>
-                  <div class="dock-item">
-                    <span class="dock-icon">⏻</span>
-                    <div><strong>开机自启</strong><small>点火后自动打开</small></div>
-                    <span class="switch"></span>
+
+                  <div class="app-card app-card-live" aria-hidden="true">
+                    <svg class="live-map" viewBox="0 0 400 230" preserveAspectRatio="xMidYMid slice">
+                      <defs>
+                        <linearGradient id="route" x1="0" y1="1" x2="1" y2="0">
+                          <stop offset="0" stop-color="#5b78ff"/><stop offset="1" stop-color="#8fa6ff"/>
+                        </linearGradient>
+                      </defs>
+                      <g class="roads" fill="none" stroke="currentColor" stroke-width="1">
+                        <path d="M-10 60 H410M-10 150 H410M70 -10 V240M180 -10 V240M310 -10 V240"/>
+                        <path d="M-10 105 L410 205M230 -10 L410 110" stroke-width=".6"/>
+                      </g>
+                      <path class="route-glow" d="M-10 190 C60 170 90 120 150 112 S250 150 300 96 S370 40 410 30" fill="none" stroke="#5b78ff" stroke-width="14" stroke-linecap="round"/>
+                      <path class="route" d="M-10 190 C60 170 90 120 150 112 S250 150 300 96 S370 40 410 30" fill="none" stroke="url(#route)" stroke-width="4" stroke-linecap="round" pathLength="1"/>
+                      <g transform="translate(300 96)"><g class="pin">
+                        <circle r="12" fill="#5b78ff" opacity=".25"/><circle r="6" fill="#fff" stroke="#4d6bfe" stroke-width="3"/></g></g>
+                    </svg>
+                    <div class="live-nav">
+                      <svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg>
+                      <div><strong>导航</strong><span>沿当前道路行驶</span></div>
+                    </div>
+                    <div class="live-media">
+                      <span class="media-art"></span>
+                      <div class="media-meta"><strong>正在播放</strong><span>车机扬声器</span></div>
+                      <span class="media-eq" aria-hidden="true"><i></i><i></i><i></i></span>
+                    </div>
                   </div>
                 </div>
-                <div class="host-card">
-                  <div class="host-head"><span>宿主机信息</span><span class="eye">◉</span></div>
-                  <div class="host-lines">
-                    <span>5 GHz / 频率</span><b>支持 5 GHz</b>
-                    <span>系统版本</span><b>Android 10</b>
-                    <span>连接方式</span><b>USB / Wi-Fi</b>
+
+                <div class="app-side">
+                  <div class="quick-grid">
+                    <div class="quick"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><div><strong>全屏显示</strong><span>已开启</span></div><i class="dot on"></i></div>
+                    <div class="quick"><svg class="icon" aria-hidden="true"><use href="#i-wave"/></svg><div><strong>车机声音</strong><span>已开启</span></div><i class="dot on"></i></div>
+                    <div class="quick"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><div><strong>界面缩放</strong><span>当前 100%</span></div><i class="dot"></i></div>
+                    <div class="quick"><svg class="icon" aria-hidden="true"><use href="#i-wheel"/></svg><div><strong>开机自启</strong><span>已关闭</span></div><i class="dot"></i></div>
+                  </div>
+                  <div class="host-card">
+                    <div class="host-head"><span>宿主机信息</span><i class="refresh" aria-hidden="true"></i><span class="mono">5 秒刷新</span></div>
+                    <dl class="host-lines">
+                      <div><dt>系统</dt><dd class="mono">Android 10</dd></div>
+                      <div><dt>屏幕 · 60 Hz</dt><dd class="mono">1920×720</dd></div>
+                      <div><dt>5 GHz</dt><dd>支持</dd></div>
+                      <div><dt>连接方式</dt><dd>USB / Wi-Fi</dd></div>
+                    </dl>
                   </div>
                 </div>
               </div>
             </div>
+            <div class="device-glare" aria-hidden="true"></div>
           </div>
           <p class="visual-caption">界面示意 · 实际以安装版本为准</p>
         </div>
       </div>
-    </section>
 
-    <section class="stats-strip" aria-label="项目数据">
-      <div class="container stats-grid">
-        <div class="stat reveal"><strong>2</strong><span>内置 HiCar · 可扩展 CarPlay</span></div>
-        <div class="stat reveal"><strong>3</strong><span>无线方式自动回退</span></div>
-        <div class="stat reveal"><strong>6.0+</strong><span>Android 最低版本</span></div>
-        <div class="stat reveal"><strong>0</strong><span>账号与 Root 依赖</span></div>
+      <div class="container spec-strip" aria-label="项目概览">
+        <div class="spec reveal"><span class="spec-value mono">6.0+</span><span class="spec-label">Android 最低版本（有线）</span></div>
+        <div class="spec reveal" data-delay="1"><span class="spec-value mono">3</span><span class="spec-label">种无线方式，自动回退</span></div>
+        <div class="spec reveal" data-delay="2"><span class="spec-value mono">0</span><span class="spec-label">账号 · Root · 厂商云依赖</span></div>
+        <div class="spec reveal" data-delay="3"><span class="spec-value mono">GPL-3.0</span><span class="spec-label">开源许可</span></div>
       </div>
     </section>
 
-    <section class="section" id="features">
+    <section class="section" id="connect">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow">连接方式</p>
+          <h2>有线无线，都有退路</h2>
+          <p>默认 5 GHz 直连并保留车机原有 Wi-Fi；连不上就逐级回退，插上数据线则优先有线。</p>
+        </div>
+
+        <div class="connect-panel reveal">
+          <div class="connect-tabs" role="tablist" aria-label="连接方式">
+            <button class="connect-tab" role="tab" id="tab-direct" aria-selected="true" aria-controls="connectStage" data-mode="direct">5 GHz 直连<em>默认</em></button>
+            <button class="connect-tab" role="tab" id="tab-unit" aria-selected="false" aria-controls="connectStage" data-mode="unit" tabindex="-1">车机开热点</button>
+            <button class="connect-tab" role="tab" id="tab-own" aria-selected="false" aria-controls="connectStage" data-mode="own" tabindex="-1">车机自带热点</button>
+            <button class="connect-tab" role="tab" id="tab-usb" aria-selected="false" aria-controls="connectStage" data-mode="usb" tabindex="-1">USB 有线</button>
+            <span class="connect-indicator" aria-hidden="true"></span>
+          </div>
+
+          <div class="connect-grid">
+            <div class="connect-stage" id="connectStage" data-mode="direct" role="tabpanel" aria-label="连接示意图">
+              <div class="stage-node node-phone" aria-hidden="true">
+                <span class="node-icon"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg></span>
+                <span class="node-name">手机</span>
+                <svg class="node-waves" viewBox="0 0 40 40" aria-hidden="true"><path d="M8 27a12 12 0 0 1 0-14M2 32a20 20 0 0 1 0-24"/></svg>
+              </div>
+              <div class="stage-node node-unit" aria-hidden="true">
+                <span class="node-icon"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg></span>
+                <span class="node-name">车机 · CarO</span>
+                <svg class="node-waves" viewBox="0 0 40 40" aria-hidden="true"><path d="M32 27a12 12 0 0 0 0-14M38 32a20 20 0 0 0 0-24"/></svg>
+              </div>
+              <div class="stage-node node-hotspot" aria-hidden="true">
+                <span class="node-icon"><svg class="icon" aria-hidden="true"><use href="#i-hotspot"/></svg></span>
+                <span class="node-name">车机热点</span>
+              </div>
+              <svg class="stage-links" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <path class="link link-direct" d="M14 50 H86" pathLength="1"/>
+                <path class="link link-unit" d="M14 50 H86" pathLength="1"/>
+                <path class="link link-own" d="M14 50 L50 16 M86 50 L50 16" pathLength="1"/>
+                <path class="link link-usb" d="M14 50 H86"/>
+              </svg>
+              <span class="stage-chip chip-direct" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-wifi"/></svg>5 GHz 直连</span>
+              <span class="stage-chip chip-unit" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-hotspot"/></svg>车机建立热点</span>
+              <span class="stage-chip chip-own" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-wifi"/></svg>系统热点 · 5 GHz</span>
+              <span class="stage-chip chip-usb" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-usb"/></svg>数据线 · 插线优先</span>
+            </div>
+
+            <div class="connect-copy">
+              <div class="connect-desc" data-mode-desc="direct">
+                <h3>5 GHz 直连<span class="badge">默认</span></h3>
+                <p>保留车机原有 Wi-Fi，手机与车机点对点直连，日常上车无需任何手动配置。</p>
+              </div>
+              <div class="connect-desc" data-mode-desc="unit">
+                <h3>车机开热点</h3>
+                <p>直连失败时自动回退：由车机建立热点与手机通信，免手动配置，但会断开车机原有 Wi-Fi。可自动开关热点并在投屏时暂停扫描（需本机网络 ADB）。</p>
+              </div>
+              <div class="connect-desc" data-mode-desc="own">
+                <h3>车机自带热点</h3>
+                <p>连接更稳定，可减少后台扫网与频段干扰。需先在车机系统中配置好热点名称、密码与频段。</p>
+              </div>
+              <div class="connect-desc" data-mode-desc="usb">
+                <h3>USB 有线</h3>
+                <p>打开应用并接上数据线即可投屏。未处于无线连接时插线优先；无线已连接时不会误切换。</p>
+              </div>
+
+              <div class="fallback" aria-label="无线回退顺序">
+                <span class="fallback-label mono">无线回退顺序</span>
+                <ol>
+                  <li data-step="direct">5 GHz 直连</li>
+                  <li data-step="unit">车机开热点</li>
+                  <li data-step="own">车机自带热点</li>
+                </ol>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tinted" id="features">
       <div class="container">
         <div class="section-head reveal">
           <p class="eyebrow">为什么选择 CarO</p>
@@ -160,52 +308,121 @@
           <p>从座舱界面、无线回退到音视频缓冲与诊断日志，每个细节都围绕真实车机环境打磨。</p>
         </div>
 
-        <div class="feature-grid">
-          <article class="feature-card reveal">
-            <div class="feature-icon blue">◈</div>
-            <h3>极简座舱界面</h3>
-            <p>深色石墨与浅色纯白双主题，随系统昼夜模式自动切换。横屏采用主卡、快捷控制坞与宿主机信息卡分栏布局，竖屏自动转为单列滚动。</p>
+        <div class="bento">
+          <article class="bento-card span-6 tall reveal">
+            <div class="bento-visual theme-demo" aria-hidden="true">
+              <div class="mini-ui mini-ui-dark">
+                <span class="mini-bar"><i></i><i></i><b>CarO</b></span>
+                <span class="mini-main"></span>
+                <span class="mini-side"><i></i><i></i><i></i></span>
+              </div>
+              <div class="mini-ui mini-ui-light">
+                <span class="mini-bar"><i></i><i></i><b>CarO</b></span>
+                <span class="mini-main"></span>
+                <span class="mini-side"><i></i><i></i><i></i></span>
+              </div>
+            </div>
+            <div class="bento-text">
+              <span class="bento-icon"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg></span>
+              <h3>极简座舱界面</h3>
+              <p>深色石墨与浅色纯白双主题，随系统昼夜模式自动切换。横屏采用主卡、快捷控制坞与宿主机信息卡分栏布局，竖屏自动转为单列滚动。</p>
+            </div>
           </article>
-          <article class="feature-card reveal">
-            <div class="feature-icon cyan">⌁</div>
-            <h3>有线 / 无线都稳</h3>
-            <p>无线默认 5 GHz 直连，失败自动回退车机开热点，再回退车机自带热点；插线优先接入，无线已连接时不会误切换。</p>
+
+          <article class="bento-card span-6 tall reveal" data-delay="1">
+            <div class="bento-visual lanes-demo" aria-hidden="true">
+              <div class="lane"><span class="lane-name mono">控制 / 音频</span><span class="lane-track"><b><i></i><i></i><i></i></b></span></div>
+              <div class="lane"><span class="lane-name mono">视频</span><span class="lane-track video"><b><i></i><i></i></b></span></div>
+              <div class="lane"><span class="lane-name mono">抖动缓冲</span><span class="lane-buffer"><i></i><i></i><i></i><i></i></span></div>
+            </div>
+            <div class="bento-text">
+              <span class="bento-icon"><svg class="icon" aria-hidden="true"><use href="#i-wave"/></svg></span>
+              <h3>低延迟音视频</h3>
+              <p>控制与音频优先的双车道调度、一帧视频抖动缓冲、多路音频分流与音频异常恢复，让导航播报和音乐播放更平顺。</p>
+            </div>
           </article>
-          <article class="feature-card reveal">
-            <div class="feature-icon violet">▶</div>
-            <h3>低延迟音视频</h3>
-            <p>控制与音频优先的双车道调度、一帧视频抖动缓冲、多路音频分流与音频异常恢复，让导航播报和音乐播放更平顺。</p>
+
+          <article class="bento-card span-4 reveal">
+            <div class="bento-visual slots-demo" aria-hidden="true">
+              <span class="slot-core">Core</span>
+              <span class="slot-line"></span>
+              <span class="slot on">HiCar</span>
+              <span class="slot">CarPlay</span>
+              <span class="slot">…</span>
+            </div>
+            <div class="bento-text">
+              <span class="bento-icon"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg></span>
+              <h3>可插拔协议扩展</h3>
+              <p>核心保持纯净 HiCar，按需编入 CarPlay 扩展。支持首页协议切换、与 HiCar 互斥防踢，以及运行时一键熔断。</p>
+            </div>
           </article>
-          <article class="feature-card reveal">
-            <div class="feature-icon green">⇄</div>
-            <h3>可插拔协议扩展</h3>
-            <p>核心保持纯净 HiCar，按需编入 CarPlay 扩展。支持首页协议切换、与 HiCar 互斥防踢，以及运行时一键熔断。</p>
+
+          <article class="bento-card span-4 reveal" data-delay="1">
+            <div class="bento-visual log-demo" aria-hidden="true">
+              <div class="log-head"><span class="log-chip on">全部</span><span class="log-chip">HiCar</span><span class="log-chip">异常</span></div>
+              <pre class="log-lines mono"><span><i>12:04:31</i> hicar  连接建立 · 5 GHz</span><span><i>12:04:32</i> audio  焦点 → 导航</span><span><i>12:04:35</i> video  帧率匹配 60 Hz</span><span class="warn"><i>12:04:41</i> net    抖动 +18 ms，已缓冲</span><span class="caret">▍</span></pre>
+            </div>
+            <div class="bento-text">
+              <span class="bento-icon"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg></span>
+              <h3>实时诊断日志</h3>
+              <p>按协议与异常筛选实时日志，自动按时间段落盘；支持脱敏 / 原始切换与一键脱敏上报，车机现场也能排查问题。</p>
+            </div>
           </article>
-          <article class="feature-card reveal">
-            <div class="feature-icon amber">✦</div>
-            <h3>比亚迪车机增强</h3>
-            <p>可选同步原车仪表歌名与歌手、投屏时屏蔽原厂来电浮窗、停用高德车机版。相关能力默认关闭，需显式授权本机网络 ADB。</p>
+
+          <article class="bento-card span-4 reveal" data-delay="2">
+            <div class="bento-visual chips-demo" aria-hidden="true">
+              <span class="pill"><svg class="icon" aria-hidden="true"><use href="#i-car"/></svg>仪表歌名同步</span>
+              <span class="pill">屏蔽来电浮窗</span>
+              <span class="pill">停用高德车机版</span>
+              <span class="pill lock"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>默认关闭</span>
+            </div>
+            <div class="bento-text">
+              <span class="bento-icon"><svg class="icon" aria-hidden="true"><use href="#i-car"/></svg></span>
+              <h3>比亚迪车机增强</h3>
+              <p>可选同步原车仪表歌名与歌手、投屏时屏蔽原厂来电浮窗、停用高德车机版。相关能力默认关闭，需显式授权本机网络 ADB。</p>
+            </div>
           </article>
-          <article class="feature-card reveal">
-            <div class="feature-icon pink">◎</div>
-            <h3>实时诊断日志</h3>
-            <p>按协议与异常筛选实时日志，自动按时间段落盘到文件管理；支持脱敏 / 原始日志切换与一键脱敏上报，车机现场也能排查问题。</p>
+
+          <article class="bento-card span-4 reveal">
+            <div class="bento-visual focus-demo" aria-hidden="true">
+              <span class="fkey">开始连接</span><span class="fkey">设置</span><span class="fkey">日志</span>
+            </div>
+            <div class="bento-text">
+              <span class="bento-icon"><svg class="icon" aria-hidden="true"><use href="#i-tv"/></svg></span>
+              <h3>大屏与遥控器兼容</h3>
+              <p>支持 TV 桌面入口与遥控器焦点高亮，首页自动落焦，日志窗口可用方向键翻阅，兼顾触屏车机与非触屏大屏。</p>
+            </div>
           </article>
-          <article class="feature-card reveal">
-            <div class="feature-icon indigo">⌂</div>
-            <h3>大屏与遥控器兼容</h3>
-            <p>支持 TV 桌面入口与遥控器焦点高亮，首页自动落焦，日志窗口可用方向键翻阅，兼顾触屏车机与非触屏大屏。</p>
+
+          <article class="bento-card span-4 reveal" data-delay="1">
+            <div class="bento-visual keys-demo" aria-hidden="true">
+              <div class="keymap"><span class="keycap">语音</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg><span class="keymap-to">语音助手</span></div>
+              <div class="keymap"><span class="keycap"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 7-5 5 5 5"/></svg></span><span class="keycap"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 7 5 5-5 5"/></svg></span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg><span class="keymap-to">上一首 / 下一首</span></div>
+              <div class="keymap"><span class="keycap">MODE</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg><span class="keymap-to">自学习映射</span></div>
+            </div>
+            <div class="bento-text">
+              <span class="bento-icon"><svg class="icon" aria-hidden="true"><use href="#i-wheel"/></svg></span>
+              <h3>自启与方向盘按键</h3>
+              <p>支持可选的开机自启、后台等待与自动回连；方向盘物理按键可学习映射，媒体键与语音键适配 HiCar 与 CarPlay。</p>
+            </div>
           </article>
-          <article class="feature-card reveal">
-            <div class="feature-icon slate">⚙</div>
-            <h3>自启与方向盘按键</h3>
-            <p>支持可选的开机自启、后台等待与自动回连；方向盘物理按键可学习映射，媒体键与语音键适配 HiCar 与 CarPlay。</p>
+
+          <article class="bento-card span-4 reveal cta-card" data-delay="2">
+            <div class="bento-visual cta-visual" aria-hidden="true">
+              <img src="./assets/logo-mark.svg" width="56" height="64" alt="">
+            </div>
+            <div class="bento-text">
+              <span class="bento-icon"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></span>
+              <h3>装到车机上试试</h3>
+              <p>从 GitHub Releases 或国内镜像获取安装包。</p>
+              <a class="text-link" href="#download">前往下载<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            </div>
           </article>
         </div>
       </div>
     </section>
 
-    <section class="section section-tinted" id="protocols">
+    <section class="section" id="protocols">
       <div class="container">
         <div class="section-head reveal">
           <p class="eyebrow">协议与架构</p>
@@ -213,88 +430,105 @@
           <p>华为 HiCar 是始终保留的核心；其他协议以独立模块接入，可随时编译切割或运行时熔断。</p>
         </div>
 
-        <div class="protocol-grid">
-          <article class="protocol-card reveal">
-            <div class="protocol-top">
-              <span class="protocol-badge">内置核心</span>
-              <img src="./assets/logo-mark.svg" width="46" height="52" alt="">
+        <div class="proto-grid">
+          <div class="proto-visual reveal" aria-hidden="true">
+            <div class="arch" id="archDiagram">
+              <div class="arch-core">
+                <img src="./assets/logo-mark.svg" width="34" height="39" alt="">
+                <strong>CarO Core</strong>
+                <span class="mono">:core:projection-api</span>
+              </div>
+              <svg class="arch-links" viewBox="0 0 52 100" preserveAspectRatio="none" aria-hidden="true">
+                <path class="arch-link" data-slot="hicar" d="M0 50 C26 50 26 16.7 52 16.7" pathLength="1"/>
+                <path class="arch-link" data-slot="carplay" d="M0 50 H52" pathLength="1"/>
+                <path class="arch-link" data-slot="more" d="M0 50 C26 50 26 83.3 52 83.3" pathLength="1"/>
+              </svg>
+              <div class="arch-slots">
+                <div class="arch-slot" data-slot="hicar"><span class="slot-state mono">内置</span><strong>华为 HiCar</strong></div>
+                <div class="arch-slot" data-slot="carplay"><span class="slot-state mono">可选</span><strong>Apple CarPlay</strong></div>
+                <div class="arch-slot dashed" data-slot="more"><span class="slot-state mono">插槽</span><strong>新协议</strong></div>
+              </div>
             </div>
-            <h3>华为 HiCar</h3>
-            <p>有线 USB 与无线连接完整支持，覆盖画面、触控、音频、麦克风、方向盘按键与 HiCar 规范数据能力。</p>
-            <ul>
-              <li>5 GHz 直连 / 车机热点自动回退</li>
-              <li>配对记忆与上车自动回连</li>
-              <li>Android 6.0+ 设备可用</li>
-            </ul>
-          </article>
+          </div>
 
-          <article class="protocol-card reveal">
-            <div class="protocol-top">
-              <span class="protocol-badge optional">可选扩展</span>
-              <span class="protocol-glyph" aria-hidden="true"></span>
-            </div>
-            <h3>Apple CarPlay</h3>
-            <p>以独立扩展模块按需编入，复用视频硬解、音频焦点、网络与输入能力；默认不参与构建，不影响纯净 HiCar。</p>
-            <ul>
-              <li>构建时通过 <code>-Pcaro.extensions=carplay</code> 启用</li>
-              <li>设置页可独立开关与一键熔断</li>
-              <li>运行凭据需自行注入，不入公开源码库</li>
-            </ul>
-          </article>
-
-          <article class="protocol-card reveal">
-            <div class="protocol-top">
-              <span class="protocol-badge future">扩展插槽</span>
-              <span class="protocol-glyph" aria-hidden="true">＋</span>
-            </div>
-            <h3>更多协议</h3>
-            <p>契约层 <code>:core:projection-api</code> 将宿主与协议解耦，新协议只需实现统一的后端与提供者接口。</p>
-            <ul>
-              <li>零 HiCar 依赖，独立日志通道</li>
-              <li>异常隔离，单个扩展失败不影响 HiCar</li>
-              <li>删除扩展目录即可彻底切割</li>
-            </ul>
-          </article>
+          <div class="proto-list">
+            <article class="proto-item reveal is-active" data-proto="hicar">
+              <span class="badge">内置核心</span>
+              <h3>
+                <button class="proto-trigger" type="button" aria-expanded="true" aria-controls="proto-hicar">华为 HiCar<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+              </h3>
+              <p>有线 USB 与无线连接完整支持，覆盖画面、触控、音频、麦克风、方向盘按键与 HiCar 规范数据能力。</p>
+              <div class="proto-more" id="proto-hicar"><ul>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>5 GHz 直连 / 车机热点自动回退</span></li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>配对记忆与上车自动回连</span></li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Android 6.0+ 设备可用</span></li>
+              </ul></div>
+            </article>
+            <article class="proto-item reveal" data-proto="carplay" data-delay="1">
+              <span class="badge optional">可选扩展</span>
+              <h3>
+                <button class="proto-trigger" type="button" aria-expanded="true" aria-controls="proto-carplay">Apple CarPlay<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+              </h3>
+              <p>以独立扩展模块按需编入，复用视频硬解、音频焦点、网络与输入能力；默认不参与构建，不影响纯净 HiCar。</p>
+              <div class="proto-more" id="proto-carplay"><ul>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>构建时通过 <code>-Pcaro.extensions=carplay</code> 启用</span></li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>设置页可独立开关与一键熔断</span></li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>运行凭据需自行注入，不入公开源码库</span></li>
+              </ul></div>
+            </article>
+            <article class="proto-item reveal" data-proto="more" data-delay="2">
+              <span class="badge future">扩展插槽</span>
+              <h3>
+                <button class="proto-trigger" type="button" aria-expanded="true" aria-controls="proto-more">更多协议<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+              </h3>
+              <p>契约层 <code>:core:projection-api</code> 将宿主与协议解耦，新协议只需实现统一的后端与提供者接口。</p>
+              <div class="proto-more" id="proto-more"><ul>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>零 HiCar 依赖，独立日志通道</span></li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>异常隔离，单个扩展失败不影响 HiCar</span></li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>删除扩展目录即可彻底切割</span></li>
+              </ul></div>
+            </article>
+          </div>
         </div>
       </div>
     </section>
 
-    <section class="section" id="compatibility">
+    <section class="section section-tinted" id="compatibility">
       <div class="container split-grid">
-        <div class="reveal">
+        <div class="split-copy reveal">
           <p class="eyebrow">运行环境</p>
           <h2>看看你的车机是否适合</h2>
           <p class="section-lead">CarO 安装在车机或安卓大屏端，而不是手机端。日常使用不需要 Root 与系统签名。</p>
           <ul class="check-list">
-            <li><strong>Android 6.0 及以上</strong><span>有线模式支持；无线模式建议 Android 8.0 及以上。</span></li>
-            <li><strong>允许安装第三方 APK</strong><span>首次使用请按引导授予蓝牙、附近设备 / 位置等权限。</span></li>
-            <li><strong>无需厂商云服务</strong><span>投屏链路本地运行；仅更新检查与可选诊断上报访问公开网络。</span></li>
-            <li><strong>可选本机网络 ADB</strong><span>仅比亚迪增强、自动热点等高级功能需要，默认关闭并由你显式授权。</span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><div><strong>Android 6.0 及以上</strong><span>有线模式支持；无线模式建议 Android 8.0 及以上。</span></div></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><div><strong>允许安装第三方 APK</strong><span>首次使用请按引导授予蓝牙、附近设备 / 位置等权限。</span></div></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><div><strong>无需厂商云服务</strong><span>投屏链路本地运行；仅更新检查与可选诊断上报访问公开网络。</span></div></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><div><strong>可选本机网络 ADB</strong><span>仅比亚迪增强、自动热点等高级功能需要，默认关闭并由你显式授权。</span></div></li>
           </ul>
         </div>
 
-        <div class="steps-card reveal">
+        <div class="steps-card reveal" data-delay="1">
           <h3>三步开始使用</h3>
           <ol class="steps">
             <li>
-              <span class="step-num">01</span>
+              <span class="step-num mono">01</span>
               <div><strong>下载并安装</strong><p>从 GitHub Releases 或国内镜像获取 APK，安装到车机或大屏设备。</p></div>
             </li>
             <li>
-              <span class="step-num">02</span>
+              <span class="step-num mono">02</span>
               <div><strong>连接手机</strong><p>无线：点击「开始连接」按提示扫码 / 配对；有线：插上数据线即可，未连接时插线优先。</p></div>
             </li>
             <li>
-              <span class="step-num">03</span>
+              <span class="step-num mono">03</span>
               <div><strong>按需调整</strong><p>在「设置 → 画面与声音 / 连接 / 车机联动」调整清晰度、声音与自启，所有设置下次连接生效。</p></div>
             </li>
           </ol>
-          <a class="text-link" href="https://github.com/DongShull/CarO#基本使用" target="_blank" rel="noopener">查看完整使用说明 <span>↗</span></a>
+          <a class="text-link" href="https://github.com/DongShull/CarO#基本使用" target="_blank" rel="noopener">查看完整使用说明<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
         </div>
       </div>
     </section>
 
-    <section class="section section-tinted" id="download">
+    <section class="section" id="download">
       <div class="container">
         <div class="section-head reveal">
           <p class="eyebrow">获取 CarO</p>
@@ -304,93 +538,117 @@
 
         <div class="download-grid">
           <article class="download-card primary reveal">
-            <div class="download-head">
-              <img src="./assets/logo.svg" width="48" height="48" alt="">
-              <div>
-                <span class="download-kicker">主要渠道</span>
-                <h3>GitHub Releases</h3>
+            <div class="download-main">
+              <div class="download-head">
+                <img src="./assets/logo.svg" width="52" height="52" alt="">
+                <div>
+                  <span class="kicker mono">主要渠道</span>
+                  <h3>GitHub Releases</h3>
+                </div>
+              </div>
+              <p>查看版本说明与更新日志，下载最新 APK 安装到车机或安卓大屏设备。</p>
+              <ul class="download-facts">
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>正式版与测试预发布版</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>APK 直接安装，无需 Root 与系统签名</li>
+                <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>有线模式支持 Android 6.0 及以上</li>
+              </ul>
+              <a class="btn btn-primary" href="https://github.com/DongShull/CarO/releases/latest" target="_blank" rel="noopener">
+                前往下载
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg>
+              </a>
+              <span class="download-note">如曾安装上游或其它签名版本，首次切换请先卸载旧版。</span>
+            </div>
+            <div class="release-files">
+              <span class="release-kicker mono">每个版本附带</span>
+              <div class="file">
+                <span class="file-icon apk"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></span>
+                <div><strong>CarO-x.y.z.apk</strong><span>Android 安装包</span></div>
+                <span class="file-tag mono">APK</span>
+              </div>
+              <div class="file">
+                <span class="file-icon"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></span>
+                <div><strong>checksums.txt</strong><span>SHA-256 校验值</span></div>
+                <span class="file-tag mono">TXT</span>
               </div>
             </div>
-            <p>查看版本说明、更新日志与校验文件，下载最新 APK。</p>
-            <a class="btn btn-primary btn-full" href="https://github.com/DongShull/CarO/releases/latest" target="_blank" rel="noopener">
-              前往下载
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
-            </a>
-            <span class="download-note">如曾安装上游或其它签名版本，首次切换请先卸载旧版。</span>
           </article>
 
-          <article class="download-card reveal">
+          <article class="download-card reveal" data-delay="1">
             <div class="download-head">
-              <div class="mirror-icon" aria-hidden="true">CN</div>
+              <span class="head-icon green"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg></span>
               <div>
-                <span class="download-kicker">国内镜像</span>
+                <span class="kicker mono">国内镜像</span>
                 <h3>Gitee 发布仓库</h3>
               </div>
             </div>
             <p>仅同步安装包、校验文件与版本清单，便于国内网络下载。</p>
             <a class="btn btn-ghost btn-full" href="https://gitee.com/DongShul/openhc-releases" target="_blank" rel="noopener">
               打开镜像仓库
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg>
             </a>
-            <span class="download-note">镜像由 CI 自动同步；版本与 GitHub 发布保持同步。</span>
           </article>
 
-          <article class="download-card reveal">
+          <article class="download-card reveal" data-delay="2">
             <div class="download-head">
-              <div class="mirror-icon code" aria-hidden="true">&lt;/&gt;</div>
+              <span class="head-icon violet"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></span>
               <div>
-                <span class="download-kicker">开发者</span>
+                <span class="kicker mono">开发者</span>
                 <h3>从源码构建</h3>
               </div>
             </div>
             <p>需要 JDK 17 与 Android SDK 36，支持按需编入 CarPlay 扩展。</p>
-            <div class="code-block"><span>$</span> ./gradlew check assembleDebug</div>
-            <a class="text-link" href="https://github.com/DongShull/CarO#从源码构建" target="_blank" rel="noopener">查看构建说明 <span>↗</span></a>
+            <div class="code-block">
+              <code><span>$</span> ./gradlew check assembleDebug</code>
+              <button class="copy-btn" type="button" data-copy="./gradlew check assembleDebug" aria-label="复制命令"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>复制</span></button>
+            </div>
+            <a class="text-link" href="https://github.com/DongShull/CarO#从源码构建" target="_blank" rel="noopener">查看构建说明<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
           </article>
         </div>
       </div>
     </section>
 
-    <section class="section" id="faq">
-      <div class="container narrow">
-        <div class="section-head reveal">
+    <section class="section section-tinted" id="faq">
+      <div class="container faq-grid">
+        <div class="faq-intro reveal">
           <p class="eyebrow">常见问题</p>
-          <h2>使用前你可能想知道</h2>
+          <h2>使用前，<br>你可能想知道</h2>
+          <p class="section-lead">没找到答案？带上脱敏日志到 Issues 反馈。</p>
+          <a class="text-link" href="https://github.com/DongShull/CarO/issues" target="_blank" rel="noopener">问题反馈<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
         </div>
 
-        <div class="faq-list reveal">
-          <details open>
+        <div class="faq-list reveal" data-delay="1">
+          <details name="faq" open>
             <summary>首次配对失败或提示配对信息异常？</summary>
-            <p>若手机此前与车机内置互联服务或同类应用配对过，建议先在手机端清理旧配对记录，并关闭车机系统自带的同类互联开关后再试。</p>
+            <div class="faq-body"><p>若手机此前与车机内置互联服务或同类应用配对过，建议先在手机端清理旧配对记录，并关闭车机系统自带的同类互联开关后再试。</p></div>
           </details>
-          <details>
+          <details name="faq">
             <summary>无线连接偶发卡顿或音频波动？</summary>
-            <p>优先使用默认的「5 GHz 直连」；若干扰明显，可在「设置 → 连接 → 无线方式」改用「车机自带热点（5 GHz）」，减少 2.4 GHz 蓝牙共存与后台 Wi-Fi 扫描影响。复现时可在「设置 → 高级与诊断 → 诊断」查看日志并反馈。</p>
+            <div class="faq-body"><p>优先使用默认的「5 GHz 直连」；若干扰明显，可在「设置 → 连接 → 无线方式」改用「车机自带热点（5 GHz）」，减少 2.4 GHz 蓝牙共存与后台 Wi-Fi 扫描影响。复现时可在「设置 → 高级与诊断 → 诊断」查看日志并反馈。</p></div>
           </details>
-          <details>
+          <details name="faq">
             <summary>无法读取车机蓝牙地址？</summary>
-            <p>部分车机或安卓大屏限制读取系统蓝牙地址，可在「设置 → 连接 → 连接高级设置」中手动填写设备真实地址，支持遥控器方向键操作。</p>
+            <div class="faq-body"><p>部分车机或安卓大屏限制读取系统蓝牙地址，可在「设置 → 连接 → 连接高级设置」中手动填写设备真实地址，支持遥控器方向键操作。</p></div>
           </details>
-          <details>
+          <details name="faq">
             <summary>为什么覆盖安装提示签名冲突？</summary>
-            <p>不同分支或上游版本可能使用不同签名。若此前安装过其他签名的 CarO / OpenHC，首次切换请先卸载旧版；卸载会清除应用内设置与配对记录。</p>
+            <div class="faq-body"><p>不同分支或上游版本可能使用不同签名。若此前安装过其他签名的 CarO / OpenHC，首次切换请先卸载旧版；卸载会清除应用内设置与配对记录。</p></div>
           </details>
-          <details>
+          <details name="faq">
             <summary>CarPlay 扩展默认包含吗？</summary>
-            <p>不包含。默认安装包只内置华为 HiCar；CarPlay 作为可选模块在构建时启用，并需要自行注入运行凭据。详见仓库的 <a href="https://github.com/DongShull/CarO/blob/main/docs/EXTENSIONS.md" target="_blank" rel="noopener">扩展架构说明</a>。</p>
+            <div class="faq-body"><p>不包含。默认安装包只内置华为 HiCar；CarPlay 作为可选模块在构建时启用，并需要自行注入运行凭据。详见仓库的 <a href="https://github.com/DongShull/CarO/blob/main/docs/EXTENSIONS.md" target="_blank" rel="noopener">扩展架构说明</a>。</p></div>
           </details>
-          <details>
+          <details name="faq">
             <summary>CarO 会连接第三方服务器吗？</summary>
-            <p>投屏链路完全在本地运行，不连接任何厂商云服务。仅「应用内检查更新」会访问 GitHub / 公开加速镜像，以及可选的「诊断一键上报」会提交脱敏日志。</p>
+            <div class="faq-body"><p>投屏链路完全在本地运行，不连接任何厂商云服务。仅「应用内检查更新」会访问 GitHub / 公开加速镜像，以及可选的「诊断一键上报」会提交脱敏日志。</p></div>
           </details>
         </div>
       </div>
     </section>
 
-    <section class="section section-tinted" id="opensource">
+    <section class="section" id="opensource">
       <div class="container">
         <div class="opensource-card reveal">
-          <div>
+          <div class="opensource-copy">
             <p class="eyebrow">开源与致谢</p>
             <h2>站在开源社区的肩膀上</h2>
             <p>
@@ -400,10 +658,10 @@
             </p>
           </div>
           <div class="opensource-links">
-            <a href="https://github.com/DongShull/CarO/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">架构说明 ↗</a>
-            <a href="https://github.com/DongShull/CarO/blob/main/docs/EXTENSIONS.md" target="_blank" rel="noopener">扩展协议 ↗</a>
-            <a href="https://github.com/DongShull/CarO/blob/main/SECURITY.md" target="_blank" rel="noopener">安全说明 ↗</a>
-            <a href="https://github.com/DongShull/CarO/issues" target="_blank" rel="noopener">问题反馈 ↗</a>
+            <a href="https://github.com/DongShull/CarO/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">架构说明<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            <a href="https://github.com/DongShull/CarO/blob/main/docs/EXTENSIONS.md" target="_blank" rel="noopener">扩展协议<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            <a href="https://github.com/DongShull/CarO/blob/main/SECURITY.md" target="_blank" rel="noopener">安全说明<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            <a href="https://github.com/DongShull/CarO/issues" target="_blank" rel="noopener">问题反馈<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
           </div>
         </div>
       </div>
@@ -414,12 +672,13 @@
     <div class="container footer-grid">
       <div class="footer-brand">
         <a class="brand" href="#top" aria-label="CarO 首页">
-          <img src="./assets/logo.svg" width="32" height="32" alt="">
+          <img src="./assets/logo.svg" width="30" height="30" alt="">
           <span class="brand-text">CarO</span>
         </a>
         <p>面向安卓车机与大屏设备的开源投屏接收端。</p>
+        <a class="footer-gh" href="https://github.com/DongShull/CarO" target="_blank" rel="noopener"><svg class="icon icon-fill" aria-hidden="true"><use href="#i-github"/></svg>github.com/DongShull/CarO<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </div>
-      <div class="footer-links">
+      <nav class="footer-links" aria-label="页脚导航">
         <div>
           <strong>项目</strong>
           <a href="https://github.com/DongShull/CarO" target="_blank" rel="noopener">源码仓库</a>
@@ -438,7 +697,7 @@
           <a href="https://github.com/GGBondLab/OpenHC" target="_blank" rel="noopener">上游 OpenHC</a>
           <a href="#faq">常见问题</a>
         </div>
-      </div>
+      </nav>
     </div>
     <div class="container footer-bottom">
       <p>© <span id="year">2026</span> CarO · 个人学习与社区维护项目，非商业用途。</p>
