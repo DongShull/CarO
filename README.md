@@ -11,24 +11,38 @@ python3 -m http.server 8080
 
 然后打开 `http://localhost:8080`。
 
-## 推荐部署方式
+## 当前线上部署
 
-### 方案一：GitHub Pages（推荐）
+- 线上地址：<https://dongshull.github.io/CarO/>
+- 部署方式：GitHub Pages（legacy 源），发布分支为 `gh-pages`，站点文件位于该分支根目录（含 `.nojekyll`）。
+- 当前仓库 token 没有 `workflow` 权限，因此未启用 GitHub Actions 自动部署；后续更新 `website/` 后，需要把站点同步到 `gh-pages` 分支并推送，GitHub Pages 会自动重建。
 
-项目已托管在 GitHub，使用 GitHub Pages 最省心，HTTPS 与自定义域名都支持：
+同步更新示例（在仓库根目录执行，注意先确认 `gh-pages` 分支可覆盖）：
 
-1. 仓库 **Settings → Pages → Build and deployment** 将 Source 设为 **GitHub Actions**。
-2. 新增一个仅部署 `website/` 目录的 workflow（使用 `actions/upload-pages-artifact` 指定 `path: website`，再用 `actions/deploy-pages` 发布）。
-3. 推送到 `main` 后自动发布，默认地址通常为 `https://dongshull.github.io/CarO/`。
-4. 如需自定义域名，在 Pages 设置中填写域名，并在 `website/` 下增加 `CNAME` 文件。
+```sh
+# 1. 在临时目录检出 gh-pages
+git worktree add --detach /tmp/caro-pages origin/gh-pages
+# 2. 用 main 的 website/ 覆盖站点文件（不发布 README.md）
+rm -rf /tmp/caro-pages/assets
+cp -a website/index.html website/styles.css website/app.js /tmp/caro-pages/
+cp -a website/assets /tmp/caro-pages/
+touch /tmp/caro-pages/.nojekyll
+# 3. 提交并推送
+git -C /tmp/caro-pages add -A
+git -C /tmp/caro-pages commit -m "deploy: 更新 CarO 官方网站"
+git -C /tmp/caro-pages push origin HEAD:gh-pages
+# 4. 清理临时工作树
+git worktree remove /tmp/caro-pages
+```
 
-### 方案二：Cloudflare Pages
+### 可选：切换为 GitHub Actions 自动部署
 
-适合需要更好国内可达性或独立域名的场景：连接 GitHub 仓库，Build command 留空，Output directory 填 `website`。
+如果后续给 token 增加 `workflow` 权限，可新增仅发布 `website/` 的 workflow（`actions/upload-pages-artifact` 的 `path: website` + `actions/deploy-pages`），并在 **Settings → Pages** 将 Source 改为 **GitHub Actions**。这样推送 `main` 后会自动上线。
 
-### 方案三：Gitee Pages / 自有服务器
+### 备选托管
 
-可将 `website/` 目录直接放到任意静态 Web 服务器或对象存储/CDN。Gitee Pages 可能受实名、审核与功能限制，按需选择。
+- **Cloudflare Pages**：连接 GitHub 仓库，Build command 留空，Output directory 填 `website`。
+- **Gitee Pages / 自有服务器**：将 `website/` 作为纯静态目录直接托管；Gitee Pages 可能受实名、审核与功能限制。
 
 ## 维护说明
 
