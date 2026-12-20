@@ -12,6 +12,7 @@ class DesktopSession(
     private val read: (String) -> Int?,
     private val write: (String, Int) -> Unit,
     val enableIntegration: Boolean = false,
+    private val fusionOnly: Boolean = false,
 ) {
     @Volatile private var mac: String? = null
     @Volatile private var pending: Int? = null
@@ -53,6 +54,19 @@ class DesktopSession(
                 "custom_ability(outer=${phone.envelope["custom_ability"] ?: "无"},data=${phone.data["custom_ability"] ?: "无"}) " +
                 "outerKeys=$safeOuterKeys dataKeys=$safeDataKeys",
         )
+        // 单桌面不运行多桌面回调，CarInfo 保留空 DESKTOP_INFO_KEY。
+        if (mode == DesktopMode.FUSION && enableIntegration && fusionOnly) {
+            val list = DesktopNegotiation.parse(params)
+            val supported = phoneLauncherSupport == true && (list.isEmpty() || mode.desktopId in list)
+            pending = mode.desktopId.takeIf { supported }
+            integrationDeclared = supported
+            if (supported) {
+                info["DESKTOP_INFO_KEY"] = ""
+                info["ENABLE_INTEGRATION"] = "true"
+            }
+            trace("桌面 translated mode=fusion phoneList=$list 单桌面=true current=$pending enableIntegration=$supported")
+            return
+        }
         val address = mac
         val remembered = if (mode != DesktopMode.CLASSIC && address != null) read(address) else null
         trace("桌面记忆 read mac=$address mode=${mode.key}(${mode.label}) remembered=$remembered enableIntegration=$enableIntegration")
@@ -80,7 +94,7 @@ class DesktopSession(
         val address = mac
         val current = pending
         trace("投屏已开始（仅记录车机选择，未确认桌面，手机_launcher=$phoneLauncherSupport mode=${mode.key} current=$current integration=$integrationDeclared）")
-        if (address != null && current != null) {
+        if (address != null && current != null && !(fusionActive && fusionOnly && enableIntegration)) {
             write(address, current)
             trace("桌面记忆 write mac=$address current=$current")
         } else {

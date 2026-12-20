@@ -462,7 +462,8 @@ private fun FusionFloatingReturnPill(
         Text(
             text = when {
                 state.listLoaded -> "融合桌面 (${state.apps.size})"
-                state.socketConnected -> "融合 · 接收列表中"
+                state.socketConnected && state.receivedMedia -> "融合 · 已收媒体，等待列表"
+                state.socketConnected -> "融合 · 已连接，等待列表"
                 state.cmd5Port != null -> "融合 · 正在连接"
                 else -> "融合 · 等待列表"
             },

@@ -162,7 +162,7 @@ internal object FusionProbeLogger {
         }
         HiCarCapabilityRegistry.update(
             528,
-            HiCarCapabilityRegistry.Availability.AVAILABLE,
+            HiCarCapabilityRegistry.Availability.WAITING,
             "RECV DMSDP 528 数据 $receiptDesc mode=$modeDesc $shape",
             missingSignal = "已收到 DMSDP 528 数据（$receiptDesc），列表本体请看加密 TCP socket 日志",
             stepRaw = "RECV 528 ${event.rawPreview}",
@@ -297,84 +297,25 @@ internal object FusionProbeLogger {
         Log.i(tag, "[$attemptId] 融合列表socket ${event.message}")
     }
 
-    fun recordFusionSocketData(tag: String, attemptId: Int, event: SessionEvent.FusionSocketDataReceived) {
-        val report = event.report
-        if (report.rawChunkBytes > 0) {
-            val rawChunks = chunkText(report.rawChunkBase64)
-            if (rawChunks.size == 1) {
-                Log.i(
-                    tag,
-                    "[$attemptId] 融合列表socket RAW cmdId=${event.cmdId} port=${event.port} " +
-                        "bytes=${report.rawChunkBytes} buffered=${report.bufferedBytes} base64=${rawChunks[0]}",
-                )
-            } else {
-                Log.i(
-                    tag,
-                    "[$attemptId] 融合列表socket RAW cmdId=${event.cmdId} port=${event.port} " +
-                        "bytes=${report.rawChunkBytes} buffered=${report.bufferedBytes} chunks=${rawChunks.size}",
-                )
-                rawChunks.forEachIndexed { idx, part ->
-                    Log.i(tag, "[$attemptId] 融合列表socket RAW chunk[${idx + 1}/${rawChunks.size}] $part")
-                }
-            }
+    // 同一通道也承载媒体数据，只记类型和长度，避免记录曲目、封面和应用清单。
+    fun recordFusionSocketData(
+        tag: String,
+        attemptId: Int,
+        event: SessionEvent.FusionSocketDataReceived,
+        receipts: List<String>,
+    ) {
+        for (frame in event.report.frames) {
+            Log.i(tag, "[$attemptId] 融合 socket 帧#${frame.seq} type=${frame.frameType} len=${frame.frameLen}")
         }
-        report.note?.let { Log.i(tag, "[$attemptId] 融合列表socket note=$it") }
-
-        for (frame in report.frames) {
-            val is528Frame = frame.frameType == 528
-            Log.i(
-                tag,
-                "[$attemptId] 融合列表socket(cmdId=${event.cmdId}) 帧#${frame.seq} dataType=${frame.frameType}" +
-                    "${if (is528Frame) "(528应用列表)" else ""} len=${frame.frameLen} " +
-                    "endian=${frame.endian} lenMeaning=${frame.lenMeaning} ctBytes=${frame.ciphertextBytes} " +
-                    "ivBase64=${frame.ivBase64}",
-            )
-            for (attempt in frame.attempts) {
-                if (attempt.succeeded) {
-                    Log.i(
-                        tag,
-                        "[$attemptId] 融合列表socket 帧#${frame.seq} 解密[${attempt.mode.label}] 成功 " +
-                            "readable=${attempt.looksLikeText} obs=${attempt.jsonObservation ?: "-"}",
-                    )
-                    val plainText = attempt.plaintextText
-                    if (plainText != null) {
-                        val textChunks = chunkText(plainText)
-                        textChunks.forEachIndexed { idx, part ->
-                            Log.i(
-                                tag,
-                                "[$attemptId] 融合列表socket 帧#${frame.seq} 明文[${attempt.mode.label}] " +
-                                    "chunk[${idx + 1}/${textChunks.size}] $part",
-                            )
-                        }
-                    } else if (attempt.plaintextBase64 != null) {
-                        val b64Chunks = chunkText(attempt.plaintextBase64!!)
-                        b64Chunks.forEachIndexed { idx, part ->
-                            Log.i(
-                                tag,
-                                "[$attemptId] 融合列表socket 帧#${frame.seq} 明文Base64[${attempt.mode.label}] " +
-                                    "chunk[${idx + 1}/${b64Chunks.size}] $part",
-                            )
-                        }
-                    }
-                } else {
-                    Log.i(
-                        tag,
-                        "[$attemptId] 融合列表socket 帧#${frame.seq} 解密[${attempt.mode.label}] 失败 err=${attempt.error}",
-                    )
-                }
-            }
-            val best = frame.bestTextAttempt()
-            if (best != null) {
-                HiCarCapabilityRegistry.update(
-                    528,
-                    HiCarCapabilityRegistry.Availability.AVAILABLE,
-                    "融合 socket 帧#${frame.seq} type=${frame.frameType} 解密成功[${best.mode.name}] ${best.jsonObservation ?: ""}",
-                    missingSignal = "已解出融合应用列表明文（详见诊断日志分片）",
-                    stepRaw = "socket cmdId=${event.cmdId} port=${event.port} type=${frame.frameType} len=${frame.frameLen}",
-                    stepTranslated = "解密[${best.mode.label}] ${best.jsonObservation ?: "二进制明文"}",
-                    stepAck = "socket 帧#${frame.seq} 已解出",
-                )
-            }
-        }
+        if (receipts.isEmpty()) return
+        HiCarCapabilityRegistry.update(
+            528,
+            HiCarCapabilityRegistry.Availability.AVAILABLE,
+            "融合应用列表已校验并应用 $receipts",
+            missingSignal = "已收到应用列表，显示状态由 532 决定",
+            stepRaw = "socket cmdId=${event.cmdId} port=${event.port} type=528",
+            stepTranslated = "列表操作 $receipts",
+            stepAck = "已处理 528，准备发送确认",
+        )
     }
 }

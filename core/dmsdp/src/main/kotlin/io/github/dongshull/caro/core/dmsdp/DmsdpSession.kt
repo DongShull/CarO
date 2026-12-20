@@ -832,7 +832,7 @@ class DmsdpSession(
                 )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_APPS_LIST -> {
-                out.event(parseAppsListReceipt(record.data))
+                out.event(parseAppsListMessage(record.data))
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_APPS_OP -> {
                 out.event(parseAppOperationResult(record.data))
@@ -1039,10 +1039,10 @@ class DmsdpSession(
         return DmsdpEvent.MetaDataAbilityReceived(abilities, raw)
     }
 
-    private fun parseAppsListReceipt(data: ByteArray): DmsdpEvent.AppsListReceived {
+    private fun parseAppsListMessage(data: ByteArray): DmsdpEvent.AppsListReceived {
         val raw = sanitizePreview(data)
         val receiptAction = try {
-            val root = JsonCodec.parseObject(data.decodeToString(), "528回执")
+            val root = JsonCodec.parseObject(data.decodeToString(), "528列表消息")
             when (val field = root["ReceiptAction"]) {
                 null -> null
                 is JsonPrimitive -> field.content

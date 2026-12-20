@@ -145,4 +145,26 @@ class DesktopSessionTest {
             assertEquals(2, session.activeDesktop)
         }
     }
+
+    @Test fun singleDesktopRequiresLauncherSupportAndPreservesMultiDesktopHistory() {
+        val session = DesktopSession(
+            DesktopMode.FUSION, { error("单桌面不读多桌面历史") }, { _, _ -> error("不写历史") },
+            enableIntegration = true, fusionOnly = true,
+        )
+        session.onPhoneAddress("02:66:77:88:99:AA")
+        for ((launcher, desktops, supported) in listOf(
+            Triple(true, "[1,2,3]", true), Triple(false, "[1,2,3]", false),
+            Triple(true, "[1,3]", false), Triple(true, "[2]", true),
+        )) {
+            val data = Json.parseToJsonElement(
+                """{"_launcher":$launcher,"deviceParams":{"supportDesktops":$desktops}}""",
+            ).jsonObject
+            val info = linkedMapOf<String, String>()
+            session.declare(PhoneHandshake("id", false, false, null, data), info) {}
+            assertEquals(supported, session.fusionActive)
+            assertEquals(if (supported) "" else null, info["DESKTOP_INFO_KEY"])
+            assertEquals(if (supported) "true" else null, info["ENABLE_INTEGRATION"])
+            session.onVideoStarted {}
+        }
+    }
 }

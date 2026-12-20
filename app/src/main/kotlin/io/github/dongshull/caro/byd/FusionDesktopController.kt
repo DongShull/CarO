@@ -51,6 +51,7 @@ internal data class FusionPresentation(
     val socketConnected: Boolean = false,
     val socketStatus: String = "已声明融合，等待手机能力与网络信息请求…",
     val listLoaded: Boolean = false,
+    val receivedMedia: Boolean = false,
     val last532Background: Boolean? = null,
     val lastPayloadSummary: String? = null,
     val lastActionNotice: String? = null,
@@ -246,10 +247,17 @@ internal class FusionDesktopController(
     fun onSocketData(report: FusionAppSocketProbe.FeedReport): List<String> {
         if (!enabled) return emptyList()
         return report.frames.mapNotNull { frame ->
-            if (frame.frameType != 528) return@mapNotNull null
+            if (frame.frameType != 528 && frame.frameType != 515) return@mapNotNull null
             val verified = frame.attempts.firstOrNull {
                 it.succeeded && it.mode == FusionAppSocketProbe.CipherMode.AES_GCM_128
             } ?: return@mapNotNull null
+            if (frame.frameType == 515) {
+                update { cur ->
+                    if (cur.listLoaded || cur.receivedMedia) cur
+                    else cur.copy(receivedMedia = true, socketStatus = "已收到手机媒体数据，等待 528 应用列表")
+                }
+                return@mapNotNull null
+            }
             val text = verified.plaintextText ?: return@mapNotNull null
             acceptList(text, verified.jsonObservation)
         }

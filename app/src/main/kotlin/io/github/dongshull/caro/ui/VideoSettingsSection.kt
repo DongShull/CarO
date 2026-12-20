@@ -27,6 +27,7 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
     SettingsGroup(stringResource(R.string.settings_group_picture)) {
         var desktopMode by remember { mutableStateOf(settings.desktopMode) }
         var enableIntegration by remember { mutableStateOf(settings.fusionEnableIntegration) }
+        var fusionOnly by remember { mutableStateOf(settings.fusionOnly) }
         var classic528Probe by remember { mutableStateOf(settings.classicAppsListProbe) }
         val modes = DesktopMode.entries
         ChoiceRow(
@@ -58,6 +59,17 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
                 )
                 enableIntegration = next
                 settings.fusionEnableIntegration = next
+            }
+            if (desktopMode == DesktopMode.FUSION && enableIntegration) {
+                SwitchRow(
+                    title = "仅声明融合桌面",
+                    summary = "跳过多桌面协商，下次连接生效",
+                    checked = fusionOnly,
+                    description = "按 HiCar 单桌面方式连接。手机未声明融合能力时使用经典桌面。关闭后恢复多桌面协商。",
+                ) { next ->
+                    fusionOnly = next
+                    settings.fusionOnly = next
+                }
             }
             SwitchRow(
                 title = "经典档 528 应用列表探针",

@@ -209,7 +209,13 @@ class WirelessController(
             current.fusion.notifyWaitingForHandshake(id)
             return@post
         }
-        sendApps528ListRequest(current, "融合页手动刷新")
+        if (current.config.desktop?.fusionActive != true) return@post
+        if (current.fusion.listLoaded) {
+            sendApps528ListRequest(current, "融合页手动刷新")
+        } else {
+            // 自动请求采用 SDK 无缓存格式，手动重试用开发指南中的两字段请求。
+            sendApps528ListRequest(current, "手动刷新（两字段）", requestCode = null)
+        }
     }
 
     internal fun fusionLaunchApp(id: Int, appPackage: String) = post {
@@ -851,7 +857,7 @@ class WirelessController(
         DiagnosticDecisionLog.decision(
             "无线 HiCar 桌面模式=" + when (desktopMode) {
                 DesktopMode.CLASSIC -> if (classicAppsListProbe) "经典（不声明，经典528探针=开）" else "经典（默认或用户选择，不声明）"
-                DesktopMode.FUSION -> "融合（声明 currentDesktop=2，需两个共同桌面，ENABLE_INTEGRATION=$enableIntegration）"
+                DesktopMode.FUSION -> "融合（仅融合=${enableIntegration && settings.fusionOnly}，ENABLE_INTEGRATION=$enableIntegration）"
                 DesktopMode.MIRROR -> "镜像（声明 currentDesktop=3，需两个共同桌面）"
             },
         )
@@ -872,6 +878,7 @@ class WirelessController(
                     settings::rememberedDesktop,
                     settings::rememberDesktop,
                     enableIntegration = enableIntegration,
+                    fusionOnly = enableIntegration && settings.fusionOnly,
                 ),
                 traceHiCar = { Log.i("CarO-HiCarCaps", it) },
                 isDataTypePlugged = { io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(it) },
@@ -2049,8 +2056,9 @@ class WirelessController(
                 current.fusion.onSocketDiagnostic(event.message)
             }
             is SessionEvent.FusionSocketDataReceived -> {
-                FusionProbeLogger.recordFusionSocketData(TAG, current.id, event)
-                current.fusion.onSocketData(event.report).forEach { sendListReceipt(current, it) }
+                val receipts = current.fusion.onSocketData(event.report)
+                FusionProbeLogger.recordFusionSocketData(TAG, current.id, event, receipts)
+                receipts.forEach { sendListReceipt(current, it) }
                 if (current.fusion.listLoaded) current.listRequests.stop()
             }
             SessionEvent.PeerDeviceInfoExchanged -> {

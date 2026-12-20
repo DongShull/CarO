@@ -38,6 +38,10 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_FUSION_ENABLE_INTEGRATION, true)
         set(value) = prefs.edit { putBoolean(KEY_FUSION_ENABLE_INTEGRATION, value) }
 
+    var fusionOnly: Boolean
+        get() = prefs.getBoolean(KEY_FUSION_ONLY, false)
+        set(value) = prefs.edit { putBoolean(KEY_FUSION_ONLY, value) }
+
     /** 一期探针：仅经典档生效，连接就绪后额外发一包 528 请求验证手机是否回应用列表，默认关。 */
     var classicAppsListProbe: Boolean
         get() = prefs.getBoolean(KEY_CLASSIC_APPS_LIST_PROBE, false)
@@ -231,6 +235,7 @@ class AppSettings(context: Context) {
         private const val KEY_DESKTOP_MODE = "hicar_desktop_mode"
         private const val KEY_MIRROR_DESKTOP = "hicar_mirror_desktop"
         private const val KEY_FUSION_ENABLE_INTEGRATION = "hicar_fusion_enable_integration"
+        private const val KEY_FUSION_ONLY = "hicar_fusion_only"
         private const val KEY_CLASSIC_APPS_LIST_PROBE = "hicar_classic_528_probe"
         private const val KEY_FPS = "fps"
         private const val KEY_UI_SCALE = "ui_scale_percent"

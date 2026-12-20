@@ -283,7 +283,7 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "UserActiveDisconnect"
     }
 
-    /** 手机发来的 DMSDP 528 回执/报文（二轮证实列表本体走加密 TCP socket，DMSDP 528 为 ReceiptAction 回执）。 */
+    /** 手机发来的 DMSDP 528 数据。SDK 的 ReceiptAction 由车机在列表处理成功后发出。 */
     class AppsListReceived(
         val data: ByteArray,
         val rawPreview: String,
