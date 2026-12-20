@@ -11,6 +11,7 @@ import androidx.compose.ui.res.stringResource
 import io.github.dongshull.caro.R
 import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.connection.ScreenSpec
+import io.github.dongshull.caro.core.session.DesktopMode
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.settings.AppSettings
 
@@ -24,17 +25,52 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
     val fpsLabel = if (fps == 0) stringResource(R.string.settings_choice_auto) else stringResource(R.string.settings_fps_fixed, fps)
 
     SettingsGroup(stringResource(R.string.settings_group_picture)) {
-        var mirror by remember { mutableStateOf(settings.mirrorDesktop) }
-        val desktops = listOf("经典", "镜像")
+        var desktopMode by remember { mutableStateOf(settings.desktopMode) }
+        var enableIntegration by remember { mutableStateOf(settings.fusionEnableIntegration) }
+        var classic528Probe by remember { mutableStateOf(settings.classicAppsListProbe) }
+        val modes = DesktopMode.entries
         ChoiceRow(
             title = "HiCar 桌面模式",
-            options = desktops,
-            selected = if (mirror) 1 else 0,
-            description = "下次连接生效。有线请拔线重连。手机不支持镜像时使用经典桌面。",
+            options = modes.map { it.label },
+            selected = modes.indexOf(desktopMode).coerceAtLeast(0),
+            description = "下次连接生效（用户档位优先于历史记忆）。有线请拔线重连。融合档当前为一期探针（声明 currentDesktop=2 并抓 528/529/532 报文）；手机不支持所选桌面时回退经典桌面。",
         ) { index ->
-            DiagnosticDecisionLog.decision("HiCar 桌面模式点击=${desktops[index]}，下次连接生效，有线需拔线重连")
-            mirror = index == 1
-            settings.mirrorDesktop = mirror
+            val next = modes[index]
+            DiagnosticDecisionLog.decision(
+                "HiCar 桌面模式点击=${next.label}(${next.key}) 原值=${desktopMode.label}(${desktopMode.key})，" +
+                    "ENABLE_INTEGRATION=${enableIntegration} 经典528探针=${classic528Probe}，下次连接生效，有线需拔线重连",
+            )
+            desktopMode = next
+            settings.desktopMode = next
+        }
+        ExpandableAdvancedSection(
+            title = "融合桌面一期探针",
+            summary = "ENABLE_INTEGRATION=${if (enableIntegration) "开" else "关"} · 经典528探针=${if (classic528Probe) "开" else "关"}",
+        ) {
+            SwitchRow(
+                title = "融合档附加 ENABLE_INTEGRATION",
+                summary = "A/B 探针（仅融合档生效，默认关）",
+                checked = enableIntegration,
+                description = "仅在融合档协商出 currentDesktop=2 时在握手声明追加 ENABLE_INTEGRATION=true；经典档与镜像档绝不发送。下次连接生效。",
+            ) { next ->
+                DiagnosticDecisionLog.decision(
+                    "融合探针开关点击：ENABLE_INTEGRATION $enableIntegration -> $next（当前桌面模式=${desktopMode.label}，下次连接生效）",
+                )
+                enableIntegration = next
+                settings.fusionEnableIntegration = next
+            }
+            SwitchRow(
+                title = "经典档 528 应用列表探针",
+                summary = "验证经典档下手机是否回复 528（仅经典档生效，默认关）",
+                checked = classic528Probe,
+                description = "打开后，经典档连接就绪时会额外发送一包 528 应用列表请求并将回包全文记入诊断日志；关闭时经典档行为与现状完全一致。下次连接生效。",
+            ) { next ->
+                DiagnosticDecisionLog.decision(
+                    "融合探针开关点击：经典档528探针 $classic528Probe -> $next（当前桌面模式=${desktopMode.label}，下次连接生效）",
+                )
+                classic528Probe = next
+                settings.classicAppsListProbe = next
+            }
         }
         ClaritySettingsSection()
         UiScaleSetting(settings)
