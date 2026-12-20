@@ -143,7 +143,7 @@ internal class FusionManagementChannel(
         return JsonCodec.encodeToUtf8(json).decodeToString()
     }
 
-    private data class ParsedCommand(val cmdId: String?, val json: JsonObject?)
+    internal data class ParsedCommand(val cmdId: String?, val json: JsonObject?)
 
     companion object {
         private const val MANAGEMENT_VERSION = "2.0"
