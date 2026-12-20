@@ -81,8 +81,10 @@ internal class DeviceMessageHandler(
         peerDeviceId = deviceId
         if (!localInfoSent) {
             val local = localDeviceObject()
+            val propsNote = if (config.fusionManagement) " properties=${local["properties"]}" else ""
             config.traceHiCar(
-                "101 TX 2003=${config.host.fullModel} dayNightInfo/steeringWheelPos 未声明，线协议位置待核实 fields=${local.keys}",
+                "101 TX 2003=${config.host.fullModel} fusionProps=${config.fusionManagement}$propsNote " +
+                    "dayNightInfo/steeringWheelPos 未声明，线协议位置待核实 fields=${local.keys}",
             )
             reply(command(CMD_DEVICE_INFO, local))
             localInfoSent = true
@@ -110,8 +112,32 @@ internal class DeviceMessageHandler(
                 put("1011", d.dpi)
                 put("1015", d.fps)
                 put("1014", d.codec)
-                d.gop?.let { put("1016", it) }
-                d.bitrate?.let { put("1017", it) }
+                if (config.fusionManagement) {
+                    val bitrate = d.bitrate ?: FUSION_DEFAULT_BITRATE_BPS
+                    val minBitrate = (bitrate / 3).coerceAtLeast(FUSION_MIN_BITRATE_BPS)
+                    put("1016", d.gop ?: (d.fps * 2))
+                    put("1017", bitrate)
+                    put("1018", minBitrate)
+                    put("1019", bitrate)
+                    put("1020", 0)
+                    put("1028", 0)
+                    put("1029", 0)
+                } else {
+                    d.gop?.let { put("1016", it) }
+                    d.bitrate?.let { put("1017", it) }
+                }
+            }
+            if (config.fusionManagement) {
+                put("1033", FUSION_PROP_1033)
+                put("5017", true)
+                put("2027", FUSION_PROP_2027_CHANNELS)
+                // WiFi 直连组无独立 AP 热点密码，2028 暂以空串占位（推断，实车核实）
+                put("2028", "")
+                if (config.speaker != null) {
+                    put("2023", 1)
+                    put("2022", 1)
+                    put("1046", FUSION_PROP_1046_AUDIO)
+                }
             }
             put("2003", config.host.fullModel)
         })
@@ -203,6 +229,11 @@ internal class DeviceMessageHandler(
 
         /** 设备信息里的业务号（不是业务 20）。 */
         const val BUSINESS_ID = 1
+        private const val FUSION_DEFAULT_BITRATE_BPS = 12_000_000
+        private const val FUSION_MIN_BITRATE_BPS = 2_000_000
+        private const val FUSION_PROP_1033 = -30
+        private const val FUSION_PROP_2027_CHANNELS = "[149, 153, 157, 161, 165]"
+        private const val FUSION_PROP_1046_AUDIO = 20
 
         fun command(command: Int, json: JsonObject): ByteArray = Ea.encode(command) + JsonCodec.encodeToUtf8(json)
 

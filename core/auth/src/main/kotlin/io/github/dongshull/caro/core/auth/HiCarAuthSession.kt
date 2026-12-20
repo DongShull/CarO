@@ -151,13 +151,23 @@ class HiCarAuthSession(
         val info = CompactJson.writeStringMap(deviceInfo(phone))
         val response = StringBuilder(envelopeHead(OPER_HANDSHAKE, info))
             .append(",\"usb_connection\":").append(config.usbConnection)
-        // 无线时手机已经从二维码或用户输入拿到连接码，车机不下发。
+        // 无线时手机已经从二维码或用户输入拿到连接码，车机不下发 pin_code。
         if (pin != null && config.usbConnection) response.append(",\"pin_code\":").append(CompactJson.quote(pin))
+        if (config.fusionEnvelopeFields) {
+            // 仅融合档补齐外层信封键（is_manual_reconnect 与 plain_pin_code 值按 SDK 报告推断，经典/镜像逐字节不变）。
+            val plainPin = if (hasPin) (pin ?: "") else ""
+            response.append(",\"is_manual_reconnect\":false")
+            response.append(",\"plain_pin_code\":").append(CompactJson.quote(plainPin))
+        }
         response.append('}')
+        val responseText = response.toString()
+        config.traceEnvelope(
+            "认证 oper_type=1 TX 外层信封(fusionEnvelope=${config.fusionEnvelopeFields},has_pin=$hasPin) raw=$responseText",
+        )
         return listOfNotNull(
             repeat,
             note,
-            HiCarAuthAction.Send(response.toString().toByteArray(Charsets.UTF_8)),
+            HiCarAuthAction.Send(responseText.toByteArray(Charsets.UTF_8)),
             HiCarAuthAction.HandshakeAnswered(deviceId, authMode, pin),
         )
     }
@@ -244,6 +254,10 @@ class HiCarAuthConfig(
      * 应答里 `usb_connection` 为 false、不带 `pin_code`，手机的握手也必须声明 `usb_connection=false`。
      */
     val usbConnection: Boolean = true,
+    /** 仅融合档启用：在 oper_type=1 应答外层信封补 `is_manual_reconnect` 与 `plain_pin_code`；经典/镜像恒关。 */
+    val fusionEnvelopeFields: Boolean = false,
+    /** 认证 oper_type=1 外层信封原文追踪（默认空回调；脱敏由日志页眼睛开关统一控制）。 */
+    val traceEnvelope: (String) -> Unit = {},
 ) {
     init {
         AccessoryAuthConfig.requireAuthId(selfAuthId, "selfAuthId")

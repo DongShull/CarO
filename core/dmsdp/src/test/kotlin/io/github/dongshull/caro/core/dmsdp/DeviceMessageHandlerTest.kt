@@ -99,6 +99,24 @@ class DeviceMessageHandlerTest {
         val noDisplay = DeviceMessageHandler(Synthetic.config(display = null))
         assertTrue(noDisplay.run(hex("e8ffffffff")).replies.isEmpty(), "默认不声明显示")
         assertEquals("{\"2003\":\"ABCDEF01\"}", noDisplay.localDeviceObject()["properties"].toString(), "没有显示就不带视频属性")
+
+        val fusionConfig = DmsdpConfig(
+            host = Synthetic.host(),
+            deviceId = Synthetic.SELF_ID,
+            bluetoothMac = Synthetic.MAC,
+            localIp = Synthetic.LOCAL_IP,
+            phoneIp = Synthetic.PHONE_IP,
+            display = Synthetic.DISPLAY,
+            speaker = DmsdpConfig.Speaker(),
+            fusionManagement = true,
+        )
+        val fusionProps = DeviceMessageHandler(fusionConfig).localDeviceObject()["properties"] as JsonObject
+        assertEquals("-30", fusionProps["1033"].toString())
+        assertEquals("true", fusionProps["5017"].toString())
+        assertEquals("\"[149, 153, 157, 161, 165]\"", fusionProps["2027"].toString())
+        assertEquals("\"\"", fusionProps["2028"].toString())
+        assertEquals("20", fusionProps["1046"].toString())
+        assertTrue(setOf("1005", "1006", "1012", "1013", "1011", "1015", "1014", "1016", "1017", "1018", "1019", "1020", "1028", "1029").all { it in fusionProps })
     }
 
     /** 扩展点：显示以外的服务按各自的服务类型位回应，显示在前。 */

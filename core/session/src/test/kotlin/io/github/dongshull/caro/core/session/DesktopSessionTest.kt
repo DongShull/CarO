@@ -104,9 +104,22 @@ class DesktopSessionTest {
             Synthetic.IDENTITY, Synthetic.BLUETOOTH, base.display, base.trustStore,
             fusionDesktop = true, desktop = fusionOn,
         )
+        val wirelessAuthInfo = wireless.authDeviceInfo(phone)
+        assertEquals("1", wirelessAuthInfo["CONNECT_ABILITY_KEY"], "融合无线 CONNECT_ABILITY_KEY 应为 1")
+        assertEquals("1", wirelessAuthInfo["isSupportRoundCorner"])
+        assertEquals(base.display.fps.toString(), wirelessAuthInfo["FPS"])
+        assertEquals(base.display.width.toString(), wirelessAuthInfo["WIDTH"])
+        assertEquals(base.display.height.toString(), wirelessAuthInfo["HEIGHT"])
+        assertEquals(base.display.dpi.toString(), wirelessAuthInfo["DPI"])
+        assertEquals("1", wirelessAuthInfo["CODECS"])
+        assertEquals(base.display.width.toString(), wirelessAuthInfo["SCREEN_WIDTH"])
+        assertEquals(base.display.height.toString(), wirelessAuthInfo["SCREEN_HEIGHT"])
+        assertTrue(wireless.authConfig("123456").fusionEnvelopeFields)
+
         val wifiInfo = wireless.wifiPhaseConfig("192.168.66.100").authDeviceInfo(phone)
         assertEquals("""{"currentDesktop":2,"allDesktop":[2,3]}""", wifiInfo["DESKTOP_INFO_KEY"])
         assertEquals("true", wifiInfo["ENABLE_INTEGRATION"])
+        assertEquals("1", wifiInfo["isSupportRoundCorner"])
 
         val traces = mutableListOf<String>()
         val phoneWithLauncher = PhoneHandshake(

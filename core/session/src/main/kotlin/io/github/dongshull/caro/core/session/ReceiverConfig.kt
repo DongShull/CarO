@@ -125,8 +125,15 @@ class ReceiverConfig(
      */
     fun carInfo(): ByteArray = NearbySession.carInfo(identity.host, bluetoothAddress, localIp, controlPort)
 
-    internal fun authConfig(): HiCarAuthConfig =
-        HiCarAuthConfig(identity.authService, deviceId, authEnvelopeVersion, pin)
+    internal fun authConfig(): HiCarAuthConfig = HiCarAuthConfig(
+        service = identity.authService,
+        selfAuthId = deviceId,
+        envelopeVersion = authEnvelopeVersion,
+        pin = pin,
+        usbConnection = true,
+        fusionEnvelopeFields = desktop?.mode == DesktopMode.FUSION,
+        traceEnvelope = traceHiCar,
+    )
 
     internal fun dmsdpConfig(phoneIp: String, phoneVersion: String? = null): DmsdpConfig = DmsdpConfig(
         host = identity.host,
@@ -180,6 +187,9 @@ class ReceiverConfig(
     ).apply {
         onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
         initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
+        if (desktop?.mode == DesktopMode.FUSION) {
+            appendFusionCarDetailKeys(this, display)
+        }
         if (phone != null) desktop?.declare(phone, this, traceHiCar)
         if (fusionDesktop) put("ENABLE_INTEGRATION", "true")
     }
@@ -194,6 +204,29 @@ class ReceiverConfig(
         private const val CONNECT_ABILITY_WIRED = "2"
         internal const val BRAND_NOT_SUPPORT = "notsupport"
         internal val VALID_DAY_NIGHT_MODES = setOf("day", "night", "pending", "notsupport")
+
+        /**
+         * 仅融合档在 `oper_type=1 carDetail` 补齐原厂圆角与 10 个显示参数键（全字符串，画布真值；
+         * `MIN_BITRATE`/`MAX_BITRATE` 由单码率推算并注明推断）。经典/镜像不调用此方法。
+         */
+        internal fun appendFusionCarDetailKeys(target: MutableMap<String, String>, display: DisplaySettings) {
+            val bitrate = display.bitrate ?: DEFAULT_FUSION_BITRATE_BPS
+            val minBitrate = (bitrate / 3).coerceAtLeast(MIN_FUSION_BITRATE_BPS)
+            target["isSupportRoundCorner"] = "1"
+            target["FPS"] = display.fps.toString()
+            target["WIDTH"] = display.width.toString()
+            target["HEIGHT"] = display.height.toString()
+            target["BITRATE"] = bitrate.toString()
+            target["MIN_BITRATE"] = minBitrate.toString()
+            target["MAX_BITRATE"] = bitrate.toString()
+            target["CODECS"] = "1"
+            target["DPI"] = display.dpi.toString()
+            target["SCREEN_WIDTH"] = display.width.toString()
+            target["SCREEN_HEIGHT"] = display.height.toString()
+        }
+
+        private const val DEFAULT_FUSION_BITRATE_BPS = 12_000_000
+        private const val MIN_FUSION_BITRATE_BPS = 2_000_000
 
         private const val UNAVAILABLE_BLUETOOTH = "02:00:00:00:00:00"
 
