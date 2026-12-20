@@ -1,13 +1,10 @@
 package io.github.dongshull.caro.byd
 
-import io.github.dongshull.caro.core.auth.PhoneHandshake
 import io.github.dongshull.caro.core.common.Base64
 import io.github.dongshull.caro.core.dmsdp.FusionAppSocketProbe
 import io.github.dongshull.caro.core.session.DesktopMode
 import io.github.dongshull.caro.core.session.DesktopSession
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -16,19 +13,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FusionDesktopControllerTest {
-
-    private fun activeFusionDesktop(): DesktopSession {
-        val desktop = DesktopSession(DesktopMode.FUSION, { null }, { _, _ -> }, enableIntegration = true)
-        val phone = PhoneHandshake(
-            deviceId = "p",
-            hasPin = false,
-            usbConnection = false,
-            version = "15.2",
-            data = Json.parseToJsonElement("""{"deviceParams":{"supportDesktops":[1,2,3]}}""").jsonObject,
-        )
-        desktop.declare(phone, linkedMapOf()) {}
-        return desktop
-    }
 
     @Test
     fun classicAndMirrorNeverActivateFusionPresentation() {
@@ -70,7 +54,7 @@ class FusionDesktopControllerTest {
     @Test
     fun overlayToggleLaunch529And532WorkLocallyWithoutReconnect() {
         val flow = MutableStateFlow<FusionPresentation?>(null)
-        val ctrl = FusionDesktopController(7, activeFusionDesktop(), flow)
+        val ctrl = FusionDesktopController(7, null, flow, isFusionActive = { true })
         ctrl.activateIfFusion()
         assertNotNull(flow.value)
         assertTrue(flow.value!!.overlayVisible)

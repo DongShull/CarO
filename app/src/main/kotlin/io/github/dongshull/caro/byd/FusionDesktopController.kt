@@ -164,8 +164,9 @@ internal class FusionDesktopController(
     private val attempt: Int,
     private val desktop: DesktopSession?,
     private val presentation: MutableStateFlow<FusionPresentation?>,
+    private val isFusionActive: () -> Boolean = { desktop?.fusionActive == true },
 ) {
-    private val enabled: Boolean get() = desktop?.fusionActive == true
+    private val enabled: Boolean get() = isFusionActive()
 
     fun activateIfFusion() {
         if (!enabled) return
