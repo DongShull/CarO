@@ -686,19 +686,25 @@ class ControlSessionTest {
         )
         val (session, _) = encryptedSession(config = config)
 
-        // 528 应用列表请求：按规格发 RequestData=all 与 RequestCaller=<modelId>，日志记录实际发送值不自行脱敏
+        // 528 应用列表请求：二轮默认带 RequestCode=-57（无缓存），也支持指定 0 或 null，日志记录实际发送值不自行脱敏
         val req528 = DeviceRecords.parseAll(
             phone.openControlFrame(session.sendAppsListRequest("00010001").only<DmsdpAction.Send>().bytes),
         ).single()
         assertEquals(528, req528.type)
-        assertEquals("""{"RequestData":"all","RequestCaller":"00010001"}""", req528.data.decodeToString())
-        assertTrue(traces.any { "type=528" in it && "00010001" in it })
+        assertEquals("""{"RequestData":"all","RequestCaller":"00010001","RequestCode":-57}""", req528.data.decodeToString())
+        assertTrue(traces.any { "type=528" in it && "00010001" in it && "-57" in it })
 
-        // 528 回包：原样保留完整报文与字节，不臆测未公开字段，不伪造回复
-        val raw528 = """{"UnknownAppsPayload":[{"pkg":"com.example.map","icon":"BASE64_SAMPLE"}]}"""
+        val req528Cached = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendAppsListRequest("00010001", requestCode = 0).only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals("""{"RequestData":"all","RequestCaller":"00010001","RequestCode":0}""", req528Cached.data.decodeToString())
+
+        // 528 回执：解析 ReceiptAction 并原样保留完整报文与字节，不臆测未公开字段，不伪造回复
+        val raw528 = """{"ReceiptAction":"ok","UnknownAppsPayload":[{"pkg":"com.example.map","icon":"BASE64_SAMPLE"}]}"""
         val out528 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 528, raw528.toByteArray()))
         val ev528 = out528.only<DmsdpEvent.AppsListReceived>()
         assertEquals(raw528, ev528.rawPreview)
+        assertEquals("ok", ev528.receiptAction)
         assertContentEquals(raw528.toByteArray(), ev528.data)
         assertTrue(out528.none { it is DmsdpAction.Send })
 

@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
  */
 internal object FusionProbeLogger {
     private const val LOGCAT_CHUNK_CHARS = 2800
+    const val FUSION_528_PERIOD_MS = 15_000L
 
     /**
      * 决定当前连接就绪后是否主动发送一次 528 应用列表请求：
@@ -94,8 +95,15 @@ internal object FusionProbeLogger {
         null -> "Background=null（未解析到布尔字段，详见原始报文）"
     }
 
-    fun build528PayloadJson(callerModel: String, requestData: String = "all"): String =
+    fun build528PayloadJson(
+        callerModel: String,
+        requestData: String = "all",
+        requestCode: Int? = -57,
+    ): String = if (requestCode != null) {
+        """{"RequestData":${JsonPrimitive(requestData)},"RequestCaller":${JsonPrimitive(callerModel)},"RequestCode":$requestCode}"""
+    } else {
         """{"RequestData":${JsonPrimitive(requestData)},"RequestCaller":${JsonPrimitive(callerModel)}}"""
+    }
 
     fun build529PayloadJson(appPackage: String, action: String = "start"): String =
         """{"RequestApp":{"Action":${JsonPrimitive(action)},"AppPackage":${JsonPrimitive(appPackage)}}}"""
@@ -107,21 +115,22 @@ internal object FusionProbeLogger {
         callerModel: String,
         plugged: Boolean,
         sent: Boolean,
+        requestCode: Int? = -57,
     ) {
-        val payloadJson = build528PayloadJson(callerModel)
+        val payloadJson = build528PayloadJson(callerModel, requestCode = requestCode)
         Log.i(
             tag,
             "[$attemptId] ${if (sent) "QUEUED($trigger)" else "BLOCKED($trigger, plug528=$plugged)"} " +
-                "module=1 type=528 RequestCaller=$callerModel payload=$payloadJson",
+                "module=1 type=528 RequestCaller=$callerModel RequestCode=${requestCode ?: "无"} payload=$payloadJson",
         )
         HiCarCapabilityRegistry.update(
             528,
             HiCarCapabilityRegistry.Availability.WAITING,
-            if (sent) "QUEUED($trigger) 528 应用列表请求（等待手机回包）" else "未发送($trigger, plug528=$plugged)",
-            stepRaw = "触发=$trigger, RequestCaller=$callerModel",
-            stepTranslated = "528 请求 RequestData=all, RequestCaller=$callerModel",
+            if (sent) "QUEUED($trigger) 528 请求(RequestCode=${requestCode ?: "无"}，待回执与加密 socket 列表)" else "未发送($trigger, plug528=$plugged)",
+            stepRaw = "触发=$trigger, RequestCaller=$callerModel, RequestCode=${requestCode ?: "无"}",
+            stepTranslated = "528 请求 RequestData=all, RequestCaller=$callerModel, RequestCode=${requestCode ?: "无"}",
             stepSend = if (sent) "等待写入 $payloadJson" else "已阻断（$trigger, plug=$plugged）",
-            stepAck = if (sent) "等待手机 528 回包（字段与图标形态待实车核实）..." else "未发送",
+            stepAck = if (sent) "等待手机 DMSDP 528 ReceiptAction 回执与加密 socket 列表帧..." else "未发送",
         )
     }
 
@@ -134,23 +143,24 @@ internal object FusionProbeLogger {
     ) {
         val modeDesc = desktopModeLabel(desktop, classicProbe)
         val shape = observeAppsListPayload(event.data)
+        val receiptDesc = event.receiptAction?.let { "ReceiptAction=$it" } ?: "ReceiptAction=无"
         val chunks = chunkText(event.rawPreview)
         if (chunks.size == 1) {
-            Log.i(tag, "[$attemptId] RECV module=1 type=528 mode=$modeDesc $shape payload=${chunks[0]}")
+            Log.i(tag, "[$attemptId] RECV DMSDP module=1 type=528 回执 mode=$modeDesc $receiptDesc $shape payload=${chunks[0]}")
         } else {
-            Log.i(tag, "[$attemptId] RECV module=1 type=528 mode=$modeDesc $shape chunks=${chunks.size}（全文分片如下）")
+            Log.i(tag, "[$attemptId] RECV DMSDP module=1 type=528 回执 mode=$modeDesc $receiptDesc $shape chunks=${chunks.size}（全文分片如下）")
             chunks.forEachIndexed { idx, part ->
-                Log.i(tag, "[$attemptId] RECV module=1 type=528 chunk[${idx + 1}/${chunks.size}] $part")
+                Log.i(tag, "[$attemptId] RECV DMSDP module=1 type=528 chunk[${idx + 1}/${chunks.size}] $part")
             }
         }
         HiCarCapabilityRegistry.update(
             528,
             HiCarCapabilityRegistry.Availability.AVAILABLE,
-            "RECV 528 mode=$modeDesc $shape",
-            missingSignal = "已收到 528 原始回包（$shape）",
+            "RECV DMSDP 528 回执 $receiptDesc mode=$modeDesc $shape",
+            missingSignal = "已收到 DMSDP 528 回执（$receiptDesc），列表本体请看加密 TCP socket 日志",
             stepRaw = "RECV 528 ${event.rawPreview}",
-            stepTranslated = "mode=$modeDesc | $shape（一期不臆测未公开字段）",
-            stepAck = "已收到手机 528 回包（${event.data.size}B）",
+            stepTranslated = "mode=$modeDesc | DMSDP 528 回执 $receiptDesc | $shape（列表本体走加密 TCP socket）",
+            stepAck = "已收到 DMSDP 528 回执（$receiptDesc，${event.data.size}B）",
         )
     }
 

@@ -105,6 +105,7 @@ class WirelessReceiverConfig(
         onlyParkAllow = onlyParkAllow,
         initialDayNightMode = initialDayNightMode,
         brandDisabled = brandDisabled,
+        fusionDesktop = fusionDesktop,
         desktop = desktop,
     )
 
@@ -124,6 +125,12 @@ class WirelessReceiverConfig(
         initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
         if (phone != null) desktop?.declare(phone, this, traceHiCar)
         if (fusionDesktop) put("ENABLE_INTEGRATION", "true")
+        if (phone != null && desktop?.mode == DesktopMode.FUSION) {
+            traceHiCar(
+                "桌面 无线蓝牙/WiFi阶段两键核验：DESKTOP_INFO_KEY=${this["DESKTOP_INFO_KEY"] ?: "无"} " +
+                    "ENABLE_INTEGRATION=${this["ENABLE_INTEGRATION"]?.let { "\"$it\"(String)" } ?: "无"}",
+            )
+        }
     }
 
     override fun toString() = "WirelessReceiverConfig(画布=${display.width}x${display.height}@${display.fps})"

@@ -50,8 +50,12 @@ class FusionProbeLoggerTest {
     @Test
     fun payloadBuildersAndDescriptionsMatchSpecWithoutSelfRedaction() {
         assertEquals(
-            """{"RequestData":"all","RequestCaller":"ABCDEF01"}""",
+            """{"RequestData":"all","RequestCaller":"ABCDEF01","RequestCode":-57}""",
             FusionProbeLogger.build528PayloadJson("ABCDEF01"),
+        )
+        assertEquals(
+            """{"RequestData":"all","RequestCaller":"ABCDEF01"}""",
+            FusionProbeLogger.build528PayloadJson("ABCDEF01", requestCode = null),
         )
         assertEquals(
             """{"RequestApp":{"Action":"start","AppPackage":"com.example.demo"}}""",

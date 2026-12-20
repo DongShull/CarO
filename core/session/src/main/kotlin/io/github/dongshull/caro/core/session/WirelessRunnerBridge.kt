@@ -126,7 +126,8 @@ class WirelessRunnerBridge(
     fun sendAppsListRequest(
         requestCaller: String,
         requestData: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_ALL,
-    ): List<SessionOutput> = route(session.sendAppsListRequest(requestCaller, requestData))
+        requestCode: Int? = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_CODE_NO_CACHE,
+    ): List<SessionOutput> = route(session.sendAppsListRequest(requestCaller, requestData, requestCode))
 
     fun sendAppOperation(
         appPackage: String,

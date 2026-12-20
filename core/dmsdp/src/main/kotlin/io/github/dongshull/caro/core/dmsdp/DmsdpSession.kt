@@ -353,19 +353,26 @@ class DmsdpSession(
     }
 
     /**
-     * 向 HiCar 手机发送 528 融合桌面应用列表请求（控制通道 module 1，type 528，
-     * `{"RequestData":"all","RequestCaller":"<modelId>"}`）。
+     * 向 HiCar 手机发送 528 融合桌面应用列表请求（控制通道 module 1，type 528）。
+     * 二轮 SDK 查证：真正上线的 528 携带 `RequestCode`（无缓存 `-57` / 有缓存 `0`），
+     * 载荷为 `{"RequestData":"all","RequestCaller":"<modelId>","RequestCode":-57}`；
+     * `requestCode == null` 保留给兼容/对照测试（不写 RequestCode）。
      * 控制连接尚未加密或会话已结束时返回空列表，不抛异常；528 插头拔出时由 [sendRecord] 阻断。
      */
     fun sendAppsListRequest(
         requestCaller: String,
         requestData: String = APPS_LIST_REQUEST_ALL,
+        requestCode: Int? = APPS_LIST_REQUEST_CODE_NO_CACHE,
     ): List<DmsdpOutput> {
         require(requestCaller.isNotBlank()) { "RequestCaller 不能为空" }
         require(requestData.isNotBlank()) { "RequestData 不能为空" }
         if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
-        val payload = """{"RequestData":${JsonPrimitive(requestData)},"RequestCaller":${JsonPrimitive(requestCaller)}}"""
-            .toByteArray(Charsets.UTF_8)
+        val json = if (requestCode != null) {
+            """{"RequestData":${JsonPrimitive(requestData)},"RequestCaller":${JsonPrimitive(requestCaller)},"RequestCode":$requestCode}"""
+        } else {
+            """{"RequestData":${JsonPrimitive(requestData)},"RequestCaller":${JsonPrimitive(requestCaller)}}"""
+        }
+        val payload = json.toByteArray(Charsets.UTF_8)
         val out = Outputs()
         sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_APPS_LIST, payload, out)
         return out.list
@@ -825,7 +832,7 @@ class DmsdpSession(
                 )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_APPS_LIST -> {
-                out.event(DmsdpEvent.AppsListReceived(record.data.copyOf(), sanitizePreview(record.data)))
+                out.event(parseAppsListReceipt(record.data))
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_APPS_OP -> {
                 out.event(parseAppOperationResult(record.data))
@@ -1030,6 +1037,21 @@ class DmsdpSession(
             emptyMap()
         }
         return DmsdpEvent.MetaDataAbilityReceived(abilities, raw)
+    }
+
+    private fun parseAppsListReceipt(data: ByteArray): DmsdpEvent.AppsListReceived {
+        val raw = sanitizePreview(data)
+        val receiptAction = try {
+            val root = JsonCodec.parseObject(data.decodeToString(), "528回执")
+            when (val field = root["ReceiptAction"]) {
+                null -> null
+                is JsonPrimitive -> field.content
+                else -> field.toString()
+            }
+        } catch (_: MalformedMessageException) {
+            null
+        }
+        return DmsdpEvent.AppsListReceived(data.copyOf(), raw, receiptAction)
     }
 
     private fun parseAppOperationResult(data: ByteArray): DmsdpEvent.AppOperationResult {
@@ -1322,6 +1344,8 @@ class DmsdpSession(
         const val TYPE_VOICE_PROMPT = 519
         const val TYPE_APPS_LIST = 528
         const val APPS_LIST_REQUEST_ALL = "all"
+        const val APPS_LIST_REQUEST_CODE_NO_CACHE = -57
+        const val APPS_LIST_REQUEST_CODE_CACHED = 0
         const val TYPE_APPS_OP = 529
         const val APP_OP_ACTION_START = "start"
         const val TYPE_SCENE_META_DATA = 530

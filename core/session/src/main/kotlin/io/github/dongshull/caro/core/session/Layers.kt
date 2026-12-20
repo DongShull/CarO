@@ -128,6 +128,7 @@ internal interface DmsdpLayer {
     fun sendAppsListRequest(
         requestCaller: String,
         requestData: String = DmsdpSession.APPS_LIST_REQUEST_ALL,
+        requestCode: Int? = DmsdpSession.APPS_LIST_REQUEST_CODE_NO_CACHE,
     ): List<DmsdpOutput> = emptyList()
 
     fun sendAppOperation(
@@ -221,8 +222,8 @@ internal class ProductionLayers(
                 abilityMask: Int,
                 allowWhenUnplugged: Boolean,
             ) = session.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged)
-            override fun sendAppsListRequest(requestCaller: String, requestData: String) =
-                session.sendAppsListRequest(requestCaller, requestData)
+            override fun sendAppsListRequest(requestCaller: String, requestData: String, requestCode: Int?) =
+                session.sendAppsListRequest(requestCaller, requestData, requestCode)
             override fun sendAppOperation(appPackage: String, action: String) =
                 session.sendAppOperation(appPackage, action)
             override fun sendVoiceWakeup(start: Boolean) = session.sendVoiceWakeup(start)

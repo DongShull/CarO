@@ -55,9 +55,13 @@ class DesktopSession(
             decision.current == DesktopMode.FUSION.desktopId
         integrationDeclared = appendIntegration
         if (appendIntegration) info["ENABLE_INTEGRATION"] = "true"
+        val hasDesktopKey = "DESKTOP_INFO_KEY" in info
+        val integrationRaw = info["ENABLE_INTEGRATION"]
         trace(
             "桌面 translated mode=${mode.key} phoneList=$list 交集=${decision.intersection} " +
-                "current=$pending 声明=${pending != null} enableIntegration=$appendIntegration 原因=${decision.reason}",
+                "current=$pending 声明=${pending != null} enableIntegration=$appendIntegration " +
+                "两键核验(DESKTOP_INFO_KEY=$hasDesktopKey,ENABLE_INTEGRATION=${integrationRaw?.let { "\"$it\"(String)" } ?: "无"}) " +
+                "原因=${decision.reason}",
         )
         trace("桌面 send oper_type=1 待封装 data=" + JsonObject(info.mapValues { JsonPrimitive(it.value) }))
     }

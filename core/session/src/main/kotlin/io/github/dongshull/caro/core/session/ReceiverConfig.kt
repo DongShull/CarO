@@ -91,6 +91,8 @@ class ReceiverConfig(
     val initialDayNightMode: String? = null,
     /** 502 熔断拔出时将 `CAR_BRAND` 声明为 `"notsupport"`，避免握手仍暴露品牌文字。 */
     val brandDisabled: Boolean = false,
+    /** 是否向手机声明支持 HiCar 融合桌面（ENABLE_INTEGRATION="true"），默认关；与无线配置对齐，确保 WiFi 阶段一致。 */
+    val fusionDesktop: Boolean = false,
     val desktop: DesktopSession? = null,
 ) {
     /** 本机 deviceId（64 位大写十六进制）：认证里的本机身份、设备会话里的本机标识都用它。 */
@@ -174,6 +176,7 @@ class ReceiverConfig(
         onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
         initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
         if (phone != null) desktop?.declare(phone, this, traceHiCar)
+        if (fusionDesktop) put("ENABLE_INTEGRATION", "true")
     }
 
     override fun toString() =

@@ -651,6 +651,8 @@ class ConnectionController(context: Context) {
         var meta514Acked: Boolean = false
         @Volatile
         var apps528Sent: Boolean = false
+        var apps528PeriodicTask: Runnable? = null
+        var apps528PeriodicSeq: Int = 0
         var nav503PolicySent: Boolean = false
         @Volatile
         var lastNightModeSent: Boolean? = null
@@ -944,6 +946,7 @@ class ConnectionController(context: Context) {
                 val trigger528 = FusionProbeLogger.appsListTrigger(desktop, current.classicAppsListProbe)
                 if (trigger528 != null) {
                     sendApps528ListRequest(current, trigger528)
+                    if (desktop?.fusionActive == true) startApps528PeriodicResend(current)
                 } else if (desktop?.mode == DesktopMode.FUSION) {
                     Log.i(TAG, "[${current.id}] 融合档未协商成 currentDesktop=2（active=${desktop.activeDesktop}），跳过主动 528 请求")
                 }
@@ -1230,7 +1233,7 @@ class ConnectionController(context: Context) {
                     } else {
                         sendMeta514Close(current)
                     }
-                    528 -> if (plugged && !current.apps528Sent) {
+                    528 -> if (plugged) {
                         val trigger = FusionProbeLogger.appsListTrigger(current.config.desktop, current.classicAppsListProbe)
                         if (trigger != null) sendApps528ListRequest(current, "插头重插补发/$trigger")
                     }
@@ -1314,14 +1317,44 @@ class ConnectionController(context: Context) {
         }
     }
 
-    private fun sendApps528ListRequest(current: Attempt, trigger: String) {
+    private fun startApps528PeriodicResend(current: Attempt) {
+        stopApps528PeriodicResend(current)
+        val task = object : Runnable {
+            override fun run() {
+                if (attempt !== current || current.finished || current.tearingDown) return
+                val desktop = current.config.desktop
+                if (desktop?.fusionActive != true) return
+                current.apps528PeriodicSeq++
+                sendApps528ListRequest(current, "融合15s周期重发#${current.apps528PeriodicSeq}")
+                handler.postDelayed(this, FusionProbeLogger.FUSION_528_PERIOD_MS)
+            }
+        }
+        current.apps528PeriodicTask = task
+        handler.postDelayed(task, FusionProbeLogger.FUSION_528_PERIOD_MS)
+        Log.i(TAG, "[${current.id}] 已启动融合 528 周期重发（每 ${FusionProbeLogger.FUSION_528_PERIOD_MS / 1000}s，RequestCode=-57，断开停止）")
+    }
+
+    private fun stopApps528PeriodicResend(current: Attempt) {
+        current.apps528PeriodicTask?.let(handler::removeCallbacks)
+        current.apps528PeriodicTask = null
+    }
+
+    private fun sendApps528ListRequest(
+        current: Attempt,
+        trigger: String,
+        requestCode: Int? = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_CODE_NO_CACHE,
+    ) {
         val plug528 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(528)
         val callerModel = current.identity.host.fullModel
         current.post {
-            val out528 = if (plug528) runCatching { current.session.sendAppsListRequest(callerModel) }.getOrElse { emptyList() } else emptyList()
+            val out528 = if (plug528) {
+                runCatching { current.session.sendAppsListRequest(callerModel, requestCode = requestCode) }.getOrElse { emptyList() }
+            } else {
+                emptyList()
+            }
             val sent528 = out528.any { it is SessionAction.Write }
             if (sent528) current.apps528Sent = true
-            FusionProbeLogger.record528Send(TAG, current.id, trigger, callerModel, plug528, sent528)
+            FusionProbeLogger.record528Send(TAG, current.id, trigger, callerModel, plug528, sent528, requestCode)
             out528.map { output ->
                 if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                     post {
@@ -1492,6 +1525,7 @@ class ConnectionController(context: Context) {
                 current.plugListener = null
             }
             current.driving.stop()
+            stopApps528PeriodicResend(current)
             current.usbRunner
         }
         current.inputReady = false
@@ -1555,6 +1589,7 @@ class ConnectionController(context: Context) {
         (app as? io.github.dongshull.caro.CaroApp)?.bydClusterSongIfCreated?.clear()
         current.wiredDrainStop?.let(handler::removeCallbacks)
         current.wiredStopTimeout?.let(handler::removeCallbacks)
+        stopApps528PeriodicResend(current)
         current.wiredDrainStop = null
         current.wiredStopTimeout = null
         if (attempt === current) {

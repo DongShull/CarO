@@ -33,9 +33,9 @@ class AppSettings(context: Context) {
             desktopMode = if (value) DesktopMode.MIRROR else DesktopMode.CLASSIC
         }
 
-    /** 一期 A/B 探针：仅融合档生效，是否在握手声明中附加 ENABLE_INTEGRATION=true，默认关。 */
+    /** 仅融合档生效：是否在握手声明中附加 ENABLE_INTEGRATION="true"（SDK 查证默认开，仍保留开关供 A/B 对照）。 */
     var fusionEnableIntegration: Boolean
-        get() = prefs.getBoolean(KEY_FUSION_ENABLE_INTEGRATION, false)
+        get() = prefs.getBoolean(KEY_FUSION_ENABLE_INTEGRATION, true)
         set(value) = prefs.edit { putBoolean(KEY_FUSION_ENABLE_INTEGRATION, value) }
 
     /** 一期探针：仅经典档生效，连接就绪后额外发一包 528 请求验证手机是否回应用列表，默认关。 */

@@ -609,14 +609,15 @@ class WirelessReceiverSession internal constructor(
         return w.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged).map { WirelessOutput.Common(it) }
     }
 
-    /** 向 HiCar 手机发送 528 融合桌面应用列表请求，规则同 [ReceiverSession.sendAppsListRequest]；WiFi 阶段之前返回空列表。 */
+    /** 向 HiCar 手机发送 528 融合桌面应用列表请求（默认带 RequestCode=-57），规则同 [ReceiverSession.sendAppsListRequest]；WiFi 阶段之前返回空列表。 */
     fun sendAppsListRequest(
         requestCaller: String,
         requestData: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_ALL,
+        requestCode: Int? = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_CODE_NO_CACHE,
     ): List<WirelessOutput> {
         if (ended) return emptyList()
         val w = wired ?: return emptyList()
-        return w.sendAppsListRequest(requestCaller, requestData).map { WirelessOutput.Common(it) }
+        return w.sendAppsListRequest(requestCaller, requestData, requestCode).map { WirelessOutput.Common(it) }
     }
 
     /** 向 HiCar 手机发送 529 融合桌面应用操作指令，规则同 [ReceiverSession.sendAppOperation]；WiFi 阶段之前返回空列表。 */

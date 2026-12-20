@@ -236,8 +236,9 @@ sealed class SessionEvent : SessionOutput {
     class AppsListReceived(
         val data: ByteArray,
         val rawPreview: String,
+        val receiptAction: String? = null,
     ) : SessionEvent() {
-        override fun toString() = "AppsListReceived(${data.size} 字节)"
+        override fun toString() = "AppsListReceived(${data.size} 字节, receiptAction=${receiptAction ?: "-"})"
     }
 
     class AppOperationResult(

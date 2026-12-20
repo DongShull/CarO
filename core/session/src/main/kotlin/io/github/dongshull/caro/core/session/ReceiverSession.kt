@@ -554,15 +554,16 @@ class ReceiverSession internal constructor(
         }
     }
 
-    /** 向 HiCar 手机发送 528 融合桌面应用列表请求；未加密或会话已结束时返回空列表。 */
+    /** 向 HiCar 手机发送 528 融合桌面应用列表请求（默认带 RequestCode=-57）；未加密或会话已结束时返回空列表。 */
     fun sendAppsListRequest(
         requestCaller: String,
         requestData: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_ALL,
+        requestCode: Int? = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_CODE_NO_CACHE,
     ): List<SessionOutput> {
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()
         return session { out ->
-            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendAppsListRequest(requestCaller, requestData) }, out)
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendAppsListRequest(requestCaller, requestData, requestCode) }, out)
         }
     }
 
@@ -792,7 +793,7 @@ class ReceiverSession internal constructor(
                 is DmsdpEvent.UserActiveDisconnect ->
                     out.add(SessionEvent.UserActiveDisconnect(o.rawPreview))
                 is DmsdpEvent.AppsListReceived ->
-                    out.add(SessionEvent.AppsListReceived(o.data, o.rawPreview))
+                    out.add(SessionEvent.AppsListReceived(o.data, o.rawPreview, o.receiptAction))
                 is DmsdpEvent.AppOperationResult ->
                     out.add(SessionEvent.AppOperationResult(o.respCode, o.appPackage, o.description, o.rawPreview))
                 is DmsdpEvent.ScreenCastBackgroundChanged ->

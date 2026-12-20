@@ -98,5 +98,14 @@ class DesktopSessionTest {
         assertEquals("true", infoOn["ENABLE_INTEGRATION"])
         assertTrue(fusionOn.fusionActive)
         assertTrue(fusionOn.integrationDeclared)
+
+        val base = WirelessSynthetic.config()
+        val wireless = WirelessReceiverConfig(
+            Synthetic.IDENTITY, Synthetic.BLUETOOTH, base.display, base.trustStore,
+            fusionDesktop = true, desktop = fusionOn,
+        )
+        val wifiInfo = wireless.wifiPhaseConfig("192.168.66.100").authDeviceInfo(phone)
+        assertEquals("""{"currentDesktop":2,"allDesktop":[2,3]}""", wifiInfo["DESKTOP_INFO_KEY"])
+        assertEquals("true", wifiInfo["ENABLE_INTEGRATION"])
     }
 }

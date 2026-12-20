@@ -283,12 +283,13 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "UserActiveDisconnect"
     }
 
-    /** 手机发来的 528 融合桌面应用列表报文（一期探针：保留完整原文与字节，不臆测未公开字段）。 */
+    /** 手机发来的 DMSDP 528 回执/报文（二轮证实列表本体走加密 TCP socket，DMSDP 528 为 ReceiptAction 回执）。 */
     class AppsListReceived(
         val data: ByteArray,
         val rawPreview: String,
+        val receiptAction: String? = null,
     ) : DmsdpEvent() {
-        override fun toString() = "AppsListReceived(${data.size} 字节)"
+        override fun toString() = "AppsListReceived(${data.size} 字节, receiptAction=${receiptAction ?: "-"})"
     }
 
     /** 手机发来的 529 融合桌面应用操作回包（RespCode 100000 成功，100001/100002 失败）。 */
