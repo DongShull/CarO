@@ -162,6 +162,7 @@ class ReceiverConfig(
         touchInput = touchInput,
         keyInput = keyInput,
         mediaKeyInput = mediaKeyInput,
+        allowZeroFrameSetupRenegotiation = desktop?.mode == DesktopMode.FUSION,
     )
 
     /**

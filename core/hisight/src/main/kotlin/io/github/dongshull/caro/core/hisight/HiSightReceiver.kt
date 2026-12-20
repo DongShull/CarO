@@ -48,8 +48,9 @@ class HiSightReceiver(
     sessionKey: ByteArray,
     private val config: HiSightConfig,
     private val random: SecureRandom,
-    videoSink: AccessUnitSink,
+    private val videoSink: AccessUnitSink,
     private val timeZone: TimeZone = TimeZone.getDefault(),
+    private val clockMillis: () -> Long = System::currentTimeMillis,
 ) {
     private val key: ByteArray
 
@@ -84,9 +85,21 @@ class HiSightReceiver(
     @Volatile
     private var ended = false
 
+    @Volatile
+    private var videoFramesReceived = 0L
+
+    @Volatile
+    private var lastVideoFrameAtMillis = 0L
+
+    private val countingSink = AccessUnitSink { unit ->
+        videoFramesReceived++
+        lastVideoFrameAtMillis = clockMillis()
+        videoSink.onAccessUnit(unit)
+    }
+
     // 视频连接（videoLock）
     private val videoLock = Any()
-    private val video = VideoDepacketizer(key, videoSink)
+    private var video = VideoDepacketizer(key, countingSink)
 
     // 回控连接（inputLock；加锁顺序只能是 controlLock → inputLock）
     private val inputLock = Any()
@@ -438,6 +451,16 @@ class HiSightReceiver(
         requireNegotiationReady(message, out)
         if (trigger == null) {
             if (setup != null || SETUP in pending.values) {
+                if (config.allowZeroFrameSetupRenegotiation && SETUP !in pending.values && isZeroFrameStalled()) {
+                    out += HiSightOutput.Note(
+                        "融合档零帧停流期间收到手机新能力选择，刷新能力供后续重协商：${visible(String(message.body, Charsets.UTF_8), SELECTION_NOTE_MAX_CHARS)}",
+                    )
+                    if (fields.isNotEmpty()) {
+                        for (note in capabilities.select(fields)) out += HiSightOutput.Note(note)
+                    }
+                    out += sendControl(RtspTemplates.ok(message.cseq, date(wallClockMillis)))
+                    return
+                }
                 out += HiSightOutput.Note(
                     "投屏开始后手机又发来能力选择，不重新协商、照常回 200：${visible(String(message.body, Charsets.UTF_8), SELECTION_NOTE_MAX_CHARS)}",
                 )
@@ -462,6 +485,19 @@ class HiSightReceiver(
             return
         }
         if (setup != null || SETUP in pending.values) {
+            if (config.allowZeroFrameSetupRenegotiation && SETUP !in pending.values && isZeroFrameStalled()) {
+                val idleMs = if (lastVideoFrameAtMillis > 0L) (clockMillis() - lastVideoFrameAtMillis).coerceAtLeast(0L) else -1L
+                out += HiSightOutput.Note(
+                    "融合档零帧停流兜底：重置旧媒体通道并重新发起 SETUP（累计帧=$videoFramesReceived, 停流=${idleMs}ms）",
+                )
+                resetMediaForRenegotiationLocked(out)
+                if (capabilities.selection == null) out += HiSightOutput.Note(capabilities.selectDeclared())
+                out += sendControl(RtspTemplates.ok(message.cseq, date(wallClockMillis)))
+                val cseq = nextCseq()
+                out += sendControl(RtspTemplates.setup(cseq))
+                pending[cseq] = SETUP
+                return
+            }
             out += HiSightOutput.Note("手机重复触发 SETUP，确认收到并沿用本次协商")
             out += sendControl(RtspTemplates.ok(message.cseq, date(wallClockMillis)))
             return
@@ -498,6 +534,34 @@ class HiSightReceiver(
         if (media.remoteControlPort != NO_PORT) {
             out += HiSightOutput.Connect(HiSightChannel.REMOTE_CONTROL, media.remoteControlPort)
         }
+    }
+
+    private fun isZeroFrameStalled(): Boolean {
+        if (videoFramesReceived == 0L) return true
+        val last = lastVideoFrameAtMillis
+        return last > 0L && clockMillis() - last >= ZERO_FRAME_STALL_MILLIS
+    }
+
+    private fun resetMediaForRenegotiationLocked(out: MutableList<HiSightOutput>) {
+        setup = null
+        videoConnected = false
+        remoteConnected = false
+        playRequested = false
+        playAccepted = false
+        val stalePlayCseqs = pending.entries.filter { it.value == PLAY }.map { it.key }
+        for (cseq in stalePlayCseqs) {
+            pending.remove(cseq)
+            recordAdvisoryLocked(cseq, PLAY)
+        }
+        synchronized(inputLock) {
+            encoder?.clear()
+            encoder = null
+            remoteOpen = false
+        }
+        synchronized(videoLock) {
+            video = VideoDepacketizer(key, countingSink)
+        }
+        out += HiSightOutput.ResetMedia
     }
 
     private fun maybePlay(): List<HiSightOutput> {
@@ -656,5 +720,6 @@ class HiSightReceiver(
         const val BITRATE_HINT = "BITRATE_HINT"
         const val MAX_ADVISORY_PENDING = 16
         const val NO_PORT = -1
+        const val ZERO_FRAME_STALL_MILLIS = 5_000L
     }
 }

@@ -1018,6 +1018,14 @@ class ReceiverSession internal constructor(
                     consecutiveRecoveryCount = 0
                     out.add(SessionEvent.PlayAccepted)
                 }
+                HiSightOutput.ResetMedia -> {
+                    close(video, out)
+                    close(remote, out)
+                    video = null
+                    remote = null
+                    pendingRemotePort = 0
+                    playAccepted = false
+                }
                 HiSightOutput.CloseAll -> {
                     close(hisightControl, out)
                     close(video, out)
