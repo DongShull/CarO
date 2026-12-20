@@ -48,6 +48,8 @@ import io.github.dongshull.caro.core.session.WirelessReceiverConfig
 import io.github.dongshull.caro.core.session.WirelessReceiverSession
 import io.github.dongshull.caro.core.session.WirelessRunnerBridge
 import io.github.dongshull.caro.core.session.WirelessStep
+import io.github.dongshull.caro.byd.FusionDesktopController
+import io.github.dongshull.caro.byd.FusionPresentation
 import io.github.dongshull.caro.byd.FusionProbeLogger
 import io.github.dongshull.caro.byd.MirrorController
 import io.github.dongshull.caro.byd.MirrorPresentation
@@ -184,11 +186,35 @@ class WirelessController(
     private val mutableMirror = MutableStateFlow<MirrorPresentation?>(null)
     internal val mirrorWindow = mutableMirror.asStateFlow()
 
+    private val mutableFusion = MutableStateFlow<FusionPresentation?>(null)
+    internal val fusionWindow = mutableFusion.asStateFlow()
+
     internal fun mirrorAction(id: Int, resolution: MirrorSize?) = post {
         attempt?.takeUnless { it.tearingDown }?.mirror?.userAction(id, resolution)
     }
 
-    /** 融合桌面 529 应用启动发送入口（一期仅提供发送函数不接 UI）。 */
+    internal fun fusionShowOverlay(id: Int) = post {
+        attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showOverlay(id)
+    }
+
+    internal fun fusionShowProjection(id: Int) = post {
+        attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showProjection(id)
+    }
+
+    internal fun fusionRefreshApps(id: Int) = post {
+        val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
+        if (current.id != id) return@post
+        current.fusion.notifyRefreshRequested(id)
+        sendApps528ListRequest(current, "融合页手动刷新")
+    }
+
+    internal fun fusionLaunchApp(id: Int, appPackage: String) = post {
+        val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
+        if (current.id != id || appPackage.isBlank()) return@post
+        sendApp529Operation(current, appPackage)
+    }
+
+    /** 融合桌面 529 应用启动发送入口。 */
     internal fun sendFusionAppStart(appPackage: String) = post {
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (appPackage.isBlank()) return@post
@@ -1509,6 +1535,9 @@ class WirelessController(
                 runner.submit { mirror.send(raw, bridge::sendDeviceData) }
             }
         }
+        val fusion: FusionDesktopController by lazy {
+            FusionDesktopController(id, config.desktop, mutableFusion)
+        }
         val driving = DrivingReporter()
         /** 投屏开始过。 */
         var projected = false
@@ -1852,8 +1881,11 @@ class WirelessController(
                 val desktop = current.config.desktop
                 val trigger528 = FusionProbeLogger.appsListTrigger(desktop, current.classicAppsListProbe)
                 if (trigger528 != null) {
+                    if (desktop?.fusionActive == true) {
+                        current.fusion.activateIfFusion()
+                        startApps528PeriodicResend(current)
+                    }
                     sendApps528ListRequest(current, trigger528)
-                    if (desktop?.fusionActive == true) startApps528PeriodicResend(current)
                 } else if (desktop?.mode == DesktopMode.FUSION) {
                     Log.i(TAG, "[${current.id}] 融合档未协商成 currentDesktop=2（active=${desktop.activeDesktop}），跳过主动 528 请求")
                 }
@@ -1968,25 +2000,32 @@ class WirelessController(
             }
             is SessionEvent.AppsListReceived -> {
                 FusionProbeLogger.record528Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
+                current.fusion.onDmsdp528Received(event.rawPreview, event.receiptAction)
             }
             is SessionEvent.AppOperationResult -> {
                 FusionProbeLogger.record529Recv(TAG, current.id, event)
+                current.fusion.on529Result(event.appPackage, event.respCode, event.description)
             }
             is SessionEvent.ScreenCastBackgroundChanged -> {
                 FusionProbeLogger.record532Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
+                current.fusion.on532BackgroundChanged(event.background)
             }
             is SessionEvent.FusionManagementMessage -> {
                 FusionProbeLogger.recordType17Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
+                current.fusion.onType17Message(event.cmdId)
             }
             is SessionEvent.FusionSocketPortAnnounced -> {
                 if (event.cmdId == "5" && event.port != null) current.fusionCmd5Port = event.port
                 FusionProbeLogger.recordType17SocketPort(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
+                current.fusion.onCmd5PortAnnounced(event.cmdId, event.port)
             }
             is SessionEvent.FusionSocketDiagnostic -> {
                 FusionProbeLogger.recordFusionSocketDiagnostic(TAG, current.id, event)
+                current.fusion.onSocketDiagnostic(event.message)
             }
             is SessionEvent.FusionSocketDataReceived -> {
                 FusionProbeLogger.recordFusionSocketData(TAG, current.id, event)
+                current.fusion.onSocketData(event.report)
             }
             is SessionEvent.MessageMetaDataReceived -> {
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(531)
@@ -2306,6 +2345,7 @@ class WirelessController(
             val out529 = if (plug529) runCatching { current.bridge.sendAppOperation(appPackage, action) }.getOrElse { emptyList() } else emptyList()
             val sent529 = out529.any { it is SessionAction.Write }
             FusionProbeLogger.record529Send(TAG, current.id, appPackage, action, plug529, sent529)
+            current.fusion.on529Queued(appPackage, sent529, plug529)
             out529.map { output ->
                 if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                     post {
@@ -2462,6 +2502,8 @@ class WirelessController(
     private fun teardown(current: Attempt) {
         if (current.tearingDown) return
         mutableMirror.value = null
+        current.fusion.clear()
+        mutableFusion.value = null
         current.tearingDown = true
         current.plugListener?.let {
             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.removePlugListener(it)

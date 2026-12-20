@@ -1,0 +1,338 @@
+package io.github.dongshull.caro.byd
+
+import io.github.dongshull.caro.core.common.Base64
+import io.github.dongshull.caro.core.dmsdp.FusionAppSocketProbe
+import io.github.dongshull.caro.core.session.DesktopSession
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** 融合桌面真实下发的单个应用条目（仅来自实车解密 528 报文，绝不伪造静态条目）。 */
+internal data class FusionAppItem(
+    val packageName: String,
+    val name: String,
+    val iconPngBytes: ByteArray? = null,
+    val category: String? = null,
+    val rawKeys: Set<String> = emptySet(),
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is FusionAppItem) return false
+        return packageName == other.packageName &&
+            name == other.name &&
+            category == other.category &&
+            rawKeys == other.rawKeys &&
+            (iconPngBytes?.contentEquals(other.iconPngBytes) ?: (other.iconPngBytes == null))
+    }
+
+    override fun hashCode(): Int {
+        var result = packageName.hashCode()
+        result = 31 * result + name.hashCode()
+        result = 31 * result + (iconPngBytes?.contentHashCode() ?: 0)
+        result = 31 * result + (category?.hashCode() ?: 0)
+        result = 31 * result + rawKeys.hashCode()
+        return result
+    }
+}
+
+/** 融合桌面覆盖层当前呈现状态；非融合档恒为 null（经典与镜像零影响）。 */
+internal data class FusionPresentation(
+    val attempt: Int,
+    /** true=显示融合网格覆盖层；false=本地切到下方投屏画面（不重连、不销毁 Surface）。 */
+    val overlayVisible: Boolean = true,
+    val apps: List<FusionAppItem> = emptyList(),
+    val type17FiveBundleSent: Boolean = false,
+    val cmd5Port: Int? = null,
+    val socketConnected: Boolean = false,
+    val socketStatus: String = "融合桌面已协商，等待手机下发 cmdId=5 应用列表通道…",
+    val last528Receipt: String? = null,
+    val last532Background: Boolean? = null,
+    val lastPayloadSummary: String? = null,
+    val lastActionNotice: String? = null,
+)
+
+/**
+ * 融合桌面应用列表自适应观测解析器：
+ * - 严格按实车解出的真实 JSON 结构提取包名/名称/图标，不伪造任何应用；
+ * - 若结构未命中已知键名，保留原始顶层键摘要给 UI 与日志，便于后续按真实字段收窄。
+ */
+internal object FusionAppListParser {
+    private val CONTAINER_KEYS = listOf(
+        "AppInfoList", "appInfoList", "Apps", "apps", "appList", "AppList",
+        "RequestAppResp", "AppDataUpdate", "data", "Data", "list", "List", "items",
+    )
+    private val PACKAGE_KEYS = listOf(
+        "packageName", "PackageName", "appPackage", "AppPackage",
+        "pkgName", "PkgName", "pkg", "package", "AppPkg",
+    )
+    private val NAME_KEYS = listOf(
+        "appName", "AppName", "name", "Name", "label", "Label", "title", "Title",
+    )
+    private val ICON_KEYS = listOf(
+        "icon", "Icon", "appIcon", "AppIcon", "iconData", "IconData",
+        "iconBase64", "appIconData", "AppIconData",
+    )
+    private val CATEGORY_KEYS = listOf(
+        "appType", "AppType", "type", "Type", "category", "Category",
+    )
+
+    data class ParseResult(
+        val apps: List<FusionAppItem>,
+        val matchedPath: String?,
+        val topKeys: Set<String>,
+    )
+
+    fun parse(jsonText: String): ParseResult {
+        val trimmed = jsonText.trim()
+        if (trimmed.isEmpty() || (!trimmed.startsWith("{") && !trimmed.startsWith("["))) {
+            return ParseResult(emptyList(), null, emptySet())
+        }
+        val root = runCatching { Json.parseToJsonElement(trimmed) }.getOrNull()
+            ?: return ParseResult(emptyList(), null, emptySet())
+        val topKeys = (root as? JsonObject)?.keys ?: emptySet()
+        val found = findAppArray(root, path = "$", depth = 0)
+            ?: return ParseResult(emptyList(), null, topKeys)
+        val (path, array) = found
+        val seen = LinkedHashSet<String>()
+        val items = ArrayList<FusionAppItem>(array.size)
+        for (elem in array) {
+            val obj = elem as? JsonObject ?: continue
+            val pkg = firstString(obj, PACKAGE_KEYS) ?: continue
+            if (!seen.add(pkg)) continue
+            val name = firstString(obj, NAME_KEYS) ?: pkg.substringAfterLast('.')
+            val iconBytes = firstString(obj, ICON_KEYS)?.let { decodeBase64Quietly(it) }
+            val category = firstString(obj, CATEGORY_KEYS)
+            items += FusionAppItem(
+                packageName = pkg,
+                name = name,
+                iconPngBytes = iconBytes,
+                category = category,
+                rawKeys = obj.keys,
+            )
+        }
+        return ParseResult(items, path, topKeys)
+    }
+
+    private fun findAppArray(elem: JsonElement, path: String, depth: Int): Pair<String, JsonArray>? {
+        if (depth > 3) return null
+        when (elem) {
+            is JsonArray -> {
+                if (elem.any { it is JsonObject && firstString(it, PACKAGE_KEYS) != null }) {
+                    return path to elem
+                }
+                return null
+            }
+            is JsonObject -> {
+                for (key in CONTAINER_KEYS) {
+                    val child = elem[key] ?: continue
+                    findAppArray(child, "$path.$key", depth + 1)?.let { return it }
+                }
+                for ((key, child) in elem) {
+                    if (key in CONTAINER_KEYS) continue
+                    findAppArray(child, "$path.$key", depth + 1)?.let { return it }
+                }
+                return null
+            }
+            else -> return null
+        }
+    }
+
+    private fun firstString(obj: JsonObject, keys: List<String>): String? {
+        for (key in keys) {
+            val prim = obj[key] as? JsonPrimitive ?: continue
+            val value = prim.content.trim()
+            if (value.isNotEmpty() && value != "null") return value
+        }
+        return null
+    }
+
+    private fun decodeBase64Quietly(raw: String): ByteArray? {
+        val cleaned = raw.substringAfter("base64,", raw).replace("\r", "").replace("\n", "").trim()
+        if (cleaned.length < 16) return null
+        return runCatching { Base64.decode(cleaned) }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+}
+
+/**
+ * 每次连接独立创建的融合桌面状态控制器（严格隔离在融合档；经典/镜像不激活）。
+ * 持有 [MutableStateFlow]，UI 订阅 [FusionPresentation] 渲染 CarO 内融合覆盖层。
+ */
+internal class FusionDesktopController(
+    private val attempt: Int,
+    private val desktop: DesktopSession?,
+    private val presentation: MutableStateFlow<FusionPresentation?>,
+) {
+    private val enabled: Boolean get() = desktop?.fusionActive == true
+
+    fun activateIfFusion() {
+        if (!enabled) return
+        if (presentation.value?.attempt == attempt) return
+        presentation.value = FusionPresentation(attempt = attempt, overlayVisible = true)
+    }
+
+    fun onType17Message(cmdId: String?) {
+        if (!enabled) return
+        update { cur ->
+            if (cmdId == "1") {
+                cur.copy(
+                    type17FiveBundleSent = true,
+                    socketStatus = if (cur.cmd5Port == null && cur.apps.isEmpty()) {
+                        "已回 type=17 五包，等待手机下发 cmdId=5 列表端口…"
+                    } else {
+                        cur.socketStatus
+                    },
+                )
+            } else {
+                cur
+            }
+        }
+    }
+
+    fun onCmd5PortAnnounced(cmdId: String, port: Int?) {
+        if (!enabled || cmdId != "5") return
+        update { cur ->
+            cur.copy(
+                cmd5Port = port,
+                socketStatus = if (port != null) {
+                    "已收到 cmdId=5 端口 $port，正在绑定源端口并连接…"
+                } else {
+                    "收到 cmdId=5 但未解析到端口（详见日志）"
+                },
+            )
+        }
+    }
+
+    fun onSocketDiagnostic(message: String) {
+        if (!enabled) return
+        update { cur ->
+            val connected = when {
+                "已连上" in message -> true
+                "已关闭" in message || "I/O 异常" in message -> false
+                else -> cur.socketConnected
+            }
+            cur.copy(
+                socketConnected = connected,
+                socketStatus = if (cur.apps.isEmpty()) message else cur.socketStatus,
+            )
+        }
+    }
+
+    fun onSocketData(report: FusionAppSocketProbe.FeedReport) {
+        if (!enabled) return
+        for (frame in report.frames) {
+            val best = frame.bestTextAttempt()
+            val text = best?.plaintextText
+            if (text != null) {
+                val parsed = FusionAppListParser.parse(text)
+                update { cur ->
+                    if (parsed.apps.isNotEmpty()) {
+                        cur.copy(
+                            apps = parsed.apps,
+                            socketStatus = "已解出 ${parsed.apps.size} 个融合应用（${parsed.matchedPath}）",
+                            lastPayloadSummary = best.jsonObservation,
+                        )
+                    } else {
+                        cur.copy(
+                            socketStatus = "已解出 cmdId=5 帧#${frame.seq} 明文（未匹配到应用数组，详见日志）",
+                            lastPayloadSummary = best.jsonObservation ?: "顶层键=${parsed.topKeys}",
+                        )
+                    }
+                }
+            } else if (best != null) {
+                update { cur ->
+                    cur.copy(
+                        lastPayloadSummary = "帧#${frame.seq} dataType=${frame.frameType} 解密[${best.mode.name}] 二进制明文（Base64已落日志）",
+                    )
+                }
+            }
+        }
+    }
+
+    fun onDmsdp528Received(rawText: String, receiptAction: String?) {
+        if (!enabled) return
+        val parsed = FusionAppListParser.parse(rawText)
+        update { cur ->
+            cur.copy(
+                last528Receipt = receiptAction ?: "${rawText.length}B",
+                apps = if (parsed.apps.isNotEmpty()) parsed.apps else cur.apps,
+                socketStatus = if (parsed.apps.isNotEmpty()) {
+                    "已从 DMSDP 528 解析 ${parsed.apps.size} 个应用"
+                } else {
+                    cur.socketStatus
+                },
+            )
+        }
+    }
+
+    fun on529Queued(appPackage: String, sent: Boolean, plugged: Boolean) {
+        if (!enabled) return
+        update { cur ->
+            cur.copy(
+                overlayVisible = if (sent) false else cur.overlayVisible,
+                lastActionNotice = if (sent) {
+                    "已发送 529 启动 $appPackage，已切到投屏画面"
+                } else {
+                    "529 未发送（plug529=$plugged）"
+                },
+            )
+        }
+    }
+
+    fun on529Result(appPackage: String?, respCode: Int?, description: String?) {
+        if (!enabled) return
+        update { cur ->
+            cur.copy(
+                lastActionNotice = "529 应答 RespCode=${respCode ?: "-"} app=${appPackage ?: "-"} ${description.orEmpty()}".trim(),
+            )
+        }
+    }
+
+    fun on532BackgroundChanged(background: Boolean?) {
+        if (!enabled) return
+        update { cur ->
+            cur.copy(
+                last532Background = background,
+                overlayVisible = when (background) {
+                    true -> true
+                    false -> false
+                    null -> cur.overlayVisible
+                },
+                lastActionNotice = when (background) {
+                    true -> "收到 532 Background=true，已切回融合桌面"
+                    false -> "收到 532 Background=false，已切到投屏画面"
+                    null -> cur.lastActionNotice
+                },
+            )
+        }
+    }
+
+    fun showOverlay(id: Int) {
+        if (id != attempt || !enabled) return
+        update { it.copy(overlayVisible = true) }
+    }
+
+    fun showProjection(id: Int) {
+        if (id != attempt || !enabled) return
+        update { it.copy(overlayVisible = false) }
+    }
+
+    fun notifyRefreshRequested(id: Int) {
+        if (id != attempt || !enabled) return
+        update { it.copy(lastActionNotice = "已手动重发 528（RequestCode=-57）") }
+    }
+
+    fun clear() {
+        if (presentation.value?.attempt == attempt) {
+            presentation.value = null
+        }
+    }
+
+    private inline fun update(transform: (FusionPresentation) -> FusionPresentation) {
+        val current = presentation.value?.takeIf { it.attempt == attempt }
+            ?: FusionPresentation(attempt = attempt, overlayVisible = true)
+        presentation.value = transform(current)
+    }
+}

@@ -872,6 +872,7 @@ private fun AppRoot(
     }
 
     val mirror by (if (projectionWireless) wireless.mirrorWindow else controller.mirrorWindow).collectAsState()
+    val fusion by (if (projectionWireless) wireless.fusionWindow else controller.fusionWindow).collectAsState()
     val floating = screen == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
         mirror?.fullscreen == false
     if (screen == Screen.HOME || floating) {
@@ -935,23 +936,41 @@ private fun AppRoot(
             val wDecoder by wireless.decoder.collectAsState()
             val wTouchResets by wireless.touchResets.collectAsState()
             MirrorPanel(mirror, wireless::mirrorAction) {
-                ProjectionScreen(
-                    state = wState.projection.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
-                    decoder = wDecoder,
-                    touchResets = wTouchResets,
-                    onInput = { wireless.sendInput(it.toHiSightInput()) },
-                )
+                io.github.dongshull.caro.ui.FusionPanel(
+                    state = fusion,
+                    onLaunchApp = wireless::fusionLaunchApp,
+                    onRefreshApps = wireless::fusionRefreshApps,
+                    onSwitchToProjection = wireless::fusionShowProjection,
+                    onSwitchToOverlay = wireless::fusionShowOverlay,
+                    onBackHome = { screen = Screen.HOME },
+                ) {
+                    ProjectionScreen(
+                        state = wState.projection.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
+                        decoder = wDecoder,
+                        touchResets = wTouchResets,
+                        onInput = { wireless.sendInput(it.toHiSightInput()) },
+                    )
+                }
             }
         } else {
             val decoder by controller.decoder.collectAsState()
             val touchResets by controller.touchResets.collectAsState()
             MirrorPanel(mirror, controller::mirrorAction) {
-                ProjectionScreen(
-                    state = state.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
-                    decoder = decoder,
-                    touchResets = touchResets,
-                    onInput = { controller.sendInput(it.toHiSightInput()) },
-                )
+                io.github.dongshull.caro.ui.FusionPanel(
+                    state = fusion,
+                    onLaunchApp = controller::fusionLaunchApp,
+                    onRefreshApps = controller::fusionRefreshApps,
+                    onSwitchToProjection = controller::fusionShowProjection,
+                    onSwitchToOverlay = controller::fusionShowOverlay,
+                    onBackHome = { screen = Screen.HOME },
+                ) {
+                    ProjectionScreen(
+                        state = state.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
+                        decoder = decoder,
+                        touchResets = touchResets,
+                        onInput = { controller.sendInput(it.toHiSightInput()) },
+                    )
+                }
             }
         }
     }
