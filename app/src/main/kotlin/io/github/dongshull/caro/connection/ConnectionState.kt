@@ -304,6 +304,7 @@ object ConnectionReducer {
             SessionEvent.ProjectionPaused, is SessionEvent.BrandIconRequested, is SessionEvent.MetaDataAbilityReceived, is SessionEvent.UserActiveDisconnect,
             is SessionEvent.AppsListReceived, is SessionEvent.AppOperationResult, is SessionEvent.ScreenCastBackgroundChanged,
             is SessionEvent.FusionManagementMessage, is SessionEvent.FusionSocketPortAnnounced,
+            is SessionEvent.FusionSocketDiagnostic, is SessionEvent.FusionSocketDataReceived,
             is SessionEvent.MessageMetaDataReceived, is SessionEvent.ForegroundAppUpdated, is SessionEvent.CodecAbilityReceived,
             is SessionEvent.ControlDataHandled, is SessionEvent.MediaMetadataUpdated, is SessionEvent.DeviceData -> state
             is SessionEvent.Ended -> stopping(state)

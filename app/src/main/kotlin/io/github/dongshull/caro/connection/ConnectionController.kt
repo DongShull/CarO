@@ -1072,6 +1072,12 @@ class ConnectionController(context: Context) {
             is SessionEvent.FusionSocketPortAnnounced -> {
                 FusionProbeLogger.recordType17SocketPort(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
             }
+            is SessionEvent.FusionSocketDiagnostic -> {
+                FusionProbeLogger.recordFusionSocketDiagnostic(TAG, current.id, event)
+            }
+            is SessionEvent.FusionSocketDataReceived -> {
+                FusionProbeLogger.recordFusionSocketData(TAG, current.id, event)
+            }
             is SessionEvent.MessageMetaDataReceived -> {
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(531)
                 val respSummary = buildString {

@@ -285,4 +285,87 @@ internal object FusionProbeLogger {
             stepAck = if (event.port != null) "已解析端口 ${event.port}" else "端口字段未识别（见原文日志）",
         )
     }
+
+    fun recordFusionSocketDiagnostic(tag: String, attemptId: Int, event: SessionEvent.FusionSocketDiagnostic) {
+        Log.i(tag, "[$attemptId] 融合列表socket ${event.message}")
+    }
+
+    fun recordFusionSocketData(tag: String, attemptId: Int, event: SessionEvent.FusionSocketDataReceived) {
+        val report = event.report
+        if (report.rawChunkBytes > 0) {
+            val rawChunks = chunkText(report.rawChunkBase64)
+            if (rawChunks.size == 1) {
+                Log.i(
+                    tag,
+                    "[$attemptId] 融合列表socket RAW cmdId=${event.cmdId} port=${event.port} " +
+                        "bytes=${report.rawChunkBytes} buffered=${report.bufferedBytes} base64=${rawChunks[0]}",
+                )
+            } else {
+                Log.i(
+                    tag,
+                    "[$attemptId] 融合列表socket RAW cmdId=${event.cmdId} port=${event.port} " +
+                        "bytes=${report.rawChunkBytes} buffered=${report.bufferedBytes} chunks=${rawChunks.size}",
+                )
+                rawChunks.forEachIndexed { idx, part ->
+                    Log.i(tag, "[$attemptId] 融合列表socket RAW chunk[${idx + 1}/${rawChunks.size}] $part")
+                }
+            }
+        }
+        report.note?.let { Log.i(tag, "[$attemptId] 融合列表socket note=$it") }
+
+        for (frame in report.frames) {
+            Log.i(
+                tag,
+                "[$attemptId] 融合列表socket 帧#${frame.seq} type=${frame.frameType} len=${frame.frameLen} " +
+                    "endian=${frame.endian} lenMeaning=${frame.lenMeaning} ctBytes=${frame.ciphertextBytes} " +
+                    "ivBase64=${frame.ivBase64}",
+            )
+            for (attempt in frame.attempts) {
+                if (attempt.succeeded) {
+                    Log.i(
+                        tag,
+                        "[$attemptId] 融合列表socket 帧#${frame.seq} 解密[${attempt.mode.label}] 成功 " +
+                            "readable=${attempt.looksLikeText} obs=${attempt.jsonObservation ?: "-"}",
+                    )
+                    val plainText = attempt.plaintextText
+                    if (plainText != null) {
+                        val textChunks = chunkText(plainText)
+                        textChunks.forEachIndexed { idx, part ->
+                            Log.i(
+                                tag,
+                                "[$attemptId] 融合列表socket 帧#${frame.seq} 明文[${attempt.mode.label}] " +
+                                    "chunk[${idx + 1}/${textChunks.size}] $part",
+                            )
+                        }
+                    } else if (attempt.plaintextBase64 != null) {
+                        val b64Chunks = chunkText(attempt.plaintextBase64!!)
+                        b64Chunks.forEachIndexed { idx, part ->
+                            Log.i(
+                                tag,
+                                "[$attemptId] 融合列表socket 帧#${frame.seq} 明文Base64[${attempt.mode.label}] " +
+                                    "chunk[${idx + 1}/${b64Chunks.size}] $part",
+                            )
+                        }
+                    }
+                } else {
+                    Log.i(
+                        tag,
+                        "[$attemptId] 融合列表socket 帧#${frame.seq} 解密[${attempt.mode.label}] 失败 err=${attempt.error}",
+                    )
+                }
+            }
+            val best = frame.bestTextAttempt()
+            if (best != null) {
+                HiCarCapabilityRegistry.update(
+                    528,
+                    HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    "融合 socket 帧#${frame.seq} type=${frame.frameType} 解密成功[${best.mode.name}] ${best.jsonObservation ?: ""}",
+                    missingSignal = "已解出融合应用列表明文（详见诊断日志分片）",
+                    stepRaw = "socket cmdId=${event.cmdId} port=${event.port} type=${frame.frameType} len=${frame.frameLen}",
+                    stepTranslated = "解密[${best.mode.label}] ${best.jsonObservation ?: "二进制明文"}",
+                    stepAck = "socket 帧#${frame.seq} 已解出",
+                )
+            }
+        }
+    }
 }

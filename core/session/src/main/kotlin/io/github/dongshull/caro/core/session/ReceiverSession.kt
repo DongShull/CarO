@@ -6,6 +6,8 @@ import io.github.dongshull.caro.core.dmsdp.DmsdpAction
 import io.github.dongshull.caro.core.dmsdp.DmsdpChannel
 import io.github.dongshull.caro.core.dmsdp.DmsdpEvent
 import io.github.dongshull.caro.core.dmsdp.DmsdpOutput
+import io.github.dongshull.caro.core.dmsdp.DmsdpSession
+import io.github.dongshull.caro.core.dmsdp.FusionAppSocketProbe
 import io.github.dongshull.caro.core.dmsdp.audio.AudioStreamListener
 import io.github.dongshull.caro.core.dmsdp.audio.AudioTransport
 import io.github.dongshull.caro.core.dmsdp.audio.CarAudioFocus
@@ -121,6 +123,13 @@ class ReceiverSession internal constructor(
 
     /** 麦克风数据会话的监听；它接受的连接（手机连进来）是 [Endpoint.accept]。 */
     private var micListener: Endpoint? = null
+
+    /** 融合应用列表加密 TCP socket（二轮探针：独立于投屏主流程，异常只记日志不终止会话）。 */
+    private var fusionSocket: Endpoint? = null
+    private var fusionSocketCmdId: String = ""
+    private var fusionSocketPort: Int = 0
+    private var fusionSessionKey: ByteArray? = null
+    private var fusionProbe: FusionAppSocketProbe? = null
 
     private var nearby: NearbyLayer? = null
     private var auth: AuthLayer? = null
@@ -257,6 +266,10 @@ class ReceiverSession internal constructor(
             authConn -> auth = layers.auth()
             dmsdpConn -> {
                 val key = checkNotNull(sessionKey) { "认证成功之前不该开业务 20 监听" }
+                if (config.desktop?.mode == DesktopMode.FUSION && key.size >= FusionAppSocketProbe.KEY_BYTES) {
+                    fusionSessionKey?.fill(0)
+                    fusionSessionKey = key.copyOf(FusionAppSocketProbe.KEY_BYTES)
+                }
                 val layer = layers.dmsdp(key, remoteHost, phoneVersion)
                 dmsdp = layer
                 handleDmsdp(call(SessionLayer.DMSDP) { layer.onConnected(DmsdpChannel.SESSION, nowMillis) }, out)
@@ -280,6 +293,10 @@ class ReceiverSession internal constructor(
         val ep = endpoints[id] ?: return@session
         if (ep.kind != Kind.TCP || ep.state != State.OPENING) return@session
         ep.state = State.OPEN
+        if (ep === fusionSocket) {
+            out.add(SessionEvent.FusionSocketDiagnostic("融合列表加密 socket 已连上 (cmdId=$fusionSocketCmdId, port=$fusionSocketPort)"))
+            return@session
+        }
         val hs = hisight ?: return@session
         when (ep) {
             hisightControl -> handleHiSight(call(SessionLayer.HISIGHT) { hs.start() }, out)
@@ -324,6 +341,7 @@ class ReceiverSession internal constructor(
                     val hs = checkNotNull(hisight)
                     call(SessionLayer.HISIGHT) { hs.feedRemoteControl(data, offset, length) }
                 }
+                fusionSocket -> onFusionSocketData(data, offset, length, out)
             }
         }
 
@@ -383,6 +401,8 @@ class ReceiverSession internal constructor(
             // 麦克风连接被手机关掉同样只影响麦克风。
             micListener?.accept ->
                 handleDmsdp(call(SessionLayer.DMSDP) { checkNotNull(dmsdp).onClosed(DmsdpChannel.MIC, nowMillis) }, out)
+            // 融合应用列表探针 socket 关闭绝不影响投屏主流程。
+            fusionSocket -> onFusionSocketClosed(out)
         }
     }
 
@@ -395,6 +415,10 @@ class ReceiverSession internal constructor(
         }
         if (isMic(ep)) {
             onMicIoError(ep, message, nowMillis, out)
+            return@session
+        }
+        if (ep === fusionSocket) {
+            closeFusionSocket(out, "融合列表加密 socket I/O 异常(不影响投屏主流程, cmdId=$fusionSocketCmdId, port=$fusionSocketPort): $message")
             return@session
         }
         // 除音频、麦克风以外，任何一条还在用的连接、监听或 UDP 出错都结束整个会话。
@@ -800,8 +824,10 @@ class ReceiverSession internal constructor(
                     out.add(SessionEvent.ScreenCastBackgroundChanged(o.background, o.rawPreview))
                 is DmsdpEvent.FusionManagementMessage ->
                     out.add(SessionEvent.FusionManagementMessage(o.cmdId, o.rawPayload, o.rawBase64))
-                is DmsdpEvent.FusionSocketPortAnnounced ->
+                is DmsdpEvent.FusionSocketPortAnnounced -> {
                     out.add(SessionEvent.FusionSocketPortAnnounced(o.cmdId, o.port, o.rawPayload, o.rawBase64))
+                    onFusionSocketPort(o.cmdId, o.port, out)
+                }
                 is DmsdpEvent.MessageMetaDataReceived ->
                     out.add(SessionEvent.MessageMetaDataReceived(o.msgType, o.status, o.id, o.title, o.rawPreview))
                 is DmsdpEvent.ForegroundAppUpdated ->
@@ -1076,6 +1102,7 @@ class ReceiverSession internal constructor(
         }
         for (ep in listOf(
             hisightControl, video, remote,
+            fusionSocket,
             audioListener?.accept, audioListener,
             micListener?.accept, micListener,
             keepAlive, dmsdpControl, dmsdpControlListener, dmsdpConn, dmsdpListener,
@@ -1084,6 +1111,11 @@ class ReceiverSession internal constructor(
         )) {
             close(ep, out)
         }
+        fusionSocket = null
+        fusionProbe?.clear()
+        fusionProbe = null
+        fusionSessionKey?.fill(0)
+        fusionSessionKey = null
         wipeKey()
         pendingAuthRequests.clear()
         pendingDmsdpRequests.clear()
@@ -1171,6 +1203,86 @@ class ReceiverSession internal constructor(
     private fun wipeKey() {
         sessionKey?.fill(0)
         sessionKey = null
+    }
+
+    // ---------------- 融合应用列表加密 TCP socket（二轮探针，严格隔离主流程）----------------
+
+    private fun onFusionSocketPort(cmdId: String, port: Int?, out: Out) {
+        if (config.desktop?.mode != DesktopMode.FUSION) return
+        if (port == null) {
+            out.add(SessionEvent.FusionSocketDiagnostic("type=17 cmdId=$cmdId 未解析到有效端口，跳过建连"))
+            return
+        }
+        if (!config.isDataTypePlugged(DmsdpSession.TYPE_APPS_LIST)) {
+            out.add(SessionEvent.FusionSocketDiagnostic("规范页 528 插头已拔出，阻断融合列表 socket 建连 (cmdId=$cmdId, port=$port)"))
+            return
+        }
+        val phoneHost = dmsdpConn?.remoteHost ?: control?.remoteHost
+        val key = fusionSessionKey
+        if (phoneHost.isNullOrBlank() || key == null) {
+            out.add(
+                SessionEvent.FusionSocketDiagnostic(
+                    "融合列表 socket 缺少手机 IP 或 sessionKey(host=${phoneHost ?: "空"}, key=${key != null})，暂无法建连",
+                ),
+            )
+            return
+        }
+        closeFusionSocket(out, reason = null)
+        fusionSocketCmdId = cmdId
+        fusionSocketPort = port
+        fusionProbe = FusionAppSocketProbe(key)
+        fusionSocket = connect(SessionChannel.FUSION_APP_SOCKET, phoneHost, port, out)
+        out.add(
+            SessionEvent.FusionSocketDiagnostic(
+                "融合列表加密 socket 主动建连 $phoneHost:$port (cmdId=$cmdId，方向推断=车机连手机，密钥=sessionKey前16字节)",
+            ),
+        )
+    }
+
+    private fun onFusionSocketData(data: ByteArray, offset: Int, length: Int, out: Out) {
+        val probe = fusionProbe ?: return
+        try {
+            val report = probe.feed(data, offset, length)
+            out.add(SessionEvent.FusionSocketDataReceived(fusionSocketCmdId, fusionSocketPort, report))
+        } catch (e: Throwable) {
+            out.add(
+                SessionEvent.FusionSocketDiagnostic(
+                    "融合列表 socket 解析异常(不影响投屏主流程): ${e.javaClass.simpleName}: ${e.message}",
+                ),
+            )
+        }
+    }
+
+    private fun onFusionSocketClosed(out: Out) {
+        val cmdId = fusionSocketCmdId
+        val port = fusionSocketPort
+        val probe = fusionProbe
+        if (probe != null) {
+            try {
+                probe.onEof()?.let { report ->
+                    out.add(SessionEvent.FusionSocketDataReceived(cmdId, port, report))
+                }
+            } catch (e: Throwable) {
+                out.add(
+                    SessionEvent.FusionSocketDiagnostic(
+                        "融合列表 socket EOF 兜底解析异常(不影响投屏主流程): ${e.javaClass.simpleName}: ${e.message}",
+                    ),
+                )
+            }
+            probe.clear()
+        }
+        fusionProbe = null
+        fusionSocket = null
+        out.add(SessionEvent.FusionSocketDiagnostic("融合列表加密 socket 已关闭 (cmdId=$cmdId, port=$port)，不影响投屏主流程"))
+    }
+
+    private fun closeFusionSocket(out: Out, reason: String?) {
+        val ep = fusionSocket
+        if (ep != null) close(ep, out)
+        fusionSocket = null
+        fusionProbe?.clear()
+        fusionProbe = null
+        if (reason != null) out.add(SessionEvent.FusionSocketDiagnostic(reason))
     }
 
     override fun toString() = "ReceiverSession(已结束=$ended, 认证=$authSucceeded, 投屏=${hisight != null}, 帧=$framesDelivered)"

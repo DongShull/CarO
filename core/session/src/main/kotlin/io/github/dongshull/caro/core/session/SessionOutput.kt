@@ -2,6 +2,7 @@ package io.github.dongshull.caro.core.session
 
 import io.github.dongshull.caro.core.auth.AuthFailure
 import io.github.dongshull.caro.core.auth.AuthMode
+import io.github.dongshull.caro.core.dmsdp.FusionAppSocketProbe
 import io.github.dongshull.caro.core.dmsdp.KeepAliveMode
 import io.github.dongshull.caro.core.hisight.HiSightEndReason
 
@@ -42,6 +43,9 @@ enum class SessionChannel(val label: String) {
 
     /** 麦克风数据 TCP：手机连车机为麦克风 SETUP 开的端口；车机往上写声音。 */
     MIC("麦克风数据连接"),
+
+    /** 融合桌面应用列表加密 TCP（二轮探针：由 type=17 cmdId=3/4 给出端口；失败不影响投屏主流程）。 */
+    FUSION_APP_SOCKET("融合应用列表连接"),
 }
 
 /** 出事件或出错的那一层。 */
@@ -274,6 +278,21 @@ sealed class SessionEvent : SessionOutput {
         val rawBase64: String,
     ) : SessionEvent() {
         override fun toString() = "FusionSocketPortAnnounced(cmdId=$cmdId, port=$port)"
+    }
+
+    /** 融合列表加密 socket 生命周期/异常诊断（失败绝不影响投屏主流程）。 */
+    class FusionSocketDiagnostic(val message: String) : SessionEvent() {
+        override fun toString() = "FusionSocketDiagnostic($message)"
+    }
+
+    /** 融合列表加密 socket 收到字节后的原始 Base64 + 帧解析 + 多模式 AES 试解报告。 */
+    class FusionSocketDataReceived(
+        val cmdId: String,
+        val port: Int,
+        val report: FusionAppSocketProbe.FeedReport,
+    ) : SessionEvent() {
+        override fun toString() =
+            "FusionSocketDataReceived(cmdId=$cmdId, port=$port, chunk=${report.rawChunkBytes}B, frames=${report.frames.size})"
     }
 
     class MessageMetaDataReceived(
