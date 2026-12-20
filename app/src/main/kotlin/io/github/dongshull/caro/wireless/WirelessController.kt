@@ -48,8 +48,10 @@ import io.github.dongshull.caro.core.session.WirelessReceiverConfig
 import io.github.dongshull.caro.core.session.WirelessReceiverSession
 import io.github.dongshull.caro.core.session.WirelessRunnerBridge
 import io.github.dongshull.caro.core.session.WirelessStep
+import io.github.dongshull.caro.byd.FusionProbeLogger
 import io.github.dongshull.caro.byd.MirrorController
 import io.github.dongshull.caro.byd.MirrorPresentation
+import io.github.dongshull.caro.core.session.DesktopMode
 import io.github.dongshull.caro.core.session.MirrorSize
 import io.github.dongshull.caro.core.session.DesktopSession
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
@@ -184,6 +186,13 @@ class WirelessController(
 
     internal fun mirrorAction(id: Int, resolution: MirrorSize?) = post {
         attempt?.takeUnless { it.tearingDown }?.mirror?.userAction(id, resolution)
+    }
+
+    /** 融合桌面 529 应用启动发送入口（一期仅提供发送函数不接 UI）。 */
+    internal fun sendFusionAppStart(appPackage: String) = post {
+        val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
+        if (appPackage.isBlank()) return@post
+        sendApp529Operation(current, appPackage)
     }
 
     private val mutableDecoder = MutableStateFlow<VideoDecoder?>(null)
@@ -806,9 +815,15 @@ class WirelessController(
         } else {
             "notsupport"
         }
-        val mirror = settings.mirrorDesktop
+        val desktopMode = settings.desktopMode
+        val enableIntegration = desktopMode == DesktopMode.FUSION && settings.fusionEnableIntegration
+        val classicAppsListProbe = desktopMode == DesktopMode.CLASSIC && settings.classicAppsListProbe
         DiagnosticDecisionLog.decision(
-            "无线 HiCar 桌面模式=" + if (mirror) "镜像（按设置协商，需两个共同桌面）" else "经典（默认或用户选择，不声明）",
+            "无线 HiCar 桌面模式=" + when (desktopMode) {
+                DesktopMode.CLASSIC -> if (classicAppsListProbe) "经典（不声明，经典528探针=开）" else "经典（默认或用户选择，不声明）"
+                DesktopMode.FUSION -> "融合（声明 currentDesktop=2，需两个共同桌面，ENABLE_INTEGRATION=$enableIntegration）"
+                DesktopMode.MIRROR -> "镜像（声明 currentDesktop=3，需两个共同桌面）"
+            },
         )
         val config = try {
             WirelessReceiverConfig(
@@ -822,7 +837,12 @@ class WirelessController(
                 timeouts = WirelessNetworkPlan.timeouts(carHotspot = useCarHotspot),
                 audio = audio,
                 mic = mic,
-                desktop = DesktopSession(mirror, settings::rememberedDesktop, settings::rememberDesktop),
+                desktop = DesktopSession(
+                    desktopMode,
+                    settings::rememberedDesktop,
+                    settings::rememberDesktop,
+                    enableIntegration = enableIntegration,
+                ),
                 traceHiCar = { Log.i("CarO-HiCarCaps", it) },
                 isDataTypePlugged = { io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(it) },
                 onlyParkAllow = plug506Init,
@@ -844,7 +864,7 @@ class WirelessController(
         val current = Attempt(
             ++attemptCounter, kind, config, adapter, effectiveIdentity.host, beacon, bluetoothTrigger, reconnect, resumeWiredAfter, directGroup,
             useCarHotspot, carHotspotBand, manualCarHotspot, carHotspotAutoOpen, dial, silentBackground,
-            mode = selectedMode, fallbackRemaining = fallbackQueue,
+            mode = selectedMode, fallbackRemaining = fallbackQueue, classicAppsListProbe = classicAppsListProbe,
         )
         val brandBytes = effectiveIdentity.host.brand.toByteArray(Charsets.UTF_8).size
         Log.i(
@@ -1478,6 +1498,8 @@ class WirelessController(
         val mode: WirelessMode = WirelessMode.DIRECT,
         /** 这次失败后还要继续自动尝试的无线方式队列。 */
         val fallbackRemaining: List<WirelessMode> = emptyList(),
+        /** 经典档 528 应用列表探针开关（开始连接时读定）。 */
+        val classicAppsListProbe: Boolean = false,
     ) {
         val reconnectTarget: ReconnectTarget? = reconnect
         val dialTarget: ReconnectTarget? = dial
@@ -1604,6 +1626,8 @@ class WirelessController(
         val videoActivity = io.github.dongshull.caro.platform.media.VideoActivityDetector()
         val causes = WirelessEndTracker()
         var meta514Acked = false
+        @Volatile
+        var apps528Sent = false
         var nav503PolicySent = false
         @Volatile
         var lastNightModeSent: Boolean? = null
@@ -1820,6 +1844,13 @@ class WirelessController(
                     }
                     track(501, dayNight) + track(503, nav503) + track(514, meta514)
                 }
+                val desktop = current.config.desktop
+                val trigger528 = FusionProbeLogger.appsListTrigger(desktop, current.classicAppsListProbe)
+                if (trigger528 != null) {
+                    sendApps528ListRequest(current, trigger528)
+                } else if (desktop?.mode == DesktopMode.FUSION) {
+                    Log.i(TAG, "[${current.id}] 融合档未协商成 currentDesktop=2（active=${desktop.activeDesktop}），跳过主动 528 请求")
+                }
             }
             is SessionEvent.BrandIconRequested -> {
                 if (!io.github.dongshull.caro.settings.BrandProfileStore.isSupportedRequestFormat(event.format)) {
@@ -1928,6 +1959,15 @@ class WirelessController(
                     apply(WirelessSignal.StopRequested)
                     teardown(current)
                 }
+            }
+            is SessionEvent.AppsListReceived -> {
+                FusionProbeLogger.record528Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
+            }
+            is SessionEvent.AppOperationResult -> {
+                FusionProbeLogger.record529Recv(TAG, current.id, event)
+            }
+            is SessionEvent.ScreenCastBackgroundChanged -> {
+                FusionProbeLogger.record532Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
             }
             is SessionEvent.MessageMetaDataReceived -> {
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(531)
@@ -2089,6 +2129,10 @@ class WirelessController(
                     } else {
                         sendMeta514Close(current)
                     }
+                    528 -> if (plugged && !current.apps528Sent) {
+                        val trigger = FusionProbeLogger.appsListTrigger(current.config.desktop, current.classicAppsListProbe)
+                        if (trigger != null) sendApps528ListRequest(current, "插头重插补发/$trigger")
+                    }
                     515 -> if (!plugged) {
                         Log.i(TAG, "[${current.id}] [插拔开关] 515 已拔出，清空比亚迪仪表盘残留歌名")
                         caroApp?.bydClusterSongIfCreated?.clear()
@@ -2162,6 +2206,48 @@ class WirelessController(
                     post {
                         if (attempt === current && !current.finished && !current.tearingDown) {
                             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(514)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sendApps528ListRequest(current: Attempt, trigger: String) {
+        val plug528 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(528)
+        val callerModel = current.host.fullModel
+        current.runner.submit {
+            val out528 = if (plug528) runCatching { current.bridge.sendAppsListRequest(callerModel) }.getOrElse { emptyList() } else emptyList()
+            val sent528 = out528.any { it is SessionAction.Write }
+            if (sent528) current.apps528Sent = true
+            FusionProbeLogger.record528Send(TAG, current.id, trigger, callerModel, plug528, sent528)
+            out528.map { output ->
+                if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
+                    post {
+                        if (attempt === current && !current.finished && !current.tearingDown) {
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(528)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sendApp529Operation(
+        current: Attempt,
+        appPackage: String,
+        action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APP_OP_ACTION_START,
+    ) {
+        val plug529 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(529)
+        current.runner.submit {
+            val out529 = if (plug529) runCatching { current.bridge.sendAppOperation(appPackage, action) }.getOrElse { emptyList() } else emptyList()
+            val sent529 = out529.any { it is SessionAction.Write }
+            FusionProbeLogger.record529Send(TAG, current.id, appPackage, action, plug529, sent529)
+            out529.map { output ->
+                if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
+                    post {
+                        if (attempt === current && !current.finished && !current.tearingDown) {
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(529)
                         }
                     }
                 }

@@ -12,12 +12,6 @@ class DesktopSession(
     private val write: (String, Int) -> Unit,
     val enableIntegration: Boolean = false,
 ) {
-    constructor(
-        mirror: Boolean,
-        read: (String) -> Int?,
-        write: (String, Int) -> Unit,
-    ) : this(if (mirror) DesktopMode.MIRROR else DesktopMode.CLASSIC, read, write, enableIntegration = false)
-
     @Volatile private var mac: String? = null
     @Volatile private var pending: Int? = null
     @Volatile var integrationDeclared: Boolean = false
