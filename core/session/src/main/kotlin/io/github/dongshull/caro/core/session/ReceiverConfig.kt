@@ -165,7 +165,8 @@ class ReceiverConfig(
         touchInput = touchInput,
         keyInput = keyInput,
         mediaKeyInput = mediaKeyInput,
-        allowZeroFrameSetupRenegotiation = desktop?.mode == DesktopMode.FUSION,
+        // 实车 0.3.71 证实：停流后关旧视频口并重发 SETUP 会立刻触发鸿蒙 5 手机 PEER_TEARDOWN 断连，默认关闭。
+        allowZeroFrameSetupRenegotiation = false,
     )
 
     /**
