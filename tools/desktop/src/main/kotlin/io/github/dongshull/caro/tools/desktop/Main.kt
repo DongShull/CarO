@@ -177,6 +177,8 @@ internal class DesktopApp(private val options: DesktopOptions, private val out: 
             is SessionEvent.AppsListReceived,
             is SessionEvent.AppOperationResult,
             is SessionEvent.ScreenCastBackgroundChanged,
+            is SessionEvent.FusionManagementMessage,
+            is SessionEvent.FusionSocketPortAnnounced,
             is SessionEvent.BrandIconRequested,
             is SessionEvent.CodecAbilityReceived,
             is SessionEvent.ControlDataHandled,

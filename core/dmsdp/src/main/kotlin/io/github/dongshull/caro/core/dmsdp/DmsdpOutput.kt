@@ -309,6 +309,25 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "ScreenCastBackgroundChanged(background=$background)"
     }
 
+    /** 融合档收到的 module=1 / type=17 管理通道消息（全文文本 + Base64 留痕，不自行脱敏）。 */
+    class FusionManagementMessage(
+        val cmdId: String?,
+        val rawPayload: String,
+        val rawBase64: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "FusionManagementMessage(cmdId=$cmdId, chars=${rawPayload.length})"
+    }
+
+    /** 融合档收到的 module=1 / type=17 cmdId="3"/"4" 应用列表 socket 端口通告。 */
+    class FusionSocketPortAnnounced(
+        val cmdId: String,
+        val port: Int?,
+        val rawPayload: String,
+        val rawBase64: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "FusionSocketPortAnnounced(cmdId=$cmdId, port=$port)"
+    }
+
     /** 手机发来的 531 消息元数据（弹框/低电量/过热/授权提示）。 */
     class MessageMetaDataReceived(
         val msgType: Int?,

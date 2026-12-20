@@ -256,6 +256,25 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "ScreenCastBackgroundChanged(background=$background)"
     }
 
+    /** 融合档 module=1 / type=17 管理通道消息（全文文本 + Base64 留痕）。 */
+    class FusionManagementMessage(
+        val cmdId: String?,
+        val rawPayload: String,
+        val rawBase64: String,
+    ) : SessionEvent() {
+        override fun toString() = "FusionManagementMessage(cmdId=$cmdId, chars=${rawPayload.length})"
+    }
+
+    /** 融合档 module=1 / type=17 cmdId="3"/"4" 应用列表 socket 端口通告。 */
+    class FusionSocketPortAnnounced(
+        val cmdId: String,
+        val port: Int?,
+        val rawPayload: String,
+        val rawBase64: String,
+    ) : SessionEvent() {
+        override fun toString() = "FusionSocketPortAnnounced(cmdId=$cmdId, port=$port)"
+    }
+
     class MessageMetaDataReceived(
         val msgType: Int?,
         val status: Int?,

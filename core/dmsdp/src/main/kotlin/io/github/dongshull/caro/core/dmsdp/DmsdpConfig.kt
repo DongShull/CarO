@@ -42,6 +42,8 @@ class DmsdpConfig(
     val additionalServices: List<Service> = emptyList(),
     /** 文件分享；null（默认）表示不处理，管理消息原样以 [DmsdpEvent.UnhandledDeviceData] 交出。 */
     val fileShare: FileShare? = null,
+    /** 仅融合档启用：对 module=1 / type=17 执行融合前置握手回包（硬件信息/cmdId=6/9/10）与 cmdId=3/4 端口解析；经典/镜像恒关。 */
+    val fusionManagement: Boolean = false,
     /** OPTIONS 里是否声明支持 UDP 保活（`UdpKA: 1`）。最终用哪种由手机选。 */
     val advertiseUdpKeepAlive: Boolean = true,
     /**
@@ -74,7 +76,7 @@ class DmsdpConfig(
     }
 
     override fun toString() = "DmsdpConfig(display=${display != null}, speaker=$speaker, mic=$mic, 其他服务 ${additionalServices.size} 个, " +
-        "文件分享=${fileShare != null})"
+        "文件分享=${fileShare != null}, 融合管理=$fusionManagement)"
 
     /**
      * 显示服务（服务类型 8）。尺寸会出现在两处：本机设备信息 101 的属性（屏幕 1012/1013、码流 1005/1006、

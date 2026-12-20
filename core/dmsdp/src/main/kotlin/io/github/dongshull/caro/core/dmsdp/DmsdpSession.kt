@@ -61,6 +61,7 @@ class DmsdpSession(
     // 扬声器的 2102 要看连上的是哪台手机，所以在回服务声明时才问扬声器（它在下面才建，用到时早已建好）。
     private val devices = DeviceMessageHandler(config) { speaker?.declaredProfile() ?: "" }
     private val files = config.fileShare?.let { IncomingFileTransfer(config, it) }
+    private val fusionManagement = if (config.fusionManagement) FusionManagementChannel(config) else null
     private val speaker = config.speaker?.let {
         SpeakerSession(it, cipher, audioListener, ::sendSpeakerText) { nextCSeq++ }
     }
@@ -929,6 +930,13 @@ class DmsdpSession(
             }
             speaker != null && record.module == PhoneAudioFocus.MODULE_AUDIO ->
                 audioQuietly(out) { speaker.onFocusRecord(record.type, record.data, nowMillis, out) }
+            record.module == MODULE_MANAGEMENT && record.type == TYPE_MANAGEMENT && fusionManagement != null -> {
+                fusionManagement.onManagement(
+                    record.data,
+                    sendManagement = { sendRecord(MODULE_MANAGEMENT, TYPE_MANAGEMENT, it, out) },
+                    out = out,
+                )
+            }
             record.module == MODULE_MANAGEMENT && record.type == TYPE_MANAGEMENT && files != null -> {
                 val handled = files.onManagement(
                     record.data,
@@ -1298,8 +1306,8 @@ class DmsdpSession(
         private const val TIME_US_LOW = "TimeUsLow"
 
         /** 文件分享等管理消息：设备记录 module 1 / type 17。 */
-        private const val MODULE_MANAGEMENT = 1L
-        private const val TYPE_MANAGEMENT = 17
+        internal const val MODULE_MANAGEMENT = 1L
+        const val TYPE_MANAGEMENT = 17
         const val TYPE_VEHICLE_CONTROL = 500
         private const val TYPE_DAY_NIGHT_MODE = 501
         const val TYPE_BRAND_ICON_DATA = 502

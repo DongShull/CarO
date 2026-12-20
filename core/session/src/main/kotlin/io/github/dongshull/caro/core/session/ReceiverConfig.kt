@@ -141,6 +141,7 @@ class ReceiverConfig(
         ),
         speaker = audio?.let { DmsdpConfig.Speaker(it.transport, it.codec, it.multiBus, it.aacPhones, it.udpPhones) },
         mic = mic?.let { DmsdpConfig.Mic(it.profile) },
+        fusionManagement = desktop?.mode == DesktopMode.FUSION,
         phoneVersion = phoneVersion,
         traceHiCar = traceHiCar,
         isDataTypePlugged = isDataTypePlugged,

@@ -228,4 +228,51 @@ internal object FusionProbeLogger {
             stepAck = if (plugged) "已应答 100000" else "未应答（插头断开）",
         )
     }
+
+    fun recordType17Recv(
+        tag: String,
+        attemptId: Int,
+        desktop: DesktopSession?,
+        classicProbe: Boolean,
+        event: SessionEvent.FusionManagementMessage,
+    ) {
+        val modeDesc = desktopModeLabel(desktop, classicProbe)
+        val chunks = chunkText(event.rawPayload)
+        if (chunks.size == 1) {
+            Log.i(
+                tag,
+                "[$attemptId] RECV 融合 type=17 mode=$modeDesc cmdId=${event.cmdId ?: "-"} " +
+                    "payload=${chunks[0]} base64=${event.rawBase64}",
+            )
+        } else {
+            Log.i(tag, "[$attemptId] RECV 融合 type=17 mode=$modeDesc cmdId=${event.cmdId ?: "-"} chunks=${chunks.size}")
+            chunks.forEachIndexed { idx, part ->
+                Log.i(tag, "[$attemptId] RECV 融合 type=17 chunk[${idx + 1}/${chunks.size}] $part")
+            }
+        }
+    }
+
+    fun recordType17SocketPort(
+        tag: String,
+        attemptId: Int,
+        desktop: DesktopSession?,
+        classicProbe: Boolean,
+        event: SessionEvent.FusionSocketPortAnnounced,
+    ) {
+        val modeDesc = desktopModeLabel(desktop, classicProbe)
+        Log.i(
+            tag,
+            "[$attemptId] RECV 融合 type=17 列表 socket 端口通告 mode=$modeDesc cmdId=${event.cmdId} " +
+                "port=${event.port ?: "未解析"} payload=${event.rawPayload} base64=${event.rawBase64}",
+        )
+        HiCarCapabilityRegistry.update(
+            528,
+            HiCarCapabilityRegistry.Availability.WAITING,
+            "收到 type=17 cmdId=${event.cmdId} socket 端口=${event.port ?: "未解析"}",
+            missingSignal = "已获融合列表 socket 端口（cmdId=${event.cmdId}, port=${event.port ?: "未解析"}）",
+            stepRaw = "RECV type=17 cmdId=${event.cmdId} ${event.rawPayload}",
+            stepTranslated = "融合列表 socket 端口通告 cmdId=${event.cmdId} port=${event.port ?: "未解析"}",
+            stepAck = if (event.port != null) "已解析端口 ${event.port}" else "端口字段未识别（见原文日志）",
+        )
+    }
 }
