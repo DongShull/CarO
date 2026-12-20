@@ -214,4 +214,31 @@ class FusionDesktopControllerTest {
         assertTrue(ctrl.listLoaded)
         assertTrue(ctrl.hasApps)
     }
+
+    @Test fun parsesAppIconFromJsonByteArrayAndStringifiedArray() {
+        val pngHeader = byteArrayOf(
+            -119, 80, 78, 71, 13, 10, 26, 10,
+            0, 0, 0, 13, 73, 72, 68, 82, 0, 0,
+        )
+        val signedArray = pngHeader.joinToString(",") { it.toInt().toString() }
+        val unsignedArray = pngHeader.joinToString(",") { (it.toInt() and 0xFF).toString() }
+        val json = """
+            {
+              "RequestAppResp": {
+                "TotalNum": 3,
+                "App": [
+                  {"AppPackage": "com.huawei.maps", "AppName": "地图", "AppType": 1, "AppIcon": [$signedArray]},
+                  {"AppPackage": "com.kugou.hmmusic", "AppName": "酷狗音乐", "AppType": 2, "AppIcon": [$unsignedArray]},
+                  {"AppPackage": "com.huawei.music", "AppName": "音乐", "AppType": 2, "AppIcon": "[$signedArray]"}
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsed = FusionAppListParser.parse(json)
+        assertEquals(3, parsed.apps.size)
+        for (app in parsed.apps) {
+            assertNotNull(app.iconPngBytes)
+            assertTrue(app.iconPngBytes!!.contentEquals(pngHeader))
+        }
+    }
 }

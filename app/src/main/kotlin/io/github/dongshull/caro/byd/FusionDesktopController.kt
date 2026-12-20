@@ -126,7 +126,7 @@ internal object FusionAppListParser {
             val pkg = firstString(obj, if (sdk) listOf("AppPackage") else PACKAGE_KEYS) ?: continue
             if (!seen.add(pkg)) continue
             val name = firstString(obj, NAME_KEYS) ?: pkg.substringAfterLast('.')
-            val iconBytes = firstString(obj, ICON_KEYS)?.let { decodeBase64Quietly(it) }
+            val iconBytes = extractIconBytes(obj)
             val category = firstString(obj, CATEGORY_KEYS) ?: (obj["AppType"] as? JsonPrimitive)?.intOrNull?.toString()
             items += FusionAppItem(
                 packageName = pkg,
@@ -174,10 +174,55 @@ internal object FusionAppListParser {
         return null
     }
 
+    private const val MAX_ICON_BYTES = 2 * 1024 * 1024
+
+    /**
+     * 解析应用图标原始字节（PNG/WebP/JPEG）：
+     * - 华为 HiCar 528 `AppIcon` 实车为 JSON 字节数组（`[-119,80,78,71,...]`，兼容有符号 -128..127 与无符号 0..255）；
+     * - 同步兼容字符串化 JSON 数组（`"[-119,80,...]"`）与 Base64 字符串。
+     */
+    private fun extractIconBytes(obj: JsonObject): ByteArray? {
+        for (key in ICON_KEYS) {
+            val elem = obj[key] ?: continue
+            when (elem) {
+                is JsonArray -> decodeByteArray(elem)?.let { return it }
+                is JsonPrimitive -> {
+                    if (!elem.isString) continue
+                    val raw = elem.content.trim()
+                    if (raw.isEmpty() || raw == "null") continue
+                    if (raw.startsWith("[") && raw.endsWith("]")) {
+                        decodeByteArrayString(raw)?.let { return it }
+                    } else {
+                        decodeBase64Quietly(raw)?.let { return it }
+                    }
+                }
+                else -> continue
+            }
+        }
+        return null
+    }
+
+    private fun decodeByteArray(array: JsonArray): ByteArray? {
+        val size = array.size
+        if (size < 16 || size > MAX_ICON_BYTES) return null
+        val out = ByteArray(size)
+        for (i in 0 until size) {
+            val v = (array[i] as? JsonPrimitive)?.intOrNull ?: return null
+            if (v < -128 || v > 255) return null
+            out[i] = v.toByte()
+        }
+        return out
+    }
+
+    private fun decodeByteArrayString(raw: String): ByteArray? {
+        val parsed = runCatching { Json.parseToJsonElement(raw) as? JsonArray }.getOrNull() ?: return null
+        return decodeByteArray(parsed)
+    }
+
     private fun decodeBase64Quietly(raw: String): ByteArray? {
         val cleaned = raw.substringAfter("base64,", raw).replace("\r", "").replace("\n", "").trim()
         if (cleaned.length < 16) return null
-        return runCatching { Base64.decode(cleaned) }.getOrNull()?.takeIf { it.isNotEmpty() }
+        return runCatching { Base64.decode(cleaned) }.getOrNull()?.takeIf { it.isNotEmpty() && it.size <= MAX_ICON_BYTES }
     }
 }
 
