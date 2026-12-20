@@ -498,6 +498,7 @@ class ConnectionController(context: Context) {
                     "notsupport"
                 },
                 brandDisabled = !io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(502),
+                hardwareProfile = io.github.dongshull.caro.byd.FusionHardwareInfoProvider.collect(app),
             )
         } catch (e: IllegalArgumentException) {
             return block(Notice.StartFailed("配置不合法：${e.message}"))

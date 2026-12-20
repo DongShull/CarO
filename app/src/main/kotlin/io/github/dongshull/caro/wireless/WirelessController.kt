@@ -848,6 +848,7 @@ class WirelessController(
                 onlyParkAllow = plug506Init,
                 initialDayNightMode = initDayNight,
                 brandDisabled = !plug502Init,
+                hardwareProfile = io.github.dongshull.caro.byd.FusionHardwareInfoProvider.collect(app),
             )
         } catch (e: IllegalArgumentException) {
             return blocked(kind, WirelessNotice.StartFailed("配置不合法：${e.message}"), AutoHold.START_FAILED)

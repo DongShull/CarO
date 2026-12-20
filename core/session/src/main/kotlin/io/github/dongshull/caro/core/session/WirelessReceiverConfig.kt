@@ -5,6 +5,7 @@ import io.github.dongshull.caro.core.auth.PinCodes
 import io.github.dongshull.caro.core.auth.TrustStore
 import io.github.dongshull.caro.core.common.identity.BluetoothAddress
 import io.github.dongshull.caro.core.common.identity.IdentityAssets
+import io.github.dongshull.caro.core.dmsdp.DmsdpConfig
 import io.github.dongshull.caro.core.nearby.NearbySession
 import io.github.dongshull.caro.core.nearby.PairingQrCode
 import java.security.SecureRandom
@@ -60,6 +61,7 @@ class WirelessReceiverConfig(
     /** 502 熔断拔出时将 `CAR_BRAND` 声明为 `"notsupport"`。 */
     val brandDisabled: Boolean = false,
     val desktop: DesktopSession? = null,
+    val hardwareProfile: DmsdpConfig.HardwareProfile = DmsdpConfig.HardwareProfile(),
 ) {
     /** 本机 deviceId（64 位大写十六进制），与有线同一算法。 */
     val deviceId: String
@@ -107,6 +109,7 @@ class WirelessReceiverConfig(
         brandDisabled = brandDisabled,
         fusionDesktop = fusionDesktop,
         desktop = desktop,
+        hardwareProfile = hardwareProfile,
     )
 
     internal fun authConfig(pinCode: String): HiCarAuthConfig =

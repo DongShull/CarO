@@ -94,6 +94,8 @@ class ReceiverConfig(
     /** 是否向手机声明支持 HiCar 融合桌面（ENABLE_INTEGRATION="true"），默认关；与无线配置对齐，确保 WiFi 阶段一致。 */
     val fusionDesktop: Boolean = false,
     val desktop: DesktopSession? = null,
+    /** 仅融合档 type=17 cmdId=1 硬件信息使用；默认空串兜底。 */
+    val hardwareProfile: DmsdpConfig.HardwareProfile = DmsdpConfig.HardwareProfile(),
 ) {
     /** 本机 deviceId（64 位大写十六进制）：认证里的本机身份、设备会话里的本机标识都用它。 */
     val deviceId: String = NearbySession.deviceId(identity.host, bluetoothAddress)
@@ -144,6 +146,7 @@ class ReceiverConfig(
         speaker = audio?.let { DmsdpConfig.Speaker(it.transport, it.codec, it.multiBus, it.aacPhones, it.udpPhones) },
         mic = mic?.let { DmsdpConfig.Mic(it.profile) },
         fusionManagement = desktop?.mode == DesktopMode.FUSION,
+        hardwareProfile = hardwareProfile,
         phoneVersion = phoneVersion,
         traceHiCar = traceHiCar,
         isDataTypePlugged = isDataTypePlugged,

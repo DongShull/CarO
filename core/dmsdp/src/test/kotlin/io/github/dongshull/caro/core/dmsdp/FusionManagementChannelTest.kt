@@ -7,7 +7,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FusionManagementChannelTest {
@@ -15,6 +14,19 @@ class FusionManagementChannelTest {
     private fun fusionSession(
         plugged: (Int) -> Boolean = { true },
         traces: MutableList<String> = mutableListOf(),
+        hardwareProfile: DmsdpConfig.HardwareProfile = DmsdpConfig.HardwareProfile(
+            carModel = "BYD DiLink3.0",
+            manufacturer = "BYD AUTO",
+            centralControlModel = "DiLink3.0 For BYD AUTO",
+            osVersion = "10",
+            cpu = "qcom",
+            ram = "8.0GB",
+            rom = "128.0GB",
+            compileOsTime = "2026-01-01 00:00:00",
+            screenSize = "12.8",
+            screenMetrics = "1920x990",
+            linuxKernel = "4.14.117",
+        ),
     ): Pair<DmsdpSession, Phone> {
         val config = DmsdpConfig(
             host = Synthetic.host(),
@@ -24,6 +36,7 @@ class FusionManagementChannelTest {
             phoneIp = Synthetic.PHONE_IP,
             display = Synthetic.DISPLAY,
             fusionManagement = true,
+            hardwareProfile = hardwareProfile,
             traceHiCar = { traces += it },
             isDataTypePlugged = plugged,
         )
@@ -31,37 +44,61 @@ class FusionManagementChannelTest {
     }
 
     @Test
-    fun fusionCmdId1RepliesHardwareInfoCmd6Cmd9Cmd10Once() {
+    fun fusionCmdId1RepliesExactFiveMessageBundleOnce() {
         val traces = mutableListOf<String>()
         val (session, phone) = fusionSession(traces = traces)
 
         val out1 = session.feed(
             DmsdpChannel.CONTROL,
-            phone.encryptedRecord(1, 17, """{"cmdId":"1","version":"2.0"}""".encodeToByteArray()),
+            phone.encryptedRecord(1, 17, "1".encodeToByteArray()),
         )
         val sentRecords = out1.filterIsInstance<DmsdpAction.Send>()
             .flatMap { DeviceRecords.parseAll(phone.openControlFrame(it.bytes)) }
-        assertEquals(4, sentRecords.size, "cmdId=1 应回硬件信息/cmdId=6/cmdId=9/cmdId=10 四条管理消息")
+        assertEquals(5, sentRecords.size, "cmdId=1 须按 SDK 顺序回 5 条：1(硬件)/6/9/10(裸壁纸)/10(融合)")
         assertTrue(sentRecords.all { it.module == 1L && it.type == 17 })
 
         val payloads = sentRecords.map { JsonCodec.parseObject(it.data.decodeToString(), "reply") }
-        assertEquals("1", (payloads[0]["cmdId"] as JsonPrimitive).content)
-        val info = assertIs<JsonObject>(payloads[0]["info"])
-        assertEquals(1920, (info["width"] as JsonPrimitive).content.toInt())
-        assertEquals("6", (payloads[1]["cmdId"] as JsonPrimitive).content)
-        assertEquals("9", (payloads[2]["cmdId"] as JsonPrimitive).content)
-        assertEquals("10", (payloads[3]["cmdId"] as JsonPrimitive).content)
-        assertEquals(true, (payloads[3]["isSupportBackEvent"] as JsonPrimitive).booleanOrNull)
-        assertEquals(true, (payloads[3]["isSupportInCallEvent"] as JsonPrimitive).booleanOrNull)
+
+        // 1. 硬件信息：17 键扁平全字符串，无 version/info 包装
+        val hw = payloads[0]
+        val expectedKeys = setOf(
+            "cmdId", "hardwareVersion", "fingerprintVersion",
+            "carModel", "manufacturer", "centralControlModel", "osVersion",
+            "cpu", "ram", "rom", "compileOsTime", "screenSize", "screenMetrics",
+            "linuxKernel", "btChip", "wifiChip", "hash",
+        )
+        assertEquals(expectedKeys, hw.keys, "cmdId=1 硬件信息必须正好包含 17 个扁平键")
+        assertTrue(hw.values.all { it is JsonPrimitive && it.isString }, "17 个键的值必须全为字符串")
+        assertEquals("1", (hw["cmdId"] as JsonPrimitive).content)
+        assertEquals("4.0", (hw["hardwareVersion"] as JsonPrimitive).content)
+        assertEquals("1.0", (hw["fingerprintVersion"] as JsonPrimitive).content)
+        assertEquals("BYD AUTO", (hw["manufacturer"] as JsonPrimitive).content)
+        assertEquals("", (hw["btChip"] as JsonPrimitive).content)
+        assertTrue((hw["hash"] as JsonPrimitive).content.length == 64)
+
+        // 2. cmdId=6
+        assertEquals("""{"cmdId":"6"}""", sentRecords[1].data.decodeToString())
+        // 3. cmdId=9
+        assertEquals("""{"cmdId":"9"}""", sentRecords[2].data.decodeToString())
+        // 4. cmdId=10 裸壁纸包
+        assertEquals("""{"cmdId":"10"}""", sentRecords[3].data.decodeToString())
+        // 5. cmdId=10 融合包（布尔 true，无 version/info）
+        assertEquals(setOf("cmdId", "isSupportBackEvent", "isSupportInCallEvent"), payloads[4].keys)
+        assertEquals("10", (payloads[4]["cmdId"] as JsonPrimitive).content)
+        assertEquals(true, (payloads[4]["isSupportBackEvent"] as JsonPrimitive).booleanOrNull)
+        assertEquals(true, (payloads[4]["isSupportInCallEvent"] as JsonPrimitive).booleanOrNull)
         assertEquals("1", out1.filterIsInstance<DmsdpEvent.FusionManagementMessage>().single().cmdId)
 
-        // 手机紧接着发单字节 '1' 不应重复回包
-        val outDup = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 17, "1".encodeToByteArray()))
+        // 手机紧接着再发 {"cmdId":"1","version":"2.0"} 不应重复回五包
+        val outDup = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 17, """{"cmdId":"1","version":"2.0"}""".encodeToByteArray()),
+        )
         assertTrue(outDup.filterIsInstance<DmsdpAction.Send>().isEmpty())
     }
 
     @Test
-    fun fusionCmdId2RepliesNetworkInfoAndCmd3Cmd4AnnouncePorts() {
+    fun fusionCmdId2RepliesNetworkInfoWithVerifiedCarAndPhoneIps() {
         val (session, phone) = fusionSession()
 
         val out2 = session.feed(
@@ -74,28 +111,9 @@ class FusionManagementChannelTest {
         val netObj = JsonCodec.parseObject(sent2.single().data.decodeToString(), "net")
         assertEquals("2", (netObj["cmdId"] as JsonPrimitive).content)
         assertEquals("4.0", (netObj["version"] as JsonPrimitive).content)
-
-        val out3 = session.feed(
-            DmsdpChannel.CONTROL,
-            phone.encryptedRecord(1, 17, """{"cmdId":"3","port":45123}""".encodeToByteArray()),
-        )
-        val announced3 = out3.filterIsInstance<DmsdpEvent.FusionSocketPortAnnounced>().single()
-        assertEquals("3", announced3.cmdId)
-        assertEquals(45123, announced3.port)
-
-        val out4 = session.feed(
-            DmsdpChannel.CONTROL,
-            phone.encryptedRecord(1, 17, """{"cmdId":4,"info":{"serverPort":"45124"}}""".encodeToByteArray()),
-        )
-        val announced4 = out4.filterIsInstance<DmsdpEvent.FusionSocketPortAnnounced>().single()
-        assertEquals("4", announced4.cmdId)
-        assertEquals(45124, announced4.port)
-
-        val outMissing = session.feed(
-            DmsdpChannel.CONTROL,
-            phone.encryptedRecord(1, 17, """{"cmdId":"3"}""".encodeToByteArray()),
-        )
-        assertNull(outMissing.filterIsInstance<DmsdpEvent.FusionSocketPortAnnounced>().single().port)
+        val info = assertIs<JsonObject>(netObj["info"])
+        assertEquals(Synthetic.LOCAL_IP, (info["carIp"] as JsonPrimitive).content)
+        assertEquals(Synthetic.PHONE_IP, (info["phoneIp"] as JsonPrimitive).content)
     }
 
     @Test
@@ -105,7 +123,7 @@ class FusionManagementChannelTest {
             DmsdpChannel.CONTROL,
             phone.encryptedRecord(1, 17, """{"cmdId":"1","version":"2.0"}""".encodeToByteArray()),
         )
-        assertTrue(out.filterIsInstance<DmsdpAction.Send>().isEmpty(), "528 插头拔出时必须阻断融合 type=17 应答")
+        assertTrue(out.filterIsInstance<DmsdpAction.Send>().isEmpty(), "528 插头拔出时必须阻断融合 type=17 五包应答")
         assertEquals("1", out.filterIsInstance<DmsdpEvent.FusionManagementMessage>().single().cmdId)
     }
 

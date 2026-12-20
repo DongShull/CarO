@@ -10,21 +10,25 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import java.security.MessageDigest
 
 /**
- * 融合桌面专属的 `module=1 / type=17` 管理通道前置握手与端口解析（二轮探针）。
+ * 融合桌面专属的 `module=1 / type=17` 管理通道前置握手与端口解析。
  *
  * 严格隔离在融合档（[DmsdpConfig.fusionManagement] == true），经典/镜像不启用本类，
  * 避免改变原有 type=17 行为。
  *
- * 华为 SDK 查证要点：
- * - 手机发 `type=17 cmdId="1"` 时，车机须回全：硬件信息 + `{"cmdId":"6"}` + 文件/壁纸 support +
- *   `{"cmdId":"10","isSupportBackEvent":true,"isSupportInCallEvent":true}`；
- *   缺失 `6`/`10` 时手机不开融合列表 socket、不进融合态、不发 532。
- * - 手机发 `type=17 cmdId="2"` 时，回网络信息 `{"cmdId":"2","version":"4.0","info":{"carIp":…,"phoneIp":…}}`。
- * - 手机发 `type=17 cmdId="3"` / `"4"` 时，解析融合应用列表 socket 端口并全文留痕。
- *
- * 未证实字段（硬件信息 JSON 结构、壁纸 support 确切 cmdId/键名）在代码与日志中显式标注推断，不编造事实。
+ * 华为 SDK 精确字节查证（2026-12-20）：
+ * - 手机发 `type=17` 单字节 `"1"` 或 `{"cmdId":"1","version":"2.0"}` 时（谁先到谁触发，单会话守卫只回一次，断开新会话复位），
+ *   车机按序同步回 **5 条**（全部 `module=1, type=17`，UTF-8）：
+ *   1. `{"cmdId":"1", 17 键扁平全字符串}`（`hardwareVersion="4.0"`、`fingerprintVersion="1.0"`，无 `version`/`info` 包装，缺失兜底 `""`）
+ *   2. `{"cmdId":"6"}`
+ *   3. `{"cmdId":"9"}`
+ *   4. `{"cmdId":"10"}`（裸壁纸支持包）
+ *   5. `{"cmdId":"10","isSupportBackEvent":true,"isSupportInCallEvent":true}`（布尔，无 `version`/`info`）
+ * - 手机发 `type=17 cmdId="2"` 时，回 `{"cmdId":"2","version":"4.0","info":{"carIp":车机IP,"phoneIp":手机IP}}`
+ *   （SDK 内 `DMSDPDevice` 为手机视角：`getRemoteIp()`=车机 IP、`getLocalIp()`=手机 IP；
+ *   CarO 中 `config.localIp`=车机 IP、`config.phoneIp`=手机 IP，填值方向与原厂一致，未对调）。
  */
 internal class FusionManagementChannel(
     private val config: DmsdpConfig,
@@ -52,12 +56,12 @@ internal class FusionManagementChannel(
         when (cmdId) {
             "1" -> {
                 if (!plugged) {
-                    config.traceHiCar("融合 type=17 cmdId=1 应答已阻断（规范页 528/17 插头拔出）")
+                    config.traceHiCar("融合 type=17 cmdId=1 五包应答已阻断（规范页 528/17 插头拔出）")
                 } else if (!activationRepliesSent) {
                     activationRepliesSent = true
                     sendActivationReplies(sendManagement)
                 } else {
-                    config.traceHiCar("融合 type=17 再次收到 cmdId=1（本会话已完成前置回包，不重复发）")
+                    config.traceHiCar("融合 type=17 再次收到 cmdId=1（本会话已完成五包前置回包，不重复发）")
                 }
                 out.event(DmsdpEvent.FusionManagementMessage(cmdId, rawText, rawBase64))
             }
@@ -68,7 +72,10 @@ internal class FusionManagementChannel(
                 } else if (!networkReplied) {
                     networkReplied = true
                     val reply = buildNetworkInfoReply()
-                    config.traceHiCar("融合 type=17 TX cmdId=2 网络信息 payload=$reply")
+                    config.traceHiCar(
+                        "融合 type=17 TX cmdId=2 网络信息(语义已核实: carIp=车机本端IP=${config.localIp} 对齐SDK getRemoteIp, " +
+                            "phoneIp=手机对端IP=${config.phoneIp} 对齐SDK getLocalIp) payload=$reply",
+                    )
                     sendManagement(reply.encodeToByteArray())
                 } else {
                     config.traceHiCar("融合 type=17 再次收到 cmdId=2（本会话已回网络信息，不重复发）")
@@ -79,7 +86,7 @@ internal class FusionManagementChannel(
             "3", "4" -> {
                 val port = extractPort(parsed.json)
                 config.traceHiCar(
-                    "融合 type=17 RECV 列表 socket 端口通告 cmdId=$cmdId port=${port ?: "未解析"} " +
+                    "融合 type=17 RECV cmdId=$cmdId port=${port ?: "未解析"} " +
                         "keys=${parsed.json?.keys ?: emptySet<String>()} raw=$rawText",
                 )
                 out.event(DmsdpEvent.FusionSocketPortAnnounced(cmdId, port, rawText, rawBase64))
@@ -94,39 +101,71 @@ internal class FusionManagementChannel(
     private fun sendActivationReplies(sendManagement: (ByteArray) -> Unit) {
         val hardwareInfo = buildHardwareInfoReply()
         val cmd6 = """{"cmdId":"6"}"""
-        val fileSupport = """{"cmdId":"9"}"""
-        val cmd10 = """{"cmdId":"10","isSupportBackEvent":true,"isSupportInCallEvent":true}"""
+        val cmd9 = """{"cmdId":"9"}"""
+        val cmd10Wallpaper = """{"cmdId":"10"}"""
+        val cmd10Fusion = """{"cmdId":"10","isSupportBackEvent":true,"isSupportInCallEvent":true}"""
 
-        config.traceHiCar("融合 type=17 TX[1/4] 硬件信息(字段为推断待实车核实) payload=$hardwareInfo")
+        config.traceHiCar("融合 type=17 TX[1/5] 硬件信息(17键扁平全字符串,hash=SHA256推断) payload=$hardwareInfo")
         sendManagement(hardwareInfo.encodeToByteArray())
 
-        config.traceHiCar("融合 type=17 TX[2/4] 融合能力确认 cmdId=6 payload=$cmd6")
+        config.traceHiCar("融合 type=17 TX[2/5] 列表通道能力确认 cmdId=6 payload=$cmd6")
         sendManagement(cmd6.encodeToByteArray())
 
-        config.traceHiCar("融合 type=17 TX[3/4] 文件支持 cmdId=9（壁纸 support 确切 cmdId/字段未证实，暂不臆造独立 cmdId） payload=$fileSupport")
-        sendManagement(fileSupport.encodeToByteArray())
+        config.traceHiCar("融合 type=17 TX[3/5] 文件共享支持 cmdId=9 payload=$cmd9")
+        sendManagement(cmd9.encodeToByteArray())
 
-        config.traceHiCar("融合 type=17 TX[4/4] 返回/通话事件能力 cmdId=10 payload=$cmd10")
-        sendManagement(cmd10.encodeToByteArray())
+        config.traceHiCar("融合 type=17 TX[4/5] 壁纸支持裸包 cmdId=10 payload=$cmd10Wallpaper")
+        sendManagement(cmd10Wallpaper.encodeToByteArray())
+
+        config.traceHiCar("融合 type=17 TX[5/5] 融合返回/通话事件能力 cmdId=10 payload=$cmd10Fusion")
+        sendManagement(cmd10Fusion.encodeToByteArray())
     }
 
-    /** 推断形态：沿用 type=17 JSON + version + info 结构回传车机屏幕/车型/IP 基础硬件信息，日志显式标注推断。 */
+    /**
+     * 华为 SDK `HardwareInfo` 扁平 17 键全字符串形态（无 version/info 包装）：
+     * - `cmdId="1"`、`hardwareVersion="4.0"`、`fingerprintVersion="1.0"` 固定；
+     * - 其余键缺失兜底 `""`；
+     * - `hash` 对 12 项拼接串取 SHA-256 小写十六进制（SDK `hashSignatureText` 内部算法未展开，暂按 SHA-256 推断）。
+     */
     private fun buildHardwareInfoReply(): String {
+        val hw = config.hardwareProfile
+        val carModel = hw.carModel
+        val manufacturer = hw.manufacturer
+        val centralControlModel = hw.centralControlModel
+        val osVersion = hw.osVersion
+        val cpu = hw.cpu
+        val ram = hw.ram
+        val rom = hw.rom
+        val compileOsTime = hw.compileOsTime
+        val screenSize = hw.screenSize
+        val screenMetrics = hw.screenMetrics.ifEmpty {
+            config.display?.let { "${it.width}x${it.height}" }.orEmpty()
+        }
+        val linuxKernel = hw.linuxKernel
+        val btChip = hw.btChip
+        val wifiChip = hw.wifiChip
+        val hashInput = carModel + manufacturer + centralControlModel + cpu + ram + rom +
+            screenSize + screenMetrics + btChip + wifiChip + osVersion + linuxKernel
+        val hash = sha256Hex(hashInput)
+
         val json = buildJsonObject {
             put("cmdId", "1")
-            put("version", MANAGEMENT_VERSION)
-            put("info", buildJsonObject {
-                config.display?.let { d ->
-                    put("width", d.width)
-                    put("height", d.height)
-                    put("dpi", d.dpi)
-                    put("density", d.density)
-                }
-                put("modelId", config.host.fullModel)
-                put("carBrand", config.host.brand)
-                put("carIp", config.localIp)
-                put("phoneIp", config.phoneIp)
-            })
+            put("hardwareVersion", HARDWARE_VERSION)
+            put("fingerprintVersion", FINGERPRINT_VERSION)
+            put("carModel", carModel)
+            put("manufacturer", manufacturer)
+            put("centralControlModel", centralControlModel)
+            put("osVersion", osVersion)
+            put("cpu", cpu)
+            put("ram", ram)
+            put("rom", rom)
+            put("compileOsTime", compileOsTime)
+            put("screenSize", screenSize)
+            put("screenMetrics", screenMetrics)
+            put("linuxKernel", linuxKernel)
+            put("btChip", btChip)
+            put("wifiChip", wifiChip)
+            put("hash", hash)
         }
         return JsonCodec.encodeToUtf8(json).decodeToString()
     }
@@ -146,9 +185,22 @@ internal class FusionManagementChannel(
     internal data class ParsedCommand(val cmdId: String?, val json: JsonObject?)
 
     companion object {
-        private const val MANAGEMENT_VERSION = "2.0"
+        private const val HARDWARE_VERSION = "4.0"
+        private const val FINGERPRINT_VERSION = "1.0"
         private const val NETWORK_INFO_VERSION = "4.0"
         private val PORT_KEYS = listOf("port", "serverPort", "socketPort", "dataPort", "controlPort", "Port")
+
+        private fun sha256Hex(text: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray())
+            val hex = CharArray(digest.size * 2)
+            val table = "0123456789abcdef"
+            for (i in digest.indices) {
+                val b = digest[i].toInt() and 0xFF
+                hex[i * 2] = table[b ushr 4]
+                hex[i * 2 + 1] = table[b and 0x0F]
+            }
+            return String(hex)
+        }
 
         internal fun parseCommand(payload: ByteArray): ParsedCommand {
             if (payload.size == 1) {
