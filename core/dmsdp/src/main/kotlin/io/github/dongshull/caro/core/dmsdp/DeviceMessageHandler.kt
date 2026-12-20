@@ -7,6 +7,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * 设备消息 module 3 / type -1：数据开头是 EA 编码的命令号，后面是命令体。
@@ -113,15 +115,22 @@ internal class DeviceMessageHandler(
                 put("1015", d.fps)
                 put("1014", d.codec)
                 if (config.fusionManagement) {
-                    val bitrate = d.bitrate ?: FUSION_DEFAULT_BITRATE_BPS
-                    val minBitrate = (bitrate / 3).coerceAtLeast(FUSION_MIN_BITRATE_BPS)
-                    put("1016", d.gop ?: (d.fps * 2))
+                    val bitrate = (d.bitrate ?: FUSION_DEFAULT_BITRATE_BPS)
+                        .coerceIn(FUSION_MIN_BITRATE_LEGAL_BPS, FUSION_MAX_BITRATE_LEGAL_BPS)
+                    val minBitrate = (bitrate / 3)
+                        .coerceAtLeast(FUSION_MIN_BITRATE_LEGAL_BPS)
+                        .coerceAtMost(bitrate)
+                    // 1016 仅显式配置且合法（30..600）时发，未配则缺席；1020 原厂 0 永远过滤故缺席。
+                    d.gop?.takeIf { it in FUSION_GOP_MIN..FUSION_GOP_MAX }?.let { put("1016", it) }
                     put("1017", bitrate)
-                    put("1018", minBitrate)
-                    put("1019", bitrate)
-                    put("1020", 0)
-                    put("1028", 0)
-                    put("1029", 0)
+                    // 1018/1019 为物理屏宽/高（mm），按原厂 CarInfoUtils 公式由真实屏寸计算，算不出则缺席。
+                    physicalSizeMm(d.width, d.height, config.hardwareProfile.screenSize)?.let { (physW, physH) ->
+                        put("1018", physW)
+                        put("1019", physH)
+                    }
+                    // 1028=最大码率，1029=最小码率（合法均 >0，绝不填 0）。
+                    put("1028", bitrate)
+                    put("1029", minBitrate)
                 } else {
                     d.gop?.let { put("1016", it) }
                     d.bitrate?.let { put("1017", it) }
@@ -131,13 +140,11 @@ internal class DeviceMessageHandler(
                 put("1033", FUSION_PROP_1033)
                 put("5017", true)
                 put("2027", FUSION_PROP_2027_CHANNELS)
-                // WiFi 直连组无独立 AP 热点密码，2028 暂以空串占位（推断，实车核实）
-                put("2028", "")
-                if (config.speaker != null) {
-                    put("2023", 1)
-                    put("2022", 1)
-                    put("1046", FUSION_PROP_1046_AUDIO)
-                }
+                // 2028 为热点配置，无独立 AP 热点信息时原厂缺席（绝不发空串）。
+                // 2023/2022 为 String(JSON) 音频能力，原厂恒发（2xxx 类型必须为 String，绝不填整数）。
+                put("2023", FUSION_PROP_2023_SPEAKER_CAP)
+                put("2022", FUSION_PROP_2022_MIC_CAP)
+                put("1046", FUSION_PROP_1046_AUDIO)
             }
             put("2003", config.host.fullModel)
         })
@@ -230,10 +237,28 @@ internal class DeviceMessageHandler(
         /** 设备信息里的业务号（不是业务 20）。 */
         const val BUSINESS_ID = 1
         private const val FUSION_DEFAULT_BITRATE_BPS = 12_000_000
-        private const val FUSION_MIN_BITRATE_BPS = 2_000_000
+        private const val FUSION_MIN_BITRATE_LEGAL_BPS = 500_000
+        private const val FUSION_MAX_BITRATE_LEGAL_BPS = 20_000_000
+        private const val FUSION_GOP_MIN = 30
+        private const val FUSION_GOP_MAX = 600
         private const val FUSION_PROP_1033 = -30
         private const val FUSION_PROP_2027_CHANNELS = "[149, 153, 157, 161, 165]"
+        private const val FUSION_PROP_2023_SPEAKER_CAP = """{"extendInfo":{"default_audio_format":"1"},"profiles":[]}"""
+        private const val FUSION_PROP_2022_MIC_CAP = """{"profiles":[],"extendInfo":{"MIC":"1",}}"""
         private const val FUSION_PROP_1046_AUDIO = 20
+        private const val MM_PER_INCH = 25.4
+
+        /** 按原厂 CarInfoUtils 公式由像素宽高与对角屏尺寸（英寸）计算物理屏宽高（mm）；算不出返回 null（对应键缺席）。 */
+        internal fun physicalSizeMm(widthPx: Int, heightPx: Int, screenSizeInchText: String): Pair<Int, Int>? {
+            val inches = screenSizeInchText.trim().toDoubleOrNull()?.takeIf { it > 0.0 } ?: return null
+            if (widthPx <= 0 || heightPx <= 0) return null
+            val diagPx = hypot(widthPx.toDouble(), heightPx.toDouble())
+            if (diagPx <= 0.0) return null
+            val physW = (widthPx.toDouble() / diagPx * inches * MM_PER_INCH).roundToInt()
+            val physH = (heightPx.toDouble() / diagPx * inches * MM_PER_INCH).roundToInt()
+            if (physW <= 0 || physH <= 0) return null
+            return physW to physH
+        }
 
         fun command(command: Int, json: JsonObject): ByteArray = Ea.encode(command) + JsonCodec.encodeToUtf8(json)
 

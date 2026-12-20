@@ -4,6 +4,7 @@ import io.github.dongshull.caro.core.common.MalformedMessageException
 import io.github.dongshull.caro.core.common.toHex
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -106,17 +107,30 @@ class DeviceMessageHandlerTest {
             bluetoothMac = Synthetic.MAC,
             localIp = Synthetic.LOCAL_IP,
             phoneIp = Synthetic.PHONE_IP,
-            display = Synthetic.DISPLAY,
+            display = DmsdpConfig.Display(width = 1920, height = 990, density = 1.5, dpi = 240, fps = 60, bitrate = 12_000_000),
             speaker = DmsdpConfig.Speaker(),
             fusionManagement = true,
+            hardwareProfile = DmsdpConfig.HardwareProfile(screenSize = "6.7"),
         )
         val fusionProps = DeviceMessageHandler(fusionConfig).localDeviceObject()["properties"] as JsonObject
         assertEquals("-30", fusionProps["1033"].toString())
         assertEquals("true", fusionProps["5017"].toString())
         assertEquals("\"[149, 153, 157, 161, 165]\"", fusionProps["2027"].toString())
-        assertEquals("\"\"", fusionProps["2028"].toString())
+        assertFalse("2028" in fusionProps, "无热点配置时 2028 必须缺席")
+        assertFalse("1016" in fusionProps, "未配 GOP 时 1016 必须缺席")
+        assertFalse("1020" in fusionProps, "1020 必须缺席")
+        assertEquals("151", fusionProps["1018"].toString(), "1018 为物理屏宽 mm")
+        assertEquals("78", fusionProps["1019"].toString(), "1019 为物理屏高 mm")
+        assertEquals("12000000", fusionProps["1017"].toString())
+        assertEquals("12000000", fusionProps["1028"].toString(), "1028 为最大码率")
+        assertEquals("4000000", fusionProps["1029"].toString(), "1029 为最小码率")
+        val p2023 = fusionProps["2023"] as JsonPrimitive
+        assertTrue(p2023.isString, "2023 必须是 String(JSON)")
+        assertEquals("""{"extendInfo":{"default_audio_format":"1"},"profiles":[]}""", p2023.content)
+        val p2022 = fusionProps["2022"] as JsonPrimitive
+        assertTrue(p2022.isString, "2022 必须是 String(JSON)")
+        assertEquals("""{"profiles":[],"extendInfo":{"MIC":"1",}}""", p2022.content)
         assertEquals("20", fusionProps["1046"].toString())
-        assertTrue(setOf("1005", "1006", "1012", "1013", "1011", "1015", "1014", "1016", "1017", "1018", "1019", "1020", "1028", "1029").all { it in fusionProps })
     }
 
     /** 扩展点：显示以外的服务按各自的服务类型位回应，显示在前。 */
