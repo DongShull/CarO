@@ -283,6 +283,54 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "UserActiveDisconnect"
     }
 
+    /** 手机发来的 DMSDP 528 数据。SDK 的 ReceiptAction 由车机在列表处理成功后发出。 */
+    class AppsListReceived(
+        val data: ByteArray,
+        val rawPreview: String,
+        val receiptAction: String? = null,
+    ) : DmsdpEvent() {
+        override fun toString() = "AppsListReceived(${data.size} 字节, receiptAction=${receiptAction ?: "-"})"
+    }
+
+    /** 手机发来的 529 融合桌面应用操作回包（RespCode 100000 成功，100001/100002 失败）。 */
+    class AppOperationResult(
+        val respCode: Int?,
+        val appPackage: String?,
+        val description: String?,
+        val rawPreview: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "AppOperationResult(respCode=$respCode, appPackage=$appPackage)"
+    }
+
+    /** 手机发来的 532 融合桌面投屏前后台切换通知（Background:bool，车机按规格回 ProjectActionResp）。 */
+    class ScreenCastBackgroundChanged(
+        val background: Boolean?,
+        val rawPreview: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "ScreenCastBackgroundChanged(background=$background)"
+    }
+
+    /** 融合档收到的 module=1 / type=17 管理通道消息（全文文本 + Base64 留痕，不自行脱敏）。 */
+    class FusionManagementMessage(
+        val cmdId: String?,
+        val rawPayload: String,
+        val rawBase64: String,
+        /** 仅本次处理实际排入应答时为 true，重复或被阻断的命令不算。 */
+        val replyQueued: Boolean = false,
+    ) : DmsdpEvent() {
+        override fun toString() = "FusionManagementMessage(cmdId=$cmdId, chars=${rawPayload.length})"
+    }
+
+    /** 融合档收到的 module=1 / type=17 cmdId="5" 应用列表 socket 端口通告。 */
+    class FusionSocketPortAnnounced(
+        val cmdId: String,
+        val port: Int?,
+        val rawPayload: String,
+        val rawBase64: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "FusionSocketPortAnnounced(cmdId=$cmdId, port=$port)"
+    }
+
     /** 手机发来的 531 消息元数据（弹框/低电量/过热/授权提示）。 */
     class MessageMetaDataReceived(
         val msgType: Int?,

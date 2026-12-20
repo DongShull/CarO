@@ -61,6 +61,7 @@ class DmsdpSession(
     // 扬声器的 2102 要看连上的是哪台手机，所以在回服务声明时才问扬声器（它在下面才建，用到时早已建好）。
     private val devices = DeviceMessageHandler(config) { speaker?.declaredProfile() ?: "" }
     private val files = config.fileShare?.let { IncomingFileTransfer(config, it) }
+    private val fusionManagement = if (config.fusionManagement) FusionManagementChannel(config) else null
     private val speaker = config.speaker?.let {
         SpeakerSession(it, cipher, audioListener, ::sendSpeakerText) { nextCSeq++ }
     }
@@ -348,6 +349,51 @@ class DmsdpSession(
         val payload = """{"RequestAAData":$abilityMask,"RequestCaller":"$escaped"}""".toByteArray(Charsets.UTF_8)
         val out = Outputs()
         sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_META_DATA_ABILITY, payload, out, allowWhenUnplugged = allowWhenUnplugged)
+        return out.list
+    }
+
+    /**
+     * 向 HiCar 手机发送 528 融合桌面应用列表请求（控制通道 module 1，type 528）。
+     * 二轮 SDK 查证：真正上线的 528 携带 `RequestCode`（无缓存 `-57` / 有缓存 `0`），
+     * 载荷为 `{"RequestData":"all","RequestCaller":"<modelId>","RequestCode":-57}`；
+     * `requestCode == null` 保留给兼容/对照测试（不写 RequestCode）。
+     * 控制连接尚未加密或会话已结束时返回空列表，不抛异常；528 插头拔出时由 [sendRecord] 阻断。
+     */
+    fun sendAppsListRequest(
+        requestCaller: String,
+        requestData: String = APPS_LIST_REQUEST_ALL,
+        requestCode: Int? = APPS_LIST_REQUEST_CODE_NO_CACHE,
+    ): List<DmsdpOutput> {
+        require(requestCaller.isNotBlank()) { "RequestCaller 不能为空" }
+        require(requestData.isNotBlank()) { "RequestData 不能为空" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val json = if (requestCode != null) {
+            """{"RequestData":${JsonPrimitive(requestData)},"RequestCaller":${JsonPrimitive(requestCaller)},"RequestCode":$requestCode}"""
+        } else {
+            """{"RequestData":${JsonPrimitive(requestData)},"RequestCaller":${JsonPrimitive(requestCaller)}}"""
+        }
+        val payload = json.toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_APPS_LIST, payload, out)
+        return out.list
+    }
+
+    /**
+     * 向 HiCar 手机发送 529 融合桌面应用操作指令（控制通道 module 1，type 529，
+     * 启动报文：`{"RequestApp":{"Action":"start","AppPackage":"<包名>"}}`）。
+     * 一期先仅提供发送函数不接 UI；控制连接尚未加密或会话已结束时返回空列表，529 插头拔出时由 [sendRecord] 阻断。
+     */
+    fun sendAppOperation(
+        appPackage: String,
+        action: String = APP_OP_ACTION_START,
+    ): List<DmsdpOutput> {
+        require(appPackage.isNotBlank()) { "AppPackage 不能为空" }
+        require(action.isNotBlank()) { "Action 不能为空" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = """{"RequestApp":{"Action":${JsonPrimitive(action)},"AppPackage":${JsonPrimitive(appPackage)}}}"""
+            .toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_APPS_OP, payload, out)
         return out.list
     }
 
@@ -785,6 +831,19 @@ class DmsdpSession(
                     ),
                 )
             }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_APPS_LIST -> {
+                out.event(parseAppsListMessage(record.data))
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_APPS_OP -> {
+                out.event(parseAppOperationResult(record.data))
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_SCREEN_CAST_AUTHORIZED -> {
+                val event = parseScreenCastBackground(record.data)
+                if (config.isDataTypePlugged(TYPE_SCREEN_CAST_AUTHORIZED)) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SCREEN_CAST_AUTHORIZED, PROJECT_ACTION_RESP_OK, out)
+                }
+                out.event(event)
+            }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MESSAGE_META_DATA -> {
                 val event = parseMessageMetaData(record.data)
                 if (config.isDataTypePlugged(TYPE_MESSAGE_META_DATA)) {
@@ -878,6 +937,13 @@ class DmsdpSession(
             }
             speaker != null && record.module == PhoneAudioFocus.MODULE_AUDIO ->
                 audioQuietly(out) { speaker.onFocusRecord(record.type, record.data, nowMillis, out) }
+            record.module == MODULE_MANAGEMENT && record.type == TYPE_MANAGEMENT && fusionManagement != null -> {
+                fusionManagement.onManagement(
+                    record.data,
+                    sendManagement = { sendRecord(MODULE_MANAGEMENT, TYPE_MANAGEMENT, it, out) },
+                    out = out,
+                )
+            }
             record.module == MODULE_MANAGEMENT && record.type == TYPE_MANAGEMENT && files != null -> {
                 val handled = files.onManagement(
                     record.data,
@@ -971,6 +1037,60 @@ class DmsdpSession(
             emptyMap()
         }
         return DmsdpEvent.MetaDataAbilityReceived(abilities, raw)
+    }
+
+    private fun parseAppsListMessage(data: ByteArray): DmsdpEvent.AppsListReceived {
+        val raw = sanitizePreview(data)
+        val receiptAction = try {
+            val root = JsonCodec.parseObject(data.decodeToString(), "528列表消息")
+            when (val field = root["ReceiptAction"]) {
+                null -> null
+                is JsonPrimitive -> field.content
+                else -> field.toString()
+            }
+        } catch (_: MalformedMessageException) {
+            null
+        }
+        return DmsdpEvent.AppsListReceived(data.copyOf(), raw, receiptAction)
+    }
+
+    private fun parseAppOperationResult(data: ByteArray): DmsdpEvent.AppOperationResult {
+        val raw = sanitizePreview(data)
+        return try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "529融合应用操作回包")
+            val nested = (root["RequestAppResp"] as? JsonObject)
+                ?: (root["requestAppResp"] as? JsonObject)
+                ?: (root["ResponseApp"] as? JsonObject)
+                ?: root
+            val respCode = (nested["RespCode"] as? JsonPrimitive)?.intOrNull
+                ?: (nested["respCode"] as? JsonPrimitive)?.intOrNull
+                ?: (root["RespCode"] as? JsonPrimitive)?.intOrNull
+                ?: (root["respCode"] as? JsonPrimitive)?.intOrNull
+            val appPackage = ((nested["AppPackage"] as? JsonPrimitive) ?: (nested["appPackage"] as? JsonPrimitive))
+                ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            val description = ((nested["Description"] as? JsonPrimitive) ?: (nested["description"] as? JsonPrimitive))
+                ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            DmsdpEvent.AppOperationResult(respCode, appPackage, description, raw)
+        } catch (_: MalformedMessageException) {
+            DmsdpEvent.AppOperationResult(null, null, null, raw)
+        }
+    }
+
+    private fun parseScreenCastBackground(data: ByteArray): DmsdpEvent.ScreenCastBackgroundChanged {
+        val raw = sanitizePreview(data)
+        return try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "532融合前后台切换")
+            val nested = (root["ProjectAction"] as? JsonObject)
+                ?: (root["projectAction"] as? JsonObject)
+                ?: root
+            val background = (nested["Background"] as? JsonPrimitive)?.booleanOrNull
+                ?: (nested["background"] as? JsonPrimitive)?.booleanOrNull
+                ?: (root["Background"] as? JsonPrimitive)?.booleanOrNull
+                ?: (root["background"] as? JsonPrimitive)?.booleanOrNull
+            DmsdpEvent.ScreenCastBackgroundChanged(background, raw)
+        } catch (_: MalformedMessageException) {
+            DmsdpEvent.ScreenCastBackgroundChanged(null, raw)
+        }
     }
 
     private fun parseMessageMetaData(data: ByteArray): DmsdpEvent.MessageMetaDataReceived {
@@ -1207,9 +1327,9 @@ class DmsdpSession(
         private const val TIME_US_HIGH = "TimeUsHigh"
         private const val TIME_US_LOW = "TimeUsLow"
 
-        /** 文件分享等管理消息：设备记录 module 1 / type 17。 */
-        private const val MODULE_MANAGEMENT = 1L
-        private const val TYPE_MANAGEMENT = 17
+        /** 文件分享与融合管理消息：设备记录 module 1 / type 17。 */
+        const val MODULE_MANAGEMENT = 1L
+        const val TYPE_MANAGEMENT = 17
         const val TYPE_VEHICLE_CONTROL = 500
         private const val TYPE_DAY_NIGHT_MODE = 501
         const val TYPE_BRAND_ICON_DATA = 502
@@ -1222,8 +1342,15 @@ class DmsdpSession(
         const val TYPE_CALL_META_DATA = 516
         const val TYPE_USER_ACTIVE_DISCONNECT = 518
         const val TYPE_VOICE_PROMPT = 519
+        const val TYPE_APPS_LIST = 528
+        const val APPS_LIST_REQUEST_ALL = "all"
+        const val APPS_LIST_REQUEST_CODE_NO_CACHE = -57
+        const val APPS_LIST_REQUEST_CODE_CACHED = 0
+        const val TYPE_APPS_OP = 529
+        const val APP_OP_ACTION_START = "start"
         const val TYPE_SCENE_META_DATA = 530
         const val TYPE_MESSAGE_META_DATA = 531
+        const val TYPE_SCREEN_CAST_AUTHORIZED = 532
         const val TYPE_FOREGROUND_APP = 533
         const val TYPE_CODEC_ABILITY = 535
         private const val HEX_CHARS = "0123456789abcdef"
@@ -1245,6 +1372,7 @@ class DmsdpSession(
         private val MEDIA_DATA_RESP_OK = """{"MediaDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val CALL_DATA_RESP_OK = """{"CallDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val MESSAGE_DATA_RESP_OK = """{"MessageDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
+        private val PROJECT_ACTION_RESP_OK = """{"ProjectActionResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val FOREGROUND_APP_RESP_OK = """{"RespCode":100000}""".toByteArray(Charsets.UTF_8)
         private val VEHICLE_CONTROL_UNSUPPORTED_RESP = (
             """{"VehicleControlCapabilityResp":{""" +
@@ -1271,9 +1399,6 @@ class DmsdpSession(
             525 to ("RESERVED_525" to "官方预留通道525，无公开定义"),
             526 to ("RESERVED_526" to "官方预留通道526，无公开定义"),
             527 to ("RESERVED_527" to "官方预留通道527，无公开定义"),
-            528 to ("AA_APPS_LIST" to "融合桌面，明确不支持/不做"),
-            529 to ("AA_APPS_OP" to "融合桌面，明确不支持/不做"),
-            532 to ("SCREEN_CAST_AUTHORIZED" to "融合桌面切前后台，明确不支持/不做"),
             555 to ("MEDIA_CONTROL" to "暂缓，沿用UIBC切歌"),
             556 to ("MEDIA_PLAYBACK_STATE" to "暂缓，以515音频元数据为准"),
         )

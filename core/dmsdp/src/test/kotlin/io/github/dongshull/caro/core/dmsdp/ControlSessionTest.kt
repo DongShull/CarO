@@ -664,11 +664,101 @@ class ControlSessionTest {
         assertEquals("""{"ScenceDataResp":{"RespCode":100000,"Id":7867,"Type":2,"CardClick":false}}""", reply530.data.decodeToString())
 
         // 其余观测通知与明确不支持/暂缓类型：均显式分类且不伪造回复
-        for (t in listOf(503, 508, 509, 510, 511, 517, 519, 521, 522, 523, 528, 529, 532, 537, 555, 556)) {
+        for (t in listOf(503, 508, 509, 510, 511, 517, 519, 521, 522, 523, 537, 555, 556)) {
             val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, t, "{}".toByteArray()))
             assertEquals(t, out.only<DmsdpEvent.ControlDataHandled>().type)
             assertTrue(out.none { it is DmsdpAction.Send }, "type=$t 不应伪造响应")
         }
+    }
+
+    @Test
+    fun fusionDesktop528And529And532ProbeProtocol() {
+        val plugged = mutableSetOf(528, 529, 532)
+        val traces = mutableListOf<String>()
+        val config = DmsdpConfig(
+            host = Synthetic.host(),
+            deviceId = Synthetic.SELF_ID,
+            bluetoothMac = Synthetic.MAC,
+            localIp = Synthetic.LOCAL_IP,
+            phoneIp = Synthetic.PHONE_IP,
+            traceHiCar = { traces += it },
+            isDataTypePlugged = { it in plugged },
+        )
+        val (session, _) = encryptedSession(config = config)
+
+        // 528 应用列表请求：二轮默认带 RequestCode=-57（无缓存），也支持指定 0 或 null，日志记录实际发送值不自行脱敏
+        val req528 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendAppsListRequest("00010001").only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(528, req528.type)
+        assertEquals("""{"RequestData":"all","RequestCaller":"00010001","RequestCode":-57}""", req528.data.decodeToString())
+        assertTrue(traces.any { "type=528" in it && "00010001" in it && "-57" in it })
+
+        val req528Cached = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendAppsListRequest("00010001", requestCode = 0).only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals("""{"RequestData":"all","RequestCaller":"00010001","RequestCode":0}""", req528Cached.data.decodeToString())
+
+        // 528 回执：解析 ReceiptAction 并原样保留完整报文与字节，不臆测未公开字段，不伪造回复
+        val raw528 = """{"ReceiptAction":"ok","UnknownAppsPayload":[{"pkg":"com.example.map","icon":"BASE64_SAMPLE"}]}"""
+        val out528 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 528, raw528.toByteArray()))
+        val ev528 = out528.only<DmsdpEvent.AppsListReceived>()
+        assertEquals(raw528, ev528.rawPreview)
+        assertEquals("ok", ev528.receiptAction)
+        assertContentEquals(raw528.toByteArray(), ev528.data)
+        assertTrue(out528.none { it is DmsdpAction.Send })
+
+        // 529 应用启动请求：按规格发 RequestApp{Action:"start",AppPackage}
+        val req529 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendAppOperation("com.example.music").only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(529, req529.type)
+        assertEquals("""{"RequestApp":{"Action":"start","AppPackage":"com.example.music"}}""", req529.data.decodeToString())
+
+        // 529 回包：解析 RespCode（100000 成功 / 100001・100002 失败），并保留原文
+        val out529Ok = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 529, """{"RequestAppResp":{"RespCode":100000,"AppPackage":"com.example.music","Description":"success"}}""".toByteArray()),
+        )
+        val ev529Ok = out529Ok.only<DmsdpEvent.AppOperationResult>()
+        assertEquals(100000, ev529Ok.respCode)
+        assertEquals("com.example.music", ev529Ok.appPackage)
+        assertEquals("success", ev529Ok.description)
+        assertTrue(out529Ok.none { it is DmsdpAction.Send })
+
+        val out529Fail = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 529, """{"RequestAppResp":{"RespCode":100002,"AppPackage":"com.missing.app"}}""".toByteArray()),
+        )
+        assertEquals(100002, out529Fail.only<DmsdpEvent.AppOperationResult>().respCode)
+
+        // 532 前后台切换：手机发 Background:bool，车机回 ProjectActionResp 100000
+        val out532Fg = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 532, """{"ProjectAction":{"Background":false}}""".toByteArray()),
+        )
+        assertEquals(false, out532Fg.filterIsInstance<DmsdpEvent.ScreenCastBackgroundChanged>().single().background)
+        val reply532Fg = DeviceRecords.parseAll(phone.openControlFrame(out532Fg.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals(532, reply532Fg.type)
+        assertEquals("""{"ProjectActionResp":{"RespCode":100000}}""", reply532Fg.data.decodeToString())
+
+        val out532Bg = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 532, """{"ProjectAction":{"Background":true}}""".toByteArray()),
+        )
+        assertEquals(true, out532Bg.filterIsInstance<DmsdpEvent.ScreenCastBackgroundChanged>().single().background)
+        assertEquals(1, out532Bg.filterIsInstance<DmsdpAction.Send>().size)
+
+        // 插头拔出阻断：528/529 不发，532 不回包但仍抛出事件供诊断记录
+        plugged.clear()
+        assertTrue(session.sendAppsListRequest("00010001").isEmpty())
+        assertTrue(session.sendAppOperation("com.example.music").isEmpty())
+        val out532Blocked = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 532, """{"ProjectAction":{"Background":true}}""".toByteArray()),
+        )
+        assertEquals(true, out532Blocked.only<DmsdpEvent.ScreenCastBackgroundChanged>().background)
+        assertTrue(out532Blocked.none { it is DmsdpAction.Send })
     }
 
     @Test

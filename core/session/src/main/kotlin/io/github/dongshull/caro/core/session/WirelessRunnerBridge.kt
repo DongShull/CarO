@@ -59,6 +59,9 @@ class WirelessRunnerBridge(
     override fun onAccepted(id: Int, remoteHost: String, nowMillis: Long) =
         route(session.onAccepted(id, remoteHost, nowMillis))
 
+    override fun onLocalPortBound(id: Int, localPort: Int, nowMillis: Long) =
+        route(session.onLocalPortBound(id, localPort, nowMillis))
+
     override fun onConnected(id: Int, nowMillis: Long) = route(session.onConnected(id, nowMillis))
 
     override fun onData(id: Int, data: ByteArray, offset: Int, length: Int, nowMillis: Long) =
@@ -122,6 +125,17 @@ class WirelessRunnerBridge(
         abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
         allowWhenUnplugged: Boolean = false,
     ): List<SessionOutput> = route(session.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged))
+
+    fun sendAppsListRequest(
+        requestCaller: String,
+        requestData: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_ALL,
+        requestCode: Int? = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_CODE_NO_CACHE,
+    ): List<SessionOutput> = route(session.sendAppsListRequest(requestCaller, requestData, requestCode))
+
+    fun sendAppOperation(
+        appPackage: String,
+        action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APP_OP_ACTION_START,
+    ): List<SessionOutput> = route(session.sendAppOperation(appPackage, action))
 
     /** 向 HiCar 手机发送专用语音唤醒指令，见 [WirelessReceiverSession.sendVoiceWakeup]；在协议线程上调用。 */
     fun sendVoiceWakeup(start: Boolean = true): List<SessionOutput> = route(session.sendVoiceWakeup(start))

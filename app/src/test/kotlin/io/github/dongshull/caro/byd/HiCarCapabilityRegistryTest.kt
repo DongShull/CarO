@@ -8,16 +8,16 @@ import kotlin.test.assertTrue
 
 class HiCarCapabilityRegistryTest {
     @Test
-    fun registryMatchesExactOfficial36DataTypes() {
+    fun registryIncludesMirrorAlongsideOriginalTypes() {
         val types = HiCarCapabilityRegistry.entries.value.map { it.type }
         val expected = listOf(
             2,
             500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511,
             514, 515, 516, 517, 518, 519, 521, 522,
             523, 524, 525, 526, 527,
-            528, 529, 530, 531, 532, 533, 535, 537, 555, 556,
+            528, 529, 530, 531, 532, 533, 535, 537, 546, 555, 556,
         )
-        assertEquals(36, types.size)
+        assertEquals(37, types.size)
         assertEquals(expected, types)
         assertFalse(17 in types)
         assertFalse(512 in types)
@@ -25,18 +25,41 @@ class HiCarCapabilityRegistryTest {
     }
 
     @Test
-    fun integratedClassificationPartitionsAll36EntriesCleanly() {
+    fun integratedClassificationPartitionsAllEntriesCleanly() {
+        HiCarCapabilityRegistry.resetForTest()
         val entries = HiCarCapabilityRegistry.entries.value
         val integrated = entries.filter(::isIntegratedHiCarEntry)
         val unsupported = entries.filterNot(::isIntegratedHiCarEntry)
-        assertEquals(18, integrated.size)
-        assertEquals(18, unsupported.size)
-        assertEquals(36, integrated.size + unsupported.size)
+        assertEquals(22, integrated.size)
+        assertTrue(integrated.any { it.type == 528 })
+        assertTrue(integrated.any { it.type == 529 })
+        assertTrue(integrated.any { it.type == 532 })
+        assertTrue(integrated.any { it.type == 533 })
+        assertTrue(integrated.any { it.type == 546 })
+        assertEquals(15, unsupported.size)
+        assertEquals(37, integrated.size + unsupported.size)
         assertTrue(integrated.any { it.type == 506 })
         assertTrue(integrated.any { it.type == 501 })
         assertTrue(integrated.any { it.type == 502 })
         assertTrue(integrated.any { it.type == 2 })
         assertTrue(unsupported.any { it.type == 500 })
         assertTrue(unsupported.any { it.type == 510 })
+    }
+
+    @Test
+    fun markWrittenFor528And529KeepsWaitingUntilPhoneReplies() {
+        HiCarCapabilityRegistry.resetForTest()
+        for (type in listOf(528, 529)) {
+            HiCarCapabilityRegistry.update(
+                type,
+                HiCarCapabilityRegistry.Availability.WAITING,
+                "queued",
+                stepSend = "等待写入 {}",
+            )
+            HiCarCapabilityRegistry.markWritten(type)
+            val entry = HiCarCapabilityRegistry.entries.value.first { it.type == type }
+            assertEquals(HiCarCapabilityRegistry.Availability.WAITING, entry.state)
+            assertTrue(entry.stepSend.startsWith("已写入本地传输层"))
+        }
     }
 }

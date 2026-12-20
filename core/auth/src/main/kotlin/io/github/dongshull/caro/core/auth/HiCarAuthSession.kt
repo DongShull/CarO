@@ -105,8 +105,14 @@ class HiCarAuthSession(
         val hasPin = body.booleanField("has_pin")
         val usbConnection = body.booleanField("usb_connection")
         val version = root.exactString("version")
-        // 诊断只记这几个标志，不记 deviceId。
-        val flags = "has_pin=$hasPin，usb_connection=$usbConnection，version=${version ?: "无"}"
+        val launcherOuter = root["_launcher"]
+        val launcherInner = body["_launcher"]
+        val customAbilityOuter = root["custom_ability"]
+        val customAbilityInner = body["custom_ability"]
+        // 诊断只记这些标志，不记 deviceId。
+        val flags = "has_pin=$hasPin，usb_connection=$usbConnection，version=${version ?: "无"}，" +
+            "_launcher(outer=${launcherOuter ?: "无"},data=${launcherInner ?: "无"})，" +
+            "custom_ability(outer=${customAbilityOuter ?: "无"},data=${customAbilityInner ?: "无"})"
         val previous = handshake
         if (previous != null && (hiChainSeen || handshakes >= MAX_HANDSHAKES)) {
             val why = if (hiChainSeen) "认证数据已经开始交换" else "这条连接上已经握手 $handshakes 次"
@@ -124,7 +130,7 @@ class HiCarAuthSession(
         }
         authenticator = null
         mode = null
-        val phone = PhoneHandshake(deviceId, hasPin, usbConnection, version, body)
+        val phone = PhoneHandshake(deviceId, hasPin, usbConnection, version, body, root)
         handshake = phone
         if (usbConnection != config.usbConnection) {
             // 有线会话收到无线握手，或反过来：两边对连接方式的理解不一致。
@@ -145,13 +151,23 @@ class HiCarAuthSession(
         val info = CompactJson.writeStringMap(deviceInfo(phone))
         val response = StringBuilder(envelopeHead(OPER_HANDSHAKE, info))
             .append(",\"usb_connection\":").append(config.usbConnection)
-        // 无线时手机已经从二维码或用户输入拿到连接码，车机不下发。
+        // 无线时手机已经从二维码或用户输入拿到连接码，车机不下发 pin_code。
         if (pin != null && config.usbConnection) response.append(",\"pin_code\":").append(CompactJson.quote(pin))
+        if (config.fusionEnvelopeFields) {
+            // 仅融合档补齐外层信封键（is_manual_reconnect 与 plain_pin_code 值按 SDK 报告推断，经典/镜像逐字节不变）。
+            val plainPin = if (hasPin) (pin ?: "") else ""
+            response.append(",\"is_manual_reconnect\":false")
+            response.append(",\"plain_pin_code\":").append(CompactJson.quote(plainPin))
+        }
         response.append('}')
+        val responseText = response.toString()
+        config.traceEnvelope(
+            "认证 oper_type=1 TX 外层信封(fusionEnvelope=${config.fusionEnvelopeFields},has_pin=$hasPin) raw=$responseText",
+        )
         return listOfNotNull(
             repeat,
             note,
-            HiCarAuthAction.Send(response.toString().toByteArray(Charsets.UTF_8)),
+            HiCarAuthAction.Send(responseText.toByteArray(Charsets.UTF_8)),
             HiCarAuthAction.HandshakeAnswered(deviceId, authMode, pin),
         )
     }
@@ -238,6 +254,10 @@ class HiCarAuthConfig(
      * 应答里 `usb_connection` 为 false、不带 `pin_code`，手机的握手也必须声明 `usb_connection=false`。
      */
     val usbConnection: Boolean = true,
+    /** 仅融合档启用：在 oper_type=1 应答外层信封补 `is_manual_reconnect` 与 `plain_pin_code`；经典/镜像恒关。 */
+    val fusionEnvelopeFields: Boolean = false,
+    /** 认证 oper_type=1 外层信封原文追踪（默认空回调；脱敏由日志页眼睛开关统一控制）。 */
+    val traceEnvelope: (String) -> Unit = {},
 ) {
     init {
         AccessoryAuthConfig.requireAuthId(selfAuthId, "selfAuthId")
@@ -257,6 +277,8 @@ class PhoneHandshake(
     /** 外层的 `version` 字段（没有则为 null）。 */
     val version: String?,
     val data: JsonObject,
+    /** 手机 `oper_type=1` 外层 JSON 对象（供观测 `_launcher`、`custom_ability` 等顶层字段，不破坏旧构造）。 */
+    val envelope: JsonObject = JsonObject(emptyMap()),
 ) {
     override fun toString(): String = "PhoneHandshake(hasPin=$hasPin, usb=$usbConnection)"
 }

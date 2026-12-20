@@ -2,6 +2,7 @@ package io.github.dongshull.caro.core.session
 
 import io.github.dongshull.caro.core.auth.AuthFailure
 import io.github.dongshull.caro.core.auth.AuthMode
+import io.github.dongshull.caro.core.dmsdp.FusionAppSocketProbe
 import io.github.dongshull.caro.core.dmsdp.KeepAliveMode
 import io.github.dongshull.caro.core.hisight.HiSightEndReason
 
@@ -42,6 +43,9 @@ enum class SessionChannel(val label: String) {
 
     /** 麦克风数据 TCP：手机连车机为麦克风 SETUP 开的端口；车机往上写声音。 */
     MIC("麦克风数据连接"),
+
+    /** 融合桌面应用列表加密 TCP（二轮探针：由 type=17 cmdId=3/4 给出端口；失败不影响投屏主流程）。 */
+    FUSION_APP_SOCKET("融合应用列表连接"),
 }
 
 /** 出事件或出错的那一层。 */
@@ -74,9 +78,25 @@ sealed class SessionAction : SessionOutput {
         override fun toString() = "Listen($id, ${channel.name}, $host:$port, 接受为 $acceptId)"
     }
 
-    /** 主动连接 [host]:[port] 作为连接 [id]：连上调 [SessionLogic.onConnected]，连不上调 [SessionLogic.onIoError]。 */
-    class Connect(override val id: Int, val channel: SessionChannel, val host: String, val port: Int) : SessionAction() {
-        override fun toString() = "Connect($id, ${channel.name}, $host:$port)"
+    /**
+     * 主动连接 [host]:[port] 作为连接 [id]：连上调 [SessionLogic.onConnected]，连不上调 [SessionLogic.onIoError]。
+     * 当 [localHost] 非空且 [localPortMin]..[localPortMax] 合法时，执行器须先绑定本机源端口并回调
+     * [SessionLogic.onLocalPortBound]（如融合 cmdId=5 须先发回源端口），写完后再向对端发起 connect。
+     */
+    class Connect(
+        override val id: Int,
+        val channel: SessionChannel,
+        val host: String,
+        val port: Int,
+        val localHost: String? = null,
+        val localPortMin: Int = 0,
+        val localPortMax: Int = 0,
+    ) : SessionAction() {
+        override fun toString() = if (localHost != null && localPortMin > 0) {
+            "Connect($id, ${channel.name}, $localHost:[$localPortMin..$localPortMax] → $host:$port)"
+        } else {
+            "Connect($id, ${channel.name}, $host:$port)"
+        }
     }
 
     /** 把 [bytes] 原样写到连接 [id]（已是完整的线上字节，不要修改数组）。写失败调 [SessionLogic.onIoError]。 */
@@ -231,6 +251,71 @@ sealed class SessionEvent : SessionOutput {
 
     class UserActiveDisconnect(val rawPreview: String) : SessionEvent() {
         override fun toString() = "UserActiveDisconnect"
+    }
+
+    class AppsListReceived(
+        val data: ByteArray,
+        val rawPreview: String,
+        val receiptAction: String? = null,
+    ) : SessionEvent() {
+        override fun toString() = "AppsListReceived(${data.size} 字节, receiptAction=${receiptAction ?: "-"})"
+    }
+
+    class AppOperationResult(
+        val respCode: Int?,
+        val appPackage: String?,
+        val description: String?,
+        val rawPreview: String,
+    ) : SessionEvent() {
+        override fun toString() = "AppOperationResult(respCode=$respCode, appPackage=$appPackage)"
+    }
+
+    class ScreenCastBackgroundChanged(
+        val background: Boolean?,
+        val rawPreview: String,
+    ) : SessionEvent() {
+        override fun toString() = "ScreenCastBackgroundChanged(background=$background)"
+    }
+
+    /** 融合档 module=1 / type=17 管理通道消息（全文文本 + Base64 留痕）。 */
+    class FusionManagementMessage(
+        val cmdId: String?,
+        val rawPayload: String,
+        val rawBase64: String,
+        /** 仅本次处理实际排入应答时为 true，重复或被阻断的命令不算。 */
+        val replyQueued: Boolean = false,
+    ) : SessionEvent() {
+        override fun toString() = "FusionManagementMessage(cmdId=$cmdId, chars=${rawPayload.length})"
+    }
+
+    /** 融合档 module=1 / type=17 cmdId="5" 应用列表 socket 端口通告。 */
+    class FusionSocketPortAnnounced(
+        val cmdId: String,
+        val port: Int?,
+        val rawPayload: String,
+        val rawBase64: String,
+    ) : SessionEvent() {
+        override fun toString() = "FusionSocketPortAnnounced(cmdId=$cmdId, port=$port)"
+    }
+
+    /** 融合列表加密 socket 生命周期/异常诊断（失败绝不影响投屏主流程）。 */
+    class FusionSocketDiagnostic(val message: String) : SessionEvent() {
+        override fun toString() = "FusionSocketDiagnostic($message)"
+    }
+
+    /** 融合列表加密 socket 收到字节后的原始 Base64 + 帧解析 + 多模式 AES 试解报告。 */
+    class FusionSocketDataReceived(
+        val cmdId: String,
+        val port: Int,
+        val report: FusionAppSocketProbe.FeedReport,
+    ) : SessionEvent() {
+        override fun toString() =
+            "FusionSocketDataReceived(cmdId=$cmdId, port=$port, chunk=${report.rawChunkBytes}B, frames=${report.frames.size})"
+    }
+
+    /** 设备会话 101 双向信息交换完成（收到手机 101 并回复本机 101 后触发）。 */
+    object PeerDeviceInfoExchanged : SessionEvent() {
+        override fun toString() = "PeerDeviceInfoExchanged"
     }
 
     class MessageMetaDataReceived(

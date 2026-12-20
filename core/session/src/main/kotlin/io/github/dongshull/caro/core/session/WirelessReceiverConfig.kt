@@ -5,6 +5,7 @@ import io.github.dongshull.caro.core.auth.PinCodes
 import io.github.dongshull.caro.core.auth.TrustStore
 import io.github.dongshull.caro.core.common.identity.BluetoothAddress
 import io.github.dongshull.caro.core.common.identity.IdentityAssets
+import io.github.dongshull.caro.core.dmsdp.DmsdpConfig
 import io.github.dongshull.caro.core.nearby.NearbySession
 import io.github.dongshull.caro.core.nearby.PairingQrCode
 import java.security.SecureRandom
@@ -59,6 +60,8 @@ class WirelessReceiverConfig(
     val initialDayNightMode: String? = null,
     /** 502 熔断拔出时将 `CAR_BRAND` 声明为 `"notsupport"`。 */
     val brandDisabled: Boolean = false,
+    val desktop: DesktopSession? = null,
+    val hardwareProfile: DmsdpConfig.HardwareProfile = DmsdpConfig.HardwareProfile(),
 ) {
     /** 本机 deviceId（64 位大写十六进制），与有线同一算法。 */
     val deviceId: String
@@ -104,23 +107,52 @@ class WirelessReceiverConfig(
         onlyParkAllow = onlyParkAllow,
         initialDayNightMode = initialDayNightMode,
         brandDisabled = brandDisabled,
+        fusionDesktop = fusionDesktop,
+        desktop = desktop,
+        hardwareProfile = hardwareProfile,
     )
 
-    internal fun authConfig(pinCode: String): HiCarAuthConfig =
-        HiCarAuthConfig(identity.authService, deviceId, authEnvelopeVersion, pinCode, usbConnection = false)
+    internal fun authConfig(pinCode: String): HiCarAuthConfig = HiCarAuthConfig(
+        service = identity.authService,
+        selfAuthId = deviceId,
+        envelopeVersion = authEnvelopeVersion,
+        pin = pinCode,
+        usbConnection = false,
+        fusionEnvelopeFields = desktop?.mode == DesktopMode.FUSION,
+        traceEnvelope = traceHiCar,
+    )
 
     /**
-     * 认证握手应答里回给手机的车机信息：连接能力（只无线 1，无线和 USB 都支持 3）、完整车型编号、品牌，
-     * 以及按 HiCar InitialConfig 规范声明的行车娱乐限制（`isOnlyParkAllow`）与初始深浅模式（`DAY_NIGHT_MODE`）。
+     * 认证握手应答里回给手机的车机信息：连接能力（经典/镜像按 supportsUsb 发 1/3；融合无线按原厂发 "1"）、
+     * 完整车型编号、品牌，以及按 HiCar InitialConfig 规范声明的行车娱乐限制（`isOnlyParkAllow`）与初始深浅模式（`DAY_NIGHT_MODE`）。
+     * 融合档额外补齐 `isSupportRoundCorner="1"` 与 10 个显示参数键；经典/镜像逐字节不变。
      */
-    internal fun authDeviceInfo(): Map<String, String> = linkedMapOf(
-        "CONNECT_ABILITY_KEY" to if (supportsUsb) CONNECT_ABILITY_BOTH else CONNECT_ABILITY_WIRELESS,
-        "CAR_MODE_ID" to identity.host.fullModel,
-        "CAR_BRAND" to if (brandDisabled) ReceiverConfig.BRAND_NOT_SUPPORT else identity.host.brand,
-    ).apply {
-        onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
-        initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
-        if (fusionDesktop) put("ENABLE_INTEGRATION", "true")
+    internal fun authDeviceInfo(phone: io.github.dongshull.caro.core.auth.PhoneHandshake? = null): Map<String, String> {
+        val isFusion = desktop?.mode == DesktopMode.FUSION
+        val ability = when {
+            isFusion -> CONNECT_ABILITY_WIRELESS
+            supportsUsb -> CONNECT_ABILITY_BOTH
+            else -> CONNECT_ABILITY_WIRELESS
+        }
+        return linkedMapOf(
+            "CONNECT_ABILITY_KEY" to ability,
+            "CAR_MODE_ID" to identity.host.fullModel,
+            "CAR_BRAND" to if (brandDisabled) ReceiverConfig.BRAND_NOT_SUPPORT else identity.host.brand,
+        ).apply {
+            onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
+            initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
+            if (isFusion) {
+                ReceiverConfig.appendFusionCarDetailKeys(this, display)
+            }
+            if (phone != null) desktop?.declare(phone, this, traceHiCar)
+            if (fusionDesktop) put("ENABLE_INTEGRATION", "true")
+            if (phone != null && isFusion) {
+                traceHiCar(
+                    "桌面 无线蓝牙/WiFi阶段两键核验：DESKTOP_INFO_KEY=${this["DESKTOP_INFO_KEY"] ?: "无"} " +
+                        "ENABLE_INTEGRATION=${this["ENABLE_INTEGRATION"]?.let { "\"$it\"(String)" } ?: "无"}",
+                )
+            }
+        }
     }
 
     override fun toString() = "WirelessReceiverConfig(画布=${display.width}x${display.height}@${display.fps})"

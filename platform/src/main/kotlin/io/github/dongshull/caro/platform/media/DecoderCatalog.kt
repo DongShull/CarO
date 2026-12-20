@@ -19,6 +19,7 @@ internal object DecoderCatalog {
         val lowLatency: Boolean,
         /** 解码器声明的最高工作帧率（用于 KEY_OPERATING_RATE 上限），未知为 0。 */
         val maxOperatingRate: Int = 0,
+        val swappedSupported: Boolean = false,
     )
 
     private class Entry(val info: MediaCodecInfo, val capabilities: MediaCodecInfo.CodecCapabilities)
@@ -49,7 +50,7 @@ internal object DecoderCatalog {
      * 能解 [width]×[height] 的解码器在前，硬件解码器在前；同一档里保持系统清单的顺序（一般是厂商推荐的顺序）。
      * 清单查不到任何 H.264 解码器时返回空列表，调用方再按类型让系统挑。
      */
-    fun candidates(width: Int, height: Int): List<Candidate> = decoders
+    fun candidates(width: Int, height: Int, mirror: Boolean = false): List<Candidate> = decoders
         .map { entry ->
             val sizeSupported = try {
                 entry.capabilities.videoCapabilities?.isSizeSupported(width, height) ?: false
@@ -65,6 +66,9 @@ internal object DecoderCatalog {
                 name = entry.info.name,
                 hardware = isHardware(entry.info),
                 sizeSupported = sizeSupported,
+                swappedSupported = mirror && height > width && !sizeSupported && runCatching {
+                    entry.capabilities.videoCapabilities?.isSizeSupported(height, width) == true
+                }.getOrDefault(false),
                 lowLatency = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                     entry.capabilities.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency),
                 maxOperatingRate = maxOperatingRate,

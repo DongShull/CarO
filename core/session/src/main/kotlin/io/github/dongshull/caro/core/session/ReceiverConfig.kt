@@ -91,6 +91,11 @@ class ReceiverConfig(
     val initialDayNightMode: String? = null,
     /** 502 熔断拔出时将 `CAR_BRAND` 声明为 `"notsupport"`，避免握手仍暴露品牌文字。 */
     val brandDisabled: Boolean = false,
+    /** 是否向手机声明支持 HiCar 融合桌面（ENABLE_INTEGRATION="true"），默认关；与无线配置对齐，确保 WiFi 阶段一致。 */
+    val fusionDesktop: Boolean = false,
+    val desktop: DesktopSession? = null,
+    /** 仅融合档 type=17 cmdId=1 硬件信息使用；默认空串兜底。 */
+    val hardwareProfile: DmsdpConfig.HardwareProfile = DmsdpConfig.HardwareProfile(),
 ) {
     /** 本机 deviceId（64 位大写十六进制）：认证里的本机身份、设备会话里的本机标识都用它。 */
     val deviceId: String = NearbySession.deviceId(identity.host, bluetoothAddress)
@@ -120,8 +125,15 @@ class ReceiverConfig(
      */
     fun carInfo(): ByteArray = NearbySession.carInfo(identity.host, bluetoothAddress, localIp, controlPort)
 
-    internal fun authConfig(): HiCarAuthConfig =
-        HiCarAuthConfig(identity.authService, deviceId, authEnvelopeVersion, pin)
+    internal fun authConfig(): HiCarAuthConfig = HiCarAuthConfig(
+        service = identity.authService,
+        selfAuthId = deviceId,
+        envelopeVersion = authEnvelopeVersion,
+        pin = pin,
+        usbConnection = true,
+        fusionEnvelopeFields = desktop?.mode == DesktopMode.FUSION,
+        traceEnvelope = traceHiCar,
+    )
 
     internal fun dmsdpConfig(phoneIp: String, phoneVersion: String? = null): DmsdpConfig = DmsdpConfig(
         host = identity.host,
@@ -140,6 +152,8 @@ class ReceiverConfig(
         ),
         speaker = audio?.let { DmsdpConfig.Speaker(it.transport, it.codec, it.multiBus, it.aacPhones, it.udpPhones) },
         mic = mic?.let { DmsdpConfig.Mic(it.profile) },
+        fusionManagement = desktop?.mode == DesktopMode.FUSION,
+        hardwareProfile = hardwareProfile,
         phoneVersion = phoneVersion,
         traceHiCar = traceHiCar,
         isDataTypePlugged = isDataTypePlugged,
@@ -158,19 +172,26 @@ class ReceiverConfig(
         touchInput = touchInput,
         keyInput = keyInput,
         mediaKeyInput = mediaKeyInput,
+        // 实车 0.3.71 证实：停流后关旧视频口并重发 SETUP 会立刻触发鸿蒙 5 手机 PEER_TEARDOWN 断连，默认关闭。
+        allowZeroFrameSetupRenegotiation = false,
     )
 
     /**
      * 认证握手应答里回给手机的车机信息（值都是字符串）：有线连接的连接能力取值、完整车型编号、品牌，
      * 以及按 HiCar InitialConfig 规范声明的行车娱乐限制（`isOnlyParkAllow`）与初始深浅模式（`DAY_NIGHT_MODE`）。
      */
-    internal fun authDeviceInfo(): Map<String, String> = linkedMapOf(
+    internal fun authDeviceInfo(phone: io.github.dongshull.caro.core.auth.PhoneHandshake? = null): Map<String, String> = linkedMapOf(
         "CONNECT_ABILITY_KEY" to CONNECT_ABILITY_WIRED,
         "CAR_MODE_ID" to identity.host.fullModel,
         "CAR_BRAND" to if (brandDisabled) BRAND_NOT_SUPPORT else identity.host.brand,
     ).apply {
         onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
         initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
+        if (desktop?.mode == DesktopMode.FUSION) {
+            appendFusionCarDetailKeys(this, display)
+        }
+        if (phone != null) desktop?.declare(phone, this, traceHiCar)
+        if (fusionDesktop) put("ENABLE_INTEGRATION", "true")
     }
 
     override fun toString() =
@@ -183,6 +204,29 @@ class ReceiverConfig(
         private const val CONNECT_ABILITY_WIRED = "2"
         internal const val BRAND_NOT_SUPPORT = "notsupport"
         internal val VALID_DAY_NIGHT_MODES = setOf("day", "night", "pending", "notsupport")
+
+        /**
+         * 仅融合档在 `oper_type=1 carDetail` 补齐原厂圆角与 10 个显示参数键（全字符串，画布真值；
+         * `MIN_BITRATE`/`MAX_BITRATE` 由单码率推算并注明推断）。经典/镜像不调用此方法。
+         */
+        internal fun appendFusionCarDetailKeys(target: MutableMap<String, String>, display: DisplaySettings) {
+            val bitrate = display.bitrate ?: DEFAULT_FUSION_BITRATE_BPS
+            val minBitrate = (bitrate / 3).coerceAtLeast(MIN_FUSION_BITRATE_BPS)
+            target["isSupportRoundCorner"] = "1"
+            target["FPS"] = display.fps.toString()
+            target["WIDTH"] = display.width.toString()
+            target["HEIGHT"] = display.height.toString()
+            target["BITRATE"] = bitrate.toString()
+            target["MIN_BITRATE"] = minBitrate.toString()
+            target["MAX_BITRATE"] = bitrate.toString()
+            target["CODECS"] = "1"
+            target["DPI"] = display.dpi.toString()
+            target["SCREEN_WIDTH"] = display.width.toString()
+            target["SCREEN_HEIGHT"] = display.height.toString()
+        }
+
+        private const val DEFAULT_FUSION_BITRATE_BPS = 12_000_000
+        private const val MIN_FUSION_BITRATE_BPS = 2_000_000
 
         private const val UNAVAILABLE_BLUETOOTH = "02:00:00:00:00:00"
 

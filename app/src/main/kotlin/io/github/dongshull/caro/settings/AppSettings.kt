@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.Stable
 import androidx.core.content.edit
 import io.github.dongshull.caro.connection.DisplayPlan
+import io.github.dongshull.caro.core.session.DesktopMode
 
 /**
  * 应用设置（SharedPreferences）。连接相关的几项在下一次连接开始时读。任意线程可读写。
@@ -12,6 +13,47 @@ import io.github.dongshull.caro.connection.DisplayPlan
 class AppSettings(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    /** HiCar 桌面三态档位（经典/融合/镜像），默认经典；首次升级时兼容迁移旧布尔键 hicar_mirror_desktop。 */
+    var desktopMode: DesktopMode
+        get() {
+            val saved = prefs.getString(KEY_DESKTOP_MODE, null)
+            if (saved != null) return DesktopMode.fromKey(saved) ?: DesktopMode.CLASSIC
+            return if (prefs.getBoolean(KEY_MIRROR_DESKTOP, false)) DesktopMode.MIRROR else DesktopMode.CLASSIC
+        }
+        set(value) = prefs.edit {
+            putString(KEY_DESKTOP_MODE, value.key)
+            putBoolean(KEY_MIRROR_DESKTOP, value == DesktopMode.MIRROR)
+        }
+
+    /** 兼容旧布尔读写：映射到 [desktopMode] 的镜像档与经典档。 */
+    var mirrorDesktop: Boolean
+        get() = desktopMode == DesktopMode.MIRROR
+        set(value) {
+            desktopMode = if (value) DesktopMode.MIRROR else DesktopMode.CLASSIC
+        }
+
+    /** 仅融合档生效：握手中 ENABLE_INTEGRATION 的布尔字符串值（SDK 查证默认开，仍保留开关供 A/B 对照）。 */
+    var fusionEnableIntegration: Boolean
+        get() = prefs.getBoolean(KEY_FUSION_ENABLE_INTEGRATION, true)
+        set(value) = prefs.edit { putBoolean(KEY_FUSION_ENABLE_INTEGRATION, value) }
+
+    /** 融合档默认走单桌面（保留手机官方「智慧桌面」图标，可一键零重连切回经典智慧桌面）。 */
+    var fusionOnly: Boolean
+        get() = prefs.getBoolean(KEY_FUSION_ONLY, true)
+        set(value) = prefs.edit { putBoolean(KEY_FUSION_ONLY, value) }
+
+    /** 一期探针：仅经典档生效，连接就绪后额外发一包 528 请求验证手机是否回应用列表，默认关。 */
+    var classicAppsListProbe: Boolean
+        get() = prefs.getBoolean(KEY_CLASSIC_APPS_LIST_PROBE, false)
+        set(value) = prefs.edit { putBoolean(KEY_CLASSIC_APPS_LIST_PROBE, value) }
+
+    fun rememberedDesktop(mac: String): Int? =
+        prefs.getInt("hicar_desktop_$mac", 0).takeIf { it == 2 || it == 3 }
+
+    fun rememberDesktop(mac: String, current: Int) {
+        prefs.edit { putInt("hicar_desktop_$mac", current) }
+    }
 
     /** 声明给手机的帧率；0 表示按屏幕刷新率。 */
     var fps: Int
@@ -191,6 +233,11 @@ class AppSettings(context: Context) {
         const val DEFAULT_PROTOCOL_HICAR = "hicar"
 
         private const val FILE = "caro-settings"
+        private const val KEY_DESKTOP_MODE = "hicar_desktop_mode"
+        private const val KEY_MIRROR_DESKTOP = "hicar_mirror_desktop"
+        private const val KEY_FUSION_ENABLE_INTEGRATION = "hicar_fusion_enable_integration"
+        private const val KEY_FUSION_ONLY = "hicar_fusion_only"
+        private const val KEY_CLASSIC_APPS_LIST_PROBE = "hicar_classic_528_probe"
         private const val KEY_FPS = "fps"
         private const val KEY_UI_SCALE = "ui_scale_percent"
         private const val KEY_MANUAL_BT = "manual_bluetooth_address"

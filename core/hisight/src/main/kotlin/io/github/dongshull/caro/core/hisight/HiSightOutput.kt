@@ -48,6 +48,11 @@ sealed class HiSightOutput {
     object CloseAll : HiSightOutput()
 
     /**
+     * 仅融合档零帧重复 SETUP 重协商兜底：只关闭旧的视频与回控连接，保留控制连接以重新建流。
+     */
+    object ResetMedia : HiSightOutput()
+
+    /**
      * 能力协商完成、手机已给出视频端口：[width]×[height]、[fps] 是手机选定的编码参数，可用来预先配置解码器；
      * 实际尺寸以码流里的 SPS 为准（镜像模式下可能变化）。[touchInput]、[keyInput]、[textInput]
      * 表示本次可以发送的输入类别。

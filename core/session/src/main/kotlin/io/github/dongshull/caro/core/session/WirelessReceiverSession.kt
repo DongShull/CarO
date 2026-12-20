@@ -302,6 +302,14 @@ class WirelessReceiverSession internal constructor(
         }
     }
 
+    /** WiFi 阶段主动建连绑好本机源端口时透传给内嵌有线编排器（例如融合 cmdId=5 先回源端口）。 */
+    fun onLocalPortBound(id: Int, localPort: Int, nowMillis: Long): List<WirelessOutput> = session(nowMillis) { out ->
+        val ep = endpoints[id]
+        if (ep == null) {
+            routeWired(nowMillis, out) { it.onLocalPortBound(id, localPort, nowMillis) }
+        }
+    }
+
     /** 主动发起的连接已连上：车机主动回连时的蓝牙控制通道、认证子通道，以及 WiFi 阶段的投屏连接（TCP）。 */
     fun onConnected(id: Int, nowMillis: Long): List<WirelessOutput> = session(nowMillis) { out ->
         val ep = endpoints[id]
@@ -607,6 +615,27 @@ class WirelessReceiverSession internal constructor(
         if (ended) return emptyList()
         val w = wired ?: return emptyList()
         return w.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged).map { WirelessOutput.Common(it) }
+    }
+
+    /** 向 HiCar 手机发送 528 融合桌面应用列表请求（默认带 RequestCode=-57），规则同 [ReceiverSession.sendAppsListRequest]；WiFi 阶段之前返回空列表。 */
+    fun sendAppsListRequest(
+        requestCaller: String,
+        requestData: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_ALL,
+        requestCode: Int? = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_CODE_NO_CACHE,
+    ): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendAppsListRequest(requestCaller, requestData, requestCode).map { WirelessOutput.Common(it) }
+    }
+
+    /** 向 HiCar 手机发送 529 融合桌面应用操作指令，规则同 [ReceiverSession.sendAppOperation]；WiFi 阶段之前返回空列表。 */
+    fun sendAppOperation(
+        appPackage: String,
+        action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APP_OP_ACTION_START,
+    ): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendAppOperation(appPackage, action).map { WirelessOutput.Common(it) }
     }
 
     /** 向 HiCar 手机发送专用语音唤醒指令，规则同 [ReceiverSession.sendVoiceWakeup]；WiFi 阶段之前返回空列表。 */

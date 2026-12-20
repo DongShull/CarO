@@ -9,6 +9,11 @@ import io.github.dongshull.caro.core.common.MalformedMessageException
 class AccessUnitScan {
     var nalCount = 0
         private set
+    private var disposableSlices = 0
+
+    /** 只允许跳过整帧都是 nal_ref_idc=0 普通条带的访问单元，参数集和其他 NAL 一律保留。 */
+    val disposable: Boolean get() = nalCount > 0 && disposableSlices == nalCount && !isSyncPoint
+
     var hasIdr = false
         private set
     var sliceCount = 0
@@ -50,6 +55,7 @@ class AccessUnitScan {
 
     fun scan(data: ByteArray, offset: Int, length: Int): AccessUnitScan {
         nalCount = 0
+        disposableSlices = 0
         hasIdr = false
         sliceCount = 0
         intraSliceCount = 0
@@ -70,7 +76,9 @@ class AccessUnitScan {
             }
             AnnexB.NAL_SLICE -> {
                 sliceCount++
-                when (sliceType(data, start, end)) {
+                val type = sliceType(data, start, end)
+                if (data[start].toInt() == AnnexB.NAL_SLICE && type in 0..4) disposableSlices++
+                when (type) {
                     SLICE_I, SLICE_SI -> intraSliceCount++
                     SLICE_B -> hasBSlice = true
                 }

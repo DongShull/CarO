@@ -42,6 +42,8 @@ class HiSightConfig(
     val textInput: Boolean = false,
     /** `his_device_type` 里声明的 device_type，默认 4；5 只用于实验。 */
     val deviceType: Int = 4,
+    /** 仅融合档兜底启用：在零帧停流期间手机重复触发 SETUP 时重置媒体通道并重新走 SETUP/PLAY；经典/镜像恒关。 */
+    val allowZeroFrameSetupRenegotiation: Boolean = false,
 ) {
     init {
         for ((name, value) in listOf(

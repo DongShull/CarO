@@ -174,6 +174,14 @@ internal class DesktopApp(private val options: DesktopOptions, private val out: 
     /** 会话事件，在协议线程上回调。 */
     private fun onEvent(event: SessionEvent) {
         when (event) {
+            is SessionEvent.AppsListReceived,
+            is SessionEvent.AppOperationResult,
+            is SessionEvent.ScreenCastBackgroundChanged,
+            is SessionEvent.FusionManagementMessage,
+            is SessionEvent.FusionSocketPortAnnounced,
+            is SessionEvent.FusionSocketDiagnostic,
+            is SessionEvent.FusionSocketDataReceived,
+            is SessionEvent.PeerDeviceInfoExchanged,
             is SessionEvent.BrandIconRequested,
             is SessionEvent.CodecAbilityReceived,
             is SessionEvent.ControlDataHandled,

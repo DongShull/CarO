@@ -1,0 +1,253 @@
+package io.github.dongshull.caro.byd
+
+import io.github.dongshull.caro.core.common.Base64
+import io.github.dongshull.caro.core.dmsdp.FusionAppSocketProbe
+import io.github.dongshull.caro.core.session.DesktopMode
+import io.github.dongshull.caro.core.session.DesktopSession
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class FusionDesktopControllerTest {
+
+    @Test
+    fun classicAndMirrorNeverActivateFusionPresentation() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val classic = DesktopSession(DesktopMode.CLASSIC, { null }, { _, _ -> })
+        val ctrl = FusionDesktopController(1, classic, flow)
+        ctrl.activateIfFusion()
+        ctrl.onReplyQueued("1")
+        ctrl.onCmd5PortAnnounced("5", 45125)
+        assertNull(flow.value)
+    }
+
+    @Test
+    fun parsesRealDecryptedAppListsWithoutFabricatingDefaults() {
+        val sampleIcon = ByteArray(24) { (it + 1).toByte() }
+        val b64 = Base64.encode(sampleIcon)
+        val json = """
+            {
+              "RequestAppResp": {
+                "AppInfoList": [
+                  {"packageName": "com.huawei.hmos.maps.app", "appName": "花瓣地图", "icon": "$b64"},
+                  {"packageName": "com.netease.cloudmusic", "appName": "网易云音乐"}
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsed = FusionAppListParser.parse(json)
+        assertEquals(2, parsed.apps.size)
+        assertEquals("com.huawei.hmos.maps.app", parsed.apps[0].packageName)
+        assertEquals("花瓣地图", parsed.apps[0].name)
+        assertTrue(parsed.apps[0].iconPngBytes?.contentEquals(sampleIcon) == true)
+        assertEquals("com.netease.cloudmusic", parsed.apps[1].packageName)
+        assertNull(parsed.apps[1].iconPngBytes)
+
+        // 空/非应用结构绝不伪造应用条目
+        assertTrue(FusionAppListParser.parse("""{"ReceiptAction":"ok"}""").apps.isEmpty())
+    }
+
+    @Test
+    fun overlayToggleLaunch529And532WorkLocallyWithoutReconnect() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(7, null, flow, isFusionActive = { true })
+        ctrl.activateIfFusion()
+        assertNotNull(flow.value)
+        assertFalse(flow.value!!.overlayVisible)
+
+        ctrl.onReplyQueued("1")
+        assertTrue(flow.value!!.featuresQueued)
+
+        ctrl.onCmd5PortAnnounced("5", 45125)
+        assertEquals(45125, flow.value!!.cmd5Port)
+
+        ctrl.onSocketDiagnostic("融合列表加密 socket 已连上 (cmdId=5, carPort=35000 -> phonePort=45125)")
+        assertTrue(flow.value!!.socketConnected)
+
+        val attempt = FusionAppSocketProbe.DecryptAttempt(
+            mode = FusionAppSocketProbe.CipherMode.AES_GCM_128,
+            succeeded = true,
+            looksLikeText = true,
+            plaintextText = """[{"packageName":"com.example.nav","name":"导航"}]""",
+            plaintextBase64 = "",
+            jsonObservation = "JSON数组 size=1",
+            error = null,
+        )
+        val frame = FusionAppSocketProbe.FrameReport(
+            seq = 1,
+            frameType = 528,
+            frameLen = 64,
+            endian = "BE",
+            lenMeaning = "仅密文",
+            ivBase64 = "",
+            ciphertextBytes = 64,
+            ciphertextBase64 = "",
+            rawFrameBase64 = "",
+            attempts = listOf(attempt),
+        )
+        ctrl.onSocketData(FusionAppSocketProbe.FeedReport(84, "", listOf(frame), 0))
+        assertEquals(1, flow.value!!.apps.size)
+        assertEquals("导航", flow.value!!.apps.single().name)
+
+        assertFalse(flow.value!!.overlayVisible)
+        ctrl.on532BackgroundChanged(true)
+        assertTrue(flow.value!!.overlayVisible)
+
+        // 点应用发 529 后自动切到投屏画面；点悬浮按钮可切回融合网格
+        ctrl.on529Queued("com.example.nav", sent = true, plugged = true)
+        assertFalse(flow.value!!.overlayVisible)
+        ctrl.showOverlay(7)
+        assertTrue(flow.value!!.overlayVisible)
+        ctrl.showProjection(7)
+        assertFalse(flow.value!!.overlayVisible)
+
+        // 532 Background=true 切回融合覆盖层，false 切投屏面
+        ctrl.on532BackgroundChanged(true)
+        assertTrue(flow.value!!.overlayVisible)
+        ctrl.on532BackgroundChanged(false)
+        assertFalse(flow.value!!.overlayVisible)
+
+        ctrl.clear()
+        assertNull(flow.value)
+    }
+
+    @Test fun earlyBackgroundWaitsForAppsAndReceiptAloneDoesNotOpenGrid() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(8, null, flow) { true }
+        ctrl.on532BackgroundChanged(true)
+        ctrl.activateIfFusion()
+        ctrl.onDmsdp528Received("""{"ReceiptAction":"ok"}""".encodeToByteArray(), "ok")
+        assertFalse(ctrl.hasApps)
+        assertFalse(flow.value!!.overlayVisible)
+        val apps = """[{"packageName":"com.example.map","name":"地图"}]"""
+        ctrl.onDmsdp528Received(apps.encodeToByteArray(), null)
+        assertTrue(ctrl.hasApps)
+        assertTrue(flow.value!!.overlayVisible)
+        ctrl.showProjection(8)
+        ctrl.onDmsdp528Received(apps.encodeToByteArray(), null)
+        assertFalse(flow.value!!.overlayVisible)
+        ctrl.on532BackgroundChanged(false)
+        ctrl.on532BackgroundChanged(null)
+        assertEquals(false, flow.value!!.last532Background)
+        ctrl.clear()
+        assertFalse(ctrl.hasApps)
+    }
+
+    @Test fun foregroundAndInvalidPackagesNeverTriggerAutomaticGrid() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(1, null, flow) { true }
+        ctrl.on532BackgroundChanged(true)
+        ctrl.onDmsdp528Received("""[{"package":123}]""".encodeToByteArray(), null)
+        assertFalse(ctrl.hasApps)
+        ctrl.on532BackgroundChanged(false)
+        ctrl.onDmsdp528Received("""[{"packageName":"com.example.nav"}]""".encodeToByteArray(), null)
+        assertFalse(flow.value!!.overlayVisible)
+        ctrl.showOverlay(2)
+        assertFalse(flow.value!!.overlayVisible)
+        ctrl.showOverlay(1)
+        assertTrue(flow.value!!.overlayVisible)
+    }
+
+    @Test fun longDmsdpListUsesFullPayloadEvenWhenPreviewIsTruncated() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(9, null, flow) { true }
+        val entries = (1..40).joinToString(",") { """{"packageName":"org.example.app$it"}""" }
+        val data = """{"AppInfoList":[$entries]}""".encodeToByteArray()
+        assertTrue(data.size > 500)
+        ctrl.onDmsdp528Received(data, null)
+        assertEquals(40, flow.value!!.apps.size)
+        assertEquals("org.example.app40", flow.value!!.apps.last().packageName)
+        assertFalse(flow.value!!.overlayVisible)
+    }
+
+    @Test fun sdkListIsValidatedAndUpdatesAreMergedByPackage() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(7, null, flow) { true }
+        fun receive(json: String) = ctrl.onDmsdp528Received(json.encodeToByteArray(), null)
+        fun change(action: String, pkg: String, name: String) = receive(
+            """{"AppDataUpdate":{"Action":"$action","TotalNum":1,"App":[{"AppPackage":"$pkg","AppName":"$name"}]}}""",
+        )
+        assertNull(change("add", "a", "提前"))
+        assertFalse(ctrl.listLoaded)
+        assertEquals("all", receive("""{"RequestAppResp":{"TotalNum":1,"App":[{"AppPackage":"a","AppType":4,"AppName":"地图"}]}}"""))
+        assertEquals("4", flow.value!!.apps.single().category)
+        assertEquals("add", change("add", "b", "音乐"))
+        assertEquals("update", change("update", "a", "导航"))
+        assertEquals(listOf("导航", "音乐"), flow.value!!.apps.map { it.name })
+        assertNull(change("unknown", "b", "无效"))
+        assertNull(receive("""{"RequestAppResp":{"TotalNum":2,"App":[{"AppPackage":"c"}]}}"""))
+        assertNull(receive("""{"RequestAppResp":{"TotalNum":2,"App":[{"AppPackage":"c"},{"AppPackage":"c"}]}}"""))
+        assertNull(receive("""{"RequestAppResp":{"TotalNum":1,"App":[{"AppName":"无包名"}]}}"""))
+        assertEquals(listOf("a", "b"), flow.value!!.apps.map { it.packageName })
+        assertEquals("del", change("del", "a", "导航"))
+        assertEquals("b", flow.value!!.apps.single().packageName)
+        assertEquals("all", receive("""{"RequestAppResp":{"TotalNum":0,"App":[]}}"""))
+        assertTrue(ctrl.listLoaded)
+        assertFalse(ctrl.hasApps)
+        assertEquals(
+            """{"RequestData":"all","RequestCaller":"unit","RequestCode":0,"ReceiptAction":"del"}""",
+            ctrl.receiptPayload("unit", "del").decodeToString(),
+        )
+    }
+
+    @Test fun onlyVerifiedSocketListsProduceReceipts() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(8, null, flow) { true }
+        val content = """{"RequestAppResp":{"TotalNum":1,"App":[{"AppPackage":"com.example.map"}]}}"""
+        val valid = FusionAppSocketProbe.DecryptAttempt(
+            FusionAppSocketProbe.CipherMode.AES_GCM_128, true, true, content, "", null, null,
+        )
+        val frame = FusionAppSocketProbe.FrameReport(1, 528, 64, "BE", "", "", 64, "", "", listOf(valid))
+        fun feed(f: FusionAppSocketProbe.FrameReport) =
+            ctrl.onSocketData(FusionAppSocketProbe.FeedReport(84, "", listOf(f), 0))
+        assertTrue(feed(frame.copy(attempts = listOf(valid.copy(succeeded = false)))).isEmpty())
+        assertTrue(feed(frame.copy(frameType = 529)).isEmpty())
+        assertTrue(feed(frame.copy(frameType = 515)).isEmpty())
+        assertTrue(flow.value!!.receivedMedia)
+        assertFalse(ctrl.hasApps)
+        assertFalse(ctrl.listLoaded)
+        assertEquals(listOf("all"), feed(frame))
+        assertTrue(ctrl.listLoaded)
+        assertTrue(ctrl.hasApps)
+    }
+
+    @Test fun parsesAppIconFromJsonByteArrayAndStringifiedArray() {
+        val pngHeader = byteArrayOf(
+            -119, 80, 78, 71, 13, 10, 26, 10,
+            0, 0, 0, 13, 73, 72, 68, 82, 0, 0,
+        )
+        val signedArray = pngHeader.joinToString(",") { it.toInt().toString() }
+        val unsignedArray = pngHeader.joinToString(",") { (it.toInt() and 0xFF).toString() }
+        val json = """
+            {
+              "RequestAppResp": {
+                "TotalNum": 3,
+                "App": [
+                  {"AppPackage": "com.huawei.maps", "AppName": "地图", "AppType": 1, "AppIcon": [$signedArray]},
+                  {"AppPackage": "com.kugou.hmmusic", "AppName": "酷狗音乐", "AppType": 2, "AppIcon": [$unsignedArray]},
+                  {"AppPackage": "com.huawei.music", "AppName": "音乐", "AppType": 2, "AppIcon": "[$signedArray]"}
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsed = FusionAppListParser.parse(json)
+        assertEquals(3, parsed.apps.size)
+        for (app in parsed.apps) {
+            assertNotNull(app.iconPngBytes)
+            assertTrue(app.iconPngBytes!!.contentEquals(pngHeader))
+        }
+    }
+
+    @Test fun stripsTrailingHuaweiHiCarSuffixFromAppNames() {
+        assertEquals("高德地图", FusionAppListParser.cleanDisplayName("高德地图 HUAWEI HiCar"))
+        assertEquals("QQ", FusionAppListParser.cleanDisplayName("QQ HUAWEI HiCar"))
+        assertEquals("酷狗音乐", FusionAppListParser.cleanDisplayName("酷狗音乐 HiCar"))
+        assertEquals("红果免费短剧", FusionAppListParser.cleanDisplayName("红果免费短剧  huawei hicar"))
+        assertEquals("HUAWEI HiCar", FusionAppListParser.cleanDisplayName("HUAWEI HiCar"))
+        assertEquals("微信", FusionAppListParser.cleanDisplayName("微信"))
+    }
+}

@@ -367,25 +367,25 @@ internal object HiCarCapabilityRegistry {
             type = 528,
             codeName = "AA_APPS_LIST",
             title = "融合桌面应用列表",
-            direction = "双向",
-            whatIsIt = "融合桌面形态下同步手机应用列表到原车桌面。",
-            valueMeaning = "融合应用列表 JSON。",
-            translationRule = "CarO 为独立投屏窗口形态，非融合桌面，收到记日志明确不做。",
-            state = Availability.UNSUPPORTED_BY_POLICY,
-            missingSignal = "仅适用于华为融合桌面车机形态",
-            impact = "不在比亚迪桌面生成融合图标，应用均在 HiCar 投屏内打开",
+            direction = "车请求→手回",
+            whatIsIt = "融合桌面形态下车机主动请求应用清单（手机通过 cmdId=5 协商的通道下发列表，车机处理后发送 528 ReceiptAction 确认）。",
+            valueMeaning = "车→手：{\"RequestData\":\"all\",\"RequestCaller\":\"<modelId>\",\"RequestCode\":-57}（无缓存 -57 / 有缓存 0）；type=17 收到 cmdId=5 手机端口后，车机绑 30000-59999 源端口先回 {\"cmdId\":\"5\",\"port\":车机源端口} 再连手机收 4B type+4B len+12B IV AES-GCM 帧。",
+            translationRule = "融合档等 101 和能力、网络应答排队后请求列表，超时约 6 秒也会尝试。未收到应用时每 15 秒重试，最多 3 次；经典档仅在开启「经典档 528 探针」时发一次；镜像档不发。",
+            state = Availability.WAITING,
+            missingSignal = "需切换融合档连接，等待 type=17 cmdId=5 端口通告与加密 socket 列表帧",
+            impact = "二轮用于实车激活融合态并坐实加密 socket App 列表明文字段，供融合网格页渲染",
         ),
         Entry(
             type = 529,
             codeName = "AA_APPS_OP",
             title = "融合桌面应用操作",
-            direction = "双向",
-            whatIsIt = "融合桌面形态下启停或操作手机融合应用。",
-            valueMeaning = "应用操作指令 JSON。",
-            translationRule = "CarO 为独立投屏形态，收到记日志明确不做。",
-            state = Availability.UNSUPPORTED_BY_POLICY,
-            missingSignal = "仅适用于华为融合桌面车机形态",
-            impact = "不影响投屏内正常点击打开手机应用",
+            direction = "车→手+回",
+            whatIsIt = "融合桌面形态下由车机发起启动手机应用指令并接收执行回码。",
+            valueMeaning = "车→手：{\"RequestApp\":{\"Action\":\"start\",\"AppPackage\":\"<包名>\"}}；手→车：RequestAppResp（RespCode 100000 成功，100001/100002 失败）。",
+            translationRule = "点击融合应用图标发送启动请求，收到 529 回包全文记诊断日志并解析 RespCode。",
+            state = Availability.WAITING,
+            missingSignal = "等待点击应用图标后手机回复",
+            impact = "启动融合桌面中的手机应用",
         ),
         Entry(
             type = 530,
@@ -416,12 +416,12 @@ internal object HiCarCapabilityRegistry {
             codeName = "SCREEN_CAST_AUTHORIZED",
             title = "融合桌面切前后台",
             direction = "手→车+回",
-            whatIsIt = "融合桌面形态下控制投屏前后台切换。",
-            valueMeaning = "Background 字段与 ProjectActionResp。",
-            translationRule = "CarO 为独立投屏形态，收到 532 记日志明确不做，不伪造成功。",
-            state = Availability.UNSUPPORTED_BY_POLICY,
-            missingSignal = "仅适用于融合桌面形态",
-            impact = "CarO 前后台切换由车机窗口自然管理",
+            whatIsIt = "融合桌面形态下手机发往车机的投屏前后台切换通知（非按钮命令）。",
+            valueMeaning = "手→车：{\"ProjectAction\":{\"Background\":bool}}（官方语义：未授权先 false 过界面、授权后 true 切后台，方向待实车核实）；车→手：{\"ProjectActionResp\":{\"RespCode\":100000}}。",
+            translationRule = "收到 532 全文记诊断日志，532 插通时按规格回 {\"ProjectActionResp\":{\"RespCode\":100000}}；融合档收到 false 显示投屏，收到 true 且列表就绪后显示应用。",
+            state = Availability.WAITING,
+            missingSignal = "需切换融合档连接并待手机推送 532（方向与语义待实车核实）",
+            impact = "控制融合桌面与投屏画面的自动切换",
         ),
         Entry(
             type = 533,
@@ -458,6 +458,18 @@ internal object HiCarCapabilityRegistry {
             state = Availability.WAITING,
             missingSignal = "待 HarmonyOS 4.0+ 手机切换应用时推送 537",
             impact = "未推送不影响基础投屏与 533 视频检测",
+        ),
+        Entry(
+            type = 546,
+            codeName = "DATA_TYPE_SMALL_WINDOW_STATE",
+            title = "小窗状态",
+            direction = "手→车",
+            whatIsIt = "手机下发的小窗状态消息。",
+            valueMeaning = "stateCode 和字符串化 JSON 的 stateData。",
+            translationRule = "镜像桌面回应尺寸与全屏请求，拔出后仅记录原文。",
+            state = Availability.WAITING,
+            missingSignal = "待手机推送 546",
+            impact = "联动镜像窗口、全屏控制和安全蒙层。",
         ),
         Entry(
             type = 555,
@@ -528,7 +540,7 @@ internal object HiCarCapabilityRegistry {
     fun isPlugged(type: Int): Boolean = pluggedMap[type] ?: true
 
     /** 输出关键能力项当前插拔状态摘要，供连接建立/就绪日志一次性留痕。 */
-    fun plugSummary(types: IntArray = intArrayOf(2, 502, 504, 505, 506, 514, 515)): String =
+    fun plugSummary(types: IntArray = intArrayOf(2, 502, 504, 505, 506, 514, 515, 528, 529, 532)): String =
         types.joinToString(" ") { type -> "$type=${if (isPlugged(type)) "通" else "断"}" }
 
     fun addPlugListener(listener: (Int, Boolean) -> Unit) {
@@ -569,7 +581,7 @@ internal object HiCarCapabilityRegistry {
         }
     }
 
-    /** 一键将全部 36 项恢复插通。 */
+    /** 一键将全部接口恢复插通。 */
     fun plugAll() {
         val changed = ArrayList<Int>()
         val now = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
@@ -645,11 +657,11 @@ internal object HiCarCapabilityRegistry {
             if (!entry.plugged || !entry.stepSend.startsWith("等待写入")) return
             map[type] = entry.copy(
                 stepSend = entry.stepSend.replaceFirst("等待写入", "已写入本地传输层"),
-                state = if (type == 514) entry.state else Availability.AVAILABLE,
+                state = if (type == 514 || type == 528 || type == 529) entry.state else Availability.AVAILABLE,
             )
             _entries.value = map.values.toList()
         }
-        Log.i(TAG, "type=$type 已写入本地传输层（手机响应另记）")
+        runCatching { Log.i(TAG, "type=$type 已写入本地传输层（手机响应另记）") }
     }
 
     fun applyMetaDataAbilities(abilities: Map<String, Boolean>, rawPreview: String) {

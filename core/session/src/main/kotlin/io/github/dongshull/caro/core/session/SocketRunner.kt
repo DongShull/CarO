@@ -9,6 +9,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.SecureRandom
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -550,6 +551,39 @@ class SocketRunner(
         } catch (e: IOException) {
             // 个别平台不支持设套接字选项时照常连接。
         }
+        var preWriteLatch: CountDownLatch? = null
+        if (action.localHost != null && action.localPortMin in 1..65535 && action.localPortMax >= action.localPortMin) {
+            val boundPort = bindLocalPortInRange(socket, action.localHost, action.localPortMin, action.localPortMax)
+            if (boundPort == null) {
+                closeQuietly(socket)
+                val message = "在 ${action.localHost}:${action.localPortMin}..${action.localPortMax} 绑定源端口失败"
+                immediate.add { session.onIoError(action.id, message, now()) }
+                return
+            }
+            val preOutputs = session.onLocalPortBound(action.id, boundPort, now())
+            val writeCount = preOutputs.count { it is SessionAction.Write }
+            if (writeCount > 0) {
+                val latch = CountDownLatch(writeCount)
+                preWriteLatch = latch
+                val wrapped = preOutputs.map { output ->
+                    if (output !is SessionAction.Write) {
+                        output
+                    } else {
+                        val orig = output.onWritten
+                        SessionAction.Write(output.id, output.bytes) {
+                            try {
+                                orig?.invoke()
+                            } finally {
+                                latch.countDown()
+                            }
+                        }
+                    }
+                }
+                execute(wrapped)
+            } else if (preOutputs.isNotEmpty()) {
+                execute(preOutputs)
+            }
+        }
         val connection = ConnectionResource(
             action.id,
             action.channel,
@@ -557,9 +591,20 @@ class SocketRunner(
             buffersFor(action.channel),
             bufferSizeFor(action.channel),
         )
+        val connectTimeout = if (action.channel == SessionChannel.FUSION_APP_SOCKET) {
+            maxOf(options.connectTimeoutMillis, FUSION_SOCKET_CONNECT_TIMEOUT_MS)
+        } else {
+            options.connectTimeoutMillis
+        }
         val thread = newThread(action.channel, action.id) {
             try {
-                socket.connect(InetSocketAddress(InetAddress.getByName(action.host), action.port), options.connectTimeoutMillis)
+                preWriteLatch?.await(PRE_CONNECT_WRITE_WAIT_MS, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                // 等待被打断时继续尝试连接或按关闭退出。
+            }
+            if (connection.closed.get() || abandoned) return@newThread
+            try {
+                socket.connect(InetSocketAddress(InetAddress.getByName(action.host), action.port), connectTimeout)
                 try {
                     socket.tcpNoDelay = true
                     applySocketQos(socket, action.channel)
@@ -580,6 +625,26 @@ class SocketRunner(
             return
         }
         thread.start()
+    }
+
+    private fun bindLocalPortInRange(socket: Socket, localHost: String, minPort: Int, maxPort: Int): Int? {
+        val addr = try {
+            InetAddress.getByName(localHost)
+        } catch (_: IOException) {
+            return null
+        }
+        val span = (maxPort - minPort + 1).coerceAtLeast(1)
+        val rng = SecureRandom()
+        repeat(LOCAL_PORT_BIND_RETRIES) {
+            val candidate = minPort + rng.nextInt(span)
+            try {
+                socket.bind(InetSocketAddress(addr, candidate))
+                return socket.localPort
+            } catch (_: IOException) {
+                // 端口已被占用则随机重试下一个。
+            }
+        }
+        return null
     }
 
     private fun write(action: SessionAction.Write) {
@@ -953,6 +1018,9 @@ class SocketRunner(
         const val DEFAULT_BUFFERS_PER_CONN = 2
         const val VIDEO_SOCKET_RCVBUF_BYTES = 2 * 1024 * 1024
         const val AUDIO_TCP_RCVBUF_BYTES = 1024 * 1024
+        const val LOCAL_PORT_BIND_RETRIES = 1_000
+        const val PRE_CONNECT_WRITE_WAIT_MS = 1_000L
+        const val FUSION_SOCKET_CONNECT_TIMEOUT_MS = 10_000
         const val AUDIO_UDP_RCVBUF_BYTES = 1024 * 1024
         const val CONTROL_TCP_RCVBUF_BYTES = 256 * 1024
         const val MAX_QUEUED_WRITES = 128

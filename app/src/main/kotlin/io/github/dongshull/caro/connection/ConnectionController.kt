@@ -29,6 +29,15 @@ import io.github.dongshull.caro.core.session.SessionAction
 import io.github.dongshull.caro.core.session.SessionOutput
 import io.github.dongshull.caro.core.session.SocketRunner
 import io.github.dongshull.caro.core.session.VideoParameters
+import io.github.dongshull.caro.byd.FusionDesktopController
+import io.github.dongshull.caro.byd.FusionPresentation
+import io.github.dongshull.caro.byd.FusionProbeLogger
+import io.github.dongshull.caro.byd.FusionListRequests
+import io.github.dongshull.caro.byd.MirrorController
+import io.github.dongshull.caro.byd.MirrorPresentation
+import io.github.dongshull.caro.core.session.DesktopMode
+import io.github.dongshull.caro.core.session.MirrorSize
+import io.github.dongshull.caro.core.session.DesktopSession
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.MediaKeys
 import io.github.dongshull.caro.input.TouchInputCoalescer
@@ -114,6 +123,53 @@ class ConnectionController(context: Context) {
 
     /** 界面看的连接状态。 */
     val state: StateFlow<ConnectionUiState> = mutableState.asStateFlow()
+
+    private val mutableMirror = MutableStateFlow<MirrorPresentation?>(null)
+    internal val mirrorWindow = mutableMirror.asStateFlow()
+
+    private val mutableFusion = MutableStateFlow<FusionPresentation?>(null)
+    internal val fusionWindow = mutableFusion.asStateFlow()
+
+    internal fun mirrorAction(id: Int, resolution: MirrorSize?) = post {
+        attempt?.takeUnless { it.tearingDown }?.mirror?.userAction(id, resolution)
+    }
+
+    internal fun fusionShowOverlay(id: Int) = post {
+        attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showOverlay(id)
+    }
+
+    internal fun fusionShowProjection(id: Int) = post {
+        attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showProjection(id)
+    }
+
+    internal fun fusionRefreshApps(id: Int) = post {
+        val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
+        if (current.id != id) return@post
+        if (!current.listRequests.started && !current.fusion.listLoaded) {
+            current.fusion.notifyWaitingForHandshake(id)
+            return@post
+        }
+        if (current.config.desktop?.fusionActive != true) return@post
+        if (current.fusion.listLoaded) {
+            sendApps528ListRequest(current, "融合页手动刷新")
+        } else {
+            // 自动请求采用 SDK 无缓存格式，手动重试用开发指南中的两字段请求。
+            sendApps528ListRequest(current, "手动刷新（两字段）", requestCode = null)
+        }
+    }
+
+    internal fun fusionLaunchApp(id: Int, appPackage: String) = post {
+        val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
+        if (current.id != id || appPackage.isBlank()) return@post
+        sendApp529Operation(current, appPackage)
+    }
+
+    /** 融合桌面 529 应用启动发送入口。 */
+    internal fun sendFusionAppStart(appPackage: String) = post {
+        val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
+        if (appPackage.isBlank()) return@post
+        sendApp529Operation(current, appPackage)
+    }
 
     private val mutableDecoder = MutableStateFlow<VideoDecoder?>(null)
 
@@ -286,7 +342,11 @@ class ConnectionController(context: Context) {
         val current = inputTarget ?: return
         if (!current.inputReady) return
         if (!current.touchCoalescer.offer(input)) return
+        val downAt = if (input is HiSightInput.Touch && input.action == HiSightInput.Touch.Action.DOWN &&
+            current.config.desktop?.mirrorActive == true
+        ) SystemClock.elapsedRealtime() else null
         current.post {
+            val dispatchedAt = if (downAt != null) SystemClock.elapsedRealtime() else 0L
             var batch: MutableList<SessionOutput>? = null
             var single: List<SessionOutput>? = null
             current.touchCoalescer.drain { item ->
@@ -315,7 +375,8 @@ class ConnectionController(context: Context) {
                     }
                 }
             }
-            batch ?: single ?: emptyList()
+            val result = batch ?: single ?: emptyList()
+            if (downAt == null) result else current.mirror.traceTouchBatch(result, downAt, dispatchedAt)
         }
     }
 
@@ -435,6 +496,16 @@ class ConnectionController(context: Context) {
         val audio = AudioPreferences(app).toSettings()
         val micGranted = MicPermission.granted(app)
         val mic = AudioPreferences(app).micSettings(micGranted)
+        val desktopMode = settings.desktopMode
+        val enableIntegration = desktopMode == DesktopMode.FUSION && settings.fusionEnableIntegration
+        val classicAppsListProbe = desktopMode == DesktopMode.CLASSIC && settings.classicAppsListProbe
+        DiagnosticDecisionLog.decision(
+            "有线 HiCar 桌面模式=" + when (desktopMode) {
+                DesktopMode.CLASSIC -> if (classicAppsListProbe) "经典（不声明，经典528探针=开）" else "经典（默认或用户选择，不声明）"
+                DesktopMode.FUSION -> "融合（仅融合=${enableIntegration && settings.fusionOnly}，ENABLE_INTEGRATION=$enableIntegration）"
+                DesktopMode.MIRROR -> "镜像（声明 currentDesktop=3，需两个共同桌面）"
+            },
+        )
         val config = try {
             ReceiverConfig(
                 identity = effectiveIdentity,
@@ -448,6 +519,13 @@ class ConnectionController(context: Context) {
                 mediaKeyInput = MediaKeyPreferences(app).anyEnabled,
                 audio = audio,
                 mic = mic,
+                desktop = DesktopSession(
+                    desktopMode,
+                    settings::rememberedDesktop,
+                    settings::rememberDesktop,
+                    enableIntegration = enableIntegration,
+                    fusionOnly = enableIntegration && settings.fusionOnly,
+                ),
                 traceHiCar = { Log.i("CarO-HiCarCaps", it) },
                 isDataTypePlugged = { io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(it) },
                 onlyParkAllow = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(506),
@@ -457,6 +535,7 @@ class ConnectionController(context: Context) {
                     "notsupport"
                 },
                 brandDisabled = !io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(502),
+                hardwareProfile = io.github.dongshull.caro.byd.FusionHardwareInfoProvider.collect(app),
             )
         } catch (e: IllegalArgumentException) {
             return block(Notice.StartFailed("配置不合法：${e.message}"))
@@ -464,7 +543,7 @@ class ConnectionController(context: Context) {
         if (!requestForeground()) return block(Notice.StartFailed(FOREGROUND_FAILED))
 
         val grace = UsbAutoConnectPolicy.permissionGraceMs(UsbAutoConnect.isEnabled(app), settings.usbAttachAccepted)
-        val current = Attempt(++attemptCounter, effectiveIdentity, config, grace)
+        val current = Attempt(++attemptCounter, effectiveIdentity, config, grace, classicAppsListProbe)
         attempt = current
         inputTarget = current
         val brandBytes = effectiveIdentity.host.brand.toByteArray(Charsets.UTF_8).size
@@ -522,7 +601,16 @@ class ConnectionController(context: Context) {
         val identity: IdentityAssets,
         val config: ReceiverConfig,
         val permissionGraceMs: Long,
+        val classicAppsListProbe: Boolean,
     ) {
+        val mirror: MirrorController by lazy {
+            MirrorController(id, config.desktop, config.display, config.traceHiCar, mutableMirror) { raw ->
+                post { mirror.send(raw, session::sendDeviceData) }
+            }
+        }
+        val fusion: FusionDesktopController by lazy {
+            FusionDesktopController(id, config.desktop, mutableFusion)
+        }
         val driving = DrivingReporter()
         val sink = ForwardingSink()
 
@@ -602,6 +690,19 @@ class ConnectionController(context: Context) {
         }
         val causes = EndCauseTracker()
         var meta514Acked: Boolean = false
+        val listRequests = FusionListRequests(
+            schedule = { task, ms -> handler.postDelayed(task, ms) },
+            cancel = { handler.removeCallbacks(it) },
+            request = { trigger ->
+                if (attempt === this && !finished && !tearingDown && config.desktop?.fusionActive == true) {
+                    sendApps528ListRequest(this, trigger)
+                }
+            },
+        )
+        var fusion514DelayTask: Runnable? = null
+        var peer101FusionScheduled: Boolean = false
+        @Volatile
+        var fusionCmd5Port: Int? = null
         var nav503PolicySent: Boolean = false
         @Volatile
         var lastNightModeSent: Boolean? = null
@@ -642,7 +743,13 @@ class ConnectionController(context: Context) {
         val decoderLock = Any()
 
         /** 解码器选项（上屏节拍开关），开始连接时在调度线程上读一次设置。 */
-        val videoOptions: VideoDecoder.Options = VideoPreferences(app).decoderOptions()
+        private val videoPreferences = VideoPreferences(app).decoderOptions()
+        // 创建 Attempt 时尚未完成桌面协商，首次创建解码器时才能确定实际桌面。
+        val videoOptions by lazy {
+            if (config.desktop?.mirrorActive == true) VideoDecoder.Options(
+                framePacing = videoPreferences.framePacing, jitterBuffer = false, mirror = true,
+            ) else videoPreferences
+        }
 
         @Volatile
         var inputReady = false
@@ -687,6 +794,7 @@ class ConnectionController(context: Context) {
 
     private inner class DecoderListener(private val attemptId: Int) : VideoDecoder.Listener {
         override fun onVideoSizeChanged(width: Int, height: Int) {
+            Log.i("CarO-HiCarCaps", "有线 #$attemptId 视频实际尺寸变化 ${width}x$height")
             post { if (attempt?.id == attemptId) apply(ConnectionSignal.VideoSize(width, height)) }
         }
 
@@ -801,8 +909,12 @@ class ConnectionController(context: Context) {
             is SessionEvent.ControlListening -> startWired(current, event.port)
             is SessionEvent.VideoStarted -> {
                 if (!current.tearingDown) {
+                    current.mirror.show()
+                    current.config.desktop?.onVideoStarted(current.config.traceHiCar)
                     current.driving.onProjectionStarted()
-                    if (!current.meta514Acked) sendMeta514Ability(current, "VideoStarted补发")
+                    if (!current.meta514Acked && current.config.desktop?.fusionActive != true) {
+                        sendMeta514Ability(current, "VideoStarted补发")
+                    }
                 }
             }
             is SessionEvent.VideoNegotiated -> {
@@ -832,16 +944,23 @@ class ConnectionController(context: Context) {
                 val mode501 = if (dark) "night" else "day"
                 if (plug501) current.lastNightModeSent = dark
                 if (plug503) current.nav503PolicySent = true
+                val desktop = current.config.desktop
+                val fusionActive = desktop?.fusionActive == true
                 current.post {
                     val dayNight = if (plug501) runCatching { current.session.sendDayNightMode(dark) }.getOrElse { emptyList() } else emptyList()
                     val nav503 = if (plug503) runCatching { current.session.sendNavFocusPolicy(2) }.getOrElse { emptyList() } else emptyList()
-                    val meta514 = if (plug514) runCatching { current.session.sendMetaDataAbilityRequest(callerModel) }.getOrElse { emptyList() } else emptyList()
+                    val meta514 = if (!fusionActive && plug514) runCatching { current.session.sendMetaDataAbilityRequest(callerModel) }.getOrElse { emptyList() } else emptyList()
                     val sent501 = dayNight.any { it is SessionAction.Write }
                     val sent503 = nav503.any { it is SessionAction.Write }
                     val sent514 = meta514.any { it is SessionAction.Write }
                     Log.i(TAG, "[${current.id}] ${if (sent501) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=501 sysUiNightMode=$sysNight Palette.dark=$dark -> payload={\"dayNightMode\":\"$mode501\"}")
                     Log.i(TAG, "[${current.id}] ${if (sent503) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=503 payload={\"navFocusPolicy\":2}")
-                    Log.i(TAG, "[${current.id}] ${if (sent514) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}")
+                    if (!fusionActive) {
+                        Log.i(TAG, "[${current.id}] 经典/镜像档 514 维持 DeviceSessionReady 首发（零行为变化；融合档已延后至 101 后 +500ms）")
+                        Log.i(TAG, "[${current.id}] ${if (sent514) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}")
+                    } else {
+                        Log.i(TAG, "[${current.id}] 融合档等待 101，514 延迟 500ms，528 等能力和网络应答入队")
+                    }
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                         501,
                         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
@@ -862,15 +981,17 @@ class ConnectionController(context: Context) {
                         stepSend = if (sent503) "等待写入 {\"navFocusPolicy\":2}" else "已阻断（未接通或未生成报文，未发送）",
                         stepAck = if (sent503) "等待手机推送 HICAR/HICAR_STOP" else "未发送（未生成报文）",
                     )
-                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
-                        514,
-                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
-                        if (sent514) "QUEUED RequestAAData=63（等待手机响应）" else "未接通或未生成报文：未发 RequestAAData=63",
-                        stepRaw = "来源=连接身份, bitmask=63",
-                        stepTranslated = "RequestAAData=63(音频/通话/导航/日历/天气/情景全请)",
-                        stepSend = if (sent514) "等待写入 {\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}" else "已阻断（未接通或未生成报文，未发送）",
-                        stepAck = if (sent514) "等待手机 ResponseAAData..." else "未发送（未生成报文）",
-                    )
+                    if (!fusionActive) {
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                            514,
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+                            if (sent514) "QUEUED RequestAAData=63（等待手机响应）" else "未接通或未生成报文：未发 RequestAAData=63",
+                            stepRaw = "来源=连接身份, bitmask=63",
+                            stepTranslated = "RequestAAData=63(音频/通话/导航/日历/天气/情景全请)",
+                            stepSend = if (sent514) "等待写入 {\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}" else "已阻断（未接通或未生成报文，未发送）",
+                            stepAck = if (sent514) "等待手机 ResponseAAData..." else "未发送（未生成报文）",
+                        )
+                    }
                     fun track(type: Int, outputs: List<SessionOutput>) = outputs.map { output ->
                         if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                             post {
@@ -881,6 +1002,14 @@ class ConnectionController(context: Context) {
                         }
                     }
                     track(501, dayNight) + track(503, nav503) + track(514, meta514)
+                }
+                val trigger528 = FusionProbeLogger.appsListTrigger(desktop, current.classicAppsListProbe)
+                if (fusionActive) {
+                    current.fusion.activateIfFusion()
+                } else if (trigger528 != null) {
+                    sendApps528ListRequest(current, trigger528)
+                } else if (desktop?.mode == DesktopMode.FUSION) {
+                    Log.i(TAG, "[${current.id}] 融合档未协商成 currentDesktop=2（active=${desktop.activeDesktop}），跳过主动 528 请求")
                 }
             }
             is SessionEvent.BrandIconRequested -> {
@@ -989,6 +1118,49 @@ class ConnectionController(context: Context) {
                     teardown(current)
                 }
             }
+            is SessionEvent.AppsListReceived -> {
+                FusionProbeLogger.record528Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
+                current.fusion.onDmsdp528Received(event.data, event.receiptAction)?.let { sendListReceipt(current, it) }
+                if (current.fusion.listLoaded) current.listRequests.stop()
+            }
+            is SessionEvent.AppOperationResult -> {
+                FusionProbeLogger.record529Recv(TAG, current.id, event)
+                current.fusion.on529Result(event.appPackage, event.respCode, event.description)
+            }
+            is SessionEvent.ScreenCastBackgroundChanged -> {
+                FusionProbeLogger.record532Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
+                if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(532)) {
+                    current.fusion.on532BackgroundChanged(event.background)
+                }
+            }
+            is SessionEvent.FusionManagementMessage -> {
+                FusionProbeLogger.recordType17Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
+                if (event.replyQueued && current.config.desktop?.fusionActive == true) {
+                    current.fusion.onReplyQueued(event.cmdId)
+                    current.listRequests.onReplyQueued(event.cmdId)
+                }
+            }
+            is SessionEvent.FusionSocketPortAnnounced -> {
+                if (event.cmdId == "5" && event.port != null) current.fusionCmd5Port = event.port
+                FusionProbeLogger.recordType17SocketPort(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
+                current.fusion.onCmd5PortAnnounced(event.cmdId, event.port)
+            }
+            is SessionEvent.FusionSocketDiagnostic -> {
+                FusionProbeLogger.recordFusionSocketDiagnostic(TAG, current.id, event)
+                current.fusion.onSocketDiagnostic(event.message)
+            }
+            is SessionEvent.FusionSocketDataReceived -> {
+                val receipts = current.fusion.onSocketData(event.report)
+                FusionProbeLogger.recordFusionSocketData(TAG, current.id, event, receipts)
+                receipts.forEach { sendListReceipt(current, it) }
+                if (current.fusion.listLoaded) current.listRequests.stop()
+            }
+            SessionEvent.PeerDeviceInfoExchanged -> {
+                if (current.config.desktop?.fusionActive == true && !current.peer101FusionScheduled) {
+                    current.peer101FusionScheduled = true
+                    scheduleFusionPost101(current)
+                }
+            }
             is SessionEvent.MessageMetaDataReceived -> {
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(531)
                 val respSummary = buildString {
@@ -1081,7 +1253,9 @@ class ConnectionController(context: Context) {
                 )
             }
             is SessionEvent.DeviceData -> {
-                if (event.module == 1L && event.type == 506) {
+                if (event.module == 1L && event.type == 546) {
+                    if (!current.tearingDown) current.mirror.receive(event.data)
+                } else if (event.module == 1L && event.type == 506) {
                     if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(506)) {
                         current.driving.ack(event.data)
                     } else {
@@ -1129,6 +1303,7 @@ class ConnectionController(context: Context) {
             post {
                 if (attempt !== current || current.tearingDown || current.finished) return@post
                 when (type) {
+                    546 -> current.mirror.plugChanged(plugged)
                     501 -> if (plugged) {
                         setNightMode(io.github.dongshull.caro.ui.Palette.dark, force = true)
                     } else {
@@ -1146,6 +1321,10 @@ class ConnectionController(context: Context) {
                         sendMeta514Ability(current, "插头重插补发")
                     } else {
                         sendMeta514Close(current)
+                    }
+                    528 -> if (plugged) {
+                        val trigger = FusionProbeLogger.appsListTrigger(current.config.desktop, current.classicAppsListProbe)
+                        if (trigger != null) sendApps528ListRequest(current, "插头重插补发/$trigger")
                     }
                     515 -> if (!plugged) {
                         Log.i(TAG, "[${current.id}] [插拔开关] 515 已拔出，清空比亚迪仪表盘残留歌名")
@@ -1220,6 +1399,104 @@ class ConnectionController(context: Context) {
                     post {
                         if (attempt === current && !current.finished && !current.tearingDown) {
                             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(514)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun scheduleFusionPost101(current: Attempt) {
+        val task514 = Runnable {
+            if (attempt !== current || current.finished || current.tearingDown) return@Runnable
+            if (!current.meta514Acked) sendMeta514Ability(current, "101完成后+500ms首发")
+        }
+        current.fusion514DelayTask = task514
+        handler.postDelayed(task514, FusionProbeLogger.FUSION_514_DELAY_AFTER_101_MS)
+        current.listRequests.onDeviceInfo()
+        Log.i(TAG, "[${current.id}] 101 完成，528 等两项应答入队后 250ms 首发，最多等待约 6 秒")
+    }
+
+    private fun stopFusionRequests(current: Attempt) {
+        current.fusion514DelayTask?.let(handler::removeCallbacks)
+        current.fusion514DelayTask = null
+        current.listRequests.stop()
+    }
+
+    private fun sendListReceipt(current: Attempt, action: String) {
+        if (!io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(528)) return
+        val payload = current.fusion.receiptPayload(current.identity.host.fullModel, action)
+        current.post {
+            val outputs = current.session.sendDeviceData(1L, 528, payload)
+            Log.i(TAG, "[${current.id}] 528 列表确认 ReceiptAction=$action 已入队=${outputs.any { it is SessionAction.Write }}")
+            outputs
+        }
+    }
+
+    private fun sendApps528ListRequest(
+        current: Attempt,
+        trigger: String,
+        requestCode: Int? = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_CODE_NO_CACHE,
+    ) {
+        val plug528 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(528)
+        if (current.config.desktop?.fusionActive == true) {
+            if (!current.listRequests.started && !current.fusion.listLoaded) {
+                Log.i(TAG, "[${current.id}] 528 等待首次请求条件，合并 $trigger")
+                return
+            }
+            current.fusion.onRequestAttempt(plug528, trigger)
+        }
+        val callerModel = current.identity.host.fullModel
+        val model2003 = current.config.identity.host.fullModel
+        val carModeId = current.config.identity.host.fullModel
+        val cmd5Port = current.fusionCmd5Port
+        current.post {
+            val out528 = if (plug528) {
+                runCatching { current.session.sendAppsListRequest(callerModel, requestCode = requestCode) }.getOrElse { emptyList() }
+            } else {
+                emptyList()
+            }
+            val sent528 = out528.any { it is SessionAction.Write }
+            FusionProbeLogger.record528Send(
+                TAG,
+                current.id,
+                trigger,
+                callerModel,
+                plug528,
+                sent528,
+                requestCode = requestCode,
+                modelId2003 = model2003,
+                carModeId = carModeId,
+                cmd5PortReceived = cmd5Port,
+            )
+            out528.map { output ->
+                if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
+                    post {
+                        if (attempt === current && !current.finished && !current.tearingDown) {
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(528)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sendApp529Operation(
+        current: Attempt,
+        appPackage: String,
+        action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APP_OP_ACTION_START,
+    ) {
+        val plug529 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(529)
+        current.post {
+            val out529 = if (plug529) runCatching { current.session.sendAppOperation(appPackage, action) }.getOrElse { emptyList() } else emptyList()
+            val sent529 = out529.any { it is SessionAction.Write }
+            FusionProbeLogger.record529Send(TAG, current.id, appPackage, action, plug529, sent529)
+            current.fusion.on529Queued(appPackage, sent529, plug529)
+            out529.map { output ->
+                if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
+                    post {
+                        if (attempt === current && !current.finished && !current.tearingDown) {
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(529)
                         }
                     }
                 }
@@ -1355,6 +1632,9 @@ class ConnectionController(context: Context) {
     /** 按顺序收尾，见类注释。可重复调用。 */
     private fun teardown(current: Attempt) {
         if (current.tearingDown) return
+        mutableMirror.value = null
+        current.fusion.clear()
+        mutableFusion.value = null
         val usbRunnerToClose = synchronized(current.usbRunnerLock) {
             current.tearingDown = true
             current.plugListener?.let {
@@ -1362,6 +1642,7 @@ class ConnectionController(context: Context) {
                 current.plugListener = null
             }
             current.driving.stop()
+            stopFusionRequests(current)
             current.usbRunner
         }
         current.inputReady = false
@@ -1425,6 +1706,7 @@ class ConnectionController(context: Context) {
         (app as? io.github.dongshull.caro.CaroApp)?.bydClusterSongIfCreated?.clear()
         current.wiredDrainStop?.let(handler::removeCallbacks)
         current.wiredStopTimeout?.let(handler::removeCallbacks)
+        stopFusionRequests(current)
         current.wiredDrainStop = null
         current.wiredStopTimeout = null
         if (attempt === current) {
