@@ -55,21 +55,23 @@ internal class FusionManagementChannel(
 
         when (cmdId) {
             "1" -> {
+                val replyQueued = plugged && !activationRepliesSent
                 if (!plugged) {
                     config.traceHiCar("融合 type=17 cmdId=1 五包应答已阻断（规范页 528/17 插头拔出）")
-                } else if (!activationRepliesSent) {
+                } else if (replyQueued) {
                     activationRepliesSent = true
                     sendActivationReplies(sendManagement)
                 } else {
                     config.traceHiCar("融合 type=17 再次收到 cmdId=1（本会话已完成五包前置回包，不重复发）")
                 }
-                out.event(DmsdpEvent.FusionManagementMessage(cmdId, rawText, rawBase64))
+                out.event(DmsdpEvent.FusionManagementMessage(cmdId, rawText, rawBase64, replyQueued))
             }
 
             "2" -> {
+                val replyQueued = plugged && !networkReplied
                 if (!plugged) {
                     config.traceHiCar("融合 type=17 cmdId=2 应答已阻断（规范页 528/17 插头拔出）")
-                } else if (!networkReplied) {
+                } else if (replyQueued) {
                     networkReplied = true
                     val reply = buildNetworkInfoReply()
                     config.traceHiCar(
@@ -80,7 +82,7 @@ internal class FusionManagementChannel(
                 } else {
                     config.traceHiCar("融合 type=17 再次收到 cmdId=2（本会话已回网络信息，不重复发）")
                 }
-                out.event(DmsdpEvent.FusionManagementMessage(cmdId, rawText, rawBase64))
+                out.event(DmsdpEvent.FusionManagementMessage(cmdId, rawText, rawBase64, replyQueued))
             }
 
             "3", "4" -> {

@@ -18,8 +18,6 @@ import kotlinx.serialization.json.JsonPrimitive
 internal object FusionProbeLogger {
     private const val LOGCAT_CHUNK_CHARS = 2800
     const val FUSION_514_DELAY_AFTER_101_MS = 500L
-    const val FUSION_528_DELAY_AFTER_101_MS = 600L
-    const val FUSION_528_PERIOD_MS = 15_000L
 
     /**
      * 决定当前连接就绪后是否主动发送一次 528 应用列表请求：
@@ -76,7 +74,7 @@ internal object FusionProbeLogger {
     fun desktopModeLabel(desktop: DesktopSession?, classicProbe: Boolean): String = when {
         desktop == null -> "未配置"
         desktop.mode == DesktopMode.FUSION ->
-            "融合(active=${desktop.fusionActive},current=${desktop.activeDesktop},enableIntegration=${desktop.integrationDeclared})"
+            "融合(已声明=${desktop.fusionActive},手机支持=${desktop.phoneLauncherSupport},current=${desktop.activeDesktop},enableIntegration=${desktop.integrationDeclared})"
         desktop.mode == DesktopMode.MIRROR ->
             "镜像(active=${desktop.mirrorActive},current=${desktop.activeDesktop})"
         classicProbe -> "经典(528探针=开)"
@@ -242,7 +240,7 @@ internal object FusionProbeLogger {
             "RECV 532 background=${event.background} -> ${if (plugged) "REPLY 100000" else "插头阻断"}",
             missingSignal = "已收到 532 报文（方向与前后台语义待对照实车画面核实）",
             stepRaw = "RECV 532 ${event.rawPreview}",
-            stepTranslated = "mode=$modeDesc | $meaning（一期仅记录，不切页面）",
+            stepTranslated = "mode=$modeDesc | $meaning",
             stepSend = if (plugged) "已回 $replyJson" else "已阻断（插头已拔出，未回 100000）",
             stepAck = if (plugged) "已应答 100000" else "未应答（插头断开）",
         )
@@ -260,11 +258,11 @@ internal object FusionProbeLogger {
         if (chunks.size == 1) {
             Log.i(
                 tag,
-                "[$attemptId] RECV 融合 type=17 mode=$modeDesc cmdId=${event.cmdId ?: "-"} " +
+                "[$attemptId] RECV 融合 type=17 mode=$modeDesc cmdId=${event.cmdId ?: "-"} replyQueued=${event.replyQueued} " +
                     "payload=${chunks[0]} base64=${event.rawBase64}",
             )
         } else {
-            Log.i(tag, "[$attemptId] RECV 融合 type=17 mode=$modeDesc cmdId=${event.cmdId ?: "-"} chunks=${chunks.size}")
+            Log.i(tag, "[$attemptId] RECV 融合 type=17 mode=$modeDesc cmdId=${event.cmdId ?: "-"} replyQueued=${event.replyQueued} chunks=${chunks.size}")
             chunks.forEachIndexed { idx, part ->
                 Log.i(tag, "[$attemptId] RECV 融合 type=17 chunk[${idx + 1}/${chunks.size}] $part")
             }

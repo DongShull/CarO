@@ -52,6 +52,7 @@ class FusionManagementChannelTest {
             DmsdpChannel.CONTROL,
             phone.encryptedRecord(1, 17, "1".encodeToByteArray()),
         )
+        assertTrue(out1.filterIsInstance<DmsdpEvent.FusionManagementMessage>().single().replyQueued)
         val sentRecords = out1.filterIsInstance<DmsdpAction.Send>()
             .flatMap { DeviceRecords.parseAll(phone.openControlFrame(it.bytes)) }
         assertEquals(5, sentRecords.size, "cmdId=1 须按 SDK 顺序回 5 条：1(硬件)/6/9/10(裸壁纸)/10(融合)")
@@ -98,6 +99,7 @@ class FusionManagementChannelTest {
             phone.encryptedRecord(1, 17, """{"cmdId":"1","version":"2.0"}""".encodeToByteArray()),
         )
         assertTrue(outDup.filterIsInstance<DmsdpAction.Send>().isEmpty())
+        assertTrue(!outDup.filterIsInstance<DmsdpEvent.FusionManagementMessage>().single().replyQueued)
     }
 
     @Test
@@ -108,6 +110,7 @@ class FusionManagementChannelTest {
             DmsdpChannel.CONTROL,
             phone.encryptedRecord(1, 17, """{"cmdId":"2","version":"2.0"}""".encodeToByteArray()),
         )
+        assertTrue(out2.filterIsInstance<DmsdpEvent.FusionManagementMessage>().single().replyQueued)
         val sent2 = out2.filterIsInstance<DmsdpAction.Send>()
             .flatMap { DeviceRecords.parseAll(phone.openControlFrame(it.bytes)) }
         assertEquals(1, sent2.size)
@@ -152,6 +155,7 @@ class FusionManagementChannelTest {
         )
         assertTrue(out.filterIsInstance<DmsdpAction.Send>().isEmpty(), "528 插头拔出时必须阻断融合 type=17 五包应答")
         assertEquals("1", out.filterIsInstance<DmsdpEvent.FusionManagementMessage>().single().cmdId)
+        assertTrue(!out.filterIsInstance<DmsdpEvent.FusionManagementMessage>().single().replyQueued)
     }
 
     @Test

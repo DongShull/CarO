@@ -315,11 +315,13 @@ sealed class DmsdpEvent : DmsdpOutput {
         val cmdId: String?,
         val rawPayload: String,
         val rawBase64: String,
+        /** 仅本次处理实际排入应答时为 true，重复或被阻断的命令不算。 */
+        val replyQueued: Boolean = false,
     ) : DmsdpEvent() {
         override fun toString() = "FusionManagementMessage(cmdId=$cmdId, chars=${rawPayload.length})"
     }
 
-    /** 融合档收到的 module=1 / type=17 cmdId="3"/"4" 应用列表 socket 端口通告。 */
+    /** 融合档收到的 module=1 / type=17 cmdId="5" 应用列表 socket 端口通告。 */
     class FusionSocketPortAnnounced(
         val cmdId: String,
         val port: Int?,

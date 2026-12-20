@@ -20,7 +20,7 @@ class FusionDesktopControllerTest {
         val classic = DesktopSession(DesktopMode.CLASSIC, { null }, { _, _ -> })
         val ctrl = FusionDesktopController(1, classic, flow)
         ctrl.activateIfFusion()
-        ctrl.onType17Message("1")
+        ctrl.onReplyQueued("1")
         ctrl.onCmd5PortAnnounced("5", 45125)
         assertNull(flow.value)
     }
@@ -57,10 +57,10 @@ class FusionDesktopControllerTest {
         val ctrl = FusionDesktopController(7, null, flow, isFusionActive = { true })
         ctrl.activateIfFusion()
         assertNotNull(flow.value)
-        assertTrue(flow.value!!.overlayVisible)
+        assertFalse(flow.value!!.overlayVisible)
 
-        ctrl.onType17Message("1")
-        assertTrue(flow.value!!.type17FiveBundleSent)
+        ctrl.onReplyQueued("1")
+        assertTrue(flow.value!!.featuresQueued)
 
         ctrl.onCmd5PortAnnounced("5", 45125)
         assertEquals(45125, flow.value!!.cmd5Port)
@@ -93,6 +93,10 @@ class FusionDesktopControllerTest {
         assertEquals(1, flow.value!!.apps.size)
         assertEquals("导航", flow.value!!.apps.single().name)
 
+        assertFalse(flow.value!!.overlayVisible)
+        ctrl.on532BackgroundChanged(true)
+        assertTrue(flow.value!!.overlayVisible)
+
         // 点应用发 529 后自动切到投屏画面；点悬浮按钮可切回融合网格
         ctrl.on529Queued("com.example.nav", sent = true, plugged = true)
         assertFalse(flow.value!!.overlayVisible)
@@ -109,5 +113,54 @@ class FusionDesktopControllerTest {
 
         ctrl.clear()
         assertNull(flow.value)
+    }
+
+    @Test fun earlyBackgroundWaitsForAppsAndReceiptAloneDoesNotOpenGrid() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(8, null, flow) { true }
+        ctrl.on532BackgroundChanged(true)
+        ctrl.activateIfFusion()
+        ctrl.onDmsdp528Received("""{"ReceiptAction":"ok"}""".encodeToByteArray(), "ok")
+        assertFalse(ctrl.hasApps)
+        assertFalse(flow.value!!.overlayVisible)
+        val apps = """[{"packageName":"com.example.map","name":"地图"}]"""
+        ctrl.onDmsdp528Received(apps.encodeToByteArray(), null)
+        assertTrue(ctrl.hasApps)
+        assertTrue(flow.value!!.overlayVisible)
+        ctrl.showProjection(8)
+        ctrl.onDmsdp528Received(apps.encodeToByteArray(), null)
+        assertFalse(flow.value!!.overlayVisible)
+        ctrl.on532BackgroundChanged(false)
+        ctrl.on532BackgroundChanged(null)
+        assertEquals(false, flow.value!!.last532Background)
+        ctrl.clear()
+        assertFalse(ctrl.hasApps)
+    }
+
+    @Test fun foregroundAndInvalidPackagesNeverTriggerAutomaticGrid() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(1, null, flow) { true }
+        ctrl.on532BackgroundChanged(true)
+        ctrl.onDmsdp528Received("""[{"package":123}]""".encodeToByteArray(), null)
+        assertFalse(ctrl.hasApps)
+        ctrl.on532BackgroundChanged(false)
+        ctrl.onDmsdp528Received("""[{"packageName":"com.example.nav"}]""".encodeToByteArray(), null)
+        assertFalse(flow.value!!.overlayVisible)
+        ctrl.showOverlay(2)
+        assertFalse(flow.value!!.overlayVisible)
+        ctrl.showOverlay(1)
+        assertTrue(flow.value!!.overlayVisible)
+    }
+
+    @Test fun longDmsdpListUsesFullPayloadEvenWhenPreviewIsTruncated() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(9, null, flow) { true }
+        val entries = (1..40).joinToString(",") { """{"packageName":"org.example.app$it"}""" }
+        val data = """{"AppInfoList":[$entries]}""".encodeToByteArray()
+        assertTrue(data.size > 500)
+        ctrl.onDmsdp528Received(data, null)
+        assertEquals(40, flow.value!!.apps.size)
+        assertEquals("org.example.app40", flow.value!!.apps.last().packageName)
+        assertFalse(flow.value!!.overlayVisible)
     }
 }

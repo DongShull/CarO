@@ -33,7 +33,7 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
             title = "HiCar 桌面模式",
             options = modes.map { it.label },
             selected = modes.indexOf(desktopMode).coerceAtLeast(0),
-            description = "下次连接生效（用户档位优先于历史记忆）。有线请拔线重连。融合档当前为一期探针（声明 currentDesktop=2 并抓 528/529/532 报文）；手机不支持所选桌面时回退经典桌面。",
+            description = "下次连接生效（用户档位优先于历史记忆）。有线请拔线重连。融合档先显示投屏，右上角可查看手机应用列表。手机不支持所选桌面时回退经典桌面。",
         ) { index ->
             val next = modes[index]
             DiagnosticDecisionLog.decision(
@@ -44,12 +44,12 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
             settings.desktopMode = next
         }
         ExpandableAdvancedSection(
-            title = "融合桌面一期探针",
+            title = "融合桌面设置",
             summary = "ENABLE_INTEGRATION=${if (enableIntegration) "开" else "关"} · 经典528探针=${if (classic528Probe) "开" else "关"}",
         ) {
             SwitchRow(
                 title = "融合档附加 ENABLE_INTEGRATION",
-                summary = "A/B 探针（仅融合档生效，默认关）",
+                summary = "仅融合档生效，下次连接应用",
                 checked = enableIntegration,
                 description = "仅在融合档协商出 currentDesktop=2 时在握手声明追加 ENABLE_INTEGRATION=true；经典档与镜像档绝不发送。下次连接生效。",
             ) { next ->

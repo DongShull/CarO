@@ -4,6 +4,7 @@ import io.github.dongshull.caro.core.auth.PhoneHandshake
 import io.github.dongshull.caro.core.common.identity.BluetoothAddress
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 
 /** 每次连接独立持有。协议线程协商，调度线程在投屏开始后才提交最后一次握手的选择。 */
 class DesktopSession(
@@ -18,6 +19,9 @@ class DesktopSession(
         private set
 
     val mirrorActive: Boolean get() = pending == DesktopMode.MIRROR.desktopId
+    /** 手机宣告的能力、车机声明的选择与实际列表交付是三个独立信号。 */
+    @Volatile var phoneLauncherSupport: Boolean? = null
+        private set
     val fusionActive: Boolean get() = pending == DesktopMode.FUSION.desktopId
     val activeDesktop: Int? get() = pending
     @Volatile var resolution: MirrorSize? = null
@@ -39,6 +43,8 @@ class DesktopSession(
 
     internal fun declare(phone: PhoneHandshake, info: MutableMap<String, String>, trace: (String) -> Unit) {
         val params = phone.data["deviceParams"] as? JsonObject
+        phoneLauncherSupport = (phone.data["_launcher"] as? JsonPrimitive)?.booleanOrNull
+            ?: (phone.envelope["_launcher"] as? JsonPrimitive)?.booleanOrNull
         val safeDataKeys = phone.data.keys - "deviceId"
         val safeOuterKeys = phone.envelope.keys - "data"
         trace(
@@ -76,7 +82,7 @@ class DesktopSession(
     fun onVideoStarted(trace: (String) -> Unit) {
         val address = mac
         val current = pending
-        trace("桌面 ack=投屏开始（无独立桌面确认，mode=${mode.key} current=$current integration=$integrationDeclared）")
+        trace("投屏已开始（仅记录车机选择，未确认桌面，手机_launcher=$phoneLauncherSupport mode=${mode.key} current=$current integration=$integrationDeclared）")
         if (address != null && current != null) {
             write(address, current)
             trace("桌面记忆 write mac=$address current=$current")

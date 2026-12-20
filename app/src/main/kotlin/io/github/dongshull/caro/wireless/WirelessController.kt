@@ -51,6 +51,7 @@ import io.github.dongshull.caro.core.session.WirelessStep
 import io.github.dongshull.caro.byd.FusionDesktopController
 import io.github.dongshull.caro.byd.FusionPresentation
 import io.github.dongshull.caro.byd.FusionProbeLogger
+import io.github.dongshull.caro.byd.FusionListRequests
 import io.github.dongshull.caro.byd.MirrorController
 import io.github.dongshull.caro.byd.MirrorPresentation
 import io.github.dongshull.caro.core.session.DesktopMode
@@ -204,7 +205,10 @@ class WirelessController(
     internal fun fusionRefreshApps(id: Int) = post {
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id) return@post
-        current.fusion.notifyRefreshRequested(id)
+        if (!current.listRequests.started && !current.fusion.hasApps) {
+            current.fusion.notifyWaitingForHandshake(id)
+            return@post
+        }
         sendApps528ListRequest(current, "融合页手动刷新")
     }
 
@@ -1656,12 +1660,16 @@ class WirelessController(
         val videoActivity = io.github.dongshull.caro.platform.media.VideoActivityDetector()
         val causes = WirelessEndTracker()
         var meta514Acked = false
-        @Volatile
-        var apps528Sent = false
-        var apps528PeriodicTask: Runnable? = null
-        var apps528PeriodicSeq: Int = 0
+        val listRequests = FusionListRequests(
+            schedule = { task, ms -> handler.postDelayed(task, ms) },
+            cancel = { handler.removeCallbacks(it) },
+            request = { trigger ->
+                if (attempt === this && !finished && !tearingDown && config.desktop?.fusionActive == true) {
+                    sendApps528ListRequest(this, trigger)
+                }
+            },
+        )
         var fusion514DelayTask: Runnable? = null
-        var fusion528DelayTask: Runnable? = null
         var peer101FusionScheduled: Boolean = false
         @Volatile
         var fusionCmd5Port: Int? = null
@@ -1790,7 +1798,9 @@ class WirelessController(
                     current.mirror.show()
                     current.config.desktop?.onVideoStarted(current.config.traceHiCar)
                     current.driving.onProjectionStarted()
-                    if (!current.meta514Acked) sendMeta514Ability(current, "VideoStarted补发")
+                    if (!current.meta514Acked && current.config.desktop?.fusionActive != true) {
+                        sendMeta514Ability(current, "VideoStarted补发")
+                    }
                 }
                 retryGuard.onProjectionStarted()
                 // 直连投屏期间车机 WiFi 没连网络、系统会定时扫描；用车机自带热点时，有的车机自己的 WiFi 还开着、没连网络，
@@ -1846,7 +1856,7 @@ class WirelessController(
                         Log.i(TAG, "[${current.id}] 经典/镜像档 514 维持 DeviceSessionReady 首发（零行为变化；融合档已延后至 101 后 +500ms）")
                         Log.i(TAG, "[${current.id}] ${if (sent514) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}")
                     } else {
-                        Log.i(TAG, "[${current.id}] 融合档 514/528 首发延后至 101 完成后（514 +500ms、528 +600ms，对齐原厂时序）")
+                        Log.i(TAG, "[${current.id}] 融合档等待 101，514 延迟 500ms，528 等能力和网络应答入队")
                     }
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                         501,
@@ -2009,7 +2019,8 @@ class WirelessController(
             }
             is SessionEvent.AppsListReceived -> {
                 FusionProbeLogger.record528Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
-                current.fusion.onDmsdp528Received(event.rawPreview, event.receiptAction)
+                current.fusion.onDmsdp528Received(event.data, event.receiptAction)
+                if (current.fusion.hasApps) current.listRequests.stop()
             }
             is SessionEvent.AppOperationResult -> {
                 FusionProbeLogger.record529Recv(TAG, current.id, event)
@@ -2017,11 +2028,16 @@ class WirelessController(
             }
             is SessionEvent.ScreenCastBackgroundChanged -> {
                 FusionProbeLogger.record532Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
-                current.fusion.on532BackgroundChanged(event.background)
+                if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(532)) {
+                    current.fusion.on532BackgroundChanged(event.background)
+                }
             }
             is SessionEvent.FusionManagementMessage -> {
                 FusionProbeLogger.recordType17Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
-                current.fusion.onType17Message(event.cmdId)
+                if (event.replyQueued && current.config.desktop?.fusionActive == true) {
+                    current.fusion.onReplyQueued(event.cmdId)
+                    current.listRequests.onReplyQueued(event.cmdId)
+                }
             }
             is SessionEvent.FusionSocketPortAnnounced -> {
                 if (event.cmdId == "5" && event.port != null) current.fusionCmd5Port = event.port
@@ -2035,6 +2051,7 @@ class WirelessController(
             is SessionEvent.FusionSocketDataReceived -> {
                 FusionProbeLogger.recordFusionSocketData(TAG, current.id, event)
                 current.fusion.onSocketData(event.report)
+                if (current.fusion.hasApps) current.listRequests.stop()
             }
             SessionEvent.PeerDeviceInfoExchanged -> {
                 if (current.config.desktop?.fusionActive == true && !current.peer101FusionScheduled) {
@@ -2286,54 +2303,21 @@ class WirelessController(
         }
     }
 
-    private fun startApps528PeriodicResend(current: Attempt) {
-        stopApps528PeriodicResend(current)
-        val task = object : Runnable {
-            override fun run() {
-                if (attempt !== current || current.finished || current.tearingDown) return
-                val desktop = current.config.desktop
-                if (desktop?.fusionActive != true) return
-                current.apps528PeriodicSeq++
-                sendApps528ListRequest(current, "融合15s周期重发#${current.apps528PeriodicSeq}")
-                handler.postDelayed(this, FusionProbeLogger.FUSION_528_PERIOD_MS)
-            }
-        }
-        current.apps528PeriodicTask = task
-        handler.postDelayed(task, FusionProbeLogger.FUSION_528_PERIOD_MS)
-        Log.i(TAG, "[${current.id}] 已启动融合 528 周期重发（每 ${FusionProbeLogger.FUSION_528_PERIOD_MS / 1000}s，RequestCode=-57，断开停止）")
-    }
-
     private fun scheduleFusionPost101(current: Attempt) {
-        current.fusion514DelayTask?.let(handler::removeCallbacks)
-        current.fusion528DelayTask?.let(handler::removeCallbacks)
         val task514 = Runnable {
             if (attempt !== current || current.finished || current.tearingDown) return@Runnable
-            sendMeta514Ability(current, "101完成后+500ms首发")
-        }
-        val task528 = Runnable {
-            if (attempt !== current || current.finished || current.tearingDown) return@Runnable
-            if (current.config.desktop?.fusionActive != true) return@Runnable
-            sendApps528ListRequest(current, "融合档101完成后+600ms首发")
-            startApps528PeriodicResend(current)
+            if (!current.meta514Acked) sendMeta514Ability(current, "101完成后+500ms首发")
         }
         current.fusion514DelayTask = task514
-        current.fusion528DelayTask = task528
         handler.postDelayed(task514, FusionProbeLogger.FUSION_514_DELAY_AFTER_101_MS)
-        handler.postDelayed(task528, FusionProbeLogger.FUSION_528_DELAY_AFTER_101_MS)
-        Log.i(
-            TAG,
-            "[${current.id}] 101 交换完成，已排程融合首发：514(+${FusionProbeLogger.FUSION_514_DELAY_AFTER_101_MS}ms)、" +
-                "528(+${FusionProbeLogger.FUSION_528_DELAY_AFTER_101_MS}ms，随后每 ${FusionProbeLogger.FUSION_528_PERIOD_MS / 1000}s 周期重发)",
-        )
+        current.listRequests.onDeviceInfo()
+        Log.i(TAG, "[${current.id}] 101 完成，528 等两项应答入队后 250ms 首发，最多等待约 6 秒")
     }
 
-    private fun stopApps528PeriodicResend(current: Attempt) {
+    private fun stopFusionRequests(current: Attempt) {
         current.fusion514DelayTask?.let(handler::removeCallbacks)
         current.fusion514DelayTask = null
-        current.fusion528DelayTask?.let(handler::removeCallbacks)
-        current.fusion528DelayTask = null
-        current.apps528PeriodicTask?.let(handler::removeCallbacks)
-        current.apps528PeriodicTask = null
+        current.listRequests.stop()
     }
 
     private fun sendApps528ListRequest(
@@ -2342,6 +2326,13 @@ class WirelessController(
         requestCode: Int? = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_CODE_NO_CACHE,
     ) {
         val plug528 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(528)
+        if (current.config.desktop?.fusionActive == true) {
+            if (!current.listRequests.started && !current.fusion.hasApps) {
+                Log.i(TAG, "[${current.id}] 528 等待首次请求条件，合并 $trigger")
+                return
+            }
+            current.fusion.onRequestAttempt(plug528, trigger)
+        }
         val callerModel = current.host.fullModel
         val model2003 = current.config.identity.host.fullModel
         val carModeId = current.config.identity.host.fullModel
@@ -2353,7 +2344,6 @@ class WirelessController(
                 emptyList()
             }
             val sent528 = out528.any { it is SessionAction.Write }
-            if (sent528) current.apps528Sent = true
             FusionProbeLogger.record528Send(
                 TAG,
                 current.id,
@@ -2553,7 +2543,7 @@ class WirelessController(
             current.plugListener = null
         }
         current.driving.stop()
-        stopApps528PeriodicResend(current)
+        stopFusionRequests(current)
         current.inputReady = false
         MediaKeys.gone(current.keys)
         // 0. 先停广播并立即解绑并行关闭解码器，避免干等协议收尾才释放解码器拖慢重连首帧。

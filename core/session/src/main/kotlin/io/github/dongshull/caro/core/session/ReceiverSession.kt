@@ -858,7 +858,7 @@ class ReceiverSession internal constructor(
                 is DmsdpEvent.ScreenCastBackgroundChanged ->
                     out.add(SessionEvent.ScreenCastBackgroundChanged(o.background, o.rawPreview))
                 is DmsdpEvent.FusionManagementMessage ->
-                    out.add(SessionEvent.FusionManagementMessage(o.cmdId, o.rawPayload, o.rawBase64))
+                    out.add(SessionEvent.FusionManagementMessage(o.cmdId, o.rawPayload, o.rawBase64, o.replyQueued))
                 is DmsdpEvent.FusionSocketPortAnnounced -> {
                     out.add(SessionEvent.FusionSocketPortAnnounced(o.cmdId, o.port, o.rawPayload, o.rawBase64))
                     onFusionSocketPort(o.cmdId, o.port, out)

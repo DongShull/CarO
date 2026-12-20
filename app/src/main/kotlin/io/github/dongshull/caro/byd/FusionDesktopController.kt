@@ -42,12 +42,13 @@ internal data class FusionAppItem(
 internal data class FusionPresentation(
     val attempt: Int,
     /** true=显示融合网格覆盖层；false=本地切到下方投屏画面（不重连、不销毁 Surface）。 */
-    val overlayVisible: Boolean = true,
+    val overlayVisible: Boolean = false,
+    val phoneLauncherSupport: Boolean? = null,
     val apps: List<FusionAppItem> = emptyList(),
-    val type17FiveBundleSent: Boolean = false,
+    val featuresQueued: Boolean = false,
     val cmd5Port: Int? = null,
     val socketConnected: Boolean = false,
-    val socketStatus: String = "融合桌面已协商，等待手机下发 cmdId=5 应用列表通道…",
+    val socketStatus: String = "已声明融合，等待手机能力与网络信息请求…",
     val last528Receipt: String? = null,
     val last532Background: Boolean? = null,
     val lastPayloadSummary: String? = null,
@@ -143,6 +144,7 @@ internal object FusionAppListParser {
     private fun firstString(obj: JsonObject, keys: List<String>): String? {
         for (key in keys) {
             val prim = obj[key] as? JsonPrimitive ?: continue
+            if (!prim.isString) continue
             val value = prim.content.trim()
             if (value.isNotEmpty() && value != "null") return value
         }
@@ -167,28 +169,25 @@ internal class FusionDesktopController(
     private val isFusionActive: () -> Boolean = { desktop?.fusionActive == true },
 ) {
     private val enabled: Boolean get() = isFusionActive()
+    val hasApps: Boolean get() = presentation.value?.let { it.attempt == attempt && it.apps.isNotEmpty() } == true
+
+    private fun initial() = FusionPresentation(attempt = attempt, phoneLauncherSupport = desktop?.phoneLauncherSupport)
 
     fun activateIfFusion() {
         if (!enabled) return
         if (presentation.value?.attempt == attempt) return
-        presentation.value = FusionPresentation(attempt = attempt, overlayVisible = true)
+        presentation.value = initial()
     }
 
-    fun onType17Message(cmdId: String?) {
-        if (!enabled) return
+    fun onReplyQueued(cmdId: String?) {
+        if (!enabled || cmdId != "1") return
         update { cur ->
-            if (cmdId == "1") {
-                cur.copy(
-                    type17FiveBundleSent = true,
-                    socketStatus = if (cur.cmd5Port == null && cur.apps.isEmpty()) {
-                        "已回 type=17 五包，等待手机下发 cmdId=5 列表端口…"
-                    } else {
-                        cur.socketStatus
-                    },
-                )
-            } else {
-                cur
-            }
+            cur.copy(
+                featuresQueued = true,
+                socketStatus = if (cur.cmd5Port == null && cur.apps.isEmpty()) {
+                    "能力应答已排队，等待手机提供应用列表通道…"
+                } else cur.socketStatus,
+            )
         }
     }
 
@@ -224,6 +223,7 @@ internal class FusionDesktopController(
     fun onSocketData(report: FusionAppSocketProbe.FeedReport) {
         if (!enabled) return
         for (frame in report.frames) {
+            if (frame.frameType != 528) continue
             val best = frame.bestTextAttempt()
             val text = best?.plaintextText
             if (text != null) {
@@ -252,12 +252,12 @@ internal class FusionDesktopController(
         }
     }
 
-    fun onDmsdp528Received(rawText: String, receiptAction: String?) {
+    fun onDmsdp528Received(data: ByteArray, receiptAction: String?) {
         if (!enabled) return
-        val parsed = FusionAppListParser.parse(rawText)
+        val parsed = FusionAppListParser.parse(data.decodeToString())
         update { cur ->
             cur.copy(
-                last528Receipt = receiptAction ?: "${rawText.length}B",
+                last528Receipt = receiptAction ?: "${data.size}B",
                 apps = if (parsed.apps.isNotEmpty()) parsed.apps else cur.apps,
                 socketStatus = if (parsed.apps.isNotEmpty()) {
                     "已从 DMSDP 528 解析 ${parsed.apps.size} 个应用"
@@ -292,20 +292,12 @@ internal class FusionDesktopController(
     }
 
     fun on532BackgroundChanged(background: Boolean?) {
-        if (!enabled) return
+        if (!enabled || background == null) return
         update { cur ->
             cur.copy(
                 last532Background = background,
-                overlayVisible = when (background) {
-                    true -> true
-                    false -> false
-                    null -> cur.overlayVisible
-                },
-                lastActionNotice = when (background) {
-                    true -> "收到 532 Background=true，已切回融合桌面"
-                    false -> "收到 532 Background=false，已切到投屏画面"
-                    null -> cur.lastActionNotice
-                },
+                overlayVisible = background && (cur.apps.isNotEmpty() || cur.overlayVisible),
+                lastActionNotice = if (background) "手机请求显示融合桌面" else "手机请求显示投屏画面",
             )
         }
     }
@@ -320,9 +312,14 @@ internal class FusionDesktopController(
         update { it.copy(overlayVisible = false) }
     }
 
-    fun notifyRefreshRequested(id: Int) {
+    fun notifyWaitingForHandshake(id: Int) {
         if (id != attempt || !enabled) return
-        update { it.copy(lastActionNotice = "已手动重发 528（RequestCode=-57）") }
+        update { it.copy(lastActionNotice = "等待能力交换完成后自动请求列表") }
+    }
+
+    fun onRequestAttempt(plugged: Boolean, trigger: String) {
+        if (!enabled) return
+        update { it.copy(lastActionNotice = if (plugged) "请求应用列表 · $trigger" else "528 已关闭") }
     }
 
     fun clear() {
@@ -333,7 +330,11 @@ internal class FusionDesktopController(
 
     private inline fun update(transform: (FusionPresentation) -> FusionPresentation) {
         val current = presentation.value?.takeIf { it.attempt == attempt }
-            ?: FusionPresentation(attempt = attempt, overlayVisible = true)
-        presentation.value = transform(current)
+            ?: initial()
+        val next = transform(current)
+        // 列表与首条 532 可以乱序到达。后续列表更新不得盖住用户已打开的投屏。
+        presentation.value = if (current.apps.isEmpty() && next.apps.isNotEmpty() && next.last532Background == true) {
+            next.copy(overlayVisible = true)
+        } else next
     }
 }

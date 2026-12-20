@@ -85,7 +85,7 @@ internal fun FusionPanel(
             )
         } else {
             FusionFloatingReturnPill(
-                appCount = state.apps.size,
+                state = state,
                 onClick = { onSwitchToOverlay(state.attempt) },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -171,7 +171,7 @@ private fun FusionOverlayScreen(
                 onClick = onRefreshApps,
             )
             FusionBarButton(
-                label = "切换经典 / 投屏面",
+                label = "查看投屏画面",
                 icon = Glyphs.Monitor,
                 primary = true,
                 onClick = onSwitchToProjection,
@@ -229,7 +229,12 @@ private fun FusionStatusStrip(state: FusionPresentation, compact: Boolean) {
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StatusChip("type=17五包", if (state.type17FiveBundleSent) "已回" else "待触发", state.type17FiveBundleSent, compact)
+            StatusChip("手机声明", when (state.phoneLauncherSupport) {
+                true -> "支持"
+                false -> "不支持"
+                null -> "未知"
+            }, state.phoneLauncherSupport == true, compact)
+            StatusChip("能力应答", if (state.featuresQueued) "已排队" else "等待", state.featuresQueued, compact)
             StatusChip("cmdId=5", state.cmd5Port?.toString() ?: "未收到", state.cmd5Port != null, compact)
             StatusChip("Socket", if (state.socketConnected) "已连接" else "未连", state.socketConnected, compact)
             StatusChip("528回执", state.last528Receipt ?: "无", state.last528Receipt != null, compact)
@@ -386,8 +391,7 @@ private fun FusionEmptyStateCard(
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "已按华为 SDK 规格补齐 type=17 五包并每 15 秒发送 528（RequestCode=-57）。" +
-                    "收到手机 cmdId=5 加密应用列表后将自动在此平铺图标，点击图标通过 529 启动；也可随时本地切到投屏画面查看，无需重连。",
+                text = "请在停车后查看投屏画面和手机，确认是否有待处理的 HiCar 提示。收到列表后，可从右上角进入融合桌面。",
                 style = UiType.hint,
                 color = Palette.Muted,
                 textAlign = TextAlign.Center,
@@ -395,7 +399,7 @@ private fun FusionEmptyStateCard(
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FusionBarButton(
-                    label = "立即重发 528",
+                    label = "刷新应用列表",
                     icon = Glyphs.AutoLink,
                     primary = true,
                     onClick = onRefreshApps,
@@ -439,7 +443,7 @@ private fun FusionBarButton(
 
 @Composable
 private fun FusionFloatingReturnPill(
-    appCount: Int,
+    state: FusionPresentation,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -456,7 +460,12 @@ private fun FusionFloatingReturnPill(
     ) {
         Icon(Glyphs.CarLink, contentDescription = null, tint = Color(0xFF0A84FF), modifier = Modifier.size(16.dp))
         Text(
-            text = if (appCount > 0) "融合桌面 ($appCount)" else "融合桌面",
+            text = when {
+                state.apps.isNotEmpty() -> "融合桌面 (${state.apps.size})"
+                state.socketConnected -> "融合 · 接收列表中"
+                state.cmd5Port != null -> "融合 · 正在连接"
+                else -> "融合 · 等待列表"
+            },
             style = UiType.topButton,
             color = Color(0xFFF3F4F6),
             maxLines = 1,

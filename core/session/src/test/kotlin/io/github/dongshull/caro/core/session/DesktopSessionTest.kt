@@ -133,4 +133,16 @@ class DesktopSessionTest {
         fusionOn.declare(phoneWithLauncher, linkedMapOf()) { traces += it }
         assertTrue(traces.any { "oper1._launcher(outer=true,data=true)" in it && "custom_ability(outer=7" in it })
     }
+
+    @Test fun phoneLauncherCapabilityIsSeparateFromLocalDesktopChoice() {
+        val session = DesktopSession(DesktopMode.FUSION, { null }, { _, _ -> })
+        for (value in listOf(true, false, null)) {
+            val data = if (value == null) phone.data else Json.parseToJsonElement(
+                """{"_launcher":$value,"deviceParams":{"supportDesktops":[1,2,3]}}""",
+            ).jsonObject
+            session.declare(PhoneHandshake("id", false, false, null, data), linkedMapOf()) {}
+            assertEquals(value, session.phoneLauncherSupport)
+            assertEquals(2, session.activeDesktop)
+        }
+    }
 }
