@@ -101,7 +101,7 @@ private data class SpecSection(
 
 private val CORE_CONTROL_TYPES = listOf(506, 501, 502, 2, 503, 504, 505)
 private val METADATA_TYPES = listOf(514, 515, 516, 517, 530, 531)
-private val SESSION_AUX_TYPES = listOf(518, 519, 533, 535, 537, 546)
+private val SESSION_AUX_TYPES = listOf(518, 519, 528, 529, 532, 533, 535, 537, 546)
 private val INTEGRATED_TYPE_SET = (CORE_CONTROL_TYPES + METADATA_TYPES + SESSION_AUX_TYPES).toSet()
 private val HANDSHAKE_TYPES = setOf(506, 501, 502)
 

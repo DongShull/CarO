@@ -367,25 +367,25 @@ internal object HiCarCapabilityRegistry {
             type = 528,
             codeName = "AA_APPS_LIST",
             title = "融合桌面应用列表",
-            direction = "双向",
-            whatIsIt = "融合桌面形态下同步手机应用列表到原车桌面。",
-            valueMeaning = "融合应用列表 JSON。",
-            translationRule = "CarO 为独立投屏窗口形态，非融合桌面，收到记日志明确不做。",
-            state = Availability.UNSUPPORTED_BY_POLICY,
-            missingSignal = "仅适用于华为融合桌面车机形态",
-            impact = "不在比亚迪桌面生成融合图标，应用均在 HiCar 投屏内打开",
+            direction = "车请求→手回",
+            whatIsIt = "融合桌面形态下车机主动请求并同步手机应用清单（一期探针：全文留痕以核实回包字段与图标编码）。",
+            valueMeaning = "车→手：{\"RequestData\":\"all\",\"RequestCaller\":\"<modelId>\"}；手→车回包字段结构与图标编码待实车核实。",
+            translationRule = "融合档协商 currentDesktop=2 后连接就绪主动发一次 528；经典档仅在开启「经典档 528 探针」时发一次；镜像档不发。收到回包全文落诊断日志，不编造未公开字段。",
+            state = Availability.WAITING,
+            missingSignal = "需切换融合档（或开启经典档 528 探针）连接后等待手机 528 回包",
+            impact = "一期用于实车抓包坐实 528 字段与图标形态，供二期融合网格页渲染",
         ),
         Entry(
             type = 529,
             codeName = "AA_APPS_OP",
             title = "融合桌面应用操作",
-            direction = "双向",
-            whatIsIt = "融合桌面形态下启停或操作手机融合应用。",
-            valueMeaning = "应用操作指令 JSON。",
-            translationRule = "CarO 为独立投屏形态，收到记日志明确不做。",
-            state = Availability.UNSUPPORTED_BY_POLICY,
-            missingSignal = "仅适用于华为融合桌面车机形态",
-            impact = "不影响投屏内正常点击打开手机应用",
+            direction = "车→手+回",
+            whatIsIt = "融合桌面形态下由车机发起启动手机应用指令并接收执行回码。",
+            valueMeaning = "车→手：{\"RequestApp\":{\"Action\":\"start\",\"AppPackage\":\"<包名>\"}}；手→车：RequestAppResp（RespCode 100000 成功，100001/100002 失败）。",
+            translationRule = "一期已提供协议层与控制器发送函数（暂不接 UI），收到 529 回包全文记诊断日志并解析 RespCode。",
+            state = Availability.WAITING,
+            missingSignal = "一期已提供发送函数不接 UI，待二期融合网格页点图标触发",
+            impact = "二期点融合图标拉起手机应用的协议通道，一期仅预留发送函数与回包记录",
         ),
         Entry(
             type = 530,
@@ -416,12 +416,12 @@ internal object HiCarCapabilityRegistry {
             codeName = "SCREEN_CAST_AUTHORIZED",
             title = "融合桌面切前后台",
             direction = "手→车+回",
-            whatIsIt = "融合桌面形态下控制投屏前后台切换。",
-            valueMeaning = "Background 字段与 ProjectActionResp。",
-            translationRule = "CarO 为独立投屏形态，收到 532 记日志明确不做，不伪造成功。",
-            state = Availability.UNSUPPORTED_BY_POLICY,
-            missingSignal = "仅适用于融合桌面形态",
-            impact = "CarO 前后台切换由车机窗口自然管理",
+            whatIsIt = "融合桌面形态下手机发往车机的投屏前后台切换通知（非按钮命令）。",
+            valueMeaning = "手→车：{\"ProjectAction\":{\"Background\":bool}}（官方语义：未授权先 false 过界面、授权后 true 切后台，方向待实车核实）；车→手：{\"ProjectActionResp\":{\"RespCode\":100000}}。",
+            translationRule = "收到 532 全文记诊断日志，532 插通时按规格回 {\"ProjectActionResp\":{\"RespCode\":100000}}；一期仅记录方向与语义，不切页面。",
+            state = Availability.WAITING,
+            missingSignal = "需切换融合档连接并待手机推送 532（方向与语义待实车核实）",
+            impact = "一期验证 532 报文方向与回码，供二期控制融合覆盖层显隐",
         ),
         Entry(
             type = 533,
@@ -540,7 +540,7 @@ internal object HiCarCapabilityRegistry {
     fun isPlugged(type: Int): Boolean = pluggedMap[type] ?: true
 
     /** 输出关键能力项当前插拔状态摘要，供连接建立/就绪日志一次性留痕。 */
-    fun plugSummary(types: IntArray = intArrayOf(2, 502, 504, 505, 506, 514, 515)): String =
+    fun plugSummary(types: IntArray = intArrayOf(2, 502, 504, 505, 506, 514, 515, 528, 529, 532)): String =
         types.joinToString(" ") { type -> "$type=${if (isPlugged(type)) "通" else "断"}" }
 
     fun addPlugListener(listener: (Int, Boolean) -> Unit) {
@@ -657,11 +657,11 @@ internal object HiCarCapabilityRegistry {
             if (!entry.plugged || !entry.stepSend.startsWith("等待写入")) return
             map[type] = entry.copy(
                 stepSend = entry.stepSend.replaceFirst("等待写入", "已写入本地传输层"),
-                state = if (type == 514) entry.state else Availability.AVAILABLE,
+                state = if (type == 514 || type == 528 || type == 529) entry.state else Availability.AVAILABLE,
             )
             _entries.value = map.values.toList()
         }
-        Log.i(TAG, "type=$type 已写入本地传输层（手机响应另记）")
+        runCatching { Log.i(TAG, "type=$type 已写入本地传输层（手机响应另记）") }
     }
 
     fun applyMetaDataAbilities(abilities: Map<String, Boolean>, rawPreview: String) {
