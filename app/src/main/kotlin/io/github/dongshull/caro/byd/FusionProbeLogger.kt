@@ -137,7 +137,7 @@ internal object FusionProbeLogger {
             stepRaw = "触发=$trigger, RequestCaller=$callerModel, RequestCode=${requestCode ?: "无"}, cmdId5=$cmd5Desc",
             stepTranslated = "528 请求 RequestData=all | 三处ModelId同值=$sameModelId($callerModel) | RequestCode=${requestCode ?: "无"}",
             stepSend = if (sent) "等待写入 $payloadJson" else "已阻断（$trigger, plug=$plugged）",
-            stepAck = if (sent) "等待 DMSDP 528 ReceiptAction 回执与 cmdId=5 AES-GCM socket 列表帧..." else "未发送",
+            stepAck = if (sent) "等待手机下发 cmdId=5 端口和应用列表" else "未发送",
         )
     }
 
@@ -153,9 +153,9 @@ internal object FusionProbeLogger {
         val receiptDesc = event.receiptAction?.let { "ReceiptAction=$it" } ?: "ReceiptAction=无"
         val chunks = chunkText(event.rawPreview)
         if (chunks.size == 1) {
-            Log.i(tag, "[$attemptId] RECV DMSDP module=1 type=528 回执 mode=$modeDesc $receiptDesc $shape payload=${chunks[0]}")
+            Log.i(tag, "[$attemptId] RECV DMSDP module=1 type=528 数据 mode=$modeDesc $receiptDesc $shape payload=${chunks[0]}")
         } else {
-            Log.i(tag, "[$attemptId] RECV DMSDP module=1 type=528 回执 mode=$modeDesc $receiptDesc $shape chunks=${chunks.size}（全文分片如下）")
+            Log.i(tag, "[$attemptId] RECV DMSDP module=1 type=528 数据 mode=$modeDesc $receiptDesc $shape chunks=${chunks.size}（全文分片如下）")
             chunks.forEachIndexed { idx, part ->
                 Log.i(tag, "[$attemptId] RECV DMSDP module=1 type=528 chunk[${idx + 1}/${chunks.size}] $part")
             }
@@ -163,11 +163,11 @@ internal object FusionProbeLogger {
         HiCarCapabilityRegistry.update(
             528,
             HiCarCapabilityRegistry.Availability.AVAILABLE,
-            "RECV DMSDP 528 回执 $receiptDesc mode=$modeDesc $shape",
-            missingSignal = "已收到 DMSDP 528 回执（$receiptDesc），列表本体请看加密 TCP socket 日志",
+            "RECV DMSDP 528 数据 $receiptDesc mode=$modeDesc $shape",
+            missingSignal = "已收到 DMSDP 528 数据（$receiptDesc），列表本体请看加密 TCP socket 日志",
             stepRaw = "RECV 528 ${event.rawPreview}",
-            stepTranslated = "mode=$modeDesc | DMSDP 528 回执 $receiptDesc | $shape（列表本体走加密 TCP socket）",
-            stepAck = "已收到 DMSDP 528 回执（$receiptDesc，${event.data.size}B）",
+            stepTranslated = "mode=$modeDesc | DMSDP 528 数据 $receiptDesc | $shape（列表本体走加密 TCP socket）",
+            stepAck = "已收到 DMSDP 528 数据（$receiptDesc，${event.data.size}B）",
         )
     }
 

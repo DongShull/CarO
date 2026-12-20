@@ -63,16 +63,13 @@ class DesktopSession(
             ?: MirrorSize.read(params, "deviceWidth", "deviceHeight")
         if (mirrorActive) trace("546 握手手机分辨率=$resolution")
         decision.appendTo(info)
-        val appendIntegration = mode == DesktopMode.FUSION &&
-            enableIntegration &&
-            decision.current == DesktopMode.FUSION.desktopId
-        integrationDeclared = appendIntegration
-        if (appendIntegration) info["ENABLE_INTEGRATION"] = "true"
+        integrationDeclared = fusionActive && enableIntegration
+        if (fusionActive) info["ENABLE_INTEGRATION"] = enableIntegration.toString()
         val hasDesktopKey = "DESKTOP_INFO_KEY" in info
         val integrationRaw = info["ENABLE_INTEGRATION"]
         trace(
             "桌面 translated mode=${mode.key} phoneList=$list 交集=${decision.intersection} " +
-                "current=$pending 声明=${pending != null} enableIntegration=$appendIntegration " +
+                "current=$pending 声明=${pending != null} enableIntegration=$integrationDeclared " +
                 "两键核验(DESKTOP_INFO_KEY=$hasDesktopKey,ENABLE_INTEGRATION=${integrationRaw?.let { "\"$it\"(String)" } ?: "无"}) " +
                 "原因=${decision.reason}",
         )

@@ -163,4 +163,52 @@ class FusionDesktopControllerTest {
         assertEquals("org.example.app40", flow.value!!.apps.last().packageName)
         assertFalse(flow.value!!.overlayVisible)
     }
+
+    @Test fun sdkListIsValidatedAndUpdatesAreMergedByPackage() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(7, null, flow) { true }
+        fun receive(json: String) = ctrl.onDmsdp528Received(json.encodeToByteArray(), null)
+        fun change(action: String, pkg: String, name: String) = receive(
+            """{"AppDataUpdate":{"Action":"$action","TotalNum":1,"App":[{"AppPackage":"$pkg","AppName":"$name"}]}}""",
+        )
+        assertNull(change("add", "a", "提前"))
+        assertFalse(ctrl.listLoaded)
+        assertEquals("all", receive("""{"RequestAppResp":{"TotalNum":1,"App":[{"AppPackage":"a","AppType":4,"AppName":"地图"}]}}"""))
+        assertEquals("4", flow.value!!.apps.single().category)
+        assertEquals("add", change("add", "b", "音乐"))
+        assertEquals("update", change("update", "a", "导航"))
+        assertEquals(listOf("导航", "音乐"), flow.value!!.apps.map { it.name })
+        assertNull(change("unknown", "b", "无效"))
+        assertNull(receive("""{"RequestAppResp":{"TotalNum":2,"App":[{"AppPackage":"c"}]}}"""))
+        assertNull(receive("""{"RequestAppResp":{"TotalNum":2,"App":[{"AppPackage":"c"},{"AppPackage":"c"}]}}"""))
+        assertNull(receive("""{"RequestAppResp":{"TotalNum":1,"App":[{"AppName":"无包名"}]}}"""))
+        assertEquals(listOf("a", "b"), flow.value!!.apps.map { it.packageName })
+        assertEquals("del", change("del", "a", "导航"))
+        assertEquals("b", flow.value!!.apps.single().packageName)
+        assertEquals("all", receive("""{"RequestAppResp":{"TotalNum":0,"App":[]}}"""))
+        assertTrue(ctrl.listLoaded)
+        assertFalse(ctrl.hasApps)
+        assertEquals(
+            """{"RequestData":"all","RequestCaller":"unit","RequestCode":0,"ReceiptAction":"del"}""",
+            ctrl.receiptPayload("unit", "del").decodeToString(),
+        )
+    }
+
+    @Test fun onlyVerifiedSocketListsProduceReceipts() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(8, null, flow) { true }
+        val content = """{"RequestAppResp":{"TotalNum":1,"App":[{"AppPackage":"com.example.map"}]}}"""
+        val valid = FusionAppSocketProbe.DecryptAttempt(
+            FusionAppSocketProbe.CipherMode.AES_GCM_128, true, true, content, "", null, null,
+        )
+        val frame = FusionAppSocketProbe.FrameReport(1, 528, 64, "BE", "", "", 64, "", "", listOf(valid))
+        fun feed(f: FusionAppSocketProbe.FrameReport) =
+            ctrl.onSocketData(FusionAppSocketProbe.FeedReport(84, "", listOf(f), 0))
+        assertTrue(feed(frame.copy(attempts = listOf(valid.copy(succeeded = false)))).isEmpty())
+        assertTrue(feed(frame.copy(frameType = 529)).isEmpty())
+        assertFalse(ctrl.listLoaded)
+        assertEquals(listOf("all"), feed(frame))
+        assertTrue(ctrl.listLoaded)
+        assertTrue(ctrl.hasApps)
+    }
 }

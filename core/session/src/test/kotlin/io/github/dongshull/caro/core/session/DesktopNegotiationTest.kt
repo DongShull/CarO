@@ -18,10 +18,19 @@ class DesktopNegotiationTest {
 
     @Test fun insufficientChoicesOmitKey() {
         for (mode in listOf(DesktopMode.FUSION, DesktopMode.MIRROR)) {
-            for (phone in listOf(emptyList(), listOf(3), listOf(1, 3), listOf(1, 2), listOf(2, 2))) {
+            for (phone in listOf(emptyList(), listOf(3), listOf(1, 3), listOf(2), listOf(2, 2))) {
                 assertEquals(false, "DESKTOP_INFO_KEY" in info(phone, mode = mode))
             }
         }
+    }
+
+    @Test fun fusionWorksWithoutMirrorButNeverSelectsMirrorWhenFusionIsMissing() {
+        assertEquals(
+            """{"currentDesktop":2,"allDesktop":[1,2]}""",
+            info(listOf(1, 2, 2, 9), 3, DesktopMode.FUSION)["DESKTOP_INFO_KEY"],
+        )
+        assertEquals(null, info(listOf(1, 3), 3, DesktopMode.FUSION)["DESKTOP_INFO_KEY"])
+        assertEquals(null, info(listOf(1, 2), 2, DesktopMode.MIRROR)["DESKTOP_INFO_KEY"])
     }
 
     @Test fun phoneOrderAndFieldOrderForMirror() {
@@ -34,11 +43,11 @@ class DesktopNegotiationTest {
 
     @Test fun fusionDeclaresCurrent2AndPreservesIntersectionOrder() {
         assertEquals(
-            """{"currentDesktop":2,"allDesktop":[2,3]}""",
+            """{"currentDesktop":2,"allDesktop":[1,2,3]}""",
             info(listOf(1, 2, 3), mode = DesktopMode.FUSION)["DESKTOP_INFO_KEY"],
         )
         assertEquals(
-            """{"currentDesktop":2,"allDesktop":[3,2]}""",
+            """{"currentDesktop":2,"allDesktop":[3,1,2]}""",
             info(listOf(3, 1, 2), mode = DesktopMode.FUSION)["DESKTOP_INFO_KEY"],
         )
     }
@@ -51,7 +60,7 @@ class DesktopNegotiationTest {
         )
         // 之前记过镜像(3)，用户切融合(2)时必须声明 2，禁止记忆顶回 3
         assertEquals(
-            """{"currentDesktop":2,"allDesktop":[2,3]}""",
+            """{"currentDesktop":2,"allDesktop":[1,2,3]}""",
             info(listOf(1, 2, 3), remembered = 3, mode = DesktopMode.FUSION)["DESKTOP_INFO_KEY"],
         )
     }

@@ -145,7 +145,7 @@ class ConnectionController(context: Context) {
     internal fun fusionRefreshApps(id: Int) = post {
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id) return@post
-        if (!current.listRequests.started && !current.fusion.hasApps) {
+        if (!current.listRequests.started && !current.fusion.listLoaded) {
             current.fusion.notifyWaitingForHandshake(id)
             return@post
         }
@@ -1113,8 +1113,8 @@ class ConnectionController(context: Context) {
             }
             is SessionEvent.AppsListReceived -> {
                 FusionProbeLogger.record528Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
-                current.fusion.onDmsdp528Received(event.data, event.receiptAction)
-                if (current.fusion.hasApps) current.listRequests.stop()
+                current.fusion.onDmsdp528Received(event.data, event.receiptAction)?.let { sendListReceipt(current, it) }
+                if (current.fusion.listLoaded) current.listRequests.stop()
             }
             is SessionEvent.AppOperationResult -> {
                 FusionProbeLogger.record529Recv(TAG, current.id, event)
@@ -1144,8 +1144,8 @@ class ConnectionController(context: Context) {
             }
             is SessionEvent.FusionSocketDataReceived -> {
                 FusionProbeLogger.recordFusionSocketData(TAG, current.id, event)
-                current.fusion.onSocketData(event.report)
-                if (current.fusion.hasApps) current.listRequests.stop()
+                current.fusion.onSocketData(event.report).forEach { sendListReceipt(current, it) }
+                if (current.fusion.listLoaded) current.listRequests.stop()
             }
             SessionEvent.PeerDeviceInfoExchanged -> {
                 if (current.config.desktop?.fusionActive == true && !current.peer101FusionScheduled) {
@@ -1415,6 +1415,16 @@ class ConnectionController(context: Context) {
         current.listRequests.stop()
     }
 
+    private fun sendListReceipt(current: Attempt, action: String) {
+        if (!io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(528)) return
+        val payload = current.fusion.receiptPayload(current.identity.host.fullModel, action)
+        current.post {
+            val outputs = current.session.sendDeviceData(1L, 528, payload)
+            Log.i(TAG, "[${current.id}] 528 列表确认 ReceiptAction=$action 已入队=${outputs.any { it is SessionAction.Write }}")
+            outputs
+        }
+    }
+
     private fun sendApps528ListRequest(
         current: Attempt,
         trigger: String,
@@ -1422,7 +1432,7 @@ class ConnectionController(context: Context) {
     ) {
         val plug528 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(528)
         if (current.config.desktop?.fusionActive == true) {
-            if (!current.listRequests.started && !current.fusion.hasApps) {
+            if (!current.listRequests.started && !current.fusion.listLoaded) {
                 Log.i(TAG, "[${current.id}] 528 等待首次请求条件，合并 $trigger")
                 return
             }

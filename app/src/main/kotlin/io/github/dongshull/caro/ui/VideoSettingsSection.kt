@@ -48,10 +48,10 @@ internal fun PictureSettingsSection(settings: AppSettings, screen: ScreenSpec) {
             summary = "ENABLE_INTEGRATION=${if (enableIntegration) "开" else "关"} · 经典528探针=${if (classic528Probe) "开" else "关"}",
         ) {
             SwitchRow(
-                title = "融合档附加 ENABLE_INTEGRATION",
+                title = "融合档 ENABLE_INTEGRATION",
                 summary = "仅融合档生效，下次连接应用",
                 checked = enableIntegration,
-                description = "仅在融合档协商出 currentDesktop=2 时在握手声明追加 ENABLE_INTEGRATION=true；经典档与镜像档绝不发送。下次连接生效。",
+                description = "融合档选中桌面 2 时，开关决定发送 true 或 false。经典和镜像不发送。下次连接生效。",
             ) { next ->
                 DiagnosticDecisionLog.decision(
                     "融合探针开关点击：ENABLE_INTEGRATION $enableIntegration -> $next（当前桌面模式=${desktopMode.label}，下次连接生效）",

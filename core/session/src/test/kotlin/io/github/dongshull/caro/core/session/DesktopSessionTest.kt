@@ -76,8 +76,8 @@ class DesktopSessionTest {
         fusionOff.onPhoneAddress("02:66:77:88:99:aa")
         val infoOff = linkedMapOf<String, String>()
         fusionOff.declare(phone, infoOff) { logsOff.add(it) }
-        assertEquals("""{"currentDesktop":2,"allDesktop":[2,3]}""", infoOff["DESKTOP_INFO_KEY"])
-        assertNull(infoOff["ENABLE_INTEGRATION"])
+        assertEquals("""{"currentDesktop":2,"allDesktop":[1,2,3]}""", infoOff["DESKTOP_INFO_KEY"])
+        assertEquals("false", infoOff["ENABLE_INTEGRATION"])
         assertTrue(fusionOff.fusionActive)
         assertFalse(fusionOff.mirrorActive)
         assertFalse(fusionOff.integrationDeclared)
@@ -94,7 +94,7 @@ class DesktopSessionTest {
         )
         val infoOn = linkedMapOf<String, String>()
         fusionOn.declare(phone, infoOn) {}
-        assertEquals("""{"currentDesktop":2,"allDesktop":[2,3]}""", infoOn["DESKTOP_INFO_KEY"])
+        assertEquals("""{"currentDesktop":2,"allDesktop":[1,2,3]}""", infoOn["DESKTOP_INFO_KEY"])
         assertEquals("true", infoOn["ENABLE_INTEGRATION"])
         assertTrue(fusionOn.fusionActive)
         assertTrue(fusionOn.integrationDeclared)
@@ -117,7 +117,7 @@ class DesktopSessionTest {
         assertTrue(wireless.authConfig("123456").fusionEnvelopeFields)
 
         val wifiInfo = wireless.wifiPhaseConfig("192.168.66.100").authDeviceInfo(phone)
-        assertEquals("""{"currentDesktop":2,"allDesktop":[2,3]}""", wifiInfo["DESKTOP_INFO_KEY"])
+        assertEquals("""{"currentDesktop":2,"allDesktop":[1,2,3]}""", wifiInfo["DESKTOP_INFO_KEY"])
         assertEquals("true", wifiInfo["ENABLE_INTEGRATION"])
         assertEquals("1", wifiInfo["isSupportRoundCorner"])
 

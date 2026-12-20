@@ -368,11 +368,11 @@ internal object HiCarCapabilityRegistry {
             codeName = "AA_APPS_LIST",
             title = "融合桌面应用列表",
             direction = "车请求→手回",
-            whatIsIt = "融合桌面形态下车机主动请求应用清单（DMSDP 528 仅收 ReceiptAction 回执，应用列表本体走 type=17 cmdId=5 加密 TCP socket，AES-GCM 解密）。",
+            whatIsIt = "融合桌面形态下车机主动请求应用清单（手机通过 cmdId=5 协商的通道下发列表，车机处理后发送 528 ReceiptAction 确认）。",
             valueMeaning = "车→手：{\"RequestData\":\"all\",\"RequestCaller\":\"<modelId>\",\"RequestCode\":-57}（无缓存 -57 / 有缓存 0）；type=17 收到 cmdId=5 手机端口后，车机绑 30000-59999 源端口先回 {\"cmdId\":\"5\",\"port\":车机源端口} 再连手机收 4B type+4B len+12B IV AES-GCM 帧。",
             translationRule = "融合档等 101 和能力、网络应答排队后请求列表，超时约 6 秒也会尝试。未收到应用时每 15 秒重试，最多 3 次；经典档仅在开启「经典档 528 探针」时发一次；镜像档不发。",
             state = Availability.WAITING,
-            missingSignal = "需切换融合档连接，等待 type=17 cmdId=5 端口通告、DMSDP 528 回执与加密 socket 列表帧",
+            missingSignal = "需切换融合档连接，等待 type=17 cmdId=5 端口通告与加密 socket 列表帧",
             impact = "二轮用于实车激活融合态并坐实加密 socket App 列表明文字段，供融合网格页渲染",
         ),
         Entry(

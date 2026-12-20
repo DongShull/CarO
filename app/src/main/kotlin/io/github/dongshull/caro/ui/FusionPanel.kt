@@ -142,7 +142,7 @@ private fun FusionOverlayScreen(
                     ) {
                         Text("融合桌面", style = UiType.title(compact), color = Palette.Text)
                         val badgeShape = RoundedCornerShape(percent = 50)
-                        val hasApps = state.apps.isNotEmpty()
+                        val hasApps = state.listLoaded
                         Text(
                             text = if (hasApps) "${state.apps.size} 个应用" else "等待列表",
                             style = UiType.footer(compact),
@@ -237,7 +237,7 @@ private fun FusionStatusStrip(state: FusionPresentation, compact: Boolean) {
             StatusChip("能力应答", if (state.featuresQueued) "已排队" else "等待", state.featuresQueued, compact)
             StatusChip("cmdId=5", state.cmd5Port?.toString() ?: "未收到", state.cmd5Port != null, compact)
             StatusChip("Socket", if (state.socketConnected) "已连接" else "未连", state.socketConnected, compact)
-            StatusChip("528回执", state.last528Receipt ?: "无", state.last528Receipt != null, compact)
+            StatusChip("528列表", if (state.listLoaded) "已收到" else "等待", state.listLoaded, compact)
             StatusChip(
                 "532",
                 when (state.last532Background) {
@@ -379,7 +379,7 @@ private fun FusionEmptyStateCard(
                         .background(Palette.Accent),
                 )
                 Text(
-                    text = "等待手机下发融合应用列表",
+                    text = if (state.listLoaded) "手机已返回空列表" else "等待手机下发融合应用列表",
                     style = UiType.status,
                     color = Palette.Text,
                 )
@@ -391,7 +391,7 @@ private fun FusionEmptyStateCard(
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "请在停车后查看投屏画面和手机，确认是否有待处理的 HiCar 提示。收到列表后，可从右上角进入融合桌面。",
+                text = if (state.listLoaded) "手机当前没有可显示的融合应用。" else "请在停车后查看投屏画面和手机，确认是否有待处理的 HiCar 提示。收到列表后，可从右上角进入融合桌面。",
                 style = UiType.hint,
                 color = Palette.Muted,
                 textAlign = TextAlign.Center,
@@ -461,7 +461,7 @@ private fun FusionFloatingReturnPill(
         Icon(Glyphs.CarLink, contentDescription = null, tint = Color(0xFF0A84FF), modifier = Modifier.size(16.dp))
         Text(
             text = when {
-                state.apps.isNotEmpty() -> "融合桌面 (${state.apps.size})"
+                state.listLoaded -> "融合桌面 (${state.apps.size})"
                 state.socketConnected -> "融合 · 接收列表中"
                 state.cmd5Port != null -> "融合 · 正在连接"
                 else -> "融合 · 等待列表"

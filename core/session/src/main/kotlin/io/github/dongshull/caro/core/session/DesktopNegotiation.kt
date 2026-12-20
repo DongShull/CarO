@@ -17,7 +17,7 @@ enum class DesktopMode(val key: String, val label: String, val desktopId: Int?) 
 }
 
 /** 1=智慧经典、2=融合桌面、3=镜像。
- * 比亚迪日志 [HICAR-MIRROR]: getDesktopByPriority:[3, 2]，交集须 ≥2 个才写入 DESKTOP_INFO_KEY。
+ * 融合档声明三种可用桌面，交集保留手机顺序。镜像沿用已验证的 [3, 2]。
  * 用户主动选择的档位为权威，禁止历史记忆把用户选择顶回。
  */
 internal object DesktopNegotiation {
@@ -44,11 +44,13 @@ internal object DesktopNegotiation {
             ?: priority.firstOrNull { it in available }
 
     fun decide(mode: DesktopMode, phone: List<Int>, remembered: Int?): Decision {
-        val common = phone.filter { it in priority }.distinct()
+        val supported = if (mode == DesktopMode.FUSION) priority + 1 else priority
+        val common = phone.filter { it in supported }.distinct()
         if (mode == DesktopMode.CLASSIC) return Decision(common, null, "经典档")
         if (phone.size < 2) return Decision(common, null, "手机列表不足两个")
         if (common.size < 2) return Decision(common, null, "交集不足两个")
         val preferred = mode.desktopId
+        if (preferred !in common) return Decision(common, null, "手机不支持所选桌面")
         val current = select(common, preferred, remembered)
         val reason = when {
             current == preferred && remembered != null && remembered != current ->
