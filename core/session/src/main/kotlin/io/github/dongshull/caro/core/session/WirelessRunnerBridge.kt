@@ -123,6 +123,16 @@ class WirelessRunnerBridge(
         allowWhenUnplugged: Boolean = false,
     ): List<SessionOutput> = route(session.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged))
 
+    fun sendAppsListRequest(
+        requestCaller: String,
+        requestData: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_ALL,
+    ): List<SessionOutput> = route(session.sendAppsListRequest(requestCaller, requestData))
+
+    fun sendAppOperation(
+        appPackage: String,
+        action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APP_OP_ACTION_START,
+    ): List<SessionOutput> = route(session.sendAppOperation(appPackage, action))
+
     /** 向 HiCar 手机发送专用语音唤醒指令，见 [WirelessReceiverSession.sendVoiceWakeup]；在协议线程上调用。 */
     fun sendVoiceWakeup(start: Boolean = true): List<SessionOutput> = route(session.sendVoiceWakeup(start))
 

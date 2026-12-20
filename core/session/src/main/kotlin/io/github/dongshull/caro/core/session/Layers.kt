@@ -125,6 +125,16 @@ internal interface DmsdpLayer {
         allowWhenUnplugged: Boolean = false,
     ): List<DmsdpOutput> = emptyList()
 
+    fun sendAppsListRequest(
+        requestCaller: String,
+        requestData: String = DmsdpSession.APPS_LIST_REQUEST_ALL,
+    ): List<DmsdpOutput> = emptyList()
+
+    fun sendAppOperation(
+        appPackage: String,
+        action: String = DmsdpSession.APP_OP_ACTION_START,
+    ): List<DmsdpOutput> = emptyList()
+
     /** 向 HiCar 手机发送专用语音唤醒指令（module 1 / type 2 DATA_TYPE_HOT_WORD）。 */
     fun sendVoiceWakeup(start: Boolean = true): List<DmsdpOutput> = emptyList()
 
@@ -211,6 +221,10 @@ internal class ProductionLayers(
                 abilityMask: Int,
                 allowWhenUnplugged: Boolean,
             ) = session.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged)
+            override fun sendAppsListRequest(requestCaller: String, requestData: String) =
+                session.sendAppsListRequest(requestCaller, requestData)
+            override fun sendAppOperation(appPackage: String, action: String) =
+                session.sendAppOperation(appPackage, action)
             override fun sendVoiceWakeup(start: Boolean) = session.sendVoiceWakeup(start)
             override fun sendDeviceData(module: Long, type: Int, data: ByteArray) =
                 session.sendDeviceData(module, type, data)

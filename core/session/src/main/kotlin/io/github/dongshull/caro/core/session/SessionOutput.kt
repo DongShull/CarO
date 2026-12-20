@@ -233,6 +233,29 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "UserActiveDisconnect"
     }
 
+    class AppsListReceived(
+        val data: ByteArray,
+        val rawPreview: String,
+    ) : SessionEvent() {
+        override fun toString() = "AppsListReceived(${data.size} 字节)"
+    }
+
+    class AppOperationResult(
+        val respCode: Int?,
+        val appPackage: String?,
+        val description: String?,
+        val rawPreview: String,
+    ) : SessionEvent() {
+        override fun toString() = "AppOperationResult(respCode=$respCode, appPackage=$appPackage)"
+    }
+
+    class ScreenCastBackgroundChanged(
+        val background: Boolean?,
+        val rawPreview: String,
+    ) : SessionEvent() {
+        override fun toString() = "ScreenCastBackgroundChanged(background=$background)"
+    }
+
     class MessageMetaDataReceived(
         val msgType: Int?,
         val status: Int?,

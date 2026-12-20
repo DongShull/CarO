@@ -554,6 +554,30 @@ class ReceiverSession internal constructor(
         }
     }
 
+    /** 向 HiCar 手机发送 528 融合桌面应用列表请求；未加密或会话已结束时返回空列表。 */
+    fun sendAppsListRequest(
+        requestCaller: String,
+        requestData: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_ALL,
+    ): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out ->
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendAppsListRequest(requestCaller, requestData) }, out)
+        }
+    }
+
+    /** 向 HiCar 手机发送 529 融合桌面应用操作指令（一期仅提供发送函数不接 UI）；未加密或会话已结束时返回空列表。 */
+    fun sendAppOperation(
+        appPackage: String,
+        action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APP_OP_ACTION_START,
+    ): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out ->
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendAppOperation(appPackage, action) }, out)
+        }
+    }
+
     /** 向 HiCar 手机发送专用语音唤醒指令（module 1 / type 2 DATA_TYPE_HOT_WORD）；未加密或会话已结束时返回空列表。 */
     fun sendVoiceWakeup(start: Boolean = true): List<SessionOutput> {
         if (ended) return emptyList()
@@ -767,6 +791,12 @@ class ReceiverSession internal constructor(
                     out.add(SessionEvent.MetaDataAbilityReceived(o.abilities, o.rawPreview))
                 is DmsdpEvent.UserActiveDisconnect ->
                     out.add(SessionEvent.UserActiveDisconnect(o.rawPreview))
+                is DmsdpEvent.AppsListReceived ->
+                    out.add(SessionEvent.AppsListReceived(o.data, o.rawPreview))
+                is DmsdpEvent.AppOperationResult ->
+                    out.add(SessionEvent.AppOperationResult(o.respCode, o.appPackage, o.description, o.rawPreview))
+                is DmsdpEvent.ScreenCastBackgroundChanged ->
+                    out.add(SessionEvent.ScreenCastBackgroundChanged(o.background, o.rawPreview))
                 is DmsdpEvent.MessageMetaDataReceived ->
                     out.add(SessionEvent.MessageMetaDataReceived(o.msgType, o.status, o.id, o.title, o.rawPreview))
                 is DmsdpEvent.ForegroundAppUpdated ->

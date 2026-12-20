@@ -283,6 +283,32 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "UserActiveDisconnect"
     }
 
+    /** 手机发来的 528 融合桌面应用列表报文（一期探针：保留完整原文与字节，不臆测未公开字段）。 */
+    class AppsListReceived(
+        val data: ByteArray,
+        val rawPreview: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "AppsListReceived(${data.size} 字节)"
+    }
+
+    /** 手机发来的 529 融合桌面应用操作回包（RespCode 100000 成功，100001/100002 失败）。 */
+    class AppOperationResult(
+        val respCode: Int?,
+        val appPackage: String?,
+        val description: String?,
+        val rawPreview: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "AppOperationResult(respCode=$respCode, appPackage=$appPackage)"
+    }
+
+    /** 手机发来的 532 融合桌面投屏前后台切换通知（Background:bool，车机按规格回 ProjectActionResp）。 */
+    class ScreenCastBackgroundChanged(
+        val background: Boolean?,
+        val rawPreview: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "ScreenCastBackgroundChanged(background=$background)"
+    }
+
     /** 手机发来的 531 消息元数据（弹框/低电量/过热/授权提示）。 */
     class MessageMetaDataReceived(
         val msgType: Int?,
