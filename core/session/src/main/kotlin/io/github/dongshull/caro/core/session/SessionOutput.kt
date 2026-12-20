@@ -311,6 +311,11 @@ sealed class SessionEvent : SessionOutput {
             "FusionSocketDataReceived(cmdId=$cmdId, port=$port, chunk=${report.rawChunkBytes}B, frames=${report.frames.size})"
     }
 
+    /** 设备会话 101 双向信息交换完成（收到手机 101 并回复本机 101 后触发）。 */
+    object PeerDeviceInfoExchanged : SessionEvent() {
+        override fun toString() = "PeerDeviceInfoExchanged"
+    }
+
     class MessageMetaDataReceived(
         val msgType: Int?,
         val status: Int?,

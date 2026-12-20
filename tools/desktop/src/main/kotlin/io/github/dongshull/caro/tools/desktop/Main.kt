@@ -181,6 +181,7 @@ internal class DesktopApp(private val options: DesktopOptions, private val out: 
             is SessionEvent.FusionSocketPortAnnounced,
             is SessionEvent.FusionSocketDiagnostic,
             is SessionEvent.FusionSocketDataReceived,
+            is SessionEvent.PeerDeviceInfoExchanged,
             is SessionEvent.BrandIconRequested,
             is SessionEvent.CodecAbilityReceived,
             is SessionEvent.ControlDataHandled,

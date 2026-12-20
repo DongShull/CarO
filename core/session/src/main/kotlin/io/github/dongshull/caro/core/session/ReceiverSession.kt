@@ -876,6 +876,7 @@ class ReceiverSession internal constructor(
                 is DmsdpEvent.PeerDeviceInfo -> {
                     config.desktop?.inspectDevice(o.device, config.traceHiCar)
                     diag(SessionLayer.DMSDP, o.toString(), out)
+                    out.add(SessionEvent.PeerDeviceInfoExchanged)
                 }
                 is DmsdpEvent.UnhandledDeviceData ->
                     out.add(SessionEvent.DeviceData(o.module, o.type, o.data))

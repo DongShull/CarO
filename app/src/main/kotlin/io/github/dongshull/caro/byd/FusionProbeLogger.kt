@@ -17,6 +17,8 @@ import kotlinx.serialization.json.JsonPrimitive
  */
 internal object FusionProbeLogger {
     private const val LOGCAT_CHUNK_CHARS = 2800
+    const val FUSION_514_DELAY_AFTER_101_MS = 500L
+    const val FUSION_528_DELAY_AFTER_101_MS = 600L
     const val FUSION_528_PERIOD_MS = 15_000L
 
     /**

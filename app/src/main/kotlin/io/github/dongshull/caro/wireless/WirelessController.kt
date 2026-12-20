@@ -1660,6 +1660,9 @@ class WirelessController(
         var apps528Sent = false
         var apps528PeriodicTask: Runnable? = null
         var apps528PeriodicSeq: Int = 0
+        var fusion514DelayTask: Runnable? = null
+        var fusion528DelayTask: Runnable? = null
+        var peer101FusionScheduled: Boolean = false
         @Volatile
         var fusionCmd5Port: Int? = null
         var nav503PolicySent = false
@@ -1828,16 +1831,23 @@ class WirelessController(
                 val mode501 = if (dark) "night" else "day"
                 if (plug501) current.lastNightModeSent = dark
                 if (plug503) current.nav503PolicySent = true
+                val desktop = current.config.desktop
+                val fusionActive = desktop?.fusionActive == true
                 current.runner.submit {
                     val dayNight = if (plug501) runCatching { current.bridge.sendDayNightMode(dark) }.getOrElse { emptyList() } else emptyList()
                     val nav503 = if (plug503) runCatching { current.bridge.sendNavFocusPolicy(2) }.getOrElse { emptyList() } else emptyList()
-                    val meta514 = if (plug514) runCatching { current.bridge.sendMetaDataAbilityRequest(callerModel) }.getOrElse { emptyList() } else emptyList()
+                    val meta514 = if (!fusionActive && plug514) runCatching { current.bridge.sendMetaDataAbilityRequest(callerModel) }.getOrElse { emptyList() } else emptyList()
                     val sent501 = dayNight.any { it is SessionAction.Write }
                     val sent503 = nav503.any { it is SessionAction.Write }
                     val sent514 = meta514.any { it is SessionAction.Write }
                     Log.i(TAG, "[${current.id}] ${if (sent501) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=501 sysUiNightMode=$sysNight Palette.dark=$dark -> payload={\"dayNightMode\":\"$mode501\"}")
                     Log.i(TAG, "[${current.id}] ${if (sent503) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=503 payload={\"navFocusPolicy\":2}")
-                    Log.i(TAG, "[${current.id}] ${if (sent514) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}")
+                    if (!fusionActive) {
+                        Log.i(TAG, "[${current.id}] 经典/镜像档 514 维持 DeviceSessionReady 首发（零行为变化；融合档已延后至 101 后 +500ms）")
+                        Log.i(TAG, "[${current.id}] ${if (sent514) "QUEUED" else "BLOCKED(未生成报文)"} module=1 type=514 payload={\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}")
+                    } else {
+                        Log.i(TAG, "[${current.id}] 融合档 514/528 首发延后至 101 完成后（514 +500ms、528 +600ms，对齐原厂时序）")
+                    }
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                         501,
                         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
@@ -1858,15 +1868,17 @@ class WirelessController(
                         stepSend = if (sent503) "等待写入 {\"navFocusPolicy\":2}" else "已阻断（未接通或未生成报文，未发送）",
                         stepAck = if (sent503) "等待手机推送 HICAR/HICAR_STOP" else "未发送（未生成报文）",
                     )
-                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
-                        514,
-                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
-                        if (sent514) "QUEUED RequestAAData=63（等待手机响应）" else "未接通或未生成报文：未发 RequestAAData=63",
-                        stepRaw = "来源=连接身份, bitmask=63",
-                        stepTranslated = "RequestAAData=63(音频/通话/导航/日历/天气/情景全请)",
-                        stepSend = if (sent514) "等待写入 {\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}" else "已阻断（未接通或未生成报文，未发送）",
-                        stepAck = if (sent514) "等待手机 ResponseAAData..." else "未发送（未生成报文）",
-                    )
+                    if (!fusionActive) {
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                            514,
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+                            if (sent514) "QUEUED RequestAAData=63（等待手机响应）" else "未接通或未生成报文：未发 RequestAAData=63",
+                            stepRaw = "来源=连接身份, bitmask=63",
+                            stepTranslated = "RequestAAData=63(音频/通话/导航/日历/天气/情景全请)",
+                            stepSend = if (sent514) "等待写入 {\"RequestAAData\":63,\"RequestCaller\":\"<身份字段>\"}" else "已阻断（未接通或未生成报文，未发送）",
+                            stepAck = if (sent514) "等待手机 ResponseAAData..." else "未发送（未生成报文）",
+                        )
+                    }
                     fun track(type: Int, outputs: List<SessionOutput>) = outputs.map { output ->
                         if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                             post {
@@ -1878,13 +1890,10 @@ class WirelessController(
                     }
                     track(501, dayNight) + track(503, nav503) + track(514, meta514)
                 }
-                val desktop = current.config.desktop
                 val trigger528 = FusionProbeLogger.appsListTrigger(desktop, current.classicAppsListProbe)
-                if (trigger528 != null) {
-                    if (desktop?.fusionActive == true) {
-                        current.fusion.activateIfFusion()
-                        startApps528PeriodicResend(current)
-                    }
+                if (fusionActive) {
+                    current.fusion.activateIfFusion()
+                } else if (trigger528 != null) {
                     sendApps528ListRequest(current, trigger528)
                 } else if (desktop?.mode == DesktopMode.FUSION) {
                     Log.i(TAG, "[${current.id}] 融合档未协商成 currentDesktop=2（active=${desktop.activeDesktop}），跳过主动 528 请求")
@@ -2026,6 +2035,12 @@ class WirelessController(
             is SessionEvent.FusionSocketDataReceived -> {
                 FusionProbeLogger.recordFusionSocketData(TAG, current.id, event)
                 current.fusion.onSocketData(event.report)
+            }
+            SessionEvent.PeerDeviceInfoExchanged -> {
+                if (current.config.desktop?.fusionActive == true && !current.peer101FusionScheduled) {
+                    current.peer101FusionScheduled = true
+                    scheduleFusionPost101(current)
+                }
             }
             is SessionEvent.MessageMetaDataReceived -> {
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(531)
@@ -2288,7 +2303,35 @@ class WirelessController(
         Log.i(TAG, "[${current.id}] 已启动融合 528 周期重发（每 ${FusionProbeLogger.FUSION_528_PERIOD_MS / 1000}s，RequestCode=-57，断开停止）")
     }
 
+    private fun scheduleFusionPost101(current: Attempt) {
+        current.fusion514DelayTask?.let(handler::removeCallbacks)
+        current.fusion528DelayTask?.let(handler::removeCallbacks)
+        val task514 = Runnable {
+            if (attempt !== current || current.finished || current.tearingDown) return@Runnable
+            sendMeta514Ability(current, "101完成后+500ms首发")
+        }
+        val task528 = Runnable {
+            if (attempt !== current || current.finished || current.tearingDown) return@Runnable
+            if (current.config.desktop?.fusionActive != true) return@Runnable
+            sendApps528ListRequest(current, "融合档101完成后+600ms首发")
+            startApps528PeriodicResend(current)
+        }
+        current.fusion514DelayTask = task514
+        current.fusion528DelayTask = task528
+        handler.postDelayed(task514, FusionProbeLogger.FUSION_514_DELAY_AFTER_101_MS)
+        handler.postDelayed(task528, FusionProbeLogger.FUSION_528_DELAY_AFTER_101_MS)
+        Log.i(
+            TAG,
+            "[${current.id}] 101 交换完成，已排程融合首发：514(+${FusionProbeLogger.FUSION_514_DELAY_AFTER_101_MS}ms)、" +
+                "528(+${FusionProbeLogger.FUSION_528_DELAY_AFTER_101_MS}ms，随后每 ${FusionProbeLogger.FUSION_528_PERIOD_MS / 1000}s 周期重发)",
+        )
+    }
+
     private fun stopApps528PeriodicResend(current: Attempt) {
+        current.fusion514DelayTask?.let(handler::removeCallbacks)
+        current.fusion514DelayTask = null
+        current.fusion528DelayTask?.let(handler::removeCallbacks)
+        current.fusion528DelayTask = null
         current.apps528PeriodicTask?.let(handler::removeCallbacks)
         current.apps528PeriodicTask = null
     }
