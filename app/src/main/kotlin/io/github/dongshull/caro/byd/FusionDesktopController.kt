@@ -125,7 +125,8 @@ internal object FusionAppListParser {
             val obj = elem as? JsonObject ?: continue
             val pkg = firstString(obj, if (sdk) listOf("AppPackage") else PACKAGE_KEYS) ?: continue
             if (!seen.add(pkg)) continue
-            val name = firstString(obj, NAME_KEYS) ?: pkg.substringAfterLast('.')
+            val rawName = firstString(obj, NAME_KEYS) ?: pkg.substringAfterLast('.')
+            val name = cleanDisplayName(rawName)
             val iconBytes = extractIconBytes(obj)
             val category = firstString(obj, CATEGORY_KEYS) ?: (obj["AppType"] as? JsonPrimitive)?.intOrNull?.toString()
             items += FusionAppItem(
@@ -175,6 +176,17 @@ internal object FusionAppListParser {
     }
 
     private const val MAX_ICON_BYTES = 2 * 1024 * 1024
+    private val HICAR_SUFFIX_REGEX = Regex("""[\s·\-|]+(?:HUAWEI\s+)?HiCar$""", RegexOption.IGNORE_CASE)
+
+    /** 去掉华为 528 应用名末尾统一的「HUAWEI HiCar / HiCar」后缀，空串或本体即 HiCar 时回退原名。 */
+    internal fun cleanDisplayName(rawName: String): String {
+        val trimmed = rawName.trim()
+        if (trimmed.equals("HUAWEI HiCar", ignoreCase = true) || trimmed.equals("HiCar", ignoreCase = true)) {
+            return trimmed
+        }
+        val stripped = trimmed.replace(HICAR_SUFFIX_REGEX, "").trim()
+        return stripped.ifEmpty { trimmed }
+    }
 
     /**
      * 解析应用图标原始字节（PNG/WebP/JPEG）：

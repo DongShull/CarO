@@ -38,8 +38,9 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_FUSION_ENABLE_INTEGRATION, true)
         set(value) = prefs.edit { putBoolean(KEY_FUSION_ENABLE_INTEGRATION, value) }
 
+    /** 融合档默认走单桌面（保留手机官方「智慧桌面」图标，可一键零重连切回经典智慧桌面）。 */
     var fusionOnly: Boolean
-        get() = prefs.getBoolean(KEY_FUSION_ONLY, false)
+        get() = prefs.getBoolean(KEY_FUSION_ONLY, true)
         set(value) = prefs.edit { putBoolean(KEY_FUSION_ONLY, value) }
 
     /** 一期探针：仅经典档生效，连接就绪后额外发一包 528 请求验证手机是否回应用列表，默认关。 */

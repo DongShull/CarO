@@ -144,7 +144,7 @@ private fun FusionOverlayScreen(
                         val badgeShape = RoundedCornerShape(percent = 50)
                         val hasApps = state.listLoaded
                         Text(
-                            text = if (hasApps) "${state.apps.size} 个应用" else "等待列表",
+                            text = if (hasApps) "${state.apps.size} 个应用" else "加载中",
                             style = UiType.footer(compact),
                             color = if (hasApps) Palette.Positive else Palette.Text2,
                             modifier = Modifier
@@ -154,13 +154,6 @@ private fun FusionOverlayScreen(
                                 .padding(horizontal = 10.dp, vertical = 3.dp),
                         )
                     }
-                    Text(
-                        text = state.socketStatus,
-                        style = UiType.footer(compact),
-                        color = Palette.Text2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
 
@@ -184,17 +177,14 @@ private fun FusionOverlayScreen(
             )
         }
 
-        // 实时通道探针条（便于实车一眼确认 type=17 / cmdId=5 / socket / 528 / 532 状态）
-        FusionStatusStrip(state = state, compact = compact)
-
-        // 主体：真实应用网格 或 等待状态卡
+        // 主体：手机桌面式统一应用网格 或 等待状态卡
         if (state.apps.isNotEmpty()) {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = if (compact) 124.dp else 144.dp),
+                columns = GridCells.Adaptive(minSize = if (compact) 114.dp else 138.dp),
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
+                contentPadding = PaddingValues(horizontal = if (compact) 4.dp else 10.dp, vertical = if (compact) 8.dp else 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
             ) {
                 items(state.apps, key = { it.packageName }) { app ->
                     FusionAppTile(app = app, compact = compact, onClick = { onLaunchApp(app.packageName) })
@@ -213,101 +203,33 @@ private fun FusionOverlayScreen(
 }
 
 @Composable
-private fun FusionStatusStrip(state: FusionPresentation, compact: Boolean) {
-    val shape = RoundedCornerShape(14.dp)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Palette.Card)
-            .border(1.dp, Palette.CardBorder, shape)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StatusChip("手机声明", when (state.phoneLauncherSupport) {
-                true -> "支持"
-                false -> "不支持"
-                null -> "未知"
-            }, state.phoneLauncherSupport == true, compact)
-            StatusChip("能力应答", if (state.featuresQueued) "已排队" else "等待", state.featuresQueued, compact)
-            StatusChip("cmdId=5", state.cmd5Port?.toString() ?: "未收到", state.cmd5Port != null, compact)
-            StatusChip("Socket", if (state.socketConnected) "已连接" else "未连", state.socketConnected, compact)
-            StatusChip("528列表", if (state.listLoaded) "已收到" else "等待", state.listLoaded, compact)
-            StatusChip(
-                "532",
-                when (state.last532Background) {
-                    true -> "后台(true)"
-                    false -> "前景(false)"
-                    null -> "无"
-                },
-                state.last532Background != null,
-                compact,
-            )
-        }
-        val extra = listOfNotNull(state.lastActionNotice, state.lastPayloadSummary).joinToString("  |  ")
-        if (extra.isNotEmpty()) {
-            Text(
-                text = extra,
-                style = UiType.footer(compact),
-                color = Palette.Text2,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun StatusChip(label: String, value: String, active: Boolean, compact: Boolean) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(if (active) Palette.Positive else Palette.Muted),
-        )
-        Text(
-            text = "$label: $value",
-            style = UiType.footer(compact),
-            color = if (active) Palette.Text else Palette.Text2,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
 private fun FusionAppTile(app: FusionAppItem, compact: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val tileShape = RoundedCornerShape(18.dp)
     val iconBitmap: ImageBitmap? = remember(app.packageName, app.iconPngBytes) {
         val bytes = app.iconPngBytes ?: return@remember null
         runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
     }
+    val iconSize = if (compact) 62.dp else 74.dp
+    val iconShape = RoundedCornerShape(if (compact) 16.dp else 18.dp)
     Column(
         modifier = Modifier
-            .clip(shape)
-            .background(Palette.Card)
-            .border(1.dp, Palette.CardBorder, shape)
+            .fillMaxWidth()
+            .height(if (compact) 108.dp else 128.dp)
+            .clip(tileShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = if (compact) 14.dp else 18.dp),
+            .padding(horizontal = 6.dp, vertical = if (compact) 8.dp else 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp, Alignment.CenterVertically),
     ) {
-        val iconSize = if (compact) 54.dp else 64.dp
-        val iconShape = RoundedCornerShape(16.dp)
         if (iconBitmap != null) {
             Image(
                 bitmap = iconBitmap,
                 contentDescription = app.name,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(iconSize).clip(iconShape),
+                modifier = Modifier
+                    .size(iconSize)
+                    .clip(iconShape)
+                    .border(0.5.dp, Palette.CardBorder.copy(alpha = 0.4f), iconShape),
             )
         } else {
             val tint = remember(app.packageName) { tileColorFor(app.packageName) }
@@ -321,7 +243,7 @@ private fun FusionAppTile(app: FusionAppItem, compact: Boolean, onClick: () -> U
                 Text(
                     text = app.name.firstOrNull()?.uppercase() ?: "A",
                     color = Color.White,
-                    fontSize = if (compact) 22.sp else 26.sp,
+                    fontSize = if (compact) 24.sp else 28.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -330,9 +252,10 @@ private fun FusionAppTile(app: FusionAppItem, compact: Boolean, onClick: () -> U
             text = app.name,
             style = UiType.rowTitle(compact),
             color = Palette.Text,
-            maxLines = 2,
+            maxLines = 1,
             textAlign = TextAlign.Center,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -379,19 +302,13 @@ private fun FusionEmptyStateCard(
                         .background(Palette.Accent),
                 )
                 Text(
-                    text = if (state.listLoaded) "手机已返回空列表" else "等待手机下发融合应用列表",
+                    text = if (state.listLoaded) "暂无可显示的应用" else "正在获取手机应用列表…",
                     style = UiType.status,
                     color = Palette.Text,
                 )
             }
             Text(
-                text = state.socketStatus,
-                style = UiType.cardText(compact),
-                color = Palette.Text2,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = if (state.listLoaded) "手机当前没有可显示的融合应用。" else "请在停车后查看投屏画面和手机，确认是否有待处理的 HiCar 提示。收到列表后，可从右上角进入融合桌面。",
+                text = if (state.listLoaded) "手机当前没有可显示的融合应用。" else "连接就绪后会自动同步手机应用列表，稍候片刻即可显示。",
                 style = UiType.hint,
                 color = Palette.Muted,
                 textAlign = TextAlign.Center,

@@ -241,4 +241,13 @@ class FusionDesktopControllerTest {
             assertTrue(app.iconPngBytes!!.contentEquals(pngHeader))
         }
     }
+
+    @Test fun stripsTrailingHuaweiHiCarSuffixFromAppNames() {
+        assertEquals("高德地图", FusionAppListParser.cleanDisplayName("高德地图 HUAWEI HiCar"))
+        assertEquals("QQ", FusionAppListParser.cleanDisplayName("QQ HUAWEI HiCar"))
+        assertEquals("酷狗音乐", FusionAppListParser.cleanDisplayName("酷狗音乐 HiCar"))
+        assertEquals("红果免费短剧", FusionAppListParser.cleanDisplayName("红果免费短剧  huawei hicar"))
+        assertEquals("HUAWEI HiCar", FusionAppListParser.cleanDisplayName("HUAWEI HiCar"))
+        assertEquals("微信", FusionAppListParser.cleanDisplayName("微信"))
+    }
 }
