@@ -119,7 +119,7 @@ internal class FusionManagementChannel(
         val cmd10Wallpaper = """{"cmdId":"10"}"""
         val cmd10Fusion = """{"cmdId":"10","isSupportBackEvent":true,"isSupportInCallEvent":true}"""
 
-        config.traceHiCar("融合 type=17 TX[1/5] 硬件信息(17键扁平全字符串,hash=SHA256推断) payload=$hardwareInfo")
+        config.traceHiCar("融合 type=17 TX[1/5] 硬件信息(17键扁平全字符串,hash=SHA256全大写HEX) payload=$hardwareInfo")
         sendManagement(hardwareInfo.encodeToByteArray())
 
         config.traceHiCar("融合 type=17 TX[2/5] 列表通道能力确认 cmdId=6 payload=$cmd6")
@@ -139,7 +139,7 @@ internal class FusionManagementChannel(
      * 华为 SDK `HardwareInfo` 扁平 17 键全字符串形态（无 version/info 包装）：
      * - `cmdId="1"`、`hardwareVersion="4.0"`、`fingerprintVersion="1.0"` 固定；
      * - 其余键缺失兜底 `""`；
-     * - `hash` 对 12 项拼接串取 SHA-256 小写十六进制（SDK `hashSignatureText` 内部算法未展开，暂按 SHA-256 推断）。
+     * - `hash` 对 12 项拼接串取 SHA-256 全大写 64 字符十六进制（空串返回 `""`，对齐原厂 `HashCalculatorUtils.hashSignatureText`）。
      */
     private fun buildHardwareInfoReply(): String {
         val hw = config.hardwareProfile
@@ -203,10 +203,11 @@ internal class FusionManagementChannel(
         private const val FINGERPRINT_VERSION = "1.0"
         private const val NETWORK_INFO_VERSION = "4.0"
 
-        private fun sha256Hex(text: String): String {
+        internal fun sha256Hex(text: String): String {
+            if (text.isEmpty()) return ""
             val digest = MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray())
             val hex = CharArray(digest.size * 2)
-            val table = "0123456789abcdef"
+            val table = "0123456789ABCDEF"
             for (i in digest.indices) {
                 val b = digest[i].toInt() and 0xFF
                 hex[i * 2] = table[b ushr 4]

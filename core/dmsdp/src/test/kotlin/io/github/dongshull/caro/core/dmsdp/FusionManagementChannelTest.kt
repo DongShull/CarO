@@ -74,7 +74,10 @@ class FusionManagementChannelTest {
         assertEquals("1.0", (hw["fingerprintVersion"] as JsonPrimitive).content)
         assertEquals("BYD AUTO", (hw["manufacturer"] as JsonPrimitive).content)
         assertEquals("", (hw["btChip"] as JsonPrimitive).content)
-        assertTrue((hw["hash"] as JsonPrimitive).content.length == 64)
+        val hash = (hw["hash"] as JsonPrimitive).content
+        assertEquals(64, hash.length, "hash 必须为 64 字符")
+        assertTrue(hash.all { it in '0'..'9' || it in 'A'..'F' }, "hash 必须为全大写 HEX，实际: $hash")
+        assertEquals("", FusionManagementChannel.sha256Hex(""), "空串必须返回空串")
 
         // 2. cmdId=6
         assertEquals("""{"cmdId":"6"}""", sentRecords[1].data.decodeToString())
