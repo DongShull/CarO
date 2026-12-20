@@ -105,8 +105,14 @@ class HiCarAuthSession(
         val hasPin = body.booleanField("has_pin")
         val usbConnection = body.booleanField("usb_connection")
         val version = root.exactString("version")
-        // 诊断只记这几个标志，不记 deviceId。
-        val flags = "has_pin=$hasPin，usb_connection=$usbConnection，version=${version ?: "无"}"
+        val launcherOuter = root["_launcher"]
+        val launcherInner = body["_launcher"]
+        val customAbilityOuter = root["custom_ability"]
+        val customAbilityInner = body["custom_ability"]
+        // 诊断只记这些标志，不记 deviceId。
+        val flags = "has_pin=$hasPin，usb_connection=$usbConnection，version=${version ?: "无"}，" +
+            "_launcher(outer=${launcherOuter ?: "无"},data=${launcherInner ?: "无"})，" +
+            "custom_ability(outer=${customAbilityOuter ?: "无"},data=${customAbilityInner ?: "无"})"
         val previous = handshake
         if (previous != null && (hiChainSeen || handshakes >= MAX_HANDSHAKES)) {
             val why = if (hiChainSeen) "认证数据已经开始交换" else "这条连接上已经握手 $handshakes 次"
@@ -124,7 +130,7 @@ class HiCarAuthSession(
         }
         authenticator = null
         mode = null
-        val phone = PhoneHandshake(deviceId, hasPin, usbConnection, version, body)
+        val phone = PhoneHandshake(deviceId, hasPin, usbConnection, version, body, root)
         handshake = phone
         if (usbConnection != config.usbConnection) {
             // 有线会话收到无线握手，或反过来：两边对连接方式的理解不一致。
@@ -257,6 +263,8 @@ class PhoneHandshake(
     /** 外层的 `version` 字段（没有则为 null）。 */
     val version: String?,
     val data: JsonObject,
+    /** 手机 `oper_type=1` 外层 JSON 对象（供观测 `_launcher`、`custom_ability` 等顶层字段，不破坏旧构造）。 */
+    val envelope: JsonObject = JsonObject(emptyMap()),
 ) {
     override fun toString(): String = "PhoneHandshake(hasPin=$hasPin, usb=$usbConnection)"
 }

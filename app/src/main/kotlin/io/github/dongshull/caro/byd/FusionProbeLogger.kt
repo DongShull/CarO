@@ -116,21 +116,28 @@ internal object FusionProbeLogger {
         plugged: Boolean,
         sent: Boolean,
         requestCode: Int? = -57,
+        modelId2003: String = callerModel,
+        carModeId: String = callerModel,
+        cmd5PortReceived: Int? = null,
     ) {
         val payloadJson = build528PayloadJson(callerModel, requestCode = requestCode)
+        val sameModelId = (modelId2003 == carModeId && carModeId == callerModel)
+        val cmd5Desc = cmd5PortReceived?.let { "已收到(port=$it)" } ?: "未收到"
         Log.i(
             tag,
             "[$attemptId] ${if (sent) "QUEUED($trigger)" else "BLOCKED($trigger, plug528=$plugged)"} " +
-                "module=1 type=528 RequestCaller=$callerModel RequestCode=${requestCode ?: "无"} payload=$payloadJson",
+                "module=1 type=528 RequestCaller=$callerModel RequestCode=${requestCode ?: "无"} " +
+                "三处ModelId核验(2003=$modelId2003,CAR_MODE_ID=$carModeId,RequestCaller=$callerModel,同值=$sameModelId) " +
+                "cmdId5=$cmd5Desc payload=$payloadJson",
         )
         HiCarCapabilityRegistry.update(
             528,
             HiCarCapabilityRegistry.Availability.WAITING,
-            if (sent) "QUEUED($trigger) 528 请求(RequestCode=${requestCode ?: "无"}，待回执与加密 socket 列表)" else "未发送($trigger, plug528=$plugged)",
-            stepRaw = "触发=$trigger, RequestCaller=$callerModel, RequestCode=${requestCode ?: "无"}",
-            stepTranslated = "528 请求 RequestData=all, RequestCaller=$callerModel, RequestCode=${requestCode ?: "无"}",
+            if (sent) "QUEUED($trigger) 528(RequestCode=${requestCode ?: "无"},cmdId5=$cmd5Desc)" else "未发送($trigger, plug528=$plugged)",
+            stepRaw = "触发=$trigger, RequestCaller=$callerModel, RequestCode=${requestCode ?: "无"}, cmdId5=$cmd5Desc",
+            stepTranslated = "528 请求 RequestData=all | 三处ModelId同值=$sameModelId($callerModel) | RequestCode=${requestCode ?: "无"}",
             stepSend = if (sent) "等待写入 $payloadJson" else "已阻断（$trigger, plug=$plugged）",
-            stepAck = if (sent) "等待手机 DMSDP 528 ReceiptAction 回执与加密 socket 列表帧..." else "未发送",
+            stepAck = if (sent) "等待 DMSDP 528 ReceiptAction 回执与 cmdId=5 AES-GCM socket 列表帧..." else "未发送",
         )
     }
 
@@ -314,9 +321,11 @@ internal object FusionProbeLogger {
         report.note?.let { Log.i(tag, "[$attemptId] 融合列表socket note=$it") }
 
         for (frame in report.frames) {
+            val is528Frame = frame.frameType == 528
             Log.i(
                 tag,
-                "[$attemptId] 融合列表socket 帧#${frame.seq} type=${frame.frameType} len=${frame.frameLen} " +
+                "[$attemptId] 融合列表socket(cmdId=${event.cmdId}) 帧#${frame.seq} dataType=${frame.frameType}" +
+                    "${if (is528Frame) "(528应用列表)" else ""} len=${frame.frameLen} " +
                     "endian=${frame.endian} lenMeaning=${frame.lenMeaning} ctBytes=${frame.ciphertextBytes} " +
                     "ivBase64=${frame.ivBase64}",
             )

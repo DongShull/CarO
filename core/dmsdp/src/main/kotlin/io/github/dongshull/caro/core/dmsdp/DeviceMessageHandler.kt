@@ -81,7 +81,9 @@ internal class DeviceMessageHandler(
         peerDeviceId = deviceId
         if (!localInfoSent) {
             val local = localDeviceObject()
-            config.traceHiCar("101 TX dayNightInfo/steeringWheelPos 未声明，线协议位置待核实 fields=${local.keys}")
+            config.traceHiCar(
+                "101 TX 2003=${config.host.fullModel} dayNightInfo/steeringWheelPos 未声明，线协议位置待核实 fields=${local.keys}",
+            )
             reply(command(CMD_DEVICE_INFO, local))
             localInfoSent = true
         }

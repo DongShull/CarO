@@ -39,7 +39,14 @@ class DesktopSession(
 
     internal fun declare(phone: PhoneHandshake, info: MutableMap<String, String>, trace: (String) -> Unit) {
         val params = phone.data["deviceParams"] as? JsonObject
-        trace("桌面 raw deviceParams=${params?.let { JsonObject(it - "deviceId") }}")
+        val safeDataKeys = phone.data.keys - "deviceId"
+        val safeOuterKeys = phone.envelope.keys - "data"
+        trace(
+            "桌面 raw deviceParams=${params?.let { JsonObject(it - "deviceId") }} " +
+                "oper1._launcher(outer=${phone.envelope["_launcher"] ?: "无"},data=${phone.data["_launcher"] ?: "无"}) " +
+                "custom_ability(outer=${phone.envelope["custom_ability"] ?: "无"},data=${phone.data["custom_ability"] ?: "无"}) " +
+                "outerKeys=$safeOuterKeys dataKeys=$safeDataKeys",
+        )
         val address = mac
         val remembered = if (mode != DesktopMode.CLASSIC && address != null) read(address) else null
         trace("桌面记忆 read mac=$address mode=${mode.key}(${mode.label}) remembered=$remembered enableIntegration=$enableIntegration")

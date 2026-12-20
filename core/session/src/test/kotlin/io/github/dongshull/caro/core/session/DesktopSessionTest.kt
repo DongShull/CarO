@@ -107,5 +107,17 @@ class DesktopSessionTest {
         val wifiInfo = wireless.wifiPhaseConfig("192.168.66.100").authDeviceInfo(phone)
         assertEquals("""{"currentDesktop":2,"allDesktop":[2,3]}""", wifiInfo["DESKTOP_INFO_KEY"])
         assertEquals("true", wifiInfo["ENABLE_INTEGRATION"])
+
+        val traces = mutableListOf<String>()
+        val phoneWithLauncher = PhoneHandshake(
+            deviceId = "phone",
+            hasPin = false,
+            usbConnection = false,
+            version = "15.2",
+            data = Json.parseToJsonElement("""{"deviceId":"private-id","_launcher":true,"deviceParams":{"supportDesktops":[1,2,3]}}""").jsonObject,
+            envelope = Json.parseToJsonElement("""{"oper_type":1,"_launcher":true,"custom_ability":7}""").jsonObject,
+        )
+        fusionOn.declare(phoneWithLauncher, linkedMapOf()) { traces += it }
+        assertTrue(traces.any { "oper1._launcher(outer=true,data=true)" in it && "custom_ability(outer=7" in it })
     }
 }

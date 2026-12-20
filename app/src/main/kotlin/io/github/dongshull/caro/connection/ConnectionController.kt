@@ -654,6 +654,8 @@ class ConnectionController(context: Context) {
         var apps528Sent: Boolean = false
         var apps528PeriodicTask: Runnable? = null
         var apps528PeriodicSeq: Int = 0
+        @Volatile
+        var fusionCmd5Port: Int? = null
         var nav503PolicySent: Boolean = false
         @Volatile
         var lastNightModeSent: Boolean? = null
@@ -1071,6 +1073,7 @@ class ConnectionController(context: Context) {
                 FusionProbeLogger.recordType17Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
             }
             is SessionEvent.FusionSocketPortAnnounced -> {
+                if (event.cmdId == "5" && event.port != null) current.fusionCmd5Port = event.port
                 FusionProbeLogger.recordType17SocketPort(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
             }
             is SessionEvent.FusionSocketDiagnostic -> {
@@ -1353,6 +1356,9 @@ class ConnectionController(context: Context) {
     ) {
         val plug528 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(528)
         val callerModel = current.identity.host.fullModel
+        val model2003 = current.config.identity.host.fullModel
+        val carModeId = current.config.identity.host.fullModel
+        val cmd5Port = current.fusionCmd5Port
         current.post {
             val out528 = if (plug528) {
                 runCatching { current.session.sendAppsListRequest(callerModel, requestCode = requestCode) }.getOrElse { emptyList() }
@@ -1361,7 +1367,18 @@ class ConnectionController(context: Context) {
             }
             val sent528 = out528.any { it is SessionAction.Write }
             if (sent528) current.apps528Sent = true
-            FusionProbeLogger.record528Send(TAG, current.id, trigger, callerModel, plug528, sent528, requestCode)
+            FusionProbeLogger.record528Send(
+                TAG,
+                current.id,
+                trigger,
+                callerModel,
+                plug528,
+                sent528,
+                requestCode = requestCode,
+                modelId2003 = model2003,
+                carModeId = carModeId,
+                cmd5PortReceived = cmd5Port,
+            )
             out528.map { output ->
                 if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                     post {
