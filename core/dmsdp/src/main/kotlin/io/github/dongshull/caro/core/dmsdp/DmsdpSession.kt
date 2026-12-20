@@ -1327,8 +1327,8 @@ class DmsdpSession(
         private const val TIME_US_HIGH = "TimeUsHigh"
         private const val TIME_US_LOW = "TimeUsLow"
 
-        /** 文件分享等管理消息：设备记录 module 1 / type 17。 */
-        internal const val MODULE_MANAGEMENT = 1L
+        /** 文件分享与融合管理消息：设备记录 module 1 / type 17。 */
+        const val MODULE_MANAGEMENT = 1L
         const val TYPE_MANAGEMENT = 17
         const val TYPE_VEHICLE_CONTROL = 500
         private const val TYPE_DAY_NIGHT_MODE = 501

@@ -124,10 +124,11 @@ class ReceiverSession internal constructor(
     /** 麦克风数据会话的监听；它接受的连接（手机连进来）是 [Endpoint.accept]。 */
     private var micListener: Endpoint? = null
 
-    /** 融合应用列表加密 TCP socket（二轮探针：独立于投屏主流程，异常只记日志不终止会话）。 */
+    /** 融合应用列表加密 TCP socket（cmdId=5：独立于投屏主流程，异常只记日志不终止会话）。 */
     private var fusionSocket: Endpoint? = null
     private var fusionSocketCmdId: String = ""
     private var fusionSocketPort: Int = 0
+    private var fusionSocketLocalPort: Int = 0
     private var fusionSessionKey: ByteArray? = null
     private var fusionProbe: FusionAppSocketProbe? = null
 
@@ -289,12 +290,46 @@ class ReceiverSession internal constructor(
         }
     }
 
+    override fun onLocalPortBound(id: Int, localPort: Int, nowMillis: Long): List<SessionOutput> = session { out ->
+        val ep = endpoints[id] ?: return@session
+        if (ep !== fusionSocket || ep.state != State.OPENING) return@session
+        fusionSocketLocalPort = localPort
+        val layer = dmsdp
+        val plugged = config.isDataTypePlugged(DmsdpSession.TYPE_APPS_LIST) &&
+            config.isDataTypePlugged(DmsdpSession.TYPE_MANAGEMENT)
+        if (layer == null || !plugged) {
+            out.add(
+                SessionEvent.FusionSocketDiagnostic(
+                    "融合列表 socket 已绑车机源端口 $localPort，但 DMSDP 未就绪或 528/17 插头拔出，未发送 cmdId=5 源端口回包",
+                ),
+            )
+            return@session
+        }
+        val reply = """{"cmdId":"5","port":$localPort}"""
+        config.traceHiCar("融合 type=17 TX cmdId=5 车机源端口=$localPort payload=$reply")
+        handleDmsdp(
+            call(SessionLayer.DMSDP) {
+                layer.sendDeviceData(DmsdpSession.MODULE_MANAGEMENT, DmsdpSession.TYPE_MANAGEMENT, reply.encodeToByteArray())
+            },
+            out,
+        )
+        out.add(
+            SessionEvent.FusionSocketDiagnostic(
+                "融合列表 socket 已绑车机源端口 $localPort 并回发 $reply，即将连手机端口 $fusionSocketPort",
+            ),
+        )
+    }
+
     override fun onConnected(id: Int, nowMillis: Long): List<SessionOutput> = session { out ->
         val ep = endpoints[id] ?: return@session
         if (ep.kind != Kind.TCP || ep.state != State.OPENING) return@session
         ep.state = State.OPEN
         if (ep === fusionSocket) {
-            out.add(SessionEvent.FusionSocketDiagnostic("融合列表加密 socket 已连上 (cmdId=$fusionSocketCmdId, port=$fusionSocketPort)"))
+            out.add(
+                SessionEvent.FusionSocketDiagnostic(
+                    "融合列表加密 socket 已连上 (cmdId=$fusionSocketCmdId, carPort=$fusionSocketLocalPort -> phonePort=$fusionSocketPort)",
+                ),
+            )
             return@session
         }
         val hs = hisight ?: return@session
@@ -1185,10 +1220,18 @@ class ReceiverSession internal constructor(
         return ep
     }
 
-    private fun connect(channel: SessionChannel, host: String, port: Int, out: Out): Endpoint {
+    private fun connect(
+        channel: SessionChannel,
+        host: String,
+        port: Int,
+        out: Out,
+        localHost: String? = null,
+        localPortMin: Int = 0,
+        localPortMax: Int = 0,
+    ): Endpoint {
         val ep = newEndpoint(channel, Kind.TCP)
         ep.remoteHost = host
-        out.add(SessionAction.Connect(ep.id, channel, host, port))
+        out.add(SessionAction.Connect(ep.id, channel, host, port, localHost, localPortMin, localPortMax))
         return ep
     }
 
@@ -1217,20 +1260,27 @@ class ReceiverSession internal constructor(
 
     private fun onFusionSocketPort(cmdId: String, port: Int?, out: Out) {
         if (config.desktop?.mode != DesktopMode.FUSION) return
-        if (port == null) {
-            out.add(SessionEvent.FusionSocketDiagnostic("type=17 cmdId=$cmdId 未解析到有效端口，跳过建连"))
+        if (cmdId != "5") {
+            out.add(SessionEvent.FusionSocketDiagnostic("忽略非 cmdId=5 端口通告 (cmdId=$cmdId, port=$port)"))
             return
         }
-        if (!config.isDataTypePlugged(DmsdpSession.TYPE_APPS_LIST)) {
-            out.add(SessionEvent.FusionSocketDiagnostic("规范页 528 插头已拔出，阻断融合列表 socket 建连 (cmdId=$cmdId, port=$port)"))
+        if (port == null) {
+            out.add(SessionEvent.FusionSocketDiagnostic("type=17 cmdId=5 未解析到顶层有效端口，跳过建连"))
+            return
+        }
+        val plugged = config.isDataTypePlugged(DmsdpSession.TYPE_APPS_LIST) &&
+            config.isDataTypePlugged(DmsdpSession.TYPE_MANAGEMENT)
+        if (!plugged) {
+            out.add(SessionEvent.FusionSocketDiagnostic("规范页 528/17 插头已拔出，阻断融合 cmdId=5 列表 socket 建连 (port=$port)"))
             return
         }
         val phoneHost = dmsdpConn?.remoteHost ?: control?.remoteHost
+        val carHost = config.localIp
         val key = fusionSessionKey
         if (phoneHost.isNullOrBlank() || key == null) {
             out.add(
                 SessionEvent.FusionSocketDiagnostic(
-                    "融合列表 socket 缺少手机 IP 或 sessionKey(host=${phoneHost ?: "空"}, key=${key != null})，暂无法建连",
+                    "融合列表 socket(cmdId=5) 缺少手机 IP 或 sessionKey(host=${phoneHost ?: "空"}, key=${key != null})，暂无法建连",
                 ),
             )
             return
@@ -1238,11 +1288,21 @@ class ReceiverSession internal constructor(
         closeFusionSocket(out, reason = null)
         fusionSocketCmdId = cmdId
         fusionSocketPort = port
+        fusionSocketLocalPort = 0
         fusionProbe = FusionAppSocketProbe(key)
-        fusionSocket = connect(SessionChannel.FUSION_APP_SOCKET, phoneHost, port, out)
+        fusionSocket = connect(
+            channel = SessionChannel.FUSION_APP_SOCKET,
+            host = phoneHost,
+            port = port,
+            out = out,
+            localHost = carHost,
+            localPortMin = FUSION_SOCKET_LOCAL_PORT_MIN,
+            localPortMax = FUSION_SOCKET_LOCAL_PORT_MAX,
+        )
         out.add(
             SessionEvent.FusionSocketDiagnostic(
-                "融合列表加密 socket 主动建连 $phoneHost:$port (cmdId=$cmdId，方向推断=车机连手机，密钥=sessionKey前16字节)",
+                "融合列表加密 socket(cmdId=5) 准备在 $carHost:$FUSION_SOCKET_LOCAL_PORT_MIN..$FUSION_SOCKET_LOCAL_PORT_MAX " +
+                    "绑定源端口并回传 cmdId=5，再连手机 $phoneHost:$port（密钥=sessionKey前16字节，AES-GCM优先）",
             ),
         )
     }
@@ -1317,6 +1377,10 @@ class ReceiverSession internal constructor(
 
         /** 单次静默期最多自动重试次数（避免静态画面无限重试；收到任意视频包立即归零）。 */
         const val MAX_SILENT_RECOVERIES = 3
+
+        /** 融合 cmdId=5 客户端随机绑定车机源端口区间（对齐华为 SDK SocketDataChannel 30000..59999）。 */
+        const val FUSION_SOCKET_LOCAL_PORT_MIN = 30_000
+        const val FUSION_SOCKET_LOCAL_PORT_MAX = 59_999
 
         fun describe(e: Throwable): String = e.javaClass.simpleName + (e.message?.let { "：$it" } ?: "")
     }

@@ -78,9 +78,25 @@ sealed class SessionAction : SessionOutput {
         override fun toString() = "Listen($id, ${channel.name}, $host:$port, 接受为 $acceptId)"
     }
 
-    /** 主动连接 [host]:[port] 作为连接 [id]：连上调 [SessionLogic.onConnected]，连不上调 [SessionLogic.onIoError]。 */
-    class Connect(override val id: Int, val channel: SessionChannel, val host: String, val port: Int) : SessionAction() {
-        override fun toString() = "Connect($id, ${channel.name}, $host:$port)"
+    /**
+     * 主动连接 [host]:[port] 作为连接 [id]：连上调 [SessionLogic.onConnected]，连不上调 [SessionLogic.onIoError]。
+     * 当 [localHost] 非空且 [localPortMin]..[localPortMax] 合法时，执行器须先绑定本机源端口并回调
+     * [SessionLogic.onLocalPortBound]（如融合 cmdId=5 须先发回源端口），写完后再向对端发起 connect。
+     */
+    class Connect(
+        override val id: Int,
+        val channel: SessionChannel,
+        val host: String,
+        val port: Int,
+        val localHost: String? = null,
+        val localPortMin: Int = 0,
+        val localPortMax: Int = 0,
+    ) : SessionAction() {
+        override fun toString() = if (localHost != null && localPortMin > 0) {
+            "Connect($id, ${channel.name}, $localHost:[$localPortMin..$localPortMax] → $host:$port)"
+        } else {
+            "Connect($id, ${channel.name}, $host:$port)"
+        }
     }
 
     /** 把 [bytes] 原样写到连接 [id]（已是完整的线上字节，不要修改数组）。写失败调 [SessionLogic.onIoError]。 */

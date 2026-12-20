@@ -59,6 +59,9 @@ class WirelessRunnerBridge(
     override fun onAccepted(id: Int, remoteHost: String, nowMillis: Long) =
         route(session.onAccepted(id, remoteHost, nowMillis))
 
+    override fun onLocalPortBound(id: Int, localPort: Int, nowMillis: Long) =
+        route(session.onLocalPortBound(id, localPort, nowMillis))
+
     override fun onConnected(id: Int, nowMillis: Long) = route(session.onConnected(id, nowMillis))
 
     override fun onData(id: Int, data: ByteArray, offset: Int, length: Int, nowMillis: Long) =

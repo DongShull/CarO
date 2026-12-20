@@ -302,6 +302,14 @@ class WirelessReceiverSession internal constructor(
         }
     }
 
+    /** WiFi 阶段主动建连绑好本机源端口时透传给内嵌有线编排器（例如融合 cmdId=5 先回源端口）。 */
+    fun onLocalPortBound(id: Int, localPort: Int, nowMillis: Long): List<WirelessOutput> = session(nowMillis) { out ->
+        val ep = endpoints[id]
+        if (ep == null) {
+            routeWired(nowMillis, out) { it.onLocalPortBound(id, localPort, nowMillis) }
+        }
+    }
+
     /** 主动发起的连接已连上：车机主动回连时的蓝牙控制通道、认证子通道，以及 WiFi 阶段的投屏连接（TCP）。 */
     fun onConnected(id: Int, nowMillis: Long): List<WirelessOutput> = session(nowMillis) { out ->
         val ep = endpoints[id]

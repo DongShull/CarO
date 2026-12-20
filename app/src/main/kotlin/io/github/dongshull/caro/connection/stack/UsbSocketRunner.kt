@@ -683,7 +683,18 @@ class UsbSocketRunner(
             execute(session.onIoError(action.id, "连接目标地址不合法：${action.host}", now()))
             return
         }
-        val connection = stack.connectTcp(address, action.port, now())
+        val preferredLocalPort = if (action.localPortMin in 1..65535 && action.localPortMax >= action.localPortMin) {
+            val port = stack.allocatePortInRange(action.localPortMin, action.localPortMax)
+            if (port == null) {
+                execute(session.onIoError(action.id, "分配本机源端口失败：${action.localPortMin}..${action.localPortMax}", now()))
+                return
+            }
+            execute(session.onLocalPortBound(action.id, port, now()))
+            port
+        } else {
+            null
+        }
+        val connection = stack.connectTcp(address, action.port, now(), preferredLocalPort = preferredLocalPort)
         if (connection == null) {
             execute(session.onIoError(action.id, "连接 ${action.host}:${action.port} 失败：连接数已满", now()))
             return

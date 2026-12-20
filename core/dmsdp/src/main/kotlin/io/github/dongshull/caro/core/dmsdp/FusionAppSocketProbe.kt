@@ -10,16 +10,15 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * 融合桌面应用列表加密 TCP socket 探针解析器（纯协议/解密观测，不持有 socket/线程）。
+ * 融合桌面应用列表加密 TCP socket 探针解析器（`type=17 cmdId="5"` 通道，纯协议/解密观测，不持有 socket/线程）。
  *
- * 华为 SDK 查证格式：
- * - 帧头：`4B type + 4B len + 12B IV` + AES 密文；
- * - 密钥：`sessionKey` 前 16 字节；
- * - 由于端序（BE/LE）、`len` 是否含 12B IV 以及 AES 模式尚未实车坐实，本探针：
- *   1. 每批原始 TCP 字节必以 Base64 留痕（不丢任何二进制字节）；
- *   2. 对解析出的每帧按可配置候选模式依次试解并记录每种模式的结果（成功/失败原因）；
- *   3. 解出疑似文本/JSON 明文时全文留痕并做客观顶层结构观测，不编造未公开字段；
- *   4. 任何异常只记入报告，绝不向外抛异常影响投屏主流程。
+ * 华为 SDK 精确字节查证（`SocketDataChannel` + `MsgCryptTool.decrypt`，2026-12-20）：
+ * - 建连顺序：手机开服发 `{"cmdId":"5","port":手机端口}` → 车机绑源端口 30000–59999 回 `{"cmdId":"5","port":车机源端口}` → 连 `phoneIp:port`；
+ * - 帧格式：`4B dataType + 4B len(≤10MB) + 12B IV + AES/GCM/NoPadding(128b tag)` 密文，密钥为认证 `sessionKey` 前 16 字节；
+ * - 本探针默认以 `AES/GCM/NoPadding` 首选试解（保留 CTR/CBC 对照），并保证：
+ *   1. 每批原始 TCP 字节必以 Base64 分片全文留痕；
+ *   2. 明文全文分片记日志并做客观顶层结构观测，绝不猜未证实字段；
+ *   3. 任何异常只记入报告，绝不向外抛异常影响投屏主流程。
  */
 class FusionAppSocketProbe(
     sessionKeyPrefix16: ByteArray,

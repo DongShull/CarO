@@ -84,12 +84,26 @@ internal class FusionManagementChannel(
             }
 
             "3", "4" -> {
-                val port = extractPort(parsed.json)
                 config.traceHiCar(
-                    "融合 type=17 RECV cmdId=$cmdId port=${port ?: "未解析"} " +
-                        "keys=${parsed.json?.keys ?: emptySet<String>()} raw=$rawText",
+                    "融合 type=17 RECV cmdId=$cmdId（HiLog/HiEvent 日志通道，与融合 528 无关，仅记录不建连）raw=$rawText",
+                )
+                out.event(DmsdpEvent.FusionManagementMessage(cmdId, rawText, rawBase64))
+            }
+
+            "5" -> {
+                val port = extractTopLevelPort(parsed.json)
+                config.traceHiCar(
+                    "融合 type=17 RECV cmdId=5 列表 socket 手机端口通告 port=${port ?: "未解析"} " +
+                        "keys=${parsed.json?.keys ?: emptySet<String>()} raw=$rawText base64=$rawBase64",
                 )
                 out.event(DmsdpEvent.FusionSocketPortAnnounced(cmdId, port, rawText, rawBase64))
+            }
+
+            "9" -> {
+                config.traceHiCar(
+                    "融合 type=17 RECV cmdId=9（手机声明支持文件共享，与融合 528 无关）raw=$rawText",
+                )
+                out.event(DmsdpEvent.FusionManagementMessage(cmdId, rawText, rawBase64))
             }
 
             else -> {
@@ -188,7 +202,6 @@ internal class FusionManagementChannel(
         private const val HARDWARE_VERSION = "4.0"
         private const val FINGERPRINT_VERSION = "1.0"
         private const val NETWORK_INFO_VERSION = "4.0"
-        private val PORT_KEYS = listOf("port", "serverPort", "socketPort", "dataPort", "controlPort", "Port")
 
         private fun sha256Hex(text: String): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray())
@@ -224,18 +237,10 @@ internal class FusionManagementChannel(
             return ParsedCommand(cmd, obj)
         }
 
-        internal fun extractPort(json: JsonObject?): Int? {
+        /** SDK `SocketDataChannel.decodePort` 精确规则：cmdId=="5" 时端口在顶层 `port` 键（无 info 包装）。 */
+        internal fun extractTopLevelPort(json: JsonObject?): Int? {
             if (json == null) return null
-            for (key in PORT_KEYS) {
-                parseValidPort(json[key])?.let { return it }
-            }
-            val nested = json["info"] as? JsonObject ?: json["data"] as? JsonObject
-            if (nested != null) {
-                for (key in PORT_KEYS) {
-                    parseValidPort(nested[key])?.let { return it }
-                }
-            }
-            return null
+            return parseValidPort(json["port"])
         }
 
         private fun parseValidPort(element: JsonElement?): Int? {

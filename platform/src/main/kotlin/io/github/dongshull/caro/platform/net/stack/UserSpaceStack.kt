@@ -143,15 +143,29 @@ class UserSpaceStack(
      *
      * 返回新连接；连不上（连接数满）时返回 null。连接是异步建立的，用 [stateOf] 查状态。
      */
-    fun connectTcp(address: Int, port: Int, nowMillis: Long): TcpConnection? {
+    fun connectTcp(address: Int, port: Int, nowMillis: Long, preferredLocalPort: Int? = null): TcpConnection? {
         if (connections.size >= options.maxConnections) return null
-        val localPort = allocateEphemeralPort()
+        val localPort = preferredLocalPort ?: allocateEphemeralPort()
         val tuple = TcpTuple(carAddressInt, localPort, address, port)
         val connection = TcpConnection(tuple, random.nextInt(), connectionOptions())
         connection.listen()
         connection.connect(nowMillis)
         connections[tuple] = connection
         return connection
+    }
+
+    /** 在指定区间内随机分配一个未被占用的本机端口（供融合 cmdId=5 在发 SYN 之前先向手机回传源端口）。 */
+    fun allocatePortInRange(minPort: Int, maxPort: Int): Int? {
+        if (minPort !in 1..65535 || maxPort < minPort) return null
+        val span = maxPort - minPort + 1
+        repeat(1000) {
+            val port = minPort + random.nextInt(span)
+            val used = connections.keys.any { it.localPort == port } ||
+                listeners.containsKey(port) ||
+                udpBindings.containsKey(port)
+            if (!used) return port
+        }
+        return null
     }
 
     /**

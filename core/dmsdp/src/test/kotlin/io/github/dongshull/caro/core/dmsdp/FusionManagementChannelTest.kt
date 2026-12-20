@@ -114,6 +114,30 @@ class FusionManagementChannelTest {
         val info = assertIs<JsonObject>(netObj["info"])
         assertEquals(Synthetic.LOCAL_IP, (info["carIp"] as JsonPrimitive).content)
         assertEquals(Synthetic.PHONE_IP, (info["phoneIp"] as JsonPrimitive).content)
+
+        // cmdId=5 是 528 列表 socket，顶层 port 必须解析为 FusionSocketPortAnnounced
+        val out5 = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 17, """{"cmdId":"5","port":45125}""".encodeToByteArray()),
+        )
+        val announced5 = out5.filterIsInstance<DmsdpEvent.FusionSocketPortAnnounced>().single()
+        assertEquals("5", announced5.cmdId)
+        assertEquals(45125, announced5.port)
+
+        // cmdId=3/4 是 HiLog/HiEvent 日志通道，cmdId=9 是文件共享确认：均只记日志，不触发列表 socket 端口通告
+        val out3 = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 17, """{"cmdId":"3","version":"2.0","info":{"port":45123}}""".encodeToByteArray()),
+        )
+        assertTrue(out3.filterIsInstance<DmsdpEvent.FusionSocketPortAnnounced>().isEmpty())
+        assertEquals("3", out3.filterIsInstance<DmsdpEvent.FusionManagementMessage>().single().cmdId)
+
+        val out9 = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 17, """{"cmdId":"9"}""".encodeToByteArray()),
+        )
+        assertTrue(out9.filterIsInstance<DmsdpEvent.FusionSocketPortAnnounced>().isEmpty())
+        assertEquals("9", out9.filterIsInstance<DmsdpEvent.FusionManagementMessage>().single().cmdId)
     }
 
     @Test
