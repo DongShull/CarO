@@ -7,14 +7,25 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /** 每次连接独立持有。协议线程协商，调度线程在投屏开始后才提交最后一次握手的选择。 */
 class DesktopSession(
-    private val mirror: Boolean,
+    val mode: DesktopMode,
     private val read: (String) -> Int?,
     private val write: (String, Int) -> Unit,
+    val enableIntegration: Boolean = false,
 ) {
+    constructor(
+        mirror: Boolean,
+        read: (String) -> Int?,
+        write: (String, Int) -> Unit,
+    ) : this(if (mirror) DesktopMode.MIRROR else DesktopMode.CLASSIC, read, write, enableIntegration = false)
+
     @Volatile private var mac: String? = null
     @Volatile private var pending: Int? = null
+    @Volatile var integrationDeclared: Boolean = false
+        private set
 
-    val mirrorActive: Boolean get() = pending == 3
+    val mirrorActive: Boolean get() = pending == DesktopMode.MIRROR.desktopId
+    val fusionActive: Boolean get() = pending == DesktopMode.FUSION.desktopId
+    val activeDesktop: Int? get() = pending
     @Volatile var resolution: MirrorSize? = null
         private set
 
@@ -36,24 +47,31 @@ class DesktopSession(
         val params = phone.data["deviceParams"] as? JsonObject
         trace("桌面 raw deviceParams=${params?.let { JsonObject(it - "deviceId") }}")
         val address = mac
-        val remembered = if (mirror && address != null) read(address) else null
-        trace("桌面记忆 read mac=$address mirror=$mirror current=$remembered")
+        val remembered = if (mode != DesktopMode.CLASSIC && address != null) read(address) else null
+        trace("桌面记忆 read mac=$address mode=${mode.key}(${mode.label}) remembered=$remembered enableIntegration=$enableIntegration")
         val list = DesktopNegotiation.parse(params)
-        val decision = DesktopNegotiation.decide(mirror, list, remembered)
+        val decision = DesktopNegotiation.decide(mode, list, remembered)
         pending = decision.current
         resolution = MirrorSize.read(phone.data, "deviceWidth", "deviceHeight")
             ?: MirrorSize.read(params, "deviceWidth", "deviceHeight")
         if (mirrorActive) trace("546 握手手机分辨率=$resolution")
         decision.appendTo(info)
-        trace("桌面 translated phoneList=$list 交集=${decision.intersection} current=$pending " +
-            "声明=${pending != null} 原因=${decision.reason}")
+        val appendIntegration = mode == DesktopMode.FUSION &&
+            enableIntegration &&
+            decision.current == DesktopMode.FUSION.desktopId
+        integrationDeclared = appendIntegration
+        if (appendIntegration) info["ENABLE_INTEGRATION"] = "true"
+        trace(
+            "桌面 translated mode=${mode.key} phoneList=$list 交集=${decision.intersection} " +
+                "current=$pending 声明=${pending != null} enableIntegration=$appendIntegration 原因=${decision.reason}",
+        )
         trace("桌面 send oper_type=1 待封装 data=" + JsonObject(info.mapValues { JsonPrimitive(it.value) }))
     }
 
     fun onVideoStarted(trace: (String) -> Unit) {
         val address = mac
         val current = pending
-        trace("桌面 ack=投屏开始（无独立桌面确认）")
+        trace("桌面 ack=投屏开始（无独立桌面确认，mode=${mode.key} current=$current integration=$integrationDeclared）")
         if (address != null && current != null) {
             write(address, current)
             trace("桌面记忆 write mac=$address current=$current")

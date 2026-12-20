@@ -5,6 +5,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DesktopSessionTest {
@@ -14,7 +16,12 @@ class DesktopSessionTest {
     )
 
     @Test fun classicPreservesOrderedEntriesOnBothLinks() {
-        val desktop = DesktopSession(false, { error("经典档不读记忆") }, { _, _ -> error("经典档不写记忆") })
+        val desktop = DesktopSession(
+            DesktopMode.CLASSIC,
+            { error("经典档不读记忆") },
+            { _, _ -> error("经典档不写记忆") },
+            enableIntegration = true,
+        )
         desktop.onPhoneAddress("02:66:77:88:99:AA")
         val base = WirelessSynthetic.config()
         val wired = ReceiverConfig(
@@ -28,20 +35,68 @@ class DesktopSessionTest {
         )
         assertEquals(wired.authDeviceInfo().toList(), wired.authDeviceInfo(phone).toList())
         assertEquals(wireless.authDeviceInfo().toList(), wireless.authDeviceInfo(phone).toList())
+        assertFalse(desktop.mirrorActive)
+        assertFalse(desktop.fusionActive)
+        assertFalse(desktop.integrationDeclared)
         desktop.onVideoStarted {}
     }
 
-    @Test fun persistOnlyAfterProjectionAndDoNotLogIdentity() {
+    @Test fun mirrorOverridesRememberedFusionAndNeverAppendsEnableIntegration() {
         val writes = mutableMapOf<String, Int>()
         val logs = mutableListOf<String>()
-        val desktop = DesktopSession(true, { if (it == "02:66:77:88:99:AA") 2 else null }, { mac, id -> writes[mac] = id })
+        val desktop = DesktopSession(
+            DesktopMode.MIRROR,
+            { if (it == "02:66:77:88:99:AA") 2 else null },
+            { mac, id -> writes[mac] = id },
+            enableIntegration = true,
+        )
         desktop.onPhoneAddress("02:66:77:88:99:aa")
         val info = linkedMapOf<String, String>()
         desktop.declare(phone, info) { logs.add(it) }
-        assertEquals("""{"currentDesktop":2,"allDesktop":[2,3]}""", info["DESKTOP_INFO_KEY"])
+        assertEquals("""{"currentDesktop":3,"allDesktop":[2,3]}""", info["DESKTOP_INFO_KEY"])
+        assertNull(info["ENABLE_INTEGRATION"])
+        assertTrue(desktop.mirrorActive)
+        assertFalse(desktop.fusionActive)
+        assertFalse(desktop.integrationDeclared)
         assertTrue(writes.isEmpty())
         desktop.onVideoStarted { logs.add(it) }
-        assertEquals(2, writes["02:66:77:88:99:AA"])
+        assertEquals(3, writes["02:66:77:88:99:AA"])
         assertTrue(logs.none { "private-id" in it })
+    }
+
+    @Test fun fusionDeclaresCurrent2OverridesRememberedMirrorAndTogglesEnableIntegration() {
+        val writes = mutableMapOf<String, Int>()
+        val logsOff = mutableListOf<String>()
+        val fusionOff = DesktopSession(
+            DesktopMode.FUSION,
+            { if (it == "02:66:77:88:99:AA") 3 else null },
+            { mac, id -> writes[mac] = id },
+            enableIntegration = false,
+        )
+        fusionOff.onPhoneAddress("02:66:77:88:99:aa")
+        val infoOff = linkedMapOf<String, String>()
+        fusionOff.declare(phone, infoOff) { logsOff.add(it) }
+        assertEquals("""{"currentDesktop":2,"allDesktop":[2,3]}""", infoOff["DESKTOP_INFO_KEY"])
+        assertNull(infoOff["ENABLE_INTEGRATION"])
+        assertTrue(fusionOff.fusionActive)
+        assertFalse(fusionOff.mirrorActive)
+        assertFalse(fusionOff.integrationDeclared)
+        assertTrue(writes.isEmpty())
+        fusionOff.onVideoStarted { logsOff.add(it) }
+        assertEquals(2, writes["02:66:77:88:99:AA"])
+        assertTrue(logsOff.none { "private-id" in it })
+
+        val fusionOn = DesktopSession(
+            DesktopMode.FUSION,
+            { null },
+            { _, _ -> },
+            enableIntegration = true,
+        )
+        val infoOn = linkedMapOf<String, String>()
+        fusionOn.declare(phone, infoOn) {}
+        assertEquals("""{"currentDesktop":2,"allDesktop":[2,3]}""", infoOn["DESKTOP_INFO_KEY"])
+        assertEquals("true", infoOn["ENABLE_INTEGRATION"])
+        assertTrue(fusionOn.fusionActive)
+        assertTrue(fusionOn.integrationDeclared)
     }
 }
