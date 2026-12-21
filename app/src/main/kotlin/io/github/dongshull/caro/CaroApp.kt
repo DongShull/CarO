@@ -186,33 +186,13 @@ class CaroApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val onCreateStart = SystemClock.elapsedRealtime()
         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.init(this)
         io.github.dongshull.caro.settings.BrandProfileStore.init(this)
         if (BuildConfig.DEBUG) TestIsolation.start(this)
         migrateLegacyOpenHcPrefsIfNeeded()
-        val migration = getSharedPreferences("caro_migration", MODE_PRIVATE)
-        if (!migration.getBoolean("removed_multi_device", false)) {
-            val removed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                deleteSharedPreferences("caro_multi_device")
-            } else {
-                getSharedPreferences("caro_multi_device", MODE_PRIVATE).edit().clear().commit()
-            }
-            if (removed) migration.edit().putBoolean("removed_multi_device", true).apply()
-        }
         // 一启动就开始记自己的日志（「设置 → 诊断 → 导出诊断日志」用），越早越能把启动过程记全。
         LogRecorder.start(this)
-        io.github.dongshull.caro.audio.VolumeChangeLogger.start(this)
-        io.github.dongshull.caro.byd.BydBroadcastProbe.register(this, io.github.dongshull.caro.byd.BydDeviceProbe.NAV)
-        io.github.dongshull.caro.byd.BydBroadcastProbe.register(this, "byd.intent.action.MEDIA_BUTTON")
-        io.github.dongshull.caro.byd.BydBroadcastProbe.register(this, "byd.intent.action.MEDIA_MODE")
-        Thread({ io.github.dongshull.caro.byd.BydDeviceProbe.bluetooth(this) }, "CarO-BT-Provider").start()
-        io.github.dongshull.caro.byd.BydBootRepairController.checkAccess(this, false)
-        Thread({
-            MediaKeys.probeLongPress()
-            io.github.dongshull.caro.byd.BydDeviceProbe.navigation(this)
-            io.github.dongshull.caro.byd.BydDeviceProbe.listeners(this)
-        }, "CarO-Byd-Probe").start()
-        RootLogoStatus.check()
         Log.i(
             TAG,
             "应用冷启动：CarO ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}），" +
@@ -239,31 +219,76 @@ class CaroApp : Application() {
             }
             ContextCompat.registerReceiver(this, radioStateReceiver, radioFilter, ContextCompat.RECEIVER_EXPORTED)
         }
-        // 启动恢复检查、身份参数缓存预读与曲线预计算全部挪到后台守护线程，不阻塞主线程冷启动首帧。
+        val onCreateMs = (SystemClock.elapsedRealtime() - onCreateStart).coerceAtLeast(0L)
+        Log.i(TAG, "启动分级预热 onCreate 同步项完成：耗时=${onCreateMs}ms")
+
+        // L1 预热（连接必需，立即可用，不睡眠）：身份配置、蓝牙 MAC 探测（仅在车机自带热点模式才并跑热点探测）、加密曲线预热。
         Thread({
+            val l1Start = SystemClock.elapsedRealtime()
             try {
+                ensureStartupPreProbe("启动L1")
+                val identity = IdentityLoader.load(this)
+                val identityLoaded = identity is IdentityLoader.Result.Loaded
+                io.github.dongshull.caro.core.auth.KotlinAccessoryAuthenticator.warmUp()
+                val l1Ms = (SystemClock.elapsedRealtime() - l1Start).coerceAtLeast(0L)
+                Log.i(TAG, "启动分级预热 L1 完成：耗时=${l1Ms}ms（身份=${if (identityLoaded) "已加载" else "缺失"}，车机热点预探=${wirelessPrefs.carHotspot}）")
+                startDeferredL2WarmUp(identityLoaded)
+            } catch (t: Throwable) {
+                Log.w(TAG, "启动 L1 预热异常：${t.javaClass.simpleName}：${t.message}")
+            }
+        }, "CarO-WarmUp-L1").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY
+        }.start()
+    }
+
+    /** L2 非关键预热：不与冷启动首连争抢 CPU/ADB，在低优先级后台线程异步完成。 */
+    private fun startDeferredL2WarmUp(identityLoaded: Boolean) {
+        Thread({
+            val l2Start = SystemClock.elapsedRealtime()
+            try {
+                val migration = getSharedPreferences("caro_migration", MODE_PRIVATE)
+                if (!migration.getBoolean("removed_multi_device", false)) {
+                    val removed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        deleteSharedPreferences("caro_multi_device")
+                    } else {
+                        getSharedPreferences("caro_multi_device", MODE_PRIVATE).edit().clear().commit()
+                    }
+                    if (removed) migration.edit().putBoolean("removed_multi_device", true).apply()
+                }
+                io.github.dongshull.caro.audio.VolumeChangeLogger.start(this)
+                io.github.dongshull.caro.byd.BydBroadcastProbe.register(this, io.github.dongshull.caro.byd.BydDeviceProbe.NAV)
+                io.github.dongshull.caro.byd.BydBroadcastProbe.register(this, "byd.intent.action.MEDIA_BUTTON")
+                io.github.dongshull.caro.byd.BydBroadcastProbe.register(this, "byd.intent.action.MEDIA_MODE")
                 // 「补全手机蓝牙配对」上次没改回去的车机蓝牙名称（进程中途没了）：现在改回去，蓝牙关着就等它打开。
                 LePairingNames.restoreIfNeeded(this, "应用启动")
                 recoverAdbSwitchesIfNeeded("应用启动")
-                val identity = IdentityLoader.load(this)
                 val reg = projectionRegistry
-                io.github.dongshull.caro.core.auth.KotlinAccessoryAuthenticator.warmUp()
-                logStartupSnapshot(identity is IdentityLoader.Result.Loaded, reg)
-                // 若无界面后台冷启动（例如开机静默或蓝牙广播拉起），延迟兜底触发预探测；有界面时由 MainActivity 首帧后立即触发。
-                Thread.sleep(BACKGROUND_PREPROBE_FALLBACK_DELAY_MS)
-                ensureStartupPreProbe("后台启动兜底")
+                logStartupSnapshot(identityLoaded, reg)
+                io.github.dongshull.caro.byd.BydBootRepairController.checkAccess(this, false)
+                RootLogoStatus.check()
+                MediaKeys.probeLongPress()
+                io.github.dongshull.caro.byd.BydDeviceProbe.bluetooth(this)
+                io.github.dongshull.caro.byd.BydDeviceProbe.navigation(this)
+                io.github.dongshull.caro.byd.BydDeviceProbe.listeners(this)
+                val l2Ms = (SystemClock.elapsedRealtime() - l2Start).coerceAtLeast(0L)
+                Log.i(TAG, "启动分级预热 L2 完成：耗时=${l2Ms}ms")
             } catch (t: Throwable) {
-                Log.w(TAG, "启动预热或状态恢复异常：${t.javaClass.simpleName}：${t.message}")
+                Log.w(TAG, "启动 L2 预热异常：${t.javaClass.simpleName}：${t.message}")
             }
-        }, "CarO-StartupWarmUp").apply { isDaemon = true }.start()
+        }, "CarO-WarmUp-L2").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY + 1
+        }.start()
     }
 
-    /** 首帧后（或后台兜底）幂等触发异步并行预探测（蓝牙 MAC 七路 + 设备热点七路），绝不阻塞首帧与启动动画。 */
+    /** 幂等触发异步并行预探测（蓝牙 MAC 必跑；宿主机热点七路仅在使用车机自带热点时跑，避免直连模式白耗 1.3s）。 */
     internal fun ensureStartupPreProbe(trigger: String = "首帧就绪") {
+        val needHotspotProbe = wirelessPrefs.carHotspot
         startupPreProbe.ensureStarted(
             trigger = trigger,
             probeBluetooth = { runBluetoothPreProbe(refresh = false, reason = trigger) },
-            probeHotspot = { runHotspotPreProbe() },
+            probeHotspot = if (needHotspotProbe) ({ runHotspotPreProbe() }) else null,
         )
     }
 
@@ -274,6 +299,27 @@ class CaroApp : Application() {
             probeBluetooth = null,
             probeHotspot = { runHotspotPreProbe() },
         )
+    }
+
+    /** 仅等待蓝牙 MAC 预探测完成（不被热点七路 ADB 探测阻塞；蓝牙已有可信缓存时立即返回 0ms）。 */
+    internal fun awaitBluetoothPreProbe(maxWaitMillis: Long = StartupPreProbeCoordinator.DEFAULT_TOTAL_TIMEOUT_MS) {
+        if (HostBluetoothAddress.snapshot().address != null) return
+        if (startupPreProbe.isBluetoothInFlight) {
+            val t0 = SystemClock.elapsedRealtime()
+            val finished = startupPreProbe.awaitBluetoothInFlight(maxWaitMillis)
+            val waited = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(0L)
+            DiagnosticDecisionLog.decision("接入等待蓝牙MAC预探测完成：finished=$finished，等待 ${waited}ms")
+        }
+    }
+
+    /** 仅在使用车机自带热点时等待在途热点预探测完成。 */
+    internal fun awaitHotspotPreProbe(maxWaitMillis: Long = StartupPreProbeCoordinator.DEFAULT_TOTAL_TIMEOUT_MS) {
+        if (startupPreProbe.isHotspotInFlight) {
+            val t0 = SystemClock.elapsedRealtime()
+            val finished = startupPreProbe.awaitHotspotInFlight(maxWaitMillis)
+            val waited = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(0L)
+            DiagnosticDecisionLog.decision("接入等待热点预探测完成：finished=$finished，等待 ${waited}ms")
+        }
     }
 
     /** 手机接入或读取 MAC/热点前等待在途预探测完成（最多 2 秒），避免拿旧空值决策。 */
@@ -450,7 +496,6 @@ class CaroApp : Application() {
         const val TAG = "CarO-App"
         const val BYD_HANGUP_ACTION = "com.byd.btcall.action.CLOSE_BLUETOOTHSETTING"
         const val WIFI_AP_STATE_CHANGED_ACTION = "android.net.wifi.WIFI_AP_STATE_CHANGED"
-        const val BACKGROUND_PREPROBE_FALLBACK_DELAY_MS = 1_200L
         /** 仅放行挂断/复用通话键码，避免导出广播被外部应用伪造注入任意媒体/语音键。 */
         val BYD_BROADCAST_ALLOWED_KEYS = setOf(
             MediaKeyForwarder.KEYCODE_BYD_HANG_UP,

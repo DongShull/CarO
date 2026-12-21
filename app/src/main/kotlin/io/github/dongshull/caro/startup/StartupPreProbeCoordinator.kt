@@ -28,13 +28,16 @@ internal class StartupPreProbeCoordinator(
 
     private val initialStarted = AtomicBoolean(false)
     private val inFlightLatch = AtomicReference<CountDownLatch?>(null)
+    private val btInFlightLatch = AtomicReference<CountDownLatch?>(null)
+    private val hotspotInFlightLatch = AtomicReference<CountDownLatch?>(null)
 
-    /** 幂等触发首次启动预探测（首帧绘制后触发，或无界面后台拉起时兜底触发）；已启动过直接忽略。 */
+    /** 幂等触发首次启动预探测（L1 启动/首帧/蓝牙广播触发）；已启动过直接忽略。 */
     fun ensureStarted(
         trigger: String,
-        probeBluetooth: () -> String,
-        probeHotspot: () -> String,
+        probeBluetooth: (() -> String)?,
+        probeHotspot: (() -> String)? = null,
     ): Boolean {
+        if (probeBluetooth == null && probeHotspot == null) return false
         if (!initialStarted.compareAndSet(false, true)) return false
         launchParallel(trigger, probeBluetooth, probeHotspot)
         return true
@@ -50,9 +53,24 @@ internal class StartupPreProbeCoordinator(
         return launchParallel(trigger, probeBluetooth, probeHotspot)
     }
 
-    /** 若当前存在在途预探测，等待其完成（最多 [maxWaitMillis]，默认 2 秒）；无在途探测立即返回 true。 */
-    fun awaitInFlight(maxWaitMillis: Long = totalTimeoutMillis): Boolean {
-        val latch = inFlightLatch.get() ?: return true
+    /** 若当前存在在途预探测，等待其全部完成（最多 [maxWaitMillis]，默认 2 秒）；无在途探测立即返回 true。 */
+    fun awaitInFlight(maxWaitMillis: Long = totalTimeoutMillis): Boolean =
+        awaitLatch(inFlightLatch.get(), maxWaitMillis)
+
+    /** 仅等待蓝牙 MAC 预探测完成（不被慢速热点探测拖住）；无在途蓝牙探测立即返回 true。 */
+    fun awaitBluetoothInFlight(maxWaitMillis: Long = totalTimeoutMillis): Boolean =
+        awaitLatch(btInFlightLatch.get(), maxWaitMillis)
+
+    /** 仅等待宿主机热点预探测完成；无在途热点探测立即返回 true。 */
+    fun awaitHotspotInFlight(maxWaitMillis: Long = totalTimeoutMillis): Boolean =
+        awaitLatch(hotspotInFlightLatch.get(), maxWaitMillis)
+
+    val isInFlight: Boolean get() = inFlightLatch.get() != null
+    val isBluetoothInFlight: Boolean get() = btInFlightLatch.get() != null
+    val isHotspotInFlight: Boolean get() = hotspotInFlightLatch.get() != null
+
+    private fun awaitLatch(latch: CountDownLatch?, maxWaitMillis: Long): Boolean {
+        if (latch == null) return true
         return try {
             latch.await(maxWaitMillis, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
@@ -60,8 +78,6 @@ internal class StartupPreProbeCoordinator(
             false
         }
     }
-
-    val isInFlight: Boolean get() = inFlightLatch.get() != null
 
     private fun launchParallel(
         trigger: String,
@@ -72,6 +88,8 @@ internal class StartupPreProbeCoordinator(
         if (!inFlightLatch.compareAndSet(null, latch)) {
             return false
         }
+        val btLatch = if (probeBluetooth != null) CountDownLatch(1).also { btInFlightLatch.set(it) } else null
+        val hsLatch = if (probeHotspot != null) CountDownLatch(1).also { hotspotInFlightLatch.set(it) } else null
         executor.submit {
             val totalStart = nowMillis()
             val scope = listOfNotNull(
@@ -83,15 +101,25 @@ internal class StartupPreProbeCoordinator(
                 val btFuture = probeBluetooth?.let { task ->
                     executor.submit(Callable {
                         val t0 = nowMillis()
-                        val summary = runCatching { task() }.getOrElse { "异常(${it.javaClass.simpleName})" }
-                        summary to (nowMillis() - t0).coerceAtLeast(0L)
+                        try {
+                            val summary = runCatching { task() }.getOrElse { "异常(${it.javaClass.simpleName})" }
+                            summary to (nowMillis() - t0).coerceAtLeast(0L)
+                        } finally {
+                            btInFlightLatch.compareAndSet(btLatch, null)
+                            btLatch?.countDown()
+                        }
                     })
                 }
                 val hotspotFuture = probeHotspot?.let { task ->
                     executor.submit(Callable {
                         val t0 = nowMillis()
-                        val summary = runCatching { task() }.getOrElse { "异常(${it.javaClass.simpleName})" }
-                        summary to (nowMillis() - t0).coerceAtLeast(0L)
+                        try {
+                            val summary = runCatching { task() }.getOrElse { "异常(${it.javaClass.simpleName})" }
+                            summary to (nowMillis() - t0).coerceAtLeast(0L)
+                        } finally {
+                            hotspotInFlightLatch.compareAndSet(hsLatch, null)
+                            hsLatch?.countDown()
+                        }
                     })
                 }
                 val deadline = totalStart + totalTimeoutMillis
@@ -100,6 +128,8 @@ internal class StartupPreProbeCoordinator(
                     runCatching { f.get(remain, TimeUnit.MILLISECONDS) }
                         .getOrElse {
                             f.cancel(true)
+                            btInFlightLatch.compareAndSet(btLatch, null)
+                            btLatch?.countDown()
                             "超时(>${totalTimeoutMillis}ms)" to (nowMillis() - totalStart).coerceAtLeast(0L)
                         }
                 }
@@ -108,6 +138,8 @@ internal class StartupPreProbeCoordinator(
                     runCatching { f.get(remain, TimeUnit.MILLISECONDS) }
                         .getOrElse {
                             f.cancel(true)
+                            hotspotInFlightLatch.compareAndSet(hsLatch, null)
+                            hsLatch?.countDown()
                             "超时(>${totalTimeoutMillis}ms)" to (nowMillis() - totalStart).coerceAtLeast(0L)
                         }
                 }
@@ -118,6 +150,14 @@ internal class StartupPreProbeCoordinator(
                 ).joinToString("，")
                 log("启动预探测全部完成（来源=$trigger）：$parts，总耗时 ${totalElapsed} ms")
             } finally {
+                if (btLatch != null) {
+                    btInFlightLatch.compareAndSet(btLatch, null)
+                    btLatch.countDown()
+                }
+                if (hsLatch != null) {
+                    hotspotInFlightLatch.compareAndSet(hsLatch, null)
+                    hsLatch.countDown()
+                }
                 inFlightLatch.compareAndSet(latch, null)
                 latch.countDown()
             }

@@ -144,4 +144,25 @@ class StartupPreProbeCoordinatorTest {
         assertTrue("""SSID="<已脱敏>"""" in redacted)
         assertTrue("""密码="<已脱敏>"""" in redacted)
     }
+
+    @Test
+    fun bluetoothAwaitDoesNotWaitForSlowHotspotProbe() {
+        val coordinator = StartupPreProbeCoordinator(totalTimeoutMillis = 2_000L)
+        val hotspotRelease = CountDownLatch(1)
+        coordinator.ensureStarted(
+            trigger = "启动L1",
+            probeBluetooth = { "已验证(8C:11:**:**:**:55)" },
+            probeHotspot = {
+                hotspotRelease.await(1_500L, TimeUnit.MILLISECONDS)
+                "就绪"
+            },
+        )
+        val t0 = System.nanoTime()
+        assertTrue(coordinator.awaitBluetoothInFlight(1_000L))
+        val waitedMs = (System.nanoTime() - t0) / 1_000_000L
+        assertTrue(waitedMs < 400L, "蓝牙 MAC 等待不应被热点探测阻塞，实际等待=${waitedMs}ms")
+        assertTrue(coordinator.isHotspotInFlight)
+        hotspotRelease.countDown()
+        assertTrue(coordinator.awaitHotspotInFlight(1_000L))
+    }
 }

@@ -475,7 +475,7 @@ class ConnectionController(context: Context) {
         } catch (e: IOException) {
             return block(Notice.TrustStoreUnavailable(e.message ?: e.javaClass.simpleName))
         }
-        (app as? io.github.dongshull.caro.CaroApp)?.awaitStartupPreProbe()
+        (app as? io.github.dongshull.caro.CaroApp)?.awaitBluetoothPreProbe()
         val bluetooth = BluetoothAddressPolicy.choose(DeviceInfo.systemBluetoothAddress(app), settings.manualBluetoothAddress)
         DiagnosticDecisionLog.decisionIfChanged(
             "wired_bt_mac",
