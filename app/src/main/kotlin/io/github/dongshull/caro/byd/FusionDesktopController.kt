@@ -256,6 +256,11 @@ internal class FusionDesktopController(
     private val trace: (String) -> Unit = {},
     private val isFusionActive: () -> Boolean = { desktop?.fusionActive == true },
 ) {
+    companion object {
+        // 比亚迪实车 528 下发的「智慧桌面」，通过 529 让手机恢复已暂停的显示服务。
+        const val HICAR_DESKTOP_PACKAGE = "com.huawei.hicar"
+    }
+
     private var closed = false
     private val enabled: Boolean get() = !closed && isFusionActive()
     private var cachedPhone: String? = null
@@ -266,6 +271,7 @@ internal class FusionDesktopController(
     private var launching: String? = null
     private var clickedAt = 0L
     private var foregroundAt: Long? = null
+    private var acknowledgedAt: Long? = null
     val listLoaded: Boolean get() = presentation.value?.let { it.attempt == attempt && it.listLoaded } == true
     val hasApps: Boolean get() = presentation.value?.let { it.attempt == attempt && it.apps.isNotEmpty() } == true
 
@@ -480,6 +486,7 @@ internal class FusionDesktopController(
         launching = pkg
         clickedAt = now()
         foregroundAt = null
+        acknowledgedAt = null
         trace("点击应用 $pkg → 等待 529，投屏隐藏")
         update { it.copy(projectionSource = null, launchNotice = "正在打开…") }
         return launchId
@@ -494,19 +501,24 @@ internal class FusionDesktopController(
         if (written) return
         written = true
         val sentAt = now()
-        trace("529 已发送 $launching → 等待 532 前台和新上屏帧")
+        trace("529 已发送 $launching → 等待 532 前台或同包 529 成功，随后等待新上屏帧")
         fun checkFrame() {
             if (!enabled || id != launchId) return
             val pkg = launching ?: return
             val foreground = foregroundAt
             val frame = renderedNanos()
-            val ready = foreground != null && frame > maxOf(sentAt, foreground)
+            // 实车回后台有 532=true，重新打开 APP 只回同包成功，不一定发 532=false。
+            // 忽略确认前的画面，任何新的后台通知仍立即取消本次启动。
+            val confirmed = foreground ?: acknowledgedAt
+            val ready = confirmed != null && frame > maxOf(sentAt, confirmed)
             val elapsed = now() - sentAt
             if (!ready && elapsed < 3_000_000_000L) {
                 schedule(16, ::checkFrame)
                 return
             }
-            val reason = if (ready) "首帧 点击至上屏=${(frame - clickedAt) / 1_000_000}ms" else "3秒超时 532前台=${foreground != null}"
+            val reason = if (ready) {
+                "首帧 确认=${if (foreground != null) "532" else "529"} 点击至上屏=${(frame - clickedAt) / 1_000_000}ms"
+            } else "3秒超时 532前台=${foreground != null} 同包529=${acknowledgedAt != null} 帧时间=$frame"
             trace("融合页 → 投屏 $pkg $reason")
             launching = null
             update { it.copy(projectionSource = pkg, launchNotice = null) }
@@ -518,7 +530,11 @@ internal class FusionDesktopController(
         if (!enabled) return
         val notice = "529 应答 RespCode=${respCode ?: "-"} app=${appPackage ?: "-"} ${description.orEmpty()}".trim()
         val target = launching ?: presentation.value?.projectionSource
-        if (target != null && target != "HiCar" && (appPackage == null || appPackage == target) &&
+        if (respCode == 100000 && appPackage != null && appPackage == launching && queuedSend == null && acknowledgedAt == null) {
+            acknowledgedAt = now()
+            trace("529 同包成功 $appPackage，等待确认后新帧")
+        }
+        if (target != null && (appPackage == null || appPackage == target) &&
             (respCode == 100001 || respCode == 100002)
         ) {
             returnToGrid(notice)
@@ -552,13 +568,13 @@ internal class FusionDesktopController(
         if (!enabled) return
         val source = presentation.value?.projectionSource
         val origin = when (source) {
-            "HiCar" -> "HiCar 画面（品牌主页路径）"
+            HICAR_DESKTOP_PACKAGE -> "HiCar 画面（品牌主页路径）"
             null -> "融合页"
             else -> "应用 $source（灰箭头路径）"
         }
         trace("ProjectionPaused entryMode=FUSION $origin → 保持 CarO 前台，返回融合页")
         // 开机时手机会主动暂停一次，网格已可见时不打断缓存应用排队。
-        if (source != null || (launching != null && foregroundAt != null)) {
+        if (source != null || (launching != null && (foregroundAt != null || acknowledgedAt != null))) {
             returnToGrid(reason = "手机暂停 $origin")
         }
     }
@@ -566,15 +582,6 @@ internal class FusionDesktopController(
     fun showOverlay(id: Int, reason: String = "返回") {
         if (id != attempt || !enabled) return
         returnToGrid(reason = reason)
-    }
-
-    fun showProjection(id: Int) {
-        if (id != attempt || !enabled) return
-        launchId++
-        queuedSend = null
-        launching = null
-        trace("融合页 → 投屏，点击 HiCar")
-        update { it.copy(projectionSource = "HiCar", launchNotice = null) }
     }
 
     fun notifyWaitingForHandshake(id: Int) {

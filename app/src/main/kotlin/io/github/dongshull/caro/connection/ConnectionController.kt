@@ -140,9 +140,9 @@ class ConnectionController(context: Context) {
         attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showOverlay(id)
     }
 
-    internal fun fusionShowProjection(id: Int) = post {
+    internal fun fusionShowProjection(id: Int) {
         Log.i(TAG, "[$id] [点击] 融合 进入 HiCar 当前投屏=${mutableFusion.value?.projectionSource}")
-        attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showProjection(id)
+        fusionLaunchApp(id, FusionDesktopController.HICAR_DESKTOP_PACKAGE)
     }
 
     internal fun fusionRefreshApps(id: Int) = post {
