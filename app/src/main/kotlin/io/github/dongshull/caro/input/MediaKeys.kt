@@ -432,7 +432,7 @@ object MediaKeys {
                     "src=${source.label} t=${event.eventTime} ready=${forwarder.ready} " +
                     "voiceOn=${forwarder.voiceKeysEnabled} doubleVoice=${forwarder.doublePressVoice} " +
                     "blockCar=${forwarder.blockCarVoiceDuringProjection} voice505=${forwarder.phoneVoiceActive} plug2=$plug2 " +
-                    "-> handled=${result.handled} triggerVoice=${result.deferredVoiceTrigger} 结论=${result.note}",
+                    "-> handled=${result.handled} sent=${result.keys.size} triggerVoice=${result.deferredVoiceTrigger} 结论=${result.note}",
             )
         }
         deliver(result)

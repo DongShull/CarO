@@ -146,7 +146,7 @@ internal fun MediaKeySettingsSection() {
                     }
                     RowDescription(
                         text = if (bindState == CaroWheelKeyService.BindState.BOUND) {
-                            "后台切歌、比亚迪模式键与接挂电话无障碍监听已就绪"
+                            "后台切歌、比亚迪方向盘键与接挂电话无障碍监听已就绪"
                         } else {
                             stringResource(R.string.settings_wheel_service_summary)
                         },

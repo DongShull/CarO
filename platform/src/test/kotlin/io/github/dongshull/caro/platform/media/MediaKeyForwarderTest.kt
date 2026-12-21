@@ -9,14 +9,24 @@ import kotlin.test.assertTrue
 
 /** 媒体键转发：哪些键转、按下抬起怎么配对、自动重复和重复入口、播放控制命令合成。 */
 class MediaKeyForwarderTest {
-    @Test fun modeOnlyConsumedWhenReady() {
+    @Test fun autoVideo360KeyAlwaysPassesThroughAndNeverMapsToPlayPause() {
         val f = ready()
-        assertEquals(listOf("下85"), f.onKey(294, true, 0, 1).sent())
-        assertEquals(listOf("上85"), f.onKey(294, false, 0, 2).sent())
-        // 未投屏(ready=false)时绝不吞掉 BYD 模式键，必须放行给原车系统
+        val down = f.onKey(294, true, 0, 1)
+        val up = f.onKey(294, false, 0, 2)
+        assertFalse(down.handled)
+        assertFalse(up.handled)
+        assertTrue(down.keys.isEmpty())
+        assertTrue(up.keys.isEmpty())
+        assertTrue(down.note.contains("全景放行"))
+        // 289 模式键未实测，同样未映射放行
+        val mode289 = f.onKey(289, true, 0, 3)
+        assertFalse(mode289.handled)
+        assertTrue(mode289.keys.isEmpty())
+        assertTrue(mode289.note.contains("未映射放行"))
+        // 未投屏(ready=false)时同样放行 294 给原车系统
         f.ready = false
-        assertFalse(f.onKey(294, true, 0, 3).handled)
-        assertFalse(f.onKey(294, false, 0, 4).handled)
+        assertFalse(f.onKey(294, true, 0, 4).handled)
+        assertFalse(f.onKey(294, false, 0, 5).handled)
     }
 
     private fun ready() = MediaKeyForwarder().apply { ready = true }
