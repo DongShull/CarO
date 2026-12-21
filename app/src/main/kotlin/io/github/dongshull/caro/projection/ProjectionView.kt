@@ -14,6 +14,7 @@ import android.view.SurfaceView
 import android.view.Window
 import android.widget.FrameLayout
 import io.github.dongshull.caro.core.hisight.HiSightInput
+import io.github.dongshull.caro.input.MirrorTouchSmoother
 import io.github.dongshull.caro.platform.media.DisplayRefreshRate
 import io.github.dongshull.caro.platform.media.TouchMapper
 import io.github.dongshull.caro.platform.media.VideoDecoder
@@ -64,6 +65,7 @@ class ProjectionView @JvmOverloads constructor(
 
     private val surfaceView = SurfaceView(context)
     private val touchMapper = TouchMapper(edgeSlopPx = EDGE_SLOP_DP * resources.displayMetrics.density)
+    private val mirrorTouchSmoother = MirrorTouchSmoother(deliver = { touch -> onInput?.invoke(touch) })
     private var surface: Surface? = null
     private var surfaceListener: SurfaceListener? = null
     private var attachedDecoder: VideoDecoder? = null
@@ -127,11 +129,13 @@ class ProjectionView @JvmOverloads constructor(
      * 下一次按下重新开始。主线程调用。
      */
     fun resetTouches() {
+        mirrorTouchSmoother.reset()
         touchMapper.reset()
     }
 
     /** 失焦、离开窗口：手机上按着的一组按上次的位置抬起，免得手机那边一直按着。 */
     private fun releaseTouches() {
+        mirrorTouchSmoother.reset()
         deliver(touchMapper.cancel())
     }
 
@@ -159,13 +163,30 @@ class ProjectionView @JvmOverloads constructor(
      */
     var unbufferedTouch: Boolean = true
 
+    /**
+     * 是否处于镜像小窗模式：开启时仅对小窗触摸启用 60Hz 合并与一阶低通平滑（不展开历史采样点），
+     * 抑制小窗 2.5~3x 坐标增益下的手抖窜动；全屏投屏、经典、融合模式为 false，完全不走此分支。
+     */
+    var mirrorSmallWindow: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            mirrorTouchSmoother.reset()
+        }
+
     // 触摸原样转给手机，本地没有点击动作，无障碍的 performClick 没有意义。
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (unbufferedTouch && event.actionMasked == MotionEvent.ACTION_DOWN) {
+        val useUnbuffered = unbufferedTouch && !mirrorSmallWindow
+        if (useUnbuffered && event.actionMasked == MotionEvent.ACTION_DOWN) {
             requestUnbufferedDispatch(event)
         }
-        deliver(touchMapper.onMotionEvent(event, includeHistory = unbufferedTouch))
+        val touches = touchMapper.onMotionEvent(event, includeHistory = useUnbuffered)
+        if (mirrorSmallWindow) {
+            for (touch in touches) mirrorTouchSmoother.offer(touch)
+        } else {
+            deliver(touches)
+        }
         return true
     }
 

@@ -26,6 +26,7 @@ fun ProjectionSurface(
     modifier: Modifier = Modifier,
     immersive: Boolean = true,
     fullScreen: Boolean = true,
+    mirrorSmallWindow: Boolean = false,
     touchResetKey: Int = 0,
     onSurfaceChanged: ((Surface?) -> Unit)? = null,
 ) {
@@ -46,6 +47,7 @@ fun ProjectionSurface(
         update = { view ->
             view.fullScreen = fullScreen
             view.immersive = immersive
+            view.mirrorSmallWindow = mirrorSmallWindow
             view.unbufferedTouch = decoder != null
             view.setVideoSize(videoWidth, videoHeight)
             if (decoder != null) {

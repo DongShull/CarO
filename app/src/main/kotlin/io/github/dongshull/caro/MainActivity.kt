@@ -922,6 +922,7 @@ private fun AppRoot(
             decoder = decoder,
             touchResets = resets,
             immersive = screen == Screen.PROJECTION || screen == Screen.FUSION_HOME,
+            mirrorSmallWindow = mirror?.fullscreen == false,
             onInput = { input ->
                 if (projectionWireless) wireless.sendInput(input.toHiSightInput()) else controller.sendInput(input.toHiSightInput())
             },
