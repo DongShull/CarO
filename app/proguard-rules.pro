@@ -1,7 +1,25 @@
-# 保留可读类名与行号：开源应用无需混淆符号，既完整启用 R8 无用代码裁剪（BouncyCastle / ZXing / Material3）
-# 与字节码内联优化，又保证车机导出的诊断日志和异常类名清晰可读。
--dontobfuscate
--keepattributes SourceFile,LineNumberTable
+# 正式发布包启用最高强度 R8 全量混淆与优化，防止反编译拆包还原业务结构与参数名：
+# - 取消 -dontobfuscate，剥离 SourceFile / LineNumberTable / 局部变量调试表；
+# - 全量拍平包名到单包 o，允许跨包访问改写与激进重载，并套用易混淆字典（I/l/1/O/0/o）；
+# - 剔除 Kotlin 编译器注入的 Intrinsics 参数名校验字符串，防止源码参数名残留在 DEX 字符串池。
+-repackageclasses 'o'
+-allowaccessmodification
+-overloadaggressively
+-mergeinterfacesaggressively
+-renamesourcefileattribute ""
+-obfuscationdictionary obfuscation-dict.txt
+-classobfuscationdictionary obfuscation-dict.txt
+-packageobfuscationdictionary obfuscation-dict.txt
+
+-assumenosideeffects class kotlin.jvm.internal.Intrinsics {
+    public static void checkParameterIsNotNull(java.lang.Object, java.lang.String);
+    public static void checkNotNullParameter(java.lang.Object, java.lang.String);
+    public static void checkExpressionValueIsNotNull(java.lang.Object, java.lang.String);
+    public static void checkNotNullExpressionValue(java.lang.Object, java.lang.String);
+    public static void checkReturnedValueIsNotNull(java.lang.Object, java.lang.String);
+    public static void checkFieldIsNotNull(java.lang.Object, java.lang.String);
+    public static void checkNotNull(java.lang.Object, java.lang.String);
+}
 
 # 经车机本机网络 ADB（app_process）从命令行直接按类名反射启动的入口类，R8 静态可达性分析不到，必须保留。
 -keep class io.github.dongshull.caro.wifi.HotspotSwitchMain {
