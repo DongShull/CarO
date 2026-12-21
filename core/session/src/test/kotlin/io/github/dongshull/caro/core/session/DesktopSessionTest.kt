@@ -149,9 +149,18 @@ class DesktopSessionTest {
                 val detailDpi = expected.toString().takeIf { mode == DesktopMode.FUSION }
                 assertEquals(detailDpi, wireless.authDeviceInfo(phone)["DPI"])
                 assertEquals(detailDpi, receiver.authDeviceInfo(phone)["DPI"])
+                val dmsdpDisplay = receiver.dmsdpConfig("192.168.66.101").display
                 assertEquals(
                     if (mode == DesktopMode.FUSION) expected else base.display.dpi,
-                    receiver.dmsdpConfig("192.168.66.101").display?.dpi,
+                    dmsdpDisplay?.dpi,
+                )
+                assertEquals(
+                    if (mode == DesktopMode.FUSION) expected / 160.0 else base.display.density,
+                    dmsdpDisplay?.density,
+                )
+                assertEquals(
+                    if (mode == DesktopMode.FUSION) expected else base.display.dpi,
+                    receiver.hisightConfig().dpi,
                 )
             }
         }

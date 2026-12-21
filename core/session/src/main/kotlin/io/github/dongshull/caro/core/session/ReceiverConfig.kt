@@ -135,6 +135,13 @@ class ReceiverConfig(
         traceEnvelope = traceHiCar,
     )
 
+    /** 融合档所有显示通道（carDetail / 101 1011 / 102 4001 / HiSight his_video_formats）统一使用 fusionDpi；经典与镜像沿用 display。 */
+    private val effectiveDpi: Int
+        get() = if (desktop?.mode == DesktopMode.FUSION) desktop.fusionDpi else display.dpi
+
+    private val effectiveDensity: Double
+        get() = if (desktop?.mode == DesktopMode.FUSION) desktop.fusionDpi / FUSION_BASE_DPI else display.density
+
     internal fun dmsdpConfig(phoneIp: String, phoneVersion: String? = null): DmsdpConfig = DmsdpConfig(
         host = identity.host,
         deviceId = deviceId,
@@ -144,8 +151,8 @@ class ReceiverConfig(
         display = DmsdpConfig.Display(
             width = display.width,
             height = display.height,
-            density = display.density,
-            dpi = if (desktop?.mode == DesktopMode.FUSION) desktop.fusionDpi else display.dpi,
+            density = effectiveDensity,
+            dpi = effectiveDpi,
             fps = display.fps,
             gop = display.gop,
             bitrate = display.bitrate,
@@ -166,7 +173,7 @@ class ReceiverConfig(
         videoWidth = display.width,
         videoHeight = display.height,
         fps = display.fps,
-        dpi = display.dpi,
+        dpi = effectiveDpi,
         gop = display.gop,
         bitrate = display.bitrate,
         touchInput = touchInput,
@@ -233,6 +240,7 @@ class ReceiverConfig(
 
         private const val DEFAULT_FUSION_BITRATE_BPS = 12_000_000
         private const val MIN_FUSION_BITRATE_BPS = 2_000_000
+        private const val FUSION_BASE_DPI = 160.0
 
         private const val UNAVAILABLE_BLUETOOTH = "02:00:00:00:00:00"
 
