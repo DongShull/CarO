@@ -632,7 +632,13 @@ class ConnectionController(context: Context) {
                 trace = { Log.i(TAG, "[$id] 融合 $it") },
             )
         }
-        val driving = DrivingReporter()
+        val driving = DrivingReporter { mode, plugged ->
+            this@ConnectionController.post {
+                if (this === attempt && !finished && config.desktop?.fusionActive == true) {
+                    fusion.onDrivingStateChanged(mode, plugged)
+                }
+            }
+        }
         val sink = ForwardingSink()
 
         /** 车机媒体键的去处（[MediaKeys]）：按键在主线程上转进来，投到当前活跃执行器上发给手机；语音唤醒走 HiCar 专用指令。 */

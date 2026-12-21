@@ -1570,7 +1570,13 @@ class WirelessController(
                 trace = { Log.i(TAG, "[$id] 融合 $it") },
             )
         }
-        val driving = DrivingReporter()
+        val driving = DrivingReporter { mode, plugged ->
+            post {
+                if (this === attempt && !finished && config.desktop?.fusionActive == true) {
+                    fusion.onDrivingStateChanged(mode, plugged)
+                }
+            }
+        }
         /** 投屏开始过。 */
         var projected = false
 

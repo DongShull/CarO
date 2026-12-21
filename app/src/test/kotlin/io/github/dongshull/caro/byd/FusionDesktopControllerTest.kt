@@ -104,6 +104,7 @@ class FusionDesktopControllerTest {
         assertNull(flow.value!!.projectionSource)
 
         val id = ctrl.beginLaunch("com.example.nav")
+        assertNull(flow.value!!.launchNotice)
         ctrl.on529Queued(id, sent = true, plugged = true)
         frameTime = 11L
         tick()
@@ -113,23 +114,32 @@ class FusionDesktopControllerTest {
         tick()
         assertNull(flow.value!!.projectionSource)
         frameTime = 13L
+        clock = 13L
+        tick()
+        // 非智慧桌面应用在首帧后需遮住过渡动画，未满等待期不揭幕
+        assertNull(flow.value!!.projectionSource)
+        clock = 13L + FusionDesktopController.APP_TRANSITION_SETTLE_MS * 1_000_000L
+        tick()
+        assertNull(flow.value!!.projectionSource)
+        clock = 12L + FusionDesktopController.MIN_CONFIRM_SETTLE_MS * 1_000_000L
         tick()
         assertEquals("com.example.nav", flow.value!!.projectionSource)
         ctrl.onProjectionPaused()
         assertNull(flow.value!!.projectionSource)
         val home = FusionDesktopController.HICAR_DESKTOP_PACKAGE
-        clock = 20L
+        clock = 2_000_000_000L
         ctrl.on529Queued(ctrl.beginLaunch(home), true, true)
         ctrl.on529Result("other", 100000, "success")
-        frameTime = 21L
+        frameTime = 2_000_000_001L
         tick()
         assertNull(flow.value!!.projectionSource)
-        clock = 22L
+        clock = 2_000_000_002L
         ctrl.on529Result(home, 100000, "success")
         tick()
         assertNull(flow.value!!.projectionSource)
-        frameTime = 23L
+        frameTime = 2_000_000_003L
         tick()
+        // 智慧桌面本身无旧页过渡，确认后首帧立即揭幕
         assertEquals(home, flow.value!!.projectionSource)
         ctrl.onProjectionPaused()
         assertNull(flow.value!!.projectionSource)
@@ -331,5 +341,62 @@ class FusionDesktopControllerTest {
         ctrl.saveOrder(6, listOf("d", "b", "c", "a"))
         assertEquals(listOf("d", "b", "c", "a"), saved)
         assertEquals(listOf("d", "b", "a", "e", "f"), receive("e", "b", "a", "f", "d"))
+    }
+
+    @Test fun drivingModeLocksParkOnlyAppsAndClearsOnParkOrUnplug() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val tasks = mutableListOf<() -> Unit>()
+        var clock = 1_000_000L
+        val ctrl = FusionDesktopController(
+            10, null, flow,
+            schedule = { _, task -> tasks += task },
+            now = { clock },
+            is506Plugged = { true },
+            isFusionActive = { true },
+        )
+        ctrl.activateIfFusion()
+        ctrl.onControlReady()
+        val json = """
+            {"RequestAppResp":{"TotalNum":2,"App":[
+              {"AppPackage":"com.amap.hmapp","AppName":"高德地图","AppType":2},
+              {"AppPackage":"yylx.danmaku.bili","AppName":"哔哩哔哩","AppType":6}
+            ]}}
+        """.trimIndent()
+        assertEquals("all", ctrl.onDmsdp528Received(json.encodeToByteArray(), null))
+        assertFalse(flow.value!!.apps[0].isParkOnly)
+        assertTrue(flow.value!!.apps[1].isParkOnly)
+        assertTrue(flow.value!!.drivingRestrictionEnabled)
+        assertFalse(flow.value!!.isDrivingRestricted)
+
+        val sent = mutableListOf<String>()
+        // 行车中（506 插通 + D 档）：娱乐类被拦截并提示，导航类正常启动
+        ctrl.onDrivingStateChanged(ParkingReading.DRIVING, enabled506 = true)
+        assertTrue(flow.value!!.isDrivingRestricted)
+        ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili" }
+        assertTrue(sent.isEmpty())
+        assertEquals(FusionDesktopController.PARK_ONLY_NOTICE, flow.value!!.launchNotice)
+        // 2.5s 后自动清掉提示
+        tasks.last().invoke()
+        assertNull(flow.value!!.launchNotice)
+
+        ctrl.requestLaunch("com.amap.hmapp") { sent += "amap" }
+        assertEquals(listOf("amap"), sent)
+        // 切回 P 档：解锁并放行娱乐类
+        ctrl.onDrivingStateChanged(ParkingReading.DRIVING, enabled506 = true)
+        ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili-blocked" }
+        assertEquals(FusionDesktopController.PARK_ONLY_NOTICE, flow.value!!.launchNotice)
+        ctrl.onDrivingStateChanged(ParkingReading.PARKING, enabled506 = true)
+        assertFalse(flow.value!!.isDrivingRestricted)
+        assertNull(flow.value!!.launchNotice)
+        ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili-park" }
+        assertEquals(listOf("amap", "bili-park"), sent)
+
+        // 拔出 506：即使仍在 D 档也解除限制与 P 标
+        ctrl.onDrivingStateChanged(ParkingReading.DRIVING, enabled506 = false)
+        assertFalse(flow.value!!.drivingRestrictionEnabled)
+        assertFalse(flow.value!!.isDrivingRestricted)
+        clock += 5_000_000_000L
+        ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili-unplugged" }
+        assertEquals(listOf("amap", "bili-park", "bili-unplugged"), sent)
     }
 }

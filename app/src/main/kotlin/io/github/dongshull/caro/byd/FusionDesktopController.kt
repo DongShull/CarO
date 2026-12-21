@@ -19,6 +19,10 @@ internal data class FusionAppItem(
     val category: String? = null,
     val rawKeys: Set<String> = emptySet(),
 ) {
+    /** 华为 HiCar 528/537 规范及比亚迪实车核实：AppType=6 为娱乐类（视频/社交/图库等仅 P 档可用应用）。 */
+    val isParkOnly: Boolean
+        get() = category == "6"
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is FusionAppItem) return false
@@ -56,7 +60,12 @@ internal data class FusionPresentation(
     val last532Background: Boolean? = null,
     val lastPayloadSummary: String? = null,
     val lastActionNotice: String? = null,
-)
+    val drivingRestrictionEnabled: Boolean = false,
+    val drivingMode: Int? = null,
+) {
+    val isDrivingRestricted: Boolean
+        get() = drivingRestrictionEnabled && drivingMode == ParkingReading.DRIVING
+}
 
 /**
  * 融合桌面应用列表自适应观测解析器：
@@ -254,11 +263,18 @@ internal class FusionDesktopController(
     private val renderedNanos: () -> Long = { 0L },
     private val now: () -> Long = System::nanoTime,
     private val trace: (String) -> Unit = {},
+    private val appTransitionSettleNs: Long = APP_TRANSITION_SETTLE_MS * 1_000_000L,
+    private val minConfirmSettleNs: Long = MIN_CONFIRM_SETTLE_MS * 1_000_000L,
+    private val is506Plugged: () -> Boolean = { HiCarCapabilityRegistry.isPlugged(506) },
     private val isFusionActive: () -> Boolean = { desktop?.fusionActive == true },
 ) {
     companion object {
         // 比亚迪实车 528 下发的「智慧桌面」，通过 529 让手机恢复已暂停的显示服务。
         const val HICAR_DESKTOP_PACKAGE = "com.huawei.hicar"
+        // 实车录屏：打开非智慧桌面应用时，529 确认后的首帧仍可能停留旧画面并播放约 250~400ms 过渡动画。
+        const val APP_TRANSITION_SETTLE_MS = 400L
+        const val MIN_CONFIRM_SETTLE_MS = 550L
+        const val PARK_ONLY_NOTICE = "行车中仅 P 档可用"
     }
 
     private var closed = false
@@ -268,6 +284,9 @@ internal class FusionDesktopController(
     private var queuedSend: ((Long) -> Unit)? = null
     private var written = false
     private var launchId = 0L
+    private var noticeId = 0L
+    private var latestDrivingMode: Int? = null
+    private var latest506Plugged: Boolean = is506Plugged()
     private var launching: String? = null
     private var clickedAt = 0L
     private var foregroundAt: Long? = null
@@ -275,7 +294,12 @@ internal class FusionDesktopController(
     val listLoaded: Boolean get() = presentation.value?.let { it.attempt == attempt && it.listLoaded } == true
     val hasApps: Boolean get() = presentation.value?.let { it.attempt == attempt && it.apps.isNotEmpty() } == true
 
-    private fun initial() = FusionPresentation(attempt = attempt, phoneLauncherSupport = desktop?.phoneLauncherSupport)
+    private fun initial() = FusionPresentation(
+        attempt = attempt,
+        phoneLauncherSupport = desktop?.phoneLauncherSupport,
+        drivingRestrictionEnabled = latest506Plugged,
+        drivingMode = latestDrivingMode,
+    )
 
     // 稳定排序保留未保存应用的手机下发顺序。仅排序实际存在的条目，不补回卸载项。
     private fun ordered(apps: List<FusionAppItem>, order: List<String> = readOrder()): List<FusionAppItem> {
@@ -433,7 +457,8 @@ internal class FusionDesktopController(
                     old.name != app.name || old.category != app.category || old.iconPngBytes !== app.iconPngBytes
                 } == true
             }
-            trace("手机 528 ${action ?: parsed.matchedPath} 增=$added 删=${before.size + added - apps.size} 改=$changed 共=${apps.size}")
+            val parkCount = apps.count { it.isParkOnly }
+            trace("手机 528 ${action ?: parsed.matchedPath} 增=$added 删=${before.size + added - apps.size} 改=$changed 共=${apps.size} P档应用=$parkCount")
             desktop?.pairedPhoneAddress?.let { phone ->
                 if (phone == cachedPhone && (!cur.listLoaded || cur.apps != apps)) cache?.write(phone, apps)
             }
@@ -460,25 +485,59 @@ internal class FusionDesktopController(
         val send = queuedSend ?: return
         queuedSend = null
         trace("控制通道已加密，出队 $launching，等待=${(now() - clickedAt) / 1_000_000}ms")
+        update { it.copy(launchNotice = null) }
         send(launchId)
+    }
+
+    fun onDrivingStateChanged(drivingMode: Int?, enabled506: Boolean) {
+        if (!enabled) return
+        latestDrivingMode = drivingMode
+        latest506Plugged = enabled506
+        update { cur ->
+            val restricted = enabled506 && drivingMode == ParkingReading.DRIVING
+            val clearParkNotice = !restricted && cur.launchNotice == PARK_ONLY_NOTICE
+            cur.copy(
+                drivingRestrictionEnabled = enabled506,
+                drivingMode = drivingMode,
+                launchNotice = if (clearParkNotice) null else cur.launchNotice,
+            )
+        }
     }
 
     fun requestLaunch(pkg: String, send: (Long) -> Unit) {
         if (!enabled || pkg.isBlank()) return
+        val current = presentation.value?.takeIf { it.attempt == attempt }
+        val app = current?.apps?.firstOrNull { it.packageName == pkg }
+        if (current?.isDrivingRestricted == true && app?.isParkOnly == true) {
+            trace("行车中拦截 P 档应用 $pkg (AppType=${app.category})")
+            val token = ++noticeId
+            update { it.copy(launchNotice = PARK_ONLY_NOTICE) }
+            schedule(2_500) {
+                if (enabled && token == noticeId) {
+                    update { cur -> if (cur.launchNotice == PARK_ONLY_NOTICE) cur.copy(launchNotice = null) else cur }
+                }
+            }
+            return
+        }
+        if (launching == pkg && written && now() - clickedAt < 2_500_000_000L) {
+            trace("应用 $pkg 正在拉起中，忽略重复点击")
+            return
+        }
         if (queuedSend != null) trace("替换排队点击 $launching → $pkg")
-        val id = beginLaunch(pkg)
+        val queued = !controlReady
+        val id = beginLaunch(pkg, notice = if (queued) "连接就绪后自动打开…" else null)
         schedule(10_000) {
             if (enabled && id == launchId && !written && launching != null) {
                 returnToGrid("打开 $pkg 超时，请重试")
             }
         }
-        if (controlReady) send(id) else {
+        if (!queued) send(id) else {
             trace("529 排队 $pkg，等待控制通道加密")
             queuedSend = send
         }
     }
 
-    fun beginLaunch(pkg: String): Long {
+    fun beginLaunch(pkg: String, notice: String? = null): Long {
         if (!enabled) return -1
         launchId++
         queuedSend = null
@@ -488,7 +547,7 @@ internal class FusionDesktopController(
         foregroundAt = null
         acknowledgedAt = null
         trace("点击应用 $pkg → 等待 529，投屏隐藏")
-        update { it.copy(projectionSource = null, launchNotice = "正在打开…") }
+        update { it.copy(projectionSource = null, launchNotice = notice) }
         return launchId
     }
 
@@ -501,6 +560,7 @@ internal class FusionDesktopController(
         if (written) return
         written = true
         val sentAt = now()
+        var firstFrameObservedAt: Long? = null
         trace("529 已发送 $launching → 等待 532 前台或同包 529 成功，随后等待新上屏帧")
         fun checkFrame() {
             if (!enabled || id != launchId) return
@@ -510,14 +570,26 @@ internal class FusionDesktopController(
             // 实车回后台有 532=true，重新打开 APP 只回同包成功，不一定发 532=false。
             // 忽略确认前的画面，任何新的后台通知仍立即取消本次启动。
             val confirmed = foreground ?: acknowledgedAt
-            val ready = confirmed != null && frame > maxOf(sentAt, confirmed)
-            val elapsed = now() - sentAt
+            val hasFreshFrame = confirmed != null && frame > maxOf(sentAt, confirmed)
+            val currentNow = now()
+            if (hasFreshFrame && firstFrameObservedAt == null) {
+                firstFrameObservedAt = currentNow
+            }
+            val ready = if (pkg == HICAR_DESKTOP_PACKAGE) {
+                hasFreshFrame
+            } else {
+                val firstSeen = firstFrameObservedAt
+                firstSeen != null && confirmed != null &&
+                    currentNow - firstSeen >= appTransitionSettleNs &&
+                    currentNow - confirmed >= minConfirmSettleNs
+            }
+            val elapsed = currentNow - sentAt
             if (!ready && elapsed < 3_000_000_000L) {
                 schedule(16, ::checkFrame)
                 return
             }
             val reason = if (ready) {
-                "首帧 确认=${if (foreground != null) "532" else "529"} 点击至上屏=${(frame - clickedAt) / 1_000_000}ms"
+                "首帧 确认=${if (foreground != null) "532" else "529"} 帧=${(frame - clickedAt) / 1_000_000}ms 揭幕=${(currentNow - clickedAt) / 1_000_000}ms"
             } else "3秒超时 532前台=${foreground != null} 同包529=${acknowledgedAt != null} 帧时间=$frame"
             trace("融合页 → 投屏 $pkg $reason")
             launching = null
