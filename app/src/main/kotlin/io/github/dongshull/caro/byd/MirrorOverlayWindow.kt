@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -16,6 +17,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
@@ -23,7 +25,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.dongshull.caro.MainActivity
 import io.github.dongshull.caro.core.hisight.HiSightInput
-import io.github.dongshull.caro.core.session.MirrorSize
 import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.media.VideoDecoder
 import io.github.dongshull.caro.projection.ProjectionView
@@ -35,12 +36,12 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
- * 镜像模式系统悬浮窗承载器（照原厂 PhoneCarWindow 思路）：
- * - 使用 [WindowManager] `TYPE_APPLICATION_OVERLAY` 承载小窗内容（复用 [ProjectionView] 60Hz 平滑触摸与 546 状态）；
+ * 镜像模式系统悬浮窗承载器（照原厂 PhoneCarWindow 与边框数值）：
+ * - 使用 [WindowManager] `TYPE_APPLICATION_OVERLAY` 承载小窗内容（复用 [ProjectionView] 60Hz 平滑触摸与 546 同步）；
  * - 退回车机桌面或切到其他应用时小窗悬浮保留、投屏流不断、小窗内手机画面照常可点；
- * - 支持顶部把手拖动、贴边吸附（默认贴左上）与 fling 惯性落位；点「全屏」唤起 [MainActivity] 回全屏投屏；
- * - 无悬浮窗权限时不假装成功，保持 [overlayActive] 为 false，由页内 [MirrorPanel] 兜底并提示去系统设置授权；
- * - 切经典/融合、断开连接或收到 546 stateCode=10 时立即收窗并解绑解码器，不留僵尸窗。
+ * - 边框：左右 38dp / 上 32dp / 下 22dp，圆角 20dp，阴影 3dp；去掉黑方框与 44dp 常驻标题栏；
+ * - 菜单条（拖动把手/全屏/关闭）操作后 [MirrorOemFrame.MENU_AUTO_HIDE_MS]（3 秒）自动隐藏，点击边框唤出；
+ * - 边框支持直接拖动、贴边吸附（默认贴左上）与 fling 惯性落位；无权限自动回退页内面板并提示引导。
  */
 internal class MirrorOverlayWindow(
     private val app: Context,
@@ -67,6 +68,8 @@ internal class MirrorOverlayWindow(
     val permissionMissing: StateFlow<Boolean> = mutablePermissionMissing.asStateFlow()
 
     private var rootView: FrameLayout? = null
+    private var frameCard: FrameLayout? = null
+    private var videoWrapper: FrameLayout? = null
     private var projectionView: ProjectionView? = null
     private var secureMaskView: TextView? = null
     private var menuBar: LinearLayout? = null
@@ -79,6 +82,8 @@ internal class MirrorOverlayWindow(
     private var lastTouchResetKey: Int = 0
     private var lastPermissionLogged: Boolean? = null
     private var hasPlacedWindow: Boolean = false
+    private var menuVisible: Boolean = false
+    private val autoHideMenuTask = Runnable { setMenuVisible(false, "自动隐藏(${MirrorOemFrame.MENU_AUTO_HIDE_MS}ms)") }
 
     /** 任意线程调用：根据当前镜像状态与悬浮窗权限，决定建窗、更新或收窗。 */
     fun sync(binding: Binding?, reason: String) {
@@ -139,20 +144,47 @@ internal class MirrorOverlayWindow(
     private fun showOnMain(binding: Binding, reason: String, resetPosition: Boolean) {
         val p = binding.presentation
         val density = app.resources.displayMetrics.density
-        val barPx = (TITLE_BAR_DP * density).roundToInt()
+        val insets = MirrorOemFrame.insetsPx(density)
+        val shadowPad = (MirrorOemFrame.SHADOW_ELEVATION_DP * 2f * density).roundToInt().coerceAtLeast(4)
+        val cornerPx = MirrorOemFrame.CORNER_RADIUS_DP * density
+        val innerCornerPx = MirrorOemFrame.INNER_CORNER_RADIUS_DP * density
         val safeBounds = computeSafeBounds()
-        val winW = p.display.width.coerceAtMost((safeBounds.right - safeBounds.left).coerceAtLeast(1))
-        val winH = (p.display.height + barPx).coerceAtMost((safeBounds.bottom - safeBounds.top).coerceAtLeast(1))
+        val cardW = p.display.width.coerceAtMost((safeBounds.right - safeBounds.left - shadowPad * 2).coerceAtLeast(64))
+        val cardH = p.display.height.coerceAtMost((safeBounds.bottom - safeBounds.top - shadowPad * 2).coerceAtLeast(64))
+        val winW = cardW + shadowPad * 2
+        val winH = cardH + shadowPad * 2
         val (initX, initY) = if (resetPosition || layoutParams == null) {
             MirrorOverlayPhysics.initialPosition(safeBounds)
         } else {
             MirrorOverlayPhysics.clampPosition(layoutParams!!.x, layoutParams!!.y, winW, winH, safeBounds)
         }
 
-        val container = FrameLayout(app).apply {
-            setBackgroundColor(Color.BLACK)
+        // 外层透明容器预留阴影空间，内层圆角边框卡片负责 3dp 阴影、20dp 圆角和 38/32/22dp 边框。
+        val root = FrameLayout(app).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            clipChildren = false
+            clipToPadding = false
         }
 
+        val card = FrameLayout(app).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = cornerPx
+                setColor(Color.argb(236, 22, 27, 36))
+                setStroke((1f * density).roundToInt().coerceAtLeast(1), Color.argb(48, 255, 255, 255))
+            }
+            elevation = MirrorOemFrame.SHADOW_ELEVATION_DP * density
+            outlineProvider = roundedOutline(cornerPx)
+            clipToOutline = true
+        }
+        attachFrameGesture(card)
+
+        val innerW = (cardW - insets.leftPx - insets.rightPx).coerceAtLeast(2)
+        val innerH = (cardH - insets.topPx - insets.bottomPx).coerceAtLeast(2)
+        val innerHost = FrameLayout(app).apply {
+            outlineProvider = roundedOutline(innerCornerPx)
+            clipToOutline = true
+        }
         val videoHost = ProjectionView(app).apply {
             immersive = false
             fullScreen = false
@@ -160,8 +192,7 @@ internal class MirrorOverlayWindow(
             unbufferedTouch = false
             onInput = { input -> currentBinding?.onInput?.invoke(input) }
         }
-        val videoLp = FrameLayout.LayoutParams(winW, (winH - barPx).coerceAtLeast(1), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        container.addView(videoHost, videoLp)
+        innerHost.addView(videoHost, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
         val mask = TextView(app).apply {
             text = "手机正在显示受保护内容"
@@ -172,10 +203,29 @@ internal class MirrorOverlayWindow(
             visibility = if (p.secure) View.VISIBLE else View.GONE
             setOnTouchListener { _, _ -> true }
         }
-        container.addView(mask, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        innerHost.addView(mask, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
-        val bar = buildMenuBar(density, barPx)
-        container.addView(bar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, barPx, Gravity.TOP))
+        val innerLp = FrameLayout.LayoutParams(innerW, innerH, Gravity.TOP or Gravity.START).apply {
+            leftMargin = insets.leftPx
+            topMargin = insets.topPx
+        }
+        card.addView(innerHost, innerLp)
+
+        val menu = buildFloatingMenu(density)
+        val menuLp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            (30 * density).roundToInt(),
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+        ).apply {
+            topMargin = (2 * density).roundToInt()
+        }
+        card.addView(menu, menuLp)
+
+        val cardLp = FrameLayout.LayoutParams(cardW, cardH, Gravity.TOP or Gravity.START).apply {
+            leftMargin = shadowPad
+            topMargin = shadowPad
+        }
+        root.addView(card, cardLp)
 
         val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -198,7 +248,7 @@ internal class MirrorOverlayWindow(
         }
 
         try {
-            windowManager.addView(container, lp)
+            windowManager.addView(root, lp)
         } catch (t: Throwable) {
             Log.e(TAG, "系统悬浮窗建窗失败（回退页内面板）：${t.javaClass.simpleName}: ${t.message}")
             mutablePermissionMissing.value = true
@@ -206,10 +256,12 @@ internal class MirrorOverlayWindow(
             return
         }
 
-        rootView = container
+        rootView = root
+        frameCard = card
+        videoWrapper = innerHost
         projectionView = videoHost
         secureMaskView = mask
-        menuBar = bar
+        menuBar = menu
         layoutParams = lp
         hasPlacedWindow = true
         lastTouchResetKey = binding.touchResets
@@ -219,24 +271,31 @@ internal class MirrorOverlayWindow(
         videoHost.applyMirrorSurfaceSize(p.targetSurface, "overlay_create:$reason")
         if (!p.secure) videoHost.attachDecoder(binding.decoder)
         updateMenuState(p)
+        if (!p.secure) setMenuVisible(true, "首次建窗")
 
         Log.i(
             TAG,
-            "悬浮窗建窗成功：原因=$reason 坐标=($initX,$initY) 尺寸=${winW}x${winH} " +
-                "画面=${p.display} Surface=${p.targetSurface} 无线=${binding.wireless} attempt=${p.attempt}",
+            "悬浮窗建窗成功：原因=$reason 坐标=($initX,$initY) 卡片=${cardW}x${cardH} 内屏=${innerW}x${innerH} " +
+                "边框(dp)=L/R:${MirrorOemFrame.HORIZONTAL_BORDER_DP},T:${MirrorOemFrame.TOP_BORDER_DP},B:${MirrorOemFrame.BOTTOM_BORDER_DP} " +
+                "圆角=${MirrorOemFrame.CORNER_RADIUS_DP}dp 阴影=${MirrorOemFrame.SHADOW_ELEVATION_DP}dp Surface=${p.targetSurface}",
         )
     }
 
     private fun updateOnMain(binding: Binding, reason: String) {
         val p = binding.presentation
-        val container = rootView ?: return
+        val root = rootView ?: return
+        val card = frameCard ?: return
+        val innerHost = videoWrapper ?: return
         val videoHost = projectionView ?: return
         val lp = layoutParams ?: return
         val density = app.resources.displayMetrics.density
-        val barPx = (TITLE_BAR_DP * density).roundToInt()
+        val insets = MirrorOemFrame.insetsPx(density)
+        val shadowPad = (MirrorOemFrame.SHADOW_ELEVATION_DP * 2f * density).roundToInt().coerceAtLeast(4)
         val safeBounds = computeSafeBounds()
-        val newW = p.display.width.coerceAtMost((safeBounds.right - safeBounds.left).coerceAtLeast(1))
-        val newH = (p.display.height + barPx).coerceAtMost((safeBounds.bottom - safeBounds.top).coerceAtLeast(1))
+        val cardW = p.display.width.coerceAtMost((safeBounds.right - safeBounds.left - shadowPad * 2).coerceAtLeast(64))
+        val cardH = p.display.height.coerceAtMost((safeBounds.bottom - safeBounds.top - shadowPad * 2).coerceAtLeast(64))
+        val newW = cardW + shadowPad * 2
+        val newH = cardH + shadowPad * 2
 
         if (lp.width != newW || lp.height != newH) {
             val (clampedX, clampedY) = MirrorOverlayPhysics.clampPosition(lp.x, lp.y, newW, newH, safeBounds)
@@ -244,13 +303,18 @@ internal class MirrorOverlayWindow(
             lp.height = newH
             lp.x = clampedX
             lp.y = clampedY
-            videoHost.layoutParams = FrameLayout.LayoutParams(
-                newW,
-                (newH - barPx).coerceAtLeast(1),
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
-            )
-            runCatching { windowManager.updateViewLayout(container, lp) }
-            Log.i(TAG, "悬浮窗尺寸更新：原因=$reason 坐标=(${lp.x},${lp.y}) 尺寸=${newW}x${newH} 画面=${p.display}")
+            card.layoutParams = FrameLayout.LayoutParams(cardW, cardH, Gravity.TOP or Gravity.START).apply {
+                leftMargin = shadowPad
+                topMargin = shadowPad
+            }
+            val innerW = (cardW - insets.leftPx - insets.rightPx).coerceAtLeast(2)
+            val innerH = (cardH - insets.topPx - insets.bottomPx).coerceAtLeast(2)
+            innerHost.layoutParams = FrameLayout.LayoutParams(innerW, innerH, Gravity.TOP or Gravity.START).apply {
+                leftMargin = insets.leftPx
+                topMargin = insets.topPx
+            }
+            runCatching { windowManager.updateViewLayout(root, lp) }
+            Log.i(TAG, "悬浮窗尺寸更新：原因=$reason 坐标=(${lp.x},${lp.y}) 卡片=${cardW}x${cardH} 内屏=${innerW}x${innerH}")
         }
 
         secureMaskView?.visibility = if (p.secure) View.VISIBLE else View.GONE
@@ -258,6 +322,7 @@ internal class MirrorOverlayWindow(
         videoHost.applyMirrorSurfaceSize(p.targetSurface, "overlay_update:$reason")
         if (p.secure) {
             videoHost.attachDecoder(null)
+            setMenuVisible(false, "受保护内容遮蔽")
         } else {
             videoHost.attachDecoder(binding.decoder)
         }
@@ -269,6 +334,7 @@ internal class MirrorOverlayWindow(
     }
 
     private fun hideOnMain(reason: String) {
+        mainHandler.removeCallbacks(autoHideMenuTask)
         snapAnimator?.cancel()
         snapAnimator = null
         val lp = layoutParams
@@ -280,10 +346,13 @@ internal class MirrorOverlayWindow(
                 .onFailure { runCatching { windowManager.removeView(view) } }
         }
         rootView = null
+        frameCard = null
+        videoWrapper = null
         projectionView = null
         secureMaskView = null
         menuBar = null
         fullscreenBtn = null
+        menuVisible = false
         mutableOverlayActive.value = false
         Log.i(
             TAG,
@@ -292,39 +361,45 @@ internal class MirrorOverlayWindow(
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun buildMenuBar(density: Float, barPx: Int): LinearLayout {
-        val bar = LinearLayout(app).apply {
+    private fun buildFloatingMenu(density: Float): LinearLayout {
+        val pill = LinearLayout(app).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.argb(237, 32, 38, 49))
-            setPadding((10 * density).roundToInt(), 0, (6 * density).roundToInt(), 0)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 14f * density
+                setColor(Color.argb(215, 28, 34, 44))
+            }
+            setPadding((10 * density).roundToInt(), 0, (10 * density).roundToInt(), 0)
+            visibility = View.GONE
         }
         val dragHandle = TextView(app).apply {
-            text = "⠿  镜像"
-            setTextColor(Color.WHITE)
+            text = "⠿"
+            setTextColor(Color.argb(210, 255, 255, 255))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER
+            setPadding((4 * density).roundToInt(), 0, (8 * density).roundToInt(), 0)
         }
-        attachDragTouch(dragHandle)
-        bar.addView(dragHandle, LinearLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT, 1f))
+        attachFrameGesture(dragHandle)
+        pill.addView(dragHandle)
 
         val fsBtn = TextView(app).apply {
             text = "全屏"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
-            setPadding((10 * density).roundToInt(), 0, (10 * density).roundToInt(), 0)
+            setPadding((8 * density).roundToInt(), 0, (8 * density).roundToInt(), 0)
             setOnClickListener { requestReturnFullscreen("点击悬浮窗全屏按钮") }
         }
         fullscreenBtn = fsBtn
-        bar.addView(fsBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, barPx))
+        pill.addView(fsBtn)
 
         val closeBtn = TextView(app).apply {
             text = "关闭"
-            setTextColor(Color.argb(220, 255, 130, 130))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(Color.argb(225, 255, 130, 130))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
-            setPadding((8 * density).roundToInt(), 0, (8 * density).roundToInt(), 0)
+            setPadding((8 * density).roundToInt(), 0, (4 * density).roundToInt(), 0)
             setOnClickListener {
                 Log.i(TAG, "点击悬浮窗关闭按钮，收起镜像悬浮窗")
                 val close = currentBinding?.onRequestClose
@@ -332,13 +407,26 @@ internal class MirrorOverlayWindow(
                 close?.invoke()
             }
         }
-        bar.addView(closeBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, barPx))
-        return bar
+        pill.addView(closeBtn)
+        return pill
+    }
+
+    private fun setMenuVisible(visible: Boolean, reason: String) {
+        mainHandler.removeCallbacks(autoHideMenuTask)
+        val bar = menuBar ?: return
+        val secure = currentBinding?.presentation?.secure == true
+        val target = visible && !secure
+        if (menuVisible != target) {
+            menuVisible = target
+            bar.visibility = if (target) View.VISIBLE else View.GONE
+            Log.i(TAG, "镜像悬浮窗菜单显隐：visible=$target reason=$reason")
+        }
+        if (target) {
+            mainHandler.postDelayed(autoHideMenuTask, MirrorOemFrame.MENU_AUTO_HIDE_MS)
+        }
     }
 
     private fun updateMenuState(p: MirrorPresentation) {
-        val visible = !p.secure
-        menuBar?.visibility = if (visible) View.VISIBLE else View.GONE
         fullscreenBtn?.apply {
             isEnabled = p.canToggle
             setTextColor(if (p.canToggle) Color.WHITE else Color.GRAY)
@@ -353,7 +441,6 @@ internal class MirrorOverlayWindow(
         }
         val attemptId = binding.presentation.attempt
         Log.i(TAG, "悬浮窗切回全屏投屏：来源=$source attempt=$attemptId 无线=${binding.wireless}")
-        // 先收悬浮窗并释放解码器 Surface，再拉起 MainActivity 接管全屏投屏，防止双 Surface 抢占。
         hideOnMain("切回全屏投屏")
         runCatching {
             val intent = Intent(app, MainActivity::class.java).apply {
@@ -368,8 +455,9 @@ internal class MirrorOverlayWindow(
         binding.onRequestFullscreen(attemptId)
     }
 
+    /** 边框及把手共用手势：轻点唤出/重置 3s 自动隐藏菜单，拖动移动并松手吸附/fling。 */
     @SuppressLint("ClickableViewAccessibility")
-    private fun attachDragTouch(handle: View) {
+    private fun attachFrameGesture(target: View) {
         val touchSlop = ViewConfiguration.get(app).scaledTouchSlop
         var startRawX = 0f
         var startRawY = 0f
@@ -378,7 +466,7 @@ internal class MirrorOverlayWindow(
         var dragging = false
         var tracker: VelocityTracker? = null
 
-        handle.setOnTouchListener { _, event ->
+        target.setOnTouchListener { _, event ->
             val lp = layoutParams ?: return@setOnTouchListener false
             val view = rootView ?: return@setOnTouchListener false
             when (event.actionMasked) {
@@ -399,6 +487,7 @@ internal class MirrorOverlayWindow(
                     val dy = event.rawY - startRawY
                     if (!dragging && hypot(dx.toDouble(), dy.toDouble()) >= touchSlop) {
                         dragging = true
+                        setMenuVisible(true, "拖动边框")
                     }
                     if (dragging) {
                         val safe = computeSafeBounds()
@@ -424,6 +513,9 @@ internal class MirrorOverlayWindow(
                     tracker = null
                     if (dragging) {
                         animateSnapToEdge(lp, view, vx, vy)
+                        setMenuVisible(true, "拖动结束重置3s隐藏")
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        setMenuVisible(!menuVisible, "点击边框切换菜单")
                     }
                     dragging = false
                     true
@@ -466,8 +558,8 @@ internal class MirrorOverlayWindow(
     private fun computeSafeBounds(): MirrorOverlayPhysics.Bounds {
         val dm = app.resources.displayMetrics
         val margin = (MirrorOverlayPhysics.EDGE_MARGIN_DP * dm.density).roundToInt()
-        val statusBar = readSystemBarPx("status_bar_height")
-        val navBar = readSystemBarPx("navigation_bar_height")
+        val statusBar = MirrorOemFrame.readSystemBarPx(app, "status_bar_height")
+        val navBar = MirrorOemFrame.readSystemBarPx(app, "navigation_bar_height")
         val screenW = dm.widthPixels
         val screenH = dm.heightPixels
         val left = margin
@@ -477,14 +569,13 @@ internal class MirrorOverlayWindow(
         return MirrorOverlayPhysics.Bounds(left, top, right, bottom)
     }
 
-    @SuppressLint("DiscouragedApi")
-    private fun readSystemBarPx(name: String): Int {
-        val resId = app.resources.getIdentifier(name, "dimen", "android")
-        return if (resId > 0) app.resources.getDimensionPixelSize(resId) else 0
+    private fun roundedOutline(radiusPx: Float) = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+        }
     }
 
     companion object {
         private const val TAG = "CarO-MirrorOverlay"
-        private const val TITLE_BAR_DP = 44f
     }
 }

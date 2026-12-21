@@ -31,14 +31,25 @@ internal class MirrorController(
     private val schedule: (Long, Runnable) -> Unit = { _, _ -> },
     private val renderedNanos: () -> Long = { 0L },
     private val frameInsets: () -> MirrorFrameInsets = { MirrorFrameInsets() },
+    private val boundsComputation: MirrorBoundsComputation = MirrorOemFrame.calcSmallWindowBounds(
+        screenWidthPx = display.width,
+        screenHeightPx = display.height,
+        statusBarPx = 0,
+        navBarPx = 0,
+    ),
     private val applySurface: (MirrorSize?, String) -> Boolean = MirrorSurfaceBridge::applySync,
     private val enqueue: (String) -> Unit,
 ) {
     private val screen = MirrorSize(display.width, display.height)
-    // CarO 首页保留拖动栏和周边操作空间，不使用比亚迪车型资源中的固定边距（第 4 组将替换为原厂比例公式）。
-    private val cap = (minOf(screen.width, screen.height) * 0.75).toInt().coerceAtLeast(1)
-    private val bounds = MirrorSize(cap, cap)
-    private val window by lazy { MirrorWindow(screen, bounds, desktop?.resolution) }
+    private val bounds = boundsComputation.bounds
+    private val window by lazy {
+        val insets = frameInsets()
+        trace(
+            "镜像窗口尺寸公式：${boundsComputation.summary} " +
+                "insets=(L=${insets.leftPx},T=${insets.topPx},R=${insets.rightPx},B=${insets.bottomPx})",
+        )
+        MirrorWindow(screen, bounds, desktop?.resolution)
+    }
 
     private var currentSurfaceSize: MirrorSize = screen
     private var decodedWidth: Int = 0
@@ -142,7 +153,7 @@ internal class MirrorController(
             window.waiting -> "等待手机原始分辨率，不使用视频尺寸代替"
             else -> "无回包"
         }
-        val detail = "$translated screen=$screen cap=$cap phone=${window.resolution} src=${window.source} " +
+        val detail = "$translated screen=$screen bounds=$bounds phone=${window.resolution} src=${window.source} " +
             "displaySize=${window.display} surfaceSize=$currentSurfaceSize decoded=${decodedWidth}x${decodedHeight} " +
             "fullscreen=${window.fullscreen} secure=${window.secure}"
         trace("546 translated=$detail send=$decision ack=无独立确认")
@@ -177,7 +188,7 @@ internal class MirrorController(
             smallWindowSize = window.display,
             trigger = if (window.fullscreen) "localAction->stateCode=2(切全屏)" else "localAction->stateCode=3(切小窗)",
         )
-        trace("546 本地操作 手填分辨率=$resolution screen=$screen cap=$cap displaySize=${window.display} surfaceSize=$currentSurfaceSize send=$response")
+        trace("546 本地操作 手填分辨率=$resolution screen=$screen bounds=$bounds displaySize=${window.display} surfaceSize=$currentSurfaceSize send=$response")
         show()
         if (response != null) {
             trace("546 发送顺序确认[2/2]：Surface 已先同步至 $currentSurfaceSize，现入队本地回包 $response")

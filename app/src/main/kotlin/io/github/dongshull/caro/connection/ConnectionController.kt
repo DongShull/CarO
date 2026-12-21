@@ -624,6 +624,11 @@ class ConnectionController(context: Context) {
         val classicAppsListProbe: Boolean,
     ) {
         val mirror: MirrorController by lazy {
+            val dm = app.resources.displayMetrics
+            val statusBar = io.github.dongshull.caro.byd.MirrorOemFrame.readSystemBarPx(app, "status_bar_height")
+            val navBar = io.github.dongshull.caro.byd.MirrorOemFrame.readSystemBarPx(app, "navigation_bar_height")
+            val fullH = maxOf(config.display.height, dm.heightPixels)
+            val fullW = maxOf(config.display.width, dm.widthPixels)
             MirrorController(
                 attempt = id,
                 desktop = config.desktop,
@@ -632,6 +637,8 @@ class ConnectionController(context: Context) {
                 presentation = mutableMirror,
                 schedule = { ms, task -> handler.postDelayed(task, ms) },
                 renderedNanos = { mutableDecoder.value?.lastRenderedNanos ?: 0L },
+                frameInsets = { io.github.dongshull.caro.byd.MirrorOemFrame.insetsPx(dm.density) },
+                boundsComputation = io.github.dongshull.caro.byd.MirrorOemFrame.calcSmallWindowBounds(fullW, fullH, statusBar, navBar),
             ) { raw ->
                 post { mirror.send(raw, session::sendDeviceData) }
             }
