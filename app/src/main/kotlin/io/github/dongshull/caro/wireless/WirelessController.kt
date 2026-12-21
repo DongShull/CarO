@@ -1606,7 +1606,15 @@ class WirelessController(
         val reconnectTarget: ReconnectTarget? = reconnect
         val dialTarget: ReconnectTarget? = dial
         val mirror: MirrorController by lazy {
-            MirrorController(id, config.desktop, config.display, config.traceHiCar, mutableMirror) { raw ->
+            MirrorController(
+                attempt = id,
+                desktop = config.desktop,
+                display = config.display,
+                trace = config.traceHiCar,
+                presentation = mutableMirror,
+                schedule = { ms, task -> handler.postDelayed(task, ms) },
+                renderedNanos = { mutableDecoder.value?.lastRenderedNanos ?: 0L },
+            ) { raw ->
                 runner.submit { mirror.send(raw, bridge::sendDeviceData) }
             }
         }
@@ -2602,13 +2610,28 @@ class WirelessController(
     private inner class DecoderListener(private val attemptId: Int) : VideoDecoder.Listener {
         override fun onVideoSizeChanged(width: Int, height: Int) {
             Log.i("CarO-HiCarCaps", "无线 #$attemptId 视频实际尺寸变化 ${width}x$height")
-            post { if (attempt?.id == attemptId) apply(WirelessSignal.VideoSize(width, height)) }
+            post {
+                val current = attempt
+                if (current?.id == attemptId) {
+                    apply(WirelessSignal.VideoSize(width, height))
+                    if (current.config.desktop?.mirrorActive == true) {
+                        current.mirror.onDecoderVideoSizeChanged(width, height)
+                    }
+                }
+            }
         }
 
         override fun onStats(stats: VideoStats) {
             if (stats.totalInput == 0L) return
             val current = inputTarget ?: return
             if (current.id != attemptId || current.tearingDown || current.finished) return
+            if (current.config.desktop?.mirrorActive == true) {
+                post {
+                    if (attempt === current && !current.tearingDown && !current.finished) {
+                        current.mirror.onDecoderStats(stats)
+                    }
+                }
+            }
             current.videoActivity.onStats(stats.inputFps)?.let { active ->
                 current.audio.onVideoActive(active)
             }
@@ -2731,6 +2754,7 @@ class WirelessController(
         if (current.tearingDown) return
         val handlerStart = SystemClock.elapsedRealtime()
         current.tearingDown = true
+        if (current.config.desktop?.mirrorActive == true) current.mirror.clear()
         mutableMirror.value = null
         current.fusion.clear()
         mutableFusion.value = null

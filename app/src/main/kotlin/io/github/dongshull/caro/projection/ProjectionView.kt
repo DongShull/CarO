@@ -13,8 +13,11 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.Window
 import android.widget.FrameLayout
+import io.github.dongshull.caro.byd.MirrorSurfaceBridge
 import io.github.dongshull.caro.core.hisight.HiSightInput
+import io.github.dongshull.caro.core.session.MirrorSize
 import io.github.dongshull.caro.input.MirrorTouchSmoother
+import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.platform.media.DisplayRefreshRate
 import io.github.dongshull.caro.platform.media.TouchMapper
 import io.github.dongshull.caro.platform.media.VideoDecoder
@@ -72,6 +75,10 @@ class ProjectionView @JvmOverloads constructor(
     private var videoWidth = 0
     private var videoHeight = 0
     private var barsHidden = false
+    private var fixedMirrorSurfaceSize: MirrorSize? = null
+    private val mirrorSurfaceApplier = MirrorSurfaceBridge.SurfaceApplier { fixedSize, reason ->
+        applyMirrorSurfaceSize(fixedSize, reason)
+    }
 
     init {
         setBackgroundColor(Color.BLACK)
@@ -190,12 +197,28 @@ class ProjectionView @JvmOverloads constructor(
         return true
     }
 
+    /** 同步设置或恢复镜像小窗 SurfaceHolder 缓冲区尺寸（仅在镜像模式调用，全屏/经典/融合保持默认）。 */
+    fun applyMirrorSurfaceSize(fixedSize: MirrorSize?, reason: String) {
+        if (fixedSize == fixedMirrorSurfaceSize) return
+        val prev = fixedMirrorSurfaceSize
+        fixedMirrorSurfaceSize = fixedSize
+        if (fixedSize != null) {
+            surfaceView.holder.setFixedSize(fixedSize.width, fixedSize.height)
+            Log.i("CarO-MirrorSurface", "SurfaceHolder.setFixedSize(${fixedSize.width}x${fixedSize.height}) prev=$prev reason=$reason")
+        } else {
+            surfaceView.holder.setSizeFromLayout()
+            Log.i("CarO-MirrorSurface", "SurfaceHolder.setSizeFromLayout() prev=$prev reason=$reason")
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        MirrorSurfaceBridge.register(mirrorSurfaceApplier)
         if (immersive) hideSystemBars()
     }
 
     override fun onDetachedFromWindow() {
+        MirrorSurfaceBridge.unregister(mirrorSurfaceApplier)
         releaseTouches()
         restoreSystemBars()
         super.onDetachedFromWindow()

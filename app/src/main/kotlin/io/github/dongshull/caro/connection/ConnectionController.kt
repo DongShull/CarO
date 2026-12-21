@@ -623,7 +623,15 @@ class ConnectionController(context: Context) {
         val classicAppsListProbe: Boolean,
     ) {
         val mirror: MirrorController by lazy {
-            MirrorController(id, config.desktop, config.display, config.traceHiCar, mutableMirror) { raw ->
+            MirrorController(
+                attempt = id,
+                desktop = config.desktop,
+                display = config.display,
+                trace = config.traceHiCar,
+                presentation = mutableMirror,
+                schedule = { ms, task -> handler.postDelayed(task, ms) },
+                renderedNanos = { mutableDecoder.value?.lastRenderedNanos ?: 0L },
+            ) { raw ->
                 post { mirror.send(raw, session::sendDeviceData) }
             }
         }
@@ -840,13 +848,28 @@ class ConnectionController(context: Context) {
     private inner class DecoderListener(private val attemptId: Int) : VideoDecoder.Listener {
         override fun onVideoSizeChanged(width: Int, height: Int) {
             Log.i("CarO-HiCarCaps", "有线 #$attemptId 视频实际尺寸变化 ${width}x$height")
-            post { if (attempt?.id == attemptId) apply(ConnectionSignal.VideoSize(width, height)) }
+            post {
+                val current = attempt
+                if (current?.id == attemptId) {
+                    apply(ConnectionSignal.VideoSize(width, height))
+                    if (current.config.desktop?.mirrorActive == true) {
+                        current.mirror.onDecoderVideoSizeChanged(width, height)
+                    }
+                }
+            }
         }
 
         override fun onStats(stats: VideoStats) {
             if (stats.totalInput == 0L) return
             val current = inputTarget ?: return
             if (current.id != attemptId || current.tearingDown || current.finished) return
+            if (current.config.desktop?.mirrorActive == true) {
+                post {
+                    if (attempt === current && !current.tearingDown && !current.finished) {
+                        current.mirror.onDecoderStats(stats)
+                    }
+                }
+            }
             current.videoActivity.onStats(stats.inputFps)?.let { active ->
                 current.audio.onVideoActive(active)
             }
@@ -1722,6 +1745,7 @@ class ConnectionController(context: Context) {
     private fun teardown(current: Attempt) {
         if (current.tearingDown) return
         val handlerStart = SystemClock.elapsedRealtime()
+        if (current.config.desktop?.mirrorActive == true) current.mirror.clear()
         mutableMirror.value = null
         current.fusion.clear()
         mutableFusion.value = null
