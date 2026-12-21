@@ -2,6 +2,8 @@ package io.github.dongshull.caro.settings
 
 import android.content.Context
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableIntStateOf
+import io.github.dongshull.caro.platform.log.Log
 import androidx.core.content.edit
 import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.core.session.DesktopMode
@@ -42,6 +44,32 @@ class AppSettings(context: Context) {
     var fusionOnly: Boolean
         get() = prefs.getBoolean(KEY_FUSION_ONLY, true)
         set(value) = prefs.edit { putBoolean(KEY_FUSION_ONLY, value) }
+
+    // 设置页和融合页共享 Activity 的 AppSettings。首次使用时读取，滑动即时通知 Compose。
+    private val gridColumns by lazy {
+        mutableIntStateOf(prefs.getInt(KEY_FUSION_GRID_COLUMNS, DEFAULT_FUSION_COLUMNS).coerceIn(3, 10))
+    }
+    private val iconSize by lazy {
+        mutableIntStateOf(prefs.getInt(KEY_FUSION_ICON_SIZE, DEFAULT_FUSION_ICON_DP).coerceIn(48, 160))
+    }
+
+    var fusionGridColumns: Int
+        get() = gridColumns.intValue
+        set(value) {
+            val next = value.coerceIn(3, 10)
+            Log.i("CarO-HiCarCaps", "融合列数 $fusionGridColumns → $next")
+            prefs.edit { putInt(KEY_FUSION_GRID_COLUMNS, next) }
+            gridColumns.intValue = next
+        }
+
+    var fusionIconSizeDp: Int
+        get() = iconSize.intValue
+        set(value) {
+            val next = value.coerceIn(48, 160)
+            Log.i("CarO-HiCarCaps", "融合图标 $fusionIconSizeDp → ${next}dp")
+            prefs.edit { putInt(KEY_FUSION_ICON_SIZE, next) }
+            iconSize.intValue = next
+        }
 
     /** 一期探针：仅经典档生效，连接就绪后额外发一包 528 请求验证手机是否回应用列表，默认关。 */
     var classicAppsListProbe: Boolean
@@ -236,6 +264,11 @@ class AppSettings(context: Context) {
         private const val KEY_DESKTOP_MODE = "hicar_desktop_mode"
         private const val KEY_MIRROR_DESKTOP = "hicar_mirror_desktop"
         private const val KEY_FUSION_ENABLE_INTEGRATION = "hicar_fusion_enable_integration"
+        const val DEFAULT_FUSION_COLUMNS = 6
+        // 原融合页位于 HomeScreen 的 LocalCompact 作用域外，默认图标为 74dp。
+        const val DEFAULT_FUSION_ICON_DP = 74
+        private const val KEY_FUSION_GRID_COLUMNS = "fusionGridColumns"
+        private const val KEY_FUSION_ICON_SIZE = "fusionIconSizeDp"
         private const val KEY_FUSION_ONLY = "hicar_fusion_only"
         private const val KEY_CLASSIC_APPS_LIST_PROBE = "hicar_classic_528_probe"
         private const val KEY_FPS = "fps"

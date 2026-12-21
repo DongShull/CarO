@@ -52,7 +52,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.dongshull.caro.byd.FusionAppItem
@@ -62,12 +63,17 @@ import io.github.dongshull.caro.byd.FusionPresentation
 @Composable
 internal fun FusionHomeScreen(
     state: FusionPresentation,
+    columns: Int,
+    iconDp: Int,
     onLaunchApp: (String) -> Unit,
     onRefreshApps: () -> Unit,
     onSwitchToProjection: () -> Unit,
     onBackHome: () -> Unit,
 ) {
     val compact = LocalCompact.current
+    LaunchedEffect(columns, iconDp, state.apps.size) {
+        Log.i("CarO-HiCarCaps", "融合网格 columns=$columns iconDp=$iconDp 应用数=${state.apps.size}")
+    }
     // 拦截底层投屏 Surface 点击，避免融合页操作穿透到底层画面。
     val swallowClicks = remember { MutableInteractionSource() }
     Column(
@@ -147,14 +153,14 @@ internal fun FusionHomeScreen(
         // 主体：手机桌面式统一应用网格 或 等待状态卡
         if (state.apps.isNotEmpty()) {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = if (compact) 114.dp else 138.dp),
+                columns = GridCells.Fixed(columns),
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = if (compact) 4.dp else 10.dp, vertical = if (compact) 8.dp else 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
             ) {
                 items(state.apps, key = { it.packageName }) { app ->
-                    FusionAppTile(app = app, compact = compact, onClick = { onLaunchApp(app.packageName) })
+                    FusionAppTile(app, compact, iconDp) { onLaunchApp(app.packageName) }
                 }
             }
         } else {
@@ -170,9 +176,9 @@ internal fun FusionHomeScreen(
 }
 
 @Composable
-private fun FusionAppTile(app: FusionAppItem, compact: Boolean, onClick: () -> Unit) {
+private fun FusionAppTile(app: FusionAppItem, compact: Boolean, iconDp: Int, onClick: () -> Unit) {
     val tileShape = RoundedCornerShape(18.dp)
-    val iconSize = if (compact) 62.dp else 74.dp
+    val iconSize = iconDp.dp
     val pixels = with(LocalDensity.current) { iconSize.roundToPx() }
     val iconBitmap = app.iconPngBytes?.let { bytes ->
         key(bytes, pixels) {
@@ -193,7 +199,6 @@ private fun FusionAppTile(app: FusionAppItem, compact: Boolean, onClick: () -> U
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (compact) 108.dp else 128.dp)
             .clip(tileShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = if (compact) 8.dp else 10.dp),
@@ -206,7 +211,7 @@ private fun FusionAppTile(app: FusionAppItem, compact: Boolean, onClick: () -> U
                 contentDescription = app.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(iconSize)
+                    .width(iconSize).aspectRatio(1f)
                     .clip(iconShape)
                     .border(0.5.dp, Palette.CardBorder.copy(alpha = 0.4f), iconShape),
             )
@@ -214,7 +219,7 @@ private fun FusionAppTile(app: FusionAppItem, compact: Boolean, onClick: () -> U
             val tint = remember(app.packageName) { tileColorFor(app.packageName) }
             Box(
                 modifier = Modifier
-                    .size(iconSize)
+                    .width(iconSize).aspectRatio(1f)
                     .clip(iconShape)
                     .background(tint),
                 contentAlignment = Alignment.Center,
@@ -222,7 +227,7 @@ private fun FusionAppTile(app: FusionAppItem, compact: Boolean, onClick: () -> U
                 Text(
                     text = app.name.firstOrNull()?.uppercase() ?: "A",
                     color = Color.White,
-                    fontSize = if (compact) 24.sp else 28.sp,
+                    fontSize = (iconDp * 0.38f).coerceIn(18f, 42f).sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -231,9 +236,8 @@ private fun FusionAppTile(app: FusionAppItem, compact: Boolean, onClick: () -> U
             text = app.name,
             style = UiType.rowTitle(compact),
             color = Palette.Text,
-            maxLines = 1,
+            fontSize = (iconDp * (16f / 74f)).coerceIn(13f, 22f).sp,
             textAlign = TextAlign.Center,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth(),
         )
     }

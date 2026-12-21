@@ -985,6 +985,8 @@ private fun AppRoot(
         Screen.FUSION_HOME -> fusion?.let { page ->
             io.github.dongshull.caro.ui.FusionHomeScreen(
                 state = page,
+                columns = settings.fusionGridColumns,
+                iconDp = settings.fusionIconSizeDp,
                 onLaunchApp = { pkg ->
                     if (projectionWireless) wireless.fusionLaunchApp(page.attempt, pkg)
                     else controller.fusionLaunchApp(page.attempt, pkg)
