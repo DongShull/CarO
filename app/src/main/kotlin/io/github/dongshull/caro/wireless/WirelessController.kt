@@ -1862,10 +1862,6 @@ class WirelessController(
                 current.stageTracer.mark(ConnectStageTracer.STAGE_BT_HANDSHAKE, detail = "encrypted=${event.encrypted}")
             is WirelessEvent.WifiNetworkReady ->
                 current.stageTracer.mark(ConnectStageTracer.STAGE_HOTSPOT_READY, detail = "freq=${event.frequencyMhz}MHz")
-            is WirelessEvent.PhoneConnected ->
-                current.stageTracer.mark(ConnectStageTracer.STAGE_TCP_CONNECTED)
-            is WirelessEvent.ControlHandshakeCompleted ->
-                current.stageTracer.mark(ConnectStageTracer.STAGE_WIFI_HANDSHAKE, detail = "encrypted=${event.encrypted}")
             else -> Unit
         }
         if (event is WirelessEvent.Ended) {
@@ -1927,15 +1923,20 @@ class WirelessController(
         apply(WirelessSignal.Session(event))
         when (event) {
             // 投屏开始了才算连成功：记下这台手机，之后「自动连接手机」就会拨它。
+            is SessionEvent.PhoneConnected ->
+                current.stageTracer.mark(ConnectStageTracer.STAGE_TCP_CONNECTED)
+            is SessionEvent.ControlHandshakeCompleted ->
+                current.stageTracer.mark(ConnectStageTracer.STAGE_WIFI_HANDSHAKE, detail = "encrypted=${event.encrypted}")
             is SessionEvent.Authenticated -> {
                 current.stageTracer.mark(ConnectStageTracer.STAGE_AUTH_DONE, detail = "mode=${event.mode}")
                 retryGuard.onAuthenticated()
             }
             is SessionEvent.VideoStarted -> {
                 current.projected = true
+                val videoDetail = event.video?.let { "${it.width}x${it.height}@${it.fps}" } ?: "unknown"
                 current.stageTracer.mark(
                     ConnectStageTracer.STAGE_FIRST_FRAME,
-                    detail = "${event.video.width}x${event.video.height}@${event.video.fps}",
+                    detail = videoDetail,
                 )
                 current.stageTracer.markMilestone(
                     "a11y_at_first_frame",
@@ -1977,7 +1978,7 @@ class WirelessController(
                 if (current.keyNegotiated && !current.tearingDown) MediaKeys.ready(app, current.keys)
             }
             is SessionEvent.DeviceSessionReady -> {
-                current.stageTracer.mark(ConnectStageTracer.STAGE_SESSION_READY, detail = "transport=${event.mediaTransport}")
+                current.stageTracer.mark(ConnectStageTracer.STAGE_SESSION_READY, detail = "keepAlive=${event.keepAlive}")
                 Log.i(TAG, "[${current.id}] 无线设备会话就绪：plug=[${io.github.dongshull.caro.byd.HiCarCapabilityRegistry.plugSummary()}]")
                 attachHotPlugListener(current)
                 if (!current.tearingDown) current.driving.start(app) { drivingMode, allowWhenUnplugged ->

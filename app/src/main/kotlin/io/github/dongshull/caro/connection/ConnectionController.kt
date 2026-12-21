@@ -967,12 +967,17 @@ class ConnectionController(context: Context) {
         apply(ConnectionSignal.Session(event))
         when (event) {
             is SessionEvent.ControlListening -> startWired(current, event.port)
+            is SessionEvent.PhoneConnected ->
+                current.stageTracer.mark(ConnectStageTracer.STAGE_TCP_CONNECTED)
+            is SessionEvent.ControlHandshakeCompleted ->
+                current.stageTracer.mark(ConnectStageTracer.STAGE_WIFI_HANDSHAKE, detail = "encrypted=${event.encrypted}")
             is SessionEvent.Authenticated ->
                 current.stageTracer.mark(ConnectStageTracer.STAGE_AUTH_DONE, detail = "mode=${event.mode}")
             is SessionEvent.VideoStarted -> {
+                val videoDetail = event.video?.let { "${it.width}x${it.height}@${it.fps}" } ?: "unknown"
                 current.stageTracer.mark(
                     ConnectStageTracer.STAGE_FIRST_FRAME,
-                    detail = "${event.video.width}x${event.video.height}@${event.video.fps}",
+                    detail = videoDetail,
                 )
                 if (!current.tearingDown) {
                     current.mirror.show()
@@ -999,7 +1004,7 @@ class ConnectionController(context: Context) {
                 if (current.keyNegotiated && !current.tearingDown) MediaKeys.ready(app, current.keys)
             }
             is SessionEvent.DeviceSessionReady -> {
-                current.stageTracer.mark(ConnectStageTracer.STAGE_SESSION_READY, detail = "transport=${event.mediaTransport}")
+                current.stageTracer.mark(ConnectStageTracer.STAGE_SESSION_READY, detail = "keepAlive=${event.keepAlive}")
                 Log.i(TAG, "[${current.id}] 有线设备会话就绪：plug=[${io.github.dongshull.caro.byd.HiCarCapabilityRegistry.plugSummary()}]")
                 attachHotPlugListener(current)
                 if (!current.tearingDown) current.driving.start(app) { drivingMode, allowWhenUnplugged ->

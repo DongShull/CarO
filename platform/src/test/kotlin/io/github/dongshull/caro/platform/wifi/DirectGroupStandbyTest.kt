@@ -28,8 +28,8 @@ class DirectGroupStandbyTest {
         passphrase = "password123",
         frequencyMhz = 5745,
         interfaceName = "p2p0",
-        macSource = DirectMacSource.INTERFACE_HARDWARE,
-        requestedFrequencyMhz = 5745,
+        macSource = DirectMacSource.INTERFACE,
+        requestedMhz = 5745,
         frequencyReadBack = true,
     )
 
@@ -83,6 +83,7 @@ class DirectGroupStandbyTest {
                 if (created == 1) firstEvents = events
                 FakeHandle()
             },
+            nowMs = { 1_000L },
             schedule = { _, _ -> },
             cancelScheduled = {},
         )
