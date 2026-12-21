@@ -39,11 +39,12 @@ internal data class FusionAppItem(
     }
 }
 
-/** 融合桌面覆盖层当前呈现状态；非融合档恒为 null（经典与镜像零影响）。 */
+/** 融合桌面当前呈现状态；非融合档恒为 null（经典与镜像零影响）。 */
 internal data class FusionPresentation(
     val attempt: Int,
-    /** true=显示融合网格覆盖层；false=本地切到下方投屏画面（不重连、不销毁 Surface）。 */
-    val overlayVisible: Boolean = false,
+    /** null 留在融合页。只有用户主动打开应用或 HiCar 才能进入投屏。 */
+    val projectionSource: String? = null,
+    val launchNotice: String? = null,
     val phoneLauncherSupport: Boolean? = null,
     val apps: List<FusionAppItem> = emptyList(),
     val featuresQueued: Boolean = false,
@@ -240,15 +241,24 @@ internal object FusionAppListParser {
 
 /**
  * 每次连接独立创建的融合桌面状态控制器（严格隔离在融合档；经典/镜像不激活）。
- * 持有 [MutableStateFlow]，UI 订阅 [FusionPresentation] 渲染 CarO 内融合覆盖层。
+ * 持有 [MutableStateFlow]，UI 订阅 [FusionPresentation] 渲染 CarO 内融合页面。
  */
 internal class FusionDesktopController(
     private val attempt: Int,
     private val desktop: DesktopSession?,
     private val presentation: MutableStateFlow<FusionPresentation?>,
+    private val schedule: (Long, () -> Unit) -> Unit = { _, _ -> },
+    private val renderedNanos: () -> Long = { 0L },
+    private val now: () -> Long = System::nanoTime,
+    private val trace: (String) -> Unit = {},
     private val isFusionActive: () -> Boolean = { desktop?.fusionActive == true },
 ) {
-    private val enabled: Boolean get() = isFusionActive()
+    private var closed = false
+    private val enabled: Boolean get() = !closed && isFusionActive()
+    private var launchId = 0L
+    private var launching: String? = null
+    private var clickedAt = 0L
+    private var foregroundAt: Long? = null
     val listLoaded: Boolean get() = presentation.value?.let { it.attempt == attempt && it.listLoaded } == true
     val hasApps: Boolean get() = presentation.value?.let { it.attempt == attempt && it.apps.isNotEmpty() } == true
 
@@ -258,6 +268,7 @@ internal class FusionDesktopController(
         if (!enabled) return
         if (presentation.value?.attempt == attempt) return
         presentation.value = initial()
+        trace("连接就绪 currentDesktop=2 → 融合页，投屏隐藏")
     }
 
     fun onReplyQueued(cmdId: String?) {
@@ -361,48 +372,86 @@ internal class FusionDesktopController(
             .encodeToByteArray()
     }
 
-    fun on529Queued(appPackage: String, sent: Boolean, plugged: Boolean) {
-        if (!enabled) return
-        update { cur ->
-            cur.copy(
-                overlayVisible = if (sent) false else cur.overlayVisible,
-                lastActionNotice = if (sent) {
-                    "已发送 529 启动 $appPackage，已切到投屏画面"
-                } else {
-                    "529 未发送（plug529=$plugged）"
-                },
-            )
+    // 以下状态统一在连接调度线程更新。每次点击独立编号，返回、换应用或断开均使旧回调失效。
+    fun beginLaunch(pkg: String): Long {
+        if (!enabled) return -1
+        launchId++
+        launching = pkg
+        clickedAt = now()
+        foregroundAt = null
+        trace("点击应用 $pkg → 等待 529，投屏隐藏")
+        update { it.copy(projectionSource = null, launchNotice = "正在打开…") }
+        return launchId
+    }
+
+    fun on529Queued(id: Long, sent: Boolean, plugged: Boolean) {
+        if (!enabled || id != launchId || launching == null) return
+        if (!sent) {
+            returnToGrid(if (plugged) "529 发送失败，连接未就绪" else "529 已关闭，无法启动应用")
+            return
         }
+        val sentAt = now()
+        trace("529 已发送 $launching → 等待 532 前台和新上屏帧")
+        fun checkFrame() {
+            if (!enabled || id != launchId) return
+            val pkg = launching ?: return
+            val foreground = foregroundAt
+            val frame = renderedNanos()
+            val ready = foreground != null && frame > maxOf(sentAt, foreground)
+            val elapsed = now() - sentAt
+            if (!ready && elapsed < 3_000_000_000L) {
+                schedule(16, ::checkFrame)
+                return
+            }
+            val reason = if (ready) "首帧 点击至上屏=${(frame - clickedAt) / 1_000_000}ms" else "3秒超时 532前台=${foreground != null}"
+            trace("融合页 → 投屏 $pkg $reason")
+            launching = null
+            update { it.copy(projectionSource = pkg, launchNotice = null) }
+        }
+        checkFrame()
     }
 
     fun on529Result(appPackage: String?, respCode: Int?, description: String?) {
         if (!enabled) return
-        update { cur ->
-            cur.copy(
-                lastActionNotice = "529 应答 RespCode=${respCode ?: "-"} app=${appPackage ?: "-"} ${description.orEmpty()}".trim(),
-            )
+        val notice = "529 应答 RespCode=${respCode ?: "-"} app=${appPackage ?: "-"} ${description.orEmpty()}".trim()
+        val target = launching ?: presentation.value?.projectionSource
+        if (target != null && target != "HiCar" && (appPackage == null || appPackage == target) &&
+            (respCode == 100001 || respCode == 100002)
+        ) {
+            returnToGrid(notice)
         }
+        update { it.copy(lastActionNotice = notice) }
     }
 
     fun on532BackgroundChanged(background: Boolean?) {
         if (!enabled || background == null) return
-        update { cur ->
-            cur.copy(
-                last532Background = background,
-                overlayVisible = background && (cur.listLoaded || cur.overlayVisible),
-                lastActionNotice = if (background) "手机请求显示融合桌面" else "手机请求显示投屏画面",
-            )
+        trace("532 后台=${presentation.value?.last532Background} → $background，当前=${presentation.value?.projectionSource ?: "融合页"} 等待=$launching")
+        if (background) {
+            returnToGrid(reason = "532 手机切后台")
+        } else if (launching != null && foregroundAt == null) {
+            foregroundAt = now()
         }
+        update { it.copy(last532Background = background) }
     }
 
-    fun showOverlay(id: Int) {
+    private fun returnToGrid(notice: String? = null, reason: String = notice ?: "返回") {
+        trace("${presentation.value?.projectionSource ?: "融合页"} → 融合页，投屏隐藏，原因=$reason，取消=$launching")
+        launchId++
+        launching = null
+        update { it.copy(projectionSource = null, launchNotice = notice) }
+    }
+
+    fun showOverlay(id: Int, reason: String = "返回") {
         if (id != attempt || !enabled) return
-        update { it.copy(overlayVisible = true) }
+        returnToGrid(reason = reason)
     }
 
     fun showProjection(id: Int) {
         if (id != attempt || !enabled) return
-        update { it.copy(overlayVisible = false) }
+        launchId++
+        launching = null
+        trace("融合页 → 投屏，点击 HiCar")
+        update { it.copy(projectionSource = "HiCar", launchNotice = null) }
     }
 
     fun notifyWaitingForHandshake(id: Int) {
@@ -416,6 +465,9 @@ internal class FusionDesktopController(
     }
 
     fun clear() {
+        closed = true
+        launchId++
+        launching = null
         if (presentation.value?.attempt == attempt) {
             presentation.value = null
         }
@@ -424,10 +476,6 @@ internal class FusionDesktopController(
     private inline fun update(transform: (FusionPresentation) -> FusionPresentation) {
         val current = presentation.value?.takeIf { it.attempt == attempt }
             ?: initial()
-        val next = transform(current)
-        // 列表与首条 532 可以乱序到达。后续列表更新不得盖住用户已打开的投屏。
-        presentation.value = if (!current.listLoaded && next.listLoaded && next.last532Background == true) {
-            next.copy(overlayVisible = true)
-        } else next
+        presentation.value = transform(current)
     }
 }

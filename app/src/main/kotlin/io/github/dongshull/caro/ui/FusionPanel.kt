@@ -50,53 +50,9 @@ import androidx.compose.ui.unit.sp
 import io.github.dongshull.caro.byd.FusionAppItem
 import io.github.dongshull.caro.byd.FusionPresentation
 
-/**
- * HiCar 融合桌面 CarO 内覆盖层：
- * - 非融合档（[state] == null）直接透传 [content]，零侵入经典与镜像；
- * - 融合档始终保留底层 [content]（投屏 SurfaceView），切面不销毁解码器、不重连；
- * - [FusionPresentation.overlayVisible] 为 true 时展示融合应用网格、实时通道状态、刷新与「切换经典/投屏画面」按钮；
- * - 为 false 时露出底层投屏画面，仅在右上角保留轻巧的「融合桌面」悬浮返回胶囊。
- */
+/** 融合主页。投屏 Surface 由 AppRoot 独立持有。 */
 @Composable
-internal fun FusionPanel(
-    state: FusionPresentation?,
-    onLaunchApp: (attemptId: Int, appPackage: String) -> Unit,
-    onRefreshApps: (attemptId: Int) -> Unit,
-    onSwitchToProjection: (attemptId: Int) -> Unit,
-    onSwitchToOverlay: (attemptId: Int) -> Unit,
-    onBackHome: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    if (state == null) {
-        content()
-        return
-    }
-    Box(modifier = Modifier.fillMaxSize()) {
-        // 底层投屏画面始终保活，本地切面零重连、零 Surface 重建。
-        content()
-
-        if (state.overlayVisible) {
-            FusionOverlayScreen(
-                state = state,
-                onLaunchApp = { pkg -> onLaunchApp(state.attempt, pkg) },
-                onRefreshApps = { onRefreshApps(state.attempt) },
-                onSwitchToProjection = { onSwitchToProjection(state.attempt) },
-                onBackHome = onBackHome,
-            )
-        } else {
-            FusionFloatingReturnPill(
-                state = state,
-                onClick = { onSwitchToOverlay(state.attempt) },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 18.dp, end = 20.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun FusionOverlayScreen(
+internal fun FusionHomeScreen(
     state: FusionPresentation,
     onLaunchApp: (String) -> Unit,
     onRefreshApps: () -> Unit,
@@ -164,18 +120,20 @@ private fun FusionOverlayScreen(
                 onClick = onRefreshApps,
             )
             FusionBarButton(
-                label = "查看投屏画面",
+                label = "HiCar",
                 icon = Glyphs.Monitor,
                 primary = true,
                 onClick = onSwitchToProjection,
             )
             FusionBarButton(
-                label = "首页",
+                label = "回首页",
                 icon = Glyphs.Back,
                 primary = false,
                 onClick = onBackHome,
             )
         }
+
+        state.launchNotice?.let { Text(it, style = UiType.hint, color = Palette.Text) }
 
         // 主体：手机桌面式统一应用网格 或 等待状态卡
         if (state.apps.isNotEmpty()) {
@@ -322,7 +280,7 @@ private fun FusionEmptyStateCard(
                     onClick = onRefreshApps,
                 )
                 FusionBarButton(
-                    label = "查看投屏画面",
+                    label = "HiCar",
                     icon = Glyphs.Monitor,
                     primary = false,
                     onClick = onSwitchToProjection,
@@ -355,39 +313,6 @@ private fun FusionBarButton(
     ) {
         Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
         Text(label, style = UiType.topButton, color = fg, maxLines = 1)
-    }
-}
-
-@Composable
-private fun FusionFloatingReturnPill(
-    state: FusionPresentation,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val shape = RoundedCornerShape(percent = 50)
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(Color(0xD9161922))
-            .border(1.dp, Color(0x33FFFFFF), shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        Icon(Glyphs.CarLink, contentDescription = null, tint = Color(0xFF0A84FF), modifier = Modifier.size(16.dp))
-        Text(
-            text = when {
-                state.listLoaded -> "融合桌面 (${state.apps.size})"
-                state.socketConnected && state.receivedMedia -> "融合 · 已收媒体，等待列表"
-                state.socketConnected -> "融合 · 已连接，等待列表"
-                state.cmd5Port != null -> "融合 · 正在连接"
-                else -> "融合 · 等待列表"
-            },
-            style = UiType.topButton,
-            color = Color(0xFFF3F4F6),
-            maxLines = 1,
-        )
     }
 }
 

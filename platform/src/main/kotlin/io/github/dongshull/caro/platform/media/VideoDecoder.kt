@@ -336,8 +336,15 @@ class VideoDecoder @JvmOverloads constructor(
     private val thread = HandlerThread("CarO-VideoDecoder", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY).also { it.start() }
     private val handler = Handler(thread.looper)
     private val codecCallback = CodecCallback()
-    private val renderListener = MediaCodec.OnFrameRenderedListener { c, _, _ ->
-        if (c === codec && !outputOnPlaceholder) stats.onRendered()
+    /** MediaCodec 实际上屏时间，与 System.nanoTime 同一时基。占位 Surface 不算。 */
+    @Volatile var lastRenderedNanos: Long = 0L
+        private set
+
+    private val renderListener = MediaCodec.OnFrameRenderedListener { c, _, nanoTime ->
+        if (c === codec && !outputOnPlaceholder) {
+            lastRenderedNanos = nanoTime
+            stats.onRendered()
+        }
     }
     private val holdTimeout = Runnable { onReplayHoldTimeout() }
     private val vsyncCallback = Choreographer.FrameCallback { frameTimeNanos -> onVsync(frameTimeNanos) }

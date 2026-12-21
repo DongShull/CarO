@@ -1547,7 +1547,12 @@ class WirelessController(
             }
         }
         val fusion: FusionDesktopController by lazy {
-            FusionDesktopController(id, config.desktop, mutableFusion)
+            FusionDesktopController(
+                id, config.desktop, mutableFusion,
+                schedule = { ms, task -> handler.postDelayed(task, ms) },
+                renderedNanos = { mutableDecoder.value?.lastRenderedNanos ?: 0L },
+                trace = { Log.i(TAG, "[$id] 融合 $it") },
+            )
         }
         val driving = DrivingReporter()
         /** 投屏开始过。 */
@@ -1795,6 +1800,10 @@ class WirelessController(
 
     private fun onSessionEvent(current: Attempt, event: SessionEvent) {
         if (current !== attempt || current.finished) return
+        // 先发布融合等待页，再允许视频事件把界面切入 PROJECTING。
+        if (!current.tearingDown && (event is SessionEvent.VideoNegotiated || event is SessionEvent.VideoStarted) &&
+            current.config.desktop?.fusionActive == true
+        ) current.fusion.activateIfFusion()
         apply(WirelessSignal.Session(event))
         when (event) {
             // 投屏开始了才算连成功：记下这台手机，之后「自动连接手机」就会拨它。
@@ -2391,16 +2400,18 @@ class WirelessController(
         appPackage: String,
         action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APP_OP_ACTION_START,
     ) {
+        val launch = current.fusion.beginLaunch(appPackage)
         val plug529 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(529)
         current.runner.submit {
             val out529 = if (plug529) runCatching { current.bridge.sendAppOperation(appPackage, action) }.getOrElse { emptyList() } else emptyList()
             val sent529 = out529.any { it is SessionAction.Write }
             FusionProbeLogger.record529Send(TAG, current.id, appPackage, action, plug529, sent529)
-            current.fusion.on529Queued(appPackage, sent529, plug529)
+            if (!sent529) post { current.fusion.on529Queued(launch, false, plug529) }
             out529.map { output ->
                 if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                     post {
                         if (attempt === current && !current.finished && !current.tearingDown) {
+                            current.fusion.on529Queued(launch, true, plug529)
                             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(529)
                         }
                     }

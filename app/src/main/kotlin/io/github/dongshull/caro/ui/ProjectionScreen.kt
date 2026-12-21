@@ -46,6 +46,7 @@ internal fun ProjectionScreen(
     touchResets: Int,
     onInput: (ProjectionInput) -> Unit,
     onSurfaceChanged: ((Surface?) -> Unit)? = null,
+    immersive: Boolean = true,
 ) {
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         ProjectionSurface(
@@ -55,6 +56,7 @@ internal fun ProjectionScreen(
             onInput = { onInput(it.toProjectionInput()) },
             modifier = Modifier.fillMaxSize(),
             fullScreen = state.fullScreen,
+            immersive = immersive,
             touchResetKey = touchResets,
             onSurfaceChanged = onSurfaceChanged,
         )
