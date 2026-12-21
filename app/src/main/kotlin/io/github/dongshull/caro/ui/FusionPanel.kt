@@ -104,7 +104,9 @@ internal fun FusionHomeScreen(
             .fillMaxSize()
             .background(Palette.Background)
             .clickable(interactionSource = swallowClicks, indication = null, onClick = { drag.cancel("点击空白") })
-            .padding(horizontal = if (compact) 18.dp else 28.dp, vertical = if (compact) 14.dp else 20.dp),
+            // 滚动视口贴到系统导航栏，避免最后一行被固定的底部留白截断。
+            .padding(horizontal = if (compact) 18.dp else 28.dp)
+            .padding(top = if (compact) 14.dp else 20.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
     ) {
         // 顶栏：标题 + 操作按钮（刷新、切换投屏画面、返回首页）
@@ -214,7 +216,7 @@ internal fun FusionHomeScreen(
                     userScrollEnabled = moving == null,
                     columns = GridCells.Fixed(columns),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = if (compact) 8.dp else 16.dp),
+                    contentPadding = PaddingValues(top = if (compact) 8.dp else 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp),
                     verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
                 ) {
