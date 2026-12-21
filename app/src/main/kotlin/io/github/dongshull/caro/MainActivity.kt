@@ -210,6 +210,7 @@ class MainActivity : ComponentActivity() {
         (application as? CaroApp)?.refreshPreProbeIfStale("界面恢复")
         CarHome.attach(this)
         measureNavigationBar()
+        (application as? CaroApp)?.syncMirrorOverlay("主界面恢复前台")
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -913,6 +914,24 @@ private fun AppRoot(
     }
 
     val mirror by (if (projectionWireless) wireless.mirrorWindow else controller.mirrorWindow).collectAsState()
+    val caroApp = context.applicationContext as? CaroApp
+    val mirrorOverlayActive by (caroApp?.mirrorOverlay?.overlayActive
+        ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+    val mirrorOverlayMissingPerm by (caroApp?.mirrorOverlay?.permissionMissing
+        ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+    LaunchedEffect(mirror, screen) {
+        caroApp?.syncMirrorOverlay("主界面状态同步(screen=$screen)")
+    }
+    val openOverlaySettings = remember(context) {
+        {
+            runCatching {
+                context.startActivity(io.github.dongshull.caro.startup.BootStart.overlaySettingsIntent(context))
+            }.onFailure {
+                runCatching { context.startActivity(io.github.dongshull.caro.startup.BootStart.appDetailsIntent(context)) }
+            }
+            Unit
+        }
+    }
     val hiCarContent: @Composable () -> Unit = {
         val decoder by (if (projectionWireless) wireless.decoder else controller.decoder).collectAsState()
         val resets by (if (projectionWireless) wireless.touchResets else controller.touchResets).collectAsState()
@@ -922,6 +941,7 @@ private fun AppRoot(
             decoder = decoder,
             touchResets = resets,
             immersive = screen == Screen.PROJECTION || screen == Screen.FUSION_HOME,
+            mirrorSmallWindow = mirror?.fullscreen == false,
             onInput = { input ->
                 if (projectionWireless) wireless.sendInput(input.toHiSightInput()) else controller.sendInput(input.toHiSightInput())
             },
@@ -999,8 +1019,26 @@ private fun AppRoot(
                 )
             }
         } else if (fusion == null) {
-            if (projectionWireless) MirrorPanel(mirror, wireless::mirrorAction, hiCarContent)
-            else MirrorPanel(mirror, controller::mirrorAction, hiCarContent)
+            // 系统悬浮窗接管小窗时，主界面不再重复挂载页内 MirrorPanel 与 VideoDecoder，避免双 Surface 抢占；退回车机桌面悬浮窗继续保留。
+            if (!mirrorOverlayActive) {
+                if (projectionWireless) {
+                    MirrorPanel(
+                        state = mirror,
+                        action = wireless::mirrorAction,
+                        overlayPermissionMissing = mirrorOverlayMissingPerm,
+                        onRequestOverlayPermission = openOverlaySettings,
+                        content = hiCarContent,
+                    )
+                } else {
+                    MirrorPanel(
+                        state = mirror,
+                        action = controller::mirrorAction,
+                        overlayPermissionMissing = mirrorOverlayMissingPerm,
+                        onRequestOverlayPermission = openOverlaySettings,
+                        content = hiCarContent,
+                    )
+                }
+            }
         }
     }
     if (fusion != null && (screen == Screen.FUSION_HOME || screen == Screen.PROJECTION)) {
