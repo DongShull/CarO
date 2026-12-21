@@ -1,6 +1,9 @@
 package io.github.dongshull.caro.ui
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -11,6 +14,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,100 +25,91 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.dongshull.caro.byd.FusionAppItem
 import io.github.dongshull.caro.byd.FusionPresentation
+import io.github.dongshull.caro.byd.ParkingReading
+import io.github.dongshull.caro.platform.log.Log
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-/**
- * HiCar 融合桌面 CarO 内覆盖层：
- * - 非融合档（[state] == null）直接透传 [content]，零侵入经典与镜像；
- * - 融合档始终保留底层 [content]（投屏 SurfaceView），切面不销毁解码器、不重连；
- * - [FusionPresentation.overlayVisible] 为 true 时展示融合应用网格、实时通道状态、刷新与「切换经典/投屏画面」按钮；
- * - 为 false 时露出底层投屏画面，仅在右上角保留轻巧的「融合桌面」悬浮返回胶囊。
- */
+/** 融合主页。投屏 Surface 由 AppRoot 独立持有。 */
 @Composable
-internal fun FusionPanel(
-    state: FusionPresentation?,
-    onLaunchApp: (attemptId: Int, appPackage: String) -> Unit,
-    onRefreshApps: (attemptId: Int) -> Unit,
-    onSwitchToProjection: (attemptId: Int) -> Unit,
-    onSwitchToOverlay: (attemptId: Int) -> Unit,
-    onBackHome: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    if (state == null) {
-        content()
-        return
-    }
-    Box(modifier = Modifier.fillMaxSize()) {
-        // 底层投屏画面始终保活，本地切面零重连、零 Surface 重建。
-        content()
-
-        if (state.overlayVisible) {
-            FusionOverlayScreen(
-                state = state,
-                onLaunchApp = { pkg -> onLaunchApp(state.attempt, pkg) },
-                onRefreshApps = { onRefreshApps(state.attempt) },
-                onSwitchToProjection = { onSwitchToProjection(state.attempt) },
-                onBackHome = onBackHome,
-            )
-        } else {
-            FusionFloatingReturnPill(
-                state = state,
-                onClick = { onSwitchToOverlay(state.attempt) },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 18.dp, end = 20.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun FusionOverlayScreen(
+internal fun FusionHomeScreen(
     state: FusionPresentation,
+    columns: Int,
+    iconDp: Int,
+    onSaveOrder: (List<String>) -> Unit,
     onLaunchApp: (String) -> Unit,
     onRefreshApps: () -> Unit,
     onSwitchToProjection: () -> Unit,
     onBackHome: () -> Unit,
 ) {
     val compact = LocalCompact.current
+    LaunchedEffect(columns, iconDp, state.apps.size) {
+        Log.i("CarO-HiCarCaps", "融合网格 columns=$columns iconDp=$iconDp 应用数=${state.apps.size}")
+    }
+    val grid = rememberLazyGridState()
+    val drag = remember(state.attempt, state.apps, columns, iconDp) { FusionGridDrag(grid, state.apps) }
+    val saveOrder by rememberUpdatedState(onSaveOrder)
+    BackHandler(enabled = drag.active != null) { drag.cancel("系统返回") }
     // 拦截底层投屏 Surface 点击，避免融合页操作穿透到底层画面。
     val swallowClicks = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Palette.Background)
-            .clickable(interactionSource = swallowClicks, indication = null, onClick = {})
-            .padding(horizontal = if (compact) 18.dp else 28.dp, vertical = if (compact) 14.dp else 20.dp),
+            .clickable(interactionSource = swallowClicks, indication = null, onClick = { drag.cancel("点击空白") })
+            // 滚动视口贴到系统导航栏，避免最后一行被固定的底部留白截断。
+            .padding(horizontal = if (compact) 18.dp else 28.dp)
+            .padding(top = if (compact) 14.dp else 20.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
     ) {
         // 顶栏：标题 + 操作按钮（刷新、切换投屏画面、返回首页）
@@ -142,7 +140,7 @@ private fun FusionOverlayScreen(
                     ) {
                         Text("融合桌面", style = UiType.title(compact), color = Palette.Text)
                         val badgeShape = RoundedCornerShape(percent = 50)
-                        val hasApps = state.listLoaded
+                        val hasApps = state.listLoaded || state.apps.isNotEmpty()
                         Text(
                             text = if (hasApps) "${state.apps.size} 个应用" else "加载中",
                             style = UiType.footer(compact),
@@ -153,6 +151,30 @@ private fun FusionOverlayScreen(
                                 .border(1.dp, if (hasApps) Palette.PositiveBorder else Palette.CardBorder, badgeShape)
                                 .padding(horizontal = 10.dp, vertical = 3.dp),
                         )
+                        if (state.drivingRestrictionEnabled) {
+                            when (state.drivingMode) {
+                                ParkingReading.DRIVING -> Text(
+                                    text = "行车中 · P标锁定",
+                                    style = UiType.footer(compact),
+                                    color = Palette.Warn,
+                                    modifier = Modifier
+                                        .clip(badgeShape)
+                                        .background(Palette.WarnBackground)
+                                        .border(1.dp, Palette.WarnBorder, badgeShape)
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                                ParkingReading.PARKING -> Text(
+                                    text = "P 档",
+                                    style = UiType.footer(compact),
+                                    color = Palette.Text2,
+                                    modifier = Modifier
+                                        .clip(badgeShape)
+                                        .background(Palette.CardElevated)
+                                        .border(1.dp, Palette.CardBorder, badgeShape)
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -164,98 +186,290 @@ private fun FusionOverlayScreen(
                 onClick = onRefreshApps,
             )
             FusionBarButton(
-                label = "查看投屏画面",
+                label = "HiCar",
                 icon = Glyphs.Monitor,
                 primary = true,
                 onClick = onSwitchToProjection,
             )
             FusionBarButton(
-                label = "首页",
+                label = "回首页",
                 icon = Glyphs.Back,
                 primary = false,
                 onClick = onBackHome,
             )
         }
 
-        // 主体：手机桌面式统一应用网格 或 等待状态卡
-        if (state.apps.isNotEmpty()) {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = if (compact) 114.dp else 138.dp),
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = if (compact) 4.dp else 10.dp, vertical = if (compact) 8.dp else 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
-            ) {
-                items(state.apps, key = { it.packageName }) { app ->
-                    FusionAppTile(app = app, compact = compact, onClick = { onLaunchApp(app.packageName) })
+        // 主体：手机桌面式统一应用网格 或 等待状态卡（排队/错误提示浮层叠放，避免挤压图标跳动）
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (state.apps.isNotEmpty()) {
+                val moving = drag.active
+                val edge = with(LocalDensity.current) { 44.dp.toPx() }
+                LaunchedEffect(drag, moving?.packageName) {
+                    if (moving == null) return@LaunchedEffect
+                    // 靠近边缘时即使手指停住也继续滚动，跨屏让位。
+                    while (drag.active != null) {
+                        withFrameNanos { }
+                        val step = drag.scrollStep(edge)
+                        if (step != 0f && grid.scrollBy(step) != 0f) drag.move(Offset.Zero)
+                    }
+                }
+                Box(
+                    Modifier.fillMaxSize()
+                        .padding(horizontal = if (compact) 4.dp else 10.dp)
+                        .pointerInput(drag) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                drag.suppressClick = false
+                            }
+                        }
+                        .pointerInput(drag) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { drag.start(it) },
+                                onDragCancel = { drag.cancel("手势中断") },
+                                onDragEnd = { drag.finish(saveOrder) },
+                                onDrag = { change, delta ->
+                                    if (drag.active != null) {
+                                        change.consume()
+                                        drag.move(delta)
+                                    }
+                                },
+                            )
+                        },
+                ) {
+                    LazyVerticalGrid(
+                        state = grid,
+                        userScrollEnabled = moving == null,
+                        columns = GridCells.Fixed(columns),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = if (compact) 8.dp else 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
+                    ) {
+                        items(drag.items, key = { it.packageName }) { app ->
+                            val selected = app.packageName == moving?.packageName
+                            val showParkBadge = state.drivingRestrictionEnabled && app.isParkOnly
+                            val locked = state.isDrivingRestricted && app.isParkOnly
+                            Box(if (selected) Modifier.alpha(0f) else Modifier.animateItem()) {
+                                FusionAppTile(app, compact, iconDp, showParkBadge, locked) {
+                                    if (!drag.suppressClick && drag.active == null) onLaunchApp(app.packageName)
+                                }
+                            }
+                        }
+                    }
+                    if (moving != null) {
+                        val width = with(LocalDensity.current) { drag.width.toDp() }
+                        val showParkBadge = state.drivingRestrictionEnabled && moving.isParkOnly
+                        val locked = state.isDrivingRestricted && moving.isParkOnly
+                        Box(Modifier.offset { drag.topLeft() }.width(width).scale(1.08f)) {
+                            FusionAppTile(moving, compact, iconDp, showParkBadge, locked) {}
+                        }
+                    }
+                }
+            } else {
+                FusionEmptyStateCard(
+                    state = state,
+                    compact = compact,
+                    onRefreshApps = onRefreshApps,
+                    onSwitchToProjection = onSwitchToProjection,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            state.launchNotice?.let { notice ->
+                val pillShape = RoundedCornerShape(percent = 50)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 16.dp)
+                        .clip(pillShape)
+                        .background(Palette.CardElevated)
+                        .border(1.dp, Palette.CardBorder, pillShape)
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                ) {
+                    Text(notice, style = UiType.hint, color = Palette.Text)
                 }
             }
-        } else {
-            FusionEmptyStateCard(
-                state = state,
-                compact = compact,
-                onRefreshApps = onRefreshApps,
-                onSwitchToProjection = onSwitchToProjection,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
         }
     }
 }
 
-@Composable
-private fun FusionAppTile(app: FusionAppItem, compact: Boolean, onClick: () -> Unit) {
-    val tileShape = RoundedCornerShape(18.dp)
-    val iconBitmap: ImageBitmap? = remember(app.packageName, app.iconPngBytes) {
-        val bytes = app.iconPngBytes ?: return@remember null
-        runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+/** 只保留当前手势的预览。手机换表时 remember 用新列表重建，旧手势取消，不写回过期顺序。 */
+private class FusionGridDrag(private val grid: LazyGridState, private val original: List<FusionAppItem>) {
+    var items by mutableStateOf(original)
+        private set
+    var active by mutableStateOf<FusionAppItem?>(null)
+        private set
+    // 系统返回可能早于手指抬起，直到下一次按下前都不把这次长按当作点击。
+    var suppressClick = false
+    var width = 0
+        private set
+    private var from = 0
+    private var pointer by mutableStateOf(Offset.Zero)
+    private var grab = Offset.Zero
+    private var before = original
+
+    private fun hit(position: Offset) = grid.layoutInfo.let { layout ->
+        // 主轴 item.offset 不含起始 contentPadding，指针坐标包含。
+        val y = position.y + layout.viewportStartOffset
+        layout.visibleItemsInfo.firstOrNull { item ->
+            position.x >= item.offset.x && position.x < item.offset.x + item.size.width &&
+                y >= item.offset.y && y < item.offset.y + item.size.height
+        }
     }
-    val iconSize = if (compact) 62.dp else 74.dp
+
+    fun start(position: Offset) {
+        val item = hit(position) ?: return
+        val app = items.getOrNull(item.index)?.takeIf { it.packageName == item.key } ?: return
+        suppressClick = true
+        before = items
+        from = item.index
+        width = item.size.width
+        pointer = position
+        grab = position - Offset(item.offset.x.toFloat(), (item.offset.y - grid.layoutInfo.viewportStartOffset).toFloat())
+        active = app
+        Log.i("CarO-HiCarCaps", "融合长按开始 ${app.packageName} 第${from + 1}位")
+    }
+
+    fun topLeft(): IntOffset {
+        val pos = pointer - grab
+        return IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
+    }
+
+    fun scrollStep(edge: Float): Float {
+        val height = grid.layoutInfo.viewportSize.height
+        val y = pointer.y
+        return when {
+            y < edge -> (y - edge).coerceAtLeast(-edge) * 0.25f
+            y > height - edge -> (y - height + edge).coerceAtMost(edge) * 0.25f
+            else -> 0f
+        }
+    }
+
+    fun move(delta: Offset) {
+        val app = active ?: return
+        pointer += delta
+        val target = hit(pointer)?.index ?: return
+        val source = items.indexOfFirst { it.packageName == app.packageName }
+        if (target !in items.indices || source < 0 || source == target) return
+        items = items.toMutableList().apply { add(target, removeAt(source)) }
+    }
+
+    fun finish(save: (List<String>) -> Unit) {
+        val app = active ?: return
+        active = null
+        val to = items.indexOfFirst { it.packageName == app.packageName }
+        Log.i("CarO-HiCarCaps", "融合落位 ${app.packageName} 第${from + 1}位 → 第${to + 1}位")
+        save(items.map { it.packageName })
+    }
+
+    fun cancel(reason: String) {
+        val app = active ?: return
+        Log.i("CarO-HiCarCaps", "取消融合拖动 ${app.packageName}，$reason，留在融合页")
+        active = null
+        items = before
+    }
+}
+
+@Composable
+private fun FusionAppTile(
+    app: FusionAppItem,
+    compact: Boolean,
+    iconDp: Int,
+    showParkBadge: Boolean,
+    locked: Boolean,
+    onClick: () -> Unit,
+) {
+    val tileShape = RoundedCornerShape(18.dp)
+    val iconSize = iconDp.dp
+    val pixels = with(LocalDensity.current) { iconSize.roundToPx() }
+    val iconBitmap = app.iconPngBytes?.let { bytes ->
+        key(bytes, pixels) {
+            val image by produceState<ImageBitmap?>(null) {
+                value = withContext(Dispatchers.Default) {
+                    try {
+                        FusionIcons.decode(app.packageName, bytes, pixels)?.asImageBitmap()
+                    } catch (error: RuntimeException) {
+                        Log.w("CarO-HiCarCaps", "融合图标解码失败 ${app.packageName}", error)
+                        null
+                    }
+                }
+            }
+            image
+        }
+    }
     val iconShape = RoundedCornerShape(if (compact) 16.dp else 18.dp)
+    val lockedFilter = remember(locked) {
+        if (locked) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.15f) }) else null
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (compact) 108.dp else 128.dp)
             .clip(tileShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = if (compact) 8.dp else 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp, Alignment.CenterVertically),
     ) {
-        if (iconBitmap != null) {
-            Image(
-                bitmap = iconBitmap,
-                contentDescription = app.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(iconSize)
-                    .clip(iconShape)
-                    .border(0.5.dp, Palette.CardBorder.copy(alpha = 0.4f), iconShape),
-            )
-        } else {
-            val tint = remember(app.packageName) { tileColorFor(app.packageName) }
-            Box(
-                modifier = Modifier
-                    .size(iconSize)
-                    .clip(iconShape)
-                    .background(tint),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = app.name.firstOrNull()?.uppercase() ?: "A",
-                    color = Color.White,
-                    fontSize = if (compact) 24.sp else 28.sp,
-                    fontWeight = FontWeight.Bold,
+        Box(modifier = Modifier.width(iconSize).aspectRatio(1f)) {
+            if (iconBitmap != null) {
+                Image(
+                    bitmap = iconBitmap,
+                    contentDescription = app.name,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = lockedFilter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (locked) 0.45f else 1f)
+                        .clip(iconShape)
+                        .border(0.5.dp, Palette.CardBorder.copy(alpha = 0.4f), iconShape),
                 )
+            } else {
+                val tint = remember(app.packageName) { tileColorFor(app.packageName) }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (locked) 0.45f else 1f)
+                        .clip(iconShape)
+                        .background(tint),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = app.name.firstOrNull()?.uppercase() ?: "A",
+                        color = Color.White,
+                        fontSize = (iconDp * 0.38f).coerceIn(18f, 42f).sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            if (showParkBadge) {
+                // 按华为融合桌面 HMI 规范，右上角可能带「尝鲜」角标，P 标放在右下角避免遮挡。
+                val badgeSize = (iconDp * 0.28f).coerceIn(18f, 26f).dp
+                val badgeFont = (iconDp * 0.16f).coerceIn(10f, 15f).sp
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .size(badgeSize)
+                        .clip(CircleShape)
+                        .background(if (locked) Color(0xEB202530) else Color(0xCC1E2430))
+                        .border(1.dp, Color.White.copy(alpha = if (locked) 0.9f else 0.78f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "P",
+                        color = Color.White,
+                        fontSize = badgeFont,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
         Text(
             text = app.name,
             style = UiType.rowTitle(compact),
             color = Palette.Text,
-            maxLines = 1,
+            fontSize = (iconDp * (16f / 74f)).coerceIn(13f, 22f).sp,
             textAlign = TextAlign.Center,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().alpha(if (locked) 0.45f else 1f),
         )
     }
 }
@@ -322,7 +536,7 @@ private fun FusionEmptyStateCard(
                     onClick = onRefreshApps,
                 )
                 FusionBarButton(
-                    label = "查看投屏画面",
+                    label = "HiCar",
                     icon = Glyphs.Monitor,
                     primary = false,
                     onClick = onSwitchToProjection,
@@ -358,39 +572,6 @@ private fun FusionBarButton(
     }
 }
 
-@Composable
-private fun FusionFloatingReturnPill(
-    state: FusionPresentation,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val shape = RoundedCornerShape(percent = 50)
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(Color(0xD9161922))
-            .border(1.dp, Color(0x33FFFFFF), shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        Icon(Glyphs.CarLink, contentDescription = null, tint = Color(0xFF0A84FF), modifier = Modifier.size(16.dp))
-        Text(
-            text = when {
-                state.listLoaded -> "融合桌面 (${state.apps.size})"
-                state.socketConnected && state.receivedMedia -> "融合 · 已收媒体，等待列表"
-                state.socketConnected -> "融合 · 已连接，等待列表"
-                state.cmd5Port != null -> "融合 · 正在连接"
-                else -> "融合 · 等待列表"
-            },
-            style = UiType.topButton,
-            color = Color(0xFFF3F4F6),
-            maxLines = 1,
-        )
-    }
-}
-
 private val TILE_PALETTE = listOf(
     Color(0xFF2563EB),
     Color(0xFF059669),
@@ -403,4 +584,28 @@ private val TILE_PALETTE = listOf(
 private fun tileColorFor(pkg: String): Color {
     val idx = (pkg.hashCode() and Int.MAX_VALUE) % TILE_PALETTE.size
     return TILE_PALETTE[idx]
+}
+
+/** 按原始内容验证命中，防止同包换图或换手机后使用旧图。内存限额包括压缩数据。 */
+private object FusionIcons {
+    private data class Icon(val bytes: ByteArray, val bitmap: Bitmap)
+    private val icons = object : LruCache<String, Icon>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Icon) = value.bytes.size + value.bitmap.allocationByteCount
+    }
+
+    fun decode(pkg: String, bytes: ByteArray, pixels: Int): Bitmap? {
+        val key = "$pkg@$pixels"
+        icons.get(key)?.takeIf { it.bytes.contentEquals(bytes) }?.let { return it.bitmap }
+        val started = System.nanoTime()
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        val edge = maxOf(options.outWidth, options.outHeight)
+        if (edge <= 0 || pixels <= 0) return null
+        options.inSampleSize = Integer.highestOneBit((edge / pixels).coerceAtLeast(1))
+        options.inJustDecodeBounds = false
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        icons.put(key, Icon(bytes, bitmap))
+        Log.i("CarO-HiCarCaps", "融合图标解码 $pkg 采样=${options.inSampleSize} 耗时=${(System.nanoTime() - started) / 1_000_000}ms")
+        return bitmap
+    }
 }

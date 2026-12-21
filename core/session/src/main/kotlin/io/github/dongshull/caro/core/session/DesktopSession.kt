@@ -13,8 +13,18 @@ class DesktopSession(
     private val write: (String, Int) -> Unit,
     val enableIntegration: Boolean = false,
     private val fusionOnly: Boolean = false,
+    fusionDpi: Int = DEFAULT_FUSION_DPI,
 ) {
+    companion object {
+        const val DEFAULT_FUSION_DPI = 170
+    }
+
+    /** 连接级快照，仅给融合档的 carDetail 和设备信息 101 使用。 */
+    val fusionDpi = fusionDpi.coerceIn(120, 640)
+
     @Volatile private var mac: String? = null
+    /** 沿用握手取得并校验的手机地址；缺失时不能复用另一台手机的列表。 */
+    val pairedPhoneAddress: String? get() = mac
     @Volatile private var pending: Int? = null
     @Volatile var integrationDeclared: Boolean = false
         private set
@@ -25,6 +35,15 @@ class DesktopSession(
         private set
     val fusionActive: Boolean get() = pending == DesktopMode.FUSION.desktopId
     val activeDesktop: Int? get() = pending
+
+    /** 在 DeviceSessionReady 固定本次实际入口。之后从融合页进入 HiCar 不改变返回目标。 */
+    val entryMode: DesktopMode by lazy {
+        when {
+            mode == DesktopMode.FUSION && fusionActive -> DesktopMode.FUSION
+            mode == DesktopMode.MIRROR && mirrorActive -> DesktopMode.MIRROR
+            else -> DesktopMode.CLASSIC
+        }
+    }
     @Volatile var resolution: MirrorSize? = null
         private set
 

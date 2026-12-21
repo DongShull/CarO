@@ -48,6 +48,7 @@ import io.github.dongshull.caro.core.session.WirelessReceiverConfig
 import io.github.dongshull.caro.core.session.WirelessReceiverSession
 import io.github.dongshull.caro.core.session.WirelessRunnerBridge
 import io.github.dongshull.caro.core.session.WirelessStep
+import io.github.dongshull.caro.byd.FusionAppCache
 import io.github.dongshull.caro.byd.FusionDesktopController
 import io.github.dongshull.caro.byd.FusionPresentation
 import io.github.dongshull.caro.byd.FusionProbeLogger
@@ -195,14 +196,17 @@ class WirelessController(
     }
 
     internal fun fusionShowOverlay(id: Int) = post {
+        Log.i(TAG, "[$id] [点击] 融合 收起投屏并回融合页 当前投屏=${mutableFusion.value?.projectionSource}")
         attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showOverlay(id)
     }
 
-    internal fun fusionShowProjection(id: Int) = post {
-        attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showProjection(id)
+    internal fun fusionShowProjection(id: Int) {
+        Log.i(TAG, "[$id] [点击] 融合 进入 HiCar 当前投屏=${mutableFusion.value?.projectionSource}")
+        fusionLaunchApp(id, FusionDesktopController.HICAR_DESKTOP_PACKAGE)
     }
 
     internal fun fusionRefreshApps(id: Int) = post {
+        Log.i(TAG, "[$id] [点击] 融合 刷新列表 当前投屏=${mutableFusion.value?.projectionSource}")
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id) return@post
         if (!current.listRequests.started && !current.fusion.listLoaded) {
@@ -218,17 +222,22 @@ class WirelessController(
         }
     }
 
+    internal fun fusionSaveOrder(id: Int, packages: List<String>) = post {
+        attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.saveOrder(id, packages)
+    }
+
     internal fun fusionLaunchApp(id: Int, appPackage: String) = post {
+        Log.i(TAG, "[$id] [点击] 融合 打开应用 $appPackage 当前投屏=${mutableFusion.value?.projectionSource}")
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id || appPackage.isBlank()) return@post
-        sendApp529Operation(current, appPackage)
+        current.fusion.requestLaunch(appPackage) { launch -> sendApp529Operation(current, appPackage, launch) }
     }
 
     /** 融合桌面 529 应用启动发送入口。 */
     internal fun sendFusionAppStart(appPackage: String) = post {
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (appPackage.isBlank()) return@post
-        sendApp529Operation(current, appPackage)
+        current.fusion.requestLaunch(appPackage) { launch -> sendApp529Operation(current, appPackage, launch) }
     }
 
     private val mutableDecoder = MutableStateFlow<VideoDecoder?>(null)
@@ -879,6 +888,8 @@ class WirelessController(
                     settings::rememberDesktop,
                     enableIntegration = enableIntegration,
                     fusionOnly = enableIntegration && settings.fusionOnly,
+                    fusionDpi = if (desktopMode == DesktopMode.FUSION) settings.fusionDpiForConnection()
+                        else DesktopSession.DEFAULT_FUSION_DPI,
                 ),
                 traceHiCar = { Log.i("CarO-HiCarCaps", it) },
                 isDataTypePlugged = { io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(it) },
@@ -1547,9 +1558,25 @@ class WirelessController(
             }
         }
         val fusion: FusionDesktopController by lazy {
-            FusionDesktopController(id, config.desktop, mutableFusion)
+            FusionDesktopController(
+                id, config.desktop, mutableFusion,
+                cache = if (config.desktop?.mode == DesktopMode.FUSION) {
+                    FusionAppCache(java.io.File(app.noBackupFilesDir, "fusion-apps"))
+                } else null,
+                schedule = { ms, task -> handler.postDelayed(task, ms) },
+                readOrder = { settings.fusionAppOrder },
+                writeOrder = { settings.fusionAppOrder = it },
+                renderedNanos = { mutableDecoder.value?.lastRenderedNanos ?: 0L },
+                trace = { Log.i(TAG, "[$id] 融合 $it") },
+            )
         }
-        val driving = DrivingReporter()
+        val driving = DrivingReporter { mode, plugged ->
+            post {
+                if (this === attempt && !finished && config.desktop?.fusionActive == true) {
+                    fusion.onDrivingStateChanged(mode, plugged)
+                }
+            }
+        }
         /** 投屏开始过。 */
         var projected = false
 
@@ -1795,6 +1822,12 @@ class WirelessController(
 
     private fun onSessionEvent(current: Attempt, event: SessionEvent) {
         if (current !== attempt || current.finished) return
+        // 认证后可预读本机配对缓存，529 必须等 DeviceSessionReady。
+        // 先发布融合等待页，再允许视频事件把界面切入 PROJECTING。
+        if (!current.tearingDown && (event is SessionEvent.Authenticated ||
+                event is SessionEvent.VideoNegotiated || event is SessionEvent.VideoStarted) &&
+            current.config.desktop?.fusionActive == true
+        ) current.fusion.activateIfFusion()
         apply(WirelessSignal.Session(event))
         when (event) {
             // 投屏开始了才算连成功：记下这台手机，之后「自动连接手机」就会拨它。
@@ -1837,6 +1870,7 @@ class WirelessController(
                 if (!current.tearingDown) current.driving.start(app) { drivingMode, allowWhenUnplugged ->
                     current.runner.submit { current.bridge.sendDrivingMode(drivingMode, allowWhenUnplugged) }
                 }
+                Log.i(TAG, "[${current.id}] 设备就绪 entryMode=${current.config.desktop?.entryMode ?: DesktopMode.CLASSIC}")
                 CarHome.onDeviceSessionReady()
                 caroApp?.bydAppYield?.onProjectionAuthenticated("无线 HiCar #${current.id}")
                 val dark = io.github.dongshull.caro.ui.Palette.dark
@@ -1910,6 +1944,7 @@ class WirelessController(
                 val trigger528 = FusionProbeLogger.appsListTrigger(desktop, current.classicAppsListProbe)
                 if (fusionActive) {
                     current.fusion.activateIfFusion()
+                    current.fusion.onControlReady()
                 } else if (trigger528 != null) {
                     sendApps528ListRequest(current, trigger528)
                 } else if (desktop?.mode == DesktopMode.FUSION) {
@@ -2195,7 +2230,12 @@ class WirelessController(
                 if (plugged) caroApp?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
             }
             SessionEvent.ProjectionPaused -> {
-                CarHome.onProjectionPaused("无线 #${current.id}")
+                val entry = current.config.desktop?.entryMode ?: DesktopMode.CLASSIC
+                if (entry == DesktopMode.FUSION) {
+                    current.fusion.onProjectionPaused()
+                } else {
+                    CarHome.onProjectionPaused("无线 #${current.id} 投屏 entryMode=$entry")
+                }
                 current.videoActivity.onPaused()?.let { active -> current.audio.onVideoActive(active) }
             }
             else -> Unit
@@ -2389,6 +2429,7 @@ class WirelessController(
     private fun sendApp529Operation(
         current: Attempt,
         appPackage: String,
+        launch: Long,
         action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APP_OP_ACTION_START,
     ) {
         val plug529 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(529)
@@ -2396,11 +2437,12 @@ class WirelessController(
             val out529 = if (plug529) runCatching { current.bridge.sendAppOperation(appPackage, action) }.getOrElse { emptyList() } else emptyList()
             val sent529 = out529.any { it is SessionAction.Write }
             FusionProbeLogger.record529Send(TAG, current.id, appPackage, action, plug529, sent529)
-            current.fusion.on529Queued(appPackage, sent529, plug529)
+            if (!sent529) post { current.fusion.on529Queued(launch, false, plug529) }
             out529.map { output ->
                 if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
                     post {
                         if (attempt === current && !current.finished && !current.tearingDown) {
+                            current.fusion.on529Queued(launch, true, plug529)
                             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(529)
                         }
                     }

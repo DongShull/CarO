@@ -10,6 +10,7 @@ import io.github.dongshull.caro.wireless.WirelessPhase
 enum class PendingSetting(val wirelessOnly: Boolean = false, val offIsImmediate: Boolean = false) {
     FPS,
     UI_SCALE,
+    FUSION_DPI,
     CLARITY,
     FULL_SCREEN,
     MEDIA_KEYS,
@@ -69,6 +70,7 @@ object ReconnectReminder {
             val new = after[key]
             when {
                 old == new -> false
+                key == PendingSetting.FUSION_DPI && (old.isNullOrEmpty() || new.isNullOrEmpty()) -> false
                 key == PendingSetting.WIRED_MODE && !wiredActive -> false
                 key.wirelessOnly && !wirelessActive -> false
                 key.offIsImmediate && new == false.toString() -> false

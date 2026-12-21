@@ -36,6 +36,7 @@ class DesktopSessionTest {
         assertEquals(wired.authDeviceInfo().toList(), wired.authDeviceInfo(phone).toList())
         assertEquals(wireless.authDeviceInfo().toList(), wireless.authDeviceInfo(phone).toList())
         assertFalse(desktop.mirrorActive)
+        assertEquals(DesktopMode.CLASSIC, desktop.entryMode)
         assertFalse(desktop.fusionActive)
         assertFalse(desktop.integrationDeclared)
         desktop.onVideoStarted {}
@@ -56,6 +57,7 @@ class DesktopSessionTest {
         assertEquals("""{"currentDesktop":3,"allDesktop":[2,3]}""", info["DESKTOP_INFO_KEY"])
         assertNull(info["ENABLE_INTEGRATION"])
         assertTrue(desktop.mirrorActive)
+        assertEquals(DesktopMode.MIRROR, desktop.entryMode)
         assertFalse(desktop.fusionActive)
         assertFalse(desktop.integrationDeclared)
         assertTrue(writes.isEmpty())
@@ -79,6 +81,7 @@ class DesktopSessionTest {
         assertEquals("""{"currentDesktop":2,"allDesktop":[1,2,3]}""", infoOff["DESKTOP_INFO_KEY"])
         assertEquals("false", infoOff["ENABLE_INTEGRATION"])
         assertTrue(fusionOff.fusionActive)
+        assertEquals(DesktopMode.FUSION, fusionOff.entryMode)
         assertFalse(fusionOff.mirrorActive)
         assertFalse(fusionOff.integrationDeclared)
         assertTrue(writes.isEmpty())
@@ -110,7 +113,7 @@ class DesktopSessionTest {
         assertEquals(base.display.fps.toString(), wirelessAuthInfo["FPS"])
         assertEquals(base.display.width.toString(), wirelessAuthInfo["WIDTH"])
         assertEquals(base.display.height.toString(), wirelessAuthInfo["HEIGHT"])
-        assertEquals(base.display.dpi.toString(), wirelessAuthInfo["DPI"])
+        assertEquals("170", wirelessAuthInfo["DPI"])
         assertEquals("1", wirelessAuthInfo["CODECS"])
         assertEquals(base.display.width.toString(), wirelessAuthInfo["SCREEN_WIDTH"])
         assertEquals(base.display.height.toString(), wirelessAuthInfo["SCREEN_HEIGHT"])
@@ -132,6 +135,26 @@ class DesktopSessionTest {
         )
         fusionOn.declare(phoneWithLauncher, linkedMapOf()) { traces += it }
         assertTrue(traces.any { "oper1._launcher(outer=true,data=true)" in it && "custom_ability(outer=7" in it })
+    }
+
+    @Test fun fusionDpiSnapshotMatchesBothTransportsAndLeavesOtherModesAlone() {
+        val base = WirelessSynthetic.config()
+        for (mode in DesktopMode.entries) {
+            for ((input, expected) in listOf(90 to 120, 321 to 321, 700 to 640)) {
+                val session = DesktopSession(mode, { null }, { _, _ -> }, fusionDpi = input)
+                val wireless = WirelessReceiverConfig(
+                    Synthetic.IDENTITY, Synthetic.BLUETOOTH, base.display, base.trustStore, desktop = session,
+                )
+                val receiver = wireless.wifiPhaseConfig(Synthetic.LOCAL_IP)
+                val detailDpi = expected.toString().takeIf { mode == DesktopMode.FUSION }
+                assertEquals(detailDpi, wireless.authDeviceInfo(phone)["DPI"])
+                assertEquals(detailDpi, receiver.authDeviceInfo(phone)["DPI"])
+                assertEquals(
+                    if (mode == DesktopMode.FUSION) expected else base.display.dpi,
+                    receiver.dmsdpConfig("192.168.66.101").display?.dpi,
+                )
+            }
+        }
     }
 
     @Test fun phoneLauncherCapabilityIsSeparateFromLocalDesktopChoice() {

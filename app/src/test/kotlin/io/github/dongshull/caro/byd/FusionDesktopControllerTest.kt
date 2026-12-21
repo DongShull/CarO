@@ -52,12 +52,18 @@ class FusionDesktopControllerTest {
     }
 
     @Test
-    fun overlayToggleLaunch529And532WorkLocallyWithoutReconnect() {
+    fun launchWaitsForForegroundAndFreshFrameWithoutReconnect() {
         val flow = MutableStateFlow<FusionPresentation?>(null)
-        val ctrl = FusionDesktopController(7, null, flow, isFusionActive = { true })
+        var clock = 10L
+        var frameTime = 0L
+        var tick: () -> Unit = {}
+        val ctrl = FusionDesktopController(
+            7, null, flow, schedule = { _, task -> tick = task },
+            renderedNanos = { frameTime }, now = { clock }, isFusionActive = { true },
+        )
         ctrl.activateIfFusion()
         assertNotNull(flow.value)
-        assertFalse(flow.value!!.overlayVisible)
+        assertNull(flow.value!!.projectionSource)
 
         ctrl.onReplyQueued("1")
         assertTrue(flow.value!!.featuresQueued)
@@ -93,43 +99,87 @@ class FusionDesktopControllerTest {
         assertEquals(1, flow.value!!.apps.size)
         assertEquals("导航", flow.value!!.apps.single().name)
 
-        assertFalse(flow.value!!.overlayVisible)
+        assertNull(flow.value!!.projectionSource)
         ctrl.on532BackgroundChanged(true)
-        assertTrue(flow.value!!.overlayVisible)
+        assertNull(flow.value!!.projectionSource)
 
-        // 点应用发 529 后自动切到投屏画面；点悬浮按钮可切回融合网格
-        ctrl.on529Queued("com.example.nav", sent = true, plugged = true)
-        assertFalse(flow.value!!.overlayVisible)
-        ctrl.showOverlay(7)
-        assertTrue(flow.value!!.overlayVisible)
-        ctrl.showProjection(7)
-        assertFalse(flow.value!!.overlayVisible)
-
-        // 532 Background=true 切回融合覆盖层，false 切投屏面
-        ctrl.on532BackgroundChanged(true)
-        assertTrue(flow.value!!.overlayVisible)
+        val id = ctrl.beginLaunch("com.example.nav")
+        assertNull(flow.value!!.launchNotice)
+        ctrl.on529Queued(id, sent = true, plugged = true)
+        frameTime = 11L
+        tick()
+        assertNull(flow.value!!.projectionSource)
+        clock = 12L
         ctrl.on532BackgroundChanged(false)
-        assertFalse(flow.value!!.overlayVisible)
+        tick()
+        assertNull(flow.value!!.projectionSource)
+        frameTime = 13L
+        clock = 13L
+        tick()
+        // 非智慧桌面应用在首帧后需遮住过渡动画，未满等待期不揭幕
+        assertNull(flow.value!!.projectionSource)
+        clock = 13L + FusionDesktopController.APP_TRANSITION_SETTLE_MS * 1_000_000L
+        tick()
+        assertNull(flow.value!!.projectionSource)
+        clock = 12L + FusionDesktopController.MIN_CONFIRM_SETTLE_MS * 1_000_000L
+        tick()
+        assertEquals("com.example.nav", flow.value!!.projectionSource)
+        ctrl.onProjectionPaused()
+        assertNull(flow.value!!.projectionSource)
+        val home = FusionDesktopController.HICAR_DESKTOP_PACKAGE
+        clock = 2_000_000_000L
+        ctrl.on529Queued(ctrl.beginLaunch(home), true, true)
+        ctrl.on529Result("other", 100000, "success")
+        frameTime = 2_000_000_001L
+        tick()
+        assertNull(flow.value!!.projectionSource)
+        clock = 2_000_000_002L
+        ctrl.on529Result(home, 100000, "success")
+        tick()
+        assertNull(flow.value!!.projectionSource)
+        frameTime = 2_000_000_003L
+        tick()
+        // 智慧桌面本身无旧页过渡，确认后首帧立即揭幕
+        assertEquals(home, flow.value!!.projectionSource)
+        ctrl.onProjectionPaused()
+        assertNull(flow.value!!.projectionSource)
+        ctrl.on529Queued(ctrl.beginLaunch(home), true, true)
+        ctrl.on532BackgroundChanged(true)
+        ctrl.on532BackgroundChanged(false)
+        assertNull(flow.value!!.projectionSource)
+
+        ctrl.on529Queued(ctrl.beginLaunch("a"), true, true)
+        ctrl.on532BackgroundChanged(true)
+        clock += 3_000_000_000L
+        tick()
+        assertNull(flow.value!!.projectionSource)
+        ctrl.on529Queued(ctrl.beginLaunch("b"), true, true)
+        clock += 3_000_000_000L
+        tick()
+        assertEquals("b", flow.value!!.projectionSource)
+        ctrl.on529Result("b", 100002, "不存在")
+        assertNull(flow.value!!.projectionSource)
+        assertNotNull(flow.value!!.launchNotice)
 
         ctrl.clear()
         assertNull(flow.value)
     }
 
-    @Test fun earlyBackgroundWaitsForAppsAndReceiptAloneDoesNotOpenGrid() {
+    @Test fun earlyBackgroundKeepsWaitingPageAndListDoesNotCoverHiCar() {
         val flow = MutableStateFlow<FusionPresentation?>(null)
         val ctrl = FusionDesktopController(8, null, flow) { true }
         ctrl.on532BackgroundChanged(true)
         ctrl.activateIfFusion()
         ctrl.onDmsdp528Received("""{"ReceiptAction":"ok"}""".encodeToByteArray(), "ok")
         assertFalse(ctrl.hasApps)
-        assertFalse(flow.value!!.overlayVisible)
+        assertNull(flow.value!!.projectionSource)
         val apps = """[{"packageName":"com.example.map","name":"地图"}]"""
         ctrl.onDmsdp528Received(apps.encodeToByteArray(), null)
         assertTrue(ctrl.hasApps)
-        assertTrue(flow.value!!.overlayVisible)
-        ctrl.showProjection(8)
+        assertNull(flow.value!!.projectionSource)
+        flow.value = flow.value!!.copy(projectionSource = FusionDesktopController.HICAR_DESKTOP_PACKAGE)
         ctrl.onDmsdp528Received(apps.encodeToByteArray(), null)
-        assertFalse(flow.value!!.overlayVisible)
+        assertEquals(FusionDesktopController.HICAR_DESKTOP_PACKAGE, flow.value!!.projectionSource)
         ctrl.on532BackgroundChanged(false)
         ctrl.on532BackgroundChanged(null)
         assertEquals(false, flow.value!!.last532Background)
@@ -137,7 +187,7 @@ class FusionDesktopControllerTest {
         assertFalse(ctrl.hasApps)
     }
 
-    @Test fun foregroundAndInvalidPackagesNeverTriggerAutomaticGrid() {
+    @Test fun foregroundAndInvalidPackagesNeverOpenProjection() {
         val flow = MutableStateFlow<FusionPresentation?>(null)
         val ctrl = FusionDesktopController(1, null, flow) { true }
         ctrl.on532BackgroundChanged(true)
@@ -145,11 +195,12 @@ class FusionDesktopControllerTest {
         assertFalse(ctrl.hasApps)
         ctrl.on532BackgroundChanged(false)
         ctrl.onDmsdp528Received("""[{"packageName":"com.example.nav"}]""".encodeToByteArray(), null)
-        assertFalse(flow.value!!.overlayVisible)
+        assertNull(flow.value!!.projectionSource)
+        flow.value = flow.value!!.copy(projectionSource = FusionDesktopController.HICAR_DESKTOP_PACKAGE)
         ctrl.showOverlay(2)
-        assertFalse(flow.value!!.overlayVisible)
+        assertEquals(FusionDesktopController.HICAR_DESKTOP_PACKAGE, flow.value!!.projectionSource)
         ctrl.showOverlay(1)
-        assertTrue(flow.value!!.overlayVisible)
+        assertNull(flow.value!!.projectionSource)
     }
 
     @Test fun longDmsdpListUsesFullPayloadEvenWhenPreviewIsTruncated() {
@@ -161,7 +212,7 @@ class FusionDesktopControllerTest {
         ctrl.onDmsdp528Received(data, null)
         assertEquals(40, flow.value!!.apps.size)
         assertEquals("org.example.app40", flow.value!!.apps.last().packageName)
-        assertFalse(flow.value!!.overlayVisible)
+        assertNull(flow.value!!.projectionSource)
     }
 
     @Test fun sdkListIsValidatedAndUpdatesAreMergedByPackage() {
@@ -249,5 +300,103 @@ class FusionDesktopControllerTest {
         assertEquals("红果免费短剧", FusionAppListParser.cleanDisplayName("红果免费短剧  huawei hicar"))
         assertEquals("HUAWEI HiCar", FusionAppListParser.cleanDisplayName("HUAWEI HiCar"))
         assertEquals("微信", FusionAppListParser.cleanDisplayName("微信"))
+    }
+
+    @Test fun cachedClicksWaitForEncryptionKeepLastAndExpire() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val tasks = mutableListOf<() -> Unit>()
+        val ctrl = FusionDesktopController(5, null, flow, schedule = { _, task -> tasks += task }) { true }
+        val sent = mutableListOf<String>()
+        ctrl.requestLaunch("expired") { sent += "expired" }
+        tasks.last().invoke()
+        assertTrue(flow.value!!.launchNotice!!.contains("超时"))
+        ctrl.requestLaunch("first") { sent += "first" }
+        ctrl.requestLaunch("last") { sent += "last" }
+        assertTrue(sent.isEmpty())
+        ctrl.on532BackgroundChanged(true)
+        ctrl.onControlReady()
+        ctrl.onControlReady()
+        assertEquals(listOf("last"), sent)
+        ctrl.requestLaunch("ready") { sent += "ready" }
+        assertEquals(listOf("last", "ready"), sent)
+        ctrl.clear()
+        tasks.forEach { it() }
+        assertNull(flow.value)
+    }
+
+    @Test fun savedOrderSurvivesRefreshAndOnlyRanksInstalledApps() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        var saved = listOf("removed", "b", "a")
+        val ctrl = FusionDesktopController(
+            6, null, flow, readOrder = { saved }, writeOrder = { saved = it },
+        ) { true }
+        fun receive(vararg packages: String): List<String> {
+            val json = packages.joinToString(",", "[", "]") { """{"packageName":"$it"}""" }
+            ctrl.onDmsdp528Received(json.encodeToByteArray(), null)
+            return flow.value!!.apps.map { it.packageName }
+        }
+        assertEquals(listOf("b", "a", "c", "d"), receive("c", "a", "d", "b"))
+        ctrl.saveOrder(5, listOf("a", "b"))
+        assertEquals("removed", saved.first())
+        ctrl.saveOrder(6, listOf("d", "b", "c", "a"))
+        assertEquals(listOf("d", "b", "c", "a"), saved)
+        assertEquals(listOf("d", "b", "a", "e", "f"), receive("e", "b", "a", "f", "d"))
+    }
+
+    @Test fun drivingModeLocksParkOnlyAppsAndClearsOnParkOrUnplug() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val tasks = mutableListOf<() -> Unit>()
+        var clock = 1_000_000L
+        val ctrl = FusionDesktopController(
+            10, null, flow,
+            schedule = { _, task -> tasks += task },
+            now = { clock },
+            is506Plugged = { true },
+            isFusionActive = { true },
+        )
+        ctrl.activateIfFusion()
+        ctrl.onControlReady()
+        val json = """
+            {"RequestAppResp":{"TotalNum":2,"App":[
+              {"AppPackage":"com.amap.hmapp","AppName":"高德地图","AppType":2},
+              {"AppPackage":"yylx.danmaku.bili","AppName":"哔哩哔哩","AppType":6}
+            ]}}
+        """.trimIndent()
+        assertEquals("all", ctrl.onDmsdp528Received(json.encodeToByteArray(), null))
+        assertFalse(flow.value!!.apps[0].isParkOnly)
+        assertTrue(flow.value!!.apps[1].isParkOnly)
+        assertTrue(flow.value!!.drivingRestrictionEnabled)
+        assertFalse(flow.value!!.isDrivingRestricted)
+
+        val sent = mutableListOf<String>()
+        // 行车中（506 插通 + D 档）：娱乐类被拦截并提示，导航类正常启动
+        ctrl.onDrivingStateChanged(ParkingReading.DRIVING, enabled506 = true)
+        assertTrue(flow.value!!.isDrivingRestricted)
+        ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili" }
+        assertTrue(sent.isEmpty())
+        assertEquals(FusionDesktopController.PARK_ONLY_NOTICE, flow.value!!.launchNotice)
+        // 2.5s 后自动清掉提示
+        tasks.last().invoke()
+        assertNull(flow.value!!.launchNotice)
+
+        ctrl.requestLaunch("com.amap.hmapp") { sent += "amap" }
+        assertEquals(listOf("amap"), sent)
+        // 切回 P 档：解锁并放行娱乐类
+        ctrl.onDrivingStateChanged(ParkingReading.DRIVING, enabled506 = true)
+        ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili-blocked" }
+        assertEquals(FusionDesktopController.PARK_ONLY_NOTICE, flow.value!!.launchNotice)
+        ctrl.onDrivingStateChanged(ParkingReading.PARKING, enabled506 = true)
+        assertFalse(flow.value!!.isDrivingRestricted)
+        assertNull(flow.value!!.launchNotice)
+        ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili-park" }
+        assertEquals(listOf("amap", "bili-park"), sent)
+
+        // 拔出 506：即使仍在 D 档也解除限制与 P 标
+        ctrl.onDrivingStateChanged(ParkingReading.DRIVING, enabled506 = false)
+        assertFalse(flow.value!!.drivingRestrictionEnabled)
+        assertFalse(flow.value!!.isDrivingRestricted)
+        clock += 5_000_000_000L
+        ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili-unplugged" }
+        assertEquals(listOf("amap", "bili-park", "bili-unplugged"), sent)
     }
 }

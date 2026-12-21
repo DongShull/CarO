@@ -16,6 +16,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -31,6 +33,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.audio.MicPermission
@@ -671,7 +674,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { HOME, SETTINGS, PROJECTION }
+private enum class Screen { HOME, SETTINGS, FUSION_HOME, PROJECTION }
 
 @Composable
 private fun AppRoot(
@@ -693,7 +696,7 @@ private fun AppRoot(
     val allExtensions by registry.extensions.collectAsState()
     val enabledExtensions = remember(allExtensions) { allExtensions.filter { it.enabled } }
     val wirelessProjecting = wState.phase == WirelessPhase.PROJECTING
-    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    var route by rememberSaveable { mutableStateOf(Screen.HOME) }
     // 首页当前选中的协议（按设置里「打开应用默认进入」初始化；若该扩展被熔断关闭或切割，自动回退到华为 HiCar）。
     var selectedProtocolId by rememberSaveable {
         val preferred = settings.defaultProtocolId
@@ -707,6 +710,36 @@ private fun AppRoot(
     // 投屏页显示的是哪个协议（"hicar" 或扩展协议 id）以及 HiCar 是否为无线。
     var projectionProtocolId by rememberSaveable { mutableStateOf(HiCarProjectionBackend.PROTOCOL.id) }
     var projectionWireless by rememberSaveable { mutableStateOf(false) }
+    val wiredFusion by controller.fusionWindow.collectAsState()
+    val wirelessFusion by wireless.fusionWindow.collectAsState()
+    val isHiCar = projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id
+    val activeWirelessFusion = (wirelessFusion ?: wireless.fusionWindow.value)?.takeIf {
+        it.attempt == wState.attempt && (wirelessProjecting || wState.phase == WirelessPhase.CONNECTING)
+    }
+    val activeWiredFusion = (wiredFusion ?: controller.fusionWindow.value)?.takeIf {
+        it.attempt == state.attempt && (state.phase == Phase.PROJECTING || state.phase == Phase.CONNECTING)
+    }
+    val fusion = when {
+        !isHiCar -> null
+        projectionWireless -> activeWirelessFusion
+        else -> activeWiredFusion
+    }
+    val videoReady = if (projectionWireless) wirelessProjecting else state.phase == Phase.PROJECTING
+    val streamStarted = if (projectionWireless) wState.projection.firstFrame else state.firstFrame
+    // 协商后先挂载 Surface，等流启动才允许显示。融合断开时同步回首页，避免误走经典黑底页。
+    val screen = when {
+        route == Screen.FUSION_HOME && fusion == null -> Screen.HOME
+        fusion != null && (route == Screen.FUSION_HOME || route == Screen.PROJECTION) ->
+            if (fusion.projectionSource != null && videoReady && streamStarted) Screen.PROJECTION else Screen.FUSION_HOME
+        else -> route
+    }
+    fun homeFromFusion(reason: String) {
+        fusion?.let {
+            Log.i("CarO-App", "$screen → HOME，$reason，保持连接")
+            if (projectionWireless) wireless.fusionShowOverlay(it.attempt) else controller.fusionShowOverlay(it.attempt)
+        }
+        route = Screen.HOME
+    }
     // 已经自动切到投屏页的那次连接：用户按返回回到首页后，同一次连接不再强拉回去。
     var autoShownAttempt by remember { mutableIntStateOf(0) }
     var autoShownWireless by remember { mutableIntStateOf(0) }
@@ -720,7 +753,7 @@ private fun AppRoot(
     val openSettings = remember(context, settings) {
         {
             settingsOnEntry = pendingSettingsSnapshot(context, settings)
-            screen = Screen.SETTINGS
+            route = Screen.SETTINGS
         }
     }
 
@@ -740,13 +773,16 @@ private fun AppRoot(
             app.bydCallPopupIfCreated?.update(context, foregroundProjecting = false) { false }
         }
     }
+    var previousScreen by remember { mutableStateOf(screen) }
     LaunchedEffect(screen) {
         val screenName = when (screen) {
             Screen.HOME -> "首页"
             Screen.SETTINGS -> "设置页"
+            Screen.FUSION_HOME -> "融合桌面"
             Screen.PROJECTION -> "投屏画面（协议=$projectionProtocolId）"
         }
-        Log.i("CarO-App", "界面切换：$screenName")
+        Log.i("CarO-App", "界面切换：$previousScreen → $screenName 来源=${fusion?.projectionSource} 投屏可见=${screen == Screen.PROJECTION}")
+        previousScreen = screen
     }
     LaunchedEffect(enabledExtensions) {
         if (selectedProtocolId != HiCarProjectionBackend.PROTOCOL.id &&
@@ -761,40 +797,43 @@ private fun AppRoot(
         state.attempt,
         wState.phase,
         wState.attempt,
+        activeWirelessFusion?.attempt,
+        activeWiredFusion?.attempt,
         projectingExt?.protocol?.id,
         projectingExt?.state?.attempt,
     ) {
         val extKey = projectingExt?.let { "${it.protocol.id}:${it.state.attempt}" }.orEmpty()
         when {
-            wirelessProjecting && autoShownWireless != wState.attempt -> {
+            (wirelessProjecting || activeWirelessFusion != null) && autoShownWireless != wState.attempt -> {
                 autoShownWireless = wState.attempt
                 selectedProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionWireless = true
-                screen = Screen.PROJECTION
+                route = if (activeWirelessFusion != null) Screen.FUSION_HOME else Screen.PROJECTION
             }
-            state.phase == Phase.PROJECTING && autoShownAttempt != state.attempt -> {
+            (state.phase == Phase.PROJECTING || activeWiredFusion != null) && autoShownAttempt != state.attempt -> {
                 autoShownAttempt = state.attempt
                 selectedProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionWireless = false
-                screen = Screen.PROJECTION
+                route = if (activeWiredFusion != null) Screen.FUSION_HOME else Screen.PROJECTION
             }
             projectingExt != null && autoShownExtKey != extKey -> {
                 autoShownExtKey = extKey
                 selectedProtocolId = projectingExt.protocol.id
                 projectionProtocolId = projectingExt.protocol.id
-                screen = Screen.PROJECTION
+                route = Screen.PROJECTION
             }
             // 投屏结束回首页（首页各自写着结束原因）。
-            screen == Screen.PROJECTION && projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id &&
-                projectingExt?.protocol?.id != projectionProtocolId -> screen = Screen.HOME
-            screen == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
-                projectionWireless && !wirelessProjecting -> screen = Screen.HOME
-            screen == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
-                !projectionWireless && state.phase != Phase.PROJECTING -> screen = Screen.HOME
+            route == Screen.FUSION_HOME && fusion == null -> route = Screen.HOME
+            route == Screen.PROJECTION && projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id &&
+                projectingExt?.protocol?.id != projectionProtocolId -> route = Screen.HOME
+            route == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
+                projectionWireless && !wirelessProjecting && activeWirelessFusion == null -> route = Screen.HOME
+            route == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
+                !projectionWireless && state.phase != Phase.PROJECTING && activeWiredFusion == null -> route = Screen.HOME
             // 要输连接码时回首页，免得用户停在设置页看不到。
-            state.phase == Phase.PAIRING && screen == Screen.SETTINGS -> screen = Screen.HOME
+            state.phase == Phase.PAIRING && screen == Screen.SETTINGS -> route = Screen.HOME
         }
     }
     // 设置可能改了：空闲时照回到前台一样看要不要自动连接；正在进行的连接（含还在等手机的）不重开，改动要重新连接才生效，提醒一下。
@@ -815,14 +854,15 @@ private fun AppRoot(
             ?: settings.defaultProtocolId.takeIf { preferred -> enabledExtensions.any { it.protocol.id == preferred } }
             ?: HiCarProjectionBackend.PROTOCOL.id
         wireless.onSettingsClosed()
-        screen = Screen.HOME
+        route = Screen.HOME
     }
     // 返回键：设置页、投屏页都回首页；投屏时连接保持，可以再回到投屏画面。
     BackHandler(enabled = screen != Screen.HOME) {
-        if (screen == Screen.SETTINGS) closeSettings() else screen = Screen.HOME
+        Log.i("CarO-App", "系统返回 $screen 来源=${fusion?.projectionSource ?: projectionProtocolId} → HOME，保持连接")
+        if (screen == Screen.SETTINGS) closeSettings() else homeFromFusion("系统返回")
     }
 
-    val wirelessActions = remember(wirelessStart, wireless, registry, openSettings, wirelessProjecting, context) {
+    val wirelessActions = remember(wirelessStart, wireless, registry, openSettings, wirelessProjecting, activeWirelessFusion?.attempt, context) {
         WirelessActions(
             onStart = {
                 val activeExt = registry.activeExtensionProtocol()
@@ -841,7 +881,7 @@ private fun AppRoot(
                 if (wirelessProjecting) {
                     projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                     projectionWireless = true
-                    screen = Screen.PROJECTION
+                    route = if (activeWirelessFusion != null) Screen.FUSION_HOME else Screen.PROJECTION
                 }
             },
             onOpenSettings = openSettings,
@@ -865,14 +905,38 @@ private fun AppRoot(
             onShowProjection = { id ->
                 if (enabledExtensions.any { it.protocol.id == id && it.state.isProjecting }) {
                     projectionProtocolId = id
-                    screen = Screen.PROJECTION
+                    route = Screen.PROJECTION
                 }
             },
         )
     }
 
     val mirror by (if (projectionWireless) wireless.mirrorWindow else controller.mirrorWindow).collectAsState()
-    val fusion by (if (projectionWireless) wireless.fusionWindow else controller.fusionWindow).collectAsState()
+    val hiCarContent: @Composable () -> Unit = {
+        val decoder by (if (projectionWireless) wireless.decoder else controller.decoder).collectAsState()
+        val resets by (if (projectionWireless) wireless.touchResets else controller.touchResets).collectAsState()
+        val fullScreen = io.github.dongshull.caro.connection.DisplayArea.activeFullScreen
+        ProjectionScreen(
+            state = if (projectionWireless) wState.projection.toProjectionViewState(fullScreen) else state.toProjectionViewState(fullScreen),
+            decoder = decoder,
+            touchResets = resets,
+            immersive = screen == Screen.PROJECTION || screen == Screen.FUSION_HOME,
+            onInput = { input ->
+                if (projectionWireless) wireless.sendInput(input.toHiSightInput()) else controller.sendInput(input.toHiSightInput())
+            },
+        )
+    }
+    if (fusion != null && videoReady) {
+        // SurfaceView 依赖可见窗口。保持同一组合位置，用不透明页面挡住画面与触摸，回首页也无需解绑。
+        hiCarContent()
+        if (screen != Screen.PROJECTION) {
+            Box(Modifier.fillMaxSize().background(Palette.Background).pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                }
+            })
+        }
+    }
     val floating = screen == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
         mirror?.fullscreen == false
     if (screen == Screen.HOME || floating) {
@@ -886,7 +950,7 @@ private fun AppRoot(
                 if (state.phase == Phase.PROJECTING) {
                     projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                     projectionWireless = false
-                    screen = Screen.PROJECTION
+                    route = if (activeWiredFusion != null) Screen.FUSION_HOME else Screen.PROJECTION
                 }
             },
             onOpenSettings = openSettings,
@@ -918,6 +982,30 @@ private fun AppRoot(
                 },
             )
         }
+        Screen.FUSION_HOME -> fusion?.let { page ->
+            io.github.dongshull.caro.ui.FusionHomeScreen(
+                state = page,
+                columns = settings.fusionGridColumns,
+                iconDp = settings.fusionIconSizeDp,
+                onSaveOrder = { packages ->
+                    if (projectionWireless) wireless.fusionSaveOrder(page.attempt, packages)
+                    else controller.fusionSaveOrder(page.attempt, packages)
+                },
+                onLaunchApp = { pkg ->
+                    if (projectionWireless) wireless.fusionLaunchApp(page.attempt, pkg)
+                    else controller.fusionLaunchApp(page.attempt, pkg)
+                },
+                onRefreshApps = {
+                    if (projectionWireless) wireless.fusionRefreshApps(page.attempt)
+                    else controller.fusionRefreshApps(page.attempt)
+                },
+                onSwitchToProjection = {
+                    if (projectionWireless) wireless.fusionShowProjection(page.attempt)
+                    else controller.fusionShowProjection(page.attempt)
+                },
+                onBackHome = { homeFromFusion("点击回首页") },
+            )
+        }
         Screen.PROJECTION -> if (projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id) {
             val extSnapshot = enabledExtensions.firstOrNull { it.protocol.id == projectionProtocolId }
             val extBackend = registry.backend(projectionProtocolId)
@@ -932,46 +1020,9 @@ private fun AppRoot(
                     onSurfaceChanged = extBackend::attachSurface,
                 )
             }
-        } else if (projectionWireless) {
-            val wDecoder by wireless.decoder.collectAsState()
-            val wTouchResets by wireless.touchResets.collectAsState()
-            MirrorPanel(mirror, wireless::mirrorAction) {
-                io.github.dongshull.caro.ui.FusionPanel(
-                    state = fusion,
-                    onLaunchApp = wireless::fusionLaunchApp,
-                    onRefreshApps = wireless::fusionRefreshApps,
-                    onSwitchToProjection = wireless::fusionShowProjection,
-                    onSwitchToOverlay = wireless::fusionShowOverlay,
-                    onBackHome = { screen = Screen.HOME },
-                ) {
-                    ProjectionScreen(
-                        state = wState.projection.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
-                        decoder = wDecoder,
-                        touchResets = wTouchResets,
-                        onInput = { wireless.sendInput(it.toHiSightInput()) },
-                    )
-                }
-            }
-        } else {
-            val decoder by controller.decoder.collectAsState()
-            val touchResets by controller.touchResets.collectAsState()
-            MirrorPanel(mirror, controller::mirrorAction) {
-                io.github.dongshull.caro.ui.FusionPanel(
-                    state = fusion,
-                    onLaunchApp = controller::fusionLaunchApp,
-                    onRefreshApps = controller::fusionRefreshApps,
-                    onSwitchToProjection = controller::fusionShowProjection,
-                    onSwitchToOverlay = controller::fusionShowOverlay,
-                    onBackHome = { screen = Screen.HOME },
-                ) {
-                    ProjectionScreen(
-                        state = state.toProjectionViewState(io.github.dongshull.caro.connection.DisplayArea.activeFullScreen),
-                        decoder = decoder,
-                        touchResets = touchResets,
-                        onInput = { controller.sendInput(it.toHiSightInput()) },
-                    )
-                }
-            }
+        } else if (fusion == null) {
+            if (projectionWireless) MirrorPanel(mirror, wireless::mirrorAction, hiCarContent)
+            else MirrorPanel(mirror, controller::mirrorAction, hiCarContent)
         }
     }
     if (!launching && showFirstLaunchAuthGuide && screen == Screen.HOME && !anyProjecting) {

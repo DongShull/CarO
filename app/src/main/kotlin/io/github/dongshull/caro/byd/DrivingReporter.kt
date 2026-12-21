@@ -29,7 +29,9 @@ internal fun nextGearProbeRetryDelayMs(permissionDenied: Boolean, deniedStreak: 
     else -> null
 }
 
-internal class DrivingReporter {
+internal class DrivingReporter(
+    private val onModeChanged: (drivingMode: Int?, plugged: Boolean) -> Unit = { _, _ -> },
+) {
     companion object {
         val active = MutableStateFlow<DrivingReporter?>(null)
         private const val TAG = "CarO-506"
@@ -75,9 +77,11 @@ internal class DrivingReporter {
                 if (stopped) return@post
                 if (plugged) {
                     Log.i(TAG, "[插拔开关] 506 插头重新插上，立即同步当前档位")
+                    notifyMode()
                     update(force = true)
                 } else {
                     main.removeCallbacks(retry)
+                    notifyMode()
                     if (lastTransmitted == ParkingReading.DRIVING) {
                         val sender = send
                         if (sender != null) {
@@ -107,6 +111,7 @@ internal class DrivingReporter {
         if (stopped || send != null) return
         send = sender
         HiCarCapabilityRegistry.addPlugListener(plugListener)
+        main.post { notifyMode() }
         if (BuildConfig.DEBUG) active.value = this
         Log.i(TAG, "连接就绪，启动 BYD 档位读取（优先进程内 BYDAutoGearboxDevice，失败回落 ADB）并准备主动上报 506（首帧宽限 ${INITIAL_FALLBACK_MS}ms，plug=${HiCarCapabilityRegistry.isPlugged(506)}）")
         // 若首次档位读数在宽限期内未到达，按官方协议主动上报 drivingMode=-1（不支持），后续读到真实档位会立刻更新。
@@ -393,6 +398,7 @@ internal class DrivingReporter {
         main.removeCallbacks(retry)
         last = value
         retries = 0
+        notifyMode()
         val source = if (manual == null) "自动" else "手动"
         status = "$source · ${modeLabel(value, fallback = "档位未知")}"
         if (value == null) {
@@ -505,6 +511,10 @@ internal class DrivingReporter {
         main.removeCallbacksAndMessages(null)
         send = null
         active.compareAndSet(this, null)
+    }
+
+    private fun notifyMode() {
+        if (!stopped) onModeChanged(last, HiCarCapabilityRegistry.isPlugged(506))
     }
 
     private fun gearName(rawMode: String): String = when (rawMode) {

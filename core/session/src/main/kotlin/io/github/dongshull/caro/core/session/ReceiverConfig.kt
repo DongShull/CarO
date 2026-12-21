@@ -145,7 +145,7 @@ class ReceiverConfig(
             width = display.width,
             height = display.height,
             density = display.density,
-            dpi = display.dpi,
+            dpi = if (desktop?.mode == DesktopMode.FUSION) desktop.fusionDpi else display.dpi,
             fps = display.fps,
             gop = display.gop,
             bitrate = display.bitrate,
@@ -188,7 +188,7 @@ class ReceiverConfig(
         onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
         initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
         if (desktop?.mode == DesktopMode.FUSION) {
-            appendFusionCarDetailKeys(this, display)
+            appendFusionCarDetailKeys(this, display, desktop.fusionDpi, traceHiCar)
         }
         if (phone != null) desktop?.declare(phone, this, traceHiCar)
         if (fusionDesktop) put("ENABLE_INTEGRATION", "true")
@@ -209,7 +209,12 @@ class ReceiverConfig(
          * 仅融合档在 `oper_type=1 carDetail` 补齐原厂圆角与 10 个显示参数键（全字符串，画布真值；
          * `MIN_BITRATE`/`MAX_BITRATE` 由单码率推算并注明推断）。经典/镜像不调用此方法。
          */
-        internal fun appendFusionCarDetailKeys(target: MutableMap<String, String>, display: DisplaySettings) {
+        internal fun appendFusionCarDetailKeys(
+            target: MutableMap<String, String>,
+            display: DisplaySettings,
+            fusionDpi: Int,
+            trace: (String) -> Unit,
+        ) {
             val bitrate = display.bitrate ?: DEFAULT_FUSION_BITRATE_BPS
             val minBitrate = (bitrate / 3).coerceAtLeast(MIN_FUSION_BITRATE_BPS)
             target["isSupportRoundCorner"] = "1"
@@ -220,7 +225,8 @@ class ReceiverConfig(
             target["MIN_BITRATE"] = minBitrate.toString()
             target["MAX_BITRATE"] = bitrate.toString()
             target["CODECS"] = "1"
-            target["DPI"] = display.dpi.toString()
+            target["DPI"] = fusionDpi.toString()
+            trace("融合 carDetail TX DPI=${target["DPI"]}（本次连接）")
             target["SCREEN_WIDTH"] = display.width.toString()
             target["SCREEN_HEIGHT"] = display.height.toString()
         }

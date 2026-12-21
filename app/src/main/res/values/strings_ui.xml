@@ -19,6 +19,9 @@
 
     <!-- 设置页：分组名与分段选择里的短选项 -->
     <string name="settings_group_picture">画面</string>
+    <string name="settings_group_fusion">融合桌面</string>
+    <string name="settings_subtitle_fusion">调整融合投屏 DPI、每行应用数和图标大小</string>
+    <string name="settings_fusion_dpi">融合投屏 DPI</string>
     <string name="settings_group_display_audio">画面与声音</string>
     <string name="settings_group_connection">连接</string>
     <string name="settings_group_car_integration">车机联动</string>
