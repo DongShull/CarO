@@ -509,8 +509,10 @@ internal class FusionDesktopController(
     fun on532BackgroundChanged(background: Boolean?) {
         if (!enabled || background == null) return
         trace("532 后台=${presentation.value?.last532Background} → $background，当前=${presentation.value?.projectionSource ?: "融合页"} 等待=$launching")
-        if (background) {
-            returnToGrid(reason = "532 手机切后台")
+        if (queuedSend != null) {
+            trace("启动阶段的 532 不改变待发点击 $launching")
+        } else if (background) {
+            returnToGrid(reason = "532 手机切后台 entryMode=FUSION")
         } else if (launching != null && foregroundAt == null) {
             foregroundAt = now()
         }
@@ -523,6 +525,22 @@ internal class FusionDesktopController(
         queuedSend = null
         launching = null
         update { it.copy(projectionSource = null, launchNotice = notice) }
+    }
+
+    /** 手机没有按钮 ID。灰箭头/车标由手机绘制，按暂停前显示的内容记录来源。 */
+    fun onProjectionPaused() {
+        if (!enabled) return
+        val source = presentation.value?.projectionSource
+        val origin = when (source) {
+            "HiCar" -> "HiCar 画面（品牌主页路径）"
+            null -> "融合页"
+            else -> "应用 $source（灰箭头路径）"
+        }
+        trace("ProjectionPaused entryMode=FUSION $origin → 保持 CarO 前台，返回融合页")
+        // 开机时手机会主动暂停一次，网格已可见时不打断缓存应用排队。
+        if (source != null || (launching != null && foregroundAt != null)) {
+            returnToGrid(reason = "手机暂停 $origin")
+        }
     }
 
     fun showOverlay(id: Int, reason: String = "返回") {

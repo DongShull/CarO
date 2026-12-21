@@ -136,14 +136,17 @@ class ConnectionController(context: Context) {
     }
 
     internal fun fusionShowOverlay(id: Int) = post {
+        Log.i(TAG, "[$id] [点击] 融合 收起投屏并回融合页 当前投屏=${mutableFusion.value?.projectionSource}")
         attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showOverlay(id)
     }
 
     internal fun fusionShowProjection(id: Int) = post {
+        Log.i(TAG, "[$id] [点击] 融合 进入 HiCar 当前投屏=${mutableFusion.value?.projectionSource}")
         attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showProjection(id)
     }
 
     internal fun fusionRefreshApps(id: Int) = post {
+        Log.i(TAG, "[$id] [点击] 融合 刷新列表 当前投屏=${mutableFusion.value?.projectionSource}")
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id) return@post
         if (!current.listRequests.started && !current.fusion.listLoaded) {
@@ -160,6 +163,7 @@ class ConnectionController(context: Context) {
     }
 
     internal fun fusionLaunchApp(id: Int, appPackage: String) = post {
+        Log.i(TAG, "[$id] [点击] 融合 打开应用 $appPackage 当前投屏=${mutableFusion.value?.projectionSource}")
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id || appPackage.isBlank()) return@post
         current.fusion.requestLaunch(appPackage) { launch -> sendApp529Operation(current, appPackage, launch) }
@@ -948,6 +952,7 @@ class ConnectionController(context: Context) {
                 if (!current.tearingDown) current.driving.start(app) { drivingMode, allowWhenUnplugged ->
                     current.post { current.session.sendDrivingMode(drivingMode, allowWhenUnplugged) }
                 }
+                Log.i(TAG, "[${current.id}] 设备就绪 entryMode=${current.config.desktop?.entryMode ?: DesktopMode.CLASSIC}")
                 CarHome.onDeviceSessionReady()
                 (app as? io.github.dongshull.caro.CaroApp)?.bydAppYield?.onProjectionAuthenticated("有线 HiCar #${current.id}")
                 val dark = io.github.dongshull.caro.ui.Palette.dark
@@ -1305,7 +1310,12 @@ class ConnectionController(context: Context) {
                 if (plugged) appInst?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
             }
             SessionEvent.ProjectionPaused -> {
-                CarHome.onProjectionPaused("有线 #${current.id}")
+                val entry = current.config.desktop?.entryMode ?: DesktopMode.CLASSIC
+                if (entry == DesktopMode.FUSION) {
+                    current.fusion.onProjectionPaused()
+                } else {
+                    CarHome.onProjectionPaused("有线 #${current.id} 投屏 entryMode=$entry")
+                }
                 current.videoActivity.onPaused()?.let { active -> current.audio.onVideoActive(active) }
             }
             is SessionEvent.Ended -> if (current.tearingDown) maybeFinish(current) else teardown(current)

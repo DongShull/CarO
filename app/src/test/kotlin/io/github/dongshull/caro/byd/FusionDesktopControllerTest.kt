@@ -115,10 +115,13 @@ class FusionDesktopControllerTest {
         frameTime = 13L
         tick()
         assertEquals("com.example.nav", flow.value!!.projectionSource)
-        ctrl.showOverlay(7)
+        ctrl.onProjectionPaused()
         assertNull(flow.value!!.projectionSource)
         ctrl.showProjection(7)
         assertEquals("HiCar", flow.value!!.projectionSource)
+        ctrl.onProjectionPaused()
+        assertNull(flow.value!!.projectionSource)
+        ctrl.showProjection(7)
         ctrl.on532BackgroundChanged(true)
         ctrl.on532BackgroundChanged(false)
         assertNull(flow.value!!.projectionSource)
@@ -288,6 +291,7 @@ class FusionDesktopControllerTest {
         ctrl.requestLaunch("first") { sent += "first" }
         ctrl.requestLaunch("last") { sent += "last" }
         assertTrue(sent.isEmpty())
+        ctrl.on532BackgroundChanged(true)
         ctrl.onControlReady()
         ctrl.onControlReady()
         assertEquals(listOf("last"), sent)

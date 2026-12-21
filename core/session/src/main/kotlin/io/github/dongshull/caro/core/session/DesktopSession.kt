@@ -27,6 +27,15 @@ class DesktopSession(
         private set
     val fusionActive: Boolean get() = pending == DesktopMode.FUSION.desktopId
     val activeDesktop: Int? get() = pending
+
+    /** 在 DeviceSessionReady 固定本次实际入口。之后从融合页进入 HiCar 不改变返回目标。 */
+    val entryMode: DesktopMode by lazy {
+        when {
+            mode == DesktopMode.FUSION && fusionActive -> DesktopMode.FUSION
+            mode == DesktopMode.MIRROR && mirrorActive -> DesktopMode.MIRROR
+            else -> DesktopMode.CLASSIC
+        }
+    }
     @Volatile var resolution: MirrorSize? = null
         private set
 

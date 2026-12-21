@@ -196,14 +196,17 @@ class WirelessController(
     }
 
     internal fun fusionShowOverlay(id: Int) = post {
+        Log.i(TAG, "[$id] [点击] 融合 收起投屏并回融合页 当前投屏=${mutableFusion.value?.projectionSource}")
         attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showOverlay(id)
     }
 
     internal fun fusionShowProjection(id: Int) = post {
+        Log.i(TAG, "[$id] [点击] 融合 进入 HiCar 当前投屏=${mutableFusion.value?.projectionSource}")
         attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.showProjection(id)
     }
 
     internal fun fusionRefreshApps(id: Int) = post {
+        Log.i(TAG, "[$id] [点击] 融合 刷新列表 当前投屏=${mutableFusion.value?.projectionSource}")
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id) return@post
         if (!current.listRequests.started && !current.fusion.listLoaded) {
@@ -220,6 +223,7 @@ class WirelessController(
     }
 
     internal fun fusionLaunchApp(id: Int, appPackage: String) = post {
+        Log.i(TAG, "[$id] [点击] 融合 打开应用 $appPackage 当前投屏=${mutableFusion.value?.projectionSource}")
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id || appPackage.isBlank()) return@post
         current.fusion.requestLaunch(appPackage) { launch -> sendApp529Operation(current, appPackage, launch) }
@@ -1852,6 +1856,7 @@ class WirelessController(
                 if (!current.tearingDown) current.driving.start(app) { drivingMode, allowWhenUnplugged ->
                     current.runner.submit { current.bridge.sendDrivingMode(drivingMode, allowWhenUnplugged) }
                 }
+                Log.i(TAG, "[${current.id}] 设备就绪 entryMode=${current.config.desktop?.entryMode ?: DesktopMode.CLASSIC}")
                 CarHome.onDeviceSessionReady()
                 caroApp?.bydAppYield?.onProjectionAuthenticated("无线 HiCar #${current.id}")
                 val dark = io.github.dongshull.caro.ui.Palette.dark
@@ -2211,7 +2216,12 @@ class WirelessController(
                 if (plugged) caroApp?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
             }
             SessionEvent.ProjectionPaused -> {
-                CarHome.onProjectionPaused("无线 #${current.id}")
+                val entry = current.config.desktop?.entryMode ?: DesktopMode.CLASSIC
+                if (entry == DesktopMode.FUSION) {
+                    current.fusion.onProjectionPaused()
+                } else {
+                    CarHome.onProjectionPaused("无线 #${current.id} 投屏 entryMode=$entry")
+                }
                 current.videoActivity.onPaused()?.let { active -> current.audio.onVideoActive(active) }
             }
             else -> Unit

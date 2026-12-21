@@ -858,6 +858,7 @@ private fun AppRoot(
     }
     // 返回键：设置页、投屏页都回首页；投屏时连接保持，可以再回到投屏画面。
     BackHandler(enabled = screen != Screen.HOME) {
+        Log.i("CarO-App", "系统返回 $screen 来源=${fusion?.projectionSource ?: projectionProtocolId} → HOME，保持连接")
         if (screen == Screen.SETTINGS) closeSettings() else homeFromFusion("系统返回")
     }
 

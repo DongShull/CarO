@@ -36,6 +36,7 @@ class DesktopSessionTest {
         assertEquals(wired.authDeviceInfo().toList(), wired.authDeviceInfo(phone).toList())
         assertEquals(wireless.authDeviceInfo().toList(), wireless.authDeviceInfo(phone).toList())
         assertFalse(desktop.mirrorActive)
+        assertEquals(DesktopMode.CLASSIC, desktop.entryMode)
         assertFalse(desktop.fusionActive)
         assertFalse(desktop.integrationDeclared)
         desktop.onVideoStarted {}
@@ -56,6 +57,7 @@ class DesktopSessionTest {
         assertEquals("""{"currentDesktop":3,"allDesktop":[2,3]}""", info["DESKTOP_INFO_KEY"])
         assertNull(info["ENABLE_INTEGRATION"])
         assertTrue(desktop.mirrorActive)
+        assertEquals(DesktopMode.MIRROR, desktop.entryMode)
         assertFalse(desktop.fusionActive)
         assertFalse(desktop.integrationDeclared)
         assertTrue(writes.isEmpty())
@@ -79,6 +81,7 @@ class DesktopSessionTest {
         assertEquals("""{"currentDesktop":2,"allDesktop":[1,2,3]}""", infoOff["DESKTOP_INFO_KEY"])
         assertEquals("false", infoOff["ENABLE_INTEGRATION"])
         assertTrue(fusionOff.fusionActive)
+        assertEquals(DesktopMode.FUSION, fusionOff.entryMode)
         assertFalse(fusionOff.mirrorActive)
         assertFalse(fusionOff.integrationDeclared)
         assertTrue(writes.isEmpty())
