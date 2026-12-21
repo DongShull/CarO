@@ -213,6 +213,9 @@ class ConnectionController(context: Context) {
     @Volatile
     private var attempt: Attempt? = null
     private var attemptCounter = 0
+    private val teardownExecutor = java.util.concurrent.Executors.newCachedThreadPool { r ->
+        Thread(r, "CarO-Wired-Teardown").apply { isDaemon = true }
+    }
     private val gate = ReplugGate(REPLUG_ABSENT_MS)
     private var gatePolling = false
 
@@ -1710,10 +1713,10 @@ class ConnectionController(context: Context) {
         }
     }
 
-    /** 按顺序收尾，见类注释。可重复调用。 */
+    /** 按顺序收尾：快速解绑并将阻塞 close 移出调度线程，避免卡住后续调度与状态切换。可重复调用。 */
     private fun teardown(current: Attempt) {
         if (current.tearingDown) return
-        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_START)
+        val handlerStart = SystemClock.elapsedRealtime()
         mutableMirror.value = null
         current.fusion.clear()
         mutableFusion.value = null
@@ -1729,34 +1732,14 @@ class ConnectionController(context: Context) {
         }
         current.inputReady = false
         MediaKeys.gone(current.keys)
-        // 0. 立即解绑并并行关闭视频解码器（不再干等协议执行器最多 3 秒超时后才释放解码器，缩短重连黑屏时间）。
+        // 0. 立即解绑视频解码器并先发非阻塞 stop。
         val decoder = synchronized(current.decoderLock) {
             current.sink.target = null
             mutableDecoder.value = null
             current.videoDecoder.also { current.videoDecoder = null }
         }
-        val decoderCloseThread = decoder?.let { d ->
-            Thread({ runCatching { d.close() } }, "CarO-DecoderClose-${current.id}").apply {
-                isDaemon = true
-                start()
-            }
-        }
-        // 1. 协议层：链路还在时 TEARDOWN 才发得出去；会话已经结束时立即返回，否则最多阻塞几秒。
-        usbRunnerToClose?.close()
-        current.runner.close()
-        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_RUNNER)
-        // 声音：先关麦克风再关音频输出，避免 audio.close 退出通话模式时反调 restartMic 重启录音。
-        current.mic.close()
-        current.audio.close()
-        // 兜底：若关闭超时期间协议线程刚建了新解码器，再收一次；并等待并行关闭线程收尾。
-        val lateDecoder = synchronized(current.decoderLock) {
-            current.sink.target = null
-            mutableDecoder.value = null
-            current.videoDecoder.also { current.videoDecoder = null }
-        }
-        lateDecoder?.close()
-        decoderCloseThread?.let { runCatching { it.join(1_500L) } }
-        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_MEDIA)
+        usbRunnerToClose?.stop()
+        current.runner.stop()
         // 3. 有线链路：稍等一下，让 TEARDOWN 和关连接的包经 TUN、USB 发到手机，再停。
         val wired = current.wired
         if (wired != null && !current.wiredEnded) {
@@ -1775,7 +1758,35 @@ class ConnectionController(context: Context) {
             handler.postDelayed(drainStop, LINK_DRAIN_MS)
             handler.postDelayed(stopTimeout, WIRED_STOP_TIMEOUT_MS)
         }
-        maybeFinish(current)
+        val handlerBlockMs = (SystemClock.elapsedRealtime() - handlerStart).coerceAtLeast(0L)
+        current.stageTracer.markTeardown(
+            ConnectStageTracer.STAGE_TEARDOWN_START,
+            detail = "offHandler=true handlerBlockMs=${handlerBlockMs}ms",
+        )
+        teardownExecutor.execute {
+            val decoderCloseThread = decoder?.let { d ->
+                Thread({ runCatching { d.close() } }, "CarO-DecoderClose-${current.id}").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+            // 1. 协议层（独立清理线程上等待，不堵调度线程）。
+            runCatching { usbRunnerToClose?.close() }
+            runCatching { current.runner.close() }
+            current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_RUNNER)
+            // 2. 声音：先关麦克风再关音频输出，避免 audio.close 退出通话模式时反调 restartMic 重启录音。
+            runCatching { current.mic.close() }
+            runCatching { current.audio.close() }
+            val lateDecoder = synchronized(current.decoderLock) {
+                current.sink.target = null
+                current.videoDecoder.also { current.videoDecoder = null }
+            }
+            runCatching { lateDecoder?.close() }
+            decoderCloseThread?.let { runCatching { it.join(500L) } }
+            current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_MEDIA)
+            current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_DONE, detail = "offHandler=true")
+            post { maybeFinish(current) }
+        }
     }
 
     private fun maybeFinish(current: Attempt) {

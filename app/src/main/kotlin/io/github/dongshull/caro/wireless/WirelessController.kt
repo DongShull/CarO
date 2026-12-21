@@ -287,6 +287,11 @@ class WirelessController(
     @Volatile
     private var attempt: Attempt? = null
     private var attemptCounter = 0
+    private var attemptGeneration = 0L
+    private val activeTeardowns = java.util.concurrent.atomic.AtomicInteger(0)
+    private val teardownExecutor = java.util.concurrent.Executors.newCachedThreadPool { r ->
+        Thread(r, "CarO-Wireless-Teardown").apply { isDaemon = true }
+    }
     /** 车机主动回连什么时候拨、拨谁（冷却、一次蓝牙连接只拨一次）。 */
     private val triggers = ReconnectTriggers(RECONNECT_COOLDOWN_MS)
 
@@ -950,7 +955,7 @@ class WirelessController(
         apply(WirelessSignal.AttemptStarted(current.id, addressMismatch, autoReconnect = kind == Kind.AUTO, direct = directGroup))
         current.stageTracer.mark(
             ConnectStageTracer.STAGE_CONNECT_START,
-            detail = "kind=$kind mode=${current.mode} desktop=$desktopMode silent=$silentBackground",
+            detail = "kind=$kind mode=${current.mode} desktop=$desktopMode silent=$silentBackground gen=${current.generation} inFlightTeardowns=${activeTeardowns.get()}",
         )
         current.runner.start()
     }
@@ -1597,6 +1602,7 @@ class WirelessController(
 
         val sink = ForwardingSink()
         val startedAt = SystemClock.elapsedRealtime()
+        val generation: Long = ++attemptGeneration
         val stageTracer = ConnectStageTracer(
             connectId = ConnectStageTracer.nextConnectId("W", id),
             transport = "wireless/${mode.name.lowercase()}",
@@ -2669,14 +2675,17 @@ class WirelessController(
         }
     }
 
-    /** 按顺序收尾，见类注释。可重复调用。 */
+    /**
+     * 快速解绑当前连接并将阻塞清理移出 CarO-Wireless 调度线程，避免断开后重连排队等待旧清理（最长曾达 6～7.5s）。
+     * 旧连接通过 [Attempt.generation] 与 `attempt === current` 严格隔离，异步收尾完成时不会干扰新会话状态。
+     */
     private fun teardown(current: Attempt) {
         if (current.tearingDown) return
-        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_START)
+        val handlerStart = SystemClock.elapsedRealtime()
+        current.tearingDown = true
         mutableMirror.value = null
         current.fusion.clear()
         mutableFusion.value = null
-        current.tearingDown = true
         current.plugListener?.let {
             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.removePlugListener(it)
             current.plugListener = null
@@ -2685,54 +2694,73 @@ class WirelessController(
         stopFusionRequests(current)
         current.inputReady = false
         MediaKeys.gone(current.keys)
-        // 0. 先停广播并立即解绑并行关闭解码器，避免干等协议收尾才释放解码器拖慢重连首帧。
         current.beacon?.stop("连接收尾")
         val decoder = synchronized(current.decoderLock) {
             current.sink.target = null
             mutableDecoder.value = null
             current.videoDecoder.also { current.videoDecoder = null }
         }
-        val decoderCloseThread = decoder?.let { d ->
-            Thread({ runCatching { d.close() } }, "CarO-WDecoderClose-${current.id}").apply {
-                isDaemon = true
-                start()
+        // 非阻塞先通知协议线程停止，释放当前槽位让新连接立即可发起，所有阻塞 close 丢到独立清理线程池。
+        current.runner.stop()
+        finishAttemptState(current)
+        val handlerBlockMs = (SystemClock.elapsedRealtime() - handlerStart).coerceAtLeast(0L)
+        current.stageTracer.markTeardown(
+            ConnectStageTracer.STAGE_TEARDOWN_START,
+            detail = "offHandler=true handlerBlockMs=${handlerBlockMs}ms gen=${current.generation}",
+        )
+        activeTeardowns.incrementAndGet()
+        teardownExecutor.execute {
+            try {
+                val decoderCloseThread = decoder?.let { d ->
+                    Thread({ runCatching { d.close() } }, "CarO-WDecoderClose-${current.id}").apply {
+                        isDaemon = true
+                        start()
+                    }
+                }
+                // 1. 协议层（短 stopGrace + interrupt，绝不卡调度线程）。
+                runCatching { current.runner.close() }
+                current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_RUNNER)
+                // 2. 先关麦克风再关音频输出，避免退出通话模式瞬间触发 restartMic，再兜底关解码器。
+                runCatching { current.mic.close() }
+                runCatching { current.audio.close() }
+                val lateDecoder = synchronized(current.decoderLock) {
+                    current.sink.target = null
+                    current.videoDecoder.also { current.videoDecoder = null }
+                }
+                runCatching { lateDecoder?.close() }
+                decoderCloseThread?.let { runCatching { it.join(500L) } }
+                current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_MEDIA)
+                // 3. 平台资源兜底：撤掉旧连接自己的服务记录/端口；直连组按 generation 保护绝不误拆新会话组。
+                runCatching { current.executor.closeAll() }
+                runCatching { current.beacon?.stop("兜底") }
+                if (current.beacon?.isClean == false) Log.e(TAG, "[${current.id}] 广播资源没有收干净")
+                current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_PLATFORM)
+                current.stageTracer.markTeardown(
+                    ConnectStageTracer.STAGE_TEARDOWN_DONE,
+                    detail = "gen=${current.generation} offHandler=true",
+                )
+            } finally {
+                activeTeardowns.decrementAndGet()
             }
         }
-        // 1. 协议层：会话按顺序收尾（TEARDOWN、关蓝牙、拆 WiFi 网络）；已经结束时立即返回，否则最多阻塞几秒。
-        current.runner.close()
-        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_RUNNER)
-        // 2. 先关麦克风再关音频输出，避免退出通话模式瞬间触发 restartMic，再兜底关解码器。
-        current.mic.close()
-        current.audio.close()
-        val lateDecoder = synchronized(current.decoderLock) {
-            current.sink.target = null
-            mutableDecoder.value = null
-            current.videoDecoder.also { current.videoDecoder = null }
-        }
-        lateDecoder?.close()
-        decoderCloseThread?.let { runCatching { it.join(1_500L) } }
-        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_MEDIA)
-        // 3. 平台资源兜底：正常收尾时会话已经逐个关过，这里什么都不剩；执行器意外退出时靠这一步撤掉服务记录、拆 WiFi 网络。
-        current.executor.closeAll()
-        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_PLATFORM)
-        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_DONE)
-        maybeFinish(current)
     }
 
     private fun maybeFinish(current: Attempt) {
-        if (current.finished || !current.tearingDown || !current.runner.isTerminated) return
+        if (current.finished || !current.tearingDown) return
+        finishAttemptState(current)
+    }
+
+    private fun finishAttemptState(current: Attempt) {
+        if (current.finished) return
         current.finished = true
         caroApp?.bydClusterSongIfCreated?.clear()
         caroApp?.scanPauseIfCreated?.sessionEnded(current.id)
-        // 兜底：广播、GATT、定时一样不留。
-        current.beacon?.stop("兜底")
-        if (current.beacon?.isClean == false) Log.e(TAG, "[${current.id}] 广播资源没有收干净")
         if (attempt === current) {
             attempt = null
             inputTarget = null
         }
         val cause = current.causes.result()
-        Log.i(TAG, "第 ${current.id} 次无线连接已收尾：$cause")
+        Log.i(TAG, "第 ${current.id} 次无线连接已收尾（异步清理后台进行中）：$cause")
         apply(WirelessSignal.AttemptFinished(cause))
         caroApp?.let { appInst ->
             if (appInst.bydAppYieldIfCreated != null || io.github.dongshull.caro.byd.BydAppYieldController.hasPendingRestore(app)) {

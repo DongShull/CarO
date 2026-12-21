@@ -487,6 +487,24 @@ class SocketRunnerTest {
         assertTrue(a1Index < a2Index, "同一音频通道内仍须严格保持先后顺序：$processedOrder")
     }
 
+    @Test fun closeInterruptsStuckSessionWithinShortGrace() {
+        val enteredStop = CountDownLatch(1)
+        val session = ScriptedSession().apply {
+            onStop = {
+                enteredStop.countDown()
+                // 模拟对端卡住导致收尾不返回 Ended：close 应在短 grace 后强制结束并中断。
+                emptyList()
+            }
+        }
+        val r = runner(session, SocketRunner.Options(threadName = "$prefix-stuck", stopGraceMillis = 150))
+        val t0 = System.nanoTime()
+        r.close()
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+        assertTrue(enteredStop.await(1, TimeUnit.SECONDS))
+        assertTrue(r.isTerminated)
+        assertTrue(elapsedMs < 1_000L, "卡住会话 close 应在短 grace 内结束，实际=${elapsedMs}ms")
+    }
+
     private companion object {
         val COUNTER = AtomicInteger()
     }

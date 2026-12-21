@@ -402,6 +402,7 @@ class WifiDirectGroupOwner(
         return true
     }
 
+    private val generation: Long = activeOwnerGeneration.incrementAndGet()
     private var cleanedUp = false
 
     private fun end() {
@@ -421,6 +422,10 @@ class WifiDirectGroupOwner(
         if (m == null || ch == null) {
             thread.quitSafely()
             return
+        }
+        val shouldRemove = removeActiveGroup && activeOwnerGeneration.get() == generation
+        if (removeActiveGroup && !shouldRemove) {
+            log("已有新直连组实例接管，旧收尾跳过 removeGroup")
         }
         var finished = false
         // 系统回话和超时谁先到谁收尾，只收一次。
@@ -443,7 +448,7 @@ class WifiDirectGroupOwner(
             removed = true
             if (pinned) unpin(m, ch) { handler.post(finish) } else finish.run()
         }
-        if (!removeActiveGroup) {
+        if (!shouldRemove) {
             if (pinned) {
                 handler.postDelayed(finish, UNPIN_WAIT_MS)
                 unpin(m, ch) { handler.post(finish) }
@@ -639,6 +644,8 @@ class WifiDirectGroupOwner(
     private fun now() = SystemClock.elapsedRealtime()
 
     private companion object {
+        private val activeOwnerGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
         /** 安卓 6～9：组的频率只能靠指定信道定下来，读不回。 */
         val legacy: Boolean get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
 

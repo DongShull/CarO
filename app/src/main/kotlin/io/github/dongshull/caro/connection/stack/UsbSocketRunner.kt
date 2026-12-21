@@ -68,7 +68,7 @@ class UsbSocketRunner(
     class Options(
         val carMac: ByteArray = EthernetEndpoint.DEFAULT_CAR_MAC,
         val readBufferBytes: Int = 64 * 1024,
-        val stopGraceMillis: Long = 3_000,
+        val stopGraceMillis: Long = 500,
         val threadName: String = "caro-usb-stack",
         val log: (String) -> Unit = {},
         /** 没有定时任务时协议线程多久醒一次（毫秒）：活跃帧与提交任务均立即唤醒，空闲放宽至 150ms 减少无意义空转。 */
@@ -242,20 +242,21 @@ class UsbSocketRunner(
         }
         stop()
         if (Thread.currentThread() === loopThread) return
-        if (!awaitTermination(options.stopGraceMillis)) options.log("协议线程没有按时结束")
-        receiveThread?.let { thread ->
-            try {
-                thread.join(options.stopGraceMillis)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
+        if (!awaitTermination(options.stopGraceMillis)) {
+            options.log("协议线程没有按时结束，主动中断收尾")
+            loopThread?.interrupt()
         }
-        // 发送线程阻塞等待队列并由停止毒丸立即唤醒退出（零空闲轮询）。
-        sendThread?.let { thread ->
+        // 先中断再在共享超时预算内 join，避免串行等待多个 stopGraceMillis。
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(options.stopGraceMillis)
+        receiveThread?.interrupt()
+        sendThread?.interrupt()
+        for (thread in listOfNotNull(receiveThread, sendThread)) {
+            val remainMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(1L)
             try {
-                thread.join(options.stopGraceMillis)
+                thread.join(remainMs)
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
+                break
             }
         }
         outboundBlocks.clear()

@@ -52,7 +52,7 @@ class SocketRunner(
         val buffersPerConnection: Int = 2,
         val listenBacklog: Int = 4,
         /** [close] 等会话正常收尾的时间，以及收尾后等各线程退出的时间（毫秒）。 */
-        val stopGraceMillis: Long = 3_000,
+        val stopGraceMillis: Long = 500,
         /** 线程名前缀。 */
         val threadName: String = "caro-session",
         /** 执行器自己的诊断日志（不含收发的内容）。 */
@@ -375,11 +375,16 @@ class SocketRunner(
         stop()
         if (Thread.currentThread() === loopThread) return
         if (awaitTermination(options.stopGraceMillis)) return
-        options.log("会话没有按时结束，强制关闭全部连接")
+        options.log("会话没有按时结束，强制关闭全部连接并中断阻塞线程")
         abandoned = true
         val all = synchronized(lock) { allResources.toList() }
         for (resource in all) resource.forceClose()
         queue.add(Input.Stop, highPriority = true)
+        loopThread?.interrupt()
+        val liveThreads = synchronized(lock) { threads.toList() }
+        for (t in liveThreads) {
+            if (t !== Thread.currentThread()) t.interrupt()
+        }
         if (!awaitTermination(options.stopGraceMillis)) options.log("强制关闭后协议线程仍未结束")
     }
 
@@ -739,6 +744,11 @@ class SocketRunner(
 
     private fun joinThreads() {
         val all = synchronized(lock) { threads.toList() }
+        if (abandoned || failure != null) {
+            for (thread in all) {
+                if (thread !== Thread.currentThread() && thread.isAlive) thread.interrupt()
+            }
+        }
         val deadline = now() + options.stopGraceMillis
         for (thread in all) {
             val left = deadline - now()
