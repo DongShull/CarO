@@ -2,7 +2,10 @@ package io.github.dongshull.caro.platform.wifi
 
 import android.annotation.SuppressLint
 import android.annotation.TargetApi
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -117,6 +120,7 @@ class WifiDirectGroupOwner(
     /** 安卓 6～9：等系统回话的那次「指定信道」的序号；系统的直连没开时不回话，到点按没建成报。 */
     private var pinRequest = 0
     private var cellular: ConnectivityManager.NetworkCallback? = null
+    private var stateReceiver: BroadcastReceiver? = null
     private val poll = Runnable { pollGroup() }
     private val watch = Runnable { watchGroup() }
 
@@ -144,8 +148,53 @@ class WifiDirectGroupOwner(
         } ?: return fail("连不上系统的 WiFi 直连服务")
         manager = m
         channel = ch
+        registerStateReceiver()
         deadline = now() + WIFI_ON_WAIT_MS
         waitWifiOn()
+    }
+
+    /** 监听系统 WiFi/P2P 状态变化广播，建组或等 WiFi 开启时第一时间事件唤醒，减少轮询尾延迟。 */
+    private fun registerStateReceiver() {
+        if (stateReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                handler.post {
+                    if (stopped) return@post
+                    when (intent.action) {
+                        WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
+                            if (stage == Stage.WAITING_GROUP) {
+                                handler.removeCallbacks(poll)
+                                pollGroup()
+                            } else if (stage == Stage.CLEARING) {
+                                waitCleared()
+                            }
+                        }
+                        WifiManager.WIFI_STATE_CHANGED_ACTION -> {
+                            if (stage == Stage.IDLE) waitWifiOn()
+                        }
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
+            addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                app.registerReceiver(receiver, filter)
+            }
+            stateReceiver = receiver
+        }
+    }
+
+    private fun unregisterStateReceiver() {
+        val receiver = stateReceiver ?: return
+        stateReceiver = null
+        runCatching { app.unregisterReceiver(receiver) }
     }
 
     /**
@@ -432,6 +481,7 @@ class WifiDirectGroupOwner(
         if (cleanedUp) return
         cleanedUp = true
         handler.removeCallbacksAndMessages(null)
+        unregisterStateReceiver()
         releaseCellular()
         val m = manager
         val ch = channel
@@ -674,10 +724,10 @@ class WifiDirectGroupOwner(
         /** 申请建组后等组建好（有网卡、地址、频率）的上限。 */
         const val GROUP_WAIT_MS = 5_000L
 
-        const val POLL_MS = 200L
+        const val POLL_MS = 80L
 
         /** 两次申请之间的间隔。 */
-        const val RETRY_GAP_MS = 300L
+        const val RETRY_GAP_MS = 120L
 
         /** 建好后查组还在不在的间隔。 */
         const val WATCH_MS = 3_000L

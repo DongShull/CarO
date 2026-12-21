@@ -570,10 +570,10 @@ class LocalHotspotOwner private constructor(context: Context) {
     companion object {
         /** 热点开好后等网卡上出现地址的上限。 */
         const val ADDRESS_WAIT_MS = 3_000L
-        const val ADDRESS_POLL_MS = 100L
+        const val ADDRESS_POLL_MS = 50L
 
         /** 挂上了热点信息回调时，系统开好热点后等它回报实际频率和 BSSID 的上限（到点按推测）。 */
-        const val INFO_WAIT_MS = 1_500L
+        const val INFO_WAIT_MS = 600L
 
         /** 车机 WiFi 还开着时，「只有一个 wlan 地址就用它」的兜底在系统开好热点这么久以后才用（车主实测过 1.5 秒够）。 */
         const val WLAN_FALLBACK_DELAY_MS = 1_500L

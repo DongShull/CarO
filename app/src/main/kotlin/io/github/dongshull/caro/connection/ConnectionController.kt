@@ -1970,8 +1970,8 @@ class ConnectionController(context: Context) {
 
         /** 手机要连续拔下这么久，才自动开始下一次连接。 */
         private const val REPLUG_ABSENT_MS = 5_000L
-        /** 结合插线系统广播即时响应，拔线闸门兜底轮询放宽至 2 秒以减少空闲 binder 唤醒。 */
-        private const val GATE_POLL_MS = 2_000L
+        /** 结合插线系统广播即时响应，拔线闸门与切网卡离开检测兜底轮询周期收敛至 500ms（原 2000ms）。 */
+        private const val GATE_POLL_MS = 500L
 
         private const val FOREGROUND_FAILED = "前台服务启动失败"
 

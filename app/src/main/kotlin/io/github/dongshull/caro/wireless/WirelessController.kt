@@ -3021,8 +3021,8 @@ class WirelessController(
         /** 已知手机 ACL_CONNECTED 并行预热的幂等防抖窗口。 */
         const val PREWARM_DEDUP_MS = 3_000L
 
-        /** 收到手机经典蓝牙连上广播后先等待链路稳定这么久再发起 RFCOMM，避开解锁瞬间车机 HFP/A2DP 建链冲突。 */
-        const val BLUETOOTH_SETTLE_MS = 2_500L
+        /** 收到手机经典蓝牙连上广播后先等待链路稳定再发起 RFCOMM（由 2500ms 压至 800ms，期间并行预热已完成准备）。 */
+        const val BLUETOOTH_SETTLE_MS = 800L
 
         /** 蓝牙静默首拨失败后的单次重拨延迟（略大于 60 秒全局冷却）。 */
         const val SILENT_RETRY_DELAY_MS = 65_000L

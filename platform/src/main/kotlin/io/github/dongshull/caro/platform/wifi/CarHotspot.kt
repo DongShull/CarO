@@ -1,7 +1,11 @@
 package io.github.dongshull.caro.platform.wifi
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -116,8 +120,36 @@ class CarHotspot(
                 cleanup()
                 return@post
             }
+            registerApReceiver()
             deadline = now() + FIND_WAIT_MS
             find()
+        }
+    }
+
+    private var apReceiver: BroadcastReceiver? = null
+
+    /** 监听热点开关广播，就绪瞬间立即唤醒找网卡，不必干等下一个轮询周期。 */
+    private fun registerApReceiver() {
+        if (apReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                handler.post {
+                    if (!stopped && ready == null) {
+                        handler.removeCallbacks(find)
+                        find()
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter(WIFI_AP_STATE_CHANGED_ACTION)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                app.registerReceiver(receiver, filter)
+            }
+            apReceiver = receiver
         }
     }
 
@@ -131,6 +163,10 @@ class CarHotspot(
         if (cleanedUp) return
         cleanedUp = true
         handler.removeCallbacksAndMessages(null)
+        apReceiver?.let { r ->
+            apReceiver = null
+            runCatching { app.unregisterReceiver(r) }
+        }
         if (openedBySwitch) switch?.close()
         thread.quitSafely()
     }
@@ -204,7 +240,8 @@ class CarHotspot(
     private companion object {
         /** 车主刚打开热点时网卡可能还没地址，最多等这么久。 */
         const val FIND_WAIT_MS = 5_000L
-        const val POLL_MS = 500L
+        const val POLL_MS = 150L
         const val WATCH_MS = 2_000L
+        private const val WIFI_AP_STATE_CHANGED_ACTION = "android.net.wifi.WIFI_AP_STATE_CHANGED"
     }
 }
