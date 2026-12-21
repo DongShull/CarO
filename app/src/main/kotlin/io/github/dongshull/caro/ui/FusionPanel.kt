@@ -93,8 +93,17 @@ internal fun FusionHomeScreen(
     onBackHome: () -> Unit,
 ) {
     val compact = LocalCompact.current
-    LaunchedEffect(columns, iconDp, state.apps.size) {
-        Log.i("CarO-HiCarCaps", "融合网格 columns=$columns iconDp=$iconDp 应用数=${state.apps.size}")
+    val iconPx = with(LocalDensity.current) { iconDp.dp.roundToPx() }
+    LaunchedEffect(columns, iconDp, state.apps) {
+        val withIcon = state.apps.count { it.iconPngBytes != null }
+        val peekHits = state.apps.count { app ->
+            val bytes = app.iconPngBytes ?: return@count false
+            FusionIcons.peek(app.packageName, bytes, iconPx) != null
+        }
+        Log.i("CarO-HiCarCaps", "融合网格 columns=$columns iconDp=$iconDp 应用数=${state.apps.size} 图标缓存命中=$peekHits/$withIcon")
+        if (peekHits < withIcon) {
+            withContext(Dispatchers.Default) { FusionIcons.prewarm(state.apps, iconPx) }
+        }
     }
     val grid = rememberLazyGridState()
     val drag = remember(state.attempt, state.apps, columns, iconDp) { FusionGridDrag(grid, state.apps) }
@@ -382,11 +391,18 @@ private fun FusionAppTile(
     val iconSize = iconDp.dp
     val pixels = with(LocalDensity.current) { iconSize.roundToPx() }
     val iconBitmap = app.iconPngBytes?.let { bytes ->
-        key(bytes, pixels) {
-            val image by produceState<ImageBitmap?>(null) {
+        key(app.packageName, pixels) {
+            // 同步查内存缓存作为首帧初值，避免进出融合桌面、滚动复用或 528 刷新时先闪一帧首字母占位。
+            val initial = FusionIcons.peek(app.packageName, bytes, pixels)
+            val image by produceState<ImageBitmap?>(initialValue = initial, bytes) {
+                val hit = FusionIcons.peek(app.packageName, bytes, pixels)
+                if (hit != null) {
+                    if (value !== hit) value = hit
+                    return@produceState
+                }
                 value = withContext(Dispatchers.Default) {
                     try {
-                        FusionIcons.decode(app.packageName, bytes, pixels)?.asImageBitmap()
+                        FusionIcons.decode(app.packageName, bytes, pixels)
                     } catch (error: RuntimeException) {
                         Log.w("CarO-HiCarCaps", "融合图标解码失败 ${app.packageName}", error)
                         null
@@ -587,25 +603,70 @@ private fun tileColorFor(pkg: String): Color {
 }
 
 /** 按原始内容验证命中，防止同包换图或换手机后使用旧图。内存限额包括压缩数据。 */
-private object FusionIcons {
-    private data class Icon(val bytes: ByteArray, val bitmap: Bitmap)
+internal object FusionIcons {
+    private data class Icon(val bytes: ByteArray, val bitmap: Bitmap, val image: ImageBitmap)
     private val icons = object : LruCache<String, Icon>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Icon) = value.bytes.size + value.bitmap.allocationByteCount
     }
 
-    fun decode(pkg: String, bytes: ByteArray, pixels: Int): Bitmap? {
+    /** 仅同步查内存缓存，不触发解码或 IO；供组合首帧直接贴图避免闪首字母。 */
+    fun peek(pkg: String, bytes: ByteArray, pixels: Int): ImageBitmap? {
+        if (pixels <= 0) return null
+        val entry = icons.get("$pkg@$pixels") ?: return null
+        return if (entry.bytes === bytes || entry.bytes.contentEquals(bytes)) entry.image else null
+    }
+
+    /** 后台按显示顺序预解码图标进 LruCache，超预算时停止以免挤掉首屏图标。 */
+    fun prewarm(apps: List<FusionAppItem>, iconDp: Int, density: Float, maxCount: Int = 36) {
+        prewarm(apps, (iconDp * density).roundToInt(), maxCount)
+    }
+
+    fun prewarm(apps: List<FusionAppItem>, pixels: Int, maxCount: Int = 36) {
+        if (pixels <= 0 || apps.isEmpty()) return
+        val started = System.nanoTime()
+        var hits = 0
+        var decoded = 0
+        var skipped = 0
+        val budget = (icons.maxSize() * 3) / 4
+        for (app in apps.take(maxCount)) {
+            val bytes = app.iconPngBytes ?: continue
+            if (peek(app.packageName, bytes, pixels) != null) {
+                hits++
+                continue
+            }
+            if (icons.size() >= budget) {
+                skipped++
+                continue
+            }
+            try {
+                if (decode(app.packageName, bytes, pixels) != null) decoded++
+            } catch (error: RuntimeException) {
+                Log.w("CarO-HiCarCaps", "融合图标预解码失败 ${app.packageName}", error)
+            }
+        }
+        if (decoded > 0 || skipped > 0) {
+            Log.i(
+                "CarO-HiCarCaps",
+                "融合图标预解码 px=$pixels 总=${apps.size} 命中=$hits 新解=$decoded 跳过=$skipped 耗时=${(System.nanoTime() - started) / 1_000_000}ms",
+            )
+        }
+    }
+
+    fun decode(pkg: String, bytes: ByteArray, pixels: Int): ImageBitmap? {
+        if (pixels <= 0) return null
+        peek(pkg, bytes, pixels)?.let { return it }
         val key = "$pkg@$pixels"
-        icons.get(key)?.takeIf { it.bytes.contentEquals(bytes) }?.let { return it.bitmap }
         val started = System.nanoTime()
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         val edge = maxOf(options.outWidth, options.outHeight)
-        if (edge <= 0 || pixels <= 0) return null
+        if (edge <= 0) return null
         options.inSampleSize = Integer.highestOneBit((edge / pixels).coerceAtLeast(1))
         options.inJustDecodeBounds = false
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
-        icons.put(key, Icon(bytes, bitmap))
+        val image = bitmap.asImageBitmap()
+        icons.put(key, Icon(bytes, bitmap, image))
         Log.i("CarO-HiCarCaps", "融合图标解码 $pkg 采样=${options.inSampleSize} 耗时=${(System.nanoTime() - started) / 1_000_000}ms")
-        return bitmap
+        return image
     }
 }

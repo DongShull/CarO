@@ -630,6 +630,11 @@ class ConnectionController(context: Context) {
                 writeOrder = { settings.fusionAppOrder = it },
                 renderedNanos = { mutableDecoder.value?.lastRenderedNanos ?: 0L },
                 trace = { Log.i(TAG, "[$id] 融合 $it") },
+                prewarmIcons = { apps ->
+                    io.github.dongshull.caro.ui.FusionIcons.prewarm(
+                        apps, settings.fusionIconSizeDp, app.resources.displayMetrics.density,
+                    )
+                },
             )
         }
         val driving = DrivingReporter { mode, plugged ->

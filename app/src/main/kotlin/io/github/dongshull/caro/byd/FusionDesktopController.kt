@@ -266,6 +266,7 @@ internal class FusionDesktopController(
     private val appTransitionSettleNs: Long = APP_TRANSITION_SETTLE_MS * 1_000_000L,
     private val minConfirmSettleNs: Long = MIN_CONFIRM_SETTLE_MS * 1_000_000L,
     private val is506Plugged: () -> Boolean = { HiCarCapabilityRegistry.isPlugged(506) },
+    private val prewarmIcons: (List<FusionAppItem>) -> Unit = {},
     private val isFusionActive: () -> Boolean = { desktop?.fusionActive == true },
 ) {
     companion object {
@@ -337,10 +338,13 @@ internal class FusionDesktopController(
         }
         cachedPhone = phone
         cache?.read(phone) { apps ->
+            val sorted = ordered(apps)
+            // 在后台缓存线程先按展示顺序预解码进 LruCache，首次进入融合页即同步命中不闪首字母。
+            prewarmIcons(sorted)
             schedule(0) {
                 if (enabled && !listLoaded && desktop?.pairedPhoneAddress == phone) {
-                    trace("融合缓存${if (apps.isEmpty()) "未命中" else "命中"}，应用数=${apps.size}")
-                    update { it.copy(apps = ordered(apps)) }
+                    trace("融合缓存${if (sorted.isEmpty()) "未命中" else "命中"}，应用数=${sorted.size}")
+                    update { it.copy(apps = sorted) }
                 }
             }
         }
