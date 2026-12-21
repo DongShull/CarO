@@ -83,7 +83,10 @@ internal class DeviceMessageHandler(
         peerDeviceId = deviceId
         if (!localInfoSent) {
             val local = localDeviceObject()
-            val propsNote = if (config.fusionManagement) " properties=${local["properties"]}" else ""
+            val propsNote = if (config.fusionManagement) {
+                val props = local["properties"] as JsonObject
+                " 1011(DPI)=${props["1011"]} properties=$props"
+            } else ""
             config.traceHiCar(
                 "101 TX 2003=${config.host.fullModel} fusionProps=${config.fusionManagement}$propsNote " +
                     "dayNightInfo/steeringWheelPos 未声明，线协议位置待核实 fields=${local.keys}",

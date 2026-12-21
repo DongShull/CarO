@@ -443,10 +443,11 @@ private fun DetailHeader(category: SettingsCategory, compact: Boolean) {
     }
 }
 
-/** 精简后的 6 个一级设置分类：高频常用外露，低频/排障/协议项统一归入高级折叠或「高级与诊断」。 */
+/** 8 个一级设置分类：高频常用外露，低频/排障/协议项统一归入高级折叠或「高级与诊断」。 */
 private enum class SettingsCategory(val label: Int, val subtitle: Int) {
     CONNECTION(R.string.settings_group_connection, R.string.settings_subtitle_connection),
     DISPLAY_AUDIO(R.string.settings_group_display_audio, R.string.settings_subtitle_display_audio),
+    FUSION(R.string.settings_group_fusion, R.string.settings_subtitle_fusion),
     CAR_INTEGRATION(R.string.settings_group_car_integration, R.string.settings_subtitle_car_integration),
     BYD_FEATURES(R.string.settings_group_byd, R.string.settings_subtitle_byd),
     KEYS(R.string.settings_media_keys, R.string.settings_subtitle_keys),
@@ -541,6 +542,7 @@ private fun AdvancedTabBar(
 private fun SettingsCategory.glyph(): ImageVector = when (this) {
     SettingsCategory.CONNECTION -> Glyphs.Wifi
     SettingsCategory.DISPLAY_AUDIO -> Glyphs.Monitor
+    SettingsCategory.FUSION -> Glyphs.CarLink
     SettingsCategory.CAR_INTEGRATION -> Glyphs.AutoLink
     SettingsCategory.BYD_FEATURES -> Glyphs.Gear
     SettingsCategory.KEYS -> Glyphs.Wheel
@@ -608,6 +610,7 @@ private fun CategoryContent(
             PictureSettingsSection(settings, screen)
             AudioSettingsSection()
         }
+        SettingsCategory.FUSION -> FusionSettingsSection(settings)
         SettingsCategory.CAR_INTEGRATION -> {
             var bootSyncKey by remember { mutableStateOf(0) }
             BootStartSettingsSection(

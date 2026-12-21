@@ -141,8 +141,8 @@ class WirelessReceiverConfig(
         ).apply {
             onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
             initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
-            if (isFusion) {
-                ReceiverConfig.appendFusionCarDetailKeys(this, display)
+            if (desktop?.mode == DesktopMode.FUSION) {
+                ReceiverConfig.appendFusionCarDetailKeys(this, display, desktop.fusionDpi, traceHiCar)
             }
             if (phone != null) desktop?.declare(phone, this, traceHiCar)
             if (fusionDesktop) put("ENABLE_INTEGRATION", "true")

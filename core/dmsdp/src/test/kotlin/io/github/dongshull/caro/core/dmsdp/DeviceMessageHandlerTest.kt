@@ -113,6 +113,7 @@ class DeviceMessageHandlerTest {
             hardwareProfile = DmsdpConfig.HardwareProfile(screenSize = "6.7"),
         )
         val fusionProps = DeviceMessageHandler(fusionConfig).localDeviceObject()["properties"] as JsonObject
+        assertEquals("240", fusionProps["1011"].toString())
         assertEquals("-30", fusionProps["1033"].toString())
         assertEquals("true", fusionProps["5017"].toString())
         assertEquals("\"[149, 153, 157, 161, 165]\"", fusionProps["2027"].toString())

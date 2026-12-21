@@ -24,6 +24,9 @@ internal fun pendingSettingsSnapshot(context: Context, settings: AppSettings): M
         when (key) {
             PendingSetting.FPS -> settings.fps.toString()
             PendingSetting.UI_SCALE -> settings.uiScalePercent.toString()
+            PendingSetting.FUSION_DPI -> if (settings.desktopMode == io.github.dongshull.caro.core.session.DesktopMode.FUSION) {
+                settings.fusionDpi.toString()
+            } else ""
             PendingSetting.CLARITY -> ClarityPreferences(context).clarity.key
             PendingSetting.FULL_SCREEN -> settings.fullScreen.toString()
             PendingSetting.MEDIA_KEYS -> MediaKeyPreferences(context).anyEnabled.toString()
@@ -57,6 +60,7 @@ internal fun pendingSettingsSnapshot(context: Context, settings: AppSettings): M
 private fun PendingSetting.label(): Int = when (this) {
     PendingSetting.FPS -> R.string.settings_fps
     PendingSetting.UI_SCALE -> R.string.settings_ui_scale
+    PendingSetting.FUSION_DPI -> R.string.settings_fusion_dpi
     PendingSetting.CLARITY -> R.string.settings_clarity
     PendingSetting.FULL_SCREEN -> R.string.settings_full_screen
     PendingSetting.MEDIA_KEYS -> R.string.settings_media_keys

@@ -13,7 +13,15 @@ class DesktopSession(
     private val write: (String, Int) -> Unit,
     val enableIntegration: Boolean = false,
     private val fusionOnly: Boolean = false,
+    fusionDpi: Int = DEFAULT_FUSION_DPI,
 ) {
+    companion object {
+        const val DEFAULT_FUSION_DPI = 170
+    }
+
+    /** 连接级快照，仅给融合档的 carDetail 和设备信息 101 使用。 */
+    val fusionDpi = fusionDpi.coerceIn(120, 640)
+
     @Volatile private var mac: String? = null
     /** 沿用握手取得并校验的手机地址；缺失时不能复用另一台手机的列表。 */
     val pairedPhoneAddress: String? get() = mac

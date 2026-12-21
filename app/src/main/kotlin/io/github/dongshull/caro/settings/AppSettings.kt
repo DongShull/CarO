@@ -7,6 +7,7 @@ import io.github.dongshull.caro.platform.log.Log
 import androidx.core.content.edit
 import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.core.session.DesktopMode
+import io.github.dongshull.caro.core.session.DesktopSession
 
 /**
  * 应用设置（SharedPreferences）。连接相关的几项在下一次连接开始时读。任意线程可读写。
@@ -44,6 +45,19 @@ class AppSettings(context: Context) {
     var fusionOnly: Boolean
         get() = prefs.getBoolean(KEY_FUSION_ONLY, true)
         set(value) = prefs.edit { putBoolean(KEY_FUSION_ONLY, value) }
+
+    var fusionDpi: Int
+        get() = prefs.getInt(KEY_FUSION_DPI, DEFAULT_FUSION_DPI).coerceIn(120, 640)
+        set(value) {
+            val next = value.coerceIn(120, 640)
+            Log.i("CarO-HiCarCaps", "融合 DPI $fusionDpi → $next，断开重连生效")
+            prefs.edit { putInt(KEY_FUSION_DPI, next) }
+        }
+
+    fun fusionDpiForConnection(): Int {
+        val source = if (prefs.contains(KEY_FUSION_DPI)) "设置" else "默认"
+        return fusionDpi.also { Log.i("CarO-HiCarCaps", "融合连接 DPI=$it 来源=$source，carDetail/1011 共用") }
+    }
 
     // 设置页和融合页共享 Activity 的 AppSettings。首次使用时读取，滑动即时通知 Compose。
     private val gridColumns by lazy {
@@ -264,6 +278,8 @@ class AppSettings(context: Context) {
         private const val KEY_DESKTOP_MODE = "hicar_desktop_mode"
         private const val KEY_MIRROR_DESKTOP = "hicar_mirror_desktop"
         private const val KEY_FUSION_ENABLE_INTEGRATION = "hicar_fusion_enable_integration"
+        const val DEFAULT_FUSION_DPI = DesktopSession.DEFAULT_FUSION_DPI
+        private const val KEY_FUSION_DPI = "fusionDpi"
         const val DEFAULT_FUSION_COLUMNS = 6
         // 原融合页位于 HomeScreen 的 LocalCompact 作用域外，默认图标为 74dp。
         const val DEFAULT_FUSION_ICON_DP = 74

@@ -884,6 +884,8 @@ class WirelessController(
                     settings::rememberDesktop,
                     enableIntegration = enableIntegration,
                     fusionOnly = enableIntegration && settings.fusionOnly,
+                    fusionDpi = if (desktopMode == DesktopMode.FUSION) settings.fusionDpiForConnection()
+                        else DesktopSession.DEFAULT_FUSION_DPI,
                 ),
                 traceHiCar = { Log.i("CarO-HiCarCaps", it) },
                 isDataTypePlugged = { io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(it) },
