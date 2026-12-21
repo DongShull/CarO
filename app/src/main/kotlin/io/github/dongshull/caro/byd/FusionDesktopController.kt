@@ -267,6 +267,7 @@ internal class FusionDesktopController(
     private val minConfirmSettleNs: Long = MIN_CONFIRM_SETTLE_MS * 1_000_000L,
     private val is506Plugged: () -> Boolean = { HiCarCapabilityRegistry.isPlugged(506) },
     private val prewarmIcons: (List<FusionAppItem>) -> Unit = {},
+    private val requireVideoReady: Boolean = false,
     private val isFusionActive: () -> Boolean = { desktop?.fusionActive == true },
 ) {
     companion object {
@@ -276,12 +277,16 @@ internal class FusionDesktopController(
         const val APP_TRANSITION_SETTLE_MS = 400L
         const val MIN_CONFIRM_SETTLE_MS = 550L
         const val PARK_ONLY_NOTICE = "行车中仅 P 档可用"
+        const val TRANSIENT_NOTICE_MS = 2_500L
+        const val QUEUED_LAUNCH_TIMEOUT_MS = 15_000L
     }
 
     private var closed = false
     private val enabled: Boolean get() = !closed && isFusionActive()
     private var cachedPhone: String? = null
     private var controlReady = false
+    private var videoReady = !requireVideoReady
+    private val launchReady: Boolean get() = controlReady && videoReady
     private var queuedSend: ((Long) -> Unit)? = null
     private var written = false
     private var launchId = 0L
@@ -486,11 +491,33 @@ internal class FusionDesktopController(
     fun onControlReady() {
         if (!enabled) return
         controlReady = true
+        flushQueuedLaunch("控制通道已加密")
+    }
+
+    /** 实车验证：无线冷连时 DeviceSessionReady 早于 VideoStarted 约 5~6 秒，过早发 529 会被手机回 100001；须等视频会话也启动后再出队。 */
+    fun onVideoReady() {
+        if (!enabled) return
+        videoReady = true
+        flushQueuedLaunch("投屏通道已就绪")
+    }
+
+    private fun flushQueuedLaunch(reason: String) {
+        if (!launchReady) return
         val send = queuedSend ?: return
         queuedSend = null
-        trace("控制通道已加密，出队 $launching，等待=${(now() - clickedAt) / 1_000_000}ms")
+        trace("$reason，出队 $launching，等待=${(now() - clickedAt) / 1_000_000}ms")
         update { it.copy(launchNotice = null) }
         send(launchId)
+    }
+
+    private fun showTransientNotice(text: String) {
+        val token = ++noticeId
+        update { it.copy(launchNotice = text) }
+        schedule(TRANSIENT_NOTICE_MS) {
+            if (enabled && token == noticeId) {
+                update { cur -> if (cur.launchNotice == text) cur.copy(launchNotice = null) else cur }
+            }
+        }
     }
 
     fun onDrivingStateChanged(drivingMode: Int?, enabled506: Boolean) {
@@ -514,13 +541,7 @@ internal class FusionDesktopController(
         val app = current?.apps?.firstOrNull { it.packageName == pkg }
         if (current?.isDrivingRestricted == true && app?.isParkOnly == true) {
             trace("行车中拦截 P 档应用 $pkg (AppType=${app.category})")
-            val token = ++noticeId
-            update { it.copy(launchNotice = PARK_ONLY_NOTICE) }
-            schedule(2_500) {
-                if (enabled && token == noticeId) {
-                    update { cur -> if (cur.launchNotice == PARK_ONLY_NOTICE) cur.copy(launchNotice = null) else cur }
-                }
-            }
+            showTransientNotice(PARK_ONLY_NOTICE)
             return
         }
         if (launching == pkg && written && now() - clickedAt < 2_500_000_000L) {
@@ -528,15 +549,15 @@ internal class FusionDesktopController(
             return
         }
         if (queuedSend != null) trace("替换排队点击 $launching → $pkg")
-        val queued = !controlReady
+        val queued = !launchReady
         val id = beginLaunch(pkg, notice = if (queued) "连接就绪后自动打开…" else null)
-        schedule(10_000) {
+        schedule(QUEUED_LAUNCH_TIMEOUT_MS) {
             if (enabled && id == launchId && !written && launching != null) {
-                returnToGrid("打开 $pkg 超时，请重试")
+                returnToGrid("打开应用超时，请重试", reason = "打开 $pkg 超时", transient = true)
             }
         }
         if (!queued) send(id) else {
-            trace("529 排队 $pkg，等待控制通道加密")
+            trace("529 排队 $pkg，等待连接与投屏通道就绪(control=$controlReady,video=$videoReady)")
             queuedSend = send
         }
     }
@@ -558,7 +579,9 @@ internal class FusionDesktopController(
     fun on529Queued(id: Long, sent: Boolean, plugged: Boolean) {
         if (!enabled || id != launchId || launching == null) return
         if (!sent) {
-            returnToGrid(if (plugged) "529 发送失败，连接未就绪" else "529 已关闭，无法启动应用")
+            val userNotice = if (plugged) "连接尚未就绪，请稍候重试" else "融合应用启动开关已关闭"
+            val logReason = if (plugged) "529 发送失败，连接未就绪" else "529 已关闭，无法启动应用"
+            returnToGrid(userNotice, reason = logReason, transient = true)
             return
         }
         if (written) return
@@ -613,7 +636,8 @@ internal class FusionDesktopController(
         if (target != null && (appPackage == null || appPackage == target) &&
             (respCode == 100001 || respCode == 100002)
         ) {
-            returnToGrid(notice)
+            val userNotice = if (respCode == 100002) "手机上未找到该应用" else "应用暂未就绪，请重试"
+            returnToGrid(userNotice, reason = notice, transient = true)
         }
         update { it.copy(lastActionNotice = notice) }
     }
@@ -631,12 +655,13 @@ internal class FusionDesktopController(
         update { it.copy(last532Background = background) }
     }
 
-    private fun returnToGrid(notice: String? = null, reason: String = notice ?: "返回") {
+    private fun returnToGrid(notice: String? = null, reason: String = notice ?: "返回", transient: Boolean = false) {
         trace("${presentation.value?.projectionSource ?: "融合页"} → 融合页，投屏隐藏，原因=$reason，取消=$launching")
         launchId++
         queuedSend = null
         launching = null
         update { it.copy(projectionSource = null, launchNotice = notice) }
+        if (transient && notice != null) showTransientNotice(notice)
     }
 
     /** 手机没有按钮 ID。灰箭头/车标由手机绘制，按暂停前显示的内容记录来源。 */

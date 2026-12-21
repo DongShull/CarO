@@ -635,6 +635,7 @@ class ConnectionController(context: Context) {
                         apps, settings.fusionIconSizeDp, app.resources.displayMetrics.density,
                     )
                 },
+                requireVideoReady = true,
             )
         }
         val driving = DrivingReporter { mode, plugged ->
@@ -950,6 +951,7 @@ class ConnectionController(context: Context) {
                     current.mirror.show()
                     current.config.desktop?.onVideoStarted(current.config.traceHiCar)
                     current.driving.onProjectionStarted()
+                    if (current.config.desktop?.fusionActive == true) current.fusion.onVideoReady()
                     if (!current.meta514Acked && current.config.desktop?.fusionActive != true) {
                         sendMeta514Ability(current, "VideoStarted补发")
                     }

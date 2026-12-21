@@ -399,4 +399,30 @@ class FusionDesktopControllerTest {
         ctrl.requestLaunch("yylx.danmaku.bili") { sent += "bili-unplugged" }
         assertEquals(listOf("amap", "bili-park", "bili-unplugged"), sent)
     }
+
+    @Test fun earlyClicksWaitForBothControlAndVideoReadyAndErrorsAutoDismiss() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val tasks = mutableListOf<() -> Unit>()
+        val ctrl = FusionDesktopController(
+            11, null, flow,
+            schedule = { _, task -> tasks += task },
+            requireVideoReady = true,
+            isFusionActive = { true },
+        )
+        ctrl.activateIfFusion()
+        val sent = mutableListOf<String>()
+        ctrl.requestLaunch("com.amap.hmapp") { sent += "amap" }
+        assertTrue(sent.isEmpty())
+        ctrl.onControlReady()
+        assertTrue(sent.isEmpty(), "仅有控制通道、视频尚未就绪时不应提前发 529")
+        ctrl.onVideoReady()
+        assertEquals(listOf("amap"), sent)
+
+        // 529 失败应给出友好提示（不含内部 529 字样）并在 2.5s 后自动消失
+        ctrl.on529Result("com.amap.hmapp", 100001, "busy")
+        assertNotNull(flow.value!!.launchNotice)
+        assertFalse("529" in flow.value!!.launchNotice!!)
+        tasks.last().invoke()
+        assertNull(flow.value!!.launchNotice)
+    }
 }

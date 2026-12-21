@@ -34,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.audio.MicPermission
@@ -982,30 +983,7 @@ private fun AppRoot(
                 },
             )
         }
-        Screen.FUSION_HOME -> fusion?.let { page ->
-            io.github.dongshull.caro.ui.FusionHomeScreen(
-                state = page,
-                columns = settings.fusionGridColumns,
-                iconDp = settings.fusionIconSizeDp,
-                onSaveOrder = { packages ->
-                    if (projectionWireless) wireless.fusionSaveOrder(page.attempt, packages)
-                    else controller.fusionSaveOrder(page.attempt, packages)
-                },
-                onLaunchApp = { pkg ->
-                    if (projectionWireless) wireless.fusionLaunchApp(page.attempt, pkg)
-                    else controller.fusionLaunchApp(page.attempt, pkg)
-                },
-                onRefreshApps = {
-                    if (projectionWireless) wireless.fusionRefreshApps(page.attempt)
-                    else controller.fusionRefreshApps(page.attempt)
-                },
-                onSwitchToProjection = {
-                    if (projectionWireless) wireless.fusionShowProjection(page.attempt)
-                    else controller.fusionShowProjection(page.attempt)
-                },
-                onBackHome = { homeFromFusion("点击回首页") },
-            )
-        }
+        Screen.FUSION_HOME -> Unit
         Screen.PROJECTION -> if (projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id) {
             val extSnapshot = enabledExtensions.firstOrNull { it.protocol.id == projectionProtocolId }
             val extBackend = registry.backend(projectionProtocolId)
@@ -1023,6 +1001,42 @@ private fun AppRoot(
         } else if (fusion == null) {
             if (projectionWireless) MirrorPanel(mirror, wireless::mirrorAction, hiCarContent)
             else MirrorPanel(mirror, controller::mirrorAction, hiCarContent)
+        }
+    }
+    if (fusion != null && (screen == Screen.FUSION_HOME || screen == Screen.PROJECTION)) {
+        // 保持融合网格组合态，避免从投屏返回时重建 LazyVerticalGrid 产生 160~380ms 延迟而露出底层经典壁纸，同时保留滚动位置。
+        val showFusion = screen == Screen.FUSION_HOME
+        Layout(
+            content = {
+                io.github.dongshull.caro.ui.FusionHomeScreen(
+                    state = fusion,
+                    columns = settings.fusionGridColumns,
+                    iconDp = settings.fusionIconSizeDp,
+                    onSaveOrder = { packages ->
+                        if (projectionWireless) wireless.fusionSaveOrder(fusion.attempt, packages)
+                        else controller.fusionSaveOrder(fusion.attempt, packages)
+                    },
+                    onLaunchApp = { pkg ->
+                        if (projectionWireless) wireless.fusionLaunchApp(fusion.attempt, pkg)
+                        else controller.fusionLaunchApp(fusion.attempt, pkg)
+                    },
+                    onRefreshApps = {
+                        if (projectionWireless) wireless.fusionRefreshApps(fusion.attempt)
+                        else controller.fusionRefreshApps(fusion.attempt)
+                    },
+                    onSwitchToProjection = {
+                        if (projectionWireless) wireless.fusionShowProjection(fusion.attempt)
+                        else controller.fusionShowProjection(fusion.attempt)
+                    },
+                    onBackHome = { homeFromFusion("点击回首页") },
+                )
+            },
+            modifier = Modifier.fillMaxSize(),
+        ) { measurables, constraints ->
+            val placeables = if (showFusion) measurables.map { it.measure(constraints) } else emptyList()
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                if (showFusion) placeables.forEach { it.place(0, 0) }
+            }
         }
     }
     if (!launching && showFirstLaunchAuthGuide && screen == Screen.HOME && !anyProjecting) {
