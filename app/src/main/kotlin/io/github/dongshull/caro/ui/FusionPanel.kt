@@ -1,6 +1,14 @@
 package io.github.dongshull.caro.ui
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalDensity
+import io.github.dongshull.caro.platform.log.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -98,7 +106,7 @@ internal fun FusionHomeScreen(
                     ) {
                         Text("融合桌面", style = UiType.title(compact), color = Palette.Text)
                         val badgeShape = RoundedCornerShape(percent = 50)
-                        val hasApps = state.listLoaded
+                        val hasApps = state.listLoaded || state.apps.isNotEmpty()
                         Text(
                             text = if (hasApps) "${state.apps.size} 个应用" else "加载中",
                             style = UiType.footer(compact),
@@ -133,7 +141,8 @@ internal fun FusionHomeScreen(
             )
         }
 
-        state.launchNotice?.let { Text(it, style = UiType.hint, color = Palette.Text) }
+        val notice = if (state.projectionSource != null) "正在等待投屏画面…" else state.launchNotice
+        notice?.let { Text(it, style = UiType.hint, color = Palette.Text) }
 
         // 主体：手机桌面式统一应用网格 或 等待状态卡
         if (state.apps.isNotEmpty()) {
@@ -163,11 +172,23 @@ internal fun FusionHomeScreen(
 @Composable
 private fun FusionAppTile(app: FusionAppItem, compact: Boolean, onClick: () -> Unit) {
     val tileShape = RoundedCornerShape(18.dp)
-    val iconBitmap: ImageBitmap? = remember(app.packageName, app.iconPngBytes) {
-        val bytes = app.iconPngBytes ?: return@remember null
-        runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
-    }
     val iconSize = if (compact) 62.dp else 74.dp
+    val pixels = with(LocalDensity.current) { iconSize.roundToPx() }
+    val iconBitmap = app.iconPngBytes?.let { bytes ->
+        key(bytes, pixels) {
+            val image by produceState<ImageBitmap?>(null) {
+                value = withContext(Dispatchers.Default) {
+                    try {
+                        FusionIcons.decode(app.packageName, bytes, pixels)?.asImageBitmap()
+                    } catch (error: RuntimeException) {
+                        Log.w("CarO-HiCarCaps", "融合图标解码失败 ${app.packageName}", error)
+                        null
+                    }
+                }
+            }
+            image
+        }
+    }
     val iconShape = RoundedCornerShape(if (compact) 16.dp else 18.dp)
     Column(
         modifier = Modifier
@@ -328,4 +349,28 @@ private val TILE_PALETTE = listOf(
 private fun tileColorFor(pkg: String): Color {
     val idx = (pkg.hashCode() and Int.MAX_VALUE) % TILE_PALETTE.size
     return TILE_PALETTE[idx]
+}
+
+/** 按原始内容验证命中，防止同包换图或换手机后使用旧图。内存限额包括压缩数据。 */
+private object FusionIcons {
+    private data class Icon(val bytes: ByteArray, val bitmap: Bitmap)
+    private val icons = object : LruCache<String, Icon>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Icon) = value.bytes.size + value.bitmap.allocationByteCount
+    }
+
+    fun decode(pkg: String, bytes: ByteArray, pixels: Int): Bitmap? {
+        val key = "$pkg@$pixels"
+        icons.get(key)?.takeIf { it.bytes.contentEquals(bytes) }?.let { return it.bitmap }
+        val started = System.nanoTime()
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        val edge = maxOf(options.outWidth, options.outHeight)
+        if (edge <= 0 || pixels <= 0) return null
+        options.inSampleSize = Integer.highestOneBit((edge / pixels).coerceAtLeast(1))
+        options.inJustDecodeBounds = false
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        icons.put(key, Icon(bytes, bitmap))
+        Log.i("CarO-HiCarCaps", "融合图标解码 $pkg 采样=${options.inSampleSize} 耗时=${(System.nanoTime() - started) / 1_000_000}ms")
+        return bitmap
+    }
 }

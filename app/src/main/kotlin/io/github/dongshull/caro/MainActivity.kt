@@ -713,15 +713,26 @@ private fun AppRoot(
     val wiredFusion by controller.fusionWindow.collectAsState()
     val wirelessFusion by wireless.fusionWindow.collectAsState()
     val isHiCar = projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id
+    val activeWirelessFusion = (wirelessFusion ?: wireless.fusionWindow.value)?.takeIf {
+        it.attempt == wState.attempt && (wirelessProjecting || wState.phase == WirelessPhase.CONNECTING)
+    }
+    val activeWiredFusion = (wiredFusion ?: controller.fusionWindow.value)?.takeIf {
+        it.attempt == state.attempt && (state.phase == Phase.PROJECTING || state.phase == Phase.CONNECTING)
+    }
     val fusion = when {
         !isHiCar -> null
-        projectionWireless -> (wirelessFusion ?: wireless.fusionWindow.value)?.takeIf { wirelessProjecting && it.attempt == wState.attempt }
-        else -> (wiredFusion ?: controller.fusionWindow.value)?.takeIf { state.phase == Phase.PROJECTING && it.attempt == state.attempt }
+        projectionWireless -> activeWirelessFusion
+        else -> activeWiredFusion
     }
-    // 在同一次组合中决定可见页，避免先显示一帧投屏再用 LaunchedEffect 收回。
-    val screen = if (route == Screen.PROJECTION && fusion != null && fusion.projectionSource == null) {
-        Screen.FUSION_HOME
-    } else route
+    val videoReady = if (projectionWireless) wirelessProjecting else state.phase == Phase.PROJECTING
+    val streamStarted = if (projectionWireless) wState.projection.firstFrame else state.firstFrame
+    // 协商后先挂载 Surface，等流启动才允许显示。融合断开时同步回首页，避免误走经典黑底页。
+    val screen = when {
+        route == Screen.FUSION_HOME && fusion == null -> Screen.HOME
+        fusion != null && (route == Screen.FUSION_HOME || route == Screen.PROJECTION) ->
+            if (fusion.projectionSource != null && videoReady && streamStarted) Screen.PROJECTION else Screen.FUSION_HOME
+        else -> route
+    }
     fun homeFromFusion(reason: String) {
         fusion?.let {
             Log.i("CarO-App", "$screen → HOME，$reason，保持连接")
@@ -786,24 +797,26 @@ private fun AppRoot(
         state.attempt,
         wState.phase,
         wState.attempt,
+        activeWirelessFusion?.attempt,
+        activeWiredFusion?.attempt,
         projectingExt?.protocol?.id,
         projectingExt?.state?.attempt,
     ) {
         val extKey = projectingExt?.let { "${it.protocol.id}:${it.state.attempt}" }.orEmpty()
         when {
-            wirelessProjecting && autoShownWireless != wState.attempt -> {
+            (wirelessProjecting || activeWirelessFusion != null) && autoShownWireless != wState.attempt -> {
                 autoShownWireless = wState.attempt
                 selectedProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionWireless = true
-                route = Screen.PROJECTION
+                route = if (activeWirelessFusion != null) Screen.FUSION_HOME else Screen.PROJECTION
             }
-            state.phase == Phase.PROJECTING && autoShownAttempt != state.attempt -> {
+            (state.phase == Phase.PROJECTING || activeWiredFusion != null) && autoShownAttempt != state.attempt -> {
                 autoShownAttempt = state.attempt
                 selectedProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                 projectionWireless = false
-                route = Screen.PROJECTION
+                route = if (activeWiredFusion != null) Screen.FUSION_HOME else Screen.PROJECTION
             }
             projectingExt != null && autoShownExtKey != extKey -> {
                 autoShownExtKey = extKey
@@ -812,12 +825,13 @@ private fun AppRoot(
                 route = Screen.PROJECTION
             }
             // 投屏结束回首页（首页各自写着结束原因）。
+            route == Screen.FUSION_HOME && fusion == null -> route = Screen.HOME
             route == Screen.PROJECTION && projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id &&
                 projectingExt?.protocol?.id != projectionProtocolId -> route = Screen.HOME
             route == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
-                projectionWireless && !wirelessProjecting -> route = Screen.HOME
+                projectionWireless && !wirelessProjecting && activeWirelessFusion == null -> route = Screen.HOME
             route == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
-                !projectionWireless && state.phase != Phase.PROJECTING -> route = Screen.HOME
+                !projectionWireless && state.phase != Phase.PROJECTING && activeWiredFusion == null -> route = Screen.HOME
             // 要输连接码时回首页，免得用户停在设置页看不到。
             state.phase == Phase.PAIRING && screen == Screen.SETTINGS -> route = Screen.HOME
         }
@@ -847,7 +861,7 @@ private fun AppRoot(
         if (screen == Screen.SETTINGS) closeSettings() else homeFromFusion("系统返回")
     }
 
-    val wirelessActions = remember(wirelessStart, wireless, registry, openSettings, wirelessProjecting, context) {
+    val wirelessActions = remember(wirelessStart, wireless, registry, openSettings, wirelessProjecting, activeWirelessFusion?.attempt, context) {
         WirelessActions(
             onStart = {
                 val activeExt = registry.activeExtensionProtocol()
@@ -866,7 +880,7 @@ private fun AppRoot(
                 if (wirelessProjecting) {
                     projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                     projectionWireless = true
-                    route = Screen.PROJECTION
+                    route = if (activeWirelessFusion != null) Screen.FUSION_HOME else Screen.PROJECTION
                 }
             },
             onOpenSettings = openSettings,
@@ -911,7 +925,7 @@ private fun AppRoot(
             },
         )
     }
-    if (fusion != null) {
+    if (fusion != null && videoReady) {
         // SurfaceView 依赖可见窗口。保持同一组合位置，用不透明页面挡住画面与触摸，回首页也无需解绑。
         hiCarContent()
         if (screen != Screen.PROJECTION) {
@@ -922,7 +936,7 @@ private fun AppRoot(
             })
         }
     }
-    val floating = route == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
+    val floating = screen == Screen.PROJECTION && projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id &&
         mirror?.fullscreen == false
     if (screen == Screen.HOME || floating) {
         HomeScreen(
@@ -935,7 +949,7 @@ private fun AppRoot(
                 if (state.phase == Phase.PROJECTING) {
                     projectionProtocolId = HiCarProjectionBackend.PROTOCOL.id
                     projectionWireless = false
-                    route = Screen.PROJECTION
+                    route = if (activeWiredFusion != null) Screen.FUSION_HOME else Screen.PROJECTION
                 }
             },
             onOpenSettings = openSettings,

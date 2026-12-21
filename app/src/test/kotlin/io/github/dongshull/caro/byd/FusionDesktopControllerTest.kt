@@ -276,4 +276,25 @@ class FusionDesktopControllerTest {
         assertEquals("HUAWEI HiCar", FusionAppListParser.cleanDisplayName("HUAWEI HiCar"))
         assertEquals("微信", FusionAppListParser.cleanDisplayName("微信"))
     }
+
+    @Test fun cachedClicksWaitForEncryptionKeepLastAndExpire() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val tasks = mutableListOf<() -> Unit>()
+        val ctrl = FusionDesktopController(5, null, flow, schedule = { _, task -> tasks += task }) { true }
+        val sent = mutableListOf<String>()
+        ctrl.requestLaunch("expired") { sent += "expired" }
+        tasks.last().invoke()
+        assertTrue(flow.value!!.launchNotice!!.contains("超时"))
+        ctrl.requestLaunch("first") { sent += "first" }
+        ctrl.requestLaunch("last") { sent += "last" }
+        assertTrue(sent.isEmpty())
+        ctrl.onControlReady()
+        ctrl.onControlReady()
+        assertEquals(listOf("last"), sent)
+        ctrl.requestLaunch("ready") { sent += "ready" }
+        assertEquals(listOf("last", "ready"), sent)
+        ctrl.clear()
+        tasks.forEach { it() }
+        assertNull(flow.value)
+    }
 }

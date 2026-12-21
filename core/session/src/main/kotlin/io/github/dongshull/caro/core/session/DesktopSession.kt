@@ -15,6 +15,8 @@ class DesktopSession(
     private val fusionOnly: Boolean = false,
 ) {
     @Volatile private var mac: String? = null
+    /** 沿用握手取得并校验的手机地址；缺失时不能复用另一台手机的列表。 */
+    val pairedPhoneAddress: String? get() = mac
     @Volatile private var pending: Int? = null
     @Volatile var integrationDeclared: Boolean = false
         private set

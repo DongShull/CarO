@@ -247,6 +247,7 @@ internal class FusionDesktopController(
     private val attempt: Int,
     private val desktop: DesktopSession?,
     private val presentation: MutableStateFlow<FusionPresentation?>,
+    private val cache: FusionAppCache? = null,
     private val schedule: (Long, () -> Unit) -> Unit = { _, _ -> },
     private val renderedNanos: () -> Long = { 0L },
     private val now: () -> Long = System::nanoTime,
@@ -255,6 +256,10 @@ internal class FusionDesktopController(
 ) {
     private var closed = false
     private val enabled: Boolean get() = !closed && isFusionActive()
+    private var cachedPhone: String? = null
+    private var controlReady = false
+    private var queuedSend: ((Long) -> Unit)? = null
+    private var written = false
     private var launchId = 0L
     private var launching: String? = null
     private var clickedAt = 0L
@@ -266,9 +271,29 @@ internal class FusionDesktopController(
 
     fun activateIfFusion() {
         if (!enabled) return
-        if (presentation.value?.attempt == attempt) return
-        presentation.value = initial()
-        trace("连接就绪 currentDesktop=2 → 融合页，投屏隐藏")
+        if (presentation.value?.attempt != attempt) {
+            presentation.value = initial()
+            trace("连接就绪 currentDesktop=2 → 融合页，投屏隐藏")
+        }
+        val phone = desktop?.pairedPhoneAddress
+        if (phone == null) {
+            trace("无有效配对地址，不使用融合缓存")
+            return
+        }
+        if (cachedPhone == phone) return
+        if (cachedPhone != null) {
+            returnToGrid(reason = "配对设备变化")
+            presentation.value = initial()
+        }
+        cachedPhone = phone
+        cache?.read(phone) { apps ->
+            schedule(0) {
+                if (enabled && !listLoaded && desktop?.pairedPhoneAddress == phone) {
+                    trace("融合缓存${if (apps.isEmpty()) "未命中" else "命中"}，应用数=${apps.size}")
+                    update { it.copy(apps = apps) }
+                }
+            }
+        }
     }
 
     fun onReplyQueued(cmdId: String?) {
@@ -346,15 +371,45 @@ internal class FusionDesktopController(
         val action = parsed.action
         if (action != null && action != "all" && !listLoaded) return null
         update { cur ->
-            val apps = when (action) {
+            val before = cur.apps.associateBy { it.packageName }
+            val merged = when (action) {
                 "del" -> {
                     val removed = parsed.apps.mapTo(hashSetOf()) { it.packageName }
                     cur.apps.filterNot { it.packageName in removed }
                 }
                 "add", "update" -> cur.apps.associateByTo(linkedMapOf()) { it.packageName }.apply {
-                    for (app in parsed.apps) put(app.packageName, app)
+                    for (app in parsed.apps) {
+                        val old = get(app.packageName)
+                        val next = if (action == "update" && old != null) {
+                            app.copy(
+                                iconPngBytes = app.iconPngBytes ?: old.iconPngBytes,
+                                name = if ("AppName" in app.rawKeys) app.name else old.name,
+                                category = app.category ?: old.category,
+                            )
+                        } else app
+                        put(app.packageName, next)
+                    }
                 }.values.toList()
                 else -> parsed.apps
+            }
+            val apps = merged.map { item ->
+                val old = before[item.packageName]
+                when {
+                    old == null -> item
+                    old == item -> old
+                    old.iconPngBytes.contentEquals(item.iconPngBytes) -> item.copy(iconPngBytes = old.iconPngBytes)
+                    else -> item
+                }
+            }
+            val added = apps.count { it.packageName !in before }
+            val changed = apps.count { app ->
+                before[app.packageName]?.let { old ->
+                    old.name != app.name || old.category != app.category || old.iconPngBytes !== app.iconPngBytes
+                } == true
+            }
+            trace("手机 528 ${action ?: parsed.matchedPath} 增=$added 删=${before.size + added - apps.size} 改=$changed 共=${apps.size}")
+            desktop?.pairedPhoneAddress?.let { phone ->
+                if (phone == cachedPhone && (!cur.listLoaded || cur.apps != apps)) cache?.write(phone, apps)
             }
             cur.copy(
                 apps = apps,
@@ -373,9 +428,35 @@ internal class FusionDesktopController(
     }
 
     // 以下状态统一在连接调度线程更新。每次点击独立编号，返回、换应用或断开均使旧回调失效。
+    fun onControlReady() {
+        if (!enabled) return
+        controlReady = true
+        val send = queuedSend ?: return
+        queuedSend = null
+        trace("控制通道已加密，出队 $launching，等待=${(now() - clickedAt) / 1_000_000}ms")
+        send(launchId)
+    }
+
+    fun requestLaunch(pkg: String, send: (Long) -> Unit) {
+        if (!enabled || pkg.isBlank()) return
+        if (queuedSend != null) trace("替换排队点击 $launching → $pkg")
+        val id = beginLaunch(pkg)
+        schedule(10_000) {
+            if (enabled && id == launchId && !written && launching != null) {
+                returnToGrid("打开 $pkg 超时，请重试")
+            }
+        }
+        if (controlReady) send(id) else {
+            trace("529 排队 $pkg，等待控制通道加密")
+            queuedSend = send
+        }
+    }
+
     fun beginLaunch(pkg: String): Long {
         if (!enabled) return -1
         launchId++
+        queuedSend = null
+        written = false
         launching = pkg
         clickedAt = now()
         foregroundAt = null
@@ -390,6 +471,8 @@ internal class FusionDesktopController(
             returnToGrid(if (plugged) "529 发送失败，连接未就绪" else "529 已关闭，无法启动应用")
             return
         }
+        if (written) return
+        written = true
         val sentAt = now()
         trace("529 已发送 $launching → 等待 532 前台和新上屏帧")
         fun checkFrame() {
@@ -437,6 +520,7 @@ internal class FusionDesktopController(
     private fun returnToGrid(notice: String? = null, reason: String = notice ?: "返回") {
         trace("${presentation.value?.projectionSource ?: "融合页"} → 融合页，投屏隐藏，原因=$reason，取消=$launching")
         launchId++
+        queuedSend = null
         launching = null
         update { it.copy(projectionSource = null, launchNotice = notice) }
     }
@@ -449,6 +533,7 @@ internal class FusionDesktopController(
     fun showProjection(id: Int) {
         if (id != attempt || !enabled) return
         launchId++
+        queuedSend = null
         launching = null
         trace("融合页 → 投屏，点击 HiCar")
         update { it.copy(projectionSource = "HiCar", launchNotice = null) }
@@ -467,6 +552,7 @@ internal class FusionDesktopController(
     fun clear() {
         closed = true
         launchId++
+        queuedSend = null
         launching = null
         if (presentation.value?.attempt == attempt) {
             presentation.value = null

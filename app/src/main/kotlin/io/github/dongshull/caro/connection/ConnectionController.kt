@@ -29,6 +29,7 @@ import io.github.dongshull.caro.core.session.SessionAction
 import io.github.dongshull.caro.core.session.SessionOutput
 import io.github.dongshull.caro.core.session.SocketRunner
 import io.github.dongshull.caro.core.session.VideoParameters
+import io.github.dongshull.caro.byd.FusionAppCache
 import io.github.dongshull.caro.byd.FusionDesktopController
 import io.github.dongshull.caro.byd.FusionPresentation
 import io.github.dongshull.caro.byd.FusionProbeLogger
@@ -161,14 +162,14 @@ class ConnectionController(context: Context) {
     internal fun fusionLaunchApp(id: Int, appPackage: String) = post {
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (current.id != id || appPackage.isBlank()) return@post
-        sendApp529Operation(current, appPackage)
+        current.fusion.requestLaunch(appPackage) { launch -> sendApp529Operation(current, appPackage, launch) }
     }
 
     /** 融合桌面 529 应用启动发送入口。 */
     internal fun sendFusionAppStart(appPackage: String) = post {
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
         if (appPackage.isBlank()) return@post
-        sendApp529Operation(current, appPackage)
+        current.fusion.requestLaunch(appPackage) { launch -> sendApp529Operation(current, appPackage, launch) }
     }
 
     private val mutableDecoder = MutableStateFlow<VideoDecoder?>(null)
@@ -611,6 +612,9 @@ class ConnectionController(context: Context) {
         val fusion: FusionDesktopController by lazy {
             FusionDesktopController(
                 id, config.desktop, mutableFusion,
+                cache = if (config.desktop?.mode == DesktopMode.FUSION) {
+                    FusionAppCache(java.io.File(app.noBackupFilesDir, "fusion-apps"))
+                } else null,
                 schedule = { ms, task -> handler.postDelayed(task, ms) },
                 renderedNanos = { mutableDecoder.value?.lastRenderedNanos ?: 0L },
                 trace = { Log.i(TAG, "[$id] 融合 $it") },
@@ -909,8 +913,10 @@ class ConnectionController(context: Context) {
 
     private fun onSessionEvent(current: Attempt, event: SessionEvent) {
         if (current !== attempt || current.finished) return
+        // 认证后可预读本机配对缓存，529 必须等 DeviceSessionReady。
         // 先发布融合等待页，再允许视频事件把界面切入 PROJECTING。
-        if (!current.tearingDown && (event is SessionEvent.VideoNegotiated || event is SessionEvent.VideoStarted) &&
+        if (!current.tearingDown && (event is SessionEvent.Authenticated ||
+                event is SessionEvent.VideoNegotiated || event is SessionEvent.VideoStarted) &&
             current.config.desktop?.fusionActive == true
         ) current.fusion.activateIfFusion()
         apply(ConnectionSignal.Session(event))
@@ -1015,6 +1021,7 @@ class ConnectionController(context: Context) {
                 val trigger528 = FusionProbeLogger.appsListTrigger(desktop, current.classicAppsListProbe)
                 if (fusionActive) {
                     current.fusion.activateIfFusion()
+                    current.fusion.onControlReady()
                 } else if (trigger528 != null) {
                     sendApps528ListRequest(current, trigger528)
                 } else if (desktop?.mode == DesktopMode.FUSION) {
@@ -1493,9 +1500,9 @@ class ConnectionController(context: Context) {
     private fun sendApp529Operation(
         current: Attempt,
         appPackage: String,
+        launch: Long,
         action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APP_OP_ACTION_START,
     ) {
-        val launch = current.fusion.beginLaunch(appPackage)
         val plug529 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(529)
         current.post {
             val out529 = if (plug529) runCatching { current.session.sendAppOperation(appPackage, action) }.getOrElse { emptyList() } else emptyList()
