@@ -134,6 +134,7 @@ class ConnectionController(context: Context) {
 
     internal fun mirrorAction(id: Int, resolution: MirrorSize?) = post {
         attempt?.takeUnless { it.tearingDown }?.mirror?.userAction(id, resolution)
+        (app as? io.github.dongshull.caro.CaroApp)?.syncMirrorOverlay("有线镜像本地操作")
     }
 
     internal fun fusionShowOverlay(id: Int) = post {
@@ -854,6 +855,7 @@ class ConnectionController(context: Context) {
                     apply(ConnectionSignal.VideoSize(width, height))
                     if (current.config.desktop?.mirrorActive == true) {
                         current.mirror.onDecoderVideoSizeChanged(width, height)
+                        (app as? io.github.dongshull.caro.CaroApp)?.syncMirrorOverlay("有线视频尺寸变更")
                     }
                 }
             }
@@ -1004,6 +1006,7 @@ class ConnectionController(context: Context) {
                 )
                 if (!current.tearingDown) {
                     current.mirror.show()
+                    (app as? io.github.dongshull.caro.CaroApp)?.syncMirrorOverlay("有线首帧就绪")
                     current.config.desktop?.onVideoStarted(current.config.traceHiCar)
                     current.driving.onProjectionStarted()
                     if (current.config.desktop?.fusionActive == true) current.fusion.onVideoReady()
@@ -1356,7 +1359,10 @@ class ConnectionController(context: Context) {
             }
             is SessionEvent.DeviceData -> {
                 if (event.module == 1L && event.type == 546) {
-                    if (!current.tearingDown) current.mirror.receive(event.data)
+                    if (!current.tearingDown) {
+                        current.mirror.receive(event.data)
+                        (app as? io.github.dongshull.caro.CaroApp)?.syncMirrorOverlay("有线收到546")
+                    }
                 } else if (event.module == 1L && event.type == 506) {
                     if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(506)) {
                         current.driving.ack(event.data)
@@ -1747,6 +1753,7 @@ class ConnectionController(context: Context) {
         val handlerStart = SystemClock.elapsedRealtime()
         if (current.config.desktop?.mirrorActive == true) current.mirror.clear()
         mutableMirror.value = null
+        (app as? io.github.dongshull.caro.CaroApp)?.syncMirrorOverlay("有线连接收尾")
         current.fusion.clear()
         mutableFusion.value = null
         val usbRunnerToClose = synchronized(current.usbRunnerLock) {

@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import io.github.dongshull.caro.byd.BydAppYieldController
 import io.github.dongshull.caro.byd.BydCallPopupController
 import io.github.dongshull.caro.byd.BydClusterSongController
+import io.github.dongshull.caro.byd.MirrorOverlayWindow
 import io.github.dongshull.caro.connection.ConnectionController
 import io.github.dongshull.caro.connection.DeviceInfo
 import io.github.dongshull.caro.connection.HostBluetoothAddress
@@ -108,6 +109,7 @@ class CaroApp : Application() {
     private val bydCallPopupLazy = lazy { BydCallPopupController(this) }
     private val bydClusterSongLazy = lazy { BydClusterSongController(this) }
     private val bydAppYieldLazy = lazy { BydAppYieldController(this) }
+    private val mirrorOverlayLazy = lazy { MirrorOverlayWindow(this) }
 
     /** 「连接时暂停车机 WiFi 扫描」（可选，默认关）。 */
     internal val scanPause: ScanPause by scanPauseLazy
@@ -144,6 +146,56 @@ class CaroApp : Application() {
     internal val bydAppYieldIfCreated: BydAppYieldController?
         get() = if (bydAppYieldLazy.isInitialized()) bydAppYield else null
 
+    /** 镜像模式系统悬浮窗承载器（退回车机桌面仍保持悬浮与触摸；经典/融合档从不建窗）。 */
+    internal val mirrorOverlay: MirrorOverlayWindow by mirrorOverlayLazy
+    internal val mirrorOverlayIfCreated: MirrorOverlayWindow?
+        get() = if (mirrorOverlayLazy.isInitialized()) mirrorOverlay else null
+
+    /** 根据当前无线/有线镜像状态同步系统悬浮窗；无镜像或切至非镜像档时立即收窗。 */
+    internal fun syncMirrorOverlay(reason: String) {
+        val w = wirelessIfCreated
+        val wMirror = w?.mirrorWindow?.value
+        if (w != null && wMirror != null) {
+            val proj = w.state.value.projection
+            mirrorOverlay.sync(
+                MirrorOverlayWindow.Binding(
+                    wireless = true,
+                    presentation = wMirror,
+                    decoder = w.decoder.value,
+                    videoWidth = proj.videoWidth,
+                    videoHeight = proj.videoHeight,
+                    touchResets = w.touchResets.value,
+                    onInput = w::sendInput,
+                    onRequestFullscreen = { id -> w.mirrorAction(id, null) },
+                    onRequestClose = { w.stop() },
+                ),
+                reason = reason,
+            )
+            return
+        }
+        val c = connectionIfCreated
+        val cMirror = c?.mirrorWindow?.value
+        if (c != null && cMirror != null) {
+            val st = c.state.value
+            mirrorOverlay.sync(
+                MirrorOverlayWindow.Binding(
+                    wireless = false,
+                    presentation = cMirror,
+                    decoder = c.decoder.value,
+                    videoWidth = st.videoWidth,
+                    videoHeight = st.videoHeight,
+                    touchResets = c.touchResets.value,
+                    onInput = c::sendInput,
+                    onRequestFullscreen = { id -> c.mirrorAction(id, null) },
+                    onRequestClose = { c.stop() },
+                ),
+                reason = reason,
+            )
+            return
+        }
+        mirrorOverlayIfCreated?.dismiss(reason)
+    }
+
     /** 当前是否仍有任意投屏协议（有线 HiCar / 无线 HiCar / CarPlay 等扩展协议）处于投屏中。 */
     internal fun hasAnyProjectionActive(): Boolean {
         val wiredProjecting = connectionIfCreated?.state?.value?.phase == Phase.PROJECTING
@@ -154,6 +206,9 @@ class CaroApp : Application() {
 
     /** 应用关闭、从最近任务划掉或投屏服务销毁时的车机高德强还原兜底。 */
     internal fun restoreBydYieldOnExit(reason: String, forceIgnoreActive: Boolean = false) {
+        if (forceIgnoreActive || !hasAnyProjectionActive()) {
+            mirrorOverlayIfCreated?.dismiss("退出兜底:$reason")
+        }
         if (BuildConfig.DEBUG && !uiVisibility.visible && (forceIgnoreActive || !hasAnyProjectionActive())) TestIsolation.stop(this)
         if (bydAppYieldLazy.isInitialized() || BydAppYieldController.hasPendingRestore(this)) {
             bydAppYield.onAppOrServiceExit(reason) { if (forceIgnoreActive) false else hasAnyProjectionActive() }

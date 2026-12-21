@@ -195,6 +195,7 @@ class WirelessController(
 
     internal fun mirrorAction(id: Int, resolution: MirrorSize?) = post {
         attempt?.takeUnless { it.tearingDown }?.mirror?.userAction(id, resolution)
+        caroApp?.syncMirrorOverlay("无线镜像本地操作")
     }
 
     internal fun fusionShowOverlay(id: Int) = post {
@@ -1952,6 +1953,7 @@ class WirelessController(
                 )
                 if (!current.tearingDown) {
                     current.mirror.show()
+                    caroApp?.syncMirrorOverlay("无线首帧就绪")
                     current.config.desktop?.onVideoStarted(current.config.traceHiCar)
                     current.driving.onProjectionStarted()
                     if (current.config.desktop?.fusionActive == true) current.fusion.onVideoReady()
@@ -2336,7 +2338,10 @@ class WirelessController(
             }
             is SessionEvent.DeviceData -> {
                 if (event.module == 1L && event.type == 546) {
-                    if (!current.tearingDown) current.mirror.receive(event.data)
+                    if (!current.tearingDown) {
+                        current.mirror.receive(event.data)
+                        caroApp?.syncMirrorOverlay("无线收到546")
+                    }
                 } else if (event.module == 1L && event.type == 506) {
                     if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(506)) {
                         current.driving.ack(event.data)
@@ -2616,6 +2621,7 @@ class WirelessController(
                     apply(WirelessSignal.VideoSize(width, height))
                     if (current.config.desktop?.mirrorActive == true) {
                         current.mirror.onDecoderVideoSizeChanged(width, height)
+                        caroApp?.syncMirrorOverlay("无线视频尺寸变更")
                     }
                 }
             }
@@ -2756,6 +2762,7 @@ class WirelessController(
         current.tearingDown = true
         if (current.config.desktop?.mirrorActive == true) current.mirror.clear()
         mutableMirror.value = null
+        caroApp?.syncMirrorOverlay("无线连接收尾")
         current.fusion.clear()
         mutableFusion.value = null
         current.plugListener?.let {

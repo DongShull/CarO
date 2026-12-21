@@ -28,6 +28,8 @@ import kotlin.math.roundToInt
 internal fun MirrorPanel(
     state: MirrorPresentation?,
     action: (Int, MirrorSize?) -> Unit,
+    overlayPermissionMissing: Boolean = false,
+    onRequestOverlayPermission: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     if (state == null) {
@@ -79,6 +81,11 @@ internal fun MirrorPanel(
                     if (state.needsResolution) {
                         TextButton(onClick = { editing = true }) { Text("填分辨率", color = Color.White) }
                     } else {
+                        if (!state.fullscreen && overlayPermissionMissing && onRequestOverlayPermission != null) {
+                            TextButton(onClick = onRequestOverlayPermission) {
+                                Text("开悬浮窗", color = Color(0xFFFFD166))
+                            }
+                        }
                         TextButton(enabled = state.canToggle, onClick = { action(state.attempt, null) }) {
                             Text(if (state.fullscreen) "退出全屏" else "全屏",
                                 color = if (state.canToggle) Color.White else Color.Gray)
