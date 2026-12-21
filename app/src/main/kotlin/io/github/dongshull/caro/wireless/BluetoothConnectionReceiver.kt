@@ -37,10 +37,17 @@ class BluetoothConnectionReceiver : BroadcastReceiver() {
         val knownPhones = WirelessPreferences(context).knownPhones
         if (!BluetoothTrigger.matches(major, address, knownPhones)) return
         val app = context.applicationContext as? CaroApp ?: return
-        // 手机经典蓝牙连上时立刻触发异步预热并交由无线调度，广播处理完立即返回不 hold（消除 7.5s 广播占用）。
+        // 手机经典蓝牙连上时立刻触发并行预热（蓝牙MAC/身份/直连组/融合图标缓存）并放行广播（不 hold 7.5s）。
         if (connected) {
-            Log.i(TAG, "ACL_CONNECTED 命中手机策略，立即异步预热并放行广播")
-            app.ensureStartupPreProbe("手机 ACL_CONNECTED")
+            val isKnownPhone = knownPhones.any { it.trim().equals(address.trim(), ignoreCase = true) }
+            if (isKnownPhone) {
+                Log.i(TAG, "ACL_CONNECTED 命中已知手机，立即启动并行预热并放行广播")
+                app.ensureStartupPreProbe("手机 ACL_CONNECTED")
+                app.wireless.prewarmForKnownPhone(address, "手机 ACL_CONNECTED")
+            } else {
+                Log.i(TAG, "ACL_CONNECTED 非已知配对手机，仅触发基础 MAC 预探测")
+                app.ensureStartupPreProbe("手机 ACL_CONNECTED(未知)")
+            }
         }
         app.wireless.onPhoneBluetooth(connected, address, pendingResult = null)
     }

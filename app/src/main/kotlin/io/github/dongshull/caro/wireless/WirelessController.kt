@@ -78,6 +78,7 @@ import io.github.dongshull.caro.platform.wifi.CarHotspotSwitch
 import io.github.dongshull.caro.platform.wifi.LocalHotspotOwner
 import io.github.dongshull.caro.platform.wifi.MacText
 import io.github.dongshull.caro.platform.wifi.WifiBand
+import io.github.dongshull.caro.platform.wifi.DirectGroupStandby
 import io.github.dongshull.caro.platform.wifi.WifiDirectGroupOwner
 import io.github.dongshull.caro.platform.wifi.WifiStatus
 import io.github.dongshull.caro.settings.AppSettings
@@ -292,6 +293,12 @@ class WirelessController(
     private val teardownExecutor = java.util.concurrent.Executors.newCachedThreadPool { r ->
         Thread(r, "CarO-Wireless-Teardown").apply { isDaemon = true }
     }
+    private val prewarmExecutor = java.util.concurrent.Executors.newCachedThreadPool { r ->
+        Thread(r, "CarO-Wireless-Prewarm").apply { isDaemon = true }
+    }
+    private val directGroupStandby = DirectGroupStandby(app) { Log.i(TAG, "直连预热：$it") }
+    @Volatile
+    private var lastPrewarmAtMs: Long = 0L
     /** 车机主动回连什么时候拨、拨谁（冷却、一次蓝牙连接只拨一次）。 */
     private val triggers = ReconnectTriggers(RECONNECT_COOLDOWN_MS)
 
@@ -403,10 +410,63 @@ class WirelessController(
         }
     }
 
+    /**
+     * 已知手机蓝牙 ACL_CONNECTED 到达时立即并行预热（独立线程池，不占连接调度线程，幂等且失败仅记日志不弹窗）：
+     * - 身份配置与加密曲线预热；
+     * - 融合桌面缓存图标提前按目标尺寸预解码；
+     * - WiFi 直连模式下提前并行准备直连组（不中断车机 WiFi），认证完直接 0ms 接管。
+     */
+    fun prewarmForKnownPhone(address: String, source: String) {
+        if (wirelessPrefs.wiredOnly || wiredActive() || otherProtocolActive()) return
+        if ((app as? CaroApp)?.hasAnyProjectionActive() == true) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastPrewarmAtMs < PREWARM_DEDUP_MS) {
+            Log.i(TAG, "并行预热幂等跳过（来源=$source，距上次 ${now - lastPrewarmAtMs}ms）")
+            return
+        }
+        lastPrewarmAtMs = now
+        prewarmExecutor.execute {
+            val t0 = SystemClock.elapsedRealtime()
+            val mode = wirelessPrefs.wirelessMode
+            val desktopMode = settings.desktopMode
+            Log.i(TAG, "并行预热触发（来源=$source，无线方式=$mode，桌面档=$desktopMode）")
+            // 1. 若走 WiFi 直连且未在连接中，提前并行拉起直连组（与蓝牙稳定/握手重叠）。
+            val directWarmed = if (mode == WirelessMode.DIRECT && attempt == null) {
+                runCatching { directGroupStandby.warm(source) }.getOrDefault(false)
+            } else {
+                false
+            }
+            // 2. 身份参数与认证曲线预加载。
+            val idStart = SystemClock.elapsedRealtime()
+            val idLoaded = runCatching { IdentityLoader.load(app) is IdentityLoader.Result.Loaded }.getOrDefault(false)
+            runCatching { io.github.dongshull.caro.core.auth.KotlinAccessoryAuthenticator.warmUp() }
+            val idMs = (SystemClock.elapsedRealtime() - idStart).coerceAtLeast(0L)
+            // 3. 融合模式提前预解码缓存图标。
+            if (desktopMode == DesktopMode.FUSION && address.isNotBlank()) {
+                val cache = FusionAppCache(File(app.noBackupFilesDir, "fusion-apps"))
+                cache.read(address) { apps ->
+                    if (apps.isNotEmpty()) {
+                        val iconStart = SystemClock.elapsedRealtime()
+                        io.github.dongshull.caro.ui.FusionIcons.prewarm(
+                            apps,
+                            settings.fusionIconSizeDp,
+                            app.resources.displayMetrics.density,
+                        )
+                        val iconMs = (SystemClock.elapsedRealtime() - iconStart).coerceAtLeast(0L)
+                        Log.i(TAG, "并行预热融合图标完成（来源=$source，应用数=${apps.size}，耗时=${iconMs}ms）")
+                    }
+                }
+            }
+            val totalMs = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(0L)
+            Log.i(TAG, "并行预热分发完成（来源=$source，身份=$idLoaded/${idMs}ms，直连预热=$directWarmed，总耗时=${totalMs}ms）")
+        }
+    }
+
     /** 「停止」：按顺序收尾。之后这次蓝牙连接里不再自动拨（手机蓝牙重新连上车机时再拨）。 */
     fun stop() = post {
         cancelPendingSurfaceDial()
         cancelPendingBluetoothDial()
+        directGroupStandby.coolDown("用户停止")
         val current = attempt
         apply(WirelessSignal.StopRequested)
         if (current == null) {
@@ -936,6 +996,10 @@ class WirelessController(
             ConnectStageTracer.STAGE_CONNECT_START,
             detail = "kind=$kind mode=${current.mode} desktop=$desktopMode silent=$silentBackground gen=${current.generation} inFlightTeardowns=${activeTeardowns.get()}",
         )
+        // WiFi 直连模式：与蓝牙 RFCOMM/认证握手并行提前启动直连组，消除认证后现建直连组的 ~0.6s 串行等待。
+        if (directGroup) {
+            directGroupStandby.warm("连接开始#${current.id}")
+        }
         current.runner.start()
     }
 
@@ -1145,6 +1209,7 @@ class WirelessController(
         }
         if (pendingBluetoothDial?.address.equals(key, ignoreCase = true)) {
             cancelPendingBluetoothDial("手机蓝牙在稳定等待期内断开（${(key ?: "(无)")}），取消待拨，不占冷却")
+            directGroupStandby.coolDown("手机蓝牙在待拨期断开")
         }
         val surface = pendingSurfaceDial
         if (surface != null && surface.target.address.equals(key, ignoreCase = true)) {
@@ -1654,9 +1719,9 @@ class WirelessController(
                     LocalHotspotOwner.get(app).create(events) { Log.i(TAG, "[$id] 热点：$it") }
                 }
             },
-            // 直连：不开热点、不动车机自己的 WiFi，所以也不排「恢复车机 WiFi」。
+            // 直连：优先接管并行预热好的直连组（0ms），未命中时自动回落现建；不开热点、不动车机 WiFi。
             startDirect = if (directGroup) {
-                { events -> WifiDirectGroupOwner(app, events) { Log.i(TAG, "[$id] 直连：$it") } }
+                { events -> directGroupStandby.takeOrCreate(events) { Log.i(TAG, "[$id] 直连：$it") } }
             } else {
                 null
             },
@@ -2682,6 +2747,8 @@ class WirelessController(
             mutableDecoder.value = null
             current.videoDecoder.also { current.videoDecoder = null }
         }
+        // 若认证前提前结束导致预热直连组尚未被会话接管，立即释放避免悬挂。
+        if (current.directGroup) directGroupStandby.coolDown("连接收尾#${current.id}")
         // 非阻塞先通知协议线程停止，释放当前槽位让新连接立即可发起，所有阻塞 close 丢到独立清理线程池。
         current.runner.stop()
         finishAttemptState(current)
@@ -2951,6 +3018,9 @@ class WirelessController(
     }
 
     private companion object {
+        /** 已知手机 ACL_CONNECTED 并行预热的幂等防抖窗口。 */
+        const val PREWARM_DEDUP_MS = 3_000L
+
         /** 收到手机经典蓝牙连上广播后先等待链路稳定这么久再发起 RFCOMM，避开解锁瞬间车机 HFP/A2DP 建链冲突。 */
         const val BLUETOOTH_SETTLE_MS = 2_500L
 

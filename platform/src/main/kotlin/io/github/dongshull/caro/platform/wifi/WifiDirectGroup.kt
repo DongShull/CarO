@@ -170,6 +170,22 @@ class WifiDirectGroupOwner(
         stage = Stage.CLEARING
         groupInfo { group ->
             if (group == null) return@groupInfo attempt(0)
+            if (!legacy && group.isGroupOwner) {
+                val iface = group.`interface`?.takeIf { it.isNotEmpty() }
+                val ip = iface?.let(::ipv4Of)
+                val freq = groupFrequency(group)
+                val existingName = group.networkName?.takeIf { it.isNotEmpty() }
+                val existingPass = group.passphrase?.takeIf { it.isNotEmpty() }
+                val wantFiveGhz = plan.any { it != null && it >= 5_000 }
+                val freqAcceptable = LocalHotspotRules.isWifiChannelFrequency(freq) && (!wantFiveGhz || freq >= 5_000)
+                if (iface != null && ip != null && existingName != null && existingPass != null && freqAcceptable) {
+                    log("复用现有健康直连组（${freq} MHz，网卡 $iface），跳过拆组与重建")
+                    requested = freq
+                    name = existingName
+                    pass = existingPass
+                    return@groupInfo ready(group, iface, ip, freq)
+                }
+            }
             log("先拆掉残留的直连组（${if (group.isGroupOwner) "本机是组主" else "本机是组成员"}）")
             deadline = now() + CLEAR_WAIT_MS
             removeGroup { waitCleared() }
