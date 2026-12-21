@@ -22,6 +22,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbManager
+import android.os.SystemClock
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -265,12 +266,21 @@ private fun HomeTopBar(
     }
     val settingsLabel = stringResource(R.string.home_open_settings)
     val brandShape = RoundedCornerShape(8.dp)
+    val logoTapCounter = remember { LogoSettingsTapCounter(requiredTaps = LOGO_SETTINGS_TAP_COUNT) }
     TopBar(
         start = {
             Row(
                 modifier = Modifier.clip(brandShape).dpadFocusRing(brandShape)
                     .semantics { contentDescription = settingsLabel }
-                    .clickable(role = Role.Button, onClickLabel = settingsLabel, onClick = onOpenSettings),
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = settingsLabel,
+                        onClick = {
+                            if (logoTapCounter.onTap(SystemClock.elapsedRealtime())) {
+                                onOpenSettings()
+                            }
+                        },
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -313,6 +323,31 @@ private fun topStatusBadge(
         stringResource(R.string.home_badge_ready) to BadgeTone.POSITIVE
     else ->
         stringResource(R.string.home_badge_idle) to BadgeTone.NEUTRAL
+}
+
+internal const val LOGO_SETTINGS_TAP_COUNT = 10
+
+/** 首页左上角 Logo 连点计数器：连续点击满 [requiredTaps] 次触发打开设置页，间隔超过 [resetWindowMs] 自动清零。 */
+internal class LogoSettingsTapCounter(
+    private val requiredTaps: Int = LOGO_SETTINGS_TAP_COUNT,
+    private val resetWindowMs: Long = 2_000L,
+) {
+    private var count = 0
+    private var lastTapMs = 0L
+
+    fun onTap(nowMs: Long): Boolean {
+        if (count > 0 && nowMs - lastTapMs > resetWindowMs) {
+            count = 0
+        }
+        lastTapMs = nowMs
+        count += 1
+        if (count >= requiredTaps) {
+            count = 0
+            lastTapMs = 0L
+            return true
+        }
+        return false
+    }
 }
 
 private const val APPLE_USB_VID = 0x05AC
