@@ -3,12 +3,7 @@ package io.github.dongshull.caro.ui
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
-import androidx.compose.runtime.key
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.platform.LocalDensity
-import io.github.dongshull.caro.platform.log.Log
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -19,6 +14,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,38 +25,57 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.dongshull.caro.byd.FusionAppItem
 import io.github.dongshull.caro.byd.FusionPresentation
+import io.github.dongshull.caro.platform.log.Log
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** 融合主页。投屏 Surface 由 AppRoot 独立持有。 */
 @Composable
@@ -65,6 +83,7 @@ internal fun FusionHomeScreen(
     state: FusionPresentation,
     columns: Int,
     iconDp: Int,
+    onSaveOrder: (List<String>) -> Unit,
     onLaunchApp: (String) -> Unit,
     onRefreshApps: () -> Unit,
     onSwitchToProjection: () -> Unit,
@@ -74,13 +93,17 @@ internal fun FusionHomeScreen(
     LaunchedEffect(columns, iconDp, state.apps.size) {
         Log.i("CarO-HiCarCaps", "融合网格 columns=$columns iconDp=$iconDp 应用数=${state.apps.size}")
     }
+    val grid = rememberLazyGridState()
+    val drag = remember(state.attempt, state.apps, columns, iconDp) { FusionGridDrag(grid, state.apps) }
+    val saveOrder by rememberUpdatedState(onSaveOrder)
+    BackHandler(enabled = drag.active != null) { drag.cancel("系统返回") }
     // 拦截底层投屏 Surface 点击，避免融合页操作穿透到底层画面。
     val swallowClicks = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Palette.Background)
-            .clickable(interactionSource = swallowClicks, indication = null, onClick = {})
+            .clickable(interactionSource = swallowClicks, indication = null, onClick = { drag.cancel("点击空白") })
             .padding(horizontal = if (compact) 18.dp else 28.dp, vertical = if (compact) 14.dp else 20.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
     ) {
@@ -152,15 +175,63 @@ internal fun FusionHomeScreen(
 
         // 主体：手机桌面式统一应用网格 或 等待状态卡
         if (state.apps.isNotEmpty()) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns),
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = if (compact) 4.dp else 10.dp, vertical = if (compact) 8.dp else 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
+            val moving = drag.active
+            val edge = with(LocalDensity.current) { 44.dp.toPx() }
+            LaunchedEffect(drag, moving?.packageName) {
+                if (moving == null) return@LaunchedEffect
+                // 靠近边缘时即使手指停住也继续滚动，跨屏让位。
+                while (drag.active != null) {
+                    withFrameNanos { }
+                    val step = drag.scrollStep(edge)
+                    if (step != 0f && grid.scrollBy(step) != 0f) drag.move(Offset.Zero)
+                }
+            }
+            Box(
+                Modifier.weight(1f).fillMaxWidth()
+                    .padding(horizontal = if (compact) 4.dp else 10.dp)
+                    .pointerInput(drag) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            drag.suppressClick = false
+                        }
+                    }
+                    .pointerInput(drag) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { drag.start(it) },
+                            onDragCancel = { drag.cancel("手势中断") },
+                            onDragEnd = { drag.finish(saveOrder) },
+                            onDrag = { change, delta ->
+                                if (drag.active != null) {
+                                    change.consume()
+                                    drag.move(delta)
+                                }
+                            },
+                        )
+                    },
             ) {
-                items(state.apps, key = { it.packageName }) { app ->
-                    FusionAppTile(app, compact, iconDp) { onLaunchApp(app.packageName) }
+                LazyVerticalGrid(
+                    state = grid,
+                    userScrollEnabled = moving == null,
+                    columns = GridCells.Fixed(columns),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = if (compact) 8.dp else 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
+                ) {
+                    items(drag.items, key = { it.packageName }) { app ->
+                        val selected = app.packageName == moving?.packageName
+                        Box(if (selected) Modifier.alpha(0f) else Modifier.animateItem()) {
+                            FusionAppTile(app, compact, iconDp) {
+                                if (!drag.suppressClick && drag.active == null) onLaunchApp(app.packageName)
+                            }
+                        }
+                    }
+                }
+                if (moving != null) {
+                    val width = with(LocalDensity.current) { drag.width.toDp() }
+                    Box(Modifier.offset { drag.topLeft() }.width(width).scale(1.08f)) {
+                        FusionAppTile(moving, compact, iconDp) {}
+                    }
                 }
             }
         } else {
@@ -172,6 +243,83 @@ internal fun FusionHomeScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
         }
+    }
+}
+
+/** 只保留当前手势的预览。手机换表时 remember 用新列表重建，旧手势取消，不写回过期顺序。 */
+private class FusionGridDrag(private val grid: LazyGridState, private val original: List<FusionAppItem>) {
+    var items by mutableStateOf(original)
+        private set
+    var active by mutableStateOf<FusionAppItem?>(null)
+        private set
+    // 系统返回可能早于手指抬起，直到下一次按下前都不把这次长按当作点击。
+    var suppressClick = false
+    var width = 0
+        private set
+    private var from = 0
+    private var pointer by mutableStateOf(Offset.Zero)
+    private var grab = Offset.Zero
+    private var before = original
+
+    private fun hit(position: Offset) = grid.layoutInfo.let { layout ->
+        // 主轴 item.offset 不含起始 contentPadding，指针坐标包含。
+        val y = position.y + layout.viewportStartOffset
+        layout.visibleItemsInfo.firstOrNull { item ->
+            position.x >= item.offset.x && position.x < item.offset.x + item.size.width &&
+                y >= item.offset.y && y < item.offset.y + item.size.height
+        }
+    }
+
+    fun start(position: Offset) {
+        val item = hit(position) ?: return
+        val app = items.getOrNull(item.index)?.takeIf { it.packageName == item.key } ?: return
+        suppressClick = true
+        before = items
+        from = item.index
+        width = item.size.width
+        pointer = position
+        grab = position - Offset(item.offset.x.toFloat(), (item.offset.y - grid.layoutInfo.viewportStartOffset).toFloat())
+        active = app
+        Log.i("CarO-HiCarCaps", "融合长按开始 ${app.packageName} 第${from + 1}位")
+    }
+
+    fun topLeft(): IntOffset {
+        val pos = pointer - grab
+        return IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
+    }
+
+    fun scrollStep(edge: Float): Float {
+        val height = grid.layoutInfo.viewportSize.height
+        val y = pointer.y
+        return when {
+            y < edge -> (y - edge).coerceAtLeast(-edge) * 0.25f
+            y > height - edge -> (y - height + edge).coerceAtMost(edge) * 0.25f
+            else -> 0f
+        }
+    }
+
+    fun move(delta: Offset) {
+        val app = active ?: return
+        pointer += delta
+        val target = hit(pointer)?.index ?: return
+        val source = items.indexOfFirst { it.packageName == app.packageName }
+        if (target !in items.indices || source < 0 || source == target) return
+        items = items.toMutableList().apply { add(target, removeAt(source)) }
+    }
+
+    fun finish(save: (List<String>) -> Unit) {
+        val app = active ?: return
+        active = null
+        val to = items.indexOfFirst { it.packageName == app.packageName }
+        Log.i("CarO-HiCarCaps", "融合落位 ${app.packageName} 第${from + 1}位 → 第${to + 1}位")
+        save(items.map { it.packageName })
+    }
+
+    fun cancel(reason: String) {
+        val app = active ?: return
+        Log.i("CarO-HiCarCaps", "取消融合拖动 ${app.packageName}，$reason，留在融合页")
+        active = null
+        items = before
     }
 }
 

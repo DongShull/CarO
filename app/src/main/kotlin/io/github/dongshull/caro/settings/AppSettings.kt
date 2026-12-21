@@ -8,6 +8,11 @@ import androidx.core.content.edit
 import io.github.dongshull.caro.connection.DisplayPlan
 import io.github.dongshull.caro.core.session.DesktopMode
 import io.github.dongshull.caro.core.session.DesktopSession
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * 应用设置（SharedPreferences）。连接相关的几项在下一次连接开始时读。任意线程可读写。
@@ -45,6 +50,15 @@ class AppSettings(context: Context) {
     var fusionOnly: Boolean
         get() = prefs.getBoolean(KEY_FUSION_ONLY, true)
         set(value) = prefs.edit { putBoolean(KEY_FUSION_ONLY, value) }
+
+    var fusionAppOrder: List<String>
+        get() = runCatching {
+            Json.parseToJsonElement(prefs.getString(KEY_FUSION_APP_ORDER, null) ?: "[]")
+                .jsonArray.map { it.jsonPrimitive.content }.filter { it.isNotBlank() }.distinct()
+        }.getOrDefault(emptyList())
+        set(value) = prefs.edit {
+            putString(KEY_FUSION_APP_ORDER, JsonArray(value.distinct().map { JsonPrimitive(it) }).toString())
+        }
 
     var fusionDpi: Int
         get() = prefs.getInt(KEY_FUSION_DPI, DEFAULT_FUSION_DPI).coerceIn(120, 640)
@@ -279,6 +293,7 @@ class AppSettings(context: Context) {
         private const val KEY_MIRROR_DESKTOP = "hicar_mirror_desktop"
         private const val KEY_FUSION_ENABLE_INTEGRATION = "hicar_fusion_enable_integration"
         const val DEFAULT_FUSION_DPI = DesktopSession.DEFAULT_FUSION_DPI
+        private const val KEY_FUSION_APP_ORDER = "fusionAppOrder"
         private const val KEY_FUSION_DPI = "fusionDpi"
         const val DEFAULT_FUSION_COLUMNS = 6
         // 原融合页位于 HomeScreen 的 LocalCompact 作用域外，默认图标为 74dp。

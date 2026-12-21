@@ -248,6 +248,8 @@ internal class FusionDesktopController(
     private val desktop: DesktopSession?,
     private val presentation: MutableStateFlow<FusionPresentation?>,
     private val cache: FusionAppCache? = null,
+    private val readOrder: () -> List<String> = { emptyList() },
+    private val writeOrder: (List<String>) -> Unit = {},
     private val schedule: (Long, () -> Unit) -> Unit = { _, _ -> },
     private val renderedNanos: () -> Long = { 0L },
     private val now: () -> Long = System::nanoTime,
@@ -268,6 +270,24 @@ internal class FusionDesktopController(
     val hasApps: Boolean get() = presentation.value?.let { it.attempt == attempt && it.apps.isNotEmpty() } == true
 
     private fun initial() = FusionPresentation(attempt = attempt, phoneLauncherSupport = desktop?.phoneLauncherSupport)
+
+    // 稳定排序保留未保存应用的手机下发顺序。仅排序实际存在的条目，不补回卸载项。
+    private fun ordered(apps: List<FusionAppItem>, order: List<String> = readOrder()): List<FusionAppItem> {
+        if (order.isEmpty()) return apps
+        val rank = order.withIndex().associate { it.value to it.index }
+        return apps.sortedBy { rank[it.packageName] ?: Int.MAX_VALUE }
+    }
+
+    fun saveOrder(id: Int, packages: List<String>) {
+        if (id != attempt || !enabled) return
+        val apps = presentation.value?.takeIf { it.attempt == attempt }?.apps ?: return
+        // 落位与 528 竞态时仍以手机列表为准，剔除已卸载项并追加新应用。
+        val sorted = ordered(apps, packages)
+        val order = sorted.map { it.packageName }
+        writeOrder(order)
+        update { it.copy(apps = sorted) }
+        trace("融合排序已保存 共=${order.size} 顺序=$order")
+    }
 
     fun activateIfFusion() {
         if (!enabled) return
@@ -290,7 +310,7 @@ internal class FusionDesktopController(
             schedule(0) {
                 if (enabled && !listLoaded && desktop?.pairedPhoneAddress == phone) {
                     trace("融合缓存${if (apps.isEmpty()) "未命中" else "命中"}，应用数=${apps.size}")
-                    update { it.copy(apps = apps) }
+                    update { it.copy(apps = ordered(apps)) }
                 }
             }
         }
@@ -392,7 +412,7 @@ internal class FusionDesktopController(
                 }.values.toList()
                 else -> parsed.apps
             }
-            val apps = merged.map { item ->
+            val apps = ordered(merged).map { item ->
                 val old = before[item.packageName]
                 when {
                     old == null -> item

@@ -987,6 +987,10 @@ private fun AppRoot(
                 state = page,
                 columns = settings.fusionGridColumns,
                 iconDp = settings.fusionIconSizeDp,
+                onSaveOrder = { packages ->
+                    if (projectionWireless) wireless.fusionSaveOrder(page.attempt, packages)
+                    else controller.fusionSaveOrder(page.attempt, packages)
+                },
                 onLaunchApp = { pkg ->
                     if (projectionWireless) wireless.fusionLaunchApp(page.attempt, pkg)
                     else controller.fusionLaunchApp(page.attempt, pkg)

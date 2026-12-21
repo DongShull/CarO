@@ -301,4 +301,23 @@ class FusionDesktopControllerTest {
         tasks.forEach { it() }
         assertNull(flow.value)
     }
+
+    @Test fun savedOrderSurvivesRefreshAndOnlyRanksInstalledApps() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        var saved = listOf("removed", "b", "a")
+        val ctrl = FusionDesktopController(
+            6, null, flow, readOrder = { saved }, writeOrder = { saved = it },
+        ) { true }
+        fun receive(vararg packages: String): List<String> {
+            val json = packages.joinToString(",", "[", "]") { """{"packageName":"$it"}""" }
+            ctrl.onDmsdp528Received(json.encodeToByteArray(), null)
+            return flow.value!!.apps.map { it.packageName }
+        }
+        assertEquals(listOf("b", "a", "c", "d"), receive("c", "a", "d", "b"))
+        ctrl.saveOrder(5, listOf("a", "b"))
+        assertEquals("removed", saved.first())
+        ctrl.saveOrder(6, listOf("d", "b", "c", "a"))
+        assertEquals(listOf("d", "b", "c", "a"), saved)
+        assertEquals(listOf("d", "b", "a", "e", "f"), receive("e", "b", "a", "f", "d"))
+    }
 }

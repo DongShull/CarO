@@ -162,6 +162,10 @@ class ConnectionController(context: Context) {
         }
     }
 
+    internal fun fusionSaveOrder(id: Int, packages: List<String>) = post {
+        attempt?.takeUnless { it.tearingDown || it.finished }?.fusion?.saveOrder(id, packages)
+    }
+
     internal fun fusionLaunchApp(id: Int, appPackage: String) = post {
         Log.i(TAG, "[$id] [点击] 融合 打开应用 $appPackage 当前投屏=${mutableFusion.value?.projectionSource}")
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
@@ -622,6 +626,8 @@ class ConnectionController(context: Context) {
                     FusionAppCache(java.io.File(app.noBackupFilesDir, "fusion-apps"))
                 } else null,
                 schedule = { ms, task -> handler.postDelayed(task, ms) },
+                readOrder = { settings.fusionAppOrder },
+                writeOrder = { settings.fusionAppOrder = it },
                 renderedNanos = { mutableDecoder.value?.lastRenderedNanos ?: 0L },
                 trace = { Log.i(TAG, "[$id] 融合 $it") },
             )
