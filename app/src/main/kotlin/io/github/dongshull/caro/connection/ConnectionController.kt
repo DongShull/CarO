@@ -39,6 +39,7 @@ import io.github.dongshull.caro.byd.MirrorPresentation
 import io.github.dongshull.caro.core.session.DesktopMode
 import io.github.dongshull.caro.core.session.MirrorSize
 import io.github.dongshull.caro.core.session.DesktopSession
+import io.github.dongshull.caro.diagnostics.ConnectStageTracer
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.MediaKeys
 import io.github.dongshull.caro.input.TouchInputCoalescer
@@ -588,6 +589,10 @@ class ConnectionController(context: Context) {
         apply(ConnectionSignal.AttemptStarted(current.id))
         current.route = wiredRoute
         current.userStackMode = wiredRoute.userStack
+        current.stageTracer.mark(
+            ConnectStageTracer.STAGE_CONNECT_START,
+            detail = "userStack=${current.userStackMode} desktop=$desktopMode",
+        )
         if (current.userStackMode) {
             // 用户态协议栈模式没有内核监听，直接发 carInfo 推起有线流程，待 USB 网卡就绪后启动 UsbSocketRunner。
             startWired(current, port)
@@ -646,6 +651,10 @@ class ConnectionController(context: Context) {
             }
         }
         val sink = ForwardingSink()
+        val stageTracer = ConnectStageTracer(
+            connectId = ConnectStageTracer.nextConnectId("U", id),
+            transport = "wired",
+        )
 
         /** 车机媒体键的去处（[MediaKeys]）：按键在主线程上转进来，投到当前活跃执行器上发给手机；语音唤醒走 HiCar 专用指令。 */
         val keys = MediaKeys.Target(
@@ -942,11 +951,26 @@ class ConnectionController(context: Context) {
         if (!current.tearingDown && (event is SessionEvent.Authenticated ||
                 event is SessionEvent.VideoNegotiated || event is SessionEvent.VideoStarted) &&
             current.config.desktop?.fusionActive == true
-        ) current.fusion.activateIfFusion()
+        ) {
+            current.fusion.activateIfFusion()
+            val shownApps = mutableFusion.value?.apps?.size ?: 0
+            if (shownApps > 0) {
+                current.stageTracer.markMilestone(
+                    ConnectStageTracer.STAGE_FUSION_ICONS_SHOWN,
+                    detail = "apps=$shownApps source=cache",
+                )
+            }
+        }
         apply(ConnectionSignal.Session(event))
         when (event) {
             is SessionEvent.ControlListening -> startWired(current, event.port)
+            is SessionEvent.Authenticated ->
+                current.stageTracer.mark(ConnectStageTracer.STAGE_AUTH_DONE, detail = "mode=${event.mode}")
             is SessionEvent.VideoStarted -> {
+                current.stageTracer.mark(
+                    ConnectStageTracer.STAGE_FIRST_FRAME,
+                    detail = "${event.video.width}x${event.video.height}@${event.video.fps}",
+                )
                 if (!current.tearingDown) {
                     current.mirror.show()
                     current.config.desktop?.onVideoStarted(current.config.traceHiCar)
@@ -958,6 +982,10 @@ class ConnectionController(context: Context) {
                 }
             }
             is SessionEvent.VideoNegotiated -> {
+                current.stageTracer.mark(
+                    ConnectStageTracer.STAGE_NEGOTIATION_DONE,
+                    detail = "${event.video.width}x${event.video.height}@${event.video.fps}",
+                )
                 current.touchNegotiated = event.video.touchInput
                 current.keyNegotiated = event.video.keyInput
                 MediaKeys.negotiated(current.keys, current.config.mediaKeyInput, event.video.keyInput)
@@ -968,6 +996,7 @@ class ConnectionController(context: Context) {
                 if (current.keyNegotiated && !current.tearingDown) MediaKeys.ready(app, current.keys)
             }
             is SessionEvent.DeviceSessionReady -> {
+                current.stageTracer.mark(ConnectStageTracer.STAGE_SESSION_READY, detail = "transport=${event.mediaTransport}")
                 Log.i(TAG, "[${current.id}] 有线设备会话就绪：plug=[${io.github.dongshull.caro.byd.HiCarCapabilityRegistry.plugSummary()}]")
                 attachHotPlugListener(current)
                 if (!current.tearingDown) current.driving.start(app) { drivingMode, allowWhenUnplugged ->
@@ -1624,6 +1653,9 @@ class ConnectionController(context: Context) {
         }
         current.waitingForSwitch = state is WiredState.WaitingForPhoneSwitch
         if (current.waitingForSwitch) watchUnplugWhileSwitching(current)
+        if (state is WiredState.Connected) {
+            current.stageTracer.mark(ConnectStageTracer.STAGE_TCP_CONNECTED, detail = "wired_network")
+        }
         if (state is WiredState.Ended) {
             current.wiredEnded = true
             current.replugRequired = state.replugRequired
@@ -1681,6 +1713,7 @@ class ConnectionController(context: Context) {
     /** 按顺序收尾，见类注释。可重复调用。 */
     private fun teardown(current: Attempt) {
         if (current.tearingDown) return
+        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_START)
         mutableMirror.value = null
         current.fusion.clear()
         mutableFusion.value = null
@@ -1711,6 +1744,7 @@ class ConnectionController(context: Context) {
         // 1. 协议层：链路还在时 TEARDOWN 才发得出去；会话已经结束时立即返回，否则最多阻塞几秒。
         usbRunnerToClose?.close()
         current.runner.close()
+        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_RUNNER)
         // 声音：先关麦克风再关音频输出，避免 audio.close 退出通话模式时反调 restartMic 重启录音。
         current.mic.close()
         current.audio.close()
@@ -1722,6 +1756,7 @@ class ConnectionController(context: Context) {
         }
         lateDecoder?.close()
         decoderCloseThread?.let { runCatching { it.join(1_500L) } }
+        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_MEDIA)
         // 3. 有线链路：稍等一下，让 TEARDOWN 和关连接的包经 TUN、USB 发到手机，再停。
         val wired = current.wired
         if (wired != null && !current.wiredEnded) {

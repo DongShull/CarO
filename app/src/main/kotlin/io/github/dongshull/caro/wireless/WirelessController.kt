@@ -58,6 +58,7 @@ import io.github.dongshull.caro.byd.MirrorPresentation
 import io.github.dongshull.caro.core.session.DesktopMode
 import io.github.dongshull.caro.core.session.MirrorSize
 import io.github.dongshull.caro.core.session.DesktopSession
+import io.github.dongshull.caro.diagnostics.ConnectStageTracer
 import io.github.dongshull.caro.diagnostics.DiagnosticDecisionLog
 import io.github.dongshull.caro.input.CaroWheelKeyService
 import io.github.dongshull.caro.input.MediaKeys
@@ -947,6 +948,10 @@ class WirelessController(
         Log.i(TAG, "第 ${current.id} 次无线连接的清晰度：${clarity.key}，声明码率 ${VideoClarity.describe(config.display.bitrate)}")
         setAutoHold(null)
         apply(WirelessSignal.AttemptStarted(current.id, addressMismatch, autoReconnect = kind == Kind.AUTO, direct = directGroup))
+        current.stageTracer.mark(
+            ConnectStageTracer.STAGE_CONNECT_START,
+            detail = "kind=$kind mode=${current.mode} desktop=$desktopMode silent=$silentBackground",
+        )
         current.runner.start()
     }
 
@@ -1592,6 +1597,10 @@ class WirelessController(
 
         val sink = ForwardingSink()
         val startedAt = SystemClock.elapsedRealtime()
+        val stageTracer = ConnectStageTracer(
+            connectId = ConnectStageTracer.nextConnectId("W", id),
+            transport = "wireless/${mode.name.lowercase()}",
+        )
 
         /** 车机媒体键的去处（[MediaKeys]）：按键在主线程上转进来，投到协议线程上经桥接发给手机；语音唤醒走 HiCar 专用指令。 */
         val keys = MediaKeys.Target(
@@ -1795,8 +1804,31 @@ class WirelessController(
         Log.i(TAG, "[${current.id}] $event")
         // 结束原因按发生的先后记，不等调度线程排到。
         // 在协议线程先记录，避免握手早于调度线程处理蓝牙事件。
-        if (event is WirelessEvent.PhoneBluetoothConnected) current.config.desktop?.onPhoneAddress(event.address)
-        if (event is WirelessEvent.Ended) current.causes.onSessionEnded(event.reason)
+        if (event is WirelessEvent.PhoneBluetoothConnected) {
+            current.config.desktop?.onPhoneAddress(event.address)
+            current.stageTracer.mark(ConnectStageTracer.STAGE_BT_CONNECTED)
+        }
+        when (event) {
+            is WirelessEvent.BluetoothHandshakeCompleted ->
+                current.stageTracer.mark(ConnectStageTracer.STAGE_BT_HANDSHAKE, detail = "encrypted=${event.encrypted}")
+            is WirelessEvent.WifiNetworkReady ->
+                current.stageTracer.mark(ConnectStageTracer.STAGE_HOTSPOT_READY, detail = "freq=${event.frequencyMhz}MHz")
+            is WirelessEvent.PhoneConnected ->
+                current.stageTracer.mark(ConnectStageTracer.STAGE_TCP_CONNECTED)
+            is WirelessEvent.ControlHandshakeCompleted ->
+                current.stageTracer.mark(ConnectStageTracer.STAGE_WIFI_HANDSHAKE, detail = "encrypted=${event.encrypted}")
+            else -> Unit
+        }
+        if (event is WirelessEvent.Ended) {
+            current.causes.onSessionEnded(event.reason)
+            if (!current.projected) {
+                current.stageTracer.mark(
+                    ConnectStageTracer.STAGE_CONNECT_ENDED,
+                    result = "ended",
+                    detail = event.reason.toString(),
+                )
+            }
+        }
         post {
             if (current !== attempt || current.finished) return@post
             when (event) {
@@ -1833,13 +1865,29 @@ class WirelessController(
         if (!current.tearingDown && (event is SessionEvent.Authenticated ||
                 event is SessionEvent.VideoNegotiated || event is SessionEvent.VideoStarted) &&
             current.config.desktop?.fusionActive == true
-        ) current.fusion.activateIfFusion()
+        ) {
+            current.fusion.activateIfFusion()
+            val shownApps = mutableFusion.value?.apps?.size ?: 0
+            if (shownApps > 0) {
+                current.stageTracer.markMilestone(
+                    ConnectStageTracer.STAGE_FUSION_ICONS_SHOWN,
+                    detail = "apps=$shownApps source=cache",
+                )
+            }
+        }
         apply(WirelessSignal.Session(event))
         when (event) {
             // 投屏开始了才算连成功：记下这台手机，之后「自动连接手机」就会拨它。
-            is SessionEvent.Authenticated -> retryGuard.onAuthenticated()
+            is SessionEvent.Authenticated -> {
+                current.stageTracer.mark(ConnectStageTracer.STAGE_AUTH_DONE, detail = "mode=${event.mode}")
+                retryGuard.onAuthenticated()
+            }
             is SessionEvent.VideoStarted -> {
                 current.projected = true
+                current.stageTracer.mark(
+                    ConnectStageTracer.STAGE_FIRST_FRAME,
+                    detail = "${event.video.width}x${event.video.height}@${event.video.fps}",
+                )
                 if (!current.tearingDown) {
                     current.mirror.show()
                     current.config.desktop?.onVideoStarted(current.config.traceHiCar)
@@ -1862,6 +1910,10 @@ class WirelessController(
                 }
             }
             is SessionEvent.VideoNegotiated -> {
+                current.stageTracer.mark(
+                    ConnectStageTracer.STAGE_NEGOTIATION_DONE,
+                    detail = "${event.video.width}x${event.video.height}@${event.video.fps}",
+                )
                 current.touchNegotiated = event.video.touchInput
                 current.keyNegotiated = event.video.keyInput
                 MediaKeys.negotiated(current.keys, current.mediaKeysDeclared, event.video.keyInput)
@@ -1872,6 +1924,7 @@ class WirelessController(
                 if (current.keyNegotiated && !current.tearingDown) MediaKeys.ready(app, current.keys)
             }
             is SessionEvent.DeviceSessionReady -> {
+                current.stageTracer.mark(ConnectStageTracer.STAGE_SESSION_READY, detail = "transport=${event.mediaTransport}")
                 Log.i(TAG, "[${current.id}] 无线设备会话就绪：plug=[${io.github.dongshull.caro.byd.HiCarCapabilityRegistry.plugSummary()}]")
                 attachHotPlugListener(current)
                 if (!current.tearingDown) current.driving.start(app) { drivingMode, allowWhenUnplugged ->
@@ -2069,7 +2122,16 @@ class WirelessController(
             is SessionEvent.AppsListReceived -> {
                 FusionProbeLogger.record528Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
                 current.fusion.onDmsdp528Received(event.data, event.receiptAction)?.let { sendListReceipt(current, it) }
-                if (current.fusion.listLoaded) current.listRequests.stop()
+                if (current.fusion.listLoaded) {
+                    current.listRequests.stop()
+                    val count = mutableFusion.value?.apps?.size ?: 0
+                    if (count > 0) {
+                        current.stageTracer.markMilestone(
+                            ConnectStageTracer.STAGE_FUSION_ICONS_SHOWN,
+                            detail = "apps=$count source=528",
+                        )
+                    }
+                }
             }
             is SessionEvent.AppOperationResult -> {
                 FusionProbeLogger.record529Recv(TAG, current.id, event)
@@ -2101,7 +2163,16 @@ class WirelessController(
                 val receipts = current.fusion.onSocketData(event.report)
                 FusionProbeLogger.recordFusionSocketData(TAG, current.id, event, receipts)
                 receipts.forEach { sendListReceipt(current, it) }
-                if (current.fusion.listLoaded) current.listRequests.stop()
+                if (current.fusion.listLoaded) {
+                    current.listRequests.stop()
+                    val count = mutableFusion.value?.apps?.size ?: 0
+                    if (count > 0) {
+                        current.stageTracer.markMilestone(
+                            ConnectStageTracer.STAGE_FUSION_ICONS_SHOWN,
+                            detail = "apps=$count source=cmd5",
+                        )
+                    }
+                }
             }
             SessionEvent.PeerDeviceInfoExchanged -> {
                 if (current.config.desktop?.fusionActive == true && !current.peer101FusionScheduled) {
@@ -2601,6 +2672,7 @@ class WirelessController(
     /** 按顺序收尾，见类注释。可重复调用。 */
     private fun teardown(current: Attempt) {
         if (current.tearingDown) return
+        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_START)
         mutableMirror.value = null
         current.fusion.clear()
         mutableFusion.value = null
@@ -2628,6 +2700,7 @@ class WirelessController(
         }
         // 1. 协议层：会话按顺序收尾（TEARDOWN、关蓝牙、拆 WiFi 网络）；已经结束时立即返回，否则最多阻塞几秒。
         current.runner.close()
+        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_RUNNER)
         // 2. 先关麦克风再关音频输出，避免退出通话模式瞬间触发 restartMic，再兜底关解码器。
         current.mic.close()
         current.audio.close()
@@ -2638,8 +2711,11 @@ class WirelessController(
         }
         lateDecoder?.close()
         decoderCloseThread?.let { runCatching { it.join(1_500L) } }
+        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_MEDIA)
         // 3. 平台资源兜底：正常收尾时会话已经逐个关过，这里什么都不剩；执行器意外退出时靠这一步撤掉服务记录、拆 WiFi 网络。
         current.executor.closeAll()
+        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_PLATFORM)
+        current.stageTracer.markTeardown(ConnectStageTracer.STAGE_TEARDOWN_DONE)
         maybeFinish(current)
     }
 
