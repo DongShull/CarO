@@ -287,6 +287,8 @@ class RealLayersFlowTest {
         val reply = Json.parseToJsonElement(out.filterIsInstance<HiCarAuthAction.Send>().single().bytes.text()).jsonObject
         assertEquals(Synthetic.ENVELOPE_VERSION, reply.getValue("version").jsonPrimitive.content)
         assertEquals(pin, reply.getValue("pin_code").jsonPrimitive.content)
+        assertEquals("false", reply.getValue("is_manual_reconnect").toString())
+        assertEquals(pin, reply.getValue("plain_pin_code").jsonPrimitive.content)
         val info = Json.parseToJsonElement(reply.getValue("data").jsonPrimitive.content).jsonObject
         val infoMap = info.mapValues { it.value.jsonPrimitive.content }
         val expectedRates = config.dmsdpDisplay().resolvedBitrates()

@@ -316,6 +316,7 @@ class WirelessController(
     private class PendingSurfaceDial(
         val target: ReconnectTarget,
         val resumeWiredAfter: Boolean,
+        val manualReconnect: Boolean,
         val timeout: Runnable,
     )
 
@@ -497,7 +498,12 @@ class WirelessController(
                 BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly, wirelessPrefs.bluetoothSilentMode)
             ) {
                 Log.i(TAG, "界面已到前台，继续主动拨手机（${(pending.target.address ?: "(无)")}）")
-                begin(Kind.RECONNECT, reconnect = pending.target, resumeWiredAfter = pending.resumeWiredAfter)
+                begin(
+                    Kind.RECONNECT,
+                    reconnect = pending.target,
+                    resumeWiredAfter = pending.resumeWiredAfter,
+                    manualReconnect = pending.manualReconnect,
+                )
                 if (attempt == null && pending.resumeWiredAfter) {
                     Log.i(TAG, "这次没拨成，让有线回到等插线")
                     resumeWiredWaiting()
@@ -551,7 +557,13 @@ class WirelessController(
             if (pending != null) {
                 pendingAfterWired = null
                 Log.i(TAG, "有线已经停下，接着拨手机（${pending.why}）")
-                beginReconnect(pending.address, pending.why, preemptWired = false, resumeWiredAfter = true)
+                beginReconnect(
+                    pending.address,
+                    pending.why,
+                    preemptWired = false,
+                    resumeWiredAfter = true,
+                    manualReconnect = pending.manualReconnect,
+                )
                 return@post
             }
             refreshIdleStatus("有线连接结束了")
@@ -804,6 +816,8 @@ class WirelessController(
         modeOverride: WirelessMode? = null,
         /** 自动回退时这次失败后还要继续尝试的方式队列。 */
         fallbackRemaining: List<WirelessMode> = emptyList(),
+        /** 仅在 `Kind.RECONNECT` 且由用户手动入口触发时为 true；自动触发回连恒为 false。 */
+        manualReconnect: Boolean = false,
     ) {
         if (attempt != null) return
         userStopped = false
@@ -918,6 +932,10 @@ class WirelessController(
             },
         )
         val hostSupportsUsb = app.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_USB_HOST)
+        // 手动回连判定（对照原厂 HiCarAdapter.startReconnect(mac, isManualReconnect)）：
+        // 用户点「开始」顺带拨已配对手机（Kind.MANUAL && dial != null）或手动调用 reconnectPhone（Kind.RECONNECT && manualReconnect）为 true；
+        // 自动后台回连、蓝牙自动触发拨号、纯扫码配对均为 false。
+        val isManualReconnect = (kind == Kind.MANUAL && dial != null) || (kind == Kind.RECONNECT && manualReconnect)
         val config = try {
             WirelessReceiverConfig(
                 identity = effectiveIdentity,
@@ -945,6 +963,7 @@ class WirelessController(
                 initialDayNightMode = initDayNight,
                 brandDisabled = !plug502Init,
                 hardwareProfile = io.github.dongshull.caro.byd.FusionHardwareInfoProvider.collect(app),
+                manualReconnect = isManualReconnect,
             )
         } catch (e: IllegalArgumentException) {
             return blocked(kind, WirelessNotice.StartFailed("配置不合法：${e.message}"), AutoHold.START_FAILED)
@@ -1235,7 +1254,7 @@ class WirelessController(
      * 真的拨出去了同样计入冷却和这次蓝牙连接（[ReconnectTriggers.commitDial]，在 [begin] 里记）。
      */
     fun reconnectPhone(address: String, why: String) = post {
-        beginReconnect(address, why, preemptWired = true)
+        beginReconnect(address, why, preemptWired = true, manualReconnect = true)
     }
 
     /**
@@ -1250,6 +1269,7 @@ class WirelessController(
         preemptWired: Boolean,
         resumeWiredAfter: Boolean = false,
         silentBackground: Boolean = false,
+        manualReconnect: Boolean = false,
     ) {
         fun giveUp() {
             if (resumeWiredAfter) {
@@ -1283,7 +1303,7 @@ class WirelessController(
         if (wiredActive()) {
             if (preemptWired && wiredWaitingForPhone()) {
                 Log.i(TAG, "有线在等插线：请它先停下，改为车机主动拨手机（$why）")
-                pendingAfterWired = PendingReconnect(address, why)
+                pendingAfterWired = PendingReconnect(address, why, manualReconnect)
                 stopWiredWaiting()
             } else {
                 Log.i(TAG, "有线连接在进行，不拨手机（$why）")
@@ -1305,13 +1325,13 @@ class WirelessController(
         val target = ReconnectTarget(address, name)
         if (silentBackground) {
             Log.i(TAG, "蓝牙触发静默运行：后台直接拨手机（${(address ?: "(无)")}），投屏就绪后再自动弹出画面（$why）")
-            begin(Kind.RECONNECT, reconnect = target, resumeWiredAfter = resumeWiredAfter, silentBackground = true)
+            begin(Kind.RECONNECT, reconnect = target, resumeWiredAfter = resumeWiredAfter, silentBackground = true, manualReconnect = manualReconnect)
             if (attempt == null) giveUp()
             return
         }
         if (!surfaceUi(why)) {
             Log.i(TAG, "车机主动拨手机（${(address ?: "(无)")}）：$why")
-            begin(Kind.RECONNECT, reconnect = target, resumeWiredAfter = resumeWiredAfter)
+            begin(Kind.RECONNECT, reconnect = target, resumeWiredAfter = resumeWiredAfter, manualReconnect = manualReconnect)
             if (attempt == null) giveUp()
             return
         }
@@ -1329,14 +1349,14 @@ class WirelessController(
                         giveUp()
                     }
                     else -> {
-                        begin(Kind.RECONNECT, reconnect = target, resumeWiredAfter = resumeWiredAfter)
+                        begin(Kind.RECONNECT, reconnect = target, resumeWiredAfter = resumeWiredAfter, manualReconnect = manualReconnect)
                         if (attempt == null) giveUp()
                     }
                 }
                 syncHotspotStandby()
             }
         }
-        pendingSurfaceDial = PendingSurfaceDial(target, resumeWiredAfter, timeout)
+        pendingSurfaceDial = PendingSurfaceDial(target, resumeWiredAfter, manualReconnect, timeout)
         handler.postDelayed(timeout, SURFACE_WAIT_MS)
     }
 
@@ -1552,7 +1572,7 @@ class WirelessController(
     private class ReconnectTarget(val address: String, val name: String)
 
     /** 有线在等插线时来了要拨的手机：等有线停好后再拨。 */
-    private class PendingReconnect(val address: String, val why: String)
+    private class PendingReconnect(val address: String, val why: String, val manualReconnect: Boolean = false)
 
     /** 本机为什么停掉这次连接（会话自己结束的为 null）。决定之后自动回连多久再来。 */
     private enum class StopReason {

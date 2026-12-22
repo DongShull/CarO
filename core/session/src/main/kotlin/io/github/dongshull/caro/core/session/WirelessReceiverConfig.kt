@@ -62,6 +62,12 @@ class WirelessReceiverConfig(
     val brandDisabled: Boolean = false,
     val desktop: DesktopSession? = null,
     val hardwareProfile: DmsdpConfig.HardwareProfile = DmsdpConfig.HardwareProfile(),
+    /**
+     * 本次无线连接是否为用户手动触发的回连（写进认证外层信封 `is_manual_reconnect`）：
+     * - true：用户手动点击回连 / 手动点开始并拨已配对手机；
+     * - false：自动后台回连、蓝牙触发自动拨号、扫码配对。
+     */
+    val manualReconnect: Boolean = false,
 ) {
     /** 本机 deviceId（64 位大写十六进制），与有线同一算法。 */
     val deviceId: String
@@ -120,7 +126,9 @@ class WirelessReceiverConfig(
         envelopeVersion = authEnvelopeVersion,
         pin = pinCode,
         usbConnection = false,
-        fusionEnvelopeFields = desktop?.mode == DesktopMode.FUSION,
+        // 按 BYD PhoneCar SDK NearbyConnectControl.getSendData：三档均发外层信封键，is_manual_reconnect 如实区分手动/自动回连。
+        fusionEnvelopeFields = true,
+        isManualReconnect = manualReconnect,
         traceEnvelope = traceHiCar,
     )
 

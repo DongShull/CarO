@@ -154,15 +154,23 @@ class HiCarAuthSession(
         // 无线时手机已经从二维码或用户输入拿到连接码，车机不下发 pin_code。
         if (pin != null && config.usbConnection) response.append(",\"pin_code\":").append(CompactJson.quote(pin))
         if (config.fusionEnvelopeFields) {
-            // 仅融合档补齐外层信封键（is_manual_reconnect 与 plain_pin_code 值按 SDK 报告推断，经典/镜像逐字节不变）。
-            val plainPin = if (hasPin) (pin ?: "") else ""
-            response.append(",\"is_manual_reconnect\":false")
-            response.append(",\"plain_pin_code\":").append(CompactJson.quote(plainPin))
+            // 查证自 BYD PhoneCar SDK classes4.dex `NearbyConnectControl.getSendData` + `HiCarAuthenticationImpl.startConnectTrustPeerDevice`：
+            // 1. `is_manual_reconnect`（Boolean）：用户手动触发回连（如点击开始并拨已配对手机 / 手动重连入口）为 true；
+            //    自动后台回连、扫码配对、手机主动连入、有线 USB 均为 false。
+            // 2. `plain_pin_code`（String，缺席即不发）：取 `NearbyConnectControl.mPinCode`；
+            //    首次输码配对（has_pin=true 且有 6 位 pin）发 6 位明文 PIN；
+            //    免码信任回连（has_pin=false，mPinCode=null）时 `org.json.JSONObject.put(k, null)` 会移除该键，故缺席不发。
+            response.append(",\"is_manual_reconnect\":").append(config.isManualReconnect)
+            if (hasPin && !pin.isNullOrEmpty()) {
+                response.append(",\"plain_pin_code\":").append(CompactJson.quote(pin))
+            }
         }
         response.append('}')
         val responseText = response.toString()
         config.traceEnvelope(
-            "认证 oper_type=1 TX 外层信封(fusionEnvelope=${config.fusionEnvelopeFields},has_pin=$hasPin) raw=$responseText",
+            "认证 oper_type=1 TX 外层信封(envelopeFields=${config.fusionEnvelopeFields}," +
+                "is_manual_reconnect=${config.isManualReconnect},has_pin=$hasPin,plain_pin_code=${if (hasPin && !pin.isNullOrEmpty()) "present(6)" else "absent"}) " +
+                "raw=$responseText",
         )
         return listOfNotNull(
             repeat,
@@ -254,8 +262,17 @@ class HiCarAuthConfig(
      * 应答里 `usb_connection` 为 false、不带 `pin_code`，手机的握手也必须声明 `usb_connection=false`。
      */
     val usbConnection: Boolean = true,
-    /** 仅融合档启用：在 oper_type=1 应答外层信封补 `is_manual_reconnect` 与 `plain_pin_code`；经典/镜像恒关。 */
+    /**
+     * 是否在 oper_type=1 应答外层信封按原厂 `NearbyConnectControl.getSendData` 规则补
+     * `is_manual_reconnect` 与 `plain_pin_code`（有线/无线三档均启用；core/auth 默认 false 保持旧向量兼容）。
+     */
     val fusionEnvelopeFields: Boolean = false,
+    /**
+     * `is_manual_reconnect` 取值（仅 [fusionEnvelopeFields]=true 时发送）：
+     * - true：车机侧用户手动发起回连（对应原厂 `HiCarAdapter.startReconnect(mac, isManualReconnect=true)`）；
+     * - false：自动后台回连、扫码/被动等待配对、有线 USB 连接。
+     */
+    val isManualReconnect: Boolean = false,
     /** 认证 oper_type=1 外层信封原文追踪（默认空回调；脱敏由日志页眼睛开关统一控制）。 */
     val traceEnvelope: (String) -> Unit = {},
 ) {

@@ -135,7 +135,9 @@ class ReceiverConfig(
         envelopeVersion = authEnvelopeVersion,
         pin = pin,
         usbConnection = true,
-        fusionEnvelopeFields = desktop?.mode == DesktopMode.FUSION,
+        // 按 BYD PhoneCar SDK NearbyConnectControl.getSendData：三档均发外层信封键；有线 USB 连接非手动无线回连，恒为 false。
+        fusionEnvelopeFields = true,
+        isManualReconnect = false,
         traceEnvelope = traceHiCar,
     )
 
