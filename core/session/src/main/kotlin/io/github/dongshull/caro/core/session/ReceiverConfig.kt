@@ -96,6 +96,10 @@ class ReceiverConfig(
     val desktop: DesktopSession? = null,
     /** 仅融合档 type=17 cmdId=1 硬件信息使用；默认空串兜底。 */
     val hardwareProfile: DmsdpConfig.HardwareProfile = DmsdpConfig.HardwareProfile(),
+    /** 本机真实 USB 能力（101 `properties["5007"]`）；有线连接默认 true，无线由上层按真实硬件探测传入。 */
+    val supportsUsb: Boolean = true,
+    /** 本机真实 SoftAp 热点配置 JSON（101 `properties["2028"]`）；拿不到真实值时为 null（缺席不发）。 */
+    val softApConfig: String? = null,
 ) {
     /** 本机 deviceId（64 位大写十六进制）：认证里的本机身份、设备会话里的本机标识都用它。 */
     val deviceId: String = NearbySession.deviceId(identity.host, bluetoothAddress)
@@ -161,6 +165,13 @@ class ReceiverConfig(
         mic = mic?.let { DmsdpConfig.Mic(it.profile) },
         fusionManagement = desktop?.mode == DesktopMode.FUSION,
         hardwareProfile = hardwareProfile,
+        allowMediaButton = true,
+        abandonAudioFocus = false,
+        supportUsb = supportsUsb,
+        codecConfigureFlag = 0,
+        ignoreAndroidCamera = true,
+        cameraCustomDefine = null,
+        softApConfig = softApConfig,
         phoneVersion = phoneVersion,
         traceHiCar = traceHiCar,
         isDataTypePlugged = isDataTypePlugged,

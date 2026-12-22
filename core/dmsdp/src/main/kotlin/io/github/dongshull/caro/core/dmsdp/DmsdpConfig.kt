@@ -46,6 +46,42 @@ class DmsdpConfig(
     val fusionManagement: Boolean = false,
     /** 融合档 type=17 cmdId=1 硬件信息（17 键扁平全字符串）；未提供时自动按空串兜底，仅融合档使用。 */
     val hardwareProfile: HardwareProfile = HardwareProfile(),
+    /**
+     * 101 `properties["5042"]`（`DEVICE_SUPPORT_MEDIA_BUTTON_BOOLEAN` / `allowMediaButton`）：
+     * 查证自 BYD PhoneCar SDK `DmsdpAdapter.convertDeviceInfo`（Boolean）。null 表示不写入（保持旧向量兼容）。
+     */
+    val allowMediaButton: Boolean? = null,
+    /**
+     * 101 `properties["5044"]`（`DEVICE_IS_ABANDON_AUDIOFOCUS_BOOLEAN`）：
+     * 查证自 BYD PhoneCar SDK `CarConfig$Builder` 默认 `false`、`DmsdpAdapter.addAudioProperties`（Boolean）。null 表示不写入。
+     */
+    val abandonAudioFocus: Boolean? = null,
+    /**
+     * 101 `properties["5007"]`（`DEVICE_SUPPORTUSB_BOOLEAN` / `isSupportUsb`）：
+     * 查证自 BYD PhoneCar SDK `DmsdpAdapter.convertDeviceInfo`（Boolean），按本机真实 USB 能力填。null 表示不写入。
+     */
+    val supportUsb: Boolean? = null,
+    /**
+     * 101 `properties["1020"]`（`DISPLAY_CONFIG_FLAG_INT` / `codecConfigureFlag`）：
+     * 查证自 BYD PhoneCar SDK `HiCarCarAdapter` 默认 0、`DmsdpAdapter.addInitProperty` 仅 `> 0` 时写入；0 或 null 缺席。
+     */
+    val codecConfigureFlag: Int? = null,
+    /**
+     * 101 `properties["5017"]`（`DEVICE_IGNORE_ANDROID_CAMERA_BOOLEAN`）：
+     * 查证自 BYD PhoneCar SDK `HiCarCarAdapter` 无相机形态默认 `true`（配合 `2015` 缺席）。null 时仅融合档沿用 true。
+     */
+    val ignoreAndroidCamera: Boolean? = null,
+    /**
+     * 101 `properties["2015"]`（`CAMERA_CUSTOM_ON_DEVICE` / `cameraCustomDefine`，JSON 字符串）：
+     * 查证自 BYD PhoneCar SDK `DmsdpAdapter.convertDeviceInfo`：无相机形态为 null 缺席（配合 5017=true）。
+     */
+    val cameraCustomDefine: String? = null,
+    /**
+     * 101 `properties["2028"]`（`SOFT_AP_CONFIG` / `softApConfig`，`SoftApConfig` JSON 字符串）：
+     * 查证自 BYD PhoneCar SDK `DmsdpAdapter.convertDeviceInfo` + `SoftApConfig`；仅拿得到本机真实热点信息时填入，
+     * 拿不到为 null 缺席（禁止编造 SSID/密码），日志脱敏仅记长度。
+     */
+    val softApConfig: String? = null,
     /** OPTIONS 里是否声明支持 UDP 保活（`UdpKA: 1`）。最终用哪种由手机选。 */
     val advertiseUdpKeepAlive: Boolean = true,
     /**

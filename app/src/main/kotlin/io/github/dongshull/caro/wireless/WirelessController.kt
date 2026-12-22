@@ -917,13 +917,14 @@ class WirelessController(
                 DesktopMode.MIRROR -> "镜像（声明 currentDesktop=3，需两个共同桌面）"
             },
         )
+        val hostSupportsUsb = app.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_USB_HOST)
         val config = try {
             WirelessReceiverConfig(
                 identity = effectiveIdentity,
                 bluetoothAddress = address,
                 display = display.withClarity(clarity),
                 trustStore = trustStore,
-                supportsUsb = true,
+                supportsUsb = hostSupportsUsb,
                 touchInput = true,
                 mediaKeyInput = MediaKeyPreferences(app).anyEnabled,
                 timeouts = WirelessNetworkPlan.timeouts(carHotspot = useCarHotspot),

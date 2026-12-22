@@ -83,12 +83,17 @@ internal class DeviceMessageHandler(
         peerDeviceId = deviceId
         if (!localInfoSent) {
             val local = localDeviceObject()
-            val propsNote = if (config.fusionManagement) {
-                val props = local["properties"] as JsonObject
-                " 1011(DPI)=${props["1011"]} properties=$props"
-            } else ""
+            val props = local["properties"] as JsonObject
+            val sanitizedProps = sanitizePropertiesForLog(props)
+            val omittedNotes = buildList {
+                if ("1020" !in props) add("1020=absent(codecConfigureFlag=${config.codecConfigureFlag ?: "null"},SDK规则<=0不发)")
+                if ("2015" !in props) add("2015=absent(无相机形态:5017=${props["5017"] ?: "absent"},cameraCustomDefine=null)")
+                if ("2028" !in props) add("2028=absent(无活跃SoftAp真实配置)")
+            }
+            val omittedText = if (omittedNotes.isEmpty()) "" else " omitted=[${omittedNotes.joinToString(", ")}]"
             config.traceHiCar(
-                "101 TX 2003=${config.host.fullModel} fusionProps=${config.fusionManagement}$propsNote " +
+                "101 TX 2003=${config.host.fullModel} fusionProps=${config.fusionManagement} " +
+                    "1011(DPI)=${props["1011"] ?: "absent"} properties=$sanitizedProps$omittedText " +
                     "dayNightInfo/steeringWheelPos 未声明，线协议位置待核实 fields=${local.keys}",
             )
             reply(command(CMD_DEVICE_INFO, local))
@@ -138,12 +143,21 @@ internal class DeviceMessageHandler(
                     d.gop?.let { put("1016", it) }
                     d.bitrate?.let { put("1017", it) }
                 }
+                // 1020（DISPLAY_CONFIG_FLAG_INT / codecConfigureFlag）：照原厂 DmsdpAdapter.addInitProperty 仅 >0 时发；原厂 BYD 值为 0 故缺席。
+                config.codecConfigureFlag?.takeIf { it > 0 }?.let { put("1020", it) }
             }
+            config.supportUsb?.let { put("5007", it) }
+            config.allowMediaButton?.let { put("5042", it) }
+            config.abandonAudioFocus?.let { put("5044", it) }
+            val ignoreCamera = config.ignoreAndroidCamera ?: if (config.fusionManagement) true else null
+            ignoreCamera?.let { put("5017", it) }
+            // 2015（CAMERA_CUSTOM_ON_DEVICE）：无相机形态按原厂 HiCarCarAdapter 走 5017=true + cameraCustomDefine=null（缺席）。
+            config.cameraCustomDefine?.takeIf { it.isNotEmpty() }?.let { put("2015", it) }
+            // 2028（SOFT_AP_CONFIG）：仅在拿到本机真实 SoftAp 配置时发（JSON 字符串），拿不到则缺席（绝不编造 SSID/密码）。
+            config.softApConfig?.takeIf { it.isNotEmpty() }?.let { put("2028", it) }
             if (config.fusionManagement) {
                 put("1033", FUSION_PROP_1033)
-                put("5017", true)
                 put("2027", FUSION_PROP_2027_CHANNELS)
-                // 2028 为热点配置，无独立 AP 热点信息时原厂缺席（绝不发空串）。
                 // 2023/2022 为 String(JSON) 音频能力，原厂恒发（2xxx 类型必须为 String，绝不填整数）。
                 put("2023", FUSION_PROP_2023_SPEAKER_CAP)
                 put("2022", FUSION_PROP_2022_MIC_CAP)
@@ -250,6 +264,17 @@ internal class DeviceMessageHandler(
         private const val FUSION_PROP_2022_MIC_CAP = """{"profiles":[],"extendInfo":{"MIC":"1",}}"""
         private const val FUSION_PROP_1046_AUDIO = 20
         private const val MM_PER_INCH = 25.4
+
+        /** 日志打印 101 properties 时对 2028（SoftApConfig，含 SSID/密码）脱敏仅记长度，其余键全量保留。 */
+        internal fun sanitizePropertiesForLog(props: JsonObject): JsonObject {
+            val raw2028 = props["2028"] ?: return props
+            val len = (raw2028 as? JsonPrimitive)?.content?.length ?: raw2028.toString().length
+            return buildJsonObject {
+                for ((k, v) in props) {
+                    if (k == "2028") put(k, "<redacted len=$len>") else put(k, v)
+                }
+            }
+        }
 
         /** 按原厂 CarInfoUtils 公式由像素宽高与对角屏尺寸（英寸）计算物理屏宽高（mm）；算不出返回 null（对应键缺席）。 */
         internal fun physicalSizeMm(widthPx: Int, heightPx: Int, screenSizeInchText: String): Pair<Int, Int>? {

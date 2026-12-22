@@ -84,7 +84,7 @@ class WirelessReceiverConfig(
      * WiFi 阶段内嵌的有线编排器用的配置：本机地址是车机在 WiFi 上的地址。它的控制监听由 [ControlLink.wifi] 决定
      * （随机端口），这里的控制端口只为满足 [ReceiverConfig] 的取值检查，不会用到。
      */
-    internal fun wifiPhaseConfig(localIp: String): ReceiverConfig = ReceiverConfig(
+    internal fun wifiPhaseConfig(localIp: String, softApConfig: String? = null): ReceiverConfig = ReceiverConfig(
         identity = identity,
         bluetoothAddress = bluetoothAddress,
         localIp = localIp,
@@ -110,6 +110,8 @@ class WirelessReceiverConfig(
         fusionDesktop = fusionDesktop,
         desktop = desktop,
         hardwareProfile = hardwareProfile,
+        supportsUsb = supportsUsb,
+        softApConfig = softApConfig,
     )
 
     internal fun authConfig(pinCode: String): HiCarAuthConfig = HiCarAuthConfig(
