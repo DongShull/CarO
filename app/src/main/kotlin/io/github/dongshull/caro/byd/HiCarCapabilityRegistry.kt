@@ -412,7 +412,7 @@ internal object HiCarCapabilityRegistry {
             direction = "手→车+回",
             whatIsIt = "手机推送低电量(≤10%/5%)、手机过热通知或元数据隐私授权确认弹框（融合档经加密 socket cmdId=5 下发，亦兼容 DMSDP module=1）。",
             valueMeaning = "MessageData{Status(0创建更新/1移除), Type(1通知/2弹框), Id, Title, MainText, SubText, OptText, AppPackage, Button1..3, AppIcon, InfoImage}；通知回 {\"MessageDataResp\":{\"RespCode\":100000,\"Id\":...,\"Type\":...}}，弹框用户点击后回带 Button1/Button2/Button3 布尔值的 MessageDataResp。",
-            translationRule = "融合 socket 收到 531 保存状态并记关键字段与图片字节数；Type=1 通知立即回 100000；Type=2 带按钮弹框在融合桌面渲染真实文案由用户点击后发送官方 MessageDataResp（绝不自动替用户同意授权）。",
+            translationRule = "融合 socket 与 DMSDP 收到 531 均解析官方字段（AppIcon/AppName/Title/MainText/SubText/OptText/Button1..3）并记全量日志（图标只记字节长度）；Type=1 通知或无按钮消息立即回 100000；Type=2 且带按钮的确认请求在融合桌面以全屏半透明遮罩+自绘模态弹框呈现，用户点击按钮后回官方 MessageDataResp（绝不自动替用户同意授权）；无确认需求不弹窗。",
             state = Availability.WAITING,
             missingSignal = "需 514 后由手机触发授权弹框/低电/过热消息时推送",
             impact = "融合档下可承接手机授权弹框确认并完成 531 官方回包流程",

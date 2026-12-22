@@ -346,8 +346,18 @@ sealed class DmsdpEvent : DmsdpOutput {
         val id: Int?,
         val title: String?,
         val rawPreview: String,
+        val appName: String? = null,
+        val mainText: String? = null,
+        val subText: String? = null,
+        val optText: String? = null,
+        val appPackage: String? = null,
+        val button1: String? = null,
+        val button2: String? = null,
+        val button3: String? = null,
+        val autoReplied: Boolean = true,
     ) : DmsdpEvent() {
-        override fun toString() = "MessageMetaDataReceived(type=$msgType, status=$status, id=$id)"
+        override fun toString() =
+            "MessageMetaDataReceived(type=$msgType, status=$status, id=$id, autoReplied=$autoReplied)"
     }
 
     /** 手机发来的 533 前台应用通知（对齐比亚迪 SDK：回包 RespCode 为字符串 "100000"/"-100000"）。 */

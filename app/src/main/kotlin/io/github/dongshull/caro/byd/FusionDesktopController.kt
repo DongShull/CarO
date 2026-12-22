@@ -166,6 +166,7 @@ internal data class FusionMessageItem(
     val id: Int,
     val type: Int? = null,
     val status: Int? = null,
+    val appName: String? = null,
     val title: String? = null,
     val mainText: String? = null,
     val subText: String? = null,
@@ -174,6 +175,7 @@ internal data class FusionMessageItem(
     val button1: String? = null,
     val button2: String? = null,
     val button3: String? = null,
+    val appIconBytes: ByteArray? = null,
     val appIconBytesLen: Int = 0,
     val infoImageBytesLen: Int = 0,
     val rawKeys: Set<String> = emptySet(),
@@ -181,6 +183,47 @@ internal data class FusionMessageItem(
     /** 官方规范：Type=2 弹框消息且含按钮时需用户在车机端点击确认，绝不自动替用户同意隐私授权。 */
     val needsUserConfirmation: Boolean
         get() = type == 2 && status != 1 && (button1 != null || button2 != null || button3 != null)
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is FusionMessageItem) return false
+        return id == other.id &&
+            type == other.type &&
+            status == other.status &&
+            appName == other.appName &&
+            title == other.title &&
+            mainText == other.mainText &&
+            subText == other.subText &&
+            optText == other.optText &&
+            appPackage == other.appPackage &&
+            button1 == other.button1 &&
+            button2 == other.button2 &&
+            button3 == other.button3 &&
+            appIconBytesLen == other.appIconBytesLen &&
+            infoImageBytesLen == other.infoImageBytesLen &&
+            rawKeys == other.rawKeys &&
+            (appIconBytes?.contentEquals(other.appIconBytes) ?: (other.appIconBytes == null))
+    }
+
+    override fun hashCode(): Int {
+        var result = id
+        result = 31 * result + (type ?: 0)
+        result = 31 * result + (status ?: 0)
+        result = 31 * result + (appName?.hashCode() ?: 0)
+        result = 31 * result + (title?.hashCode() ?: 0)
+        result = 31 * result + (mainText?.hashCode() ?: 0)
+        result = 31 * result + (subText?.hashCode() ?: 0)
+        result = 31 * result + (optText?.hashCode() ?: 0)
+        result = 31 * result + (appPackage?.hashCode() ?: 0)
+        result = 31 * result + (button1?.hashCode() ?: 0)
+        result = 31 * result + (button2?.hashCode() ?: 0)
+        result = 31 * result + (button3?.hashCode() ?: 0)
+        result = 31 * result + (appIconBytes?.contentHashCode() ?: 0)
+        result = 31 * result + appIconBytesLen
+        result = 31 * result + infoImageBytesLen
+        result = 31 * result + rawKeys.hashCode()
+        return result
+    }
 }
 
 /** 542 导航接力地址状态（对照比亚迪 HicarHandoffSdk$4：address 可含 "|" 分隔，首段为地名/POI）。 */
@@ -731,6 +774,7 @@ internal object FusionMessage531Parser {
         val id: Int? = null,
         val type: Int? = null,
         val status: Int? = null,
+        val appName: String? = null,
         val title: String? = null,
         val mainText: String? = null,
         val subText: String? = null,
@@ -739,6 +783,7 @@ internal object FusionMessage531Parser {
         val button1: String? = null,
         val button2: String? = null,
         val button3: String? = null,
+        val appIconBytes: ByteArray? = null,
         val appIconBytesLen: Int = 0,
         val infoImageBytesLen: Int = 0,
         val topKeys: Set<String> = emptySet(),
@@ -769,13 +814,15 @@ internal object FusionMessage531Parser {
             ?: root
         val appIconElem = body["AppIcon"] ?: body["appIcon"]
         val infoImgElem = body["InfoImage"] ?: body["infoImage"]
-        val appIconLen = appIconElem?.let { FusionAppListParser.decodeImageElement(it)?.size ?: FusionAppListParser.measureImageElementLength(it) } ?: 0
+        val appIconBytes = appIconElem?.let { FusionAppListParser.decodeImageElement(it) }
+        val appIconLen = appIconBytes?.size ?: FusionAppListParser.measureImageElementLength(appIconElem)
         val infoImgLen = infoImgElem?.let { FusionAppListParser.decodeImageElement(it)?.size ?: FusionAppListParser.measureImageElementLength(it) } ?: 0
         return Parsed(
             valid = true,
             id = optInt(body, "Id", "id"),
             type = optInt(body, "Type", "type"),
             status = optInt(body, "Status", "status"),
+            appName = optString(body, "AppName", "appName"),
             title = optString(body, "Title", "title"),
             mainText = optString(body, "MainText", "mainText"),
             subText = optString(body, "SubText", "subText"),
@@ -784,6 +831,7 @@ internal object FusionMessage531Parser {
             button1 = optButtonText(body, "Button1", "button1"),
             button2 = optButtonText(body, "Button2", "button2"),
             button3 = optButtonText(body, "Button3", "button3"),
+            appIconBytes = appIconBytes,
             appIconBytesLen = appIconLen,
             infoImageBytesLen = infoImgLen,
             topKeys = root.keys,
@@ -1182,6 +1230,7 @@ internal class FusionDesktopController(
                             id = effectiveId,
                             type = parsed.type,
                             status = parsed.status,
+                            appName = parsed.appName,
                             title = parsed.title,
                             mainText = parsed.mainText,
                             subText = parsed.subText,
@@ -1190,6 +1239,7 @@ internal class FusionDesktopController(
                             button1 = parsed.button1,
                             button2 = parsed.button2,
                             button3 = parsed.button3,
+                            appIconBytes = parsed.appIconBytes,
                             appIconBytesLen = parsed.appIconBytesLen,
                             infoImageBytesLen = parsed.infoImageBytesLen,
                             rawKeys = parsed.bodyKeys,
@@ -1220,6 +1270,53 @@ internal class FusionDesktopController(
     fun dismissMessage531(id: Int) {
         if (!enabled) return
         update { cur -> cur.copy(messages = cur.messages.filterNot { it.id == id }) }
+    }
+
+    /**
+     * DMSDP 控制通道（module=1, type=531）在融合档下收到的消息同步入队/移除：
+     * 仅 Type=2 且带按钮（需用户确认）时返回 true 交由融合桌面自绘弹框展示；Status=1 移除对应消息。
+     */
+    fun onDmsdp531Message(
+        id: Int?,
+        msgType: Int?,
+        status: Int?,
+        appName: String?,
+        title: String?,
+        mainText: String?,
+        subText: String?,
+        optText: String?,
+        appPackage: String?,
+        button1: String?,
+        button2: String?,
+        button3: String?,
+    ): Boolean {
+        if (!enabled) return false
+        val effectiveId = id ?: return false
+        if (status == 1) {
+            dismissMessage531(effectiveId)
+            return false
+        }
+        val item = FusionMessageItem(
+            id = effectiveId,
+            type = msgType,
+            status = status,
+            appName = appName,
+            title = title,
+            mainText = mainText,
+            subText = subText,
+            optText = optText,
+            appPackage = appPackage,
+            button1 = button1,
+            button2 = button2,
+            button3 = button3,
+        )
+        if (!item.needsUserConfirmation) return false
+        update { cur ->
+            val next = cur.messages.filterNot { it.id == item.id } + item
+            cur.copy(messages = next)
+        }
+        trace("DMSDP 531 授权弹框入队 Id=$effectiveId Title=${title ?: appName ?: "-"} Main=${mainText ?: "-"} Buttons=[1:${button1 ?: "-"},2:${button2 ?: "-"},3:${button3 ?: "-"}]")
+        return true
     }
 
     /** 收到 542 导航接力地址（对照比亚迪 HicarHandoffSdk$4：address 按 "|" 拆出地名/全址）后保存供融合桌面提示跳转导航。 */

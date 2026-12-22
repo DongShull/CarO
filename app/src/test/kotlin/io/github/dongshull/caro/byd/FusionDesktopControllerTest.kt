@@ -412,22 +412,69 @@ class FusionDesktopControllerTest {
         assertEquals(1, flow.value!!.scenes.size)
         assertEquals(1, flow.value!!.scenes.single().type)
 
-        // 531 Type=2 授权确认弹框（官方 String 按钮与对象按钮均兼容）
+        // 531 Type=2 授权确认弹框（官方 String 按钮与对象按钮均兼容，兼容实测 Title 为空但带 AppName/AppIcon 场景）
         val m1 = feedFrame(
             3,
             531,
-            """{"MessageData":{"Status":0,"Type":2,"Id":1020,"Title":"授权请求","AppPackage":"com.huawei.hicar","MainText":"是否允许访问通话数据？","SubText":"允许后车机可显示通话信息","Button1":"允许","Button2":"拒绝"}}""",
+            """{"MessageData":{"Status":0,"Type":2,"Id":1020,"AppName":"HUAWEI HiCar","AppPackage":"com.huawei.hmos.hicar","MainText":"是否允许访问手机数据？","SubText":"允许后车机可显示通话信息","Button1":"允许","Button2":"暂不","Button3":"不再提醒"}}""",
         )
         assertEquals(1, m1.message531.size)
         val item = flow.value!!.messages.single()
         assertTrue(item.needsUserConfirmation)
+        assertEquals("HUAWEI HiCar", item.appName)
         assertEquals("允许", item.button1)
-        assertEquals("拒绝", item.button2)
+        assertEquals("暂不", item.button2)
+        assertEquals("不再提醒", item.button3)
         assertEquals(
             """{"MessageDataResp":{"RespCode":100000,"Id":1020,"Type":2,"Button1":true,"Button2":false,"Button3":false}}""",
             FusionMessage531Parser.buildRespJson(1020, 2, clickedButtonIndex = 1),
         )
         ctrl.dismissMessage531(1020)
+        assertTrue(flow.value!!.messages.isEmpty())
+
+        // 531 Type=1 普通通知或 Type=2 无按钮均不弹窗（needsUserConfirmation=false）
+        feedFrame(
+            4,
+            531,
+            """{"MessageData":{"Status":0,"Type":1,"Id":1021,"Title":"低电量提醒","MainText":"手机电量不足10%"}}""",
+        )
+        assertFalse(flow.value!!.messages.single().needsUserConfirmation)
+        ctrl.dismissMessage531(1021)
+
+        // DMSDP 531 确认弹框同步入队与 Status=1 移除
+        assertTrue(
+            ctrl.onDmsdp531Message(
+                id = 1022,
+                msgType = 2,
+                status = 0,
+                appName = "HUAWEI HiCar",
+                title = null,
+                mainText = "是否允许访问手机数据？",
+                subText = null,
+                optText = null,
+                appPackage = "com.huawei.hmos.hicar",
+                button1 = "允许",
+                button2 = "暂不",
+                button3 = null,
+            ),
+        )
+        assertEquals(1022, flow.value!!.messages.single().id)
+        assertFalse(
+            ctrl.onDmsdp531Message(
+                id = 1022,
+                msgType = 2,
+                status = 1,
+                appName = null,
+                title = null,
+                mainText = null,
+                subText = null,
+                optText = null,
+                appPackage = null,
+                button1 = null,
+                button2 = null,
+                button3 = null,
+            ),
+        )
         assertTrue(flow.value!!.messages.isEmpty())
     }
 

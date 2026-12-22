@@ -329,8 +329,18 @@ sealed class SessionEvent : SessionOutput {
         val id: Int?,
         val title: String?,
         val rawPreview: String,
+        val appName: String? = null,
+        val mainText: String? = null,
+        val subText: String? = null,
+        val optText: String? = null,
+        val appPackage: String? = null,
+        val button1: String? = null,
+        val button2: String? = null,
+        val button3: String? = null,
+        val autoReplied: Boolean = true,
     ) : SessionEvent() {
-        override fun toString() = "MessageMetaDataReceived(type=$msgType, status=$status, id=$id)"
+        override fun toString() =
+            "MessageMetaDataReceived(type=$msgType, status=$status, id=$id, autoReplied=$autoReplied)"
     }
 
     class ForegroundAppUpdated(

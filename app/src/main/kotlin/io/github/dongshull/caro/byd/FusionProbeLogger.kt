@@ -439,7 +439,7 @@ internal object FusionProbeLogger {
             tag,
             "[$attemptId] 融合531 帧#${msgEvent.seq} len=${msgEvent.frameLen} valid=${p.valid} " +
                 "Id=${p.id ?: "-"} Type=${p.type ?: "-"}($typeText) Status=${p.status ?: "-"}($statusText) " +
-                "App=${p.appPackage ?: "-"} Title=${p.title ?: "-"} Main=${p.mainText ?: "-"} Sub=${p.subText ?: "-"} Opt=${p.optText ?: "-"} " +
+                "App=${p.appPackage ?: "-"} AppName=${p.appName ?: "-"} Title=${p.title ?: "-"} Main=${p.mainText ?: "-"} Sub=${p.subText ?: "-"} Opt=${p.optText ?: "-"} " +
                 "Buttons=[1:${p.button1 ?: "-"}, 2:${p.button2 ?: "-"}, 3:${p.button3 ?: "-"}] " +
                 "图片字节(AppIcon=${p.appIconBytesLen}B,InfoImage=${p.infoImageBytesLen}B) " +
                 "keys=${p.bodyKeys} -> $actionDesc",

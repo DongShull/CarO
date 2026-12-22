@@ -123,16 +123,17 @@ internal fun FusionHomeScreen(
     BackHandler(enabled = drag.active != null) { drag.cancel("系统返回") }
     // 拦截底层投屏 Surface 点击，避免融合页操作穿透到底层画面。
     val swallowClicks = remember { MutableInteractionSource() }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Palette.Background)
-            .clickable(interactionSource = swallowClicks, indication = null, onClick = { drag.cancel("点击空白") })
-            // 滚动视口贴到系统导航栏，避免最后一行被固定的底部留白截断。
-            .padding(horizontal = if (compact) 18.dp else 28.dp)
-            .padding(top = if (compact) 14.dp else 20.dp),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Palette.Background)
+                .clickable(interactionSource = swallowClicks, indication = null, onClick = { drag.cancel("点击空白") })
+                // 滚动视口贴到系统导航栏，避免最后一行被固定的底部留白截断。
+                .padding(horizontal = if (compact) 18.dp else 28.dp)
+                .padding(top = if (compact) 14.dp else 20.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
+        ) {
         // 顶栏：左上角回首页房子按钮 + 标题 + 右上角操作按钮（刷新列表、HiCar）
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -329,16 +330,25 @@ internal fun FusionHomeScreen(
                     Text(notice, style = UiType.hint, color = Palette.Text)
                 }
             }
-            // 融合 531 Type=2 授权/确认弹框：展示手机下发真实文案，由用户点击按钮后回官方 MessageDataResp。
-            val authDialog = state.messages.firstOrNull { it.needsUserConfirmation }
-            if (authDialog != null) {
+        }
+        }
+        // 融合 531 Type=2 授权/确认自绘模态弹框：仅当收到需要用户确认的消息时全屏遮罩弹出，无确认需求不弹。
+        val authDialog = state.messages.firstOrNull { it.needsUserConfirmation }
+        if (authDialog != null) {
+            val modalBackdrop = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .clickable(interactionSource = modalBackdrop, indication = null, onClick = {}),
+                contentAlignment = Alignment.Center,
+            ) {
                 FusionMessage531Dialog(
                     item = authDialog,
                     compact = compact,
                     onClickButton = { index, label ->
                         onReply531Message(authDialog.id, authDialog.type, index, label)
                     },
-                    modifier = Modifier.align(Alignment.Center),
                 )
             }
         }
@@ -976,7 +986,35 @@ private fun FusionMessage531Dialog(
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(Dimens.CardRadius)
+    val iconShape = RoundedCornerShape(10.dp)
     val btnShape = RoundedCornerShape(10.dp)
+    val iconDp = if (compact) 32.dp else 38.dp
+    val iconPx = with(LocalDensity.current) { iconDp.roundToPx() }
+    val iconKey = "msg531_${item.id}"
+    val appIconBitmap = item.appIconBytes?.let { bytes ->
+        key(iconKey, bytes.size, bytes.contentHashCode(), iconPx) {
+            val initial = FusionIcons.peek(iconKey, bytes, iconPx)
+            val image by produceState<ImageBitmap?>(initialValue = initial, bytes) {
+                val hit = FusionIcons.peek(iconKey, bytes, iconPx)
+                if (hit != null) {
+                    if (value !== hit) value = hit
+                    return@produceState
+                }
+                value = withContext(Dispatchers.Default) {
+                    try {
+                        FusionIcons.decode(iconKey, bytes, iconPx)
+                    } catch (error: RuntimeException) {
+                        Log.w("CarO-HiCarCaps", "融合531弹框图标解码失败 key=$iconKey bytes=${bytes.size}", error)
+                        null
+                    }
+                }
+            }
+            image
+        }
+    }
+    val headerTitle = item.title?.takeIf { it.isNotBlank() }
+        ?: item.appName?.takeIf { it.isNotBlank() }
+        ?: "HiCar 授权确认"
     val buttons = listOfNotNull(
         item.button1?.let { 1 to it },
         item.button2?.let { 2 to it },
@@ -985,17 +1023,35 @@ private fun FusionMessage531Dialog(
     Column(
         modifier = modifier
             .fillMaxWidth(if (compact) 0.88f else 0.56f)
+            .shadow(12.dp, cardShape)
             .clip(cardShape)
             .background(Palette.CardElevated)
-            .border(1.dp, Palette.Accent.copy(alpha = 0.45f), cardShape)
+            .border(1.dp, Palette.Accent.copy(alpha = 0.50f), cardShape)
             .padding(horizontal = 22.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = item.title?.takeIf { it.isNotBlank() } ?: "HiCar 授权确认",
-            style = UiType.title(compact),
-            color = Palette.Text,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (appIconBitmap != null) {
+                Image(
+                    bitmap = appIconBitmap,
+                    contentDescription = headerTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(iconDp)
+                        .clip(iconShape)
+                        .background(Palette.Card),
+                )
+            }
+            Text(
+                text = headerTitle,
+                style = UiType.title(compact),
+                color = Palette.Text,
+                modifier = Modifier.weight(1f),
+            )
+        }
         if (!item.mainText.isNullOrBlank()) {
             Text(
                 text = item.mainText,

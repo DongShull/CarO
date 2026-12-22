@@ -939,7 +939,24 @@ class ReceiverSession internal constructor(
                     onFusionSocketPort(o.cmdId, o.port, out)
                 }
                 is DmsdpEvent.MessageMetaDataReceived ->
-                    out.add(SessionEvent.MessageMetaDataReceived(o.msgType, o.status, o.id, o.title, o.rawPreview))
+                    out.add(
+                        SessionEvent.MessageMetaDataReceived(
+                            msgType = o.msgType,
+                            status = o.status,
+                            id = o.id,
+                            title = o.title,
+                            rawPreview = o.rawPreview,
+                            appName = o.appName,
+                            mainText = o.mainText,
+                            subText = o.subText,
+                            optText = o.optText,
+                            appPackage = o.appPackage,
+                            button1 = o.button1,
+                            button2 = o.button2,
+                            button3 = o.button3,
+                            autoReplied = o.autoReplied,
+                        ),
+                    )
                 is DmsdpEvent.ForegroundAppUpdated ->
                     out.add(SessionEvent.ForegroundAppUpdated(o.status, o.appType, o.appName, o.rawPreview, o.replyPayload))
                 is DmsdpEvent.NavRelayReceived ->

@@ -1002,12 +1002,35 @@ class DmsdpSession(
                 out.event(event)
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MESSAGE_META_DATA -> {
-                val event = parseMessageMetaData(record.data)
-                if (config.isDataTypePlugged(TYPE_MESSAGE_META_DATA)) {
-                    val reply = buildMessageDataResp(event.id, event.msgType)
+                val parsed = parseMessageMetaData(record.data)
+                val plugged = config.isDataTypePlugged(TYPE_MESSAGE_META_DATA)
+                val needsFusionConfirm = config.fusionManagement &&
+                    parsed.msgType == 2 &&
+                    parsed.status != 1 &&
+                    (parsed.button1 != null || parsed.button2 != null || parsed.button3 != null)
+                val autoReplied = plugged && !needsFusionConfirm
+                if (autoReplied) {
+                    val reply = buildMessageDataResp(parsed.id, parsed.msgType)
                     sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MESSAGE_META_DATA, reply, out)
                 }
-                out.event(event)
+                out.event(
+                    DmsdpEvent.MessageMetaDataReceived(
+                        msgType = parsed.msgType,
+                        status = parsed.status,
+                        id = parsed.id,
+                        title = parsed.title,
+                        rawPreview = parsed.rawPreview,
+                        appName = parsed.appName,
+                        mainText = parsed.mainText,
+                        subText = parsed.subText,
+                        optText = parsed.optText,
+                        appPackage = parsed.appPackage,
+                        button1 = parsed.button1,
+                        button2 = parsed.button2,
+                        button3 = parsed.button3,
+                        autoReplied = autoReplied,
+                    ),
+                )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_FOREGROUND_APP -> {
                 val parsed = parseForegroundApp(record.data)
@@ -1632,11 +1655,62 @@ class DmsdpSession(
             val msgType = (nested["Type"] as? JsonPrimitive)?.intOrNull ?: (nested["type"] as? JsonPrimitive)?.intOrNull
             val status = (nested["Status"] as? JsonPrimitive)?.intOrNull ?: (nested["status"] as? JsonPrimitive)?.intOrNull
             val id = (nested["Id"] as? JsonPrimitive)?.intOrNull ?: (nested["id"] as? JsonPrimitive)?.intOrNull
-            val title = ((nested["Title"] as? JsonPrimitive) ?: (nested["title"] as? JsonPrimitive))?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-            DmsdpEvent.MessageMetaDataReceived(msgType, status, id, title, raw)
+            val title = optStringField(nested, "Title", "title")
+            val appName = optStringField(nested, "AppName", "appName")
+            val mainText = optStringField(nested, "MainText", "mainText")
+            val subText = optStringField(nested, "SubText", "subText")
+            val optText = optStringField(nested, "OptText", "optText")
+            val appPackage = optStringField(nested, "AppPackage", "appPackage", "AppPackageName")
+            val button1 = optButtonField(nested, "Button1", "button1")
+            val button2 = optButtonField(nested, "Button2", "button2")
+            val button3 = optButtonField(nested, "Button3", "button3")
+            DmsdpEvent.MessageMetaDataReceived(
+                msgType = msgType,
+                status = status,
+                id = id,
+                title = title,
+                rawPreview = raw,
+                appName = appName,
+                mainText = mainText,
+                subText = subText,
+                optText = optText,
+                appPackage = appPackage,
+                button1 = button1,
+                button2 = button2,
+                button3 = button3,
+            )
         } catch (_: MalformedMessageException) {
             DmsdpEvent.MessageMetaDataReceived(null, null, null, null, raw)
         }
+    }
+
+    private fun optStringField(obj: JsonObject, vararg keys: String): String? {
+        for (key in keys) {
+            val prim = obj[key] as? JsonPrimitive ?: continue
+            if (!prim.isString) continue
+            val value = prim.contentOrNull?.trim()
+            if (!value.isNullOrEmpty() && value != "null") return value
+        }
+        return null
+    }
+
+    private fun optButtonField(obj: JsonObject, vararg keys: String): String? {
+        for (key in keys) {
+            val elem = obj[key] ?: continue
+            when (elem) {
+                is JsonPrimitive -> {
+                    if (!elem.isString) continue
+                    val value = elem.contentOrNull?.trim()
+                    if (!value.isNullOrEmpty() && value != "null") return value
+                }
+                is JsonObject -> {
+                    val nested = optStringField(elem, "BtnText", "btnText", "Text", "text", "Title", "title", "Name", "name")
+                    if (nested != null) return nested
+                }
+                else -> continue
+            }
+        }
+        return null
     }
 
     private fun parseNavRelay542(data: ByteArray): DmsdpEvent.NavRelayReceived {

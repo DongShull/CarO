@@ -998,4 +998,27 @@ class ControlSessionTest {
             assertTrue(secondStop.isEmpty(), "拔出后第二条预留报文应彻底停止日志探针")
         }
     }
+
+    @Test
+    fun fusionMessage531WithButtonsDefersReplyForUserDialog() {
+        val fusionConfig = DmsdpConfig(
+            host = Synthetic.host(),
+            deviceId = Synthetic.SELF_ID,
+            bluetoothMac = Synthetic.MAC,
+            localIp = Synthetic.LOCAL_IP,
+            phoneIp = Synthetic.PHONE_IP,
+            display = Synthetic.DISPLAY,
+            fusionManagement = true,
+        )
+        val (session, _) = encryptedSession(config = fusionConfig)
+        val confirm531 = """{"MessageData":{"Status":0,"Type":2,"Id":1025,"AppName":"HUAWEI HiCar","MainText":"是否允许访问手机数据？","Button1":"允许","Button2":"暂不"}}""".toByteArray()
+        val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 531, confirm531))
+        val ev = out.filterIsInstance<DmsdpEvent.MessageMetaDataReceived>().single()
+        assertEquals(1025, ev.id)
+        assertEquals("HUAWEI HiCar", ev.appName)
+        assertEquals("允许", ev.button1)
+        assertEquals("暂不", ev.button2)
+        assertFalse(ev.autoReplied)
+        assertTrue(out.filterIsInstance<DmsdpAction.Send>().isEmpty())
+    }
 }

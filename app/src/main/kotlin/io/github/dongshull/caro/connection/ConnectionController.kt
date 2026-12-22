@@ -1347,21 +1347,58 @@ class ConnectionController(context: Context) {
             }
             is SessionEvent.MessageMetaDataReceived -> {
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(531)
+                val queuedForUser = current.fusion.onDmsdp531Message(
+                    id = event.id,
+                    msgType = event.msgType,
+                    status = event.status,
+                    appName = event.appName,
+                    title = event.title,
+                    mainText = event.mainText,
+                    subText = event.subText,
+                    optText = event.optText,
+                    appPackage = event.appPackage,
+                    button1 = event.button1,
+                    button2 = event.button2,
+                    button3 = event.button3,
+                )
                 val respSummary = buildString {
                     append("""{"MessageDataResp":{"RespCode":100000""")
                     if (event.id != null) append(""","Id":${event.id}""")
                     if (event.msgType != null) append(""","Type":${event.msgType}""")
                     append("}}")
                 }
-                Log.i(TAG, "[${current.id}] RECV module=1 type=531 payload=${event.rawPreview} -> type=${event.msgType} status=${event.status} id=${event.id} title=${event.title} -> ${if (plugged) "REPLY $respSummary" else "BLOCKED(插头断开)"}")
+                val actionDesc = when {
+                    !plugged -> "BLOCKED(插头断开)"
+                    !event.autoReplied && queuedForUser -> "WAIT_USER_CONFIRM(融合弹框待用户点击)"
+                    !event.autoReplied -> "NO_AUTO_REPLY"
+                    else -> "REPLY $respSummary"
+                }
+                Log.i(
+                    TAG,
+                    "[${current.id}] RECV module=1 type=531 payload=${event.rawPreview} -> " +
+                        "type=${event.msgType} status=${event.status} id=${event.id} appName=${event.appName ?: "-"} " +
+                        "title=${event.title ?: "-"} main=${event.mainText ?: "-"} " +
+                        "buttons=[1:${event.button1 ?: "-"},2:${event.button2 ?: "-"},3:${event.button3 ?: "-"}] -> $actionDesc",
+                )
                 io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                     531,
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
-                    "RECV 531 type=${event.msgType} id=${event.id} -> ${if (plugged) "REPLY 100000" else "插头阻断"}",
+                    "RECV 531 type=${event.msgType} id=${event.id} -> $actionDesc",
+                    missingSignal = if (queuedForUser) "等待用户在车机弹框点击确认/拒绝" else "无缺失（手机已推送 531）",
                     stepRaw = "RECV 531 ${event.rawPreview}",
-                    stepTranslated = "Type=${event.msgType} Status=${event.status} Id=${event.id} Title=${event.title}",
-                    stepSend = if (plugged) "已回 $respSummary" else "已阻断（插头已拔出，未回 100000）",
-                    stepAck = if (plugged) "已应答 100000" else "未应答（插头断开）",
+                    stepTranslated = "Type=${event.msgType} Status=${event.status} Id=${event.id} Title=${event.title ?: event.appName ?: "-"} Main=${event.mainText ?: "-"}",
+                    stepSend = when {
+                        !plugged -> "已阻断（插头已拔出，未回 100000）"
+                        queuedForUser -> "等待用户点击融合弹框按钮后再回 MessageDataResp"
+                        event.autoReplied -> "已回 $respSummary"
+                        else -> "未发送"
+                    },
+                    stepAck = when {
+                        !plugged -> "未应答（插头断开）"
+                        queuedForUser -> "待用户操作"
+                        event.autoReplied -> "已应答 100000"
+                        else -> "未应答"
+                    },
                 )
             }
             is SessionEvent.ForegroundAppUpdated -> {
