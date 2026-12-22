@@ -362,4 +362,119 @@ internal object FusionProbeLogger {
             stepAck = if (plugged && replyQueued) "已回 100000" else if (!plugged) "未应答（插头断开）" else "待应答",
         )
     }
+
+    /** 记录每帧融合 socket 530 场景元数据关键字段与回包（图标/配图只记字节长度，不记 base64 全文）。 */
+    fun recordFusion530Frame(
+        tag: String,
+        attemptId: Int,
+        sceneEvent: FusionScene530Event,
+        plugged: Boolean,
+        replyJson: String?,
+        replyQueued: Boolean,
+    ) {
+        val p = sceneEvent.parsed
+        val typeText = FusionScene530Parser.typeLabel(p.type)
+        val statusText = FusionScene530Parser.statusLabel(p.status)
+        val replyDesc = when {
+            !plugged -> "BLOCKED(插头断开，未回ScenceDataResp)"
+            replyJson != null && replyQueued -> "REPLY $replyJson"
+            replyJson != null -> "REPLY_SKIP(通道未就绪) $replyJson"
+            else -> "NO_REPLY"
+        }
+        Log.i(
+            tag,
+            "[$attemptId] 融合530 帧#${sceneEvent.seq} len=${sceneEvent.frameLen} valid=${p.valid} " +
+                "Id=${p.id ?: "-"} Type=${p.type ?: "-"}($typeText) Status=${p.status ?: "-"}($statusText) " +
+                "App=${p.appName ?: "-"}(${p.appPackage ?: "-"}) " +
+                "Title=${p.title ?: "-"} Main=${p.mainText ?: "-"} Sub=${p.subText ?: "-"} Opt=${p.optText ?: "-"} Btn=${p.btnText ?: "-"} " +
+                "图片字节(AppIcon=${p.appIconBytesLen}B,InfoImage=${p.infoImageBytesLen}B,OptImage=${p.optImageBytesLen}B) " +
+                "keys=${p.bodyKeys} -> $replyDesc",
+        )
+        HiCarCapabilityRegistry.update(
+            530,
+            HiCarCapabilityRegistry.Availability.AVAILABLE,
+            "融合530 $typeText(${p.type ?: "-"}) Id=${p.id ?: "-"} Main=${p.mainText ?: "-"} -> $replyDesc",
+            missingSignal = "无缺失（手机已通过融合 socket 推送 530 场景数据）",
+            stepRaw = "融合socket 530 帧#${sceneEvent.seq} len=${sceneEvent.frameLen} keys=${p.bodyKeys}",
+            stepTranslated = "Type=$typeText(${p.type ?: "-"}) Status=$statusText Id=${p.id ?: "-"} Main=${p.mainText ?: "-"} Sub=${p.subText ?: "-"} Opt=${p.optText ?: "-"}",
+            stepSend = if (plugged && replyJson != null) "已回 $replyJson" else "已阻断/未发送",
+            stepAck = if (plugged && replyQueued) "已回 100000" else if (!plugged) "未应答（插头断开）" else "待应答",
+        )
+    }
+
+    /** 记录每帧融合 socket 531 消息/授权元数据关键字段与回包或待确认状态（图标/配图只记字节长度）。 */
+    fun recordFusion531Frame(
+        tag: String,
+        attemptId: Int,
+        msgEvent: FusionMessage531Event,
+        plugged: Boolean,
+        replyJson: String?,
+        replyQueued: Boolean,
+        awaitingUserConfirm: Boolean,
+    ) {
+        val p = msgEvent.parsed
+        val typeText = FusionMessage531Parser.typeLabel(p.type)
+        val statusText = FusionMessage531Parser.statusLabel(p.status)
+        val actionDesc = when {
+            !plugged -> "BLOCKED(插头断开，未回MessageDataResp)"
+            awaitingUserConfirm -> "WAIT_USER_CONFIRM(弹框待用户点击，绝不自动同意)"
+            replyJson != null && replyQueued -> "REPLY $replyJson"
+            replyJson != null -> "REPLY_SKIP(通道未就绪) $replyJson"
+            else -> "NO_REPLY"
+        }
+        Log.i(
+            tag,
+            "[$attemptId] 融合531 帧#${msgEvent.seq} len=${msgEvent.frameLen} valid=${p.valid} " +
+                "Id=${p.id ?: "-"} Type=${p.type ?: "-"}($typeText) Status=${p.status ?: "-"}($statusText) " +
+                "App=${p.appPackage ?: "-"} Title=${p.title ?: "-"} Main=${p.mainText ?: "-"} Sub=${p.subText ?: "-"} Opt=${p.optText ?: "-"} " +
+                "Buttons=[1:${p.button1 ?: "-"}, 2:${p.button2 ?: "-"}, 3:${p.button3 ?: "-"}] " +
+                "图片字节(AppIcon=${p.appIconBytesLen}B,InfoImage=${p.infoImageBytesLen}B) " +
+                "keys=${p.bodyKeys} -> $actionDesc",
+        )
+        HiCarCapabilityRegistry.update(
+            531,
+            HiCarCapabilityRegistry.Availability.AVAILABLE,
+            "融合531 $typeText(${p.type ?: "-"}) Id=${p.id ?: "-"} Main=${p.mainText ?: "-"} -> $actionDesc",
+            missingSignal = if (awaitingUserConfirm) "等待用户在车机弹框点击确认/拒绝" else "无缺失（手机已推送 531 消息/授权帧）",
+            stepRaw = "融合socket 531 帧#${msgEvent.seq} len=${msgEvent.frameLen} keys=${p.bodyKeys}",
+            stepTranslated = "Type=$typeText Status=$statusText Id=${p.id ?: "-"} Title=${p.title ?: "-"} Main=${p.mainText ?: "-"} Btn=[${p.button1 ?: "-"},${p.button2 ?: "-"},${p.button3 ?: "-"}]",
+            stepSend = when {
+                !plugged -> "已阻断（插头已拔出）"
+                awaitingUserConfirm -> "等待用户点击弹框按钮后再回 MessageDataResp"
+                replyJson != null -> "已回 $replyJson"
+                else -> "未发送"
+            },
+            stepAck = if (awaitingUserConfirm) "待用户操作" else if (plugged && replyQueued) "已回 100000" else "未应答",
+        )
+    }
+
+    /** 记录用户点击 531 授权弹框按钮后发送官方 MessageDataResp 的全量日志。 */
+    fun recordFusion531UserAction(
+        tag: String,
+        attemptId: Int,
+        messageId: Int,
+        messageType: Int?,
+        buttonIndex: Int,
+        buttonLabel: String?,
+        plugged: Boolean,
+        replyJson: String,
+        replyQueued: Boolean,
+    ) {
+        val status = when {
+            !plugged -> "BLOCKED(插头断开)"
+            replyQueued -> "TX $replyJson"
+            else -> "TX_SKIP(通道未就绪) $replyJson"
+        }
+        Log.i(
+            tag,
+            "[$attemptId] [点击] 融合531 授权弹框 Id=$messageId Type=${messageType ?: "-"} 按钮#$buttonIndex(${buttonLabel ?: "-"}) -> $status",
+        )
+        HiCarCapabilityRegistry.update(
+            531,
+            HiCarCapabilityRegistry.Availability.AVAILABLE,
+            "用户点击531弹框 Id=$messageId 按钮#$buttonIndex(${buttonLabel ?: "-"}) -> $status",
+            stepSend = if (plugged) "已回 $replyJson" else "已阻断（插头已拔出）",
+            stepAck = if (plugged && replyQueued) "已发送用户选择 100000" else "未发送",
+        )
+    }
 }

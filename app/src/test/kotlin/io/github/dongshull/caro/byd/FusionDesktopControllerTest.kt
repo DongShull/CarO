@@ -339,6 +339,57 @@ class FusionDesktopControllerTest {
         assertNull(flow.value!!.media)
     }
 
+    @Test fun parsesFusionSocket530SceneAnd531AuthDialog() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(13, null, flow) { true }
+        ctrl.activateIfFusion()
+
+        fun feedFrame(seq: Int, type: Int, json: String): FusionSocketDispatch {
+            val dec = FusionAppSocketProbe.DecryptAttempt(
+                FusionAppSocketProbe.CipherMode.AES_GCM_128, true, true, json, "", null, null,
+            )
+            val frame = FusionAppSocketProbe.FrameReport(seq, type, json.length, "BE", "", "", json.length, "", "", listOf(dec))
+            return ctrl.onSocketData(FusionAppSocketProbe.FeedReport(json.length + 20, "", listOf(frame), 0))
+        }
+
+        // 530 天气场景创建 + 应答 JSON
+        val s1 = feedFrame(
+            1,
+            530,
+            """{"ScenceData":{"Type":2,"Status":0,"Id":7867,"AppName":"天气","AppPackage":"com.huawei.hicar","MainText":"26℃","SubText":"多云 28℃/19℃","OptText":"南山区","AppIcon":[1,2,3,4]}}""",
+        )
+        assertEquals(1, s1.scene530.size)
+        assertEquals(1, flow.value!!.scenes.size)
+        assertEquals("26℃", flow.value!!.scenes.single().mainText)
+        assertEquals("南山区", flow.value!!.scenes.single().optText)
+        assertEquals(4, flow.value!!.scenes.single().appIconBytesLen)
+        assertEquals(
+            """{"ScenceDataResp":{"RespCode":100000,"Id":7867,"Type":2,"CardClick":false}}""",
+            FusionScene530Parser.buildRespJson(7867, 2, cardClick = false),
+        )
+        // 530 Status=1 移除
+        feedFrame(2, 530, """{"ScenceData":{"Type":2,"Status":1,"Id":7867}}""")
+        assertTrue(flow.value!!.scenes.isEmpty())
+
+        // 531 Type=2 授权确认弹框（官方 String 按钮与对象按钮均兼容）
+        val m1 = feedFrame(
+            3,
+            531,
+            """{"MessageData":{"Status":0,"Type":2,"Id":1020,"Title":"授权请求","AppPackage":"com.huawei.hicar","MainText":"是否允许访问通话数据？","SubText":"允许后车机可显示通话信息","Button1":"允许","Button2":"拒绝"}}""",
+        )
+        assertEquals(1, m1.message531.size)
+        val item = flow.value!!.messages.single()
+        assertTrue(item.needsUserConfirmation)
+        assertEquals("允许", item.button1)
+        assertEquals("拒绝", item.button2)
+        assertEquals(
+            """{"MessageDataResp":{"RespCode":100000,"Id":1020,"Type":2,"Button1":true,"Button2":false,"Button3":false}}""",
+            FusionMessage531Parser.buildRespJson(1020, 2, clickedButtonIndex = 1),
+        )
+        ctrl.dismissMessage531(1020)
+        assertTrue(flow.value!!.messages.isEmpty())
+    }
+
     @Test fun parsesAppIconFromJsonByteArrayAndStringifiedArray() {
         val pngHeader = byteArrayOf(
             -119, 80, 78, 71, 13, 10, 26, 10,

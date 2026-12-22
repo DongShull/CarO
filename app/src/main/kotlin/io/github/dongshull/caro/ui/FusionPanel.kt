@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import io.github.dongshull.caro.byd.FusionAppItem
 import io.github.dongshull.caro.byd.FusionMedia515Parser
 import io.github.dongshull.caro.byd.FusionMediaState
+import io.github.dongshull.caro.byd.FusionMessageItem
 import io.github.dongshull.caro.byd.FusionPresentation
 import io.github.dongshull.caro.byd.ParkingReading
 import io.github.dongshull.caro.platform.log.Log
@@ -94,6 +95,7 @@ internal fun FusionHomeScreen(
     onRefreshApps: () -> Unit,
     onSwitchToProjection: () -> Unit,
     onBackHome: () -> Unit,
+    onReply531Message: (messageId: Int, messageType: Int?, buttonIndex: Int, buttonLabel: String?) -> Unit = { _, _, _, _ -> },
 ) {
     val compact = LocalCompact.current
     val iconPx = with(LocalDensity.current) { iconDp.dp.roundToPx() }
@@ -305,6 +307,18 @@ internal fun FusionHomeScreen(
                 ) {
                     Text(notice, style = UiType.hint, color = Palette.Text)
                 }
+            }
+            // 融合 531 Type=2 授权/确认弹框：展示手机下发真实文案，由用户点击按钮后回官方 MessageDataResp。
+            val authDialog = state.messages.firstOrNull { it.needsUserConfirmation }
+            if (authDialog != null) {
+                FusionMessage531Dialog(
+                    item = authDialog,
+                    compact = compact,
+                    onClickButton = { index, label ->
+                        onReply531Message(authDialog.id, authDialog.type, index, label)
+                    },
+                    modifier = Modifier.align(Alignment.Center),
+                )
             }
         }
     }
@@ -697,6 +711,83 @@ private fun formatMediaProgress(elapsedSec: Int?, totalSec: Int?): String? {
         elapsedSec != null -> fmt(elapsedSec)
         totalSec != null && totalSec > 0 -> fmt(totalSec)
         else -> null
+    }
+}
+
+@Composable
+private fun FusionMessage531Dialog(
+    item: FusionMessageItem,
+    compact: Boolean,
+    onClickButton: (Int, String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cardShape = RoundedCornerShape(Dimens.CardRadius)
+    val btnShape = RoundedCornerShape(10.dp)
+    val buttons = listOfNotNull(
+        item.button1?.let { 1 to it },
+        item.button2?.let { 2 to it },
+        item.button3?.let { 3 to it },
+    )
+    Column(
+        modifier = modifier
+            .fillMaxWidth(if (compact) 0.88f else 0.56f)
+            .clip(cardShape)
+            .background(Palette.CardElevated)
+            .border(1.dp, Palette.Accent.copy(alpha = 0.45f), cardShape)
+            .padding(horizontal = 22.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = item.title?.takeIf { it.isNotBlank() } ?: "HiCar 授权确认",
+            style = UiType.title(compact),
+            color = Palette.Text,
+        )
+        if (!item.mainText.isNullOrBlank()) {
+            Text(
+                text = item.mainText,
+                style = UiType.rowTitle(compact),
+                color = Palette.Text,
+            )
+        }
+        if (!item.subText.isNullOrBlank()) {
+            Text(
+                text = item.subText,
+                style = UiType.hint,
+                color = Palette.Text2,
+            )
+        }
+        if (!item.optText.isNullOrBlank()) {
+            Text(
+                text = item.optText,
+                style = UiType.footer(compact),
+                color = Palette.Muted,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+        ) {
+            buttons.forEach { (idx, label) ->
+                val primary = idx == 1
+                Box(
+                    modifier = Modifier
+                        .clip(btnShape)
+                        .background(if (primary) Palette.On else Palette.Button)
+                        .border(1.dp, if (primary) Color.Transparent else Palette.ButtonBorder, btnShape)
+                        .clickable { onClickButton(idx, label) }
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = UiType.topButton,
+                        color = if (primary) Palette.OnAccent else Palette.ButtonText,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
 }
 

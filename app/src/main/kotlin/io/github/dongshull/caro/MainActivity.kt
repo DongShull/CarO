@@ -1067,6 +1067,10 @@ private fun AppRoot(
                         else controller.fusionShowProjection(fusion.attempt)
                     },
                     onBackHome = { homeFromFusion("点击回首页") },
+                    onReply531Message = { msgId, msgType, btnIndex, btnLabel ->
+                        if (projectionWireless) wireless.fusionReply531Message(fusion.attempt, msgId, msgType, btnIndex, btnLabel)
+                        else controller.fusionReply531Message(fusion.attempt, msgId, msgType, btnIndex, btnLabel)
+                    },
                 )
             },
             modifier = Modifier.fillMaxSize(),

@@ -236,6 +236,41 @@ class WirelessController(
         current.fusion.requestLaunch(appPackage) { launch -> sendApp529Operation(current, appPackage, launch) }
     }
 
+    /** 融合桌面 531 授权/弹框消息用户点击按钮后的官方 MessageDataResp 回包入口。 */
+    internal fun fusionReply531Message(
+        id: Int,
+        messageId: Int,
+        messageType: Int?,
+        buttonIndex: Int,
+        buttonLabel: String?,
+    ) = post {
+        val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
+        if (current.id != id) return@post
+        val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(531)
+        val replyJson = io.github.dongshull.caro.byd.FusionMessage531Parser.buildRespJson(
+            id = messageId,
+            type = messageType,
+            clickedButtonIndex = buttonIndex,
+        )
+        current.fusion.dismissMessage531(messageId)
+        if (plugged) {
+            val payload = replyJson.encodeToByteArray()
+            current.runner.submit {
+                val outputs = current.bridge.sendDeviceData(1L, 531, payload)
+                FusionProbeLogger.recordFusion531UserAction(
+                    TAG, current.id, messageId, messageType, buttonIndex, buttonLabel,
+                    plugged = true, replyJson = replyJson, replyQueued = outputs.any { it is SessionAction.Write },
+                )
+                outputs
+            }
+        } else {
+            FusionProbeLogger.recordFusion531UserAction(
+                TAG, current.id, messageId, messageType, buttonIndex, buttonLabel,
+                plugged = false, replyJson = replyJson, replyQueued = false,
+            )
+        }
+    }
+
     /** 融合桌面 529 应用启动发送入口。 */
     internal fun sendFusionAppStart(appPackage: String) = post {
         val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
@@ -2270,6 +2305,8 @@ class WirelessController(
                 FusionProbeLogger.recordFusionSocketData(TAG, current.id, event, dispatch.receipts528)
                 dispatch.receipts528.forEach { sendListReceipt(current, it) }
                 dispatch.media515.forEach { handleFusion515Media(current, it) }
+                dispatch.scene530.forEach { handleFusion530Scene(current, it) }
+                dispatch.message531.forEach { handleFusion531Message(current, it) }
                 if (current.fusion.listLoaded) {
                     current.listRequests.stop()
                     val count = mutableFusion.value?.apps?.size ?: 0
@@ -2916,6 +2953,63 @@ class WirelessController(
         }
         if (mediaEvent.trackChanged && io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(556)) {
             sendMedia556Query(current, "融合515切歌查询")
+        }
+    }
+
+    private fun handleFusion530Scene(current: Attempt, sceneEvent: io.github.dongshull.caro.byd.FusionScene530Event) {
+        val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(530)
+        val replyJson = io.github.dongshull.caro.byd.FusionScene530Parser.buildRespJson(
+            id = sceneEvent.parsed.id,
+            type = sceneEvent.parsed.type,
+            cardClick = false,
+        )
+        if (plugged) {
+            val payload = replyJson.encodeToByteArray()
+            current.runner.submit {
+                val outputs = current.bridge.sendDeviceData(1L, 530, payload)
+                FusionProbeLogger.recordFusion530Frame(
+                    TAG, current.id, sceneEvent, plugged = true, replyJson = replyJson,
+                    replyQueued = outputs.any { it is SessionAction.Write },
+                )
+                outputs
+            }
+        } else {
+            FusionProbeLogger.recordFusion530Frame(
+                TAG, current.id, sceneEvent, plugged = false, replyJson = replyJson, replyQueued = false,
+            )
+        }
+    }
+
+    private fun handleFusion531Message(current: Attempt, msgEvent: io.github.dongshull.caro.byd.FusionMessage531Event) {
+        val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(531)
+        val awaitingUserConfirm = msgEvent.item?.needsUserConfirmation == true
+        if (!plugged) {
+            FusionProbeLogger.recordFusion531Frame(
+                TAG, current.id, msgEvent, plugged = false, replyJson = null,
+                replyQueued = false, awaitingUserConfirm = awaitingUserConfirm,
+            )
+            return
+        }
+        if (awaitingUserConfirm) {
+            // 官方流程：Type=2 授权/确认弹框由用户在融合桌面点击按钮后回带 Button1/Button2/Button3 的 MessageDataResp，绝不自动确认。
+            FusionProbeLogger.recordFusion531Frame(
+                TAG, current.id, msgEvent, plugged = true, replyJson = null,
+                replyQueued = false, awaitingUserConfirm = true,
+            )
+            return
+        }
+        val replyJson = io.github.dongshull.caro.byd.FusionMessage531Parser.buildRespJson(
+            id = msgEvent.parsed.id,
+            type = msgEvent.parsed.type,
+        )
+        val payload = replyJson.encodeToByteArray()
+        current.runner.submit {
+            val outputs = current.bridge.sendDeviceData(1L, 531, payload)
+            FusionProbeLogger.recordFusion531Frame(
+                TAG, current.id, msgEvent, plugged = true, replyJson = replyJson,
+                replyQueued = outputs.any { it is SessionAction.Write }, awaitingUserConfirm = false,
+            )
+            outputs
         }
     }
 

@@ -90,6 +90,46 @@ internal data class FusionMediaState(
     }
 }
 
+/** 融合 socket 530（ScenceData）场景元数据条目（1=日历 / 2=天气 / 3=情景智能）。 */
+internal data class FusionSceneItem(
+    val id: Int,
+    val type: Int? = null,
+    val status: Int? = null,
+    val appName: String? = null,
+    val appPackage: String? = null,
+    val title: String? = null,
+    val mainText: String? = null,
+    val subText: String? = null,
+    val optText: String? = null,
+    val btnText: String? = null,
+    val appIconBytesLen: Int = 0,
+    val infoImageBytesLen: Int = 0,
+    val optImageBytesLen: Int = 0,
+    val rawKeys: Set<String> = emptySet(),
+)
+
+/** 融合 socket 531（MessageData）消息/授权弹框条目（1=通知消息 / 2=弹框消息）。 */
+internal data class FusionMessageItem(
+    val id: Int,
+    val type: Int? = null,
+    val status: Int? = null,
+    val title: String? = null,
+    val mainText: String? = null,
+    val subText: String? = null,
+    val optText: String? = null,
+    val appPackage: String? = null,
+    val button1: String? = null,
+    val button2: String? = null,
+    val button3: String? = null,
+    val appIconBytesLen: Int = 0,
+    val infoImageBytesLen: Int = 0,
+    val rawKeys: Set<String> = emptySet(),
+) {
+    /** 官方规范：Type=2 弹框消息且含按钮时需用户在车机端点击确认，绝不自动替用户同意隐私授权。 */
+    val needsUserConfirmation: Boolean
+        get() = type == 2 && status != 1 && (button1 != null || button2 != null || button3 != null)
+}
+
 /** 融合桌面当前呈现状态；非融合档恒为 null（经典与镜像零影响）。 */
 internal data class FusionPresentation(
     val attempt: Int,
@@ -105,6 +145,8 @@ internal data class FusionPresentation(
     val listLoaded: Boolean = false,
     val receivedMedia: Boolean = false,
     val media: FusionMediaState? = null,
+    val scenes: List<FusionSceneItem> = emptyList(),
+    val messages: List<FusionMessageItem> = emptyList(),
     val last532Background: Boolean? = null,
     val lastPayloadSummary: String? = null,
     val lastActionNotice: String? = null,
@@ -467,10 +509,261 @@ internal data class FusionMedia515Event(
     val trackChanged: Boolean,
 )
 
-/** 融合加密 socket 单批报文分发结果（528 回执 + 515 媒体帧）。 */
+/**
+ * 融合加密 socket（cmdId=5）530 场景元数据解析器。
+ * 字段来源：华为官方 530 ScenceData 规范（app-metadata-scenarios-0000001557367084）：
+ * - ScenceData.{Type(1日历/2天气/3情景智能), Status(0创建更新/1移除), Id, AppName, AppPackage,
+ *   Title, MainText, SubText, OptText, BtnText, AppIcon, InfoImage, OptImage}
+ * - 响应：{"ScenceDataResp":{"RespCode":100000,"Id":...,"Type":...,"CardClick":false}}
+ * - 图片/图标字段仅统计字节长度，绝不打印 base64 或原始字节数组全文。
+ */
+internal object FusionScene530Parser {
+    data class Parsed(
+        val valid: Boolean,
+        val id: Int? = null,
+        val type: Int? = null,
+        val status: Int? = null,
+        val appName: String? = null,
+        val appPackage: String? = null,
+        val title: String? = null,
+        val mainText: String? = null,
+        val subText: String? = null,
+        val optText: String? = null,
+        val btnText: String? = null,
+        val appIconBytesLen: Int = 0,
+        val infoImageBytesLen: Int = 0,
+        val optImageBytesLen: Int = 0,
+        val topKeys: Set<String> = emptySet(),
+        val bodyKeys: Set<String> = emptySet(),
+    )
+
+    fun typeLabel(type: Int?): String = when (type) {
+        1 -> "日历"
+        2 -> "天气"
+        3 -> "情景智能"
+        null -> "未知"
+        else -> "类型$type"
+    }
+
+    fun statusLabel(status: Int?): String = when (status) {
+        0 -> "创建/更新"
+        1 -> "移除"
+        null -> "未知"
+        else -> "状态$status"
+    }
+
+    fun parse(jsonText: String): Parsed {
+        val trimmed = jsonText.trim()
+        if (trimmed.isEmpty() || !trimmed.startsWith("{")) return Parsed(valid = false)
+        val root = runCatching { Json.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
+            ?: return Parsed(valid = false)
+        val body = (root["ScenceData"] as? JsonObject)
+            ?: (root["SceneData"] as? JsonObject)
+            ?: (root["scenceData"] as? JsonObject)
+            ?: (root["sceneData"] as? JsonObject)
+            ?: root
+        val appIconElem = body["AppIcon"] ?: body["appIcon"]
+        val infoImgElem = body["InfoImage"] ?: body["infoImage"]
+        val optImgElem = body["OptImage"] ?: body["optImage"]
+        val appIconLen = appIconElem?.let { FusionAppListParser.decodeImageElement(it)?.size ?: FusionAppListParser.measureImageElementLength(it) } ?: 0
+        val infoImgLen = infoImgElem?.let { FusionAppListParser.decodeImageElement(it)?.size ?: FusionAppListParser.measureImageElementLength(it) } ?: 0
+        val optImgLen = optImgElem?.let { FusionAppListParser.decodeImageElement(it)?.size ?: FusionAppListParser.measureImageElementLength(it) } ?: 0
+        return Parsed(
+            valid = true,
+            id = optInt(body, "Id", "id"),
+            type = optInt(body, "Type", "type"),
+            status = optInt(body, "Status", "status"),
+            appName = optString(body, "AppName", "appName"),
+            appPackage = optString(body, "AppPackage", "appPackage", "AppPackageName"),
+            title = optString(body, "Title", "title"),
+            mainText = optString(body, "MainText", "mainText"),
+            subText = optString(body, "SubText", "subText"),
+            optText = optString(body, "OptText", "optText"),
+            btnText = optString(body, "BtnText", "btnText"),
+            appIconBytesLen = appIconLen,
+            infoImageBytesLen = infoImgLen,
+            optImageBytesLen = optImgLen,
+            topKeys = root.keys,
+            bodyKeys = body.keys,
+        )
+    }
+
+    fun buildRespJson(id: Int?, type: Int?, cardClick: Boolean = false): String = buildString {
+        append("""{"ScenceDataResp":{"RespCode":100000""")
+        if (id != null) append(""","Id":$id""")
+        if (type != null) append(""","Type":$type""")
+        append(""","CardClick":$cardClick""")
+        append("}}")
+    }
+
+    private fun optString(obj: JsonObject, vararg keys: String): String? {
+        for (key in keys) {
+            val prim = obj[key] as? JsonPrimitive ?: continue
+            if (!prim.isString) continue
+            val value = prim.content.trim()
+            if (value.isNotEmpty() && value != "null") return value
+        }
+        return null
+    }
+
+    private fun optInt(obj: JsonObject, vararg keys: String): Int? {
+        for (key in keys) {
+            val prim = obj[key] as? JsonPrimitive ?: continue
+            prim.intOrNull?.let { return it }
+            if (prim.isString) prim.content.trim().toIntOrNull()?.let { return it }
+        }
+        return null
+    }
+}
+
+/**
+ * 融合加密 socket（cmdId=5）531 消息/授权元数据解析器。
+ * 字段来源：华为官方 531 MessageData / MessageDataResp 规范：
+ * - MessageData.{Type(1通知/2弹框), Status(0创建更新/1移除), Id, Title, MainText, SubText, OptText,
+ *   AppPackage, Button1, Button2, Button3, AppIcon, InfoImage}
+ * - 响应：
+ *   - 通知回执：{"MessageDataResp":{"RespCode":100000,"Id":...,"Type":...}}
+ *   - 弹框确认：{"MessageDataResp":{"RespCode":100000,"Id":...,"Type":2,"Button1":bool,"Button2":bool,"Button3":bool}}
+ */
+internal object FusionMessage531Parser {
+    data class Parsed(
+        val valid: Boolean,
+        val id: Int? = null,
+        val type: Int? = null,
+        val status: Int? = null,
+        val title: String? = null,
+        val mainText: String? = null,
+        val subText: String? = null,
+        val optText: String? = null,
+        val appPackage: String? = null,
+        val button1: String? = null,
+        val button2: String? = null,
+        val button3: String? = null,
+        val appIconBytesLen: Int = 0,
+        val infoImageBytesLen: Int = 0,
+        val topKeys: Set<String> = emptySet(),
+        val bodyKeys: Set<String> = emptySet(),
+    )
+
+    fun typeLabel(type: Int?): String = when (type) {
+        1 -> "通知消息"
+        2 -> "弹框/授权确认"
+        null -> "未知"
+        else -> "类型$type"
+    }
+
+    fun statusLabel(status: Int?): String = when (status) {
+        0 -> "创建/更新"
+        1 -> "移除"
+        null -> "未知"
+        else -> "状态$status"
+    }
+
+    fun parse(jsonText: String): Parsed {
+        val trimmed = jsonText.trim()
+        if (trimmed.isEmpty() || !trimmed.startsWith("{")) return Parsed(valid = false)
+        val root = runCatching { Json.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
+            ?: return Parsed(valid = false)
+        val body = (root["MessageData"] as? JsonObject)
+            ?: (root["messageData"] as? JsonObject)
+            ?: root
+        val appIconElem = body["AppIcon"] ?: body["appIcon"]
+        val infoImgElem = body["InfoImage"] ?: body["infoImage"]
+        val appIconLen = appIconElem?.let { FusionAppListParser.decodeImageElement(it)?.size ?: FusionAppListParser.measureImageElementLength(it) } ?: 0
+        val infoImgLen = infoImgElem?.let { FusionAppListParser.decodeImageElement(it)?.size ?: FusionAppListParser.measureImageElementLength(it) } ?: 0
+        return Parsed(
+            valid = true,
+            id = optInt(body, "Id", "id"),
+            type = optInt(body, "Type", "type"),
+            status = optInt(body, "Status", "status"),
+            title = optString(body, "Title", "title"),
+            mainText = optString(body, "MainText", "mainText"),
+            subText = optString(body, "SubText", "subText"),
+            optText = optString(body, "OptText", "optText"),
+            appPackage = optString(body, "AppPackage", "appPackage", "AppPackageName"),
+            button1 = optButtonText(body, "Button1", "button1"),
+            button2 = optButtonText(body, "Button2", "button2"),
+            button3 = optButtonText(body, "Button3", "button3"),
+            appIconBytesLen = appIconLen,
+            infoImageBytesLen = infoImgLen,
+            topKeys = root.keys,
+            bodyKeys = body.keys,
+        )
+    }
+
+    fun buildRespJson(id: Int?, type: Int?, clickedButtonIndex: Int? = null): String = buildString {
+        append("""{"MessageDataResp":{"RespCode":100000""")
+        if (id != null) append(""","Id":$id""")
+        if (type != null) append(""","Type":$type""")
+        if (clickedButtonIndex != null) {
+            append(""","Button1":${clickedButtonIndex == 1}""")
+            append(""","Button2":${clickedButtonIndex == 2}""")
+            append(""","Button3":${clickedButtonIndex == 3}""")
+        }
+        append("}}")
+    }
+
+    private fun optButtonText(obj: JsonObject, vararg keys: String): String? {
+        for (key in keys) {
+            val elem = obj[key] ?: continue
+            when (elem) {
+                is JsonPrimitive -> {
+                    if (!elem.isString) continue
+                    val value = elem.content.trim()
+                    if (value.isNotEmpty() && value != "null") return value
+                }
+                is JsonObject -> {
+                    val nested = optString(elem, "BtnText", "btnText", "Text", "text", "Title", "title", "Name", "name")
+                    if (nested != null) return nested
+                }
+                else -> continue
+            }
+        }
+        return null
+    }
+
+    private fun optString(obj: JsonObject, vararg keys: String): String? {
+        for (key in keys) {
+            val prim = obj[key] as? JsonPrimitive ?: continue
+            if (!prim.isString) continue
+            val value = prim.content.trim()
+            if (value.isNotEmpty() && value != "null") return value
+        }
+        return null
+    }
+
+    private fun optInt(obj: JsonObject, vararg keys: String): Int? {
+        for (key in keys) {
+            val prim = obj[key] as? JsonPrimitive ?: continue
+            prim.intOrNull?.let { return it }
+            if (prim.isString) prim.content.trim().toIntOrNull()?.let { return it }
+        }
+        return null
+    }
+}
+
+/** 融合 socket 530 场景单帧解析结果。 */
+internal data class FusionScene530Event(
+    val seq: Int,
+    val frameLen: Int,
+    val parsed: FusionScene530Parser.Parsed,
+    val item: FusionSceneItem?,
+)
+
+/** 融合 socket 531 消息/授权单帧解析结果。 */
+internal data class FusionMessage531Event(
+    val seq: Int,
+    val frameLen: Int,
+    val parsed: FusionMessage531Parser.Parsed,
+    val item: FusionMessageItem?,
+)
+
+/** 融合加密 socket 单批报文分发结果（528 回执 + 515 媒体 + 530 场景 + 531 授权消息）。 */
 internal data class FusionSocketDispatch(
     val receipts528: List<String> = emptyList(),
     val media515: List<FusionMedia515Event> = emptyList(),
+    val scene530: List<FusionScene530Event> = emptyList(),
+    val message531: List<FusionMessage531Event> = emptyList(),
 )
 
 /**
@@ -674,40 +967,116 @@ internal class FusionDesktopController(
         if (!enabled) return FusionSocketDispatch()
         val receipts528 = mutableListOf<String>()
         val media515 = mutableListOf<FusionMedia515Event>()
+        val scene530 = mutableListOf<FusionScene530Event>()
+        val message531 = mutableListOf<FusionMessage531Event>()
         for (frame in report.frames) {
-            if (frame.frameType != 528 && frame.frameType != 515) continue
+            if (frame.frameType != 528 && frame.frameType != 515 && frame.frameType != 530 && frame.frameType != 531) continue
             val verified = frame.attempts.firstOrNull {
                 it.succeeded && it.mode == FusionAppSocketProbe.CipherMode.AES_GCM_128
             } ?: continue
             val text = verified.plaintextText ?: continue
-            if (frame.frameType == 515) {
-                val parsed = FusionMedia515Parser.parse(text)
-                val prev = presentation.value?.takeIf { it.attempt == attempt }?.media
-                val (merged, trackChanged) = FusionMedia515Parser.merge(prev, parsed)
-                val statusChanged = parsed.status != null && parsed.status != prev?.status
-                val trackOrStatusChanged = trackChanged || statusChanged || (prev == null && merged != null)
-                update { cur ->
-                    cur.copy(
-                        receivedMedia = true,
-                        media = merged,
-                        socketStatus = if (!cur.listLoaded && !cur.receivedMedia) {
-                            "已收到手机媒体数据，等待 528 应用列表"
-                        } else cur.socketStatus,
+            when (frame.frameType) {
+                515 -> {
+                    val parsed = FusionMedia515Parser.parse(text)
+                    val prev = presentation.value?.takeIf { it.attempt == attempt }?.media
+                    val (merged, trackChanged) = FusionMedia515Parser.merge(prev, parsed)
+                    val statusChanged = parsed.status != null && parsed.status != prev?.status
+                    val trackOrStatusChanged = trackChanged || statusChanged || (prev == null && merged != null)
+                    update { cur ->
+                        cur.copy(
+                            receivedMedia = true,
+                            media = merged,
+                            socketStatus = if (!cur.listLoaded && !cur.receivedMedia) {
+                                "已收到手机媒体数据，等待 528 应用列表"
+                            } else cur.socketStatus,
+                        )
+                    }
+                    media515 += FusionMedia515Event(
+                        seq = frame.seq,
+                        frameLen = frame.frameLen,
+                        parsed = parsed,
+                        merged = merged,
+                        trackOrStatusChanged = trackOrStatusChanged,
+                        trackChanged = trackChanged,
                     )
                 }
-                media515 += FusionMedia515Event(
-                    seq = frame.seq,
-                    frameLen = frame.frameLen,
-                    parsed = parsed,
-                    merged = merged,
-                    trackOrStatusChanged = trackOrStatusChanged,
-                    trackChanged = trackChanged,
-                )
-            } else {
-                acceptList(text, verified.jsonObservation)?.let { receipts528 += it }
+                530 -> {
+                    val parsed = FusionScene530Parser.parse(text)
+                    val item = if (parsed.valid) {
+                        val effectiveId = parsed.id ?: (parsed.type ?: 0)
+                        FusionSceneItem(
+                            id = effectiveId,
+                            type = parsed.type,
+                            status = parsed.status,
+                            appName = parsed.appName,
+                            appPackage = parsed.appPackage,
+                            title = parsed.title,
+                            mainText = parsed.mainText,
+                            subText = parsed.subText,
+                            optText = parsed.optText,
+                            btnText = parsed.btnText,
+                            appIconBytesLen = parsed.appIconBytesLen,
+                            infoImageBytesLen = parsed.infoImageBytesLen,
+                            optImageBytesLen = parsed.optImageBytesLen,
+                            rawKeys = parsed.bodyKeys,
+                        )
+                    } else null
+                    if (item != null) {
+                        update { cur ->
+                            val next = cur.scenes.filterNot { it.id == item.id }.let { kept ->
+                                if (parsed.status == 1) kept else kept + item
+                            }
+                            cur.copy(scenes = next)
+                        }
+                    }
+                    scene530 += FusionScene530Event(frame.seq, frame.frameLen, parsed, item)
+                }
+                531 -> {
+                    val parsed = FusionMessage531Parser.parse(text)
+                    val item = if (parsed.valid) {
+                        val effectiveId = parsed.id ?: frame.seq
+                        FusionMessageItem(
+                            id = effectiveId,
+                            type = parsed.type,
+                            status = parsed.status,
+                            title = parsed.title,
+                            mainText = parsed.mainText,
+                            subText = parsed.subText,
+                            optText = parsed.optText,
+                            appPackage = parsed.appPackage,
+                            button1 = parsed.button1,
+                            button2 = parsed.button2,
+                            button3 = parsed.button3,
+                            appIconBytesLen = parsed.appIconBytesLen,
+                            infoImageBytesLen = parsed.infoImageBytesLen,
+                            rawKeys = parsed.bodyKeys,
+                        )
+                    } else null
+                    if (item != null) {
+                        update { cur ->
+                            val next = cur.messages.filterNot { it.id == item.id }.let { kept ->
+                                if (parsed.status == 1) kept else kept + item
+                            }
+                            cur.copy(messages = next)
+                        }
+                    }
+                    message531 += FusionMessage531Event(frame.seq, frame.frameLen, parsed, item)
+                }
+                else -> acceptList(text, verified.jsonObservation)?.let { receipts528 += it }
             }
         }
-        return FusionSocketDispatch(receipts528 = receipts528, media515 = media515)
+        return FusionSocketDispatch(
+            receipts528 = receipts528,
+            media515 = media515,
+            scene530 = scene530,
+            message531 = message531,
+        )
+    }
+
+    /** 用户点击 531 弹框按钮后从状态移除对应消息，避免重复提示。 */
+    fun dismissMessage531(id: Int) {
+        if (!enabled) return
+        update { cur -> cur.copy(messages = cur.messages.filterNot { it.id == id }) }
     }
 
     fun onDmsdp528Received(data: ByteArray, receiptAction: String?): String? {
