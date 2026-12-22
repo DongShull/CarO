@@ -43,6 +43,53 @@ internal data class FusionAppItem(
     }
 }
 
+/** 融合 socket 515 下发的音频媒体元数据（无真实数据时为 null，绝不伪造假数据）。 */
+internal data class FusionMediaState(
+    val name: String? = null,
+    val artist: String? = null,
+    val albumName: String? = null,
+    val status: Int? = null,
+    val playing: Boolean = false,
+    val elapsedSec: Int? = null,
+    val totalSec: Int? = null,
+    val appName: String? = null,
+    val appPackage: String? = null,
+    val coverBytes: ByteArray? = null,
+) {
+    /** 仅当存在真实歌名或歌手时才允许展示媒体信息栏；无数据时不渲染假数据。 */
+    val hasDisplayInfo: Boolean
+        get() = !name.isNullOrBlank() || !artist.isNullOrBlank()
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is FusionMediaState) return false
+        return name == other.name &&
+            artist == other.artist &&
+            albumName == other.albumName &&
+            status == other.status &&
+            playing == other.playing &&
+            elapsedSec == other.elapsedSec &&
+            totalSec == other.totalSec &&
+            appName == other.appName &&
+            appPackage == other.appPackage &&
+            (coverBytes?.contentEquals(other.coverBytes) ?: (other.coverBytes == null))
+    }
+
+    override fun hashCode(): Int {
+        var result = name?.hashCode() ?: 0
+        result = 31 * result + (artist?.hashCode() ?: 0)
+        result = 31 * result + (albumName?.hashCode() ?: 0)
+        result = 31 * result + (status ?: 0)
+        result = 31 * result + playing.hashCode()
+        result = 31 * result + (elapsedSec ?: 0)
+        result = 31 * result + (totalSec ?: 0)
+        result = 31 * result + (appName?.hashCode() ?: 0)
+        result = 31 * result + (appPackage?.hashCode() ?: 0)
+        result = 31 * result + (coverBytes?.contentHashCode() ?: 0)
+        return result
+    }
+}
+
 /** 融合桌面当前呈现状态；非融合档恒为 null（经典与镜像零影响）。 */
 internal data class FusionPresentation(
     val attempt: Int,
@@ -57,6 +104,7 @@ internal data class FusionPresentation(
     val socketStatus: String = "已声明融合，等待手机能力与网络信息请求…",
     val listLoaded: Boolean = false,
     val receivedMedia: Boolean = false,
+    val media: FusionMediaState? = null,
     val last532Background: Boolean? = null,
     val lastPayloadSummary: String? = null,
     val lastActionNotice: String? = null,
@@ -206,22 +254,32 @@ internal object FusionAppListParser {
     private fun extractIconBytes(obj: JsonObject): ByteArray? {
         for (key in ICON_KEYS) {
             val elem = obj[key] ?: continue
-            when (elem) {
-                is JsonArray -> decodeByteArray(elem)?.let { return it }
-                is JsonPrimitive -> {
-                    if (!elem.isString) continue
-                    val raw = elem.content.trim()
-                    if (raw.isEmpty() || raw == "null") continue
-                    if (raw.startsWith("[") && raw.endsWith("]")) {
-                        decodeByteArrayString(raw)?.let { return it }
-                    } else {
-                        decodeBase64Quietly(raw)?.let { return it }
-                    }
-                }
-                else -> continue
-            }
+            decodeImageElement(elem)?.let { return it }
         }
         return null
+    }
+
+    /** 解析 JSON 字节数组 / 字符串化数组 / Base64 字符串中的图片原始字节，供 528 图标与 515 封面共用。 */
+    internal fun decodeImageElement(elem: JsonElement): ByteArray? = when (elem) {
+        is JsonArray -> decodeByteArray(elem)
+        is JsonPrimitive -> {
+            if (!elem.isString) null else {
+                val raw = elem.content.trim()
+                when {
+                    raw.isEmpty() || raw == "null" -> null
+                    raw.startsWith("[") && raw.endsWith("]") -> decodeByteArrayString(raw)
+                    else -> decodeBase64Quietly(raw)
+                }
+            }
+        }
+        else -> null
+    }
+
+    /** 返回未解码时的原始编码长度（数组元素数或 Base64 字符数），用于脱敏/防刷屏日志记录，绝不打印全文。 */
+    internal fun measureImageElementLength(elem: JsonElement?): Int = when (elem) {
+        is JsonArray -> elem.size
+        is JsonPrimitive -> if (elem.isString) elem.content.length else 0
+        else -> 0
     }
 
     private fun decodeByteArray(array: JsonArray): ByteArray? {
@@ -247,6 +305,173 @@ internal object FusionAppListParser {
         return runCatching { Base64.decode(cleaned) }.getOrNull()?.takeIf { it.isNotEmpty() && it.size <= MAX_ICON_BYTES }
     }
 }
+
+/**
+ * 融合加密 socket（cmdId=5）515 音频元数据解析器。
+ * 字段来源：华为官方 515 MediaData 规范 + 比亚迪 PhoneCar-SongPlus SDK HiCarService$HiCarListener：
+ * - MediaData.{Name, Artist, AlbumName, Status, ElapsedTime, TotalTime, AppName, AppPackage/AppPackageName, AlbumArtIcon}
+ * - Status 官方语义：0=无任务，1=停止，2=暂停，3=播放，6=缓冲。
+ * - 支持每秒增量进度包（仅含 ElapsedTime）与大帧封面包（仅含或附带 AlbumArtIcon）的增量合并。
+ */
+internal object FusionMedia515Parser {
+    private val COVER_KEYS = listOf("AlbumArtIcon", "AlbumArt", "AlbumIcon", "AppIcon", "Cover", "cover")
+    private val PACKAGE_KEYS = listOf("AppPackage", "AppPackageName", "PackageName", "appPackage")
+
+    data class Parsed(
+        val valid: Boolean,
+        val name: String? = null,
+        val artist: String? = null,
+        val albumName: String? = null,
+        val status: Int? = null,
+        val elapsedSec: Int? = null,
+        val totalSec: Int? = null,
+        val appName: String? = null,
+        val appPackage: String? = null,
+        val coverBytes: ByteArray? = null,
+        val rawCoverEncodedLen: Int = 0,
+        val hasNameKey: Boolean = false,
+        val hasArtistKey: Boolean = false,
+        val hasCoverKey: Boolean = false,
+        val topKeys: Set<String> = emptySet(),
+        val mediaKeys: Set<String> = emptySet(),
+    )
+
+    fun statusLabel(status: Int?): String = when (status) {
+        0 -> "无任务"
+        1 -> "停止"
+        2 -> "暂停"
+        3 -> "播放"
+        6 -> "缓冲"
+        null -> "未知"
+        else -> "状态$status"
+    }
+
+    fun isPlayingStatus(status: Int?): Boolean? = when (status) {
+        3, 6 -> true
+        0, 1, 2 -> false
+        else -> null
+    }
+
+    fun parse(jsonText: String): Parsed {
+        val trimmed = jsonText.trim()
+        if (trimmed.isEmpty() || !trimmed.startsWith("{")) {
+            return Parsed(valid = false)
+        }
+        val root = runCatching { Json.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
+            ?: return Parsed(valid = false)
+        val topKeys = root.keys
+        val body = (root["MediaData"] as? JsonObject) ?: root
+        val mediaKeys = body.keys
+        val hasNameKey = "Name" in mediaKeys || "name" in mediaKeys
+        val hasArtistKey = "Artist" in mediaKeys || "artist" in mediaKeys
+        val coverKey = COVER_KEYS.firstOrNull { it in mediaKeys }
+        val coverElem = coverKey?.let { body[it] }
+        val rawCoverLen = FusionAppListParser.measureImageElementLength(coverElem)
+        val coverBytes = coverElem?.let { FusionAppListParser.decodeImageElement(it) }
+        return Parsed(
+            valid = true,
+            name = optString(body, "Name", "name"),
+            artist = optString(body, "Artist", "artist"),
+            albumName = optString(body, "AlbumName", "albumName"),
+            status = optInt(body, "Status", "status"),
+            elapsedSec = optInt(body, "ElapsedTime", "elapsedTime"),
+            totalSec = optInt(body, "TotalTime", "totalTime"),
+            appName = optString(body, "AppName", "appName"),
+            appPackage = optString(body, *PACKAGE_KEYS.toTypedArray()),
+            coverBytes = coverBytes,
+            rawCoverEncodedLen = rawCoverLen,
+            hasNameKey = hasNameKey,
+            hasArtistKey = hasArtistKey,
+            hasCoverKey = coverKey != null,
+            topKeys = topKeys,
+            mediaKeys = mediaKeys,
+        )
+    }
+
+    fun merge(prev: FusionMediaState?, parsed: Parsed): Pair<FusionMediaState?, Boolean> {
+        if (!parsed.valid) return prev to false
+        val hasAnyField = parsed.name != null || parsed.artist != null || parsed.albumName != null ||
+            parsed.status != null || parsed.elapsedSec != null || parsed.totalSec != null ||
+            parsed.appName != null || parsed.appPackage != null || parsed.coverBytes != null ||
+            parsed.hasNameKey || parsed.hasArtistKey || parsed.hasCoverKey
+        if (!hasAnyField) return prev to false
+        // Status=0（无任务）且当前帧未携带有效曲目信息时清空媒体栏，避免残留旧歌假数据。
+        if (parsed.status == 0 && parsed.name.isNullOrBlank() && parsed.artist.isNullOrBlank()) {
+            val changed = prev != null
+            return null to changed
+        }
+        val trackChanged = (parsed.name != null && parsed.name != prev?.name) ||
+            (parsed.artist != null && parsed.artist != prev?.artist)
+        val nextName = if (parsed.hasNameKey) parsed.name else prev?.name
+        val nextArtist = if (parsed.hasArtistKey) parsed.artist else prev?.artist
+        val nextAlbum = parsed.albumName ?: if (trackChanged) null else prev?.albumName
+        val nextStatus = parsed.status ?: prev?.status
+        val nextPlaying = isPlayingStatus(nextStatus) ?: prev?.playing ?: false
+        val nextElapsed = parsed.elapsedSec ?: if (trackChanged) null else prev?.elapsedSec
+        val nextTotal = parsed.totalSec ?: if (trackChanged) null else prev?.totalSec
+        val nextAppName = parsed.appName ?: prev?.appName
+        val nextAppPackage = parsed.appPackage ?: prev?.appPackage
+        val rawCover = when {
+            parsed.coverBytes != null -> parsed.coverBytes
+            parsed.hasCoverKey -> null
+            trackChanged -> null
+            else -> prev?.coverBytes
+        }
+        val nextCover = if (prev?.coverBytes != null && rawCover != null && prev.coverBytes.contentEquals(rawCover)) {
+            prev.coverBytes
+        } else {
+            rawCover
+        }
+        val merged = FusionMediaState(
+            name = nextName,
+            artist = nextArtist,
+            albumName = nextAlbum,
+            status = nextStatus,
+            playing = nextPlaying,
+            elapsedSec = nextElapsed,
+            totalSec = nextTotal,
+            appName = nextAppName,
+            appPackage = nextAppPackage,
+            coverBytes = nextCover,
+        )
+        return merged to trackChanged
+    }
+
+    private fun optString(obj: JsonObject, vararg keys: String): String? {
+        for (key in keys) {
+            val prim = obj[key] as? JsonPrimitive ?: continue
+            if (!prim.isString) continue
+            val value = prim.content.trim()
+            if (value.isNotEmpty() && value != "null") return value
+        }
+        return null
+    }
+
+    private fun optInt(obj: JsonObject, vararg keys: String): Int? {
+        for (key in keys) {
+            val prim = obj[key] as? JsonPrimitive ?: continue
+            prim.intOrNull?.let { return it }
+            if (prim.isString) prim.content.trim().toIntOrNull()?.let { return it }
+        }
+        return null
+    }
+}
+
+/** 融合 socket 515 单帧解析结果，供连接控制器回 MediaDataResp=100000、写日志与同步仪表。 */
+internal data class FusionMedia515Event(
+    val seq: Int,
+    val frameLen: Int,
+    val parsed: FusionMedia515Parser.Parsed,
+    val merged: FusionMediaState?,
+    val trackOrStatusChanged: Boolean,
+    val trackChanged: Boolean,
+)
+
+/** 融合加密 socket 单批报文分发结果（528 回执 + 515 媒体帧）。 */
+internal data class FusionSocketDispatch(
+    val receipts528: List<String> = emptyList(),
+    val media515: List<FusionMedia515Event> = emptyList(),
+)
 
 /**
  * 每次连接独立创建的融合桌面状态控制器（严格隔离在融合档；经典/镜像不激活）。
@@ -396,23 +621,44 @@ internal class FusionDesktopController(
         }
     }
 
-    fun onSocketData(report: FusionAppSocketProbe.FeedReport): List<String> {
-        if (!enabled) return emptyList()
-        return report.frames.mapNotNull { frame ->
-            if (frame.frameType != 528 && frame.frameType != 515) return@mapNotNull null
+    fun onSocketData(report: FusionAppSocketProbe.FeedReport): FusionSocketDispatch {
+        if (!enabled) return FusionSocketDispatch()
+        val receipts528 = mutableListOf<String>()
+        val media515 = mutableListOf<FusionMedia515Event>()
+        for (frame in report.frames) {
+            if (frame.frameType != 528 && frame.frameType != 515) continue
             val verified = frame.attempts.firstOrNull {
                 it.succeeded && it.mode == FusionAppSocketProbe.CipherMode.AES_GCM_128
-            } ?: return@mapNotNull null
+            } ?: continue
+            val text = verified.plaintextText ?: continue
             if (frame.frameType == 515) {
+                val parsed = FusionMedia515Parser.parse(text)
+                val prev = presentation.value?.takeIf { it.attempt == attempt }?.media
+                val (merged, trackChanged) = FusionMedia515Parser.merge(prev, parsed)
+                val statusChanged = parsed.status != null && parsed.status != prev?.status
+                val trackOrStatusChanged = trackChanged || statusChanged || (prev == null && merged != null)
                 update { cur ->
-                    if (cur.listLoaded || cur.receivedMedia) cur
-                    else cur.copy(receivedMedia = true, socketStatus = "已收到手机媒体数据，等待 528 应用列表")
+                    cur.copy(
+                        receivedMedia = true,
+                        media = merged,
+                        socketStatus = if (!cur.listLoaded && !cur.receivedMedia) {
+                            "已收到手机媒体数据，等待 528 应用列表"
+                        } else cur.socketStatus,
+                    )
                 }
-                return@mapNotNull null
+                media515 += FusionMedia515Event(
+                    seq = frame.seq,
+                    frameLen = frame.frameLen,
+                    parsed = parsed,
+                    merged = merged,
+                    trackOrStatusChanged = trackOrStatusChanged,
+                    trackChanged = trackChanged,
+                )
+            } else {
+                acceptList(text, verified.jsonObservation)?.let { receipts528 += it }
             }
-            val text = verified.plaintextText ?: return@mapNotNull null
-            acceptList(text, verified.jsonObservation)
         }
+        return FusionSocketDispatch(receipts528 = receipts528, media515 = media515)
     }
 
     fun onDmsdp528Received(data: ByteArray, receiptAction: String?): String? {

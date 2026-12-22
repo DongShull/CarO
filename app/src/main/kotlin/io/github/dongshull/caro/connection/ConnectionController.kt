@@ -1276,9 +1276,10 @@ class ConnectionController(context: Context) {
                 current.fusion.onSocketDiagnostic(event.message)
             }
             is SessionEvent.FusionSocketDataReceived -> {
-                val receipts = current.fusion.onSocketData(event.report)
-                FusionProbeLogger.recordFusionSocketData(TAG, current.id, event, receipts)
-                receipts.forEach { sendListReceipt(current, it) }
+                val dispatch = current.fusion.onSocketData(event.report)
+                FusionProbeLogger.recordFusionSocketData(TAG, current.id, event, dispatch.receipts528)
+                dispatch.receipts528.forEach { sendListReceipt(current, it) }
+                dispatch.media515.forEach { handleFusion515Media(current, it) }
                 if (current.fusion.listLoaded) current.listRequests.stop()
             }
             SessionEvent.PeerDeviceInfoExchanged -> {
@@ -1864,6 +1865,40 @@ class ConnectionController(context: Context) {
             val outputs = current.session.sendDeviceData(1L, 528, payload)
             Log.i(TAG, "[${current.id}] 528 列表确认 ReceiptAction=$action 已入队=${outputs.any { it is SessionAction.Write }}")
             outputs
+        }
+    }
+
+    private fun handleFusion515Media(current: Attempt, mediaEvent: io.github.dongshull.caro.byd.FusionMedia515Event) {
+        val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(515)
+        val merged = mediaEvent.merged
+        if (merged != null) {
+            current.last515Snapshot = io.github.dongshull.caro.byd.HiCarMediaChannelHelper.Last515Snapshot(
+                title = merged.name ?: current.last515Snapshot.title,
+                artist = merged.artist ?: current.last515Snapshot.artist,
+                rawStatus = merged.status ?: current.last515Snapshot.rawStatus,
+                playing = merged.playing,
+            )
+        }
+        if (plugged) {
+            val replyPayload = """{"MediaDataResp":{"RespCode":100000}}""".encodeToByteArray()
+            current.post {
+                val outputs = current.session.sendDeviceData(1L, 515, replyPayload)
+                val queued = outputs.any { it is SessionAction.Write }
+                FusionProbeLogger.recordFusion515Frame(TAG, current.id, mediaEvent, plugged = true, replyQueued = queued)
+                outputs
+            }
+            if (mediaEvent.trackOrStatusChanged) {
+                (app as? io.github.dongshull.caro.CaroApp)?.bydClusterSong?.onMetadata(
+                    merged?.name,
+                    merged?.artist,
+                    merged?.playing ?: false,
+                )
+            }
+        } else {
+            FusionProbeLogger.recordFusion515Frame(TAG, current.id, mediaEvent, plugged = false, replyQueued = false)
+        }
+        if (mediaEvent.trackChanged && io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(556)) {
+            sendMedia556Query(current, "融合515切歌查询")
         }
     }
 

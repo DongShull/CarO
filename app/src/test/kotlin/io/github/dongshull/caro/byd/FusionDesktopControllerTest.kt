@@ -255,15 +255,70 @@ class FusionDesktopControllerTest {
         val frame = FusionAppSocketProbe.FrameReport(1, 528, 64, "BE", "", "", 64, "", "", listOf(valid))
         fun feed(f: FusionAppSocketProbe.FrameReport) =
             ctrl.onSocketData(FusionAppSocketProbe.FeedReport(84, "", listOf(f), 0))
-        assertTrue(feed(frame.copy(attempts = listOf(valid.copy(succeeded = false)))).isEmpty())
-        assertTrue(feed(frame.copy(frameType = 529)).isEmpty())
-        assertTrue(feed(frame.copy(frameType = 515)).isEmpty())
+        assertTrue(feed(frame.copy(attempts = listOf(valid.copy(succeeded = false)))).receipts528.isEmpty())
+        assertTrue(feed(frame.copy(frameType = 529)).receipts528.isEmpty())
+        assertTrue(feed(frame.copy(frameType = 515)).receipts528.isEmpty())
         assertTrue(flow.value!!.receivedMedia)
         assertFalse(ctrl.hasApps)
         assertFalse(ctrl.listLoaded)
-        assertEquals(listOf("all"), feed(frame))
+        assertEquals(listOf("all"), feed(frame).receipts528)
         assertTrue(ctrl.listLoaded)
         assertTrue(ctrl.hasApps)
+    }
+
+    @Test fun parsesFusionSocket515MediaWithIncrementalProgressAndCover() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(12, null, flow) { true }
+        ctrl.activateIfFusion()
+        assertNull(flow.value!!.media)
+
+        fun feed515(seq: Int, json: String): FusionSocketDispatch {
+            val dec = FusionAppSocketProbe.DecryptAttempt(
+                FusionAppSocketProbe.CipherMode.AES_GCM_128, true, true, json, "", null, null,
+            )
+            val frame = FusionAppSocketProbe.FrameReport(seq, 515, json.length, "BE", "", "", json.length, "", "", listOf(dec))
+            return ctrl.onSocketData(FusionAppSocketProbe.FeedReport(json.length + 20, "", listOf(frame), 0))
+        }
+
+        // 首帧曲目：Status=3 播放中
+        val r1 = feed515(1, """{"MediaData":{"Name":"晴天","Artist":"周杰伦","Status":3,"TotalTime":269,"ElapsedTime":12,"AppName":"华为音乐"}}""")
+        assertEquals(1, r1.media515.size)
+        assertTrue(r1.media515.single().trackChanged)
+        assertTrue(r1.media515.single().trackOrStatusChanged)
+        val m1 = flow.value!!.media!!
+        assertEquals("晴天", m1.name)
+        assertEquals("周杰伦", m1.artist)
+        assertEquals(3, m1.status)
+        assertTrue(m1.playing)
+        assertEquals(12, m1.elapsedSec)
+        assertEquals(269, m1.totalSec)
+        assertNull(m1.coverBytes)
+
+        // 第二帧封面（Base64）+ 进度，保留歌名/歌手/总时长
+        val fakeCover = ByteArray(32) { (it + 7).toByte() }
+        val coverB64 = Base64.encode(fakeCover)
+        val r2 = feed515(2, """{"MediaData":{"ElapsedTime":13,"AlbumArtIcon":"$coverB64"}}""")
+        assertFalse(r2.media515.single().trackChanged)
+        val m2 = flow.value!!.media!!
+        assertEquals("晴天", m2.name)
+        assertEquals(13, m2.elapsedSec)
+        assertEquals(269, m2.totalSec)
+        assertTrue(m2.coverBytes?.contentEquals(fakeCover) == true)
+
+        // 第三帧纯进度，保留封面
+        feed515(3, """{"MediaData":{"ElapsedTime":14}}""")
+        assertEquals(14, flow.value!!.media!!.elapsedSec)
+        assertTrue(flow.value!!.media!!.coverBytes?.contentEquals(fakeCover) == true)
+
+        // 第四帧停止：Status=1 -> playing=false
+        val r4 = feed515(4, """{"MediaData":{"Status":1}}""")
+        assertTrue(r4.media515.single().trackOrStatusChanged)
+        assertFalse(flow.value!!.media!!.playing)
+        assertEquals(1, flow.value!!.media!!.status)
+
+        // 第五帧无任务：Status=0 -> 清空媒体栏不留假数据
+        feed515(5, """{"MediaData":{"Status":0}}""")
+        assertNull(flow.value!!.media)
     }
 
     @Test fun parsesAppIconFromJsonByteArrayAndStringifiedArray() {

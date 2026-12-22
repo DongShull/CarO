@@ -69,10 +69,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.dongshull.caro.byd.FusionAppItem
+import io.github.dongshull.caro.byd.FusionMedia515Parser
+import io.github.dongshull.caro.byd.FusionMediaState
 import io.github.dongshull.caro.byd.FusionPresentation
 import io.github.dongshull.caro.byd.ParkingReading
 import io.github.dongshull.caro.platform.log.Log
@@ -206,6 +209,12 @@ internal fun FusionHomeScreen(
                 primary = false,
                 onClick = onBackHome,
             )
+        }
+
+        // 融合 515 媒体信息栏：仅当收到手机真实 515 媒体数据时展示，无数据时完全隐藏不显示假数据。
+        val activeMedia = state.media?.takeIf { it.hasDisplayInfo }
+        if (activeMedia != null) {
+            FusionMediaInfoBar(media = activeMedia, compact = compact)
         }
 
         // 主体：手机桌面式统一应用网格 或 等待状态卡（排队/错误提示浮层叠放，避免挤压图标跳动）
@@ -559,6 +568,135 @@ private fun FusionEmptyStateCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun FusionMediaInfoBar(
+    media: FusionMediaState,
+    compact: Boolean,
+) {
+    val coverDp = if (compact) 42.dp else 48.dp
+    val coverPx = with(LocalDensity.current) { coverDp.roundToPx() }
+    val coverKey = "media515_cover"
+    val coverBitmap = media.coverBytes?.let { bytes ->
+        key(bytes.size, bytes.contentHashCode(), coverPx) {
+            val initial = FusionIcons.peek(coverKey, bytes, coverPx)
+            val image by produceState<ImageBitmap?>(initialValue = initial, bytes) {
+                val hit = FusionIcons.peek(coverKey, bytes, coverPx)
+                if (hit != null) {
+                    if (value !== hit) value = hit
+                    return@produceState
+                }
+                value = withContext(Dispatchers.Default) {
+                    try {
+                        FusionIcons.decode(coverKey, bytes, coverPx)
+                    } catch (error: RuntimeException) {
+                        Log.w("CarO-HiCarCaps", "融合515封面解码失败 bytes=${bytes.size}", error)
+                        null
+                    }
+                }
+            }
+            image
+        }
+    }
+    val barShape = RoundedCornerShape(14.dp)
+    val coverShape = RoundedCornerShape(10.dp)
+    val badgeShape = RoundedCornerShape(percent = 50)
+    val statusText = FusionMedia515Parser.statusLabel(media.status)
+    val progressText = formatMediaProgress(media.elapsedSec, media.totalSec)
+    val subtitle = listOfNotNull(
+        media.artist?.takeIf { it.isNotBlank() },
+        media.appName?.takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(barShape)
+            .background(Palette.Card)
+            .border(1.dp, Palette.CardBorder, barShape)
+            .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 8.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(coverDp)
+                .clip(coverShape)
+                .background(Palette.CardElevated)
+                .border(0.5.dp, Palette.CardBorder, coverShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (coverBitmap != null) {
+                Image(
+                    bitmap = coverBitmap,
+                    contentDescription = media.name ?: "专辑封面",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text(
+                    text = "♪",
+                    color = Palette.Accent,
+                    fontSize = if (compact) 18.sp else 20.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = media.name?.takeIf { it.isNotBlank() } ?: media.artist.orEmpty(),
+                style = UiType.rowTitle(compact),
+                color = Palette.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotEmpty()) {
+                Text(
+                    text = subtitle,
+                    style = UiType.footer(compact),
+                    color = Palette.Text2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (progressText != null) {
+            Text(
+                text = progressText,
+                style = UiType.footer(compact),
+                color = Palette.Text2,
+                maxLines = 1,
+            )
+        }
+        Text(
+            text = statusText,
+            style = UiType.footer(compact),
+            color = if (media.playing) Palette.Positive else Palette.Text2,
+            modifier = Modifier
+                .clip(badgeShape)
+                .background(if (media.playing) Palette.PositiveBackground else Palette.CardElevated)
+                .border(1.dp, if (media.playing) Palette.PositiveBorder else Palette.CardBorder, badgeShape)
+                .padding(horizontal = 10.dp, vertical = 3.dp),
+        )
+    }
+}
+
+private fun formatMediaProgress(elapsedSec: Int?, totalSec: Int?): String? {
+    fun fmt(sec: Int): String {
+        val safe = sec.coerceAtLeast(0)
+        val m = safe / 60
+        val s = safe % 60
+        return "%d:%02d".format(m, s)
+    }
+    return when {
+        elapsedSec != null && totalSec != null && totalSec > 0 -> "${fmt(elapsedSec)} / ${fmt(totalSec)}"
+        elapsedSec != null -> fmt(elapsedSec)
+        totalSec != null && totalSec > 0 -> fmt(totalSec)
+        else -> null
     }
 }
 

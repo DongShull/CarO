@@ -297,7 +297,7 @@ internal object FusionProbeLogger {
         Log.i(tag, "[$attemptId] 融合列表socket ${event.message}")
     }
 
-    // 同一通道也承载媒体数据，只记类型和长度，避免记录曲目、封面和应用清单。
+    // 同一通道承载 528 列表、515 媒体（含封面）、530 场景与 531 授权帧；原始图片/封面绝不打印 base64 全文，只记字节长度。
     fun recordFusionSocketData(
         tag: String,
         attemptId: Int,
@@ -316,6 +316,50 @@ internal object FusionProbeLogger {
             stepRaw = "socket cmdId=${event.cmdId} port=${event.port} type=528",
             stepTranslated = "列表操作 $receipts",
             stepAck = "已处理 528，准备发送确认",
+        )
+    }
+
+    /** 记录每帧融合 socket 515 音频元数据解析结果与回包状态；封面只记字节数与原始编码长度，绝不输出 base64 全文。 */
+    fun recordFusion515Frame(
+        tag: String,
+        attemptId: Int,
+        mediaEvent: FusionMedia515Event,
+        plugged: Boolean,
+        replyQueued: Boolean,
+    ) {
+        val parsed = mediaEvent.parsed
+        val merged = mediaEvent.merged
+        val statusCode = parsed.status ?: merged?.status
+        val statusText = FusionMedia515Parser.statusLabel(statusCode)
+        val playing = merged?.playing ?: false
+        val frameCoverBytes = parsed.coverBytes?.size ?: 0
+        val currentCoverBytes = merged?.coverBytes?.size ?: 0
+        val elapsed = merged?.elapsedSec?.toString() ?: "-"
+        val total = merged?.totalSec?.toString() ?: "-"
+        val replyDesc = when {
+            !plugged -> "BLOCKED(插头断开，未回MediaDataResp)"
+            replyQueued -> "REPLY {\"MediaDataResp\":{\"RespCode\":100000}}"
+            else -> "REPLY_SKIP(通道未就绪)"
+        }
+        Log.i(
+            tag,
+            "[$attemptId] 融合515 帧#${mediaEvent.seq} len=${mediaEvent.frameLen} valid=${parsed.valid} " +
+                "歌名=${merged?.name ?: "-"} 歌手=${merged?.artist ?: "-"} " +
+                "状态=${statusCode ?: "-"}($statusText->playing=$playing) " +
+                "进度=$elapsed/${total}s " +
+                "本帧封面=${frameCoverBytes}B(原始编码长度=${parsed.rawCoverEncodedLen}) 当前封面=${currentCoverBytes}B " +
+                "应用=${merged?.appName ?: "-"}(${merged?.appPackage ?: "-"}) " +
+                "keys=${parsed.mediaKeys} -> $replyDesc",
+        )
+        HiCarCapabilityRegistry.update(
+            515,
+            HiCarCapabilityRegistry.Availability.AVAILABLE,
+            "融合515 歌名=${merged?.name ?: "-"} 歌手=${merged?.artist ?: "-"} 状态=$statusText(${statusCode ?: "-"}) 封面=${currentCoverBytes}B -> $replyDesc",
+            missingSignal = "无缺失（手机已通过融合 socket cmdId=5 推送 515 音频元数据）",
+            stepRaw = "融合socket 515 帧#${mediaEvent.seq} len=${mediaEvent.frameLen} keys=${parsed.mediaKeys} 封面=${frameCoverBytes}B(原始编码=${parsed.rawCoverEncodedLen})",
+            stepTranslated = "歌名=${merged?.name ?: "-"} 歌手=${merged?.artist ?: "-"} Status=${statusCode ?: "-"}($statusText->playing=$playing) 进度=$elapsed/${total}s 封面=${currentCoverBytes}B",
+            stepSend = if (plugged) "已回 MediaDataResp=100000（融合信息栏已更新）" else "已阻断（插头已拔出，未回 100000）",
+            stepAck = if (plugged && replyQueued) "已回 100000" else if (!plugged) "未应答（插头断开）" else "待应答",
         )
     }
 }
