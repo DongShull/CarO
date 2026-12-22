@@ -56,8 +56,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -620,6 +622,13 @@ private fun FusionMediaInfoBar(
     val badgeShape = RoundedCornerShape(percent = 50)
     val statusText = FusionMedia515Parser.statusLabel(media.status)
     val progressText = formatMediaProgress(media.elapsedSec, media.totalSec)
+    val progressFraction = mediaProgressFraction(media.elapsedSec, media.totalSec)
+    val progressFillColor = Palette.Accent.copy(
+        alpha = when {
+            media.playing -> if (Palette.dark) 0.20f else 0.14f
+            else -> if (Palette.dark) 0.13f else 0.09f
+        },
+    )
     val subtitle = listOfNotNull(
         media.artist?.takeIf { it.isNotBlank() },
         media.appName?.takeIf { it.isNotBlank() },
@@ -629,6 +638,16 @@ private fun FusionMediaInfoBar(
             .fillMaxWidth()
             .clip(barShape)
             .background(Palette.Card)
+            .drawBehind {
+                val fraction = progressFraction ?: return@drawBehind
+                if (fraction > 0f) {
+                    drawRect(
+                        color = progressFillColor,
+                        topLeft = Offset.Zero,
+                        size = Size(size.width * fraction, size.height),
+                    )
+                }
+            }
             .border(1.dp, Palette.CardBorder, barShape)
             .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 8.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -698,6 +717,11 @@ private fun FusionMediaInfoBar(
                 .padding(horizontal = 10.dp, vertical = 3.dp),
         )
     }
+}
+
+internal fun mediaProgressFraction(elapsedSec: Int?, totalSec: Int?): Float? {
+    if (elapsedSec == null || totalSec == null || totalSec <= 0) return null
+    return (elapsedSec.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
 }
 
 private fun formatMediaProgress(elapsedSec: Int?, totalSec: Int?): String? {
