@@ -58,14 +58,14 @@ internal fun FusionSettingsSection(settings: AppSettings) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                RowHeader("每行应用数", null, Modifier.weight(1f), summary = "3 至 10 个，即时生效")
+                RowHeader("每行应用数上限", null, Modifier.weight(1f), summary = "3 至 10 个，空间不足时自动减少列数")
                 ActionButton("−", onClick = { settings.fusionGridColumns = columns - 1 }, enabled = columns > 3)
                 Text("$columns", style = UiType.status, color = Palette.Text)
                 ActionButton("+", onClick = { settings.fusionGridColumns = columns + 1 }, enabled = columns < 10)
             }
         }
         GroupRow(spacing = 8.dp) {
-            RowHeader("图标大小 · $size dp", null, summary = "即时生效。图标最大宽度受每行应用数限制。")
+            RowHeader("图标大小 · $size dp", null, summary = "即时生效。图标变大时每行应用数可能减少。")
             Slider(
                 value = size.toFloat(),
                 onValueChange = { value ->

@@ -21,11 +21,13 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,8 +40,10 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -112,7 +116,7 @@ internal fun FusionHomeScreen(
             val bytes = app.iconPngBytes ?: return@count false
             FusionIcons.peek(app.packageName, bytes, iconPx) != null
         }
-        Log.i("CarO-HiCarCaps", "融合网格 columns=$columns iconDp=$iconDp 应用数=${state.apps.size} 图标缓存命中=$peekHits/$withIcon")
+        Log.i("CarO-HiCarCaps", "融合网格 设置列数=$columns iconDp=$iconDp 应用数=${state.apps.size} 图标缓存命中=$peekHits/$withIcon")
         if (peekHits < withIcon) {
             withContext(Dispatchers.Default) { FusionIcons.prewarm(state.apps, iconPx) }
         }
@@ -220,11 +224,6 @@ internal fun FusionHomeScreen(
             )
         }
 
-        // 融合 515 媒体信息栏：仅当收到手机真实 515 媒体数据时展示，无数据时完全隐藏不显示假数据。
-        val activeMedia = state.media?.takeIf { it.hasDisplayInfo }
-        if (activeMedia != null) {
-            FusionMediaInfoBar(media = activeMedia, compact = compact)
-        }
         // 542 导航接力提示条：仅当收到手机下发真实目的地地址/坐标时显示，支持一键跳转本地导航。
         state.navRelay?.let { relay ->
             FusionNavRelayBanner(
@@ -237,97 +236,131 @@ internal fun FusionHomeScreen(
         // 530 天气/日历场景卡片：仅当手机下发真实天气(Type=2)或日历(Type=1)数据时展示，无数据时完全隐藏不显示假数据。
         val weatherScene = state.scenes.lastOrNull { it.type == 2 && it.status != 1 && it.hasDisplayInfo }
         val calendarScene = state.scenes.lastOrNull { it.type == 1 && it.status != 1 && it.hasDisplayInfo }
-        if (weatherScene != null || calendarScene != null) {
-            FusionSceneCardsRow(weather = weatherScene, calendar = calendarScene, compact = compact)
-        }
-
-        // 主体：手机桌面式统一应用网格 或 等待状态卡（排队/错误提示浮层叠放，避免挤压图标跳动）
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (state.apps.isNotEmpty()) {
-                val moving = drag.active
-                val edge = with(LocalDensity.current) { 44.dp.toPx() }
-                LaunchedEffect(drag, moving?.packageName) {
-                    if (moving == null) return@LaunchedEffect
-                    // 靠近边缘时即使手指停住也继续滚动，跨屏让位。
-                    while (drag.active != null) {
-                        withFrameNanos { }
-                        val step = drag.scrollStep(edge)
-                        if (step != 0f && grid.scrollBy(step) != 0f) drag.move(Offset.Zero)
+        val activeMedia = state.media?.takeIf { it.hasDisplayInfo }
+        val hasCards = activeMedia != null || weatherScene != null || calendarScene != null
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            LaunchedEffect(state.attempt, activeMedia != null, weatherScene?.id, calendarScene?.id) {
+                Log.i(
+                    "CarO-HiCarCaps",
+                    "融合左栏 显示=$hasCards 音乐(515)显示=${activeMedia != null} " +
+                        "天气(530 Type=2)显示=${weatherScene != null} id=${weatherScene?.id} " +
+                        "日历(530 Type=1)显示=${calendarScene != null} id=${calendarScene?.id}",
+                )
+            }
+            val gap = if (compact) 12.dp else 20.dp
+            val cardWidth = (maxWidth * 0.30f).coerceIn(224.dp, 400.dp).coerceAtMost(maxWidth * 0.42f)
+            val narrow = compact || cardWidth < 300.dp || maxHeight < 320.dp
+            val gridInset = if (compact) 4.dp else 10.dp
+            val gridGap = if (compact) 8.dp else 14.dp
+            val gridWidth = maxWidth - gridInset * 2 - (if (hasCards) cardWidth + gap else 0.dp)
+            // 每格包含图标和左右各 6dp 内边距。优先减少列数，保持图标正方形。
+            val tileWidth = (iconDp + 12).dp.coerceAtLeast(84.dp)
+            val visibleColumns = ((gridWidth + gridGap) / (tileWidth + gridGap)).toInt().coerceIn(1, columns)
+            LaunchedEffect(gridWidth, visibleColumns, hasCards, columns) {
+                drag.cancel("融合网格尺寸变化")
+                Log.i("CarO-HiCarCaps", "融合布局 左栏=${if (hasCards) cardWidth else 0.dp} 网格=$gridWidth 列数=$visibleColumns/$columns")
+            }
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                if (hasCards) {
+                    Column(
+                        modifier = Modifier.width(cardWidth).fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = gap),
+                        verticalArrangement = Arrangement.spacedBy(if (narrow) 8.dp else 12.dp),
+                    ) {
+                        activeMedia?.let { FusionMediaCard(it, narrow) }
+                        weatherScene?.let { FusionSceneCard(it, "天气", narrow) }
+                        calendarScene?.let { FusionSceneCard(it, "日历", narrow) }
                     }
                 }
-                Box(
-                    Modifier.fillMaxSize()
-                        .padding(horizontal = if (compact) 4.dp else 10.dp)
-                        .pointerInput(drag) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                drag.suppressClick = false
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    if (state.apps.isNotEmpty()) {
+                        val moving = drag.active
+                        val edge = with(LocalDensity.current) { 44.dp.toPx() }
+                        LaunchedEffect(drag, moving?.packageName) {
+                            if (moving == null) return@LaunchedEffect
+                            // 靠近边缘时即使手指停住也继续滚动，跨屏让位。
+                            while (drag.active != null) {
+                                withFrameNanos { }
+                                val step = drag.scrollStep(edge)
+                                if (step != 0f && grid.scrollBy(step) != 0f) drag.move(Offset.Zero)
                             }
                         }
-                        .pointerInput(drag) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { drag.start(it) },
-                                onDragCancel = { drag.cancel("手势中断") },
-                                onDragEnd = { drag.finish(saveOrder) },
-                                onDrag = { change, delta ->
-                                    if (drag.active != null) {
-                                        change.consume()
-                                        drag.move(delta)
+                        Box(
+                            Modifier.fillMaxSize()
+                                .padding(horizontal = gridInset)
+                                .pointerInput(drag) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        drag.suppressClick = false
                                     }
+                                }
+                                .pointerInput(drag) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { drag.start(it) },
+                                        onDragCancel = { drag.cancel("手势中断") },
+                                        onDragEnd = { drag.finish(saveOrder) },
+                                        onDrag = { change, delta ->
+                                            if (drag.active != null) {
+                                                change.consume()
+                                                drag.move(delta)
+                                            }
+                                        },
+                                    )
                                 },
-                            )
-                        },
-                ) {
-                    LazyVerticalGrid(
-                        state = grid,
-                        userScrollEnabled = moving == null,
-                        columns = GridCells.Fixed(columns),
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = if (compact) 8.dp else 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
-                    ) {
-                        items(drag.items, key = { it.packageName }) { app ->
-                            val selected = app.packageName == moving?.packageName
-                            val showParkBadge = state.drivingRestrictionEnabled && app.isParkOnly
-                            val locked = state.isDrivingRestricted && app.isParkOnly
-                            Box(if (selected) Modifier.alpha(0f) else Modifier.animateItem()) {
-                                FusionAppTile(app, compact, iconDp, showParkBadge, locked) {
-                                    if (!drag.suppressClick && drag.active == null) onLaunchApp(app.packageName)
+                        ) {
+                            LazyVerticalGrid(
+                                state = grid,
+                                userScrollEnabled = moving == null,
+                                columns = GridCells.Fixed(visibleColumns),
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(top = if (compact) 8.dp else 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(gridGap),
+                                verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
+                            ) {
+                                items(drag.items, key = { it.packageName }) { app ->
+                                    val selected = app.packageName == moving?.packageName
+                                    val showParkBadge = state.drivingRestrictionEnabled && app.isParkOnly
+                                    val locked = state.isDrivingRestricted && app.isParkOnly
+                                    Box(if (selected) Modifier.alpha(0f) else Modifier.animateItem()) {
+                                        FusionAppTile(app, compact, iconDp, showParkBadge, locked) {
+                                            if (!drag.suppressClick && drag.active == null) onLaunchApp(app.packageName)
+                                        }
+                                    }
+                                }
+                            }
+                            if (moving != null) {
+                                val width = with(LocalDensity.current) { drag.width.toDp() }
+                                val showParkBadge = state.drivingRestrictionEnabled && moving.isParkOnly
+                                val locked = state.isDrivingRestricted && moving.isParkOnly
+                                Box(Modifier.offset { drag.topLeft() }.width(width).scale(1.08f)) {
+                                    FusionAppTile(moving, compact, iconDp, showParkBadge, locked) {}
                                 }
                             }
                         }
+                    } else {
+                        FusionEmptyStateCard(
+                            state = state,
+                            compact = compact,
+                            onRefreshApps = onRefreshApps,
+                            onSwitchToProjection = onSwitchToProjection,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
-                    if (moving != null) {
-                        val width = with(LocalDensity.current) { drag.width.toDp() }
-                        val showParkBadge = state.drivingRestrictionEnabled && moving.isParkOnly
-                        val locked = state.isDrivingRestricted && moving.isParkOnly
-                        Box(Modifier.offset { drag.topLeft() }.width(width).scale(1.08f)) {
-                            FusionAppTile(moving, compact, iconDp, showParkBadge, locked) {}
+                    state.launchNotice?.let { notice ->
+                        val pillShape = RoundedCornerShape(percent = 50)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 16.dp)
+                                .clip(pillShape)
+                                .background(Palette.CardElevated)
+                                .border(1.dp, Palette.CardBorder, pillShape)
+                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                        ) {
+                            Text(notice, style = UiType.hint, color = Palette.Text)
                         }
                     }
-                }
-            } else {
-                FusionEmptyStateCard(
-                    state = state,
-                    compact = compact,
-                    onRefreshApps = onRefreshApps,
-                    onSwitchToProjection = onSwitchToProjection,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            state.launchNotice?.let { notice ->
-                val pillShape = RoundedCornerShape(percent = 50)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 16.dp)
-                        .clip(pillShape)
-                        .background(Palette.CardElevated)
-                        .border(1.dp, Palette.CardBorder, pillShape)
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
-                ) {
-                    Text(notice, style = UiType.hint, color = Palette.Text)
                 }
             }
         }
@@ -620,7 +653,7 @@ private fun FusionEmptyStateCard(
 }
 
 @Composable
-private fun FusionMediaInfoBar(
+private fun FusionMediaCard(
     media: FusionMediaState,
     compact: Boolean,
 ) {
@@ -665,7 +698,7 @@ private fun FusionMediaInfoBar(
         media.artist?.takeIf { it.isNotBlank() },
         media.appName?.takeIf { it.isNotBlank() },
     ).joinToString(" · ")
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(barShape)
@@ -682,72 +715,85 @@ private fun FusionMediaInfoBar(
             }
             .border(1.dp, Palette.CardBorder, barShape)
             .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 8.dp else 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(coverDp)
-                .clip(coverShape)
-                .background(Palette.CardElevated)
-                .border(0.5.dp, Palette.CardBorder, coverShape),
-            contentAlignment = Alignment.Center,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
         ) {
-            if (coverBitmap != null) {
-                Image(
-                    bitmap = coverBitmap,
-                    contentDescription = media.name ?: "专辑封面",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Text(
-                    text = "♪",
-                    color = Palette.Accent,
-                    fontSize = if (compact) 18.sp else 20.sp,
-                    fontWeight = FontWeight.Bold,
-                )
+            Box(
+                modifier = Modifier
+                    .size(coverDp)
+                    .clip(coverShape)
+                    .background(Palette.CardElevated)
+                    .border(0.5.dp, Palette.CardBorder, coverShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (coverBitmap != null) {
+                    Image(
+                        bitmap = coverBitmap,
+                        contentDescription = media.name ?: "专辑封面",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(
+                        text = "♪",
+                        color = Palette.Accent,
+                        fontSize = if (compact) 18.sp else 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = media.name?.takeIf { it.isNotBlank() } ?: media.artist.orEmpty(),
-                style = UiType.rowTitle(compact),
-                color = Palette.Text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subtitle.isNotEmpty()) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
-                    text = subtitle,
-                    style = UiType.footer(compact),
-                    color = Palette.Text2,
+                    text = media.name?.takeIf { it.isNotBlank() } ?: media.artist.orEmpty(),
+                    style = UiType.rowTitle(compact),
+                    color = Palette.Text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (subtitle.isNotEmpty()) {
+                    Text(
+                        text = subtitle,
+                        style = UiType.footer(compact),
+                        color = Palette.Text2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
-        if (progressText != null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (progressText != null) {
+                Text(
+                    text = progressText,
+                    modifier = Modifier.weight(1f),
+                    overflow = TextOverflow.Ellipsis,
+                    style = UiType.footer(compact),
+                    color = Palette.Text2,
+                    maxLines = 1,
+                )
+            }
             Text(
-                text = progressText,
-                style = UiType.footer(compact),
-                color = Palette.Text2,
+                text = statusText,
                 maxLines = 1,
+                style = UiType.footer(compact),
+                color = if (media.playing) Palette.Positive else Palette.Text2,
+                modifier = Modifier
+                    .clip(badgeShape)
+                    .background(if (media.playing) Palette.PositiveBackground else Palette.CardElevated)
+                    .border(1.dp, if (media.playing) Palette.PositiveBorder else Palette.CardBorder, badgeShape)
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
             )
         }
-        Text(
-            text = statusText,
-            style = UiType.footer(compact),
-            color = if (media.playing) Palette.Positive else Palette.Text2,
-            modifier = Modifier
-                .clip(badgeShape)
-                .background(if (media.playing) Palette.PositiveBackground else Palette.CardElevated)
-                .border(1.dp, if (media.playing) Palette.PositiveBorder else Palette.CardBorder, badgeShape)
-                .padding(horizontal = 10.dp, vertical = 3.dp),
-        )
     }
 }
 
@@ -772,40 +818,10 @@ private fun formatMediaProgress(elapsedSec: Int?, totalSec: Int?): String? {
 }
 
 @Composable
-private fun FusionSceneCardsRow(
-    weather: FusionSceneItem?,
-    calendar: FusionSceneItem?,
-    compact: Boolean,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (weather != null) {
-            FusionSceneCard(
-                item = weather,
-                tagLabel = "天气",
-                compact = compact,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        if (calendar != null) {
-            FusionSceneCard(
-                item = calendar,
-                tagLabel = "日历",
-                compact = compact,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
 private fun FusionSceneCard(
     item: FusionSceneItem,
     tagLabel: String,
     compact: Boolean,
-    modifier: Modifier = Modifier,
 ) {
     val iconDp = if (compact) 34.dp else 40.dp
     val iconPx = with(LocalDensity.current) { iconDp.roundToPx() }
@@ -848,7 +864,7 @@ private fun FusionSceneCard(
     }
     val secondaryText = secondaryRaw?.replace(Regex("""\s*\n\s*"""), " · ")?.trim()
     Row(
-        modifier = modifier
+        modifier = Modifier.fillMaxWidth()
             .clip(cardShape)
             .background(Palette.Card)
             .border(1.dp, Palette.CardBorder, cardShape)
@@ -897,15 +913,15 @@ private fun FusionSceneCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-        item.optText?.takeIf { it.isNotBlank() }?.let { opt ->
-            Text(
-                text = opt,
-                style = UiType.footer(compact),
-                color = Palette.Muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            item.optText?.takeIf { it.isNotBlank() }?.let { opt ->
+                Text(
+                    text = opt,
+                    style = UiType.footer(compact),
+                    color = Palette.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
