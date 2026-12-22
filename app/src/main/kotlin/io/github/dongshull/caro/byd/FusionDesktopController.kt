@@ -758,6 +758,47 @@ internal data class FusionMessage531Event(
     val item: FusionMessageItem?,
 )
 
+/**
+ * 533 前台应用通知决策（逐分支对齐比亚迪 PhoneCar-SongPlus SDK `HicarDesktopSdk$1.onDataReceive` 0x007a-0x00d5）：
+ * 1) 本机已安装 `com.huawei.maps.car.app`：原厂 `updateDelayBuffer(30)` 并回 `{"RespCode":"100000"}`；
+ * 2) 否则若 `status == 1 && appType == "video"`：原厂 `updateDelayBuffer(5)` 并回 `{"RespCode":"100000"}`；
+ * 3) 否则（`appType != "video"` 或 `status != 1`）：原厂 `updateDelayBuffer(20)` 并回 `{"RespCode":"100000"}`。
+ */
+internal object HiCar533Policy {
+    const val HUAWEI_CAR_MAPS_PACKAGE = "com.huawei.maps.car.app"
+    const val DELAY_BUFFER_MAPS_CAR_INSTALLED = 30
+    const val DELAY_BUFFER_VIDEO_FOREGROUND = 5
+    const val DELAY_BUFFER_DEFAULT = 20
+
+    data class Decision(
+        val delayBuffer: Int,
+        val branch: String,
+        val isVideoForeground: Boolean,
+        val huaweiCarMapsInstalled: Boolean,
+    )
+
+    fun evaluate(status: Int?, appType: String?, huaweiCarMapsInstalled: Boolean): Decision = when {
+        huaweiCarMapsInstalled -> Decision(
+            delayBuffer = DELAY_BUFFER_MAPS_CAR_INSTALLED,
+            branch = "已安装$HUAWEI_CAR_MAPS_PACKAGE(特判delayBuffer=30)",
+            isVideoForeground = status == 1 && appType == "video",
+            huaweiCarMapsInstalled = true,
+        )
+        status == 1 && appType == "video" -> Decision(
+            delayBuffer = DELAY_BUFFER_VIDEO_FOREGROUND,
+            branch = "video进入前台(delayBuffer=5)",
+            isVideoForeground = true,
+            huaweiCarMapsInstalled = false,
+        )
+        else -> Decision(
+            delayBuffer = DELAY_BUFFER_DEFAULT,
+            branch = "非video或退出前台(status=$status,appType=${appType ?: "-"},恢复delayBuffer=20)",
+            isVideoForeground = false,
+            huaweiCarMapsInstalled = false,
+        )
+    }
+}
+
 /** 融合加密 socket 单批报文分发结果（528 回执 + 515 媒体 + 530 场景 + 531 授权消息）。 */
 internal data class FusionSocketDispatch(
     val receipts528: List<String> = emptyList(),

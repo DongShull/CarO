@@ -561,9 +561,17 @@ class ControlSessionTest {
         assertEquals(1, ev533.status)
         assertEquals("video", ev533.appType)
         assertEquals("tv.danmaku.bili", ev533.appName)
+        assertEquals("""{"RespCode":"100000"}""", ev533.replyPayload)
         val reply533 = DeviceRecords.parseAll(phone.openControlFrame(out533.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals(533, reply533.type)
-        assertEquals("""{"RespCode":100000}""", reply533.data.decodeToString())
+        assertEquals("""{"RespCode":"100000"}""", reply533.data.decodeToString())
+
+        // 533 畸形报文：按比亚迪 SDK response533(false) 回字符串 "-100000"
+        val bad533 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 533, "not-json".toByteArray()))
+        val evBad533 = bad533.filterIsInstance<DmsdpEvent.ForegroundAppUpdated>().single()
+        assertEquals("""{"RespCode":"-100000"}""", evBad533.replyPayload)
+        val replyBad533 = DeviceRecords.parseAll(phone.openControlFrame(bad533.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals("""{"RespCode":"-100000"}""", replyBad533.data.decodeToString())
     }
 
     @Test

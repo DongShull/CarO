@@ -350,14 +350,15 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "MessageMetaDataReceived(type=$msgType, status=$status, id=$id)"
     }
 
-    /** 手机发来的 533 前台娱乐应用通知（如视频应用前后台切换）。 */
+    /** 手机发来的 533 前台应用通知（对齐比亚迪 SDK：回包 RespCode 为字符串 "100000"/"-100000"）。 */
     class ForegroundAppUpdated(
         val status: Int?,
         val appType: String?,
         val appName: String?,
         val rawPreview: String,
+        val replyPayload: String? = null,
     ) : DmsdpEvent() {
-        override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName)"
+        override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName, reply=$replyPayload)"
     }
 
     /** 手机发来的 535 车机解码能力支持通知（isSupport）；为 true 时允许车机在拥塞降码率/恢复时上报 isBlocking。 */

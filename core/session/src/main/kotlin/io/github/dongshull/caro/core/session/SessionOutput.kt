@@ -338,8 +338,9 @@ sealed class SessionEvent : SessionOutput {
         val appType: String?,
         val appName: String?,
         val rawPreview: String,
+        val replyPayload: String? = null,
     ) : SessionEvent() {
-        override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName)"
+        override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName, reply=$replyPayload)"
     }
 
     class CodecAbilityReceived(

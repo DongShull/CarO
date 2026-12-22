@@ -1360,15 +1360,31 @@ class ConnectionController(context: Context) {
             }
             is SessionEvent.ForegroundAppUpdated -> {
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(533)
-                Log.i(TAG, "[${current.id}] RECV module=1 type=533 payload=${event.rawPreview} -> status=${event.status} appType=${event.appType} appName=${event.appName} -> ${if (plugged) "REPLY {\"RespCode\":100000}" else "BLOCKED(插头断开)"}")
+                val mapsCarInstalled = runCatching {
+                    @Suppress("DEPRECATION")
+                    app.packageManager.getPackageInfo(io.github.dongshull.caro.byd.HiCar533Policy.HUAWEI_CAR_MAPS_PACKAGE, 0)
+                }.isSuccess
+                val decision = io.github.dongshull.caro.byd.HiCar533Policy.evaluate(
+                    status = event.status,
+                    appType = event.appType,
+                    huaweiCarMapsInstalled = mapsCarInstalled,
+                )
+                val replyDesc = event.replyPayload ?: """{"RespCode":"100000"}"""
+                Log.i(
+                    TAG,
+                    "[${current.id}] RECV module=1 type=533 payload=${event.rawPreview} -> " +
+                        "status=${event.status} appType=${event.appType} appName=${event.appName} " +
+                        "mapsCarInstalled=$mapsCarInstalled -> 原厂分支=${decision.branch} targetDelayBuffer=${decision.delayBuffer} -> " +
+                        if (plugged) "REPLY $replyDesc" else "BLOCKED(插头断开)",
+                )
                 io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
                     533,
                     io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
-                    "RECV 533 status=${event.status} app=${event.appName} -> ${if (plugged) "REPLY 100000" else "插头阻断"}",
+                    "RECV 533 status=${event.status} type=${event.appType} app=${event.appName} buf=${decision.delayBuffer} -> ${if (plugged) "REPLY $replyDesc" else "插头阻断"}",
                     stepRaw = "RECV 533 ${event.rawPreview}",
-                    stepTranslated = "status=${event.status} appType=${event.appType} app=${event.appName}",
-                    stepSend = if (plugged) "已回 {\"RespCode\":100000}" else "已阻断（插头已拔出，未回 100000）",
-                    stepAck = if (plugged) "已应答 100000" else "未应答（插头断开）",
+                    stepTranslated = "status=${event.status} appType=${event.appType} app=${event.appName} | mapsCar=$mapsCarInstalled -> ${decision.branch}",
+                    stepSend = if (plugged) "已回 $replyDesc" else "已阻断（插头已拔出，未回 $replyDesc）",
+                    stepAck = if (plugged) "已应答 $replyDesc" else "未应答（插头断开）",
                 )
                 if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(532)) {
                     current.fusion.onExternalForegroundApp(

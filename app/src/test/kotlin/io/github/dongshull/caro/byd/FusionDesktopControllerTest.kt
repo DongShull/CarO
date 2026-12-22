@@ -405,6 +405,24 @@ class FusionDesktopControllerTest {
         assertTrue(flow.value!!.messages.isEmpty())
     }
 
+    @Test fun policy533MatchesBydHicarDesktopSdkBranches() {
+        val mapsInstalled = HiCar533Policy.evaluate(status = 1, appType = "video", huaweiCarMapsInstalled = true)
+        assertEquals(30, mapsInstalled.delayBuffer)
+        assertTrue(mapsInstalled.huaweiCarMapsInstalled)
+
+        val videoFg = HiCar533Policy.evaluate(status = 1, appType = "video", huaweiCarMapsInstalled = false)
+        assertEquals(5, videoFg.delayBuffer)
+        assertTrue(videoFg.isVideoForeground)
+
+        val nonVideo = HiCar533Policy.evaluate(status = 1, appType = "music", huaweiCarMapsInstalled = false)
+        assertEquals(20, nonVideo.delayBuffer)
+        assertFalse(nonVideo.isVideoForeground)
+
+        val videoExit = HiCar533Policy.evaluate(status = 0, appType = "video", huaweiCarMapsInstalled = false)
+        assertEquals(20, videoExit.delayBuffer)
+        assertFalse(videoExit.isVideoForeground)
+    }
+
     @Test fun parsesAppIconFromJsonByteArrayAndStringifiedArray() {
         val pngHeader = byteArrayOf(
             -119, 80, 78, 71, 13, 10, 26, 10,

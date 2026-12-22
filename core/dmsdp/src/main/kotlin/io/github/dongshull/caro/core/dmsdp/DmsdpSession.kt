@@ -1009,10 +1009,31 @@ class DmsdpSession(
                 out.event(event)
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_FOREGROUND_APP -> {
-                if (config.isDataTypePlugged(TYPE_FOREGROUND_APP)) {
-                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_FOREGROUND_APP, FOREGROUND_APP_RESP_OK, out)
+                val parsed = parseForegroundApp(record.data)
+                val plugged = config.isDataTypePlugged(TYPE_FOREGROUND_APP)
+                // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.response533(boolean)：
+                // RespCode 必须为字符串 "100000"（成功）或 "-100000"（失败），非整数。
+                val valid = parsed.status != null || parsed.appType != null || parsed.appName != null
+                val replyBytes = if (plugged) {
+                    if (valid) FOREGROUND_APP_RESP_OK else FOREGROUND_APP_RESP_FAIL
+                } else null
+                if (replyBytes != null) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_FOREGROUND_APP, replyBytes, out)
                 }
-                out.event(parseForegroundApp(record.data))
+                val replyText = replyBytes?.decodeToString()
+                config.traceHiCar(
+                    "533 RX payload=${parsed.rawPreview} -> status=${parsed.status} appType=${parsed.appType} appName=${parsed.appName} " +
+                        "-> TX=${replyText ?: "BLOCKED(插头断开)"}",
+                )
+                out.event(
+                    DmsdpEvent.ForegroundAppUpdated(
+                        status = parsed.status,
+                        appType = parsed.appType,
+                        appName = parsed.appName,
+                        rawPreview = parsed.rawPreview,
+                        replyPayload = replyText,
+                    ),
+                )
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CODEC_ABILITY -> {
                 val event = parseCodecAbility(record.data)
@@ -1972,7 +1993,9 @@ class DmsdpSession(
         private val MEDIA_DATA_RESP_OK = """{"MediaDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val CALL_DATA_RESP_OK = """{"CallDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val MESSAGE_DATA_RESP_OK = """{"MessageDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
-        private val FOREGROUND_APP_RESP_OK = """{"RespCode":100000}""".toByteArray(Charsets.UTF_8)
+        // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.response533(boolean) 0x169970：RespCode 为字符串 "100000"/"-100000"
+        private val FOREGROUND_APP_RESP_OK = """{"RespCode":"100000"}""".toByteArray(Charsets.UTF_8)
+        private val FOREGROUND_APP_RESP_FAIL = """{"RespCode":"-100000"}""".toByteArray(Charsets.UTF_8)
         private val NET_SERVICE_STOP_ACK_OK =
             """{"service":"net","subService":"internetShare","command":1,"errorCode":100000}""".toByteArray(Charsets.UTF_8)
         private val OPERATE_SCREEN_UNSUPPORTED_RESP = """{"isSupportAbility":-1}""".toByteArray(Charsets.UTF_8)
