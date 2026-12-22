@@ -2454,6 +2454,12 @@ class WirelessController(
                         )
                     }
                 }
+                if (event.type == 523) {
+                    Log.i(
+                        TAG,
+                        "[${current.id}] 523 RX payload=${event.rawPreview} -> TX payload=${event.replyPayload ?: "未回复"} (${event.disposition})",
+                    )
+                }
                 io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", event.replyPayload)
                 val state = when (event.type) {
                     500, 507, 510, 521, 522, 523 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL

@@ -1166,6 +1166,36 @@ class DmsdpSession(
                     ),
                 )
             }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_VIRTUAL_MODEM -> {
+                val plugged = config.isDataTypePlugged(TYPE_VIRTUAL_MODEM)
+                val rawFull = record.data.decodeToString()
+                val request = try {
+                    JsonCodec.parseObject(rawFull, "523虚拟调制解调器")
+                } catch (_: MalformedMessageException) { null }
+                val service = (request?.get("service") as? JsonPrimitive)?.contentOrNull
+                val subService = (request?.get("subService") as? JsonPrimitive)?.contentOrNull
+                val isCapability = service == "virtualModem" && subService == "capability"
+                val response = if (plugged && isCapability) VIRTUAL_MODEM_UNSUPPORTED_RESP else null
+                if (response != null) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_VIRTUAL_MODEM, response, out)
+                }
+                val responseText = response?.decodeToString()
+                val disposition = when {
+                    !plugged -> "插头已拔出(阻断523回复)"
+                    isCapability -> "收到523 virtualModem capability，按比亚迪原厂回 errorCode=100003/showCallUI=0"
+                    else -> "收到523非capability报文，未编造回复"
+                }
+                config.traceHiCar("523 RX payload=$rawFull -> TX payload=${responseText ?: "无"} ($disposition)")
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_VIRTUAL_MODEM,
+                        "VIRTUAL_MODEM",
+                        disposition,
+                        rawFull,
+                        responseText,
+                    ),
+                )
+            }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_KEYCODE -> {
                 out.event(
                     DmsdpEvent.ControlDataHandled(
@@ -1786,6 +1816,7 @@ class DmsdpSession(
         const val TYPE_VOICE_PROMPT = 519
         const val TYPE_OPERATE_SCREEN = 521
         const val TYPE_TAKE_PICTURE = 522
+        const val TYPE_VIRTUAL_MODEM = 523
         const val TYPE_APPS_LIST = 528
         const val APPS_LIST_REQUEST_ALL = "all"
         const val APPS_LIST_REQUEST_CODE_NO_CACHE = -57
@@ -1834,6 +1865,10 @@ class DmsdpSession(
             """{"service":"photo","subService":"capability","command":0,"errorCode":100004}""".toByteArray(Charsets.UTF_8)
         private val TAKE_PICTURE_CMD_UNSUPPORTED_RESP =
             """{"service":"photo","subService":"capability","command":1,"errorCode":100004}""".toByteArray(Charsets.UTF_8)
+        // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.sendCarVirtualModem(false) 逐字原厂不支持回包
+        private val VIRTUAL_MODEM_UNSUPPORTED_RESP =
+            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100003,"data":{"showCallUI":0}}"""
+                .toByteArray(Charsets.UTF_8)
         private val VEHICLE_CONTROL_UNSUPPORTED_RESP = (
             """{"VehicleControlCapabilityResp":{""" +
                 """"volume":{"support":"false"},""" +
@@ -1850,7 +1885,6 @@ class DmsdpSession(
         )
         private val UNSUPPORTED_OR_DEFERRED_TYPES: Map<Int, Pair<String, String>> = mapOf(
             507 to ("CAR_STATE" to "低油低电，车机未提供数据"),
-            523 to ("RESERVED_523" to "官方预留通道523(实车观测virtualModem)，车机未提供"),
         )
 
         /** 1～5 位 ASCII 数字、值在 1～65535 之间的端口。 */

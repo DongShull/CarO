@@ -735,6 +735,19 @@ class ControlSessionTest {
         val r522q = DeviceRecords.parseAll(phone.openControlFrame(q522.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals("""{"service":"photo","subService":"capability","command":0,"errorCode":100004}""", r522q.data.decodeToString())
 
+        // 523 virtualModem capability：按比亚迪原厂回 errorCode=100003/showCallUI=0
+        val q523 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 523, """{"service":"virtualModem","subService":"capability","command":0}""".toByteArray()))
+        val r523q = DeviceRecords.parseAll(phone.openControlFrame(q523.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals(523, r523q.type)
+        assertEquals(
+            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100003,"data":{"showCallUI":0}}""",
+            r523q.data.decodeToString(),
+        )
+        assertEquals(
+            """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100003,"data":{"showCallUI":0}}""",
+            q523.only<DmsdpEvent.ControlDataHandled>().replyPayload,
+        )
+
         // 其余观测通知与明确不支持/暂缓类型：均显式分类且不伪造回复
         for (t in listOf(503, 508, 509, 510, 511, 517, 519, 521, 522, 523, 537, 555)) {
             val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, t, "{}".toByteArray()))
