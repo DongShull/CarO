@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -482,23 +483,26 @@ private fun FusionAppTile(
                 }
             }
             if (showParkBadge) {
-                // 按华为融合桌面 HMI 规范，右上角可能带「尝鲜」角标，P 标放在右下角避免遮挡。
-                val badgeSize = (iconDp * 0.28f).coerceIn(18f, 26f).dp
-                val badgeFont = (iconDp * 0.16f).coerceIn(10f, 15f).sp
+                // 照经典桌面 HiCar 原厂 P 标样式：蓝色实心圆 + 白字 P + 细白描边与轻阴影，直径约图标边长 1/3 并略突出右下边缘。
+                val badgeSize = (iconDp / 3f).coerceIn(20f, 34f).dp
+                val protrude = (badgeSize.value * 0.14f).coerceIn(2.5f, 5f).dp
+                val badgeFont = (badgeSize.value * 0.56f).coerceIn(11f, 19f).sp
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(4.dp)
+                        .offset(x = protrude, y = protrude)
                         .size(badgeSize)
+                        .shadow(elevation = 2.dp, shape = CircleShape, clip = false)
                         .clip(CircleShape)
-                        .background(if (locked) Color(0xEB202530) else Color(0xCC1E2430))
-                        .border(1.dp, Color.White.copy(alpha = if (locked) 0.9f else 0.78f), CircleShape),
+                        .background(Color(0xFF0A59F7))
+                        .border(1.5.dp, Color.White, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "P",
                         color = Color.White,
                         fontSize = badgeFont,
+                        lineHeight = badgeFont,
                         fontWeight = FontWeight.Bold,
                     )
                 }
