@@ -54,7 +54,9 @@ internal data class FusionMediaState(
     val totalSec: Int? = null,
     val appName: String? = null,
     val appPackage: String? = null,
+    val albumArtUrl: String? = null,
     val coverBytes: ByteArray? = null,
+    val appIconBytes: ByteArray? = null,
 ) {
     /** 仅当存在真实歌名或歌手时才允许展示媒体信息栏；无数据时不渲染假数据。 */
     val hasDisplayInfo: Boolean
@@ -72,7 +74,9 @@ internal data class FusionMediaState(
             totalSec == other.totalSec &&
             appName == other.appName &&
             appPackage == other.appPackage &&
-            (coverBytes?.contentEquals(other.coverBytes) ?: (other.coverBytes == null))
+            albumArtUrl == other.albumArtUrl &&
+            (coverBytes?.contentEquals(other.coverBytes) ?: (other.coverBytes == null)) &&
+            (appIconBytes?.contentEquals(other.appIconBytes) ?: (other.appIconBytes == null))
     }
 
     override fun hashCode(): Int {
@@ -85,7 +89,9 @@ internal data class FusionMediaState(
         result = 31 * result + (totalSec ?: 0)
         result = 31 * result + (appName?.hashCode() ?: 0)
         result = 31 * result + (appPackage?.hashCode() ?: 0)
+        result = 31 * result + (albumArtUrl?.hashCode() ?: 0)
         result = 31 * result + (coverBytes?.contentHashCode() ?: 0)
+        result = 31 * result + (appIconBytes?.contentHashCode() ?: 0)
         return result
     }
 }
@@ -350,14 +356,16 @@ internal object FusionAppListParser {
 
 /**
  * 融合加密 socket（cmdId=5）515 音频元数据解析器。
- * 字段来源：华为官方 515 MediaData 规范 + 比亚迪 PhoneCar-SongPlus SDK HiCarService$HiCarListener：
- * - MediaData.{Name, Artist, AlbumName, Status, ElapsedTime, TotalTime, AppName, AppPackage/AppPackageName, AlbumArtIcon}
+ * 字段来源：华为官方 515 MediaData 规范 + 比亚迪 PhoneCar-SongPlus SDK HiCarService$HiCarListener（0x01a3-0x02f0）：
+ * - MediaData.{Name, Artist, TotalTime, ElapsedTime, AlbumName, AlbumArtIcon, AlbumArtURL, Status, AppName, AppPackageName/AppPackage, AppIcon}
  * - Status 官方语义：0=无任务，1=停止，2=暂停，3=播放，6=缓冲。
- * - 支持每秒增量进度包（仅含 ElapsedTime）与大帧封面包（仅含或附带 AlbumArtIcon）的增量合并。
+ * - 实测证实（2026-12-23 MI_8_Lite 酷狗音乐）：同曲后续状态/时长更新帧会带全部 13 键但 `"AlbumArtIcon":[]`（0 字节）；
+ *   因此合并时绝不能因同曲帧带空 AlbumArtIcon 而抹除已收到的专辑封面，仅在换曲或 Status=0 时清理。
  */
 internal object FusionMedia515Parser {
-    private val COVER_KEYS = listOf("AlbumArtIcon", "AlbumArt", "AlbumIcon", "AppIcon", "Cover", "cover")
-    private val PACKAGE_KEYS = listOf("AppPackage", "AppPackageName", "PackageName", "appPackage")
+    private val ALBUM_COVER_KEYS = listOf("AlbumArtIcon", "AlbumArt", "AlbumIcon", "Cover", "cover")
+    private val APP_ICON_KEYS = listOf("AppIcon", "appIcon")
+    private val PACKAGE_KEYS = listOf("AppPackageName", "AppPackage", "PackageName", "appPackage")
 
     data class Parsed(
         val valid: Boolean,
@@ -369,8 +377,12 @@ internal object FusionMedia515Parser {
         val totalSec: Int? = null,
         val appName: String? = null,
         val appPackage: String? = null,
+        val albumArtUrl: String? = null,
+        val coverKey: String? = null,
         val coverBytes: ByteArray? = null,
         val rawCoverEncodedLen: Int = 0,
+        val appIconBytes: ByteArray? = null,
+        val rawAppIconEncodedLen: Int = 0,
         val hasNameKey: Boolean = false,
         val hasArtistKey: Boolean = false,
         val hasCoverKey: Boolean = false,
@@ -406,10 +418,13 @@ internal object FusionMedia515Parser {
         val mediaKeys = body.keys
         val hasNameKey = "Name" in mediaKeys || "name" in mediaKeys
         val hasArtistKey = "Artist" in mediaKeys || "artist" in mediaKeys
-        val coverKey = COVER_KEYS.firstOrNull { it in mediaKeys }
+        val coverKey = ALBUM_COVER_KEYS.firstOrNull { it in mediaKeys }
         val coverElem = coverKey?.let { body[it] }
         val rawCoverLen = FusionAppListParser.measureImageElementLength(coverElem)
         val coverBytes = coverElem?.let { FusionAppListParser.decodeImageElement(it) }
+        val appIconElem = APP_ICON_KEYS.firstOrNull { it in mediaKeys }?.let { body[it] }
+        val rawAppIconLen = FusionAppListParser.measureImageElementLength(appIconElem)
+        val appIconBytes = appIconElem?.let { FusionAppListParser.decodeImageElement(it) }
         return Parsed(
             valid = true,
             name = optString(body, "Name", "name"),
@@ -420,8 +435,12 @@ internal object FusionMedia515Parser {
             totalSec = optInt(body, "TotalTime", "totalTime"),
             appName = optString(body, "AppName", "appName"),
             appPackage = optString(body, *PACKAGE_KEYS.toTypedArray()),
+            albumArtUrl = optString(body, "AlbumArtURL", "albumArtURL", "albumArtUrl"),
+            coverKey = coverKey,
             coverBytes = coverBytes,
             rawCoverEncodedLen = rawCoverLen,
+            appIconBytes = appIconBytes,
+            rawAppIconEncodedLen = rawAppIconLen,
             hasNameKey = hasNameKey,
             hasArtistKey = hasArtistKey,
             hasCoverKey = coverKey != null,
@@ -434,7 +453,8 @@ internal object FusionMedia515Parser {
         if (!parsed.valid) return prev to false
         val hasAnyField = parsed.name != null || parsed.artist != null || parsed.albumName != null ||
             parsed.status != null || parsed.elapsedSec != null || parsed.totalSec != null ||
-            parsed.appName != null || parsed.appPackage != null || parsed.coverBytes != null ||
+            parsed.appName != null || parsed.appPackage != null || parsed.albumArtUrl != null ||
+            parsed.coverBytes != null || parsed.appIconBytes != null ||
             parsed.hasNameKey || parsed.hasArtistKey || parsed.hasCoverKey
         if (!hasAnyField) return prev to false
         // Status=0（无任务）且当前帧未携带有效曲目信息时清空媒体栏，避免残留旧歌假数据。
@@ -444,8 +464,10 @@ internal object FusionMedia515Parser {
         }
         val trackChanged = (parsed.name != null && parsed.name != prev?.name) ||
             (parsed.artist != null && parsed.artist != prev?.artist)
-        val nextName = if (parsed.hasNameKey) parsed.name else prev?.name
-        val nextArtist = if (parsed.hasArtistKey) parsed.artist else prev?.artist
+        val appChanged = parsed.appPackage != null && prev?.appPackage != null && parsed.appPackage != prev.appPackage
+        // 对照比亚迪 SDK HiCarService$HiCarListener：仅非空时覆盖歌名/歌手，避免同曲空串帧抹除已有信息。
+        val nextName = parsed.name ?: prev?.name
+        val nextArtist = parsed.artist ?: prev?.artist
         val nextAlbum = parsed.albumName ?: if (trackChanged) null else prev?.albumName
         val nextStatus = parsed.status ?: prev?.status
         val nextPlaying = isPlayingStatus(nextStatus) ?: prev?.playing ?: false
@@ -453,9 +475,10 @@ internal object FusionMedia515Parser {
         val nextTotal = parsed.totalSec ?: if (trackChanged) null else prev?.totalSec
         val nextAppName = parsed.appName ?: prev?.appName
         val nextAppPackage = parsed.appPackage ?: prev?.appPackage
+        val nextAlbumArtUrl = parsed.albumArtUrl ?: if (trackChanged) null else prev?.albumArtUrl
+        // 关键修复：同曲后续全量状态帧常带 "AlbumArtIcon":[]（0 字节），绝不清空已缓存的本曲封面；仅换曲时清空。
         val rawCover = when {
             parsed.coverBytes != null -> parsed.coverBytes
-            parsed.hasCoverKey -> null
             trackChanged -> null
             else -> prev?.coverBytes
         }
@@ -463,6 +486,16 @@ internal object FusionMedia515Parser {
             prev.coverBytes
         } else {
             rawCover
+        }
+        val rawAppIcon = when {
+            parsed.appIconBytes != null -> parsed.appIconBytes
+            appChanged -> null
+            else -> prev?.appIconBytes
+        }
+        val nextAppIcon = if (prev?.appIconBytes != null && rawAppIcon != null && prev.appIconBytes.contentEquals(rawAppIcon)) {
+            prev.appIconBytes
+        } else {
+            rawAppIcon
         }
         val merged = FusionMediaState(
             name = nextName,
@@ -474,7 +507,9 @@ internal object FusionMedia515Parser {
             totalSec = nextTotal,
             appName = nextAppName,
             appPackage = nextAppPackage,
+            albumArtUrl = nextAlbumArtUrl,
             coverBytes = nextCover,
+            appIconBytes = nextAppIcon,
         )
         return merged to trackChanged
     }

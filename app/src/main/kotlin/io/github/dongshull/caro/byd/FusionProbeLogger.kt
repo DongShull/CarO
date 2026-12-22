@@ -343,6 +343,9 @@ internal object FusionProbeLogger {
         val playing = merged?.playing ?: false
         val frameCoverBytes = parsed.coverBytes?.size ?: 0
         val currentCoverBytes = merged?.coverBytes?.size ?: 0
+        val frameAppIconBytes = parsed.appIconBytes?.size ?: 0
+        val currentAppIconBytes = merged?.appIconBytes?.size ?: 0
+        val urlLen = merged?.albumArtUrl?.length ?: 0
         val elapsed = merged?.elapsedSec?.toString() ?: "-"
         val total = merged?.totalSec?.toString() ?: "-"
         val replyDesc = when {
@@ -353,10 +356,11 @@ internal object FusionProbeLogger {
         Log.i(
             tag,
             "[$attemptId] 融合515 帧#${mediaEvent.seq} len=${mediaEvent.frameLen} valid=${parsed.valid} " +
-                "歌名=${merged?.name ?: "-"} 歌手=${merged?.artist ?: "-"} " +
+                "歌名=${merged?.name ?: "-"} 歌手=${merged?.artist ?: "-"} 专辑=${merged?.albumName ?: "-"} " +
                 "状态=${statusCode ?: "-"}($statusText->playing=$playing) " +
                 "进度=$elapsed/${total}s " +
-                "本帧封面=${frameCoverBytes}B(原始编码长度=${parsed.rawCoverEncodedLen}) 当前封面=${currentCoverBytes}B " +
+                "本帧封面=${frameCoverBytes}B(键=${parsed.coverKey ?: "-"},原始编码=${parsed.rawCoverEncodedLen}) 当前封面=${currentCoverBytes}B " +
+                "AppIcon=${frameAppIconBytes}B(当前=${currentAppIconBytes}B,原始编码=${parsed.rawAppIconEncodedLen}) AlbumArtURL长度=$urlLen " +
                 "应用=${merged?.appName ?: "-"}(${merged?.appPackage ?: "-"}) " +
                 "keys=${parsed.mediaKeys} -> $replyDesc",
         )
@@ -365,8 +369,8 @@ internal object FusionProbeLogger {
             HiCarCapabilityRegistry.Availability.AVAILABLE,
             "融合515 歌名=${merged?.name ?: "-"} 歌手=${merged?.artist ?: "-"} 状态=$statusText(${statusCode ?: "-"}) 封面=${currentCoverBytes}B -> $replyDesc",
             missingSignal = "无缺失（手机已通过融合 socket cmdId=5 推送 515 音频元数据）",
-            stepRaw = "融合socket 515 帧#${mediaEvent.seq} len=${mediaEvent.frameLen} keys=${parsed.mediaKeys} 封面=${frameCoverBytes}B(原始编码=${parsed.rawCoverEncodedLen})",
-            stepTranslated = "歌名=${merged?.name ?: "-"} 歌手=${merged?.artist ?: "-"} Status=${statusCode ?: "-"}($statusText->playing=$playing) 进度=$elapsed/${total}s 封面=${currentCoverBytes}B",
+            stepRaw = "融合socket 515 帧#${mediaEvent.seq} len=${mediaEvent.frameLen} keys=${parsed.mediaKeys} 封面=${frameCoverBytes}B(原始编码=${parsed.rawCoverEncodedLen}) AppIcon=${frameAppIconBytes}B",
+            stepTranslated = "歌名=${merged?.name ?: "-"} 歌手=${merged?.artist ?: "-"} Status=${statusCode ?: "-"}($statusText->playing=$playing) 进度=$elapsed/${total}s 当前封面=${currentCoverBytes}B",
             stepSend = if (plugged) "已回 MediaDataResp=100000（融合信息栏已更新）" else "已阻断（插头已拔出，未回 100000）",
             stepAck = if (plugged && replyQueued) "已回 100000" else if (!plugged) "未应答（插头断开）" else "待应答",
         )

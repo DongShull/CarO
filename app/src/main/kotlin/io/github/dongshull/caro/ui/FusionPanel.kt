@@ -590,11 +590,12 @@ private fun FusionMediaInfoBar(
     media: FusionMediaState,
     compact: Boolean,
 ) {
-    val coverDp = if (compact) 42.dp else 48.dp
+    val coverDp = if (compact) 46.dp else 54.dp
     val coverPx = with(LocalDensity.current) { coverDp.roundToPx() }
-    val coverKey = "media515_cover"
-    val coverBitmap = media.coverBytes?.let { bytes ->
-        key(bytes.size, bytes.contentHashCode(), coverPx) {
+    val displayBytes = media.coverBytes ?: media.appIconBytes
+    val coverKey = if (media.coverBytes != null) "media515_cover" else "media515_app_icon"
+    val coverBitmap = displayBytes?.let { bytes ->
+        key(coverKey, bytes.size, bytes.contentHashCode(), coverPx) {
             val initial = FusionIcons.peek(coverKey, bytes, coverPx)
             val image by produceState<ImageBitmap?>(initialValue = initial, bytes) {
                 val hit = FusionIcons.peek(coverKey, bytes, coverPx)
@@ -606,7 +607,7 @@ private fun FusionMediaInfoBar(
                     try {
                         FusionIcons.decode(coverKey, bytes, coverPx)
                     } catch (error: RuntimeException) {
-                        Log.w("CarO-HiCarCaps", "融合515封面解码失败 bytes=${bytes.size}", error)
+                        Log.w("CarO-HiCarCaps", "融合515封面解码失败 key=$coverKey bytes=${bytes.size}", error)
                         null
                     }
                 }

@@ -343,14 +343,31 @@ class FusionDesktopControllerTest {
         assertEquals(14, flow.value!!.media!!.elapsedSec)
         assertTrue(flow.value!!.media!!.coverBytes?.contentEquals(fakeCover) == true)
 
-        // 第四帧停止：Status=1 -> playing=false
-        val r4 = feed515(4, """{"MediaData":{"Status":1}}""")
-        assertTrue(r4.media515.single().trackOrStatusChanged)
+        // 复现实测酷狗场景：同曲后续状态帧带全量键但 AlbumArtIcon=[]（0字节），绝不能把已收到封面清成 null
+        feed515(
+            4,
+            """{"MediaData":{"Name":"晴天","Artist":"周杰伦","AlbumName":"叶惠美","AlbumArtURL":"https://img.example/cover.jpg","Status":3,"TotalTime":269,"ElapsedTime":15,"AppName":"酷狗音乐","AppPackageName":"com.kugou.hmmusic","AlbumArtIcon":[],"AppIcon":[]}}""",
+        )
+        assertTrue(flow.value!!.media!!.coverBytes?.contentEquals(fakeCover) == true)
+        assertEquals("https://img.example/cover.jpg", flow.value!!.media!!.albumArtUrl)
+        assertEquals("com.kugou.hmmusic", flow.value!!.media!!.appPackage)
+
+        // 切新歌且新歌帧暂未带封面（AlbumArtIcon=[]）：清空旧歌封面，避免张冠李戴
+        feed515(
+            5,
+            """{"MediaData":{"Name":"七里香","Artist":"周杰伦","Status":3,"TotalTime":299,"ElapsedTime":0,"AlbumArtIcon":[]}}""",
+        )
+        assertEquals("七里香", flow.value!!.media!!.name)
+        assertNull(flow.value!!.media!!.coverBytes)
+
+        // 停止：Status=1 -> playing=false
+        val r6 = feed515(6, """{"MediaData":{"Status":1}}""")
+        assertTrue(r6.media515.single().trackOrStatusChanged)
         assertFalse(flow.value!!.media!!.playing)
         assertEquals(1, flow.value!!.media!!.status)
 
-        // 第五帧无任务：Status=0 -> 清空媒体栏不留假数据
-        feed515(5, """{"MediaData":{"Status":0}}""")
+        // 无任务：Status=0 -> 清空媒体栏不留假数据
+        feed515(7, """{"MediaData":{"Status":0}}""")
         assertNull(flow.value!!.media)
     }
 
