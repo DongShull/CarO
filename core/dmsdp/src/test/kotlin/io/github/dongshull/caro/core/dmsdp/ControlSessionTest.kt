@@ -745,7 +745,7 @@ class ControlSessionTest {
         )
         assertEquals(
             """{"service":"virtualModem","subService":"capability","command":1,"errorCode":100003,"data":{"showCallUI":0}}""",
-            q523.only<DmsdpEvent.ControlDataHandled>().replyPayload,
+            q523.filterIsInstance<DmsdpEvent.ControlDataHandled>().single().replyPayload,
         )
 
         // 561 queryRemaining：官方与比亚迪 SDK 均未查到定义，仅探针记录不编造回包
