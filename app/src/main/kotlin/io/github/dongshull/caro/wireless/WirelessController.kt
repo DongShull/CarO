@@ -912,7 +912,10 @@ class WirelessController(
                 "画布=${display.width}x${display.height}@${display.fps}fps/dpi=${display.dpi}(缩放=${settings.uiScalePercent}%)，" +
                 "清晰度=${clarity.key}(码率=${VideoClarity.describe(clarity.bitrate)})，声音=${audio != null}，麦克风=${mic != null}(权限=$micGranted)",
         )
-        val (effectiveIdentity, brandSource) = io.github.dongshull.caro.settings.BrandProfileStore.resolveIdentity(app, identity)
+        val (brandIdentity, brandSource) = io.github.dongshull.caro.settings.BrandProfileStore.resolveIdentity(app, identity)
+        val resolvedModel = io.github.dongshull.caro.settings.ModelIdPolicy.resolve(brandIdentity, settings.modelIdOverride)
+        val effectiveIdentity = resolvedModel.identity
+        Log.i(TAG, "无线连接 ModelId=${resolvedModel.modelId} 来源=${resolvedModel.source}")
         val plug501Init = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(501)
         val plug502Init = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(502)
         val plug506Init = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(506)

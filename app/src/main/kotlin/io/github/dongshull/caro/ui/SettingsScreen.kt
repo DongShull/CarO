@@ -566,6 +566,7 @@ private fun CategoryContent(
             WirelessModeSetting(wireless)
             ConnectOnBluetoothSetting(wireless)
             PairingRecordsSetting()
+            ModelIdSettingsSection(settings)
             if (systemBluetoothAddress == null) {
                 BluetoothAddressSection(settings, null)
             }

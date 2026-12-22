@@ -131,6 +131,7 @@
     <string name="settings_bt_saved">已保存手动蓝牙地址：%1$s</string>
     <string name="settings_bt_cleared">已清除手动蓝牙地址</string>
     <string name="settings_bt_hint">一般不用填。无线连接优先用车机系统里读到的地址，读不到才用这里填的；有线连接填了就用填的。地址变了，手机会把车机当成另一台车，要重新输连接码配对。</string>
+    <string name="settings_model_id">ModelId</string>
 
     <!-- 通知 -->
     <string name="notification_channel_name">投屏连接</string>

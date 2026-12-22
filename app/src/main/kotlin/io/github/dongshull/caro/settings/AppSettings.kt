@@ -308,6 +308,23 @@ class AppSettings(context: Context) {
             }
         }
 
+    /**
+     * 用户手动配置的 8 位十六进制 ModelId 覆盖值（键 `model_id_override`，默认空串 = 使用身份原值）。
+     * 保存时统一转为大写（与 [io.github.dongshull.caro.core.common.identity.HostIdentity.fullModel] 一致）；
+     * 非法值拒绝保存。下次连接生效，已连接不断开。
+     */
+    var modelIdOverride: String
+        get() = ModelIdPolicy.normalize(prefs.getString(KEY_MODEL_ID_OVERRIDE, "")) ?: ""
+        set(value) {
+            val trimmed = value.trim()
+            if (trimmed.isEmpty()) {
+                prefs.edit { remove(KEY_MODEL_ID_OVERRIDE) }
+                return
+            }
+            val normalized = ModelIdPolicy.normalize(trimmed) ?: return
+            prefs.edit { putString(KEY_MODEL_ID_OVERRIDE, normalized) }
+        }
+
     companion object {
         private val _redactLogsState = kotlinx.coroutines.flow.MutableStateFlow(true)
         val redactLogsState: kotlinx.coroutines.flow.StateFlow<Boolean> = _redactLogsState
@@ -323,6 +340,7 @@ class AppSettings(context: Context) {
         const val META_514_MASK_MEDIA_ONLY = 1
         const val META_514_MASK_ALL = 63
         const val KEY_META_514_MASK = "meta514_request_mask"
+        const val KEY_MODEL_ID_OVERRIDE = "model_id_override"
 
         /** 读取并同步脱敏眼睛开关的响应式流，供首页/蓝牙设置/规范页/诊断页实时联动。 */
         fun observeRedactLogs(context: Context): kotlinx.coroutines.flow.StateFlow<Boolean> {

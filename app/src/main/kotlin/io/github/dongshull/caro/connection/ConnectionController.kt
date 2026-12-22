@@ -506,7 +506,10 @@ class ConnectionController(context: Context) {
         } catch (e: IOException) {
             return block(Notice.StartFailed("找不到能用的端口：${e.message}"))
         }
-        val (effectiveIdentity, brandSource) = io.github.dongshull.caro.settings.BrandProfileStore.resolveIdentity(app, identity)
+        val (brandIdentity, brandSource) = io.github.dongshull.caro.settings.BrandProfileStore.resolveIdentity(app, identity)
+        val resolvedModel = io.github.dongshull.caro.settings.ModelIdPolicy.resolve(brandIdentity, settings.modelIdOverride)
+        val effectiveIdentity = resolvedModel.identity
+        Log.i(TAG, "有线连接 ModelId=${resolvedModel.modelId} 来源=${resolvedModel.source}")
         val audio = AudioPreferences(app).toSettings()
         val micGranted = MicPermission.granted(app)
         val mic = AudioPreferences(app).micSettings(micGranted)

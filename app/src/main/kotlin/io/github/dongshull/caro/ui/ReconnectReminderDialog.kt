@@ -31,6 +31,7 @@ internal fun pendingSettingsSnapshot(context: Context, settings: AppSettings): M
             PendingSetting.FULL_SCREEN -> settings.fullScreen.toString()
             PendingSetting.MEDIA_KEYS -> MediaKeyPreferences(context).anyEnabled.toString()
             PendingSetting.BLUETOOTH_ADDRESS -> settings.manualBluetoothAddress.orEmpty()
+            PendingSetting.MODEL_ID -> settings.modelIdOverride
             PendingSetting.AUDIO_ENABLED -> audio.enabled.toString()
             PendingSetting.AUDIO_DELAY -> audio.delayMillis.toString()
             PendingSetting.NAVIGATION_STREAM -> audio.navigationStream.toString()
@@ -65,6 +66,7 @@ private fun PendingSetting.label(): Int = when (this) {
     PendingSetting.FULL_SCREEN -> R.string.settings_full_screen
     PendingSetting.MEDIA_KEYS -> R.string.settings_media_keys
     PendingSetting.BLUETOOTH_ADDRESS -> R.string.settings_bt
+    PendingSetting.MODEL_ID -> R.string.settings_model_id
     PendingSetting.AUDIO_ENABLED -> R.string.settings_audio_enabled
     PendingSetting.AUDIO_DELAY -> R.string.settings_audio_delay
     PendingSetting.NAVIGATION_STREAM -> R.string.settings_audio_navigation_stream
