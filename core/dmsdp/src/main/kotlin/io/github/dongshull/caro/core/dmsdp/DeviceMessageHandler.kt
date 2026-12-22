@@ -123,25 +123,28 @@ internal class DeviceMessageHandler(
                 put("1015", d.fps)
                 put("1014", d.codec)
                 if (config.fusionManagement) {
-                    val bitrate = (d.bitrate ?: FUSION_DEFAULT_BITRATE_BPS)
-                        .coerceIn(FUSION_MIN_BITRATE_LEGAL_BPS, FUSION_MAX_BITRATE_LEGAL_BPS)
-                    val minBitrate = (bitrate / 3)
-                        .coerceAtLeast(FUSION_MIN_BITRATE_LEGAL_BPS)
-                        .coerceAtMost(bitrate)
+                    val rates = d.resolvedBitrates()
                     // 1016 仅显式配置且合法（30..600）时发，未配则缺席；1020 原厂 0 永远过滤故缺席。
                     d.gop?.takeIf { it in FUSION_GOP_MIN..FUSION_GOP_MAX }?.let { put("1016", it) }
-                    put("1017", bitrate)
+                    put("1017", rates.defaultBitrate)
                     // 1018/1019 为物理屏宽/高（mm），按原厂 CarInfoUtils 公式由真实屏寸计算，算不出则缺席。
                     physicalSizeMm(d.width, d.height, config.hardwareProfile.screenSize)?.let { (physW, physH) ->
                         put("1018", physW)
                         put("1019", physH)
                     }
-                    // 1028=最大码率，1029=最小码率（合法均 >0，绝不填 0）。
-                    put("1028", bitrate)
-                    put("1029", minBitrate)
+                    // 1028=最大码率，1029=最小码率（与 carDetail MAX_BITRATE/MIN_BITRATE 同源，合法均 >0）。
+                    put("1028", rates.maxBitrate)
+                    put("1029", rates.minBitrate)
                 } else {
                     d.gop?.let { put("1016", it) }
-                    d.bitrate?.let { put("1017", it) }
+                    if (config.includeBitrateRange) {
+                        val rates = d.resolvedBitrates()
+                        put("1017", rates.defaultBitrate)
+                        put("1028", rates.maxBitrate)
+                        put("1029", rates.minBitrate)
+                    } else {
+                        d.bitrate?.let { put("1017", it) }
+                    }
                 }
                 // 1020（DISPLAY_CONFIG_FLAG_INT / codecConfigureFlag）：照原厂 DmsdpAdapter.addInitProperty 仅 >0 时发；原厂 BYD 值为 0 故缺席。
                 config.codecConfigureFlag?.takeIf { it > 0 }?.let { put("1020", it) }
@@ -253,9 +256,6 @@ internal class DeviceMessageHandler(
 
         /** 设备信息里的业务号（不是业务 20）。 */
         const val BUSINESS_ID = 1
-        private const val FUSION_DEFAULT_BITRATE_BPS = 12_000_000
-        private const val FUSION_MIN_BITRATE_LEGAL_BPS = 500_000
-        private const val FUSION_MAX_BITRATE_LEGAL_BPS = 20_000_000
         private const val FUSION_GOP_MIN = 30
         private const val FUSION_GOP_MAX = 600
         private const val FUSION_PROP_1033 = -30

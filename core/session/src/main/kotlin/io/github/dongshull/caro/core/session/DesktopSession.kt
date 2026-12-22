@@ -81,9 +81,10 @@ class DesktopSession(
             integrationDeclared = supported
             if (supported) {
                 info["DESKTOP_INFO_KEY"] = ""
-                info["ENABLE_INTEGRATION"] = "true"
             }
-            trace("桌面 translated mode=fusion phoneList=$list 单桌面=true current=$pending enableIntegration=$supported")
+            // 三档无条件常发 ENABLE_INTEGRATION="true"（照原厂写死）。
+            info["ENABLE_INTEGRATION"] = "true"
+            trace("桌面 translated mode=fusion phoneList=$list 单桌面=true current=$pending enableIntegration=$supported ENABLE_INTEGRATION=true")
             return
         }
         val address = mac
@@ -97,7 +98,8 @@ class DesktopSession(
         if (mirrorActive) trace("546 握手手机分辨率=$resolution")
         decision.appendTo(info)
         integrationDeclared = fusionActive && enableIntegration
-        if (fusionActive) info["ENABLE_INTEGRATION"] = enableIntegration.toString()
+        // 三档（经典/镜像/融合）无条件常发 ENABLE_INTEGRATION="true"（照原厂写死），不改变经典/镜像 DESKTOP_INFO_KEY 协商。
+        info["ENABLE_INTEGRATION"] = "true"
         val hasDesktopKey = "DESKTOP_INFO_KEY" in info
         val integrationRaw = info["ENABLE_INTEGRATION"]
         trace(

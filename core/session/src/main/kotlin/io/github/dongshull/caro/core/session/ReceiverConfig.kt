@@ -146,24 +146,28 @@ class ReceiverConfig(
     private val effectiveDensity: Double
         get() = if (desktop?.mode == DesktopMode.FUSION) desktop.fusionDpi / FUSION_BASE_DPI else display.density
 
+    /** 与 101 properties 与 carDetail 共用的显示参数源，确保 1005/1006/1011/1012/1013/1014/1015/1017/1028/1029 同源同值。 */
+    internal fun dmsdpDisplay(): DmsdpConfig.Display = DmsdpConfig.Display(
+        width = display.width,
+        height = display.height,
+        density = effectiveDensity,
+        dpi = effectiveDpi,
+        fps = display.fps,
+        gop = display.gop,
+        bitrate = display.bitrate,
+    )
+
     internal fun dmsdpConfig(phoneIp: String, phoneVersion: String? = null): DmsdpConfig = DmsdpConfig(
         host = identity.host,
         deviceId = deviceId,
         bluetoothMac = bluetoothText,
         localIp = localIp,
         phoneIp = phoneIp,
-        display = DmsdpConfig.Display(
-            width = display.width,
-            height = display.height,
-            density = effectiveDensity,
-            dpi = effectiveDpi,
-            fps = display.fps,
-            gop = display.gop,
-            bitrate = display.bitrate,
-        ),
+        display = dmsdpDisplay(),
         speaker = audio?.let { DmsdpConfig.Speaker(it.transport, it.codec, it.multiBus, it.aacPhones, it.udpPhones) },
         mic = mic?.let { DmsdpConfig.Mic(it.profile) },
         fusionManagement = desktop?.mode == DesktopMode.FUSION,
+        includeBitrateRange = true,
         hardwareProfile = hardwareProfile,
         allowMediaButton = true,
         abandonAudioFocus = false,
@@ -205,11 +209,14 @@ class ReceiverConfig(
     ).apply {
         onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
         initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
-        if (desktop?.mode == DesktopMode.FUSION) {
-            appendFusionCarDetailKeys(this, display, desktop.fusionDpi, traceHiCar)
-        }
+        appendCarDetailKeys(this, dmsdpDisplay())
         if (phone != null) desktop?.declare(phone, this, traceHiCar)
-        if (fusionDesktop) put("ENABLE_INTEGRATION", "true")
+        // 照原厂比亚迪 HiCarCarAdapter.withIsEnableIntegration(true) + CarAuthentication.setCarDetail：经典/镜像/融合三档常发 "true"。
+        // 注意：不改动经典/镜像档 DESKTOP_INFO_KEY 及桌面协商逻辑，仅补此键。
+        put("ENABLE_INTEGRATION", "true")
+        if (phone != null) {
+            traceCarDetail("有线", desktop?.mode, this, traceHiCar)
+        }
     }
 
     override fun toString() =
@@ -224,33 +231,44 @@ class ReceiverConfig(
         internal val VALID_DAY_NIGHT_MODES = setOf("day", "night", "pending", "notsupport")
 
         /**
-         * 仅融合档在 `oper_type=1 carDetail` 补齐原厂圆角与 10 个显示参数键（全字符串，画布真值；
-         * `MIN_BITRATE`/`MAX_BITRATE` 由单码率推算并注明推断）。经典/镜像不调用此方法。
+         * 照原厂 `com.huawei.hicarsdk.CarAuthentication.setCarDetail` + `HiCarCarAdapter` 在 `oper_type=1 carDetail`
+         * 补齐圆角（`isSupportRoundCorner="1"`）与 10 个显示参数键（全字符串），与 101 `properties`
+         * （`1015/1005/1006/1017/1014/1029/1028/1011/1012/1013`）同源同值，三档（经典/镜像/融合）均发。
          */
-        internal fun appendFusionCarDetailKeys(
+        internal fun appendCarDetailKeys(
             target: MutableMap<String, String>,
-            display: DisplaySettings,
-            fusionDpi: Int,
-            trace: (String) -> Unit,
+            display: DmsdpConfig.Display,
         ) {
-            val bitrate = display.bitrate ?: DEFAULT_FUSION_BITRATE_BPS
-            val minBitrate = (bitrate / 3).coerceAtLeast(MIN_FUSION_BITRATE_BPS)
+            val rates = display.resolvedBitrates()
             target["isSupportRoundCorner"] = "1"
             target["FPS"] = display.fps.toString()
-            target["WIDTH"] = display.width.toString()
-            target["HEIGHT"] = display.height.toString()
-            target["BITRATE"] = bitrate.toString()
-            target["MIN_BITRATE"] = minBitrate.toString()
-            target["MAX_BITRATE"] = bitrate.toString()
-            target["CODECS"] = "1"
-            target["DPI"] = fusionDpi.toString()
-            trace("融合 carDetail TX DPI=${target["DPI"]}（本次连接）")
+            target["WIDTH"] = display.videoWidth.toString()
+            target["HEIGHT"] = display.videoHeight.toString()
+            target["BITRATE"] = rates.defaultBitrate.toString()
+            target["CODECS"] = display.codec.toString()
+            target["MIN_BITRATE"] = rates.minBitrate.toString()
+            target["MAX_BITRATE"] = rates.maxBitrate.toString()
+            target["DPI"] = display.dpi.toString()
             target["SCREEN_WIDTH"] = display.width.toString()
             target["SCREEN_HEIGHT"] = display.height.toString()
         }
 
-        private const val DEFAULT_FUSION_BITRATE_BPS = 12_000_000
-        private const val MIN_FUSION_BITRATE_BPS = 2_000_000
+        internal fun traceCarDetail(
+            linkLabel: String,
+            mode: DesktopMode?,
+            info: Map<String, String>,
+            trace: (String) -> Unit,
+        ) {
+            val json = kotlinx.serialization.json.JsonObject(
+                info.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) },
+            )
+            trace(
+                "carDetail TX($linkLabel) mode=${mode?.key ?: "default"} " +
+                    "ENABLE_INTEGRATION=${info["ENABLE_INTEGRATION"]} isSupportRoundCorner=${info["isSupportRoundCorner"]} " +
+                    "DPI=${info["DPI"]} data=$json",
+            )
+        }
+
         private const val FUSION_BASE_DPI = 160.0
 
         private const val UNAVAILABLE_BLUETOOTH = "02:00:00:00:00:00"

@@ -127,7 +127,8 @@ class WirelessReceiverConfig(
     /**
      * 认证握手应答里回给手机的车机信息：连接能力（经典/镜像按 supportsUsb 发 1/3；融合无线按原厂发 "1"）、
      * 完整车型编号、品牌，以及按 HiCar InitialConfig 规范声明的行车娱乐限制（`isOnlyParkAllow`）与初始深浅模式（`DAY_NIGHT_MODE`）。
-     * 融合档额外补齐 `isSupportRoundCorner="1"` 与 10 个显示参数键；经典/镜像逐字节不变。
+     * 三档（经典/镜像/融合）统一补齐 `isSupportRoundCorner="1"`、10 个显示参数键（与 101 properties 同源同值）与
+     * `ENABLE_INTEGRATION="true"`（不改变经典/镜像桌面协商与 DESKTOP_INFO_KEY 逻辑）。
      */
     internal fun authDeviceInfo(phone: io.github.dongshull.caro.core.auth.PhoneHandshake? = null): Map<String, String> {
         val isFusion = desktop?.mode == DesktopMode.FUSION
@@ -136,6 +137,7 @@ class WirelessReceiverConfig(
             supportsUsb -> CONNECT_ABILITY_BOTH
             else -> CONNECT_ABILITY_WIRELESS
         }
+        val dmsdpDisplay = wifiPhaseConfig(ReceiverConfig.WILDCARD).dmsdpDisplay()
         return linkedMapOf(
             "CONNECT_ABILITY_KEY" to ability,
             "CAR_MODE_ID" to identity.host.fullModel,
@@ -143,16 +145,18 @@ class WirelessReceiverConfig(
         ).apply {
             onlyParkAllow?.let { put("isOnlyParkAllow", if (it) "1" else "0") }
             initialDayNightMode?.let { put("DAY_NIGHT_MODE", it) }
-            if (desktop?.mode == DesktopMode.FUSION) {
-                ReceiverConfig.appendFusionCarDetailKeys(this, display, desktop.fusionDpi, traceHiCar)
-            }
+            ReceiverConfig.appendCarDetailKeys(this, dmsdpDisplay)
             if (phone != null) desktop?.declare(phone, this, traceHiCar)
-            if (fusionDesktop) put("ENABLE_INTEGRATION", "true")
-            if (phone != null && isFusion) {
-                traceHiCar(
-                    "桌面 无线蓝牙/WiFi阶段两键核验：DESKTOP_INFO_KEY=${this["DESKTOP_INFO_KEY"] ?: "无"} " +
-                        "ENABLE_INTEGRATION=${this["ENABLE_INTEGRATION"]?.let { "\"$it\"(String)" } ?: "无"}",
-                )
+            // 照原厂比亚迪 HiCarCarAdapter.withIsEnableIntegration(true) + CarAuthentication.setCarDetail：经典/镜像/融合三档常发 "true"。
+            put("ENABLE_INTEGRATION", "true")
+            if (phone != null) {
+                ReceiverConfig.traceCarDetail("无线蓝牙", desktop?.mode, this, traceHiCar)
+                if (isFusion) {
+                    traceHiCar(
+                        "桌面 无线蓝牙/WiFi阶段两键核验：DESKTOP_INFO_KEY=${this["DESKTOP_INFO_KEY"] ?: "无"} " +
+                            "ENABLE_INTEGRATION=${this["ENABLE_INTEGRATION"]?.let { "\"$it\"(String)" } ?: "无"}",
+                    )
+                }
             }
         }
     }

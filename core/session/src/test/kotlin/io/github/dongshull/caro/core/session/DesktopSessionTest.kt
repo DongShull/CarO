@@ -35,6 +35,12 @@ class DesktopSessionTest {
         )
         assertEquals(wired.authDeviceInfo().toList(), wired.authDeviceInfo(phone).toList())
         assertEquals(wireless.authDeviceInfo().toList(), wireless.authDeviceInfo(phone).toList())
+        assertEquals("true", wired.authDeviceInfo(phone)["ENABLE_INTEGRATION"])
+        assertEquals("1", wired.authDeviceInfo(phone)["isSupportRoundCorner"])
+        assertEquals("true", wireless.authDeviceInfo(phone)["ENABLE_INTEGRATION"])
+        assertEquals("1", wireless.authDeviceInfo(phone)["isSupportRoundCorner"])
+        assertNull(wired.authDeviceInfo(phone)["DESKTOP_INFO_KEY"])
+        assertNull(wireless.authDeviceInfo(phone)["DESKTOP_INFO_KEY"])
         assertFalse(desktop.mirrorActive)
         assertEquals(DesktopMode.CLASSIC, desktop.entryMode)
         assertFalse(desktop.fusionActive)
@@ -55,7 +61,7 @@ class DesktopSessionTest {
         val info = linkedMapOf<String, String>()
         desktop.declare(phone, info) { logs.add(it) }
         assertEquals("""{"currentDesktop":3,"allDesktop":[2,3]}""", info["DESKTOP_INFO_KEY"])
-        assertNull(info["ENABLE_INTEGRATION"])
+        assertEquals("true", info["ENABLE_INTEGRATION"])
         assertTrue(desktop.mirrorActive)
         assertEquals(DesktopMode.MIRROR, desktop.entryMode)
         assertFalse(desktop.fusionActive)
@@ -79,7 +85,7 @@ class DesktopSessionTest {
         val infoOff = linkedMapOf<String, String>()
         fusionOff.declare(phone, infoOff) { logsOff.add(it) }
         assertEquals("""{"currentDesktop":2,"allDesktop":[1,2,3]}""", infoOff["DESKTOP_INFO_KEY"])
-        assertEquals("false", infoOff["ENABLE_INTEGRATION"])
+        assertEquals("true", infoOff["ENABLE_INTEGRATION"])
         assertTrue(fusionOff.fusionActive)
         assertEquals(DesktopMode.FUSION, fusionOff.entryMode)
         assertFalse(fusionOff.mirrorActive)
@@ -146,14 +152,24 @@ class DesktopSessionTest {
                     Synthetic.IDENTITY, Synthetic.BLUETOOTH, base.display, base.trustStore, desktop = session,
                 )
                 val receiver = wireless.wifiPhaseConfig(Synthetic.LOCAL_IP)
-                val detailDpi = expected.toString().takeIf { mode == DesktopMode.FUSION }
-                assertEquals(detailDpi, wireless.authDeviceInfo(phone)["DPI"])
-                assertEquals(detailDpi, receiver.authDeviceInfo(phone)["DPI"])
+                val expectedDpi = if (mode == DesktopMode.FUSION) expected else base.display.dpi
+                assertEquals(expectedDpi.toString(), wireless.authDeviceInfo(phone)["DPI"])
+                assertEquals(expectedDpi.toString(), receiver.authDeviceInfo(phone)["DPI"])
                 val dmsdpDisplay = receiver.dmsdpConfig("192.168.66.101").display
-                assertEquals(
-                    if (mode == DesktopMode.FUSION) expected else base.display.dpi,
-                    dmsdpDisplay?.dpi,
-                )
+                assertEquals(expectedDpi, dmsdpDisplay?.dpi)
+                val rates = dmsdpDisplay!!.resolvedBitrates()
+                val detail = receiver.authDeviceInfo(phone)
+                assertEquals(rates.defaultBitrate.toString(), detail["BITRATE"])
+                assertEquals(rates.minBitrate.toString(), detail["MIN_BITRATE"])
+                assertEquals(rates.maxBitrate.toString(), detail["MAX_BITRATE"])
+                assertEquals(dmsdpDisplay.codec.toString(), detail["CODECS"])
+                assertEquals(dmsdpDisplay.fps.toString(), detail["FPS"])
+                assertEquals(dmsdpDisplay.videoWidth.toString(), detail["WIDTH"])
+                assertEquals(dmsdpDisplay.videoHeight.toString(), detail["HEIGHT"])
+                assertEquals(dmsdpDisplay.width.toString(), detail["SCREEN_WIDTH"])
+                assertEquals(dmsdpDisplay.height.toString(), detail["SCREEN_HEIGHT"])
+                assertEquals("1", detail["isSupportRoundCorner"])
+                assertEquals("true", detail["ENABLE_INTEGRATION"])
                 assertEquals(
                     if (mode == DesktopMode.FUSION) expected / 160.0 else base.display.density,
                     dmsdpDisplay?.density,
@@ -195,7 +211,7 @@ class DesktopSessionTest {
             session.declare(PhoneHandshake("id", false, false, null, data), info) {}
             assertEquals(supported, session.fusionActive)
             assertEquals(if (supported) "" else null, info["DESKTOP_INFO_KEY"])
-            assertEquals(if (supported) "true" else null, info["ENABLE_INTEGRATION"])
+            assertEquals("true", info["ENABLE_INTEGRATION"])
             session.onVideoStarted {}
         }
     }
