@@ -922,7 +922,16 @@ class ReceiverSession internal constructor(
                 is DmsdpEvent.AppOperationResult ->
                     out.add(SessionEvent.AppOperationResult(o.respCode, o.appPackage, o.description, o.rawPreview))
                 is DmsdpEvent.ScreenCastBackgroundChanged ->
-                    out.add(SessionEvent.ScreenCastBackgroundChanged(o.background, o.rawPreview))
+                    out.add(
+                        SessionEvent.ScreenCastBackgroundChanged(
+                            background = o.background,
+                            rawPreview = o.rawPreview,
+                            form = o.form,
+                            respCode = o.respCode,
+                            authorized = o.authorized,
+                            stringified = o.stringified,
+                        ),
+                    )
                 is DmsdpEvent.FusionManagementMessage ->
                     out.add(SessionEvent.FusionManagementMessage(o.cmdId, o.rawPayload, o.rawBase64, o.replyQueued))
                 is DmsdpEvent.FusionSocketPortAnnounced -> {

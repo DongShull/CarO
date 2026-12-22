@@ -1291,7 +1291,13 @@ class ConnectionController(context: Context) {
             is SessionEvent.ScreenCastBackgroundChanged -> {
                 FusionProbeLogger.record532Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
                 if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(532)) {
-                    current.fusion.on532BackgroundChanged(event.background, event.rawPreview)
+                    current.fusion.on532BackgroundChanged(
+                        background = event.background,
+                        rawPayload = event.rawPreview,
+                        form = event.form,
+                        authorized = event.authorized,
+                        respCode = event.respCode,
+                    )
                 }
             }
             is SessionEvent.FusionManagementMessage -> {

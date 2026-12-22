@@ -302,12 +302,20 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "AppOperationResult(respCode=$respCode, appPackage=$appPackage)"
     }
 
-    /** 手机发来的 532 融合桌面投屏前后台切换通知（Background:bool，车机按规格回 ProjectActionResp）。 */
+    /**
+     * 手机发来的 532 融合桌面投屏前后台/授权通知（支持 ProjectAction{Background,RespCode} 与 AuthorizedData{Authorized} 双形态，
+     * 含嵌套对象与字符串化 JSON；对照比亚迪 PhoneCar SDK 原厂不发 532 回包）。
+     */
     class ScreenCastBackgroundChanged(
         val background: Boolean?,
         val rawPreview: String,
+        val form: String? = null,
+        val respCode: String? = null,
+        val authorized: Boolean? = null,
+        val stringified: Boolean = false,
     ) : DmsdpEvent() {
-        override fun toString() = "ScreenCastBackgroundChanged(background=$background)"
+        override fun toString() =
+            "ScreenCastBackgroundChanged(form=$form, background=$background, authorized=$authorized, respCode=$respCode, stringified=$stringified)"
     }
 
     /** 融合档收到的 module=1 / type=17 管理通道消息（全文文本 + Base64 留痕，不自行脱敏）。 */

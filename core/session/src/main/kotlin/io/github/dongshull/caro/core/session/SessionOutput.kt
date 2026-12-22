@@ -273,8 +273,13 @@ sealed class SessionEvent : SessionOutput {
     class ScreenCastBackgroundChanged(
         val background: Boolean?,
         val rawPreview: String,
+        val form: String? = null,
+        val respCode: String? = null,
+        val authorized: Boolean? = null,
+        val stringified: Boolean = false,
     ) : SessionEvent() {
-        override fun toString() = "ScreenCastBackgroundChanged(background=$background)"
+        override fun toString() =
+            "ScreenCastBackgroundChanged(form=$form, background=$background, authorized=$authorized, respCode=$respCode, stringified=$stringified)"
     }
 
     /** 融合档 module=1 / type=17 管理通道消息（全文文本 + Base64 留痕）。 */

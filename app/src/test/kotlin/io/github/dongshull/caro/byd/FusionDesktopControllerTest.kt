@@ -198,6 +198,21 @@ class FusionDesktopControllerTest {
         ctrl.onDmsdp528Received("""[{"package":123}]""".encodeToByteArray(), null)
         assertFalse(ctrl.hasApps)
         assertNull(flow.value!!.projectionSource)
+        // 532 AuthorizedData：Authorized=false（未授权）拉起投屏页，Authorized=true（已授权）回融合页
+        ctrl.on532BackgroundChanged(
+            background = false,
+            rawPayload = """{"AuthorizedData":"{\"Authorized\":false}"}""",
+            form = "AuthorizedData",
+            authorized = false,
+        )
+        assertEquals(FusionDesktopController.EXTERNAL_FOREGROUND_SOURCE, flow.value!!.projectionSource)
+        ctrl.on532BackgroundChanged(
+            background = true,
+            rawPayload = """{"AuthorizedData":"{\"Authorized\":true}"}""",
+            form = "AuthorizedData",
+            authorized = true,
+        )
+        assertNull(flow.value!!.projectionSource)
         // 532 Background=false 无条件揭开投屏层
         ctrl.on532BackgroundChanged(false, """{"ProjectAction":{"Background":false}}""")
         assertEquals(FusionDesktopController.EXTERNAL_FOREGROUND_SOURCE, flow.value!!.projectionSource)

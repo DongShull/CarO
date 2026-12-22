@@ -1306,29 +1306,47 @@ internal class FusionDesktopController(
         update { it.copy(lastActionNotice = notice) }
     }
 
-    fun on532BackgroundChanged(background: Boolean?, rawPayload: String? = null) {
+    fun on532BackgroundChanged(
+        background: Boolean?,
+        rawPayload: String? = null,
+        form: String? = null,
+        authorized: Boolean? = null,
+        respCode: String? = null,
+    ) {
         if (!enabled || background == null) return
         val currentSource = presentation.value?.projectionSource
         val rawDesc = rawPayload?.takeIf { it.isNotBlank() } ?: "Background=$background"
+        val formDesc = form ?: "ProjectAction"
         val decision = when {
             queuedSend != null -> "保留排队点击($launching)"
-            background -> "隐藏投屏回融合页"
+            background -> if (formDesc == "AuthorizedData") "已授权隐藏投屏回融合页" else "隐藏投屏回融合页"
             launching != null -> "529启动中记录前台等待过渡期揭层($launching)"
-            else -> "无条件揭开投屏层"
+            else -> if (formDesc == "AuthorizedData") "未授权无条件揭开投屏层" else "无条件揭开投屏层"
         }
         trace(
-            "532 原始=$rawDesc 后台=${presentation.value?.last532Background} → $background " +
+            "532 形态=$formDesc 原始=$rawDesc Authorized=$authorized RespCode=${respCode ?: "-"} " +
+                "后台=${presentation.value?.last532Background} → $background " +
                 "决定=$decision 当前应用=${currentSource ?: "融合页"} 已知前台=$latestForegroundApp 等待=$launching",
         )
         if (queuedSend != null) {
             trace("启动阶段的 532 不改变待发点击 $launching")
         } else if (background) {
-            returnToGrid(reason = "532 手机切后台 entryMode=FUSION")
+            val hideReason = if (formDesc == "AuthorizedData") {
+                "532 AuthorizedData Authorized=true 已授权回融合页"
+            } else {
+                "532 手机切后台 entryMode=FUSION"
+            }
+            returnToGrid(reason = hideReason)
         } else if (launching != null) {
             if (foregroundAt == null) foregroundAt = now()
         } else {
             val target = currentSource ?: latestForegroundApp ?: EXTERNAL_FOREGROUND_SOURCE
-            trace("融合页 → 投屏 $target 原因=532 Background=false 无条件揭层（当前=${currentSource ?: "融合页"}）")
+            val revealReason = if (formDesc == "AuthorizedData") {
+                "532 AuthorizedData Authorized=false 未授权拉起投屏"
+            } else {
+                "532 Background=false 无条件揭层"
+            }
+            trace("融合页 → 投屏 $target 原因=$revealReason（当前=${currentSource ?: "融合页"}）")
             update { it.copy(projectionSource = target, launchNotice = null) }
         }
         update { it.copy(last532Background = background) }

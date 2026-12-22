@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -826,36 +827,52 @@ class ControlSessionTest {
         )
         assertEquals(100002, out529Fail.only<DmsdpEvent.AppOperationResult>().respCode)
 
-        // 532 前后台切换：手机发 Background:bool，车机回 ProjectActionResp 100000
+        // 532 双形态（ProjectAction 与 AuthorizedData，兼容嵌套与字符串化 JSON）：对照比亚迪原厂 SDK 不发 532 回包
         val out532Fg = session.feed(
             DmsdpChannel.CONTROL,
-            phone.encryptedRecord(1, 532, """{"ProjectAction":{"Background":false}}""".toByteArray()),
+            phone.encryptedRecord(1, 532, """{"ProjectAction":{"Background":false,"RespCode":"100000"}}""".toByteArray()),
         )
-        assertEquals(false, out532Fg.filterIsInstance<DmsdpEvent.ScreenCastBackgroundChanged>().single().background)
-        val reply532Fg = DeviceRecords.parseAll(phone.openControlFrame(out532Fg.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
-        assertEquals(532, reply532Fg.type)
-        assertEquals("""{"ProjectActionResp":{"RespCode":100000}}""", reply532Fg.data.decodeToString())
+        val ev532Fg = out532Fg.only<DmsdpEvent.ScreenCastBackgroundChanged>()
+        assertEquals(false, ev532Fg.background)
+        assertEquals("ProjectAction", ev532Fg.form)
+        assertEquals("100000", ev532Fg.respCode)
+        assertFalse(ev532Fg.stringified)
+        assertTrue(out532Fg.none { it is DmsdpAction.Send })
 
-        val out532Bg = session.feed(
+        val out532BgStr = session.feed(
             DmsdpChannel.CONTROL,
-            phone.encryptedRecord(1, 532, """{"ProjectAction":{"Background":true}}""".toByteArray()),
+            phone.encryptedRecord(1, 532, """{"ProjectAction":"{\"Background\":true,\"RespCode\":\"100000\"}"}""".toByteArray()),
         )
-        assertEquals(true, out532Bg.filterIsInstance<DmsdpEvent.ScreenCastBackgroundChanged>().single().background)
-        assertEquals(1, out532Bg.filterIsInstance<DmsdpAction.Send>().size)
+        val ev532BgStr = out532BgStr.only<DmsdpEvent.ScreenCastBackgroundChanged>()
+        assertEquals(true, ev532BgStr.background)
+        assertEquals("ProjectAction", ev532BgStr.form)
+        assertTrue(ev532BgStr.stringified)
+        assertTrue(out532BgStr.none { it is DmsdpAction.Send })
 
-        // 532 兼容比亚迪 SDK 核实的 AuthorizedData.Authorized（true=前台 / false=后台）
+        // AuthorizedData 对照比亚迪 DesktopSdkManager.onAuthed：Authorized=true -> finishActivity(回融合页 background=true)，false -> toHiCarActivityAuth(拉投屏页 background=false)
         val out532AuthTrue = session.feed(
             DmsdpChannel.CONTROL,
-            phone.encryptedRecord(1, 532, """{"AuthorizedData":{"Authorized":true}}""".toByteArray()),
+            phone.encryptedRecord(1, 532, """{"AuthorizedData":"{\"Authorized\":true}"}""".toByteArray()),
         )
-        assertEquals(false, out532AuthTrue.filterIsInstance<DmsdpEvent.ScreenCastBackgroundChanged>().single().background)
+        val ev532AuthTrue = out532AuthTrue.only<DmsdpEvent.ScreenCastBackgroundChanged>()
+        assertEquals(true, ev532AuthTrue.background)
+        assertEquals(true, ev532AuthTrue.authorized)
+        assertEquals("AuthorizedData", ev532AuthTrue.form)
+        assertTrue(ev532AuthTrue.stringified)
+        assertTrue(out532AuthTrue.none { it is DmsdpAction.Send })
+
         val out532AuthFalse = session.feed(
             DmsdpChannel.CONTROL,
             phone.encryptedRecord(1, 532, """{"AuthorizedData":{"Authorized":false}}""".toByteArray()),
         )
-        assertEquals(true, out532AuthFalse.filterIsInstance<DmsdpEvent.ScreenCastBackgroundChanged>().single().background)
+        val ev532AuthFalse = out532AuthFalse.only<DmsdpEvent.ScreenCastBackgroundChanged>()
+        assertEquals(false, ev532AuthFalse.background)
+        assertEquals(false, ev532AuthFalse.authorized)
+        assertEquals("AuthorizedData", ev532AuthFalse.form)
+        assertFalse(ev532AuthFalse.stringified)
+        assertTrue(out532AuthFalse.none { it is DmsdpAction.Send })
 
-        // 插头拔出阻断：528/529 不发，532 不回包但仍抛出事件供诊断记录
+        // 插头拔出阻断：528/529 不发，532 仍抛出事件供诊断记录且不回包
         plugged.clear()
         assertTrue(session.sendAppsListRequest("00010001").isEmpty())
         assertTrue(session.sendAppOperation("com.example.music").isEmpty())

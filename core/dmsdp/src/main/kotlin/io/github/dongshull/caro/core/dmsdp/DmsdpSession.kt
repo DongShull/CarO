@@ -7,6 +7,7 @@ import io.github.dongshull.caro.core.dmsdp.audio.CarAudioFocus
 import io.github.dongshull.caro.core.dmsdp.audio.MicStreamListener
 import io.github.dongshull.caro.core.dmsdp.audio.PhoneAudioFocus
 import io.github.dongshull.caro.core.dmsdp.audio.PhoneStateMessages
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -989,9 +990,14 @@ class DmsdpSession(
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_SCREEN_CAST_AUTHORIZED -> {
                 val event = parseScreenCastBackground(record.data)
-                if (config.isDataTypePlugged(TYPE_SCREEN_CAST_AUTHORIZED)) {
-                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SCREEN_CAST_AUTHORIZED, PROJECT_ACTION_RESP_OK, out)
-                }
+                // 对照比亚迪 PhoneCar-SongPlus SDK（HiCarService$HiCarListener.onDataReceive 0x003b-0x003f 与
+                // HicarDesktopSdk$1.onDataReceive 0x00d7-0x0144，全量 5 个 dex 与 lib/*.so 中 ProjectActionResp=0 次）：
+                // 原厂收到 532 仅解析并回调 onAuthed(flag)，不向手机发送 532 回包。
+                config.traceHiCar(
+                    "532 RX form=${event.form ?: "unknown"} stringified=${event.stringified} " +
+                        "background=${event.background} authorized=${event.authorized} respCode=${event.respCode ?: "-"} " +
+                        "payload=${event.rawPreview} -> 按原厂SDK不回532应答",
+                )
                 out.event(event)
             }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MESSAGE_META_DATA -> {
@@ -1453,28 +1459,104 @@ class DmsdpSession(
         }
     }
 
+    /**
+     * 解析 532 双形态（对照比亚迪 PhoneCar-SongPlus SDK `HicarDesktopSdk$1.onDataReceive` 0x00d7-0x0144 与
+     * `DesktopSdkManager.onAuthed(boolean)` 0x1658e4-0x165936）：
+     * 1) `AuthorizedData`（嵌套对象或字符串化 JSON）：
+     *    - `Authorized == true` -> `onAuthed(true)` -> `finishActivity()`（已授权/回融合页，即 `background = true`）
+     *    - `Authorized == false` -> `onAuthed(false)` -> `toHiCarActivityAuth()`（未授权/拉投屏页，即 `background = false`）
+     * 2) `ProjectAction`（嵌套对象或字符串化 JSON，含 `Background` 与可选 `RespCode`）：
+     *    - `Background == true` -> `onAuthed(true)` -> `finishActivity()`（切后台回融合页，`background = true`）
+     *    - `Background == false` -> `onAuthed(false)` -> `toHiCarActivityAuth()`（拉前台投屏页，`background = false`）
+     */
     private fun parseScreenCastBackground(data: ByteArray): DmsdpEvent.ScreenCastBackgroundChanged {
         val raw = sanitizePreview(data)
         return try {
             val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "532融合前后台切换")
-            val nested = (root["ProjectAction"] as? JsonObject)
-                ?: (root["projectAction"] as? JsonObject)
-                ?: root
-            val authorizedObj = (root["AuthorizedData"] as? JsonObject)
-                ?: (root["authorizedData"] as? JsonObject)
-            val authorized = (authorizedObj?.get("Authorized") as? JsonPrimitive)?.booleanOrNull
-                ?: (authorizedObj?.get("authorized") as? JsonPrimitive)?.booleanOrNull
-            // 对照比亚迪 PhoneCar HicarDesktopSdk$1.onDataReceive：
-            // ProjectAction.Background=true 切后台 / false 拉前台；AuthorizedData.Authorized=true 拉前台 / false 切后台。
-            val background = (nested["Background"] as? JsonPrimitive)?.booleanOrNull
-                ?: (nested["background"] as? JsonPrimitive)?.booleanOrNull
-                ?: (root["Background"] as? JsonPrimitive)?.booleanOrNull
-                ?: (root["background"] as? JsonPrimitive)?.booleanOrNull
-                ?: authorized?.let { !it }
-            DmsdpEvent.ScreenCastBackgroundChanged(background, raw)
+            val authorizedEntry = extractJsonObjectField(root, "AuthorizedData", "authorizedData")
+            if (authorizedEntry != null) {
+                val (authObj, stringified) = authorizedEntry
+                val authorized = parseLooseBoolean(authObj["Authorized"] ?: authObj["authorized"])
+                return DmsdpEvent.ScreenCastBackgroundChanged(
+                    background = authorized,
+                    rawPreview = raw,
+                    form = "AuthorizedData",
+                    authorized = authorized,
+                    stringified = stringified,
+                )
+            }
+            val actionEntry = extractJsonObjectField(root, "ProjectAction", "projectAction")
+            if (actionEntry != null) {
+                val (actObj, stringified) = actionEntry
+                val background = parseLooseBoolean(actObj["Background"] ?: actObj["background"])
+                val respCode = ((actObj["RespCode"] ?: actObj["respCode"] ?: root["RespCode"] ?: root["respCode"]) as? JsonPrimitive)
+                    ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                return DmsdpEvent.ScreenCastBackgroundChanged(
+                    background = background,
+                    rawPreview = raw,
+                    form = "ProjectAction",
+                    respCode = respCode,
+                    stringified = stringified,
+                )
+            }
+            val flatAuthorized = parseLooseBoolean(root["Authorized"] ?: root["authorized"])
+            val flatBackground = parseLooseBoolean(root["Background"] ?: root["background"])
+            val respCode = ((root["RespCode"] ?: root["respCode"]) as? JsonPrimitive)
+                ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            when {
+                flatAuthorized != null -> DmsdpEvent.ScreenCastBackgroundChanged(
+                    background = flatAuthorized,
+                    rawPreview = raw,
+                    form = "AuthorizedData",
+                    authorized = flatAuthorized,
+                )
+                flatBackground != null -> DmsdpEvent.ScreenCastBackgroundChanged(
+                    background = flatBackground,
+                    rawPreview = raw,
+                    form = "ProjectAction",
+                    respCode = respCode,
+                )
+                else -> DmsdpEvent.ScreenCastBackgroundChanged(null, raw, respCode = respCode)
+            }
         } catch (_: MalformedMessageException) {
             DmsdpEvent.ScreenCastBackgroundChanged(null, raw)
         }
+    }
+
+    /** 兼容嵌套 JsonObject 与字符串化 JSON（对应 fastjson `JSONObject.parseObject(root.getString(key))`）。 */
+    private fun extractJsonObjectField(root: JsonObject, vararg keys: String): Pair<JsonObject, Boolean>? {
+        for (key in keys) {
+            val elem = root[key] ?: continue
+            when (elem) {
+                is JsonObject -> return elem to false
+                is JsonPrimitive -> {
+                    if (!elem.isString) continue
+                    val inner = elem.content.trim()
+                    if (!inner.startsWith("{")) continue
+                    val parsed = try {
+                        JsonCodec.parseObject(inner, "532内嵌JSON")
+                    } catch (_: MalformedMessageException) {
+                        null
+                    }
+                    if (parsed != null) return parsed to true
+                }
+                else -> continue
+            }
+        }
+        return null
+    }
+
+    private fun parseLooseBoolean(elem: JsonElement?): Boolean? {
+        val prim = elem as? JsonPrimitive ?: return null
+        prim.booleanOrNull?.let { return it }
+        if (prim.isString) {
+            return when (prim.content.trim().lowercase()) {
+                "true" -> true
+                "false" -> false
+                else -> null
+            }
+        }
+        return null
     }
 
     private fun parseMessageMetaData(data: ByteArray): DmsdpEvent.MessageMetaDataReceived {
@@ -1890,7 +1972,6 @@ class DmsdpSession(
         private val MEDIA_DATA_RESP_OK = """{"MediaDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val CALL_DATA_RESP_OK = """{"CallDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val MESSAGE_DATA_RESP_OK = """{"MessageDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
-        private val PROJECT_ACTION_RESP_OK = """{"ProjectActionResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val FOREGROUND_APP_RESP_OK = """{"RespCode":100000}""".toByteArray(Charsets.UTF_8)
         private val NET_SERVICE_STOP_ACK_OK =
             """{"service":"net","subService":"internetShare","command":1,"errorCode":100000}""".toByteArray(Charsets.UTF_8)

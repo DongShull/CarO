@@ -227,22 +227,31 @@ internal object FusionProbeLogger {
     ) {
         val plugged = HiCarCapabilityRegistry.isPlugged(532)
         val modeDesc = desktopModeLabel(desktop, classicProbe)
-        val meaning = describe532Background(event.background)
-        val replyJson = """{"ProjectActionResp":{"RespCode":100000}}"""
+        val formDesc = when (event.form) {
+            "AuthorizedData" -> "AuthorizedData(Authorized=${event.authorized},stringified=${event.stringified}) -> " +
+                when (event.authorized) {
+                    true -> "已授权/回融合页(onAuthed=true->finishActivity)"
+                    false -> "未授权/拉投屏页(onAuthed=false->toHiCarActivityAuth)"
+                    null -> "未解析"
+                }
+            "ProjectAction" -> "ProjectAction(Background=${event.background},RespCode=${event.respCode ?: "-"},stringified=${event.stringified}) -> " +
+                describe532Background(event.background)
+            else -> describe532Background(event.background)
+        }
         Log.i(
             tag,
-            "[$attemptId] RECV module=1 type=532 mode=$modeDesc payload=${event.rawPreview} -> " +
-                "$meaning -> ${if (plugged) "REPLY $replyJson" else "BLOCKED(插头断开)"}",
+            "[$attemptId] RECV module=1 type=532 mode=$modeDesc plug532=$plugged payload=${event.rawPreview} -> " +
+                "$formDesc -> 按原厂SDK不发532回包",
         )
         HiCarCapabilityRegistry.update(
             532,
             HiCarCapabilityRegistry.Availability.AVAILABLE,
-            "RECV 532 background=${event.background} -> ${if (plugged) "REPLY 100000" else "插头阻断"}",
-            missingSignal = "已收到 532 报文（方向与前后台语义待对照实车画面核实）",
+            "RECV 532 ${event.form ?: "?"} bg=${event.background} auth=${event.authorized} resp=${event.respCode ?: "-"}（按原厂不回包）",
+            missingSignal = "已收到 532（${event.form ?: "未知形态"}，对齐原厂 SDK 不发 532 回包）",
             stepRaw = "RECV 532 ${event.rawPreview}",
-            stepTranslated = "mode=$modeDesc | $meaning",
-            stepSend = if (plugged) "已回 $replyJson" else "已阻断（插头已拔出，未回 100000）",
-            stepAck = if (plugged) "已应答 100000" else "未应答（插头断开）",
+            stepTranslated = "mode=$modeDesc | $formDesc",
+            stepSend = "不发回包（对齐比亚迪 PhoneCar SDK：原厂无 ProjectActionResp）",
+            stepAck = if (plugged) "单向通知（原厂无回包）" else "插头已拔出（仅记录不切层）",
         )
     }
 
