@@ -821,6 +821,18 @@ class ControlSessionTest {
         assertEquals(true, out532Bg.filterIsInstance<DmsdpEvent.ScreenCastBackgroundChanged>().single().background)
         assertEquals(1, out532Bg.filterIsInstance<DmsdpAction.Send>().size)
 
+        // 532 兼容比亚迪 SDK 核实的 AuthorizedData.Authorized（true=前台 / false=后台）
+        val out532AuthTrue = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 532, """{"AuthorizedData":{"Authorized":true}}""".toByteArray()),
+        )
+        assertEquals(false, out532AuthTrue.filterIsInstance<DmsdpEvent.ScreenCastBackgroundChanged>().single().background)
+        val out532AuthFalse = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 532, """{"AuthorizedData":{"Authorized":false}}""".toByteArray()),
+        )
+        assertEquals(true, out532AuthFalse.filterIsInstance<DmsdpEvent.ScreenCastBackgroundChanged>().single().background)
+
         // 插头拔出阻断：528/529 不发，532 不回包但仍抛出事件供诊断记录
         plugged.clear()
         assertTrue(session.sendAppsListRequest("00010001").isEmpty())

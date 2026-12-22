@@ -1396,10 +1396,17 @@ class DmsdpSession(
             val nested = (root["ProjectAction"] as? JsonObject)
                 ?: (root["projectAction"] as? JsonObject)
                 ?: root
+            val authorizedObj = (root["AuthorizedData"] as? JsonObject)
+                ?: (root["authorizedData"] as? JsonObject)
+            val authorized = (authorizedObj?.get("Authorized") as? JsonPrimitive)?.booleanOrNull
+                ?: (authorizedObj?.get("authorized") as? JsonPrimitive)?.booleanOrNull
+            // 对照比亚迪 PhoneCar HicarDesktopSdk$1.onDataReceive：
+            // ProjectAction.Background=true 切后台 / false 拉前台；AuthorizedData.Authorized=true 拉前台 / false 切后台。
             val background = (nested["Background"] as? JsonPrimitive)?.booleanOrNull
                 ?: (nested["background"] as? JsonPrimitive)?.booleanOrNull
                 ?: (root["Background"] as? JsonPrimitive)?.booleanOrNull
                 ?: (root["background"] as? JsonPrimitive)?.booleanOrNull
+                ?: authorized?.let { !it }
             DmsdpEvent.ScreenCastBackgroundChanged(background, raw)
         } catch (_: MalformedMessageException) {
             DmsdpEvent.ScreenCastBackgroundChanged(null, raw)

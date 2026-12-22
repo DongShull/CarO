@@ -93,7 +93,7 @@ internal data class FusionMediaState(
 /** 融合桌面当前呈现状态；非融合档恒为 null（经典与镜像零影响）。 */
 internal data class FusionPresentation(
     val attempt: Int,
-    /** null 留在融合页。只有用户主动打开应用或 HiCar 才能进入投屏。 */
+    /** null 留在融合页；点击应用、点击 HiCar、532 Background=false 或摇一摇流转前台应用时揭开投屏层。 */
     val projectionSource: String? = null,
     val launchNotice: String? = null,
     val phoneLauncherSupport: Boolean? = null,
@@ -498,12 +498,60 @@ internal class FusionDesktopController(
     companion object {
         // 比亚迪实车 528 下发的「智慧桌面」，通过 529 让手机恢复已暂停的显示服务。
         const val HICAR_DESKTOP_PACKAGE = "com.huawei.hicar"
+        const val HICAR_LAUNCHER_PACKAGE = "com.huawei.hicar.launcher"
+        // 手机侧直接拉起前台（532 Background=false / 摇一摇流转）且尚无包名时的投屏来源标识。
+        const val EXTERNAL_FOREGROUND_SOURCE = "phone_foreground"
         // 实车录屏：打开非智慧桌面应用时，529 确认后的首帧仍可能停留旧画面并播放约 250~400ms 过渡动画。
         const val APP_TRANSITION_SETTLE_MS = 400L
         const val MIN_CONFIRM_SETTLE_MS = 550L
         const val PARK_ONLY_NOTICE = "行车中仅 P 档可用"
         const val TRANSIENT_NOTICE_MS = 2_500L
         const val QUEUED_LAUNCH_TIMEOUT_MS = 15_000L
+
+        /**
+         * 从 537（FOREGROUND_APP_CHANGE_DATA）JSON 提取前台应用包名与是否进入前台。
+         * 仅读取常见客观字段，解析不到返回 null to false，绝不编造包名。
+         */
+        fun parse537ForegroundChange(rawJson: String): Pair<String?, Boolean> {
+            val trimmed = rawJson.trim()
+            if (!trimmed.startsWith("{")) return null to false
+            val root = runCatching { Json.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
+                ?: return null to false
+            val body = (root["data"] as? JsonObject)
+                ?: (root["Data"] as? JsonObject)
+                ?: (root["appInfo"] as? JsonObject)
+                ?: root
+            val pkgKeys = listOf("AppPackage", "appPackage", "packageName", "PackageName", "appName", "AppName", "pkg")
+            var pkg: String? = null
+            for (k in pkgKeys) {
+                val prim = (body[k] as? JsonPrimitive) ?: (root[k] as? JsonPrimitive) ?: continue
+                if (!prim.isString) continue
+                val v = prim.content.trim()
+                if (v.isNotEmpty() && v != "null") {
+                    pkg = v
+                    break
+                }
+            }
+            val status = (body["status"] as? JsonPrimitive)?.intOrNull
+                ?: (body["Status"] as? JsonPrimitive)?.intOrNull
+                ?: (root["status"] as? JsonPrimitive)?.intOrNull
+                ?: (root["Status"] as? JsonPrimitive)?.intOrNull
+            val bg = ((body["Background"] as? JsonPrimitive) ?: (body["background"] as? JsonPrimitive))
+                ?.content?.lowercase()?.let {
+                    when (it) {
+                        "true" -> true
+                        "false" -> false
+                        else -> null
+                    }
+                }
+            val entering = when {
+                bg == true -> false
+                status == 0 -> false
+                pkg != null -> true
+                else -> false
+            }
+            return pkg to entering
+        }
     }
 
     private var closed = false
@@ -518,6 +566,7 @@ internal class FusionDesktopController(
     private var noticeId = 0L
     private var latestDrivingMode: Int? = null
     private var latest506Plugged: Boolean = is506Plugged()
+    private var latestForegroundApp: String? = null
     private var launching: String? = null
     private var clickedAt = 0L
     private var foregroundAt: Long? = null
@@ -888,17 +937,71 @@ internal class FusionDesktopController(
         update { it.copy(lastActionNotice = notice) }
     }
 
-    fun on532BackgroundChanged(background: Boolean?) {
+    fun on532BackgroundChanged(background: Boolean?, rawPayload: String? = null) {
         if (!enabled || background == null) return
-        trace("532 后台=${presentation.value?.last532Background} → $background，当前=${presentation.value?.projectionSource ?: "融合页"} 等待=$launching")
+        val currentSource = presentation.value?.projectionSource
+        val rawDesc = rawPayload?.takeIf { it.isNotBlank() } ?: "Background=$background"
+        val decision = when {
+            queuedSend != null -> "保留排队点击($launching)"
+            background -> "隐藏投屏回融合页"
+            launching != null -> "529启动中记录前台等待过渡期揭层($launching)"
+            else -> "无条件揭开投屏层"
+        }
+        trace(
+            "532 原始=$rawDesc 后台=${presentation.value?.last532Background} → $background " +
+                "决定=$decision 当前应用=${currentSource ?: "融合页"} 已知前台=$latestForegroundApp 等待=$launching",
+        )
         if (queuedSend != null) {
             trace("启动阶段的 532 不改变待发点击 $launching")
         } else if (background) {
             returnToGrid(reason = "532 手机切后台 entryMode=FUSION")
-        } else if (launching != null && foregroundAt == null) {
-            foregroundAt = now()
+        } else if (launching != null) {
+            if (foregroundAt == null) foregroundAt = now()
+        } else {
+            val target = currentSource ?: latestForegroundApp ?: EXTERNAL_FOREGROUND_SOURCE
+            trace("融合页 → 投屏 $target 原因=532 Background=false 无条件揭层（当前=${currentSource ?: "融合页"}）")
+            update { it.copy(projectionSource = target, launchNotice = null) }
         }
         update { it.copy(last532Background = background) }
+    }
+
+    /**
+     * 摇一摇流转 / 手机侧直接把应用推到前台时（533 status=1 或 537 前台应用切换）：
+     * - 不破坏点图标 529 打开应用的既有过渡揭层时序（launching != null 或 queuedSend != null 时仅记录包名）；
+     * - 其余场景收到非桌面真实应用前台时无条件揭开投屏层，避免应用被融合桌面遮挡。
+     */
+    fun onExternalForegroundApp(
+        appPackage: String?,
+        source: String,
+        enteringForeground: Boolean,
+        rawPayload: String? = null,
+    ) {
+        if (!enabled) return
+        val pkg = appPackage?.trim()?.takeIf { it.isNotEmpty() }
+        val currentSource = presentation.value?.projectionSource
+        if (enteringForeground && pkg != null) {
+            latestForegroundApp = pkg
+        } else if (!enteringForeground && pkg != null && latestForegroundApp == pkg) {
+            latestForegroundApp = null
+        }
+        val isLauncher = pkg == null || pkg == HICAR_DESKTOP_PACKAGE || pkg == HICAR_LAUNCHER_PACKAGE
+        val decision = when {
+            !enteringForeground -> "仅记录退出前台(保持当前画面)"
+            isLauncher -> "桌面/空包名不自动揭层"
+            queuedSend != null || launching != null -> "529启动中保持现有揭层时序($launching)"
+            else -> "无条件揭开投屏层($pkg)"
+        }
+        trace(
+            "外部前台($source) 原始=${rawPayload ?: "-"} 进入前台=$enteringForeground 应用=${pkg ?: "-"} " +
+                "决定=$decision 当前=${currentSource ?: "融合页"} 等待=$launching",
+        )
+        if (enteringForeground && !isLauncher && queuedSend == null && launching == null) {
+            val target = pkg!!
+            if (currentSource != target) {
+                trace("融合页 → 投屏 $target 原因=手机侧/摇一摇前台应用($source)无条件揭层")
+            }
+            update { it.copy(projectionSource = target, launchNotice = null) }
+        }
     }
 
     private fun returnToGrid(notice: String? = null, reason: String = notice ?: "返回", transient: Boolean = false) {

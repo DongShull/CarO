@@ -143,9 +143,13 @@ class FusionDesktopControllerTest {
         assertEquals(home, flow.value!!.projectionSource)
         ctrl.onProjectionPaused()
         assertNull(flow.value!!.projectionSource)
+        // 532 Background=true 取消本次 529 启动回到融合页；随后无 529 启动时收到 532 Background=false 应无条件揭开投屏层
         ctrl.on529Queued(ctrl.beginLaunch(home), true, true)
         ctrl.on532BackgroundChanged(true)
+        assertNull(flow.value!!.projectionSource)
         ctrl.on532BackgroundChanged(false)
+        assertEquals(FusionDesktopController.EXTERNAL_FOREGROUND_SOURCE, flow.value!!.projectionSource)
+        ctrl.on532BackgroundChanged(true)
         assertNull(flow.value!!.projectionSource)
 
         ctrl.on529Queued(ctrl.beginLaunch("a"), true, true)
@@ -187,20 +191,34 @@ class FusionDesktopControllerTest {
         assertFalse(ctrl.hasApps)
     }
 
-    @Test fun foregroundAndInvalidPackagesNeverOpenProjection() {
+    @Test fun foreground532AndShakeToCastRevealProjectionWhileInvalidListDoesNot() {
         val flow = MutableStateFlow<FusionPresentation?>(null)
         val ctrl = FusionDesktopController(1, null, flow) { true }
         ctrl.on532BackgroundChanged(true)
         ctrl.onDmsdp528Received("""[{"package":123}]""".encodeToByteArray(), null)
         assertFalse(ctrl.hasApps)
-        ctrl.on532BackgroundChanged(false)
-        ctrl.onDmsdp528Received("""[{"packageName":"com.example.nav"}]""".encodeToByteArray(), null)
         assertNull(flow.value!!.projectionSource)
-        flow.value = flow.value!!.copy(projectionSource = FusionDesktopController.HICAR_DESKTOP_PACKAGE)
+        // 532 Background=false 无条件揭开投屏层
+        ctrl.on532BackgroundChanged(false, """{"ProjectAction":{"Background":false}}""")
+        assertEquals(FusionDesktopController.EXTERNAL_FOREGROUND_SOURCE, flow.value!!.projectionSource)
+        // Background=true 保留回融合页逻辑
+        ctrl.on532BackgroundChanged(true, """{"ProjectAction":{"Background":true}}""")
+        assertNull(flow.value!!.projectionSource)
+        // 摇一摇流转：手机侧直接把高德推到前台（533/537）无条件揭开投屏层
+        ctrl.onExternalForegroundApp("com.amap.hmapp", source = "533", enteringForeground = true)
+        assertEquals("com.amap.hmapp", flow.value!!.projectionSource)
+        ctrl.onDmsdp528Received("""[{"packageName":"com.example.nav"}]""".encodeToByteArray(), null)
+        assertEquals("com.amap.hmapp", flow.value!!.projectionSource)
         ctrl.showOverlay(2)
-        assertEquals(FusionDesktopController.HICAR_DESKTOP_PACKAGE, flow.value!!.projectionSource)
+        assertEquals("com.amap.hmapp", flow.value!!.projectionSource)
         ctrl.showOverlay(1)
         assertNull(flow.value!!.projectionSource)
+        // 537 前台应用切换 JSON 解析与揭层
+        val (pkg537, entering537) = FusionDesktopController.parse537ForegroundChange("""{"AppPackage":"com.amap.hmapp","Status":1}""")
+        assertEquals("com.amap.hmapp", pkg537)
+        assertTrue(entering537)
+        ctrl.onExternalForegroundApp(pkg537, source = "537", enteringForeground = entering537)
+        assertEquals("com.amap.hmapp", flow.value!!.projectionSource)
     }
 
     @Test fun longDmsdpListUsesFullPayloadEvenWhenPreviewIsTruncated() {

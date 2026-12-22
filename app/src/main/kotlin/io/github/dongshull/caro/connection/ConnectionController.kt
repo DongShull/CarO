@@ -1256,7 +1256,7 @@ class ConnectionController(context: Context) {
             is SessionEvent.ScreenCastBackgroundChanged -> {
                 FusionProbeLogger.record532Recv(TAG, current.id, current.config.desktop, current.classicAppsListProbe, event)
                 if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(532)) {
-                    current.fusion.on532BackgroundChanged(event.background)
+                    current.fusion.on532BackgroundChanged(event.background, event.rawPreview)
                 }
             }
             is SessionEvent.FusionManagementMessage -> {
@@ -1327,6 +1327,14 @@ class ConnectionController(context: Context) {
                     stepSend = if (plugged) "已回 {\"RespCode\":100000}" else "已阻断（插头已拔出，未回 100000）",
                     stepAck = if (plugged) "已应答 100000" else "未应答（插头断开）",
                 )
+                if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(532)) {
+                    current.fusion.onExternalForegroundApp(
+                        appPackage = event.appName,
+                        source = "533",
+                        enteringForeground = event.status == 1,
+                        rawPayload = event.rawPreview,
+                    )
+                }
             }
             is SessionEvent.CodecAbilityReceived -> {
                 val supported = event.isSupport == true
@@ -1396,6 +1404,17 @@ class ConnectionController(context: Context) {
                         "HICAR" -> yieldController?.onProjectionAuthenticated("503 HICAR")
                         "HICAR_STOP" -> yieldController?.onProjectionEnded("503 HICAR_STOP") { false }
                         else -> Log.i(TAG, "503 不切换本地导航 focus=$focus")
+                    }
+                }
+                if (event.type == 537 && io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(532)) {
+                    val (pkg, entering) = io.github.dongshull.caro.byd.FusionDesktopController.parse537ForegroundChange(event.rawPreview)
+                    if (pkg != null) {
+                        current.fusion.onExternalForegroundApp(
+                            appPackage = pkg,
+                            source = "537",
+                            enteringForeground = entering,
+                            rawPayload = event.rawPreview,
+                        )
                     }
                 }
                 io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", event.replyPayload)

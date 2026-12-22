@@ -90,8 +90,8 @@ internal object FusionProbeLogger {
     }
 
     fun describe532Background(background: Boolean?): String = when (background) {
-        true -> "Background=true（官方语义：切后台/关投屏回融合，方向待实车核实）"
-        false -> "Background=false（官方语义：拉投屏前台/未授权过界面，方向待实车核实）"
+        true -> "Background=true（切后台/隐藏投屏回融合页）"
+        false -> "Background=false（前台/无条件揭开投屏层，529启动中保留原过渡揭层时序）"
         null -> "Background=null（未解析到布尔字段，详见原始报文）"
     }
 
