@@ -80,6 +80,7 @@ import io.github.dongshull.caro.byd.FusionAppItem
 import io.github.dongshull.caro.byd.FusionMedia515Parser
 import io.github.dongshull.caro.byd.FusionMediaState
 import io.github.dongshull.caro.byd.FusionMessageItem
+import io.github.dongshull.caro.byd.FusionNavRelayState
 import io.github.dongshull.caro.byd.FusionPresentation
 import io.github.dongshull.caro.byd.ParkingReading
 import io.github.dongshull.caro.platform.log.Log
@@ -99,6 +100,8 @@ internal fun FusionHomeScreen(
     onSwitchToProjection: () -> Unit,
     onBackHome: () -> Unit,
     onReply531Message: (messageId: Int, messageType: Int?, buttonIndex: Int, buttonLabel: String?) -> Unit = { _, _, _, _ -> },
+    onNavigateRelay: (FusionNavRelayState) -> Unit = {},
+    onDismissNavRelay: () -> Unit = {},
 ) {
     val compact = LocalCompact.current
     val iconPx = with(LocalDensity.current) { iconDp.dp.roundToPx() }
@@ -219,6 +222,15 @@ internal fun FusionHomeScreen(
         val activeMedia = state.media?.takeIf { it.hasDisplayInfo }
         if (activeMedia != null) {
             FusionMediaInfoBar(media = activeMedia, compact = compact)
+        }
+        // 542 导航接力提示条：仅当收到手机下发真实目的地地址/坐标时显示，支持一键跳转本地导航。
+        state.navRelay?.let { relay ->
+            FusionNavRelayBanner(
+                relay = relay,
+                compact = compact,
+                onNavigate = { onNavigateRelay(relay) },
+                onDismiss = onDismissNavRelay,
+            )
         }
 
         // 主体：手机桌面式统一应用网格 或 等待状态卡（排队/错误提示浮层叠放，避免挤压图标跳动）
@@ -739,6 +751,74 @@ private fun formatMediaProgress(elapsedSec: Int?, totalSec: Int?): String? {
         elapsedSec != null -> fmt(elapsedSec)
         totalSec != null && totalSec > 0 -> fmt(totalSec)
         else -> null
+    }
+}
+
+@Composable
+private fun FusionNavRelayBanner(
+    relay: FusionNavRelayState,
+    compact: Boolean,
+    onNavigate: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val barShape = RoundedCornerShape(14.dp)
+    val btnShape = RoundedCornerShape(10.dp)
+    val coordText = if (relay.hasValidCoords) {
+        "%.5f, %.5f".format(relay.latitude, relay.longitude)
+    } else null
+    val detailText = listOfNotNull(
+        relay.address?.takeIf { it != relay.title },
+        coordText,
+    ).joinToString(" · ")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(barShape)
+            .background(Palette.Card)
+            .border(1.dp, Palette.TintBorder, barShape)
+            .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 8.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "导航接力 · ${relay.title}",
+                style = UiType.rowTitle(compact),
+                color = Palette.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (detailText.isNotEmpty()) {
+                Text(
+                    text = detailText,
+                    style = UiType.footer(compact),
+                    color = Palette.Text2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .clip(btnShape)
+                .background(Palette.On)
+                .clickable(onClick = onNavigate)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("去导航", style = UiType.footer(compact), color = Palette.OnAccent, maxLines = 1)
+        }
+        Box(
+            modifier = Modifier
+                .clip(btnShape)
+                .background(Palette.Button)
+                .border(1.dp, Palette.ButtonBorder, btnShape)
+                .clickable(onClick = onDismiss)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("关闭", style = UiType.footer(compact), color = Palette.ButtonText, maxLines = 1)
+        }
     }
 }
 

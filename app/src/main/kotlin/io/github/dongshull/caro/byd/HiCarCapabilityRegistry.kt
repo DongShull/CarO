@@ -478,6 +478,18 @@ internal object HiCarCapabilityRegistry {
             impact = "未推送不影响基础投屏与 533 视频检测",
         ),
         Entry(
+            type = 542,
+            codeName = "NAV_RELAY",
+            title = "导航接力（542）",
+            direction = "手→车+回",
+            whatIsIt = "手机将目的地经纬度与地址流转至车机导航（对照比亚迪 PhoneCar SDK HicarHandoffSdk$4 与 HiCarService.responseMapHandoff）。",
+            valueMeaning = "手→车：{\"latitude\":double,\"longitude\":double,\"address\":\"名称|详细地址\"}；车→手：{\"errorCode\":\"100000\"}（字符串）。",
+            translationRule = "插通时收到 542 全量记原始 payload 与解析坐标/地址，按原厂回复 {\"errorCode\":\"100000\"}，并在融合桌面信息栏展示目的地与一键跳转地图导航按钮；拔出阻断回复与展示。",
+            state = Availability.WAITING,
+            missingSignal = "待手机触发导航接力推送 542",
+            impact = "收到手机导航接力地址后可在融合桌面一键跳转车机本地地图导航",
+        ),
+        Entry(
             type = 546,
             codeName = "DATA_TYPE_SMALL_WINDOW_STATE",
             title = "小窗状态",

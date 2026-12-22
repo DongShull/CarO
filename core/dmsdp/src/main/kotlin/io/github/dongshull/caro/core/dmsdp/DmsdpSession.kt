@@ -10,8 +10,9 @@ import io.github.dongshull.caro.core.dmsdp.audio.PhoneStateMessages
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import java.security.SecureRandom
 
@@ -1035,6 +1036,30 @@ class DmsdpSession(
                     ),
                 )
             }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_NAV_RELAY_542 -> {
+                val parsed = parseNavRelay542(record.data)
+                val plugged = config.isDataTypePlugged(TYPE_NAV_RELAY_542)
+                // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.responseMapHandoff (0x1699e0)：
+                // 回复 module=1 type=542 {"errorCode":"100000"}（字符串 "100000"）。
+                val replyBytes = if (plugged) NAV_RELAY_RESP_OK else null
+                if (replyBytes != null) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_NAV_RELAY_542, replyBytes, out)
+                }
+                val replyText = replyBytes?.decodeToString()
+                config.traceHiCar(
+                    "542 RX payload=${parsed.rawPreview} -> address=${parsed.address ?: "-"} lat=${parsed.latitude} lng=${parsed.longitude} " +
+                        "-> TX=${replyText ?: "BLOCKED(插头断开)"}",
+                )
+                out.event(
+                    DmsdpEvent.NavRelayReceived(
+                        address = parsed.address,
+                        latitude = parsed.latitude,
+                        longitude = parsed.longitude,
+                        rawPreview = parsed.rawPreview,
+                        replyPayload = replyText,
+                    ),
+                )
+            }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CODEC_ABILITY -> {
                 val event = parseCodecAbility(record.data)
                 // 缓存手机宣告的动态调帧能力，重插 535 时可立即生效；实际发送仍受 isDataTypePlugged(535) 门控。
@@ -1595,6 +1620,27 @@ class DmsdpSession(
         }
     }
 
+    private fun parseNavRelay542(data: ByteArray): DmsdpEvent.NavRelayReceived {
+        val raw = data.decodeToString()
+        return try {
+            val root = JsonCodec.parseObject(raw, "542导航接力")
+            val address = ((root["address"] as? JsonPrimitive) ?: (root["Address"] as? JsonPrimitive))
+                ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            val latitude = parseLooseDouble(root["latitude"] ?: root["Latitude"])
+            val longitude = parseLooseDouble(root["longitude"] ?: root["Longitude"])
+            DmsdpEvent.NavRelayReceived(address, latitude, longitude, raw)
+        } catch (_: MalformedMessageException) {
+            DmsdpEvent.NavRelayReceived(null, null, null, raw)
+        }
+    }
+
+    private fun parseLooseDouble(elem: JsonElement?): Double? {
+        val prim = elem as? JsonPrimitive ?: return null
+        prim.doubleOrNull?.let { return it }
+        if (prim.isString) return prim.content.trim().toDoubleOrNull()
+        return null
+    }
+
     private fun parseForegroundApp(data: ByteArray): DmsdpEvent.ForegroundAppUpdated {
         val raw = sanitizePreview(data)
         return try {
@@ -1965,6 +2011,7 @@ class DmsdpSession(
         const val TYPE_SCREEN_CAST_AUTHORIZED = 532
         const val TYPE_FOREGROUND_APP = 533
         const val TYPE_CODEC_ABILITY = 535
+        const val TYPE_NAV_RELAY_542 = 542
         const val TYPE_MEDIA_CONTROL = 555
         const val TYPE_MEDIA_PLAYBACK_STATE = 556
         const val TYPE_QUERY_REMAINING_561 = 561
@@ -1996,6 +2043,8 @@ class DmsdpSession(
         // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.response533(boolean) 0x169970：RespCode 为字符串 "100000"/"-100000"
         private val FOREGROUND_APP_RESP_OK = """{"RespCode":"100000"}""".toByteArray(Charsets.UTF_8)
         private val FOREGROUND_APP_RESP_FAIL = """{"RespCode":"-100000"}""".toByteArray(Charsets.UTF_8)
+        // 对照比亚迪 PhoneCar-SongPlus SDK HiCarService.responseMapHandoff 0x1699e0：errorCode 为字符串 "100000"
+        private val NAV_RELAY_RESP_OK = """{"errorCode":"100000"}""".toByteArray(Charsets.UTF_8)
         private val NET_SERVICE_STOP_ACK_OK =
             """{"service":"net","subService":"internetShare","command":1,"errorCode":100000}""".toByteArray(Charsets.UTF_8)
         private val OPERATE_SCREEN_UNSUPPORTED_RESP = """{"isSupportAbility":-1}""".toByteArray(Charsets.UTF_8)

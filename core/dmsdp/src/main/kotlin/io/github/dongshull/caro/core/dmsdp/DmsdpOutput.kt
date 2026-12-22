@@ -361,6 +361,17 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName, reply=$replyPayload)"
     }
 
+    /** 手机发来的 542 导航接力地址（对照比亚迪 SDK HicarHandoffSdk$4：latitude/longitude/address，回 errorCode="100000"）。 */
+    class NavRelayReceived(
+        val address: String?,
+        val latitude: Double?,
+        val longitude: Double?,
+        val rawPreview: String,
+        val replyPayload: String? = null,
+    ) : DmsdpEvent() {
+        override fun toString() = "NavRelayReceived(address=$address, lat=$latitude, lng=$longitude, reply=$replyPayload)"
+    }
+
     /** 手机发来的 535 车机解码能力支持通知（isSupport）；为 true 时允许车机在拥塞降码率/恢复时上报 isBlocking。 */
     class CodecAbilityReceived(
         val isSupport: Boolean?,

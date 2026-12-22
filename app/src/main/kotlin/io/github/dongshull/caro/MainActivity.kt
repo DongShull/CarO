@@ -1071,6 +1071,28 @@ private fun AppRoot(
                         if (projectionWireless) wireless.fusionReply531Message(fusion.attempt, msgId, msgType, btnIndex, btnLabel)
                         else controller.fusionReply531Message(fusion.attempt, msgId, msgType, btnIndex, btnLabel)
                     },
+                    onNavigateRelay = { relay ->
+                        val query = android.net.Uri.encode(relay.title)
+                        val geoUri = if (relay.hasValidCoords) {
+                            "geo:${relay.latitude},${relay.longitude}?q=${relay.latitude},${relay.longitude}($query)"
+                        } else {
+                            "geo:0,0?q=$query"
+                        }
+                        Log.i("CarO-App", "[点击] 542 导航接力跳转地图 uri=$geoUri title=${relay.title}")
+                        runCatching {
+                            val navIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(geoUri))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(navIntent)
+                        }.onFailure { err ->
+                            Log.w("CarO-App", "542 跳转本地地图失败(${err.javaClass.simpleName}: ${err.message})")
+                        }
+                        if (projectionWireless) wireless.fusionDismissNavRelay(fusion.attempt)
+                        else controller.fusionDismissNavRelay(fusion.attempt)
+                    },
+                    onDismissNavRelay = {
+                        if (projectionWireless) wireless.fusionDismissNavRelay(fusion.attempt)
+                        else controller.fusionDismissNavRelay(fusion.attempt)
+                    },
                 )
             },
             modifier = Modifier.fillMaxSize(),

@@ -175,6 +175,12 @@ class ConnectionController(context: Context) {
         current.fusion.requestLaunch(appPackage) { launch -> sendApp529Operation(current, appPackage, launch) }
     }
 
+    internal fun fusionDismissNavRelay(id: Int) = post {
+        val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
+        if (current.id != id) return@post
+        current.fusion.dismissNavRelay()
+    }
+
     /** 融合桌面 531 授权/弹框消息用户点击按钮后的官方 MessageDataResp 回包入口。 */
     internal fun fusionReply531Message(
         id: Int,
@@ -1393,6 +1399,29 @@ class ConnectionController(context: Context) {
                         enteringForeground = event.status == 1,
                         rawPayload = event.rawPreview,
                     )
+                }
+            }
+            is SessionEvent.NavRelayReceived -> {
+                val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(542)
+                val replyDesc = event.replyPayload ?: """{"errorCode":"100000"}"""
+                Log.i(
+                    TAG,
+                    "[${current.id}] RECV module=1 type=542 payload=${event.rawPreview} -> " +
+                        "address=${event.address ?: "-"} lat=${event.latitude} lng=${event.longitude} -> " +
+                        if (plugged) "REPLY $replyDesc" else "BLOCKED(插头断开)",
+                )
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                    542,
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                    "RECV 542 addr=${event.address ?: "-"} (${event.latitude},${event.longitude}) -> ${if (plugged) "REPLY $replyDesc" else "插头阻断"}",
+                    missingSignal = "无缺失（手机已下发 542 导航接力地址）",
+                    stepRaw = "RECV 542 ${event.rawPreview}",
+                    stepTranslated = "address=${event.address ?: "-"} lat=${event.latitude} lng=${event.longitude}",
+                    stepSend = if (plugged) "已回 $replyDesc" else "已阻断（插头已拔出，未回 $replyDesc）",
+                    stepAck = if (plugged) "已应答 $replyDesc" else "未应答（插头断开）",
+                )
+                if (plugged) {
+                    current.fusion.onNavRelayReceived(event.address, event.latitude, event.longitude)
                 }
             }
             is SessionEvent.CodecAbilityReceived -> {

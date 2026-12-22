@@ -572,6 +572,18 @@ class ControlSessionTest {
         assertEquals("""{"RespCode":"-100000"}""", evBad533.replyPayload)
         val replyBad533 = DeviceRecords.parseAll(phone.openControlFrame(bad533.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals("""{"RespCode":"-100000"}""", replyBad533.data.decodeToString())
+
+        // 542 导航接力：解析 latitude/longitude/address 并按比亚迪原厂回字符串 errorCode="100000"
+        val nav542 = """{"latitude":22.5431,"longitude":114.0579,"address":"市民中心|深圳市福田区福中三路"}""".toByteArray()
+        val out542 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 542, nav542))
+        val ev542 = out542.filterIsInstance<DmsdpEvent.NavRelayReceived>().single()
+        assertEquals(22.5431, ev542.latitude)
+        assertEquals(114.0579, ev542.longitude)
+        assertEquals("市民中心|深圳市福田区福中三路", ev542.address)
+        assertEquals("""{"errorCode":"100000"}""", ev542.replyPayload)
+        val reply542 = DeviceRecords.parseAll(phone.openControlFrame(out542.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals(542, reply542.type)
+        assertEquals("""{"errorCode":"100000"}""", reply542.data.decodeToString())
     }
 
     @Test

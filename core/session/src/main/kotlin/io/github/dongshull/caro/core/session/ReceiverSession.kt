@@ -942,6 +942,8 @@ class ReceiverSession internal constructor(
                     out.add(SessionEvent.MessageMetaDataReceived(o.msgType, o.status, o.id, o.title, o.rawPreview))
                 is DmsdpEvent.ForegroundAppUpdated ->
                     out.add(SessionEvent.ForegroundAppUpdated(o.status, o.appType, o.appName, o.rawPreview, o.replyPayload))
+                is DmsdpEvent.NavRelayReceived ->
+                    out.add(SessionEvent.NavRelayReceived(o.address, o.latitude, o.longitude, o.rawPreview, o.replyPayload))
                 is DmsdpEvent.CodecAbilityReceived ->
                     out.add(SessionEvent.CodecAbilityReceived(o.isSupport, o.rawPreview))
                 is DmsdpEvent.ControlDataHandled ->

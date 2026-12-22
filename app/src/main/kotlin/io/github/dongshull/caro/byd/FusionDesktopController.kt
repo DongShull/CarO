@@ -136,6 +136,17 @@ internal data class FusionMessageItem(
         get() = type == 2 && status != 1 && (button1 != null || button2 != null || button3 != null)
 }
 
+/** 542 导航接力地址状态（对照比亚迪 HicarHandoffSdk$4：address 可含 "|" 分隔，首段为地名/POI）。 */
+internal data class FusionNavRelayState(
+    val title: String,
+    val address: String?,
+    val latitude: Double?,
+    val longitude: Double?,
+) {
+    val hasValidCoords: Boolean
+        get() = latitude != null && longitude != null && (latitude != 0.0 || longitude != 0.0)
+}
+
 /** 融合桌面当前呈现状态；非融合档恒为 null（经典与镜像零影响）。 */
 internal data class FusionPresentation(
     val attempt: Int,
@@ -153,6 +164,7 @@ internal data class FusionPresentation(
     val media: FusionMediaState? = null,
     val scenes: List<FusionSceneItem> = emptyList(),
     val messages: List<FusionMessageItem> = emptyList(),
+    val navRelay: FusionNavRelayState? = null,
     val last532Background: Boolean? = null,
     val lastPayloadSummary: String? = null,
     val lastActionNotice: String? = null,
@@ -1153,6 +1165,29 @@ internal class FusionDesktopController(
     fun dismissMessage531(id: Int) {
         if (!enabled) return
         update { cur -> cur.copy(messages = cur.messages.filterNot { it.id == id }) }
+    }
+
+    /** 收到 542 导航接力地址（对照比亚迪 HicarHandoffSdk$4：address 按 "|" 拆出地名/全址）后保存供融合桌面提示跳转导航。 */
+    fun onNavRelayReceived(address: String?, latitude: Double?, longitude: Double?) {
+        if (!enabled) return
+        val hasCoords = latitude != null && longitude != null && (latitude != 0.0 || longitude != 0.0)
+        if (address.isNullOrBlank() && !hasCoords) return
+        val title = address?.split("|")?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: address?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "%.5f, %.5f".format(latitude ?: 0.0, longitude ?: 0.0)
+        val state = FusionNavRelayState(
+            title = title,
+            address = address?.trim()?.takeIf { it.isNotEmpty() },
+            latitude = latitude,
+            longitude = longitude,
+        )
+        trace("542 导航接力已更新 title=$title address=${state.address ?: "-"} lat=$latitude lng=$longitude")
+        update { cur -> cur.copy(navRelay = state) }
+    }
+
+    fun dismissNavRelay() {
+        if (!enabled) return
+        update { cur -> cur.copy(navRelay = null) }
     }
 
     fun onDmsdp528Received(data: ByteArray, receiptAction: String?): String? {

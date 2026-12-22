@@ -343,6 +343,16 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "ForegroundAppUpdated(status=$status, appType=$appType, appName=$appName, reply=$replyPayload)"
     }
 
+    class NavRelayReceived(
+        val address: String?,
+        val latitude: Double?,
+        val longitude: Double?,
+        val rawPreview: String,
+        val replyPayload: String? = null,
+    ) : SessionEvent() {
+        override fun toString() = "NavRelayReceived(address=$address, lat=$latitude, lng=$longitude, reply=$replyPayload)"
+    }
+
     class CodecAbilityReceived(
         val isSupport: Boolean?,
         val rawPreview: String,

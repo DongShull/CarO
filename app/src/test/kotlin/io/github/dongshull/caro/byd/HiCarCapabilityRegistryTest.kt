@@ -15,9 +15,9 @@ class HiCarCapabilityRegistryTest {
             500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511,
             514, 515, 516, 517, 518, 519, 521, 522,
             523, 524, 525, 526, 527,
-            528, 529, 530, 531, 532, 533, 535, 536, 537, 546, 555, 556, 561,
+            528, 529, 530, 531, 532, 533, 535, 536, 537, 542, 546, 555, 556, 561,
         )
-        assertEquals(39, types.size)
+        assertEquals(40, types.size)
         assertEquals(expected, types)
         assertFalse(17 in types)
         assertFalse(512 in types)
@@ -30,7 +30,8 @@ class HiCarCapabilityRegistryTest {
         val entries = HiCarCapabilityRegistry.entries.value
         val integrated = entries.filter(::isIntegratedHiCarEntry)
         val unsupported = entries.filterNot(::isIntegratedHiCarEntry)
-        assertEquals(29, integrated.size)
+        assertEquals(30, integrated.size)
+        assertTrue(integrated.any { it.type == 542 })
         assertTrue(integrated.any { it.type == 508 })
         assertTrue(integrated.any { it.type == 509 })
         assertTrue(integrated.any { it.type == 511 })
@@ -44,7 +45,7 @@ class HiCarCapabilityRegistryTest {
         assertTrue(integrated.any { it.type == 555 })
         assertTrue(integrated.any { it.type == 556 })
         assertEquals(10, unsupported.size)
-        assertEquals(39, integrated.size + unsupported.size)
+        assertEquals(40, integrated.size + unsupported.size)
         assertEquals(HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED, entries.first { it.type == 516 }.state)
         assertEquals(HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED, entries.first { it.type == 517 }.state)
         assertEquals(HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED, entries.first { it.type == 536 }.state)
