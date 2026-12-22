@@ -748,6 +748,15 @@ class ControlSessionTest {
             q523.only<DmsdpEvent.ControlDataHandled>().replyPayload,
         )
 
+        // 561 queryRemaining：官方与比亚迪 SDK 均未查到定义，仅探针记录不编造回包
+        val q561 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 561, """{"queryRemaining":{}}""".toByteArray()))
+        val e561 = q561.only<DmsdpEvent.ControlDataHandled>()
+        assertEquals(561, e561.type)
+        assertEquals("QUERY_REMAINING_561", e561.name)
+        assertEquals("""{"queryRemaining":{}}""", e561.rawPreview)
+        assertEquals(null, e561.replyPayload)
+        assertTrue(q561.none { it is DmsdpAction.Send }, "type=561 未查到定义不应编造回包")
+
         // 其余观测通知与明确不支持/暂缓类型：均显式分类且不伪造回复
         for (t in listOf(503, 508, 509, 510, 511, 517, 519, 521, 522, 523, 537, 555)) {
             val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, t, "{}".toByteArray()))

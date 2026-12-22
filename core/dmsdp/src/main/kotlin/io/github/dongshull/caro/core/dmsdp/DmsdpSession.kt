@@ -1248,6 +1248,40 @@ class DmsdpSession(
                     )
                 }
             }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_QUERY_REMAINING_561 -> {
+                if (config.isDataTypePlugged(TYPE_QUERY_REMAINING_561)) {
+                    reservedProbeInterruptedLogged.remove(TYPE_QUERY_REMAINING_561)
+                    val rawFull = record.data.decodeToString()
+                    val keys = try {
+                        JsonCodec.parseObject(rawFull, "561探针").keys.joinToString(",")
+                    } catch (_: MalformedMessageException) {
+                        "non-json"
+                    }
+                    config.traceHiCar(
+                        "561 RX 探针 module=${record.module} type=561 len=${record.data.size} keys=[$keys] payload=$rawFull -> 官方未公开定义/SDK未查到，仅探针记录不编造回包",
+                    )
+                    out.event(
+                        DmsdpEvent.ControlDataHandled(
+                            TYPE_QUERY_REMAINING_561,
+                            "QUERY_REMAINING_561",
+                            "官方未公开定义/SDK未查到，仅探针记录不编造回包(len=${record.data.size}B,keys=$keys)",
+                            rawFull,
+                        ),
+                    )
+                } else if (reservedProbeInterruptedLogged.add(TYPE_QUERY_REMAINING_561)) {
+                    config.traceHiCar(
+                        "561 RX 探针已中断 module=${record.module} type=561（插头已拔出，停止日志探针）",
+                    )
+                    out.event(
+                        DmsdpEvent.ControlDataHandled(
+                            TYPE_QUERY_REMAINING_561,
+                            "QUERY_REMAINING_561",
+                            "已中断（插头已拔出，停止日志探针）",
+                            "",
+                        ),
+                    )
+                }
+            }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type in OBSERVED_NOTIFY_TYPES -> {
                 val label = OBSERVED_NOTIFY_TYPES.getValue(record.type)
                 out.event(DmsdpEvent.ControlDataHandled(record.type, label, "已接收通知", record.data.decodeToString()))
@@ -1830,6 +1864,7 @@ class DmsdpSession(
         const val TYPE_CODEC_ABILITY = 535
         const val TYPE_MEDIA_CONTROL = 555
         const val TYPE_MEDIA_PLAYBACK_STATE = 556
+        const val TYPE_QUERY_REMAINING_561 = 561
         const val MEDIA_PLAYBACK_STATE_ACTION_REGISTER = "registerMediaControlCommandChange"
         const val MEDIA_PLAYBACK_STATE_ACTION_UNREGISTER = "unregisterMediaControlCommandChange"
         val VALID_SHORTCUT_KEYCODES = setOf("NAVIGATION", "TEL", "MEDIA", "BACK")

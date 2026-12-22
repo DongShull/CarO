@@ -15,9 +15,9 @@ class HiCarCapabilityRegistryTest {
             500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511,
             514, 515, 516, 517, 518, 519, 521, 522,
             523, 524, 525, 526, 527,
-            528, 529, 530, 531, 532, 533, 535, 537, 546, 555, 556,
+            528, 529, 530, 531, 532, 533, 535, 536, 537, 546, 555, 556, 561,
         )
-        assertEquals(37, types.size)
+        assertEquals(39, types.size)
         assertEquals(expected, types)
         assertFalse(17 in types)
         assertFalse(512 in types)
@@ -43,8 +43,12 @@ class HiCarCapabilityRegistryTest {
         assertTrue(integrated.any { it.type == 546 })
         assertTrue(integrated.any { it.type == 555 })
         assertTrue(integrated.any { it.type == 556 })
-        assertEquals(8, unsupported.size)
-        assertEquals(37, integrated.size + unsupported.size)
+        assertEquals(10, unsupported.size)
+        assertEquals(39, integrated.size + unsupported.size)
+        assertEquals(HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED, entries.first { it.type == 516 }.state)
+        assertEquals(HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED, entries.first { it.type == 517 }.state)
+        assertEquals(HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED, entries.first { it.type == 536 }.state)
+        assertEquals(HiCarCapabilityRegistry.Availability.RESERVED, entries.first { it.type == 561 }.state)
         assertFalse(HiCarCapabilityRegistry.isPlugged(509))
         assertFalse(HiCarCapabilityRegistry.isPlugged(511))
         assertFalse(HiCarCapabilityRegistry.isPlugged(555))

@@ -1460,6 +1460,34 @@ class ConnectionController(context: Context) {
                         "[${current.id}] 523 RX payload=${event.rawPreview} -> TX payload=${event.replyPayload ?: "未回复"} (${event.disposition})",
                     )
                 }
+                if (event.type == 561) {
+                    val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(561)
+                    if (!plugged) {
+                        Log.i(TAG, "[${current.id}] 561 探针已中断（插头已拔出，停止日志探针）")
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                            561,
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.RESERVED,
+                            "已中断（插头已拔出，停止日志探针）",
+                            stepRaw = "已中断（插头已拔出，停止日志探针）",
+                            stepTranslated = "QUERY_REMAINING_561 · 官方未公开定义/SDK未查到",
+                            stepSend = "已阻断（探针已停，不回编造ACK）",
+                            stepAck = "已中断",
+                        )
+                    } else {
+                        Log.i(TAG, "[${current.id}] 561 RX 探针 payload=${event.rawPreview} (${event.disposition})")
+                        io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(1L, 561, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", null)
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                            561,
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.RESERVED,
+                            "RECV 561 探针 payload=${event.rawPreview.take(120)}（不编造回包）",
+                            stepRaw = "RECV module=1 type=561 ${event.rawPreview}",
+                            stepTranslated = "${event.name} · ${event.disposition}",
+                            stepSend = "未发送（官方未公开定义、SDK未查到，禁止编造回包）",
+                            stepAck = "无回包（仅探针）",
+                        )
+                    }
+                    return
+                }
                 io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", event.replyPayload)
                 val state = when (event.type) {
                     500, 507, 510, 521, 522, 523 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
