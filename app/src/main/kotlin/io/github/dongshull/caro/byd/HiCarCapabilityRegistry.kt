@@ -520,10 +520,10 @@ internal object HiCarCapabilityRegistry {
             direction = "车→手",
             whatIsIt = "经典和融合 HiCar 投屏画面将返回、主页操作交给手机。",
             valueMeaning = "0 返回、1 主页、2 多任务、3 快捷设置。当前只发送返回和主页。",
-            translationRule = "SDK 550 → DMSDP module=1 type=10，动作码为 4 字节大端整数。",
+            translationRule = "UIBC 主发返回(4)或主页(3)按下和抬起。SDK 550 对应业务 1、类型 10、4 字节大端动作码，线上 module=1 仅作探针。",
             state = Availability.WAITING,
             missingSignal = "等待投屏返回或主页操作",
-            impact = "默认开启。关闭或控制通道未就绪时改用 UIBC 按下和抬起。",
+            impact = "开启时并行发送 550 探针，写入后 800ms 无 532 或前台变化时补发一次 UIBC。关闭时仅发一次 UIBC。",
         ),
         Entry(
             type = 555,

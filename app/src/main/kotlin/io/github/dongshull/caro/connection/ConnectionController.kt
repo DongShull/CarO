@@ -31,6 +31,7 @@ import io.github.dongshull.caro.core.session.SocketRunner
 import io.github.dongshull.caro.core.session.VideoParameters
 import io.github.dongshull.caro.byd.FusionAppCache
 import io.github.dongshull.caro.byd.FusionDesktopController
+import io.github.dongshull.caro.byd.HiCarNavigationKeys
 import io.github.dongshull.caro.byd.FusionPresentation
 import io.github.dongshull.caro.byd.FusionProbeLogger
 import io.github.dongshull.caro.byd.FusionListRequests
@@ -393,9 +394,8 @@ class ConnectionController(context: Context) {
         val current = inputTarget ?: return false
         if (current.tearingDown) return false
         current.post {
-            io.github.dongshull.caro.byd.HiCarMediaChannelHelper.sendNavigationKey(
-                "有线 #${current.id}", keyCode, { current.session.sendVirtualKeyEvent(it).ifEmpty { null } }, current.session::sendInput,
-            )
+            if (inputTarget !== current || current.tearingDown || current.finished) emptyList()
+            else current.navigationKeys.press(keyCode)
         }
         return true
     }
@@ -585,7 +585,8 @@ class ConnectionController(context: Context) {
                 authEnvelopeVersion = effectiveIdentity.authEnvelopeVersion,
                 trustStore = trustStore,
                 touchInput = true,
-                mediaKeyInput = MediaKeyPreferences(app).anyEnabled,
+                // 投屏导航键也需要可选 UIBC 按键能力，独立于方向盘开关。
+                mediaKeyInput = true,
                 audio = audio,
                 mic = mic,
                 desktop = DesktopSession(
@@ -848,6 +849,20 @@ class ConnectionController(context: Context) {
 
         /** 有线会话走到过「发 carInfo」或之后的状态：可能已经用掉了这次插入（有线会话没按时报结束时据此判断要不要拔线重插）。 */
         var carInfoMaybeSent = false
+        val navigationKeys = HiCarNavigationKeys(
+            source = "有线 #$id",
+            input = session::sendInput,
+            virtual = { action, written -> session.sendVirtualKeyEvent(action, written).ifEmpty { null } },
+            schedule = { delay, task ->
+                handler.postDelayed({
+                    if (inputTarget === this && !tearingDown && !finished) {
+                        post {
+                            if (inputTarget === this && !tearingDown && !finished) task() else emptyList()
+                        }
+                    }
+                }, delay)
+            },
+        )
         var touchNegotiated = false
         var keyNegotiated = false
         @Volatile
@@ -897,6 +912,7 @@ class ConnectionController(context: Context) {
 
     /** 会话事件，在协议线程上。统一用 INFO 级别双写 logcat 与诊断日志，防止车机系统过滤 DEBUG 丢失关键协议轨迹。 */
     private fun onProtocolEvent(current: Attempt, event: SessionEvent) {
+        current.navigationKeys.observe(event)
         Log.i(TAG_SESSION, "[${current.id}] $event")
         when (event) {
             // 在协议线程上同步建好解码器：之后的帧也在这个线程上送，保证第一帧到时解码器已经接上。
@@ -1106,7 +1122,9 @@ class ConnectionController(context: Context) {
             // PLAY 只在回控连上后才发：手机接受了 PLAY，回控就绪。
             SessionEvent.PlayAccepted -> {
                 current.inputReady = current.touchNegotiated && !current.tearingDown
-                if (current.keyNegotiated && !current.tearingDown) MediaKeys.ready(app, current.keys)
+                if (current.keyNegotiated && !current.tearingDown && MediaKeyPreferences(app).anyEnabled) {
+                    MediaKeys.ready(app, current.keys)
+                }
             }
             is SessionEvent.DeviceSessionReady -> {
                 current.stageTracer.mark(ConnectStageTracer.STAGE_SESSION_READY, detail = "keepAlive=${event.keepAlive}")

@@ -625,10 +625,18 @@ class ReceiverSession internal constructor(
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendShortcutKey(keyCode) }, out) }
     }
 
-    fun sendVirtualKeyEvent(actionCode: Int): List<SessionOutput> {
+    fun sendVirtualKeyEvent(actionCode: Int, onWritten: (() -> Unit)? = null): List<SessionOutput> {
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()
-        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendVirtualKeyEvent(actionCode) }, out) }
+        val outputs = session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendVirtualKeyEvent(actionCode) }, out) }
+        if (onWritten == null) return outputs
+        // 在无线桥接排队之前绑定回调，避免把其他积压帧的写完成误当作本次按键。
+        return outputs.map { output ->
+            if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
+                output.onWritten?.invoke()
+                onWritten()
+            }
+        }
     }
 
     fun sendMediaControl(

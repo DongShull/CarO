@@ -553,7 +553,8 @@ class DmsdpSession(
     }
 
     // SongPlus HiCarService.sendMediaEventToHicar: ByteBuffer.allocate(4).putInt(action).
-    // DmsdpAdapter.convertDataType maps SDK 550 to 10, CarAdapter.sendData uses business 1.
+    // DmsdpAdapter.convertDataType: 550 → 10. CarAdapter.sendData: Binder businessId=1.
+    // The service-side wire module is unverified. Keep the existing module 1 frame as a probe only.
     fun sendVirtualKeyEvent(actionCode: Int): List<DmsdpOutput> {
         require(actionCode in 0..3)
         if (failed || closed || controlState != ControlState.ENCRYPTED || !config.isDataTypePlugged(550)) {
@@ -563,7 +564,7 @@ class DmsdpSession(
         val out = Outputs()
         // The plug belongs to SDK type 550. Avoid interpreting the binary payload as UTF-8.
         sendRecord(PhoneStateMessages.MODULE_CONTROL, 10, payload, out, allowWhenUnplugged = true, silentTrace = true)
-        config.traceHiCar("TX 550 module=1 type=10 action=$actionCode payload=0000000$actionCode")
+        config.traceHiCar("TX 550 probe businessId=1 module=1 type=10 action=$actionCode payload=0000000$actionCode")
         return out.list
     }
 
