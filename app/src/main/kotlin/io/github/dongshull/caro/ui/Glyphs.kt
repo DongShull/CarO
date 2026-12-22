@@ -48,6 +48,8 @@ internal object Glyphs {
         )
     }
     val Document by lazy { stroke("document", "M14 2H6v20h12V6z M14 2v4h4 M8 13h8 M8 17h5") }
+    /** 首页房子图标：上方三角形屋顶 + 下方矩形房体（SVG 矢量路径）。 */
+    val Home by lazy { stroke("home", "M3 10.5L12 3l9 7.5z M5.5 10.5h13V20h-13z") }
     /** 车机投屏互联图形徽标：无线电波 + 屏幕框架。 */
     val CarLink by lazy {
         stroke(

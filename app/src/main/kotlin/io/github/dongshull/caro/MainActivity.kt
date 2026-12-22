@@ -1066,7 +1066,7 @@ private fun AppRoot(
                         if (projectionWireless) wireless.fusionShowProjection(fusion.attempt)
                         else controller.fusionShowProjection(fusion.attempt)
                     },
-                    onBackHome = { homeFromFusion("点击回首页") },
+                    onBackHome = { homeFromFusion("点击回首页 来源=左上角房子按钮") },
                     onReply531Message = { msgId, msgType, btnIndex, btnLabel ->
                         if (projectionWireless) wireless.fusionReply531Message(fusion.attempt, msgId, msgType, btnIndex, btnLabel)
                         else controller.fusionReply531Message(fusion.attempt, msgId, msgType, btnIndex, btnLabel)

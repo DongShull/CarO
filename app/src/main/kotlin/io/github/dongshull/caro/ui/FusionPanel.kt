@@ -129,7 +129,7 @@ internal fun FusionHomeScreen(
             .padding(top = if (compact) 14.dp else 20.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
     ) {
-        // 顶栏：标题 + 操作按钮（刷新、切换投屏画面、返回首页）
+        // 顶栏：左上角回首页房子按钮 + 标题 + 右上角操作按钮（刷新列表、HiCar）
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -140,15 +140,20 @@ internal fun FusionHomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                val homeBoxShape = RoundedCornerShape(12.dp)
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Palette.Tint)
-                        .border(1.dp, Palette.TintBorder, RoundedCornerShape(12.dp)),
+                        .clip(homeBoxShape)
+                        .background(if (Palette.dark) Palette.Tint else Palette.On)
+                        .border(1.dp, Palette.TintBorder, homeBoxShape)
+                        .clickable {
+                            Log.i("CarO-HiCarCaps", "[点击] 融合桌面回首页 来源=左上角房子按钮")
+                            onBackHome()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Glyphs.CarLink, contentDescription = null, tint = Palette.Accent, modifier = Modifier.size(22.dp))
+                    Icon(Glyphs.Home, contentDescription = "回首页", tint = Color.White, modifier = Modifier.size(22.dp))
                 }
                 Column {
                     Row(
@@ -207,12 +212,6 @@ internal fun FusionHomeScreen(
                 icon = Glyphs.Monitor,
                 primary = true,
                 onClick = onSwitchToProjection,
-            )
-            FusionBarButton(
-                label = "回首页",
-                icon = Glyphs.Back,
-                primary = false,
-                onClick = onBackHome,
             )
         }
 
