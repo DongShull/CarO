@@ -629,6 +629,12 @@ class WirelessReceiverSession internal constructor(
         return w.sendShortcutKey(keyCode).map { WirelessOutput.Common(it) }
     }
 
+    fun sendVirtualKeyEvent(actionCode: Int): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendVirtualKeyEvent(actionCode).map { WirelessOutput.Common(it) }
+    }
+
     fun sendMediaControl(
         command: String,
         seekPositionMs: Long? = null,

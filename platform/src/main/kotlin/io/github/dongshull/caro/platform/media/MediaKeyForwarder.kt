@@ -300,6 +300,7 @@ class MediaKeyForwarder {
     private fun key(action: HiSightInput.Key.Action, keyCode: Int) = HiSightInput.Key(action, keyCode, 0)
 
     companion object {
+        const val KEYCODE_HOME = 3
         const val KEYCODE_BACK = 4
         const val KEYCODE_CALL = 5
         const val KEYCODE_ENDCALL = 6
@@ -386,6 +387,7 @@ class MediaKeyForwarder {
         fun label(keyCode: Int): String {
             val name = when (keyCode) {
                 KEYCODE_AUTO_VIDEO -> "全景360键"
+                KEYCODE_HOME -> "主页"
                 KEYCODE_BACK -> "返回"
                 KEYCODE_CALL -> "接听电话"
                 KEYCODE_ENDCALL -> "挂断电话"

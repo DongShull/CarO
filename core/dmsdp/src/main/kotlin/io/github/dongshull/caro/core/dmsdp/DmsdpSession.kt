@@ -552,6 +552,21 @@ class DmsdpSession(
         return out.list
     }
 
+    // SongPlus HiCarService.sendMediaEventToHicar: ByteBuffer.allocate(4).putInt(action).
+    // DmsdpAdapter.convertDataType maps SDK 550 to 10, CarAdapter.sendData uses business 1.
+    fun sendVirtualKeyEvent(actionCode: Int): List<DmsdpOutput> {
+        require(actionCode in 0..3)
+        if (failed || closed || controlState != ControlState.ENCRYPTED || !config.isDataTypePlugged(550)) {
+            return emptyList()
+        }
+        val payload = java.nio.ByteBuffer.allocate(4).putInt(actionCode).array()
+        val out = Outputs()
+        // The plug belongs to SDK type 550. Avoid interpreting the binary payload as UTF-8.
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, 10, payload, out, allowWhenUnplugged = true, silentTrace = true)
+        config.traceHiCar("TX 550 module=1 type=10 action=$actionCode payload=0000000$actionCode")
+        return out.list
+    }
+
     /**
      * 555 MEDIA_CONTROL：向 HiCar 手机发送媒体控制指令（控制通道 module 1，type 555，HarmonyOS 4.0+ / HiCar 14.2.0.380+）。
      * 来源：华为开发者联盟《HUAWEI HiCar SDK API 参考 - 媒体控制指令》（DATA_TYPE_MEDIA_CONTROL=555）。

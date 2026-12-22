@@ -514,6 +514,18 @@ internal object HiCarCapabilityRegistry {
             impact = "联动镜像窗口、全屏控制和安全蒙层。",
         ),
         Entry(
+            type = 550,
+            codeName = "VIRTUAL_KEY_EVENT",
+            title = "投屏返回与主页键（550）",
+            direction = "车→手",
+            whatIsIt = "经典和融合 HiCar 投屏画面将返回、主页操作交给手机。",
+            valueMeaning = "0 返回、1 主页、2 多任务、3 快捷设置。当前只发送返回和主页。",
+            translationRule = "SDK 550 → DMSDP module=1 type=10，动作码为 4 字节大端整数。",
+            state = Availability.WAITING,
+            missingSignal = "等待投屏返回或主页操作",
+            impact = "默认开启。关闭或控制通道未就绪时改用 UIBC 按下和抬起。",
+        ),
+        Entry(
             type = 555,
             codeName = "MEDIA_CONTROL",
             title = "媒体控制（555 通道）",

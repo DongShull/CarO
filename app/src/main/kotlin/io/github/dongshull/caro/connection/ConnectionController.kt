@@ -389,6 +389,17 @@ class ConnectionController(context: Context) {
         Log.i(TAG, "[${current.id}] 同步车机昼夜模式到 HiCar 有线会话：${if (night) "夜间" else "日间"}${if (force) "（重插同步）" else ""}")
     }
 
+    fun sendNavigationKey(keyCode: Int): Boolean {
+        val current = inputTarget ?: return false
+        if (current.tearingDown) return false
+        current.post {
+            io.github.dongshull.caro.byd.HiCarMediaChannelHelper.sendNavigationKey(
+                "有线 #${current.id}", keyCode, { current.session.sendVirtualKeyEvent(it).ifEmpty { null } }, current.session::sendInput,
+            )
+        }
+        return true
+    }
+
     /**
      * 投屏视图换算好的触摸（主线程）。回控就绪前不发；高频同指 MOVE 经 [TouchInputCoalescer] 合并，
      * 通过 [Attempt.post] 投递到当前活跃执行器（TUN 或免 VPN 用户态协议栈）。

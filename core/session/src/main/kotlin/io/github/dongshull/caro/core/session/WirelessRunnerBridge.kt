@@ -131,6 +131,10 @@ class WirelessRunnerBridge(
 
     fun sendShortcutKey(keyCode: String): List<SessionOutput> = route(session.sendShortcutKey(keyCode))
 
+    /** null 表示未生成按键包。排队成功时 route 也可能返回空列表，不能再补发 UIBC。 */
+    fun sendVirtualKeyEvent(actionCode: Int): List<SessionOutput>? =
+        session.sendVirtualKeyEvent(actionCode).takeIf { it.isNotEmpty() }?.let(::route)
+
     fun sendMediaControl(
         command: String,
         seekPositionMs: Long? = null,

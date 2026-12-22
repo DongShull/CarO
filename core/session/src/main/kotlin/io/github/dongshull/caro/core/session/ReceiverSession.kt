@@ -625,6 +625,12 @@ class ReceiverSession internal constructor(
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendShortcutKey(keyCode) }, out) }
     }
 
+    fun sendVirtualKeyEvent(actionCode: Int): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendVirtualKeyEvent(actionCode) }, out) }
+    }
+
     fun sendMediaControl(
         command: String,
         seekPositionMs: Long? = null,

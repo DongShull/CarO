@@ -15,9 +15,9 @@ class HiCarCapabilityRegistryTest {
             500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511,
             514, 515, 516, 517, 518, 519, 521, 522,
             523, 524, 525, 526, 527,
-            528, 529, 530, 531, 532, 533, 535, 536, 537, 542, 545, 546, 555, 556, 561,
+            528, 529, 530, 531, 532, 533, 535, 536, 537, 542, 545, 546, 550, 555, 556, 561,
         )
-        assertEquals(41, types.size)
+        assertEquals(42, types.size)
         assertEquals(expected, types)
         assertFalse(17 in types)
         assertFalse(512 in types)
@@ -30,7 +30,7 @@ class HiCarCapabilityRegistryTest {
         val entries = HiCarCapabilityRegistry.entries.value
         val integrated = entries.filter(::isIntegratedHiCarEntry)
         val unsupported = entries.filterNot(::isIntegratedHiCarEntry)
-        assertEquals(31, integrated.size)
+        assertEquals(32, integrated.size)
         assertTrue(integrated.any { it.type == 542 })
         assertTrue(integrated.any { it.type == 545 })
         assertTrue(integrated.any { it.type == 508 })
@@ -46,11 +46,13 @@ class HiCarCapabilityRegistryTest {
         assertTrue(integrated.any { it.type == 555 })
         assertTrue(integrated.any { it.type == 556 })
         assertEquals(10, unsupported.size)
-        assertEquals(41, integrated.size + unsupported.size)
+        assertEquals(42, integrated.size + unsupported.size)
         assertEquals(HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED, entries.first { it.type == 516 }.state)
         assertEquals(HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED, entries.first { it.type == 517 }.state)
         assertEquals(HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED, entries.first { it.type == 536 }.state)
         assertEquals(HiCarCapabilityRegistry.Availability.RESERVED, entries.first { it.type == 561 }.state)
+        assertTrue(HiCarCapabilityRegistry.isPlugged(550))
+        assertTrue(integrated.any { it.type == 550 })
         assertFalse(HiCarCapabilityRegistry.isPlugged(509))
         assertFalse(HiCarCapabilityRegistry.isPlugged(511))
         assertFalse(HiCarCapabilityRegistry.isPlugged(555))

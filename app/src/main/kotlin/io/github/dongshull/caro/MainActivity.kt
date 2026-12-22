@@ -264,6 +264,8 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private var projectionHome: (() -> Boolean)? = null
+
     /**
      * 在 Compose/DecorView 之前拦截方向盘和硬件媒体键：
      * HiCar 与 CarPlay 等全部扩展协议均统一接入 [io.github.dongshull.caro.input.MediaKeys]（含自定义学习映射与比亚迪私有键码）。
@@ -274,6 +276,10 @@ class MainActivity : ComponentActivity() {
         if (action == android.view.KeyEvent.ACTION_DOWN || action == android.view.KeyEvent.ACTION_UP) {
             val down = action == android.view.KeyEvent.ACTION_DOWN
             if (io.github.dongshull.caro.input.MediaKeys.onWindowKey(event)) return true
+            if (event.keyCode == MediaKeyForwarder.KEYCODE_HOME && projectionHome != null) {
+                if (down || event.isCanceled) return true
+                if (projectionHome?.invoke() == true) return true
+            }
             if (down && event.repeatCount == 0 && !event.isPrintingKey && event.keyCode >= 80 &&
                 MediaKeyForwarder.normalizeKeyCode(event.keyCode) !in MediaKeyForwarder.ALL_SUPPORTED_KEY_CODES &&
                 isAnyProjectionActive()
@@ -424,6 +430,7 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
                     LaunchTransition(animateLaunch) { markModifier, launching ->
                         AppRoot(
+                            setProjectionHome = { projectionHome = it },
                             controller = controller,
                             settings = settings,
                             identity = identity,
@@ -680,6 +687,7 @@ private enum class Screen { HOME, SETTINGS, FUSION_HOME, PROJECTION }
 
 @Composable
 private fun AppRoot(
+    setProjectionHome: ((() -> Boolean)?) -> Unit,
     controller: ConnectionController,
     settings: AppSettings,
     identity: IdentityLoader.Result,
@@ -858,8 +866,18 @@ private fun AppRoot(
         wireless.onSettingsClosed()
         route = Screen.HOME
     }
-    // 返回键：设置页、投屏页都回首页；投屏时连接保持，可以再回到投屏画面。
+    // 仅 HiCar 投屏画面接管导航键，融合桌面和设置页保留本地返回。
+    val phoneKeys = screen == Screen.PROJECTION && videoReady &&
+        projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id
+    fun sendNavigationKey(code: Int) =
+        if (projectionWireless) wireless.sendNavigationKey(code) else controller.sendNavigationKey(code)
+
+    androidx.compose.runtime.DisposableEffect(phoneKeys, projectionWireless, controller, wireless) {
+        if (phoneKeys) setProjectionHome { sendNavigationKey(MediaKeyForwarder.KEYCODE_HOME) }
+        onDispose { setProjectionHome(null) }
+    }
     BackHandler(enabled = screen != Screen.HOME) {
+        if (phoneKeys && sendNavigationKey(MediaKeyForwarder.KEYCODE_BACK)) return@BackHandler
         Log.i("CarO-App", "系统返回 $screen 来源=${fusion?.projectionSource ?: projectionProtocolId} → HOME，保持连接")
         if (screen == Screen.SETTINGS) closeSettings() else homeFromFusion("系统返回")
     }

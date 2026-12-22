@@ -129,6 +129,8 @@ internal interface DmsdpLayer {
 
     fun sendShortcutKey(keyCode: String): List<DmsdpOutput> = emptyList()
 
+    fun sendVirtualKeyEvent(actionCode: Int): List<DmsdpOutput> = emptyList()
+
     fun sendMediaControl(
         command: String,
         seekPositionMs: Long? = null,
@@ -254,6 +256,7 @@ internal class ProductionLayers(
             override fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean) =
                 session.sendNetServiceRequest(enable, allowWhenUnplugged)
             override fun sendShortcutKey(keyCode: String) = session.sendShortcutKey(keyCode)
+            override fun sendVirtualKeyEvent(actionCode: Int) = session.sendVirtualKeyEvent(actionCode)
             override fun sendMediaControl(command: String, seekPositionMs: Long?, progressPercentage: Double?) =
                 session.sendMediaControl(command, seekPositionMs, progressPercentage)
             override fun sendMediaPlaybackStateQuery(action: String, allowWhenUnplugged: Boolean) =

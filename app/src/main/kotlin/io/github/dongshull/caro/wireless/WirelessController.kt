@@ -756,6 +756,17 @@ class WirelessController(
         Log.i(TAG, "[${current.id}] 同步车机昼夜模式到 HiCar 无线会话：${if (night) "夜间" else "日间"}${if (force) "（重插同步）" else ""}")
     }
 
+    fun sendNavigationKey(keyCode: Int): Boolean {
+        val current = inputTarget ?: return false
+        if (current.tearingDown) return false
+        current.runner.submit {
+            io.github.dongshull.caro.byd.HiCarMediaChannelHelper.sendNavigationKey(
+                "无线 #${current.id}", keyCode, current.bridge::sendVirtualKeyEvent, current.bridge::sendInput,
+            )
+        }
+        return true
+    }
+
     /** 投屏视图换算好的触摸（主线程）。回控就绪前不发；高频同指 MOVE 经 [TouchInputCoalescer] 合并，发送在协议线程上做。 */
     fun sendInput(input: HiSightInput) {
         val current = inputTarget ?: return

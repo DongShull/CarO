@@ -99,7 +99,7 @@ private data class SpecSection(
     val entries: List<HiCarCapabilityRegistry.Entry>,
 )
 
-private val CORE_CONTROL_TYPES = listOf(506, 501, 502, 2, 503, 504, 505, 509)
+private val CORE_CONTROL_TYPES = listOf(506, 501, 502, 2, 503, 504, 505, 509, 550)
 private val METADATA_TYPES = listOf(514, 515, 516, 517, 530, 531, 555, 556)
 private val SESSION_AUX_TYPES = listOf(508, 511, 518, 519, 521, 522, 528, 529, 532, 533, 535, 537, 542, 545, 546)
 private val INTEGRATED_TYPE_SET = (CORE_CONTROL_TYPES + METADATA_TYPES + SESSION_AUX_TYPES).toSet()
@@ -1214,6 +1214,7 @@ private fun shortDescriptionFor(type: Int): String? = when (type) {
     506 -> "P/D 档同步，行车锁带 P 标应用"
     507 -> "低油量/低电量/胎压车身告警"
     508 -> "车服务通道（已接分发，缺车企后台鉴权）"
+    550 -> "投屏返回和主页优先走虚拟键，关闭后走 UIBC"
     509 -> "物理快捷键并行通道（默认拔出）"
     510 -> "车速/光照/三轴惯导融合定位"
     511 -> "共享上网协商通道（默认拔出，不改路由/热点）"

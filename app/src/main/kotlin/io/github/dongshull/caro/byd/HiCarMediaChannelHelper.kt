@@ -1,5 +1,9 @@
 package io.github.dongshull.caro.byd
 
+import io.github.dongshull.caro.core.hisight.HiSightInput
+import io.github.dongshull.caro.core.session.SessionOutput
+import io.github.dongshull.caro.input.MediaKeys
+import io.github.dongshull.caro.platform.log.Log
 import io.github.dongshull.caro.core.session.SessionEvent
 import io.github.dongshull.caro.platform.media.MediaKeyForwarder
 
@@ -32,6 +36,49 @@ internal object HiCarMediaChannelHelper {
     ) {
         fun describe(): String =
             "515(Name=${title ?: "-"}, Artist=${artist ?: "-"}, Status=${rawStatus ?: "absent"}, playing=$playing)"
+    }
+
+    fun sendNavigationKey(
+        source: String,
+        keyCode: Int,
+        virtual: (Int) -> List<SessionOutput>?,
+        input: (HiSightInput) -> List<SessionOutput>,
+    ): List<SessionOutput> {
+        val action = mapKeyCodeTo550Action(keyCode) ?: return emptyList()
+        val packet = virtual(action)
+        val outputs = packet ?: listOf(HiSightInput.Key.Action.DOWN, HiSightInput.Key.Action.UP).flatMap {
+            MediaKeys.sendNow(source, HiSightInput.Key(it, keyCode, 0), input)
+        }
+        val channel = when {
+            packet != null -> "550 module=1 type=10 payload=0000000$action 已提交"
+            outputs.isNotEmpty() -> "UIBC DOWN/UP 已提交"
+            else -> "UIBC 未立即写出"
+        }
+        val raw = "$source keyCode=$keyCode"
+        val translated = "action=$action ${virtualKeyActionLabel(action)}"
+        Log.i("CarO-Keys", "$raw → $translated → $channel")
+        HiCarCapabilityRegistry.update(
+            550, HiCarCapabilityRegistry.Availability.WAITING, "$raw → $translated → $channel",
+            missingSignal = "手机执行结果待确认", stepRaw = raw, stepTranslated = translated,
+            stepSend = channel, stepAck = "未确认手机执行结果",
+        )
+        return outputs
+    }
+
+    /** 方向盘/系统返回与主页键 → 550 VIRTUAL_KEY_EVENT 官方动作码（0=Back / 1=Home）；无对应返回 null。 */
+    fun mapKeyCodeTo550Action(resolvedKeyCode: Int): Int? = when (resolvedKeyCode) {
+        MediaKeyForwarder.KEYCODE_BACK -> 0
+        MediaKeyForwarder.KEYCODE_HOME -> 1
+        else -> null
+    }
+
+    /** 550 VIRTUAL_KEY_EVENT 动作码中文/英文标签（HiCarConst：0=Back / 1=Home / 2=Recent / 3=QuickSetting）。 */
+    fun virtualKeyActionLabel(actionCode: Int): String = when (actionCode) {
+        0 -> "Back(返回)"
+        1 -> "Home(主页)"
+        2 -> "Recent(多任务)"
+        3 -> "QuickSetting(快捷设置)"
+        else -> "未知($actionCode)"
     }
 
     /** 方向盘键码（原始或归一化后）→ 509 官方 KEYCODE 字符串；无对应返回 null。 */
