@@ -460,6 +460,80 @@ class DmsdpSession(
     }
 
     /**
+     * 508 SERVICE_CHANNEL：车服务通道上报权限信息（车→手）。
+     * 来源：docs/huawei-hicar/02-types-2-509.md（vehicle-service-access-0000001199330039）及华为开发者文档《车服务通道》。
+     */
+    fun sendServiceChannelInfo(
+        permission: String,
+        carBrand: String,
+        carModel: String,
+        version: String,
+    ): List<DmsdpOutput> {
+        require(permission.isNotBlank()) { "serviceInfo.permission 不能为空" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = (
+            """{"serviceInfo":{"permission":${JsonPrimitive(permission)},""" +
+                """"carBrand":${JsonPrimitive(carBrand)},""" +
+                """"carModel":${JsonPrimitive(carModel)},""" +
+                """"version":${JsonPrimitive(version)}}}"""
+            ).toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SERVICE_CHANNEL, payload, out)
+        return out.list
+    }
+
+    /** 508 SERVICE_CHANNEL：车机向手机侧车服务应用发送自定义字符串数据（`{"dataToApp":"..."}`）。 */
+    fun sendServiceChannelDataToApp(dataToApp: String): List<DmsdpOutput> {
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = """{"dataToApp":${JsonPrimitive(dataToApp)}}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SERVICE_CHANNEL, payload, out)
+        return out.list
+    }
+
+    /**
+     * 508 SERVICE_CHANNEL：回复手机侧车服务自定义通道请求（`responseService`）。
+     * 来源：华为开发者文档《车服务通道》（已核实 result="accept" 示例结构）。
+     */
+    fun sendServiceChannelResponse(
+        sessionId: String,
+        result: String,
+        responseInfo: String = "",
+        channelInfo: String = "",
+    ): List<DmsdpOutput> {
+        require(sessionId.isNotBlank()) { "sessionId 不能为空" }
+        require(result.isNotBlank()) { "result 不能为空" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = (
+            """{"responseService":{"responseInfo":${JsonPrimitive(responseInfo)},""" +
+                """"channelInfo":${JsonPrimitive(channelInfo)},""" +
+                """"result":${JsonPrimitive(result)},""" +
+                """"sessionId":${JsonPrimitive(sessionId)}}}"""
+            ).toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_SERVICE_CHANNEL, payload, out)
+        return out.list
+    }
+
+    /**
+     * 511 NET_SERVICE：车机向手机发起或停止共享上网协商（控制通道 module 1，type 511）。
+     * 来源：华为开发者联盟《HUAWEI HiCar SDK API 参考 - 共享上网》（DATA_TYPE_NET_SERVICE=511）。
+     * 载荷：`{"service":"net","subService":"internetShare","command":0,"data":{"enable":1|0}}`。
+     * 注意：CarO 仅走协议协商与日志观测，严禁改动车机系统路由或热点配置。
+     * [allowWhenUnplugged] 仅允许在 [enable] == false 时生效，用于拔出时通知手机停止共享上网。
+     */
+    fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean = false): List<DmsdpOutput> {
+        if (allowWhenUnplugged) require(!enable) { "511 拔出放行仅允许发送 enable=0" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val enableInt = if (enable) 1 else 0
+        val payload = """{"service":"net","subService":"internetShare","command":0,"data":{"enable":$enableInt}}"""
+            .toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_NET_SERVICE, payload, out, allowWhenUnplugged = allowWhenUnplugged)
+        return out.list
+    }
+
+    /**
      * 509 KEYCODE：向 HiCar 手机发送物理快捷键指令（控制通道 module 1，type 509，`{"KEYCODE":"NAVIGATION"|"TEL"|"MEDIA"|"BACK"}`）。
      * 来源：docs/huawei-hicar/02-types-2-509.md（华为官方文档 physical-shortcut-key-0000001153290432）。
      * 仅在 509 插头连通时由 [sendRecord] 放行，与现有 HiSight UIBC 按键通道并行，不替代 UIBC。
@@ -985,6 +1059,107 @@ class DmsdpSession(
                     ),
                 )
             }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_SERVICE_CHANNEL -> {
+                val plugged = config.isDataTypePlugged(TYPE_SERVICE_CHANNEL)
+                val preview = sanitizePreview(record.data)
+                val parsed = describeServiceChannel508(record.data)
+                val disposition = if (plugged) {
+                    "已记录508报文($parsed)，缺车企后台鉴权且官方未明示拒绝码，不伪造回包"
+                } else {
+                    "插头已拔出(阻断508处理，$parsed)"
+                }
+                out.event(DmsdpEvent.ControlDataHandled(TYPE_SERVICE_CHANNEL, "SERVICE_CHANNEL", disposition, preview))
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_NET_SERVICE -> {
+                val plugged = config.isDataTypePlugged(TYPE_NET_SERVICE)
+                val preview = sanitizePreview(record.data)
+                val parsed = parseNetService511(record.data)
+                val reply = if (plugged && parsed.command == 1) NET_SERVICE_STOP_ACK_OK else null
+                if (reply != null) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_NET_SERVICE, reply, out)
+                }
+                val disposition = when {
+                    !plugged -> "插头已拔出(阻断511协商，${parsed.summary})"
+                    reply != null -> "收到手机停止共享上网(${parsed.summary})，已回errorCode=100000（未改车机路由/热点）"
+                    else -> "收到511协商回包(${parsed.summary}，不改车机路由/热点配置)"
+                }
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_NET_SERVICE,
+                        "NET_SERVICE",
+                        disposition,
+                        preview,
+                        reply?.decodeToString(),
+                    ),
+                )
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_OPERATE_SCREEN -> {
+                val plugged = config.isDataTypePlugged(TYPE_OPERATE_SCREEN)
+                val preview = sanitizePreview(record.data)
+                val request = try {
+                    JsonCodec.parseObject(record.data.decodeToString(), "521息屏亮屏")
+                } catch (_: MalformedMessageException) { null }
+                val hasQuery = request != null && "queryScreenState" in request
+                val oper = (request?.get("deviceScreenOper") as? JsonPrimitive)?.intOrNull
+                val response = when {
+                    !plugged -> null
+                    hasQuery -> OPERATE_SCREEN_UNSUPPORTED_RESP
+                    oper != null -> OPERATE_SCREEN_FAIL_RESP
+                    else -> null
+                }
+                if (response != null) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_OPERATE_SCREEN, response, out)
+                }
+                val disposition = when {
+                    !plugged -> "插头已拔出(阻断521回复)"
+                    hasQuery -> "收到521能力查询，车机无系统电源息屏权限，已按官方回 isSupportAbility=-1"
+                    oper != null -> "收到521屏幕控制指令(deviceScreenOper=$oper)，无系统电源权限，已回 response=100004"
+                    else -> "收到521未知结构报文，未编造回复"
+                }
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_OPERATE_SCREEN,
+                        "OPERATE_SCREEN",
+                        disposition,
+                        preview,
+                        response?.decodeToString(),
+                    ),
+                )
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_TAKE_PICTURE -> {
+                val plugged = config.isDataTypePlugged(TYPE_TAKE_PICTURE)
+                val preview = sanitizePreview(record.data)
+                val request = try {
+                    JsonCodec.parseObject(record.data.decodeToString(), "522摄像头拍照")
+                } catch (_: MalformedMessageException) { null }
+                val cmd = (request?.get("command") as? JsonPrimitive)?.intOrNull
+                val cameraPos = ((request?.get("data") as? JsonObject)?.get("camera") as? JsonObject)
+                    ?.get("position")?.let { (it as? JsonPrimitive)?.intOrNull }
+                val response = when {
+                    !plugged -> null
+                    cmd == 0 -> TAKE_PICTURE_CAPABILITY_UNSUPPORTED_RESP
+                    cmd == 1 -> TAKE_PICTURE_CMD_UNSUPPORTED_RESP
+                    else -> null
+                }
+                if (response != null) {
+                    sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_TAKE_PICTURE, response, out)
+                }
+                val disposition = when {
+                    !plugged -> "插头已拔出(阻断522回复)"
+                    cmd == 0 -> "收到522拍照能力查询，全景摄像头功能已按用户要求移除，已回 errorCode=100004"
+                    cmd == 1 -> "收到522拍照指令(position=${cameraPos ?: "-"})，摄像头功能已移除，已回 errorCode=100004"
+                    else -> "收到522未知结构报文，未编造回复"
+                }
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_TAKE_PICTURE,
+                        "TAKE_PICTURE",
+                        disposition,
+                        preview,
+                        response?.decodeToString(),
+                    ),
+                )
+            }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_KEYCODE -> {
                 out.event(
                     DmsdpEvent.ControlDataHandled(
@@ -1277,6 +1452,52 @@ class DmsdpSession(
         }
     }
 
+    private fun describeServiceChannel508(data: ByteArray): String {
+        return try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "508车服务")
+            val reqSvc = root["requestService"] as? JsonObject
+            val dataToCar = (root["dataToCar"] as? JsonPrimitive)?.contentOrNull
+            when {
+                reqSvc != null -> {
+                    val sid = (reqSvc["sessionId"] as? JsonPrimitive)?.contentOrNull ?: "-"
+                    val info = (reqSvc["requestInfo"] as? JsonPrimitive)?.contentOrNull ?: "-"
+                    val svcIp = (reqSvc["serviceIp"] as? JsonPrimitive)?.contentOrNull ?: "-"
+                    val cliIp = (reqSvc["clientIp"] as? JsonPrimitive)?.contentOrNull ?: "-"
+                    "requestService(sessionId=$sid,requestInfo=$info,serviceIp=$svcIp,clientIp=$cliIp)"
+                }
+                dataToCar != null -> "dataToCar=$dataToCar"
+                else -> "keys=${root.keys}"
+            }
+        } catch (_: MalformedMessageException) {
+            "非JSON(${data.size}B)"
+        }
+    }
+
+    private data class ParsedNetService511(
+        val command: Int?,
+        val errorCode: Int?,
+        val enable: Int?,
+        val gateway: String?,
+        val dns: String?,
+        val summary: String,
+    )
+
+    private fun parseNetService511(data: ByteArray): ParsedNetService511 {
+        return try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "511共享上网")
+            val command = (root["command"] as? JsonPrimitive)?.intOrNull
+            val errorCode = (root["errorCode"] as? JsonPrimitive)?.intOrNull
+            val inner = root["data"] as? JsonObject
+            val enable = (inner?.get("enable") as? JsonPrimitive)?.intOrNull
+            val gateway = (inner?.get("gateway") as? JsonPrimitive)?.contentOrNull
+            val dns = (inner?.get("dns") as? JsonPrimitive)?.contentOrNull
+            val summary = "command=${command ?: "-"} errorCode=${errorCode ?: "-"} enable=${enable ?: "-"} gateway=${gateway ?: "-"} dns=${dns ?: "-"}"
+            ParsedNetService511(command, errorCode, enable, gateway, dns, summary)
+        } catch (_: MalformedMessageException) {
+            ParsedNetService511(null, null, null, null, null, "非JSON(${data.size}B)")
+        }
+    }
+
     private fun parseMediaPlaybackState(data: ByteArray): DmsdpEvent.MediaPlaybackStateReceived {
         val raw = sanitizePreview(data)
         return try {
@@ -1489,8 +1710,10 @@ class DmsdpSession(
         const val TYPE_BRAND_ICON_DATA = 502
         const val TYPE_NAV_FOCUS = 503
         private const val TYPE_DRIVING_MODE = 506
+        const val TYPE_SERVICE_CHANNEL = 508
         const val TYPE_KEYCODE = 509
         const val TYPE_SENSOR_DATA = 510
+        const val TYPE_NET_SERVICE = 511
         const val TYPE_META_DATA_ABILITY = 514
         const val META_ABILITY_MEDIA_ONLY_MASK = 1
         const val META_ABILITY_ALL_MASK = 63
@@ -1499,6 +1722,8 @@ class DmsdpSession(
         const val TYPE_CALL_META_DATA = 516
         const val TYPE_USER_ACTIVE_DISCONNECT = 518
         const val TYPE_VOICE_PROMPT = 519
+        const val TYPE_OPERATE_SCREEN = 521
+        const val TYPE_TAKE_PICTURE = 522
         const val TYPE_APPS_LIST = 528
         const val APPS_LIST_REQUEST_ALL = "all"
         const val APPS_LIST_REQUEST_CODE_NO_CACHE = -57
@@ -1539,6 +1764,14 @@ class DmsdpSession(
         private val MESSAGE_DATA_RESP_OK = """{"MessageDataResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val PROJECT_ACTION_RESP_OK = """{"ProjectActionResp":{"RespCode":100000}}""".toByteArray(Charsets.UTF_8)
         private val FOREGROUND_APP_RESP_OK = """{"RespCode":100000}""".toByteArray(Charsets.UTF_8)
+        private val NET_SERVICE_STOP_ACK_OK =
+            """{"service":"net","subService":"internetShare","command":1,"errorCode":100000}""".toByteArray(Charsets.UTF_8)
+        private val OPERATE_SCREEN_UNSUPPORTED_RESP = """{"isSupportAbility":-1}""".toByteArray(Charsets.UTF_8)
+        private val OPERATE_SCREEN_FAIL_RESP = """{"response":100004}""".toByteArray(Charsets.UTF_8)
+        private val TAKE_PICTURE_CAPABILITY_UNSUPPORTED_RESP =
+            """{"service":"photo","subService":"capability","command":0,"errorCode":100004}""".toByteArray(Charsets.UTF_8)
+        private val TAKE_PICTURE_CMD_UNSUPPORTED_RESP =
+            """{"service":"photo","subService":"capability","command":1,"errorCode":100004}""".toByteArray(Charsets.UTF_8)
         private val VEHICLE_CONTROL_UNSUPPORTED_RESP = (
             """{"VehicleControlCapabilityResp":{""" +
                 """"volume":{"support":"false"},""" +
@@ -1554,10 +1787,6 @@ class DmsdpSession(
         )
         private val UNSUPPORTED_OR_DEFERRED_TYPES: Map<Int, Pair<String, String>> = mapOf(
             507 to ("CAR_STATE" to "低油低电，车机未提供数据"),
-            508 to ("SERVICE_CHANNEL" to "明确不支持/不做"),
-            511 to ("NET_SERVICE" to "共享上网，明确不支持/不做"),
-            521 to ("OPERATE_SCREEN" to "息屏亮屏，明确不支持/不做"),
-            522 to ("TAKE_PICTURE" to "摄像头拍照，明确不支持/不做(全景已弃)"),
             523 to ("RESERVED_523" to "官方预留通道523(实车观测virtualModem)，车机未提供"),
             524 to ("RESERVED_524" to "官方预留通道524，无公开定义"),
             525 to ("RESERVED_525" to "官方预留通道525，无公开定义"),

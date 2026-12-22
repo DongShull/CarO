@@ -109,6 +109,24 @@ internal interface DmsdpLayer {
 
     fun sendCallAvailable(available: Boolean): List<DmsdpOutput> = emptyList()
 
+    fun sendServiceChannelInfo(
+        permission: String,
+        carBrand: String,
+        carModel: String,
+        version: String,
+    ): List<DmsdpOutput> = emptyList()
+
+    fun sendServiceChannelDataToApp(dataToApp: String): List<DmsdpOutput> = emptyList()
+
+    fun sendServiceChannelResponse(
+        sessionId: String,
+        result: String,
+        responseInfo: String = "",
+        channelInfo: String = "",
+    ): List<DmsdpOutput> = emptyList()
+
+    fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean = false): List<DmsdpOutput> = emptyList()
+
     fun sendShortcutKey(keyCode: String): List<DmsdpOutput> = emptyList()
 
     fun sendMediaControl(
@@ -220,6 +238,21 @@ internal class ProductionLayers(
             override fun sendNavFocusPolicy(policy: Int) = session.sendNavFocusPolicy(policy)
             override fun sendNavFocus(navFocus: String) = session.sendNavFocus(navFocus)
             override fun sendCallAvailable(available: Boolean) = session.sendCallAvailable(available)
+            override fun sendServiceChannelInfo(
+                permission: String,
+                carBrand: String,
+                carModel: String,
+                version: String,
+            ) = session.sendServiceChannelInfo(permission, carBrand, carModel, version)
+            override fun sendServiceChannelDataToApp(dataToApp: String) = session.sendServiceChannelDataToApp(dataToApp)
+            override fun sendServiceChannelResponse(
+                sessionId: String,
+                result: String,
+                responseInfo: String,
+                channelInfo: String,
+            ) = session.sendServiceChannelResponse(sessionId, result, responseInfo, channelInfo)
+            override fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean) =
+                session.sendNetServiceRequest(enable, allowWhenUnplugged)
             override fun sendShortcutKey(keyCode: String) = session.sendShortcutKey(keyCode)
             override fun sendMediaControl(command: String, seekPositionMs: Long?, progressPercentage: Double?) =
                 session.sendMediaControl(command, seekPositionMs, progressPercentage)

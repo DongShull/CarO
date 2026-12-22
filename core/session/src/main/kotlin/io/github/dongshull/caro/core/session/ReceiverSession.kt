@@ -581,6 +581,44 @@ class ReceiverSession internal constructor(
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendCallAvailable(available) }, out) }
     }
 
+    fun sendServiceChannelInfo(
+        permission: String,
+        carBrand: String,
+        carModel: String,
+        version: String,
+    ): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out ->
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendServiceChannelInfo(permission, carBrand, carModel, version) }, out)
+        }
+    }
+
+    fun sendServiceChannelDataToApp(dataToApp: String): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendServiceChannelDataToApp(dataToApp) }, out) }
+    }
+
+    fun sendServiceChannelResponse(
+        sessionId: String,
+        result: String,
+        responseInfo: String = "",
+        channelInfo: String = "",
+    ): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out ->
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendServiceChannelResponse(sessionId, result, responseInfo, channelInfo) }, out)
+        }
+    }
+
+    fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean = false): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendNetServiceRequest(enable, allowWhenUnplugged) }, out) }
+    }
+
     fun sendShortcutKey(keyCode: String): List<SessionOutput> {
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()

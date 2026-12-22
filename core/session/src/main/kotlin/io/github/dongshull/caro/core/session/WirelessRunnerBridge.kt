@@ -109,6 +109,26 @@ class WirelessRunnerBridge(
 
     fun sendCallAvailable(available: Boolean): List<SessionOutput> = route(session.sendCallAvailable(available))
 
+    fun sendServiceChannelInfo(
+        permission: String,
+        carBrand: String,
+        carModel: String,
+        version: String,
+    ): List<SessionOutput> = route(session.sendServiceChannelInfo(permission, carBrand, carModel, version))
+
+    fun sendServiceChannelDataToApp(dataToApp: String): List<SessionOutput> =
+        route(session.sendServiceChannelDataToApp(dataToApp))
+
+    fun sendServiceChannelResponse(
+        sessionId: String,
+        result: String,
+        responseInfo: String = "",
+        channelInfo: String = "",
+    ): List<SessionOutput> = route(session.sendServiceChannelResponse(sessionId, result, responseInfo, channelInfo))
+
+    fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean = false): List<SessionOutput> =
+        route(session.sendNetServiceRequest(enable, allowWhenUnplugged))
+
     fun sendShortcutKey(keyCode: String): List<SessionOutput> = route(session.sendShortcutKey(keyCode))
 
     fun sendMediaControl(

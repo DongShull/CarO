@@ -702,6 +702,39 @@ class ControlSessionTest {
         assertEquals(2, ev556.loopMode)
         assertEquals(true, ev556.isFavorite)
 
+        // 508 车服务发送接口与接收不伪造回包
+        val req508 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendServiceChannelDataToApp("ping").only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(508, req508.type)
+        assertEquals("""{"dataToApp":"ping"}""", req508.data.decodeToString())
+
+        // 511 共享上网协商请求与手机取消确认
+        val req511 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendNetServiceRequest(enable = true).only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(511, req511.type)
+        assertEquals("""{"service":"net","subService":"internetShare","command":0,"data":{"enable":1}}""", req511.data.decodeToString())
+        val stop511 = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(1, 511, """{"service":"net","subService":"internetShare","command":1,"data":{"enable":0}}""".toByteArray()),
+        )
+        val reply511 = DeviceRecords.parseAll(phone.openControlFrame(stop511.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals("""{"service":"net","subService":"internetShare","command":1,"errorCode":100000}""", reply511.data.decodeToString())
+
+        // 521 息屏亮屏：能力查询回 isSupportAbility=-1，控制指令回 response=100004
+        val q521 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 521, """{"queryScreenState":"state"}""".toByteArray()))
+        val r521q = DeviceRecords.parseAll(phone.openControlFrame(q521.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals("""{"isSupportAbility":-1}""", r521q.data.decodeToString())
+        val c521 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 521, """{"deviceScreenOper":2}""".toByteArray()))
+        val r521c = DeviceRecords.parseAll(phone.openControlFrame(c521.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals("""{"response":100004}""", r521c.data.decodeToString())
+
+        // 522 摄像头拍照：能力查询与拍照指令均按官方回 errorCode=100004
+        val q522 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 522, """{"service":"photo","subService":"capability","command":0}""".toByteArray()))
+        val r522q = DeviceRecords.parseAll(phone.openControlFrame(q522.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
+        assertEquals("""{"service":"photo","subService":"capability","command":0,"errorCode":100004}""", r522q.data.decodeToString())
+
         // 其余观测通知与明确不支持/暂缓类型：均显式分类且不伪造回复
         for (t in listOf(503, 508, 509, 510, 511, 517, 519, 521, 522, 523, 537, 555)) {
             val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, t, "{}".toByteArray()))

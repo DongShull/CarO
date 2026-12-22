@@ -101,7 +101,7 @@ private data class SpecSection(
 
 private val CORE_CONTROL_TYPES = listOf(506, 501, 502, 2, 503, 504, 505, 509)
 private val METADATA_TYPES = listOf(514, 515, 516, 517, 530, 531, 555, 556)
-private val SESSION_AUX_TYPES = listOf(518, 519, 528, 529, 532, 533, 535, 537, 546)
+private val SESSION_AUX_TYPES = listOf(508, 511, 518, 519, 521, 522, 528, 529, 532, 533, 535, 537, 546)
 private val INTEGRATED_TYPE_SET = (CORE_CONTROL_TYPES + METADATA_TYPES + SESSION_AUX_TYPES).toSet()
 private val HANDSHAKE_TYPES = setOf(506, 501, 502)
 
@@ -1166,6 +1166,7 @@ private fun stateChipStyle(state: Availability): Triple<String, Color, Color> = 
     Availability.AVAILABLE -> Triple("可用", Palette.PositiveBackground, Palette.Positive)
     Availability.WAITING -> Triple("待连", Palette.Tint, Palette.Accent)
     Availability.MISSING_VEHICLE_SIGNAL -> Triple("车机未提供", Palette.WarnBackground, Palette.Warn)
+    Availability.MISSING_BACKEND -> Triple("缺后台", Palette.WarnBackground, Palette.Warn)
     Availability.PHONE_NOT_OPENED -> Triple("手机未开放", Palette.WarnBackground, Palette.Warn)
     Availability.UNSUPPORTED_BY_POLICY -> Triple("不适用", Palette.CardElevated, Palette.Muted)
 }
@@ -1211,18 +1212,18 @@ private fun shortDescriptionFor(type: Int): String? = when (type) {
     505 -> "小艺聆听/播报音频焦点联动"
     506 -> "P/D 档同步，行车锁带 P 标应用"
     507 -> "低油量/低电量/胎压车身告警"
-    508 -> "车企定制私有车服务通道"
+    508 -> "车服务通道（已接分发，缺车企后台鉴权）"
     509 -> "物理快捷键并行通道（默认拔出）"
     510 -> "车速/光照/三轴惯导融合定位"
-    511 -> "手机与车机共享蜂窝网络"
+    511 -> "共享上网协商通道（默认拔出，不改路由/热点）"
     514 -> "音频/通话/导航等元数据总开关"
     515 -> "同步歌名/歌手/播放态到仪表"
     516 -> "通话联系人与号码元数据"
     517 -> "下一路口与转向箭头元数据"
     518 -> "手机主动断开时平稳收尾"
     519 -> "小艺提示音由手机或车机播放"
-    521 -> "手机远程控制车机息屏/亮屏"
-    522 -> "调用车机摄像头拍照（已禁用）"
+    521 -> "息屏/亮屏控制（无电源权限，按官方回不支持）"
+    522 -> "车机摄像头拍照（摄像头已移除，按官方回100004）"
     523 -> "官方预留（虚拟调制解调器探测）"
     524, 525, 526, 527 -> "官方预留未公开通道"
     528 -> "融合桌面手机应用列表同步"

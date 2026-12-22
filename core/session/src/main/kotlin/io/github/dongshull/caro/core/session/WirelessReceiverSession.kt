@@ -589,6 +589,40 @@ class WirelessReceiverSession internal constructor(
         return w.sendCallAvailable(available).map { WirelessOutput.Common(it) }
     }
 
+    fun sendServiceChannelInfo(
+        permission: String,
+        carBrand: String,
+        carModel: String,
+        version: String,
+    ): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendServiceChannelInfo(permission, carBrand, carModel, version).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendServiceChannelDataToApp(dataToApp: String): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendServiceChannelDataToApp(dataToApp).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendServiceChannelResponse(
+        sessionId: String,
+        result: String,
+        responseInfo: String = "",
+        channelInfo: String = "",
+    ): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendServiceChannelResponse(sessionId, result, responseInfo, channelInfo).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean = false): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendNetServiceRequest(enable, allowWhenUnplugged).map { WirelessOutput.Common(it) }
+    }
+
     fun sendShortcutKey(keyCode: String): List<WirelessOutput> {
         if (ended) return emptyList()
         val w = wired ?: return emptyList()

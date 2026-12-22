@@ -2084,6 +2084,9 @@ class WirelessController(
                 } else if (desktop?.mode == DesktopMode.FUSION) {
                     Log.i(TAG, "[${current.id}] 融合档未协商成 currentDesktop=2（active=${desktop.activeDesktop}），跳过主动 528 请求")
                 }
+                if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(511)) {
+                    sendNet511Negotiation(current, "连接就绪协商", enable = true)
+                }
             }
             is SessionEvent.BrandIconRequested -> {
                 if (!io.github.dongshull.caro.settings.BrandProfileStore.isSupportedRequestFormat(event.format)) {
@@ -2345,7 +2348,16 @@ class WirelessController(
                 }
                 io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", event.replyPayload)
                 val state = when (event.type) {
-                    500, 507, 510, 523 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+                    500, 507, 510, 521, 522, 523 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
+                    508 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.MISSING_BACKEND
+                    511 -> {
+                        val err = runCatching { org.json.JSONObject(event.rawPreview).optInt("errorCode", -1) }.getOrDefault(-1)
+                        when {
+                            err == 100000 || event.replyPayload != null -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE
+                            err > 0 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.PHONE_NOT_OPENED
+                            else -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING
+                        }
+                    }
                     503, 509, 516, 517, 519, 530, 537, 555 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE
                     else -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.UNSUPPORTED_BY_POLICY
                 }
@@ -2356,10 +2368,10 @@ class WirelessController(
                     stepRaw = "RECV ${event.type} ${event.rawPreview.take(120)}",
                     stepTranslated = "${event.name} · ${event.disposition}",
                     stepSend = if (event.type == 509 || event.type == 555) null else (event.replyPayload?.let { "已回复 $it" } ?: "未发送（${event.disposition}）"),
-                    stepAck = if (event.type == 509 || event.type == 555) {
-                        "RECV ${event.type} ${event.rawPreview}"
-                    } else {
-                        event.replyPayload?.let { "已回包" } ?: "单向/无回包"
+                    stepAck = when {
+                        event.type == 509 || event.type == 555 -> "RECV ${event.type} ${event.rawPreview}"
+                        event.type == 511 -> event.replyPayload?.let { "已回 $it" } ?: "RECV 511 ${event.disposition}"
+                        else -> event.replyPayload?.let { "已回包" } ?: "单向/无回包"
                     },
                 )
             }
@@ -2474,6 +2486,11 @@ class WirelessController(
                             out
                         }
                     }
+                    511 -> if (plugged) {
+                        sendNet511Negotiation(current, "插头重插协商", enable = true)
+                    } else {
+                        sendNet511Stop(current)
+                    }
                     514 -> if (plugged) {
                         sendMeta514Ability(current, "插头重插补发")
                     } else {
@@ -2514,6 +2531,62 @@ class WirelessController(
         }
         current.plugListener = listener
         io.github.dongshull.caro.byd.HiCarCapabilityRegistry.addPlugListener(listener)
+    }
+
+    private fun sendNet511Negotiation(current: Attempt, trigger: String, enable: Boolean) {
+        val plug511 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(511)
+        val enableInt = if (enable) 1 else 0
+        val payloadJson = """{"service":"net","subService":"internetShare","command":0,"data":{"enable":$enableInt}}"""
+        current.runner.submit {
+            val outputs = if (plug511) {
+                runCatching { current.bridge.sendNetServiceRequest(enable = enable) }.getOrElse { emptyList() }
+            } else {
+                emptyList()
+            }
+            val sent = outputs.any { it is SessionAction.Write }
+            Log.i(
+                TAG,
+                "[${current.id}] ${if (sent) "511 TX($trigger)" else "511 BLOCKED($trigger, plug511=$plug511)"} " +
+                    "payload=$payloadJson（仅协议协商与日志观测，不修改车机路由/热点配置）",
+            )
+            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                511,
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+                if (sent) "TX($trigger) $payloadJson" else "未发送($trigger, plug511=$plug511)",
+                stepRaw = "触发=$trigger enable=$enableInt",
+                stepTranslated = "511 共享上网协商（不改车机路由/热点）",
+                stepSend = if (sent) "等待写入 $payloadJson" else "已阻断（$trigger, plug=$plug511）",
+                stepAck = if (sent) "等待手机 511 授权回包(errorCode/gateway/dns)..." else "未发送",
+            )
+            outputs.map { output ->
+                if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
+                    post {
+                        if (attempt === current && !current.finished && !current.tearingDown) {
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(511)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sendNet511Stop(current: Attempt) {
+        val payloadJson = """{"service":"net","subService":"internetShare","command":0,"data":{"enable":0}}"""
+        current.runner.submit {
+            val outputs = runCatching {
+                current.bridge.sendNetServiceRequest(enable = false, allowWhenUnplugged = true)
+            }.getOrElse { emptyList() }
+            val sent = outputs.any { it is SessionAction.Write }
+            Log.i(TAG, "[${current.id}] [插拔开关] 511 拔出，发送 $payloadJson 通知停止共享上网 -> sent=$sent（未改车机路由/热点）")
+            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                511,
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+                "511 已拔出：发送 enable=0 停止共享上网 (sent=$sent)",
+                stepSend = if (sent) "已发 enable=0 停止，后续已阻断" else "已阻断（插头已拔出）",
+                stepAck = "已请求停止 511 共享上网",
+            )
+            outputs
+        }
     }
 
     private fun sendMeta514Close(current: Attempt) {
