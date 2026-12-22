@@ -589,6 +589,31 @@ class WirelessReceiverSession internal constructor(
         return w.sendCallAvailable(available).map { WirelessOutput.Common(it) }
     }
 
+    fun sendShortcutKey(keyCode: String): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendShortcutKey(keyCode).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendMediaControl(
+        command: String,
+        seekPositionMs: Long? = null,
+        progressPercentage: Double? = null,
+    ): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendMediaControl(command, seekPositionMs, progressPercentage).map { WirelessOutput.Common(it) }
+    }
+
+    fun sendMediaPlaybackStateQuery(
+        action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.MEDIA_PLAYBACK_STATE_ACTION_REGISTER,
+        allowWhenUnplugged: Boolean = false,
+    ): List<WirelessOutput> {
+        if (ended) return emptyList()
+        val w = wired ?: return emptyList()
+        return w.sendMediaPlaybackStateQuery(action, allowWhenUnplugged).map { WirelessOutput.Common(it) }
+    }
+
     fun sendSensorData(
         timestampMs: Long,
         speedKmh: Int? = null,

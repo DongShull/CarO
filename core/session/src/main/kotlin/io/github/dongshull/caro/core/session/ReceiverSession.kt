@@ -581,6 +581,35 @@ class ReceiverSession internal constructor(
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendCallAvailable(available) }, out) }
     }
 
+    fun sendShortcutKey(keyCode: String): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendShortcutKey(keyCode) }, out) }
+    }
+
+    fun sendMediaControl(
+        command: String,
+        seekPositionMs: Long? = null,
+        progressPercentage: Double? = null,
+    ): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out ->
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendMediaControl(command, seekPositionMs, progressPercentage) }, out)
+        }
+    }
+
+    fun sendMediaPlaybackStateQuery(
+        action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.MEDIA_PLAYBACK_STATE_ACTION_REGISTER,
+        allowWhenUnplugged: Boolean = false,
+    ): List<SessionOutput> {
+        if (ended) return emptyList()
+        val layer = dmsdp ?: return emptyList()
+        return session { out ->
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendMediaPlaybackStateQuery(action, allowWhenUnplugged) }, out)
+        }
+    }
+
     fun sendSensorData(
         timestampMs: Long,
         speedKmh: Int? = null,
@@ -872,6 +901,20 @@ class ReceiverSession internal constructor(
                     out.add(SessionEvent.ControlDataHandled(o.type, o.name, o.disposition, o.rawPreview, o.replyPayload))
                 is DmsdpEvent.MediaMetadataUpdated ->
                     out.add(SessionEvent.MediaMetadataUpdated(o.title, o.artist, o.playing, o.rawStatus, o.rawPreview))
+                is DmsdpEvent.MediaPlaybackStateReceived ->
+                    out.add(
+                        SessionEvent.MediaPlaybackStateReceived(
+                            o.isCanPlayPrevious,
+                            o.isCanPlayNext,
+                            o.isCanPlay,
+                            o.isCanLoopMode,
+                            o.isCanFavor,
+                            o.isCanSeek,
+                            o.loopMode,
+                            o.isFavorite,
+                            o.rawPreview,
+                        ),
+                    )
                 is DmsdpEvent.PeerDeviceInfo -> {
                     config.desktop?.inspectDevice(o.device, config.traceHiCar)
                     diag(SessionLayer.DMSDP, o.toString(), out)

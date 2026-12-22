@@ -460,6 +460,75 @@ class DmsdpSession(
     }
 
     /**
+     * 509 KEYCODE：向 HiCar 手机发送物理快捷键指令（控制通道 module 1，type 509，`{"KEYCODE":"NAVIGATION"|"TEL"|"MEDIA"|"BACK"}`）。
+     * 来源：docs/huawei-hicar/02-types-2-509.md（华为官方文档 physical-shortcut-key-0000001153290432）。
+     * 仅在 509 插头连通时由 [sendRecord] 放行，与现有 HiSight UIBC 按键通道并行，不替代 UIBC。
+     */
+    fun sendShortcutKey(keyCode: String): List<DmsdpOutput> {
+        require(keyCode in VALID_SHORTCUT_KEYCODES) { "非法 509 快捷键: $keyCode" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = """{"KEYCODE":"$keyCode"}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_KEYCODE, payload, out)
+        return out.list
+    }
+
+    /**
+     * 555 MEDIA_CONTROL：向 HiCar 手机发送媒体控制指令（控制通道 module 1，type 555，HarmonyOS 4.0+ / HiCar 14.2.0.380+）。
+     * 来源：华为开发者联盟《HUAWEI HiCar SDK API 参考 - 媒体控制指令》（DATA_TYPE_MEDIA_CONTROL=555）。
+     * command 枚举：play / pause / playNext / playPrevious / setLoopMode / seekTo / toggleFavorite；
+     * seekTo 支持 parameter.mediaSeekToPosition(ms) 或 parameter.progressPercentage(0.0..100.0)。
+     */
+    fun sendMediaControl(
+        command: String,
+        seekPositionMs: Long? = null,
+        progressPercentage: Double? = null,
+    ): List<DmsdpOutput> {
+        require(command in VALID_MEDIA_CONTROL_COMMANDS) { "非法 555 媒体控制命令: $command" }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val paramJson = when {
+            command == "seekTo" && seekPositionMs != null -> """{"mediaSeekToPosition":$seekPositionMs}"""
+            command == "seekTo" && progressPercentage != null -> """{"progressPercentage":$progressPercentage}"""
+            else -> "{}"
+        }
+        val payload = """{"command":"$command","parameter":$paramJson}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MEDIA_CONTROL, payload, out)
+        return out.list
+    }
+
+    /**
+     * 556 MEDIA_PLAYBACK_STATE：向 HiCar 手机注册/查询或取消监听媒体播放状态及支持的播控指令（控制通道 module 1，type 556）。
+     * 来源：华为开发者联盟《HUAWEI HiCar SDK API 参考 - 获取媒体播放状态及支持的播控指令》（DATA_TYPE_MEDIA_PLAYBACK_STATE=556）。
+     * 载荷：`{"MediaDataReq":{"action":"registerMediaControlCommandChange"|"unregisterMediaControlCommandChange"}}`。
+     * [allowWhenUnplugged] 仅允许用于拔出时发送 unregisterMediaControlCommandChange。
+     */
+    fun sendMediaPlaybackStateQuery(
+        action: String = MEDIA_PLAYBACK_STATE_ACTION_REGISTER,
+        allowWhenUnplugged: Boolean = false,
+    ): List<DmsdpOutput> {
+        require(action == MEDIA_PLAYBACK_STATE_ACTION_REGISTER || action == MEDIA_PLAYBACK_STATE_ACTION_UNREGISTER) {
+            "非法 556 动作: $action"
+        }
+        if (allowWhenUnplugged) {
+            require(action == MEDIA_PLAYBACK_STATE_ACTION_UNREGISTER) {
+                "556 拔出放行仅允许发送 $MEDIA_PLAYBACK_STATE_ACTION_UNREGISTER"
+            }
+        }
+        if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
+        val payload = """{"MediaDataReq":{"action":"$action"}}""".toByteArray(Charsets.UTF_8)
+        val out = Outputs()
+        sendRecord(
+            PhoneStateMessages.MODULE_CONTROL,
+            TYPE_MEDIA_PLAYBACK_STATE,
+            payload,
+            out,
+            allowWhenUnplugged = allowWhenUnplugged,
+        )
+        return out.list
+    }
+
+    /**
      * 510 SENSOR_DATA：按华为官方契约上报车机真实传感器数据（command=1）。
      * 仅填入车机真实可读字段，严禁编造假数据；全部字段为空时返回空列表。
      */
@@ -916,6 +985,29 @@ class DmsdpSession(
                     ),
                 )
             }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_KEYCODE -> {
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_KEYCODE,
+                        "KEYCODE",
+                        "收到手机509回包",
+                        sanitizePreview(record.data),
+                    ),
+                )
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MEDIA_CONTROL -> {
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_MEDIA_CONTROL,
+                        "MEDIA_CONTROL",
+                        "收到手机555回包",
+                        sanitizePreview(record.data),
+                    ),
+                )
+            }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MEDIA_PLAYBACK_STATE -> {
+                out.event(parseMediaPlaybackState(record.data))
+            }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type in OBSERVED_NOTIFY_TYPES -> {
                 val label = OBSERVED_NOTIFY_TYPES.getValue(record.type)
                 out.event(DmsdpEvent.ControlDataHandled(record.type, label, "已接收通知", record.data.decodeToString()))
@@ -1185,6 +1277,40 @@ class DmsdpSession(
         }
     }
 
+    private fun parseMediaPlaybackState(data: ByteArray): DmsdpEvent.MediaPlaybackStateReceived {
+        val raw = sanitizePreview(data)
+        return try {
+            val root = JsonCodec.parseObject(String(data, Charsets.UTF_8), "556媒体播放状态")
+            val valid = (root["validCommands"] as? JsonObject) ?: (root["ValidCommands"] as? JsonObject)
+            val state = (root["playbackState"] as? JsonObject) ?: (root["PlaybackState"] as? JsonObject)
+            fun boolField(obj: JsonObject?, key: String): Boolean? =
+                (obj?.get(key) as? JsonPrimitive)?.booleanOrNull
+            DmsdpEvent.MediaPlaybackStateReceived(
+                isCanPlayPrevious = boolField(valid, "isCanPlayPrevious"),
+                isCanPlayNext = boolField(valid, "isCanPlayNext"),
+                isCanPlay = boolField(valid, "isCanPlay"),
+                isCanLoopMode = boolField(valid, "isCanLoopMode"),
+                isCanFavor = boolField(valid, "isCanFavor"),
+                isCanSeek = boolField(valid, "isCanSeek"),
+                loopMode = (state?.get("loopMode") as? JsonPrimitive)?.intOrNull,
+                isFavorite = boolField(state, "isFavorite"),
+                rawPreview = raw,
+            )
+        } catch (_: MalformedMessageException) {
+            DmsdpEvent.MediaPlaybackStateReceived(
+                isCanPlayPrevious = null,
+                isCanPlayNext = null,
+                isCanPlay = null,
+                isCanLoopMode = null,
+                isCanFavor = null,
+                isCanSeek = null,
+                loopMode = null,
+                isFavorite = null,
+                rawPreview = raw,
+            )
+        }
+    }
+
     private fun parseCodecAbility(data: ByteArray): DmsdpEvent.CodecAbilityReceived {
         val raw = sanitizePreview(data)
         val isSupport = try {
@@ -1363,6 +1489,7 @@ class DmsdpSession(
         const val TYPE_BRAND_ICON_DATA = 502
         const val TYPE_NAV_FOCUS = 503
         private const val TYPE_DRIVING_MODE = 506
+        const val TYPE_KEYCODE = 509
         const val TYPE_SENSOR_DATA = 510
         const val TYPE_META_DATA_ABILITY = 514
         const val META_ABILITY_MEDIA_ONLY_MASK = 1
@@ -1383,6 +1510,14 @@ class DmsdpSession(
         const val TYPE_SCREEN_CAST_AUTHORIZED = 532
         const val TYPE_FOREGROUND_APP = 533
         const val TYPE_CODEC_ABILITY = 535
+        const val TYPE_MEDIA_CONTROL = 555
+        const val TYPE_MEDIA_PLAYBACK_STATE = 556
+        const val MEDIA_PLAYBACK_STATE_ACTION_REGISTER = "registerMediaControlCommandChange"
+        const val MEDIA_PLAYBACK_STATE_ACTION_UNREGISTER = "unregisterMediaControlCommandChange"
+        val VALID_SHORTCUT_KEYCODES = setOf("NAVIGATION", "TEL", "MEDIA", "BACK")
+        val VALID_MEDIA_CONTROL_COMMANDS = setOf(
+            "play", "pause", "playNext", "playPrevious", "setLoopMode", "seekTo", "toggleFavorite",
+        )
         private const val HEX_CHARS = "0123456789abcdef"
         private val PNG_SIGNATURE = byteArrayOf(
             0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
@@ -1420,7 +1555,6 @@ class DmsdpSession(
         private val UNSUPPORTED_OR_DEFERRED_TYPES: Map<Int, Pair<String, String>> = mapOf(
             507 to ("CAR_STATE" to "低油低电，车机未提供数据"),
             508 to ("SERVICE_CHANNEL" to "明确不支持/不做"),
-            509 to ("KEYCODE" to "走UIBC通用按键，不走509"),
             511 to ("NET_SERVICE" to "共享上网，明确不支持/不做"),
             521 to ("OPERATE_SCREEN" to "息屏亮屏，明确不支持/不做"),
             522 to ("TAKE_PICTURE" to "摄像头拍照，明确不支持/不做(全景已弃)"),
@@ -1429,8 +1563,6 @@ class DmsdpSession(
             525 to ("RESERVED_525" to "官方预留通道525，无公开定义"),
             526 to ("RESERVED_526" to "官方预留通道526，无公开定义"),
             527 to ("RESERVED_527" to "官方预留通道527，无公开定义"),
-            555 to ("MEDIA_CONTROL" to "暂缓，沿用UIBC切歌"),
-            556 to ("MEDIA_PLAYBACK_STATE" to "暂缓，以515音频元数据为准"),
         )
 
         /** 1～5 位 ASCII 数字、值在 1～65535 之间的端口。 */

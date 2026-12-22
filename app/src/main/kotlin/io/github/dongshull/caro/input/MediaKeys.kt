@@ -35,6 +35,8 @@ object MediaKeys {
     class Target(
         val label: String,
         val wakeVoice: (() -> Unit)? = null,
+        /** 并行通道钩子（仅 HiCar 509/555 在各自规范页插头插通时使用；默认拔出时无副作用，绝不动 UIBC）。 */
+        val onHiCarParallelKey: ((rawKeyCode: Int, resolvedKeyCode: Int) -> Unit)? = null,
         val send: (HiSightInput.Key) -> Unit,
     ) {
         internal var keysReady = false
@@ -366,7 +368,7 @@ object MediaKeys {
             TAG,
             "收到系统广播 ${MediaKeyForwarder.label(rawKeyCode)}（$sourceLabel）：${result.note}",
         )
-        deliver(result)
+        deliver(result, rawKeyCode)
         return result.handled
     }
 
@@ -435,7 +437,7 @@ object MediaKeys {
                     "-> handled=${result.handled} sent=${result.keys.size} triggerVoice=${result.deferredVoiceTrigger} 结论=${result.note}",
             )
         }
-        deliver(result)
+        deliver(result, event.keyCode)
         if (result.deferredVoiceTrigger) {
             cancelPendingVoice()
             triggerPhoneVoiceNow(event.keyCode, event.eventTime, source)
@@ -494,7 +496,7 @@ object MediaKeys {
         }
     }
 
-    private fun deliver(result: MediaKeyForwarder.Result) {
+    private fun deliver(result: MediaKeyForwarder.Result, rawKeyCode: Int = 0) {
         if (result.keys.isEmpty()) return
         val current = target ?: return
         val dedicatedWake = current.wakeVoice
@@ -537,6 +539,9 @@ object MediaKeys {
                     "${MediaKeyForwarder.label(key.keyCode)}）",
             )
             current.send(key)
+            if (key.action == HiSightInput.Key.Action.DOWN) {
+                current.onHiCarParallelKey?.invoke(rawKeyCode.takeIf { it > 0 } ?: key.keyCode, key.keyCode)
+            }
         }
     }
 

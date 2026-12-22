@@ -176,12 +176,14 @@ internal object HiCarCapabilityRegistry {
             codeName = "KEYCODE",
             title = "物理快捷键（509 通道）",
             direction = "车→手",
-            whatIsIt = "通过 DMSDP 509 通道发送车机物理快捷键。",
-            valueMeaning = "键码 JSON 报文。",
-            translationRule = "CarO 已通过 HiSight UIBC 通用按键包 + 自定义方向盘学习打通切歌/返回/挂断，不走 509 通道。",
-            state = Availability.UNSUPPORTED_BY_POLICY,
-            missingSignal = "已由 UIBC 按键通道替代",
-            impact = "方向盘切歌/播放/返回/语音均正常工作，不受影响",
+            whatIsIt = "通过 DMSDP 509 通道向手机发送车机物理快捷键，直接打开上次使用的地图/联系人/音乐应用或触发返回（与现有 UIBC 并行，默认拔出）。",
+            valueMeaning = "官方字段（physical-shortcut-key-0000001153290432）：{\"KEYCODE\":\"NAVIGATION\"|\"TEL\"|\"MEDIA\"|\"BACK\"}（必选 string）。",
+            translationRule = "方向盘键→509 一对一映射表（仅 509 插通时与 UIBC 并行发送，默认拔出不改变现有行为）：返回(4)→\"BACK\"；接听(5/比亚迪313/耳机79)→\"TEL\"；播放暂停(85/比亚迪353/331/126/127)→\"MEDIA\"；导航键→\"NAVIGATION\"（比亚迪方向盘暂无独立物理导航键，接口已留）。",
+            state = Availability.WAITING,
+            missingSignal = "默认拔出（不改现有 UIBC 行为）；插通后按键触发发送（缺比亚迪方向盘独立物理导航键）",
+            impact = "默认拔出不影响现有 UIBC 方向盘键；插通后按键同步发 509 打开对应应用或返回",
+            plugged = false,
+            stepSend = "默认拔出（插通后与 UIBC 并行发 509）",
         ),
         Entry(
             type = 510,
@@ -476,24 +478,28 @@ internal object HiCarCapabilityRegistry {
             codeName = "MEDIA_CONTROL",
             title = "媒体控制（555 通道）",
             direction = "车→手",
-            whatIsIt = "HarmonyOS 4.0+ 扩展的媒体控制指令接口。",
-            valueMeaning = "官方公开页未给出完整 JSON 字段样例，严禁编造。",
-            translationRule = "CarO 切歌与播放暂停已由 UIBC 方向盘键完整打通，不编造 555 字段。",
-            state = Availability.UNSUPPORTED_BY_POLICY,
-            missingSignal = "官方未公开 555 字段定义（且 UIBC 切歌已通）",
-            impact = "方向盘切歌/播放暂停不受影响",
+            whatIsIt = "HarmonyOS 4.0+ / HiCar 14.2.0.380+ 扩展的媒体控制指令接口，与现有 UIBC 切歌通道并行（默认拔出）。",
+            valueMeaning = "官方字段（HUAWEI HiCar SDK API 参考 555）：{\"command\":\"play\"|\"pause\"|\"playNext\"|\"playPrevious\"|\"setLoopMode\"|\"seekTo\"|\"toggleFavorite\",\"parameter\":{}}；seekTo 可带 mediaSeekToPosition(ms) 或 progressPercentage(0.0..100.0)。",
+            translationRule = "方向盘媒体键→555 并行映射（仅 555 插通时发送，现有 UIBC 切歌路径完全不动）：87→playNext、88→playPrevious、126→play、127→pause、85→按 515 当前播放态切 pause/play；发送与手机回包全量记日志。",
+            state = Availability.WAITING,
+            missingSignal = "默认拔出（不改现有 UIBC 切歌）；插通且连接 HarmonyOS 4.0+ / HiCar ≥14.2.0.380 手机后按键触发",
+            impact = "默认拔出不影响 UIBC 切歌；插通后提供 555 并行媒体控制通道",
+            plugged = false,
+            stepSend = "默认拔出（插通后与 UIBC 并行发 555）",
         ),
         Entry(
             type = 556,
             codeName = "MEDIA_PLAYBACK_STATE",
-            title = "媒体播放状态主动查询（556）",
+            title = "媒体播放状态与播控能力查询（556）",
             direction = "车→手+回",
-            whatIsIt = "HarmonyOS 4.0+ 扩展的媒体播放态主动查询接口。",
-            valueMeaning = "官方公开页未给出完整 JSON 字段样例，严禁编造。",
-            translationRule = "播放状态由 515 音频元数据实时推送获取，不编造 556 查询报文。",
-            state = Availability.UNSUPPORTED_BY_POLICY,
-            missingSignal = "官方未公开 556 字段定义（以 515 实时推送为准）",
-            impact = "不影响 515 曲目与播放态同步",
+            whatIsIt = "HarmonyOS 4.0+ / HiCar 14.2.0.380+ 媒体播放态与可用播控指令注册/查询接口，响应仅对照 515 记录，绝不覆盖 515 仪表链路（默认拔出）。",
+            valueMeaning = "请求：{\"MediaDataReq\":{\"action\":\"registerMediaControlCommandChange\"|\"unregisterMediaControlCommandChange\"}}；响应：{\"validCommands\":{\"isCanPlayPrevious\",\"isCanPlayNext\",\"isCanPlay\",\"isCanLoopMode\",\"isCanFavor\",\"isCanSeek\"},\"playbackState\":{\"loopMode\":0..4,\"isFavorite\":bool}}。",
+            translationRule = "默认拔出；556 插通时在 101 后、切歌（515 换曲/555 切歌）及重插时发送注册/查询，拔出时发 unregister 释放；收到 556 响应全量解析并与最近 515 元数据对照记日志，不覆盖 515 仪表歌名。",
+            state = Availability.WAITING,
+            missingSignal = "默认拔出；插通且连接 HarmonyOS 4.0+ / HiCar ≥14.2.0.380 手机后查询并接收回包",
+            impact = "默认拔出不发查询；插通后可观测手机支持的播控能力/循环/收藏状态并与 515 对照，不影响仪表歌名",
+            plugged = false,
+            stepSend = "默认拔出（插通后在连接与切歌时查询 556）",
         ),
     )
 
@@ -502,7 +508,7 @@ internal object HiCarCapabilityRegistry {
         defaultEntries.forEach { put(it.type, it) }
     }
     private val pluggedMap = ConcurrentHashMap<Int, Boolean>().apply {
-        defaultEntries.forEach { put(it.type, true) }
+        defaultEntries.forEach { put(it.type, it.plugged) }
     }
     private val plugListeners = CopyOnWriteArrayList<(Int, Boolean) -> Unit>()
     @Volatile
@@ -518,13 +524,23 @@ internal object HiCarCapabilityRegistry {
         val unpluggedTypes = ArrayList<Int>()
         synchronized(lock) {
             for ((type, entry) in map) {
-                val plugged = sp.getBoolean("plug_$type", true)
+                val plugged = sp.getBoolean("plug_$type", entry.plugged)
                 pluggedMap[type] = plugged
                 if (!plugged) {
                     unpluggedTypes += type
                     map[type] = entry.copy(
                         plugged = false,
-                        stepSend = "已阻断（插头已拔出，未传给手机）",
+                        stepSend = if (!entry.plugged && !sp.contains("plug_$type")) {
+                            entry.stepSend
+                        } else {
+                            "已阻断（插头已拔出，未传给手机）"
+                        },
+                        updatedAt = now,
+                    )
+                } else if (!entry.plugged) {
+                    map[type] = entry.copy(
+                        plugged = true,
+                        stepSend = "已插通，等待下次触发发送",
                         updatedAt = now,
                     )
                 }
@@ -657,7 +673,7 @@ internal object HiCarCapabilityRegistry {
             if (!entry.plugged || !entry.stepSend.startsWith("等待写入")) return
             map[type] = entry.copy(
                 stepSend = entry.stepSend.replaceFirst("等待写入", "已写入本地传输层"),
-                state = if (type == 514 || type == 528 || type == 529) entry.state else Availability.AVAILABLE,
+                state = if (type == 514 || type == 528 || type == 529 || type == 556) entry.state else Availability.AVAILABLE,
             )
             _entries.value = map.values.toList()
         }
@@ -736,7 +752,7 @@ internal object HiCarCapabilityRegistry {
             plugListeners.clear()
             defaultEntries.forEach {
                 map[it.type] = it
-                pluggedMap[it.type] = true
+                pluggedMap[it.type] = it.plugged
             }
             _entries.value = map.values.toList()
         }

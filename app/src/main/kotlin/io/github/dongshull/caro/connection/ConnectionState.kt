@@ -307,7 +307,8 @@ object ConnectionReducer {
             is SessionEvent.FusionSocketDiagnostic, is SessionEvent.FusionSocketDataReceived,
             SessionEvent.PeerDeviceInfoExchanged,
             is SessionEvent.MessageMetaDataReceived, is SessionEvent.ForegroundAppUpdated, is SessionEvent.CodecAbilityReceived,
-            is SessionEvent.ControlDataHandled, is SessionEvent.MediaMetadataUpdated, is SessionEvent.DeviceData -> state
+            is SessionEvent.ControlDataHandled, is SessionEvent.MediaMetadataUpdated, is SessionEvent.MediaPlaybackStateReceived,
+            is SessionEvent.DeviceData -> state
             is SessionEvent.Ended -> stopping(state)
         }
     }

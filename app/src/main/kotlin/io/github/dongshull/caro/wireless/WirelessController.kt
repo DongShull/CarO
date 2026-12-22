@@ -1676,6 +1676,9 @@ class WirelessController(
             wakeVoice = {
                 if (!tearingDown) runner.submit { MediaKeys.sendVoiceWakeupNow("无线 #$id") { bridge.sendVoiceWakeup(true) } }
             },
+            onHiCarParallelKey = { rawKey, resolvedKey ->
+                if (!tearingDown) handleParallelWheelKey(this, rawKey, resolvedKey)
+            },
         )
         val mediaKeysDeclared = config.mediaKeyInput
 
@@ -1781,6 +1784,10 @@ class WirelessController(
         var peer101AtMillis: Long = 0L
         @Volatile
         var meta514SentAtMillis: Long = 0L
+        @Volatile
+        var last515Snapshot = io.github.dongshull.caro.byd.HiCarMediaChannelHelper.Last515Snapshot()
+        @Volatile
+        var last556QueryAtMillis: Long = 0L
         val listRequests = FusionListRequests(
             schedule = { task, ms -> handler.postDelayed(task, ms) },
             cancel = { handler.removeCallbacks(it) },
@@ -2339,7 +2346,7 @@ class WirelessController(
                 io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", event.replyPayload)
                 val state = when (event.type) {
                     500, 507, 510, 523 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.MISSING_VEHICLE_SIGNAL
-                    503, 516, 517, 519, 530, 537 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE
+                    503, 509, 516, 517, 519, 530, 537, 555 -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE
                     else -> io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.UNSUPPORTED_BY_POLICY
                 }
                 io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
@@ -2348,8 +2355,12 @@ class WirelessController(
                     "RECV ${event.type}: ${event.rawPreview.take(80)} (${event.disposition})",
                     stepRaw = "RECV ${event.type} ${event.rawPreview.take(120)}",
                     stepTranslated = "${event.name} · ${event.disposition}",
-                    stepSend = event.replyPayload?.let { "已回复 $it" } ?: "未发送（${event.disposition}）",
-                    stepAck = event.replyPayload?.let { "已回包" } ?: "单向/无回包",
+                    stepSend = if (event.type == 509 || event.type == 555) null else (event.replyPayload?.let { "已回复 $it" } ?: "未发送（${event.disposition}）"),
+                    stepAck = if (event.type == 509 || event.type == 555) {
+                        "RECV ${event.type} ${event.rawPreview}"
+                    } else {
+                        event.replyPayload?.let { "已回包" } ?: "单向/无回包"
+                    },
                 )
             }
             is SessionEvent.DeviceData -> {
@@ -2376,6 +2387,16 @@ class WirelessController(
                 }
             }
             is SessionEvent.MediaMetadataUpdated -> {
+                val prev515 = current.last515Snapshot
+                val next515 = io.github.dongshull.caro.byd.HiCarMediaChannelHelper.Last515Snapshot(
+                    title = event.title ?: prev515.title,
+                    artist = event.artist ?: prev515.artist,
+                    rawStatus = event.rawStatus ?: prev515.rawStatus,
+                    playing = event.playing,
+                )
+                current.last515Snapshot = next515
+                val trackChanged = (event.title != null && event.title != prev515.title) ||
+                    (event.artist != null && event.artist != prev515.artist)
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(515)
                 Log.i(TAG, "[${current.id}] RECV module=1 type=515 payload=${event.rawPreview} -> 翻译(歌名=${event.title}, 歌手=${event.artist}, 原始Status=${event.rawStatus} -> playing=${event.playing}) -> ${if (plugged) "REPLY {\"MediaDataResp\":{\"RespCode\":100000}} + 推仪表" else "BLOCKED(插头断开，不回100000不推仪表)"}")
                 io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
@@ -2389,6 +2410,36 @@ class WirelessController(
                     stepAck = if (plugged) "已回 100000" else "未应答（插头断开）",
                 )
                 if (plugged) caroApp?.bydClusterSong?.onMetadata(event.title, event.artist, event.playing)
+                if (trackChanged && io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(556)) {
+                    sendMedia556Query(current, "515切歌查询")
+                }
+            }
+            is SessionEvent.MediaPlaybackStateReceived -> {
+                val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(556)
+                val summary = io.github.dongshull.caro.byd.HiCarMediaChannelHelper.format556Summary(event)
+                val compare515 = current.last515Snapshot.describe()
+                if (!plugged) {
+                    Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=556 payload=${event.rawPreview} -> 已拦截，未更新 556 状态")
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                        556,
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+                        "RECV 556（插头已拔出阻断）",
+                        stepRaw = "RECV 556 ${event.rawPreview}",
+                        stepTranslated = "插头已拔出，未解析",
+                        stepAck = "已拦截",
+                    )
+                } else {
+                    Log.i(TAG, "[${current.id}] 556 RX payload=${event.rawPreview} -> $summary | 对照 $compare515（不覆盖 515 仪表链路）")
+                    io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                        556,
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                        "RECV 556 $summary | 对照 $compare515",
+                        missingSignal = "无缺失（手机已响应 556 播控能力与播放态）",
+                        stepRaw = "RECV 556 ${event.rawPreview}",
+                        stepTranslated = "$summary | 对照 $compare515",
+                        stepAck = "RECV 556 $summary",
+                    )
+                }
             }
             SessionEvent.ProjectionPaused -> {
                 val entry = current.config.desktop?.entryMode ?: DesktopMode.CLASSIC
@@ -2435,6 +2486,11 @@ class WirelessController(
                     515 -> if (!plugged) {
                         Log.i(TAG, "[${current.id}] [插拔开关] 515 已拔出，清空比亚迪仪表盘残留歌名")
                         caroApp?.bydClusterSongIfCreated?.clear()
+                    }
+                    556 -> if (plugged) {
+                        sendMedia556Query(current, "插头重插查询", force = true)
+                    } else {
+                        sendMedia556Unregister(current)
                     }
                     535 -> if (!plugged && current.codec535BlockingReported) {
                         current.codec535BlockingReported = false
@@ -2526,10 +2582,147 @@ class WirelessController(
         val task514 = Runnable {
             if (attempt !== current || current.finished || current.tearingDown) return@Runnable
             if (!current.meta514Acked) sendMeta514Ability(current, "首发/101完成后+500ms")
+            if (io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(556)) {
+                sendMedia556Query(current, "连接后101+500ms查询", force = true)
+            }
         }
         current.meta514DelayTask = task514
         handler.postDelayed(task514, FusionProbeLogger.FUSION_514_DELAY_AFTER_101_MS)
         Log.i(TAG, "[${current.id}] 101 完成，已排程 514 +500ms 首发（mode=${current.config.desktop?.mode ?: DesktopMode.CLASSIC}）")
+    }
+
+    /** 方向盘物理键并行分发给 509（快捷键）与 555（媒体控制）：仅各自规范页插头插通时发送，绝不动现有 UIBC 路径。 */
+    private fun handleParallelWheelKey(current: Attempt, rawKeyCode: Int, resolvedKeyCode: Int) {
+        if (current.tearingDown || current.finished) return
+        val key509 = io.github.dongshull.caro.byd.HiCarMediaChannelHelper.mapWheelKeyTo509(rawKeyCode, resolvedKeyCode)
+        if (key509 != null && io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(509)) {
+            sendShortcut509Key(current, rawKeyCode, resolvedKeyCode, key509)
+        }
+        val cmd555 = io.github.dongshull.caro.byd.HiCarMediaChannelHelper.mapWheelKeyTo555Command(
+            resolvedKeyCode,
+            current.last515Snapshot.playing,
+        )
+        if (cmd555 != null && io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(555)) {
+            sendMedia555Command(current, rawKeyCode, resolvedKeyCode, cmd555)
+            if ((cmd555 == "playNext" || cmd555 == "playPrevious") &&
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(556)
+            ) {
+                sendMedia556Query(current, "555切歌查询/$cmd555")
+            }
+        }
+    }
+
+    private fun sendShortcut509Key(current: Attempt, rawKeyCode: Int, resolvedKeyCode: Int, keyCode509: String) {
+        val rawDesc = "rawKey=${io.github.dongshull.caro.platform.media.MediaKeyForwarder.label(rawKeyCode)} resolved=${io.github.dongshull.caro.platform.media.MediaKeyForwarder.label(resolvedKeyCode)}"
+        val payloadJson = """{"KEYCODE":"$keyCode509"}"""
+        current.runner.submit {
+            val outputs = runCatching { current.bridge.sendShortcutKey(keyCode509) }.getOrElse { emptyList() }
+            val sent = outputs.any { it is SessionAction.Write }
+            Log.i(TAG, "[${current.id}] 509 TX $rawDesc -> KEYCODE=$keyCode509 -> payload=$payloadJson sent=$sent ack=单向无ACK(若有回包另记)")
+            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                509,
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+                if (sent) "TX 509 $rawDesc -> $payloadJson" else "未发出 509 $payloadJson",
+                stepRaw = rawDesc,
+                stepTranslated = "509 KEYCODE=$keyCode509",
+                stepSend = if (sent) "等待写入 $payloadJson" else "未发送（会话未加密或插头断开）",
+                stepAck = if (sent) "单向通道（官方无 ACK，若有手机回包自动记录）" else "未发送",
+            )
+            outputs.map { output ->
+                if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
+                    post {
+                        if (attempt === current && !current.finished && !current.tearingDown) {
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(509)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sendMedia555Command(current: Attempt, rawKeyCode: Int, resolvedKeyCode: Int, command: String) {
+        val rawDesc = "rawKey=${io.github.dongshull.caro.platform.media.MediaKeyForwarder.label(rawKeyCode)} resolved=${io.github.dongshull.caro.platform.media.MediaKeyForwarder.label(resolvedKeyCode)} last515Playing=${current.last515Snapshot.playing}"
+        val payloadJson = """{"command":"$command","parameter":{}}"""
+        current.runner.submit {
+            val outputs = runCatching { current.bridge.sendMediaControl(command) }.getOrElse { emptyList() }
+            val sent = outputs.any { it is SessionAction.Write }
+            Log.i(TAG, "[${current.id}] 555 TX $rawDesc -> command=$command -> payload=$payloadJson sent=$sent（并行通道，UIBC不动）")
+            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                555,
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+                if (sent) "TX 555 command=$command ($rawDesc)" else "未发出 555 command=$command",
+                stepRaw = rawDesc,
+                stepTranslated = "555 command=$command",
+                stepSend = if (sent) "等待写入 $payloadJson" else "未发送（会话未加密或插头断开）",
+                stepAck = if (sent) "已送出（等待手机回包或 515 状态变化）" else "未发送",
+            )
+            outputs.map { output ->
+                if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
+                    post {
+                        if (attempt === current && !current.finished && !current.tearingDown) {
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(555)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sendMedia556Query(current: Attempt, trigger: String, force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - current.last556QueryAtMillis < 1_000L) return
+        current.last556QueryAtMillis = now
+        val plug556 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(556)
+        val payloadJson = """{"MediaDataReq":{"action":"${io.github.dongshull.caro.core.dmsdp.DmsdpSession.MEDIA_PLAYBACK_STATE_ACTION_REGISTER}"}}"""
+        current.runner.submit {
+            val outputs = if (plug556) {
+                runCatching { current.bridge.sendMediaPlaybackStateQuery() }.getOrElse { emptyList() }
+            } else {
+                emptyList()
+            }
+            val sent = outputs.any { it is SessionAction.Write }
+            Log.i(TAG, "[${current.id}] ${if (sent) "556 TX($trigger)" else "556 BLOCKED($trigger, plug556=$plug556)"} payload=$payloadJson")
+            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                556,
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+                if (sent) "TX($trigger) $payloadJson" else "未发送($trigger, plug556=$plug556)",
+                stepRaw = "触发=$trigger",
+                stepTranslated = "556 注册/查询播控能力与播放态",
+                stepSend = if (sent) "等待写入 $payloadJson" else "已阻断（$trigger, plug=$plug556）",
+                stepAck = if (sent) "等待手机 556 validCommands/playbackState 回包..." else "未发送",
+            )
+            outputs.map { output ->
+                if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
+                    post {
+                        if (attempt === current && !current.finished && !current.tearingDown) {
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.markWritten(556)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sendMedia556Unregister(current: Attempt) {
+        val payloadJson = """{"MediaDataReq":{"action":"${io.github.dongshull.caro.core.dmsdp.DmsdpSession.MEDIA_PLAYBACK_STATE_ACTION_UNREGISTER}"}}"""
+        current.runner.submit {
+            val outputs = runCatching {
+                current.bridge.sendMediaPlaybackStateQuery(
+                    action = io.github.dongshull.caro.core.dmsdp.DmsdpSession.MEDIA_PLAYBACK_STATE_ACTION_UNREGISTER,
+                    allowWhenUnplugged = true,
+                )
+            }.getOrElse { emptyList() }
+            val sent = outputs.any { it is SessionAction.Write }
+            Log.i(TAG, "[${current.id}] [插拔开关] 556 拔出，发送 $payloadJson 取消监听 -> sent=$sent")
+            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                556,
+                io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.WAITING,
+                "556 已拔出：发送 unregister 取消监听 (sent=$sent)",
+                stepSend = if (sent) "已发 unregister 释放，后续已阻断" else "已阻断（插头已拔出）",
+                stepAck = "已请求取消 556 监听",
+            )
+            outputs
+        }
     }
 
     private fun stopFusionRequests(current: Attempt) {

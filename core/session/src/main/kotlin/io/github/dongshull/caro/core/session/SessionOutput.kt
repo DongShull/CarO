@@ -364,6 +364,20 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "MediaMetadataUpdated(title=$title, artist=$artist, rawStatus=$rawStatus, playing=$playing)"
     }
 
+    class MediaPlaybackStateReceived(
+        val isCanPlayPrevious: Boolean?,
+        val isCanPlayNext: Boolean?,
+        val isCanPlay: Boolean?,
+        val isCanLoopMode: Boolean?,
+        val isCanFavor: Boolean?,
+        val isCanSeek: Boolean?,
+        val loopMode: Int?,
+        val isFavorite: Boolean?,
+        val rawPreview: String,
+    ) : SessionEvent() {
+        override fun toString() = "MediaPlaybackStateReceived(loopMode=$loopMode, isFavorite=$isFavorite)"
+    }
+
     /** 未被内置模块消费的设备数据报文（如 HiCar 融合桌面应用数据通道）。 */
     class DeviceData(val module: Long, val type: Int, val data: ByteArray) : SessionEvent() {
         override fun toString() = "DeviceData(module=$module, type=$type, size=${data.size})"

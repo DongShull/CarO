@@ -669,8 +669,41 @@ class ControlSessionTest {
         val reply530 = DeviceRecords.parseAll(phone.openControlFrame(out530.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals("""{"ScenceDataResp":{"RespCode":100000,"Id":7867,"Type":2,"CardClick":false}}""", reply530.data.decodeToString())
 
+        // 509 快捷键与 555 媒体控制发送/回包、556 播放状态注册/响应
+        val req509 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendShortcutKey("MEDIA").only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(509, req509.type)
+        assertEquals("""{"KEYCODE":"MEDIA"}""", req509.data.decodeToString())
+
+        val req555 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendMediaControl("playNext").only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(555, req555.type)
+        assertEquals("""{"command":"playNext","parameter":{}}""", req555.data.decodeToString())
+
+        val req556 = DeviceRecords.parseAll(
+            phone.openControlFrame(session.sendMediaPlaybackStateQuery().only<DmsdpAction.Send>().bytes),
+        ).single()
+        assertEquals(556, req556.type)
+        assertEquals("""{"MediaDataReq":{"action":"registerMediaControlCommandChange"}}""", req556.data.decodeToString())
+
+        val out556 = session.feed(
+            DmsdpChannel.CONTROL,
+            phone.encryptedRecord(
+                1,
+                556,
+                """{"validCommands":{"isCanPlayPrevious":true,"isCanPlayNext":true,"isCanPlay":true,"isCanLoopMode":false,"isCanFavor":true,"isCanSeek":false},"playbackState":{"loopMode":2,"isFavorite":true}}""".toByteArray(),
+            ),
+        )
+        val ev556 = out556.only<DmsdpEvent.MediaPlaybackStateReceived>()
+        assertEquals(true, ev556.isCanPlayNext)
+        assertEquals(false, ev556.isCanLoopMode)
+        assertEquals(2, ev556.loopMode)
+        assertEquals(true, ev556.isFavorite)
+
         // 其余观测通知与明确不支持/暂缓类型：均显式分类且不伪造回复
-        for (t in listOf(503, 508, 509, 510, 511, 517, 519, 521, 522, 523, 537, 555, 556)) {
+        for (t in listOf(503, 508, 509, 510, 511, 517, 519, 521, 522, 523, 537, 555)) {
             val out = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, t, "{}".toByteArray()))
             assertEquals(t, out.only<DmsdpEvent.ControlDataHandled>().type)
             assertTrue(out.none { it is DmsdpAction.Send }, "type=$t 不应伪造响应")

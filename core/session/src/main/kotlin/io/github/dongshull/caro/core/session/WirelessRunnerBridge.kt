@@ -109,6 +109,19 @@ class WirelessRunnerBridge(
 
     fun sendCallAvailable(available: Boolean): List<SessionOutput> = route(session.sendCallAvailable(available))
 
+    fun sendShortcutKey(keyCode: String): List<SessionOutput> = route(session.sendShortcutKey(keyCode))
+
+    fun sendMediaControl(
+        command: String,
+        seekPositionMs: Long? = null,
+        progressPercentage: Double? = null,
+    ): List<SessionOutput> = route(session.sendMediaControl(command, seekPositionMs, progressPercentage))
+
+    fun sendMediaPlaybackStateQuery(
+        action: String = io.github.dongshull.caro.core.dmsdp.DmsdpSession.MEDIA_PLAYBACK_STATE_ACTION_REGISTER,
+        allowWhenUnplugged: Boolean = false,
+    ): List<SessionOutput> = route(session.sendMediaPlaybackStateQuery(action, allowWhenUnplugged))
+
     fun sendSensorData(
         timestampMs: Long,
         speedKmh: Int? = null,

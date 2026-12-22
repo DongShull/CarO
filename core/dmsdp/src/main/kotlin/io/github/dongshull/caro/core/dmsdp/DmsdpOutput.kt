@@ -382,6 +382,21 @@ sealed class DmsdpEvent : DmsdpOutput {
         override fun toString() = "MediaMetadataUpdated(title=$title, artist=$artist, rawStatus=$rawStatus, playing=$playing)"
     }
 
+    /** 手机发来的 556 媒体播放状态及支持的播控指令响应（module 1，type 556）。 */
+    class MediaPlaybackStateReceived(
+        val isCanPlayPrevious: Boolean?,
+        val isCanPlayNext: Boolean?,
+        val isCanPlay: Boolean?,
+        val isCanLoopMode: Boolean?,
+        val isCanFavor: Boolean?,
+        val isCanSeek: Boolean?,
+        val loopMode: Int?,
+        val isFavorite: Boolean?,
+        val rawPreview: String,
+    ) : DmsdpEvent() {
+        override fun toString() = "MediaPlaybackStateReceived(loopMode=$loopMode, isFavorite=$isFavorite)"
+    }
+
     // ---------- 文件分享 ----------
 
     /** 手机确认支持文件分享（管理消息 cmdId 9）。 */

@@ -109,6 +109,19 @@ internal interface DmsdpLayer {
 
     fun sendCallAvailable(available: Boolean): List<DmsdpOutput> = emptyList()
 
+    fun sendShortcutKey(keyCode: String): List<DmsdpOutput> = emptyList()
+
+    fun sendMediaControl(
+        command: String,
+        seekPositionMs: Long? = null,
+        progressPercentage: Double? = null,
+    ): List<DmsdpOutput> = emptyList()
+
+    fun sendMediaPlaybackStateQuery(
+        action: String = DmsdpSession.MEDIA_PLAYBACK_STATE_ACTION_REGISTER,
+        allowWhenUnplugged: Boolean = false,
+    ): List<DmsdpOutput> = emptyList()
+
     fun sendSensorData(
         timestampMs: Long,
         speedKmh: Int? = null,
@@ -207,6 +220,11 @@ internal class ProductionLayers(
             override fun sendNavFocusPolicy(policy: Int) = session.sendNavFocusPolicy(policy)
             override fun sendNavFocus(navFocus: String) = session.sendNavFocus(navFocus)
             override fun sendCallAvailable(available: Boolean) = session.sendCallAvailable(available)
+            override fun sendShortcutKey(keyCode: String) = session.sendShortcutKey(keyCode)
+            override fun sendMediaControl(command: String, seekPositionMs: Long?, progressPercentage: Double?) =
+                session.sendMediaControl(command, seekPositionMs, progressPercentage)
+            override fun sendMediaPlaybackStateQuery(action: String, allowWhenUnplugged: Boolean) =
+                session.sendMediaPlaybackStateQuery(action, allowWhenUnplugged)
             override fun sendSensorData(
                 timestampMs: Long,
                 speedKmh: Int?,

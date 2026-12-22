@@ -99,8 +99,8 @@ private data class SpecSection(
     val entries: List<HiCarCapabilityRegistry.Entry>,
 )
 
-private val CORE_CONTROL_TYPES = listOf(506, 501, 502, 2, 503, 504, 505)
-private val METADATA_TYPES = listOf(514, 515, 516, 517, 530, 531)
+private val CORE_CONTROL_TYPES = listOf(506, 501, 502, 2, 503, 504, 505, 509)
+private val METADATA_TYPES = listOf(514, 515, 516, 517, 530, 531, 555, 556)
 private val SESSION_AUX_TYPES = listOf(518, 519, 528, 529, 532, 533, 535, 537, 546)
 private val INTEGRATED_TYPE_SET = (CORE_CONTROL_TYPES + METADATA_TYPES + SESSION_AUX_TYPES).toSet()
 private val HANDSHAKE_TYPES = setOf(506, 501, 502)
@@ -1212,7 +1212,7 @@ private fun shortDescriptionFor(type: Int): String? = when (type) {
     506 -> "P/D 档同步，行车锁带 P 标应用"
     507 -> "低油量/低电量/胎压车身告警"
     508 -> "车企定制私有车服务通道"
-    509 -> "物理快捷键（已由 UIBC 替代）"
+    509 -> "物理快捷键并行通道（默认拔出）"
     510 -> "车速/光照/三轴惯导融合定位"
     511 -> "手机与车机共享蜂窝网络"
     514 -> "音频/通话/导航等元数据总开关"
@@ -1234,7 +1234,7 @@ private fun shortDescriptionFor(type: Int): String? = when (type) {
     535 -> "解码拥塞时动态调帧协商"
     537 -> "HarmonyOS 4+ 前台应用切换"
     546 -> "镜像小窗尺寸、全屏与安全显示"
-    555 -> "媒体控制扩展（已由 UIBC 替代）"
-    556 -> "媒体播放态查询（以 515 为准）"
+    555 -> "媒体控制并行通道（默认拔出）"
+    556 -> "播放状态与播控能力查询（默认拔出）"
     else -> null
 }
