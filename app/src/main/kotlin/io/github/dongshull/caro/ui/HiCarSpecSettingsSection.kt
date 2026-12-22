@@ -101,7 +101,7 @@ private data class SpecSection(
 
 private val CORE_CONTROL_TYPES = listOf(506, 501, 502, 2, 503, 504, 505, 509)
 private val METADATA_TYPES = listOf(514, 515, 516, 517, 530, 531, 555, 556)
-private val SESSION_AUX_TYPES = listOf(508, 511, 518, 519, 521, 522, 528, 529, 532, 533, 535, 537, 542, 546)
+private val SESSION_AUX_TYPES = listOf(508, 511, 518, 519, 521, 522, 528, 529, 532, 533, 535, 537, 542, 545, 546)
 private val INTEGRATED_TYPE_SET = (CORE_CONTROL_TYPES + METADATA_TYPES + SESSION_AUX_TYPES).toSet()
 private val HANDSHAKE_TYPES = setOf(506, 501, 502)
 
@@ -1237,6 +1237,7 @@ private fun shortDescriptionFor(type: Int): String? = when (type) {
     536 -> "壁纸同步（实测经典/融合均无下发）"
     537 -> "HarmonyOS 4+ 前台应用切换"
     542 -> "手机目的地经纬度/地址导航接力"
+    545 -> "重置 528 列表与图标缓存并刷新"
     546 -> "镜像小窗尺寸、全屏与安全显示"
     555 -> "媒体控制并行通道（默认拔出）"
     556 -> "播放状态与播控能力查询（默认拔出）"

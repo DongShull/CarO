@@ -946,6 +946,14 @@ internal object FusionIcons {
         override fun sizeOf(key: String, value: Icon) = value.bytes.size + value.bitmap.allocationByteCount
     }
 
+    /** 545 重置时清空全部内存图标缓存，返回清理前条目数。 */
+    fun clear(): Int {
+        val before = icons.snapshot().size
+        icons.evictAll()
+        Log.i("CarO-HiCarCaps", "545 融合内存图标缓存已清空：清理前=$before -> 清理后=0")
+        return before
+    }
+
     /** 仅同步查内存缓存，不触发解码或 IO；供组合首帧直接贴图避免闪首字母。 */
     fun peek(pkg: String, bytes: ByteArray, pixels: Int): ImageBitmap? {
         if (pixels <= 0) return null

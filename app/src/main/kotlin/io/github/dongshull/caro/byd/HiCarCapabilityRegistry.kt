@@ -490,6 +490,18 @@ internal object HiCarCapabilityRegistry {
             impact = "收到手机导航接力地址后可在融合桌面一键跳转车机本地地图导航",
         ),
         Entry(
+            type = 545,
+            codeName = "RESET_SDK_DATA",
+            title = "重置 SDK 缓存数据（545）",
+            direction = "手→车（原厂无回包）",
+            whatIsIt = "手机通知车机清空融合应用列表等本地 SDK 缓存并重新同步（对照华为 SDK DmsdpAdapter.dataReceive 0x47ec96 handleResetSdkData）。",
+            valueMeaning = "单向触发通知（无回包）。",
+            translationRule = "插通时收到 545 清空 528 应用列表内存与磁盘缓存、清空内存图标缓存，全量日志记录清理前后条目数，并刷新融合桌面重新全量拉取 528 列表；拔出后阻断清理。",
+            state = Availability.WAITING,
+            missingSignal = "待手机触发 545 重置指令",
+            impact = "避免融合应用列表与图标缓存脏数据长期残留",
+        ),
+        Entry(
             type = 546,
             codeName = "DATA_TYPE_SMALL_WINDOW_STATE",
             title = "小窗状态",

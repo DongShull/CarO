@@ -440,6 +440,26 @@ class FusionDesktopControllerTest {
         assertFalse(videoExit.isVideoForeground)
     }
 
+    @Test fun reset545ClearsAppsIconsAndTriggersRefresh() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        val ctrl = FusionDesktopController(14, null, flow) { true }
+        ctrl.activateIfFusion()
+        ctrl.onDmsdp528Received("""{"RequestAppResp":{"TotalNum":2,"App":[{"AppPackage":"a","AppName":"甲"},{"AppPackage":"b","AppName":"乙"}]}}""".encodeToByteArray(), null)
+        assertEquals(2, flow.value!!.apps.size)
+        assertTrue(flow.value!!.listLoaded)
+
+        var refreshed = false
+        val (beforeApps, beforeIcons) = ctrl.onResetSdkData(
+            clearMemoryIcons = { 7 },
+            onRefreshApps = { refreshed = true },
+        )
+        assertEquals(2, beforeApps)
+        assertEquals(7, beforeIcons)
+        assertTrue(refreshed)
+        assertTrue(flow.value!!.apps.isEmpty())
+        assertFalse(flow.value!!.listLoaded)
+    }
+
     @Test fun parsesAppIconFromJsonByteArrayAndStringifiedArray() {
         val pngHeader = byteArrayOf(
             -119, 80, 78, 71, 13, 10, 26, 10,

@@ -1060,6 +1060,25 @@ class DmsdpSession(
                     ),
                 )
             }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_RESET_SDK_DATA_545 -> {
+                val plugged = config.isDataTypePlugged(TYPE_RESET_SDK_DATA_545)
+                val rawFull = record.data.decodeToString()
+                // 对照华为 SDK DmsdpAdapter.dataReceive (0x47ec96-0x47ecd0)：545 触发 handleResetSdkData()，无回包。
+                val disposition = if (plugged) {
+                    "收到545重置SDK数据，通知清理528列表与图标缓存并刷新（原厂无回包）"
+                } else {
+                    "插头已拔出(阻断545缓存清理)"
+                }
+                config.traceHiCar("545 RX payload=$rawFull -> $disposition")
+                out.event(
+                    DmsdpEvent.ControlDataHandled(
+                        TYPE_RESET_SDK_DATA_545,
+                        "RESET_SDK_DATA",
+                        disposition,
+                        rawFull,
+                    ),
+                )
+            }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_CODEC_ABILITY -> {
                 val event = parseCodecAbility(record.data)
                 // 缓存手机宣告的动态调帧能力，重插 535 时可立即生效；实际发送仍受 isDataTypePlugged(535) 门控。
@@ -2012,6 +2031,7 @@ class DmsdpSession(
         const val TYPE_FOREGROUND_APP = 533
         const val TYPE_CODEC_ABILITY = 535
         const val TYPE_NAV_RELAY_542 = 542
+        const val TYPE_RESET_SDK_DATA_545 = 545
         const val TYPE_MEDIA_CONTROL = 555
         const val TYPE_MEDIA_PLAYBACK_STATE = 556
         const val TYPE_QUERY_REMAINING_561 = 561

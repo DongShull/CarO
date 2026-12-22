@@ -584,6 +584,13 @@ class ControlSessionTest {
         val reply542 = DeviceRecords.parseAll(phone.openControlFrame(out542.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals(542, reply542.type)
         assertEquals("""{"errorCode":"100000"}""", reply542.data.decodeToString())
+
+        // 545 重置 SDK 数据：单向通知无回包
+        val out545 = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 545, "{}".toByteArray()))
+        val ev545 = out545.only<DmsdpEvent.ControlDataHandled>()
+        assertEquals(545, ev545.type)
+        assertEquals("RESET_SDK_DATA", ev545.name)
+        assertTrue(out545.none { it is DmsdpAction.Send })
     }
 
     @Test

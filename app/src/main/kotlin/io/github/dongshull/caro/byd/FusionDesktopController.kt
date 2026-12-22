@@ -1190,6 +1190,41 @@ internal class FusionDesktopController(
         update { cur -> cur.copy(navRelay = null) }
     }
 
+    /**
+     * 545 重置 SDK 数据（对照华为 SDK `DmsdpAdapter.dataReceive` 0x47ec96）：
+     * 清空 528 应用列表内存与磁盘缓存、清空内存图标缓存并刷新融合桌面，下次连接或本次刷新重新全量拉取列表。
+     */
+    fun onResetSdkData(
+        clearMemoryIcons: () -> Int = { 0 },
+        onRefreshApps: () -> Unit = {},
+    ): Pair<Int, Int> {
+        val beforeMemApps = presentation.value?.takeIf { it.attempt == attempt }?.apps?.size ?: 0
+        val beforeMemIcons = clearMemoryIcons()
+        cachedPhone = null
+        cache?.clear { beforeDiskApps, beforeDiskIcons ->
+            trace("545 磁盘缓存清理汇总：应用 $beforeDiskApps -> 0，磁盘图标 $beforeDiskIcons -> 0")
+        }
+        if (enabled) {
+            update { cur ->
+                cur.copy(
+                    apps = emptyList(),
+                    listLoaded = false,
+                    media = null,
+                    scenes = emptyList(),
+                    messages = emptyList(),
+                    navRelay = null,
+                    socketStatus = "收到 545 重置指令，已清空缓存并重新拉取应用列表…",
+                    lastActionNotice = "已清空 528 缓存并刷新",
+                )
+            }
+            trace("545 重置融合桌面数据：内存应用 $beforeMemApps -> 0，内存图标 $beforeMemIcons -> 0，触发重新拉取 528 列表")
+            onRefreshApps()
+        } else {
+            trace("545 非融合档已清理缓存：内存应用 $beforeMemApps -> 0，内存图标 $beforeMemIcons -> 0，下次融合连接将重拉列表")
+        }
+        return beforeMemApps to beforeMemIcons
+    }
+
     fun onDmsdp528Received(data: ByteArray, receiptAction: String?): String? {
         if (!enabled || receiptAction != null) return null
         return acceptList(data.decodeToString(), null)

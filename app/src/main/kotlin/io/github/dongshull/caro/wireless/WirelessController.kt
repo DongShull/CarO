@@ -2511,6 +2511,49 @@ class WirelessController(
                         "[${current.id}] 523 RX payload=${event.rawPreview} -> TX payload=${event.replyPayload ?: "未回复"} (${event.disposition})",
                     )
                 }
+                if (event.type == 545) {
+                    val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(545)
+                    if (!plugged) {
+                        Log.i(TAG, "[${current.id}] BLOCKED(插头断开) RECV module=1 type=545 payload=${event.rawPreview} -> 未清理融合缓存")
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                            545,
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                            "RECV 545（插头已拔出阻断，未清缓存）",
+                            stepRaw = "RECV 545 ${event.rawPreview}",
+                            stepTranslated = "插头已拔出，未重置缓存",
+                            stepAck = "原厂无回包",
+                        )
+                    } else {
+                        val (beforeApps, beforeIcons) = current.fusion.onResetSdkData(
+                            clearMemoryIcons = { io.github.dongshull.caro.ui.FusionIcons.clear() },
+                            onRefreshApps = {
+                                if (current.config.desktop?.fusionActive == true) {
+                                    sendApps528ListRequest(
+                                        current,
+                                        "545重置重拉列表",
+                                        requestCode = io.github.dongshull.caro.core.dmsdp.DmsdpSession.APPS_LIST_REQUEST_CODE_NO_CACHE,
+                                    )
+                                }
+                            },
+                        )
+                        Log.i(
+                            TAG,
+                            "[${current.id}] RECV module=1 type=545 payload=${event.rawPreview} -> " +
+                                "已清缓存(内存应用 $beforeApps->0, 内存图标 $beforeIcons->0, 磁盘缓存已清) 并刷新融合桌面",
+                        )
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                            545,
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.AVAILABLE,
+                            "RECV 545 已清缓存(应用 $beforeApps->0, 图标 $beforeIcons->0)",
+                            missingSignal = "无缺失（收到 545 已清缓存并重拉列表）",
+                            stepRaw = "RECV 545 ${event.rawPreview}",
+                            stepTranslated = "清理内存应用 $beforeApps->0、内存图标 $beforeIcons->0 及磁盘缓存",
+                            stepSend = if (current.config.desktop?.fusionActive == true) "已重新触发 528 全量拉取（原厂 545 无回包）" else "下次融合连接自动重拉（原厂 545 无回包）",
+                            stepAck = "单向通知（原厂无回包）",
+                        )
+                    }
+                    return
+                }
                 if (event.type == 561) {
                     val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(561)
                     if (!plugged) {
