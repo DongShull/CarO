@@ -392,16 +392,25 @@ class FusionDesktopControllerTest {
         )
         assertEquals(1, s1.scene530.size)
         assertEquals(1, flow.value!!.scenes.size)
+        assertTrue(flow.value!!.scenes.single().hasDisplayInfo)
         assertEquals("26℃", flow.value!!.scenes.single().mainText)
         assertEquals("南山区", flow.value!!.scenes.single().optText)
         assertEquals(4, flow.value!!.scenes.single().appIconBytesLen)
+        // 日历场景(Type=1) 与天气并存，移除天气后仅保留日历
+        feedFrame(
+            10,
+            530,
+            """{"ScenceData":{"Type":1,"Status":0,"Id":9001,"Title":"周例会","MainText":"周例会","SubText":"14:00-15:00","OptText":"A栋301"}}""",
+        )
+        assertEquals(2, flow.value!!.scenes.size)
         assertEquals(
             """{"ScenceDataResp":{"RespCode":100000,"Id":7867,"Type":2,"CardClick":false}}""",
             FusionScene530Parser.buildRespJson(7867, 2, cardClick = false),
         )
         // 530 Status=1 移除
         feedFrame(2, 530, """{"ScenceData":{"Type":2,"Status":1,"Id":7867}}""")
-        assertTrue(flow.value!!.scenes.isEmpty())
+        assertEquals(1, flow.value!!.scenes.size)
+        assertEquals(1, flow.value!!.scenes.single().type)
 
         // 531 Type=2 授权确认弹框（官方 String 按钮与对象按钮均兼容）
         val m1 = feedFrame(

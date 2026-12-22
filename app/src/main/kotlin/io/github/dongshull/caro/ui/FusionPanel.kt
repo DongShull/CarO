@@ -82,6 +82,7 @@ import io.github.dongshull.caro.byd.FusionMediaState
 import io.github.dongshull.caro.byd.FusionMessageItem
 import io.github.dongshull.caro.byd.FusionNavRelayState
 import io.github.dongshull.caro.byd.FusionPresentation
+import io.github.dongshull.caro.byd.FusionSceneItem
 import io.github.dongshull.caro.byd.ParkingReading
 import io.github.dongshull.caro.platform.log.Log
 import kotlin.math.roundToInt
@@ -231,6 +232,12 @@ internal fun FusionHomeScreen(
                 onNavigate = { onNavigateRelay(relay) },
                 onDismiss = onDismissNavRelay,
             )
+        }
+        // 530 天气/日历场景卡片：仅当手机下发真实天气(Type=2)或日历(Type=1)数据时展示，无数据时完全隐藏不显示假数据。
+        val weatherScene = state.scenes.lastOrNull { it.type == 2 && it.status != 1 && it.hasDisplayInfo }
+        val calendarScene = state.scenes.lastOrNull { it.type == 1 && it.status != 1 && it.hasDisplayInfo }
+        if (weatherScene != null || calendarScene != null) {
+            FusionSceneCardsRow(weather = weatherScene, calendar = calendarScene, compact = compact)
         }
 
         // 主体：手机桌面式统一应用网格 或 等待状态卡（排队/错误提示浮层叠放，避免挤压图标跳动）
@@ -751,6 +758,145 @@ private fun formatMediaProgress(elapsedSec: Int?, totalSec: Int?): String? {
         elapsedSec != null -> fmt(elapsedSec)
         totalSec != null && totalSec > 0 -> fmt(totalSec)
         else -> null
+    }
+}
+
+@Composable
+private fun FusionSceneCardsRow(
+    weather: FusionSceneItem?,
+    calendar: FusionSceneItem?,
+    compact: Boolean,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (weather != null) {
+            FusionSceneCard(
+                item = weather,
+                tagLabel = "天气",
+                compact = compact,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (calendar != null) {
+            FusionSceneCard(
+                item = calendar,
+                tagLabel = "日历",
+                compact = compact,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FusionSceneCard(
+    item: FusionSceneItem,
+    tagLabel: String,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val iconDp = if (compact) 34.dp else 40.dp
+    val iconPx = with(LocalDensity.current) { iconDp.roundToPx() }
+    val imageBytes = item.infoImageBytes ?: item.appIconBytes
+    val cacheKey = "scene530_${item.type ?: 0}_${item.id}"
+    val bitmap = imageBytes?.let { bytes ->
+        key(cacheKey, bytes.size, bytes.contentHashCode(), iconPx) {
+            val initial = FusionIcons.peek(cacheKey, bytes, iconPx)
+            val image by produceState<ImageBitmap?>(initialValue = initial, bytes) {
+                val hit = FusionIcons.peek(cacheKey, bytes, iconPx)
+                if (hit != null) {
+                    if (value !== hit) value = hit
+                    return@produceState
+                }
+                value = withContext(Dispatchers.Default) {
+                    try {
+                        FusionIcons.decode(cacheKey, bytes, iconPx)
+                    } catch (error: RuntimeException) {
+                        Log.w("CarO-HiCarCaps", "融合530场景图标解码失败 key=$cacheKey bytes=${bytes.size}", error)
+                        null
+                    }
+                }
+            }
+            image
+        }
+    }
+    val cardShape = RoundedCornerShape(14.dp)
+    val iconShape = RoundedCornerShape(10.dp)
+    val badgeShape = RoundedCornerShape(percent = 50)
+    val primaryText = when (item.type) {
+        2 -> item.mainText?.takeIf { it.isNotBlank() } ?: item.title.orEmpty()
+        else -> item.title?.takeIf { it.isNotBlank() } ?: item.mainText.orEmpty()
+    }
+    val secondaryRaw = when (item.type) {
+        2 -> item.subText
+        else -> listOfNotNull(
+            item.mainText?.takeIf { it.isNotBlank() && it != primaryText },
+            item.subText?.takeIf { it.isNotBlank() },
+        ).joinToString(" · ").takeIf { it.isNotEmpty() }
+    }
+    val secondaryText = secondaryRaw?.replace(Regex("""\s*\n\s*"""), " · ")?.trim()
+    Row(
+        modifier = modifier
+            .clip(cardShape)
+            .background(Palette.Card)
+            .border(1.dp, Palette.CardBorder, cardShape)
+            .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 8.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = tagLabel,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(iconDp)
+                    .clip(iconShape)
+                    .background(Palette.CardElevated),
+            )
+        } else {
+            Text(
+                text = tagLabel,
+                style = UiType.footer(compact),
+                color = Palette.Accent,
+                modifier = Modifier
+                    .clip(badgeShape)
+                    .background(Palette.Tint)
+                    .border(1.dp, Palette.TintBorder, badgeShape)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (primaryText.isNotEmpty()) {
+                Text(
+                    text = primaryText,
+                    style = UiType.rowTitle(compact),
+                    color = Palette.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!secondaryText.isNullOrEmpty()) {
+                Text(
+                    text = secondaryText,
+                    style = UiType.footer(compact),
+                    color = Palette.Text2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        item.optText?.takeIf { it.isNotBlank() }?.let { opt ->
+            Text(
+                text = opt,
+                style = UiType.footer(compact),
+                color = Palette.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

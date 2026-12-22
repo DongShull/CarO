@@ -400,7 +400,7 @@ internal object HiCarCapabilityRegistry {
             direction = "手→车+回",
             whatIsIt = "手机推送日历日程、天气与情景智能卡片信息（融合档经加密 socket cmdId=5 下发，亦兼容 DMSDP module=1）。",
             valueMeaning = "ScenceData{Type(1日历/2天气/3情景智能), Status(0创建更新/1移除), Id, AppName, AppPackage, Title, MainText, SubText, OptText, BtnText, AppIcon, InfoImage, OptImage}；车机回 ScenceDataResp{RespCode:100000, Id, Type, CardClick:false}。",
-            translationRule = "融合 socket 与 DMSDP 收到 530 均解析官方字段并按 Id 更新/移除本地场景状态，全量日志记关键文本与图片字节数（不打 base64），插通时回 ScenceDataResp=100000。",
+            translationRule = "融合 socket 与 DMSDP 收到 530 均解析官方字段并按 Id 更新/移除本地场景状态，融合桌面信息区直接渲染天气(Type=2)与日历(Type=1)真实卡片（无数据不显示假数据），全量日志记关键文本与图片字节数（不打 base64），插通时回 ScenceDataResp=100000。",
             state = Availability.WAITING,
             missingSignal = "需 514 开放 CALENDAR/WEATHER/INTELLIGENT 且手机推送（实测 mask=63 下 WEATHER/INTELLIGENT=true，CALENDAR=false）",
             impact = "收到后保存场景状态并正常应答；未推送时保持空状态",

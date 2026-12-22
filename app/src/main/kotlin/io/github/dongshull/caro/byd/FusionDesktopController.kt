@@ -108,11 +108,58 @@ internal data class FusionSceneItem(
     val subText: String? = null,
     val optText: String? = null,
     val btnText: String? = null,
+    val appIconBytes: ByteArray? = null,
+    val infoImageBytes: ByteArray? = null,
     val appIconBytesLen: Int = 0,
     val infoImageBytesLen: Int = 0,
     val optImageBytesLen: Int = 0,
     val rawKeys: Set<String> = emptySet(),
-)
+) {
+    /** 仅当存在真实主文本/标题/副文本时才允许展示卡片；无数据时不渲染假数据。 */
+    val hasDisplayInfo: Boolean
+        get() = !mainText.isNullOrBlank() || !title.isNullOrBlank() || !subText.isNullOrBlank()
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is FusionSceneItem) return false
+        return id == other.id &&
+            type == other.type &&
+            status == other.status &&
+            appName == other.appName &&
+            appPackage == other.appPackage &&
+            title == other.title &&
+            mainText == other.mainText &&
+            subText == other.subText &&
+            optText == other.optText &&
+            btnText == other.btnText &&
+            appIconBytesLen == other.appIconBytesLen &&
+            infoImageBytesLen == other.infoImageBytesLen &&
+            optImageBytesLen == other.optImageBytesLen &&
+            rawKeys == other.rawKeys &&
+            (appIconBytes?.contentEquals(other.appIconBytes) ?: (other.appIconBytes == null)) &&
+            (infoImageBytes?.contentEquals(other.infoImageBytes) ?: (other.infoImageBytes == null))
+    }
+
+    override fun hashCode(): Int {
+        var result = id
+        result = 31 * result + (type ?: 0)
+        result = 31 * result + (status ?: 0)
+        result = 31 * result + (appName?.hashCode() ?: 0)
+        result = 31 * result + (appPackage?.hashCode() ?: 0)
+        result = 31 * result + (title?.hashCode() ?: 0)
+        result = 31 * result + (mainText?.hashCode() ?: 0)
+        result = 31 * result + (subText?.hashCode() ?: 0)
+        result = 31 * result + (optText?.hashCode() ?: 0)
+        result = 31 * result + (btnText?.hashCode() ?: 0)
+        result = 31 * result + (appIconBytes?.contentHashCode() ?: 0)
+        result = 31 * result + (infoImageBytes?.contentHashCode() ?: 0)
+        result = 31 * result + appIconBytesLen
+        result = 31 * result + infoImageBytesLen
+        result = 31 * result + optImageBytesLen
+        result = 31 * result + rawKeys.hashCode()
+        return result
+    }
+}
 
 /** 融合 socket 531（MessageData）消息/授权弹框条目（1=通知消息 / 2=弹框消息）。 */
 internal data class FusionMessageItem(
@@ -577,6 +624,8 @@ internal object FusionScene530Parser {
         val subText: String? = null,
         val optText: String? = null,
         val btnText: String? = null,
+        val appIconBytes: ByteArray? = null,
+        val infoImageBytes: ByteArray? = null,
         val appIconBytesLen: Int = 0,
         val infoImageBytesLen: Int = 0,
         val optImageBytesLen: Int = 0,
@@ -612,8 +661,10 @@ internal object FusionScene530Parser {
         val appIconElem = body["AppIcon"] ?: body["appIcon"]
         val infoImgElem = body["InfoImage"] ?: body["infoImage"]
         val optImgElem = body["OptImage"] ?: body["optImage"]
-        val appIconLen = appIconElem?.let { FusionAppListParser.decodeImageElement(it)?.size ?: FusionAppListParser.measureImageElementLength(it) } ?: 0
-        val infoImgLen = infoImgElem?.let { FusionAppListParser.decodeImageElement(it)?.size ?: FusionAppListParser.measureImageElementLength(it) } ?: 0
+        val appIconBytes = appIconElem?.let { FusionAppListParser.decodeImageElement(it) }
+        val infoImgBytes = infoImgElem?.let { FusionAppListParser.decodeImageElement(it) }
+        val appIconLen = appIconBytes?.size ?: FusionAppListParser.measureImageElementLength(appIconElem)
+        val infoImgLen = infoImgBytes?.size ?: FusionAppListParser.measureImageElementLength(infoImgElem)
         val optImgLen = optImgElem?.let { FusionAppListParser.decodeImageElement(it)?.size ?: FusionAppListParser.measureImageElementLength(it) } ?: 0
         return Parsed(
             valid = true,
@@ -627,6 +678,8 @@ internal object FusionScene530Parser {
             subText = optString(body, "SubText", "subText"),
             optText = optString(body, "OptText", "optText"),
             btnText = optString(body, "BtnText", "btnText"),
+            appIconBytes = appIconBytes,
+            infoImageBytes = infoImgBytes,
             appIconBytesLen = appIconLen,
             infoImageBytesLen = infoImgLen,
             optImageBytesLen = optImgLen,
@@ -1103,6 +1156,8 @@ internal class FusionDesktopController(
                             subText = parsed.subText,
                             optText = parsed.optText,
                             btnText = parsed.btnText,
+                            appIconBytes = parsed.appIconBytes,
+                            infoImageBytes = parsed.infoImageBytes,
                             appIconBytesLen = parsed.appIconBytesLen,
                             infoImageBytesLen = parsed.infoImageBytesLen,
                             optImageBytesLen = parsed.optImageBytesLen,
