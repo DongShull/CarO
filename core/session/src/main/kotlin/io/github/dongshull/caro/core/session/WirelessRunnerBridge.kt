@@ -121,10 +121,9 @@ class WirelessRunnerBridge(
         route(session.sendCodecBlocking(blocking, allowWhenUnplugged))
 
     fun sendMetaDataAbilityRequest(
-        requestCaller: String,
         abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
         allowWhenUnplugged: Boolean = false,
-    ): List<SessionOutput> = route(session.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged))
+    ): List<SessionOutput> = route(session.sendMetaDataAbilityRequest(abilityMask, allowWhenUnplugged))
 
     fun sendAppsListRequest(
         requestCaller: String,

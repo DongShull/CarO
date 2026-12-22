@@ -519,14 +519,20 @@ class ControlSessionTest {
     @Test
     fun metaDataAbility514SendsOfficialRequestAndParsesResponse() {
         val plain = DmsdpSession(Synthetic.config(), Synthetic.KEY, SequenceRandom())
-        assertTrue(plain.sendMetaDataAbilityRequest("00010001").isEmpty())
+        assertTrue(plain.sendMetaDataAbilityRequest().isEmpty())
 
         val (session, _) = encryptedSession()
-        val reqFrame = session.sendMetaDataAbilityRequest("00010001", 7).only<DmsdpAction.Send>().bytes
+        val defaultFrame = session.sendMetaDataAbilityRequest().only<DmsdpAction.Send>().bytes
+        val defaultRecord = DeviceRecords.parseAll(phone.openControlFrame(defaultFrame)).single()
+        assertEquals(1L, defaultRecord.module)
+        assertEquals(514, defaultRecord.type)
+        assertEquals("""{"RequestAAData":1}""", defaultRecord.data.decodeToString())
+
+        val reqFrame = session.sendMetaDataAbilityRequest(63).only<DmsdpAction.Send>().bytes
         val reqRecord = DeviceRecords.parseAll(phone.openControlFrame(reqFrame)).single()
         assertEquals(1L, reqRecord.module)
         assertEquals(514, reqRecord.type)
-        assertEquals("""{"RequestAAData":7,"RequestCaller":"00010001"}""", reqRecord.data.decodeToString())
+        assertEquals("""{"RequestAAData":63}""", reqRecord.data.decodeToString())
 
         val resp = """{"ResponseAAData":{"MEDIA":true,"CALL":false,"NAVIGATION":true,"IOT":false}}""".toByteArray()
         val ev = session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 514, resp))
@@ -794,11 +800,11 @@ class ControlSessionTest {
         assertFailsWith<IllegalArgumentException> { session.sendDrivingMode(0, allowWhenUnplugged = true) }
 
         val close514 = DeviceRecords.parseAll(
-            phone.openControlFrame(session.sendMetaDataAbilityRequest("00010001", abilityMask = 0, allowWhenUnplugged = true).only<DmsdpAction.Send>().bytes),
+            phone.openControlFrame(session.sendMetaDataAbilityRequest(abilityMask = 0, allowWhenUnplugged = true).only<DmsdpAction.Send>().bytes),
         ).single()
         assertEquals(514, close514.type)
-        assertEquals("""{"RequestAAData":0,"RequestCaller":"00010001"}""", close514.data.decodeToString())
-        assertFailsWith<IllegalArgumentException> { session.sendMetaDataAbilityRequest("00010001", abilityMask = 63, allowWhenUnplugged = true) }
+        assertEquals("""{"RequestAAData":0}""", close514.data.decodeToString())
+        assertFailsWith<IllegalArgumentException> { session.sendMetaDataAbilityRequest(abilityMask = 63, allowWhenUnplugged = true) }
 
         // 535 拔出期间收到 isSupport=true 仍缓存能力，重插即可发 isBlocking=true，拔出仅允许发 isBlocking=false 释放
         session.feed(DmsdpChannel.CONTROL, phone.encryptedRecord(1, 535, """{"isSupport":true}""".toByteArray()))

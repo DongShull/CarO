@@ -187,6 +187,7 @@ internal fun HiCarSpecSettingsSection(settings: AppSettings) {
                         val expanded = entry.type in expandedTypes
                         HiCarSpecItemRow(
                             entry = entry,
+                            settings = settings,
                             redact = redact,
                             compact = compact,
                             expanded = expanded,
@@ -619,6 +620,7 @@ private fun PlugConnectorGlyph(
 @Composable
 private fun HiCarSpecItemRow(
     entry: HiCarCapabilityRegistry.Entry,
+    settings: AppSettings,
     redact: Boolean,
     compact: Boolean,
     expanded: Boolean,
@@ -757,6 +759,7 @@ private fun HiCarSpecItemRow(
         ) {
             HiCarSpecExpandedDetail(
                 entry = entry,
+                settings = settings,
                 redact = redact,
                 compact = compact,
             )
@@ -767,6 +770,7 @@ private fun HiCarSpecItemRow(
 @Composable
 private fun HiCarSpecExpandedDetail(
     entry: HiCarCapabilityRegistry.Entry,
+    settings: AppSettings,
     redact: Boolean,
     compact: Boolean,
 ) {
@@ -835,6 +839,70 @@ private fun HiCarSpecExpandedDetail(
                     style = UiType.footer(compact),
                     color = Palette.Accent,
                 )
+            }
+        }
+
+        // 514 掩码开关：1=仅媒体原厂 / 63=全请，本地保存，下次连接生效
+        if (entry.type == 514) {
+            val mask by AppSettings.observeMeta514RequestMask(LocalContext.current).collectAsState()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Palette.Card)
+                    .border(1.dp, Palette.CardBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "514 请求掩码（RequestAAData）",
+                        style = UiType.rowTitle(compact).copy(fontWeight = FontWeight.SemiBold),
+                        color = Palette.Text,
+                    )
+                    Text(
+                        text = "1=仅媒体（比亚迪原厂默认，不带 RequestCaller）/ 63=全请；本地保存，下次连接生效",
+                        style = UiType.footer(compact),
+                        color = Palette.Muted,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        AppSettings.META_514_MASK_MEDIA_ONLY to "1 · 仅媒体（原厂）",
+                        AppSettings.META_514_MASK_ALL to "63 · 全部元数据",
+                    ).forEach { (value, label) ->
+                        val selected = mask == value
+                        val chipShape = RoundedCornerShape(9.dp)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(chipShape)
+                                .background(if (selected) Palette.Tint else Palette.CardElevated)
+                                .border(1.dp, if (selected) Palette.Accent else Palette.CardBorder, chipShape)
+                                .dpadFocusRing(chipShape)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = { settings.meta514RequestMask = value },
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = UiType.footer(compact).copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = if (selected) Palette.Accent else Palette.Text2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         }
 

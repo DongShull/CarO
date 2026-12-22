@@ -213,8 +213,8 @@ internal object HiCarCapabilityRegistry {
             title = "元数据能力总开关",
             direction = "车→手+回",
             whatIsIt = "车机主动向手机声明想要哪些元数据（515/516/517/530/531 的总开关），手机回复各项是否开放。",
-            valueMeaning = "请求：{\"RequestAAData\":bitmask,\"RequestCaller\":\"<modelId>\"}（Bit1=1音频, Bit2=2通话, Bit3=4导航, Bit4=8日历, Bit5=16天气, Bit6=32情景；63=全请，0=关闭）；响应：{\"ResponseAAData\":{\"MEDIA\":bool,...}}（已按官方文档与实车抓包双重核实）。",
-            translationRule = "连接就绪与 VideoStarted 自动发送 514（RequestAAData=63）；拔出 514 时先发 RequestAAData=0 停推再切断，重插 514 立即补发 63。",
+            valueMeaning = "请求：{\"RequestAAData\":<mask>}（不带 RequestCaller，对比亚迪原厂抓包）；位定义：MEDIA=1 / CALL=2 / NAVIGATION=4 / CALENDAR=8 / WEATHER=16 / INTELLIGENT=32 / IOT=64（1=仅媒体原厂默认，63=全请，0=关闭）；响应：{\"ResponseAAData\":{\"MEDIA\":bool,...}}。",
+            translationRule = "经典/镜像/融合统一在 101 完成后 +500ms 首发 514（掩码读 meta514_request_mask，默认 1，仅接受 1/63）；经典/镜像未收到 ACK 时在 VideoStarted 补发一次；拔出 514 时先发 RequestAAData=0 停推再切断，重插立即补发。",
             state = Availability.WAITING,
             missingSignal = "需已连接 HiCar（手机 HiCar ≥ 13.2.0.390）",
             impact = "控制 515/516/517/530/531 元数据总开关；拔出后手机停止推送元数据",
@@ -664,15 +664,28 @@ internal object HiCarCapabilityRegistry {
         runCatching { Log.i(TAG, "type=$type 已写入本地传输层（手机响应另记）") }
     }
 
-    fun applyMetaDataAbilities(abilities: Map<String, Boolean>, rawPreview: String) {
+    /** 格式化 514 响应 7 项能力解析行（缺键记 absent，绝不补 false）。 */
+    fun formatMeta514AbilitiesLine(abilities: Map<String, Boolean>): String {
+        val keys = listOf("MEDIA", "CALL", "NAVIGATION", "CALENDAR", "WEATHER", "INTELLIGENT", "IOT")
+        val fields = keys.joinToString(" ") { key ->
+            val v = abilities.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
+            "$key=${v?.toString() ?: "absent"}"
+        }
+        return "514 abilities $fields"
+    }
+
+    fun applyMetaDataAbilities(abilities: Map<String, Boolean>, rawPreview: String, txToRxMs: Long? = null) {
+        val abilitiesLine = formatMeta514AbilitiesLine(abilities)
+        val rttPart = txToRxMs?.let { " txToRx=${it}ms" } ?: ""
         update(
             type = 514,
             state = Availability.AVAILABLE,
-            evidence = "RECV 514 payload=$rawPreview -> $abilities",
+            evidence = "RECV 514 payload=$rawPreview | $abilitiesLine$rttPart",
             missingSignal = "无缺失（手机已响应 514 ResponseAAData）",
             impact = "已按手机返回的能力表刷新 515/516/517/530 状态",
             stepRaw = "RECV 514 $rawPreview",
-            stepAck = "RECV ResponseAAData=$abilities",
+            stepTranslated = "$abilitiesLine$rttPart",
+            stepAck = "RECV $abilitiesLine$rttPart",
         )
         fun reflect(type: Int, keys: List<String>, label: String, unavailableImpact: String) {
             val found = keys.firstNotNullOfOrNull { k -> abilities.entries.firstOrNull { it.key.equals(k, ignoreCase = true) }?.value }

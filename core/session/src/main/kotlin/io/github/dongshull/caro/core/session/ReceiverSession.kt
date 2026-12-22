@@ -602,14 +602,13 @@ class ReceiverSession internal constructor(
     }
 
     fun sendMetaDataAbilityRequest(
-        requestCaller: String,
         abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
         allowWhenUnplugged: Boolean = false,
     ): List<SessionOutput> {
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()
         return session { out ->
-            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged) }, out)
+            handleDmsdp(call(SessionLayer.DMSDP) { layer.sendMetaDataAbilityRequest(abilityMask, allowWhenUnplugged) }, out)
         }
     }
 

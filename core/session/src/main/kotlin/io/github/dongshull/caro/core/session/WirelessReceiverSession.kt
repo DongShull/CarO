@@ -608,13 +608,12 @@ class WirelessReceiverSession internal constructor(
     }
 
     fun sendMetaDataAbilityRequest(
-        requestCaller: String,
         abilityMask: Int = io.github.dongshull.caro.core.dmsdp.DmsdpSession.META_ABILITY_DEFAULT_MASK,
         allowWhenUnplugged: Boolean = false,
     ): List<WirelessOutput> {
         if (ended) return emptyList()
         val w = wired ?: return emptyList()
-        return w.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged).map { WirelessOutput.Common(it) }
+        return w.sendMetaDataAbilityRequest(abilityMask, allowWhenUnplugged).map { WirelessOutput.Common(it) }
     }
 
     /** 向 HiCar 手机发送 528 融合桌面应用列表请求（默认带 RequestCode=-57），规则同 [ReceiverSession.sendAppsListRequest]；WiFi 阶段之前返回空列表。 */

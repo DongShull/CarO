@@ -101,6 +101,9 @@ class DmsdpSession(
     /** 手机是否经 535(CODEC_ABILITY) 宣告支持动态调帧（仅 true 时允许上报 isBlocking）。 */
     private var codecAbilitySupported = false
 
+    /** 最近一次 515 音频元数据的 (Name, Artist, Status)，用于仅 ElapsedTime 变化时静默。 */
+    private var lastMedia515Key: Triple<String?, String?, Int?>? = null
+
     /** 下一次希望被 [onTick] 调用的时间；null 表示目前没有定时任务。 */
     val nextTickAtMillis: Long?
         get() {
@@ -332,21 +335,19 @@ class DmsdpSession(
     }
 
     /**
-     * 向 HiCar 手机发送 514 元数据能力请求（控制通道 module 1，type 514，`{"RequestAAData":<bitmask>,"RequestCaller":"<fullModel>"}`）。
-     * 位定义：Bit1(1)=MEDIA, Bit2(2)=CALL, Bit3(4)=NAVIGATION, Bit4(8)=CALENDAR, Bit5(16)=WEATHER, Bit6(32)=INTELLIGENT；0 表示关闭全部元数据请求。
+     * 向 HiCar 手机发送 514 元数据能力请求（控制通道 module 1，type 514，`{"RequestAAData":<bitmask>}`，不带 RequestCaller，与比亚迪原厂抓包一致）。
+     * 荣耀/华为手机侧位定义：Bit1(1)=MEDIA, Bit2(2)=CALL, Bit3(4)=NAVIGATION, Bit4(8)=CALENDAR, Bit5(16)=WEATHER, Bit6(32)=INTELLIGENT, Bit7(64)=IOT；
+     * 默认 1（仅媒体原厂），可选 63（全请），0 表示关闭全部元数据请求。
      * [allowWhenUnplugged] 仅允许在 [abilityMask] == 0 时生效，用于 514 熔断拔出前通知手机停止推送。
      */
     fun sendMetaDataAbilityRequest(
-        requestCaller: String,
         abilityMask: Int = META_ABILITY_DEFAULT_MASK,
         allowWhenUnplugged: Boolean = false,
     ): List<DmsdpOutput> {
-        require(requestCaller.isNotBlank()) { "RequestCaller 不能为空" }
         require(abilityMask >= 0) { "RequestAAData 掩码不能为负: $abilityMask" }
         if (allowWhenUnplugged) require(abilityMask == 0) { "514 拔出放行仅允许发送 RequestAAData=0" }
         if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
-        val escaped = requestCaller.replace("\\", "\\\\").replace("\"", "\\\"")
-        val payload = """{"RequestAAData":$abilityMask,"RequestCaller":"$escaped"}""".toByteArray(Charsets.UTF_8)
+        val payload = """{"RequestAAData":$abilityMask}""".toByteArray(Charsets.UTF_8)
         val out = Outputs()
         sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_META_DATA_ABILITY, payload, out, allowWhenUnplugged = allowWhenUnplugged)
         return out.list
@@ -728,7 +729,7 @@ class DmsdpSession(
     }
 
     private fun onDeviceRecord(record: DeviceRecord, nowMillis: Long, out: Outputs) {
-        if (record.module == PhoneStateMessages.MODULE_CONTROL) {
+        if (record.module == PhoneStateMessages.MODULE_CONTROL && record.type != TYPE_MEDIA_METADATA) {
             config.traceHiCar("RX module=1 type=${record.type} bytes=${record.data.size} payload=${record.data.decodeToString()}")
         }
         val deviceData = record.type == DeviceMessageHandler.TYPE_DEVICE_DATA
@@ -927,11 +928,21 @@ class DmsdpSession(
                 record.type == TYPE_MEDIA_METADATA -> {
                 val parsed = parseMediaMetadata(record.data)
                 if (parsed != null) {
+                    if (!parsed.silentElapsedOnly) {
+                        config.traceHiCar("RX module=${record.module} type=${record.type} bytes=${record.data.size} payload=${record.data.decodeToString()}")
+                    }
                     if (config.isDataTypePlugged(TYPE_MEDIA_METADATA)) {
-                        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_MEDIA_METADATA, MEDIA_DATA_RESP_OK, out)
+                        sendRecord(
+                            PhoneStateMessages.MODULE_CONTROL,
+                            TYPE_MEDIA_METADATA,
+                            MEDIA_DATA_RESP_OK,
+                            out,
+                            silentTrace = parsed.silentElapsedOnly,
+                        )
                     }
                     parsed.event?.let { out.event(it) }
                 } else {
+                    config.traceHiCar("RX module=${record.module} type=${record.type} bytes=${record.data.size} payload=${record.data.decodeToString()}")
                     out.event(DmsdpEvent.UnhandledDeviceData(record.module, record.type, record.data))
                 }
             }
@@ -994,6 +1005,7 @@ class DmsdpSession(
         data: ByteArray,
         out: Outputs,
         allowWhenUnplugged: Boolean = false,
+        silentTrace: Boolean = false,
     ) {
         if (module == PhoneStateMessages.MODULE_CONTROL && !allowWhenUnplugged && !config.isDataTypePlugged(type)) {
             config.traceHiCar("BLOCKED module=1 type=$type bytes=${data.size}")
@@ -1001,10 +1013,9 @@ class DmsdpSession(
         }
         val record = DeviceRecords.encode(module, type, data)
         out.send(DmsdpChannel.CONTROL, sealControlFrame(record))
-        if (module == PhoneStateMessages.MODULE_CONTROL) {
+        if (module == PhoneStateMessages.MODULE_CONTROL && !silentTrace) {
             val payload = when (type) {
                 TYPE_BRAND_ICON_DATA -> "PNG"
-                TYPE_META_DATA_ABILITY -> "RequestAAData/RequestCaller（身份字段不落日志）"
                 else -> data.decodeToString()
             }
             val tag = if (allowWhenUnplugged) "TX(拔出释放)" else "TX"
@@ -1186,7 +1197,10 @@ class DmsdpSession(
         return DmsdpEvent.CodecAbilityReceived(isSupport, raw)
     }
 
-    private data class ParsedMediaMetadata(val event: DmsdpEvent.MediaMetadataUpdated?)
+    private data class ParsedMediaMetadata(
+        val event: DmsdpEvent.MediaMetadataUpdated?,
+        val silentElapsedOnly: Boolean = false,
+    )
 
     private fun parseMediaMetadata(data: ByteArray): ParsedMediaMetadata? {
         val root = try {
@@ -1202,11 +1216,16 @@ class DmsdpSession(
         val artist = str("Artist", "artist", "Singer", "singer", "Author", "author")
         val statusPrim = listOf("Status", "status", "PlayState", "playState", "isPlaying")
             .firstNotNullOfOrNull { nested[it] as? JsonPrimitive }
-        // 纯进度更新报文（仅含 ElapsedTime，不含歌名和播放态）：回 RespCode 但不触发仪表刷新。
+        val hasElapsedTime = "ElapsedTime" in nested || "elapsedTime" in nested
+        // 纯进度更新报文（仅含 ElapsedTime，不含 Name/Artist/Status）：回 RespCode=100000，静默不刷日志与仪表。
         if (title == null && artist == null && statusPrim == null) {
             val hasMediaField = listOf("ElapsedTime", "elapsedTime", "TotalTime", "totalTime", "AlbumName", "Lyric")
                 .any { it in nested }
-            return if (hasMediaField || "MediaData" in root || "mediaData" in root) ParsedMediaMetadata(null) else null
+            return if (hasMediaField || "MediaData" in root || "mediaData" in root) {
+                ParsedMediaMetadata(event = null, silentElapsedOnly = hasElapsedTime)
+            } else {
+                null
+            }
         }
         // 官方 515 Status：0 无任务 / 1 停止 / 2 暂停 / 3 播放 / 6 缓冲（按播放中保活不闪断）。
         val playing = when {
@@ -1217,14 +1236,23 @@ class DmsdpSession(
                 statusPrim.content.equals("buffering", ignoreCase = true) ||
                 statusPrim.content == "3" || statusPrim.content == "6"
         }
+        val statusKey = statusPrim?.intOrNull ?: if (playing) 3 else 0
+        val currentKey = Triple(title, artist, statusKey)
+        // Name/Artist/Status 全部未变且含 ElapsedTime 时，视为仅进度变化，可静默（仍回 100000）；
+        // 只要 Name、Artist、Status 任一变化，必须放行事件并记完整日志。
+        if (hasElapsedTime && currentKey == lastMedia515Key) {
+            return ParsedMediaMetadata(event = null, silentElapsedOnly = true)
+        }
+        lastMedia515Key = currentKey
         return ParsedMediaMetadata(
-            DmsdpEvent.MediaMetadataUpdated(
+            event = DmsdpEvent.MediaMetadataUpdated(
                 title = title,
                 artist = artist,
                 playing = playing,
                 rawStatus = statusPrim?.intOrNull,
                 rawPreview = sanitizePreview(data),
             ),
+            silentElapsedOnly = false,
         )
     }
 
@@ -1337,7 +1365,9 @@ class DmsdpSession(
         private const val TYPE_DRIVING_MODE = 506
         const val TYPE_SENSOR_DATA = 510
         const val TYPE_META_DATA_ABILITY = 514
-        const val META_ABILITY_DEFAULT_MASK = 63
+        const val META_ABILITY_MEDIA_ONLY_MASK = 1
+        const val META_ABILITY_ALL_MASK = 63
+        const val META_ABILITY_DEFAULT_MASK = META_ABILITY_MEDIA_ONLY_MASK
         const val TYPE_MEDIA_METADATA = 515
         const val TYPE_CALL_META_DATA = 516
         const val TYPE_USER_ACTIVE_DISCONNECT = 518

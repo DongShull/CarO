@@ -120,7 +120,6 @@ internal interface DmsdpLayer {
     fun sendCodecBlocking(blocking: Boolean, allowWhenUnplugged: Boolean = false): List<DmsdpOutput> = emptyList()
 
     fun sendMetaDataAbilityRequest(
-        requestCaller: String,
         abilityMask: Int = DmsdpSession.META_ABILITY_DEFAULT_MASK,
         allowWhenUnplugged: Boolean = false,
     ): List<DmsdpOutput> = emptyList()
@@ -218,10 +217,9 @@ internal class ProductionLayers(
             override fun sendCodecBlocking(blocking: Boolean, allowWhenUnplugged: Boolean) =
                 session.sendCodecBlocking(blocking, allowWhenUnplugged)
             override fun sendMetaDataAbilityRequest(
-                requestCaller: String,
                 abilityMask: Int,
                 allowWhenUnplugged: Boolean,
-            ) = session.sendMetaDataAbilityRequest(requestCaller, abilityMask, allowWhenUnplugged)
+            ) = session.sendMetaDataAbilityRequest(abilityMask, allowWhenUnplugged)
             override fun sendAppsListRequest(requestCaller: String, requestData: String, requestCode: Int?) =
                 session.sendAppsListRequest(requestCaller, requestData, requestCode)
             override fun sendAppOperation(appPackage: String, action: String) =
