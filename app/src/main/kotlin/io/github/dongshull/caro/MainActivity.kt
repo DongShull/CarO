@@ -872,6 +872,15 @@ private fun AppRoot(
     fun sendNavigationKey(code: Int) =
         if (projectionWireless) wireless.sendNavigationKey(code) else controller.sendNavigationKey(code)
 
+    fun onProjectionNavigationClick(code: Int) {
+        val button = if (code == MediaKeyForwarder.KEYCODE_HOME) "主页" else "返回"
+        val link = if (projectionWireless) "无线" else "有线"
+        Log.i("CarO-Keys", "[点击] HiCar 投屏左侧$button 按钮，$link keyCode=$code")
+        if (!sendNavigationKey(code)) {
+            Log.w("CarO-Keys", "投屏$button 未提交，$link 连接不可用 keyCode=$code")
+        }
+    }
+
     androidx.compose.runtime.DisposableEffect(phoneKeys, projectionWireless, controller, wireless) {
         if (phoneKeys) setProjectionHome { sendNavigationKey(MediaKeyForwarder.KEYCODE_HOME) }
         onDispose { setProjectionHome(null) }
@@ -960,6 +969,7 @@ private fun AppRoot(
             touchResets = resets,
             immersive = screen == Screen.PROJECTION || screen == Screen.FUSION_HOME,
             mirrorSmallWindow = mirror?.fullscreen == false,
+            onNavigationKey = if (phoneKeys) ::onProjectionNavigationClick else null,
             onInput = { input ->
                 if (projectionWireless) wireless.sendInput(input.toHiSightInput()) else controller.sendInput(input.toHiSightInput())
             },
