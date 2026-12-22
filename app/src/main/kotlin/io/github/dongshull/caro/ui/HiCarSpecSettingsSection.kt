@@ -1168,6 +1168,7 @@ private fun stateChipStyle(state: Availability): Triple<String, Color, Color> = 
     Availability.MISSING_VEHICLE_SIGNAL -> Triple("车机未提供", Palette.WarnBackground, Palette.Warn)
     Availability.MISSING_BACKEND -> Triple("缺后台", Palette.WarnBackground, Palette.Warn)
     Availability.PHONE_NOT_OPENED -> Triple("手机未开放", Palette.WarnBackground, Palette.Warn)
+    Availability.RESERVED -> Triple("预留", Palette.CardElevated, Palette.Muted)
     Availability.UNSUPPORTED_BY_POLICY -> Triple("不适用", Palette.CardElevated, Palette.Muted)
 }
 
@@ -1225,7 +1226,7 @@ private fun shortDescriptionFor(type: Int): String? = when (type) {
     521 -> "息屏/亮屏控制（无电源权限，按官方回不支持）"
     522 -> "车机摄像头拍照（摄像头已移除，按官方回100004）"
     523 -> "官方预留（虚拟调制解调器探测）"
-    524, 525, 526, 527 -> "官方预留未公开通道"
+    524, 525, 526, 527 -> "华为官方预留、无定义（仅探针，拔出停探针）"
     528 -> "融合桌面手机应用列表同步"
     529 -> "融合桌面手机应用启停操作"
     530 -> "日历/天气/情景智能卡片同步"

@@ -55,6 +55,11 @@ class HiCarCapabilityRegistryTest {
         assertTrue(integrated.any { it.type == 2 })
         assertTrue(unsupported.any { it.type == 500 })
         assertTrue(unsupported.any { it.type == 510 })
+        for (reservedType in 524..527) {
+            val entry = entries.first { it.type == reservedType }
+            assertEquals(HiCarCapabilityRegistry.Availability.RESERVED, entry.state)
+            assertTrue("华为官方预留、无定义" in entry.whatIsIt)
+        }
     }
 
     @Test

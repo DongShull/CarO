@@ -893,5 +893,31 @@ class ControlSessionTest {
         val reply531 = DeviceRecords.parseAll(phone.openControlFrame(out531.filterIsInstance<DmsdpAction.Send>().single().bytes)).single()
         assertEquals(531, reply531.type)
         assertEquals("""{"MessageDataResp":{"RespCode":100000,"Id":1020,"Type":2}}""", reply531.data.decodeToString())
+
+        // 524-527 官方预留：插通时探针记录前200字节且不回编造ACK；拔出后只记一条已中断，后续彻底静默
+        for (reservedType in 524..527) {
+            plugged.add(reservedType)
+            val probeOut = session.feed(
+                DmsdpChannel.CONTROL,
+                phone.encryptedRecord(1, reservedType, """{"probe":"hello_$reservedType"}""".toByteArray()),
+            )
+            val probeEv = probeOut.only<DmsdpEvent.ControlDataHandled>()
+            assertEquals(reservedType, probeEv.type)
+            assertTrue("hello_$reservedType" in probeEv.rawPreview)
+            assertTrue(probeOut.none { it is DmsdpAction.Send }, "预留通道 $reservedType 不得回编造 ACK")
+
+            plugged.remove(reservedType)
+            val firstStop = session.feed(
+                DmsdpChannel.CONTROL,
+                phone.encryptedRecord(1, reservedType, """{"probe":"blocked_1"}""".toByteArray()),
+            )
+            assertEquals(1, firstStop.filterIsInstance<DmsdpEvent.ControlDataHandled>().size)
+            assertTrue("已中断" in firstStop.only<DmsdpEvent.ControlDataHandled>().disposition)
+            val secondStop = session.feed(
+                DmsdpChannel.CONTROL,
+                phone.encryptedRecord(1, reservedType, """{"probe":"blocked_2"}""".toByteArray()),
+            )
+            assertTrue(secondStop.isEmpty(), "拔出后第二条预留报文应彻底停止日志探针")
+        }
     }
 }

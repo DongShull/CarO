@@ -1358,6 +1358,33 @@ class ConnectionController(context: Context) {
                 }
             }
             is SessionEvent.ControlDataHandled -> {
+                if (event.type in io.github.dongshull.caro.core.dmsdp.DmsdpSession.RESERVED_UNSPECIFIED_TYPES) {
+                    val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(event.type)
+                    if (!plugged) {
+                        Log.i(TAG, "[${current.id}] 预留通道 ${event.type} 已中断（插头已拔出，停止日志探针）")
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                            event.type,
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.RESERVED,
+                            "已中断（插头已拔出，停止日志探针）",
+                            stepRaw = "已中断（插头已拔出，停止日志探针）",
+                            stepTranslated = "${event.name} · 华为官方预留、无定义",
+                            stepSend = "已阻断（探针已停，不回编造ACK）",
+                            stepAck = "已中断",
+                        )
+                    } else {
+                        io.github.dongshull.caro.byd.BydDeviceProbe.deviceData(1L, event.type, event.rawPreview.toByteArray(), "${event.name}(${event.disposition})", null)
+                        io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
+                            event.type,
+                            io.github.dongshull.caro.byd.HiCarCapabilityRegistry.Availability.RESERVED,
+                            "RECV ${event.type} 探针(${event.disposition}) head200=${event.rawPreview.take(80)}",
+                            stepRaw = "RECV module=1 type=${event.type} head200=${event.rawPreview}",
+                            stepTranslated = "${event.name} · ${event.disposition}",
+                            stepSend = "不回编造 ACK（华为官方预留、无定义）",
+                            stepAck = "无 ACK",
+                        )
+                    }
+                    return
+                }
                 if (event.type == 503 && io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(503)) {
                     val focus = runCatching { org.json.JSONObject(event.rawPreview).optString("navFocus") }.getOrNull()
                     val yieldController = (app as? io.github.dongshull.caro.CaroApp)?.bydAppYield

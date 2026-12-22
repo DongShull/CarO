@@ -104,6 +104,9 @@ class DmsdpSession(
     /** 最近一次 515 音频元数据的 (Name, Artist, Status)，用于仅 ElapsedTime 变化时静默。 */
     private var lastMedia515Key: Triple<String?, String?, Int?>? = null
 
+    /** 524-527 官方预留项在拔出后是否已记过唯一一条「已中断」日志（重插后再拔出可重新记一次）。 */
+    private val reservedProbeInterruptedLogged = HashSet<Int>()
+
     /** 下一次希望被 [onTick] 调用的时间；null 表示目前没有定时任务。 */
     val nextTickAtMillis: Long?
         get() {
@@ -872,7 +875,10 @@ class DmsdpSession(
     }
 
     private fun onDeviceRecord(record: DeviceRecord, nowMillis: Long, out: Outputs) {
-        if (record.module == PhoneStateMessages.MODULE_CONTROL && record.type != TYPE_MEDIA_METADATA) {
+        if (record.module == PhoneStateMessages.MODULE_CONTROL &&
+            record.type != TYPE_MEDIA_METADATA &&
+            record.type !in RESERVED_UNSPECIFIED_TYPES
+        ) {
             config.traceHiCar("RX module=1 type=${record.type} bytes=${record.data.size} payload=${record.data.decodeToString()}")
         }
         val deviceData = record.type == DeviceMessageHandler.TYPE_DEVICE_DATA
@@ -1183,6 +1189,35 @@ class DmsdpSession(
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type == TYPE_MEDIA_PLAYBACK_STATE -> {
                 out.event(parseMediaPlaybackState(record.data))
             }
+            record.module == PhoneStateMessages.MODULE_CONTROL && record.type in RESERVED_UNSPECIFIED_TYPES -> {
+                if (config.isDataTypePlugged(record.type)) {
+                    reservedProbeInterruptedLogged.remove(record.type)
+                    val head200 = previewFirst200Bytes(record.data)
+                    config.traceHiCar(
+                        "RX 预留探针 module=${record.module} type=${record.type} len=${record.data.size} head200=$head200",
+                    )
+                    out.event(
+                        DmsdpEvent.ControlDataHandled(
+                            record.type,
+                            "RESERVED_${record.type}",
+                            "华为官方预留、无定义（仅探针记录，不回编造ACK，len=${record.data.size}B）",
+                            head200,
+                        ),
+                    )
+                } else if (reservedProbeInterruptedLogged.add(record.type)) {
+                    config.traceHiCar(
+                        "RX 预留探针已中断 module=${record.module} type=${record.type}（插头已拔出，停止日志探针）",
+                    )
+                    out.event(
+                        DmsdpEvent.ControlDataHandled(
+                            record.type,
+                            "RESERVED_${record.type}",
+                            "已中断（插头已拔出，停止日志探针）",
+                            "",
+                        ),
+                    )
+                }
+            }
             record.module == PhoneStateMessages.MODULE_CONTROL && record.type in OBSERVED_NOTIFY_TYPES -> {
                 val label = OBSERVED_NOTIFY_TYPES.getValue(record.type)
                 out.event(DmsdpEvent.ControlDataHandled(record.type, label, "已接收通知", record.data.decodeToString()))
@@ -1397,6 +1432,26 @@ class DmsdpSession(
         } catch (_: MalformedMessageException) {
             DmsdpEvent.ForegroundAppUpdated(null, null, null, raw)
         }
+    }
+
+    /** 取载荷前 200 字节用于 524–527 预留探针日志（文本规范化为单行，二进制输出十六进制）。 */
+    private fun previewFirst200Bytes(data: ByteArray): String {
+        if (data.isEmpty()) return "<空>"
+        val head = if (data.size <= 200) data else data.copyOf(200)
+        val text = head.decodeToString()
+        val nonPrintable = text.count { (it.code < 0x20 && it != '\r' && it != '\n' && it != '\t') || it == '\uFFFD' }
+        if (nonPrintable * 5 > text.length) {
+            val hex = buildString(head.size * 2) {
+                for (b in head) {
+                    val v = b.toInt() and 0xFF
+                    append(HEX_CHARS[v ushr 4])
+                    append(HEX_CHARS[v and 0x0F])
+                }
+            }
+            return "<hex:${head.size}/${data.size}B $hex>"
+        }
+        val clean = text.replace(Regex("""[\r\n\t]+"""), " ").replace(Regex("""[\u0000-\u001F\u007F]"""), "?")
+        return if (data.size > 200) "$clean…" else clean
     }
 
     /**
@@ -1780,6 +1835,7 @@ class DmsdpSession(
                 """"vehicleWindow":{"leftFrontSupport":"false","rightFrontSupport":"false","leftBackSupport":"false","rightBackSupport":"false","isPercentSupport":"false"}""" +
                 """}}"""
             ).toByteArray(Charsets.UTF_8)
+        val RESERVED_UNSPECIFIED_TYPES: Set<Int> = setOf(524, 525, 526, 527)
         private val OBSERVED_NOTIFY_TYPES: Map<Int, String> = mapOf(
             503 to "NAV_FOCUS",
             517 to "NAV_META_DATA",
@@ -1788,10 +1844,6 @@ class DmsdpSession(
         private val UNSUPPORTED_OR_DEFERRED_TYPES: Map<Int, Pair<String, String>> = mapOf(
             507 to ("CAR_STATE" to "低油低电，车机未提供数据"),
             523 to ("RESERVED_523" to "官方预留通道523(实车观测virtualModem)，车机未提供"),
-            524 to ("RESERVED_524" to "官方预留通道524，无公开定义"),
-            525 to ("RESERVED_525" to "官方预留通道525，无公开定义"),
-            526 to ("RESERVED_526" to "官方预留通道526，无公开定义"),
-            527 to ("RESERVED_527" to "官方预留通道527，无公开定义"),
         )
 
         /** 1～5 位 ASCII 数字、值在 1～65535 之间的端口。 */
