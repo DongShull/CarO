@@ -155,9 +155,9 @@ internal class DeviceMessageHandler(
             val ignoreCamera = config.ignoreAndroidCamera ?: if (config.fusionManagement) true else null
             ignoreCamera?.let { put("5017", it) }
             // 2015（CAMERA_CUSTOM_ON_DEVICE）：无相机形态按原厂 HiCarCarAdapter 走 5017=true + cameraCustomDefine=null（缺席）。
-            config.cameraCustomDefine?.takeIf { it.isNotEmpty() }?.let { put("2015", it) }
+            config.cameraCustomDefine?.takeIf { it.isNotBlank() }?.let { put("2015", it) }
             // 2028（SOFT_AP_CONFIG）：仅在拿到本机真实 SoftAp 配置时发（JSON 字符串），拿不到则缺席（绝不编造 SSID/密码）。
-            config.softApConfig?.takeIf { it.isNotEmpty() }?.let { put("2028", it) }
+            config.softApConfig?.takeIf { it.isNotBlank() }?.let { put("2028", it) }
             if (config.fusionManagement) {
                 put("1033", FUSION_PROP_1033)
                 put("2027", FUSION_PROP_2027_CHANNELS)

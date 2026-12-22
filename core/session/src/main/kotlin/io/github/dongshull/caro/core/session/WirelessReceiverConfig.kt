@@ -157,11 +157,12 @@ class WirelessReceiverConfig(
             if (phone != null) desktop?.declare(phone, this, traceHiCar)
             // 照原厂比亚迪 HiCarCarAdapter.withIsEnableIntegration(true) + CarAuthentication.setCarDetail：经典/镜像/融合三档常发 "true"。
             put("ENABLE_INTEGRATION", "true")
+            ReceiverConfig.removeEmptyCarDetailEntries(this, traceHiCar)
             if (phone != null) {
-                ReceiverConfig.traceCarDetail("无线蓝牙", desktop?.mode, this, traceHiCar)
+                ReceiverConfig.traceCarDetail("无线蓝牙", desktop, this, traceHiCar)
                 if (isFusion) {
                     traceHiCar(
-                        "桌面 无线蓝牙/WiFi阶段两键核验：DESKTOP_INFO_KEY=${this["DESKTOP_INFO_KEY"] ?: "无"} " +
+                        "桌面 无线蓝牙/WiFi阶段两键核验：DESKTOP_INFO_KEY=${this["DESKTOP_INFO_KEY"] ?: "缺席"} " +
                             "ENABLE_INTEGRATION=${this["ENABLE_INTEGRATION"]?.let { "\"$it\"(String)" } ?: "无"}",
                     )
                 }

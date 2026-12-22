@@ -73,18 +73,23 @@ class DesktopSession(
                 "custom_ability(outer=${phone.envelope["custom_ability"] ?: "无"},data=${phone.data["custom_ability"] ?: "无"}) " +
                 "outerKeys=$safeOuterKeys dataKeys=$safeDataKeys",
         )
-        // 单桌面不运行多桌面回调，CarInfo 保留空 DESKTOP_INFO_KEY。
+        // 单桌面（未注册多桌面回调 / showDesktopSetting=false）：
+        // 查证自 BYD PhoneCar SDK classes4.dex `CarInfo.setCarDetail`（对 TextUtils.isEmpty(value) 直接 return）与
+        // `DesktopInfoAdapter.setDesktopInfo`：原厂绝不向线上发送空串 `"DESKTOP_INFO_KEY":""`，单桌面时该键缺席不发。
         if (mode == DesktopMode.FUSION && enableIntegration && fusionOnly) {
             val list = DesktopNegotiation.parse(params)
             val supported = phoneLauncherSupport == true && (list.isEmpty() || mode.desktopId in list)
             pending = mode.desktopId.takeIf { supported }
             integrationDeclared = supported
-            if (supported) {
-                info["DESKTOP_INFO_KEY"] = ""
-            }
+            info.remove("DESKTOP_INFO_KEY")
             // 三档无条件常发 ENABLE_INTEGRATION="true"（照原厂写死）。
             info["ENABLE_INTEGRATION"] = "true"
-            trace("桌面 translated mode=fusion phoneList=$list 单桌面=true current=$pending enableIntegration=$supported ENABLE_INTEGRATION=true")
+            val desktopKeySource = if (supported) "单桌面模式(fusionOnly=true)按原厂规范不发" else "单桌面模式手机不支持不发"
+            trace(
+                "桌面 translated mode=${mode.key} phoneList=$list 单桌面=true currentDesktop=${pending ?: "无"} " +
+                    "enableIntegration=$supported DESKTOP_INFO_KEY=缺席 来源=$desktopKeySource ENABLE_INTEGRATION=true",
+            )
+            trace("桌面 send oper_type=1 待封装 data=" + JsonObject(info.mapValues { JsonPrimitive(it.value) }))
             return
         }
         val address = mac
@@ -100,13 +105,18 @@ class DesktopSession(
         integrationDeclared = fusionActive && enableIntegration
         // 三档（经典/镜像/融合）无条件常发 ENABLE_INTEGRATION="true"（照原厂写死），不改变经典/镜像 DESKTOP_INFO_KEY 协商。
         info["ENABLE_INTEGRATION"] = "true"
-        val hasDesktopKey = "DESKTOP_INFO_KEY" in info
+        val desktopKeyVal = info["DESKTOP_INFO_KEY"]
+        val desktopKeySource = when {
+            desktopKeyVal != null -> "多桌面协商(${decision.reason})"
+            mode == DesktopMode.CLASSIC -> "经典档不发"
+            else -> "协商未命中不发(${decision.reason})"
+        }
         val integrationRaw = info["ENABLE_INTEGRATION"]
         trace(
             "桌面 translated mode=${mode.key} phoneList=$list 交集=${decision.intersection} " +
-                "current=$pending 声明=${pending != null} enableIntegration=$integrationDeclared " +
-                "两键核验(DESKTOP_INFO_KEY=$hasDesktopKey,ENABLE_INTEGRATION=${integrationRaw?.let { "\"$it\"(String)" } ?: "无"}) " +
-                "原因=${decision.reason}",
+                "currentDesktop=${pending ?: "无"} 声明=${pending != null} enableIntegration=$integrationDeclared " +
+                "DESKTOP_INFO_KEY=${desktopKeyVal ?: "缺席"} 来源=$desktopKeySource " +
+                "ENABLE_INTEGRATION=${integrationRaw?.let { "\"$it\"(String)" } ?: "无"} 原因=${decision.reason}",
         )
         trace("桌面 send oper_type=1 待封装 data=" + JsonObject(info.mapValues { JsonPrimitive(it.value) }))
     }

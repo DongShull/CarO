@@ -216,8 +216,10 @@ class ReceiverConfig(
         // 照原厂比亚迪 HiCarCarAdapter.withIsEnableIntegration(true) + CarAuthentication.setCarDetail：经典/镜像/融合三档常发 "true"。
         // 注意：不改动经典/镜像档 DESKTOP_INFO_KEY 及桌面协商逻辑，仅补此键。
         put("ENABLE_INTEGRATION", "true")
+        // 照原厂 CarInfo.setCarDetail（TextUtils.isEmpty(key)||TextUtils.isEmpty(value) 直接拒绝）：兜底剔除任何空值键，杜绝发出 ""。
+        removeEmptyCarDetailEntries(this, traceHiCar)
         if (phone != null) {
-            traceCarDetail("有线", desktop?.mode, this, traceHiCar)
+            traceCarDetail("有线", desktop, this, traceHiCar)
         }
     }
 
@@ -255,17 +257,39 @@ class ReceiverConfig(
             target["SCREEN_HEIGHT"] = display.height.toString()
         }
 
+        /** 对齐原厂 `CarInfo.setCarDetail`：过滤任何空键或空串值，防止空字符串触发手机认证 Peer(17) 失败。 */
+        internal fun removeEmptyCarDetailEntries(
+            target: MutableMap<String, String>,
+            trace: (String) -> Unit,
+        ) {
+            val emptyKeys = target.entries.filter { (k, v) -> k.isBlank() || v.isEmpty() }.map { it.key }
+            if (emptyKeys.isNotEmpty()) {
+                for (key in emptyKeys) target.remove(key)
+                trace("carDetail 拦截并移除空值键=$emptyKeys（对齐原厂 CarInfo.setCarDetail 禁发空串规则）")
+            }
+        }
+
         internal fun traceCarDetail(
             linkLabel: String,
-            mode: DesktopMode?,
+            desktop: DesktopSession?,
             info: Map<String, String>,
             trace: (String) -> Unit,
         ) {
             val json = kotlinx.serialization.json.JsonObject(
                 info.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) },
             )
+            val desktopKeyVal = info["DESKTOP_INFO_KEY"]
+            val desktopKeySource = when {
+                desktop == null -> "无桌面会话不发"
+                desktopKeyVal != null -> "多桌面协商"
+                desktop.mode == DesktopMode.CLASSIC -> "经典档不发"
+                desktop.mode == DesktopMode.FUSION && desktop.fusionActive -> "单桌面融合按原厂规范不发"
+                else -> "协商未声明不发"
+            }
             trace(
-                "carDetail TX($linkLabel) mode=${mode?.key ?: "default"} " +
+                "carDetail TX($linkLabel) mode=${desktop?.mode?.key ?: "default"} " +
+                    "currentDesktop=${desktop?.activeDesktop ?: "无"} " +
+                    "DESKTOP_INFO_KEY=${desktopKeyVal ?: "缺席"} 来源=$desktopKeySource " +
                     "ENABLE_INTEGRATION=${info["ENABLE_INTEGRATION"]} isSupportRoundCorner=${info["isSupportRoundCorner"]} " +
                     "DPI=${info["DPI"]} data=$json",
             )
