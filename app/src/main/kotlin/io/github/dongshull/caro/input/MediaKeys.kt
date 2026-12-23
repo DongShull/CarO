@@ -35,6 +35,8 @@ object MediaKeys {
     class Target(
         val label: String,
         val wakeVoice: (() -> Unit)? = null,
+        /** 导航键（返回 / 主页）专用通道（HiCar 走 550 虚拟键及融合桌面本地返回，CarPlay 为空则沿用通用按键包）。 */
+        val sendNavigationKey: ((keyCode: Int) -> Boolean)? = null,
         /** 并行通道钩子（仅 HiCar 509/555 在各自规范页插头插通时使用；默认拔出时无副作用，绝不动 UIBC）。 */
         val onHiCarParallelKey: ((rawKeyCode: Int, resolvedKeyCode: Int) -> Unit)? = null,
         val send: (HiSightInput.Key) -> Unit,
@@ -60,7 +62,8 @@ object MediaKeys {
     private val main = Handler(Looper.getMainLooper())
 
     // 以下只在主线程上访问。
-    private val forwarder = MediaKeyForwarder()
+    private val forwarder = MediaKeyForwarder().apply { navigationKeysActive = false }
+    private var navigationActive = false
     /** DiPlay CarPlayMediaButton: BYD LP names vary by firmware, never assume numeric codes. */
     fun probeLongPress() {
         val names = mapOf(
@@ -235,6 +238,17 @@ object MediaKeys {
         forwarder.blockCarVoiceDuringProjection = blockCarVoice
         forwarder.callKeysEnabled = callOn
         forwarder.customBindings = bindings
+        forwarder.navigationKeysActive = navigationActive
+    }
+
+    /** 同步主界面是否正处于可接管方向盘导航键（返回 / 主页 / 确认）的投屏画面前台。 */
+    fun setNavigationActive(active: Boolean) {
+        main.post {
+            if (navigationActive == active && forwarder.navigationKeysActive == active) return@post
+            navigationActive = active
+            forwarder.navigationKeysActive = active
+            Log.i(TAG, "方向盘导航键接管状态：active=$active")
+        }
     }
 
     private fun cancelPendingVoice() {
@@ -529,6 +543,20 @@ object MediaKeys {
                         stepAck = "等待手机 505 voiceState=1",
                     )
                     dedicatedWake.invoke()
+                }
+                continue
+            }
+            val navSend = current.sendNavigationKey
+            if (navSend != null &&
+                (key.keyCode == MediaKeyForwarder.KEYCODE_BACK || key.keyCode == MediaKeyForwarder.KEYCODE_HOME)
+            ) {
+                if (key.action == HiSightInput.Key.Action.DOWN) {
+                    val ok = navSend(key.keyCode)
+                    Log.i(
+                        TAG,
+                        "发给手机（${current.label}）：方向盘导航键走 550（${MediaKeyForwarder.label(key.keyCode)}，submitted=$ok）",
+                    )
+                    current.onHiCarParallelKey?.invoke(rawKeyCode.takeIf { it > 0 } ?: key.keyCode, key.keyCode)
                 }
                 continue
             }

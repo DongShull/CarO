@@ -89,7 +89,6 @@ import io.github.dongshull.caro.platform.wifi.WifiStatus
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.AudioPreferences
 import io.github.dongshull.caro.settings.ClarityPreferences
-import io.github.dongshull.caro.settings.MediaKeyPreferences
 import io.github.dongshull.caro.settings.WirelessMode
 import io.github.dongshull.caro.settings.WirelessNetworkPreferences
 import io.github.dongshull.caro.settings.WirelessPreferences
@@ -1778,6 +1777,9 @@ class WirelessController(
             wakeVoice = {
                 if (!tearingDown) runner.submit { MediaKeys.sendVoiceWakeupNow("无线 #$id") { bridge.sendVoiceWakeup(true) } }
             },
+            sendNavigationKey = { keyCode ->
+                if (tearingDown) false else sendNavigationKey(keyCode)
+            },
             onHiCarParallelKey = { rawKey, resolvedKey ->
                 if (!tearingDown) handleParallelWheelKey(this, rawKey, resolvedKey)
             },
@@ -2134,7 +2136,7 @@ class WirelessController(
             // PLAY 只在回控连上后才发：手机接受了 PLAY，回控就绪。
             SessionEvent.PlayAccepted -> {
                 current.inputReady = current.touchNegotiated && !current.tearingDown
-                if (current.keyNegotiated && !current.tearingDown && MediaKeyPreferences(app).anyEnabled) {
+                if (current.keyNegotiated && !current.tearingDown) {
                     MediaKeys.ready(app, current.keys)
                 }
             }

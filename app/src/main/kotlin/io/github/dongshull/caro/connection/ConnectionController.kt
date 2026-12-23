@@ -67,7 +67,6 @@ import io.github.dongshull.caro.platform.usb.WiredTimeouts
 import io.github.dongshull.caro.settings.AppSettings
 import io.github.dongshull.caro.settings.AudioPreferences
 import io.github.dongshull.caro.settings.ClarityPreferences
-import io.github.dongshull.caro.settings.MediaKeyPreferences
 import io.github.dongshull.caro.settings.VideoPreferences
 import io.github.dongshull.caro.settings.WiredNetworkPreferences
 import io.github.dongshull.caro.settings.WiredRoute
@@ -766,6 +765,9 @@ class ConnectionController(context: Context) {
             wakeVoice = {
                 if (!tearingDown) post { MediaKeys.sendVoiceWakeupNow("有线 #$id") { session.sendVoiceWakeup(true) } }
             },
+            sendNavigationKey = { keyCode ->
+                if (tearingDown) false else sendNavigationKey(keyCode)
+            },
             onHiCarParallelKey = { rawKey, resolvedKey ->
                 if (!tearingDown) handleParallelWheelKey(this, rawKey, resolvedKey)
             },
@@ -1156,7 +1158,7 @@ class ConnectionController(context: Context) {
             // PLAY 只在回控连上后才发：手机接受了 PLAY，回控就绪。
             SessionEvent.PlayAccepted -> {
                 current.inputReady = current.touchNegotiated && !current.tearingDown
-                if (current.keyNegotiated && !current.tearingDown && MediaKeyPreferences(app).anyEnabled) {
+                if (current.keyNegotiated && !current.tearingDown) {
                     MediaKeys.ready(app, current.keys)
                 }
             }

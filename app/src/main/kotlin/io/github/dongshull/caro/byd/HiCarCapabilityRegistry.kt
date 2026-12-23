@@ -520,9 +520,9 @@ internal object HiCarCapabilityRegistry {
             direction = "车→手",
             whatIsIt = "融合投屏的主页键直接返回车机应用网格。返回键和经典投屏的主页键交给手机处理。",
             valueMeaning = "0 返回、1 主页、2 多任务、3 快捷设置。当前只发送返回和主页。",
-            translationRule = "SDK 550 在车机服务内转为 HiSight 虚拟键，走 UIBC 类别 3，返回事件 2、主页事件 3，坐标均为 0。",
+            translationRule = "方向盘自定义学习（返回上一级 / 返回主页）及系统返回/主页键接入 550，在车机服务内转为 HiSight 虚拟键（UIBC 类别 3，返回事件 2、主页事件 3，坐标均为 0）。",
             state = Availability.WAITING,
-            missingSignal = "等待投屏返回或主页操作",
+            missingSignal = "等待方向盘或系统返回/主页操作",
             impact = "优先发送已协商的虚拟键，写入后 800ms 无 532 或前台变化时补发普通按键。关闭或手机未选回虚拟键时直接发普通按键。",
         ),
         Entry(

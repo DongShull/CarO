@@ -99,6 +99,12 @@ class MediaKeyForwarder {
     var customBindings: Map<WheelAction, WheelKey> = emptyMap()
 
     /**
+     * 当前是否处于可接管方向盘导航键（返回 / 主页 / 确认）的投屏画面前台；
+     * 默认 true（纯逻辑单测默认生效），主界面按页面与前后台生命周期实时同步，避免在融合网格、设置页或原车应用里误吞导航键。
+     */
+    var navigationKeysActive: Boolean = true
+
+    /**
      * 同一键在未收到配对 ACTION_UP 的情况下，短时间内（默认 [DEFAULT_REPEAT_SUPPRESS_MS]）再次收到 repeatCount=0
      * 的 ACTION_DOWN 视为长按自动重复（比亚迪等车机长按物理键不产生 KEY_REPEAT，而是连发 repeatCount=0 的按下）。
      * 设为 0 可关闭该抑制。
@@ -145,7 +151,7 @@ class MediaKeyForwarder {
         WheelAction.Category.MEDIA -> mediaKeysEnabled
         WheelAction.Category.VOICE -> voiceKeysEnabled
         WheelAction.Category.CALL -> callKeysEnabled
-        WheelAction.Category.NAV -> true
+        WheelAction.Category.NAV -> navigationKeysActive
     }
 
     /** 兼容四参旧签名（供单元测试与无扫描码入口调用）。 */
@@ -186,7 +192,12 @@ class MediaKeyForwarder {
                 val msg = if (suppressByVoice505 && !blockCarVoiceDuringProjection) "505 语音已唤醒，拦截原车小迪去重" else "已屏蔽原车语音"
                 return Result(true, emptyList(), msg)
             }
-            return Result(false, emptyList(), "该类方向盘按键开关未开启，交还车机")
+            val reason = if (customAction?.category == WheelAction.Category.NAV) {
+                "当前不在投屏画面，方向盘导航键交还车机"
+            } else {
+                "该类方向盘按键开关未开启，交还车机"
+            }
+            return Result(false, emptyList(), reason)
         }
         if (!ready) return Result(false, emptyList(), "没有能发键的连接，交还系统")
 

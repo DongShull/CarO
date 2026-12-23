@@ -866,21 +866,20 @@ private fun AppRoot(
         wireless.onSettingsClosed()
         route = Screen.HOME
     }
-    // 仅 HiCar 投屏画面接管导航键，融合桌面和设置页保留本地返回。
+    // 仅投屏画面前台接管方向盘导航键（返回 / 主页 / 确认），融合桌面、设置页及后台均交还车机。
     val phoneKeys = screen == Screen.PROJECTION && videoReady &&
         projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id
+    val navKeysActive = activityForeground && screen == Screen.PROJECTION && (
+        phoneKeys ||
+            (projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id && projectingExt != null)
+        )
     fun sendNavigationKey(code: Int) =
         if (projectionWireless) wireless.sendNavigationKey(code) else controller.sendNavigationKey(code)
 
-    fun onProjectionNavigationClick(code: Int) {
-        val button = if (code == MediaKeyForwarder.KEYCODE_HOME) "主页" else "返回"
-        val link = if (projectionWireless) "无线" else "有线"
-        Log.i("CarO-Keys", "[点击] HiCar 投屏左侧$button 按钮，$link keyCode=$code")
-        if (!sendNavigationKey(code)) {
-            Log.w("CarO-Keys", "投屏$button 未提交，$link 连接不可用 keyCode=$code")
-        }
+    androidx.compose.runtime.DisposableEffect(navKeysActive) {
+        io.github.dongshull.caro.input.MediaKeys.setNavigationActive(navKeysActive)
+        onDispose { io.github.dongshull.caro.input.MediaKeys.setNavigationActive(false) }
     }
-
     androidx.compose.runtime.DisposableEffect(phoneKeys, projectionWireless, controller, wireless) {
         if (phoneKeys) setProjectionHome { sendNavigationKey(MediaKeyForwarder.KEYCODE_HOME) }
         onDispose { setProjectionHome(null) }
@@ -969,7 +968,6 @@ private fun AppRoot(
             touchResets = resets,
             immersive = screen == Screen.PROJECTION || screen == Screen.FUSION_HOME,
             mirrorSmallWindow = mirror?.fullscreen == false,
-            onNavigationKey = if (phoneKeys) ::onProjectionNavigationClick else null,
             onInput = { input ->
                 if (projectionWireless) wireless.sendInput(input.toHiSightInput()) else controller.sendInput(input.toHiSightInput())
             },

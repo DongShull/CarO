@@ -58,6 +58,7 @@ enum class WheelAction(
     ANSWER_CALL("answer_call", MediaKeyForwarder.KEYCODE_CALL, "接听电话", Category.CALL),
     END_CALL("end_call", MediaKeyForwarder.KEYCODE_ENDCALL, "挂断电话", Category.CALL),
     NAV_BACK("nav_back", MediaKeyForwarder.KEYCODE_BACK, "返回上一级", Category.NAV),
+    NAV_HOME("nav_home", MediaKeyForwarder.KEYCODE_HOME, "返回主页 / 融合桌面", Category.NAV),
     NAV_SELECT("nav_select", MediaKeyForwarder.KEYCODE_DPAD_CENTER, "确认 / 选中", Category.NAV),
     ;
 

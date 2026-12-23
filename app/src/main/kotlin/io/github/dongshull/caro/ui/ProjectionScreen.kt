@@ -9,10 +9,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -29,10 +27,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.dongshull.caro.R
-import io.github.dongshull.caro.platform.media.MediaKeyForwarder
 import io.github.dongshull.caro.platform.media.VideoDecoder
 import io.github.dongshull.caro.projection.ProjectionSurface
 import io.github.dongshull.caro.projection.api.ProjectionInput
@@ -41,7 +37,7 @@ import io.github.dongshull.caro.projection.toProjectionInput
 
 /**
  * 全屏投屏页（协议无关）：手机画面铺满屏幕（藏起状态栏和导航栏），触摸换算为通用 [ProjectionInput] 交给 [onInput]。
- * 调用方提供 [onNavigationKey] 时，在投屏画面左侧显示返回和主页键。
+ * 画面上不再叠加 CarO 自绘导航图标，保留手机原厂悬浮按钮；返回与主页由方向盘按键及系统键对接 550。
  */
 @Composable
 internal fun ProjectionScreen(
@@ -52,7 +48,6 @@ internal fun ProjectionScreen(
     onSurfaceChanged: ((Surface?) -> Unit)? = null,
     immersive: Boolean = true,
     mirrorSmallWindow: Boolean = false,
-    onNavigationKey: ((Int) -> Unit)? = null,
 ) {
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         ProjectionSurface(
@@ -67,16 +62,6 @@ internal fun ProjectionScreen(
             touchResetKey = touchResets,
             onSurfaceChanged = onSurfaceChanged,
         )
-        if (state.firstFrame && onNavigationKey != null) {
-            Column(
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                ProjectionNavigationButton(home = false) { onNavigationKey(MediaKeyForwarder.KEYCODE_BACK) }
-                ProjectionNavigationButton(home = true) { onNavigationKey(MediaKeyForwarder.KEYCODE_HOME) }
-            }
-        }
         if (!state.firstFrame) {
             val transition = rememberInfiniteTransition(label = "projection_wait")
             val dotAlpha by transition.animateFloat(
@@ -134,26 +119,5 @@ internal fun ProjectionScreen(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun ProjectionNavigationButton(home: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = if (home) Glyphs.Home else Glyphs.Back,
-            contentDescription = if (home) "HiCar 主页" else "HiCar 返回",
-            tint = Color.White.copy(alpha = 0.88f),
-            modifier = Modifier
-                .size(40.dp)
-                .background(Color(0x70181B22), RoundedCornerShape(12.dp))
-                .padding(9.dp),
-        )
     }
 }

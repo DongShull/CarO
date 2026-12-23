@@ -112,4 +112,45 @@ class WheelKeyMappingTest {
         assertEquals(0, tap2.singleVoicePendingRawKey)
         assertTrue(f.onKey(MediaKeyForwarder.KEYCODE_BYD_VOICE, down = false, repeatCount = 0, eventTime = 3_470L).handled)
     }
+
+    @Test
+    fun wheelNavBindingsRespectProjectionForegroundAndReleaseSymmetrically() {
+        val f = MediaKeyForwarder().apply {
+            ready = true
+            mediaKeysEnabled = false
+            voiceKeysEnabled = false
+            callKeysEnabled = false
+            navigationKeysActive = false
+            customBindings = mapOf(
+                WheelAction.NAV_BACK to WheelKey(289),
+                WheelAction.NAV_HOME to WheelKey(305),
+            )
+        }
+        assertEquals(WheelAction.NAV_HOME, WheelAction.fromId("nav_home"))
+        assertTrue(WheelKeyPolicy.isProtectedKey(3, WheelAction.NAV_HOME), "系统 HOME 仍受保护防全局劫持")
+        assertFalse(WheelKeyPolicy.isProtectedKey(305, WheelAction.NAV_HOME), "方向盘空闲物理键允许绑定返回主页")
+
+        // 不在投屏画面前台时，方向盘导航键交还车机
+        assertFalse(f.onKey(289, down = true, repeatCount = 0, eventTime = 100L).handled)
+        assertFalse(f.onKey(305, down = true, repeatCount = 0, eventTime = 120L).handled)
+
+        // 进入投屏画面前台后，返回键和主页键正常拦截并输出标准 BACK / HOME 键码
+        f.navigationKeysActive = true
+        val backDown = f.onKey(289, down = true, repeatCount = 0, eventTime = 200L)
+        assertTrue(backDown.handled)
+        assertEquals(MediaKeyForwarder.KEYCODE_BACK, backDown.keys.single().keyCode)
+        assertTrue(f.onKey(289, down = false, repeatCount = 0, eventTime = 240L).handled)
+
+        // 融合主页按下后立刻切回融合网格（navigationKeysActive 随即变 false），松手 UP 仍必须对称吃掉
+        val homeDown = f.onKey(305, down = true, repeatCount = 0, eventTime = 300L)
+        assertTrue(homeDown.handled)
+        assertEquals(MediaKeyForwarder.KEYCODE_HOME, homeDown.keys.single().keyCode)
+        f.navigationKeysActive = false
+        val homeUp = f.onKey(305, down = false, repeatCount = 0, eventTime = 340L)
+        assertTrue(homeUp.handled, "按下已被拦截时，即使立刻离屏，配对抬起也必须对称消费")
+        assertEquals(HiSightInput.Key.Action.UP, homeUp.keys.single().action)
+        assertEquals(MediaKeyForwarder.KEYCODE_HOME, homeUp.keys.single().keyCode)
+        // 再次按下则已交还车机
+        assertFalse(f.onKey(305, down = true, repeatCount = 0, eventTime = 400L).handled)
+    }
 }
