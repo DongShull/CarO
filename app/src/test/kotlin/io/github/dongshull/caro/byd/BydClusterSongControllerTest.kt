@@ -17,16 +17,26 @@ class BydClusterSongControllerTest {
 
         val longTitle = "歌".repeat(200)
         val formatted = BydClusterSongController.formatSongText(longTitle, "歌手")!!
-        assertTrue(formatted.toByteArray(Charsets.UTF_16LE).size <= 255)
+        assertTrue(formatted.toByteArray(Charsets.UTF_16LE).size <= 96, "应截断在 BYD MCU 96 字节上限内")
+        assertEquals(50, BydClusterSongController.computeProgressPercent(90, 180))
+        assertEquals(0, BydClusterSongController.computeProgressPercent(-5, 180))
+        assertEquals(100, BydClusterSongController.computeProgressPercent(220, 180))
+        assertNull(BydClusterSongController.computeProgressPercent(10, 0))
     }
 
     @Test
     fun acceptedValidatesZeroVendorReturnCodeAndClearingMode() {
+        assertTrue(
+            BydClusterSongController.accepted(
+                "cmd=43e00030/43e0000a/43fb1008\nsource=0\nbroadcast=0\nstate=0\ntext=0\nsinger=0\nprogress=0",
+                clearing = false,
+            ),
+        )
         assertTrue(BydClusterSongController.accepted("source=0\nstate=0\ntext=0", clearing = false))
         assertTrue(BydClusterSongController.accepted("source=-2147482648\nstate=0\ntext=-2147482648", clearing = false))
         assertFalse(BydClusterSongController.accepted("source=0\nstate=-1\ntext=0", clearing = false))
         assertFalse(BydClusterSongController.accepted("write=ERR SecurityException", clearing = false))
-        assertTrue(BydClusterSongController.accepted("state=0", clearing = true))
+        assertTrue(BydClusterSongController.accepted("cmd=43e00030/43e0000a/43fb1008\nstate=0", clearing = true))
         assertFalse(BydClusterSongController.accepted("source=0\nstate=0", clearing = true))
     }
 }

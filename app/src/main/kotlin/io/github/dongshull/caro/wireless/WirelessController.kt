@@ -3191,9 +3191,11 @@ class WirelessController(
             }
             if (mediaEvent.trackOrStatusChanged) {
                 caroApp?.bydClusterSong?.onMetadata(
-                    merged?.name,
-                    merged?.artist,
-                    merged?.playing ?: false,
+                    title = merged?.name,
+                    artist = merged?.artist,
+                    playing = merged?.playing ?: false,
+                    elapsedSec = merged?.elapsedSec,
+                    totalSec = merged?.totalSec,
                 )
             }
         } else {

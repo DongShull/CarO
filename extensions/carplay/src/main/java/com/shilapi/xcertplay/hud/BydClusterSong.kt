@@ -192,9 +192,10 @@ internal object ClusterSongWriteResult {
 /** 经本机网络 ADB（app_process）以 shell 身份向比亚迪仪表多媒体卡片写入音源、播放状态与 UTF-16LE 歌名。 */
 object BydClusterSongTool {
     private const val DEVICE = 1007
-    private const val SOURCE = 0x33F00030
-    private const val STATE = 0x43E0000A
-    private const val TEXT = 0x43FB1008
+    private const val FALLBACK_SOURCE = 0x43E00030
+    private const val FALLBACK_STATE = 0x43E0000A
+    private const val FALLBACK_TEXT = 0x43FB1008
+    private const val MAX_MCU_TEXT_BYTES = 96
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -207,12 +208,19 @@ object BydClusterSongTool {
         }
     }
 
+    private fun featureId(name: String, fallback: Int): Int = runCatching {
+        Class.forName("android.hardware.bydauto.BYDAutoFeatureIds").getField(name).getInt(null)
+    }.getOrDefault(fallback)
+
     @SuppressLint("PrivateApi")
     private fun write(args: Array<String>) {
         runCatching { android.os.Looper.prepareMainLooper() }
         val thread = Class.forName("android.app.ActivityThread")
         val main = thread.getMethod("systemMain").invoke(null)
-        val context = thread.getMethod("getSystemContext").invoke(main)
+        val context = thread.getMethod("getSystemContext").invoke(main) as Context
+        val sourceCmd = featureId("INSTRUMENT_MUSIC_SOURCE_SET", FALLBACK_SOURCE)
+        val stateCmd = featureId("INSTRUMENT_MUSIC_STATE_SET", FALLBACK_STATE)
+        val textCmd = featureId("INSTRUMENT_MUSIC_INFO_SET", FALLBACK_TEXT)
         val deviceClass = Class.forName("android.hardware.bydauto.instrument.BYDAutoInstrumentDevice")
         val device = try {
             deviceClass.getMethod("getInstance", Context::class.java).invoke(null, context)
@@ -221,11 +229,31 @@ object BydClusterSongTool {
         }
         val setState = deviceClass.getMethod("setMediaState", Int::class.java, Int::class.java, Int::class.java)
         val setInfo = deviceClass.getMethod("setMediaInfo", Int::class.java, Int::class.java, ByteArray::class.java)
-        args.getOrNull(0)?.takeIf { it != "-" }?.let { println("source=${setState.invoke(device, DEVICE, SOURCE, it.toInt())}") }
-        args.getOrNull(1)?.takeIf { it != "-" }?.let { println("state=${setState.invoke(device, DEVICE, STATE, it.toInt())}") }
+        val sendSource3 = runCatching {
+            deviceClass.getMethod("sendMusicSource", Int::class.java, Int::class.java, Int::class.java)
+        }.getOrNull()
+        args.getOrNull(0)?.takeIf { it != "-" }?.let { raw ->
+            val sourceVal = raw.toInt()
+            val ret = sendSource3?.invoke(device, DEVICE, sourceCmd, sourceVal)
+                ?: setState.invoke(device, DEVICE, sourceCmd, sourceVal)
+            println("source=$ret")
+            runCatching {
+                context.sendBroadcast(
+                    android.content.Intent("byd.intent.action.INSTRUMENT_SOURCE")
+                        .putExtra("byd.intent.extra.SOURCE", sourceVal),
+                )
+            }
+        }
+        args.getOrNull(1)?.takeIf { it != "-" }?.let { println("state=${setState.invoke(device, DEVICE, stateCmd, it.toInt())}") }
         args.getOrNull(2)?.takeIf { it != "-" }?.let { encoded ->
-            val text = String(Base64Compat.decode(encoded), Charsets.UTF_8).toByteArray(Charsets.UTF_16LE)
-            println("text=${if (text.size > ClusterSongState.MAX_TEXT_BYTES) "ERR" else setInfo.invoke(device, DEVICE, TEXT, text)}")
+            val rawText = String(Base64Compat.decode(encoded), Charsets.UTF_8)
+            var end = minOf(rawText.length, MAX_MCU_TEXT_BYTES / 2)
+            while (end > 0 && rawText.substring(0, end).toByteArray(Charsets.UTF_16LE).size > MAX_MCU_TEXT_BYTES) {
+                end--
+                if (end > 0 && Character.isLowSurrogate(rawText[end])) end--
+            }
+            val text = rawText.substring(0, end).toByteArray(Charsets.UTF_16LE)
+            println("text=${setInfo.invoke(device, DEVICE, textCmd, text)}")
         }
     }
 }
