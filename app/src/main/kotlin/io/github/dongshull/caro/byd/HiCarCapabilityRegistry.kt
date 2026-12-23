@@ -220,7 +220,7 @@ internal object HiCarCapabilityRegistry {
             direction = "车→手+回",
             whatIsIt = "车机主动向手机声明想要哪些元数据（515/516/517/530/531 的总开关），手机回复各项是否开放。",
             valueMeaning = "请求：{\"RequestAAData\":<mask>}（不带 RequestCaller，对比亚迪原厂抓包）；位定义：MEDIA=1 / CALL=2 / NAVIGATION=4 / CALENDAR=8 / WEATHER=16 / INTELLIGENT=32 / IOT=64（1=仅媒体原厂默认，63=全请，0=关闭）；响应：{\"ResponseAAData\":{\"MEDIA\":bool,...}}。",
-            translationRule = "经典/镜像/融合统一在 101 完成后 +500ms 首发 514（掩码读 meta514_request_mask，默认 1，仅接受 1/63）；经典/镜像未收到 ACK 时在 VideoStarted 补发一次；拔出 514 时先发 RequestAAData=0 停推再切断，重插立即补发。",
+            translationRule = "经典/镜像/融合统一在 101 完成后 +500ms 首发 514（融合默认 63，经典和镜像默认 1，手动选择按模式保存）；经典/镜像未收到 ACK 时在 VideoStarted 补发一次；拔出 514 时先发 RequestAAData=0 停推再切断，重插立即补发。",
             state = Availability.WAITING,
             missingSignal = "需已连接 HiCar（手机 HiCar ≥ 13.2.0.390）",
             impact = "控制 515/516/517/530/531 元数据总开关；拔出后手机停止推送元数据",

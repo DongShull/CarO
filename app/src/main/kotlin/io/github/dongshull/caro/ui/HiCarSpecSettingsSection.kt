@@ -861,7 +861,7 @@ private fun HiCarSpecExpandedDetail(
                         color = Palette.Text,
                     )
                     Text(
-                        text = "1=仅媒体（比亚迪原厂默认，不带 RequestCaller）/ 63=全请；本地保存，下次连接生效",
+                        text = "融合默认 63，经典和镜像默认 1。各模式单独保存，下次连接生效。",
                         style = UiType.footer(compact),
                         color = Palette.Muted,
                     )

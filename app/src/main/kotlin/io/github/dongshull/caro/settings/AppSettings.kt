@@ -29,9 +29,12 @@ class AppSettings(context: Context) {
             if (saved != null) return DesktopMode.fromKey(saved) ?: DesktopMode.CLASSIC
             return if (prefs.getBoolean(KEY_MIRROR_DESKTOP, false)) DesktopMode.MIRROR else DesktopMode.CLASSIC
         }
-        set(value) = prefs.edit {
-            putString(KEY_DESKTOP_MODE, value.key)
-            putBoolean(KEY_MIRROR_DESKTOP, value == DesktopMode.MIRROR)
+        set(value) {
+            prefs.edit {
+                putString(KEY_DESKTOP_MODE, value.key)
+                putBoolean(KEY_MIRROR_DESKTOP, value == DesktopMode.MIRROR)
+            }
+            _meta514RequestMaskState.value = resolveMeta514RequestMask(value).mask
         }
 
     /** 兼容旧布尔读写：映射到 [desktopMode] 的镜像档与经典档。 */
@@ -99,39 +102,44 @@ class AppSettings(context: Context) {
             iconSize.intValue = next
         }
 
-    /** 514 元数据请求掩码配置解析结果（值仅接受 1/63，其余按 1 回退并记日志）。 */
-    data class Meta514MaskConfig(
-        val mask: Int,
-        val source: String,
-    )
+    private fun maskKey(mode: DesktopMode) = "${KEY_META_514_MASK}_${mode.key}"
 
-    /** 读取本地配置 `meta514_request_mask`（Int，默认 1，只接受 1/63；其他值回退 1 并记诊断日志）。 */
-    fun resolveMeta514RequestMask(): Meta514MaskConfig {
-        if (!prefs.contains(KEY_META_514_MASK)) {
-            return Meta514MaskConfig(mask = META_514_MASK_MEDIA_ONLY, source = "默认")
+    // 旧版只有一个手动配置，归入升级时选中的桌面，避免融合档的 63 带到经典档。
+    init {
+        if (prefs.contains(KEY_META_514_MASK)) synchronized(prefs) {
+            val old = prefs.all[KEY_META_514_MASK]
+            val key = maskKey(desktopMode)
+            prefs.edit {
+                if (!prefs.contains(key) && old is Int && validMask(old)) putInt(key, old)
+                remove(KEY_META_514_MASK)
+            }
         }
-        val rawObj = prefs.all[KEY_META_514_MASK]
-        val rawInt = rawObj as? Int
-        if (rawInt == META_514_MASK_MEDIA_ONLY || rawInt == META_514_MASK_ALL) {
-            return Meta514MaskConfig(mask = rawInt, source = "配置")
-        }
-        Log.w("CarO-HiCarCaps", "514 mask config invalid value=$rawObj fallback=1")
-        return Meta514MaskConfig(mask = META_514_MASK_MEDIA_ONLY, source = "默认")
     }
 
-    /** 514 元数据能力请求掩码（1=仅媒体原厂 / 63=全请），本地保存、下次连接生效。 */
+    private fun validMask(value: Int) = value == META_514_MASK_MEDIA_ONLY || value == META_514_MASK_ALL
+
+    data class Meta514MaskConfig(val mask: Int, val source: String)
+
+    fun resolveMeta514RequestMask(mode: DesktopMode = desktopMode): Meta514MaskConfig {
+        val fallback = if (mode == DesktopMode.FUSION) META_514_MASK_ALL else META_514_MASK_MEDIA_ONLY
+        val raw = prefs.all[maskKey(mode)]
+        if (raw is Int && validMask(raw)) return Meta514MaskConfig(raw, "${mode.label}配置")
+        if (raw != null) Log.w("CarO-HiCarCaps", "514 mask config invalid value=$raw fallback=$fallback")
+        return Meta514MaskConfig(fallback, "${mode.label}默认")
+    }
+
+    /** 按桌面分别保存手动选择，下次连接生效。 */
     var meta514RequestMask: Int
         get() = resolveMeta514RequestMask().mask.also { _meta514RequestMaskState.value = it }
         set(value) {
-            val valid = if (value == META_514_MASK_MEDIA_ONLY || value == META_514_MASK_ALL) {
-                value
-            } else {
-                Log.w("CarO-HiCarCaps", "514 mask config invalid value=$value fallback=1")
-                META_514_MASK_MEDIA_ONLY
+            val mode = desktopMode
+            val key = maskKey(mode)
+            prefs.edit {
+                if (validMask(value)) putInt(key, value) else remove(key)
             }
-            Log.i("CarO-HiCarCaps", "[点击] 华为HiCar规范 514 掩码保存为 $valid（下次连接生效）")
-            prefs.edit { putInt(KEY_META_514_MASK, valid) }
-            _meta514RequestMaskState.value = valid
+            val mask = resolveMeta514RequestMask(mode).mask
+            Log.i("CarO-HiCarCaps", "[点击] 华为HiCar规范 ${mode.label} 514 掩码保存为 $mask（下次连接生效）")
+            _meta514RequestMaskState.value = mask
         }
 
     /** 一期探针：仅经典档生效，连接就绪后额外发一包 528 请求验证手机是否回应用列表，默认关。 */

@@ -2922,7 +2922,7 @@ class WirelessController(
 
     private fun sendMeta514Ability(current: Attempt, trigger: String) {
         val plug514 = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(514)
-        val maskConfig = settings.resolveMeta514RequestMask()
+        val maskConfig = settings.resolveMeta514RequestMask(current.config.desktop?.mode ?: DesktopMode.CLASSIC)
         val mask = maskConfig.mask
         val source = maskConfig.source
         val payloadJson = """{"RequestAAData":$mask}"""
