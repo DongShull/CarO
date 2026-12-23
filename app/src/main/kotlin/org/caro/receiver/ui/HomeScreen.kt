@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -72,8 +71,8 @@ private val TOP_BADGE_MIN = 560.dp
 /**
  * 首页：横竖屏统一的旗舰极简新能源车机座舱布局（主舞台见 [HomeCockpitCards.kt]，快捷控制坞见 [HomeControlDock.kt]）。
  * - 顶栏：左侧品牌徽标 + 应用名 + 实时状态胶囊，中间（启用扩展协议时）协议切换滑块，右侧宿主机网络徽章 + 日夜切换 + 「设置」；
- * - 横屏宽屏：左侧「连接手机」主舞台卡片，中间竖向排列全屏/声音/缩放/自启四块快捷控制磁贴，最右侧整列宿主机信息卡片；
- * - 竖屏 / 窄屏：完全保留同一套共用座舱主卡、竖向快捷控制列与宿主机信息卡片，由多栏自动转为上下单列平滑滚动。
+ * - 横屏宽屏：左侧「连接手机」主舞台卡片（华为 HiCar / 苹果 CarPlay 共用，扫码二维码与配对码也留在卡片内不割裂），右侧「座舱快捷控制坞」；
+ * - 竖屏 / 窄屏：完全保留同一套共用座舱主卡与快捷控制坞，由左右双栏自动转为上下单列平滑滚动。
  */
 @Composable
 internal fun HomeScreen(
@@ -139,7 +138,6 @@ internal fun HomeScreen(
         val dualPane = fill && contentWidth >= DUAL_PANE_MIN
         val gap = if (compact) 12.dp else 18.dp
         val showTopBadge = contentWidth >= TOP_BADGE_MIN
-        val controlColumnWidth = if (compact) 140.dp else 156.dp
 
         CompositionLocalProvider(LocalCompact provides compact) {
             Column(
@@ -191,33 +189,17 @@ internal fun HomeScreen(
                                 .weight(1.12f)
                                 .fillMaxHeight(),
                         )
-                        // 保持原有右侧区域总权重 0.94 不变，连接主卡宽度与改造前完全一致；
-                        // 右侧内部再拆为「竖向快捷控制列 + 最右侧宿主机信息卡片」。
-                        Row(
-                            Modifier
+                        CockpitControlDock(
+                            appSettings = appSettings,
+                            audioPrefs = audioPrefs,
+                            bootOn = bootOn,
+                            onToggleBoot = onToggleBoot,
+                            isSessionActive = isSessionActive,
+                            modifier = Modifier
                                 .weight(0.94f)
                                 .fillMaxHeight(),
-                            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
                         ) {
-                            CockpitControlDock(
-                                appSettings = appSettings,
-                                audioPrefs = audioPrefs,
-                                bootOn = bootOn,
-                                onToggleBoot = onToggleBoot,
-                                isSessionActive = isSessionActive,
-                                modifier = Modifier
-                                    .width(controlColumnWidth)
-                                    .fillMaxHeight(),
-                                fillHeight = true,
-                            )
-                            HardwareInfoCard(
-                                wiredState,
-                                wireless,
-                                activeExt,
-                                Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                            )
+                            HardwareInfoCard(wiredState, wireless, activeExt, Modifier.weight(1f))
                         }
                     }
                 } else {
@@ -252,16 +234,10 @@ internal fun HomeScreen(
                             onToggleBoot = onToggleBoot,
                             isSessionActive = isSessionActive,
                             modifier = Modifier.fillMaxWidth(),
-                        )
-                        val infoHeight = if (contentWidth >= 360.dp) 260.dp else 420.dp
-                        HardwareInfoCard(
-                            wiredState,
-                            wireless,
-                            activeExt,
-                            Modifier
-                                .fillMaxWidth()
-                                .height(infoHeight),
-                        )
+                        ) {
+                            val infoHeight = if (contentWidth >= 360.dp) 260.dp else 420.dp
+                            HardwareInfoCard(wiredState, wireless, activeExt, Modifier.height(infoHeight))
+                        }
                     }
                 }
             }
