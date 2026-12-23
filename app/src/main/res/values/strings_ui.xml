@@ -144,7 +144,7 @@
 
     <!-- 桌面图标随日夜主题自动切换 -->
 
-    <!-- 侧边栏版本与 GitHub 更新卡片 -->
+    <!-- 侧边栏版本与 Gitee 更新卡片 -->
     <string name="update_card_version">v%1$s</string>
     <string name="update_badge_idle">检查更新</string>
     <string name="update_badge_checking">检查中</string>
@@ -156,24 +156,20 @@
     <string name="update_badge_failed">重试</string>
     <string name="update_badge_offline_build">纯离线版</string>
     <string name="update_sub_offline_build">当前安装包未内置联网检查更新</string>
-    <string name="update_sub_idle">点击检查 GitHub 新版本</string>
-    <string name="update_sub_checking">正在连接 GitHub 检查…</string>
-    <string name="update_sub_latest">已是最新版本 · GitHub</string>
+    <string name="update_sub_idle">点击检查 Gitee 新版本</string>
+    <string name="update_sub_checking">正在连接 Gitee 检查…</string>
+    <string name="update_sub_latest">已是最新版本 · Gitee</string>
     <string name="update_sub_available">发现 v%1$s · 点击下载安装</string>
-    <string name="update_sub_downloading_direct">GitHub 直连下载中…</string>
-    <string name="update_sub_downloading_proxy">ghfast.top 加速下载中…</string>
-    <string name="update_sub_downloading_gitee">Gitee 国内镜像下载中…</string>
+    <string name="update_sub_downloading_gitee">Gitee 国内直连下载中…</string>
     <string name="update_sub_ready">v%1$s 已就绪 · 点击覆盖安装</string>
     <string name="update_sub_failed">检查或下载失败 · 点击重试</string>
     <string name="update_dialog_title">版本与更新</string>
     <string name="update_dialog_current">当前版本</string>
     <string name="update_dialog_latest">最新版本</string>
     <string name="update_dialog_changelog_title">本次更新内容</string>
-    <string name="update_dialog_changelog_empty">暂无更新说明，可点击「打开 GitHub」查看完整发布日志。</string>
-    <string name="update_dialog_route_hint">下载策略：GitHub 直连 → ghfast.top 代理 → Gitee 国内镜像兜底</string>
-    <string name="update_dialog_route_direct">当前通道：GitHub 原始地址直连</string>
-    <string name="update_dialog_route_proxy">当前通道：直连不通，已自动切换 ghfast.top 加速</string>
-    <string name="update_dialog_route_gitee">当前通道：Gitee 国内镜像兜底（GitHub 与代理均不通自动切换）</string>
+    <string name="update_dialog_changelog_empty">暂无更新说明，可点击「打开 Gitee」查看完整发布记录。</string>
+    <string name="update_dialog_route_hint">更新通道：Gitee 国内直连</string>
+    <string name="update_dialog_route_gitee">更新渠道：%1$s · Gitee 国内直连</string>
     <string name="update_dialog_verified">SHA-256 完整性校验已通过，可直接覆盖安装</string>
     <string name="update_perm_title">安装未知应用权限</string>
     <string name="update_perm_badge_ok">已开启</string>
@@ -191,7 +187,7 @@
     <string name="update_action_export_downloads">存到下载目录</string>
     <string name="update_action_open_file_manager">打开文件管理</string>
     <string name="update_action_cancel">取消下载</string>
-    <string name="update_action_github">打开 GitHub</string>
+    <string name="update_action_gitee">打开 Gitee</string>
     <string name="update_action_close">关闭</string>
     <string name="update_no_browser">车机未找到可用浏览器，请直接在应用内下载安装</string>
     <string name="update_no_file_manager">未找到可直达的文件管理器，请从桌面打开车机自带「文件管理」进入「%1$s」安装</string>
@@ -208,8 +204,8 @@
     <string name="settings_boot_permissions_ready">悬浮窗等必需权限均已就绪，点击可展开查看或调整</string>
     <string name="settings_boot_permissions_badge_ready">已就绪</string>
     <string name="settings_byd_call_popup_title">屏蔽比亚迪原生来电浮窗</string>
-    <string name="settings_byd_call_popup_summary">投屏前台期间隐藏车机原生来电弹窗（HiCar / CarPlay 通用，需网络 ADB）</string>
-    <string name="settings_byd_call_popup_hint">仅在投屏处于前台时，通过本机网络 ADB 临时禁用 com.byd.bluetoothcall 的悬浮窗权限，避免原生来电浮窗挡住导航或通话画面；退出前台、断开投屏或异常闪退后由守护进程尝试恢复原状。</string>
+    <string name="settings_byd_call_popup_summary">投屏与融合桌面前台期间隐藏车机原生来电弹窗（比亚迪默认开，HiCar / CarPlay 通用）</string>
+    <string name="settings_byd_call_popup_hint">在投屏画面或融合桌面处于前台时，通过本机网络 ADB 临时禁用 com.byd.bluetoothcall 的悬浮窗权限，并在 HiCar 通话时同步原厂 HiCar 通话态，避免原生来电浮窗盖住画面；退出前台、断开投屏或异常闪退后自动恢复原状。</string>
     <string name="settings_byd_call_popup_confirm_text">开启后将复用本应用已授权的车机本机网络 ADB（127.0.0.1:5555），仅在投屏前台期间临时屏蔽比亚迪原生蓝牙电话（com.byd.bluetoothcall）的来电浮窗。\n\n• 仅修改该单个应用的悬浮窗权限，不影响接打电话和蓝牙回连；\n• 内置 10 秒心跳超时自动还原，应用异常退出时尝试恢复。\n\n请在弹出的车机调试授权框中勾选「一律允许」并点击「允许」。</string>
     <string name="settings_byd_call_popup_ready">网络 ADB 检查通过，投屏前台时尝试屏蔽。</string>
     <string name="settings_byd_call_popup_hidden">已回读悬浮窗权限为忽略，实际来电表现请在车机核实。</string>
@@ -241,8 +237,8 @@
     <string name="home_warning_go_to_setting">前往处理</string>
     <string name="settings_version_channel_debug">调试渠道</string>
     <string name="settings_version_channel_beta">Beta 共存渠道</string>
-    <string name="settings_version_channel_preview">预发布渠道</string>
-    <string name="settings_version_channel_stable">正式渠道</string>
+    <string name="settings_version_channel_preview">测试版</string>
+    <string name="settings_version_channel_stable">正式版</string>
     <string name="host_info_title">宿主机信息</string>
     <string name="host_info_refresh_hint">5 秒刷新</string>
     <string name="host_info_permissions_granted">权限已授权</string>

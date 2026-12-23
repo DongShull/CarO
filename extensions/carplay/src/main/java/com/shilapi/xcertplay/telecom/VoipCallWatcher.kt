@@ -9,7 +9,7 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import io.github.dongshull.caro.platform.log.Log
+import org.caro.receiver.platform.log.Log
 import androidx.annotation.RequiresApi
 
 /**

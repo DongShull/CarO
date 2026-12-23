@@ -22,16 +22,16 @@
 }
 
 # 经车机本机网络 ADB（app_process）从命令行直接按类名反射启动的入口类，R8 静态可达性分析不到，必须保留。
--keep class io.github.dongshull.caro.wifi.HotspotSwitchMain {
+-keep class org.caro.receiver.wifi.HotspotSwitchMain {
     public static void main(java.lang.String[]);
 }
--keep class io.github.dongshull.caro.wifi.ScanSwitchMain {
+-keep class org.caro.receiver.wifi.ScanSwitchMain {
     public static void main(java.lang.String[]);
 }
--keep class io.github.dongshull.caro.byd.BydCallPopupTool {
+-keep class org.caro.receiver.byd.BydCallPopupTool {
     public static void main(java.lang.String[]);
 }
--keep class io.github.dongshull.caro.byd.BydClusterSongMain {
+-keep class org.caro.receiver.byd.BydClusterSongMain {
     public static void main(java.lang.String[]);
 }
 
@@ -39,7 +39,7 @@
 -dontwarn org.bouncycastle.**
 
 # 保留通过 ServiceLoader 动态发现的可拔插投屏协议扩展实现类及其无参构造。
--keep class * implements io.github.dongshull.caro.projection.api.ProjectionExtensionProvider {
+-keep class * implements org.caro.receiver.projection.api.ProjectionExtensionProvider {
     public <init>();
 }
 
@@ -51,10 +51,10 @@
 }
 
 # 本机已授权 ADB 只读蓝牙查询入口。
--keep class io.github.dongshull.caro.adb.DeviceAdbReadMain {
+-keep class org.caro.receiver.adb.DeviceAdbReadMain {
     public static void main(java.lang.String[]);
 }
 
--keep class io.github.dongshull.caro.byd.BydGearProbeMain {
+-keep class org.caro.receiver.byd.BydGearProbeMain {
     public static void main(java.lang.String[]);
 }

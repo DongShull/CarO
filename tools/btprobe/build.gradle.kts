@@ -12,11 +12,11 @@ base {
 }
 
 android {
-    namespace = "io.github.dongshull.caro.btprobe"
+    namespace = "org.caro.receiver.btprobe"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "io.github.dongshull.caro.btprobe"
+        applicationId = "org.caro.receiver.btprobe"
         minSdk = libs.versions.minSdk.get().toInt()
         versionCode = 1
         versionName = "0.1.0"

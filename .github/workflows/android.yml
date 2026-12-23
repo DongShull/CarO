@@ -1,16 +1,17 @@
 # =============================================================================
 # 三阶段极速 DAG 自动化构建、质检与双端发布流水线（GitHub Releases + Gitee 镜像）
 #
-# 版本号规则（X.Y.Z = 大版本.正式版.测试预发布版）：
-#   - X.Y.0（第 3 位为 0，如 0.3.0、0.4.0）→ 正式版（GitHub Latest 绿标）
-#   - X.Y.Z（第 3 位 >= 1，如 0.3.38）    → 测试预发布版（Pre-release 橙标）
+# 正式版和测试版共用递增序号，由 CARO_CHANNEL 选择独立更新目录。
 #
 # 流水线 3 阶段（单机热 Daemon 一次编译完成单测+Lint+打包，发布与镜像独立可重跑）：
 #   1. build          ：凭据守门 + 动态打包参数解析 + 单机热编译（核心单测/Lint/API 23 + Release 签名打包 + APK 质检）
 #   2. release_github ：两段式原子发布直链 APK 与中文更新说明到 GitHub Releases（失败可秒级重跑）
-#   3. sync_gitee     ：独立同步 APK 与 latest.json 到 Gitee 国内镜像（失败可 15 秒单独重跑）
+#   3. sync_gitee     ：独立同步 APK 与 README.md 到 Gitee 国内镜像（失败可 15 秒单独重跑）
 # =============================================================================
 name: 构建与发布
+
+env:
+  CARO_CHANNEL: ${{ inputs.update_channel || 'test' }}
 
 concurrency:
   group: build-${{ inputs.release_tag || github.ref }}
@@ -25,8 +26,13 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      update_channel:
+        description: "更新渠道（stable 正式版 / test 测试版）"
+        type: choice
+        options: [test, stable]
+        default: test
       release_tag:
-        description: "可选：指定发版号（如 v0.4.0 发正式版；留空自动递增测试预发布版）"
+        description: "可选：指定发版号，留空按 Gitee 两个渠道的最高版本自动递增"
         required: false
         default: ""
       dry_run:
@@ -64,10 +70,6 @@ on:
         type: boolean
         required: false
         default: false
-      update_proxy_origin:
-        description: "可选：GitHub 加速代理域名（留空默认 https://ghfast.top，代理失效时网页直接更换）"
-        required: false
-        default: ""
       target_sha:
         description: "可选：指定要构建的提交 SHA（留空取当前分支最新提交）"
         required: false
@@ -121,6 +123,9 @@ jobs:
               fi
             fi
           fi
+          if [ "${GITHUB_REF_TYPE:-}" != "tag" ] && [ -z "$TAG_OVERRIDE" ] && [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG_OVERRIDE="v$(python3 tools/publish_gitee.py --next-version)"
+          fi
           python3 tools/generate_release_notes.py \
             --mode resolve \
             --tag-override "$TAG_OVERRIDE"
@@ -144,8 +149,6 @@ jobs:
           INPUT_CREDITS: ${{ inputs.include_credits }}
           VAR_CREDITS: ${{ vars.OPENHC_INCLUDE_CREDITS }}
           INPUT_CARPLAY: ${{ inputs.include_carplay }}
-          INPUT_PROXY: ${{ inputs.update_proxy_origin }}
-          VAR_PROXY: ${{ vars.OPENHC_UPDATE_PROXY_ORIGIN }}
         run: |
           set -euo pipefail
           DRY_RUN="false"
@@ -186,20 +189,13 @@ jobs:
             ENABLED_EXTENSIONS=""
           fi
 
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_PROXY" ]; then
-            UPDATE_PROXY_ORIGIN="$INPUT_PROXY"
-          elif [ -n "$VAR_PROXY" ]; then
-            UPDATE_PROXY_ORIGIN="$VAR_PROXY"
-          else
-            UPDATE_PROXY_ORIGIN="https://ghfast.top"
-          fi
-
+          APP_ID=$(PYTHONPATH=tools python3 -c 'from publish_gitee import application_id; print(application_id())')
           if [ "$BETA_COEXIST" = "true" ]; then
-            EXPECTED_PKG="io.github.dongshull.caro.beta"
+            EXPECTED_PKG="$APP_ID.beta"
             REL_APK_NAME="CarO-${VER_NAME}-beta.apk"
             DBG_APK_NAME="CarO-${VER_NAME}-beta-debug.apk"
           else
-            EXPECTED_PKG="io.github.dongshull.caro"
+            EXPECTED_PKG="$APP_ID"
             REL_APK_NAME="$BASE_REL_NAME"
             DBG_APK_NAME="$BASE_DBG_NAME"
           fi
@@ -219,7 +215,7 @@ jobs:
           if [ "$SKIP_PUBLISH" = "true" ]; then
             SHOULD_PUBLISH="false"
           fi
-          # Beta 共存测试包不覆盖正式通道的 Gitee latest.json，避免普通车主误收到 .beta 包推送。
+          # Beta 共存测试包不覆盖正式通道的 Gitee README.md，避免普通车主误收到 .beta 包推送。
           SHOULD_SYNC_GITEE="$SHOULD_PUBLISH"
           if [ "$BETA_COEXIST" = "true" ]; then
             SHOULD_SYNC_GITEE="false"
@@ -237,7 +233,7 @@ jobs:
           else
             MODE_ZH="仅CI构建"
           fi
-          SUMMARY="模式=${MODE_ZH} · 产物=${DBG_ZH} · 应用内更新=${UPD_ZH} · 开源致谢=${CRD_ZH} · 扩展协议=${EXT_ZH} · Beta共存=${BETA_ZH} · 代理=${UPDATE_PROXY_ORIGIN}"
+          SUMMARY="模式=${MODE_ZH} · 产物=${DBG_ZH} · 应用内更新=${UPD_ZH}(Gitee直连) · 开源致谢=${CRD_ZH} · 扩展协议=${EXT_ZH} · Beta共存=${BETA_ZH}"
 
           {
             echo "release_apk_name=$REL_APK_NAME"
@@ -249,7 +245,6 @@ jobs:
             echo "beta_coexist=$BETA_COEXIST"
             echo "build_debug_apk=$BUILD_DEBUG_APK"
             echo "skip_checks=$SKIP_CHECKS"
-            echo "update_proxy_origin=$UPDATE_PROXY_ORIGIN"
             echo "build_summary=$SUMMARY"
             echo "should_publish=$SHOULD_PUBLISH"
             echo "should_sync_gitee=$SHOULD_SYNC_GITEE"
@@ -268,36 +263,19 @@ jobs:
         with:
           cache-read-only: false
 
-      - name: 注入连接参数与签名凭据（最小权限隔离）
+      - name: 配置签名凭据（最小权限隔离）
         env:
-          IDENTITY_JSON: ${{ secrets.OPENHC_IDENTITY_JSON }}
-          KEYSTORE_B64: ${{ secrets.OPENHC_KEYSTORE_B64 }}
-          KEY_PASSWORD: ${{ secrets.OPENHC_KEY_PASSWORD }}
-          ENABLED_EXTENSIONS: ${{ steps.cfg.outputs.enabled_extensions }}
-          CARPLAY_MFI_CERT_B64: ${{ secrets.CARPLAY_MFI_CERT_B64 }}
-          CARPLAY_MFI_KEY_B64: ${{ secrets.CARPLAY_MFI_KEY_B64 }}
+          KEYSTORE_B64: ${{ secrets.CARO_RELEASE_KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.CARO_RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
-          if [ -n "$IDENTITY_JSON" ]; then
-            ID_DIR="$RUNNER_TEMP/caro-identity"
-            mkdir -p "$ID_DIR"
-            printf '%s' "$IDENTITY_JSON" > "$ID_DIR/caro-identity.json"
-            echo "CARO_IDENTITY_DIR=$ID_DIR" >> "$GITHUB_ENV"
-            echo "HAS_SECRETS=true" >> "$GITHUB_ENV"
-          fi
-          if [[ ",$ENABLED_EXTENSIONS," == *",carplay,"* ]] && [ -n "$CARPLAY_MFI_CERT_B64" ] && [ -n "$CARPLAY_MFI_KEY_B64" ]; then
-            CP_DIR="$RUNNER_TEMP/carplay-auth"
-            mkdir -p "$CP_DIR/offline-mfi"
-            printf '%s' "$CARPLAY_MFI_CERT_B64" | tr -d '\r\n ' | base64 -d > "$CP_DIR/offline-mfi/certificate.p7b"
-            printf '%s' "$CARPLAY_MFI_KEY_B64" | tr -d '\r\n ' | base64 -d > "$CP_DIR/offline-mfi/identity.pk8"
-            echo "CARO_CARPLAY_AUTH_DIR=$CP_DIR" >> "$GITHUB_ENV"
-          fi
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "HAS_SECRETS=true" >> "$GITHUB_ENV"
             SIGN_DIR="$RUNNER_TEMP/caro-signing"
             mkdir -p "$SIGN_DIR"
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$SIGN_DIR/release.p12"
-            printf 'storeFile=%s/release.p12\nstorePassword=%s\nkeyAlias=openhc\nkeyPassword=%s\n' \
+            printf 'storeFile=%s/release.p12\nstorePassword=%s\nkeyAlias=caro\nkeyPassword=%s\n' \
               "$SIGN_DIR" "$KEY_PASSWORD" "$KEY_PASSWORD" > "$SIGN_DIR/signing.properties"
             echo "CARO_SIGNING=$SIGN_DIR/signing.properties" >> "$GITHUB_ENV"
           fi
@@ -313,10 +291,8 @@ jobs:
           BUILD_DEBUG_APK: ${{ steps.cfg.outputs.build_debug_apk }}
           SKIP_CHECKS: ${{ steps.cfg.outputs.skip_checks }}
           CARO_REPORT_TOKEN: ${{ secrets.CARO_REPORT_TOKEN }}
-          UPDATE_PROXY_ORIGIN: ${{ steps.cfg.outputs.update_proxy_origin }}
-          UPDATE_REPO: ${{ vars.OPENHC_UPDATE_REPO || github.repository }}
-          GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
-          GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
+          GITEE_OWNER: Car_O
+          GITEE_REPO: CarO
         run: |
           set -euo pipefail
           TASKS=()
@@ -350,8 +326,6 @@ jobs:
             "-Pcaro.includeUpdater=$INCLUDE_UPDATER" \
             "-Pcaro.extensions=$ENABLED_EXTENSIONS" \
             "-Pcaro.betaCoexist=$BETA_COEXIST" \
-            "-Pcaro.updateProxyOrigin=$UPDATE_PROXY_ORIGIN" \
-            "-Pcaro.updateRepo=$UPDATE_REPO" \
             "-Pcaro.giteeOwner=$GITEE_OWNER" \
             "-Pcaro.giteeRepo=$GITEE_REPO" \
             "${TASKS[@]}"
@@ -366,9 +340,9 @@ jobs:
             fi
           done
 
-      - name: 清理临时签名与连接凭据
+      - name: 清理临时签名凭据
         if: always()
-        run: rm -rf "$RUNNER_TEMP/caro-identity" "$RUNNER_TEMP/caro-signing" "$RUNNER_TEMP/carplay-auth"
+        run: rm -rf "$RUNNER_TEMP/caro-signing"
 
       - name: APK 守门质检（签名/权限/体积变化）并生成中文更新说明
         env:
@@ -380,8 +354,8 @@ jobs:
           EXPECTED_PKG: ${{ steps.cfg.outputs.expected_package }}
           INCLUDE_UPDATER: ${{ steps.cfg.outputs.include_updater }}
           BUILD_SUMMARY: ${{ steps.cfg.outputs.build_summary }}
-          GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
-          GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
+          GITEE_OWNER: Car_O
+          GITEE_REPO: CarO
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -392,9 +366,10 @@ jobs:
             [ -n "$DBG_APK" ] && [ -f "$DBG_APK" ] && cp "$DBG_APK" "dist/$DBG_NAME"
           fi
 
+          if [ "$CARO_CHANNEL" = stable ]; then FOLDER=正式版; else FOLDER=测试版; fi
           PREV_SIZE=0
-          PREV_SIZE=$(curl -fsSL --max-time 10 "https://gitee.com/$GITEE_OWNER/$GITEE_REPO/raw/main/latest.json" \
-            | python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("apkSizeBytes", 0)))' 2>/dev/null || echo 0)
+          PREV_SIZE=$(curl -fsSL --max-time 10 "https://gitee.com/$GITEE_OWNER/$GITEE_REPO/raw/master/$FOLDER/README.md" \
+            | python3 -c 'import sys; print(next((x.split(":")[1].strip() for x in sys.stdin if x.startswith("apkSizeBytes:")), 0))' 2>/dev/null || echo 0)
 
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           EXTRA_ARGS=()
@@ -423,6 +398,13 @@ jobs:
             --version "$VER_NAME" \
             --out-notes dist/release-notes.md
 
+          PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          from check_public_tree import check_content
+          for file in Path("dist").iterdir():
+              if file.suffix in {".md", ".json", ".txt"}:
+                  check_content(file.read_bytes(), "发布附件")
+          PY
           cat dist/apk-qa-report.md >> "$GITHUB_STEP_SUMMARY"
           cat dist/release-notes.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -518,11 +500,10 @@ jobs:
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
             --title "$TITLE" --notes-file dist/release-notes.md --draft=false $PUBLISH_FLAG
 
-          URL="https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
-          printf '🚀 **已发布 %s**：%s\n' "$TITLE" "$URL" >> "$GITHUB_STEP_SUMMARY"
+          printf '🚀 **已发布 %s**\n' "$TITLE" >> "$GITHUB_STEP_SUMMARY"
 
   sync_gitee:
-    name: 3. 同步 Gitee 国内兜底镜像
+    name: 3. 同步 Gitee 国内更新仓库
     needs: [build, release_github]
     if: needs.build.outputs.should_sync_gitee == 'true'
     runs-on: ubuntu-latest
@@ -533,96 +514,15 @@ jobs:
           name: ${{ needs.build.outputs.artifact_name }}
           path: dist
 
-      - name: 同步正式安装包与版本清单到 Gitee 兜底仓库（仅 APK 与 latest.json，不含源码）
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          persist-credentials: false
+      - name: 发布正式安装包与 README 更新日志
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-          GITEE_OWNER: ${{ vars.GITEE_OWNER || 'DongShul' }}
-          GITEE_REPO: ${{ vars.GITEE_REPO || 'openhc-releases' }}
-          VER_NAME: ${{ needs.build.outputs.version_name }}
-          VER_CODE: ${{ needs.build.outputs.version_code }}
-          TAG: ${{ needs.build.outputs.release_tag }}
-          TITLE: ${{ needs.build.outputs.release_title }}
-          PRERELEASE: ${{ needs.build.outputs.prerelease }}
           REL_NAME: ${{ needs.build.outputs.release_apk_name }}
         run: |
           set -euo pipefail
-          if [ -z "${GITEE_TOKEN:-}" ]; then
-            echo "未配置 GITEE_TOKEN，跳过 Gitee 兜底仓库同步"
-            exit 0
-          fi
-
-          SYNC_DIR="$RUNNER_TEMP/gitee-release-mirror"
-          rm -rf "$SYNC_DIR"
-          mkdir -p "$SYNC_DIR/repo"
-
-          cp "dist/$REL_NAME" "$SYNC_DIR/repo/$REL_NAME"
-          cp "dist/checksums.txt" "$SYNC_DIR/repo/checksums.txt"
-
-          python3 - "$SYNC_DIR/repo" << 'PY'
-          import datetime, hashlib, json, os, sys
-
-          repo_dir = sys.argv[1]
-          apk_name = os.environ["REL_NAME"]
-          apk_path = os.path.join(repo_dir, apk_name)
-          sha256 = hashlib.sha256(open(apk_path, "rb").read()).hexdigest()
-          notes = open("dist/release-notes.md", "r", encoding="utf-8").read()
-          manifest = {
-              "versionName": os.environ["VER_NAME"],
-              "versionCode": int(os.environ["VER_CODE"]),
-              "tagName": os.environ["TAG"],
-              "title": os.environ["TITLE"],
-              "notes": notes,
-              "apkName": apk_name,
-              "apkSizeBytes": os.path.getsize(apk_path),
-              "sha256": sha256,
-              "prerelease": os.environ.get("PRERELEASE", "false").lower() == "true",
-              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-              "githubHtmlUrl": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/tag/{os.environ['TAG']}",
-          }
-          with open(os.path.join(repo_dir, "latest.json"), "w", encoding="utf-8") as f:
-              json.dump(manifest, f, ensure_ascii=False, indent=2)
-          PY
-
-          ASKPASS="$SYNC_DIR/askpass.sh"
-          umask 077
-          cat > "$ASKPASS" << 'EOF'
-          #!/bin/sh
-          case "$1" in
-            *Username*) printf '%s\n' "$GITEE_OWNER" ;;
-            *) printf '%s\n' "$GITEE_TOKEN" ;;
-          esac
-          EOF
-          chmod 700 "$ASKPASS"
-
-          git -C "$SYNC_DIR/repo" init -b main
-          git -C "$SYNC_DIR/repo" config user.name "CarO Release Bot"
-          git -C "$SYNC_DIR/repo" config user.email "noreply@caro.local"
-          git -C "$SYNC_DIR/repo" add "$REL_NAME" checksums.txt latest.json
-          git -C "$SYNC_DIR/repo" commit -m "release: $TAG"
-          git -C "$SYNC_DIR/repo" remote add gitee "https://gitee.com/$GITEE_OWNER/$GITEE_REPO.git"
-          PUSHED=0
-          for attempt in 1 2 3; do
-            if GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git -C "$SYNC_DIR/repo" \
-              -c http.version=HTTP/1.1 -c http.postBuffer=52428800 \
-              push --force gitee main; then
-              PUSHED=1
-              break
-            fi
-            echo "第 $attempt 次推送 Gitee 遇网络波动，5 秒后自动重试..."
-            sleep 5
-          done
-          test "$PUSHED" -eq 1
-
-          rm -rf "$SYNC_DIR"
-          GITEE_URL="https://gitee.com/$GITEE_OWNER/$GITEE_REPO"
-          SYNCED=0
-          for attempt in 1 2 3 4 5 6; do
-            BODY=$(curl -fsSL --max-time 20 "$GITEE_URL/raw/main/latest.json?t=$(date +%s)-$attempt" 2>/dev/null || true)
-            if [[ "$BODY" == *"\"versionName\": \"$VER_NAME\""* ]]; then
-              SYNCED=1
-              break
-            fi
-            sleep 5
-          done
-          test "$SYNCED" -eq 1
-          printf '🇨🇳 **Gitee 国内兜底镜像已同步**：%s（`%s`）\n' "$GITEE_URL" "$REL_NAME" >> "$GITHUB_STEP_SUMMARY"
+          test -n "$GITEE_TOKEN"
+          python3 source/tools/publish_gitee.py "dist/$REL_NAME" --notes dist/release-notes.md --publish

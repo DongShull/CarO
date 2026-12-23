@@ -6,7 +6,7 @@ plugins {
 
 android {
     buildFeatures { buildConfig = true }
-    namespace = "io.github.dongshull.caro.platform"
+    namespace = "org.caro.receiver.platform"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {

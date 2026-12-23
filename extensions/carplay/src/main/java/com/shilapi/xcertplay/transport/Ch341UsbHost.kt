@@ -12,7 +12,7 @@ import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.os.Build
-import io.github.dongshull.caro.platform.log.Log
+import org.caro.receiver.platform.log.Log
 import java.io.Closeable
 import java.util.concurrent.Executor
 

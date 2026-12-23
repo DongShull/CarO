@@ -2,7 +2,7 @@ package com.shilapi.xcertplay.media
 
 import android.media.MediaCodec
 import android.media.MediaFormat
-import io.github.dongshull.caro.platform.log.Log
+import org.caro.receiver.platform.log.Log
 
 /**
  * Encodes 20 ms chunks of 48 kHz mono PCM into raw Opus access units for the CarPlay

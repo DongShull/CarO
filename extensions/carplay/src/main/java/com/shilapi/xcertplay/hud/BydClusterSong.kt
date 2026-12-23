@@ -4,8 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.SystemClock
 import android.util.Base64
-import io.github.dongshull.caro.platform.log.Log
-import io.github.dongshull.caro.platform.log.BydResults
+import org.caro.receiver.platform.log.Log
+import org.caro.receiver.platform.log.BydResults
 import com.shilapi.xcertplay.adb.AdbKeys
 import com.shilapi.xcertplay.adb.LocalAdb
 import com.shilapi.xcertplay.compat.Base64Compat

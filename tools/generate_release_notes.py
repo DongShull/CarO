@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""三段式版本号（X.Y.Z = 大版本.正式版.测试预发布版）自动推算与 Git 提交日志提取工具。
-
-版本号语义：
-  - 第 1 位 X：大版本（Major）
-  - 第 2 位 Y：正式版代次（Official）
-  - 第 3 位 Z：测试预发布版序号
-      * Z == 0（如 0.3.0、0.4.0、1.0.0） → 正式版（Official Release，GitHub Latest 绿标）
-      * Z >= 1（如 0.3.1、0.3.2、0.3.3） → 测试预发布版（Pre-release，每次推送自动递增 Z！）
-
-支持阶段：
+"""推算递增版本号，提取 Git 提交日志。正式版和测试版由 CARO_CHANNEL 指定。
   1. `--mode resolve`（构建前执行）：自动推算本次要构建并发布的 `X.Y.Z` 与 `versionCode`，
      供 `./gradlew -Pcaro.versionName=... -Pcaro.versionCode=...` 直接打进 APK 内部。
   2. `--mode notes`（构建并校验 APK 后执行）：按正式版/测试预发布版自动截取对应区间的 Git 提交说明
@@ -47,12 +38,12 @@ def try_git(*args: str) -> str | None:
 def parse_xyz(text: str) -> tuple[int, int, int]:
     m = SEMVER_TAG_RE.match(text.strip())
     if not m:
-        raise ValueError(f"版本号必须符合 X.Y.Z（大版本.正式版.测试预发布版），实际为：{text}")
+        raise ValueError(f"版本号必须符合 X.Y.Z，实际为：{text}")
     return int(m.group(1)), int(m.group(2)), int(m.group(3))
 
 
 def compute_version_code(x: int, y: int, z: int) -> int:
-    return x * 10000 + y * 100 + z
+    return x * 1_000_000 + y * 1_000 + z
 
 
 def read_gradle_base_xyz() -> tuple[int, int, int]:
@@ -93,7 +84,7 @@ def resolve_target_xyz(ref_name: str, ref_type: str, tag_override: str) -> tuple
     if not same_series and bz == 0:
         return (bx, by, 0)
 
-    # 否则在当前 X.Y 系列下自动递增第 3 位测试预发布版序号 Z（如 0.3.0 -> 0.3.1 -> 0.3.2…）
+    # 否则在当前 X.Y 系列下自动递增第 3 位版本序号 Z（如 0.3.0 -> 0.3.1 -> 0.3.2…）
     max_existing_z = max(same_series) if same_series else 0
     next_z = max(max_existing_z + 1, bz if bz not in same_series else max_existing_z + 1)
     return (bx, by, next_z)
@@ -238,9 +229,8 @@ def format_size(num_bytes: int) -> str:
     return f"{num_bytes / (1024 * 1024):.2f} MB"
 
 
-def format_commit_item(c: dict[str, str], repo: str, clean_title: str) -> str:
-    link = f"[`{c['short']}`](https://github.com/{repo}/commit/{c['sha']})" if repo else f"`{c['short']}`"
-    lines = [f"- {clean_title}（{link}）"]
+def format_commit_item(c: dict[str, str], clean_title: str) -> str:
+    lines = [f"- {clean_title}（`{c['short']}`）"]
     if c["body"]:
         for raw_line in c["body"].splitlines():
             stripped = raw_line.strip()
@@ -253,11 +243,11 @@ def format_commit_item(c: dict[str, str], repo: str, clean_title: str) -> str:
     return "\n".join(lines)
 
 
-def render_grouped_commits(commits: list[dict[str, str]], repo: str) -> str:
+def render_grouped_commits(commits: list[dict[str, str]]) -> str:
     buckets: dict[str, list[str]] = {"feat": [], "perf": [], "fix": [], "other": []}
     for c in commits:
         kind, clean = classify_commit(c["subject"])
-        buckets[kind].append(format_commit_item(c, repo, clean))
+        buckets[kind].append(format_commit_item(c, clean))
 
     titles = [
         ("feat", "#### ✨ 新增功能"),
@@ -280,7 +270,6 @@ def write_outputs(github_output: str, kv: dict[str, str]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["resolve", "notes"], default="notes")
-    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     parser.add_argument("--ref-name", default=os.environ.get("GITHUB_REF_NAME", ""))
     parser.add_argument("--ref-type", default=os.environ.get("GITHUB_REF_TYPE", "branch"))
     parser.add_argument("--tag-override", default="")
@@ -303,7 +292,7 @@ def main() -> int:
     version_name = f"{x}.{y}.{z}"
     version_code = compute_version_code(x, y, z)
     release_tag = f"v{version_name}"
-    is_prerelease = z > 0
+    is_prerelease = os.environ.get("CARO_CHANNEL", "test") == "test"
     prerelease_str = "true" if is_prerelease else "false"
     release_title = f"CarO {version_name}（测试预发布版）" if is_prerelease else f"CarO {version_name}"
     release_apk_name = f"CarO-{version_name}.apk"
@@ -346,7 +335,7 @@ def main() -> int:
         sections.append(
             f"**测试预发布版（`{version_name}`，`{x}.{y}` 系列第 {z} 版）** · 版本号编码 `{version_code}` · 提交 `{short_sha}` · 构建时间 `{now_str}`\n\n"
             f"> 直接点击下方 **Assets** 里的 `.apk` 文件即可下载安装（无需解压 `.zip`）：\n"
-            f"> - **推荐车机安装**：`{release_apk_name}`（R8 瘦身 + 正式签名 + 内置连接参数，后续版本可直接覆盖安装）"
+            f"> - **推荐车机安装**：`{release_apk_name}`（R8 瘦身 + 正式签名，后续版本可直接覆盖安装）"
             f"{dbg_line}"
         )
 
@@ -357,7 +346,7 @@ def main() -> int:
     inc_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
     inc_commits = collect_commits(inc_range)
     if inc_commits:
-        inc_grouped = render_grouped_commits(inc_commits, args.repo)
+        inc_grouped = render_grouped_commits(inc_commits)
         if inc_grouped:
             heading = (
                 f"### 📝 正式版更新记录（对比 `{prev_tag}` → `{release_tag}`）"
@@ -371,7 +360,7 @@ def main() -> int:
     # 当 Z >= 2 时，除了展示相对上一测试版 vX.Y.(Z-1) 的增量，还附带自正式版 vX.Y.0 以来的累计汇总
     if is_prerelease and official_base and official_base != prev_tag:
         cum_commits = collect_commits(f"{official_base}..HEAD")
-        cum_grouped = render_grouped_commits(cum_commits, args.repo)
+        cum_grouped = render_grouped_commits(cum_commits)
         if cum_grouped:
             sections.append(
                 f"<details>\n<summary>📚 展开查看 {x}.{y}.x 测试周期累计全部改动（对比正式版 {official_base} → {release_tag}）</summary>\n\n"
@@ -387,7 +376,7 @@ def main() -> int:
             is_dbg = item["name"].endswith("-debug.apk")
             desc = "完整调试版（备用）" if is_dbg else "R8 瘦身正式签名版（推荐车机安装）"
             rows.append(f"| `{item['name']}` | {v_col} | {format_size(item['size'])} | `{item['sha256'][:16]}…` | {desc} |")
-        id_badge = "✅ 已内置" if meta.get("hasIdentity") else "⚠️ 未内置"
+        id_badge = "设备端选择，不随包分发"
         cert_fp = meta.get("certificateSha256", "")[:16]
         sections.append(
             "### 📦 安装包校验清单\n"
@@ -395,10 +384,6 @@ def main() -> int:
             + f"\n\n- **连接参数 `caro-identity.json`**：{id_badge} · **最低系统**：Android API {meta.get('minSdk', 23)}+\n"
             + f"- **签名证书 SHA-256 前缀**：`{cert_fp}…`（完整校验值见附件 `checksums.txt`）"
         )
-
-    compare_base = official_base or prev_tag
-    if args.repo and compare_base:
-        sections.append(f"**完整代码对比**：https://github.com/{args.repo}/compare/{compare_base}...{release_tag}")
 
     if args.out_notes:
         notes_path = Path(args.out_notes)

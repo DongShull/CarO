@@ -7,7 +7,7 @@ plugins {
 }
 
 android {
-    namespace = "io.github.dongshull.caro.ext.carplay"
+    namespace = "org.caro.receiver.ext.carplay"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {

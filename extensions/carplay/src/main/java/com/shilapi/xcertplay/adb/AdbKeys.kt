@@ -1,7 +1,7 @@
 package com.shilapi.xcertplay.adb
 
 import android.content.Context
-import io.github.dongshull.caro.platform.log.LocalAdbIdentity
+import org.caro.receiver.platform.log.LocalAdbIdentity
 import com.shilapi.xcertplay.compat.Base64Compat
 import java.math.BigInteger
 import java.nio.ByteBuffer

@@ -22,7 +22,7 @@ import android.os.Looper
 import android.os.SystemClock
 import com.shilapi.xcertplay.BluetoothDiagnosticSnapshot
 import android.provider.Settings
-import io.github.dongshull.caro.platform.log.Log
+import org.caro.receiver.platform.log.Log
 import com.shilapi.xcertplay.airplay.AirPlayListenerIdentity
 import com.shilapi.xcertplay.airplay.AirPlayTcpAccepted
 import com.shilapi.xcertplay.airplay.AirPlayConfig

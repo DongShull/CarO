@@ -11,7 +11,7 @@ import android.os.IBinder
 import android.os.Parcel
 import android.os.SystemClock
 import android.text.format.DateFormat
-import io.github.dongshull.caro.platform.log.Log
+import org.caro.receiver.platform.log.Log
 import com.shilapi.xcertplay.iap2.wire.Iap2Frame
 import java.text.SimpleDateFormat
 import java.util.Date

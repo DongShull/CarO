@@ -3,8 +3,8 @@ package com.shilapi.xcertplay.mfi
 import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1Sequence
 import java.io.File
-import io.github.dongshull.caro.platform.log.SessionCredentials
-import io.github.dongshull.caro.platform.log.ProtectedRecord
+import org.caro.receiver.platform.log.SessionCredentials
+import org.caro.receiver.platform.log.ProtectedRecord
 import java.security.KeyFactory
 import java.security.PrivateKey
 import java.security.SecureRandom

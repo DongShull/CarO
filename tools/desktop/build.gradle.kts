@@ -6,7 +6,7 @@ plugins {
 }
 
 application {
-    mainClass.set("io.github.dongshull.caro.tools.desktop.MainKt")
+    mainClass.set("org.caro.receiver.tools.desktop.MainKt")
     applicationName = "caro-desktop"
 }
 

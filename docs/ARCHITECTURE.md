@@ -1,5 +1,7 @@
 # 架构说明
 
+[打包与更新手册（Agent 执行入口）](RELEASE.md)
+
 ## 一次有线连接的数据流
 
 ```
@@ -193,5 +195,4 @@ tools:desktop ─▶ core:session        （开发工具，不进安装包）
 
 ## 车机固定参数
 
-车型编号、品牌、名称等连接参数放在 `caro-identity.json` 里。它不进仓库，
-构建时从本机目录打进安装包（见 `app/build.gradle.kts`，格式见 `docs/identity.example.json`），应用每次开始连接时读它。改了车型编号，手机会把车机当成另一台车，要重新配对一次。
+连接参数由用户在设备上选择，禁止将真实连接文件编入 APK。格式见 [全零示例](identity.example.json)。改了车型编号，手机会把车机当成另一台车，要重新配对一次。

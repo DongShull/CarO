@@ -1,9 +1,7 @@
 import com.android.build.api.artifact.SingleArtifact
 import org.gradle.api.DefaultTask
-import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputFile
-import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
 import java.util.Properties
@@ -28,25 +26,6 @@ val signingProperties: Properties? = (
     ?.takeIf { it.isNotBlank() }
     ?.let { path -> Properties().apply { file(path).inputStream().use { load(it) } } }
 
-// 连接参数（caro-identity.json，格式见 docs/identity.example.json）：不进仓库，构建时从外部目录提取单文件注入。
-// 环境变量 CARO_IDENTITY_DIR（CI 从 OPENHC_IDENTITY_JSON secret 写入临时目录）优先，其次 local.properties 的 caro.identity.dir；
-// 都没有时 release 不打包连接参数，装上车机后首页提示缺失或可从设置选择外部文件。
-val identityFileName = "caro-identity.json"
-val externalIdentityFile: File? = (
-    providers.environmentVariable("CARO_IDENTITY_DIR").orNull
-        ?: localProperties.getProperty("caro.identity.dir")
-    )
-    ?.trim()
-    ?.takeIf { it.isNotEmpty() }
-    ?.let { file(it) }
-    ?.let { dir ->
-        val names = dir.listFiles()?.map { it.name }?.sorted()
-        require(names == listOf(identityFileName)) {
-            "连接参数目录 $dir 里必须只有 $identityFileName（实际：$names），防止把别的私有文件打进安装包"
-        }
-        dir.resolve(identityFileName)
-    }
-
 val overrideVersionName: String? = providers.gradleProperty("caro.versionName").orNull?.takeIf { it.isNotBlank() }
 val overrideVersionCode: Int? = providers.gradleProperty("caro.versionCode").orNull?.toIntOrNull()
 
@@ -63,6 +42,10 @@ val includeCreditsPage: Boolean = (
     ?: true
 
 // 是否包含应用内检查更新与在线升级能力：设为 false 时变身纯离线版（不发联网检查、自动移除 REQUEST_INSTALL_PACKAGES 权限）。
+val updateChannel = providers.gradleProperty("caro.channel")
+    .orElse(providers.environmentVariable("CARO_CHANNEL")).getOrElse("test")
+require(updateChannel in setOf("stable", "test")) { "caro.channel 必须为 stable 或 test" }
+
 val includeUpdater: Boolean = (
     providers.gradleProperty("caro.includeUpdater").orNull
         ?: providers.environmentVariable("CARO_INCLUDE_UPDATER").orNull
@@ -82,26 +65,16 @@ val betaCoexist: Boolean = (
     ?.equals("true", ignoreCase = true)
     ?: false
 
-// 更新通道动态参数（代理站失效或换镜像仓库时，无需改代码，在 GitHub Actions 网页/Variables 改配置重打即可）。
-val updateRepo: String = (
-    providers.gradleProperty("caro.updateRepo").orNull
-        ?: providers.environmentVariable("CARO_UPDATE_REPO").orNull
-    )?.trim()?.takeIf { it.isNotEmpty() } ?: "DongShull/CarO"
-
-val updateProxyOrigin: String = (
-    providers.gradleProperty("caro.updateProxyOrigin").orNull
-        ?: providers.environmentVariable("CARO_UPDATE_PROXY_ORIGIN").orNull
-    )?.trim()?.takeIf { it.isNotEmpty() } ?: "https://ghfast.top"
-
+// 更新通道动态参数（仅走 Gitee 国内镜像仓库；换镜像仓库时无需改代码，在 CI 变量改配置重打即可）。
 val giteeMirrorOwner: String = (
     providers.gradleProperty("caro.giteeOwner").orNull
         ?: providers.environmentVariable("GITEE_OWNER").orNull
-    )?.trim()?.takeIf { it.isNotEmpty() } ?: "DongShul"
+    )?.trim()?.takeIf { it.isNotEmpty() } ?: "Car_O"
 
 val giteeMirrorRepo: String = (
     providers.gradleProperty("caro.giteeRepo").orNull
         ?: providers.environmentVariable("GITEE_REPO").orNull
-    )?.trim()?.takeIf { it.isNotEmpty() } ?: "openhc-releases"
+    )?.trim()?.takeIf { it.isNotEmpty() } ?: "CarO"
 
 // 可拔插协议扩展列表（与 settings.gradle.kts 保持一致）：留空时仅编译纯净华为 HiCar 核心。
 val enabledExtensions: List<String> = (
@@ -114,7 +87,10 @@ val enabledExtensions: List<String> = (
     ?.distinct()
     .orEmpty()
 
-val diagnosticsToken = providers.environmentVariable("CARO_REPORT_TOKEN").orElse("").get().trim()
+val diagnosticsToken: String = (
+    providers.gradleProperty("caro.reportToken").orNull
+        ?: providers.environmentVariable("CARO_REPORT_TOKEN").orNull
+    )?.trim()?.takeIf { it.isNotEmpty() } ?: "b83aed53f1f4888549587eb4484a52ca"
 val diagnosticsOwner = providers.gradleProperty("caro.reportOwner").orElse("Car_O").get()
 val diagnosticsRepo = providers.gradleProperty("caro.reportRepo").orElse("caro-diagnostics").get()
 val diagnosticsEnabled = providers.gradleProperty("caro.reportEnabled").orElse("true").get().toBoolean()
@@ -128,24 +104,6 @@ val buildFeaturesSummary: String = listOf(
 
 fun escapeBuildConfigString(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "").replace("\n", "")
-
-// A single file, never the containing credentials directory.
-abstract class StageIdentityAsset : DefaultTask() {
-    @get:InputFile
-    abstract val identityFile: RegularFileProperty
-
-    @get:OutputDirectory
-    abstract val assetsDir: DirectoryProperty
-
-    @TaskAction
-    fun stage() {
-        val source = identityFile.get().asFile
-        check(source.length() in 1L..65536L) { "连接参数 caro-identity.json 为空或超过 64 KiB" }
-        val output = assetsDir.get().asFile
-        output.mkdirs()
-        source.copyTo(output.resolve("caro-identity.json"), overwrite = true)
-    }
-}
 
 abstract class StripUpdaterManifestTask : DefaultTask() {
     @get:InputFile
@@ -165,30 +123,35 @@ abstract class StripUpdaterManifestTask : DefaultTask() {
     }
 }
 
+// 正式版、测试版共用安装 ID，渠道独立选择。
+val installId = providers.gradleProperty("caro.applicationId").get().trim()
+require(installId.matches(Regex("""[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+"""))) {
+    "请在 gradle.properties 设置 caro.applicationId"
+}
+
 android {
-    namespace = "io.github.dongshull.caro"
+    namespace = "org.caro.receiver"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "io.github.dongshull.caro"
+        applicationId = installId
         if (betaCoexist) {
             applicationIdSuffix = ".beta"
         }
         manifestPlaceholders["appLabel"] = if (betaCoexist) "CarO Beta" else "@string/app_name"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        // 版本号规则：X.Y.Z = 大版本.正式版.测试预发布版（Z=0 为正式版，Z>=1 为测试预发布版）。
-        // versionCode = 大版本 × 10000 + 正式版 × 100 + 测试预发布版。
-        versionCode = overrideVersionCode ?: 300
-        versionName = overrideVersionName ?: "0.3.0"
+        // 两个渠道共用递增版本号，渠道由 caro.channel 指定。
+        // versionCode = 大版本 × 1000000 + 正式版 × 1000 + 测试预发布版（0.3.100 → 3100，避免 3 位 Z 进位撞上 0.4.0）。
+        versionCode = overrideVersionCode ?: 3100
+        versionName = overrideVersionName ?: "0.3.100"
         buildConfigField("boolean", "REPORT_ENABLED", diagnosticsEnabled.toString())
         buildConfigField("String", "REPORT_TOKEN", "\"${escapeBuildConfigString(if (diagnosticsEnabled) diagnosticsToken else "")}\"")
         buildConfigField("String", "REPORT_OWNER", "\"${escapeBuildConfigString(diagnosticsOwner)}\"")
         buildConfigField("String", "REPORT_REPO", "\"${escapeBuildConfigString(diagnosticsRepo)}\"")
+        buildConfigField("boolean", "TEST_CHANNEL", (updateChannel == "test").toString())
         buildConfigField("boolean", "INCLUDE_UPDATER", includeUpdater.toString())
         buildConfigField("boolean", "BETA_COEXIST", betaCoexist.toString())
-        buildConfigField("String", "UPDATE_REPO", "\"${escapeBuildConfigString(updateRepo)}\"")
-        buildConfigField("String", "UPDATE_PROXY_ORIGIN", "\"${escapeBuildConfigString(updateProxyOrigin)}\"")
         buildConfigField("String", "GITEE_MIRROR_OWNER", "\"${escapeBuildConfigString(giteeMirrorOwner)}\"")
         buildConfigField("String", "GITEE_MIRROR_REPO", "\"${escapeBuildConfigString(giteeMirrorRepo)}\"")
         buildConfigField("String", "ENABLED_EXTENSIONS", "\"${escapeBuildConfigString(enabledExtensions.joinToString(","))}\"")
@@ -198,6 +161,7 @@ android {
 
     sourceSets {
         getByName("main") {
+            assets.srcDir(if (updateChannel == "test") "src/channelTest/assets" else "src/channelStable/assets")
             if (includeCreditsPage) {
                 kotlin.srcDir("src/creditsEnabled/kotlin")
                 res.srcDir("src/creditsEnabled/res")
@@ -270,42 +234,7 @@ android {
 }
 
 androidComponents {
-    onVariants(selector().withBuildType("release")) { variant ->
-        externalIdentityFile?.let { sourceFile ->
-            val stageIdentity = tasks.register<StageIdentityAsset>(
-                "stage${variant.name.replaceFirstChar { it.uppercase() }}Identity",
-            ) {
-                identityFile.set(sourceFile)
-            }
-            checkNotNull(variant.sources.assets).addGeneratedSourceDirectory(
-                stageIdentity,
-                StageIdentityAsset::assetsDir,
-            )
-        }
-    }
     onVariants(selector().withBuildType("debug")) { variant ->
-        val explicitDebugIdentity = providers.gradleProperty("caro.debugIdentityFile")
-            .orNull
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-        val stageIdentity = tasks.register<StageIdentityAsset>(
-            "stage${variant.name.replaceFirstChar { it.uppercase() }}Identity",
-        ) {
-            if (explicitDebugIdentity != null) {
-                identityFile.set(rootProject.layout.projectDirectory.file(explicitDebugIdentity))
-            } else if (externalIdentityFile != null) {
-                identityFile.set(externalIdentityFile)
-            } else {
-                identityFile.set(
-                    rootProject.layout.projectDirectory.file("/home/ds/.config/caro-test-identity/caro-identity.json"),
-                )
-            }
-        }
-        // Missing input fails the build instead of silently shipping an unusable APK.
-        checkNotNull(variant.sources.assets).addGeneratedSourceDirectory(
-            stageIdentity,
-            StageIdentityAsset::assetsDir,
-        )
         variant.outputs.forEach { output ->
             output.versionCode.set(overrideVersionCode ?: 351)
             output.versionName.set(overrideVersionName ?: "0.3.51-debug")

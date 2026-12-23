@@ -34,7 +34,7 @@ CarO/
 2. 实现 `ProjectionBackend`（视频帧直接喂给实现 `ProjectionVideoSink` 的 `VideoDecoder`，输入统一接收 `ProjectionInput`）。
    - 如需在「设置 → 诊断」里自动拥有独立筛选按钮（例如未来接入 **ICCOA CarLink** 时的 `[CarLink]`）并与 App 运行日志分离，只需在 `ProjectionProtocol.logProfile` 中声明 `ProjectionLogProfile(channelId, badge, tagPrefixes)`，并可按需覆写 `ProjectionBackend.formatDiagnosticLine(tag, message)` 提供专属中文语义解析；无需改动 `:app` 诊断界面任何代码。
 3. 实现 `ProjectionExtensionProvider`（须提供无参构造，`protocol.builtIn` 必须为 `false`）。
-4. 在扩展模块的 `src/main/resources/META-INF/services/io.github.dongshull.caro.projection.api.ProjectionExtensionProvider` 中写入实现类的全限定名。
+4. 在扩展模块的 `src/main/resources/META-INF/services/org.caro.receiver.projection.api.ProjectionExtensionProvider` 中写入实现类的全限定名。
 5. 打包时启用扩展：
    ```bash
    ./gradlew -Pcaro.extensions=<扩展名> :app:assembleRelease
