@@ -760,9 +760,12 @@ class WirelessController(
     fun sendNavigationKey(keyCode: Int): Boolean {
         val current = inputTarget ?: return false
         if (current.tearingDown) return false
+        val fusionSource = mutableFusion.value?.takeIf {
+            it.attempt == current.id && current.config.desktop?.fusionActive == true
+        }?.projectionSource
         current.runner.submit {
             if (inputTarget !== current || current.tearingDown || current.finished) emptyList()
-            else current.navigationKeys.press(keyCode)
+            else current.navigationKeys.press(keyCode, fusionSource)
         }
         return true
     }
@@ -1886,6 +1889,13 @@ class WirelessController(
         var codec535BlockingReported: Boolean = false
         var plugListener: ((Int, Boolean) -> Unit)? = null
         val navigationKeys = HiCarNavigationKeys(
+            returnHome = { expectedSource, reason ->
+                handler.post {
+                    if (inputTarget === this && !tearingDown && !finished) {
+                        fusion.returnHomeIfShowing(expectedSource, reason)
+                    }
+                }
+            },
             source = "无线 #$id",
             input = bridge::sendInput,
             virtual = bridge::sendVirtualKeyEvent,

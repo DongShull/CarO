@@ -393,9 +393,12 @@ class ConnectionController(context: Context) {
     fun sendNavigationKey(keyCode: Int): Boolean {
         val current = inputTarget ?: return false
         if (current.tearingDown) return false
+        val fusionSource = mutableFusion.value?.takeIf {
+            it.attempt == current.id && current.config.desktop?.fusionActive == true
+        }?.projectionSource
         current.post {
             if (inputTarget !== current || current.tearingDown || current.finished) emptyList()
-            else current.navigationKeys.press(keyCode)
+            else current.navigationKeys.press(keyCode, fusionSource)
         }
         return true
     }
@@ -850,6 +853,13 @@ class ConnectionController(context: Context) {
         /** 有线会话走到过「发 carInfo」或之后的状态：可能已经用掉了这次插入（有线会话没按时报结束时据此判断要不要拔线重插）。 */
         var carInfoMaybeSent = false
         val navigationKeys = HiCarNavigationKeys(
+            returnHome = { expectedSource, reason ->
+                handler.post {
+                    if (inputTarget === this && !tearingDown && !finished) {
+                        fusion.returnHomeIfShowing(expectedSource, reason)
+                    }
+                }
+            },
             source = "有线 #$id",
             input = session::sendInput,
             virtual = { action, written -> session.sendVirtualKeyEvent(action, written).ifEmpty { null } },

@@ -1714,6 +1714,16 @@ internal class FusionDesktopController(
         }
     }
 
+    /** 协议线程超时后切回界面线程，期间用户可能已进入另一个应用。 */
+    fun returnHomeIfShowing(expectedSource: String, reason: String) {
+        val current = presentation.value
+        if (!enabled || current?.attempt != attempt || current.projectionSource != expectedSource) {
+            trace("跳过本地 Home，投屏来源或会话已变化：$reason")
+            return
+        }
+        returnToGrid(reason = reason)
+    }
+
     fun showOverlay(id: Int, reason: String = "返回") {
         if (id != attempt || !enabled) return
         returnToGrid(reason = reason)

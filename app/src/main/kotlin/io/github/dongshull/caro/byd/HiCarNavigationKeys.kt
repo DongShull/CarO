@@ -9,6 +9,7 @@ import io.github.dongshull.caro.platform.log.Log
 /** 每个 Attempt 独占，按键、手机事件与超时判定都在同一个协议线程执行。 */
 internal class HiCarNavigationKeys(
     private val source: String,
+    private val returnHome: (String, String) -> Unit,
     private val input: (HiSightInput) -> List<SessionOutput>,
     private val virtual: (Int, () -> Unit) -> List<SessionOutput>?,
     private val schedule: (Long, () -> List<SessionOutput>) -> Unit,
@@ -16,7 +17,7 @@ internal class HiCarNavigationKeys(
     private val responses = NavigationResponses()
     private var sequence = 0L
 
-    fun press(keyCode: Int): List<SessionOutput> {
+    fun press(keyCode: Int, fusionSource: String?): List<SessionOutput> {
         val action = HiCarMediaChannelHelper.mapKeyCodeTo550Action(keyCode) ?: return emptyList()
         val label = "$source 导航键#${++sequence} keyCode=$keyCode action=$action ${HiCarMediaChannelHelper.virtualKeyActionLabel(action)}"
         val ticket = responses.begin(label)
@@ -26,6 +27,12 @@ internal class HiCarNavigationKeys(
             schedule(800L) {
                 if (!responses.expire(ticket)) {
                     Log.i("CarO-Keys", "$label 已观察到响应或被新按键取代，跳过补发")
+                    emptyList()
+                } else if (action == 1 && fusionSource != null) {
+                    val reason = "550 写入后 800ms 无 532/前台变化，请求本地返回融合页（非手机 ACK）"
+                    Log.w("CarO-Keys", "$label $reason")
+                    report(label, reason)
+                    returnHome(fusionSource, "$label $reason")
                     emptyList()
                 } else if (!HiCarCapabilityRegistry.isPlugged(550)) {
                     Log.i("CarO-Keys", "$label 550 已关闭，取消补发")
