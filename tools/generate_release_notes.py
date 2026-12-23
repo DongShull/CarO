@@ -376,7 +376,7 @@ def main() -> int:
             is_dbg = item["name"].endswith("-debug.apk")
             desc = "完整调试版（备用）" if is_dbg else "R8 瘦身正式签名版（推荐车机安装）"
             rows.append(f"| `{item['name']}` | {v_col} | {format_size(item['size'])} | `{item['sha256'][:16]}…` | {desc} |")
-        id_badge = "设备端选择，不随包分发"
+        id_badge = "已内置 CarO 0004051E" if meta.get("hasIdentity") else "未通过身份检查"
         cert_fp = meta.get("certificateSha256", "")[:16]
         sections.append(
             "### 📦 安装包校验清单\n"

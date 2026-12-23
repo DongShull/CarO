@@ -19,6 +19,23 @@ class PrivacyTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.check_entry(name, b"")
 
+    def test_release_requires_exactly_one_pinned_identity(self):
+        def bundle(files):
+            archive = io.BytesIO()
+            with ZipFile(archive, "w") as z:
+                for name, data in files:
+                    z.writestr(name, data)
+            return archive
+
+        entry = (audit.IDENTITY_ASSET, b"unapproved")
+        for files in [[], [entry], [("assets/other/caro-identity.json", b"unapproved")]]:
+            with self.assertRaises(ValueError):
+                audit.check_apk(bundle(files), require_identity=True)
+        with patch.object(audit, "approved_identity", return_value=True):
+            audit.check_apk(bundle([entry]), require_identity=True)
+            with self.assertRaises(ValueError):
+                audit.check_apk(bundle([entry, ("assets/other.p12", b"")]), require_identity=True)
+
     def test_plain_and_wide_strings_are_redacted(self):
         value = "synthetic-value"
         for encoding in ("utf-8", "utf-16le"):

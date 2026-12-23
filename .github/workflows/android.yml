@@ -265,11 +265,15 @@ jobs:
 
       - name: 配置签名凭据（最小权限隔离）
         env:
+          IDENTITY_B64: ${{ secrets.CARO_IDENTITY_B64 }}
           KEYSTORE_B64: ${{ secrets.CARO_RELEASE_KEYSTORE_B64 }}
           KEY_PASSWORD: ${{ secrets.CARO_RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
+          test -n "$IDENTITY_B64" || { echo "缺少 CARO_IDENTITY_B64，不能生成发布包"; exit 1; }
+          printf '%s' "$IDENTITY_B64" | base64 -d > "$RUNNER_TEMP/caro-identity.json"
+          echo "CARO_IDENTITY_FILE=$RUNNER_TEMP/caro-identity.json" >> "$GITHUB_ENV"
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "HAS_SECRETS=true" >> "$GITHUB_ENV"
             SIGN_DIR="$RUNNER_TEMP/caro-signing"
@@ -342,7 +346,7 @@ jobs:
 
       - name: 清理临时签名凭据
         if: always()
-        run: rm -rf "$RUNNER_TEMP/caro-signing"
+        run: rm -rf "$RUNNER_TEMP/caro-signing" "$RUNNER_TEMP/caro-identity.json"
 
       - name: APK 守门质检（签名/权限/体积变化）并生成中文更新说明
         env:

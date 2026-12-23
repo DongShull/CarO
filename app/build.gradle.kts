@@ -1,6 +1,11 @@
 import com.android.build.api.artifact.SingleArtifact
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.OutputDirectory
+import java.security.MessageDigest
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
@@ -105,6 +110,28 @@ val buildFeaturesSummary: String = listOf(
 fun escapeBuildConfigString(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "").replace("\n", "")
 
+// 只向 Release 输出一个经过内容校验的文件。禁止把本机配置目录设为 assets 源。
+abstract class StageReleaseIdentity : DefaultTask() {
+    @get:Input abstract val sourcePath: Property<String>
+    @get:Input abstract val approvedDigest: Property<String>
+    @get:OutputDirectory abstract val output: DirectoryProperty
+
+    @TaskAction
+    fun stage() {
+        val dir = output.get().asFile
+        dir.deleteRecursively()
+        val source = File(sourcePath.get())
+        check(source.isFile && source.length() in 1L..65536L) {
+            "缺少 CarO 身份，请配置 CARO_IDENTITY_FILE 或 caro.identity.file"
+        }
+        val data = source.readBytes()
+        val digest = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
+        check(digest == approvedDigest.get()) { "身份未通过 CarO 0004051E 校验，禁止打包" }
+        dir.mkdirs()
+        dir.resolve("caro-identity.json").writeBytes(data)
+    }
+}
+
 abstract class StripUpdaterManifestTask : DefaultTask() {
     @get:InputFile
     abstract val mergedManifest: RegularFileProperty
@@ -191,7 +218,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -234,6 +261,26 @@ android {
 }
 
 androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val source = providers.environmentVariable("CARO_IDENTITY_FILE")
+            .orElse(localProperties.getProperty("caro.identity.file").orEmpty())
+        val pin = rootProject.file("gradle.properties").inputStream().use {
+            Properties().apply { load(it) }.getProperty("caro.identitySha256")
+        }
+        val fullMode = providers.gradleProperty("android.enableR8.fullMode")
+        val optimizedResources = providers.gradleProperty("android.enableResourceOptimizations")
+        val stage = tasks.register<StageReleaseIdentity>("stageReleaseIdentity") {
+            sourcePath.set(source)
+            approvedDigest.set(pin)
+            outputs.upToDateWhen { false }
+            doFirst {
+                check(fullMode.orNull == "true" && optimizedResources.orNull == "true") {
+                    "禁止关闭 R8 全模式或资源优化"
+                }
+            }
+        }
+        checkNotNull(variant.sources.assets).addGeneratedSourceDirectory(stage, StageReleaseIdentity::output)
+    }
     onVariants(selector().withBuildType("debug")) { variant ->
         variant.outputs.forEach { output ->
             output.versionCode.set(overrideVersionCode ?: 351)

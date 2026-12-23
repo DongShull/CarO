@@ -2,7 +2,7 @@
 
 本手册供接手当前源码工作区的 Agent 执行。所有命令在项目根目录运行。执行入口是 [tools/publish_gitee.py](../tools/publish_gitee.py)，签名和包内容检查见 [tools/verify_release_apk.py](../tools/verify_release_apk.py)。
 
-> **发布红线**　先读 [安全审查规范](../SECURITY.md)。源码、附件和最终 APK 都要通过自动检查与人工复核。发现个人标识、机器信息或机密立即停止，唯一允许内置的凭据是指定的诊断上报 token。禁止将连接身份密钥编入包中。禁止恢复带作者标识的旧包名或旧证书。
+> **发布红线**　先读 [安全审查规范](../SECURITY.md)。源码、附件和最终 APK 都要通过自动检查与人工复核。仅允许指定的诊断上报 token 和已批准的 CarO 连接身份。正式版和测试版均须内置该身份并启用 R8 全模式。其他敏感内容一律阻断。禁止恢复带作者标识的旧包名或旧证书。
 
 ## 1. 先把用户口令映射到操作
 
@@ -28,12 +28,16 @@
 | 用途 | 配置 |
 | --- | --- |
 | 正式签名 | `CARO_SIGNING` 或 `local.properties` 的 `caro.signing` 指向签名配置文件，含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword` |
-| 连接身份 | 只在设备设置中选择连接文件，构建阶段禁止注入 |
+| 连接身份 | 使用 `CARO_IDENTITY_FILE` 或本机 `local.properties` 的 `caro.identity.file` 指向仓库外的单个原始 JSON 文件。缺失时停止，不使用示例或自行生成 |
 | 发布 | 本机 Git 已保存的 Gitee 写入凭据，或独立的 `GITEE_TOKEN`，需能推送 `Car_O/CarO` 的 `master` |
 | 日志上报 | 保持 `Car_O/caro-diagnostics` 和现有 token 配置。不要使用上报 token 发布 APK |
 | 构建选项 | 保持已有扩展和致谢配置，确认未启用 `CARO_BETA_COEXIST` 或 `caro.betaCoexist`。发布脚本主动开启应用内更新 |
 
-如使用 CI，需单独配置新签名的 `CARO_RELEASE_KEYSTORE_B64` 和 `CARO_RELEASE_KEY_PASSWORD`，别名为 `caro`。不要将密钥或密码发到对话或提交到仓库。
+两条渠道都必须使用 `0004051E`、品牌与设备名均为 `CarO` 的指定文件。不要改写换行或重新格式化。构建和 APK 验收均比对批准的 SHA-256。严禁将文件提交源码仓库或另传附件。R8 会混淆代码，APK 内的 JSON 可被提取。
+
+构建须保留 `android.enableR8.fullMode=true`、`android.enableResourceOptimizations=true`、`isMinifyEnabled=true`、`isShrinkResources=true` 和优化版 ProGuard 规则。运行 `python3 tools/test_privacy.py`。发布校验必须通过 R8 全模式标记、核心类混淆及反射入口检查。
+
+如使用 CI，用 `CARO_IDENTITY_B64` 保存原文件的 Base64，并单独配置新签名的 `CARO_RELEASE_KEYSTORE_B64` 和 `CARO_RELEASE_KEY_PASSWORD`，别名为 `caro`。不要将密钥或密码发到对话或提交到仓库。
 
 4. 选定渠道后，在同一个 Bash 会话执行以下步骤。测试版设置 `channel=test`，正式版设置 `channel=stable`。如工具每次启动新 Shell，后续命令须重新设置变量或填入实际值。
 
@@ -105,7 +109,7 @@ python3 tools/publish_gitee.py "$apk" --channel "$channel" --notes "$notes" --pu
 
 - [Gitee 发布仓库](https://gitee.com/Car_O/CarO) 使用 `master`。根 README 是渠道导航。每个渠道目录内有自己的 `README.md` 和历次 `CarO-0.3.N.apk`。源码仓库的 README 与发布仓库分开维护。
 - 两个渠道共用递增序号。首版为 `0.3.100`，之后取两个目录已发布的最大序号加一，`versionCode = 3000 + N`。例如测试版 0.3.100、正式版 0.3.101、测试版 0.3.102。只预览不会占号。脚本每次执行都会重新读取远端，最终以实包和回读结果为准。达到 0.3.999 时停止，先确定新版本规则。
-- 脚本校验内置渠道、包名、版本、签名和证书指纹，并拒绝携带身份文件的包，生成 SHA-256 和字节数。APK 与对应目录的 README 在同一次 Git 提交中推送，保留另一渠道及旧版本。禁止强推。
+- 脚本校验内置渠道、包名、版本、签名和证书指纹，并拒绝未携带指定身份或未按要求混淆的包，生成 SHA-256 和字节数。APK 与对应目录的 README 在同一次 Git 提交中推送，保留另一渠道及旧版本。禁止强推。
 - 车机仅访问 `https://gitee.com/Car_O/CarO/raw/master/<渠道目录>/README.md`。目录为 URL 编码后的“正式版”或“测试版”。保留唯一的 `CARO_UPDATE_BEGIN` 至 `CARO_UPDATE_END` 区块。脚本自动生成 `channel`、`versionName`、`versionCode`、`apk`、`url`、`apkSizeBytes`、`sha256`、`released`、`notes`。
 - 更新卡片从“## 更新日志”下匹配“### v版本号 — 日期”的正文，优先展示第一条，详情展示本版内容。保留“## 安装说明”标题。下载后客户端再次校验大小、哈希、包名、版本、签名和渠道。已安装旧更新逻辑的车机首次需要手动安装对应渠道的新包。
 

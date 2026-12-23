@@ -75,10 +75,30 @@ def check_content(data, kind, *, allow_report=False):
         raise ValueError(kind + "未通过隐私检查：" + "、".join(problems_found))
 
 
-def check_apk(apk):
+IDENTITY_ASSET = "assets/caro-identity.json"
+
+
+def approved_identity(data):
+    pin = re.search(r"^caro\.identitySha256=([a-f0-9]{64})$",
+                    (ROOT / "gradle.properties").read_text(), re.M)
+    if not pin or hashlib.sha256(data).hexdigest() != pin[1]:
+        return False
+    return json.loads(data).get("host") == {
+        "modelId": "000405", "subModelId": "1E", "brand": "CarO", "deviceName": "CarO",
+    }
+
+
+def check_apk(apk, *, require_identity=False):
     import zipfile
     with zipfile.ZipFile(apk) as archive:
+        entries = archive.namelist().count(IDENTITY_ASSET)
+        if entries > 1 or (require_identity and entries != 1):
+            raise ValueError("发布包必须且只能包含一份 CarO 0004051E 身份")
         for entry in archive.infolist():
+            if entry.filename == IDENTITY_ASSET:
+                if not require_identity or entry.file_size > 65536 or not approved_identity(archive.read(entry)):
+                    raise ValueError("APK 身份与批准的 CarO 0004051E 文件不一致")
+                continue
             path = entry.filename.replace("\\", "/").lower()
             if blocked_path(path) or path.endswith((".env", ".log", ".pcap", ".pcapng")):
                 raise ValueError("APK 含身份文件、凭据或本地数据，禁止发布")

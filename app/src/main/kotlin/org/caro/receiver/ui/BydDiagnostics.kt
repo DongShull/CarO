@@ -73,8 +73,8 @@ internal fun ConnectionDocuments() {
     GroupRow(spacing = 8.dp) {
         RowHeader(
             title = "连接资料",
-            help = "HiCar 需要选择 caro-identity.json；CarPlay 需同时提供证书 certificate.p7b 和私钥 identity.pk8。文件只保留在本次运行内存中，每次连接时校验。",
-            summary = "连接资料仅本次运行有效，请从可信介质选择文件",
+            help = "HiCar 发布包自带 CarO 身份，无需手动选择。需要临时替换时可选择 caro-identity.json。CarPlay 需同时提供证书 certificate.p7b 和私钥 identity.pk8。手动选择的文件只保留在本次运行内存中，每次连接时校验。",
+            summary = "手动选择仅本次运行有效，请从可信介质选择文件",
             modifier = Modifier.fillMaxWidth(),
         )
         FlowRow(
