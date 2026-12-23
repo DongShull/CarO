@@ -30,6 +30,10 @@ import io.github.dongshull.caro.core.session.SessionOutput
 import io.github.dongshull.caro.core.session.SocketRunner
 import io.github.dongshull.caro.core.session.VideoParameters
 import io.github.dongshull.caro.byd.FusionAppCache
+import io.github.dongshull.caro.byd.FusionMessageItem
+import io.github.dongshull.caro.byd.HiCarDataGrants
+import io.github.dongshull.caro.byd.Message531Decision
+import io.github.dongshull.caro.trust.SessionTrustStore
 import io.github.dongshull.caro.byd.FusionDesktopController
 import io.github.dongshull.caro.byd.HiCarNavigationKeys
 import io.github.dongshull.caro.byd.FusionPresentation
@@ -115,6 +119,7 @@ class ConnectionController(context: Context) {
 
     private val app: Context = context.applicationContext ?: context
     private val settings = AppSettings(app)
+    private val dataGrants = HiCarDataGrants(app)
     private val worker = HandlerThread("CarO-Connection").also { it.start() }
     private val handler = Handler(worker.looper)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -185,33 +190,47 @@ class ConnectionController(context: Context) {
     /** 融合桌面 531 授权/弹框消息用户点击按钮后的官方 MessageDataResp 回包入口。 */
     internal fun fusionReply531Message(
         id: Int,
+        message: FusionMessageItem,
+        buttonIndex: Int,
+        buttonLabel: String,
+    ) = post {
+        val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
+        val state = mutableFusion.value ?: return@post
+        if (current.id != id || state.attempt != id || message !in state.messages) return@post
+        current.fusion.dismissMessage531(message.id)
+        if (dataGrants.rememberChoice(current.sessionTrust.sessionPeer, message, buttonIndex, buttonLabel)) {
+            Log.i(TAG, "[$id] 531 已记住本配对手机的数据访问授权")
+        }
+        send531Choice(current, message.id, message.type, buttonIndex, buttonLabel, remembered = false)
+    }
+
+    private fun send531Choice(
+        current: Attempt,
         messageId: Int,
         messageType: Int?,
         buttonIndex: Int,
-        buttonLabel: String?,
-    ) = post {
-        val current = attempt?.takeUnless { it.tearingDown || it.finished } ?: return@post
-        if (current.id != id) return@post
+        buttonLabel: String,
+        remembered: Boolean,
+    ) {
         val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(531)
         val replyJson = io.github.dongshull.caro.byd.FusionMessage531Parser.buildRespJson(
             id = messageId,
             type = messageType,
             clickedButtonIndex = buttonIndex,
         )
-        current.fusion.dismissMessage531(messageId)
         if (plugged) {
             val payload = replyJson.encodeToByteArray()
             current.post {
                 val outputs = current.session.sendDeviceData(1L, 531, payload)
                 FusionProbeLogger.recordFusion531UserAction(
-                    TAG, current.id, messageId, messageType, buttonIndex, buttonLabel,
+                    TAG, current.id, messageId, messageType, buttonIndex, buttonLabel, remembered = remembered,
                     plugged = true, replyJson = replyJson, replyQueued = outputs.any { it is SessionAction.Write },
                 )
                 outputs
             }
         } else {
             FusionProbeLogger.recordFusion531UserAction(
-                TAG, current.id, messageId, messageType, buttonIndex, buttonLabel,
+                TAG, current.id, messageId, messageType, buttonIndex, buttonLabel, remembered = remembered,
                 plugged = false, replyJson = replyJson, replyQueued = false,
             )
         }
@@ -393,12 +412,11 @@ class ConnectionController(context: Context) {
     fun sendNavigationKey(keyCode: Int): Boolean {
         val current = inputTarget ?: return false
         if (current.tearingDown) return false
-        val fusionSource = mutableFusion.value?.takeIf {
-            it.attempt == current.id && current.config.desktop?.fusionActive == true
-        }?.projectionSource
+        val fusionActive = current.config.desktop?.fusionActive == true
+        val fusionSource = mutableFusion.value?.takeIf { it.attempt == current.id }?.projectionSource
         current.post {
             if (inputTarget !== current || current.tearingDown || current.finished) emptyList()
-            else current.navigationKeys.press(keyCode, fusionSource)
+            else current.navigationKeys.press(keyCode, fusionActive, fusionSource)
         }
         return true
     }
@@ -586,7 +604,7 @@ class ConnectionController(context: Context) {
                 controlPort = port,
                 display = display.withClarity(clarity),
                 authEnvelopeVersion = effectiveIdentity.authEnvelopeVersion,
-                trustStore = trustStore,
+                trustStore = SessionTrustStore(trustStore, dataGrants::revoke),
                 touchInput = true,
                 // 投屏导航键也需要可选 UIBC 按键能力，独立于方向盘开关。
                 mediaKeyInput = true,
@@ -702,6 +720,7 @@ class ConnectionController(context: Context) {
                 post { mirror.send(raw, session::sendDeviceData) }
             }
         }
+        val sessionTrust = config.trustStore as SessionTrustStore
         val fusion: FusionDesktopController by lazy {
             FusionDesktopController(
                 id, config.desktop, mutableFusion,
@@ -719,6 +738,10 @@ class ConnectionController(context: Context) {
                     )
                 },
                 requireVideoReady = true,
+                hasPhoneDataGrant = {
+                    !tearingDown && !finished && io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(531) &&
+                        dataGrants.has(sessionTrust.sessionPeer)
+                },
             )
         }
         val driving = DrivingReporter { mode, plugged ->
@@ -854,6 +877,7 @@ class ConnectionController(context: Context) {
         var carInfoMaybeSent = false
         val navigationKeys = HiCarNavigationKeys(
             returnHome = { expectedSource, reason ->
+                Log.i("CarO-Keys", reason)
                 handler.post {
                     if (inputTarget === this && !tearingDown && !finished) {
                         fusion.returnHomeIfShowing(expectedSource, reason)
@@ -1386,7 +1410,7 @@ class ConnectionController(context: Context) {
             }
             is SessionEvent.MessageMetaDataReceived -> {
                 val plugged = io.github.dongshull.caro.byd.HiCarCapabilityRegistry.isPlugged(531)
-                val queuedForUser = current.fusion.onDmsdp531Message(
+                val decision = current.fusion.onDmsdp531Message(
                     id = event.id,
                     msgType = event.msgType,
                     status = event.status,
@@ -1399,7 +1423,13 @@ class ConnectionController(context: Context) {
                     button1 = event.button1,
                     button2 = event.button2,
                     button3 = event.button3,
+                    canReply = plugged && !event.autoReplied,
                 )
+                if (decision == Message531Decision.ALLOW_REMEMBERED) {
+                    send531Choice(current, requireNotNull(event.id), event.msgType, 1, "允许", remembered = true)
+                    return
+                }
+                val queuedForUser = decision == Message531Decision.ASK
                 val respSummary = buildString {
                     append("""{"MessageDataResp":{"RespCode":100000""")
                     if (event.id != null) append(""","Id":${event.id}""")
@@ -2196,8 +2226,7 @@ class ConnectionController(context: Context) {
             )
             return
         }
-        if (awaitingUserConfirm) {
-            // 官方流程：Type=2 授权/确认弹框由用户在融合桌面点击按钮后回带 Button1/Button2/Button3 的 MessageDataResp，绝不自动确认。
+        if (awaitingUserConfirm && !msgEvent.remembered) {
             FusionProbeLogger.recordFusion531Frame(
                 TAG, current.id, msgEvent, plugged = true, replyJson = null,
                 replyQueued = false, awaitingUserConfirm = true,
@@ -2207,6 +2236,7 @@ class ConnectionController(context: Context) {
         val replyJson = io.github.dongshull.caro.byd.FusionMessage531Parser.buildRespJson(
             id = msgEvent.parsed.id,
             type = msgEvent.parsed.type,
+            clickedButtonIndex = if (msgEvent.remembered) 1 else null,
         )
         val payload = replyJson.encodeToByteArray()
         current.post {

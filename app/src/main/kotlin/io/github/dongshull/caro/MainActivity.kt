@@ -1095,9 +1095,9 @@ private fun AppRoot(
                         else controller.fusionShowProjection(fusion.attempt)
                     },
                     onBackHome = { homeFromFusion("点击回首页 来源=左上角房子按钮") },
-                    onReply531Message = { msgId, msgType, btnIndex, btnLabel ->
-                        if (projectionWireless) wireless.fusionReply531Message(fusion.attempt, msgId, msgType, btnIndex, btnLabel)
-                        else controller.fusionReply531Message(fusion.attempt, msgId, msgType, btnIndex, btnLabel)
+                    onReply531Message = { message, btnIndex, btnLabel ->
+                        if (projectionWireless) wireless.fusionReply531Message(fusion.attempt, message, btnIndex, btnLabel)
+                        else controller.fusionReply531Message(fusion.attempt, message, btnIndex, btnLabel)
                     },
                     onNavigateRelay = { relay ->
                         val query = android.net.Uri.encode(relay.title)

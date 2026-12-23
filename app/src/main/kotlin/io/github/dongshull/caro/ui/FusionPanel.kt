@@ -84,6 +84,7 @@ import io.github.dongshull.caro.byd.FusionAppItem
 import io.github.dongshull.caro.byd.FusionMedia515Parser
 import io.github.dongshull.caro.byd.FusionMediaState
 import io.github.dongshull.caro.byd.FusionMessageItem
+import io.github.dongshull.caro.byd.isPhoneDataRequest
 import io.github.dongshull.caro.byd.FusionNavRelayState
 import io.github.dongshull.caro.byd.FusionPresentation
 import io.github.dongshull.caro.byd.FusionSceneItem
@@ -104,7 +105,7 @@ internal fun FusionHomeScreen(
     onRefreshApps: () -> Unit,
     onSwitchToProjection: () -> Unit,
     onBackHome: () -> Unit,
-    onReply531Message: (messageId: Int, messageType: Int?, buttonIndex: Int, buttonLabel: String?) -> Unit = { _, _, _, _ -> },
+    onReply531Message: (FusionMessageItem, Int, String) -> Unit = { _, _, _ -> },
     onNavigateRelay: (FusionNavRelayState) -> Unit = {},
     onDismissNavRelay: () -> Unit = {},
 ) {
@@ -380,7 +381,7 @@ internal fun FusionHomeScreen(
                     item = authDialog,
                     compact = compact,
                     onClickButton = { index, label ->
-                        onReply531Message(authDialog.id, authDialog.type, index, label)
+                        onReply531Message(authDialog, index, label)
                     },
                 )
             }
@@ -1043,6 +1044,7 @@ private fun FusionMessage531Dialog(
             .clip(cardShape)
             .background(Palette.CardElevated)
             .border(1.dp, Palette.Accent.copy(alpha = 0.50f), cardShape)
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 22.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1087,6 +1089,13 @@ private fun FusionMessage531Dialog(
                 text = item.optText,
                 style = UiType.footer(compact),
                 color = Palette.Muted,
+            )
+        }
+        if (item.isPhoneDataRequest) {
+            Text(
+                text = "点「允许」后记住这台手机的选择。可在设置的配对记录中撤销。",
+                style = UiType.footer(compact),
+                color = Palette.Text2,
             )
         }
         Spacer(Modifier.height(4.dp))

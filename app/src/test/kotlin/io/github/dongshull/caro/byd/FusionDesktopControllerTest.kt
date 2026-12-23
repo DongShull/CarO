@@ -376,6 +376,42 @@ class FusionDesktopControllerTest {
         assertNull(flow.value!!.media)
     }
 
+    @Test fun onlyIdentical531PhoneDataRequestsReuseConsentOnBothChannels() {
+        val flow = MutableStateFlow<FusionPresentation?>(null)
+        var granted = false
+        val ctrl = FusionDesktopController(13, null, flow, hasPhoneDataGrant = { granted }) { true }
+        ctrl.activateIfFusion()
+        val scope = "允许后，HUAWEI HiCar连接中的设备 (如仪表/中控屏) 可访问手机通话、位置信息、日程日历数据。"
+        fun receive(sub: String = scope, first: String = "允许", canReply: Boolean = true) =
+            ctrl.onDmsdp531Message(
+                1000, 2, 0, "HUAWEI HiCar", null, "是否允许访问手机数据？", sub, null,
+                "com.huawei.hmos.hicar", first, "暂不", "不再提醒", canReply,
+            )
+        assertEquals(Message531Decision.ASK, receive())
+        assertTrue(flow.value!!.messages.single().isPhoneDataRequest)
+        granted = true
+        assertEquals(Message531Decision.ALLOW_REMEMBERED, receive())
+        assertTrue(flow.value!!.messages.isEmpty())
+        assertEquals(Message531Decision.ASK, receive(sub = "请求新增权限"))
+        assertEquals(Message531Decision.ASK, receive(first = "拒绝"))
+        assertEquals(Message531Decision.ASK, receive(canReply = false))
+
+        fun socket(pkg: String): FusionMessage531Event {
+            val json = """{"MessageData":{"Status":0,"Type":2,"Id":1000,"AppName":"HUAWEI HiCar","AppPackage":"$pkg","MainText":"是否允许访问手机数据？","SubText":"$scope","Button1":"允许","Button2":"暂不","Button3":"不再提醒"}}"""
+            val decoded = FusionAppSocketProbe.DecryptAttempt(
+                FusionAppSocketProbe.CipherMode.AES_GCM_128, true, true, json, "", null, null,
+            )
+            val frame = FusionAppSocketProbe.FrameReport(1, 531, json.length, "BE", "", "", json.length, "", "", listOf(decoded))
+            return ctrl.onSocketData(FusionAppSocketProbe.FeedReport(json.length + 20, "", listOf(frame), 0)).message531.single()
+        }
+        assertFalse(socket("other.app").remembered)
+        assertTrue(socket("com.huawei.hmos.hicar").remembered)
+        assertTrue(flow.value!!.messages.isEmpty())
+        granted = false
+        assertFalse(socket("com.huawei.hmos.hicar").remembered)
+        assertTrue(flow.value!!.messages.single().needsUserConfirmation)
+    }
+
     @Test fun parsesFusionSocket530SceneAnd531AuthDialog() {
         val flow = MutableStateFlow<FusionPresentation?>(null)
         val ctrl = FusionDesktopController(13, null, flow) { true }
@@ -447,7 +483,8 @@ class FusionDesktopControllerTest {
         ctrl.dismissMessage531(1021)
 
         // DMSDP 531 确认弹框同步入队与 Status=1 移除
-        assertTrue(
+        assertEquals(
+            Message531Decision.ASK,
             ctrl.onDmsdp531Message(
                 id = 1022,
                 msgType = 2,
@@ -464,7 +501,8 @@ class FusionDesktopControllerTest {
             ),
         )
         assertEquals(1022, flow.value!!.messages.single().id)
-        assertFalse(
+        assertEquals(
+            Message531Decision.IGNORE,
             ctrl.onDmsdp531Message(
                 id = 1022,
                 msgType = 2,

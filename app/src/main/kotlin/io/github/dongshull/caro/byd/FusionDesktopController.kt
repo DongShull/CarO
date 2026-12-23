@@ -180,7 +180,7 @@ internal data class FusionMessageItem(
     val infoImageBytesLen: Int = 0,
     val rawKeys: Set<String> = emptySet(),
 ) {
-    /** 官方规范：Type=2 弹框消息且含按钮时需用户在车机端点击确认，绝不自动替用户同意隐私授权。 */
+    /** Type=2 且带按钮的消息需要明确选择，只有匹配已记忆授权时才能复用。 */
     val needsUserConfirmation: Boolean
         get() = type == 2 && status != 1 && (button1 != null || button2 != null || button3 != null)
 
@@ -904,7 +904,10 @@ internal data class FusionMessage531Event(
     val frameLen: Int,
     val parsed: FusionMessage531Parser.Parsed,
     val item: FusionMessageItem?,
+    val remembered: Boolean = false,
 )
+
+internal enum class Message531Decision { IGNORE, ASK, ALLOW_REMEMBERED }
 
 /**
  * 533 前台应用通知决策（逐分支对齐比亚迪 PhoneCar-SongPlus SDK `HicarDesktopSdk$1.onDataReceive` 0x007a-0x00d5）：
@@ -975,6 +978,7 @@ internal class FusionDesktopController(
     private val is506Plugged: () -> Boolean = { HiCarCapabilityRegistry.isPlugged(506) },
     private val prewarmIcons: (List<FusionAppItem>) -> Unit = {},
     private val requireVideoReady: Boolean = false,
+    private val hasPhoneDataGrant: () -> Boolean = { false },
     private val isFusionActive: () -> Boolean = { desktop?.fusionActive == true },
 ) {
     companion object {
@@ -1245,15 +1249,16 @@ internal class FusionDesktopController(
                             rawKeys = parsed.bodyKeys,
                         )
                     } else null
+                    val remembered = parsed.id != null && item?.isPhoneDataRequest == true && hasPhoneDataGrant()
                     if (item != null) {
                         update { cur ->
                             val next = cur.messages.filterNot { it.id == item.id }.let { kept ->
-                                if (parsed.status == 1) kept else kept + item
+                                if (parsed.status == 1 || remembered) kept else kept + item
                             }
                             cur.copy(messages = next)
                         }
                     }
-                    message531 += FusionMessage531Event(frame.seq, frame.frameLen, parsed, item)
+                    message531 += FusionMessage531Event(frame.seq, frame.frameLen, parsed, item, remembered)
                 }
                 else -> acceptList(text, verified.jsonObservation)?.let { receipts528 += it }
             }
@@ -1272,10 +1277,6 @@ internal class FusionDesktopController(
         update { cur -> cur.copy(messages = cur.messages.filterNot { it.id == id }) }
     }
 
-    /**
-     * DMSDP 控制通道（module=1, type=531）在融合档下收到的消息同步入队/移除：
-     * 仅 Type=2 且带按钮（需用户确认）时返回 true 交由融合桌面自绘弹框展示；Status=1 移除对应消息。
-     */
     fun onDmsdp531Message(
         id: Int?,
         msgType: Int?,
@@ -1289,12 +1290,13 @@ internal class FusionDesktopController(
         button1: String?,
         button2: String?,
         button3: String?,
-    ): Boolean {
-        if (!enabled) return false
-        val effectiveId = id ?: return false
+        canReply: Boolean = true,
+    ): Message531Decision {
+        if (!enabled) return Message531Decision.IGNORE
+        val effectiveId = id ?: return Message531Decision.IGNORE
         if (status == 1) {
             dismissMessage531(effectiveId)
-            return false
+            return Message531Decision.IGNORE
         }
         val item = FusionMessageItem(
             id = effectiveId,
@@ -1310,13 +1312,17 @@ internal class FusionDesktopController(
             button2 = button2,
             button3 = button3,
         )
-        if (!item.needsUserConfirmation) return false
+        if (!item.needsUserConfirmation) return Message531Decision.IGNORE
+        if (canReply && item.isPhoneDataRequest && hasPhoneDataGrant()) {
+            dismissMessage531(effectiveId)
+            return Message531Decision.ALLOW_REMEMBERED
+        }
         update { cur ->
             val next = cur.messages.filterNot { it.id == item.id } + item
             cur.copy(messages = next)
         }
         trace("DMSDP 531 授权弹框入队 Id=$effectiveId Title=${title ?: appName ?: "-"} Main=${mainText ?: "-"} Buttons=[1:${button1 ?: "-"},2:${button2 ?: "-"},3:${button3 ?: "-"}]")
-        return true
+        return Message531Decision.ASK
     }
 
     /** 收到 542 导航接力地址（对照比亚迪 HicarHandoffSdk$4：address 按 "|" 拆出地名/全址）后保存供融合桌面提示跳转导航。 */
@@ -1714,7 +1720,7 @@ internal class FusionDesktopController(
         }
     }
 
-    /** 协议线程超时后切回界面线程，期间用户可能已进入另一个应用。 */
+    /** 从协议线程切回界面线程，期间用户可能已进入另一个应用。 */
     fun returnHomeIfShowing(expectedSource: String, reason: String) {
         val current = presentation.value
         if (!enabled || current?.attempt != attempt || current.projectionSource != expectedSource) {

@@ -9,6 +9,21 @@ import kotlin.test.assertTrue
 
 class NavigationResponsesTest {
     @Test
+    fun fusionHomeNeverSendsPhoneInputEvenWhenTheGridAlreadyReturned() {
+        val returned = mutableListOf<String>()
+        val keys = HiCarNavigationKeys(
+            source = "test",
+            returnHome = { source, _ -> returned += source },
+            input = { error("unexpected UIBC") },
+            virtual = { _, _ -> error("unexpected 550") },
+            schedule = { _, _ -> error("unexpected timeout") },
+        )
+        assertTrue(keys.press(3, fusionActive = true, fusionSource = "calendar").isEmpty())
+        assertTrue(keys.press(3, fusionActive = true, fusionSource = null).isEmpty())
+        assertEquals(listOf("calendar"), returned)
+    }
+
+    @Test
     fun onlyLatestPressCanRetryOnce() {
         val responses = NavigationResponses()
         val first = responses.begin("Back")

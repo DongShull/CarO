@@ -8,6 +8,7 @@ import io.github.dongshull.caro.core.common.identity.AuthServiceIdentity
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import io.github.dongshull.caro.byd.dataGrantKey
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -46,6 +47,29 @@ class FileTrustStoreTest {
     private fun identity() = LocalIdentity(service, carId, ByteArray(32) { it.toByte() })
     private fun peer(id: ByteArray, seed: Int = 0xA0) = TrustedPeer(service, id, ByteArray(32) { (seed + it).toByte() })
     private fun names(): List<String> = dir.list()!!.sorted()
+
+    @Test
+    fun grantsFollowOnlyTheAuthenticatedPeerOfThisConnection() {
+        val store = FileTrustStore.openWith(dir, { it }, { it })
+        val cleared = mutableListOf<String>()
+        val wired = SessionTrustStore(store) { cleared += it.dataGrantKey() }
+        val wireless = SessionTrustStore(store) { cleared += it.dataGrantKey() }
+        wired.commitPairing(identity(), peer(phoneA))
+        assertNull(wireless.sessionPeer)
+        wireless.commitPairing(identity(), peer(phoneB))
+        val a = peer(phoneA).dataGrantKey()
+        val b = peer(phoneB).dataGrantKey()
+        assertFalse(a == b)
+        assertFalse(a == peer(phoneA, 42).dataGrantKey())
+        assertEquals(listOf(a, b), cleared)
+        assertEquals(a, wired.sessionPeer?.dataGrantKey())
+        assertEquals(b, wireless.sessionPeer?.dataGrantKey())
+        val reconnect = SessionTrustStore(store) { error("unexpected pairing") }
+        reconnect.findPeer(service, phoneA)
+        assertEquals(a, reconnect.sessionPeer?.dataGrantKey())
+        reconnect.findPeer(service, byteArrayOf(1))
+        assertNull(reconnect.sessionPeer)
+    }
 
     @Test
     fun missingDirectoryAndFileMeanAnEmptyStore() {

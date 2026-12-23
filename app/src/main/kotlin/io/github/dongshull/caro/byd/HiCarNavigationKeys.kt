@@ -17,22 +17,23 @@ internal class HiCarNavigationKeys(
     private val responses = NavigationResponses()
     private var sequence = 0L
 
-    fun press(keyCode: Int, fusionSource: String?): List<SessionOutput> {
+    fun press(keyCode: Int, fusionActive: Boolean, fusionSource: String?): List<SessionOutput> {
         val action = HiCarMediaChannelHelper.mapKeyCodeTo550Action(keyCode) ?: return emptyList()
         val label = "$source 导航键#${++sequence} keyCode=$keyCode action=$action ${HiCarMediaChannelHelper.virtualKeyActionLabel(action)}"
         val ticket = responses.begin(label)
+        // 融合主页属于车机。取消旧按键的延迟重试，不向手机发 550 或普通 HOME。
+        if (action == 1 && fusionActive) {
+            responses.expire(ticket)
+            // 双击时投屏可能已经收起，仍然不能把第二次点击转发给手机。
+            if (fusionSource != null) returnHome(fusionSource, "$label 本地返回融合页，跳过 550 和 UIBC")
+            return emptyList()
+        }
         val frame = virtual(action) {
             // 写线程只负责启动计时，不能在这里直接调用会话或读取协议线程状态。
             Log.i("CarO-Keys", "$label 550 本地写入完成，等待 800ms，非手机 ACK")
             schedule(800L) {
                 if (!responses.expire(ticket)) {
                     Log.i("CarO-Keys", "$label 已观察到响应或被新按键取代，跳过补发")
-                    emptyList()
-                } else if (action == 1 && fusionSource != null) {
-                    val reason = "550 写入后 800ms 无 532/前台变化，请求本地返回融合页（非手机 ACK）"
-                    Log.w("CarO-Keys", "$label $reason")
-                    report(label, reason)
-                    returnHome(fusionSource, "$label $reason")
                     emptyList()
                 } else if (!HiCarCapabilityRegistry.isPlugged(550)) {
                     Log.i("CarO-Keys", "$label 550 已关闭，取消补发")

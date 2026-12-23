@@ -430,7 +430,8 @@ internal object FusionProbeLogger {
         val statusText = FusionMessage531Parser.statusLabel(p.status)
         val actionDesc = when {
             !plugged -> "BLOCKED(插头断开，未回MessageDataResp)"
-            awaitingUserConfirm -> "WAIT_USER_CONFIRM(弹框待用户点击，绝不自动同意)"
+            awaitingUserConfirm -> "WAIT_USER_CONFIRM(弹框待用户点击)"
+            msgEvent.remembered && replyQueued -> "复用本配对手机授权 REPLY $replyJson"
             replyJson != null && replyQueued -> "REPLY $replyJson"
             replyJson != null -> "REPLY_SKIP(通道未就绪) $replyJson"
             else -> "NO_REPLY"
@@ -469,10 +470,12 @@ internal object FusionProbeLogger {
         messageType: Int?,
         buttonIndex: Int,
         buttonLabel: String?,
+        remembered: Boolean,
         plugged: Boolean,
         replyJson: String,
         replyQueued: Boolean,
     ) {
+        val origin = if (remembered) "复用本配对手机授权" else "用户点击"
         val status = when {
             !plugged -> "BLOCKED(插头断开)"
             replyQueued -> "TX $replyJson"
@@ -480,12 +483,12 @@ internal object FusionProbeLogger {
         }
         Log.i(
             tag,
-            "[$attemptId] [点击] 融合531 授权弹框 Id=$messageId Type=${messageType ?: "-"} 按钮#$buttonIndex(${buttonLabel ?: "-"}) -> $status",
+            "[$attemptId] [$origin] 融合531 授权弹框 Id=$messageId Type=${messageType ?: "-"} 按钮#$buttonIndex(${buttonLabel ?: "-"}) -> $status",
         )
         HiCarCapabilityRegistry.update(
             531,
             HiCarCapabilityRegistry.Availability.AVAILABLE,
-            "用户点击531弹框 Id=$messageId 按钮#$buttonIndex(${buttonLabel ?: "-"}) -> $status",
+            "${origin}531弹框 Id=$messageId 按钮#$buttonIndex(${buttonLabel ?: "-"}) -> $status",
             stepSend = if (plugged) "已回 $replyJson" else "已阻断（插头已拔出）",
             stepAck = if (plugged && replyQueued) "已发送用户选择 100000" else "未发送",
         )
