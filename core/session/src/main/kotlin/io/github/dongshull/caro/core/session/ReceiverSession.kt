@@ -619,10 +619,10 @@ class ReceiverSession internal constructor(
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendNetServiceRequest(enable, allowWhenUnplugged) }, out) }
     }
 
-    fun sendShortcutKey(keyCode: String): List<SessionOutput> {
+    fun sendShortcutKey(keyCode: String, allowWhenUnplugged: Boolean = false): List<SessionOutput> {
         if (ended) return emptyList()
         val layer = dmsdp ?: return emptyList()
-        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendShortcutKey(keyCode) }, out) }
+        return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendShortcutKey(keyCode, allowWhenUnplugged) }, out) }
     }
 
     // HwDMSDPDevice.controller.a consumes Binder type 10 locally and dispatches a HiSight event.

@@ -35,8 +35,10 @@ object MediaKeys {
     class Target(
         val label: String,
         val wakeVoice: (() -> Unit)? = null,
-        /** 导航键（返回 / 主页）专用通道（HiCar 走 550 虚拟键及融合桌面本地返回，CarPlay 为空则沿用通用按键包）。 */
+        /** 导航键（返回 / 主页 / 多任务 / 快捷设置）专用通道（HiCar 走 550 虚拟键及融合桌面本地返回，CarPlay 为空则沿用通用按键包）。 */
         val sendNavigationKey: ((keyCode: Int) -> Boolean)? = null,
+        /** 车主自定义学习的 HiCar 509 直达快捷键（NAVIGATION / MEDIA / TEL）专用发送通道。 */
+        val sendShortcutKey: ((rawKeyCode: Int, resolvedKeyCode: Int, keyCode509: String) -> Boolean)? = null,
         /** 并行通道钩子（仅 HiCar 509/555 在各自规范页插头插通时使用；默认拔出时无副作用，绝不动 UIBC）。 */
         val onHiCarParallelKey: ((rawKeyCode: Int, resolvedKeyCode: Int) -> Unit)? = null,
         val send: (HiSightInput.Key) -> Unit,
@@ -62,8 +64,12 @@ object MediaKeys {
     private val main = Handler(Looper.getMainLooper())
 
     // 以下只在主线程上访问。
-    private val forwarder = MediaKeyForwarder().apply { navigationKeysActive = false }
+    private val forwarder = MediaKeyForwarder().apply {
+        navigationKeysActive = false
+        shortcutKeysActive = false
+    }
     private var navigationActive = false
+    private var shortcutActive = false
     /** DiPlay CarPlayMediaButton: BYD LP names vary by firmware, never assume numeric codes. */
     fun probeLongPress() {
         val names = mapOf(
@@ -239,15 +245,26 @@ object MediaKeys {
         forwarder.callKeysEnabled = callOn
         forwarder.customBindings = bindings
         forwarder.navigationKeysActive = navigationActive
+        forwarder.shortcutKeysActive = shortcutActive
     }
 
-    /** 同步主界面是否正处于可接管方向盘导航键（返回 / 主页 / 确认）的投屏画面前台。 */
+    /** 同步主界面是否正处于可接管方向盘导航键（返回 / 主页 / 多任务 / 快捷设置 / 焦点确认）的投屏画面前台。 */
     fun setNavigationActive(active: Boolean) {
         main.post {
             if (navigationActive == active && forwarder.navigationKeysActive == active) return@post
             navigationActive = active
             forwarder.navigationKeysActive = active
             Log.i(TAG, "方向盘导航键接管状态：active=$active")
+        }
+    }
+
+    /** 同步主界面是否正处于可接管 HiCar 509 应用直达快捷键的 CarO 前台（融合桌面或投屏，非设置页）。 */
+    fun setShortcutActive(active: Boolean) {
+        main.post {
+            if (shortcutActive == active && forwarder.shortcutKeysActive == active) return@post
+            shortcutActive = active
+            forwarder.shortcutKeysActive = active
+            Log.i(TAG, "方向盘应用快捷键接管状态：active=$active")
         }
     }
 
@@ -546,17 +563,40 @@ object MediaKeys {
                 }
                 continue
             }
+            val explicit509 = io.github.dongshull.caro.byd.HiCarMediaChannelHelper.mapExplicitShortcutTo509(key.keyCode)
+            if (explicit509 != null) {
+                if (key.action == HiSightInput.Key.Action.DOWN) {
+                    val shortcutSend = current.sendShortcutKey
+                    if (shortcutSend != null) {
+                        val ok = shortcutSend(rawKeyCode.takeIf { it > 0 } ?: key.keyCode, key.keyCode, explicit509)
+                        Log.i(
+                            TAG,
+                            "发给手机（${current.label}）：方向盘自定义快捷键走 509（$explicit509，submitted=$ok）",
+                        )
+                    } else {
+                        Log.i(TAG, "忽略 HiCar 509 快捷键 $explicit509：当前协议（${current.label}）不支持")
+                    }
+                }
+                continue
+            }
+            val action550 = io.github.dongshull.caro.byd.HiCarMediaChannelHelper.mapKeyCodeTo550Action(key.keyCode)
             val navSend = current.sendNavigationKey
-            if (navSend != null &&
-                (key.keyCode == MediaKeyForwarder.KEYCODE_BACK || key.keyCode == MediaKeyForwarder.KEYCODE_HOME)
-            ) {
+            if (action550 != null && navSend != null) {
                 if (key.action == HiSightInput.Key.Action.DOWN) {
                     val ok = navSend(key.keyCode)
                     Log.i(
                         TAG,
-                        "发给手机（${current.label}）：方向盘导航键走 550（${MediaKeyForwarder.label(key.keyCode)}，submitted=$ok）",
+                        "发给手机（${current.label}）：方向盘导航键走 550（${MediaKeyForwarder.label(key.keyCode)}，action=$action550，submitted=$ok）",
                     )
                     current.onHiCarParallelKey?.invoke(rawKeyCode.takeIf { it > 0 } ?: key.keyCode, key.keyCode)
+                }
+                continue
+            }
+            if (navSend == null &&
+                (key.keyCode == MediaKeyForwarder.KEYCODE_APP_SWITCH || key.keyCode == MediaKeyForwarder.KEYCODE_QUICK_SETTINGS)
+            ) {
+                if (key.action == HiSightInput.Key.Action.DOWN) {
+                    Log.i(TAG, "忽略 550 专属虚拟键 ${MediaKeyForwarder.label(key.keyCode)}：当前协议（${current.label}）不支持")
                 }
                 continue
             }

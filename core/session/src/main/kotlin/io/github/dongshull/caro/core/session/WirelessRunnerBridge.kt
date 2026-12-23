@@ -129,7 +129,8 @@ class WirelessRunnerBridge(
     fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean = false): List<SessionOutput> =
         route(session.sendNetServiceRequest(enable, allowWhenUnplugged))
 
-    fun sendShortcutKey(keyCode: String): List<SessionOutput> = route(session.sendShortcutKey(keyCode))
+    fun sendShortcutKey(keyCode: String, allowWhenUnplugged: Boolean = false): List<SessionOutput> =
+        route(session.sendShortcutKey(keyCode, allowWhenUnplugged))
 
     /** null 表示未生成按键包。排队成功时 route 也可能返回空列表，不能再补发 UIBC。 */
     fun sendVirtualKeyEvent(actionCode: Int, onWritten: (() -> Unit)? = null): List<SessionOutput>? =

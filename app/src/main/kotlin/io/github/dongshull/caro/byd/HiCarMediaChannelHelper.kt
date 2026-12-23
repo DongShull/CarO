@@ -34,10 +34,20 @@ internal object HiCarMediaChannelHelper {
             "515(Name=${title ?: "-"}, Artist=${artist ?: "-"}, Status=${rawStatus ?: "absent"}, playing=$playing)"
     }
 
-    /** 方向盘/系统返回与主页键 → 550 VIRTUAL_KEY_EVENT 官方动作码（0=Back / 1=Home）；无对应返回 null。 */
+    /** 方向盘/系统导航键 → 550 VIRTUAL_KEY_EVENT 官方动作码（0=Back / 1=Home / 2=Recent / 3=QuickSetting）；无对应返回 null。 */
     fun mapKeyCodeTo550Action(resolvedKeyCode: Int): Int? = when (resolvedKeyCode) {
         MediaKeyForwarder.KEYCODE_BACK -> 0
         MediaKeyForwarder.KEYCODE_HOME -> 1
+        MediaKeyForwarder.KEYCODE_APP_SWITCH -> 2
+        MediaKeyForwarder.KEYCODE_QUICK_SETTINGS -> 3
+        else -> null
+    }
+
+    /** 自定义方向盘直达动作码 → 509 官方 KEYCODE 字符串（直接发 509，不走 UIBC）。 */
+    fun mapExplicitShortcutTo509(resolvedKeyCode: Int): String? = when (resolvedKeyCode) {
+        MediaKeyForwarder.KEYCODE_SHORTCUT_NAV -> "NAVIGATION"
+        MediaKeyForwarder.KEYCODE_SHORTCUT_MEDIA -> "MEDIA"
+        MediaKeyForwarder.KEYCODE_SHORTCUT_TEL -> "TEL"
         else -> null
     }
 

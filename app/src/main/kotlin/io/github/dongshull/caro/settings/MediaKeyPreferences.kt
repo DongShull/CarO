@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.core.content.edit
 import io.github.dongshull.caro.platform.media.WheelAction
 import io.github.dongshull.caro.platform.media.WheelKey
+import io.github.dongshull.caro.platform.media.WheelKeyConfigSnapshot
+import io.github.dongshull.caro.platform.media.WheelKeyPreset
 
 /**
  * 方向盘按键转发与自定义映射配置（单独一个 SharedPreferences 文件，HiCar + CarPlay 通用），任意线程可读写：
@@ -78,6 +80,40 @@ class MediaKeyPreferences(context: Context) {
     fun clearAllCustomBindings() {
         prefs.edit {
             for (action in WheelAction.entries) remove(bindingPrefKey(action))
+        }
+    }
+
+    /** 读取完整配置快照，用于识别当前是否匹配内置预设。 */
+    fun configSnapshot(): WheelKeyConfigSnapshot = WheelKeyConfigSnapshot(
+        mediaKeysEnabled = enabled,
+        voiceKeysEnabled = voiceKeysEnabled,
+        doublePressVoice = doublePressVoice,
+        voiceLongPressOnly = voiceLongPressOnly,
+        blockCarVoiceDuringProjection = blockCarVoiceDuringProjection,
+        callKeysEnabled = callKeysEnabled,
+        starGestures = starGestures,
+        customBindings = customBindings(),
+    )
+
+    /** 套用一套方向盘预设（一次性原子写入开关与该预设的推荐绑定，套用后用户可继续自由修改或学习）。 */
+    fun applyPreset(preset: WheelKeyPreset) {
+        val cfg = preset.config
+        prefs.edit {
+            putBoolean(KEY_ENABLED, cfg.mediaKeysEnabled)
+            putBoolean(KEY_VOICE_ENABLED, cfg.voiceKeysEnabled)
+            putBoolean(KEY_DOUBLE_PRESS_VOICE, cfg.doublePressVoice)
+            putBoolean(KEY_VOICE_LONG_ONLY, cfg.voiceLongPressOnly)
+            putBoolean(KEY_BLOCK_CAR_VOICE, cfg.blockCarVoiceDuringProjection)
+            putBoolean(KEY_CALL_ENABLED, cfg.callKeysEnabled)
+            putBoolean("star_gestures", cfg.starGestures)
+            for (action in WheelAction.entries) {
+                val bound = cfg.customBindings[action]
+                if (bound != null) {
+                    putString(bindingPrefKey(action), bound.serialize())
+                } else {
+                    remove(bindingPrefKey(action))
+                }
+            }
         }
     }
 

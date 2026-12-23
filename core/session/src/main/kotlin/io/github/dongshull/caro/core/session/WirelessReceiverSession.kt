@@ -623,10 +623,10 @@ class WirelessReceiverSession internal constructor(
         return w.sendNetServiceRequest(enable, allowWhenUnplugged).map { WirelessOutput.Common(it) }
     }
 
-    fun sendShortcutKey(keyCode: String): List<WirelessOutput> {
+    fun sendShortcutKey(keyCode: String, allowWhenUnplugged: Boolean = false): List<WirelessOutput> {
         if (ended) return emptyList()
         val w = wired ?: return emptyList()
-        return w.sendShortcutKey(keyCode).map { WirelessOutput.Common(it) }
+        return w.sendShortcutKey(keyCode, allowWhenUnplugged).map { WirelessOutput.Common(it) }
     }
 
     fun sendVirtualKeyEvent(actionCode: Int, onWritten: (() -> Unit)? = null): List<WirelessOutput> {

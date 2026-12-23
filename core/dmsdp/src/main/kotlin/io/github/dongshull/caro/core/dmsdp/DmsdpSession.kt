@@ -543,12 +543,12 @@ class DmsdpSession(
      * 来源：docs/huawei-hicar/02-types-2-509.md（华为官方文档 physical-shortcut-key-0000001153290432）。
      * 仅在 509 插头连通时由 [sendRecord] 放行，与现有 HiSight UIBC 按键通道并行，不替代 UIBC。
      */
-    fun sendShortcutKey(keyCode: String): List<DmsdpOutput> {
+    fun sendShortcutKey(keyCode: String, allowWhenUnplugged: Boolean = false): List<DmsdpOutput> {
         require(keyCode in VALID_SHORTCUT_KEYCODES) { "非法 509 快捷键: $keyCode" }
         if (failed || closed || controlState != ControlState.ENCRYPTED) return emptyList()
         val payload = """{"KEYCODE":"$keyCode"}""".toByteArray(Charsets.UTF_8)
         val out = Outputs()
-        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_KEYCODE, payload, out)
+        sendRecord(PhoneStateMessages.MODULE_CONTROL, TYPE_KEYCODE, payload, out, allowWhenUnplugged = allowWhenUnplugged)
         return out.list
     }
 

@@ -99,10 +99,16 @@ class MediaKeyForwarder {
     var customBindings: Map<WheelAction, WheelKey> = emptyMap()
 
     /**
-     * 当前是否处于可接管方向盘导航键（返回 / 主页 / 确认）的投屏画面前台；
+     * 当前是否处于可接管方向盘导航键（返回 / 主页 / 多任务 / 快捷设置 / 焦点确认）的投屏画面前台；
      * 默认 true（纯逻辑单测默认生效），主界面按页面与前后台生命周期实时同步，避免在融合网格、设置页或原车应用里误吞导航键。
      */
     var navigationKeysActive: Boolean = true
+
+    /**
+     * 当前是否处于可接管 HiCar 509 应用直达快捷键（打开地图 / 音乐 / 电话）的 CarO 前台（非设置页）；
+     * 默认 true（纯逻辑单测默认生效），切到其他车机应用或设置页时自动交还车机。
+     */
+    var shortcutKeysActive: Boolean = true
 
     /**
      * 同一键在未收到配对 ACTION_UP 的情况下，短时间内（默认 [DEFAULT_REPEAT_SUPPRESS_MS]）再次收到 repeatCount=0
@@ -152,6 +158,7 @@ class MediaKeyForwarder {
         WheelAction.Category.VOICE -> voiceKeysEnabled
         WheelAction.Category.CALL -> callKeysEnabled
         WheelAction.Category.NAV -> navigationKeysActive
+        WheelAction.Category.SHORTCUT -> shortcutKeysActive
     }
 
     /** 兼容四参旧签名（供单元测试与无扫描码入口调用）。 */
@@ -192,10 +199,10 @@ class MediaKeyForwarder {
                 val msg = if (suppressByVoice505 && !blockCarVoiceDuringProjection) "505 语音已唤醒，拦截原车小迪去重" else "已屏蔽原车语音"
                 return Result(true, emptyList(), msg)
             }
-            val reason = if (customAction?.category == WheelAction.Category.NAV) {
-                "当前不在投屏画面，方向盘导航键交还车机"
-            } else {
-                "该类方向盘按键开关未开启，交还车机"
+            val reason = when (customAction?.category) {
+                WheelAction.Category.NAV -> "当前不在投屏画面，方向盘导航键交还车机"
+                WheelAction.Category.SHORTCUT -> "当前不在 CarO 前台或正处于设置页，应用快捷键交还车机"
+                else -> "该类方向盘按键开关未开启，交还车机"
             }
             return Result(false, emptyList(), reason)
         }
@@ -315,6 +322,8 @@ class MediaKeyForwarder {
         const val KEYCODE_BACK = 4
         const val KEYCODE_CALL = 5
         const val KEYCODE_ENDCALL = 6
+        const val KEYCODE_DPAD_LEFT = 21
+        const val KEYCODE_DPAD_RIGHT = 22
         const val KEYCODE_DPAD_CENTER = 23
         const val KEYCODE_HEADSETHOOK = 79
         const val KEYCODE_MEDIA_PLAY_PAUSE = 85
@@ -325,13 +334,21 @@ class MediaKeyForwarder {
         const val KEYCODE_MEDIA_FAST_FORWARD = 90
         const val KEYCODE_MEDIA_PLAY = 126
         const val KEYCODE_MEDIA_PAUSE = 127
+        const val KEYCODE_QUICK_SETTINGS = 176
+        const val KEYCODE_APP_SWITCH = 187
         const val KEYCODE_ASSIST = 219
         const val KEYCODE_VOICE_ASSIST = 231
+
+        // 仅用于自定义学习触发 HiCar 509 物理快捷键的内部动作码（绝不作为普通 UIBC 键码发出）。
+        const val KEYCODE_SHORTCUT_NAV = 0x1001
+        const val KEYCODE_SHORTCUT_MEDIA = 0x1002
+        const val KEYCODE_SHORTCUT_TEL = 0x1003
 
         // 比亚迪 DiLink 3/4/5 方向盘私有键码（归一化后以标准安卓键码发给手机 UIBC / CarPlay HID）。
         // 比亚迪 DiLink5 固件键码表 + 2026-12-15 DiLink3 实车核对：
         // 294 = KEYCODE_AUTO_VIDEO（全景 360 键，非模式键），不映射播放/暂停、不消费，直接放行给原车全景；
-        // 289 = KEYCODE_AUTO_MODE（模式键，DiLink3 未实测，不映射）。
+        // 289 = KEYCODE_AUTO_MODE（模式键），默认内置不拦截，仅在预设或车主自定义学习绑定后按需接管。
+        const val KEYCODE_AUTO_MODE = 289
         const val KEYCODE_AUTO_VIDEO = 294
         const val KEYCODE_BYD_VOICE = 304
         const val KEYCODE_BYD_MULTIPLEXING = 309
@@ -397,11 +414,14 @@ class MediaKeyForwarder {
         /** 日志里的键名，例如「下一首(87)」「语音助手(231)」。 */
         fun label(keyCode: Int): String {
             val name = when (keyCode) {
+                KEYCODE_AUTO_MODE -> "模式键"
                 KEYCODE_AUTO_VIDEO -> "全景360键"
                 KEYCODE_HOME -> "主页"
                 KEYCODE_BACK -> "返回"
                 KEYCODE_CALL -> "接听电话"
                 KEYCODE_ENDCALL -> "挂断电话"
+                KEYCODE_DPAD_LEFT -> "左移/上一项"
+                KEYCODE_DPAD_RIGHT -> "右移/下一项"
                 KEYCODE_DPAD_CENTER -> "确认"
                 KEYCODE_HEADSETHOOK -> "通话/耳机键"
                 KEYCODE_MEDIA_PLAY_PAUSE -> "播放暂停"
@@ -412,8 +432,13 @@ class MediaKeyForwarder {
                 KEYCODE_MEDIA_FAST_FORWARD -> "快进"
                 KEYCODE_MEDIA_PLAY -> "播放"
                 KEYCODE_MEDIA_PAUSE -> "暂停"
+                KEYCODE_QUICK_SETTINGS -> "快捷设置"
+                KEYCODE_APP_SWITCH -> "多任务"
                 KEYCODE_ASSIST -> "快捷助手"
                 KEYCODE_VOICE_ASSIST -> "语音助手"
+                KEYCODE_SHORTCUT_NAV -> "打开地图(509)"
+                KEYCODE_SHORTCUT_MEDIA -> "打开音乐(509)"
+                KEYCODE_SHORTCUT_TEL -> "打开电话(509)"
                 KEYCODE_BYD_VOICE, KEYCODE_BYD_VOICE_LONG, KEYCODE_BYD_CARPLAY_VOICE, KEYCODE_BYD_CARPLAY_VOICE_LONG -> "比亚迪语音键"
                 KEYCODE_BYD_DIAL_ANSWER -> "比亚迪接听键"
                 KEYCODE_BYD_HANG_UP, KEYCODE_BYD_MULTIPLEXING -> "比亚迪挂断键"

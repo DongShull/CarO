@@ -13,6 +13,9 @@ internal class HiCarNavigationKeys(
     private val input: (HiSightInput) -> List<SessionOutput>,
     private val virtual: (Int, () -> Unit) -> List<SessionOutput>?,
     private val schedule: (Long, () -> List<SessionOutput>) -> Unit,
+    private val log: (message: String, warn: Boolean) -> Unit = { msg, warn ->
+        if (warn) Log.w("CarO-Keys", msg) else Log.i("CarO-Keys", msg)
+    },
 ) {
     private val responses = NavigationResponses()
     private var sequence = 0L
@@ -28,21 +31,31 @@ internal class HiCarNavigationKeys(
             if (fusionSource != null) returnHome(fusionSource, "$label 本地返回融合页，跳过 550 和 UIBC")
             return emptyList()
         }
+        // 快捷设置（action=3）没有等价的标准安卓 UIBC 键码，仅走 550 虚拟键，不补发无关普通键。
+        val canUibcFallback = action != 3
         val frame = virtual(action) {
             // 写线程只负责启动计时，不能在这里直接调用会话或读取协议线程状态。
-            Log.i("CarO-Keys", "$label 550 本地写入完成，等待 800ms，非手机 ACK")
-            schedule(800L) {
-                if (!responses.expire(ticket)) {
-                    Log.i("CarO-Keys", "$label 已观察到响应或被新按键取代，跳过补发")
+            if (!canUibcFallback) {
+                log("$label 550 本地写入完成（无 UIBC 等价键，跳过超时补发）", false)
+                schedule(0L) {
+                    responses.expire(ticket)
                     emptyList()
-                } else if (!HiCarCapabilityRegistry.isPlugged(550)) {
-                    Log.i("CarO-Keys", "$label 550 已关闭，取消补发")
-                    emptyList()
-                } else {
-                    val reason = "550 写入后 800ms 无 532/前台变化，补发一次 UIBC 普通按键"
-                    Log.w("CarO-Keys", "$label $reason")
-                    report(label, reason)
-                    uibc(keyCode, label, "超时兜底")
+                }
+            } else {
+                log("$label 550 本地写入完成，等待 800ms，非手机 ACK", false)
+                schedule(800L) {
+                    if (!responses.expire(ticket)) {
+                        log("$label 已观察到响应或被新按键取代，跳过补发", false)
+                        emptyList()
+                    } else if (!HiCarCapabilityRegistry.isPlugged(550)) {
+                        log("$label 550 已关闭，取消补发", false)
+                        emptyList()
+                    } else {
+                        val reason = "550 写入后 800ms 无 532/前台变化，补发一次 UIBC 普通按键"
+                        log("$label $reason", true)
+                        report(label, reason)
+                        uibc(keyCode, label, "超时兜底")
+                    }
                 }
             }
         }
@@ -50,16 +63,20 @@ internal class HiCarNavigationKeys(
             "550 HiSight UIBC category=3 body=0${action + 2}00050000000000 已提交"
         } else {
             responses.expire(ticket)
-            "550 未发送（开关关闭、手机未选回虚拟键或回控未就绪），立即降级普通按键"
+            if (canUibcFallback) {
+                "550 未发送（开关关闭、手机未选回虚拟键或回控未就绪），立即降级普通按键"
+            } else {
+                "550 未发送（开关关闭、手机未选回快捷设置虚拟键或回控未就绪），无 UIBC 等价键"
+            }
         }
-        Log.i("CarO-Keys", "$label $channel")
+        log("$label $channel", false)
         HiCarCapabilityRegistry.update(
             550, HiCarCapabilityRegistry.Availability.WAITING, "$label $channel",
             missingSignal = "手机执行结果待确认", stepRaw = "$source keyCode=$keyCode",
             stepTranslated = "action=$action", stepSend = channel,
             stepAck = if (frame == null) "未发送 550" else "等待 532 或前台变化",
         )
-        return frame ?: uibc(keyCode, label, "立即兜底 DOWN/UP")
+        return frame ?: if (canUibcFallback) uibc(keyCode, label, "立即兜底 DOWN/UP") else emptyList()
     }
 
     fun observe(event: SessionEvent) {
@@ -71,7 +88,7 @@ internal class HiCarNavigationKeys(
             else -> return
         }
         val detail = "观察到手机响应（非专用 ACK），取消兜底 $response"
-        Log.i("CarO-Keys", "$matched $detail")
+        log("$matched $detail", false)
         report(matched, detail)
     }
 

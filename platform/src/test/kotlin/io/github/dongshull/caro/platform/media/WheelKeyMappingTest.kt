@@ -153,4 +153,79 @@ class WheelKeyMappingTest {
         // 再次按下则已交还车机
         assertFalse(f.onKey(305, down = true, repeatCount = 0, eventTime = 400L).handled)
     }
+
+    @Test
+    fun presetsMatchAndDropToCustomOnAnyOverride() {
+        for (preset in WheelKeyPreset.entries) {
+            assertEquals(preset, WheelKeyPreset.fromId(preset.id))
+            assertEquals(preset, WheelKeyPreset.match(preset.config), "预设 ${preset.id} 必须匹配自身快照")
+            for ((action, key) in preset.config.customBindings) {
+                assertFalse(
+                    WheelKeyPolicy.isProtectedKey(key.keyCode, action),
+                    "预设 ${preset.id} 的绑定 $action -> $key 不得触犯系统保护键规则",
+                )
+            }
+        }
+        val tweakedSwitch = WheelKeyPreset.BYD_NAV.config.copy(callKeysEnabled = false)
+        assertNull(WheelKeyPreset.match(tweakedSwitch), "修改任一开关后应自动识别为自定义")
+        val relearnedKey = WheelKeyPreset.BYD_NAV.config.copy(
+            customBindings = WheelKeyPreset.BYD_NAV.config.customBindings + (WheelAction.NAV_HOME to WheelKey(305)),
+        )
+        assertNull(WheelKeyPreset.match(relearnedKey), "重学自定义按键后应自动识别为自定义")
+    }
+
+    @Test
+    fun extendedNavAnd509ShortcutActionsRespectActiveStateAndUnmappedAutoModePassesThrough() {
+        val f = MediaKeyForwarder().apply {
+            ready = true
+            mediaKeysEnabled = true
+            voiceKeysEnabled = true
+            callKeysEnabled = true
+            navigationKeysActive = true
+            shortcutKeysActive = false
+        }
+        // 未自定义绑定时，模式键 289 默认放行不写死拦截
+        assertFalse(f.onKey(MediaKeyForwarder.KEYCODE_AUTO_MODE, down = true, repeatCount = 0, eventTime = 10L).handled)
+        assertTrue(WheelKey(MediaKeyForwarder.KEYCODE_AUTO_MODE).displayLabel().contains("模式键"))
+
+        // APP_SWITCH(187) 仅允许绑定给多任务 NAV_RECENT
+        assertFalse(WheelKeyPolicy.isProtectedKey(MediaKeyForwarder.KEYCODE_APP_SWITCH, WheelAction.NAV_RECENT))
+        assertTrue(WheelKeyPolicy.isProtectedKey(MediaKeyForwarder.KEYCODE_APP_SWITCH, WheelAction.PLAY_PAUSE))
+
+        // 绑定 550 多任务 / 快捷设置 与 509 地图直达
+        f.customBindings = mapOf(
+            WheelAction.NAV_RECENT to WheelKey(301),
+            WheelAction.NAV_QUICK_SETTINGS to WheelKey(302),
+            WheelAction.SHORTCUT_NAV to WheelKey(303),
+            WheelAction.FAST_FORWARD to WheelKey(306),
+        )
+        val recentDown = f.onKey(301, down = true, repeatCount = 0, eventTime = 100L)
+        assertTrue(recentDown.handled)
+        assertEquals(MediaKeyForwarder.KEYCODE_APP_SWITCH, recentDown.keys.single().keyCode)
+        assertTrue(f.onKey(301, down = false, repeatCount = 0, eventTime = 120L).handled)
+
+        val quickDown = f.onKey(302, down = true, repeatCount = 0, eventTime = 150L)
+        assertTrue(quickDown.handled)
+        assertEquals(MediaKeyForwarder.KEYCODE_QUICK_SETTINGS, quickDown.keys.single().keyCode)
+        assertTrue(f.onKey(302, down = false, repeatCount = 0, eventTime = 170L).handled)
+
+        val ffDown = f.onKey(306, down = true, repeatCount = 0, eventTime = 180L)
+        assertTrue(ffDown.handled)
+        assertEquals(MediaKeyForwarder.KEYCODE_MEDIA_FAST_FORWARD, ffDown.keys.single().keyCode)
+        assertTrue(f.onKey(306, down = false, repeatCount = 0, eventTime = 190L).handled)
+
+        // shortcutKeysActive = false（如在设置页或车机其他应用）时不拦截 509 直达键
+        assertFalse(f.onKey(303, down = true, repeatCount = 0, eventTime = 200L).handled)
+
+        // 进入 CarO 前台后拦截，按下后即便切离前台，配对抬起仍对称吃掉
+        f.shortcutKeysActive = true
+        val navShortcutDown = f.onKey(303, down = true, repeatCount = 0, eventTime = 250L)
+        assertTrue(navShortcutDown.handled)
+        assertEquals(MediaKeyForwarder.KEYCODE_SHORTCUT_NAV, navShortcutDown.keys.single().keyCode)
+        f.shortcutKeysActive = false
+        val navShortcutUp = f.onKey(303, down = false, repeatCount = 0, eventTime = 280L)
+        assertTrue(navShortcutUp.handled)
+        assertEquals(HiSightInput.Key.Action.UP, navShortcutUp.keys.single().action)
+        assertEquals(MediaKeyForwarder.KEYCODE_SHORTCUT_NAV, navShortcutUp.keys.single().keyCode)
+    }
 }

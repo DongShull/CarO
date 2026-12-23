@@ -866,19 +866,25 @@ private fun AppRoot(
         wireless.onSettingsClosed()
         route = Screen.HOME
     }
-    // 仅投屏画面前台接管方向盘导航键（返回 / 主页 / 确认），融合桌面、设置页及后台均交还车机。
+    // 仅投屏画面前台接管方向盘导航键（返回 / 主页 / 多任务 / 快捷设置 / 焦点确认），融合桌面、设置页及后台均交还车机；
+    // 应用直达快捷键（509 地图 / 音乐 / 电话）在 CarO 非设置页前台可用，切到设置页或原车应用自动交还车机。
     val phoneKeys = screen == Screen.PROJECTION && videoReady &&
         projectionProtocolId == HiCarProjectionBackend.PROTOCOL.id
     val navKeysActive = activityForeground && screen == Screen.PROJECTION && (
         phoneKeys ||
             (projectionProtocolId != HiCarProjectionBackend.PROTOCOL.id && projectingExt != null)
         )
+    val shortcutKeysActive = activityForeground && screen != Screen.SETTINGS
     fun sendNavigationKey(code: Int) =
         if (projectionWireless) wireless.sendNavigationKey(code) else controller.sendNavigationKey(code)
 
     androidx.compose.runtime.DisposableEffect(navKeysActive) {
         io.github.dongshull.caro.input.MediaKeys.setNavigationActive(navKeysActive)
         onDispose { io.github.dongshull.caro.input.MediaKeys.setNavigationActive(false) }
+    }
+    androidx.compose.runtime.DisposableEffect(shortcutKeysActive) {
+        io.github.dongshull.caro.input.MediaKeys.setShortcutActive(shortcutKeysActive)
+        onDispose { io.github.dongshull.caro.input.MediaKeys.setShortcutActive(false) }
     }
     androidx.compose.runtime.DisposableEffect(phoneKeys, projectionWireless, controller, wireless) {
         if (phoneKeys) setProjectionHome { sendNavigationKey(MediaKeyForwarder.KEYCODE_HOME) }

@@ -1,6 +1,7 @@
 package io.github.dongshull.caro.byd
 
 import io.github.dongshull.caro.core.session.SessionEvent
+import io.github.dongshull.caro.platform.media.MediaKeyForwarder
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -61,5 +62,37 @@ class NavigationResponsesTest {
         assertNull(responses.observe(change("{}")))
         assertEquals("Home", responses.observe(change("""{"AppPackage":"example.app","Status":1}""")))
         assertFalse(responses.expire(ticket))
+    }
+
+    @Test
+    fun allFour550ActionsAndExplicit509ShortcutsMapCleanly() {
+        assertEquals(0, HiCarMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_BACK))
+        assertEquals(1, HiCarMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_HOME))
+        assertEquals(2, HiCarMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_APP_SWITCH))
+        assertEquals(3, HiCarMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_QUICK_SETTINGS))
+        assertNull(HiCarMediaChannelHelper.mapKeyCodeTo550Action(MediaKeyForwarder.KEYCODE_DPAD_CENTER))
+
+        assertEquals("NAVIGATION", HiCarMediaChannelHelper.mapExplicitShortcutTo509(MediaKeyForwarder.KEYCODE_SHORTCUT_NAV))
+        assertEquals("MEDIA", HiCarMediaChannelHelper.mapExplicitShortcutTo509(MediaKeyForwarder.KEYCODE_SHORTCUT_MEDIA))
+        assertEquals("TEL", HiCarMediaChannelHelper.mapExplicitShortcutTo509(MediaKeyForwarder.KEYCODE_SHORTCUT_TEL))
+        assertNull(HiCarMediaChannelHelper.mapExplicitShortcutTo509(MediaKeyForwarder.KEYCODE_BACK))
+    }
+
+    @Test
+    fun quickSetting550NeverFallsBackToUnrelatedUibcKey() {
+        val virtualActions = mutableListOf<Int>()
+        val keys = HiCarNavigationKeys(
+            source = "test",
+            returnHome = { _, _ -> error("unexpected home") },
+            input = { error("quick setting should not send unrelated UIBC fallback") },
+            virtual = { action, _ ->
+                virtualActions += action
+                null
+            },
+            schedule = { _, _ -> error("unexpected schedule when 550 unavailable") },
+            log = { _, _ -> },
+        )
+        assertTrue(keys.press(MediaKeyForwarder.KEYCODE_QUICK_SETTINGS, fusionActive = false, fusionSource = null).isEmpty())
+        assertEquals(listOf(3), virtualActions)
     }
 }

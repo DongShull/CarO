@@ -43,29 +43,263 @@ data class WheelKey(
 
 /**
  * CarO 通用方向盘映射动作（华为 HiCar + 苹果 CarPlay 共用同一套映射）：
- * 每个动作对应一个标准 Android KeyCode，发往 HiCar UIBC 或 CarPlay HID。
+ * 将车机可控的全部功能（投屏 550 导航、音乐媒体、语音助手、手机通话、HiCar 509 快捷直达）
+ * 统一开放给自定义按键学习，不写死具体物理键位，由车主自由选择绑定。
  */
 enum class WheelAction(
     val id: String,
     val targetKeyCode: Int,
     val title: String,
+    val summary: String,
     val category: Category,
 ) {
-    PLAY_PAUSE("play_pause", MediaKeyForwarder.KEYCODE_MEDIA_PLAY_PAUSE, "播放 / 暂停", Category.MEDIA),
-    NEXT("next", MediaKeyForwarder.KEYCODE_MEDIA_NEXT, "下一首", Category.MEDIA),
-    PREVIOUS("previous", MediaKeyForwarder.KEYCODE_MEDIA_PREVIOUS, "上一首", Category.MEDIA),
-    VOICE_ASSIST("voice_assist", MediaKeyForwarder.KEYCODE_VOICE_ASSIST, "语音助手（小艺 / Siri）", Category.VOICE),
-    ANSWER_CALL("answer_call", MediaKeyForwarder.KEYCODE_CALL, "接听电话", Category.CALL),
-    END_CALL("end_call", MediaKeyForwarder.KEYCODE_ENDCALL, "挂断电话", Category.CALL),
-    NAV_BACK("nav_back", MediaKeyForwarder.KEYCODE_BACK, "返回上一级", Category.NAV),
-    NAV_HOME("nav_home", MediaKeyForwarder.KEYCODE_HOME, "返回主页 / 融合桌面", Category.NAV),
-    NAV_SELECT("nav_select", MediaKeyForwarder.KEYCODE_DPAD_CENTER, "确认 / 选中", Category.NAV),
+    NAV_BACK(
+        id = "nav_back",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_BACK,
+        title = "返回上一级",
+        summary = "HiCar 优先发 550 返回虚拟键（超时补 UIBC），CarPlay 返回",
+        category = Category.NAV,
+    ),
+    NAV_HOME(
+        id = "nav_home",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_HOME,
+        title = "返回主页 / 融合桌面",
+        summary = "融合模式直回 CarO 融合桌面，经典模式发 550 主页 / CarPlay 主页",
+        category = Category.NAV,
+    ),
+    NAV_RECENT(
+        id = "nav_recent",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_APP_SWITCH,
+        title = "多任务 / 最近应用",
+        summary = "HiCar 发 550 多任务虚拟键（virtualkey_recent_app）",
+        category = Category.NAV,
+    ),
+    NAV_QUICK_SETTINGS(
+        id = "nav_quick_settings",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_QUICK_SETTINGS,
+        title = "快捷设置（控制中心）",
+        summary = "HiCar 发 550 快捷设置虚拟键（virtualkey_quick_setting）",
+        category = Category.NAV,
+    ),
+    NAV_SELECT(
+        id = "nav_select",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_DPAD_CENTER,
+        title = "确认 / 选中",
+        summary = "发送确认键（HiCar 方向确认 / CarPlay 旋钮按压）",
+        category = Category.NAV,
+    ),
+    NAV_PREV_FOCUS(
+        id = "nav_prev_focus",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_DPAD_LEFT,
+        title = "焦点左移 / 上一项",
+        summary = "切换上一个焦点（HiCar 左移 / CarPlay 旋钮左转）",
+        category = Category.NAV,
+    ),
+    NAV_NEXT_FOCUS(
+        id = "nav_next_focus",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_DPAD_RIGHT,
+        title = "焦点右移 / 下一项",
+        summary = "切换下一个焦点（HiCar 右移 / CarPlay 旋钮右转）",
+        category = Category.NAV,
+    ),
+    PLAY_PAUSE(
+        id = "play_pause",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_MEDIA_PLAY_PAUSE,
+        title = "播放 / 暂停",
+        summary = "切换手机音乐播放或暂停（支持后台切歌）",
+        category = Category.MEDIA,
+    ),
+    NEXT(
+        id = "next",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_MEDIA_NEXT,
+        title = "下一首",
+        summary = "切换到下一首曲目",
+        category = Category.MEDIA,
+    ),
+    PREVIOUS(
+        id = "previous",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_MEDIA_PREVIOUS,
+        title = "上一首",
+        summary = "切换到上一首曲目",
+        category = Category.MEDIA,
+    ),
+    FAST_FORWARD(
+        id = "fast_forward",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_MEDIA_FAST_FORWARD,
+        title = "快进",
+        summary = "快进当前播放曲目",
+        category = Category.MEDIA,
+    ),
+    REWIND(
+        id = "rewind",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_MEDIA_REWIND,
+        title = "快退",
+        summary = "快退当前播放曲目",
+        category = Category.MEDIA,
+    ),
+    VOICE_ASSIST(
+        id = "voice_assist",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_VOICE_ASSIST,
+        title = "语音助手（小艺 / Siri）",
+        summary = "HiCar 发专用 Type 2 唤醒小艺，CarPlay 唤醒 Siri",
+        category = Category.VOICE,
+    ),
+    ANSWER_CALL(
+        id = "answer_call",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_CALL,
+        title = "接听电话",
+        summary = "接听手机来电",
+        category = Category.CALL,
+    ),
+    END_CALL(
+        id = "end_call",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_ENDCALL,
+        title = "挂断电话",
+        summary = "拒接或挂断手机通话",
+        category = Category.CALL,
+    ),
+    SHORTCUT_NAV(
+        id = "shortcut_nav",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_SHORTCUT_NAV,
+        title = "打开手机地图 / 导航",
+        summary = "发送 HiCar 509 NAVIGATION 快捷键直达上次地图",
+        category = Category.SHORTCUT,
+    ),
+    SHORTCUT_MEDIA(
+        id = "shortcut_media",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_SHORTCUT_MEDIA,
+        title = "打开手机音乐",
+        summary = "发送 HiCar 509 MEDIA 快捷键直达上次音乐应用",
+        category = Category.SHORTCUT,
+    ),
+    SHORTCUT_TEL(
+        id = "shortcut_tel",
+        targetKeyCode = MediaKeyForwarder.KEYCODE_SHORTCUT_TEL,
+        title = "打开手机电话 / 联系人",
+        summary = "发送 HiCar 509 TEL 快捷键直达电话应用",
+        category = Category.SHORTCUT,
+    ),
     ;
 
-    enum class Category { MEDIA, VOICE, CALL, NAV }
+    enum class Category(val label: String) {
+        NAV("导航 550"),
+        MEDIA("音乐媒体"),
+        VOICE("语音助手"),
+        CALL("手机通话"),
+        SHORTCUT("直达 509"),
+    }
 
     companion object {
         fun fromId(id: String): WheelAction? = entries.firstOrNull { it.id == id }
+    }
+}
+
+/** 方向盘按键完整配置快照，用于预设套用与自动识别当前是否匹配某个内置预设。 */
+data class WheelKeyConfigSnapshot(
+    val mediaKeysEnabled: Boolean,
+    val voiceKeysEnabled: Boolean,
+    val doublePressVoice: Boolean,
+    val voiceLongPressOnly: Boolean,
+    val blockCarVoiceDuringProjection: Boolean,
+    val callKeysEnabled: Boolean,
+    val starGestures: Boolean,
+    val customBindings: Map<WheelAction, WheelKey>,
+)
+
+/**
+ * 方向盘场景预设：不写死单一按键方案，提供几套常见开箱配置；
+ * 套用后仍可在下方自定义学习列表里把任意功能改绑到方向盘上的任意空闲键。
+ */
+enum class WheelKeyPreset(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val detail: String,
+    val tag: String? = null,
+    val tagHighlight: Boolean = false,
+    val config: WheelKeyConfigSnapshot,
+) {
+    STANDARD(
+        id = "standard",
+        title = "标准默认",
+        summary = "音乐切歌 + 双击小艺，不占用其他键",
+        detail = "仅启用内置标准与比亚迪基础键识别（切歌、331/353 播放、双击唤小艺、单按留小迪），不写死额外方向盘映射。",
+        config = WheelKeyConfigSnapshot(
+            mediaKeysEnabled = true,
+            voiceKeysEnabled = true,
+            doublePressVoice = true,
+            voiceLongPressOnly = false,
+            blockCarVoiceDuringProjection = false,
+            callKeysEnabled = false,
+            starGestures = false,
+            customBindings = emptyMap(),
+        ),
+    ),
+    BYD_NAV(
+        id = "byd_nav",
+        title = "比亚迪投屏导航",
+        summary = "音乐/双击小艺/通话 + 返回/模式键控 550",
+        detail = "投屏前台时返回键(4)发 550 返回、模式键(289)回融合桌面/主页，单按语音留小迪、双击唤小艺；可随时在下方重学替换。",
+        tag = "推荐",
+        tagHighlight = true,
+        config = WheelKeyConfigSnapshot(
+            mediaKeysEnabled = true,
+            voiceKeysEnabled = true,
+            doublePressVoice = true,
+            voiceLongPressOnly = false,
+            blockCarVoiceDuringProjection = false,
+            callKeysEnabled = true,
+            starGestures = false,
+            customBindings = mapOf(
+                WheelAction.NAV_BACK to WheelKey(MediaKeyForwarder.KEYCODE_BACK),
+                WheelAction.NAV_HOME to WheelKey(MediaKeyForwarder.KEYCODE_AUTO_MODE),
+            ),
+        ),
+    ),
+    PHONE_FIRST(
+        id = "phone_first",
+        title = "手机优先全控",
+        summary = "屏蔽小迪直唤小艺 + 返回/模式/确认全控",
+        detail = "投屏期间语音单按直唤小艺/Siri 并屏蔽原车小迪，接听挂断转手机，返回(4)/模式(289)/确认(23)控制投屏，离屏自动还给车机。",
+        config = WheelKeyConfigSnapshot(
+            mediaKeysEnabled = true,
+            voiceKeysEnabled = true,
+            doublePressVoice = false,
+            voiceLongPressOnly = false,
+            blockCarVoiceDuringProjection = true,
+            callKeysEnabled = true,
+            starGestures = false,
+            customBindings = mapOf(
+                WheelAction.NAV_BACK to WheelKey(MediaKeyForwarder.KEYCODE_BACK),
+                WheelAction.NAV_HOME to WheelKey(MediaKeyForwarder.KEYCODE_AUTO_MODE),
+                WheelAction.NAV_SELECT to WheelKey(MediaKeyForwarder.KEYCODE_DPAD_CENTER),
+            ),
+        ),
+    ),
+    MEDIA_ONLY(
+        id = "media_only",
+        title = "仅控音乐",
+        summary = "只转发切歌播放，语音通话全留原车",
+        detail = "极简防冲突模式：仅接管上下首与播放暂停，原车语音、蓝牙通话及其他方向盘按键完全不拦截。",
+        config = WheelKeyConfigSnapshot(
+            mediaKeysEnabled = true,
+            voiceKeysEnabled = false,
+            doublePressVoice = true,
+            voiceLongPressOnly = false,
+            blockCarVoiceDuringProjection = false,
+            callKeysEnabled = false,
+            starGestures = false,
+            customBindings = emptyMap(),
+        ),
+    ),
+    ;
+
+    companion object {
+        fun fromId(id: String?): WheelKeyPreset? = entries.firstOrNull { it.id == id }
+
+        /** 返回与当前完整配置完全一致的预设；只要用户改过任一开关或学过自定义键位即返回 null（自定义）。 */
+        fun match(snapshot: WheelKeyConfigSnapshot): WheelKeyPreset? =
+            entries.firstOrNull { it.config == snapshot }
     }
 }
 
@@ -88,9 +322,9 @@ object WheelKeyPolicy {
             KEYCODE_VOLUME_UP,
             KEYCODE_VOLUME_DOWN,
             KEYCODE_POWER,
-            KEYCODE_APP_SWITCH,
             -> true
             KEYCODE_BACK -> targetAction != WheelAction.NAV_BACK
+            KEYCODE_APP_SWITCH -> targetAction != WheelAction.NAV_RECENT
             else -> false
         }
     }

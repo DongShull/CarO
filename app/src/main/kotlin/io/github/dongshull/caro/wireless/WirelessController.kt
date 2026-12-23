@@ -1780,6 +1780,13 @@ class WirelessController(
             sendNavigationKey = { keyCode ->
                 if (tearingDown) false else sendNavigationKey(keyCode)
             },
+            sendShortcutKey = { rawKey, resolvedKey, key509 ->
+                if (tearingDown || finished) false
+                else {
+                    sendShortcut509Key(this, rawKey, resolvedKey, key509, explicit = true)
+                    true
+                }
+            },
             onHiCarParallelKey = { rawKey, resolvedKey ->
                 if (!tearingDown) handleParallelWheelKey(this, rawKey, resolvedKey)
             },
@@ -3028,11 +3035,17 @@ class WirelessController(
         }
     }
 
-    private fun sendShortcut509Key(current: Attempt, rawKeyCode: Int, resolvedKeyCode: Int, keyCode509: String) {
+    private fun sendShortcut509Key(
+        current: Attempt,
+        rawKeyCode: Int,
+        resolvedKeyCode: Int,
+        keyCode509: String,
+        explicit: Boolean = false,
+    ) {
         val rawDesc = "rawKey=${io.github.dongshull.caro.platform.media.MediaKeyForwarder.label(rawKeyCode)} resolved=${io.github.dongshull.caro.platform.media.MediaKeyForwarder.label(resolvedKeyCode)}"
         val payloadJson = """{"KEYCODE":"$keyCode509"}"""
         current.runner.submit {
-            val outputs = runCatching { current.bridge.sendShortcutKey(keyCode509) }.getOrElse { emptyList() }
+            val outputs = runCatching { current.bridge.sendShortcutKey(keyCode509, allowWhenUnplugged = explicit) }.getOrElse { emptyList() }
             val sent = outputs.any { it is SessionAction.Write }
             Log.i(TAG, "[${current.id}] 509 TX $rawDesc -> KEYCODE=$keyCode509 -> payload=$payloadJson sent=$sent ack=单向无ACK(若有回包另记)")
             io.github.dongshull.caro.byd.HiCarCapabilityRegistry.update(
