@@ -33,11 +33,13 @@
 | 日志上报 | 保持 `Car_O/caro-diagnostics` 和现有 token 配置。不要使用上报 token 发布 APK |
 | 构建选项 | 保持已有扩展和致谢配置，确认未启用 `CARO_BETA_COEXIST` 或 `caro.betaCoexist`。发布脚本主动开启应用内更新 |
 
+打包机密只放在本机一个仓库外的固定目录（如 `~/.config/caro-secrets`，目录内附 README），不留副本到临时目录或其他位置。新工作区在 `local.properties` 里指向该目录：`caro.signing=<机密目录>/signing.properties`，`caro.identity.file=<机密目录>/caro-identity.json`。更换时只替换该目录内的文件，并同步更新 `gradle.properties` 的 `caro.identitySha256` 或 `tools/verify_release_apk.py` 的 `CERT`。停用的材料移入该目录的 `retired/` 留档，不删除私钥。更换签名证书后已装用户无法覆盖升级，须由用户明确决定。
+
 两条渠道都必须使用 `0004051E`、品牌与设备名均为 `CarO` 的指定文件。不要改写换行或重新格式化。构建和 APK 验收均比对批准的 SHA-256。严禁将文件提交源码仓库或另传附件。R8 会混淆代码，APK 内的 JSON 可被提取。
 
 构建须保留 `android.enableR8.fullMode=true`、`android.enableResourceOptimizations=true`、`isMinifyEnabled=true`、`isShrinkResources=true` 和优化版 ProGuard 规则。运行 `python3 tools/test_privacy.py`。发布校验必须通过 R8 全模式标记、核心类混淆及反射入口检查。
 
-如使用 CI，用 `CARO_IDENTITY_B64` 保存原文件的 Base64，并单独配置新签名的 `CARO_RELEASE_KEYSTORE_B64` 和 `CARO_RELEASE_KEY_PASSWORD`，别名为 `caro`。不要将密钥或密码发到对话或提交到仓库。
+打包、签名和发布只在本机执行，GitHub 只保存代码。仓库内的 Actions 流水线保留备用并保持停用，未经用户明确要求不要启用或触发。日后确需启用时，用 `CARO_IDENTITY_B64` 保存原文件的 Base64，并单独配置新签名的 `CARO_RELEASE_KEYSTORE_B64` 和 `CARO_RELEASE_KEY_PASSWORD`，别名为 `caro`。不要将密钥或密码发到对话或提交到仓库。
 
 4. 选定渠道后，在同一个 Bash 会话执行以下步骤。运行脚本从当前分支取值。如工具每次启动新 Shell，后续命令须重新设置变量或填入实际值。
 
