@@ -20,9 +20,7 @@ internal class HiCarNavigationKeys(
         val action = HiCarMediaChannelHelper.mapKeyCodeTo550Action(keyCode) ?: return emptyList()
         val label = "$source 导航键#${++sequence} keyCode=$keyCode action=$action ${HiCarMediaChannelHelper.virtualKeyActionLabel(action)}"
         val ticket = responses.begin(label)
-        // 原厂非虚拟键分支使用 Android 键码，不存在跨应用通用的屏幕触点。
-        val primary = uibc(keyCode, label, "主通道")
-        val probe = virtual(action) {
+        val frame = virtual(action) {
             // 写线程只负责启动计时，不能在这里直接调用会话或读取协议线程状态。
             Log.i("CarO-Keys", "$label 550 本地写入完成，等待 800ms，非手机 ACK")
             schedule(800L) {
@@ -33,24 +31,27 @@ internal class HiCarNavigationKeys(
                     Log.i("CarO-Keys", "$label 550 已关闭，取消补发")
                     emptyList()
                 } else {
-                    val reason = "550 写入后 800ms 无 532/前台变化，补发一次 UIBC"
+                    val reason = "550 写入后 800ms 无 532/前台变化，补发一次 UIBC 普通按键"
                     Log.w("CarO-Keys", "$label $reason")
                     report(label, reason)
                     uibc(keyCode, label, "超时兜底")
                 }
             }
         }
-        if (probe == null) responses.expire(ticket)
-        val channel = if (probe != null) "550 探针 module=1 type=10 payload=0000000$action 已提交"
-            else "550 未发送（开关关闭或控制通道未就绪），不启动补发"
+        val channel = if (frame != null) {
+            "550 HiSight UIBC category=3 body=0${action + 2}00050000000000 已提交"
+        } else {
+            responses.expire(ticket)
+            "550 未发送（开关关闭、手机未选回虚拟键或回控未就绪），立即降级普通按键"
+        }
         Log.i("CarO-Keys", "$label $channel")
         HiCarCapabilityRegistry.update(
             550, HiCarCapabilityRegistry.Availability.WAITING, "$label $channel",
             missingSignal = "手机执行结果待确认", stepRaw = "$source keyCode=$keyCode",
-            stepTranslated = "action=$action", stepSend = "UIBC 主通道，$channel",
-            stepAck = if (probe == null) "无探针" else "等待 532 或前台变化",
+            stepTranslated = "action=$action", stepSend = channel,
+            stepAck = if (frame == null) "未发送 550" else "等待 532 或前台变化",
         )
-        return primary + probe.orEmpty()
+        return frame ?: uibc(keyCode, label, "立即兜底 DOWN/UP")
     }
 
     fun observe(event: SessionEvent) {

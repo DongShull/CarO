@@ -129,8 +129,6 @@ internal interface DmsdpLayer {
 
     fun sendShortcutKey(keyCode: String): List<DmsdpOutput> = emptyList()
 
-    fun sendVirtualKeyEvent(actionCode: Int): List<DmsdpOutput> = emptyList()
-
     fun sendMediaControl(
         command: String,
         seekPositionMs: Long? = null,
@@ -185,6 +183,7 @@ internal interface HiSightLayer {
     fun onVideoClosed(): List<HiSightOutput>
     fun feedRemoteControl(data: ByteArray, offset: Int, length: Int)
     fun onRemoteControlClosed(): List<HiSightOutput>
+    fun sendVirtualKeyEvent(actionCode: Int): HiSightOutput.Send? = null
     fun sendInput(input: HiSightInput): List<HiSightOutput>
     fun keepAlive(wallClockMillis: Long): List<HiSightOutput> = emptyList()
     fun requestRecovery(wallClockMillis: Long): List<HiSightOutput> = emptyList()
@@ -256,7 +255,6 @@ internal class ProductionLayers(
             override fun sendNetServiceRequest(enable: Boolean, allowWhenUnplugged: Boolean) =
                 session.sendNetServiceRequest(enable, allowWhenUnplugged)
             override fun sendShortcutKey(keyCode: String) = session.sendShortcutKey(keyCode)
-            override fun sendVirtualKeyEvent(actionCode: Int) = session.sendVirtualKeyEvent(actionCode)
             override fun sendMediaControl(command: String, seekPositionMs: Long?, progressPercentage: Double?) =
                 session.sendMediaControl(command, seekPositionMs, progressPercentage)
             override fun sendMediaPlaybackStateQuery(action: String, allowWhenUnplugged: Boolean) =
@@ -298,6 +296,7 @@ internal class ProductionLayers(
             override fun feedRemoteControl(data: ByteArray, offset: Int, length: Int) =
                 receiver.feedRemoteControl(data, offset, length)
             override fun onRemoteControlClosed() = receiver.onRemoteControlClosed()
+            override fun sendVirtualKeyEvent(actionCode: Int) = receiver.sendVirtualKeyEvent(actionCode)
             override fun sendInput(input: HiSightInput) = receiver.sendInput(input)
             override fun keepAlive(wallClockMillis: Long) = receiver.keepAlive(wallClockMillis)
             override fun requestRecovery(wallClockMillis: Long) = receiver.requestRecovery(wallClockMillis)

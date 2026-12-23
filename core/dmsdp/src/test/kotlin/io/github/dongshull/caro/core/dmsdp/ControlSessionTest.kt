@@ -794,30 +794,6 @@ class ControlSessionTest {
     }
 
     @Test
-    fun virtualKeyUsesSdkPlugAndBigEndianDmsdpType10() {
-        val plugged = mutableSetOf(10)
-        val config = DmsdpConfig(
-            host = Synthetic.host(),
-            deviceId = Synthetic.SELF_ID,
-            bluetoothMac = Synthetic.MAC,
-            localIp = Synthetic.LOCAL_IP,
-            phoneIp = Synthetic.PHONE_IP,
-            isDataTypePlugged = { it in plugged },
-        )
-        val (session, _) = encryptedSession(config = config)
-        assertTrue(session.sendVirtualKeyEvent(0).isEmpty())
-        plugged.clear()
-        plugged.add(550)
-        for (action in 0..3) {
-            val frame = session.sendVirtualKeyEvent(action).only<DmsdpAction.Send>()
-            val record = DeviceRecords.parseAll(phone.openControlFrame(frame.bytes)).single()
-            assertEquals(1L, record.module)
-            assertEquals(10, record.type)
-            assertContentEquals(byteArrayOf(0, 0, 0, action.toByte()), record.data)
-        }
-    }
-
-    @Test
     fun fusionDesktop528And529And532ProbeProtocol() {
         val plugged = mutableSetOf(528, 529, 532)
         val traces = mutableListOf<String>()

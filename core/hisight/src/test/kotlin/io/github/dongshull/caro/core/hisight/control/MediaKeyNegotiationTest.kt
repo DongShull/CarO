@@ -33,6 +33,20 @@ class MediaKeyNegotiationTest {
     private fun generic(events: List<String>) = "input_category_list=GENERIC;generic_cap_list=${events.joinToString(", ")};"
 
     @Test
+    fun virtualKeysAreOptionalAndSelectedIndividually() {
+        val config = HiSightConfig(640, 480, 640, 480, 30, 160, touchInput = true, mediaKeyInput = true, virtualKeyInput = true)
+        val caps = Capabilities(config)
+        val body = caps.responseBody(ascii("his_uibc_capability\r\n"))
+        assertTrue(body.contains("vendor_cap_list=virtualkey_back, virtualkey_home, virtualkey_recent_app, virtualkey_quick_setting;"))
+        select(caps, generic(touch) + "vendor_cap_list=virtualkey_home;")
+        assertEquals(listOf("virtualkey_home"), caps.mediaSetup(5000, 5001, ArrayList()).inputVendors)
+        select(caps, generic(touch + keys))
+        val setup = caps.mediaSetup(5000, 5001, ArrayList())
+        assertTrue(setup.inputVendors.isEmpty())
+        assertEquals(touch + keys, setup.inputEvents)
+    }
+
+    @Test
     fun advertisedLikeKeyInput() {
         val query = ascii("his_version\r\nhis_video_formats\r\nhis_uibc_capability\r\nhis_device_type\r\n")
         val strict = HiSightConfig(640, 480, 640, 480, 30, 160, touchInput = true, keyInput = true)

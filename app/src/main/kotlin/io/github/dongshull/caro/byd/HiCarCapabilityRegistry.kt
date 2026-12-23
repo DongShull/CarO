@@ -520,10 +520,10 @@ internal object HiCarCapabilityRegistry {
             direction = "车→手",
             whatIsIt = "经典和融合 HiCar 投屏画面将返回、主页操作交给手机。",
             valueMeaning = "0 返回、1 主页、2 多任务、3 快捷设置。当前只发送返回和主页。",
-            translationRule = "UIBC 主发返回(4)或主页(3)按下和抬起。SDK 550 对应业务 1、类型 10、4 字节大端动作码，线上 module=1 仅作探针。",
+            translationRule = "SDK 550 在车机服务内转为 HiSight 虚拟键，走 UIBC 类别 3，返回事件 2、主页事件 3，坐标均为 0。",
             state = Availability.WAITING,
             missingSignal = "等待投屏返回或主页操作",
-            impact = "开启时并行发送 550 探针，写入后 800ms 无 532 或前台变化时补发一次 UIBC。关闭时仅发一次 UIBC。",
+            impact = "优先发送已协商的虚拟键，写入后 800ms 无 532 或前台变化时补发普通按键。关闭或手机未选回虚拟键时直接发普通按键。",
         ),
         Entry(
             type = 555,

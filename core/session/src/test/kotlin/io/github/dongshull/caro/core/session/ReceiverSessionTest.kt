@@ -568,6 +568,19 @@ class ReceiverSessionTest {
     }
 
     @Test
+    fun virtualKeyWritesOnlyToRemoteControlAndPreservesCompletion() {
+        val d = Driver()
+        assertTrue(d.session.sendVirtualKeyEvent(1).isEmpty())
+        d.toPlaying()
+        var written = false
+        val outputs = d.session.sendVirtualKeyEvent(1) { written = true }
+        assertEquals(listOf("write REMOTE_CONTROL virtual-1"), d.record(outputs))
+        assertTrue(!written)
+        (outputs.single() as SessionAction.Write).onWritten?.invoke()
+        assertTrue(written)
+    }
+
+    @Test
     fun inputGoesToRemoteControlConnection() {
         val d = Driver()
         assertEquals(emptyList(), d.session.sendInput(HiSightInput.Key(HiSightInput.Key.Action.DOWN, 4, 0L)))

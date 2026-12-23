@@ -625,18 +625,18 @@ class ReceiverSession internal constructor(
         return session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendShortcutKey(keyCode) }, out) }
     }
 
+    // HwDMSDPDevice.controller.a consumes Binder type 10 locally and dispatches a HiSight event.
     fun sendVirtualKeyEvent(actionCode: Int, onWritten: (() -> Unit)? = null): List<SessionOutput> {
-        if (ended) return emptyList()
-        val layer = dmsdp ?: return emptyList()
-        val outputs = session { out -> handleDmsdp(call(SessionLayer.DMSDP) { layer.sendVirtualKeyEvent(actionCode) }, out) }
-        if (onWritten == null) return outputs
-        // 在无线桥接排队之前绑定回调，避免把其他积压帧的写完成误当作本次按键。
-        return outputs.map { output ->
-            if (output !is SessionAction.Write) output else SessionAction.Write(output.id, output.bytes) {
-                output.onWritten?.invoke()
-                onWritten()
-            }
+        fun blocked(reason: String): List<SessionOutput> {
+            config.traceHiCar("BLOCKED 550 HiSight action=$actionCode reason=$reason")
+            return emptyList()
         }
+        if (ended || hisightEnded) return blocked("投屏已结束")
+        if (!config.isDataTypePlugged(550)) return blocked("开关关闭")
+        val ep = remote?.takeIf { it.state == State.OPEN } ?: return blocked("回控连接未打开")
+        val frame = hisight?.sendVirtualKeyEvent(actionCode) ?: return blocked("未协商对应虚拟键或编码器未就绪")
+        config.traceHiCar("TX 550 HiSight REMOTE_CONTROL id=${ep.id} category=3 action=$actionCode bytes=${frame.bytes.size}")
+        return listOf(SessionAction.Write(ep.id, frame.bytes, onWritten))
     }
 
     fun sendMediaControl(
