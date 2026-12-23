@@ -12,6 +12,15 @@ import publish_gitee as publisher
 
 
 class PublishTest(unittest.TestCase):
+    def test_branch_channel(self):
+        from release_channel import branch_channel
+        self.assertEqual(branch_channel("main"), "stable")
+        for name in ("feature/audio", "新功能", "main-fix"):
+            self.assertEqual(branch_channel(name), "test")
+        for name in ("", "website"):
+            with self.assertRaises(ValueError):
+                branch_channel(name)
+
     def test_two_releases(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -33,6 +42,7 @@ class PublishTest(unittest.TestCase):
             notes = root / "notes.md"
             with patch.object(publisher, "PAGE", str(remote).removesuffix(".git")), \
                  patch.dict("os.environ", {"ANDROID_HOME": tmp, "GITEE_TOKEN": ""}), \
+                 patch.object(publisher, "current_channel") as current_channel, \
                  patch.object(publisher, "application_id", return_value="org.example.receiver"), \
                  patch.object(publisher, "audit_source", return_value=0), \
                  patch.object(publisher, "verify_release_apk", return_value={"certificateSha256": publisher.CERT, "minSdk": 23}), \
@@ -41,6 +51,7 @@ class PublishTest(unittest.TestCase):
                 (root / "remote.git").symlink_to(remote)
                 sys.argv.extend(["--channel", "test"])
                 for patch_no, channel in enumerate(["test", "stable", "test"], 100):
+                    current_channel.return_value = channel
                     sys.argv[-1] = channel
                     folder = remote / publisher.FOLDERS[channel]
                     with ZipFile(apk, "w") as archive:

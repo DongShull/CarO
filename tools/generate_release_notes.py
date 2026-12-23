@@ -292,7 +292,8 @@ def main() -> int:
     version_name = f"{x}.{y}.{z}"
     version_code = compute_version_code(x, y, z)
     release_tag = f"v{version_name}"
-    is_prerelease = os.environ.get("CARO_CHANNEL", "test") == "test"
+    from release_channel import current_channel
+    is_prerelease = current_channel() == "test"
     prerelease_str = "true" if is_prerelease else "false"
     release_title = f"CarO {version_name}（测试预发布版）" if is_prerelease else f"CarO {version_name}"
     release_apk_name = f"CarO-{version_name}.apk"

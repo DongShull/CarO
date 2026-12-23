@@ -14,6 +14,7 @@ from urllib.parse import quote
 from zipfile import ZipFile
 
 from verify_release_apk import CERT, verify_release_apk
+from release_channel import current_channel
 from check_public_tree import check_content, main as audit_source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -141,8 +142,11 @@ def main():
     parser.add_argument("--next-version", action="store_true", help="仅输出下一版本号")
     args = parser.parse_args()
     channel = args.channel
-    if (args.build or args.apk or args.publish) and channel not in FOLDERS:
-        parser.error("请明确指定 --channel stable 或 --channel test")
+    if args.build or args.apk or args.publish:
+        expected = current_channel()
+        if channel and channel != expected:
+            parser.error(f"当前分支只能发布 {expected}，请核对源码分支")
+        channel = expected
     if args.build and args.apk:
         parser.error("--build 与已有 APK 不能同时使用")
     if (args.publish or args.build or args.apk) and not args.notes:

@@ -47,8 +47,17 @@ val includeCreditsPage: Boolean = (
     ?: true
 
 // 是否包含应用内检查更新与在线升级能力：设为 false 时变身纯离线版（不发联网检查、自动移除 REQUEST_INSTALL_PACKAGES 权限）。
+val sourceBranch = providers.exec {
+    workingDir(rootProject.projectDir)
+    commandLine("git", "branch", "--show-current")
+    isIgnoreExitValue = true
+}.standardOutput.asText.get().trim()
+val branchChannel = if (sourceBranch == "main") "stable" else "test"
 val updateChannel = providers.gradleProperty("caro.channel")
-    .orElse(providers.environmentVariable("CARO_CHANNEL")).getOrElse("test")
+    .orElse(providers.environmentVariable("CARO_CHANNEL")).getOrElse(branchChannel)
+require(sourceBranch.isEmpty() || updateChannel == branchChannel) {
+    "当前分支对应 $branchChannel，请核对构建渠道"
+}
 require(updateChannel in setOf("stable", "test")) { "caro.channel 必须为 stable 或 test" }
 
 val includeUpdater: Boolean = (
@@ -168,7 +177,7 @@ android {
         manifestPlaceholders["appLabel"] = if (betaCoexist) "CarO Beta" else "@string/app_name"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        // 两个渠道共用递增版本号，渠道由 caro.channel 指定。
+        // 两个渠道共用递增版本号，main 对应正式版，功能分支对应测试版。
         // versionCode = 大版本 × 1000000 + 正式版 × 1000 + 测试预发布版（0.3.100 → 3100，避免 3 位 Z 进位撞上 0.4.0）。
         versionCode = overrideVersionCode ?: 3100
         versionName = overrideVersionName ?: "0.3.100"
